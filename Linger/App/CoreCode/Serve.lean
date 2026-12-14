@@ -18,7 +18,7 @@ public section
 /-! # Linger.App.Serve — linger's operations as JSON-RPC 2.0, one message a line
 
 `linger serve` reads JSON-RPC 2.0 messages from standard input and writes its own to standard
-output, one JSON value a line (`Lines`, `readLine`): it reads any JSON text, as ExactJSON reads it
+output, one JSON value a line (`json`, `Received`): it reads any JSON text, as ExactJSON reads it
 (`Value.read`), and writes the canonical text. Each line is answered as ExactJSON's JSON-RPC answers
 it (`RPC.respond`): its envelope, its ids, its errors and its batches are JSON-RPC's, and each call
 `Method.reader` reads of it is linger's to answer (`handleCall`). A connection is a state machine
@@ -476,14 +476,12 @@ def State.due (s : State) : Bool :=
     !(changes told latest).isEmpty || !(removed told latest).isEmpty
   | _, _, _, _ => false
 
-/-- **The request of a call**, its command line's: the request `Api.parse` reads from the words of
-the command line the call is (`Call.words`), with the standard input it gives (`Call.input`); for a
-call whose words its command line does not take, or whose `data` is no base64, why it is refused. -/
+/-- **The request of a call**, its command line's, as the spec reads it (`Call.requestOf`): the
+request `Api.parse` reads from the words of the command line the call is (`Call.words`), with the
+standard input it gives (`Call.input`); for a call whose words its command line does not take, or
+whose `data` is no base64, why it is refused. -/
 def Call.request? (call : Call) : Except String (Api.Request × List UInt8) :=
-  match Api.parse call.words, call.input with
-  | some request, some bytes => .ok (request, bytes)
-  | some _, none => .error notBase64
-  | none, _ => .error "params its command line does not take"
+  Call.requestOf Api.parse call
 
 /-- An answer's result: its name and its code, and what `shows` shows. -/
 def answered (answer : Os.Answer) (shows : Shows) : Result :=
@@ -1128,62 +1126,6 @@ def clean (text : String) : String := Linger.Display.Listing.clean text
 (`Listing.records`). -/
 def records (rows : List (List (String × String))) : List Record :=
   Linger.Display.Listing.records rows
-
-/-- The longest line `serve` reads, in bytes, its newline aside: a longer one is no message, and
-its bytes are dropped as they come. -/
-def lineCap : Nat := 1048576
-
-/-- A line `serve` read: its bytes, or a line longer than `lineCap`. -/
-inductive Received where
-  /-- The bytes of a line, its newline aside. -/
-  | text (bytes : List UInt8)
-  /-- A line longer than `lineCap`. -/
-  | overlong
-
-/-- The line being read: its bytes so far, last first, how many, and whether it has passed
-`lineCap`, after which its bytes are dropped. -/
-structure Lines where
-  /-- The line's bytes so far, last first. -/
-  pending : List UInt8 := []
-  /-- How many bytes `pending` holds. -/
-  size : Nat := 0
-  /-- Whether the line has passed `lineCap`. -/
-  over : Bool := false
-
-/-- The line being read after one more byte, and the line it ends, at a newline. -/
-def Lines.push (l : Lines) (b : UInt8) : Lines × Option Received :=
-  if b = 10 then ({}, some (if l.over then .overlong else .text l.pending.reverse))
-  else
-    if l.over then (l, none)
-    else
-      if l.size < lineCap then
-        ({ l with
-            pending := b :: l.pending, size := l.size + 1 },
-          none)
-      else ({ over := true }, none)
-
-/-- The line being read after `bytes`, and the lines they end, in order. -/
-def Lines.feed (l : Lines) (bytes : List UInt8) : Lines × List Received :=
-  let (last, ended) :=
-    bytes.foldl
-      (fun (acc : Lines × List Received) b =>
-        match acc.1.push b with
-        | (next, some ended) => (next, ended :: acc.2)
-        | (next, none) => (next, acc.2))
-      (l, [])
-  (last, ended.reverse)
-
-/-- **How `serve` reads a line**: as ExactJSON reads JSON, any RFC 8259 text, nested at most
-`Listing.depth` deep (`Value.read`), however it is spelled. -/
-def readLine (bytes : ByteArray) : Except ExactJSON.ReadError ExactJSON.Value :=
-  ExactJSON.Value.read Linger.Display.Listing.depth bytes
-
-/-- What a line `serve` read reads as (`readLine`): a line longer than `lineCap` reads as no JSON,
-ending where it passed `lineCap`. -/
-def Received.read : Received → Except ExactJSON.ReadError ExactJSON.Value
-  | .text bytes => readLine (ByteArray.mk bytes.toArray)
-  | .overlong =>
-    .error { offset := lineCap, message := s!"the line is longer than {lineCap} bytes" }
 
 /-! ## Remote hosts through `serve`
 

@@ -730,6 +730,83 @@ the empty table (`Method.blindToMany`). -/
 @[expose]
 def Json.blindToMany (J : Json) : Json := { J with reader := Method.blindToMany J.reader }
 
+/-- A wrong part's reading of lines, which holds the bytes of the line it is reading: the bytes
+after the last newline of `bytes` after `held`, the bytes of a line they continue, and the lines
+they end, in order, each read by `as` of its bytes, its newline aside. -/
+@[expose]
+def Received.cut (as : List UInt8 → Received) : List UInt8 → List UInt8 → List UInt8 × List Received
+  | held, [] => (held, [])
+  | held, b :: bytes =>
+    if b = 10 then ((Received.cut as [] bytes).1, as held :: (Received.cut as [] bytes).2)
+    else Received.cut as (held ++ [b]) bytes
+
+/-- A wrong part's reading of lines that, once a line passed `lineCap`, `over`, reads every line
+after it as overlong: whether a line passed `lineCap` and the bytes after the last newline of
+`bytes` after `held`, the bytes of a line they continue, and the lines they end, in order. -/
+@[expose]
+def Received.cutStuck : Bool → List UInt8 → List UInt8 → (Bool × List UInt8) × List Received
+  | over, held, [] => ((over, held), [])
+  | over, held, b :: bytes =>
+    if b = 10 then
+      ((Received.cutStuck (over || decide (lineCap < held.length)) [] bytes).1,
+        (if over || decide (lineCap < held.length) then .overlong else .text held) ::
+          (Received.cutStuck (over || decide (lineCap < held.length)) [] bytes).2)
+    else Received.cutStuck over (held ++ [b]) bytes
+
+/-- A wrong JSON: one that reads no line of its input, holding nothing. -/
+@[expose]
+def Json.unlined (J : Json) : Json :=
+  { J with
+    L := Unit, start := Unit.unit, feed := fun _ _ => (Unit.unit, []) }
+
+/-- A wrong JSON: one that takes the end of each chunk of its input for a line's end. -/
+@[expose]
+def Json.hasty (J : Json) : Json :=
+  { J with
+    L := List UInt8, start := [],
+    feed := fun held bytes => ([], (Received.cut Received.ofLine held (bytes ++ [10])).2) }
+
+/-- A wrong JSON: one that forgets, at each chunk of its input, the line it was reading. -/
+@[expose]
+def Json.forgetful (J : Json) : Json :=
+  { J with
+    L := List UInt8, start := [], feed := fun _ bytes => Received.cut Received.ofLine [] bytes }
+
+/-- A wrong JSON: one whose lines keep their newline. -/
+@[expose]
+def Json.withNewline (J : Json) : Json :=
+  { J with
+    L := List UInt8, start := [], feed := Received.cut fun line => Received.ofLine (line ++ [10]) }
+
+/-- A wrong JSON: one that reads a line of any length as its bytes. -/
+@[expose]
+def Json.uncapped (J : Json) : Json :=
+  { J with
+    L := List UInt8, start := [], feed := Received.cut .text }
+
+/-- A wrong JSON: one that reads a line of `lineCap` bytes, the longest it takes, as overlong. -/
+@[expose]
+def Json.capShort (J : Json) : Json :=
+  { J with
+    L := List UInt8, start := [],
+    feed := Received.cut fun line => if line.length < lineCap then .text line else .overlong }
+
+/-- A wrong JSON: one that, once a line passed `lineCap`, reads every line after it as overlong. -/
+@[expose]
+def Json.stuckOver (J : Json) : Json :=
+  { J with
+    L := Bool × List UInt8, start := (false, []),
+    feed := fun held bytes => Received.cutStuck held.1 held.2 bytes }
+
+/-- A wrong JSON: one that refuses a call it does not perform with no reason. -/
+@[expose]
+def Json.whyless (J : Json) : Json :=
+  { J with
+    request? := fun call =>
+      match J.request? call with
+      | .error _ => .error ""
+      | read => read }
+
 /-- A wrong part: a connection that answers every request object at once with an empty result,
 whatever its handshake says, and otherwise steps as `step` does. -/
 @[expose]

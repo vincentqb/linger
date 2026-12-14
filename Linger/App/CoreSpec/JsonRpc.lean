@@ -240,14 +240,18 @@ def Line.answers (result : Api.Found → Shows → Value) (results : Nat → Api
     .ok (result (results ticket).1 (results ticket).2) :: Line.answers result results slots tickets
   | .performs .. :: slots, [] => .error notInitialized :: Line.answers result results slots []
 
-/-- **`serve` speaks JSON-RPC 2.0**, given what it reads and writes as JSON, `J`, whose `reader`
-reads a method's call, whose `readLine` reads a line and whose `result` gives its results, JSON's
-reader of any spelling, nested at most a depth deep, its connection, `M` (`Machine`), its first
-state, how its states read as a phase, a subscription and watches, and its transition, linger's
-version and the command line `C`, whose build is this binary's: it reads methods lawfully
-(`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling, nested at most
-`Listing.depth` deep; and at every state it holds (`Reached`), a line that holds no call it reads
-gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that opens no
+/-- **`serve` speaks JSON-RPC 2.0**, given how it reads its lines and what it reads and writes as
+JSON, `J`, whose `reader` reads a method's call, whose `feed` reads the lines of its input from its
+`start`, whose `readLine` reads a line and whose `result` gives its results, JSON's reader of any
+spelling, nested at most a depth deep, its connection, `M` (`Machine`), its first state, how its
+states read as a phase, a subscription and watches, and its transition, linger's version and the
+command line `C`, whose build is this binary's: it reads methods lawfully (`ExactJSON.LawfulValue`);
+it reads a line's JSON text in any spelling, nested at most `Listing.depth` deep; it reads its
+input, in whatever chunks it comes (`Json.run`), as the lines of the stream they make
+(`Received.lines`): each up to its newline, a line of at most `lineCap` bytes as its bytes and a
+longer one as overlong, each once the chunk that ends it is read, and the bytes after the last
+newline as no line; and at every state it holds (`Reached`), a line that holds no call it reads gets
+the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that opens no
 subscription and relays no control to await its daemon's confirmation, nor forwards one to a host,
 performs exactly the requests its calls come to (`Line.slots`), in order, and gets, once they
 answered, one at a time in any order, the response JSON-RPC gives it with each call's answer at its
@@ -265,6 +269,7 @@ def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
     (versionNumber : String) (C : Cli) : Prop :=
   @ExactJSON.LawfulValue Method ⟨Method.json⟩ J.reader ∧
     J.readLine = valueRead Linger.Display.Listing.depth ∧
+    (∀ chunks : List (List UInt8), (J.run J.start chunks).2 = Received.lines chunks.flatten) ∧
     Reached M.init M.step
       (fun s =>
         ∀ read,

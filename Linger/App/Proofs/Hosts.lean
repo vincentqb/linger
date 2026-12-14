@@ -384,7 +384,7 @@ theorem reader_upgrade (p : Named) :
 
 attribute [local simp] Remote.named Remote.attaching List.lookup Api.parse Commands.lookup
   Commands.table Api.parseOp Call.words Call.operands Call.input Call.method Remote.call
-  Call.request? Method.call? Except.toOption Remote.asked Api.flagged
+  Call.request? Call.requestOf Method.call? Except.toOption Remote.asked Api.flagged
   Linger.Target.Remote.targetArgs Linger.Target.impl Linger.Target.Remote.operand toValue_named
   toValue_listed toValue_attaching toValue_starting toValue_sending toValue_renaming
   toValue_capturing toValue_resizing

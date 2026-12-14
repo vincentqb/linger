@@ -68,6 +68,32 @@ for tie in \
 done
 [ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 10 ] \
   || fail "serve's executor reads its connection's watches or subscription other than through Serve.impl"
+# serve reads its standard input, and serve-table its pane's, a line at a time as `Serve.json`
+# reads them (`serve_is_jsonrpc`): from the line its reader starts with (`json.start`), each chunk
+# through the reader (`json.feed`), and each line it ends read with the bundle's reader of a line's
+# text (`Received.read json.readLine`), and does nothing else with it; the end of input drops the
+# bytes of a line no newline ended, as `Received.lines` does. No other program module starts or
+# feeds the reader or reads a line with another reader, and outside the bundle's module `Received`
+# is named only in those two reads: a line read by dot notation (`line.read`), which names no
+# `Received.read`, could come from nowhere else.
+for tie in \
+  'let mut lines := Linger[.]App[.]Serve[.]json[.]start repeat let _ ← poll fds [(]fds[.]map fun _ => POLLIN[)] [(]-1[)] if ← stop then return false match ← read stdinFd 65536 with [|] none => return true [|] some chunk => let [(]next, ended[)] := Linger[.]App[.]Serve[.]json[.]feed lines chunk[.]toList lines := next for line in ended do hear [(]Received[.]read Linger[.]App[.]Serve[.]json[.]readLine line[)] return false' \
+  'let mut lines := Linger[.]App[.]Serve[.]json[.]start repeat let now ← peer[.]atomically get' \
+  'match ← read stdinFd 65536 with [|] none => break [|] some chunk => let [(]next, ended[)] := Linger[.]App[.]Serve[.]json[.]feed lines chunk[.]toList lines := next for line in ended do let asks ← peer[.]atomically do let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step [(]← get[)] [(][.]pane [(]Received[.]read Linger[.]App[.]Serve[.]json[.]readLine line[)][)] set next tell effects return Table[.]Peer[.]asks effects for ask in asks do m[.]hear env [(][.]ok ask[)] let last ← peer[.]atomically get'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "serve or serve-table reads its input's lines other than as Serve.json reads them: $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_])json[.](start|feed)([^[:alnum:]_]|$)' 'Linger/*/CoreCode.lean' \
+    'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean')" -eq 4 ] \
+  && [ -z "$(code_grep '(^|[^[:alnum:]_])Received[.]read([^[:alnum:]_]|$)' \
+      'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' \
+    | grep -v -F 'Received.read Linger.App.Serve.json.readLine line)')" ] \
+  && [ -z "$(code_grep '(^|[^[:alnum:]_])Received([^[:alnum:]_]|$)' \
+      'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' ':!Linger/App/CoreCode/Json.lean' \
+    | grep -v -F 'Received.read Linger.App.Serve.json.readLine line)')" ] \
+  || fail "a program module reads serve's lines outside its two read sites, or a line with another reader of a line's text than Serve.json's readLine"
 # A watch's look is the screen its mirror renders and the rows that left it, each through the one
 # renderer `capture` uses (`subscriptions_exact`), and a watch attaches, read-only, only over the
 # connection `Api.watch` opened, once its daemon said in an info answer on it that it speaks this
@@ -124,7 +150,7 @@ for tie in \
   'let now ← peer[.]atomically get if Linger[.]App[.]Serve[.]peer[.]ended now [|][|] [(]← lost[.]get[)] [|][|] [(]← m[.]broken[)] then break' \
   'let fds := if now[.]opened then #[[]woken, stdoutFd, stdinFd[]] else #[[]woken, stdoutFd[]] let revents ← poll fds [(]if now[.]opened then #[[]POLLIN, 0, POLLIN[]] else #[[]POLLIN, 0[]][)] [(]-1[)]' \
   'if [(]revents[[]1[]][?][.]getD 0[)] &&& [(]POLLERR [|][|][|] POLLHUP[)] != 0 then lost[.]set true break if now[.]opened && [(]revents[[]2[]][?][.]getD 0[)] != 0 then match ← read stdinFd 65536 with' \
-  'let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step [(]← get[)] [(][.]pane line[.]read[)] set next tell effects return Table[.]Peer[.]asks effects' \
+  'let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step [(]← get[)] [(][.]pane [(]Received[.]read Linger[.]App[.]Serve[.]json[.]readLine line[)][)] set next tell effects return Table[.]Peer[.]asks effects' \
   'let last ← peer[.]atomically get if !Linger[.]App[.]Serve[.]peer[.]ended last then'; do
   flat_has "$serve_code" "$tie" \
     || fail "a table looks other than through the one renderer, or serve-table writes other than its peer's step gives: $tie"

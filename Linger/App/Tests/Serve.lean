@@ -1,12 +1,14 @@
 module
 
 import Linger.App.CoreCode.Codec
+import Linger.App.CoreCode.Json
 import Linger.App.CoreCode.Serve
 import Linger.Display.CoreCode.Listing
 meta import Lean.Compiler.IR.CompilerM
 meta import Lean.Compiler.IR.EmitUtil
 meta import Lean.Elab.Command
 meta import Linger.App.CoreCode.Codec
+meta import Linger.App.CoreCode.Json
 meta import Linger.App.CoreCode.Serve
 meta import Linger.Display.CoreCode.Listing
 
@@ -45,12 +47,12 @@ open Linger.App.Serve
 
 /-- The lines a connection at `s` writes when it reads `text` as a line, as `serve` reads it. -/
 def answers (s : State) (text : String) : List String :=
-  (step s (.received (readLine text.toUTF8))).2.filterMap fun e =>
+  (step s (.received (json.readLine text.toUTF8))).2.filterMap fun e =>
     e.line?.map ExactJSON.Value.render
 
 /-- The methods of the requests a connection at `s` performs when it reads `text` as a line. -/
 def performed (s : State) (text : String) : List String :=
-  (step s (.received (readLine text.toUTF8))).2.filterMap fun
+  (step s (.received (json.readLine text.toUTF8))).2.filterMap fun
     | .perform _ method .. => some method
     | _ => none
 
@@ -212,17 +214,17 @@ def called (method : String) (params : String) : Option String :=
 
 #guard called "session/detach" "{\"subscription\":1}" == none
 
-/-- The lines `chunks` end, as text or `overlong`. -/
+/-- The lines `chunks` end, as `serve` reads them (`json`), as text or `overlong`. -/
 def ended (chunks : List String) : List String :=
   (chunks.foldl
-      (fun (acc : Lines × List String) chunk =>
-        let (next, got) := acc.1.feed chunk.toUTF8.toList
+      (fun (acc : json.L × List String) chunk =>
+        let (next, got) := json.feed acc.1 chunk.toUTF8.toList
         (next,
           acc.2 ++
             got.map fun
               | .text bytes => (String.fromUTF8? (ByteArray.mk bytes.toArray)).getD "?"
               | .overlong => "overlong"))
-      ({}, [])).2
+      (json.start, [])).2
 
 -- a line may come in pieces, and a chunk may end several
 #guard ended ["{\"a\"", ":1}\n[]\n", "x"] == ["{\"a\":1}", "[]"]
@@ -306,7 +308,7 @@ def resizing (n : Nat) : String :=
 /-- What a connection at `s` hands the attach 1's connection when it reads `text` as a line: each
 relay's messages, after whether a request awaits its daemon's confirmation of them. -/
 def handed (s : State) (text : String) : List (Bool × List Session.Wire.Msg) :=
-  (step s (.received (readLine text.toUTF8))).2.filterMap fun
+  (step s (.received (json.readLine text.toUTF8))).2.filterMap fun
     | .relay _ asker messages => some (asker.isSome, messages)
     | _ => none
 
@@ -353,14 +355,14 @@ def errorLine (n : Int) (e : ExactJSON.RPC.Error) : String :=
 #guard handed (attachAt {}) (resizing 3) == [(true, [.resize 80 24, .info])]
 
 #guard
-  awaited (step (attachAt {}) (.received (readLine (resizing 3).toUTF8))).1 ==
+  awaited (step (attachAt {}) (.received (json.readLine (resizing 3).toUTF8))).1 ==
     some ([(.integer 3, false)], [])
 
 -- keys go on as input frames, and the control awaits its daemon's confirmation as one of keys
 #guard handed (attachAt {}) (keying 3) == [(true, [.input [120], .info])]
 
 #guard
-  awaited (step (attachAt {}) (.received (readLine (keying 3).toUTF8))).1 ==
+  awaited (step (attachAt {}) (.received (json.readLine (keying 3).toUTF8))).1 ==
     some ([(.integer 3, true)], [])
 
 -- while an `info` is in flight, the next control goes on alone and waits for the next one
@@ -368,7 +370,8 @@ def errorLine (n : Int) (e : ExactJSON.RPC.Error) : String :=
 
 #guard
   awaited
-      (step (attachAt { fenced := [resized 3] }) (.received (readLine (resizing 4).toUTF8))).1 ==
+      (step (attachAt { fenced := [resized 3] })
+          (.received (json.readLine (resizing 4).toUTF8))).1 ==
     some ([(.integer 3, false)], [(.integer 4, false)])
 
 -- the daemon's `done`, its answer to the `info`, answers the controls before it `done`, and an

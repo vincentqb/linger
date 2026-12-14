@@ -1087,7 +1087,7 @@ private def Machine.finish (m : Machine) : IO Api.Found := do
 private def readLines (woken : Option UInt32) (stop : IO Bool)
     (hear : Except ExactJSON.ReadError ExactJSON.Value → IO Unit) : IO Bool := do
   let fds := #[stdinFd] ++ woken.toList.toArray
-  let mut lines : Lines := {}
+  let mut lines := Linger.App.Serve.json.start
   repeat
     let _ ← poll fds (fds.map fun _ => POLLIN) (-1)
     if ← stop then
@@ -1096,10 +1096,10 @@ private def readLines (woken : Option UInt32) (stop : IO Bool)
     | none =>
       return true
     | some chunk =>
-      let (next, ended) := lines.feed chunk.toList
+      let (next, ended) := Linger.App.Serve.json.feed lines chunk.toList
       lines := next
       for line in ended do
-        hear line.read
+        hear (Received.read Linger.App.Serve.json.readLine line)
   return false
 
 /-- **Serve one connection** on standard input and output until standard input ends, performing
@@ -1198,7 +1198,7 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
             wakeLoop
     for line in Table.Peer.asks started do
       m.hear env (.ok line)
-    let mut lines : Lines := {}
+    let mut lines := Linger.App.Serve.json.start
     repeat
       let now ← peer.atomically get
       if Linger.App.Serve.peer.ended now || (← lost.get) || (← m.broken) then
@@ -1216,12 +1216,14 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
         | none =>
           break
         | some chunk =>
-          let (next, ended) := lines.feed chunk.toList
+          let (next, ended) := Linger.App.Serve.json.feed lines chunk.toList
           lines := next
           for line in ended do
             let asks ←
               peer.atomically do
-                  let (next, effects) := Linger.App.Serve.peer.step (← get) (.pane line.read)
+                  let (next, effects) :=
+                    Linger.App.Serve.peer.step (← get)
+                      (.pane (Received.read Linger.App.Serve.json.readLine line))
                   set next
                   tell effects
                   return Table.Peer.asks effects

@@ -493,10 +493,6 @@ theorem readCanonical_one :
   rw [(ExactJSON.readCanonical_ok _ _ _).mpr ⟨ExactJSON.read_render holds.valid deep, rfl⟩]
   rfl
 
-/-- **`serve` reads a line as ExactJSON reads JSON**, in any spelling RFC 8259 admits. -/
-theorem readLine_eq (bytes : ByteArray) :
-    readLine bytes = ExactJSON.Value.read Linger.Display.Listing.depth bytes := rfl
-
 /-- A connection starts before its handshake. -/
 theorem init_phase : State.init.phase = .fresh := rfl
 
@@ -4271,8 +4267,8 @@ theorem subscribe_opens (s : State) (id : Id) (version : String)
   have opens : subscribes "sessions/subscribe" = true := rfl
   show (step s _).1.open? = some id
   rw [(line_one s _ id _ _ _ asked read rfl version ready).1]
-  simp only [readyCall, Method.call?, Call.request?, parsed, input, method, opens, performs,
-    ↓reduceIte]
+  simp only [readyCall, Method.call?, Call.request?, Call.requestOf, parsed, input, method, opens,
+    performs, ↓reduceIte]
 
 /-- `sessions/unsubscribe`'s params read as the call. -/
 theorem read_unsubscribe (id : Id) :
@@ -4347,12 +4343,15 @@ theorem Call.words_head (call : Call) :
     ∃ op shape, methods.lookup call.method = some (op, call.words.headD "", shape) := by
   cases call <;> exact ⟨_, _, rfl⟩
 
+/-- A call reads as `Call.requestOf` reads it with `Api.parse`, the command line's. -/
+theorem Call.request?_eq : Call.request? = Call.requestOf Api.parse := rfl
+
 /-- **A call's request is its command line's**: it is performed just when its command line reads
 as the request, with the call's standard input. -/
 theorem Call.request?_iff (call : Call) (request : Api.Request) (bytes : List UInt8) :
     call.request? = .ok (request, bytes) ↔
       Api.parse call.words = some request ∧ call.input = some bytes := by
-  unfold Call.request?
+  unfold Call.request? Call.requestOf
   split <;> simp_all
 
 /-- **A call is one operation**: the request it is performed as is of its method's operation. -/
@@ -4572,7 +4571,7 @@ theorem subscribe_effects (s : State) (id : Id) (version : String)
   show (received s _).2 = _
   simp only [received, hs, hc, Method.greets, Bool.false_eq_true, ↓reduceIte, handleLine,
     handleCalls, handleCall_ready (m := .«sessions/subscribe») rfl ready, List.append_nil,
-    readyCall, Method.call?, Call.request?, parsed, input, method, opens, performs, List.any_cons,
-    Slot.streams, List.any_nil, Bool.or_false]
+    readyCall, Method.call?, Call.request?, Call.requestOf, parsed, input, method, opens, performs,
+    List.any_cons, Slot.streams, List.any_nil, Bool.or_false]
 
 end Linger.App.Serve

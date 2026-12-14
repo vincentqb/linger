@@ -313,10 +313,12 @@ lines it writes a host's `serve`, and linger's targets, `T`, whose `scrub` makes
 or a line clean text, whose `checkHosts` checks a list of hosts, whose `config` reads the remotes
 file, whose `transportFor` gives the transport that reaches a host, whose
 `accept` says which names a command takes and whose `argv` gives the words a transport runs, and
-linger's statuses, `S`, which read a remote row's status and give its porcelain words: a call
-reads as the request its words parse as, with its input, exactly when it carries that input, and its
-method names the request's operation; a result says the answer's name and code and what the request
-shows (`Result.json`); at every state a connection holds (`Reached`), it performs each request as
+linger's statuses, `S`, which read a remote row's status and give its porcelain words: a call reads
+as `Call.requestOf` reads it with the command line's `parse`, as the request its words parse as,
+with its input, exactly when it carries that input, and otherwise refused as data that is no base64
+(`notBase64`) or as words its command line does not take (`notTaken`), and its method names the
+request's operation; a result says the answer's name and code and what the request shows
+(`Result.json`); at every state a connection holds (`Reached`), it performs each request as
 its client, whose name only an `initialize` in a fresh connection that takes its clean name changes,
 and an `initialize` with a name that is not clean is refused with invalid params and changes
 nothing; a remote call is exact (`Remote.Exact`) and a host's rows are what its `sessions/list`
@@ -346,8 +348,7 @@ request as `Remote.handshake`, `Remote.request`, `Remote.lines`, `Remote.up`, `R
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) (S : Linger.Display.Statuses) : Prop :=
-  (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
-      J.request? c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
+  J.request? = Call.requestOf C.parse ∧
     (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
       J.request? c = .ok (request, bytes) → (methods.lookup c.method).map (·.1) = some request.op) ∧
     (∀ (f : Api.Found) (shows : Shows),

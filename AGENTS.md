@@ -102,8 +102,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   line, renders their replies; `WorldCode/Main.lean` holds `main`; `CoreCode/Serve.lean` and
   `CoreCode/Codec.lean` hold `linger serve`'s JSON-RPC connection, one bundle,
   `Linger.App.Serve.impl`, of the spec's `Serve.Machine` (`CoreCode/Serve.lean`), and its messages'
-  codecs, with what it reads and writes as JSON, one bundle, `Linger.App.Serve.json`, of the spec's
-  `Serve.Json` (`CoreCode/Json.lean`), what it shows of a screen, one bundle,
+  codecs, with how it reads its lines and what it reads and writes as JSON, one bundle,
+  `Linger.App.Serve.json`, of the spec's `Serve.Json` (`CoreCode/Json.lean`), what it shows of a
+  screen, one bundle,
   `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), of the
   screens, serve-table 1's tables and the logs of `CoreSpec/Screen.lean`, which `CoreSpec.lean`
   imports, and serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
@@ -112,11 +113,11 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   their commands, a record's fields, the requests, and the spec's `Cli` and `Client.Policy`;
   `CoreSpec/Remote.lean`, which `CoreSpec.lean` imports, the base64 `serve` carries bytes in, a
   method's params and their JSON, JSON-RPC's request and notification, and the lines linger
-  writes a host's `serve`; `CoreSpec/Serve.lean`, which `CoreSpec.lean` imports, the methods
-  `serve` answers and the calls they make, the sessions table, what a connection watches, the
-  spec's `Serve.Machine`, its events and effects, serve-table 1's frames and its peer, and what
-  `serve` shows of a screen, with the predicates of a connection's frames and counts, over which
-  `CoreSpec.lean` states `OneRequest` and `SubscriptionsExact`; `CoreSpec/JsonRpc.lean`, over
+  writes a host's `serve`; `CoreSpec/Serve.lean`, which `CoreSpec.lean` imports, the methods `serve`
+  answers and the calls they make, the lines of its input, the sessions table, what a connection
+  watches, the spec's `Serve.Machine`, its events and effects, serve-table 1's frames and its peer,
+  and what `serve` shows of a screen, with the predicates of a connection's frames and counts, over
+  which `CoreSpec.lean` states `OneRequest` and `SubscriptionsExact`; `CoreSpec/JsonRpc.lean`, over
   `CoreSpec/Serve.lean`, a line's model, what each of its calls comes to, the requests it performs
   and its answers, and that a connection speaks JSON-RPC 2.0, `IsJsonRpc`;
   `CoreSpec/Owners.lean` states where a session's fields come from, `FieldsFromOwners`, over a

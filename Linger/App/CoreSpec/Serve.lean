@@ -14,13 +14,13 @@ public section
 /-! # What `linger serve` reads, writes and shows
 
 The methods `linger serve` answers and the calls they make, and what it reads and writes, a line at
-a time, as JSON-RPC 2.0: the sessions table, what a connection watches and a terminal's rows as
-JSON, the calls a line holds and their answers, the connection's machine (`Machine`), its events and
-effects, a session's screen as serve-table 1's frames, its terminal as bytes, serve-table 1 on
-standard input and output and its peer, and what `serve` shows of a screen, with the predicates of
-its frames and counts. `Linger.App.CoreSpec`, which imports this module, states over them that a
-call names one request and gets one answer (`OneRequest`) and that subscriptions are exact
-(`SubscriptionsExact`). -/
+a time, as JSON-RPC 2.0: the lines of its input (`Received.lines`), the sessions table, what a
+connection watches and a terminal's rows as JSON, the calls a line holds and their answers, the
+connection's machine (`Machine`), its events and effects, a session's screen as serve-table 1's
+frames, its terminal as bytes, serve-table 1 on standard input and output and its peer, and what
+`serve` shows of a screen, with the predicates of its frames and counts. `Linger.App.CoreSpec`,
+which imports this module, states over them that a call names one request and gets one answer
+(`OneRequest`) and that subscriptions are exact (`SubscriptionsExact`). -/
 
 namespace Linger.App.Serve
 
@@ -829,14 +829,69 @@ def Output.json (u : Output) : Value :=
     (optional "closed" Result.json u.closed? ++
         [("data", .string u.data), ("subscription", u.subscription.value)]).toArray
 
-/-! ## What `serve` reads and writes as JSON -/
+/-! ## The lines of `serve`'s input
 
-/-- What `serve` reads and writes as JSON: how it reads a method's call, a line and a call's
-request and input, the result it gives of what a request found and what it shows, and the records
-it gives of a listing's rows, which `ls --porcelain` prints. linger's is `Linger.App.Serve.json`. -/
+`serve` reads its standard input as lines, each up to its newline: a line of at most `lineCap`
+bytes is its bytes, and a longer one is no message (`Received.lines`). -/
+
+/-- The longest line `serve` reads, in bytes, its newline aside: a longer one is no message, and
+its bytes are dropped as they come. -/
+@[expose]
+def lineCap : Nat := 1048576
+
+/-- A line `serve` read: its bytes, or a line longer than `lineCap`. -/
+inductive Received where
+  /-- The bytes of a line, its newline aside. -/
+  | text (bytes : List UInt8)
+  /-- A line longer than `lineCap`. -/
+  | overlong
+
+/-- The line `serve` reads of a line's bytes, its newline aside: the bytes, when they are at most
+`lineCap`, and otherwise a line longer than `lineCap`. -/
+@[expose]
+def Received.ofLine (line : List UInt8) : Received :=
+  if line.length ≤ lineCap then .text line else .overlong
+
+/-- The lines bytes end after `held`, the bytes of a line they continue, in order: each up to its
+newline, `held` first for the first, read as `Received.ofLine` reads its bytes; the bytes after the
+last newline end no line. -/
+@[expose]
+def Received.linesAfter : List UInt8 → List UInt8 → List Received
+  | _, [] => []
+  | held, b :: bytes =>
+    if b = 10 then Received.ofLine held :: Received.linesAfter [] bytes
+    else Received.linesAfter (held ++ [b]) bytes
+
+/-- **The lines of a stream**, in order: each up to its newline, read as `Received.ofLine` reads its
+bytes, a line of at most `lineCap` bytes as its bytes and a longer one as overlong; the bytes after
+the last newline end no line. -/
+@[expose]
+def Received.lines (bytes : List UInt8) : List Received := Received.linesAfter [] bytes
+
+/-- What a line `serve` read reads as, with `readLine` reading a line's JSON text: a line longer
+than `lineCap` reads as no JSON, ending where it passed `lineCap`. -/
+@[expose]
+def Received.read (readLine : ByteArray → Except ExactJSON.ReadError Value) :
+    Received → Except ExactJSON.ReadError Value
+  | .text bytes => readLine (ByteArray.mk bytes.toArray)
+  | .overlong =>
+    .error { offset := lineCap, message := s!"the line is longer than {lineCap} bytes" }
+
+/-! ## How `serve` reads its lines, and what it reads and writes as JSON -/
+
+/-- How `serve` reads its lines and what it reads and writes as JSON: how it reads a method's call,
+the lines of its input, from what it holds of the line it is reading, a line and a call's request
+and input, the result it gives of what a request found and what it shows, and the records it gives
+of a listing's rows, which `ls --porcelain` prints. linger's is `Linger.App.Serve.json`. -/
 structure Json where
   /-- How `serve` reads a method's call (`Method.reader`). -/
   reader : FromValue Method
+  /-- What `serve` holds of the line it is reading (`Lines`). -/
+  L : Type
+  /-- What `serve` holds before it reads a byte (`{}`). -/
+  start : L
+  /-- What `serve` holds after it reads bytes, and the lines they end, in order (`Lines.feed`). -/
+  feed : L → List UInt8 → L × List Received
   /-- How `serve` reads a line's JSON text (`readLine`). -/
   readLine : ByteArray → Except ExactJSON.ReadError Value
   /-- How `serve` reads a call's request and its standard input, or why it refuses the call
@@ -846,6 +901,15 @@ structure Json where
   result : Api.Found → Shows → Value
   /-- The records `serve` gives of a listing's rows, which `ls --porcelain` prints (`records`). -/
   records : List (List (String × String)) → List Record
+
+/-- The lines `J` reads of chunks of a stream, from what it holds, `l`: what it holds after them,
+and the lines they end, in order. -/
+@[expose]
+def Json.run (J : Json) : J.L → List (List UInt8) → J.L × List Received
+  | l, [] => (l, [])
+  | l, chunk :: chunks =>
+    ((Json.run J (J.feed l chunk).1 chunks).1,
+      (J.feed l chunk).2 ++ (Json.run J (J.feed l chunk).1 chunks).2)
 
 /-! ## Lines as JSON-RPC 2.0
 
@@ -1483,6 +1547,22 @@ def alreadyInitialized : String := "already initialized"
 /-- Why `serve` refuses `session/input` whose `data` is no base64. -/
 @[expose]
 def notBase64 : String := "data is no base64"
+
+/-- Why `serve` refuses a call whose words its command line does not take. -/
+@[expose]
+def notTaken : String := "params its command line does not take"
+
+/-- **The request of a call**, as a command line reads its words, `parse`: the request `parse`
+reads from the words of the command line the call is (`Call.words`), with the standard input it
+gives (`Call.input`); for a call whose words the command line does not take, or whose `data` is no
+base64, why it is refused. -/
+@[expose]
+def Call.requestOf (parse : List String → Option Api.Request) (call : Call) :
+    Except String (Api.Request × List UInt8) :=
+  match parse call.words, call.input with
+  | some request, some bytes => .ok (request, bytes)
+  | some _, none => .error notBase64
+  | none, _ => .error notTaken
 
 /-- How a line holds its call: alone, as a request with this id or a notification (`none`), or not
 alone, in a batch (`none`). -/

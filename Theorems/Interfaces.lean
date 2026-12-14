@@ -269,7 +269,7 @@ theorem one_request_rejects_crossed :
   -- `session/detach x` would take `kill x`'s request
   have killed : App.Serve.Call.request? (.kill ⟨"x"⟩) = .ok (.kill "x", []) :=
     (App.Serve.Call.request?_iff _ _ _).mpr ⟨by decide, rfl⟩
-  have crossed := (h.1 (.detach ⟨"x"⟩) (.kill "x") []).mp killed
+  have crossed := (App.Serve.OneRequest.request?_iff h (.detach ⟨"x"⟩) (.kill "x") []).mp killed
   revert crossed
   decide
 
@@ -997,6 +997,21 @@ theorem one_request_rejects_padded :
       []
   simp +decide at written
 
+theorem one_request_rejects_whyless :
+    ¬App.Serve.OneRequest (App.Serve.Json.whyless App.Serve.json) App.cli App.Serve.impl
+        App.Serve.remote Target.impl Display.status := by
+  intro h
+  -- `session/send` with data that is no base64 would be refused with no reason
+  have refused :=
+    congrArg
+      (fun read : Except String (App.Api.Request × List UInt8) =>
+        match read with
+        | .error why => decide (why = "")
+        | .ok _ => false)
+      (congrFun h.1 (.send { data := "!", name := "x" }))
+  revert refused
+  decide
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := App.Serve.is_jsonrpc_holds
@@ -1050,7 +1065,7 @@ theorem serve_is_jsonrpc_rejects_dataless :
         (App.Serve.Machine.dataless App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a text that is no JSON gets the parse error with its data, where reading stopped and why
-  have := h.2.2.1 [] (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
+  have := h.2.2.2.1 [] (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
   simp only [App.Serve.Machine.dataless, App.Serve.impl, App.Serve.reach, List.foldl_nil] at this
   rw [App.Serve.respondIn_error] at this
   simp [App.Serve.dataless, ExactJSON.RPC.response, ExactJSON.RPC.Error.value,
@@ -1113,7 +1128,7 @@ theorem serve_is_jsonrpc_rejects_eager :
   intro h
   -- a fresh connection would answer `sessions/list` before its handshake
   have heard :=
-    h.2.2.2.2.1 [] (.received (.ok (App.Serve.request (.integer 1) "sessions/list" (.table #[]))))
+    h.2.2.2.2.2.1 [] (.received (.ok (App.Serve.request (.integer 1) "sessions/list" (.table #[]))))
   simp only [App.Serve.Machine.eager, App.Serve.impl, App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
   have negotiating :=
@@ -1128,7 +1143,7 @@ theorem serve_is_jsonrpc_rejects_chatty :
         (App.Serve.Machine.chatty App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a connection with no subscription open would notify when its writer is free
-  have heard := h.2.2.2.2.1 [] .writable
+  have heard := h.2.2.2.2.2.1 [] .writable
   simp only [App.Serve.Machine.chatty, App.Serve.impl, App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
   have :=
@@ -1241,7 +1256,7 @@ theorem serve_is_jsonrpc_rejects_handshakeless :
         App.cli := by
   intro h
   -- a connection that starts ready, as if leanvim had shaken hands, starts past its handshake
-  have heard := h.2.2.2.2.1 [] .writable
+  have heard := h.2.2.2.2.2.1 [] .writable
   unfold App.Serve.Negotiated at heard
   have first := heard.1
   simp only [App.Serve.Machine.handshakeless, App.Serve.impl] at first
@@ -1258,7 +1273,7 @@ theorem serve_is_jsonrpc_rejects_self_ready :
   intro h
   -- a fresh connection would be ready on its own welcome, before the client's `initialized`
   have heard :=
-    h.2.2.2.2.1 []
+    h.2.2.2.2.2.1 []
       (.received
         (.ok
           (App.Serve.request (.integer 1) "initialize"
@@ -1283,7 +1298,7 @@ theorem serve_is_jsonrpc_rejects_any_version :
   intro h
   -- a fresh connection would welcome a client in a version `serve` does not speak
   have heard :=
-    h.2.2.2.2.1 []
+    h.2.2.2.2.2.1 []
       (.received
         (.ok
           (App.Serve.request (.integer 1) "initialize"
@@ -1307,7 +1322,7 @@ theorem serve_is_jsonrpc_rejects_own_version :
   intro h
   -- a fresh connection would welcome a client asking for version 2 in version 1
   have heard :=
-    h.2.2.2.2.1 []
+    h.2.2.2.2.2.1 []
       (.received
         (.ok
           (App.Serve.request (.integer 1) "initialize"
@@ -1340,7 +1355,7 @@ theorem serve_is_jsonrpc_rejects_misasked :
   -- a writable attach's size would await its daemon under the attach's id, so nothing would
   -- answer its request
   have heard :=
-    h.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
+    h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
       (App.Serve.sizing (.integer 3) (.integer 2) 1 1)
   simp only [App.Serve.Machine.misasked, App.Serve.impl] at heard
   rw [App.Serve.reach_states (f := App.Serve.misasked App.Serve.step) (g := App.Serve.step) _
@@ -1372,7 +1387,8 @@ theorem serve_is_jsonrpc_rejects_types_always :
   intro h
   -- a read-only attach's keys would reach its session
   have heard :=
-    h.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) []])
+    h.2.2.2.2.2.1
+      (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) []])
       (App.Serve.typing (.integer 3) (.integer 2) "")
   simp only [App.Serve.Machine.typesAlways, App.Serve.impl] at heard
   rw [App.Serve.reach_states (f := App.Serve.typesAlways App.Serve.step) (g := App.Serve.step) _
@@ -1417,7 +1433,7 @@ theorem serve_is_jsonrpc_rejects_null_subscribe :
   intro h
   -- a `sessions/subscribe` notification, which has no id, would subscribe under id null
   have heard :=
-    h.2.2.2.2.1 App.Serve.cleanHandshake
+    h.2.2.2.2.2.1 App.Serve.cleanHandshake
       (.received (.ok (App.Serve.notification "sessions/subscribe" (.table #[]))))
   simp only [App.Serve.Machine.nullId, App.Serve.impl] at heard
   rw [reach_agree _ _ (nullId_handshake "sessions/subscribe" (by decide)),
@@ -1450,7 +1466,7 @@ theorem serve_is_jsonrpc_rejects_list_once :
         (App.Serve.Machine.listOnce App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a ready connection's `sessions/subscribe` would list the sessions once and open nothing
-  have heard := h.2.2.2.2.1 App.Serve.cleanHandshake App.Serve.subscribeLine
+  have heard := h.2.2.2.2.2.1 App.Serve.cleanHandshake App.Serve.subscribeLine
   simp only [App.Serve.Machine.listOnce, App.Serve.impl] at heard
   rw [reach_agree _ _ listOnce_handshake, App.Serve.reach_cleanHandshake] at heard
   unfold App.Serve.Negotiated at heard
@@ -1489,7 +1505,7 @@ theorem serve_is_jsonrpc_rejects_unclosed :
   intro h
   -- `sessions/unsubscribe` of the subscription to the sessions would be answered, it left open
   have heard :=
-    h.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
+    h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
       (.received
         (.ok
           (App.Serve.request (.integer 3) "sessions/unsubscribe"
@@ -1510,7 +1526,7 @@ theorem serve_is_jsonrpc_rejects_null_watch :
   intro h
   -- a `session/history` notification, which has no id, would open a watch under id null
   have heard :=
-    h.2.2.2.2.1 App.Serve.cleanHandshake
+    h.2.2.2.2.2.1 App.Serve.cleanHandshake
       (.received (.ok (App.Serve.notification "session/history" (.table #[("name", .string "a")]))))
   simp only [App.Serve.Machine.nullId, App.Serve.impl] at heard
   rw [reach_agree _ _ (nullId_handshake "session/history" (by decide)),
@@ -1555,7 +1571,7 @@ theorem serve_is_jsonrpc_rejects_kept :
   intro h
   -- `sessions/unsubscribe` of an attach would be answered with the attach left open
   have heard :=
-    h.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
+    h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
       (.received
         (.ok
           (App.Serve.request (.integer 3) "sessions/unsubscribe"
@@ -1576,7 +1592,7 @@ theorem serve_is_jsonrpc_rejects_off_build :
   intro h
   -- the welcome names the build the binary was built at, not the command line's other one
   have k :=
-    h.2.2.2.2.2.1 [] (.integer 1)
+    h.2.2.2.2.2.2.1 [] (.integer 1)
       { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
         protocolVersion := App.Serve.protocolVersion }
       App.Serve.init_phase (List.mem_singleton.mpr rfl) App.Serve.clientName_leanvim
@@ -1606,7 +1622,7 @@ theorem serve_is_jsonrpc_rejects_never_ready :
       App.Serve.init_phase]
     rw [step_leanvim]
   have k :=
-    h.2.2.2.2.2.2.1
+    h.2.2.2.2.2.2.2.1
       [.received
           (.ok
             (App.Serve.request (.integer 1) "initialize"
@@ -1641,7 +1657,7 @@ theorem serve_is_jsonrpc_rejects_unanswered :
     rw [reach_agree _ _ fun s ev mem => ?_, App.Serve.reach_cleanHandshake]
     simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
     rcases mem with rfl | rfl <;> rfl
-  have k := h.2.2.2.2.2.2.2 App.Serve.cleanHandshake
+  have k := h.2.2.2.2.2.2.2.2 App.Serve.cleanHandshake
   simp only [App.Serve.Machine.unanswered, App.Serve.impl] at k
   rw [reached] at k
   have k1 := k App.Serve.protocolVersion (.integer 2) .done {} rfl
@@ -1671,6 +1687,129 @@ theorem serve_is_jsonrpc_rejects_as_alone :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.asAlone App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
         App.cli := App.Serve.IsJsonRpc.rejects_asAlone
+
+/-- Bytes that are no newline end no line of `Received.linesAfter`. -/
+private theorem linesAfter_replicate {b : UInt8} (hb : b ≠ 10) (rest : List UInt8) :
+    ∀ (n : Nat) (held : List UInt8),
+      App.Serve.Received.linesAfter held (List.replicate n b ++ rest) =
+        App.Serve.Received.linesAfter (held ++ List.replicate n b) rest := by
+  intro n
+  induction n with
+  | zero =>
+    intro held; simp
+  | succ n ih =>
+    intro held
+    rw [List.replicate_succ, List.cons_append, App.Serve.Received.linesAfter, ite_eq_right hb, ih]
+    simp
+
+/-- Bytes that are no newline end no line of `Received.cut`. -/
+private theorem cut_replicate (as : List UInt8 → App.Serve.Received) {b : UInt8} (hb : b ≠ 10)
+    (rest : List UInt8) :
+    ∀ (n : Nat) (held : List UInt8),
+      App.Serve.Received.cut as held (List.replicate n b ++ rest) =
+        App.Serve.Received.cut as (held ++ List.replicate n b) rest := by
+  intro n
+  induction n with
+  | zero =>
+    intro held; simp
+  | succ n ih =>
+    intro held
+    rw [List.replicate_succ, List.cons_append, App.Serve.Received.cut, ite_eq_right hb, ih]
+    simp
+
+/-- Bytes that are no newline end no line of `Received.cutStuck`. -/
+private theorem cutStuck_replicate (over : Bool) {b : UInt8} (hb : b ≠ 10) (rest : List UInt8) :
+    ∀ (n : Nat) (held : List UInt8),
+      App.Serve.Received.cutStuck over held (List.replicate n b ++ rest) =
+        App.Serve.Received.cutStuck over (held ++ List.replicate n b) rest := by
+  intro n
+  induction n with
+  | zero =>
+    intro held; simp
+  | succ n ih =>
+    intro held
+    rw [List.replicate_succ, List.cons_append, App.Serve.Received.cutStuck, ite_eq_right hb, ih]
+    simp
+
+theorem serve_is_jsonrpc_rejects_unlined :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.unlined App.Serve.json) ExactJSON.Value.read App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a newline ends an empty line, which a reader of no line never reads
+  have lines : ([] : List App.Serve.Received) = [.text []] := h.2.2.1 [[10]]
+  simp at lines
+
+theorem serve_is_jsonrpc_rejects_hasty :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.hasty App.Serve.json) ExactJSON.Value.read App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- `1` and then a newline, in two chunks, are one line, not three
+  have lines : [App.Serve.Received.text [0x31], .text [], .text []] = [.text [0x31]] :=
+    h.2.2.1 [[0x31], [10]]
+  simp at lines
+
+theorem serve_is_jsonrpc_rejects_forgetful :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgetful App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- `1` and then a newline, in two chunks, are the line `1`, not an empty one
+  have lines : [App.Serve.Received.text []] = [.text [0x31]] := h.2.2.1 [[0x31], [10]]
+  simp at lines
+
+theorem serve_is_jsonrpc_rejects_with_newline :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.withNewline App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a newline ends an empty line, not a line of the newline
+  have lines : [App.Serve.Received.text [10]] = [.text []] := h.2.2.1 [[10]]
+  simp at lines
+
+theorem serve_is_jsonrpc_rejects_uncapped :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.uncapped App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a line of a byte more than `lineCap` is overlong, not its bytes
+  have lines := h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]
+  simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
+    List.append_nil] at lines
+  rw [linesAfter_replicate (by decide), List.nil_append] at lines
+  change
+    (App.Serve.Received.cut .text [] (List.replicate (App.Serve.lineCap + 1) 32 ++ [10])).2 ++ [] =
+      _ at lines
+  rw [cut_replicate _ (by decide), List.nil_append] at lines
+  simp [App.Serve.Received.cut, App.Serve.Received.linesAfter, App.Serve.Received.ofLine] at lines
+
+theorem serve_is_jsonrpc_rejects_cap_short :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.capShort App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a line of `lineCap` bytes is its bytes, not overlong
+  have lines := h.2.2.1 [List.replicate App.Serve.lineCap 32 ++ [10]]
+  simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
+    List.append_nil] at lines
+  rw [linesAfter_replicate (by decide), List.nil_append] at lines
+  change
+    (App.Serve.Received.cut _ [] (List.replicate App.Serve.lineCap 32 ++ [10])).2 ++ [] = _ at lines
+  rw [cut_replicate _ (by decide), List.nil_append] at lines
+  simp [App.Serve.Received.cut, App.Serve.Received.linesAfter, App.Serve.Received.ofLine] at lines
+
+theorem serve_is_jsonrpc_rejects_stuck_over :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.stuckOver App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- after an overlong line, an empty line is empty, not overlong
+  have lines := h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10, 10]]
+  simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
+    List.append_nil] at lines
+  rw [linesAfter_replicate (by decide), List.nil_append] at lines
+  change
+    (App.Serve.Received.cutStuck false []
+            (List.replicate (App.Serve.lineCap + 1) 32 ++ [10, 10])).2 ++
+        [] =
+      _ at lines
+  rw [cutStuck_replicate _ (by decide), List.nil_append] at lines
+  simp [App.Serve.Received.cutStuck, App.Serve.Received.linesAfter,
+    App.Serve.Received.ofLine] at lines
 
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli

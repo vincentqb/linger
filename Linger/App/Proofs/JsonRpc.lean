@@ -50,7 +50,7 @@ theorem IsJsonRpc.serve_refuses_unread (h : IsJsonRpc J valueRead M versionNumbe
     (evs : List Event) (read : Except ExactJSON.ReadError Value) (none : Calls J.reader read = []) :
     M.step (reach M.init M.step evs) (.received read) =
       (reach M.init M.step evs, (respondIn J.reader read []).toList.map Effect.respond) :=
-  h.2.2.1 evs read none
+  h.2.2.2.1 evs read none
 
 /-- **`serve_responds`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
 at every state it holds, a line that opens no subscription and hands no control on to await its
@@ -80,7 +80,7 @@ theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (
           answers ∧
         Responses M.step (reach M.init M.step evs) read results order =
           (respondIn J.reader read answers).toList := by
-  obtain ⟨asked, same⟩ := h.2.2.2.1 evs read results order asks forwards answering
+  obtain ⟨asked, same⟩ := h.2.2.2.2.1 evs read results order asks forwards answering
   refine ⟨_, ?_, ?_, same⟩
   · rw [Line.answers_length, Line.slots_length]
   · refine Line.answers_sublist _ _ _ _ ?_
@@ -93,7 +93,7 @@ open. -/
 theorem IsJsonRpc.serve_negotiated (h : IsJsonRpc J valueRead M versionNumber C) (evs : List Event)
     (ev : Event) :
     Negotiated J.reader M.init M.phase M.subscription M.watching M.step (reach M.init M.step evs)
-      ev := h.2.2.2.2.1 evs ev
+      ev := h.2.2.2.2.2.1 evs ev
 
 /-- **`version_one_source`, which `cli_one_meaning` and `serve_is_jsonrpc` replaced**: of any
 command line that means one thing and any connection that speaks JSON-RPC with the same version and
@@ -111,7 +111,7 @@ theorem IsJsonRpc.version_one_source (meaning : CliOneMeaning C T versionNumber)
         [.respond
             (ExactJSON.RPC.response id
               (.ok (welcome asked.protocolVersion versionNumber C.build)))] :=
-  ⟨meaning.versionLine_eq, h.2.2.2.2.2.1 evs id asked fresh spoken named⟩
+  ⟨meaning.versionLine_eq, h.2.2.2.2.2.2.1 evs id asked fresh spoken named⟩
 
 end Linger.App.Serve
 
@@ -124,8 +124,8 @@ theorem is_jsonrpc_holds :
     IsJsonRpc json ExactJSON.Value.read impl Terminal.Mediation.versionNumber cli := by
   rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
-    ⟨Method.reader_lawful, funext readLine_eq, fun _ => refuses_unread _, fun _ => responds_line _,
-      fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _, fun _ =>
-      step_initialized _, fun _ => step_answered_stream _⟩
+    ⟨Method.reader_lawful, readLine_eq, json_lines, fun _ => refuses_unread _, fun _ =>
+      responds_line _, fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _,
+      fun _ => step_initialized _, fun _ => step_answered_stream _⟩
 
 end Linger.App.Serve

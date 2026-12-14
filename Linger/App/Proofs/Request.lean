@@ -33,6 +33,16 @@ open ExactJSON (Value FromValue)
 variable {W : Session.Wire.Codec} {J : Json} {C : Cli} {M : Machine W} {R : RemoteClient}
   {T : Linger.Target.Targets} {S : Linger.Display.Statuses}
 
+/-- Of any parts that name one request, a call reads as the request its words parse as, with its
+input, exactly when it carries that input. -/
+theorem OneRequest.request?_iff (h : OneRequest J C M R T S) (c : Call) (request : Api.Request)
+    (bytes : List UInt8) :
+    J.request? c = .ok (request, bytes) ↔
+      C.parse c.words = some request ∧ c.input = some bytes := by
+  rw [h.1]
+  unfold Call.requestOf
+  split <;> simp_all
+
 /-- **`serve_renders_api`, which `one_request` replaced**: of any parts that name one request, a
 call reads as the request its words parse as, with its input, exactly when it carries that input,
 its method names the request's operation, and a result says the answer's name and code and what
@@ -46,7 +56,7 @@ theorem OneRequest.serve_renders_api (h : OneRequest J C M R T S) (c : Call) (re
         Result.json
           { toShows := shows, answer := answerName (C.answer f),
             code := (C.code (C.answer f)).toNat } :=
-  ⟨h.1 c request bytes, h.2.1 c request bytes, h.2.2.1 f shows⟩
+  ⟨h.request?_iff c request bytes, h.2.1 c request bytes, h.2.2.1 f shows⟩
 
 /-- **`serve_performs_as_client`, which `one_request` replaced**: of any parts that name one
 request, at every state a connection holds, it performs each request as its client, whose name
@@ -241,7 +251,7 @@ theorem one_request_holds :
     remote_sendUncounted, remote_keysUncounted, remote_handshake, remote_request, remote_lines,
     remote_up, remote_noted, remote_forwarded, remote_leave, remote_tabling, remote_keys, written]
   exact
-    ⟨Call.request?_iff, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
+    ⟨Call.request?_eq, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
       ⟨performs_client _ ev, client_after _ ev,
         fun v id params capabilities clientInfo version fresh happened asked read dirty => by
         subst happened

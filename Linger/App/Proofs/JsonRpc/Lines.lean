@@ -58,7 +58,7 @@ theorem IsJsonRpc.rejects_response {W : Session.Wire.Codec} {J : Json}
               [])).toList) :
     ¬IsJsonRpc J valueRead M versionNumber C := by
   intro h
-  have k := h.2.2.2.1 evs
+  have k := h.2.2.2.2.1 evs
   rw [reached] at k
   obtain ⟨-, same⟩ :=
     k read (fun _ => (.done, {})) []
