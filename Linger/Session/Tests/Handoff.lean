@@ -6,9 +6,11 @@ import all Linger.Session.CoreCode.Handoff
 import all Terminal.CoreCode.Vt
 import all Linger.Session.CoreCode.Wire
 import Linger.Session.Tests.Reads
+import Linger.Session.Tests.Checkpoint
 meta import Linger.Session.CoreCode
 meta import Linger.Session.CoreCode.Handoff
 meta import Linger.Session.Tests.Reads
+meta import Linger.Session.Tests.Checkpoint
 
 /-! # What a new image takes from a handoff
 
@@ -177,14 +179,14 @@ def build257 : List UInt8 :=
 
 /-- This build takes the handoff build 257 wrote and writes it back as a build of format 5 did, its
 connections' records ending at offsets 1051 and 1061, byte for byte but three: the handoff's
-version byte, at offset 4, and that of the checkpoint it holds, at offset 11, which it writes 6, and
-the flag that said connection 18's last read had a request answered, at offset 1048, which it writes
-0: this build answers every request, and reads the flag as nothing. -/
+version byte, at offset 4, which it writes 7, that of the checkpoint it holds, at offset 11, which
+it writes 6, and the flag that said connection 18's last read had a request answered, at offset
+1048, which it writes 0: this build answers every request, and reads the flag as nothing. -/
 example :
     ((Handoff.load build257).map fun r =>
         ((asFormat5 build257 [1051, 1061]).length, (Handoff.encode r.1 r.2).length,
           diffs (asFormat5 build257 [1051, 1061]) (Handoff.encode r.1 r.2))) =
-      some (1217, 1217, [(4, 5, 6), (11, 5, 6), (1048, 1, 0)]) := by
+      some (1217, 1217, [(4, 5, 7), (11, 5, 6), (1048, 1, 0)]) := by
   native_decide
 
 /-- It takes the connections build 257 handed over: connection 18 attached and writable at 80 by
@@ -245,13 +247,13 @@ def build321 : List UInt8 :=
 
 /-- This build takes the handoff build 321 wrote for its own build and writes it back as a build of
 format 5 did, its connections' records ending at offsets 1493 and 1503, byte for byte but the
-handoff's version byte, at offset 4, and that of the checkpoint it holds, at offset 11, which it
-writes 6. -/
+handoff's version byte, at offset 4, which it writes 7, and that of the checkpoint it holds, at
+offset 11, which it writes 6. -/
 example :
     ((Handoff.load build321).map fun r =>
         ((asFormat5 build321 [1493, 1503]).length, (Handoff.encode r.1 r.2).length,
           diffs (asFormat5 build321 [1493, 1503]) (Handoff.encode r.1 r.2))) =
-      some (1659, 1659, [(4, 5, 6), (11, 5, 6)]) := by
+      some (1659, 1659, [(4, 5, 7), (11, 5, 6)]) := by
   native_decide
 
 /-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by
@@ -266,6 +268,17 @@ example :
       true := by
   native_decide
 
+/-- A handoff holds its terminal as a checkpoint's record (`Handoff.wTerminal`), so one a writer
+before the C1 controls were ignored wrote loads fitted, as a checkpoint does: the record of
+`Linger.Session.Checkpoint.Tests.legacyCells`, whose cells U+0085 and a narrow U+200E the
+emulator no longer holds, loads as blanks, REP's character as recorded. -/
+example :
+    ((Handoff.rTerminal (Handoff.wBytes Checkpoint.Tests.legacyCells ++ [0xAA])).map fun r =>
+        (r.1.grid == #[Terminal.Vt.blankRow 4 {}] && r.1.last == some '\u200E' && r.1.cursor.x == 2,
+          r.2)) =
+      some (true, [0xAA]) := by
+  native_decide
+
 /-- More fields than `maxFields` are refused. -/
 example :
     refused { attached with fields := (List.range (maxFields + 1)).map fun i => (toString i, "") } =
@@ -275,6 +288,15 @@ example :
 /-- A scanner past its cap is refused. -/
 example :
     refused { attached with scan := .csi (List.replicate (Mediation.csiCap + 1) 0x30) } = true := by
+  native_decide
+
+/-- A passed string a handoff of format 6 holds, kind 9 and its held ESC, reads as one that is no
+SOS and owes no bell, as format 6 told none; format 7 writes it as kind 11, which reads back. -/
+example :
+    (Handoff.rScan [9, 1, 0xAA] == some (.strPass false true false, [0xAA]) &&
+        Handoff.rScan (Handoff.wScan (.strPass true false true) ++ [0xAA]) ==
+          some (.strPass true false true, [0xAA])) =
+      true := by
   native_decide
 
 end Linger.Session.Tests.Handoff

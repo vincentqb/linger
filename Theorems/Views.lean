@@ -1195,7 +1195,7 @@ theorem listing_exact_rejects_overflow :
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   intro h
   have := (h.2.2.2.1 (some 0) {} []).2 0 rfl
-  exact absurd this (by decide)
+  exact absurd this (by decide +kernel)
 
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status

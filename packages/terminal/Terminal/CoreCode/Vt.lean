@@ -41,62 +41,30 @@ namespace Terminal.Vt
 private def Cell.erased (p : Pen) : Cell :=
   { base := ' ', marks := [], width := 1, pen := { bg := p.bg } }
 
-/-! ## Character width (minimal wcwidth)
+/-! ## Character width
 
-Three classes: combining/zero-width (0), East-Asian wide + emoji (2),
-everything else (1). Ranges cover what real TUI apps emit; a wrong
-width here mis-aligns a restore but can never crash anything (totality
-does not depend on this table). -/
+The columns a character takes are the spec's, xterm 414's tables (`Ref.width`): none for a
+combining mark or a format character, two for an East Asian wide or fullwidth one, and one for
+any other. A wrong width mis-aligns a restore but can never crash anything: totality does not
+depend on the table. -/
 
-/-- Is the codepoint zero-width: a combining mark, variation selector, ZWSP, ZWNJ, ZWJ or BOM? -/
-private def isZeroWidth (c : Nat) : Bool :=
-  (0x0300 ≤ c && c ≤ 0x036F) || -- combining diacritics
-    (0x1AB0 ≤ c && c ≤ 0x1AFF) ||
-    (0x20D0 ≤ c && c ≤ 0x20FF) ||
-    (0xFE00 ≤ c && c ≤ 0xFE0F) || -- variation selectors
-    (0xFE20 ≤ c && c ≤ 0xFE2F) ||
-    c == 0x200B ||
-    c == 0x200C ||
-    c == 0x200D ||
-    c == 0xFEFF
+/-- Is the codepoint a format character (`Ref.formatting`), such as ZWJ, U+200E or the BOM, which
+xterm ignores, so that after one REP has nothing to repeat, though linger attaches it as a mark? -/
+private def isFormatter (c : Nat) : Bool := Ref.inRanges Ref.formatting c
 
-/-- Is the codepoint one of the zero-width format characters, ZWSP, ZWNJ, ZWJ or BOM, which xterm
-ignores, so that after one REP has nothing to repeat, though linger attaches it as a mark? -/
-private def isFormatter (c : Nat) : Bool := c == 0x200B || c == 0x200C || c == 0x200D || c == 0xFEFF
+/-- Columns a glyph occupies: the spec's `Ref.width`. -/
+def charWidth (c : Char) : Nat := Ref.width c
 
-/-- Is the codepoint East Asian wide or an emoji, occupying two columns? -/
-private def isWide (c : Nat) : Bool :=
-  (0x1100 ≤ c && c ≤ 0x115F) || -- Hangul Jamo leads
-    (0x2E80 ≤ c && c ≤ 0x303E) || -- CJK radicals … punctuation
-    (0x3041 ≤ c && c ≤ 0x33FF) || -- kana, CJK misc
-    (0x3400 ≤ c && c ≤ 0x4DBF) ||
-    (0x4E00 ≤ c && c ≤ 0x9FFF) || -- CJK unified
-    (0xA000 ≤ c && c ≤ 0xA4CF) ||
-    (0xAC00 ≤ c && c ≤ 0xD7A3) || -- Hangul syllables
-    (0xF900 ≤ c && c ≤ 0xFAFF) ||
-    (0xFE30 ≤ c && c ≤ 0xFE4F) ||
-    (0xFF00 ≤ c && c ≤ 0xFF60) || -- fullwidth forms
-    (0xFFE0 ≤ c && c ≤ 0xFFE6) ||
-    (0x1F300 ≤ c && c ≤ 0x1F64F) || -- emoji
-    (0x1F900 ≤ c && c ≤ 0x1F9FF) ||
-    (0x20000 ≤ c && c ≤ 0x2FFFD) ||
-    (0x30000 ≤ c && c ≤ 0x3FFFD)
-
-/-- Columns a glyph occupies: 0 if zero-width, 2 if wide, otherwise 1. -/
-def charWidth (c : Char) : Nat := if isZeroWidth c.toNat then 0 else if isWide c.toNat then 2 else 1
-
-/-- The codepoint a cell is allowed to store: a C0 control or DEL becomes
-U+FFFD.
+/-- The codepoint a cell is allowed to store: a C0 or C1 control or DEL becomes U+FFFD
+(`Render.scrub`).
 
 A cell holding a control codepoint cannot be repainted — `Render.safeChar`
 substitutes U+FFFD on emit, so the replayed screen would differ from the live
-one — and such a codepoint is reachable: an overlong UTF-8 sequence decodes to
-a C0 or, as `0xC1 0xBF`, to DEL. Substituting **on store** is what
-makes every stored cell repaintable, so `Renderable` is an invariant rather
-than a hypothesis (the same move as `Vt.printPut`'s blank for a wide glyph with no room
-for its shadow). `Render.safeChar` stays as the emit-side guard, which still has work to
-do for a decoded checkpoint. -/
-def printableChar (c : Char) : Char := if c.toNat < 0x20 || c.toNat == 0x7F then '\uFFFD' else c
+one. Substituting **on store** is what makes every stored cell repaintable, so `Renderable` is an
+invariant rather than a hypothesis (the same move as `Vt.printPut`'s blank for a wide glyph with
+no room for its shadow). `Render.safeChar` stays as the emit-side guard, which still has work to
+do for the scrollback of a decoded checkpoint. -/
+def printableChar (c : Char) : Char := Render.scrub c
 
 /-! ## Rows and the scrollback ring -/
 
@@ -296,7 +264,8 @@ structure CsiState where
   ignore : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
-/-- Parser state between bytes: ground, ESC, an ESC intermediate, CSI, OSC or a skipped string. -/
+/-- Parser state between bytes: ground, ESC, an ESC intermediate, CSI, OSC, a skipped string, or a
+C1 byte inside one of them. -/
 inductive PState where
   /-- Between sequences: printing, C0 controls and UTF-8 assembly. -/
   | ground
@@ -309,8 +278,13 @@ inductive PState where
   /-- Collecting an OSC payload of at most 2048 bytes until BEL or ST; `esc` marks a
   preceding ESC. -/
   | osc (acc : Array UInt8) (esc : Bool)
-  /-- Skipping a DCS, SOS, PM or APC string until ST; `esc` marks a preceding ESC. -/
-  | str (esc : Bool)
+  /-- Skipping a DCS, SOS, PM or APC string until ST; `sos` marks SOS, whose content is data, a
+  BEL among it, and `esc` a preceding ESC. -/
+  | str (sos : Bool) (esc : Bool)
+  /-- After a C1 byte, 80 to 9F, inside the sequence `inner`, held for the byte after it: a byte
+  from 21 to 7F continues `inner`, which ignores the C1 byte, as xterm's decoder passes it there
+  within one read and ignores it in UTF-8 mode, and any other drops the sequence. -/
+  | c1 (inner : PState)
   deriving Repr, DecidableEq, Inhabited
 
 /-! ## The screen -/
@@ -619,13 +593,14 @@ the same interpreter (`load` of a filled checkpoint, without the second stage an
 i.e. inside the noise, and the 1000×1000 figure is the *parse* being slow, not the
 validation. Loads happen once per resume. -/
 
-/-- A codepoint a repaint reproduces as itself: not a C0 control, not DEL. The `Bool`
+/-- A codepoint a repaint reproduces as itself: not a C0 or C1 control, not DEL. The `Bool`
 half of `Emittable` (`decodedCharOk_iff`).
 
 Written as the comparison rather than as `printableChar c == c` on purpose: the two are
 equivalent today, and spelling it out means an edit to `printableChar` cannot silently
 move what the door accepts. Same reasoning as `Emittable`'s own docstring. -/
-private def Vt.decodedCharOk (c : Char) : Bool := 0x20 ≤ c.toNat && c.toNat != 0x7F
+private def Vt.decodedCharOk (c : Char) : Bool :=
+  0x20 ≤ c.toNat && c.toNat != 0x7F && !(0x80 ≤ c.toNat && c.toNat < 0xA0)
 
 /-- A cell a repaint reproduces: an emittable base of exactly the width it claims, and at
 most eight zero-width emittable marks. The `Bool` half of `CellOk` (`decodedCellOk_iff`).
@@ -679,9 +654,27 @@ private def Vt.decodedRenderable (cols rows : Nat) (grid : Array Row) (tabs : Ar
     | none => true
     | some (g, _) => Vt.decodedGridOk cols rows g)
 
-/-- The decoder's door itself: `Good`'s decidable content **and** `Renderable`'s, then the
-record. Three of `Good`'s clauses need no check because this constructor *fixes*
-the fields they are about — `pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0`
+/-- A cell as this emulator holds one: a base that is not printable (`Render.Printable`), or whose
+width is not the table's, a blank of its pen, and of its marks the printable ones of no width. A
+shadow, of width 0, keeps its base, which `Row.mend` then settles. -/
+private def Cell.fit (c : Cell) : Cell :=
+  if c.width == 0 || (decide (Render.Printable c.base) && charWidth c.base == c.width) then
+    { c with marks := c.marks.filter fun m => decide (Render.Printable m) && charWidth m == 0 }
+  else { base := ' ', marks := [], width := 1, pen := c.pen }
+
+/-- A row as this emulator holds one: each cell fitted (`Cell.fit`), then the row mended. -/
+private def Row.fit (r : Row) : Row := Row.mend (r.map Cell.fit)
+
+/-- The state with the cells of its screen and of the stashed screen as this emulator holds them
+(`Row.fit`): what a record an emulator with other widths wrote, or one that stored a C1 control,
+loads as. The scrollback is kept as it is, as the door keeps it. -/
+def Vt.fit (v : Vt) : Vt :=
+  { v with
+    grid := v.grid.map Row.fit, altGrid := v.altGrid.map fun p => (p.1.map Row.fit, p.2) }
+
+/-- The decoder's door itself: the grids fitted (`Vt.fit`), then `Good`'s decidable content **and**
+`Renderable`'s, then the record. Three of `Good`'s clauses need no check because this constructor
+*fixes* the fields they are about — `pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0`
 forces `u8Le`. Parser state is deliberately not persisted (`Checkpoint.wVt`), so there is
 nothing on disk to validate.
 
@@ -693,6 +686,8 @@ private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) 
     (modes : Modes) (top bot : Nat) (tabs : Array Bool) (sb : Ring)
     (altGrid : Option (Array Row × Saved)) (saved : Saved) (title : String)
     (g0Line g1Line shiftOut bell : Bool) (last : Option Char) : Option Vt :=
+  let grid := grid.map Row.fit
+  let altGrid := altGrid.map fun p => (p.1.map Row.fit, p.2)
   if
       Vt.decodedOk cols rows cursor modes.origin top bot sb altGrid saved &&
         Vt.decodedRenderable cols rows grid tabs altGrid then
@@ -1398,7 +1393,8 @@ private def Vt.oscFinish (v : Vt) (acc : Array UInt8) : Vt :=
     | none => v
   | _ => v
 
-/-- Handle a C0 control byte (valid in most parser states). -/
+/-- Handle a C0 control byte (valid in most parser states). SUB prints `␦` (U+2426), as xterm
+draws it, which REP then does not repeat (`Vt.settle`). -/
 private def Vt.ctl (v : Vt) (b : UInt8) : Vt :=
   match b with
   | 0x07 => { v with bell := true }
@@ -1408,15 +1404,31 @@ private def Vt.ctl (v : Vt) (b : UInt8) : Vt :=
   | 0x0D => v.carriageReturn
   | 0x0E => { v with shiftOut := true }
   | 0x0F => { v with shiftOut := false }
+  | 0x1A => v.print '\u2426'
   | _ => v
 
-/-- One decoded codepoint reaches the screen. `Char.ofNat` is total;
+/-- CAN and SUB cancel the sequence or string in progress, as ECMA-48 defines them and xterm and
+DEC's parser read them: back in ground, where SUB then prints `␦` (`Vt.ctl`). -/
+private def Vt.cancel (v : Vt) (b : UInt8) : Vt := Vt.ctl { v with pstate := .ground } b
+
+/-- A byte from 0x80 that a sequence `p` meets and does not fold (`fold`): a C1 byte, 80 to 9F,
+which waits for the byte after it (`PState.c1`), or FF, which drops the sequence, as xterm's
+decoder reads U+FFFD there. -/
+private def Vt.high (v : Vt) (p : PState) (b : UInt8) : Vt :=
+  { v with pstate := if b < 0xA0 then .c1 p else .ground }
+
+/-- One decoded codepoint reaches the screen: a C1 control, U+0080 to U+009F, is ignored, as
+xterm ignores one in UTF-8 mode, and any other prints. `Char.ofNat` is total;
 invalid codepoints (surrogates, > U+10FFFF) print as U+FFFD. -/
 private def Vt.acceptChar (v : Vt) (n : Nat) : Vt :=
-  if n.isValidChar then v.print (Char.ofNat n) else v.print '\uFFFD'
+  if 0x80 ≤ n ∧ n < 0xA0 then v
+  else if n.isValidChar then v.print (Char.ofNat n) else v.print '\uFFFD'
 
 /-- Ground state: printables, C0, ESC, and UTF-8 assembly. DEL is ignored, as after
-ESC, after an intermediate and inside CSI. -/
+ESC, after an intermediate and inside CSI. A byte that continues the character the decoder holds
+reaches here only when it fits (`Vt.abortUtf8` ends one it does not); a byte that begins no
+character, from 80 to C1 or from F5, prints U+FFFD, one for each such byte, as Unicode §3.9 has a
+decoder replace a maximal subpart. -/
 private def Vt.stepGround (v : Vt) (b : UInt8) : Vt :=
   if b == 0x1B then { v with pstate := .esc }
   else
@@ -1426,84 +1438,97 @@ private def Vt.stepGround (v : Vt) (b : UInt8) : Vt :=
       else
         if b < 0x80 then v.acceptChar b.toNat
         else
-          if b < 0xC0 then
-            -- continuation byte
-            if v.u8need == 0 then v -- orphan: drop
-            else
-              -- the clamp keeps the accumulator's bound trivial; valid sequences never reach it
-              let acc := min (v.u8acc * 64 + (b.toNat - 0x80)) 2097151
-              if v.u8need == 1 then
-                Vt.acceptChar
-                  { v with
-                    u8need := 0, u8acc := 0 }
-                  acc
-              else
+          if v.u8need != 0 then
+            -- the clamp keeps the accumulator's bound trivial; valid sequences never reach it
+            let acc := min (v.u8acc * 64 + (b.toNat - 0x80)) 2097151
+            if v.u8need == 1 then
+              Vt.acceptChar
                 { v with
-                  u8need := v.u8need - 1, u8acc := acc }
-          else
-            if b < 0xE0 then
+                  u8need := 0, u8acc := 0 }
+                acc
+            else
               { v with
-                u8need := 1, u8acc := b.toNat - 0xC0 }
+                u8need := v.u8need - 1, u8acc := acc }
+          else
+            if b < 0xC2 then v.print '\uFFFD'
             else
-              if b < 0xF0 then
+              if b < 0xE0 then
                 { v with
-                  u8need := 2, u8acc := b.toNat - 0xE0 }
+                  u8need := 1, u8acc := b.toNat - 0xC0 }
               else
-                if b < 0xF8 then
+                if b < 0xF0 then
                   { v with
-                    u8need := 3, u8acc := b.toNat - 0xF0 }
-                else v
+                    u8need := 2, u8acc := b.toNat - 0xE0 }
+                else
+                  if b < 0xF5 then
+                    { v with
+                      u8need := 3, u8acc := b.toNat - 0xF0 }
+                  else v.print '\uFFFD'
 
-/-- After ESC. -/
+/-- After ESC, reading the byte folded (`fold`): CAN and SUB cancel it, a C1 byte or FF meets
+`Vt.high`, and a C0 control executes with the ESC still pending, as DEC's parser and xterm read
+it. -/
 private def Vt.stepEsc (v : Vt) (b : UInt8) : Vt :=
-  match b with
-  | 0x5B => { v with pstate := .csi {} } -- [
-  | 0x5D => { v with pstate := .osc #[] false } -- ]
-  | 0x50 | 0x58 | 0x5E | 0x5F => { v with pstate := .str false } -- P X ^ _
-  | 0x37 => { v.saveCursor with pstate := .ground } -- 7 DECSC
-  | 0x38 => { v.restoreCursor with pstate := .ground } -- 8 DECRC
-  | 0x44 => { v.lineFeed with pstate := .ground } -- D IND
-  | 0x45 => { (v.carriageReturn).lineFeed with pstate := .ground } -- E NEL
-  | 0x48 =>
-    { v with
-      tabs := v.tabs.setIfInBounds v.cursor.x true, -- H HTS
-      pstate := .ground }
-  | 0x4D => { v.reverseIndex with pstate := .ground } -- M RI
-  | 0x63 => -- c RIS: resets the terminal and erases its history, as xterm's does; keeps the title
-    { Vt.init v.cols v.rows with
-      title := v.title, bell := v.bell }
-  | 0x6C => -- l HP memory lock: the rows above the cursor leave the region, as in xterm
-    { v with
-      top := if v.cursor.y < v.bot then v.cursor.y else v.top, pstate := .ground }
-  | 0x6D =>
-    { v with
-      top := 0, pstate := .ground } -- m HP memory unlock
-  | 0x3D =>
-    { v with
-      modes := { v.modes with appKeypad := true }, pstate := .ground }
-  | 0x3E =>
-    { v with
-      modes := { v.modes with appKeypad := false }, pstate := .ground }
-  | 0x1B | 0x7F => v -- ESC ESC and DEL: stay
-  | _ =>
-    if b ≥ 0x20 && b ≤ 0x2F then { v with pstate := .escInter b }
-    else if b ≥ 0x30 && b ≤ 0x7E then { v with pstate := .ground } else v
-
-/-- Consume ESC intermediates until a final byte. Only single '(' / ')'
-designations are interpreted; a second intermediate marks the sequence unsupported
-without accumulating bytes. DEL and other nonfinal bytes keep it pending. -/
-private def Vt.stepEscInter (v : Vt) (i b : UInt8) : Vt :=
-  if b ≥ 0x30 && b ≤ 0x7E then
-    let v := { v with pstate := .ground }
-    if i == 0x28 then { v with g0Line := b == 0x30 } -- ESC ( 0 / B
-    else
-      if i == 0x29 then { v with g1Line := b == 0x30 } -- ESC ) 0 / B
-      else v
+  let b := fold b
+  if b == 0x18 || b == 0x1A then v.cancel b
   else
-    if b == 0x1B then { v with pstate := .esc }
+    if 0x80 ≤ b then v.high .esc b
     else
-      if b ≥ 0x20 && b ≤ 0x2F then { v with pstate := .escInter 0 }
-      else { v with pstate := .escInter i }
+      match b with
+      | 0x5B => { v with pstate := .csi {} } -- [
+      | 0x5D => { v with pstate := .osc #[] false } -- ]
+      | 0x50 | 0x5E | 0x5F => { v with pstate := .str false false } -- P ^ _
+      | 0x58 => { v with pstate := .str true false } -- X SOS
+      | 0x37 => { v.saveCursor with pstate := .ground } -- 7 DECSC
+      | 0x38 => { v.restoreCursor with pstate := .ground } -- 8 DECRC
+      | 0x44 => { v.lineFeed with pstate := .ground } -- D IND
+      | 0x45 => { (v.carriageReturn).lineFeed with pstate := .ground } -- E NEL
+      | 0x48 =>
+        { v with
+          tabs := v.tabs.setIfInBounds v.cursor.x true, -- H HTS
+          pstate := .ground }
+      | 0x4D => { v.reverseIndex with pstate := .ground } -- M RI
+      | 0x63 => -- c RIS: resets the terminal and erases its history, as xterm does; keeps the title
+        { Vt.init v.cols v.rows with
+          title := v.title, bell := v.bell }
+      | 0x6C => -- l HP memory lock: the rows above the cursor leave the region, as in xterm
+        { v with
+          top := if v.cursor.y < v.bot then v.cursor.y else v.top, pstate := .ground }
+      | 0x6D =>
+        { v with
+          top := 0, pstate := .ground } -- m HP memory unlock
+      | 0x3D =>
+        { v with
+          modes := { v.modes with appKeypad := true }, pstate := .ground }
+      | 0x3E =>
+        { v with
+          modes := { v.modes with appKeypad := false }, pstate := .ground }
+      | 0x1B | 0x7F => v -- ESC ESC and DEL: stay
+      | _ =>
+        if b ≥ 0x20 && b ≤ 0x2F then { v with pstate := .escInter b }
+        else if b ≥ 0x30 && b ≤ 0x7E then { v with pstate := .ground } else v.ctl b
+
+/-- Consume ESC intermediates until a final byte, reading each byte folded (`fold`). Only single
+'(' / ')' designations are interpreted; a second intermediate marks the sequence unsupported
+without accumulating bytes. CAN and SUB cancel it, a C1 byte or FF meets `Vt.high`, a C0 control
+executes with the sequence pending, and DEL keeps it pending. -/
+private def Vt.stepEscInter (v : Vt) (i b : UInt8) : Vt :=
+  let b := fold b
+  if b == 0x18 || b == 0x1A then v.cancel b
+  else
+    if 0x80 ≤ b then v.high (.escInter i) b
+    else
+      if b ≥ 0x30 && b ≤ 0x7E then
+        let v := { v with pstate := .ground }
+        if i == 0x28 then { v with g0Line := b == 0x30 } -- ESC ( 0 / B
+        else
+          if i == 0x29 then { v with g1Line := b == 0x30 } -- ESC ) 0 / B
+          else v
+      else
+        if b == 0x1B then { v with pstate := .esc }
+        else
+          if b ≥ 0x20 && b ≤ 0x2F then { v with pstate := .escInter 0 }
+          else if b < 0x20 then v.ctl b else { v with pstate := .escInter i }
 
 /-- A sequence's first parameter, as `csiFinish` would close it at its final byte: the first
 closed parameter, or else the one being read, or 0 when there is none. -/
@@ -1560,61 +1585,125 @@ private def Vt.csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
       modes := { v.modes with cursorShape := s.shape final v.modes.cursorShape } }
   if s.softResets final then w.softReset else w
 
-/-- Inside CSI. -/
+/-- Inside CSI, reading each byte folded (`fold`): CAN and SUB cancel it, and a C1 byte or FF
+meets `Vt.high`. -/
 private def Vt.stepCsi (v : Vt) (s : CsiState) (b : UInt8) : Vt :=
-  if b ≥ 0x30 && b ≤ 0x39 then
-    { v with
-      pstate :=
-        .csi
-          { s with
-            cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true } }
+  let b := fold b
+  if b == 0x18 || b == 0x1A then v.cancel b
   else
-    if b == 0x3B then { v with pstate := .csi (csiPush s false) }
+    if 0x80 ≤ b then v.high (.csi s) b
     else
-      if b == 0x3A then { v with pstate := .csi (csiPush s true) }
+      if b ≥ 0x30 && b ≤ 0x39 then
+        { v with
+          pstate :=
+            .csi
+              { s with
+                cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true } }
       else
-        if b ≥ 0x3C && b ≤ 0x3F then { v with pstate := .csi (s.mark b) }
+        if b == 0x3B then { v with pstate := .csi (csiPush s false) }
         else
-          if b ≥ 0x20 && b ≤ 0x2F then { v with pstate := .csi (s.withInter b) }
+          if b == 0x3A then { v with pstate := .csi (csiPush s true) }
           else
-            if b ≥ 0x40 && b ≤ 0x7E then if s.inter != 0 then v.csiInterEnd s b else v.csiFinish s b
+            if b ≥ 0x3C && b ≤ 0x3F then { v with pstate := .csi (s.mark b) }
             else
-              if b == 0x1B then { v with pstate := .esc }
+              if b ≥ 0x20 && b ≤ 0x2F then { v with pstate := .csi (s.withInter b) }
               else
-                if b == 0x7F then v -- DEL is ignored without dropping parameters
+                if b ≥ 0x40 && b ≤ 0x7E then
+                  if s.inter != 0 then v.csiInterEnd s b else v.csiFinish s b
                 else
-                  if b < 0x20 then (v.ctl b) -- C0 inside CSI executes, sequence continues
-                  else { v with pstate := .ground }
+                  if b == 0x1B then { v with pstate := .esc }
+                  else
+                    if b == 0x7F then v -- DEL is ignored without dropping parameters
+                    else
+                      if b < 0x20 then (v.ctl b) -- C0 inside CSI executes, sequence continues
+                      else { v with pstate := .ground }
 
-/-- Inside OSC: accumulate until BEL or ST, with a hard cap. -/
-private def Vt.stepOsc (v : Vt) (acc : Array UInt8) (esc : Bool) (b : UInt8) : Vt :=
-  if esc && b == 0x5C then v.oscFinish acc -- ESC \\ = ST
+/-- An OSC's ESC meets the byte after it, folded (`fold`), as xterm reads it: `\\` ends the
+OSC as ST, and so does BEL; a C1 byte or FF meets `Vt.high`; ESC and DEL keep the ESC pending,
+and any other control executes with it still pending; and any other byte abandons the OSC and
+begins its own escape sequence. -/
+private def Vt.oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) : Vt :=
+  if 0x80 ≤ b then v.high (.osc acc true) b
   else
-    if b == 0x07 then v.oscFinish acc -- BEL
+    if b == 0x5C || b == 0x07 then v.oscFinish acc
     else
-      if b == 0x1B then { v with pstate := .osc acc true }
+      if b == 0x1B || b == 0x7F then v
+      else if b < 0x20 then v.ctl b else Vt.stepEsc { v with pstate := .esc } b
+
+/-- Inside OSC: accumulate until BEL or ST, with a hard cap; CAN and SUB cancel it, and the byte
+after an ESC goes to `Vt.oscEscape`. -/
+private def Vt.stepOsc (v : Vt) (acc : Array UInt8) (esc : Bool) (b : UInt8) : Vt :=
+  if b == 0x18 || b == 0x1A then v.cancel b
+  else
+    if esc then v.oscEscape acc (fold b)
+    else
+      if b == 0x07 then v.oscFinish acc -- BEL
       else
-        if acc.size ≥ 2048 then { v with pstate := .osc acc false } -- at the cap: stop growing
-        else { v with pstate := .osc (acc.push b) false }
+        if b == 0x1B then { v with pstate := .osc acc true }
+        else
+          if acc.size ≥ 2048 then { v with pstate := .osc acc false } -- at the cap: stop growing
+          else { v with pstate := .osc (acc.push b) false }
 
-/-- Inside DCS/SOS/PM/APC: skip to ST. -/
-private def Vt.stepStr (v : Vt) (esc : Bool) (b : UInt8) : Vt :=
-  if esc && b == 0x5C then { v with pstate := .ground }
-  else if b == 0x1B then { v with pstate := .str true } else { v with pstate := .str false }
+/-- A string's ESC meets the byte after it, folded (`fold`), as xterm reads it: `\\` ends the
+string as ST; a C1 byte or FF meets `Vt.high`; ESC and DEL keep the ESC pending, and any other
+control executes with it still pending, BEL ringing; and any other byte abandons the string and
+begins its own escape sequence. -/
+private def Vt.strEscape (v : Vt) (sos : Bool) (b : UInt8) : Vt :=
+  if 0x80 ≤ b then v.high (.str sos true) b
+  else
+    if b == 0x5C then { v with pstate := .ground }
+    else
+      if b == 0x1B || b == 0x7F then v
+      else if b < 0x20 then v.ctl b else Vt.stepEsc { v with pstate := .esc } b
 
-/-- A stray byte aborts a pending UTF-8 sequence. Named (not inlined in
-`step`) so proofs can rewrite `step`'s match scrutinee: it touches only
-`u8need`/`u8acc`, never `pstate` (`ps_abortUtf8`). -/
+/-- Inside DCS/SOS/PM/APC: skip to ST. CAN and SUB cancel the string, BEL rings in a DCS, PM or
+APC string, as xterm reads it, and is data in SOS, whose content ECMA-48 makes a character string,
+and the byte after an ESC goes to `Vt.strEscape`. -/
+private def Vt.stepStr (v : Vt) (sos esc : Bool) (b : UInt8) : Vt :=
+  if b == 0x18 || b == 0x1A then v.cancel b
+  else
+    if esc then v.strEscape sos (fold b)
+    else
+      if b == 0x1B then { v with pstate := .str sos true }
+      else if b == 0x07 && !sos then v.ctl b else { v with pstate := .str sos false }
+
+/-- Whether `b` continues the character the decoder holds: a byte from 80 to BF, the second
+byte after E0 from A0, after ED below A0, after F0 from 90 and after F4 below 90, as Unicode's
+Table 3-7 bounds it, so that no overlong form, surrogate or codepoint past U+10FFFF decodes. -/
+private def Vt.fits (v : Vt) (b : UInt8) : Bool :=
+  if v.u8need == 3 && v.u8acc == 0 then 0x90 ≤ b && b < 0xC0
+  else
+    if v.u8need == 3 && v.u8acc == 4 then 0x80 ≤ b && b < 0x90
+    else
+      if v.u8need == 2 && v.u8acc == 0 then 0xA0 ≤ b && b < 0xC0
+      else if v.u8need == 2 && v.u8acc == 0xD then 0x80 ≤ b && b < 0xA0 else 0x80 ≤ b && b < 0xC0
+
+/-- A byte that does not continue the character the decoder holds (`Vt.fits`) ends it: the bytes
+read so far, a maximal subpart, print one U+FFFD, as Unicode §3.9 has a decoder replace them, and
+the byte is then read afresh. Named (not inlined in `step`) so proofs can rewrite `step`'s match
+scrutinee: it never touches `pstate` (`ps_abortUtf8`). -/
 private def Vt.abortUtf8 (v : Vt) (b : UInt8) : Vt :=
-  if v.u8need > 0 && (b < 0x80 || b ≥ 0xC0) then
-    { v with
-      u8need := 0, u8acc := 0 }
+  if v.u8need > 0 && !v.fits b then
+    Vt.print
+      { v with
+        u8need := 0, u8acc := 0 }
+      '\uFFFD'
   else v
 
-/-- Whether byte `b` prints from `v`: printable ASCII, or the last byte of a UTF-8 character, in
-ground. -/
+/-- A held C1 byte (`PState.c1`) meets the byte after it: one from 21 to 7F continues the sequence
+the C1 byte was in, which ignores it, and any other drops the sequence, so that the byte is read in
+ground; any other state is kept. -/
+private def Vt.resume (v : Vt) (b : UInt8) : Vt :=
+  match v.pstate with
+  | .c1 inner => { v with pstate := if 0x21 ≤ b && b ≤ 0x7F then inner else .ground }
+  | _ => v
+
+/-- Whether byte `b` prints from `v`, in ground: printable ASCII, the last byte of a UTF-8
+character but a C1 control, or a byte that begins no character and prints U+FFFD. -/
 private def Vt.prints (v : Vt) (b : UInt8) : Bool :=
-  ((0x20 ≤ b && b < 0x7F) || (0x80 ≤ b && b < 0xC0 && v.u8need == 1)) && v.pstate == .ground
+  ((0x20 ≤ b && b < 0x7F) || (v.u8need == 1 && v.fits b && !(v.u8acc == 2 && b < 0xA0)) ||
+      (v.u8need == 0 && ((0x80 ≤ b && b < 0xC2) || 0xF5 ≤ b))) &&
+    v.pstate == .ground
 
 /-- REP's character after a step to `w`: a byte that printed nothing and left the parser between
 sequences and characters, a control, DEL, an orphan UTF-8 byte or a sequence's last, REP's own
@@ -1622,9 +1711,11 @@ among them, leaves it none, as in xterm; any other keeps what the step left. -/
 private abbrev Vt.settle (prints : Bool) (w : Vt) : Vt :=
   { w with last := if w.pstate == .ground && w.u8need == 0 && !prints then none else w.last }
 
-/-- The single-byte step, the emulator's one transition: `feed` folds it. -/
+/-- The single-byte step, the emulator's one transition: `feed` folds it. A held C1 byte meets
+the byte first (`Vt.resume`), then the decoder (`Vt.abortUtf8`); a C1 byte held within another
+reaches no state the step makes, and drops both. -/
 def Vt.step (v : Vt) (b : UInt8) : Vt :=
-  let v := v.abortUtf8 b
+  let v := (v.resume b).abortUtf8 b
   Vt.settle (v.prints b)
     (match v.pstate with
     | .ground => v.stepGround b
@@ -1632,7 +1723,8 @@ def Vt.step (v : Vt) (b : UInt8) : Vt :=
     | .escInter i => v.stepEscInter i b
     | .csi s => v.stepCsi s b
     | .osc acc esc => v.stepOsc acc esc b
-    | .str esc => v.stepStr esc b)
+    | .str sos esc => v.stepStr sos esc b
+    | .c1 _ => { v with pstate := .ground })
 
 /-- Feed a chunk. Re-chunking invariance holds definitionally: `List.foldl_append`. -/
 def Vt.feed (v : Vt) (bytes : List UInt8) : Vt := bytes.foldl Vt.step v

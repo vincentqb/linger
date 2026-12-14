@@ -174,8 +174,9 @@ theorem bang_p_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w.
   rw [step_of_csi_quiet 0x21 hg hu]
   have h1 : w.stepCsi s 0x21 = { w with pstate := .csi (s.withInter 0x21) } := by
     unfold Vt.stepCsi
-    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-      ite_eq_right (by decide), ite_eq_left (by decide)]
+    rw [show fold (0x21 : UInt8) = 0x21 by decide, ite_eq_right (by decide),
+      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
   have hi : ((s.withInter 0x21).inter != 0) = true := by
     unfold CsiState.withInter
     split <;> rfl
@@ -184,8 +185,10 @@ theorem bang_p_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w.
     Vt.stepCsi { w with pstate := .csi (s.withInter 0x21) } (s.withInter 0x21) 0x70 =
       Vt.csiInterEnd { w with pstate := .csi (s.withInter 0x21) } (s.withInter 0x21) 0x70 := by
     unfold Vt.stepCsi
-    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide), ite_eq_left hi]
+    rw [show fold (0x70 : UInt8) = 0x70 by decide, ite_eq_right (by decide),
+      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+      ite_eq_left (by decide), ite_eq_left hi]
   rw [h2]
   refine settle_false ?_ ?_
   · unfold Vt.csiInterEnd Vt.softReset
@@ -224,6 +227,7 @@ theorem underline_feed (k : Nat) (hk : k ≤ 65535) {v : Vt} (hg : v.pstate = .g
     Vt.stepCsi { v with pstate := .csi {} } {} 0x34 =
       { v with pstate := .csi { cur := 4, haveCur := true } } := by
     unfold Vt.stepCsi
+    rw [ite_eq_right (by decide), ite_eq_right (by decide)]
     exact (ite_eq_left (by decide)).trans rfl
   have e2 :
     Vt.stepCsi { v with pstate := .csi { cur := 4, haveCur := true } } { cur := 4, haveCur := true }
@@ -232,7 +236,8 @@ theorem underline_feed (k : Nat) (hk : k ≤ 65535) {v : Vt} (hg : v.pstate = .g
         pstate :=
           .csi { params := (#[] : Array (Nat × Bool)).push (4, false), curSub := true } } := by
     unfold Vt.stepCsi
-    rw [ite_eq_right (by decide), ite_eq_right (by decide)]
+    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+      ite_eq_right (by decide)]
     exact (ite_eq_left (by decide)).trans rfl
   have h4 :
     Vt.feed { v with pstate := .csi {} } [0x34, 0x3A] =

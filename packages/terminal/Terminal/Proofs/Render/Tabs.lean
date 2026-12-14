@@ -104,6 +104,8 @@ theorem fixes_tabs_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x3E �
   rw [esc_step_eq hg hu, step_of_esc_quiet b rfl (by simpa using hu)]
   rcases hb with h | h | h | h <;> subst h <;> show _ ∧ _ ∧ _ <;>
     unfold Vt.stepEsc Vt.saveCursor <;>
+    rw [fold_of_lt (by decide)] <;>
+    dsimp only <;>
     exact ⟨rfl, by simpa using hu, rfl⟩
 
 theorem fixes_tabs_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ x)
@@ -266,10 +268,16 @@ paint ends in glyph bytes, so `u8need = 0` right after it is expensive, and here
 is simply not required. -/
 
 theorem tabs_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).tabs = v.tabs := by
-  unfold Vt.abortUtf8; split <;> rfl
+  unfold Vt.abortUtf8
+  split
+  · exact congrArg OffScreen.tabs (off_print _ _)
+  · rfl
 
 theorem cols_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).cols = v.cols := by
-  unfold Vt.abortUtf8; split <;> rfl
+  unfold Vt.abortUtf8
+  split
+  · exact cols_print _ _
+  · rfl
 
 theorem tabs_cellText (c : Cell) {v : Vt} (hg : v.pstate = .ground) :
     (v.feed (cellText c)).tabs = v.tabs :=
@@ -283,7 +291,7 @@ theorem tabs_penSgr_of_ground (p : Pen) {v : Vt} (hg : v.pstate = .ground) :
   have he : penSgr p = 0x1B :: (penSgr p).drop 1 := by simp [penSgr, sgrOf, csiB]
   have hf : v.feed (penSgr p) = (v.abortUtf8 0x1B).feed (penSgr p) := by
     rw [he]
-    exact feed_esc_of_abort v _
+    exact feed_esc_of_abort v _ hg
   rw [hf]
   have h :=
     fixes_penSgr psBlind_tabs p tabs_csiDispatch_sgr (v.abortUtf8 0x1B)
@@ -369,7 +377,7 @@ theorem tbc3_clears {u : Vt} (hg : u.pstate = .ground) :
   have hshape : u.feed (csiNum 3 0x67) = (u.abortUtf8 0x1B).feed (csiNum 3 0x67) := by
     rw [show csiNum 3 0x67 = 0x1B :: (0x5B :: (digits 3 ++ [(0x67 : UInt8)])) from by
         simp [csiNum, csiB]]
-    exact feed_esc_of_abort u _
+    exact feed_esc_of_abort u _ hg
   rw [hshape,
     tbc3_feed_eq
       (by

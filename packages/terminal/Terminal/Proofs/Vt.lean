@@ -60,13 +60,15 @@ theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cu
           shiftOut bell last =
         some v) :
     v.Decodable := by
-  unfold Vt.ofDecoded at h
-  split at h
-  next ok =>
-    cases h
-    unfold Vt.Decodable Vt.ofDecoded
-    rw [ite_eq_left ok]
-  next => cases h
+  have hq : v.quiesce = v := by
+    unfold Vt.ofDecoded at h
+    dsimp only at h
+    split at h
+    · cases h
+      rfl
+    · cases h
+  unfold Vt.Decodable
+  rw [ofDecoded_of_good (ofDecoded_good h) (ofDecoded_renderable h) (ofDecoded_tabsOk h), hq]
 
 /-- **The shape hypothesis, discharged.** Every state a live session can hold is
 one the row painter can express — so the replay theorem needs no side condition
@@ -101,43 +103,68 @@ def U8Ok (v : Vt) : Prop := v.u8need = 0 → v.u8acc = 0
 
 theorem u8Ok_init (cols rows : Nat) : U8Ok (Vt.init cols rows) := fun _ => rfl
 
+/-- An operation that keeps the decoder pair, or clears both, keeps `U8Ok`. -/
+theorem u8Ok_of_pair {v w : Vt} (h : U8Ok v)
+    (hp : (w.u8need = v.u8need ∧ w.u8acc = v.u8acc) ∨ (w.u8need = 0 ∧ w.u8acc = 0)) : U8Ok w := by
+  rcases hp with ⟨hn, ha⟩ | ⟨-, ha⟩
+  · intro hz
+    rw [ha]
+    exact h (hn.symm.trans hz)
+  · intro _
+    exact ha
+
 theorem u8Ok_stepGround {v : Vt} (b : UInt8) (h : U8Ok v) : U8Ok (v.stepGround b) := by
-  fun_cases Vt.stepGround v b
-  case case2 =>
-    intro hz; rw [ua_ctl]; rw [un_ctl] at hz; exact h hz
-  case case4 =>
-    intro hz; rw [ua_acceptChar]; rw [un_acceptChar] at hz; exact h hz
-  case case6 =>
-    intro _; rw [ua_acceptChar]
-  case case7 =>
-    intro hz; dsimp only at hz; simp only [beq_iff_eq] at *; omega
-  case case1 | case3 | case5 | case11 => exact h
-  all_goals intro hz; exact absurd hz (by simp)
+  unfold Vt.stepGround
+  split
+  · exact h
+  split
+  · exact u8Ok_of_pair h (Or.inl ⟨un_ctl _ _, ua_ctl _ _⟩)
+  split
+  · exact h
+  split
+  · exact u8Ok_of_pair h (Or.inl ⟨un_acceptChar _ _, ua_acceptChar _ _⟩)
+  split
+  · dsimp only
+    split
+    · intro _
+      rw [ua_acceptChar]
+    · intro hz
+      simp only [bne_iff_ne, ne_eq, beq_iff_eq] at *
+      omega
+  split
+  · exact u8Ok_of_pair h (Or.inl ⟨un_print _ _, ua_print _ _⟩)
+  split
+  · intro hz
+    exact absurd hz (by simp)
+  split
+  · intro hz
+    exact absurd hz (by simp)
+  split
+  · intro hz
+    exact absurd hz (by simp)
+  · exact u8Ok_of_pair h (Or.inl ⟨un_print _ _, ua_print _ _⟩)
+
+/-- REP's character is no part of the decoder. -/
+theorem u8Ok_settle {p : Bool} {w : Vt} (h : U8Ok w) : U8Ok (Vt.settle p w) := h
 
 theorem u8Ok_step {v : Vt} (b : UInt8) (h : U8Ok v) : U8Ok (v.step b) := by
-  have hab : U8Ok (v.abortUtf8 b) := by
+  have hab : U8Ok ((v.resume b).abortUtf8 b) := by
     unfold Vt.abortUtf8
     split
-    · intro _; rfl
-    · exact h
+    · intro _
+      rw [ua_print]
+    · exact u8Ok_of_pair h (Or.inl ⟨un_resume _ _, ua_resume _ _⟩)
   unfold Vt.step
   dsimp only
+  apply u8Ok_settle
   split
   · exact u8Ok_stepGround _ hab
-  all_goals
-    ( intro hz
-      first
-      | (rw [ua_stepEscInter]; rw [un_stepEscInter] at hz; exact hab hz)
-      | (rw [ua_stepCsi]; rw [un_stepCsi] at hz; exact hab hz)
-      | (rw [ua_stepOsc]; rw [un_stepOsc] at hz; exact hab hz)
-      | (rw [ua_stepStr]; rw [un_stepStr] at hz; exact hab hz)
-      | ( rcases u8pair_stepEsc (v.abortUtf8 b) b with ⟨hn, ha⟩ | ⟨-, ha⟩
-          · rw [ha];
-            exact
-              hab
-                (by
-                  rw [← hn]; exact hz)
-          · exact ha))
+  · exact u8Ok_of_pair hab (u8pair_stepEsc _ _)
+  · exact u8Ok_of_pair hab (Or.inl ⟨un_stepEscInter _ _ _, ua_stepEscInter _ _ _⟩)
+  · exact u8Ok_of_pair hab (Or.inl ⟨un_stepCsi _ _ _, ua_stepCsi _ _ _⟩)
+  · exact u8Ok_of_pair hab (u8pair_stepOsc _ _ _ _)
+  · exact u8Ok_of_pair hab (u8pair_stepStr _ _ _ _)
+  · exact hab
 
 theorem u8Ok_feed : ∀ (bs : List UInt8) {v : Vt}, U8Ok v → U8Ok (v.feed bs) := fun bs {v} h =>
   invariant_foldl U8Ok Vt.step (fun _ b hw => u8Ok_step b hw) bs v h
@@ -161,6 +188,7 @@ theorem ofDecoded_u8Ok {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
         some v) :
     U8Ok v := by
   unfold Vt.ofDecoded at h
+  dsimp only at h
   split at h
   · cases h
     intro _
@@ -317,82 +345,225 @@ theorem csiValuesOk_push {s : CsiState} (h : CsiValuesOk s) (sub : Bool) :
   · rw [csiPush_of_ge s sub (by omega)]
     exact ⟨by simp, h.paramsLe, fun _ => rfl⟩
 
-def CsiOk (v : Vt) : Prop := ∀ s, v.pstate = .csi s → CsiValuesOk s
+/-- Every CSI collector a parser state holds, pending or behind a held C1 byte, has bounded
+values. -/
+def PState.CsiOk : PState → Prop
+  | .csi s => CsiValuesOk s
+  | .c1 p => p.CsiOk
+  | .ground | .esc | .escInter _ | .osc _ _ | .str _ _ => True
 
-theorem csiOk_of_pstate_eq {v w : Vt} (hp : v.pstate = w.pstate) (h : CsiOk w) : CsiOk v :=
-  fun s hs => h s (hp.symm.trans hs)
+/-- The CSI collector a state holds, pending or behind a held C1 byte, has bounded values. -/
+def CsiOk (v : Vt) : Prop := v.pstate.CsiOk
 
-theorem csiOk_set {v : Vt} {s : CsiState} (h : CsiValuesOk s) :
-    CsiOk { v with pstate := .csi s } := by
-  intro t ht
-  cases ht
+/-- A pending CSI's collector has bounded values. -/
+theorem CsiOk.of_csi {v : Vt} {s : CsiState} (h : CsiOk v) (hs : v.pstate = .csi s) :
+    CsiValuesOk s := by
+  unfold CsiOk at h
+  rw [hs] at h
   exact h
 
-theorem csiOk_init (cols rows : Nat) : CsiOk (Vt.init cols rows) := by simp [CsiOk, Vt.init]
+theorem csiOk_of_pstate_eq {v w : Vt} (hp : v.pstate = w.pstate) (h : CsiOk w) : CsiOk v := by
+  unfold CsiOk
+  rw [hp]
+  exact h
+
+/-- A state with no CSI collector, pending or held. -/
+theorem csiOk_of_plain {v : Vt}
+    (hp :
+      v.pstate = .ground ∨
+        v.pstate = .esc ∨
+        (∃ i, v.pstate = .escInter i) ∨
+        (∃ acc e, v.pstate = .osc acc e) ∨ (∃ sos e, v.pstate = .str sos e)) :
+    CsiOk v := by
+  unfold CsiOk
+  rcases hp with h | h | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> rw [h] <;> trivial
+
+theorem csiOk_set {v : Vt} {s : CsiState} (h : CsiValuesOk s) :
+    CsiOk { v with pstate := .csi s } := h
+
+theorem csiOk_init (cols rows : Nat) : CsiOk (Vt.init cols rows) := csiOk_of_plain (.inl rfl)
+
+theorem csiOk_cancel (v : Vt) (b : UInt8) : CsiOk (v.cancel b) := by
+  unfold Vt.cancel
+  exact csiOk_of_pstate_eq (ps_ctl _ _) (csiOk_of_plain (.inl rfl))
+
+theorem csiOk_high {v : Vt} {p : PState} (hp : p.CsiOk) (b : UInt8) : CsiOk (v.high p b) := by
+  unfold Vt.high CsiOk
+  dsimp only
+  split
+  · exact hp
+  · trivial
 
 theorem csiOk_stepGround {v : Vt} (h : CsiOk v) (b : UInt8) : CsiOk (v.stepGround b) := by
   by_cases hb : b = 0x1B
-  · simp [CsiOk, Vt.stepGround, hb]
+  · subst hb
+    exact csiOk_of_plain (.inr (.inl rfl))
   · exact csiOk_of_pstate_eq (ps_stepGround v b hb) h
+
+/-- A state in ground holds no CSI collector. -/
+theorem csiOk_ground {w : Vt} (h : w.pstate = .ground) : CsiOk w := csiOk_of_plain (.inl h)
+
+/-- Both branches of a test that reads no collector. -/
+theorem csiOk_ite {c : Prop} [Decidable c] {a b : Vt} (ha : c → CsiOk a) (hb : ¬c → CsiOk b) :
+    CsiOk (if c then a else b) := by
+  by_cases h : c
+  · simp only [h, ↓reduceIte]
+    exact ha h
+  · simp only [h, ↓reduceIte]
+    exact hb h
 
 theorem csiOk_stepEsc {v : Vt} (h : CsiOk v) (b : UInt8) : CsiOk (v.stepEsc b) := by
   unfold Vt.stepEsc
+  dsimp only
+  split
+  · exact csiOk_cancel _ _
+  split
+  · exact csiOk_high (by trivial) _
   repeat' split
   all_goals
-    with_reducible
-      first
-      | exact h
-      | exact csiOk_set csiValuesOk_empty
-      | simp [CsiOk, Vt.init]
+    first
+    | exact csiOk_ground rfl
+    | exact csiOk_set csiValuesOk_empty
+    | exact h
+    | exact csiOk_of_plain (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))
+    | exact csiOk_of_plain (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))
+    | exact csiOk_of_plain (.inr (.inr (.inl ⟨_, rfl⟩)))
+    | exact csiOk_of_pstate_eq (ps_ctl _ _) h
 
-theorem csiOk_stepEscInter (v : Vt) (i b : UInt8) : CsiOk (v.stepEscInter i b) := by
+theorem csiOk_stepEscInter (v : Vt) (i b : UInt8) (h : CsiOk v) : CsiOk (v.stepEscInter i b) := by
   unfold Vt.stepEscInter
+  dsimp only
+  split
+  · exact csiOk_cancel _ _
+  split
+  · exact csiOk_high (by trivial) _
   repeat' split
-  all_goals simp [CsiOk]
+  all_goals
+    first
+    | exact csiOk_ground rfl
+    | exact csiOk_of_plain (.inr (.inl rfl))
+    | exact csiOk_of_plain (.inr (.inr (.inl ⟨_, rfl⟩)))
+    | exact csiOk_of_pstate_eq (ps_ctl _ _) h
 
 theorem csiOk_stepCsi {v : Vt} {s : CsiState} (h : CsiOk v) (hs : CsiValuesOk s) (b : UInt8) :
     CsiOk (v.stepCsi s b) := by
-  fun_cases Vt.stepCsi v s b
-  · exact csiOk_set ⟨Nat.min_le_right _ _, hs.paramsLe, by simp⟩
-  · exact csiOk_set (csiValuesOk_push hs false)
-  · exact csiOk_set (csiValuesOk_push hs true)
-  · refine csiOk_set ?_
-    unfold CsiState.mark
-    split <;> exact ⟨hs.curLe, hs.paramsLe, hs.emptyCur⟩
-  · exact csiOk_set ⟨hs.curLe, hs.paramsLe, hs.emptyCur⟩
-  · unfold Vt.csiInterEnd Vt.softReset
-    dsimp only
-    split <;> simp [CsiOk]
-  · simp [CsiOk, Vt.csiFinish]
-  · simp [CsiOk]
-  · exact h
-  · exact csiOk_of_pstate_eq (ps_ctl v b) h
-  · simp [CsiOk]
+  unfold Vt.stepCsi
+  dsimp -proj only
+  repeat' with_reducible refine csiOk_ite (fun _ => ?_) (fun _ => ?_)
+  all_goals
+    first
+    | exact csiOk_cancel _ _
+    | exact csiOk_high (p := .csi _) hs _
+    | exact csiOk_set ⟨Nat.min_le_right _ _, hs.paramsLe, fun hc => Bool.noConfusion hc⟩
+    | exact csiOk_set (csiValuesOk_push hs false)
+    | exact csiOk_set (csiValuesOk_push hs true)
+    | ( refine csiOk_set ?_
+        unfold CsiState.mark
+        split <;> exact ⟨hs.curLe, hs.paramsLe, hs.emptyCur⟩)
+    | exact csiOk_set ⟨hs.curLe, hs.paramsLe, hs.emptyCur⟩
+    | ( unfold Vt.csiInterEnd Vt.softReset
+        dsimp only
+        split <;> exact csiOk_ground rfl)
+    | ( unfold Vt.csiFinish
+        exact csiOk_ground rfl)
+    | exact csiOk_of_plain (.inr (.inl rfl))
+    | exact h
+    | exact csiOk_of_pstate_eq (ps_ctl v _) h
+    | exact csiOk_ground rfl
 
-theorem csiOk_stepOsc (v : Vt) (acc : Array UInt8) (esc : Bool) (b : UInt8) :
+theorem csiOk_oscEscape {v : Vt} (h : CsiOk v) (acc : Array UInt8) (b : UInt8) :
+    CsiOk (v.oscEscape acc b) := by
+  unfold Vt.oscEscape
+  split
+  · exact csiOk_high (by trivial) _
+  split
+  · unfold Vt.oscFinish
+    dsimp only
+    repeat' split
+    all_goals exact csiOk_ground rfl
+  split
+  · exact h
+  split
+  · exact csiOk_of_pstate_eq (ps_ctl _ _) h
+  · exact csiOk_stepEsc (csiOk_of_plain (.inr (.inl rfl))) _
+
+theorem csiOk_stepOsc {v : Vt} (h : CsiOk v) (acc : Array UInt8) (esc : Bool) (b : UInt8) :
     CsiOk (v.stepOsc acc esc b) := by
   unfold Vt.stepOsc
+  split
+  · exact csiOk_cancel _ _
+  split
+  · exact csiOk_oscEscape h _ _
+  split
+  · unfold Vt.oscFinish
+    dsimp only
+    repeat' split
+    all_goals exact csiOk_ground rfl
   repeat' split
-  all_goals try (unfold Vt.oscFinish; dsimp only; repeat' split)
-  all_goals simp [CsiOk]
+  all_goals exact csiOk_of_plain (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))
 
-theorem csiOk_stepStr (v : Vt) (esc : Bool) (b : UInt8) : CsiOk (v.stepStr esc b) := by
+theorem csiOk_strEscape {v : Vt} (h : CsiOk v) (sos : Bool) (b : UInt8) :
+    CsiOk (v.strEscape sos b) := by
+  unfold Vt.strEscape
+  split
+  · exact csiOk_high (by trivial) _
+  split
+  · exact csiOk_ground rfl
+  split
+  · exact h
+  split
+  · exact csiOk_of_pstate_eq (ps_ctl _ _) h
+  · exact csiOk_stepEsc (csiOk_of_plain (.inr (.inl rfl))) _
+
+theorem csiOk_stepStr {v : Vt} (h : CsiOk v) (sos esc : Bool) (b : UInt8) :
+    CsiOk (v.stepStr sos esc b) := by
   unfold Vt.stepStr
+  split
+  · exact csiOk_cancel _ _
+  split
+  · exact csiOk_strEscape h _ _
   repeat' split
-  all_goals simp [CsiOk]
+  all_goals
+    first
+    | exact csiOk_of_plain (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))
+    | exact csiOk_of_pstate_eq (ps_ctl _ _) h
+
+theorem csiOk_resume {v : Vt} (h : CsiOk v) (b : UInt8) : CsiOk (v.resume b) := by
+  unfold Vt.resume
+  split
+  · rename_i inner hp
+    unfold CsiOk at h ⊢
+    rw [hp] at h
+    dsimp only
+    split
+    · exact h
+    · trivial
+  · exact h
 
 theorem csiOk_step {v : Vt} (h : CsiOk v) (b : UInt8) : CsiOk (v.step b) := by
-  have hab : CsiOk (v.abortUtf8 b) := csiOk_of_pstate_eq (ps_abortUtf8 v b) h
+  have hab : CsiOk ((v.resume b).abortUtf8 b) :=
+    csiOk_of_pstate_eq (ps_abortUtf8 _ b) (csiOk_resume h b)
   unfold Vt.step
   dsimp only
+  show
+    CsiOk
+      (match ((v.resume b).abortUtf8 b).pstate with
+      | .ground => _
+      | .esc => _
+      | .escInter i => _
+      | .csi s => _
+      | .osc acc esc => _
+      | .str sos esc => _
+      | .c1 _ => _)
   split
   · exact csiOk_stepGround hab b
   · exact csiOk_stepEsc hab b
-  · exact csiOk_stepEscInter _ _ _
+  · exact csiOk_stepEscInter _ _ _ hab
   · rename_i s hp
-    exact csiOk_stepCsi hab (hab s hp) b
-  · exact csiOk_stepOsc _ _ _ _
-  · exact csiOk_stepStr _ _ _
+    exact csiOk_stepCsi hab (hab.of_csi hp) b
+  · exact csiOk_stepOsc hab _ _ _
+  · exact csiOk_stepStr hab _ _ _
+  · exact csiOk_of_plain (.inl rfl)
 
 theorem csiOk_feed : ∀ (bs : List UInt8) {v : Vt}, CsiOk v → CsiOk (v.feed bs) := fun bs {v} h =>
   invariant_foldl CsiOk Vt.step (fun _ b hw => csiOk_step hw b) bs v h
@@ -408,9 +579,10 @@ theorem ofDecoded_csiOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {
         some v) :
     CsiOk v := by
   unfold Vt.ofDecoded at h
+  dsimp only at h
   split at h
   · cases h
-    simp [CsiOk]
+    exact csiOk_of_plain (.inl rfl)
   · exact absurd h (by simp)
 
 /-- Every reachable CSI state has bounded values and a zero accumulator whenever
@@ -420,7 +592,7 @@ theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
   | init c r => exact csiOk_init c r
   | feed _ bytes ih => exact csiOk_feed bytes ih
   | resize _ _ _ ih => exact ih
-  | quiesce _ _ => simp [CsiOk, Vt.quiesce]
+  | quiesce _ _ => exact csiOk_of_plain (.inl rfl)
   | ofDecoded hd => exact ofDecoded_csiOk hd
 
 /-- Omitted fields in a live parser contribute zero, rather than losing their
@@ -429,7 +601,7 @@ theorem csiPush_omitted_of_liveReachable {v : Vt} (h : LiveReachableVt v) {s : C
     (hp : v.pstate = .csi s) (hh : s.haveCur = false) (hs : s.params.size < 16) (sub : Bool) :
     (csiPush s sub).params = s.params.push (0, s.curSub) := by
   rw [csiPush_of_lt s sub hs]
-  simp only [(csiOk_of_liveReachable h s hp).emptyCur hh, Nat.zero_min]
+  simp only [((csiOk_of_liveReachable h).of_csi hp).emptyCur hh, Nat.zero_min]
 
 /-! ## The sticky receiver state, as one bundled projection
 
@@ -667,9 +839,6 @@ theorem stick_applySgr (v : Vt) (ps : List (Nat × Bool)) : stick (v.applySgr ps
 theorem stick_oscFinish (v : Vt) (acc : Array UInt8) : stick (v.oscFinish acc) = stick v := by
   rw [frame_oscFinish]; rfl
 
-theorem stick_abortUtf8 (v : Vt) (b : UInt8) : stick (v.abortUtf8 b) = stick v := by
-  unfold Vt.abortUtf8; split <;> rfl
-
 theorem stick_eraseScreen (v : Vt) (m : Nat) : stick (v.eraseScreen m) = stick v := by
   rw [frame_eraseScreen]
   rfl
@@ -677,15 +846,13 @@ theorem stick_eraseScreen (v : Vt) (m : Nat) : stick (v.eraseScreen m) = stick v
 /-- With both charsets ASCII, `printChar` is the identity on anything the painter
 emits — `safeChar` and `printableChar` agree on a non-control codepoint. -/
 theorem printChar_id_of_ascii {v : Vt} (hg0 : v.g0Line = false) (hg1 : v.g1Line = false) {c : Char}
-    (h20 : 0x20 ≤ c.toNat) (h7 : c.toNat ≠ 0x7F) : v.printChar c = c := by
-  unfold Vt.printChar printableChar
+    (h : Render.Printable c) : v.printChar c = c := by
+  unfold Vt.printChar printableChar Render.scrub
   rw [show ((v.shiftOut && v.g1Line) || (!v.shiftOut && v.g0Line)) = false from by
       rw [hg0, hg1]; cases v.shiftOut <;> rfl]
   rw [show (if (false : Bool) = true then Ref.decGraphic c else c) = c from rfl]
-  rw [ite_eq_right
-      (by
-        simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq]
-        omega)]
+  rw [ite_eq_left_iff]
+  exact fun hn => absurd h hn
 
 /-! #### Where the cursor goes
 
@@ -853,8 +1020,17 @@ writes neither. -/
 theorem stick_print (v : Vt) (ch : Char) : stick (v.print ch) = stick v :=
   congrArg (fun s => Sticky.mk s.rows s.top s.bot s.g0 s.g1 s.so s.alt.isSome) (off_print v ch)
 
+theorem stick_abortUtf8 (v : Vt) (b : UInt8) : stick (v.abortUtf8 b) = stick v := by
+  unfold Vt.abortUtf8
+  split
+  · exact (stick_print _ _).trans rfl
+  · rfl
+
 theorem stick_acceptChar (v : Vt) (n : Nat) : stick (v.acceptChar n) = stick v := by
-  unfold Vt.acceptChar; split <;> exact stick_print _ _
+  unfold Vt.acceptChar
+  split
+  · rfl
+  · split <;> exact stick_print _ _
 
 /-- `SO`/`SI` are the two C0 bytes that write a sticky field, so they are the two
 excluded here — the reason `Render.charsetAnsi`'s shift state needs a claim of
@@ -868,17 +1044,49 @@ theorem stick_ctl (v : Vt) (b : UInt8) (h1 : b ≠ 0x0E) (h2 : b ≠ 0x0F) :
     | rfl
     | exact stick_backspace _
     | exact stick_lineFeed _
+    | exact stick_print _ _
     | exact absurd rfl h1
     | exact absurd rfl h2
 
+/-- CAN and SUB, which cancel, write no sticky field. -/
+theorem stick_cancel (v : Vt) {b : UInt8} (h : (b == 0x18 || b == 0x1A) = true) :
+    stick (v.cancel b) = stick v := by
+  unfold Vt.cancel
+  have h1 : b ≠ 0x0E := by
+    rintro rfl
+    exact absurd h (by decide)
+  have h2 : b ≠ 0x0F := by
+    rintro rfl
+    exact absurd h (by decide)
+  exact stick_ctl _ b h1 h2
+
+theorem stick_high (v : Vt) (p : PState) (b : UInt8) : stick (v.high p b) = stick v := rfl
+
 theorem stick_stepGround (v : Vt) (b : UInt8) (h1 : b ≠ 0x0E) (h2 : b ≠ 0x0F) :
     stick (v.stepGround b) = stick v := by
-  fun_cases Vt.stepGround v b
-  all_goals
-    first
-    | exact stick_acceptChar _ _
-    | exact stick_ctl _ _ h1 h2
-    | rfl
+  unfold Vt.stepGround
+  split
+  · rfl
+  split
+  · exact stick_ctl _ _ h1 h2
+  split
+  · rfl
+  split
+  · exact stick_acceptChar _ _
+  split
+  · dsimp only
+    split
+    · exact (stick_acceptChar _ _).trans rfl
+    · rfl
+  split
+  · exact stick_print _ _
+  split
+  · rfl
+  split
+  · rfl
+  split
+  · rfl
+  · exact stick_print _ _
 
 /-! ### The transforms — the four things in a restore stream that DO write a
 sticky field. Named, so the `Render` ladder composes them the way `MMap`
@@ -1122,33 +1330,72 @@ theorem stick_csiDispatch_tbc (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0
 
 /-! ### The remaining parser states -/
 
-theorem stick_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
-    stick (v.stepOsc acc e b) = stick v := by
-  unfold Vt.stepOsc
-  repeat' split
-  all_goals
-    first
-    | exact stick_oscFinish _ _
-    | rfl
+/-- Six bytes after ESC, read folded, move a sticky field, and no linger stream emits them there:
+`RIS` (`ESC c`) resets everything, DECRC (`ESC 8`) restores the character sets a DECSC saved, HP's
+memory lock and unlock (`ESC l`, `ESC m`) move the top of the region, and SO and SI, which execute
+with the ESC pending, shift the character sets. -/
+@[reducible]
+def EscKeeps (b : UInt8) : Prop :=
+  fold b ≠ 0x0E ∧ fold b ≠ 0x0F ∧ fold b ≠ 0x38 ∧ fold b ≠ 0x63 ∧ fold b ≠ 0x6C ∧ fold b ≠ 0x6D
 
-/-- Four escapes move a sticky field, and no linger stream emits them: `RIS` (`ESC c`) resets
-everything, DECRC (`ESC 8`) restores the character sets a DECSC saved, and HP's memory lock and
-unlock (`ESC l`, `ESC m`) move the top of the region. -/
-theorem stick_stepEsc (v : Vt) (b : UInt8) (h : b ≠ 0x63 ∧ b ≠ 0x38 ∧ b ≠ 0x6C ∧ b ≠ 0x6D) :
-    stick (v.stepEsc b) = stick v := by
+theorem stick_stepEsc (v : Vt) (b : UInt8) (h : EscKeeps b) : stick (v.stepEsc b) = stick v := by
+  obtain ⟨h0e, h0f, h38, h63, h6c, h6d⟩ := h
   unfold Vt.stepEsc
+  dsimp only
+  generalize fold b = c at h0e h0f h38 h63 h6c h6d ⊢
+  split
+  · exact stick_cancel _ (by assumption)
+  split
+  · rfl
   split
   all_goals
     first
     | rfl
     | exact stick_lineFeed _
     | exact stick_reverseIndex _
-    | exact absurd rfl h.1
-    | exact absurd rfl h.2.1
-    | exact absurd rfl h.2.2.1
-    | exact absurd rfl h.2.2.2
+    | exact absurd rfl h38
+    | exact absurd rfl h63
+    | exact absurd rfl h6c
+    | exact absurd rfl h6d
     | ( repeat' split
-        all_goals rfl)
+        all_goals
+          first
+          | rfl
+          | exact stick_ctl _ _ h0e h0f)
+
+/-- An OSC's ESC and the byte after it, folded, as `Vt.stepEsc` reads it. -/
+theorem stick_oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) (h : EscKeeps b) :
+    stick (v.oscEscape acc b) = stick v := by
+  unfold Vt.oscEscape
+  split
+  · rfl
+  split
+  · exact stick_oscFinish _ _
+  split
+  · rfl
+  split
+  · rename_i hlt
+    have hf : fold b = b :=
+      fold_of_lt
+        (by
+          simp only [UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at hlt ⊢
+          omega)
+    exact stick_ctl _ _ (hf ▸ h.1) (hf ▸ h.2.1)
+  · exact stick_stepEsc { v with pstate := .esc } b h
+
+theorem stick_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8)
+    (h : e = true → EscKeeps (fold b)) : stick (v.stepOsc acc e b) = stick v := by
+  unfold Vt.stepOsc
+  split
+  · exact stick_cancel _ (by assumption)
+  split
+  · rename_i he
+    exact stick_oscEscape _ _ _ (h he)
+  repeat' split
+  all_goals
+    first
+    | exact stick_oscFinish _ _
+    | rfl
 
 /-! ### `step`, one lemma per incoming parser state
 
@@ -1164,15 +1411,16 @@ theorem stick_step_of_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (h1 
   rw [step_of_ground b hg]
   exact (stick_stepGround _ b h1 h2).trans (stick_abortUtf8 v b)
 
-theorem stick_step_of_esc {v : Vt} (b : UInt8) (hg : v.pstate = .esc)
-    (h : b ≠ 0x63 ∧ b ≠ 0x38 ∧ b ≠ 0x6C ∧ b ≠ 0x6D) : stick (v.step b) = stick v := by
+theorem stick_step_of_esc {v : Vt} (b : UInt8) (hg : v.pstate = .esc) (h : EscKeeps b) :
+    stick (v.step b) = stick v := by
   rw [step_of_esc b hg]
   exact (stick_stepEsc _ b h).trans (stick_abortUtf8 v b)
 
 theorem stick_step_of_osc {v : Vt} {acc : Array UInt8} {e : Bool} (b : UInt8)
-    (hg : v.pstate = .osc acc e) : stick (v.step b) = stick v := by
+    (hg : v.pstate = .osc acc e) (h : e = true → EscKeeps (fold b)) :
+    stick (v.step b) = stick v := by
   rw [step_of_osc b hg]
-  exact (stick_stepOsc _ acc e b).trans (stick_abortUtf8 v b)
+  exact (stick_stepOsc _ acc e b h).trans (stick_abortUtf8 v b)
 
 theorem stick_step_of_escInter {v : Vt} {i : UInt8} (x : UInt8) (hg : v.pstate = .escInter i)
     (hlo : 0x30 ≤ x) (hhi : x ≤ 0x7E) : stick (v.step x) = stCharset i x (stick v) := by
@@ -1248,7 +1496,7 @@ theorem charWidth_decGraphic (c : Char) : charWidth (Ref.decGraphic c) = charWid
     with_reducible
       first
       | rfl
-      | (subst_vars; decide)
+      | (subst_vars; decide +kernel)
 
 /-- **The `ByteArray` convenience is the same machine.** `feedBytes` is the adapter the
 `Tests/` and `Verify/` fixtures call (the daemon feeds `List UInt8` through `Mediation.feed`), and
@@ -1271,85 +1519,266 @@ invariant also holds for a model that stores DEL as U+FFFD and advances the curs
 theorem abortUtf8_idle {v : Vt} (b : UInt8) (hu : v.u8need = 0) : v.abortUtf8 b = v := by
   unfold Vt.abortUtf8; rw [ite_eq_right (by simp [hu])]
 
+/-- A byte below 0x80 continues no character. -/
+theorem fits_of_lt (v : Vt) {b : UInt8} (h : b < 0x80) : v.fits b = false := by
+  have hn : b.toNat < 0x80 := UInt8.lt_iff_toNat_lt.mp h
+  have h80 : decide (0x80 ≤ b) = false := by
+    simp only [decide_eq_false_iff_not, UInt8.le_iff_toNat_le, UInt8.reduceToNat]; omega
+  have h90 : decide (0x90 ≤ b) = false := by
+    simp only [decide_eq_false_iff_not, UInt8.le_iff_toNat_le, UInt8.reduceToNat]; omega
+  have ha0 : decide (0xA0 ≤ b) = false := by
+    simp only [decide_eq_false_iff_not, UInt8.le_iff_toNat_le, UInt8.reduceToNat]; omega
+  unfold Vt.fits
+  simp only [h80, h90, ha0, Bool.false_and, ite_self]
+
+/-- **A byte below 0x80 leaves no character pending, from any state.** It continues none
+(`fits_of_lt`), so it ends whatever the decoder held, and no state's step on it starts one. -/
+theorem uz_step_ascii (v : Vt) {b : UInt8} (hb : b < 0x80) : (v.step b).u8need = 0 := by
+  have hab : ((v.resume b).abortUtf8 b).u8need = 0 := by
+    unfold Vt.abortUtf8
+    split
+    · rw [un_print]
+    · rename_i hne
+      simp only [fits_of_lt (v.resume b) hb, Bool.not_false, Bool.and_true,
+        decide_eq_true_eq] at hne
+      omega
+  unfold Vt.step
+  dsimp only
+  split
+  all_goals try simp only [un_stepEscInter, un_stepCsi]
+  all_goals
+    with_reducible
+      first
+      | exact hab
+      | exact uz_stepGround _ (ascii_lt_c0 hb) hab
+      | exact uz_stepEsc _ hab
+      | exact uz_stepOsc _ _ _ hab
+      | exact uz_stepStr _ _ _ hab
+
+/-- Only ground holds a partial character: the decoder runs in ground alone, and a step that
+leaves ground leaves it with no character pending, so a pending character is always read in
+ground. `U8Ok`'s companion, which the repaint needs to read a receiver mid-character. -/
+def U8Ground (v : Vt) : Prop := v.u8need = 0 ∨ v.pstate = .ground
+
+theorem u8Ground_step {v : Vt} (b : UInt8) (h : U8Ground v) : U8Ground (v.step b) := by
+  have hesc : b = 0x1B → ((v.resume b).abortUtf8 b).u8need = 0 := by
+    intro hb
+    subst hb
+    unfold Vt.abortUtf8
+    split
+    · exact (un_print _ _).trans rfl
+    · rename_i hne
+      simp only [fits_of_lt (v.resume 0x1B) (show (0x1B : UInt8) < 0x80 by decide), Bool.not_false,
+        Bool.and_true, decide_eq_true_eq] at hne
+      omega
+  have hoff :
+    ((v.resume b).abortUtf8 b).pstate ≠ .ground → ((v.resume b).abortUtf8 b).u8need = 0 := by
+    intro hne
+    rw [ps_abortUtf8] at hne
+    have hv : v.u8need = 0 := by
+      rcases h with h0 | hg
+      · exact h0
+      · exact
+          absurd
+            (by
+              rw [resume_of_ps b
+                  (by
+                    rw [hg]; nofun),
+                hg])
+            hne
+    have hr : (v.resume b).u8need = 0 := (un_resume v b).trans hv
+    rw [abortUtf8_idle b hr]
+    exact hr
+  unfold Vt.step
+  dsimp only
+  generalize (v.resume b).abortUtf8 b = u at hesc hoff
+  unfold U8Ground
+  split
+  · rename_i hg
+    by_cases hb : b = 0x1B
+    · left
+      subst hb
+      show (u.stepGround 0x1B).u8need = 0
+      unfold Vt.stepGround
+      rw [ite_eq_left (by decide)]
+      exact hesc rfl
+    · right
+      show (u.stepGround b).pstate = .ground
+      rw [ps_stepGround u b hb, hg]
+  · rename_i hg
+    left
+    have h0 :=
+      hoff
+        (by
+          rw [hg]; nofun)
+    show (u.stepEsc b).u8need = 0
+    rcases u8pair_stepEsc u b with ⟨h1, -⟩ | ⟨h1, -⟩ <;> omega
+  · rename_i i hg
+    left
+    have h0 :=
+      hoff
+        (by
+          rw [hg]; nofun)
+    exact (un_stepEscInter u i b).trans h0
+  · rename_i s hg
+    left
+    have h0 :=
+      hoff
+        (by
+          rw [hg]; nofun)
+    exact (un_stepCsi u s b).trans h0
+  · rename_i acc e hg
+    left
+    have h0 :=
+      hoff
+        (by
+          rw [hg]; nofun)
+    show (u.stepOsc acc e b).u8need = 0
+    rcases u8pair_stepOsc u acc e b with ⟨h1, -⟩ | ⟨h1, -⟩ <;> omega
+  · rename_i sos e hg
+    left
+    have h0 :=
+      hoff
+        (by
+          rw [hg]; nofun)
+    show (u.stepStr sos e b).u8need = 0
+    rcases u8pair_stepStr u sos e b with ⟨h1, -⟩ | ⟨h1, -⟩ <;> omega
+  · right
+    rfl
+
+theorem u8Ground_feed : ∀ (bs : List UInt8) {v : Vt}, U8Ground v → U8Ground (v.feed bs) :=
+  fun bs {v} h => invariant_foldl U8Ground Vt.step (fun _ b hw => u8Ground_step b hw) bs v h
+
+/-- The door fixes `pstate := .ground`, as it fixes the decoder (`ofDecoded_u8Ok`). -/
+theorem ofDecoded_u8Ground {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
+    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
+    {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
+    (h :
+      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
+          shiftOut bell last =
+        some v) :
+    U8Ground v := by
+  unfold Vt.ofDecoded at h
+  dsimp only at h
+  split at h
+  · cases h
+    exact .inl rfl
+  · exact absurd h (by simp)
+
+/-- **A pending character is read in ground, in every state a live session can hold.** -/
+theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v := by
+  induction h with
+  | init c r => exact .inl rfl
+  | feed _ bytes ih => exact u8Ground_feed bytes ih
+  | resize _ c r ih => exact ih
+  | quiesce _ _ => exact .inl rfl
+  | ofDecoded hd => exact ofDecoded_u8Ground hd
+
 /-- A C0 control or DEL prints nothing, in any state. -/
 theorem prints_ctl (v : Vt) {b : UInt8} (h : b < 0x20 ∨ b = 0x7F) : v.prints b = false := by
+  have hn : b.toNat < 0x20 ∨ b.toNat = 0x7F := by
+    rcases h with h | rfl
+    · exact .inl (UInt8.lt_iff_toNat_lt.mp h)
+    · exact .inr rfl
+  have hf : v.fits b = false :=
+    fits_of_lt v
+      (by
+        rw [UInt8.lt_iff_toNat_lt]; simp only [UInt8.reduceToNat]; omega)
+  have hA : (decide (0x20 ≤ b) && decide (b < 0x7F)) = false := by
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, UInt8.le_iff_toNat_le,
+      UInt8.lt_iff_toNat_lt, UInt8.reduceToNat]
+    omega
+  have hB : decide (0x80 ≤ b) = false := by
+    simp only [decide_eq_false_iff_not, UInt8.le_iff_toNat_le, UInt8.reduceToNat]; omega
+  have hC : decide (0xF5 ≤ b) = false := by
+    simp only [decide_eq_false_iff_not, UInt8.le_iff_toNat_le, UInt8.reduceToNat]; omega
   unfold Vt.prints
-  rcases h with h | rfl
-  · have h1 : (0x20 ≤ b) = False := by
-      simp only [UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at h ⊢
-      simp only [eq_iff_iff, iff_false, Nat.not_le]
-      exact h
-    have h2 : (0x80 ≤ b) = False := by
-      simp only [UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at h ⊢
-      simp only [eq_iff_iff, iff_false, Nat.not_le]
-      omega
-    simp [h1, h2]
-  · rfl
+  simp only [hA, hB, hC, hf, Bool.false_and, Bool.and_false, Bool.or_false]
 
 /-- **DEL is inert but for REP's character.** With no UTF-8 sequence pending, DEL leaves the
 state as `Vt.settle` leaves it, with nothing printed: REP's character cleared in ground state and
 the state unchanged after ESC, within an ESC intermediate or CSI sequence, and within a DCS, SOS,
-PM or APC body. Two string states keep it on purpose: an OSC payload collects it with the title
-text, and after ESC within a DCS, SOS, PM or APC body it shows that the ESC did not begin ST, so
-it clears the pending ESC. -/
+PM or APC body. Three states keep it on purpose: an OSC payload collects it with the title text,
+after ESC within a string it keeps the ESC pending, and after a held C1 byte it continues the
+sequence that byte was in. -/
 theorem step_del_inert {v : Vt} (hu : v.u8need = 0) (hosc : ∀ acc e, v.pstate ≠ .osc acc e)
-    (hstr : v.pstate ≠ .str true) : v.step 0x7F = Vt.settle false v := by
+    (hstr : ∀ sos, v.pstate ≠ .str sos true) (hc1 : ∀ p, v.pstate ≠ .c1 p) :
+    v.step 0x7F = Vt.settle false v := by
   have hab := abortUtf8_idle 0x7F hu
   have hpr : v.prints 0x7F = false := prints_ctl v (.inr rfl)
-  rcases hp : v.pstate with _ | _ | i | s | ⟨acc, e⟩ | e
+  rcases hp : v.pstate with _ | _ | i | s | ⟨acc, e⟩ | ⟨sos, e⟩ | p
   · rw [step_of_ground 0x7F hp, hab, hpr]
-    unfold Vt.stepGround
-    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
+    rfl
   · rw [step_of_esc 0x7F hp, hab, hpr]
     rfl
   · rw [step_of_escInter 0x7F hp, hab, hpr]
-    unfold Vt.stepEscInter
-    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ← hp]
+    show Vt.settle false { v with pstate := .escInter i } = _
+    rw [← hp]
   · rw [step_of_csi 0x7F hp, hab, hpr]
-    unfold Vt.stepCsi
-    repeat rw [ite_eq_right (by decide)]
-    rw [ite_eq_left (by decide)]
+    rfl
   · exact absurd hp (hosc acc e)
   · cases e
     · rw [step_of_str 0x7F hp, hab, hpr]
-      unfold Vt.stepStr
-      rw [ite_eq_right (by decide), ite_eq_right (by decide), ← hp]
-    · exact absurd hp hstr
+      show Vt.settle false { v with pstate := .str sos false } = _
+      rw [← hp]
+    · exact absurd hp (hstr sos)
+  · exact absurd hp (hc1 p)
 
 /-- **The C0 controls `ctl` ignores are inert but for REP's character**: every byte below 0x20
-except BEL through SI (0x07 to 0x0F) and ESC. With no UTF-8 sequence pending they leave the state
-as DEL does (`step_del_inert`); an OSC payload collects them, and after ESC within a DCS, SOS, PM
-or APC body they clear the pending ESC. -/
+except BEL through SI (0x07 to 0x0F), CAN, SUB and ESC. With no UTF-8 sequence pending they leave
+the state as DEL does (`step_del_inert`); an OSC payload collects them, after ESC within a string
+they keep the ESC pending, and after a held C1 byte they drop the sequence that byte was in. -/
 theorem step_c0_inert {v : Vt} {b : UInt8} (hc0 : b < 0x20) (hact : b < 0x07 ∨ 0x0F < b)
-    (hesc : b ≠ 0x1B) (hu : v.u8need = 0) (hosc : ∀ acc e, v.pstate ≠ .osc acc e)
-    (hstr : v.pstate ≠ .str true) : v.step b = Vt.settle false v := by
+    (hesc : b ≠ 0x1B) (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) (hu : v.u8need = 0)
+    (hosc : ∀ acc e, v.pstate ≠ .osc acc e) (hstr : ∀ sos, v.pstate ≠ .str sos true)
+    (hc1 : ∀ p, v.pstate ≠ .c1 p) : v.step b = Vt.settle false v := by
   have hab := abortUtf8_idle b hu
   have hpr : v.prints b = false := prints_ctl v (.inl hc0)
-  -- the stages' byte tests, read as numbers below 32 and not 27
+  -- the stages' byte tests, read as numbers below 32 and not 24, 26 or 27
   have hn : b.toNat < 32 := UInt8.lt_iff_toNat_lt.mp hc0
   have h27 : b.toNat ≠ 27 := fun h => hesc (UInt8.toNat_inj.mp h)
+  have h24 : b.toNat ≠ 24 := fun h => hcan (UInt8.toNat_inj.mp h)
+  have h26 : b.toNat ≠ 26 := fun h => hsub (UInt8.toNat_inj.mp h)
+  have hf : fold b = b :=
+    fold_of_lt
+      (by
+        simp only [UInt8.lt_iff_toNat_lt, UInt8.reduceToNat]
+        omega)
+  have hcancel : (b == 0x18 || b == 0x1A) = false := by
+    simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+    exact ⟨hcan, hsub⟩
+  have hhigh : ¬0x80 ≤ b := by
+    simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
+    omega
   have hctl : v.ctl b = v := by
     unfold Vt.ctl; split <;> simp_all
-  rcases hp : v.pstate with _ | _ | i | s | ⟨acc, e⟩ | e
+  rcases hp : v.pstate with _ | _ | i | s | ⟨acc, e⟩ | ⟨sos, e⟩ | p
   · rw [step_of_ground b hp, hab, hpr]
     unfold Vt.stepGround
     rw [ite_eq_right (by simpa using hesc), ite_eq_left hc0, hctl]
   · rw [step_of_esc b hp, hab, hpr]
     unfold Vt.stepEsc
+    dsimp only
+    rw [hf, hcancel, ite_eq_right Bool.false_ne_true, ite_eq_right hhigh]
     split
     all_goals
       first
       | (exfalso; simp_all; done)
       |
         simp (disch := omega) only [ge_iff_le, UInt8.le_iff_toNat_le, Bool.and_eq_true,
-          decide_eq_true_eq, UInt8.reduceToNat, ite_eq_right]
+          decide_eq_true_eq, UInt8.reduceToNat, ite_eq_right, hctl]
   · rw [step_of_escInter b hp, hab, hpr]
     unfold Vt.stepEscInter
-    simp (disch := omega) only [ge_iff_le, UInt8.le_iff_toNat_le, beq_iff_eq, ← UInt8.toNat_inj,
-      Bool.and_eq_true, decide_eq_true_eq, UInt8.reduceToNat, ite_eq_right]
-    rw [← hp]
+    dsimp only
+    rw [hf, hcancel, ite_eq_right Bool.false_ne_true, ite_eq_right hhigh]
+    simp (disch := omega) only [ge_iff_le, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, beq_iff_eq,
+      ← UInt8.toNat_inj, Bool.and_eq_true, decide_eq_true_eq, UInt8.reduceToNat, ite_eq_right,
+      ite_eq_left, hctl]
   · rw [step_of_csi b hp, hab, hpr]
     unfold Vt.stepCsi
+    dsimp only
+    rw [hf, hcancel, ite_eq_right Bool.false_ne_true, ite_eq_right hhigh]
     simp (disch := omega) only [ge_iff_le, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, beq_iff_eq,
       ← UInt8.toNat_inj, Bool.and_eq_true, decide_eq_true_eq, UInt8.reduceToNat, ite_eq_right,
       ite_eq_left, hctl]
@@ -1357,8 +1786,17 @@ theorem step_c0_inert {v : Vt} {b : UInt8} (hc0 : b < 0x20) (hact : b < 0x07 ∨
   · cases e
     · rw [step_of_str b hp, hab, hpr]
       unfold Vt.stepStr
-      rw [ite_eq_right (by simp), ite_eq_right (by simpa using hesc), ← hp]
-    · exact absurd hp hstr
+      rw [hcancel, ite_eq_right Bool.false_ne_true, ite_eq_right (by simp),
+        ite_eq_right (by simpa using hesc),
+        ite_eq_right
+          (by
+            simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', not_and]
+            intro h7
+            subst h7
+            exact absurd hact (by decide)),
+        ← hp]
+    · exact absurd hp (hstr sos)
+  · exact absurd hp (hc1 p)
 
 /-! ## Repeat counts saturate
 
@@ -1436,10 +1874,51 @@ sequence. These claims allow any receiver title, screen, CSI parameters and UTF-
 state; only the parser state and the byte class select the transition.
 -/
 
+/-- The title is not written by a control. -/
+theorem title_ctl (v : Vt) (b : UInt8) : (v.ctl b).title = v.title := by
+  unfold Vt.ctl
+  split
+  all_goals
+    first
+    | rfl
+    | rw [frame_backspace]
+    | rw [frame_tab]
+    | rw [frame_lineFeed]
+    | exact congrArg OffScreen.title (off_print _ _)
+
+/-- …nor by the decoder's abort. -/
+theorem title_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).title = v.title := by
+  unfold Vt.abortUtf8
+  split
+  · exact congrArg OffScreen.title (off_print _ _)
+  · rfl
+
+/-- A byte below 0x80 that is neither CAN nor SUB reads as itself inside a sequence: no fold, no
+cancel and no C1 byte. -/
+theorem plain_byte {b : UInt8} (hb : b < 0x80) (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) :
+    fold b = b ∧ (b == 0x18 || b == 0x1A) = false ∧ ¬0x80 ≤ b := by
+  refine ⟨fold_of_lt ?_, ?_, ?_⟩
+  · simp only [UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at hb ⊢
+    omega
+  · simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+    exact ⟨hcan, hsub⟩
+  · simp only [UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at hb ⊢
+    omega
+
 /-- Every byte in the full ESC intermediate range opens a pending sequence. -/
 theorem stepEsc_intermediate (v : Vt) (b : UInt8) (hlo : 0x20 ≤ b) (hhi : b ≤ 0x2F) :
     v.stepEsc b = { v with pstate := .escInter b } := by
+  obtain ⟨hf, hcancel, hhigh⟩ :=
+    plain_byte (b := b)
+      (by
+        simp only [UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at hhi ⊢; omega)
+      (by
+        rintro rfl; exact absurd hlo (by decide))
+      (by
+        rintro rfl; exact absurd hlo (by decide))
   unfold Vt.stepEsc
+  dsimp only
+  rw [hf, hcancel, ite_eq_right Bool.false_ne_true, ite_eq_right hhigh]
   split
   all_goals
     first
@@ -1450,41 +1929,50 @@ theorem stepEsc_intermediate (v : Vt) (b : UInt8) (hlo : 0x20 ≤ b) (hhi : b �
 /-- The shared parser uses that transition even with a pending UTF-8 decoder. -/
 theorem step_esc_intermediate {v : Vt} (b : UInt8) (hp : v.pstate = .esc) (hlo : 0x20 ≤ b)
     (hhi : b ≤ 0x2F) : v.step b = { (v.abortUtf8 b) with pstate := .escInter b } := by
-  simp only [Vt.step, ps_abortUtf8, hp]
-  rw [stepEsc_intermediate _ b hlo hhi]
-  rfl
+  rw [step_of_esc b hp, stepEsc_intermediate _ b hlo hhi]
+  exact settle_of_ps _ (by simp)
 
-/-- Further intermediates and ignored nonfinal bytes retain a pending parser
-and the receiver's title. A new ESC has its own restart transition below. -/
+/-- Further intermediates, controls and DEL retain a pending parser and the receiver's title. A
+new ESC has its own restart transition below, CAN and SUB cancel the sequence, and a byte from
+0x80 is folded or meets `Vt.high`. -/
 theorem step_escInter_pending {v : Vt} {i : UInt8} (b : UInt8) (hp : v.pstate = .escInter i)
-    (hf : ¬(0x30 ≤ b ∧ b ≤ 0x7E)) (he : b ≠ 0x1B) :
+    (hb : b < 0x80) (hf : ¬(0x30 ≤ b ∧ b ≤ 0x7E)) (he : b ≠ 0x1B) (hcan : b ≠ 0x18)
+    (hsub : b ≠ 0x1A) :
     (∃ j, (v.step b).pstate = .escInter j) ∧ (v.step b).windowTitle = v.windowTitle := by
-  simp only [Vt.step, ps_abortUtf8, hp]
-  simp only [Vt.stepEscInter, Bool.and_eq_true, decide_eq_true_eq, hf, ite_false,
-    beq_eq_false_iff_ne.mpr he, Bool.false_eq_true]
+  obtain ⟨hfold, hcancel, hhigh⟩ := plain_byte hb hcan hsub
+  rw [step_of_escInter b hp]
+  unfold Vt.stepEscInter
+  dsimp only
+  rw [hfold, hcancel, ite_eq_right Bool.false_ne_true, ite_eq_right hhigh]
+  simp only [Bool.and_eq_true, decide_eq_true_eq, hf, ite_false, beq_eq_false_iff_ne.mpr he,
+    Bool.false_eq_true]
+  have ht := title_abortUtf8 v b
   split
-  all_goals refine ⟨⟨_, rfl⟩, ?_⟩
-  all_goals unfold Vt.windowTitle Vt.abortUtf8
-  all_goals split <;> rfl
+  · exact ⟨⟨_, rfl⟩, ht⟩
+  split
+  · exact ⟨⟨i, (ps_ctl _ _).trans ((ps_abortUtf8 _ _).trans hp)⟩, (title_ctl _ _).trans ht⟩
+  · exact ⟨⟨_, rfl⟩, ht⟩
 
 /-- Discarding scrollback after each byte cannot introduce a false boundary.
 The observer waits through the whole unfinished sequence, preserving its title. -/
 theorem observe_escInter_pending (bytes : List UInt8) {v : Vt} {i : UInt8}
-    (hp : v.pstate = .escInter i) (hb : ∀ b ∈ bytes, ¬(0x30 ≤ b ∧ b ≤ 0x7E) ∧ b ≠ 0x1B) :
+    (hp : v.pstate = .escInter i)
+    (hb : ∀ b ∈ bytes, b < 0x80 ∧ ¬(0x30 ≤ b ∧ b ≤ 0x7E) ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
     (∃ j, (v.observe bytes).pstate = .escInter j) ∧
       (v.observe bytes).atBoundary = false ∧ (v.observe bytes).windowTitle = v.windowTitle := by
   induction bytes generalizing v i with
   | nil => exact ⟨⟨i, hp⟩, by simp [Vt.observe, Vt.atBoundary, hp], rfl⟩
-  | cons b bs
-    ih =>
-    obtain ⟨⟨j, hj⟩, ht⟩ := step_escInter_pending b hp (hb b (by simp)).1 (hb b (by simp)).2
+  | cons b bs ih =>
+    obtain ⟨h1, h2, h3, h4, h5⟩ := hb b (by simp)
+    obtain ⟨⟨j, hj⟩, ht⟩ := step_escInter_pending b hp h1 h2 h3 h4 h5
     have hi := ih (v := { (v.step b) with sb := {} }) hj (fun c hc => hb c (by simp [hc]))
     exact ⟨hi.1, hi.2.1, hi.2.2.trans ht⟩
 
 /-- Starting after ESC, any intermediate followed by any unfinished suffix
 keeps the public title observer away from a write boundary. -/
 theorem observe_esc_intermediates (i : UInt8) (bytes : List UInt8) {v : Vt} (hp : v.pstate = .esc)
-    (hlo : 0x20 ≤ i) (hhi : i ≤ 0x2F) (hb : ∀ b ∈ bytes, ¬(0x30 ≤ b ∧ b ≤ 0x7E) ∧ b ≠ 0x1B) :
+    (hlo : 0x20 ≤ i) (hhi : i ≤ 0x2F)
+    (hb : ∀ b ∈ bytes, b < 0x80 ∧ ¬(0x30 ≤ b ∧ b ≤ 0x7E) ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
     (v.observe (i :: bytes)).atBoundary = false ∧
       (v.observe (i :: bytes)).windowTitle = v.windowTitle := by
   change
@@ -1496,9 +1984,7 @@ theorem observe_esc_intermediates (i : UInt8) (bytes : List UInt8) {v : Vt} (hp 
       { (v.abortUtf8 i) with
         pstate := .escInter i, sb := {} })
       rfl hb
-  refine ⟨h.2.1, h.2.2.trans ?_⟩
-  unfold Vt.windowTitle Vt.abortUtf8
-  split <;> rfl
+  exact ⟨h.2.1, h.2.2.trans (title_abortUtf8 v i)⟩
 
 /-- A final completes both the control sequence and any stray partial UTF-8
 decoder, so waiting for an intermediate sequence does not block forever. -/
@@ -1514,31 +2000,28 @@ theorem step_escInter_final_boundary {v : Vt} {i : UInt8} (b : UInt8) (hp : v.ps
   have hu : (v.abortUtf8 b).u8need = 0 := by
     unfold Vt.abortUtf8
     split
-    · rfl
+    · exact un_print _ _
     · rename_i h
-      simp [ha] at h
+      have hf := fits_of_lt v ha
+      simp only [hf, Bool.not_false, Bool.and_true, decide_eq_true_eq, Nat.not_lt] at h
       omega
-  simp only [Vt.step, ps_abortUtf8, hp]
-  rw [stepEscInter_final _ i b hlo hhi]
+  rw [step_of_escInter b hp, stepEscInter_final _ i b hlo hhi]
+  have ht := title_abortUtf8 v b
   repeat' split
   all_goals constructor
   all_goals
-    with_reducible
-      first
-      | simpa [Vt.atBoundary] using hu
-      | ( unfold Vt.windowTitle Vt.abortUtf8
-          split <;> rfl)
+    first
+    | simpa [Vt.atBoundary, Vt.settle] using hu
+    | exact ht
 
 /-- ESC abandons an intermediate sequence by starting a new ESC sequence,
 never by briefly reporting a boundary where an OSC title could be injected. -/
 theorem step_escInter_restart {v : Vt} {i : UInt8} (hp : v.pstate = .escInter i) :
     (v.step 0x1B).pstate = .esc ∧
       (v.step 0x1B).atBoundary = false ∧ (v.step 0x1B).windowTitle = v.windowTitle := by
-  simp only [Vt.step, ps_abortUtf8, hp]
+  rw [step_of_escInter 0x1B hp]
   refine ⟨rfl, rfl, ?_⟩
-  change (v.abortUtf8 0x1B).title = v.title
-  unfold Vt.abortUtf8
-  split <;> rfl
+  exact title_abortUtf8 v 0x1B
 
 /-- DEL leaves the entire parser state intact, including every CSI parameter
 and the selected charset bank; in ground state it stores nothing and moves no
@@ -1550,13 +2033,30 @@ theorem step_del_preserves_parser {v : Vt}
         v.pstate = .esc ∨ (∃ i, v.pstate = .escInter i) ∨ (∃ s, v.pstate = .csi s)) :
     v.step 0x7F = Vt.settle false (v.abortUtf8 0x7F) := by
   have hu : (v.abortUtf8 0x7F).u8need = 0 := by
-    unfold Vt.abortUtf8; split <;> simp_all
+    unfold Vt.abortUtf8
+    split
+    · exact un_print _ _
+    · rename_i h
+      have hf := fits_of_lt v (b := 0x7F) (by decide)
+      simp only [hf, Bool.not_false, Bool.and_true, decide_eq_true_eq, Nat.not_lt] at h
+      omega
   have hps := ps_abortUtf8 v 0x7F
+  have hc1 : ∀ p, v.pstate ≠ .c1 p := by
+    intro p h
+    rcases hp with h' | h' | ⟨_, h'⟩ | ⟨_, h'⟩ <;> rw [h'] at h <;> cases h
   have hw :=
     step_del_inert hu (fun _ _ h => by rcases hp with h' | h' | ⟨_, h'⟩ | ⟨_, h'⟩ <;> simp_all)
-      (fun h => by rcases hp with h' | h' | ⟨_, h'⟩ | ⟨_, h'⟩ <;> simp_all)
-  unfold Vt.step at hw ⊢
-  rwa [abortUtf8_idle 0x7F hu] at hw
+      (fun _ h => by rcases hp with h' | h' | ⟨_, h'⟩ | ⟨_, h'⟩ <;> simp_all)
+      (fun _ h => by rcases hp with h' | h' | ⟨_, h'⟩ | ⟨_, h'⟩ <;> simp_all)
+  have hstep : v.step 0x7F = (v.abortUtf8 0x7F).step 0x7F := by
+    unfold Vt.step
+    dsimp only
+    rw [resume_of_ps 0x7F hc1,
+      resume_of_ps 0x7F
+        (by
+          rw [hps]; exact hc1),
+      abortUtf8_idle 0x7F hu]
+  rw [hstep, hw]
 
 /-- The public observer cannot permit title output after DEL in an incomplete
 CSI, ESC or intermediate sequence; the application title remains unchanged. -/
@@ -1566,10 +2066,8 @@ theorem observe_del_boundary {v : Vt}
       (v.observe [0x7F]).atBoundary = false ∧ (v.observe [0x7F]).windowTitle = v.windowTitle := by
   change (v.step 0x7F).pstate = _ ∧ (v.step 0x7F).atBoundary = false ∧ (v.step 0x7F).windowTitle = _
   rw [step_del_preserves_parser (Or.inr hp)]
-  refine ⟨ps_abortUtf8 _ _, ?_, ?_⟩
-  · rcases hp with hp | ⟨i, hp⟩ | ⟨s, hp⟩ <;> simp [Vt.atBoundary, ps_abortUtf8, hp]
-  · unfold Vt.windowTitle Vt.abortUtf8
-    split <;> rfl
+  refine ⟨ps_abortUtf8 _ _, ?_, title_abortUtf8 _ _⟩
+  rcases hp with hp | ⟨i, hp⟩ | ⟨s, hp⟩ <;> simp [Vt.atBoundary, ps_abortUtf8, hp]
 
 theorem atBoundary_iff (v : Vt) : v.atBoundary = true ↔ v.pstate = .ground ∧ v.u8need = 0 := by
   simp [Vt.atBoundary]

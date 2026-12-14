@@ -229,7 +229,8 @@ theorem anyOutput_boot :
 def report (state : UInt8) : List UInt8 := [0x1B, 0x5D, 0x39, 0x3B, 0x34, 0x3B, state, 0x07]
 
 /-- A report reads as the state its digit names, from ground, on any terminal. -/
-theorem feed_report (v : Vt.Vt) (state : UInt8) (plain : state ≠ 0x07 ∧ state ≠ 0x1B) :
+theorem feed_report (v : Vt.Vt) (state : UInt8)
+    (plain : state ≠ 0x07 ∧ state ≠ 0x1B ∧ state ≠ 0x18 ∧ state ≠ 0x1A) :
     (Terminal.Mediation.feed v .ground (report state)).progress =
       Terminal.Mediation.progressOf [0x39, 0x3B, 0x34, 0x3B, state] := by
   have h :=
@@ -259,7 +260,8 @@ theorem declaredError_progress : declaredError.seen.progress = some .error := by
 theorem declaredError_scanner : declaredError.scanner = .ground := by decide +kernel
 
 /-- A fresh session's report of state `state` is what it sees. -/
-theorem boot_report_progress (state : UInt8) (plain : state ≠ 0x07 ∧ state ≠ 0x1B) :
+theorem boot_report_progress (state : UInt8)
+    (plain : state ≠ 0x07 ∧ state ≠ 0x1B ∧ state ≠ 0x18 ∧ state ≠ 0x1A) :
     (step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report state))).1.seen.progress =
       (Terminal.Mediation.progressOf [0x39, 0x3B, 0x34, 0x3B, state]).getD none := by
   rw [step_ptyOut_progress,
@@ -277,7 +279,8 @@ theorem forgets_declaredError :
   rfl
 
 /-- The report of a fresh two-column session is heard from ground on its own terminal. -/
-theorem boot_report_feed (state : UInt8) (plain : state ≠ 0x07 ∧ state ≠ 0x1B) :
+theorem boot_report_feed (state : UInt8)
+    (plain : state ≠ 0x07 ∧ state ≠ 0x1B ∧ state ≠ 0x18 ∧ state ≠ 0x1A) :
     (Terminal.Mediation.feed (State.boot (Vt.Vt.init 2 1) [] []).terminal
           (State.boot (Vt.Vt.init 2 1) [] []).scanner (report state)).progress =
       Terminal.Mediation.progressOf [0x39, 0x3B, 0x34, 0x3B, state] := feed_report _ _ plain

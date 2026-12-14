@@ -97,12 +97,13 @@ theorem mend_keeps_prefix {u : Vt} {g : Row} {y k : Nat} (hrow : RowOk u.cols g)
     by_cases hz : (g.at j).width = 0
     · exact Or.inl hz
     · rw [← (hrow.cells j).width hz]
-      unfold charWidth
-      split
-      · exact Or.inl rfl
-      · split
-        · exact Or.inr (Or.inr rfl)
-        · exact Or.inr (Or.inl rfl)
+      unfold charWidth Ref.width
+      repeat' split
+      all_goals
+        first
+        | exact Or.inl rfl
+        | exact Or.inr (Or.inl rfl)
+        | exact Or.inr (Or.inr rfl)
   rw [getCell_mendRow_same _ _ _ hy]
   rcases hw3 with hz | hz | hz
   · -- a shadow: `PairOk` puts its base at `j-1`, so the whole pair is in the prefix
@@ -161,7 +162,7 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
   have hk : k < w.cols := by rcases hadv with h | h <;> omega
   have hem : Emittable (g.at k).base := (hrow.cells k).base
   have hpc : w.printChar (g.at k).base = (g.at k).base :=
-    printChar_id_of_ascii hm.ascii0 hm.ascii1 hem.1 hem.2
+    printChar_id_of_ascii hm.ascii0 hm.ascii1 hem
   have hcw : charWidth (g.at k).base = 1 := by
     rw [(hrow.cells k).width
         (by
@@ -311,7 +312,7 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
     Matches (w.feed (cellText (g.at k))) P' g (k + 2) := by
   have hem : Emittable (g.at k).base := (hrow.cells k).base
   have hpc : w.printChar (g.at k).base = (g.at k).base :=
-    printChar_id_of_ascii hm.ascii0 hm.ascii1 hem.1 hem.2
+    printChar_id_of_ascii hm.ascii0 hm.ascii1 hem
   have hcw : charWidth (g.at k).base = 2 := by
     rw [(hrow.cells k).width
         (by
@@ -769,9 +770,7 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
   have hpc : w.printChar (safeChar m) = safeChar m :=
     printChar_id_of_ascii hm.ascii0 hm.ascii1
       (by
-        rw [hsafe]; exact hme.1)
-      (by
-        rw [hsafe]; exact hme.2)
+        rw [hsafe]; exact hme)
   have hkg : wcol < g.size := by
     rw [hrow.size]; exact hwcol
   have hgetk : w.getCell wcol Q.y = { g.at wcol with marks := done } := by
@@ -952,7 +951,8 @@ theorem step_narrow_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat}
   have hct : cellText (g.at k) = utf8 (safeChar (g.at k).base) ++ utf8s (g.at k).marks := by rfl
   rw [hct, feed_append]
   have hucols : (w.feed (utf8 (safeChar (g.at k).base))).cols = w.cols := by
-    rw [utf8_feed (safeChar (g.at k).base) (safeChar_ge (g.at k).base) hm.ground hm.u8need hm.u8acc]
+    rw [utf8_feed (safeChar (g.at k).base) (safeChar_printable (g.at k).base) hm.ground hm.u8need
+        hm.u8acc]
     exact cols_print w (safeChar (g.at k).base)
   rw [utf8s_feed (g.at k).marks hbase.ground hbase.u8need hbase.u8acc]
   have hfold :=
@@ -1018,7 +1018,8 @@ theorem step_wide_marks_gen {w : Vt} {P : PaintState} {g : Row} {k x : Nat} (hro
   -- split the emitted bytes into base · CHA · marks · CHA
   rw [feed_append, feed_append, feed_append]
   have hw1cols : (w.feed (utf8 (safeChar (g.at k).base))).cols = w.cols := by
-    rw [utf8_feed (safeChar (g.at k).base) (safeChar_ge (g.at k).base) hm.ground hm.u8need hm.u8acc]
+    rw [utf8_feed (safeChar (g.at k).base) (safeChar_printable (g.at k).base) hm.ground hm.u8need
+        hm.u8acc]
     exact cols_print w (safeChar (g.at k).base)
   -- CHA(k+2): park the cursor at k+1, between glyph and shadow
   have hcha1 :=
@@ -1296,7 +1297,7 @@ theorem dance_cols {w : Vt} (b : Char) (ms : List Char) (a a' : Nat) (hg : w.pst
     (hu : w.u8need = 0) (ha : w.u8acc = 0) (ha1 : 0 < a) (ha1' : a < 65535) (ha2 : 0 < a')
     (ha2' : a' < 65535) :
     (w.feed (utf8 (safeChar b) ++ csiNum a 0x47 ++ utf8s ms ++ csiNum a' 0x47)).cols = w.cols := by
-  have hb := safeChar_ge b
+  have hb := safeChar_printable b
   -- after the glyph
   have e1 : w.feed (utf8 (safeChar b)) = w.print (safeChar b) := utf8_feed (safeChar b) hb hg hu ha
   obtain ⟨hg1, hu1, ha1q⟩ := print_quiet (safeChar b) hg hu ha

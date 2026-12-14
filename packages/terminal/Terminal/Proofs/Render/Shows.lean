@@ -479,6 +479,8 @@ theorem stays_escSeq (b : UInt8) (hb : b = 0x3D ∨ b = 0x48 ∨ b = 0x3E ∨ b 
       simp [Vt.feed]]
   rw [esc_step_eq hg hu, step_of_esc_quiet b rfl (by simpa using hu)]
   rcases hb with h | h | h | h <;> subst h <;> show _ ∧ _ ∧ _ <;> unfold Vt.stepEsc <;>
+    rw [fold_of_lt (by decide)] <;>
+    dsimp only <;>
     exact ⟨rfl, by simpa using hu, rfl⟩
 
 /-- `ESC ( x` / `ESC ) x` set a charset flag. -/
@@ -590,7 +592,8 @@ theorem stays_modeSet (n : Nat) (on : Bool) (hlt : n < 65535) (h47 : n ≠ 47) (
   rw [step_of_csi_quiet (0x3F : UInt8) (v := { v with pstate := .csi {} }) (s := {}) rfl
       (by simpa using hu)]
   unfold Vt.stepCsi
-  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+  rw [show fold (0x3F : UInt8) = 0x3F from rfl, ite_eq_right (by decide), ite_eq_right (by decide),
+    ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
     ite_eq_left (by decide)]
   exact
     fixes_csi_digits_tail psBlind_stash n _ h1 h2 hlt
@@ -622,8 +625,7 @@ theorem stays_modesAnsi (v : Vt) : Stays (modesAnsi v) :=
 
 theorem stays_utf8_safe (ch : Char) : Stays (utf8 (safeChar ch)) := by
   intro w hg hu
-  obtain ⟨hg', hu'⟩ :=
-    utf8_feed_ground_need (safeChar ch) ⟨(safeChar_ge ch).1, (safeChar_ge ch).2⟩ hg hu
+  obtain ⟨hg', hu'⟩ := utf8_feed_ground_need (safeChar ch) (safeChar_printable ch) hg hu
   exact
     ⟨hg', hu',
       proj_glyph_run stash_print (fun _ _ _ => rfl) (fun _ _ => rfl) _ _ hg fun b hb =>
@@ -1091,28 +1093,17 @@ decoder, and no character for REP, as the repaint ends in a sequence. -/
 theorem restore_readable_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) :
     readable (w.feed (restore v)) = readable { v.quiesce with last := none } := by
-  rw [feed_restore_zeroed v w (u8Ok_of_liveReachable hw)]
-  have hgood :
-    Good
-      { w with
-        u8need := 0, u8acc := 0 } :=
-    Good.set_u8 0 0 (by omega) (good_of_liveReachable hw)
-  have hren :
-    Renderable
-      { w with
-        u8need := 0, u8acc := 0 } :=
-    renderable_congr (renderable_of_liveReachable hw) rfl rfl rfl rfl
-  generalize hw0 :
-    ({ w with
-        u8need := 0, u8acc := 0 } :
-      Vt) =
-    w0 at hgood hren
-  have hc0 : w0.cols = v.cols := by
-    rw [← hw0]; exact hcols
-  have hr0 : w0.rows = v.rows := by
-    rw [← hw0]; exact hrows
-  have hua : w0.u8acc = 0 := by rw [← hw0]
-  have hun : w0.u8need = 0 := by rw [← hw0]
+  rw [feed_restore_aborted v w (u8Ground_of_liveReachable hw)]
+  have hgood : Good (w.abortUtf8 0x1B) := Good.abortUtf8 0x1B (good_of_liveReachable hw)
+  have hren : Renderable (w.abortUtf8 0x1B) :=
+    renderable_abortUtf8 (renderable_of_liveReachable hw) 0x1B
+  have hc0 : (w.abortUtf8 0x1B).cols = v.cols :=
+    (congrArg Prod.fst (dims_abortUtf8 w 0x1B)).trans hcols
+  have hr0 : (w.abortUtf8 0x1B).rows = v.rows :=
+    (congrArg Prod.snd (dims_abortUtf8 w 0x1B)).trans hrows
+  have hua : (w.abortUtf8 0x1B).u8acc = 0 := ua_abortUtf8_esc (u8Ok_of_liveReachable hw)
+  have hun : (w.abortUtf8 0x1B).u8need = 0 := un_abortUtf8_esc w
+  generalize w.abortUtf8 0x1B = w0 at hgood hren hc0 hr0 hua hun
   have hgv := good_of_liveReachable hv
   have hvren := renderable_of_liveReachable hv
   have hvtabs := tabsOk_of_liveReachable hv
@@ -1240,7 +1231,7 @@ theorem penSgr_last_of_ground (p : Pen) {X : Vt} (hg : X.pstate = .ground) :
   have he : penSgr p = 0x1B :: (penSgr p).drop 1 := by simp [penSgr, sgrOf, csiB]
   have hf : X.feed (penSgr p) = (X.abortUtf8 0x1B).feed (penSgr p) := by
     rw [he]
-    exact feed_esc_of_abort X _
+    exact feed_esc_of_abort X _ hg
   rw [hf, penSgr_feed p ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc X)]
 
 /-- The final address from ground leaves no character for REP and nothing half-decoded. -/
@@ -1253,7 +1244,7 @@ theorem cursorAnsi_last_of_ground (v : Vt) {X : Vt} (hg : X.pstate = .ground) :
     have he : csiNum2 a b 0x48 = 0x1B :: (csiNum2 a b 0x48).drop 1 := by simp [csiNum2, csiB]
     have hf : X.feed (csiNum2 a b 0x48) = (X.abortUtf8 0x1B).feed (csiNum2 a b 0x48) := by
       rw [he]
-      exact feed_esc_of_abort X _
+      exact feed_esc_of_abort X _ hg
     obtain ⟨c, hc⟩ := cup_frame a b ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc X)
     rw [hf, hc]
     exact ⟨rfl, (ps_abortUtf8 _ _).trans hg⟩

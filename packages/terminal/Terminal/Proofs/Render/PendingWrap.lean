@@ -13,11 +13,8 @@ open Terminal.Vt
 
 /-- A codepoint a repaint may emit is stored as itself. -/
 theorem printableChar_id_of_emittable {c : Char} (h : Emittable c) : printableChar c = c := by
-  unfold printableChar
-  rw [ite_eq_right
-      (by
-        simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq, not_or, Nat.not_lt]
-        exact ⟨h.1, h.2⟩)]
+  unfold printableChar Render.scrub
+  rw [ite_eq_left (show Render.Printable c from h)]
 
 /-- Every clause of `CellOk`, by construction and with **no** hypothesis on the
 cell: the base is `printableChar`'d, a non-shadow's width is `charWidth` of that
@@ -622,7 +619,8 @@ theorem save_feed_eq (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
   have h :
     Vt.stepEsc { w with pstate := .esc } 0x37 =
       { w with saved := ⟨w.cursor, w.pen, w.modes.origin, w.g0Line, w.g1Line, w.shiftOut⟩ } := by
-    simp [Vt.stepEsc, Vt.saveCursor, Vt.cursorSaved, ← hg]
+    simp [Vt.stepEsc, Vt.saveCursor, Vt.cursorSaved, ← hg,
+      show fold (0x37 : UInt8) = 0x37 by decide]
   rw [h]
   exact settle_false (by exact hg) (by exact hu)
 

@@ -419,6 +419,8 @@ theorem fixes_sb_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x3E ∨
   rw [esc_step_eq hg hu, step_of_esc_quiet b rfl (by simpa using hu)]
   rcases hb with h | h | h | h | h <;> subst h <;> show _ ∧ _ ∧ _ <;>
     unfold Vt.stepEsc Vt.saveCursor <;>
+    rw [fold_of_lt (by decide)] <;>
+    dsimp only <;>
     exact ⟨rfl, by simpa using hu, rfl⟩
 
 theorem fixes_sb_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ x)
@@ -1208,34 +1210,19 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
 `push_walk` ends the walk, and three things stand between it and a claim about the bytes
 `restore` actually sends. The `ED 3` in front of it has to be crossed *carrying*
 `paint_entry`'s conjuncts (`ed3_entry`); the mode tail behind it has to be shown not to write
-history (`sbTail_sb`), which needs `Fixes` weakened at its `u8need` precondition because the
-paint's glyph bytes sit between the tail and the last state anything in the repo knows to be
-quiesced; and the room the walk demands has to come from the **session**, not the receiver. -/
+history (`sbTail_sb`), from the decoder the flush's last line feed leaves idle
+(`uz_feed_ascii`), since a character pending at the tail's `ESC` would print a U+FFFD and could
+scroll; and the room the walk demands has to come from the **session**, not the receiver. -/
 
-/-- **`Fixes π` without its `u8need` precondition, for an ESC-leading chunk, at `π := (·.sb)`.**
-
-The `Fixes` twin of `mmap_of_esc_lead`, needed for the same reason and by the same chunk:
-`Fixes` is `∀ v, pstate = ground → u8need = 0 → …`, the stage's mode tail sits behind the
-ring's *glyph* bytes, and nothing hands back u8-quiescence after a paint whose target is the
-ring. (`gridAnsi_writes_rows` is the one lemma that would, and it wants
-`painted.size = receiver.rows`, which the history violates by design; `Ends` is scoped to
-`pstate` on purpose and `uaz_feed` needs every byte below 0x80.)
-
-The case split is what makes it free. With `u8need = 0` the hypothesis applies directly; with
-`u8need` positive the leading ESC's `abortUtf8` makes the state *literally equal* to the
-quiesced one — it writes `u8need`/`u8acc` and nothing else, so the two have the same `sb` by
-`rfl`. Both branches land on `h`. Stated at `(·.sb)` rather than for a general `π`, which would
-need a second blindness hypothesis (`π { v with u8need := 0, u8acc := 0 } = π v`) for its
-single call site. -/
-theorem fixes_sb_of_esc_lead {rest : Bytes}
-    (h : Fixes (fun v : Vt => v.sb) ((0x1B : UInt8) :: rest)) {v : Vt} (hg : v.pstate = .ground) :
-    (v.feed ((0x1B : UInt8) :: rest)).pstate = .ground ∧
-      (v.feed ((0x1B : UInt8) :: rest)).u8need = 0 ∧
-      (v.feed ((0x1B : UInt8) :: rest)).sb = v.sb := by
-  by_cases hu : v.u8need = 0
-  · exact h v hg hu
-  · rw [feed_cons, step_esc_eq (fun h0 => absurd h0 hu), ← feed_cons]
-    exact h _ hg rfl
+/-- A nonempty run of ASCII bytes leaves no character pending, from any state: its last byte
+ends one (`uz_step_ascii`). -/
+theorem uz_feed_ascii :
+    ∀ (bs : List UInt8) (v : Vt), bs ≠ [] → (∀ b ∈ bs, b < 0x80) → (v.feed bs).u8need = 0
+  | [], _, h, _ => absurd rfl h
+  | [b], v, _, hb => uz_step_ascii v (hb b (by simp))
+  | b :: c :: bs, v, _, hb => by
+    rw [feed_cons]
+    exact uz_feed_ascii (c :: bs) _ (by simp) (fun x hx => hb x (List.mem_cons_of_mem b hx))
 
 /-- The stage's mode tail writes no history: `4l`, `?6l` and `?7h` are three `setMode`s and
 `sb_setMode` is blind to every mode number, the grid-swapping ones included. -/
@@ -1245,21 +1232,13 @@ theorem fixes_sb_sbTail :
         (fixes_sb_modeSet 6 false)).append
     (fixes_sb_modeSet 7 true)
 
-/-- **The mode tail leaves the ring alone, from a ground parser alone.** The state the tail is
-fed is the one the paint and the flush left, and no route in the repo gives that state a zero
-`u8need` — so the `Fixes` precondition is discharged by the tail's own leading `ESC` instead,
-exactly as `sbTail_modes` discharges `MMap`'s. That is a second, independent reason the fourteen
-mode bytes must stay ESC-leading and contiguous at the end of the stage: `Modes.lean` needs the
-shape for `insert`/`wrap`/`origin`, and the ring needs it here. -/
-theorem sbTail_sb {y : Vt} (hg : y.pstate = .ground) :
-    (y.feed (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true)).sb = y.sb := by
-  have h := fixes_sb_sbTail
-  rw [show
-      (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true) =
-        (0x1B : UInt8) ::
-          ((csiB ++ digits 4 ++ [(0x6C : UInt8)] ++ modeSet 6 false ++ modeSet 7 true).drop 1)
-      from by simp [csiNum, csiB, modeSet, csiPriv]] at h ⊢
-  exact (fixes_sb_of_esc_lead h hg).2.2
+/-- **The mode tail leaves the ring alone.** The state the tail is fed is the one the paint and
+the flush left, ground, and with no character pending, since the flush ends in a line feed. That
+is a second, independent reason the fourteen mode bytes must stay contiguous at the end of the
+stage: `Modes.lean` needs the shape for `insert`/`wrap`/`origin`, and the ring needs it here. -/
+theorem sbTail_sb {y : Vt} (hg : y.pstate = .ground) (hu : y.u8need = 0) :
+    (y.feed (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true)).sb = y.sb :=
+  (fixes_sb_sbTail y hg hu).2.2
 
 /-- **The walk's entry state, across the `ED 3`.** `paint_entry` stops one sequence short of
 where `push_walk` starts; this is the joint. Thirteen of the fourteen outputs restate
@@ -1386,7 +1365,24 @@ theorem scrollback_sb {u v : Vt} (hgood : Good u) (hren : Renderable u) (hgv : G
           (gridAnsi (sbRows v) ++ (List.replicate v.rows crlfB).flatten)).pstate =
       .ground :=
     (SMap.append (smap_id_gridAnsi (sbRows v)) (smap_id_crlfRun v.rows) _ f5).1
-  rw [hchain, sbTail_sb hzg, hwalk, fsb]
+  -- and its decoder idle: the flush is a nonempty run of ASCII
+  have hzu :
+    ((u.feed (csiNum 3 0x4A)).feed
+          (gridAnsi (sbRows v) ++ (List.replicate v.rows crlfB).flatten)).u8need =
+      0 := by
+    rw [feed_append]
+    refine uz_feed_ascii _ _ ?_ ?_
+    · obtain ⟨k, hk⟩ : ∃ k, v.rows = k + 1 :=
+        ⟨v.rows - 1, by
+          have := hgood.rowsPos; omega⟩
+      rw [hk, List.replicate_succ, List.flatten_cons]
+      simp [crlfB]
+    · intro b hb
+      simp only [List.mem_flatten, List.mem_replicate] at hb
+      obtain ⟨l, ⟨-, rfl⟩, hl⟩ := hb
+      simp only [crlfB, List.mem_cons, List.not_mem_nil, or_false] at hl
+      rcases hl with rfl | rfl <;> decide
+  rw [hchain, sbTail_sb hzg hzu, hwalk, fsb]
   rfl
 
 /-- **The guarded branch.** With nothing to replay the stage *is* the fourteen mode bytes, so the
@@ -1394,13 +1390,13 @@ receiver keeps the history it arrived with. That is the user-facing half of the 
 than a weaker version of `scrollback_sb`: an unconditional `ED 3` would wipe the scrollback of
 any window a session is attached in, including the common case of a session with nothing to
 put there. -/
-theorem scrollback_sb_empty {u v : Vt} (hg : u.pstate = .ground) (hne : (sbRows v).isEmpty = true) :
-    (u.feed (scrollbackAnsi v)).sb = u.sb := by
+theorem scrollback_sb_empty {u v : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0)
+    (hne : (sbRows v).isEmpty = true) : (u.feed (scrollbackAnsi v)).sb = u.sb := by
   rw [show scrollbackAnsi v = csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true from by
       unfold scrollbackAnsi
       rw [ite_eq_left hne]
       simp]
-  exact sbTail_sb hg
+  exact sbTail_sb hg hu
 
 /-- **The ring, after the establishing prefix and the history stage.** For **any**
 `Good`/`Renderable` receiver of the session's dimensions — including one that arrives with a
@@ -1536,7 +1532,9 @@ theorem restore_sb_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (h
       w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v) =
         (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)
       from by simp only [feed_append]]
-  exact scrollback_sb_empty (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.1 hne
+  exact
+    scrollback_sb_empty (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.1
+      (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.2.1 hne
 
 /-- **A session with no history leaves the client's own scrollback alone.** The user-facing half
 of the `ED 3` guard: an unconditional erase would discard the history of any window a session is
@@ -1557,20 +1555,22 @@ theorem restore_sb_keeps_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable
 /-- **The history claim with the receiver's invariants discharged from reachability.** The
 `restore_grid_reachable` shape: `Good`, `Renderable` and the decoder are not assumptions about a
 *cooperative* client but facts about every state a terminal can reach by being fed bytes. A
-receiver **mid-character** is covered — `restore` opens with `ESC` and `abortUtf8` discards the
-pending sequence (`feed_restore_zeroed`) — so `u8need = 0` is not a hypothesis, exactly as in
-the grid twin.
+receiver **mid-character** is covered — `restore` opens with `ESC`, which ends the pending
+character (`feed_restore_aborted`) — so `u8need = 0` is not a hypothesis, exactly as in the grid
+twin.
 
 `Good v` and `Renderable v` come from reachability too, so what is left in the statement is the
 genuine part: matching dimensions, and a session that has some history. -/
 theorem restore_sb_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hne : (sbRows v).isEmpty = false) :
     (w.feed (restore v)).sb.toList = (sbRows v).toList := by
-  rw [feed_restore_zeroed v w (u8Ok_of_liveReachable hw)]
+  rw [feed_restore_aborted v w (u8Ground_of_liveReachable hw)]
   exact
-    restore_sb_any v _ (Good.set_u8 0 0 (by omega) (good_of_liveReachable hw))
-      (renderable_congr (renderable_of_liveReachable hw) rfl rfl rfl rfl) (good_of_liveReachable hv)
-      (renderable_of_liveReachable hv) hcols hrows rfl rfl hne
+    restore_sb_any v _ (Good.abortUtf8 0x1B (good_of_liveReachable hw))
+      (renderable_abortUtf8 (renderable_of_liveReachable hw) 0x1B) (good_of_liveReachable hv)
+      (renderable_of_liveReachable hv) ((congrArg Prod.fst (dims_abortUtf8 w 0x1B)).trans hcols)
+      ((congrArg Prod.snd (dims_abortUtf8 w 0x1B)).trans hrows)
+      (ua_abortUtf8_esc (u8Ok_of_liveReachable hw)) (un_abortUtf8_esc w) hne
 
 /-- **When the budget kept everything, the client's history IS the session's.** The fitted target
 is not a weakened one: on a session whose ring fits `sbReplayBytes` and whose rows are already

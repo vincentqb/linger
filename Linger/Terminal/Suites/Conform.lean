@@ -31,7 +31,12 @@ and keeps the title; SGR 8 and 28 conceal and reveal, 21 underlines doubly and 2
 underlines, and `4:0` to `4:5` set the underline's style, no sub-parameter read as a parameter of
 its own; DEC Special Graphics draws xterm's table, `_` as a blank and `0` as itself; `CSI s` and
 `CSI u` with a parameter do nothing; HP's memory lock and unlock (`ESC l`, `ESC m`) set the
-region's top; and DECRC and leaving the alternate screen with 1049 restore the character sets. -/
+region's top; DECRC and leaving the alternate screen with 1049 restore the character sets; CAN and
+SUB cancel a sequence or a string, SUB drawing `␦`; a C1 control is ignored; inside a sequence a
+byte from A0 to FE reads as the byte 0x80 below it, a C1 byte waits for the byte after it and FF
+drops the sequence; after a string's ESC a control executes, `\` and, in an OSC, BEL end the
+string, and any other byte abandons it; and malformed UTF-8 prints one U+FFFD for each maximal
+subpart, a format character attaching to the character before it. -/
 
 namespace Linger.Terminal.Suites.Conform
 
@@ -76,8 +81,9 @@ def rowChars (row : Row) (cols : Nat) : String :=
 def baseAt (v : Vt) (x y : Nat) : Char := ((v.getRow y).getD x default).base
 
 /-- What the advertised terminal draws: REP, DECSTR, RIS, the SGR attributes and underline
-styles, DEC Special Graphics, `CSI s` and `CSI u` with a parameter, HP's memory lock and the
-character sets DECRC and 1049 restore. -/
+styles, DEC Special Graphics, `CSI s` and `CSI u` with a parameter, HP's memory lock, the
+character sets DECRC and 1049 restore, and what it makes of CAN, SUB, a C1 control, a high byte
+inside a sequence, the byte after a string's ESC and malformed UTF-8. -/
 def drawn : IO Unit := do
   let rep := (Vt.init 4 2).feed ([0x61] ++ Seq.bytes (.rep 2))
   let capped := (Vt.init 2 2).feed ([0x61] ++ Seq.bytes (.rep 65535))
@@ -190,6 +196,54 @@ def drawn : IO Unit := do
         [0x71])
   expect (baseAt restored 0 0 == '─' && baseAt left 0 0 == 'q')
       "DECRC and leaving the alternate screen with 1049 restore the character sets DECSC and 1049 saved, as DEC and xterm do"
+  let red (v : Vt) : Bool := ((v.getRow 0).getD 0 default).pen.fg == .idx 1
+  let cancelled := (Vt.init 4 1).feed [0x1B, 0x5B, 0x33, 0x31, 0x18, 0x6D]
+  let escCancelled := (Vt.init 4 1).feed [0x61, 0x1B, 0x18, 0x62]
+  expect
+      (rowChars (cancelled.getRow 0) 4 == "m   " && cancelled.getPen == {} &&
+        rowChars (escCancelled.getRow 0) 4 == "ab  " &&
+        cancelled.atBoundary)
+      "CAN cancels a sequence in progress and prints nothing, as ECMA-48 says: ESC [ 3 1 CAN m prints m in the default pen"
+  let subbed := (Vt.init 4 1).feed ([0x1B, 0x5B, 0x33, 0x1A] ++ Seq.bytes (.rep 1))
+  let subTitled := (Vt.init 4 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1A]
+  expect
+      (rowChars (subbed.getRow 0) 4 == "\u2426   " && subbed.cursorPos == (1, 0) &&
+        rowChars (subTitled.getRow 0) 4 == "\u2426   " &&
+        subTitled.windowTitle == "")
+      "SUB cancels a sequence or a string and prints ␦, as xterm draws it, which REP does not repeat"
+  let c1 := (Vt.init 4 1).feed ([0x61, 0xC2, 0x85, 0x62, 0xC2, 0x9B] ++ Seq.bytes (.rep 1))
+  expect (rowChars (c1.getRow 0) 4 == "ab  " && c1.cursorPos == (2, 0))
+      "a C1 control, U+0080 to U+009F, is ignored, as xterm ignores one in UTF-8 mode, and REP repeats nothing after it"
+  let folded := (Vt.init 4 1).feed [0x1B, 0x5B, 0xB3, 0xB1, 0x6D, 0x58]
+  let escFolded := (Vt.init 4 1).feed [0x61, 0x1B, 0xB7, 0x0D, 0x1B, 0xB8, 0x62]
+  expect (red folded && baseAt folded 0 0 == 'X' && rowChars (escFolded.getRow 0) 4 == "ab  ")
+      "inside a sequence a byte from A0 to FE reads as the byte 0x80 below it, as ECMA-48 §9 and xterm's decoder fold it: ESC [ B3 B1 m is SGR 31 and ESC B7 is DECSC"
+  let kept := (Vt.init 4 1).feed [0x1B, 0x5B, 0x33, 0x9B, 0x31, 0x6D, 0x58]
+  let dropped := (Vt.init 4 1).feed [0x1B, 0x5B, 0x33, 0x9B, 0x20, 0x58]
+  let ended := (Vt.init 4 1).feed [0x1B, 0x5B, 0x33, 0xFF, 0x31, 0x6D]
+  expect
+      (red kept && rowChars (dropped.getRow 0) 4 == " X  " && !red dropped &&
+        rowChars (ended.getRow 0) 4 == "1m  ")
+      "a C1 byte inside a sequence is ignored before a byte from 21 to 7F and drops the sequence before any other, and FF drops it, as xterm reads one read"
+  let stEnded :=
+    (Vt.init 4 1).feed [0x61, 0x62, 0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C, 0x63]
+  let belEnded := (Vt.init 4 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x79, 0x1B, 0x07]
+  let abandoned :=
+    (Vt.init 4 1).feed [0x61, 0x1B, 0x5D, 0x32, 0x3B, 0x7A, 0x1B, 0x37, 0x0D, 0x1B, 0x38, 0x62]
+  expect
+      (stEnded.windowTitle == "x" && rowChars (stEnded.getRow 0) 4 == "cb  " &&
+        belEnded.windowTitle == "y" &&
+        abandoned.windowTitle == "" &&
+        rowChars (abandoned.getRow 0) 4 == "ab  ")
+      "after a string's ESC, as in xterm, a C0 control executes and \\ still ends the string, BEL ends an OSC, and any other byte abandons the string and begins its own escape sequence"
+  let subparts := (Vt.init 8 1).feed [0x61, 0xE2, 0x82, 0x62, 0xF0, 0x80, 0x80, 0x41]
+  let marked := (Vt.init 4 1).feed [0x61, 0xE2, 0x80, 0x8E, 0x62]
+  expect
+      (rowChars (subparts.getRow 0) 8 == "a\uFFFDb\uFFFD\uFFFD\uFFFDA " &&
+        ((marked.getRow 0).getD 0 default).marks == ['\u200E'] &&
+        baseAt marked 1 0 == 'b' &&
+        marked.cursorPos == (2, 0))
+      "malformed UTF-8 prints one U+FFFD for each maximal subpart, as Unicode §3.9 says, and a format character such as U+200E attaches to the character before it, taking no column, as xterm's tables make it zero width"
 
 /-- The checks: the emulator against the reference, cell by cell, and against tmux, its ED 3
 against xterm's, the sequences it does not implement, which do nothing, and what the advertised

@@ -511,11 +511,12 @@ theorem feed_syncEnd {u : Vt} (h : u.atBoundary = true) :
     unfold Vt.atBoundary at h
     simpa using h
   obtain ⟨hg, hn⟩ := hp
+  rw [show syncEnd = modeSet 2026 false from by simp [syncEnd, modeSet, csiPriv, csiB, digits],
+    modeSet_feed_eq 2026 false (by decide) (by decide) hg hn,
+    show u.setMode true 2026 false = u from rfl]
   cases u
-  simp only at hg hn
-  subst hg hn
-  simp [Vt.feed, syncEnd, Vt.step, Vt.abortUtf8, Vt.stepGround, Vt.stepEsc, Vt.stepCsi,
-    CsiState.mark_fresh, Vt.csiFinish, Vt.csiDispatch, CsiState.takes, Vt.setModes, Vt.setMode,
-    Vt.settle, Vt.prints]
+  simp only at hg
+  subst hg
+  rfl
 
 end Terminal.Render

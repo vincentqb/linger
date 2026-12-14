@@ -144,7 +144,9 @@ def rClient (v : Nat) : R Peer := fun l => do
   else
     none
 
-/-- The mediator's scanner: its kind, then what it holds. -/
+/-- The mediator's scanner: its kind, then what it holds. Kind 9, a passed string with only its
+held ESC, is what format 6 wrote; format 7 writes kind 11, which also says whether the string is
+an SOS and whether it owes a bell. -/
 def wScan : Mediation.Scan → List UInt8
   | .ground => [0]
   | .esc => [1]
@@ -155,9 +157,12 @@ def wScan : Mediation.Scan → List UInt8
   | .dcsIntro => [6]
   | .dcsKind kind => [7, kind]
   | .dcs kind payloadRev escSeen => 8 :: kind :: (wBytes payloadRev ++ wBool escSeen)
-  | .strPass escSeen => 9 :: wBool escSeen
+  | .inter => [10]
+  | .strPass sos escSeen rang => 11 :: (wBool sos ++ wBool escSeen ++ wBool rang)
+  | .c1 inner => 12 :: wScan inner
 
-/-- Inverse of `wScan`. -/
+/-- Inverse of `wScan`. A passed string of format 6, which told no SOS apart and owed no bell, reads
+as one that is no SOS and owes no bell. -/
 def rScan : R Mediation.Scan := fun l =>
   match l with
   | 0 :: rest => some (.ground, rest)
@@ -175,7 +180,14 @@ def rScan : R Mediation.Scan := fun l =>
     let (payloadRev, rest) ← rBytes rest
     let (escSeen, rest) ← rBool rest
     some (.dcs kind payloadRev escSeen, rest)
-  | 9 :: rest => (rBool rest).map fun (escSeen, rest) => (.strPass escSeen, rest)
+  | 9 :: rest => (rBool rest).map fun (escSeen, rest) => (.strPass false escSeen false, rest)
+  | 10 :: rest => some (.inter, rest)
+  | 11 :: rest => do
+    let (sos, rest) ← rBool rest
+    let (escSeen, rest) ← rBool rest
+    let (rang, rest) ← rBool rest
+    some (.strPass sos escSeen rang, rest)
+  | 12 :: rest => (rScan rest).map fun (inner, rest) => (.c1 inner, rest)
   | _ => none
 
 /-- A command line as the mediator read it. -/
@@ -379,6 +391,7 @@ def scanFits : Mediation.Scan → Bool
       (([Mediation.ESC, 0x50, kind, 0x71] ++ payloadRev.reverse ++
             (if escSeen then [Mediation.ESC] else [])).length ≤
         Mediation.dcsCap)
+  | .c1 inner => scanFits inner
   | _ => true
 
 /-- Whether a session keeps the bounds every state a daemon runs keeps (`bounded_iff`): at most

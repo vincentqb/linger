@@ -566,30 +566,45 @@ theorem quiesce_keeps_rejects_resaves :
           (.inl ⟨[], rfl, by simp⟩)))
       (by decide +kernel)
 
+theorem fit_keeps (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    v.fit = v := Vt.fit_of_renderable (Vt.renderable_of_liveReachable hv)
+
+theorem fit_keeps_rejects_resets :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Ref.resets Vt.Vt.feed v = v := by
+  intro h
+  -- RIS homes the cursor a printed `A` moved to column 1
+  exact
+    absurd (congrArg Vt.Vt.cursorPos (h ((Vt.Vt.init 2 1).feed [0x41]) (.feed (.init 2 1) [0x41])))
+      (by decide +kernel)
+
 theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = true)
     (nonempty : bytes ≠ [])
-    (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
+    (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B ∧ b ≠ 0x1A) :
     v.feed bytes = v.feed [0x7F] := by
   have ground : v.pstate = .ground ∧ v.u8need = 0 := by simpa [Vt.Vt.atBoundary] using between
-  have hosc : ∀ acc e, v.pstate ≠ .osc acc e := by
-    intro acc e
-    rw [ground.1]
-    simp
   -- between sequences, each inert byte clears REP's character and keeps the rest, as DEL does
   have step (w : Vt.Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) (b : UInt8)
-    (hb : b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
+    (hb : b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B ∧ b ≠ 0x1A) :
     w.step b = { w with last := none } := by
     have hosc : ∀ acc e, w.pstate ≠ .osc acc e := by
       intro acc e
       rw [hg]
       simp
-    have hstr : w.pstate ≠ .str true := by
+    have hstr : ∀ sos, w.pstate ≠ .str sos true := by
+      intro sos
+      rw [hg]
+      simp
+    have hc1 : ∀ p, w.pstate ≠ .c1 p := by
+      intro p
       rw [hg]
       simp
     refine Eq.trans ?_ (Vt.settle_false hg hu)
-    rcases hb with del | low | ⟨above, below, notEsc⟩
+    rcases hb with del | low | ⟨above, below, notEsc, notSub⟩
     · subst del
-      exact Vt.step_del_inert hu hosc hstr
+      exact Vt.step_del_inert hu hosc hstr hc1
     · have below : b < 0x20 := by
         simp only [UInt8.lt_iff_toNat_lt] at low ⊢
         simp only [UInt8.reduceToNat] at low ⊢
@@ -597,12 +612,24 @@ theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = tr
       have notEsc : b ≠ 0x1B := by
         rintro rfl
         exact absurd low (by decide)
-      exact Vt.step_c0_inert below (.inl low) notEsc hu hosc hstr
-    · exact Vt.step_c0_inert below (.inr above) notEsc hu hosc hstr
+      have notCan : b ≠ 0x18 := by
+        rintro rfl
+        exact absurd low (by decide)
+      have notSub : b ≠ 0x1A := by
+        rintro rfl
+        exact absurd low (by decide)
+      exact Vt.step_c0_inert below (.inl low) notEsc notCan notSub hu hosc hstr hc1
+    · by_cases can : b = 0x18
+      · -- CAN, with no sequence to cancel, does nothing
+        subst can
+        rw [Vt.step_of_ground 0x18 hg, Vt.abortUtf8_idle 0x18 hu,
+          Vt.prints_ctl w (.inl (by decide))]
+        rfl
+      · exact Vt.step_c0_inert below (.inr above) notEsc can notSub hu hosc hstr hc1
   -- once it is cleared, further inert bytes change nothing
   have rest :
     ∀ l : List UInt8,
-      (∀ b ∈ l, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) →
+      (∀ b ∈ l, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B ∧ b ≠ 0x1A) →
         l.foldl Vt.Vt.step { v with last := none } = { v with last := none } := by
     intro l
     induction l with
@@ -620,7 +647,7 @@ theorem feed_inert_rejects_print :
     ¬∀ (v : Vt.Vt) (bytes : List UInt8),
         v.atBoundary = true →
           bytes ≠ [] →
-          (∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) →
+          (∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B ∧ b ≠ 0x1A) →
           (fun (v : Vt.Vt) (bytes : List UInt8) =>
                 v.feed (bytes.map fun b => if b = 0x7F then 0x3F else b))
               v bytes =
@@ -631,6 +658,23 @@ theorem feed_inert_rejects_print :
   -- a NUL, which moves no cursor, where the `?` the wrong part prints for DEL moves it
   have same :=
     congrArg Vt.Vt.cursorPos (h (Vt.Vt.init 2 2) [0x00] (by decide +kernel) (by decide) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem feed_inert_rejects_sub :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8),
+        v.atBoundary = true →
+          bytes ≠ [] →
+          (∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B ∧ b ≠ 0x1A) →
+          (fun (v : Vt.Vt) (bytes : List UInt8) =>
+                v.feed (bytes.map fun b => if b = 0x18 then 0x1A else b))
+              v bytes =
+            (fun (v : Vt.Vt) (bytes : List UInt8) =>
+                v.feed (bytes.map fun b => if b = 0x18 then 0x1A else b))
+              v [0x7F] := by
+  intro h
+  -- a CAN, which moves no cursor, where the SUB the wrong part reads draws `␦` and moves it
+  have same :=
+    congrArg Vt.Vt.cursorPos (h (Vt.Vt.init 2 2) [0x18] (by decide +kernel) (by decide) (by decide))
   exact absurd same (by decide +kernel)
 
 theorem del_forgets (v : Vt.Vt) (between : v.atBoundary = true) :
@@ -2693,6 +2737,10 @@ theorem reset_erases_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩
 
 theorem quiesce_forgets_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem fit_keeps_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 

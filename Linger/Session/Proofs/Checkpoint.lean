@@ -17,9 +17,9 @@ import Linger.Session.Proofs.Machine
 
 /-! # The reboot-resume codec theorems
 
-The headline `formats_round_trip` (Challenge.lean, part 4) rests on `loadBytes_saveBytes_live`,
+The headline `formats_round_trip` (Challenge.lean, part 4) rests on `loadBytes_saveBytes_fit`,
 `loadBytes_resave` and `loadBytes_decodable` below, the byte-array forms (see "What the runtime
-calls") of `load_save_live`, `load_resave` and `load_decodable`. A
+calls") of `load_save_fit`, `load_resave` and `load_decodable`. A
 checkpoint round-trips modulo `Vt.quiesce`; the round trip is exact when the parser is
 already quiescent (`load_save_exact`), as every decoded checkpoint's is, since the codec
 deliberately forgets partial escape sequences. Totality of `load` on arbitrary bytes is by
@@ -422,6 +422,20 @@ theorem gridOk_bounded {cols rows : Nat} {grid : Array Row} (h : GridOk cols row
   simp only [decide_eq_true_eq]
   exact Nat.le_of_eq hs
 
+/-- Fitting a row keeps its width. -/
+theorem size_fit (r : Row) : (Row.fit r).size = r.size := by
+  unfold Row.fit
+  rw [size_mend, Array.size_map]
+
+/-- A grid whose fit a repaint can reproduce is within the dimensions, as the fit keeps each row's
+width and the number of rows. -/
+theorem gridOk_fit_bounded {cols rows : Nat} {grid : Array Row}
+    (h : GridOk cols rows (grid.map Row.fit)) :
+    (grid.toList.all (fun row => row.size ≤ cols) && grid.size ≤ rows) = true := by
+  have bounded := gridOk_bounded h
+  simpa only [Array.toList_map, List.all_map, Function.comp_def, size_fit, Array.size_map] using
+    bounded
+
 /-- Every state accepted by the existing decoder door passes the earlier resource
 guards. In particular, no bound on history row widths is inferred here. -/
 theorem ofDecoded_bounds {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
@@ -440,20 +454,21 @@ theorem ofDecoded_bounds {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
           (fun screen => screen.1.toList.all (fun row => row.size ≤ cols) && screen.1.size ≤ rows) =
         true := by
   unfold Vt.ofDecoded at h
+  dsimp only at h
   split at h
   · rename_i hok
     simp only [Bool.and_eq_true] at hok
     obtain ⟨hgood, hshape⟩ := hok
     obtain ⟨hc1, hc2, hr1, hr2, -, -, -, -, -, -, hsb, -, -, -, -, -⟩ := decodedOk_iff.mp hgood
     obtain ⟨hgrid, htabs, halt⟩ := decodedRenderable_iff.mp hshape
-    refine ⟨?_, gridOk_bounded hgrid, Nat.le_of_eq htabs, hsb, ?_⟩
+    refine ⟨?_, gridOk_fit_bounded hgrid, Nat.le_of_eq htabs, hsb, ?_⟩
     · simp [clampDim, Nat.max_eq_left hc1, Nat.min_eq_left hc2, Nat.max_eq_left hr1,
         Nat.min_eq_left hr2]
     · cases alt with
       | none => rfl
       | some screen =>
         obtain ⟨g, sv⟩ := screen
-        exact gridOk_bounded (halt g sv rfl)
+        exact gridOk_fit_bounded (halt (g.map Row.fit) sv rfl)
   · contradiction
 
 /-- Moving the existing shape and count rejection before allocation preserves
@@ -588,6 +603,26 @@ theorem rt_vt (v : Vt) (h : Good v) (hren : Renderable v) (htabs : TabsOk v) (re
     rVt 4 (wVt v ++ rest) = some (v.quiesce, rest) := by
   rw [rVt_fields, ofDecoded_of_good h hren htabs, Option.map_some]
 
+/-- **The door reads a terminal's record as it reads its fit's**: it fits the cells it reads
+(`Vt.fit`), and the cells of a fit a repaint can reproduce are already as the emulator holds them
+(`fit_gridOk`), so the record of a terminal whose fit the door admits reads as that fit, its parser
+state forgotten. -/
+theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs : TabsOk v.fit) :
+    Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
+        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last =
+      some v.fit.quiesce := by
+  rw [← ofDecoded_of_good h hren htabs]
+  unfold Vt.ofDecoded
+  dsimp only
+  rw [fit_gridOk hren.main, fit_altGrid hren]
+  rfl
+
+/-- The `Vt` round trip of a terminal whose fit a session can hold: its record reads as its fit, its
+parser state forgotten, as `rt_vt` reads a terminal that is its own fit. -/
+theorem rt_vt_fit (v : Vt) (h : Good v.fit) (hren : Renderable v.fit) (htabs : TabsOk v.fit)
+    (rest : List UInt8) : rVt 4 (wVt v ++ rest) = some (v.fit.quiesce, rest) := by
+  rw [rVt_fields, ofDecoded_fit h hren htabs, Option.map_some]
+
 /-- What a record of format version 1 or 2 restores keeps all `Good` watches: the terminal's own
 cursor shape in place of the program's, which neither version recorded. -/
 theorem good_withShape {v : Vt} (h : Good v) (k : Fin 7) :
@@ -694,6 +729,7 @@ theorem rVt_decodable {version : Nat} {l : List UInt8} {v : Vt} {rest : List UIn
   simp only [Option.some.injEq, Prod.mk.injEq] at he
   have hquiet : w.quiesce = w := by
     unfold Vt.ofDecoded at hw
+    dsimp only at hw
     split at hw
     · cases hw; rfl
     · contradiction
@@ -885,6 +921,22 @@ three lemma names in a docstring and a reader taking them on trust. -/
 theorem load_save_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (save c) = some { c with vt := c.vt.quiesce } :=
   load_save c (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
+
+/-- **A checkpoint reads as its terminal fitted**: the record of a terminal whose fit a session can
+hold, such as one whose cells an emulator with other widths wrote, loads as that fit, its parser
+state forgotten. Of a live terminal, which is its own fit (`fit_of_renderable`), this is
+`load_save_live`. -/
+theorem load_save_fit (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt.fit) :
+    load (save c) = some { c with vt := c.vt.fit.quiesce } := by
+  rw [show save c = save c ++ [] from (List.append_nil _).symm]
+  unfold load save
+  simp only [List.append_assoc]
+  rw [stripMagic_magic]
+  simp only [rVt_six,
+    rt_vt_fit c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
+        (tabsOk_of_liveReachable h),
+    rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_eq_bind, Option.bind_some]
+  rfl
 
 /-- **A format version 5 checkpoint still loads.** The record version 5 wrote of a state a live
 session can hold, version 6's layout under its own tag, which version 6 extends, loads to that
@@ -1401,15 +1453,50 @@ theorem loadBytes_eq (b : ByteArray) : loadBytes b = load b.data.toList := by
 /-! ### What the runtime calls
 
 The runtime writes with `saveBytes` and reads with `loadBytes`; `saveBytes_eq` and
-`loadBytes_eq` carry `load_save_live`, `load_resave` and `load_live` over to them below.
-The headline `formats_round_trip` (Challenge.lean, part 4) rests on the first two and on
-`loadBytes_decodable`, and `Session.liveReachableVt_resumeVt` rests on `loadBytes_live`. -/
+`loadBytes_eq` carry `load_save_live`, `load_save_fit`, `load_resave` and `load_live` over to them
+below. The headline `formats_round_trip` (Challenge.lean, part 4) rests on
+`loadBytes_saveBytes_fit`, `loadBytes_resave` and `loadBytes_decodable`, and
+`Session.liveReachableVt_resumeVt` rests on `loadBytes_live`. -/
 
 /-- What `saveBytes` writes of a live state, `loadBytes` reads back with its parser quiesced. -/
 theorem loadBytes_saveBytes_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     loadBytes (saveBytes c) = some { c with vt := c.vt.quiesce } := by
   rw [loadBytes_eq, saveBytes_eq]
   exact load_save_live c h
+
+/-- What `saveBytes` writes of a terminal whose fit a session can hold, `loadBytes` reads back as
+that fit with its parser quiesced. -/
+theorem loadBytes_saveBytes_fit (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt.fit) :
+    loadBytes (saveBytes c) = some { c with vt := c.vt.fit.quiesce } := by
+  rw [loadBytes_eq, saveBytes_eq]
+  exact load_save_fit c h
+
+/-- The rows of a record's screen, read from its bytes past its tag and its dimensions with no door:
+what `save` wrote of them (`rawRows_save`), whatever the door makes of them. -/
+def rawRows (l : List UInt8) : Option (List Row) := do
+  let (_, l) ← stripMagic l
+  let (_, l) ← rNat l
+  let (_, l) ← rNat l
+  let (rows, _) ← rList rRow l
+  pure rows
+
+/-- A record's bytes hold the rows of its screen as they were given. -/
+theorem rawRows_save (c : Ckpt Vt.Vt) : rawRows (save c) = some c.vt.grid.toList := by
+  unfold rawRows save wVt
+  simp only [List.append_assoc]
+  rw [stripMagic_magic]
+  simp only [Option.bind_eq_bind, Option.bind_some, rt_nat, rt_list rt_row]
+  rfl
+
+/-- **A record keeps the cells it was given**: two checkpoints whose screens hold other cells have
+other records, though the door may read them as one terminal. -/
+theorem saveBytes_ne_of_grid {c d : Ckpt Vt.Vt} (h : c.vt.grid ≠ d.vt.grid) :
+    (saveBytes c).data ≠ (saveBytes d).data := by
+  intro same
+  apply h
+  have rows := congrArg (fun a : Array UInt8 => rawRows a.toList) same
+  simp only [saveBytes_eq, List.toList_toArray, rawRows_save, Option.some.injEq] at rows
+  exact Array.toList_inj.mp rows
 
 /-- **What a linger of format 4 wrote of a checkpoint** of a terminal that holds none of format 6's
 additions: what `saveBytes` writes, with the tag's version byte 4, since version 5 keeps version
@@ -1597,8 +1684,11 @@ theorem decoded_of_decodable {v : Vt.Vt} (h : v.Decodable) : Decoded loadBytes v
   have quiet : v.quiesce = v := by
     have door := h
     unfold Vt.Decodable Vt.ofDecoded at door
+    dsimp only at door
     split at door
     · injection door with door
+      rw [← door]
+      rfl
     · cases door
   exact
     ⟨saveBytes ⟨v, "", []⟩, ⟨v, "", []⟩, by

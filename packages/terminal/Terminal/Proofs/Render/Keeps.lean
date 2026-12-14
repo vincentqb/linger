@@ -40,8 +40,11 @@ theorem csi_final_step_eq {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .
     (hu : v.u8need = 0) (hi : s.inter = 0) (h1 : 0x40 ≤ b) (h2 : b ≤ 0x7E) :
     v.step b = { v.csiFinish s b with last := none } := by
   obtain ⟨g1, g2, g3, g4, g5, g6⟩ := csi_final_guards b h1 h2
+  obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
   rw [step_of_csi_quiet b hg hu]
   unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   rw [ite_eq_right (by simp [g1]), ite_eq_right (by simp [g2]), ite_eq_right (by simp [g3]),
     ite_eq_right (by simp [g4]), ite_eq_right (by simp [g5]), ite_eq_left g6]
   rw [ite_eq_right (by simp [hi])]
@@ -138,8 +141,11 @@ theorem csi_param_run_inter : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate
     obtain ⟨hx1, hx2⟩ := hp x (by simp)
     -- one parameter byte: a digit accumulates, `;`/`:` closes — both keep `inter`
     have hstep : ∃ t, v.step x = { v with pstate := .csi t } ∧ t.inter = s.inter := by
+      obtain ⟨hf, hc, hh⟩ := plain_of_bounds hx1 hx2
       rw [step_of_csi_quiet x hg hu]
       unfold Vt.stepCsi
+      dsimp only
+      rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
       by_cases hd : (x ≥ 0x30 && x ≤ 0x39) = true
       · rw [ite_eq_left hd]
         exact ⟨_, rfl, rfl⟩
@@ -179,7 +185,10 @@ theorem csi_marker_open_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0
     exact settle_of_ps _ (by simp)
   have l : 60 ≤ mk.toNat := UInt8.le_iff_toNat_le.mp h1
   have r : mk.toNat ≤ 63 := UInt8.le_iff_toNat_le.mp h2
+  obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
   unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, ge_iff_le, UInt8.le_iff_toNat_le,
     ← UInt8.toNat_inj, UInt8.reduceToNat]
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
@@ -381,9 +390,7 @@ theorem keeps_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ b 
   rw [show ∀ (w : Vt), w.feed ([0x1B] ++ [b]) = (w.step 0x1B).step b from
     fun w => by simp [Vt.feed]]
   rw [esc_step_eq hg hu, step_of_esc_quiet b rfl (by simpa using hu)]
-  rcases hb with h | h | h | h | h <;> subst h <;> show _ ∧ _ ∧ _ <;>
-    unfold Vt.stepEsc Vt.saveCursor <;>
-    exact ⟨rfl, by simpa using hu, rfl⟩
+  rcases hb with h | h | h | h | h <;> subst h <;> exact ⟨rfl, hu, rfl⟩
 
 /-- `ESC ( x` / `ESC ) x` set a charset flag. -/
 theorem keeps_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29)
@@ -467,22 +474,26 @@ theorem ps_oscFinish (v : Vt) (acc : Array UInt8) : (v.oscFinish acc).pstate = .
 
 /-- A payload byte only grows the accumulator, which lives in the parser state. -/
 theorem osc_accum_eq {v : Vt} {acc : Array UInt8} (b : UInt8)
-    (hg : v.pstate = .osc acc false) (hu : v.u8need = 0) (h1 : b ≠ 0x1B) (h2 : b ≠ 0x07) :
+    (hg : v.pstate = .osc acc false) (hu : v.u8need = 0) (h1 : b ≠ 0x1B) (h2 : b ≠ 0x07)
+    (h3 : b ≠ 0x18) (h4 : b ≠ 0x1A) :
     ∃ acc', v.step b = { v with pstate := .osc acc' false } := by
   rw [step_of_osc_quiet b hg hu]
   unfold Vt.stepOsc
-  -- the guards in order: ST (impossible, no pending ESC), BEL, ESC, then the cap
-  rw [ite_eq_right (by simp), ite_eq_right (by simp [h2]), ite_eq_right (by simp [h1])]
+  -- the guards in order: CAN and SUB, the pending ESC (none), BEL, ESC, then the cap
+  rw [ite_eq_right (by simp [h3, h4]), ite_eq_right (by simp), ite_eq_right (by simp [h2]),
+    ite_eq_right (by simp [h1])]
   split
   · exact ⟨acc, rfl⟩
   · exact ⟨acc.push b, rfl⟩
 
 theorem osc_accum_run : ∀ (bs : Bytes) {v : Vt} {acc : Array UInt8},
-    v.pstate = .osc acc false → v.u8need = 0 → (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07) →
+    v.pstate = .osc acc false → v.u8need = 0 →
+      (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
     ∃ acc', v.feed bs = { v with pstate := .osc acc' false }
   | [], v, acc, hg, _, _ => ⟨acc, by rw [feed_nil, ← hg]⟩
   | x :: xs, v, acc, hg, hu, h => by
-    obtain ⟨acc1, hx⟩ := osc_accum_eq x hg hu (h x (by simp)).1 (h x (by simp)).2
+    obtain ⟨hx1, hx2, hx3, hx4⟩ := h x (by simp)
+    obtain ⟨acc1, hx⟩ := osc_accum_eq x hg hu hx1 hx2 hx3 hx4
     rw [feed_cons, hx]
     obtain ⟨acc2, hrest⟩ := osc_accum_run xs (v := { v with pstate := .osc acc1 false })
       (acc := acc1) rfl (by simpa using hu) (fun b hb => h b (by simp [hb]))
@@ -515,8 +526,9 @@ theorem fixes_osc {α : Type} {π : Vt → α} (hb : PsBlind π) (payload : List
       (by simpa using hu)
       (by
         intro b hb; rcases List.mem_cons.mp hb with h | h
-        · subst h; exact ⟨by decide, by decide⟩
-        · rw [show b = 0x3B from by simpa using h]; exact ⟨by decide, by decide⟩)
+        · subst h; exact ⟨by decide, by decide, by decide, by decide⟩
+        · rw [show b = 0x3B from by simpa using h]
+          exact ⟨by decide, by decide, by decide, by decide⟩)
   rw [h1]
   obtain ⟨acc2, h2⟩ :=
     osc_accum_run (utf8s payload) (v := { v with pstate := .osc acc1 false }) (acc := acc1) rfl
@@ -524,7 +536,7 @@ theorem fixes_osc {α : Type} {π : Vt → α} (hb : PsBlind π) (payload : List
   rw [h2]
   rw [step_of_osc_quiet (0x07 : UInt8) rfl (by simpa using hu)]
   unfold Vt.stepOsc
-  rw [ite_eq_right (by decide), ite_eq_left (by decide)]
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
   exact
     ⟨ps_oscFinish _ _, by
       rw [un_oscFinish]; simpa using hu, by rw [hb.settle, hπ, hb v (PState.osc acc2 false)]⟩
@@ -598,10 +610,7 @@ theorem space_q_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w
         last := none } := by
   show (w.step 0x20).step 0x71 = _
   rw [step_of_csi_quiet 0x20 hg hu]
-  have h1 : w.stepCsi s 0x20 = { w with pstate := .csi (s.withInter 0x20) } := by
-    unfold Vt.stepCsi
-    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-      ite_eq_right (by decide), ite_eq_left (by decide)]
+  have h1 : w.stepCsi s 0x20 = { w with pstate := .csi (s.withInter 0x20) } := rfl
   have hi : ((s.withInter 0x20).inter != 0) = true := by
     unfold CsiState.withInter
     split <;> rfl
@@ -610,8 +619,11 @@ theorem space_q_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w
       Vt.stepCsi { w with pstate := .csi (s.withInter 0x20) } (s.withInter 0x20) 0x71 =
         Vt.csiInterEnd { w with pstate := .csi (s.withInter 0x20) } (s.withInter 0x20) 0x71 := by
     unfold Vt.stepCsi
-    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide), ite_eq_left hi]
+    dsimp only
+    rw [show fold (0x71 : UInt8) = 0x71 from rfl, ite_eq_right (by decide),
+      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+      ite_eq_left (by decide), ite_eq_left hi]
   rw [h2]
   refine settle_false ?_ ?_
   · unfold Vt.csiInterEnd Vt.softReset
@@ -701,7 +713,10 @@ theorem keeps_csiPriv_arg (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
   rw [step_of_csi_quiet (0x3F : UInt8) (v := { v with pstate := .csi {} }) (s := {}) rfl
     (by simpa using hu)]
   unfold Vt.stepCsi
-  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
+  dsimp only
+  rw [show fold (0x3F : UInt8) = 0x3F from rfl, ite_eq_right (by decide),
+    ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+    ite_eq_right (by decide), ite_eq_left (by decide)]
   exact fixes_csi_digits_tail psBlind_grid n final h1 h2 hlt hgrid rfl (by simpa using hu) rfl rfl rfl
 
 /-- …and the non-private form, for `modesAnsi`'s one ANSI emit (`CSI 4 h`, IRM) and `ED 2`. -/

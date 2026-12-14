@@ -1888,7 +1888,7 @@ variable {V S W Plan : Type} {codec : Wire.Codec}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
   {infoFields : S → List (String × String)} {handoffSave : S → W → Option (List UInt8)}
   {store : Checkpoint.Store V} {init : Nat → Nat → V} {vtFeed : V → List UInt8 → V}
-  {resize : V → Nat → Nat → V} {quiesce : V → V} {decodable : V → Prop}
+  {resize : V → Nat → Nat → V} {quiesce fit : V → V} {decodable : V → Prop}
   {afterSave : List UInt8 → Option (List UInt8)}
 
 /-- **Every checkpoint that loads holds a terminal the door admits**, as the formats' round trip
@@ -1896,7 +1896,7 @@ states it, which `loadBytes_decodable` proves of the checkpoint codec. -/
 theorem decodable_of_loaded
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : store.load b = some c) : decodable c.vt :=
   (h.2.2.2.2.2.2.2.1 b c loaded).1
 
@@ -1905,7 +1905,7 @@ hold under the door itself**, of a machine whose formats read back. -/
 theorem live_of_decoded
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     {v : V} (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) v) :
     Terminal.Vt.Live init vtFeed resize quiesce decodable v :=
   live_mono (fun _ ⟨_, _, loaded, same⟩ => .ofDecoded (same ▸ h.decodable_of_loaded loaded)) live
@@ -1916,7 +1916,7 @@ machine. -/
 theorem infoFields_wire
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) :
     ("wire", toString Wire.protocol) ∈ infoFields s := (h.2.2.2.2.1 o pre s reached).1
 
@@ -1926,7 +1926,7 @@ and one of a format it does not read loads as nothing. -/
 theorem handoff_versioned
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (w : W) (v : Nat) (rest : List UInt8) :
     Handoff.version ∈ Handoff.formats ∧
@@ -1934,16 +1934,17 @@ theorem handoff_versioned
       (v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) :=
   ⟨by decide, (h.2.2.2.2.1 o pre s reached).2 w, h.2.2.2.2.2.1 v rest⟩
 
-/-- **A checkpoint of a terminal a session can hold reads back with its parser state
-forgotten**, where the door admits what the store loads, of a machine whose formats read
-back. -/
-theorem loadBytes_saveBytes_live
+/-- **A checkpoint whose terminal, fitted, is one a session can hold reads back as that terminal
+with its parser state forgotten**, where the door admits what the store loads, of a machine whose
+formats read back. -/
+theorem loadBytes_saveBytes_fit
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     (c : Checkpoint.Ckpt V)
-    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt) :
-    store.load (store.save c) = some { c with vt := quiesce c.vt } :=
+    (live :
+      Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) (fit c.vt)) :
+    store.load (store.save c) = some { c with vt := quiesce (fit c.vt) } :=
   h.2.2.2.2.2.2.1 c (h.live_of_decoded live)
 
 /-- **A checkpoint that loads saves and loads again exactly**, of a machine whose formats read
@@ -1951,7 +1952,7 @@ back. -/
 theorem loadBytes_resave
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : store.load b = some c) :
     store.load (store.save c) = some c := (h.2.2.2.2.2.2.2.1 b c loaded).2
 
@@ -1961,7 +1962,7 @@ the description a tmux import gives. -/
 theorem older_record_described
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     (c : Checkpoint.Ckpt V)
     (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
     (undescribed : c.fields.lookup "description" = none) (old : ByteArray)
@@ -1979,7 +1980,7 @@ of a machine whose formats read back: its labels with no starter. -/
 theorem older_record_unstarted
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     (c : Checkpoint.Ckpt V)
     (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
     (old : ByteArray)
@@ -1995,7 +1996,7 @@ of a machine whose formats read back: format 6 extends its layout. -/
 theorem older_record_extended
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave)
+        fit decodable afterSave)
     (c : Checkpoint.Ckpt V)
     (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
     (old : ByteArray)
@@ -2008,7 +2009,7 @@ name's end record reads back as its answer. -/
 theorem record_answer
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        decodable afterSave) :
+        fit decodable afterSave) :
     Record.ReadsBack store.writeRecord store.readRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2
 
 end FormatsRoundTrip

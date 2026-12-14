@@ -67,8 +67,13 @@ theorem rt_client : RT wClient (rClient version) := by
     Bool.and_self, ↓reduceIte]
 
 theorem rt_scan : RT wScan rScan := by
-  intro s rest
-  cases s <;>
+  intro s
+  induction s with
+  | c1 inner ih =>
+    intro rest
+    simp only [wScan, rScan, List.cons_append, ih, Option.map_some]
+  | _ =>
+    intro rest
     simp only [wScan, rScan, List.cons_append, List.nil_append, List.append_assoc, rt_bytes,
       rt_bool, Option.map_some, Option.bind_eq_bind, Option.bind_some]
 
@@ -117,9 +122,9 @@ theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (quiet : s.vt
     (rest : List UInt8) : rState version (wState s ++ rest) = some (s, rest) := by
   unfold rState wState
   simp only [List.append_assoc, rTerminal_wTerminal s.vt live quiet, rt_scan,
-    rt_list (show RT wClient (rClient 6) from rt_client), rt_fields, rt_opt rt_ending, rt_bool,
+    rt_list (show RT wClient (rClient 7) from rt_client), rt_fields, rt_opt rt_ending, rt_bool,
     rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline, rt_opt rt_finished, rt_opt rt_nat,
-    rt_opt rt_progress, rt_opt (show RT wObservation (rObservation 6) from rt_observation), version,
+    rt_opt rt_progress, rt_opt (show RT wObservation (rObservation 7) from rt_observation), version,
     Nat.reduceLT, ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
 
 theorem rt_conn : RT wConn rConn := by
@@ -202,7 +207,9 @@ theorem decode_live {l : List UInt8} {s : State} {w : World} (h : decode l = som
 
 /-- The scanner check is `Mediation.Scan.Bounded`'s twin. -/
 theorem scanFits_iff (sc : Mediation.Scan) : scanFits sc = true ↔ sc.Bounded := by
-  cases sc <;> simp [scanFits, Mediation.Scan.Bounded]
+  induction sc with
+  | c1 inner ih => simpa [scanFits, Mediation.Scan.Bounded] using ih
+  | _ => simp [scanFits, Mediation.Scan.Bounded]
 
 /-- The bounds check is `Bounded`'s twin. -/
 theorem bounded_iff (s : State) : bounded s = true ↔ Bounded s := by
@@ -464,14 +471,14 @@ theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took).toUTF8 = 
 
 /-- What this binary prints when asked which formats it reads, `Handoff.formats`, separated by
 spaces. -/
-theorem formatsText_eq : formatsText = "1 2 3 4 5 6" := by
+theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7" := by
   rw [← String.toList_inj]
   simp [formatsText, Handoff.formats, Nat.repr_of_lt, toString]
 
 /-- The words of the line this binary prints when asked which formats it reads. -/
 theorem formats_words :
     ((formatsText ++ "\n").split Char.isWhitespace).toStringList =
-      ["1", "2", "3", "4", "5", "6", ""] := by
+      ["1", "2", "3", "4", "5", "6", "7", ""] := by
   rw [formatsText_eq]
   simp [String.toList_split_bool, List.splitOnP_cons_eq_ite_splitOnPPrepend,
     List.splitOnPPrepend_cons_eq_ite]
@@ -494,7 +501,7 @@ theorem readFormats_formatsText :
   simp [Handoff.formats, digit_toNat? 1 "1" (by decide) (by simp),
     digit_toNat? 2 "2" (by decide) (by simp), digit_toNat? 3 "3" (by decide) (by simp),
     digit_toNat? 4 "4" (by decide) (by simp), digit_toNat? 5 "5" (by decide) (by simp),
-    digit_toNat? 6 "6" (by decide) (by simp)]
+    digit_toNat? 6 "6" (by decide) (by simp), digit_toNat? 7 "7" (by decide) (by simp)]
 
 /-- A daemon holds what it has read of a probe's answer, all of it, exactly while it fits the cap,
 and refuses the binary once it passes it. -/

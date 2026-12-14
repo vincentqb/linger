@@ -119,7 +119,9 @@ theorem un_print (v : Vt) (c : Char) : (v.print c).u8need = v.u8need :=
   congrArg OffScreen.u8need (off_print v c)
 
 theorem un_acceptChar (v : Vt) (n : Nat) : (v.acceptChar n).u8need = v.u8need := by
-  unfold Vt.acceptChar; split <;> exact un_print _ _
+  unfold Vt.acceptChar; split
+  · rfl
+  · split <;> exact un_print _ _
 
 theorem un_ctl (v : Vt) (b : UInt8) : (v.ctl b).u8need = v.u8need := by
   unfold Vt.ctl
@@ -131,7 +133,17 @@ theorem un_ctl (v : Vt) (b : UInt8) : (v.ctl b).u8need = v.u8need := by
       | exact un_tab v
       | exact un_lineFeed v
       | exact un_carriageReturn v
+      | exact un_print v _
       | rfl
+
+theorem un_cancel (v : Vt) (b : UInt8) : (v.cancel b).u8need = v.u8need := by
+  unfold Vt.cancel; exact un_ctl _ _
+
+theorem un_high (v : Vt) (p : PState) (b : UInt8) : (v.high p b).u8need = v.u8need := by
+  unfold Vt.high; rfl
+
+theorem un_resume (v : Vt) (b : UInt8) : (v.resume b).u8need = v.u8need := by
+  unfold Vt.resume; split <;> rfl
 
 theorem un_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiDispatch s final).u8need = v.u8need := by
@@ -163,26 +175,15 @@ theorem un_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
 
 theorem un_stepCsi (v : Vt) (s : CsiState) (b : UInt8) : (v.stepCsi s b).u8need = v.u8need := by
   unfold Vt.stepCsi
-  simp only [apply_ite VtRec.u8need, un_csiFinish, un_csiInterEnd, un_ctl, ite_self]
+  simp only [apply_ite VtRec.u8need, un_csiFinish, un_csiInterEnd, un_ctl, un_cancel, un_high,
+    ite_self]
 
 theorem un_stepEscInter (v : Vt) (i b : UInt8) : (v.stepEscInter i b).u8need = v.u8need := by
-  rw [frame_stepEscInter]
+  unfold Vt.stepEscInter
+  simp only [apply_ite VtRec.u8need, un_ctl, un_cancel, un_high, ite_self]
 
 theorem un_oscFinish (v : Vt) (acc : Array UInt8) : (v.oscFinish acc).u8need = v.u8need := by
   rw [frame_oscFinish]
-
-theorem un_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
-    (v.stepOsc acc e b).u8need = v.u8need := by
-  unfold Vt.stepOsc
-  repeat' split
-  all_goals
-    with_reducible
-      first
-      | rfl
-      | exact un_oscFinish _ _
-
-theorem un_stepStr (v : Vt) (e : Bool) (b : UInt8) : (v.stepStr e b).u8need = v.u8need := by
-  rw [frame_stepStr]
 
 /-- `stepEsc` in "stays zero" form: `RIS` rebuilds through `Vt.init`,
 which has no pending sequence by construction. -/
@@ -190,11 +191,67 @@ theorem uz_stepEsc {v : Vt} (b : UInt8) (h : v.u8need = 0) : (v.stepEsc b).u8nee
   unfold Vt.stepEsc
   dsimp only
   repeat' split
-  all_goals try simp only [un_lineFeed, un_carriageReturn, un_reverseIndex]
+  all_goals
+    try simp only [un_lineFeed, un_carriageReturn, un_reverseIndex, un_ctl, un_cancel, un_high]
   all_goals
     first
     | exact h
     | rfl
+
+/-- An OSC's ESC and the byte after it, in "stays zero" form: an escape sequence the byte begins
+may be RIS. -/
+theorem uz_oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (h : v.u8need = 0) :
+    (v.oscEscape acc b).u8need = 0 := by
+  unfold Vt.oscEscape
+  split
+  · rw [un_high]; exact h
+  split
+  · rw [un_oscFinish]; exact h
+  split
+  · exact h
+  split
+  · rw [un_ctl]; exact h
+  · exact uz_stepEsc _ h
+
+theorem uz_stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (h : v.u8need = 0) :
+    (v.stepOsc acc e b).u8need = 0 := by
+  unfold Vt.stepOsc
+  split
+  · rw [un_cancel]; exact h
+  split
+  · exact uz_oscEscape _ _ h
+  repeat' split
+  all_goals
+    first
+    | exact h
+    | (rw [un_oscFinish]; exact h)
+
+/-- A string's ESC and the byte after it, in "stays zero" form. -/
+theorem uz_strEscape {v : Vt} (sos : Bool) (b : UInt8) (h : v.u8need = 0) :
+    (v.strEscape sos b).u8need = 0 := by
+  unfold Vt.strEscape
+  split
+  · rw [un_high]; exact h
+  split
+  · exact h
+  split
+  · exact h
+  split
+  · rw [un_ctl]; exact h
+  · exact uz_stepEsc _ h
+
+theorem uz_stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : v.u8need = 0) :
+    (v.stepStr sos e b).u8need = 0 := by
+  unfold Vt.stepStr
+  split
+  · rw [un_cancel]; exact h
+  split
+  · exact uz_strEscape _ _ h
+  repeat' split
+  all_goals
+    first
+    | exact h
+    | (rw [un_ctl]; exact h)
 
 /-- `stepGround` keeps `u8need` at zero for any byte that is not a
 multi-byte UTF-8 lead (≥ 0xC0): a lead byte is exactly what *starts* a
@@ -203,13 +260,13 @@ theorem uz_stepGround {v : Vt} (b : UInt8) (hb : b < 0xC0) (h : v.u8need = 0) :
     (v.stepGround b).u8need = 0 := by
   unfold Vt.stepGround
   repeat' split
-  all_goals try simp only [un_ctl, un_acceptChar]
+  all_goals try simp only [un_ctl, un_acceptChar, un_print]
   all_goals
     with_reducible
       first
       | exact h
       | rfl
-      | (simp [h])
+      | (simp only [UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at *; omega)
 
 /-! ### The `u8acc` twin of the layer above
 
@@ -307,7 +364,17 @@ theorem ua_ctl (v : Vt) (b : UInt8) : (v.ctl b).u8acc = v.u8acc := by
       | exact ua_tab v
       | exact ua_lineFeed v
       | exact ua_carriageReturn v
+      | exact ua_print v _
       | rfl
+
+theorem ua_cancel (v : Vt) (b : UInt8) : (v.cancel b).u8acc = v.u8acc := by
+  unfold Vt.cancel; exact ua_ctl _ _
+
+theorem ua_high (v : Vt) (p : PState) (b : UInt8) : (v.high p b).u8acc = v.u8acc := by
+  unfold Vt.high; rfl
+
+theorem ua_resume (v : Vt) (b : UInt8) : (v.resume b).u8acc = v.u8acc := by
+  unfold Vt.resume; split <;> rfl
 
 theorem ua_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiDispatch s final).u8acc = v.u8acc := by
@@ -339,26 +406,15 @@ theorem ua_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
 
 theorem ua_stepCsi (v : Vt) (s : CsiState) (b : UInt8) : (v.stepCsi s b).u8acc = v.u8acc := by
   unfold Vt.stepCsi
-  simp only [apply_ite VtRec.u8acc, ua_csiFinish, ua_csiInterEnd, ua_ctl, ite_self]
+  simp only [apply_ite VtRec.u8acc, ua_csiFinish, ua_csiInterEnd, ua_ctl, ua_cancel, ua_high,
+    ite_self]
 
 theorem ua_stepEscInter (v : Vt) (i b : UInt8) : (v.stepEscInter i b).u8acc = v.u8acc := by
-  rw [frame_stepEscInter]
+  unfold Vt.stepEscInter
+  simp only [apply_ite VtRec.u8acc, ua_ctl, ua_cancel, ua_high, ite_self]
 
 theorem ua_oscFinish (v : Vt) (acc : Array UInt8) : (v.oscFinish acc).u8acc = v.u8acc := by
   rw [frame_oscFinish]
-
-theorem ua_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
-    (v.stepOsc acc e b).u8acc = v.u8acc := by
-  unfold Vt.stepOsc
-  repeat' split
-  all_goals
-    with_reducible
-      first
-      | rfl
-      | exact ua_oscFinish _ _
-
-theorem ua_stepStr (v : Vt) (e : Bool) (b : UInt8) : (v.stepStr e b).u8acc = v.u8acc := by
-  rw [frame_stepStr]
 
 /-- `stepEsc` in "stays zero" form: `RIS` rebuilds through `Vt.init`,
 which has no pending sequence by construction. -/
@@ -366,7 +422,8 @@ theorem uaz_stepEsc {v : Vt} (b : UInt8) (h : v.u8acc = 0) : (v.stepEsc b).u8acc
   unfold Vt.stepEsc
   dsimp only
   repeat' split
-  all_goals try simp only [ua_lineFeed, ua_carriageReturn, ua_reverseIndex]
+  all_goals
+    try simp only [ua_lineFeed, ua_carriageReturn, ua_reverseIndex, ua_ctl, ua_cancel, ua_high]
   all_goals
     first
     | exact h
@@ -394,6 +451,79 @@ theorem u8pair_stepEsc (v : Vt) (b : UInt8) :
             ⟨(un_lineFeed _).trans (un_carriageReturn _),
               (ua_lineFeed _).trans (ua_carriageReturn _)⟩
       | exact Or.inl ⟨un_reverseIndex _, ua_reverseIndex _⟩
+      | exact Or.inl ⟨un_cancel _ _, ua_cancel _ _⟩
+      | exact Or.inl ⟨un_high _ _ _, ua_high _ _ _⟩
+      | exact Or.inl ⟨un_ctl _ _, ua_ctl _ _⟩
+
+/-- The same pair after an OSC's ESC: an escape sequence the byte begins may be RIS. -/
+theorem u8pair_oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) :
+    ((v.oscEscape acc b).u8need = v.u8need ∧ (v.oscEscape acc b).u8acc = v.u8acc) ∨
+      ((v.oscEscape acc b).u8need = 0 ∧ (v.oscEscape acc b).u8acc = 0) := by
+  unfold Vt.oscEscape
+  split
+  · exact Or.inl ⟨un_high _ _ _, ua_high _ _ _⟩
+  split
+  · exact Or.inl ⟨un_oscFinish _ _, ua_oscFinish _ _⟩
+  split
+  · exact Or.inl ⟨rfl, rfl⟩
+  split
+  · exact Or.inl ⟨un_ctl _ _, ua_ctl _ _⟩
+  · exact u8pair_stepEsc _ _
+
+theorem u8pair_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
+    ((v.stepOsc acc e b).u8need = v.u8need ∧ (v.stepOsc acc e b).u8acc = v.u8acc) ∨
+      ((v.stepOsc acc e b).u8need = 0 ∧ (v.stepOsc acc e b).u8acc = 0) := by
+  unfold Vt.stepOsc
+  split
+  · exact Or.inl ⟨un_cancel _ _, ua_cancel _ _⟩
+  split
+  · exact u8pair_oscEscape _ _ _
+  repeat' split
+  all_goals
+    first
+    | exact Or.inl ⟨rfl, rfl⟩
+    | exact Or.inl ⟨un_oscFinish _ _, ua_oscFinish _ _⟩
+
+/-- The same pair after a string's ESC. -/
+theorem u8pair_strEscape (v : Vt) (sos : Bool) (b : UInt8) :
+    ((v.strEscape sos b).u8need = v.u8need ∧ (v.strEscape sos b).u8acc = v.u8acc) ∨
+      ((v.strEscape sos b).u8need = 0 ∧ (v.strEscape sos b).u8acc = 0) := by
+  unfold Vt.strEscape
+  split
+  · exact Or.inl ⟨un_high _ _ _, ua_high _ _ _⟩
+  split
+  · exact Or.inl ⟨rfl, rfl⟩
+  split
+  · exact Or.inl ⟨rfl, rfl⟩
+  split
+  · exact Or.inl ⟨un_ctl _ _, ua_ctl _ _⟩
+  · exact u8pair_stepEsc _ _
+
+theorem u8pair_stepStr (v : Vt) (sos e : Bool) (b : UInt8) :
+    ((v.stepStr sos e b).u8need = v.u8need ∧ (v.stepStr sos e b).u8acc = v.u8acc) ∨
+      ((v.stepStr sos e b).u8need = 0 ∧ (v.stepStr sos e b).u8acc = 0) := by
+  unfold Vt.stepStr
+  split
+  · exact Or.inl ⟨un_cancel _ _, ua_cancel _ _⟩
+  split
+  · exact u8pair_strEscape _ _ _
+  repeat' split
+  all_goals
+    first
+    | exact Or.inl ⟨rfl, rfl⟩
+    | exact Or.inl ⟨un_ctl _ _, ua_ctl _ _⟩
+
+theorem uaz_stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (h : v.u8acc = 0) :
+    (v.stepOsc acc e b).u8acc = 0 := by
+  rcases u8pair_stepOsc v acc e b with ⟨-, ha⟩ | ⟨-, ha⟩
+  · rw [ha]; exact h
+  · exact ha
+
+theorem uaz_stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : v.u8acc = 0) :
+    (v.stepStr sos e b).u8acc = 0 := by
+  rcases u8pair_stepStr v sos e b with ⟨-, ha⟩ | ⟨-, ha⟩
+  · rw [ha]; exact h
+  · exact ha
 
 /-- `stepGround` keeps `u8acc` at zero for any byte that is not a
 multi-byte UTF-8 lead (≥ 0xC0): a lead byte is exactly what *starts* a
@@ -409,41 +539,45 @@ theorem uaz_stepGround {v : Vt} (b : UInt8) (hb : b < 0x80) (h : v.u8acc = 0) :
 UTF-8 lead byte. `abortUtf8` either zeroes the accumulator (a sequence was pending) or is
 the identity (none was, and it was already zero) — so either way it stays zero. -/
 theorem uaz_step {v : Vt} (b : UInt8) (hb : b < 0x80) (h : v.u8acc = 0) : (v.step b).u8acc = 0 := by
-  have hab : (v.abortUtf8 b).u8acc = 0 := by
+  have hab : ((v.resume b).abortUtf8 b).u8acc = 0 := by
     unfold Vt.abortUtf8
     split
-    · rfl
-    · exact h
+    · rw [ua_print]
+    · rw [ua_resume]; exact h
   unfold Vt.step
   dsimp only
   split
-  all_goals try simp only [ua_stepEscInter, ua_stepCsi, ua_stepOsc, ua_stepStr]
+  all_goals try simp only [ua_stepEscInter, ua_stepCsi]
   all_goals
     with_reducible
       first
       | exact hab
       | exact uaz_stepGround _ hb hab
       | exact uaz_stepEsc _ hab
+      | exact uaz_stepOsc _ _ _ hab
+      | exact uaz_stepStr _ _ _ hab
 
 /-- One step keeps `u8need` at zero, in any parser state, for any byte
 that is not a UTF-8 lead byte. -/
 theorem uz_step {v : Vt} (b : UInt8) (hb : b < 0xC0) (h : v.u8need = 0) :
     (v.step b).u8need = 0 := by
-  have hab : (v.abortUtf8 b).u8need = 0 := by
+  have hab : ((v.resume b).abortUtf8 b).u8need = 0 := by
     unfold Vt.abortUtf8
     split
-    · rfl
-    · exact h
+    · rw [un_print]
+    · rw [un_resume]; exact h
   unfold Vt.step
   dsimp only
   split
-  all_goals try simp only [un_stepEscInter, un_stepCsi, un_stepOsc, un_stepStr]
+  all_goals try simp only [un_stepEscInter, un_stepCsi]
   all_goals
     with_reducible
       first
       | exact hab
       | exact uz_stepGround _ hb hab
       | exact uz_stepEsc _ hab
+      | exact uz_stepOsc _ _ _ hab
+      | exact uz_stepStr _ _ _ hab
 
 theorem ascii_lt_c0 {b : UInt8} (h : b < 0x80) : b < 0xC0 := by
   rw [UInt8.lt_iff_toNat_lt] at h ⊢
@@ -469,27 +603,32 @@ theorem uaz_feed :
 /-- Feeding ESC from ANY state (pending UTF-8 or not) leaves none: the
 abort fires, and no ESC branch of any parser state re-arms it. -/
 theorem uz_step_esc (v : Vt) : (v.step 0x1B).u8need = 0 := by
-  have hab : (v.abortUtf8 0x1B).u8need = 0 := by
-    rcases Nat.eq_zero_or_pos v.u8need with hz | hpos
+  have hab : ((v.resume 0x1B).abortUtf8 0x1B).u8need = 0 := by
+    rcases Nat.eq_zero_or_pos (v.resume 0x1B).u8need with hz | hpos
     · unfold Vt.abortUtf8
       split
-      · rfl
+      · rw [un_print]
       · exact hz
-    · have hg : (v.u8need > 0 && ((0x1B : UInt8) < 0x80 || (0x1B : UInt8) ≥ 0xC0)) = true := by
-        simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
-        exact ⟨hpos, Or.inl (by decide)⟩
+    · have hf : (v.resume 0x1B).fits 0x1B = false := by
+        unfold Vt.fits; repeat' split
+        all_goals rfl
+      have hg : ((v.resume 0x1B).u8need > 0 && !(v.resume 0x1B).fits 0x1B) = true := by
+        simp only [hf, Bool.not_false, Bool.and_true, decide_eq_true_eq]
+        exact hpos
       unfold Vt.abortUtf8
-      rw [ite_eq_left hg]
+      rw [ite_eq_left hg, un_print]
   unfold Vt.step
   dsimp only
   split
-  all_goals try simp only [un_stepEscInter, un_stepCsi, un_stepOsc, un_stepStr]
+  all_goals try simp only [un_stepEscInter, un_stepCsi]
   all_goals
     with_reducible
       first
       | exact hab
       | exact uz_stepGround _ (by decide) hab
       | exact uz_stepEsc _ hab
+      | exact uz_stepOsc _ _ _ hab
+      | exact uz_stepStr _ _ _ hab
 
 /-- A run of non-lead bytes keeps `u8need` at zero. -/
 theorem uz_feed :
@@ -605,7 +744,9 @@ theorem dims_print (v : Vt) (c : Char) : dims (v.print c) = dims v :=
   congrArg (fun s => (s.cols, s.rows)) (off_print v c)
 
 theorem dims_acceptChar (v : Vt) (n : Nat) : dims (v.acceptChar n) = dims v := by
-  unfold Vt.acceptChar; split <;> exact dims_print _ _
+  unfold Vt.acceptChar; split
+  · rfl
+  · split <;> exact dims_print _ _
 
 theorem dims_ctl (v : Vt) (b : UInt8) : dims (v.ctl b) = dims v := by
   unfold Vt.ctl
@@ -615,6 +756,16 @@ theorem dims_ctl (v : Vt) (b : UInt8) : dims (v.ctl b) = dims v := by
     | exact dims_backspace v
     | exact dims_tab v
     | exact dims_lineFeed v
+    | exact dims_print v _
+
+theorem dims_cancel (v : Vt) (b : UInt8) : dims (v.cancel b) = dims v := by
+  unfold Vt.cancel; exact dims_ctl _ _
+
+theorem dims_high (v : Vt) (p : PState) (b : UInt8) : dims (v.high p b) = dims v := by
+  unfold Vt.high; rfl
+
+theorem dims_resume (v : Vt) (b : UInt8) : dims (v.resume b) = dims v := by
+  unfold Vt.resume; split <;> rfl
 
 theorem dims_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     dims (v.csiDispatch s final) = dims v := by
@@ -647,32 +798,22 @@ theorem dims_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
 
 theorem dims_stepCsi (v : Vt) (s : CsiState) (b : UInt8) : dims (v.stepCsi s b) = dims v := by
   unfold Vt.stepCsi
-  simp only [apply_ite dims, dims_csiFinish, dims_csiInterEnd, dims_ctl]
+  simp only [apply_ite dims, dims_csiFinish, dims_csiInterEnd, dims_ctl, dims_cancel, dims_high]
   simp only [dims, ite_self]
 
 theorem dims_stepEscInter (v : Vt) (i b : UInt8) : dims (v.stepEscInter i b) = dims v := by
-  rw [frame_stepEscInter]
-  rfl
+  unfold Vt.stepEscInter
+  simp only [apply_ite dims, dims_ctl, dims_cancel, dims_high]
+  simp only [dims, ite_self]
 
 theorem dims_oscFinish (v : Vt) (acc : Array UInt8) : dims (v.oscFinish acc) = dims v := by
   rw [frame_oscFinish]
   rfl
 
-theorem dims_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
-    dims (v.stepOsc acc e b) = dims v := by
-  unfold Vt.stepOsc
-  repeat' split
-  all_goals
-    first
-    | rfl
-    | exact dims_oscFinish _ _
-
-theorem dims_stepStr (v : Vt) (e : Bool) (b : UInt8) : dims (v.stepStr e b) = dims v := by
-  rw [frame_stepStr]
-  rfl
-
 theorem dims_abortUtf8 (v : Vt) (b : UInt8) : dims (v.abortUtf8 b) = dims v := by
-  unfold Vt.abortUtf8; split <;> rfl
+  unfold Vt.abortUtf8; split
+  · exact dims_print _ _
+  · rfl
 
 theorem dims_settle (p : Bool) (w : Vt) : dims (Vt.settle p w) = dims w := rfl
 
@@ -692,32 +833,88 @@ theorem dims_stepEsc {v : Vt} (b : UInt8) (h : Good v) : dims (v.stepEsc b) = di
     | exact dims_lineFeed v
     | exact dims_reverseIndex v
     | exact (dims_lineFeed _).trans (dims_carriageReturn v)
+    | exact dims_cancel v _
+    | exact dims_high v _ _
+    | exact dims_ctl v _
     | (simp only [dims, Vt.init, hc, hr])
+
+/-- After an OSC's ESC, `Good` for the RIS an escape sequence the byte begins may be. -/
+theorem dims_oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (h : Good v) :
+    dims (v.oscEscape acc b) = dims v := by
+  unfold Vt.oscEscape
+  split
+  · exact dims_high _ _ _
+  split
+  · exact dims_oscFinish _ _
+  split
+  · rfl
+  split
+  · exact dims_ctl _ _
+  · exact dims_stepEsc _ (Good.set_pstate_esc h)
+
+theorem dims_stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (h : Good v) :
+    dims (v.stepOsc acc e b) = dims v := by
+  unfold Vt.stepOsc
+  split
+  · exact dims_cancel _ _
+  split
+  · exact dims_oscEscape _ _ h
+  repeat' split
+  all_goals
+    first
+    | rfl
+    | exact dims_oscFinish _ _
+
+/-- After a string's ESC, as after an OSC's. -/
+theorem dims_strEscape {v : Vt} (sos : Bool) (b : UInt8) (h : Good v) :
+    dims (v.strEscape sos b) = dims v := by
+  unfold Vt.strEscape
+  split
+  · exact dims_high _ _ _
+  split
+  · rfl
+  split
+  · rfl
+  split
+  · exact dims_ctl _ _
+  · exact dims_stepEsc _ (Good.set_pstate_esc h)
+
+theorem dims_stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : Good v) :
+    dims (v.stepStr sos e b) = dims v := by
+  unfold Vt.stepStr
+  split
+  · exact dims_cancel _ _
+  split
+  · exact dims_strEscape _ _ h
+  repeat' split
+  all_goals
+    first
+    | rfl
+    | exact dims_ctl _ _
 
 theorem dims_stepGround (v : Vt) (b : UInt8) : dims (v.stepGround b) = dims v := by
   fun_cases Vt.stepGround v b
-  all_goals try simp only [dims_ctl, dims_acceptChar]
+  all_goals try simp only [dims_ctl, dims_acceptChar, dims_print]
   all_goals rfl
 
 /-- One step keeps the dimensions, for any byte. -/
 theorem dims_step {v : Vt} (b : UInt8) (h : Good v) : dims (v.step b) = dims v := by
-  have hg : Good (v.abortUtf8 b) := by
-    unfold Vt.abortUtf8
-    split
-    · exact Good.set_u8 0 0 (by omega) h
-    · exact h
-  have hd : dims (v.abortUtf8 b) = dims v := dims_abortUtf8 v b
+  have hg : Good ((v.resume b).abortUtf8 b) := Good.abortUtf8 b (Good.resume b h)
+  have hd : dims ((v.resume b).abortUtf8 b) = dims v := (dims_abortUtf8 _ b).trans (dims_resume v b)
   unfold Vt.step
   dsimp only
   rw [dims_settle]
   split
-  all_goals
-    try simp only [dims_stepGround, dims_stepEscInter, dims_stepCsi, dims_stepOsc, dims_stepStr]
+  all_goals try simp only [dims_stepGround, dims_stepEscInter, dims_stepCsi]
   all_goals
     with_reducible
       first
       | exact hd
       | exact (dims_stepEsc _ hg).trans hd
+      | exact (dims_stepOsc _ _ _ hg).trans hd
+      | exact (dims_stepStr _ _ _ hg).trans hd
+      | skip
+  exact hd
 
 /-- **The dims layer's payoff.** No byte stream changes the grid
 dimensions: what a client's emulator is told to paint, it paints at the
@@ -736,7 +933,8 @@ receiver-quantified restore claims can have the height fact for **any** receiver
 rather than only a structurally sane one — which matters, because "any receiver"
 is the whole point of `Render.SMap`. -/
 
-theorem dims_stepEsc_ne_ris {v : Vt} (b : UInt8) (h : b ≠ 0x63) : dims (v.stepEsc b) = dims v := by
+theorem dims_stepEsc_ne_ris {v : Vt} (b : UInt8) (h : fold b ≠ 0x63) :
+    dims (v.stepEsc b) = dims v := by
   unfold Vt.stepEsc
   dsimp only
   repeat' split
@@ -746,24 +944,76 @@ theorem dims_stepEsc_ne_ris {v : Vt} (b : UInt8) (h : b ≠ 0x63) : dims (v.step
     | exact dims_lineFeed v
     | exact dims_reverseIndex v
     | exact (dims_lineFeed _).trans (dims_carriageReturn v)
-    | exact absurd rfl h
+    | exact dims_cancel v _
+    | exact dims_high v _ _
+    | exact dims_ctl v _
+    | (rename_i heq; exact absurd heq h)
 
-theorem dims_step_ne_ris {v : Vt} (b : UInt8) (h : b ≠ 0x63) : dims (v.step b) = dims v := by
-  have hd : dims (v.abortUtf8 b) = dims v := dims_abortUtf8 v b
+theorem dims_oscEscape_ne_ris {v : Vt} (acc : Array UInt8) (b : UInt8) (h : fold b ≠ 0x63) :
+    dims (v.oscEscape acc b) = dims v := by
+  unfold Vt.oscEscape
+  split
+  · exact dims_high _ _ _
+  split
+  · exact dims_oscFinish _ _
+  split
+  · rfl
+  split
+  · exact dims_ctl _ _
+  · exact dims_stepEsc_ne_ris _ h
+
+theorem dims_strEscape_ne_ris {v : Vt} (sos : Bool) (b : UInt8) (h : fold b ≠ 0x63) :
+    dims (v.strEscape sos b) = dims v := by
+  unfold Vt.strEscape
+  split
+  · exact dims_high _ _ _
+  split
+  · rfl
+  split
+  · rfl
+  split
+  · exact dims_ctl _ _
+  · exact dims_stepEsc_ne_ris _ h
+
+theorem dims_step_ne_ris {v : Vt} (b : UInt8) (h : fold b ≠ 0x63) : dims (v.step b) = dims v := by
+  have hd : dims ((v.resume b).abortUtf8 b) = dims v := (dims_abortUtf8 _ b).trans (dims_resume v b)
+  have hff : fold (fold b) ≠ 0x63 := by
+    rw [fold_fold]; exact h
   unfold Vt.step
   dsimp only
   rw [dims_settle]
   split
-  all_goals
-    try simp only [dims_stepGround, dims_stepEscInter, dims_stepCsi, dims_stepOsc, dims_stepStr]
+  all_goals try simp only [dims_stepGround, dims_stepEscInter, dims_stepCsi]
   all_goals
     with_reducible
       first
       | exact hd
       | exact (dims_stepEsc_ne_ris _ h).trans hd
+      | skip
+  · unfold Vt.stepOsc
+    split
+    · exact (dims_cancel _ _).trans hd
+    split
+    · exact (dims_oscEscape_ne_ris _ _ hff).trans hd
+    repeat' split
+    all_goals
+      first
+      | exact hd
+      | exact (dims_oscFinish _ _).trans hd
+  · unfold Vt.stepStr
+    split
+    · exact (dims_cancel _ _).trans hd
+    split
+    · exact (dims_strEscape_ne_ris _ _ hff).trans hd
+    repeat' split
+    all_goals
+      first
+      | exact hd
+      | exact (dims_ctl _ _).trans hd
+  · exact hd
 
 theorem dims_feed_ne_ris :
-    ∀ (bs : List UInt8) {v : Vt}, (∀ b ∈ bs, b ≠ 0x63) → dims (v.feed bs) = dims v
+    ∀ (bs : List UInt8) {v : Vt}, (∀ b ∈ bs, fold b ≠ 0x63) → dims (v.feed bs) = dims v
   | [], _, _ => rfl
   | x :: xs, v, h => by
     rw [feed_cons]
@@ -895,7 +1145,9 @@ theorem tsz_print (v : Vt) (c : Char) : tsz (v.print c) = tsz v :=
   congrArg (fun s => s.tabs.size) (off_print v c)
 
 theorem tsz_acceptChar (v : Vt) (n : Nat) : tsz (v.acceptChar n) = tsz v := by
-  unfold Vt.acceptChar; split <;> exact tsz_print _ _
+  unfold Vt.acceptChar; split
+  · rfl
+  · split <;> exact tsz_print _ _
 
 theorem tsz_ctl (v : Vt) (b : UInt8) : tsz (v.ctl b) = tsz v := by
   unfold Vt.ctl
@@ -905,36 +1157,36 @@ theorem tsz_ctl (v : Vt) (b : UInt8) : tsz (v.ctl b) = tsz v := by
     | exact tsz_backspace v
     | exact tsz_tab v
     | exact tsz_lineFeed v
+    | exact tsz_print v _
+
+theorem tsz_cancel (v : Vt) (b : UInt8) : tsz (v.cancel b) = tsz v := by
+  unfold Vt.cancel; exact tsz_ctl _ _
+
+theorem tsz_high (v : Vt) (p : PState) (b : UInt8) : tsz (v.high p b) = tsz v := by
+  unfold Vt.high; rfl
+
+theorem tsz_resume (v : Vt) (b : UInt8) : tsz (v.resume b) = tsz v := by
+  unfold Vt.resume; split <;> rfl
 
 theorem tsz_stepEscInter (v : Vt) (i b : UInt8) : tsz (v.stepEscInter i b) = tsz v := by
-  rw [frame_stepEscInter]
-  rfl
+  unfold Vt.stepEscInter
+  simp only [apply_ite tsz, tsz_ctl, tsz_cancel, tsz_high]
+  simp only [tsz, ite_self]
 
 theorem tsz_oscFinish (v : Vt) (acc : Array UInt8) : tsz (v.oscFinish acc) = tsz v := by
   rw [frame_oscFinish]
   rfl
 
-theorem tsz_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
-    tsz (v.stepOsc acc e b) = tsz v := by
-  unfold Vt.stepOsc
-  repeat' split
-  all_goals
-    first
-    | rfl
-    | exact tsz_oscFinish _ _
-
-theorem tsz_stepStr (v : Vt) (e : Bool) (b : UInt8) : tsz (v.stepStr e b) = tsz v := by
-  rw [frame_stepStr]
-  rfl
-
 theorem tsz_abortUtf8 (v : Vt) (b : UInt8) : tsz (v.abortUtf8 b) = tsz v := by
-  unfold Vt.abortUtf8; split <;> rfl
+  unfold Vt.abortUtf8; split
+  · exact tsz_print _ _
+  · rfl
 
 theorem tsz_settle (p : Bool) (w : Vt) : tsz (Vt.settle p w) = tsz w := rfl
 
 theorem tsz_stepGround (v : Vt) (b : UInt8) : tsz (v.stepGround b) = tsz v := by
   fun_cases Vt.stepGround v b
-  all_goals try simp only [tsz_ctl, tsz_acceptChar]
+  all_goals try simp only [tsz_ctl, tsz_acceptChar, tsz_print]
   all_goals rfl
 
 /-! ### The three writers
@@ -1009,9 +1261,11 @@ theorem tabsOk_stepCsi {v : Vt} (s : CsiState) (b : UInt8) (h : TabsOk v) :
     | exact tabsOk_csiFinish _ _ h
     | exact h.transfer (tsz_csiInterEnd _ _ _) (dims_csiInterEnd _ _ _)
     | exact h.transfer (tsz_ctl _ _) (dims_ctl _ _)
+    | exact h.transfer (tsz_cancel _ _) (dims_cancel _ _)
+    | exact h.transfer (tsz_high _ _ _) (dims_high _ _ _)
     | exact h
 
-theorem tsz_stepEsc_ne {v : Vt} (b : UInt8) (h48 : b ≠ 0x48) (h63 : b ≠ 0x63) :
+theorem tsz_stepEsc_ne {v : Vt} (b : UInt8) (h48 : fold b ≠ 0x48) (h63 : fold b ≠ 0x63) :
     tsz (v.stepEsc b) = tsz v := by
   unfold Vt.stepEsc
   dsimp only
@@ -1022,24 +1276,86 @@ theorem tsz_stepEsc_ne {v : Vt} (b : UInt8) (h48 : b ≠ 0x48) (h63 : b ≠ 0x63
     | exact tsz_lineFeed v
     | exact tsz_reverseIndex v
     | exact (tsz_lineFeed _).trans (tsz_carriageReturn v)
-    | exact absurd rfl h48
-    | exact absurd rfl h63
+    | exact tsz_cancel v _
+    | exact tsz_high v _ _
+    | exact tsz_ctl v _
+    | (rename_i heq; exact absurd heq h48)
+    | (rename_i heq; exact absurd heq h63)
 
 /-- **`HTS` and `RIS`, the two escapes that move the ruler.** `HTS` sets a stop
 with `setIfInBounds`; `RIS` rebuilds through `Vt.init`, which installs
 `defaultTabs (clampDim v.cols)` beside `cols := clampDim v.cols` — the same clamp
 on both sides, which is why this needs no `Good` where `dims_stepEsc` does. -/
 theorem tabsOk_stepEsc {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.stepEsc b) := by
-  by_cases h48 : b = 0x48
-  · subst h48
+  by_cases h48 : fold b = 0x48
+  · unfold Vt.stepEsc
+    dsimp only
+    rw [h48]
     show (v.tabs.setIfInBounds v.cursor.x true).size = v.cols
     rw [Array.size_setIfInBounds]
     exact h
-  by_cases h63 : b = 0x63
-  · subst h63
+  by_cases h63 : fold b = 0x63
+  · unfold Vt.stepEsc
+    dsimp only
+    rw [h63]
     show (defaultTabs (clampDim v.cols)).size = clampDim v.cols
     exact size_defaultTabs _
   · exact h.transfer (tsz_stepEsc_ne b h48 h63) (dims_stepEsc_ne_ris b h63)
+
+/-- An OSC's ESC keeps the ruler as wide as the screen: the byte after it may begin `HTS` or
+`RIS` (`tabsOk_stepEsc`). -/
+theorem tabsOk_oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (h : TabsOk v) :
+    TabsOk (v.oscEscape acc b) := by
+  unfold Vt.oscEscape
+  split
+  · exact h.transfer (tsz_high _ _ _) (dims_high _ _ _)
+  split
+  · exact h.transfer (tsz_oscFinish _ _) (dims_oscFinish _ _)
+  split
+  · exact h
+  split
+  · exact h.transfer (tsz_ctl _ _) (dims_ctl _ _)
+  · exact tabsOk_stepEsc _ h
+
+theorem tabsOk_stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (h : TabsOk v) :
+    TabsOk (v.stepOsc acc e b) := by
+  unfold Vt.stepOsc
+  split
+  · exact h.transfer (tsz_cancel _ _) (dims_cancel _ _)
+  split
+  · exact tabsOk_oscEscape _ _ h
+  repeat' split
+  all_goals
+    first
+    | exact h
+    | exact h.transfer (tsz_oscFinish _ _) (dims_oscFinish _ _)
+
+/-- A string's ESC, as an OSC's (`tabsOk_oscEscape`). -/
+theorem tabsOk_strEscape {v : Vt} (sos : Bool) (b : UInt8) (h : TabsOk v) :
+    TabsOk (v.strEscape sos b) := by
+  unfold Vt.strEscape
+  split
+  · exact h.transfer (tsz_high _ _ _) (dims_high _ _ _)
+  split
+  · exact h
+  split
+  · exact h
+  split
+  · exact h.transfer (tsz_ctl _ _) (dims_ctl _ _)
+  · exact tabsOk_stepEsc _ h
+
+theorem tabsOk_stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : TabsOk v) :
+    TabsOk (v.stepStr sos e b) := by
+  unfold Vt.stepStr
+  split
+  · exact h.transfer (tsz_cancel _ _) (dims_cancel _ _)
+  split
+  · exact tabsOk_strEscape _ _ h
+  repeat' split
+  all_goals
+    first
+    | exact h
+    | exact h.transfer (tsz_ctl _ _) (dims_ctl _ _)
 
 /-! ### …and the stream
 
@@ -1054,7 +1370,9 @@ theorem tabsOk_quiesce {v : Vt} (h : TabsOk v) : TabsOk v.quiesce := h
 
 /-- **The ruler keeps pace with the width, for any byte.** -/
 theorem tabsOk_step {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.step b) := by
-  have hab : TabsOk (v.abortUtf8 b) := h.transfer (tsz_abortUtf8 v b) (dims_abortUtf8 v b)
+  have hab : TabsOk ((v.resume b).abortUtf8 b) :=
+    h.transfer ((tsz_abortUtf8 _ b).trans (tsz_resume v b))
+      ((dims_abortUtf8 _ b).trans (dims_resume v b))
   unfold Vt.step
   dsimp only
   refine TabsOk.transfer ?_ (tsz_settle _ _) (dims_settle _ _)
@@ -1063,8 +1381,9 @@ theorem tabsOk_step {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.step b) := b
   · exact tabsOk_stepEsc _ hab
   · exact hab.transfer (tsz_stepEscInter _ _ _) (dims_stepEscInter _ _ _)
   · exact tabsOk_stepCsi _ _ hab
-  · exact hab.transfer (tsz_stepOsc _ _ _ _) (dims_stepOsc _ _ _ _)
-  · exact hab.transfer (tsz_stepStr _ _ _) (dims_stepStr _ _ _)
+  · exact tabsOk_stepOsc _ _ _ hab
+  · exact tabsOk_stepStr _ _ _ hab
+  · exact hab
 
 /-- The stream form. -/
 theorem tabsOk_feed : ∀ (bs : List UInt8) {v : Vt}, TabsOk v → TabsOk (v.feed bs) := fun bs {v} h =>
@@ -1319,7 +1638,18 @@ theorem org_ctl (v : Vt) (b : UInt8) : (v.ctl b).modes.origin = v.modes.origin :
       | exact org_tab v
       | exact org_lineFeed v
       | exact org_carriageReturn v
+      | exact org_print v _
       | rfl
+
+theorem org_cancel (v : Vt) (b : UInt8) : (v.cancel b).modes.origin = v.modes.origin := by
+  unfold Vt.cancel; exact org_ctl _ _
+
+theorem org_high (v : Vt) (p : PState) (b : UInt8) :
+    (v.high p b).modes.origin = v.modes.origin := by
+  unfold Vt.high; rfl
+
+theorem org_resume (v : Vt) (b : UInt8) : (v.resume b).modes.origin = v.modes.origin := by
+  unfold Vt.resume; split <;> rfl
 
 /-- A sequence with an intermediate byte that does not end with `p` leaves origin mode alone: it
 sets at most the cursor's shape. DECSTR, `CSI ! p`, resets it. -/
@@ -1336,52 +1666,103 @@ theorem org_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) (hr : final ≠ 
 /-- Inside a CSI, `origin` survives unless the sequence is a private
 mode-6 set/reset, a cursor restore or DECSTR — and a private-marker byte only *records* the
 marker. -/
-theorem org_stepCsi (v : Vt) (s : CsiState) (b : UInt8) (hu : b ≠ 0x75) (hr : b ≠ 0x70)
+theorem org_stepCsi (v : Vt) (s : CsiState) (b : UInt8) (hu : fold b ≠ 0x75) (hr : fold b ≠ 0x70)
     (hp : (s.priv == 0x3F) = false) : (v.stepCsi s b).modes.origin = v.modes.origin := by
   unfold Vt.stepCsi
   simp only [apply_ite (fun w : Vt => w.modes.origin), org_csiFinish _ _ _ hu hp,
-    org_csiInterEnd _ _ _ hr, org_ctl, ite_self]
+    org_csiInterEnd _ _ _ hr, org_ctl, org_cancel, org_high, ite_self]
 
 theorem org_acceptChar (v : Vt) (n : Nat) : (v.acceptChar n).modes.origin = v.modes.origin := by
-  unfold Vt.acceptChar; split <;> exact org_print _ _
+  unfold Vt.acceptChar; split
+  · rfl
+  · split <;> exact org_print _ _
 
 theorem org_stepGround (v : Vt) (b : UInt8) : (v.stepGround b).modes.origin = v.modes.origin := by
   fun_cases Vt.stepGround v b
-  all_goals try simp only [org_ctl, org_acceptChar]
+  all_goals try simp only [org_ctl, org_acceptChar, org_print]
 
 theorem org_stepEscInter (v : Vt) (i b : UInt8) :
-    (v.stepEscInter i b).modes.origin = v.modes.origin := by rw [frame_stepEscInter]
+    (v.stepEscInter i b).modes.origin = v.modes.origin := by
+  unfold Vt.stepEscInter
+  simp only [apply_ite (fun w : Vt => w.modes.origin), org_ctl, org_cancel, org_high, ite_self]
 
 theorem org_oscFinish (v : Vt) (acc : Array UInt8) :
     (v.oscFinish acc).modes.origin = v.modes.origin := by rw [frame_oscFinish]
 
-theorem org_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
+theorem org_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).modes.origin = v.modes.origin := by
+  unfold Vt.abortUtf8; split
+  · exact org_print _ _
+  · rfl
+
+/-- `stepEsc` preserves `origin` except at `RIS`, which resets it to the
+default — `false`, which is what a DECOM-off session wants anyway, so the
+statement is "stays false" — and at `ESC 8`, which restores the saved origin mode. -/
+theorem org_stepEsc {v : Vt} (b : UInt8) (h8 : fold b ≠ 0x38) (h : v.modes.origin = false) :
+    (v.stepEsc b).modes.origin = false := by
+  unfold Vt.stepEsc
+  dsimp only
+  repeat' split
+  all_goals
+    try
+      simp only [org_lineFeed, org_carriageReturn, org_reverseIndex, org_cancel, org_high, org_ctl]
+  all_goals
+    first
+    | exact h
+    | rfl
+    | (rename_i heq; exact absurd heq h8)
+
+/-- `stepEsc` keeps `origin` itself away from `ESC 8` and `RIS`. -/
+theorem org_stepEsc_eq {v : Vt} (b : UInt8) (h8 : fold b ≠ 0x38) (h63 : fold b ≠ 0x63) :
+    (v.stepEsc b).modes.origin = v.modes.origin := by
+  unfold Vt.stepEsc
+  dsimp only
+  repeat' split
+  all_goals
+    try
+      simp only [org_lineFeed, org_carriageReturn, org_reverseIndex, org_cancel, org_high, org_ctl]
+  all_goals
+    first
+    | rfl
+    | (rename_i heq; exact absurd heq h8)
+    | (rename_i heq; exact absurd heq h63)
+
+/-- An OSC's ESC keeps `origin` unless the byte after it begins `ESC 8` or `RIS`. -/
+theorem org_oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) (h8 : fold b ≠ 0x38)
+    (h63 : fold b ≠ 0x63) : (v.oscEscape acc b).modes.origin = v.modes.origin := by
+  unfold Vt.oscEscape
+  split
+  · exact org_high _ _ _
+  split
+  · exact org_oscFinish _ _
+  split
+  · rfl
+  split
+  · exact org_ctl _ _
+  · exact org_stepEsc_eq _ h8 h63
+
+/-- Inside an OSC `origin` survives, unless an ESC the OSC holds is followed by the byte of
+`ESC 8` or `RIS`, which abandons it. -/
+theorem org_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8)
+    (h : e = true → fold b ≠ 0x38 ∧ fold b ≠ 0x63) :
     (v.stepOsc acc e b).modes.origin = v.modes.origin := by
   unfold Vt.stepOsc
+  split
+  · exact org_cancel _ _
+  split
+  · rename_i he
+    have hb := h he
+    exact
+      org_oscEscape _ _ _
+        (by
+          rw [fold_fold]; exact hb.1)
+        (by
+          rw [fold_fold]; exact hb.2)
   repeat' split
   all_goals
     with_reducible
       first
       | rfl
       | exact org_oscFinish _ _
-
-theorem org_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).modes.origin = v.modes.origin := by
-  unfold Vt.abortUtf8; split <;> rfl
-
-/-- `stepEsc` preserves `origin` except at `RIS`, which resets it to the
-default — `false`, which is what a DECOM-off session wants anyway, so the
-statement is "stays false" — and at `ESC 8`, which restores the saved origin mode. -/
-theorem org_stepEsc {v : Vt} (b : UInt8) (h8 : b ≠ 0x38) (h : v.modes.origin = false) :
-    (v.stepEsc b).modes.origin = false := by
-  unfold Vt.stepEsc
-  dsimp only
-  repeat' split
-  all_goals try simp only [org_lineFeed, org_carriageReturn, org_reverseIndex]
-  all_goals
-    first
-    | exact h
-    | rfl
-    | exact absurd rfl h8
 
 /-! ### The private-CSI escape hatch
 
@@ -1419,14 +1800,15 @@ theorem org_csiFinish_pending (v : Vt) (s : CsiState) (final : UInt8) (hu : fina
     · exact h49 hl h6
 
 /-- `stepCsi` under the same knowledge: no branch can turn `origin` on. -/
-theorem org_stepCsi_pending (v : Vt) (s : CsiState) (b : UInt8) (hu : b ≠ 0x75) (hr : b ≠ 0x70)
-    (hparams : s.params = #[]) (hhave : s.haveCur = true) (hne : min s.cur 65535 ≠ 6)
-    (h48 : b = 0x6C → min s.cur 65535 ≠ 1048) (h49 : b = 0x6C → min s.cur 65535 ≠ 1049) :
+theorem org_stepCsi_pending (v : Vt) (s : CsiState) (b : UInt8) (hu : fold b ≠ 0x75)
+    (hr : fold b ≠ 0x70) (hparams : s.params = #[]) (hhave : s.haveCur = true)
+    (hne : min s.cur 65535 ≠ 6) (h48 : fold b = 0x6C → min s.cur 65535 ≠ 1048)
+    (h49 : fold b = 0x6C → min s.cur 65535 ≠ 1049) :
     (v.stepCsi s b).modes.origin = v.modes.origin := by
   unfold Vt.stepCsi
   simp only [apply_ite (fun w : Vt => w.modes.origin),
     org_csiFinish_pending _ _ _ hu hparams hhave hne h48 h49, org_csiInterEnd _ _ _ hr, org_ctl,
-    ite_self]
+    org_cancel, org_high, ite_self]
 
 /-! ### The dispatcher: `origin` across one whole `Vt.step`
 
@@ -1441,7 +1823,7 @@ theorem org_step_of_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) :
 
 /-- From `.esc` the claim has to be "stays false" rather than "unchanged":
 `RIS` resets `origin` to its default, which is `false`; `ESC 8` is excluded. -/
-theorem org_step_of_esc {v : Vt} (b : UInt8) (hg : v.pstate = .esc) (h8 : b ≠ 0x38)
+theorem org_step_of_esc {v : Vt} (b : UInt8) (hg : v.pstate = .esc) (h8 : fold b ≠ 0x38)
     (h : v.modes.origin = false) : (v.step b).modes.origin = false := by
   rw [step_of_esc b hg]
   exact
@@ -1454,18 +1836,20 @@ theorem org_step_of_escInter {v : Vt} {i : UInt8} (b : UInt8) (hg : v.pstate = .
   rw [step_of_escInter b hg, org_stepEscInter, org_abortUtf8]
 
 theorem org_step_of_osc {v : Vt} {acc : Array UInt8} {e : Bool} (b : UInt8)
-    (hg : v.pstate = .osc acc e) : (v.step b).modes.origin = v.modes.origin := by
-  rw [step_of_osc b hg, org_stepOsc, org_abortUtf8]
+    (hg : v.pstate = .osc acc e) (h : e = true → fold b ≠ 0x38 ∧ fold b ≠ 0x63) :
+    (v.step b).modes.origin = v.modes.origin := by
+  rw [step_of_osc b hg, org_stepOsc _ _ _ _ h, org_abortUtf8]
 
-theorem org_step_of_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s) (hu : b ≠ 0x75)
-    (hr : b ≠ 0x70) (hp : (s.priv == 0x3F) = false) : (v.step b).modes.origin = v.modes.origin := by
+theorem org_step_of_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
+    (hu : fold b ≠ 0x75) (hr : fold b ≠ 0x70) (hp : (s.priv == 0x3F) = false) :
+    (v.step b).modes.origin = v.modes.origin := by
   rw [step_of_csi b hg, org_stepCsi _ _ _ hu hr hp, org_abortUtf8]
 
 /-- The marker-tolerant companion of `org_step_of_csi`. -/
 theorem org_step_of_csi_pending {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
-    (hu : b ≠ 0x75) (hr : b ≠ 0x70) (hparams : s.params = #[]) (hhave : s.haveCur = true)
-    (hne : min s.cur 65535 ≠ 6) (h48 : b = 0x6C → min s.cur 65535 ≠ 1048)
-    (h49 : b = 0x6C → min s.cur 65535 ≠ 1049) : (v.step b).modes.origin = v.modes.origin := by
+    (hu : fold b ≠ 0x75) (hr : fold b ≠ 0x70) (hparams : s.params = #[]) (hhave : s.haveCur = true)
+    (hne : min s.cur 65535 ≠ 6) (h48 : fold b = 0x6C → min s.cur 65535 ≠ 1048)
+    (h49 : fold b = 0x6C → min s.cur 65535 ≠ 1049) : (v.step b).modes.origin = v.modes.origin := by
   rw [step_of_csi b hg, org_stepCsi_pending _ _ _ hu hr hparams hhave hne h48 h49, org_abortUtf8]
 
 end Terminal.Vt

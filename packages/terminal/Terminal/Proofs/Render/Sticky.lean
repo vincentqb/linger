@@ -216,9 +216,6 @@ theorem arg_of_two_of {t : CsiState} {a b : Nat} {sa sb : Bool} (d : Nat)
 theorem stick_csi_marker_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) (hu : v.u8need = 0) :
     stick (v.step 0x3F) = stick v := by
   rw [step_of_csi_quiet 0x3F hg hu]
-  unfold Vt.stepCsi
-  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-    ite_eq_left (by decide)]
   rfl
 
 theorem stick_priv_open {v : Vt} (hg : v.pstate = .ground) :
@@ -404,12 +401,15 @@ theorem smap_id_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ 
 move a sticky field — the shape `fixes_osc` walks for any projection. -/
 theorem stick_osc_run :
     ∀ (bs : Bytes) {v : Vt} {acc : Array UInt8},
-      v.pstate = .osc acc false → (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07) → stick (v.feed bs) = stick v
+      v.pstate = .osc acc false →
+        (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A) → stick (v.feed bs) = stick v
   | [], _, _, _, _ => rfl
   | x :: xs, v, acc, hg, h => by
     rw [feed_cons]
-    obtain ⟨acc', hs⟩ := osc_accum_step x hg (h x (by simp)).1 (h x (by simp)).2
-    exact (stick_osc_run xs hs (fun b hb => h b (by simp [hb]))).trans (stick_step_of_osc x hg)
+    obtain ⟨h1, h2, h3, h4⟩ := h x (by simp)
+    obtain ⟨acc', hs⟩ := osc_accum_step x hg h1 h2 h3 h4
+    exact
+      (stick_osc_run xs hs (fun b hb => h b (by simp [hb]))).trans (stick_step_of_osc x hg nofun)
 
 /-- The OSC title: everything from `ESC ]` to the `BEL` runs in a string state,
 where no byte reaches a sticky field. -/
@@ -424,16 +424,17 @@ theorem smap_id_titleAnsi (v : Vt) : SMap id (titleAnsi v) := by
   rw [feed_cons, feed_cons, feed_cons, feed_cons]
   have he : (g.step 0x1B).pstate = .esc := esc_step hg
   have ho : ((g.step 0x1B).step 0x5D).pstate = .osc #[] false := osc_open_step he
-  obtain ⟨acc2, ho2⟩ := osc_accum_step 0x32 ho (by decide) (by decide)
-  obtain ⟨acc3, ho3⟩ := osc_accum_step 0x3B ho2 (by decide) (by decide)
+  obtain ⟨acc2, ho2⟩ := osc_accum_step 0x32 ho (by decide) (by decide) (by decide) (by decide)
+  obtain ⟨acc3, ho3⟩ := osc_accum_step 0x3B ho2 (by decide) (by decide) (by decide) (by decide)
   obtain ⟨acc4, ho4⟩ := osc_accum_feed (utf8s v.title.toList) ho3 (utf8s_no_esc_bel _)
   rw [show
       ∀ (u : Vt),
         u.feed (utf8s v.title.toList ++ [0x07]) = (u.feed (utf8s v.title.toList)).feed [0x07]
       from fun u => by simp [Vt.feed, List.foldl_append]]
   rw [show ∀ (u : Vt), u.feed [(0x07 : UInt8)] = u.step 0x07 from fun _ => rfl]
-  rw [stick_step_of_osc 0x07 ho4, stick_osc_run (utf8s v.title.toList) ho3 (utf8s_no_esc_bel _),
-    stick_step_of_osc 0x3B ho2, stick_step_of_osc 0x32 ho, stick_step_of_esc 0x5D he (by decide),
+  rw [stick_step_of_osc 0x07 ho4 nofun,
+    stick_osc_run (utf8s v.title.toList) ho3 (utf8s_no_esc_bel _), stick_step_of_osc 0x3B ho2 nofun,
+    stick_step_of_osc 0x32 ho nofun, stick_step_of_esc 0x5D he (by decide),
     stick_step_of_ground 0x1B hg (by decide) (by decide)]
   rfl
 
@@ -463,8 +464,11 @@ theorem stick_csi_semi_open (a : Nat) (halt : a < 65535) {g : Vt}
     rw [show ∀ (u : Vt), u.feed (digits a ++ [0x3B]) = (u.feed (digits a)).step 0x3B from fun u =>
         by simp [Vt.feed, List.foldl_append],
       hfA, step_of_csi_quiet 0x3B (v := { g with pstate := .csi sa }) rfl (by rw [hgu])]
-    unfold Vt.stepCsi
-    rw [ite_eq_right (by decide), ite_eq_left (by decide)]
+    have e :
+      Vt.stepCsi { g with pstate := .csi sa } sa 0x3B =
+        { g with pstate := .csi (csiPush sa false) } :=
+      rfl
+    rw [e]
     exact settle_of_ps _ (by simp)
   have hpush :
     csiPush sa false =
@@ -689,24 +693,23 @@ theorem smap_savedAnsi (v : Vt) :
           (smap_id_originOffAnsi _)).congr
       (fun _ => rfl)
 
-/-- Feeding `ESC` is the same as discarding a half-decoded character first: `step`
+/-- Feeding `ESC` in ground is the same as discarding a half-decoded character first: `step`
 aborts before it dispatches, and a second abort at `0x1B` is the identity. -/
-theorem step_esc_of_abort (u : Vt) : u.step 0x1B = (u.abortUtf8 0x1B).step 0x1B := by
-  unfold Vt.step
-  rw [abortUtf8_of_uz 0x1B (un_abortUtf8_esc u)]
+theorem step_esc_of_abort (u : Vt) (hg : u.pstate = .ground) :
+    u.step 0x1B = (u.abortUtf8 0x1B).step 0x1B := step_esc_eq hg
 
 /-- …so a stream that opens with `ESC` may as well be fed to the aborted state. -/
-theorem feed_esc_of_abort (u : Vt) (rest : Bytes) :
+theorem feed_esc_of_abort (u : Vt) (rest : Bytes) (hg : u.pstate = .ground) :
     u.feed (0x1B :: rest) = (u.abortUtf8 0x1B).feed (0x1B :: rest) := by
   simp only [feed_cons]
-  rw [step_esc_of_abort u]
+  rw [step_esc_of_abort u hg]
 
 /-- DECSCUSR sets the cursor's shape and no sticky field, whatever the decoder holds: its leading
 `ESC` aborts a partial character first. -/
 theorem smap_id_shapeAnsi (k : Fin 7) : SMap id (shapeAnsi k.val) := by
   intro v hg
   have hs : shapeAnsi k.val = 0x1B :: (shapeAnsi k.val).tail := by simp [shapeAnsi, csiB]
-  rw [hs, feed_esc_of_abort, ← hs,
+  rw [hs, feed_esc_of_abort _ _ hg, ← hs,
     shape_feed_eq k ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)]
   exact ⟨(ps_abortUtf8 _ _).trans hg, stick_abortUtf8 v 0x1B⟩
 
@@ -1175,7 +1178,7 @@ aborts a partial UTF-8 sequence first. -/
 theorem pen_penSgr_of_ground {v : Vt} (p : Pen) (hg : v.pstate = .ground) :
     (v.feed (penSgr p)).pen = p := by
   rw [show v.feed (penSgr p) = (v.abortUtf8 0x1B).feed (penSgr p) from
-      feed_esc_of_abort v (penSgr p).tail,
+      feed_esc_of_abort v (penSgr p).tail hg,
     penSgr_feed p ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)]
 
 /-- **The hand-back, in full.** For any receiver at least two rows tall, the

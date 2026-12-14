@@ -178,6 +178,36 @@ example :
        && saveV5 c == magicV5 ++ (save c).drop 5 && (load (saveV5 c)).isSome) = true := by
   native_decide
 
+/-! ### A record of cells the emulator no longer holds
+
+A writer before the C1 controls were ignored and the width tables were xterm's stored a C1 control
+as a character and U+200E, a format character, as one column wide. Its records still load, fitted
+(`Vt.fit`): a cell the emulator can no longer hold is a blank of its pen. The fit reads cells only,
+so REP's character is the one the record names. -/
+
+/-- The v6 record that writer saved for a 4×1 screen fed `C2 85 E2 80 8E`: U+0085, then a narrow
+U+200E, the cursor in column 2 and REP's character U+200E, captured once. A handoff holds its
+terminal as such a record (`Linger.Session.Tests.Handoff`). -/
+public def legacyCells : List UInt8 :=
+  [76, 78, 71, 82, 6, 4, 1, 1, 3, 1, 133, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 142, 64, 0, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 2, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 2, 142, 64, 0, 0]
+
+/-- It loads, through `load` and the byte-array reader, with blanks for both cells, the cursor
+where it was and REP's character as recorded; the source is non-vacuous: the record holds U+0085
+and U+200E as bases, one column each. -/
+example :
+    (let fitted (c : Ckpt Vt.Vt) : Bool :=
+       c.vt.grid == #[blankRow 4 {}] && c.vt.cursor.x == 2 && c.vt.cursor.y == 0 &&
+         c.vt.last == some '\u200E'
+     legacyCells.take 13 == [76, 78, 71, 82, 6, 4, 1, 1, 3, 1, 133, 1, 0] &&
+       (legacyCells.drop 23).take 4 == [1, 142, 64, 0] &&
+       ((load legacyCells).map fitted == some true) &&
+       ((loadBytes ⟨legacyCells.toArray⟩).map fitted == some true)) =
+      true := by
+  native_decide
+
 /-! ### The corrupt record
 
 `rVt` hands its eighteen decoded values to
@@ -259,7 +289,8 @@ flipped byte of a real checkpoint away, refuting `resume_grid`'s conclusion at i
 byte string, `packages/terminal/Terminal/Proofs/Vt/Renderable.lean`'s
 `ofDecoded_none_of_rows_mismatch` states the refusal, and
 these pin what the theorems do not: the byte offsets, and that the four sub-clauses are
-independently reachable.
+independently reachable. The door fits the cells before it checks them (`Vt.fit`), so a cell no
+emulator holds loads as the one it would hold instead of being refused.
 
 The control above still applies to all of them — a real checkpoint loads, so `isNone`
 passing is not `load` having become unconditionally `none`. -/
@@ -299,26 +330,30 @@ example :
       true := by
   native_decide
 
-/-- A **cell** the emitter cannot reproduce: base `'\x0A'` at width 7. `rCell` reads `base`
-as any valid `Char`, `marks` as any list and `width` as any `Nat`, so only the door refuses
-it — `Render.safeChar` would substitute U+FFFD on emit and the replayed screen would differ from
-the one on disk. Both halves of `CellOk` are wrong here at once, which is the point: a
-control codepoint *and* a width no `charWidth` returns. -/
+/-- A **cell** no emulator holds: base `'\x0A'` at width 7. `rCell` reads `base` as any valid
+`Char`, `marks` as any list and `width` as any `Nat`, so the door fits the grid before it checks
+it (`Vt.fit`): the cell loads as a blank of its pen, which a replay paints as it is, where the raw
+cell would be written as U+FFFD (`Render.safeChar`) and the replayed screen would differ from the
+loaded one. Both halves of `CellOk` are wrong here at once: a control codepoint *and* a width no
+`charWidth` returns. -/
 example :
     (let bad : Row := (blankRow 4 {}).set! 0 { base := '\x0A', marks := [], width := 7, pen := {} }
      let v := { Vt.init 4 2 with grid := #[bad, blankRow 4 {}] }
-     (load (save { vt := v, cwd := "", fields := [] })).isNone) =
+     (load (save { vt := v, cwd := "", fields := [] })).map (·.vt.grid) ==
+       some #[blankRow 4 {}, blankRow 4 {}]) =
       true := by
   native_decide
 
 /-- A **half wide pair**: a width-2 base whose right neighbour is an ordinary blank. Half a
 glyph is not expressible by `Render.rowAnsi` — the base re-wraps on replay and everything
-after it lands a column off — which is why the live emulator repairs pairs after every write
-and why the door has to refuse what a file can still name. -/
+after it lands a column off — which is why the live emulator repairs pairs after every write,
+and the door repairs what a file can still name the same way (`Row.mend`): the base loads
+blanked. -/
 example :
     (let bad : Row := (blankRow 4 {}).set! 1 { base := '中', marks := [], width := 2, pen := {} }
      let v := { Vt.init 4 2 with grid := #[bad, blankRow 4 {}] }
-     (load (save { vt := v, cwd := "", fields := [] })).isNone) =
+     (load (save { vt := v, cwd := "", fields := [] })).map (·.vt.grid) ==
+       some #[blankRow 4 {}, blankRow 4 {}]) =
       true := by
   native_decide
 

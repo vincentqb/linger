@@ -101,12 +101,12 @@ def unownedLookalikes : List Bytes :=
     [ESC, 0x5D, 0x34, 0x3B, 0x31, 0x3B, 0x3F, 0x3B, 0x32, 0x3B, 0x3F, BEL],
     [ESC, 0x5D, 0x34, 0x3B, 0x3B, 0x3F, BEL], [ESC, 0x5B, 0x32, 0x32, 0x3B, 0x30, 0x74]]
 
-def apcPayload : Bytes := List.replicate 300 0x41 ++ [ESC, 0x5B, 0x63] ++ List.replicate 300 0x42
+/-- A payload holding a C1 CSI and `c`, an 8-bit DA1 request, which a string keeps as data. -/
+def apcPayload : Bytes := List.replicate 300 0x41 ++ [0x9B, 0x63] ++ List.replicate 300 0x42
 
 def apc : Bytes := [ESC, 0x5F] ++ apcPayload ++ [ESC, STFinal]
 
-def sixelPayload : Bytes :=
-  List.replicate 3000 0x23 ++ [ESC, 0x5B, 0x63] ++ List.replicate 3000 0x7E
+def sixelPayload : Bytes := List.replicate 3000 0x23 ++ [0x9B, 0x63] ++ List.replicate 3000 0x7E
 
 def sixel : Bytes := [ESC, 0x50, 0x71] ++ sixelPayload ++ [ESC, STFinal]
 
@@ -184,8 +184,9 @@ example : evilXtget.contains 0x0D = true := by native_decide
 
 /-! ### A program that asks for someone
 
-What a chunk hears, split at every byte: a bell rings in ground, after ESC and inside a control
-sequence, and nowhere else; the BEL that ends an OSC rings nothing; a notification asks with its
+What a chunk hears, split at every byte: a bell rings in ground, after ESC, inside a control
+sequence and inside a DCS, PM or APC string, and nowhere else, not inside SOS, whose content is
+data; the BEL that ends an OSC rings nothing; a notification asks with its
 text, ended by BEL or ST; a ConEmu sub-command asks nothing; and a notification past the cap is
 heard as the scanner releases it, its text cut to what the scanner held. A notification still
 passes through unchanged. -/
@@ -214,10 +215,21 @@ example : heardAllSplits profileVt [ESC, 0x5B, 0x31, BEL, 0x6D] (true, none) = t
 example : heardAllSplits profileVt (osc "2;title" false) (false, none) = true := by native_decide
 
 example :
-    heardAllSplits profileVt [ESC, 0x5F, 0x61, BEL, 0x62, ESC, STFinal] (false, none) = true := by
+    heardAllSplits profileVt [ESC, 0x5F, 0x61, BEL, 0x62, ESC, STFinal] (true, none) = true := by
   native_decide
 
-example : heardAllSplits profileVt [ESC, 0x50, 0x71, BEL, ESC, STFinal] (false, none) = true := by
+example : heardAllSplits profileVt [ESC, 0x50, 0x71, BEL, ESC, STFinal] (true, none) = true := by
+  native_decide
+
+example : heardAllSplits profileVt [ESC, 0x5E, 0x61, BEL, ESC, STFinal] (true, none) = true := by
+  native_decide
+
+example :
+    heardAllSplits profileVt [ESC, 0x58, 0x61, BEL, 0x62, ESC, STFinal] (false, none) = true := by
+  native_decide
+
+/-- `ESC BEL` ends an OSC as ST does, and rings nothing. -/
+example : heardAllSplits profileVt [ESC, 0x5D, 0x32, 0x3B, ESC, BEL] (false, none) = true := by
   native_decide
 
 example :
@@ -498,5 +510,179 @@ example :
   native_decide
 
 example : passthroughWhole profileVt longMark = true := by native_decide
+
+/-! ### Cancels, strings' ESC and bytes from 0x80
+
+What clients see and the child is answered, split at every byte, as the terminal reads CAN and
+SUB, an ESC inside a string and the bytes from 0x80 inside a sequence: a cancelled sequence
+reaches clients as the bytes the scanner held and CAN, and SUB as CAN and `␦`; a string's ESC
+followed by a byte from 20 to 7E but `\` abandons the string, which clients see cancelled before
+the escape sequence that byte begins, and a C0 control after it executes; a byte from A0 to FE
+inside a sequence is folded to the byte 0x80 below it, and a C1 byte is ignored before a byte from
+21 to 7F and otherwise drops the sequence; a BEL inside a passed DCS, PM or APC string reaches
+clients once the string ends, and one inside SOS, which is data, reaches none. -/
+
+/-- What clients see of the chunk split at `i`, what the child is answered, and the scanner
+after it. -/
+def seenAtSplit (v : Vt) (seq : Bytes) (i : Nat) : Bytes × Bytes × Scan :=
+  let a := feed v .ground (seq.take i)
+  let b := feed a.vt a.scan (seq.drop i)
+  (a.visible ++ b.visible, a.replies ++ b.replies, b.scan)
+
+/-- Whether every split of the chunk shows, answers and leaves what `expected` says. -/
+def seenAllSplits (v : Vt) (seq : Bytes) (expected : Bytes × Bytes × Scan) : Bool :=
+  (List.range (seq.length + 1)).all fun i => seenAtSplit v seq i == expected
+
+/-- `ESC [ 6 CAN` is no CPR: clients see it cancelled. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5B, 0x36, 0x18] ([ESC, 0x5B, 0x36, 0x18], [], .ground) =
+      true := by
+  native_decide
+
+/-- SUB reaches clients as CAN and `␦`, in ground and in a held notification, which asks
+nothing. -/
+example :
+    seenAllSplits profileVt [0x61, 0x1A] ([0x61, 0x18, 0xE2, 0x90, 0xA6], [], .ground) = true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5D, 0x39, 0x3B, 0x68, 0x1A]
+        ([ESC, 0x5D, 0x39, 0x3B, 0x68, 0x18, 0xE2, 0x90, 0xA6], [], .ground) =
+      true := by
+  native_decide
+
+example : heardAllSplits profileVt [ESC, 0x5D, 0x39, 0x3B, 0x68, 0x1A] (false, none) = true := by
+  native_decide
+
+/-- CAN in a passed string, and after an intermediate byte as SUB. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, 0x18, 0x62]
+        ([ESC, 0x5F, 0x61, 0x18, 0x62], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x28, 0x1A] ([ESC, 0x28, 0x18, 0xE2, 0x90, 0xA6], [], .ground) =
+      true := by
+  native_decide
+
+/-- A held OSC's ESC followed by `7` abandons the OSC, which clients see cancelled before
+`ESC 7`. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5D, 0x32, 0x3B, 0x78, ESC, 0x37]
+        ([ESC, 0x5D, 0x32, 0x3B, 0x78, 0x18, ESC, 0x37], [], .ground) =
+      true := by
+  native_decide
+
+/-- A C0 control after a held OSC's ESC reaches clients at once, and the OSC as `\` ends it. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5D, 0x32, 0x3B, 0x78, ESC, 0x0D, STFinal]
+        ([0x0D, ESC, 0x5D, 0x32, 0x3B, 0x78, ESC, STFinal], [], .ground) =
+      true := by
+  native_decide
+
+/-- `ESC BEL` ends an OSC as ST does: clients see ST, and a palette query is answered. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5D, 0x32, 0x3B, 0x78, ESC, BEL]
+        ([ESC, 0x5D, 0x32, 0x3B, 0x78, ESC, STFinal], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5D, 0x31, 0x30, 0x3B, 0x3F, ESC, BEL]
+        ([], paletteReply 0x30 0x66, .ground) =
+      true := by
+  native_decide
+
+/-- A passed string's ESC followed by a C0 control: clients see the string cancelled, then the
+control, and the ESC still held, which `\` releases. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x0D, STFinal]
+        ([ESC, 0x5F, 0x61, 0x18, 0x0D, ESC, STFinal], [], .ground) =
+      true := by
+  native_decide
+
+/-- A passed string abandoned by `ESC [`: the CPR after it is answered. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x5B, 0x36, 0x6E]
+        ([ESC, 0x5F, 0x61, 0x18], cprReply profileVt false, .ground) =
+      true := by
+  native_decide
+
+/-- A C0 control after a held ESC reaches clients at once, and the ESC stays held: the CPR after
+it reports the column the carriage return left. -/
+example :
+    seenAllSplits profileVt [ESC, 0x0D, 0x5B, 0x36, 0x6E]
+        ([0x0D], cprReply (profileVt.feed [0x0D]) false, .ground) =
+      true := by
+  native_decide
+
+/-- Bytes from A0 to FE inside a sequence are folded: `ESC [ B6 EE` is a CPR, and clients see
+`ESC B7` as `ESC 7` and `ESC ( B0` as `ESC ( 0`. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5B, 0xB6, 0xEE] ([], cprReply profileVt false, .ground) =
+      true := by
+  native_decide
+
+example : seenAllSplits profileVt [ESC, 0xB7] ([ESC, 0x37], [], .ground) = true := by native_decide
+
+example : seenAllSplits profileVt [ESC, 0x28, 0xB0] ([ESC, 0x28, 0x30], [], .ground) = true := by
+  native_decide
+
+/-- A C1 byte before a byte from 21 to 7F is ignored; before any other it drops the sequence,
+which clients see cancelled, as they do one FF drops. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5B, 0x36, 0x9B, 0x6E] ([], cprReply profileVt false, .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5B, 0x36, 0x9B, 0x20]
+        ([ESC, 0x5B, 0x36, 0x18, 0x20], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5B, 0x36, 0x9B, 0x18] ([ESC, 0x5B, 0x36, 0x18], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5B, 0x36, 0xFF, 0x6E]
+        ([ESC, 0x5B, 0x36, 0x18, 0x6E], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x85, STFinal]
+        ([ESC, 0x5F, 0x61, ESC, STFinal], [], .ground) =
+      true := by
+  native_decide
+
+/-- A BEL inside a passed APC reaches clients once the string ends, after its ESC too; one
+inside SOS reaches none; one inside a held DCS reaches them at once. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, BEL, 0x62, ESC, STFinal]
+        ([ESC, 0x5F, 0x61, 0x62, ESC, STFinal, BEL], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, BEL, STFinal]
+        ([ESC, 0x5F, 0x61, ESC, STFinal, BEL], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x58, 0x61, BEL, 0x62, ESC, STFinal]
+        ([ESC, 0x58, 0x61, 0x62, ESC, STFinal], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x50, BEL, 0x71, ESC, STFinal]
+        ([BEL, ESC, 0x50, 0x71, ESC, STFinal], [], .ground) =
+      true := by
+  native_decide
 
 end Terminal.Mediation.Tests

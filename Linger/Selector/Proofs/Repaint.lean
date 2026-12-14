@@ -92,10 +92,10 @@ private theorem paired_pairs {l : List Cell} (h : Paired l) :
 private theorem cellOk_of_fit {c : Cell} (h : Fit c) : CellOk c := by
   obtain ⟨hb, hm, hl, hw, -⟩ := h
   simp only [Linger.Display.Printable] at hb
-  refine ⟨⟨hb.1, hb.2.1⟩, hw, hl, fun m hmem => ?_⟩
+  refine ⟨hb, hw, hl, fun m hmem => ?_⟩
   obtain ⟨hp, h0⟩ := hm m hmem
   simp only [Linger.Display.Printable] at hp
-  exact ⟨h0, hp.1, hp.2.1⟩
+  exact ⟨h0, hp⟩
 
 /-- A frame line's row is one a repaint reproduces. -/
 private theorem styledRow_rowOk (cols : Nat) (line : List (String × List (List Nat))) :

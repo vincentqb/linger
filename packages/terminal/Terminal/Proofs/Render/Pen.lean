@@ -36,6 +36,13 @@ theorem char_le (c : Char) : c.toNat ≤ 0x10FFFF := by
   simp only [Char.toNat]
   omega
 
+/-- A `Char` is no surrogate: the reason Table 3-7 lets each of its encodings through. -/
+theorem char_not_surrogate (c : Char) : c.toNat < 0xD800 ∨ 0xDFFF < c.toNat := by
+  have h := c.valid
+  unfold UInt32.isValidChar Nat.isValidChar at h
+  simp only [Char.toNat]
+  omega
+
 /-- `utf8` is core's encoder: the clamp is the identity, and each lead byte's offset
 equals core's masked form on its range. -/
 theorem utf8_eq_utf8EncodeChar (c : Char) : utf8 c = String.utf8EncodeChar c := by
@@ -54,10 +61,11 @@ theorem utf8_eq_utf8EncodeChar (c : Char) : utf8 c = String.utf8EncodeChar c := 
         all_goals (congr 1; omega))
 
 /-- A codepoint that came from a `Char` is always valid, so `acceptChar`
-never falls back to U+FFFD. -/
-theorem acceptChar_toNat (v : Vt) (c : Char) : v.acceptChar c.toNat = v.print c := by
+never falls back to U+FFFD, and one that is no C1 control prints. -/
+theorem acceptChar_toNat (v : Vt) {c : Char} (h : ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)) :
+    v.acceptChar c.toNat = v.print c := by
   unfold Vt.acceptChar
-  rw [ite_eq_left (show c.toNat.isValidChar from c.valid), Char.ofNat_toNat]
+  rw [ite_eq_right h, ite_eq_left (show c.toNat.isValidChar from c.valid), Char.ofNat_toNat]
 
 /-- With nothing pending, `abortUtf8` is the identity. -/
 theorem abortUtf8_of_uz {v : Vt} (b : UInt8) (h : v.u8need = 0) : v.abortUtf8 b = v := by
@@ -68,14 +76,30 @@ theorem step_of_ground_quiet {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hu 
     v.step b = Vt.settle (v.prints b) (v.stepGround b) := by
   rw [Terminal.Vt.step_of_ground b hg, abortUtf8_of_uz b hu]
 
-/-- A printable ASCII byte, or the last byte of a character, prints from ground. -/
+/-- With one byte to come, any continuation byte fits. -/
+theorem fits_of_one {v : Vt} (h : v.u8need = 1) (b : UInt8) :
+    v.fits b = (0x80 ≤ b && b < 0xC0) := by
+  unfold Vt.fits
+  simp [h]
+
+/-- A printable ASCII byte, or the last byte of a character but a C1 control, prints from
+ground. -/
 theorem prints_of_toNat {v : Vt} {b : UInt8} (hg : v.pstate = .ground)
-    (h : (0x20 ≤ b.toNat ∧ b.toNat < 0x7F) ∨ (0x80 ≤ b.toNat ∧ b.toNat < 0xC0 ∧ v.u8need = 1)) :
+    (h :
+      (0x20 ≤ b.toNat ∧ b.toNat < 0x7F) ∨
+        (0x80 ≤ b.toNat ∧ b.toNat < 0xC0 ∧ v.u8need = 1 ∧ ¬(v.u8acc = 2 ∧ b.toNat < 0xA0))) :
     v.prints b = true := by
   unfold Vt.prints
-  simp only [hg, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat, beq_self_eq_true,
-    Bool.and_true, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
-  omega
+  rcases h with h | ⟨h1, h2, hu, hacc⟩
+  · simp only [hg, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat,
+      beq_self_eq_true, Bool.and_true, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+    omega
+  · rw [fits_of_one hu]
+    simp only [hg, hu, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat,
+      beq_self_eq_true, Bool.and_true, Bool.true_and, Bool.or_eq_true, Bool.and_eq_true,
+      decide_eq_true_eq, Bool.not_eq_true', Bool.and_eq_false_iff, beq_eq_false_iff_ne,
+      decide_eq_false_iff_not]
+    omega
 
 /-- Inside CSI nothing prints. -/
 theorem prints_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s) :
@@ -112,7 +136,8 @@ theorem step_ascii {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need =
 Stated separately rather than parameterised: they take different rungs of
 `stepGround`'s ladder, so a shared statement would only move the case
 split somewhere less readable. -/
-theorem step_lead2 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0) (hm : m < 32) :
+theorem step_lead2 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0)
+    (hm : 2 ≤ m ∧ m < 32) :
     v.step (UInt8.ofNat (0xC0 + m)) =
       { v with
         u8need := 1, u8acc := m } := by
@@ -121,11 +146,11 @@ theorem step_lead2 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need =
     v.stepGround (UInt8.ofNat (0xC0 + m)) =
       { v with
         u8need := 1, u8acc := m } := by
-    simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
+    simp only [Vt.stepGround, beq_iff_eq, bne_iff_ne, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
       u8_ofNat_toNat _ (show 0xC0 + m < 256 by omega), UInt8.reduceToNat]
     rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-      ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega),
-      Nat.add_sub_cancel_left]
+      ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_left (by omega), Nat.add_sub_cancel_left]
   rw [h]
   exact settle_of_u8 _ (by simp)
 
@@ -138,15 +163,15 @@ theorem step_lead3 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need =
     v.stepGround (UInt8.ofNat (0xE0 + m)) =
       { v with
         u8need := 2, u8acc := m } := by
-    simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
+    simp only [Vt.stepGround, beq_iff_eq, bne_iff_ne, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
       u8_ofNat_toNat _ (show 0xE0 + m < 256 by omega), UInt8.reduceToNat]
     rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
       ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-      ite_eq_left (by omega), Nat.add_sub_cancel_left]
+      ite_eq_right (by omega), ite_eq_left (by omega), Nat.add_sub_cancel_left]
   rw [h]
   exact settle_of_u8 _ (by simp)
 
-theorem step_lead4 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0) (hm : m < 8) :
+theorem step_lead4 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0) (hm : m < 5) :
     v.step (UInt8.ofNat (0xF0 + m)) =
       { v with
         u8need := 3, u8acc := m } := by
@@ -155,71 +180,100 @@ theorem step_lead4 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need =
     v.stepGround (UInt8.ofNat (0xF0 + m)) =
       { v with
         u8need := 3, u8acc := m } := by
-    simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
+    simp only [Vt.stepGround, beq_iff_eq, bne_iff_ne, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
       u8_ofNat_toNat _ (show 0xF0 + m < 256 by omega), UInt8.reduceToNat]
     rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
       ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-      ite_eq_right (by omega), ite_eq_left (by omega), Nat.add_sub_cancel_left]
+      ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega),
+      Nat.add_sub_cancel_left]
   rw [h]
   exact settle_of_u8 _ (by simp)
 
-/-- A continuation byte never aborts a sequence — that is what makes the
-`abortUtf8` guard invisible to a well-formed encoding. -/
-theorem abortUtf8_cont (v : Vt) {m : Nat} (hm : m < 64) :
-    v.abortUtf8 (UInt8.ofNat (0x80 + m)) = v := by
-  simp only [Vt.abortUtf8, UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le,
+/-- A continuation byte `0x80 + m` fits the character pending with `k + 2` bytes to come from
+`acc`, within the bounds Unicode's Table 3-7 sets the byte after `E0`, `ED`, `F0` and `F4`. -/
+theorem fits_cont {v : Vt} {k acc m : Nat} (hu : v.u8need = k + 2) (hacc : v.u8acc = acc)
+    (hm : m < 64)
+    (h :
+      (k = 1 → acc = 0 → 0x10 ≤ m) ∧
+        (k = 1 → acc = 4 → m < 0x10) ∧
+        (k = 0 → acc = 0 → 0x20 ≤ m) ∧ (k = 0 → acc = 0xD → m < 0x20)) :
+    v.fits (UInt8.ofNat (0x80 + m)) = true := by
+  unfold Vt.fits
+  simp only [hu, hacc, beq_iff_eq, Bool.and_eq_true, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
     u8_ofNat_toNat _ (show 0x80 + m < 256 by omega), UInt8.reduceToNat]
-  rw [ite_eq_right (by grind)]
+  repeat' split
+  all_goals (simp only [Bool.and_eq_true, decide_eq_true_eq]; omega)
 
-/-- A continuation byte reaches \`stepGround\` whatever is pending: unlike
-\`step_of_ground_quiet\` this needs no \`u8need = 0\`, because a continuation
-byte is exactly the byte \`abortUtf8\` lets through. Stated as its own lemma
-so the \`pstate\` rewrite cannot touch the callers' right-hand sides. -/
-theorem step_cont_bridge {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hm : m < 64) :
+/-- A continuation byte that fits never aborts a sequence — that is what makes the
+`abortUtf8` guard invisible to a well-formed encoding. -/
+theorem abortUtf8_cont (v : Vt) {m : Nat} (hf : v.fits (UInt8.ofNat (0x80 + m)) = true) :
+    v.abortUtf8 (UInt8.ofNat (0x80 + m)) = v := by
+  unfold Vt.abortUtf8
+  rw [ite_eq_right
+      (by
+        rw [hf]; simp)]
+
+/-- A continuation byte that fits reaches \`stepGround\` whatever is pending: unlike
+\`step_of_ground_quiet\` this needs no \`u8need = 0\`, because such a byte is exactly the
+byte \`abortUtf8\` lets through. Stated as its own lemma so the \`pstate\` rewrite cannot
+touch the callers' right-hand sides. -/
+theorem step_cont_bridge {v : Vt} {m : Nat} (hg : v.pstate = .ground)
+    (hf : v.fits (UInt8.ofNat (0x80 + m)) = true) :
     v.step (UInt8.ofNat (0x80 + m)) =
       Vt.settle (v.prints (UInt8.ofNat (0x80 + m))) (v.stepGround (UInt8.ofNat (0x80 + m))) := by
-  rw [Terminal.Vt.step_of_ground _ hg, abortUtf8_cont v hm]
+  rw [Terminal.Vt.step_of_ground _ hg, abortUtf8_cont v hf]
 
 /-- A continuation byte with more to come: folds six bits in. -/
 theorem step_cont_more {v : Vt} {k acc m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = k + 2)
-    (hacc : v.u8acc = acc) (hm : m < 64) (hb2 : acc * 64 + m ≤ 2097151) :
+    (hacc : v.u8acc = acc) (hm : m < 64) (hb2 : acc * 64 + m ≤ 2097151)
+    (hfit :
+      (k = 1 → acc = 0 → 0x10 ≤ m) ∧
+        (k = 1 → acc = 4 → m < 0x10) ∧
+        (k = 0 → acc = 0 → 0x20 ≤ m) ∧ (k = 0 → acc = 0xD → m < 0x20) := by
+      omega) :
     v.step (UInt8.ofNat (0x80 + m)) =
       { v with
         u8need := k + 1, u8acc := acc * 64 + m } := by
-  rw [step_cont_bridge hg hm]
+  rw [step_cont_bridge hg (fits_cont hu hacc hm hfit)]
   have h :
     v.stepGround (UInt8.ofNat (0x80 + m)) =
       { v with
         u8need := k + 1, u8acc := acc * 64 + m } := by
-    simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
+    simp only [Vt.stepGround, beq_iff_eq, bne_iff_ne, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
       u8_ofNat_toNat _ (show 0x80 + m < 256 by omega), UInt8.reduceToNat, hu, hacc]
     rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
       ite_eq_right (by omega), ite_eq_left (by omega), ite_eq_right (by omega),
-      ite_eq_right (by omega),
       show min (acc * 64 + (0x80 + m - 0x80)) 2097151 = acc * 64 + m by omega,
       show k + 2 - 1 = k + 1 by omega]
   rw [h]
   exact settle_of_u8 _ (by simp)
 
-/-- The last continuation byte: the codepoint is complete, so it prints. -/
+/-- The last continuation byte: the codepoint is complete, so it prints, unless it is a C1
+control, which `acceptChar` ignores. -/
 theorem step_cont_last {v : Vt} {acc m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 1)
-    (hacc : v.u8acc = acc) (hm : m < 64) (hb2 : acc * 64 + m ≤ 2097151) :
+    (hacc : v.u8acc = acc) (hm : m < 64) (hb2 : acc * 64 + m ≤ 2097151)
+    (hc1 : ¬(acc = 2 ∧ m < 0x20) := by omega) :
     v.step (UInt8.ofNat (0x80 + m)) =
       Vt.acceptChar
         { v with
           u8need := 0, u8acc := 0 }
         (acc * 64 + m) := by
-  rw [step_cont_bridge hg hm,
+  have hb := u8_ofNat_toNat _ (show 0x80 + m < 256 by omega)
+  have hf : v.fits (UInt8.ofNat (0x80 + m)) = true := by
+    rw [fits_of_one hu]
+    simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
+      hb, UInt8.reduceToNat]
+    omega
+  rw [step_cont_bridge hg hf,
     prints_of_toNat hg
       (Or.inr
-        ⟨by
-          rw [u8_ofNat_toNat _ (by omega)]; omega, by
-          rw [u8_ofNat_toNat _ (by omega)]; omega, hu⟩),
+        ⟨by omega, by omega, hu, by
+          rw [hacc, hb]; omega⟩),
     settle_true]
-  simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
-    u8_ofNat_toNat _ (show 0x80 + m < 256 by omega), UInt8.reduceToNat, hu, hacc]
+  simp only [Vt.stepGround, beq_iff_eq, bne_iff_ne, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt, hb,
+    UInt8.reduceToNat, hu, hacc]
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-    ite_eq_right (by omega), ite_eq_left (by omega), ite_eq_right (by omega), ite_true,
+    ite_eq_right (by omega), ite_eq_left (by omega), ite_true,
     show min (acc * 64 + (0x80 + m - 0x80)) 2097151 = acc * 64 + m by omega]
 
 /-- Collapsing the nested `u8need`/`u8acc` writes that a completed sequence
@@ -250,10 +304,11 @@ codepoint decode back to exactly that codepoint: feeding them *is*
 printing it. This is the lemma that turns a repaint's byte stream into a
 chain of `Vt.print`s, after which the fidelity argument has no bytes left
 in it. -/
-theorem utf8_feed {v : Vt} (c : Char) (hc : 0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F)
-    (hg : v.pstate = .ground) (hu : v.u8need = 0) (ha : v.u8acc = 0) :
-    v.feed (utf8 c) = v.print c := by
+theorem utf8_feed {v : Vt} (c : Char) (hc : Printable c) (hg : v.pstate = .ground)
+    (hu : v.u8need = 0) (ha : v.u8acc = 0) : v.feed (utf8 c) = v.print c := by
+  obtain ⟨hc1, hc2, hc3⟩ := hc
   have hle := char_le c
+  have hsur := char_not_surrogate c
   have hn : min c.toNat 0x10FFFF = c.toNat := by omega
   -- the two nested-division facts `omega` cannot see on its own
   have e2 : c.toNat / 64 / 64 = c.toNat / 4096 := by simp [Nat.div_div_eq_div_mul]
@@ -263,7 +318,7 @@ theorem utf8_feed {v : Vt} (c : Char) (hc : 0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7
   rw [hn]
   by_cases h1 : c.toNat < 0x80
   · -- one byte: an ASCII glyph
-    rw [ite_eq_left h1, feed1, step_ascii hg hu hc.1 h1 hc.2, acceptChar_toNat]
+    rw [ite_eq_left h1, feed1, step_ascii hg hu hc1 h1 hc2, acceptChar_toNat _ hc3]
   rw [ite_eq_right h1]
   by_cases h2 : c.toNat < 0x800
   · -- two bytes: lead + final continuation
@@ -271,7 +326,7 @@ theorem utf8_feed {v : Vt} (c : Char) (hc : 0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7
       step_cont_last (acc := c.toNat / 64) (m := c.toNat % 64) (by rw [← hg]) rfl rfl (by omega)
         (by omega),
       reset_u8 hu ha, show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat from by omega,
-      acceptChar_toNat]
+      acceptChar_toNat _ hc3]
   rw [ite_eq_right h2]
   by_cases h3 : c.toNat < 0x10000
   · -- three bytes
@@ -282,7 +337,7 @@ theorem utf8_feed {v : Vt} (c : Char) (hc : 0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7
       step_cont_last (acc := c.toNat / 64) (m := c.toNat % 64) (by rw [← hg]) rfl rfl (by omega)
         (by omega),
       reset_u8 hu ha, show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat from by omega,
-      acceptChar_toNat]
+      acceptChar_toNat _ hc3]
   -- four bytes
   rw [ite_eq_right h3, feed4, step_lead4 hg hu (by omega),
     step_cont_more (k := 1) (acc := c.toNat / 262144) (m := c.toNat / 4096 % 64) (by rw [← hg]) rfl
@@ -293,7 +348,8 @@ theorem utf8_feed {v : Vt} (c : Char) (hc : 0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7
     show c.toNat / 4096 * 64 + c.toNat / 64 % 64 = c.toNat / 64 from by omega,
     step_cont_last (acc := c.toNat / 64) (m := c.toNat % 64) (by rw [← hg]) rfl rfl (by omega)
       (by omega),
-    reset_u8 hu ha, show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat from by omega, acceptChar_toNat]
+    reset_u8 hu ha, show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat from by omega,
+    acceptChar_toNat _ hc3]
 
 /-- "Quiet" in the decoder's sense: ground parser, nothing half-decoded.
 Printing preserves it, which is what makes the run below an induction. -/
@@ -315,7 +371,7 @@ theorem utf8s_feed :
         v.u8acc = 0 → v.feed (utf8s cs) = cs.foldl (fun w c => w.print (safeChar c)) v
   | [], _, _, _, _ => rfl
   | c :: cs, v, hg, hu, ha => by
-    have hb := safeChar_ge c
+    have hb := safeChar_printable c
     rw [utf8s_cons]
     rw [feed_append, utf8_feed (safeChar c) hb hg hu ha]
     obtain ⟨h1, h2, h3⟩ := print_quiet (safeChar c) hg hu ha
@@ -329,7 +385,7 @@ theorem cellText_feed {v : Vt} (c : Cell) (hg : v.pstate = .ground) (hu : v.u8ne
     (ha : v.u8acc = 0) :
     v.feed (cellText c) =
       c.marks.foldl (fun w m => w.print (safeChar m)) (v.print (safeChar c.base)) := by
-  have hb := safeChar_ge c.base
+  have hb := safeChar_printable c.base
   unfold cellText
   rw [feed_append, utf8_feed (safeChar c.base) hb hg hu ha]
   obtain ⟨h1, h2, h3⟩ := print_quiet (safeChar c.base) hg hu ha
@@ -543,8 +599,11 @@ theorem csi_open_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
 theorem csi_param_step_frame {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (hu : v.u8need = 0) (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3B) :
     ∃ s', v.step b = { v with pstate := .csi s' } := by
+  obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
   rw [step_of_csi_quiet b hg hu]
   unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
   · rw [ite_eq_left hd]; exact ⟨_, rfl⟩
   by_cases hsemi : (b == 0x3B) = true
@@ -657,9 +716,11 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
     rw [hstep, settle_false (w := { v with pen := penAfter v.pen codes }) hg hu]
   -- 0x6D is a final byte, with no intermediate, so it dispatches
   unfold Vt.stepCsi
+  dsimp only
+  rw [show fold (0x6D : UInt8) = 0x6D from rfl]
   rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-    ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide),
-    ite_eq_right (by simp [hinter])]
+    ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+    ite_eq_right (by decide), ite_eq_left (by decide), ite_eq_right (by simp [hinter])]
   unfold Vt.csiFinish
   dsimp only
   rw [ite_eq_left hhave,

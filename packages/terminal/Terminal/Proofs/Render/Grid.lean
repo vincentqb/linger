@@ -110,7 +110,7 @@ theorem offRow_narrow {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowO
     (hmk : (g.at k).marks = []) : OffRow P.y w (w.feed (cellText (g.at k))) := by
   have hem : Emittable (g.at k).base := (hrow.cells k).base
   have hpc : w.printChar (g.at k).base = (g.at k).base :=
-    printChar_id_of_ascii hm.ascii0 hm.ascii1 hem.1 hem.2
+    printChar_id_of_ascii hm.ascii0 hm.ascii1 hem
   have hcw : charWidth (g.at k).base = 1 := by
     rw [(hrow.cells k).width
         (by
@@ -147,7 +147,7 @@ theorem offRow_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk 
     OffRow P.y w (w.feed (cellText (g.at k))) := by
   have hem : Emittable (g.at k).base := (hrow.cells k).base
   have hpc : w.printChar (g.at k).base = (g.at k).base :=
-    printChar_id_of_ascii hm.ascii0 hm.ascii1 hem.1 hem.2
+    printChar_id_of_ascii hm.ascii0 hm.ascii1 hem
   have hcw : charWidth (g.at k).base = 2 := by
     rw [(hrow.cells k).width
         (by
@@ -196,9 +196,7 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
   have hpc : w.printChar (safeChar m) = safeChar m :=
     printChar_id_of_ascii hm.ascii0 hm.ascii1
       (by
-        rw [hsafe]; exact hme.1)
-      (by
-        rw [hsafe]; exact hme.2)
+        rw [hsafe]; exact hme)
   have hkg : wcol < g.size := by
     rw [hrow.size]; exact hwcol
   have hgetk : w.getCell wcol Q.y = { g.at wcol with marks := done } := by
@@ -313,7 +311,8 @@ theorem offRow_narrow_marks_of {w : Vt} {P : PaintState} {g : Row} {k : Nat} (xb
   have hbase := hstep hrow0 hm0 hwid0 hmk0 hpen0
   rw [hbtext] at hoffbase hbase
   have hucols : (w.feed (utf8 (safeChar (g.at k).base))).cols = w.cols := by
-    rw [utf8_feed (safeChar (g.at k).base) (safeChar_ge (g.at k).base) hm.ground hm.u8need hm.u8acc]
+    rw [utf8_feed (safeChar (g.at k).base) (safeChar_printable (g.at k).base) hm.ground hm.u8need
+        hm.u8acc]
     exact cols_print w (safeChar (g.at k).base)
   have hoffmarks :=
     offRow_marks_fold (Q :=
@@ -378,7 +377,8 @@ theorem offRow_wide_marks_of {w : Vt} {P : PaintState} {g : Row} {k : Nat} (xb :
   have hbase := hstep hrow0 hm0 hwid0 hmk0 hpen0
   rw [hbtext] at hbase
   have hw1cols : (w.feed (utf8 (safeChar (g.at k).base))).cols = w.cols := by
-    rw [utf8_feed (safeChar (g.at k).base) (safeChar_ge (g.at k).base) hm.ground hm.u8need hm.u8acc]
+    rw [utf8_feed (safeChar (g.at k).base) (safeChar_printable (g.at k).base) hm.ground hm.u8need
+        hm.u8acc]
     exact cols_print w (safeChar (g.at k).base)
   have hoffcha1 :
     OffRow P.y (w.feed (utf8 (safeChar (g.at k).base)))
@@ -485,9 +485,9 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hcb 
       by_cases hz : (g.at n).width = 0
       · omega
       · have := (hrow.cells n).width hz
-        rw [← this]; unfold charWidth; split
-        · omega
-        · split <;> omega
+        rw [← this]; unfold charWidth Ref.width
+        repeat' split
+        all_goals omega
     rw [range_map_cons g n m hm0, List.foldl_cons]
     by_cases hw0 : (g.at n).width = 0
     · exfalso
@@ -1790,8 +1790,9 @@ theorem restore_grid_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
 The composition. `screensAnsi` has two branches; on the main screen it is exactly
 `gridAnsi v.grid`, so `paint_entry` + `gridAnsi_writes_grid` + `restore_grid_of_paint` close
 it. `hua`/`hun` are the decoder precondition — real here, and **not** hypotheses of
-`restore_grid_reachable`: reachability supplies `hua` via `U8Ok`, and `hun` is discharged by
-the stream itself (`feed_restore_zeroed`, since `restore` opens with `ESC`). -/
+`restore_grid_reachable`: the stream itself discharges both, since `restore` opens with `ESC`,
+whose decoder step leaves nothing pending (`feed_restore_aborted`, with `U8Ok` and `U8Ground`
+from reachability). -/
 
 /-- **The screens, painted — main screen.** After the clear-and-paint prefix and
 `screensAnsi`, any `Good`/`Renderable` receiver of the session's dimensions is ground and
@@ -2228,42 +2229,59 @@ theorem restore_grid_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcol
   obtain ⟨hps, hn, hgrid, hins, hwrap, -⟩ := screens_paint v w hgood hren hcols hrows hua hun hvren
   exact restore_grid_of_paint v w hgood hren hcols hrows hua hun hps hn hgrid hins hwrap
 
-/-! ### The receiver's decoder is not a hypothesis — the stream's own first byte resets it
+/-! ### The receiver's decoder is not a hypothesis — the stream's own first byte settles it
 
 Reachability does **not** supply `u8need = 0`: `((Vt.init 80 24).feed [0xC3]).u8need = 1`.
-`restore` begins with `ESC`, and `abortUtf8` discards a pending sequence on a stray `ESC`,
-so the receiver may be mid-character and the repaint still lands.
+`restore` begins with `ESC`, and a stray `ESC` ends a pending character as Unicode §3.9 has a
+decoder end one, with a U+FFFD for the bytes read (`Vt.abortUtf8`), so the receiver may be
+mid-character and the repaint, which paints every cell, still lands.
 
-`U8Ok` is still load-bearing and cannot be dropped: `abortUtf8` zeroes `u8need` but leaves a
-stale `u8acc` alone, so without `U8Ok` the normalised state is not the zeroed one. It comes
-free from reachability (`u8Ok_of_liveReachable`), which is the difference between an
-assumption about a cooperative client and a fact about every client there is. -/
+A pending character is read in ground (`U8Ground`, from reachability), so the `ESC` meets the
+decoder before anything else; and `U8Ok` is still load-bearing: the abort zeroes the accumulator
+only when a character was pending, so without `U8Ok` an idle decoder could keep a stale `u8acc`.
+Both come free from reachability (`u8Ground_of_liveReachable`, `u8Ok_of_liveReachable`), which is
+the difference between an assumption about a cooperative client and a fact about every client
+there is. -/
 
 theorem restore_cons (v : Vt) : restore v = 0x1B :: (restore v).tail := by
   simp only [restore, restoreBody, prologueAnsi, escSeq, escB, List.cons_append, List.nil_append,
     List.tail_cons]
 
-/-- **A `restore` replay does not care what the receiver's decoder was holding.** -/
-theorem feed_restore_zeroed (v w : Vt) (hok : U8Ok w) :
-    w.feed (restore v) =
-      Vt.feed
-        { w with
-          u8need := 0, u8acc := 0 }
-        (restore v) := by
-  rw [restore_cons v, feed_cons, feed_cons, step_esc_eq hok]
+/-- **A `restore` replay reads the receiver as its first byte's decoder leaves it.** -/
+theorem feed_restore_aborted (v w : Vt) (hw : U8Ground w) :
+    w.feed (restore v) = (w.abortUtf8 0x1B).feed (restore v) := by
+  rw [restore_cons v, feed_cons, feed_cons]
+  rcases hw with h0 | hg
+  · rw [abortUtf8_idle 0x1B h0]
+  · rw [step_esc_eq hg]
+
+/-- What the first byte of a `restore` replay leaves of the decoder: nothing pending. -/
+theorem ua_abortUtf8_esc {w : Vt} (hok : U8Ok w) : (w.abortUtf8 0x1B).u8acc = 0 := by
+  unfold Vt.abortUtf8
+  split
+  · exact (ua_print _ _).trans rfl
+  · rename_i hne
+    apply hok
+    simp only [fits_of_lt w (show (0x1B : UInt8) < 0x80 by decide), Bool.not_false, Bool.and_true,
+      decide_eq_true_eq] at hne
+    omega
 
 /-- **The grid claim with every hypothesis discharged from reachability.** The receiver's
 `Good`, `Renderable` and decoder invariants are not assumptions about a *cooperative* client —
 they hold of every state a terminal can reach by being fed bytes, which is every client there
-is (`good_of_liveReachable`, `renderable_of_liveReachable`, `u8Ok_of_liveReachable`). What is
+is (`good_of_liveReachable`, `renderable_of_liveReachable`, `u8Ok_of_liveReachable`,
+`u8Ground_of_liveReachable`). What is
 left in the statement is matching dimensions, on **both** screens, main and alt. The receiver's
 `u8need` is not a hypothesis (section above). -/
 theorem restore_grid_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) : (w.feed (restore v)).grid = v.grid := by
-  rw [feed_restore_zeroed v w (u8Ok_of_liveReachable hw)]
+  rw [feed_restore_aborted v w (u8Ground_of_liveReachable hw)]
   exact
-    restore_grid_any v _ (Good.set_u8 0 0 (by omega) (good_of_liveReachable hw))
-      (renderable_congr (renderable_of_liveReachable hw) rfl rfl rfl rfl) hcols hrows rfl rfl
+    restore_grid_any v _ (Good.abortUtf8 0x1B (good_of_liveReachable hw))
+      (renderable_abortUtf8 (renderable_of_liveReachable hw) 0x1B)
+      ((congrArg Prod.fst (dims_abortUtf8 w 0x1B)).trans hcols)
+      ((congrArg Prod.snd (dims_abortUtf8 w 0x1B)).trans hrows)
+      (ua_abortUtf8_esc (u8Ok_of_liveReachable hw)) (un_abortUtf8_esc w)
       (renderable_of_liveReachable hv)
 
 end Terminal.Render

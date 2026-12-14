@@ -207,28 +207,29 @@ example :
 
 /-! ### The width tables, behaviourally
 
-`packages/terminal/Terminal/Proofs/Vt/Renderable.lean` pins `isWide`/`isZeroWidth` at every clause
-edge as closed `decide` propositions. These pin the **composite** — `charWidth`, which is what
-the emulator, `CellOk` and the row painter actually call — at the boundaries
-where the naive expectation is wrong: at the two places the tables *touch*,
-"just outside a wide range" is width 0, not 1, and "just past a zero-width
-range" is width 2, not 1. -/
+The tables are xterm 414's (`Terminal/CoreSpec/Width.lean` names them). These pin the
+**composite** — `charWidth`, which is what the emulator, `CellOk` and the row painter actually
+call — at the boundaries where the naive expectation is wrong: where the tables *touch*, "just
+outside a wide range" is width 0, not 1, and "just past a zero-width range" is width 2, not 1. -/
 
-/-- Every clause edge of both width tables, paired with the width `charWidth`
-must give it. **One table, two consumers** — the claim below and its non-vacuity
-check — so the probe list cannot drift between them, which is how a boundary
-suite rots: a codepoint gets corrected in one fixture and not the other.
+/-- Edges of the width tables, paired with the width `charWidth` must give each. **One table,
+two consumers** — the claim below and its non-vacuity check — so the probe list cannot drift
+between them, which is how a boundary suite rots: a codepoint gets corrected in one fixture and
+not the other.
 
-The entries that matter most are `0xFE2F → 0`, `0xFE30 → 2`, `0xFEFF → 0`,
-`0xFF00 → 2`: those are the two places the tables touch, and a fixture assuming
-"outside a wide range means width 1" is wrong at every one of them. -/
+The entries that matter most are `0xFE2F → 0` and `0xFE30 → 2`, where the tables touch, the
+format characters, such as `0x200E → 0`, and `0xFF00 → 1` and `0x2FFFD → 1`, which xterm's
+table leaves narrow. -/
 def widthProbes : List (Nat × Nat) :=
-  [(0x10FF, 1), (0x1100, 2), (0x115F, 2), (0x1160, 1), (0x02FF, 1), (0x0300, 0), (0x036F, 0),
-    (0x0370, 1), (0xFE2F, 0), (0xFE30, 2), (0xFE4F, 2), (0xFE50, 1), (0xFEFE, 1), (0xFEFF, 0),
-    (0xFF00, 2), (0xFF60, 2), (0xFF61, 1), (0x200A, 1), (0x200B, 0), (0x200C, 0), (0x200D, 0),
-    (0x200E, 1), (0x2E7F, 1), (0x2E80, 2), (0x303E, 2), (0x303F, 1), (0xABFF, 1), (0xAC00, 2),
-    (0xD7A3, 2), (0xD7A4, 1), (0x1F2FF, 1), (0x1F300, 2), (0x1F64F, 2), (0x1F650, 1), (0x1FFFF, 1),
-    (0x20000, 2), (0x2FFFD, 2), (0x2FFFE, 1)]
+  [(0x00AD, 1), (0x02FF, 1), (0x0300, 0), (0x036F, 0), (0x0370, 1), (0x0483, 0), (0x061C, 0),
+    (0x10FF, 1), (0x1100, 2), (0x115F, 2), (0x1160, 0), (0x200A, 1), (0x200B, 0), (0x200C, 0),
+    (0x200D, 0), (0x200E, 0), (0x200F, 0), (0x2060, 0), (0x206F, 0), (0x231A, 2), (0x2329, 2),
+    (0x2614, 2), (0x2E7F, 1), (0x2E80, 2), (0x3000, 2), (0x303E, 2), (0x303F, 1), (0xABFF, 1),
+    (0xAC00, 2), (0xD7A3, 2), (0xD7A4, 1), (0xFE2F, 0), (0xFE30, 2), (0xFE4F, 2), (0xFE50, 2),
+    (0xFEFE, 1), (0xFEFF, 0), (0xFF00, 1), (0xFF60, 2), (0xFF61, 1), (0x1F004, 2), (0x1F2FF, 1),
+    (0x1F300, 2), (0x1F64F, 2), (0x1F650, 1), (0x1F680, 2), (0x1FFFF, 1), (0x20000, 2),
+    (0x2FFFD, 1), (0x30000, 2), (0x3FFFD, 1), (0xE0001, 0), (0xE0020, 0), (0xE007F, 0),
+    (0xE0100, 0), (0xE01EF, 0)]
 
 /-- The claim: `charWidth` — the composite the emulator, `CellOk` and the row
 painter all call — agrees with the tables at every edge. -/
@@ -306,23 +307,208 @@ example :
   native_decide
 
 /-- The C0 controls the emulator ignores store nothing and move no cursor either: NUL,
-SOH, ACK, DLE, SUB, FS and US between two letters leave `ab`. -/
+SOH, ACK, DLE, CAN, FS and US between two letters leave `ab`. -/
 example :
-    (let v := screen 10 2 "a\x00\x01\x06\x10\x1a\x1c\x1fb"
+    (let v := screen 10 2 "a\x00\x01\x06\x10\x18\x1c\x1fb"
      rowStr v 0 == "ab" && v.cursor.x == 2) =
       true := by
   native_decide
 
-/-- A C0 reached by an overlong UTF-8 sequence becomes U+FFFD on store, and the
-DEL byte before it is ignored: a cell holding a control codepoint cannot be
-repainted, since the emitter would substitute one anyway. Fed as raw bytes — a
-Lean `"\xc0"` literal is a *character*, which `toUTF8` re-encodes, so a string
-cannot express an overlong sequence. -/
+/-- A malformed UTF-8 sequence prints one U+FFFD for each maximal subpart, as Unicode §3.9
+(Table 3-7) has a decoder replace it, and the DEL before it is ignored: `C0` cannot lead any
+character and `80` follows nothing, so each is one. Fed as raw bytes — a Lean `"\xc0"` literal is
+a *character*, which `toUTF8` re-encodes, so a string cannot express a malformed sequence. -/
 example :
           (let v := (Vt.init 6 2).feed [0x61, 0x7F, 0xC0, 0x80, 0x62]
-           (v.getCell 1 0).base == '\uFFFD' && (v.getCell 2 0).base == 'b') =
+           (v.getCell 1 0).base == '\uFFFD' && (v.getCell 2 0).base == '\uFFFD' &&
+             (v.getCell 3 0).base == 'b' && v.cursor.x == 4) =
       true := by
   native_decide
+
+/-- The maximal subparts of Table 3-7: a truncated three-byte character is one U+FFFD; `F0`
+takes no `80`, so `F0 80 80` is three; `ED` takes no `A0`, the start of a surrogate, so
+`ED A0 80` is three; `F4` takes no `90`, past U+10FFFF, so `F4 90 80 80` is four. -/
+example :
+    ((((Vt.init 8 2).feed [0x61, 0xE2, 0x82, 0x62]).getRow 0).toList.take 3).map (·.base) =
+      ['a', '\uFFFD', 'b'] := by
+  native_decide
+
+example :
+    ((((Vt.init 8 2).feed [0xF0, 0x80, 0x80, 0x41]).getRow 0).toList.take 4).map (·.base) =
+      ['\uFFFD', '\uFFFD', '\uFFFD', 'A'] := by
+  native_decide
+
+example : ((Vt.init 8 2).feed [0xED, 0xA0, 0x80]).cursor.x = 3 := by native_decide
+
+example : ((Vt.init 8 2).feed [0xF4, 0x90, 0x80, 0x80]).cursor.x = 4 := by native_decide
+
+/-- A whole four-byte character still decodes: U+1F600 takes two columns. -/
+example :
+    (let v := (Vt.init 8 2).feed [0xF0, 0x9F, 0x98, 0x80]
+     (v.getCell 0 0).base == Char.ofNat 0x1F600 && v.cursor.x == 2) =
+      true := by
+  native_decide
+
+/-- A replacement character is what REP repeats after it. -/
+example : ((Vt.init 8 2).feed [0x80, 0x1B, 0x5B, 0x32, 0x62]).cursor.x = 3 := by native_decide
+
+/-- A C1 control, U+0080 to U+009F, is ignored as xterm ignores one in UTF-8 mode: nothing is
+stored, the cursor stays, and REP has nothing to repeat after it. -/
+example :
+    (let v := screen 10 2 "a\u0085b"
+     rowStr v 0 == "ab" && v.cursor.x == 2) =
+      true := by
+  native_decide
+
+example : (screen 10 2 "a\u0085\x1b[b").cursor.x = 1 := by native_decide
+
+/-- CAN cancels a sequence in progress and prints nothing: `ESC [ 3 1 CAN m X` leaves `mX` in
+the default pen. -/
+example :
+    (let v := screen 10 2 "\x1b[31\x18mX"
+     rowStr v 0 == "mX" && (v.getCell 0 0).pen == {}) =
+      true := by
+  native_decide
+
+/-- CAN after a lone ESC cancels it. -/
+example :
+    (let v := screen 10 2 "ab\x1b\x18c"
+     rowStr v 0 == "abc" && v.cursor.x == 3) =
+      true := by
+  native_decide
+
+/-- SUB cancels a string and prints `␦`, as xterm draws it: the title is not set. -/
+example :
+    (let v := screen 10 2 "\x1b]2;x\x1ay"
+     rowStr v 0 == "\u2426y" && v.title == "") =
+      true := by
+  native_decide
+
+/-- SUB in ground prints `␦` and leaves REP nothing to repeat. -/
+example :
+    (let v := screen 10 2 "a\x1a\x1b[2b"
+     rowStr v 0 == "a\u2426" && v.cursor.x == 2) =
+      true := by
+  native_decide
+
+/-- Inside a control sequence a byte from A0 to FE reads as the byte 0x80 below it, as xterm's
+decoder and ECMA-48 §9 fold it: `ESC [ B3 B1 m` is SGR 31. -/
+example :
+    (let v := (Vt.init 10 2).feed [0x1B, 0x5B, 0xB3, 0xB1, 0x6D, 0x58]
+     (v.getCell 0 0).base == 'X' && (v.getCell 0 0).pen.fg == .idx 1) =
+      true := by
+  native_decide
+
+/-- After ESC too: `ESC B7` is DECSC and `ESC B8` DECRC. -/
+example :
+    (let v := (Vt.init 10 2).feed [0x61, 0x1B, 0xB7, 0x0D, 0x1B, 0xB8, 0x62]
+     rowStr v 0 == "ab") =
+      true := by
+  native_decide
+
+/-- A C1 byte inside a control sequence followed by a byte from 21 to 7F is ignored and the
+sequence continues, as xterm reads it in one read: `ESC [ 3 9B 1 m` is SGR 31. -/
+example :
+    (let v := (Vt.init 10 2).feed [0x1B, 0x5B, 0x33, 0x9B, 0x31, 0x6D, 0x58]
+     (v.getCell 0 0).base == 'X' && (v.getCell 0 0).pen.fg == .idx 1) =
+      true := by
+  native_decide
+
+/-- After ESC too: `ESC 85 7` is DECSC. -/
+example :
+    (let v := (Vt.init 10 2).feed [0x61, 0x1B, 0x85, 0x37, 0x0D, 0x1B, 0x38, 0x62]
+     rowStr v 0 == "ab") =
+      true := by
+  native_decide
+
+/-- Followed by any other byte, the C1 byte drops the sequence and that byte is read in ground:
+`ESC [ 3 9B SP X` prints ` X` in the default pen. -/
+example :
+    (let v := (Vt.init 10 2).feed [0x1B, 0x5B, 0x33, 0x9B, 0x20, 0x58]
+     rowStr v 0 == " X" && (v.getCell 1 0).pen == {}) =
+      true := by
+  native_decide
+
+/-- FF drops the sequence, consumed: `ESC [ 3 FF 1 m` prints `1m`. -/
+example :
+    (let v := (Vt.init 10 2).feed [0x1B, 0x5B, 0x33, 0xFF, 0x31, 0x6D]
+     rowStr v 0 == "1m") =
+      true := by
+  native_decide
+
+/-- A C0 control after ESC executes and the ESC stays pending: `ESC CR 7` is a carriage return
+and DECSC. -/
+example :
+    (let v := screen 10 2 "ab\x1b\r7cd\x1b8e"
+     rowStr v 0 == "ed" && v.cursor.x == 1) =
+      true := by
+  native_decide
+
+/-- After an intermediate byte too: `ESC ( CR 0` is a carriage return and the designation of DEC
+Special Graphics, which draws the `q` after it as `─`. -/
+example :
+    (let v := screen 10 2 "ab\x1b(\r0q"
+     (v.getCell 0 0).base == '\u2500' && (v.getCell 1 0).base == 'b') =
+      true := by
+  native_decide
+
+/-- ESC inside a string, then a byte from 20 to 7E but `\`, abandons the string and begins its
+own escape sequence: the title is not set, and `ESC 7` saves the cursor. -/
+example :
+    (let v := screen 10 2 "ab\x1b]2;x\x1b7\r\x1b8c"
+     rowStr v 0 == "abc" && v.title == "") =
+      true := by
+  native_decide
+
+/-- A C0 control after a string's ESC executes and the string stays pending, so `\` still ends
+it: `ESC ] 2 ; x ESC CR \` sets the title after the carriage return. -/
+example :
+    (let v := screen 10 2 "ab\x1b]2;x\x1b\r\\c"
+     rowStr v 0 == "cb" && v.title == "x") =
+      true := by
+  native_decide
+
+example :
+    (let v := screen 10 2 "ab\x1bP1\x1b\r\x1b\\c"
+     rowStr v 0 == "cb" && v.pstate == .ground) =
+      true := by
+  native_decide
+
+/-- `ESC BEL` ends an OSC as ST does, and rings nothing. -/
+example :
+    (let v := screen 10 2 "\x1b]2;x\x1b\x07"
+     v.title == "x" && !v.bell && v.pstate == .ground) =
+      true := by
+  native_decide
+
+/-- BEL inside a DCS, PM or APC string rings and the string stays pending, as xterm reads it. -/
+example :
+    (let v := screen 10 2 "\x1bPq\x07\x1b\\"
+     v.bell && v.pstate == .ground) =
+      true := by
+  native_decide
+
+example : (screen 10 2 "\x1b_q\x07").bell = true := by native_decide
+
+example : (screen 10 2 "\x1b^q\x07").bell = true := by native_decide
+
+/-- BEL inside an SOS string is data, as ECMA-48 makes its content a character string. -/
+example :
+    (let v := screen 10 2 "\x1bXq\x07\x1b\\"
+     !v.bell && v.pstate == .ground) =
+      true := by
+  native_decide
+
+/-- A format character attaches as an invisible mark and takes no column: `a LRM b` keeps `a`
+in column 0 with the mark. -/
+example :
+    (let v := screen 10 2 "a\u200Eb"
+     (v.getCell 0 0).marks == ['\u200E'] && (v.getCell 1 0).base == 'b' && v.cursor.x == 2) =
+      true := by
+  native_decide
+
+/-- REP after a format character has nothing to repeat. -/
+example : (screen 10 2 "a\u200D\x1b[b").cursor.x = 1 := by native_decide
 
 /-- UTF-8 split across feeds decodes identically (re-chunking invariance in action). -/
 example :
@@ -529,7 +715,7 @@ example :
 ESC — the screen still takes the next printable. (Totality, concretely.) -/
 example :
           (let v := screen 10 2 "\x1b[999;999;999\xFF\x80\x80\x1b]\x07\x1b[<>=?zok"
-           (rowStr v 0).contains "ok") =
+           (rowStr v 0 ++ rowStr v 1).contains "ok") =
       true := by
   native_decide
 

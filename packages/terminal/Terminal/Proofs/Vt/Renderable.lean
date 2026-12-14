@@ -1031,221 +1031,35 @@ operation which does not touch `grid`/`cols`/`rows`/`altGrid` be discharged by
 its frame — most of `csiDispatch` — instead of by its own lemma.
 -/
 
-/-- A codepoint the emitter reproduces as itself: not a C0 control and not DEL.
+/-- A codepoint the emitter reproduces as itself: the spec's `Render.Printable`, neither a C0
+or C1 control nor DEL.
 
-Stated concretely rather than as `printableChar c = c`, which would be a
+Stated as the spec's predicate rather than as `printableChar c = c`, which would be a
 tautology against the very function that establishes it — mutating
 `printableChar` would weaken the predicate and the storer together and
 `renderable_print` would still prove. This way such a mutation has to break
 `printableChar_emittable`, which is a claim about `printableChar`'s *range*. -/
-def Emittable (c : Char) : Prop := 0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F
+def Emittable (c : Char) : Prop := Render.Printable c
 
 theorem printableChar_emittable (c : Char) : Emittable (printableChar c) := by
-  unfold Emittable printableChar
+  unfold Emittable printableChar Render.scrub
   split
-  · exact ⟨by decide, by decide⟩
-  · rename_i h
-    simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq, not_or, Nat.not_lt] at h
-    exact ⟨h.1, h.2⟩
+  · assumption
+  · decide
 
-theorem emittable_space : Emittable ' ' := ⟨by decide, by decide⟩
+theorem emittable_space : Emittable ' ' := by
+  unfold Emittable; decide
 
-/-! ### The width tables
+/-! ### The widths
 
-`isZeroWidth` and `isWide` decide how many columns a glyph owns, and **no theorem outside
-this section names them** — the theorem statements that mention `charWidth` are generic over
-the tables, so without these pins a shifted range would be invisible to the entire proof
-tree and to every fixture. `CellOk.width` above is what makes them load-bearing: it ties a stored
-cell's `width` field to `charWidth c.base`, so a table edit silently redefines
-which grids are well-formed.
+`charWidth` is the spec's `Ref.width`, xterm 414's tables (Terminal/CoreSpec/Width.lean), and
+`CellOk.width` below ties a stored cell's `width` field to it, so the grids the emulator reaches
+are well formed against the spec's widths and no others. -/
 
-Both take `Nat`, not `Char`, so the pins are **closed propositions** decided by
-the kernel — no `Char` literal (Lean's `\uXXXX` cannot reach plane 2), and no
-compiled evaluation, whose axiom `scripts/gates.sh` rejects. Each edge is
-pinned on **both sides** (`lo-1 = false, lo = true`), so shifting a bound either
-way falsifies a conjunct. Deliberately *not* stated as
-`∀ c, isWide c = true ↔ <the disjunction>`: that is a verbatim second copy of the
-table whose repair after a regression is to edit the copy — the same anti-tautology
-argument as `Emittable` above.
-
-**Two seams are unobservable, and are recorded rather than pretended.**
-`0x3041-0x33FF ∪ 0x3400-0x4DBF` and `0x4E00-0x9FFF ∪ 0xA000-0xA4CF` are each one
-contiguous run written as two clauses; moving a split point in *both* clauses
-changes no value of the function, so no oracle can see it. The unions' outer edges
-carry the content and are pinned; the seam interiors are pinned as `true` on both
-sides, which catches a one-sided shrink (it opens a gap) but not an overlap.
-
-**And a third thing nothing here can catch, found by break-verifying this
-section:** `charWidth`'s *branch order*. Swapping its two `if`s is a semantic
-no-op — and `zeroWidth_not_wide` below is exactly why, since disjoint tables mean
-at most one branch can ever fire. So the order is a readability choice, not a
-decision, and a theorem shaped `charWidth c = 2 ↔ (isZeroWidth … = false ∧ isWide
-… = true)` would look like it pinned the order while pinning nothing. Those were
-weighed and declined for that reason; the disjointness claim is what carries the
-content they appeared to. -/
-
-/-- **The low wall: nothing below U+1100 is wide.** One claim covering 4352
-codepoints, and the property the grid actually rests on — every ASCII, Latin-1
-and box-drawing glyph owns exactly one column, so a clause whose lower bound
-slipped into the low plane mis-aligns every row of every restore. Tight: the
-minimum `lo` in the table *is* `0x1100`, so lowering any of them breaks this. -/
-theorem isWide_low (n : Nat) (h : n < 0x1100) : isWide n = false := by
-  unfold isWide
-  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le]
-  omega
-
-/-- The same wall for the zero-width table, at U+0300. -/
-theorem isZeroWidth_low (n : Nat) (h : n < 0x0300) : isZeroWidth n = false := by
-  unfold isZeroWidth
-  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le,
-    beq_eq_false_iff_ne, ne_eq]
-  omega
-
-/-- The consequence the row painter consumes: ASCII and Latin-1 are one column
-wide. Composes the two walls through `charWidth`'s branch order. -/
+/-- Below U+0300 every character takes one column. -/
 theorem charWidth_low (c : Char) (h : c.toNat < 0x0300) : charWidth c = 1 := by
-  unfold charWidth
-  simp only [isZeroWidth_low _ h, isWide_low _ (by omega : c.toNat < 0x1100), Bool.false_eq_true,
-    ite_false]
-
-/-- Hangul Jamo leads (U+1100–U+115F), both edges. -/
-theorem isWide_hangulJamo :
-    isWide 0x10FF = false ∧
-      isWide 0x1100 = true ∧ isWide 0x115F = true ∧ isWide 0x1160 = false := by
-  decide
-
-/-- CJK radicals through punctuation (U+2E80–U+303E). `0x303F` is the ideographic
-half-fill space, narrow — and the gap to the next clause is two codepoints, the
-tightest in the table. -/
-theorem isWide_cjkRadicals :
-    isWide 0x2E7F = false ∧
-      isWide 0x2E80 = true ∧ isWide 0x303E = true ∧ isWide 0x303F = false := by
-  decide
-
-/-- Kana and CJK misc, the U+3041–U+4DBF run written as two clauses. The outer
-edges carry the content; `0x33FF`/`0x3400` is the unobservable seam. -/
-theorem isWide_kanaCjk :
-    isWide 0x3040 = false ∧
-      isWide 0x3041 = true ∧
-      isWide 0x33FF = true ∧
-      isWide 0x3400 = true ∧ isWide 0x4DBF = true ∧ isWide 0x4DC0 = false := by
-  decide
-
-/-- CJK unified through Yi, the U+4E00–U+A4CF run written as two clauses.
-`0x9FFF`/`0xA000` is the second unobservable seam. -/
-theorem isWide_cjkUnified :
-    isWide 0x4DFF = false ∧
-      isWide 0x4E00 = true ∧
-      isWide 0x9FFF = true ∧
-      isWide 0xA000 = true ∧ isWide 0xA4CF = true ∧ isWide 0xA4D0 = false := by
-  decide
-
-/-- Hangul syllables (U+AC00–U+D7A3). Both probes sit below the surrogate block,
-so neither is an invalid scalar. -/
-theorem isWide_hangulSyllables :
-    isWide 0xABFF = false ∧
-      isWide 0xAC00 = true ∧ isWide 0xD7A3 = true ∧ isWide 0xD7A4 = false := by
-  decide
-
-/-- CJK compatibility ideographs (U+F900–U+FAFF). -/
-theorem isWide_cjkCompat :
-    isWide 0xF8FF = false ∧
-      isWide 0xF900 = true ∧ isWide 0xFAFF = true ∧ isWide 0xFB00 = false := by
-  decide
-
-/-- CJK compatibility forms (U+FE30–U+FE4F). Its `lo-1` is U+FE2F, the last
-variation selector supplement — **zero-width**, not narrow: this edge is where
-the two tables touch, and `zeroWidth_not_wide` below is what keeps them apart. -/
-theorem isWide_cjkForms :
-    isWide 0xFE2F = false ∧
-      isWide 0xFE30 = true ∧ isWide 0xFE4F = true ∧ isWide 0xFE50 = false := by
-  decide
-
-/-- Fullwidth forms (U+FF00–U+FF60) and fullwidth signs (U+FFE0–U+FFE6). The
-first `lo-1` is U+FEFF, the BOM — the second place the tables touch. -/
-theorem isWide_fullwidth :
-    isWide 0xFEFF = false ∧
-      isWide 0xFF00 = true ∧
-      isWide 0xFF60 = true ∧
-      isWide 0xFF61 = false ∧
-      isWide 0xFFDF = false ∧
-      isWide 0xFFE0 = true ∧ isWide 0xFFE6 = true ∧ isWide 0xFFE7 = false := by
-  decide
-
-/-- Emoji (U+1F300–U+1F64F) and supplemental symbols (U+1F900–U+1F9FF), above
-the BMP — reachable here only because `isWide` takes a `Nat`. -/
-theorem isWide_emoji :
-    isWide 0x1F2FF = false ∧
-      isWide 0x1F300 = true ∧
-      isWide 0x1F64F = true ∧
-      isWide 0x1F650 = false ∧
-      isWide 0x1F8FF = false ∧
-      isWide 0x1F900 = true ∧ isWide 0x1F9FF = true ∧ isWide 0x1FA00 = false := by
-  decide
-
-/-- Planes 2 and 3 (U+20000–U+2FFFD, U+30000–U+3FFFD). Both `hi+1` probes are
-noncharacters; Lean validates scalar-value-ness, not assignment. -/
-theorem isWide_planes23 :
-    isWide 0x1FFFF = false ∧
-      isWide 0x20000 = true ∧
-      isWide 0x2FFFD = true ∧
-      isWide 0x2FFFE = false ∧
-      isWide 0x2FFFF = false ∧
-      isWide 0x30000 = true ∧ isWide 0x3FFFD = true ∧ isWide 0x3FFFE = false := by
-  decide
-
-/-- Combining diacritics (U+0300–U+036F). -/
-theorem isZeroWidth_combining :
-    isZeroWidth 0x02FF = false ∧
-      isZeroWidth 0x0300 = true ∧ isZeroWidth 0x036F = true ∧ isZeroWidth 0x0370 = false := by
-  decide
-
-/-- Vedic extensions and combining marks (U+1AB0–U+1AFF, U+20D0–U+20FF). -/
-theorem isZeroWidth_marks :
-    isZeroWidth 0x1AAF = false ∧
-      isZeroWidth 0x1AB0 = true ∧
-      isZeroWidth 0x1AFF = true ∧
-      isZeroWidth 0x1B00 = false ∧
-      isZeroWidth 0x20CF = false ∧
-      isZeroWidth 0x20D0 = true ∧ isZeroWidth 0x20FF = true ∧ isZeroWidth 0x2100 = false := by
-  decide
-
-/-- The zero-width joiner cluster (U+200B, U+200C, U+200D) — three **mutually
-adjacent singletons**, so no neighbour probe can detect the loss of any one of
-them. Each is pinned individually; U+200A and U+200E are the only outside probes
-the cluster has. -/
-theorem isZeroWidth_joiners :
-    isZeroWidth 0x200A = false ∧
-      isZeroWidth 0x200B = true ∧
-      isZeroWidth 0x200C = true ∧ isZeroWidth 0x200D = true ∧ isZeroWidth 0x200E = false := by
-  decide
-
-/-- Variation selectors (U+FE00–U+FE0F) and their supplement (U+FE20–U+FE2F).
-`0xFE30` is `false` here because it belongs to the *wide* table. -/
-theorem isZeroWidth_varSel :
-    isZeroWidth 0xFDFF = false ∧
-      isZeroWidth 0xFE00 = true ∧
-      isZeroWidth 0xFE0F = true ∧
-      isZeroWidth 0xFE10 = false ∧
-      isZeroWidth 0xFE1F = false ∧
-      isZeroWidth 0xFE20 = true ∧ isZeroWidth 0xFE2F = true ∧ isZeroWidth 0xFE30 = false := by
-  decide
-
-/-- The BOM (U+FEFF), a singleton whose `hi+1` is the fullwidth block's `lo`. -/
-theorem isZeroWidth_bom :
-    isZeroWidth 0xFEFE = false ∧ isZeroWidth 0xFEFF = true ∧ isZeroWidth 0xFF00 = false := by decide
-
-/-- **The tables never overlap.** They are adjacent at exactly two places, gap
-one — U+FE2F/U+FE30 and U+FEFF/U+FF00 — and a one-codepoint slip in *either*
-table at *either* place would make a codepoint both zero-width and wide, which
-`charWidth`'s branch order then resolves silently. No per-table edge pin sees
-that; this is false the moment it happens. -/
-theorem zeroWidth_not_wide (n : Nat) (h : isZeroWidth n = true) : isWide n = false := by
-  unfold isZeroWidth at h
-  unfold isWide
-  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le]
-  omega
+  unfold charWidth Ref.width
+  simp only [h, ↓reduceIte]
 
 /-- A cell a repaint can reproduce. -/
 structure CellOk (c : Cell) : Prop where
@@ -1316,6 +1130,74 @@ theorem gridOk_replicate (cols rows : Nat) (p : Pen) :
 theorem renderable_init (cols rows : Nat) : Renderable (Vt.init cols rows) :=
   ⟨gridOk_replicate _ _ _, fun _ _ h => nomatch h⟩
 
+/-! ### The fit keeps a grid a repaint reproduces
+
+`Vt.fit`, which the door applies before its checks, blanks a cell whose base is not printable
+or not of the width the spec gives it, drops a mark that is not printable or takes a column, and
+mends each row. A grid `Renderable` already describes holds none of those, so the fit returns it:
+what a live emulator saves loads as itself. -/
+
+/-- A cell a repaint can reproduce is its own fit. -/
+theorem fit_cellOk {c : Cell} (h : CellOk c) : Cell.fit c = c := by
+  unfold Cell.fit
+  have hc :
+    (c.width == 0 || (decide (Render.Printable c.base) && charWidth c.base == c.width)) = true := by
+    by_cases hw : c.width = 0
+    · simp [hw]
+    · have hb : Render.Printable c.base := h.base
+      simp [hb, h.width hw]
+  simp only [hc, ↓reduceIte]
+  have hm :
+    c.marks.filter (fun m => decide (Render.Printable m) && charWidth m == 0) = c.marks := by
+    rw [List.filter_eq_self]
+    intro m hm
+    have hk := h.marks m hm
+    have hp : Render.Printable m := hk.2
+    simp [hk.1, hp]
+  rw [hm]
+
+/-- A row a repaint can reproduce is its own fit. -/
+theorem fit_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : Row.fit row = row := by
+  unfold Row.fit
+  have hm : row.map Cell.fit = row := by
+    apply Array.ext
+    · simp
+    · intro i _ h2
+      simp only [Array.getElem_map]
+      have hc := h.cells i
+      unfold Row.at at hc
+      simp only [Array.getD, h2, ↓reduceDIte] at hc
+      exact fit_cellOk hc
+  rw [hm]
+  exact mend_of_pairOk h.pairs
+
+/-- A grid a repaint can reproduce is its own fit. -/
+theorem fit_gridOk {cols rows : Nat} {g : Array Row} (h : GridOk cols rows g) :
+    g.map Row.fit = g := by
+  apply Array.ext
+  · simp
+  · intro i _ h2
+    simp only [Array.getElem_map]
+    have hr := h.2 i
+    simp only [Array.getD, h2, ↓reduceDIte] at hr
+    exact fit_rowOk hr
+
+/-- …and so is a stashed screen. -/
+theorem fit_altGrid {v : Vt} (h : Renderable v) :
+    v.altGrid.map (fun p => (p.1.map Row.fit, p.2)) = v.altGrid := by
+  cases hv : v.altGrid with
+  | none => rfl
+  | some p =>
+    obtain ⟨g, s⟩ := p
+    show some (g.map Row.fit, s) = some (g, s)
+    rw [fit_gridOk (h.alt g s hv)]
+
+/-- **A state `Renderable` describes is its own fit**, and so, by `renderable_of_liveReachable`,
+is every live one. -/
+theorem fit_of_renderable {v : Vt} (h : Renderable v) : v.fit = v := by
+  unfold Vt.fit
+  rw [fit_gridOk h.main, fit_altGrid h]
+
 /-! ### The decoder's door, part two — the shape half
 
 `decodedOk_iff` (`packages/terminal/Terminal/Proofs/Vt/State.lean`) decides `Good`'s content,
@@ -1351,8 +1233,10 @@ theorem pairOk_of_size_le {row : Row} {x : Nat} (h : row.size ≤ x) : PairOk ro
 
 /-- What the door decides about one codepoint, in `Emittable`'s vocabulary. -/
 theorem decodedCharOk_iff {c : Char} : Vt.decodedCharOk c = true ↔ Emittable c := by
-  unfold Vt.decodedCharOk Emittable
-  simp
+  unfold Vt.decodedCharOk Emittable Render.Printable
+  simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, Bool.not_eq_true',
+    Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le, Nat.not_lt]
+  omega
 
 /-- …about one cell, in `CellOk`'s. The `width = 0` disjunct is `CellOk.width`'s
 implication: a shadow's blank base is not the width it claims, and must not be. -/
@@ -1467,6 +1351,7 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
         some v) :
     Renderable v := by
   unfold Vt.ofDecoded at h
+  dsimp only at h
   split at h
   · rename_i hg
     simp only [Bool.and_eq_true] at hg
@@ -1488,6 +1373,7 @@ theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
         some v) :
     TabsOk v := by
   unfold Vt.ofDecoded at h
+  dsimp only at h
   split at h
   · rename_i hg
     simp only [Bool.and_eq_true] at hg
@@ -1518,6 +1404,8 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
         v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last =
       some v.quiesce := by
   unfold Vt.ofDecoded
+  dsimp only
+  rw [fit_gridOk hren.main, fit_altGrid hren]
   rw [ite_eq_left
       (by
         simp only [Bool.and_eq_true]
@@ -1545,13 +1433,16 @@ theorem ofDecoded_none_of_rows_mismatch {cols rows : Nat} {grid : Array Row} {cu
         shiftOut bell last =
       none := by
   have hno :
-    (Vt.decodedOk cols rows cursor modes.origin top bot sb altGrid saved &&
-        Vt.decodedRenderable cols rows grid tabs altGrid) ≠
+    (Vt.decodedOk cols rows cursor modes.origin top bot sb
+          (altGrid.map fun p => (p.1.map Row.fit, p.2)) saved &&
+        Vt.decodedRenderable cols rows (grid.map Row.fit) tabs
+          (altGrid.map fun p => (p.1.map Row.fit, p.2))) ≠
       true := by
     intro hg
     simp only [Bool.and_eq_true] at hg
-    exact absurd (decodedRenderable_iff.mp hg.2).1.1 hne
+    exact hne (by simpa using (decodedRenderable_iff.mp hg.2).1.1)
   unfold Vt.ofDecoded
+  dsimp only
   rw [ite_eq_right hno]
 
 /-! ### Frames discharge everything that does not write the grid -/
@@ -2198,7 +2089,9 @@ theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final
 theorem renderable_acceptChar {v : Vt} (h : Renderable v) (n : Nat) :
     Renderable (v.acceptChar n) := by
   unfold Vt.acceptChar
-  split <;> exact renderable_print h _
+  split
+  · exact h
+  · split <;> exact renderable_print h _
 
 theorem renderable_ctl {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.ctl b) := by
   unfold Vt.ctl
@@ -2208,6 +2101,31 @@ theorem renderable_ctl {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.c
     | exact renderable_backspace h
     | exact renderable_tab h
     | exact renderable_lineFeed h
+    | exact renderable_print h _
+
+theorem renderable_cancel {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.cancel b) := by
+  unfold Vt.cancel
+  refine renderable_ctl ?_ b
+  exact renderable_congr h rfl rfl rfl rfl
+
+theorem renderable_high {v : Vt} (h : Renderable v) (p : PState) (b : UInt8) :
+    Renderable (v.high p b) := by
+  unfold Vt.high
+  exact renderable_congr h rfl rfl rfl rfl
+
+theorem renderable_resume {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.resume b) := by
+  unfold Vt.resume
+  split
+  · exact renderable_congr h rfl rfl rfl rfl
+  · exact h
+
+theorem renderable_abortUtf8 {v : Vt} (h : Renderable v) (b : UInt8) :
+    Renderable (v.abortUtf8 b) := by
+  unfold Vt.abortUtf8
+  split
+  · refine renderable_print ?_ _
+    exact renderable_congr h rfl rfl rfl rfl
+  · exact h
 
 theorem renderable_oscFinish {v : Vt} (h : Renderable v) (acc : Array UInt8) :
     Renderable (v.oscFinish acc) := by
@@ -2221,25 +2139,41 @@ theorem renderable_csiFinish {v : Vt} (h : Renderable v) (s : CsiState) (final :
   unfold Vt.csiFinish
   exact renderable_congr (renderable_csiDispatch h _ _) rfl rfl rfl rfl
 
-/-- Setting the UTF-8 accumulator and then accepting a codepoint. Named because
-`stepGround`'s continuation-byte arm applies `acceptChar` to a *record*, and an
-`exact` with `rfl` arguments would fix the implicit state to the incoming one
-instead. -/
-theorem renderable_acceptChar_congr {v w : Vt} (h : Renderable v)
-    (hg : w.grid = v.grid) (hc : w.cols = v.cols) (hr : w.rows = v.rows)
-    (ha : w.altGrid = v.altGrid) (n : Nat) : Renderable (w.acceptChar n) :=
-  renderable_acceptChar (renderable_congr h hg hc hr ha) n
-
 theorem renderable_stepGround {v : Vt} (h : Renderable v) (b : UInt8) :
     Renderable (v.stepGround b) := by
-  fun_cases Vt.stepGround v b
-  all_goals
-    grind [renderable_congr, renderable_ctl, renderable_acceptChar,
-      renderable_acceptChar_congr]
+  unfold Vt.stepGround
+  split
+  · exact renderable_congr h rfl rfl rfl rfl
+  split
+  · exact renderable_ctl h _
+  split
+  · exact h
+  split
+  · exact renderable_acceptChar h _
+  split
+  · dsimp only
+    split
+    · refine renderable_acceptChar ?_ _
+      exact renderable_congr h rfl rfl rfl rfl
+    · exact renderable_congr h rfl rfl rfl rfl
+  split
+  · exact renderable_print h _
+  split
+  · exact renderable_congr h rfl rfl rfl rfl
+  split
+  · exact renderable_congr h rfl rfl rfl rfl
+  split
+  · exact renderable_congr h rfl rfl rfl rfl
+  · exact renderable_print h _
 
 theorem renderable_stepEsc {v : Vt} (h : Renderable v) (b : UInt8) :
     Renderable (v.stepEsc b) := by
   unfold Vt.stepEsc
+  dsimp only
+  split
+  · exact renderable_cancel h _
+  split
+  · exact renderable_high h _ _
   split
   all_goals with_reducible first
     | exact h
@@ -2248,17 +2182,22 @@ theorem renderable_stepEsc {v : Vt} (h : Renderable v) (b : UInt8) :
     | exact renderable_congr (renderable_lineFeed (renderable_carriageReturn h)) rfl rfl rfl rfl
     | exact renderable_congr (renderable_reverseIndex h) rfl rfl rfl rfl
     | -- RIS: a fresh screen of the same dimensions
-      (dsimp only
-       exact renderable_congr (renderable_init v.cols v.rows) rfl rfl rfl rfl)
+      exact renderable_congr (renderable_init v.cols v.rows) rfl rfl rfl rfl
     | (repeat' split
-       all_goals exact renderable_congr h rfl rfl rfl rfl)
+       all_goals first
+        | exact renderable_congr h rfl rfl rfl rfl
+        | exact renderable_ctl h _)
 
 theorem renderable_stepEscInter {v : Vt} (h : Renderable v) (i b : UInt8) :
     Renderable (v.stepEscInter i b) := by
   unfold Vt.stepEscInter
   dsimp only
   repeat' split
-  all_goals exact renderable_congr h rfl rfl rfl rfl
+  all_goals first
+    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_cancel h _
+    | exact renderable_high h _ _
+    | exact renderable_ctl h _
 
 /-- A sequence with an intermediate byte, DECSTR's soft reset among them, writes no cell. -/
 theorem renderable_csiInterEnd {v : Vt} (h : Renderable v) (s : CsiState) (final : UInt8) :
@@ -2275,35 +2214,72 @@ theorem renderable_stepCsi {v : Vt} (h : Renderable v) (s : CsiState) (b : UInt8
     | exact renderable_csiFinish h _ _
     | exact renderable_csiInterEnd h _ _
     | exact renderable_ctl h _
+    | exact renderable_cancel h _
+
+/-- An OSC's ESC: the byte after it may begin its own escape sequence. -/
+theorem renderable_oscEscape {v : Vt} (h : Renderable v) (acc : Array UInt8) (b : UInt8) :
+    Renderable (v.oscEscape acc b) := by
+  unfold Vt.oscEscape
+  split
+  · exact renderable_high h _ _
+  split
+  · exact renderable_oscFinish h _
+  split
+  · exact h
+  split
+  · exact renderable_ctl h _
+  · refine renderable_stepEsc ?_ _
+    exact renderable_congr h rfl rfl rfl rfl
 
 theorem renderable_stepOsc {v : Vt} (h : Renderable v) (acc : Array UInt8) (e : Bool)
     (b : UInt8) : Renderable (v.stepOsc acc e b) := by
   unfold Vt.stepOsc
+  split
+  · exact renderable_cancel h _
+  split
+  · exact renderable_oscEscape h _ _
   repeat' split
   all_goals with_reducible first
     | exact renderable_oscFinish h _
     | exact renderable_congr h rfl rfl rfl rfl
 
-theorem renderable_stepStr {v : Vt} (h : Renderable v) (e : Bool) (b : UInt8) :
-    Renderable (v.stepStr e b) := by
+/-- A string's ESC, as an OSC's. -/
+theorem renderable_strEscape {v : Vt} (h : Renderable v) (sos : Bool) (b : UInt8) :
+    Renderable (v.strEscape sos b) := by
+  unfold Vt.strEscape
+  split
+  · exact renderable_high h _ _
+  split
+  · exact renderable_congr h rfl rfl rfl rfl
+  split
+  · exact h
+  split
+  · exact renderable_ctl h _
+  · refine renderable_stepEsc ?_ _
+    exact renderable_congr h rfl rfl rfl rfl
+
+theorem renderable_stepStr {v : Vt} (h : Renderable v) (sos e : Bool) (b : UInt8) :
+    Renderable (v.stepStr sos e b) := by
   unfold Vt.stepStr
+  split
+  · exact renderable_cancel h _
+  split
+  · exact renderable_strEscape h _ _
   repeat' split
-  all_goals exact renderable_congr h rfl rfl rfl rfl
+  all_goals first
+    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_ctl h _
 
 /-- **`Renderable` is preserved by every byte.** With `renderable_init`, resize, quiescing
 and the decoder's door this covers every state the daemon can hold
 (`renderable_of_liveReachable`): the emulator never stores a grid the row painter cannot
 express, for any input at all. -/
 theorem renderable_step {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.step b) := by
+  have h' : Renderable ((v.resume b).abortUtf8 b) :=
+    renderable_abortUtf8 (renderable_resume h b) b
   unfold Vt.step
   dsimp only
   apply renderable_set_last
-  unfold Vt.abortUtf8
-  have h' : Renderable (if v.u8need > 0 && (b < 0x80 || b ≥ 0xC0) then
-      { v with u8need := 0, u8acc := 0 } else v) := by
-    split
-    · exact renderable_congr h rfl rfl rfl rfl
-    · exact h
   split
   all_goals with_reducible first
     | exact renderable_stepGround h' _
@@ -2311,7 +2287,8 @@ theorem renderable_step {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.
     | exact renderable_stepEscInter h' _ _
     | exact renderable_stepCsi h' _ _
     | exact renderable_stepOsc h' _ _ _
-    | exact renderable_stepStr h' _ _
+    | exact renderable_stepStr h' _ _ _
+    | exact renderable_congr h' rfl rfl rfl rfl
 
 /-- The stream form. -/
 theorem renderable_feed {v : Vt} (h : Renderable v) (bytes : List UInt8) :

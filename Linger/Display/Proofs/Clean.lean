@@ -141,7 +141,7 @@ theorem utf8s_printable {cs : List Char} (h : ∀ c ∈ cs, Printable c) :
     have p := h c (by simp)
     simp only [Printable] at p
     simp only [List.map_cons, List.flatMap_cons]
-    rw [Terminal.Render.safeChar_eq_self (by omega) (by omega),
+    rw [Terminal.Render.safeChar_eq_self ⟨by omega, by omega, by omega⟩,
       Terminal.Render.utf8_eq_utf8EncodeChar, ih fun d hd => h d (by simp [hd])]
 
 theorem clean_utf8s {cs : List Char} (h : ∀ c ∈ cs, Printable c) :

@@ -67,8 +67,11 @@ theorem csi_digit_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
       .csi
         { s with
           cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true } := by
+  obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
   rw [Terminal.Vt.step_of_csi b hg]
   unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   have hd : (b ≥ 0x30 && b ≤ 0x39) = true := by
     simp only [Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨h1, h2⟩
@@ -128,8 +131,7 @@ theorem csi_digits_value (n : Nat) {v : Vt} {s : CsiState} (hg : v.pstate = .csi
 theorem csi_semi_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) :
     (v.step 0x3B).pstate = .csi (csiPush s false) := by
   rw [Terminal.Vt.step_of_csi 0x3B hg]
-  unfold Vt.stepCsi
-  rw [ite_eq_right (by decide), ite_eq_left (by decide)]
+  rfl
 
 /-! ### DECOM, reset on purpose
 
@@ -171,8 +173,10 @@ theorem org_step_of_csi_decom_off {v : Vt} {s : CsiState} (hg : v.pstate = .csi 
     (v.step 0x6C).modes.origin = false := by
   rw [Terminal.Vt.step_of_csi 0x6C hg]
   unfold Vt.stepCsi
+  dsimp only
   rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-    ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide),
+    ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+    ite_eq_right (by decide), ite_eq_left (by decide),
     ite_eq_right
       (by
         rw [hint]; simp)]
@@ -189,15 +193,21 @@ bundles the three so one lemma per step covers them, and `quiet_csiPriv` carries
 def frame (v : Vt) : Nat × Nat × Modes := (v.cols, v.rows, v.modes)
 
 theorem frame_abortUtf8 (v : Vt) (b : UInt8) : frame (v.abortUtf8 b) = frame v := by
-  unfold Vt.abortUtf8 frame; split <;> rfl
+  unfold Vt.abortUtf8 frame
+  split
+  · exact congrArg (fun o => (o.cols, o.rows, o.modes)) (off_print _ '\uFFFD')
+  · rfl
 
 theorem frame_csi_digit_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (h1 : 0x30 ≤ b) (h2 : b ≤ 0x39) : frame (v.step b) = frame v := by
   have hd : (b ≥ 0x30 && b ≤ 0x39) = true := by
     simp only [Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨h1, h2⟩
+  obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
   rw [Terminal.Vt.step_of_csi b hg]
   unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   rw [ite_eq_left hd]
   exact frame_abortUtf8 v b
 
@@ -284,8 +294,11 @@ theorem csi_plain_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
     ∃ s', (v.step b).pstate = .csi s' ∧ s'.priv = s.priv := by
   obtain ⟨hn1, hn2⟩ := u8_bounds h1 h2
   simp only [UInt8.reduceToNat] at hn1 hn2
+  obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
   rw [Terminal.Vt.step_of_csi b hg]
   unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
   · rw [ite_eq_left hd]; exact ⟨_, rfl, rfl⟩
   by_cases hsemi : (b == 0x3B) = true
@@ -325,13 +338,14 @@ theorem csi_plain_feed : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .c
   | x :: xs, v, s, hg, hp, h => by
     obtain ⟨s1, hs1, hpv1⟩ := csi_plain_step x hg (h x (by simp)).1 (h x (by simp)).2
     have hp1 : (s1.priv == 0x3F) = false := by rw [hpv1]; exact hp
+    have hfx : fold x = x := (plain_of_bounds (h x (by simp)).1 (h x (by simp)).2).1
     have horg := org_step_of_csi x hg
       (by
         have := (h x (by simp)).2
-        intro e; rw [e] at this; exact absurd this (by decide))
+        rw [hfx]; intro e; rw [e] at this; exact absurd this (by decide))
       (by
         have := (h x (by simp)).2
-        intro e; rw [e] at this; exact absurd this (by decide)) hp
+        rw [hfx]; intro e; rw [e] at this; exact absurd this (by decide)) hp
     rw [feed_cons]
     obtain ⟨s2, hs2, hp2, ho2⟩ :=
       csi_plain_feed xs hs1 hp1 (fun b hb => h b (by simp [hb]))
@@ -357,7 +371,8 @@ theorem quiet_csi_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params)
     fun w => by simp [Vt.feed, List.foldl_append]]
   obtain ⟨s', hs', hpv', hor'⟩ := csi_plain_feed params hb (by decide) hp
   rw [show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl]
-  rw [org_step_of_csi final hs' hu hr hpv', hor']
+  have hff : fold final = final := fold_of_le_7e h2
+  rw [org_step_of_csi final hs' (by rw [hff]; exact hu) (by rw [hff]; exact hr) hpv', hor']
   exact hob
 
 theorem quiet_csiNum (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
@@ -395,8 +410,7 @@ theorem csi_marker_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
       ∧ (v.step 0x3F).modes.origin = v.modes.origin := by
   refine ⟨?_, org_step_of_csi 0x3F hg (by decide) (by decide) hp⟩
   rw [Terminal.Vt.step_of_csi 0x3F hg]
-  unfold Vt.stepCsi
-  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
+  rfl
 
 /-- **A private mode replay is `Quiet` iff it is not DECOM** nor a reset of 1048 or 1049, which
 restore a saved cursor and its origin mode. The number is accumulated before the guard exists,
@@ -426,9 +440,11 @@ theorem quiet_csiPriv (n : Nat) (final : UInt8) (hn : n ≠ 6)
       = (((v.step 0x1B).step 0x5B).step 0x3F).modes :=
     congrArg (·.2.2) (frame_csi_digits_feed (digits n) hm (digits_range n))
   rw [show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl]
-  rw [org_step_of_csi_pending final hs' hu hsr (by rw [hpar']) hhave' (by rw [hcur']; omega)
-    (fun hl => by have := (hr hl).1; rw [hcur']; omega)
-    (fun hl => by have := (hr hl).2; rw [hcur']; omega)]
+  have hff : fold final = final := fold_of_le_7e h2
+  rw [org_step_of_csi_pending final hs' (by rw [hff]; exact hu) (by rw [hff]; exact hsr)
+    (by rw [hpar']) hhave' (by rw [hcur']; omega)
+    (fun hl => by rw [hff] at hl; have := (hr hl).1; rw [hcur']; omega)
+    (fun hl => by rw [hff] at hl; have := (hr hl).2; rw [hcur']; omega)]
   rw [show ((((v.step 0x1B).step 0x5B).step 0x3F).feed (digits n)).modes.origin
       = (((v.step 0x1B).step 0x5B).step 0x3F).modes.origin from congrArg (·.origin) hmodes]
   exact hom
@@ -460,14 +476,15 @@ theorem quiet_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29)
 /-- An OSC payload byte cannot dispatch anything: the accumulator is not
 the mode machine. -/
 theorem org_feed_osc : ∀ (bs : Bytes) {v : Vt} {acc : Array UInt8},
-    v.pstate = .osc acc false → (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07) →
+    v.pstate = .osc acc false → (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
     (v.feed bs).modes.origin = v.modes.origin
   | [], _, _, _, _ => rfl
   | x :: xs, v, acc, hg, h => by
-    obtain ⟨acc', hs⟩ := osc_accum_step x hg (h x (by simp)).1 (h x (by simp)).2
+    obtain ⟨h1, h2, h3, h4⟩ := h x (by simp)
+    obtain ⟨acc', hs⟩ := osc_accum_step x hg h1 h2 h3 h4
     rw [feed_cons]
     exact (org_feed_osc xs hs (fun b hb => h b (by simp [hb]))).trans
-      (org_step_of_osc x hg)
+      (org_step_of_osc x hg nofun)
 
 theorem quiet_osc (payload : List Char) :
     Quiet (escB ++ [0x5D, 0x32, 0x3B] ++ utf8s payload ++ [0x07]) := by
@@ -478,8 +495,8 @@ theorem quiet_osc (payload : List Char) :
   rw [feed_cons, feed_cons, feed_cons, feed_cons]
   have he := esc_step hg
   have h1 := osc_open_step he
-  obtain ⟨a2, h2⟩ := osc_accum_step 0x32 h1 (by decide) (by decide)
-  obtain ⟨a3, h3⟩ := osc_accum_step 0x3B h2 (by decide) (by decide)
+  obtain ⟨a2, h2⟩ := osc_accum_step 0x32 h1 (by decide) (by decide) (by decide) (by decide)
+  obtain ⟨a3, h3⟩ := osc_accum_step 0x3B h2 (by decide) (by decide) (by decide) (by decide)
   have hoo : ((v.step 0x1B).step 0x5D).modes.origin = false :=
     org_step_of_esc 0x5D he (by decide) (by rw [org_step_of_ground 0x1B hg]; exact ho)
   rw [show ∀ (w : Vt), w.feed (utf8s payload ++ [0x07])
@@ -487,8 +504,8 @@ theorem quiet_osc (payload : List Char) :
     fun w => by simp [Vt.feed, List.foldl_append]]
   obtain ⟨a4, h4⟩ := osc_accum_feed (utf8s payload) h3 (utf8s_no_esc_bel payload)
   rw [show ∀ (w : Vt), w.feed [(0x07 : UInt8)] = w.step 0x07 from fun _ => rfl]
-  rw [org_step_of_osc 0x07 h4, org_feed_osc (utf8s payload) h3 (utf8s_no_esc_bel payload),
-    org_step_of_osc 0x3B h2, org_step_of_osc 0x32 h1]
+  rw [org_step_of_osc 0x07 h4 nofun, org_feed_osc (utf8s payload) h3 (utf8s_no_esc_bel payload),
+    org_step_of_osc 0x3B h2 nofun, org_step_of_osc 0x32 h1 nofun]
   exact hoo
 
 /-! #### The grid repaint, and the stages of a restore stream -/

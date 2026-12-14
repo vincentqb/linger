@@ -44,6 +44,9 @@ theorem step_body {v : Vt} {s : CsiState} {b : UInt8} (hg : v.pstate = .csi s) (
     (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) : v.step b = { v with pstate := .csi (bodyStep s b) } := by
   have h : v.stepCsi s b = { v with pstate := .csi (bodyStep s b) } := by
     unfold Vt.stepCsi bodyStep
+    rw [fold_of_lt (by grind)]
+    dsimp only
+    rw [ite_eq_right (by grind), ite_eq_right (by grind)]
     by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
     · rw [ite_eq_left hd, ite_eq_left hd]
     · rw [ite_eq_right hd, ite_eq_right hd]

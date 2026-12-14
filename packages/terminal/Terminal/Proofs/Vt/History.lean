@@ -190,6 +190,45 @@ theorem ps_csiInterEnd (v : Vt) (s : CsiState) (b : UInt8) :
   unfold Vt.csiInterEnd Vt.softReset
   split <;> rfl
 
+/-- Whether a parser state waits for the byte after an ESC: an escape sequence's, or a string's,
+an OSC's or another's, whose ESC can begin an escape sequence of its own. -/
+def escAt : PState → Bool
+  | .esc => true
+  | .osc _ e => e
+  | .str _ e => e
+  | _ => false
+
+/-- Whether a parser state is after an ESC (`escAt`), or holds a C1 byte met there, whose next
+byte from 21 to 7F that state reads. -/
+def escaped : PState → Bool
+  | .c1 q => escAt q
+  | p => escAt p
+
+/-- The collector of a parser state inside a control sequence. -/
+def csiAt : PState → Option CsiState
+  | .csi s => some s
+  | _ => none
+
+/-- The collector of a parser state inside a control sequence (`csiAt`), or holding a C1 byte met
+there, whose next byte from 21 to 7F that sequence reads. -/
+def csiOf : PState → Option CsiState
+  | .c1 q => csiAt q
+  | p => csiAt p
+
+/-- The state a byte is read in after `Vt.resume`, unless ground: the one the parser held, or the
+one a C1 byte was held in. -/
+theorem resume_in (v : Vt) (b : UInt8) :
+    ∀ p, (v.resume b).pstate = p → p ≠ .ground → v.pstate = p ∨ v.pstate = .c1 p := by
+  intro p hp hg
+  unfold Vt.resume at hp
+  split at hp
+  · next inner heq =>
+      dsimp only at hp
+      split at hp
+      · exact .inr (heq.trans (congrArg _ hp))
+      · exact absurd hp.symm hg
+  · exact .inl hp
+
 namespace Grows
 
 /-- An operation that keeps the history, from a state the emulator can reach. -/
@@ -363,7 +402,9 @@ theorem print {v : Vt} (h : Good v) (ch : Char) : Grows v (v.print ch) := by
 
 theorem acceptChar {v : Vt} (h : Good v) (n : Nat) : Grows v (v.acceptChar n) := by
   unfold Vt.acceptChar
-  split <;> exact print h _
+  split
+  · exact refl
+  · split <;> exact print h _
 
 /-- A dispatch keeps the history unless it is an `ED` whose first parameter is 3. -/
 theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
@@ -413,6 +454,7 @@ theorem ctl {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.ctl b) := by
       | exact tab h
       | exact lineFeed h
       | exact carriageReturn h
+      | exact print h _
       | exact frame h rfl
 
 theorem oscFinish {v : Vt} (h : Good v) (acc : Array UInt8) : Grows v (v.oscFinish acc) :=
@@ -493,7 +535,6 @@ theorem csiFinish {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
 theorem stepGround {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepGround b) := by
   -- Follow the dispatch, as `Good.stepGround` does: a mismatched alternative unfolds `print`.
   unfold Vt.stepGround
-  have u8 := h.u8Le
   split
   · exact frame h rfl
   split
@@ -504,8 +545,6 @@ theorem stepGround {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepGround b) 
   · exact acceptChar h _
   split
   · split
-    · exact refl
-    split
     · exact
         (frame (w :=
               { v with
@@ -514,16 +553,31 @@ theorem stepGround {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepGround b) 
           (acceptChar (Good.set_u8 0 0 (by omega) h) _)
     · exact frame h rfl
   split
-  · exact frame h rfl
+  · exact print h _
   split
   · exact frame h rfl
   split
   · exact frame h rfl
-  · exact refl
+  split
+  · exact frame h rfl
+  · exact print h _
 
-/-- After ESC, a byte keeps the history unless it is the `c` of RIS. -/
-theorem stepEsc {v : Vt} (h : Good v) (b : UInt8) (hb : b ≠ 0x63) : Grows v (v.stepEsc b) := by
+/-- CAN and SUB cancel the sequence, back in ground, where SUB prints `␦`. -/
+theorem cancel {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.cancel b) :=
+  (frame (w := { v with pstate := .ground }) h rfl).trans (ctl (Good.set_ground h) b)
+
+/-- A byte from 0x80 that a sequence does not fold keeps the history. -/
+theorem high {v : Vt} (h : Good v) (p : PState) (b : UInt8) : Grows v (v.high p b) := frame h rfl
+
+/-- After ESC, a byte keeps the history unless it reads as the `c` of RIS. -/
+theorem stepEsc {v : Vt} (h : Good v) (b : UInt8) (hb : fold b ≠ 0x63) : Grows v (v.stepEsc b) := by
   unfold Vt.stepEsc
+  dsimp only
+  generalize fold b = c at hb ⊢
+  split
+  · exact cancel h _
+  split
+  · exact high h _ _
   repeat' split
   all_goals
     with_reducible
@@ -536,14 +590,35 @@ theorem stepEsc {v : Vt} (h : Good v) (b : UInt8) (hb : b ≠ 0x63) : Grows v (v
             ((lineFeed (Good.carriageReturn h)).trans
               (frame (Good.lineFeed (Good.carriageReturn h)) rfl))
       | exact (reverseIndex h).trans (frame (Good.reverseIndex h) rfl)
+      | exact ctl h _
       | exact frame h rfl
 
-theorem stepEscInter {v : Vt} (h : Good v) (i b : UInt8) : Grows v (v.stepEscInter i b) :=
-  frame h (by rw [frame_stepEscInter])
+theorem stepEscInter {v : Vt} (h : Good v) (i b : UInt8) : Grows v (v.stepEscInter i b) := by
+  unfold Vt.stepEscInter
+  dsimp only
+  generalize fold b = c
+  repeat' split
+  all_goals
+    with_reducible
+      first
+      | exact cancel h _
+      | exact high h _ _
+      | exact ctl h _
+      | exact frame h rfl
 
-theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8) (hsafe : b = 0x4A → ¬Dangerous s) :
-    Grows v (v.stepCsi s b) := by
+theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8)
+    (hsafe : fold b = 0x4A → ¬Dangerous s) : Grows v (v.stepCsi s b) := by
   unfold Vt.stepCsi
+  dsimp only
+  generalize fold b = c at hsafe ⊢
+  by_cases h1 : (c == 0x18 || c == 0x1A) = true
+  · rw [ite_eq_left h1]
+    exact cancel h _
+  rw [ite_eq_right h1]
+  by_cases h2 : 0x80 ≤ c
+  · rw [ite_eq_left h2]
+    exact high h _ _
+  rw [ite_eq_right h2]
   repeat' split
   all_goals
     with_reducible
@@ -554,222 +629,352 @@ theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8) (hsafe : b = 0x
       | exact refl
       | exact frame h rfl
 
-theorem stepOsc {v : Vt} (h : Good v) (acc : Array UInt8) (e : Bool) (b : UInt8) :
-    Grows v (v.stepOsc acc e b) := by
+/-- An OSC's ESC meets a byte: it keeps the history unless the byte reads as the `c` of RIS. -/
+theorem oscEscape {v : Vt} (h : Good v) (acc : Array UInt8) (b : UInt8) (hb : fold b ≠ 0x63) :
+    Grows v (v.oscEscape acc b) := by
+  unfold Vt.oscEscape
+  split
+  · exact high h _ _
+  split
+  · exact oscFinish h _
+  split
+  · exact refl
+  split
+  · exact ctl h _
+  · exact
+      (frame (w := { v with pstate := .esc }) h rfl).trans (stepEsc (Good.set_pstate_esc h) b hb)
+
+theorem stepOsc {v : Vt} (h : Good v) (acc : Array UInt8) (e : Bool) (b : UInt8)
+    (hb : e = true → fold b ≠ 0x63) : Grows v (v.stepOsc acc e b) := by
   unfold Vt.stepOsc
+  split
+  · exact cancel h _
+  split
+  · next he =>
+      exact
+        oscEscape h acc _
+          (by
+            rw [fold_fold]; exact hb he)
   repeat' split
   all_goals
     first
     | exact oscFinish h _
     | exact frame h rfl
 
-theorem stepStr {v : Vt} (h : Good v) (e : Bool) (b : UInt8) : Grows v (v.stepStr e b) :=
-  frame h (by rw [frame_stepStr])
+/-- A string's ESC meets a byte: it keeps the history unless the byte reads as the `c` of RIS. -/
+theorem strEscape {v : Vt} (h : Good v) (sos : Bool) (b : UInt8) (hb : fold b ≠ 0x63) :
+    Grows v (v.strEscape sos b) := by
+  unfold Vt.strEscape
+  split
+  · exact high h _ _
+  split
+  · exact frame h rfl
+  split
+  · exact refl
+  split
+  · exact ctl h _
+  · exact
+      (frame (w := { v with pstate := .esc }) h rfl).trans (stepEsc (Good.set_pstate_esc h) b hb)
 
+theorem stepStr {v : Vt} (h : Good v) (sos e : Bool) (b : UInt8) (hb : e = true → fold b ≠ 0x63) :
+    Grows v (v.stepStr sos e b) := by
+  unfold Vt.stepStr
+  split
+  · exact cancel h _
+  split
+  · next he =>
+      exact
+        strEscape h sos _
+          (by
+            rw [fold_fold]; exact hb he)
+  split
+  · exact frame h rfl
+  split
+  · exact ctl h _
+  · exact frame h rfl
+
+/-- A byte that does not continue the character the decoder holds prints U+FFFD. -/
 theorem abortUtf8 {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.abortUtf8 b) := by
   unfold Vt.abortUtf8
   split
-  · exact frame h rfl
+  · exact
+      (frame (w :=
+            { v with
+              u8need := 0, u8acc := 0 })
+            h rfl).trans
+        (print (Good.set_u8 0 0 (by omega) h) _)
   · exact refl
 
-/-- **One byte moves along `Grows`** unless it is the `J` of a collector whose first parameter
-may be 3, or the `c` of an `ESC c`. -/
+/-- A held C1 byte meets the byte after it, which keeps the history. -/
+theorem resume {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.resume b) := by
+  unfold Vt.resume
+  split <;> exact frame h rfl
+
+/-- REP's character, the one field a step settles after its arm, is no part of the history. -/
+theorem settle {v w : Vt} (p : Bool) (h : Grows v w) : Grows v (Vt.settle p w) := h
+
+/-- **One byte moves along `Grows`** unless it reads as the `J` of a collector whose first
+parameter may be 3, or as the `c` of an `ESC c`, the ESC a string's or with a C1 byte held after
+it. -/
 theorem step {v : Vt} (h : Good v) (b : UInt8)
-    (hsafe : ∀ s, v.pstate = .csi s → b = 0x4A → ¬Dangerous s) (hris : v.pstate = .esc → b ≠ 0x63) :
-    Grows v (v.step b) := by
-  have ha : Good (v.abortUtf8 b) := by
-    unfold Vt.abortUtf8
-    split
-    · exact Good.set_u8 0 0 (by omega) h
-    · exact h
-  refine (abortUtf8 h b).trans ?_
-  cases hp : v.pstate with
-  | ground =>
-    rw [step_of_ground b hp]; exact stepGround ha b
-  | esc =>
-    rw [step_of_esc b hp]; exact stepEsc ha b (hris hp)
-  | escInter i =>
-    rw [step_of_escInter b hp]; exact stepEscInter ha i b
-  | csi s =>
-    rw [step_of_csi b hp]; exact stepCsi ha s b (hsafe s hp)
-  | osc acc e =>
-    rw [step_of_osc b hp]; exact stepOsc ha acc e b
-  | str e =>
-    rw [step_of_str b hp]; exact stepStr ha e b
+    (hsafe : ∀ s, csiOf v.pstate = some s → fold b = 0x4A → ¬Dangerous s)
+    (hris : escaped v.pstate = true → fold b ≠ 0x63) : Grows v (v.step b) := by
+  have hr := Good.resume b h
+  have ha := Good.abortUtf8 b hr
+  have hin := resume_in v b
+  unfold Vt.step
+  dsimp only
+  refine settle _ ((resume h b).trans ((abortUtf8 hr b).trans ?_))
+  split
+  · exact stepGround ha b
+  · next heq =>
+      refine stepEsc ha b (hris ?_)
+      rcases hin _ ((ps_abortUtf8 _ _).symm.trans heq) nofun with e | e <;> rw [e] <;> rfl
+  · exact stepEscInter ha _ b
+  · next s heq =>
+      refine stepCsi ha s b (hsafe s ?_)
+      rcases hin _ ((ps_abortUtf8 _ _).symm.trans heq) nofun with e | e <;> rw [e] <;> rfl
+  · next acc e heq =>
+      refine stepOsc ha acc e b fun he => hris ?_
+      subst he
+      rcases hin _ ((ps_abortUtf8 _ _).symm.trans heq) nofun with e | e <;> rw [e] <;> rfl
+  · next sos e heq =>
+      refine stepStr ha sos e b fun he => hris ?_
+      subst he
+      rcases hin _ ((ps_abortUtf8 _ _).symm.trans heq) nofun with e | e <;> rw [e] <;> rfl
+  · exact frame ha rfl
 
 end Grows
 
 /-! ## The scan keeps up with the parser -/
 
-/-- The scan keeps up with the parser `v`: inside a control sequence, the scan is inside one too,
-and has seen a `3` whenever the sequence's first parameter may be 3; after an ESC, the scan is
-after one too. -/
+/-- The scan keeps up with the parser `v`: inside a control sequence, or with a C1 byte held in
+one (`csiOf`), the scan is inside one too, and has seen a `3` whenever the sequence's first
+parameter may be 3; after an ESC (`escaped`), the scan is after one too. -/
 def Tracks (scan : EraseScan) (v : Vt) : Prop :=
-  (∀ s, v.pstate = .csi s → ∃ three, scan = .inside three ∧ (Grows.Dangerous s → three = true)) ∧
-    (v.pstate = .esc → scan = .escape)
+  (∀ s,
+      csiOf v.pstate = some s →
+        ∃ three, scan = .inside three ∧ (Grows.Dangerous s → three = true)) ∧
+    (escaped v.pstate = true → scan = .escape)
 
 /-- Between sequences the parser collects nothing, so any scan keeps up with it. -/
 theorem tracks_ground {v : Vt} (hg : v.pstate = .ground) (scan : EraseScan) : Tracks scan v := by
   refine ⟨fun s hs => ?_, fun hs => ?_⟩
   · rw [hg] at hs
-    cases hs
+    simp [csiOf, csiAt] at hs
   · rw [hg] at hs
-    cases hs
+    simp [escaped, escAt] at hs
 
-theorem stepGround_ne_csi {v : Vt} (hg : v.pstate = .ground) (b : UInt8) (s : CsiState) :
-    (v.stepGround b).pstate ≠ .csi s := by
+/-- CAN and SUB leave the parser in ground. -/
+theorem ps_cancel (v : Vt) (b : UInt8) : (v.cancel b).pstate = .ground := by
+  unfold Vt.cancel
+  exact ps_ctl _ b
+
+/-- A byte from 0x80 that a sequence does not fold holds it behind a C1 byte, or drops it. -/
+theorem ps_high (v : Vt) (p : PState) (b : UInt8) :
+    (v.high p b).pstate = if b < 0xA0 then .c1 p else .ground := rfl
+
+/-- A byte below SP is its fold's only source. -/
+theorem fold_eq_low {b c : UInt8} (h : fold b = c) (hc : c < 0x20) : b = c := by
+  unfold fold at h
+  split at h
+  · next hr =>
+      exfalso
+      obtain ⟨h1, h2⟩ := hr
+      subst h
+      simp only [UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2 hc
+      rw [UInt8.toNat_sub_of_le _ _
+          (by
+            simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]; omega)] at hc
+      simp only [UInt8.reduceToNat] at hc
+      omega
+  · exact h
+
+/-- From ground, only ESC leaves it, for the state after an ESC. -/
+theorem stepGround_ps (w : Vt) (b : UInt8) :
+    (w.stepGround b).pstate = .esc ∨ (w.stepGround b).pstate = w.pstate := by
   by_cases hb : b = 0x1B
   · subst hb
+    left
     unfold Vt.stepGround
     rw [ite_eq_left (by decide)]
-    simp
-  · rw [ps_stepGround v b hb, hg]
-    simp
+  · exact .inr (ps_stepGround w b hb)
 
-/-- After ESC only `[` begins a control sequence, with nothing collected. -/
-theorem csi_of_stepEsc {v : Vt} (hp : v.pstate = .esc) {b : UInt8} {s : CsiState}
-    (h : (v.stepEsc b).pstate = .csi s) : b = 0x5B ∧ s = {} := by
+/-- The step's parser state is its arm's, the arm of the state the byte is read in. -/
+theorem ps_step (v : Vt) (b : UInt8) :
+    (v.step b).pstate =
+      (match (v.resume b).pstate with
+        | .ground => ((v.resume b).abortUtf8 b).stepGround b
+        | .esc => ((v.resume b).abortUtf8 b).stepEsc b
+        | .escInter i => ((v.resume b).abortUtf8 b).stepEscInter i b
+        | .csi s => ((v.resume b).abortUtf8 b).stepCsi s b
+        | .osc acc esc => ((v.resume b).abortUtf8 b).stepOsc acc esc b
+        | .str sos esc => ((v.resume b).abortUtf8 b).stepStr sos esc b
+        | .c1 _ => { (v.resume b).abortUtf8 b with pstate := .ground }).pstate := by
+  unfold Vt.step
+  dsimp only
+  rw [ps_abortUtf8]
+  rfl
+
+/-- After ESC, the parser stays after one only on a byte that reads as ESC, a control or DEL, or
+holds a C1 byte. -/
+theorem stepEsc_escaped {w : Vt} {b : UInt8} (h : escaped (w.stepEsc b).pstate = true) :
+    (fold b < 0x20 ∨ fold b = 0x7F ∨ 0x80 ≤ fold b) ∧ fold b ≠ 0x18 ∧ fold b ≠ 0x1A := by
   unfold Vt.stepEsc at h
+  dsimp only at h
+  generalize fold b = c at h ⊢
+  split at h
+  · rw [ps_cancel] at h
+    simp [escaped, escAt] at h
+  next
+    hc =>
+    have hc' : c ≠ 0x18 ∧ c ≠ 0x1A := by
+      simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hc
+      exact hc
+    split at h
+    · next h80 => exact ⟨.inr (.inr h80), hc'⟩
+    next h80 =>
+      split at h
+      all_goals
+        first
+        | (simp [escaped, escAt, Vt.init] at h; done)
+        | decide
+        | ( split at h
+            · simp [escaped, escAt] at h
+            · split at h
+              · simp [escaped, escAt] at h
+              · rename_i h1 h2
+                refine ⟨?_, hc'⟩
+                simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, UInt8.le_iff_toNat_le,
+                  UInt8.lt_iff_toNat_lt, UInt8.reduceToNat, ← UInt8.toNat_inj, not_and,
+                  Nat.not_le] at *
+                omega)
+
+/-- After ESC only a byte that reads as `[` begins a control sequence, with nothing collected. -/
+theorem stepEsc_csi {w : Vt} (hp : w.pstate = .esc) {b : UInt8} {s : CsiState}
+    (h : csiOf (w.stepEsc b).pstate = some s) : fold b = 0x5B ∧ s = {} := by
+  unfold Vt.stepEsc at h
+  dsimp only at h
+  generalize fold b = c at h ⊢
+  split at h
+  · rw [ps_cancel] at h
+    simp [csiOf, csiAt] at h
+  split at h
+  · rw [ps_high] at h
+    split at h <;> simp [csiOf, csiAt] at h
   split at h
   all_goals
     first
-    | exact ⟨rfl, (PState.csi.inj h).symm⟩
+    | exact ⟨rfl, (Option.some.inj h).symm⟩
+    | (simp [csiOf, csiAt, Vt.init] at h; done)
+    | (rw [hp] at h; simp [csiOf, csiAt] at h; done)
     | ( split at h
-        · simp at h
-        · split at h <;> simp [hp] at h)
-    | (simp [hp, Vt.init] at h; done)
-
-/-- After ESC the parser waits for the final byte on ESC, a control, DEL or a byte from 0x80. -/
-theorem esc_of_stepEsc {v : Vt} {b : UInt8} (h : (v.stepEsc b).pstate = .esc) :
-    b = 0x1B ∨ b < 0x20 ∨ b = 0x7F ∨ 0x80 ≤ b := by
-  unfold Vt.stepEsc at h
-  split at h
-  all_goals
-    first
-    | (simp [Vt.init] at h; done)
-    | decide
-    | ( split at h
-        · simp at h
+        · simp [csiOf, csiAt] at h
         · split at h
-          · simp at h
-          · rename_i h1 h2
-            simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, UInt8.le_iff_toNat_le,
-              UInt8.lt_iff_toNat_lt, UInt8.reduceToNat, ← UInt8.toNat_inj, not_and, Nat.not_le] at *
-            omega)
+          · simp [csiOf, csiAt] at h
+          · rw [ps_ctl, hp] at h
+            simp [csiOf, csiAt] at h)
 
-/-- After an intermediate byte only ESC returns the parser to after an ESC. -/
-theorem esc_of_stepEscInter {v : Vt} {i b : UInt8} (h : (v.stepEscInter i b).pstate = .esc) :
-    b = 0x1B := by
+/-- After an intermediate byte only a byte that reads as ESC returns the parser to after an
+ESC, -/
+theorem stepEscInter_escaped {w : Vt} {i : UInt8} (hp : w.pstate = .escInter i) {b : UInt8}
+    (h : escaped (w.stepEscInter i b).pstate = true) : fold b = 0x1B := by
   unfold Vt.stepEscInter at h
+  dsimp only at h
+  generalize fold b = c at h ⊢
   repeat' split at h
   all_goals
     first
-    | (simp at h; done)
-    | (rename_i hb; simpa using hb)
+    | (rw [ps_cancel] at h; simp [escaped, escAt] at h; done)
+    | (rw [ps_high] at h; split at h <;> simp [escaped, escAt] at h; done)
+    | (rw [ps_ctl, hp] at h; simp [escaped, escAt] at h; done)
+    | (simp [escaped, escAt] at h; done)
+    | (rename_i he; simpa using he)
 
-/-- Inside a control sequence only ESC leaves the parser after an ESC. -/
-theorem esc_of_stepCsi {v : Vt} {s : CsiState} (hp : v.pstate = .csi s) {b : UInt8}
-    (h : (v.stepCsi s b).pstate = .esc) : b = 0x1B := by
+/-- …and none begins a control sequence. -/
+theorem stepEscInter_csi {w : Vt} {i : UInt8} (hp : w.pstate = .escInter i) (b : UInt8)
+    (s : CsiState) : csiOf (w.stepEscInter i b).pstate ≠ some s := by
+  intro h
+  unfold Vt.stepEscInter at h
+  dsimp only at h
+  generalize fold b = c at h
+  repeat' split at h
+  all_goals
+    first
+    | (rw [ps_cancel] at h; simp [csiOf, csiAt] at h; done)
+    | (rw [ps_high] at h; split at h <;> simp [csiOf, csiAt] at h; done)
+    | (rw [ps_ctl, hp] at h; simp [csiOf, csiAt] at h; done)
+    | (simp [csiOf, csiAt] at h; done)
+
+/-- Inside a control sequence only a byte that reads as ESC leaves the parser after an ESC. -/
+theorem stepCsi_escaped {w : Vt} {s : CsiState} (hp : w.pstate = .csi s) {b : UInt8}
+    (h : escaped (w.stepCsi s b).pstate = true) : fold b = 0x1B := by
   unfold Vt.stepCsi at h
+  dsimp only at h
+  generalize fold b = c at h ⊢
+  by_cases h1 : (c == 0x18 || c == 0x1A) = true
+  · rw [ite_eq_left h1, ps_cancel] at h
+    simp [escaped, escAt] at h
+  rw [ite_eq_right h1] at h
+  by_cases h2 : 0x80 ≤ c
+  · rw [ite_eq_left h2, ps_high] at h
+    split at h <;> simp [escaped, escAt] at h
+  rw [ite_eq_right h2] at h
   repeat' split at h
   all_goals
     first
-    | (simp at h; done)
-    | (rw [ps_csiInterEnd] at h; simp at h; done)
-    | (simp [Vt.csiFinish] at h; done)
-    | (rw [hp] at h; simp at h; done)
-    | (rw [ps_ctl, hp] at h; simp at h; done)
-    | (rename_i hb; simpa using hb)
-
-theorem stepOsc_ne_esc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
-    (v.stepOsc acc e b).pstate ≠ .esc := by
-  unfold Vt.stepOsc
-  repeat' split
-  all_goals
-    first
-    | (rw [Render.ps_oscFinish]; simp)
-    | simp
-
-theorem stepStr_ne_esc (v : Vt) (e : Bool) (b : UInt8) : (v.stepStr e b).pstate ≠ .esc := by
-  unfold Vt.stepStr
-  repeat' split
-  all_goals simp
-
-/-- After a byte the parser waits after an ESC only on that ESC, or on a control, DEL or a byte
-from 0x80 after one. -/
-theorem esc_of_step {v : Vt} {b : UInt8} (h : (v.step b).pstate = .esc) :
-    b = 0x1B ∨ (v.pstate = .esc ∧ (b < 0x20 ∨ b = 0x7F ∨ 0x80 ≤ b)) := by
-  by_cases hb : b = 0x1B
-  · exact .inl hb
-  right
-  have hab : ∀ p, v.pstate = p → (v.abortUtf8 b).pstate = p := fun p hp => by rw [ps_abortUtf8, hp]
-  cases hp : v.pstate with
-  | ground =>
-    rw [step_of_ground b hp] at h
-    have h' : ((v.abortUtf8 b).stepGround b).pstate = .esc := h
-    rw [ps_stepGround _ b hb, hab _ hp] at h'
-    cases h'
-  | esc =>
-    rw [step_of_esc b hp] at h
-    have h' : ((v.abortUtf8 b).stepEsc b).pstate = .esc := h
-    rcases esc_of_stepEsc h' with h1 | h1
-    · exact absurd h1 hb
-    · exact ⟨rfl, h1⟩
-  | escInter i =>
-    rw [step_of_escInter b hp] at h
-    exact absurd (esc_of_stepEscInter h) hb
-  | csi s =>
-    rw [step_of_csi b hp] at h
-    exact absurd (esc_of_stepCsi (hab _ hp) h) hb
-  | osc acc e =>
-    rw [step_of_osc b hp] at h
-    exact absurd h (stepOsc_ne_esc _ acc e b)
-  | str e =>
-    rw [step_of_str b hp] at h
-    exact absurd h (stepStr_ne_esc _ e b)
-
-theorem stepEscInter_ne_csi (v : Vt) (i b : UInt8) (s : CsiState) :
-    (v.stepEscInter i b).pstate ≠ .csi s := by
-  unfold Vt.stepEscInter
-  repeat' split
-  all_goals simp
-
-theorem stepOsc_ne_csi (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) (s : CsiState) :
-    (v.stepOsc acc e b).pstate ≠ .csi s := by
-  unfold Vt.stepOsc
-  repeat' split
-  all_goals
-    first
-    | (rw [Render.ps_oscFinish]; simp)
-    | simp
-
-theorem stepStr_ne_csi (v : Vt) (e : Bool) (b : UInt8) (s : CsiState) :
-    (v.stepStr e b).pstate ≠ .csi s := by
-  unfold Vt.stepStr
-  repeat' split
-  all_goals simp
+    | (rw [ps_csiInterEnd] at h; simp [escaped, escAt] at h; done)
+    | (simp [Vt.csiFinish, escaped, escAt] at h; done)
+    | (rw [ps_ctl, hp] at h; simp [escaped, escAt] at h; done)
+    | (rw [hp] at h; simp [escaped, escAt] at h; done)
+    | (simp [escaped, escAt] at h; done)
+    | (rename_i he; simpa using he)
 
 /-- A byte's value, compared in `Nat`. -/
 theorem u8_le {a b : UInt8} : a ≤ b ↔ a.toNat ≤ b.toNat := UInt8.le_iff_toNat_le
 
-/-- Inside a control sequence, the parser stays inside only on a byte below `@` or DEL, other
-than `[`, and a first parameter of 3 appears only on the byte `3`. -/
-theorem csi_of_stepCsi {v : Vt} {s s' : CsiState} (hp : v.pstate = .csi s) {b : UInt8}
-    (h : (v.stepCsi s b).pstate = .csi s') :
-    (b < 0x40 ∨ b = 0x7F) ∧
-      b ≠ 0x5B ∧ b ≠ 0x1B ∧ (Grows.Dangerous s' → Grows.Dangerous s ∨ b = 0x33) := by
-  have low : b.toNat < 0x40 → 0x20 ≤ b.toNat → b < 0x40 ∧ b ≠ 0x5B ∧ b ≠ 0x1B := fun hb h20 =>
+/-- Inside a control sequence, the parser stays inside one, a C1 byte held in it included, only on
+a byte that reads below `@`, as DEL or from 0x80, other than `[`, ESC, CAN and SUB, and a first
+parameter of 3 appears only on a byte that reads as `3`. -/
+theorem stepCsi_csi {w : Vt} {s s' : CsiState} (hp : w.pstate = .csi s) {b : UInt8}
+    (h : csiOf (w.stepCsi s b).pstate = some s') :
+    (fold b < 0x40 ∨ fold b = 0x7F ∨ 0x80 ≤ fold b) ∧
+      fold b ≠ 0x5B ∧
+      fold b ≠ 0x1B ∧
+      fold b ≠ 0x18 ∧ fold b ≠ 0x1A ∧ (Grows.Dangerous s' → Grows.Dangerous s ∨ fold b = 0x33) := by
+  unfold Vt.stepCsi at h
+  dsimp only at h
+  generalize fold b = c at h ⊢
+  by_cases hc : (c == 0x18 || c == 0x1A) = true
+  · rw [ite_eq_left hc, ps_cancel] at h
+    simp [csiOf, csiAt] at h
+  rw [ite_eq_right hc] at h
+  have hc' : c ≠ 0x18 ∧ c ≠ 0x1A := by
+    simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hc
+    exact hc
+  by_cases h80 : 0x80 ≤ c
+  · rw [ite_eq_left h80, ps_high] at h
+    split at h
+    · have hs : s = s' := Option.some.inj h
+      subst hs
+      refine ⟨.inr (.inr h80), ?_, ?_, hc'.1, hc'.2, fun hd => .inl hd⟩ <;>
+        (rintro rfl; revert h80; decide)
+    · simp [csiOf, csiAt] at h
+  rw [ite_eq_right h80] at h
+  have h80' : c.toNat < 0x80 := by
+    simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h80
+    omega
+  have low : c.toNat < 0x40 → 0x20 ≤ c.toNat → c < 0x40 ∧ c ≠ 0x5B ∧ c ≠ 0x1B := fun hb h20 =>
     ⟨UInt8.lt_iff_toNat_lt.mpr (by simpa using hb), by
       rintro rfl; simp at hb, by
       rintro rfl; simp at h20⟩
-  unfold Vt.stepCsi at h
   split at h
   · rename_i hd
     simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, u8_le, UInt8.reduceToNat] at hd
-    have hs := PState.csi.inj h
+    have hs := Option.some.inj h
     subst hs
     obtain ⟨hlt, hne, hne'⟩ := low (by omega) (by omega)
-    refine ⟨Or.inl hlt, hne, hne', fun hd' => ?_⟩
+    refine ⟨Or.inl hlt, hne, hne', hc'.1, hc'.2, fun hd' => ?_⟩
     unfold Grows.Dangerous at hd' ⊢
     rcases hd' with hd' | hd'
     · exact Or.inl (Or.inl hd')
@@ -780,109 +985,376 @@ theorem csi_of_stepCsi {v : Vt} {s s' : CsiState} (hp : v.pstate = .csi s) {b : 
       omega
   split at h
   · rename_i hsemi
-    have hs := PState.csi.inj h
+    have hs := Option.some.inj h
     subst hs
     simp only [beq_iff_eq] at hsemi
     subst hsemi
     exact
-      ⟨Or.inl (by decide), by decide, by decide, fun hd =>
+      ⟨Or.inl (by decide), by decide, by decide, by decide, by decide, fun hd =>
         Or.inl (Grows.dangerous_csiPush false hd)⟩
   split at h
   · rename_i hcolon
-    have hs := PState.csi.inj h
+    have hs := Option.some.inj h
     subst hs
     simp only [beq_iff_eq] at hcolon
     subst hcolon
     exact
-      ⟨Or.inl (by decide), by decide, by decide, fun hd => Or.inl (Grows.dangerous_csiPush true hd)⟩
+      ⟨Or.inl (by decide), by decide, by decide, by decide, by decide, fun hd =>
+        Or.inl (Grows.dangerous_csiPush true hd)⟩
   split at h
   · rename_i hpriv
-    have hs := PState.csi.inj h
+    have hs := Option.some.inj h
     subst hs
     simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, u8_le, UInt8.reduceToNat] at hpriv
     obtain ⟨hlt, hne, hne'⟩ := low (by omega) (by omega)
-    exact ⟨Or.inl hlt, hne, hne', fun hd => Or.inl (Grows.dangerous_mark hd)⟩
+    exact ⟨Or.inl hlt, hne, hne', hc'.1, hc'.2, fun hd => Or.inl (Grows.dangerous_mark hd)⟩
   split at h
   · rename_i hinter
-    have hs := PState.csi.inj h
+    have hs := Option.some.inj h
     subst hs
     simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, u8_le, UInt8.reduceToNat] at hinter
     obtain ⟨hlt, hne, hne'⟩ := low (by omega) (by omega)
-    exact ⟨Or.inl hlt, hne, hne', fun hd => Or.inl hd⟩
+    exact ⟨Or.inl hlt, hne, hne', hc'.1, hc'.2, fun hd => Or.inl hd⟩
   split at h
   · split at h
-    · rw [ps_csiInterEnd] at h; simp at h
-    · simp [Vt.csiFinish] at h
+    · rw [ps_csiInterEnd] at h
+      simp [csiOf, csiAt] at h
+    · simp [Vt.csiFinish, csiOf, csiAt] at h
   split at h
-  · simp at h
+  · simp [csiOf, csiAt] at h
   split at h
   · rename_i hdel
     rw [hp] at h
-    have hs := PState.csi.inj h
+    have hs := Option.some.inj h
     subst hs
     simp only [beq_iff_eq] at hdel
-    exact
-      ⟨Or.inr hdel, by
-        rw [hdel]; decide, by
-        rw [hdel]; decide, fun hd => Or.inl hd⟩
+    subst hdel
+    exact ⟨Or.inr (Or.inl rfl), by decide, by decide, by decide, by decide, fun hd => Or.inl hd⟩
   split at h
   · rename_i hesc _ hc0
     rw [ps_ctl, hp] at h
-    have hs := PState.csi.inj h
+    have hs := Option.some.inj h
     subst hs
-    have hc0' : b.toNat < 0x20 := by
-      rw [UInt8.lt_iff_toNat_lt] at hc0; simpa using hc0
+    have hc0' : c.toNat < 0x20 := by
+      rw [UInt8.lt_iff_toNat_lt] at hc0
+      simpa using hc0
     exact
       ⟨Or.inl
           (UInt8.lt_iff_toNat_lt.mpr
             (by
               simp; omega)),
         by
-        rintro rfl; simp at hc0', by simpa using hesc, fun hd => Or.inl hd⟩
-  · simp at h
+        rintro rfl; simp at hc0', by simpa using hesc, hc'.1, hc'.2, fun hd => Or.inl hd⟩
+  · simp [csiOf, csiAt] at h
+
+/-- An OSC's ESC stays one only on a byte that reads as ESC, a control or DEL, or holds a C1
+byte; -/
+theorem oscEscape_escaped {w : Vt} {acc : Array UInt8} {c : UInt8} (hc : fold c = c)
+    (h : escaped (w.oscEscape acc c).pstate = true) : c < 0x20 ∨ c = 0x7F ∨ 0x80 ≤ c := by
+  unfold Vt.oscEscape at h
+  split at h
+  · next h80 => exact .inr (.inr h80)
+  split at h
+  · rw [Render.ps_oscFinish] at h
+    simp [escaped, escAt] at h
+  split at h
+  · next he =>
+      simp only [Bool.or_eq_true, beq_iff_eq] at he
+      rcases he with rfl | rfl
+      · exact .inl (by decide)
+      · exact .inr (.inl rfl)
+  split at h
+  · next hl => exact .inl hl
+  · have := (stepEsc_escaped h).1
+    rw [hc] at this
+    exact this
+
+/-- …it begins a control sequence only on `[`, with nothing collected. -/
+theorem oscEscape_csi {w : Vt} {acc : Array UInt8} (hp : w.pstate = .osc acc true) {c : UInt8}
+    (hc : fold c = c) {s : CsiState} (h : csiOf (w.oscEscape acc c).pstate = some s) :
+    c = 0x5B ∧ s = {} := by
+  unfold Vt.oscEscape at h
+  split at h
+  · rw [ps_high] at h
+    split at h <;> simp [csiOf, csiAt] at h
+  split at h
+  · rw [Render.ps_oscFinish] at h
+    simp [csiOf, csiAt] at h
+  split at h
+  · rw [hp] at h
+    simp [csiOf, csiAt] at h
+  split at h
+  · rw [ps_ctl, hp] at h
+    simp [csiOf, csiAt] at h
+  · have := stepEsc_csi (w := { w with pstate := .esc }) rfl h
+    rw [hc] at this
+    exact this
+
+/-- In an OSC, the parser is after an ESC only on its ESC, or after one, on a byte that reads as
+a control or DEL, or holds a C1 byte; CAN and SUB cancel it. -/
+theorem stepOsc_escaped {w : Vt} {acc : Array UInt8} {e : Bool} {b : UInt8}
+    (h : escaped (w.stepOsc acc e b).pstate = true) :
+    b ≠ 0x18 ∧
+      b ≠ 0x1A ∧
+      ((e = false ∧ b = 0x1B) ∨ (e = true ∧ (fold b < 0x20 ∨ fold b = 0x7F ∨ 0x80 ≤ fold b))) := by
+  unfold Vt.stepOsc at h
+  split at h
+  · rw [ps_cancel] at h
+    simp [escaped, escAt] at h
+  next
+    hc =>
+    have hc' : b ≠ 0x18 ∧ b ≠ 0x1A := by
+      simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hc
+      exact hc
+    refine ⟨hc'.1, hc'.2, ?_⟩
+    split at h
+    · next he => exact .inr ⟨he, oscEscape_escaped (fold_fold b) h⟩
+    next he =>
+      left
+      refine ⟨by simpa using he, ?_⟩
+      split at h
+      · rw [Render.ps_oscFinish] at h
+        simp [escaped, escAt] at h
+      split at h
+      · next h1b => simpa using h1b
+      split at h <;> simp [escaped, escAt] at h
+
+/-- In an OSC, only its ESC, then `[`, begins a control sequence. -/
+theorem stepOsc_csi {w : Vt} {acc : Array UInt8} {e : Bool} (hp : w.pstate = .osc acc e) {b : UInt8}
+    {s : CsiState} (h : csiOf (w.stepOsc acc e b).pstate = some s) :
+    e = true ∧ fold b = 0x5B ∧ s = {} := by
+  unfold Vt.stepOsc at h
+  split at h
+  · rw [ps_cancel] at h
+    simp [csiOf, csiAt] at h
+  split at h
+  · next he => exact ⟨he, oscEscape_csi (he ▸ hp) (fold_fold b) h⟩
+  repeat' split at h
+  all_goals
+    first
+    | (rw [Render.ps_oscFinish] at h; simp [csiOf, csiAt] at h; done)
+    | (simp [csiOf, csiAt] at h; done)
+
+/-- A string's ESC stays one only on a byte that reads as ESC, a control or DEL, or holds a C1
+byte; -/
+theorem strEscape_escaped {w : Vt} {sos : Bool} {c : UInt8} (hc : fold c = c)
+    (h : escaped (w.strEscape sos c).pstate = true) : c < 0x20 ∨ c = 0x7F ∨ 0x80 ≤ c := by
+  unfold Vt.strEscape at h
+  split at h
+  · next h80 => exact .inr (.inr h80)
+  split at h
+  · simp [escaped, escAt] at h
+  split at h
+  · next he =>
+      simp only [Bool.or_eq_true, beq_iff_eq] at he
+      rcases he with rfl | rfl
+      · exact .inl (by decide)
+      · exact .inr (.inl rfl)
+  split at h
+  · next hl => exact .inl hl
+  · have := (stepEsc_escaped h).1
+    rw [hc] at this
+    exact this
+
+/-- …it begins a control sequence only on `[`, with nothing collected. -/
+theorem strEscape_csi {w : Vt} {sos : Bool} (hp : w.pstate = .str sos true) {c : UInt8}
+    (hc : fold c = c) {s : CsiState} (h : csiOf (w.strEscape sos c).pstate = some s) :
+    c = 0x5B ∧ s = {} := by
+  unfold Vt.strEscape at h
+  split at h
+  · rw [ps_high] at h
+    split at h <;> simp [csiOf, csiAt] at h
+  split at h
+  · simp [csiOf, csiAt] at h
+  split at h
+  · rw [hp] at h
+    simp [csiOf, csiAt] at h
+  split at h
+  · rw [ps_ctl, hp] at h
+    simp [csiOf, csiAt] at h
+  · have := stepEsc_csi (w := { w with pstate := .esc }) rfl h
+    rw [hc] at this
+    exact this
+
+/-- In another string, the parser is after an ESC only on its ESC, or after one, on a byte that
+reads as a control or DEL, or holds a C1 byte; CAN and SUB cancel it. -/
+theorem stepStr_escaped {w : Vt} {sos e : Bool} (hp : w.pstate = .str sos e) {b : UInt8}
+    (h : escaped (w.stepStr sos e b).pstate = true) :
+    b ≠ 0x18 ∧
+      b ≠ 0x1A ∧
+      ((e = false ∧ b = 0x1B) ∨ (e = true ∧ (fold b < 0x20 ∨ fold b = 0x7F ∨ 0x80 ≤ fold b))) := by
+  unfold Vt.stepStr at h
+  split at h
+  · rw [ps_cancel] at h
+    simp [escaped, escAt] at h
+  next
+    hc =>
+    have hc' : b ≠ 0x18 ∧ b ≠ 0x1A := by
+      simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hc
+      exact hc
+    refine ⟨hc'.1, hc'.2, ?_⟩
+    split at h
+    · next he => exact .inr ⟨he, strEscape_escaped (fold_fold b) h⟩
+    next he =>
+      left
+      refine ⟨by simpa using he, ?_⟩
+      split at h
+      · next h1b => simpa using h1b
+      split at h
+      · rw [ps_ctl, hp] at h
+        simp [escaped, escAt] at h
+        exact absurd h he
+      · simp [escaped, escAt] at h
+
+/-- In another string, only its ESC, then `[`, begins a control sequence. -/
+theorem stepStr_csi {w : Vt} {sos e : Bool} (hp : w.pstate = .str sos e) {b : UInt8} {s : CsiState}
+    (h : csiOf (w.stepStr sos e b).pstate = some s) : e = true ∧ fold b = 0x5B ∧ s = {} := by
+  unfold Vt.stepStr at h
+  split at h
+  · rw [ps_cancel] at h
+    simp [csiOf, csiAt] at h
+  split at h
+  · next he => exact ⟨he, strEscape_csi (he ▸ hp) (fold_fold b) h⟩
+  split at h
+  · simp [csiOf, csiAt] at h
+  split at h
+  · rw [ps_ctl, hp] at h
+    simp [csiOf, csiAt] at h
+  · simp [csiOf, csiAt] at h
+
+/-- A byte that is not CAN or SUB does not read as one. -/
+theorem ne_of_fold_ne {b c : UInt8} (h : fold b ≠ c) (hc : c < 0xA0) : b ≠ c := by
+  rintro rfl
+  exact h (fold_of_lt hc)
+
+/-- After a byte the parser is after an ESC (`escaped`) only on that ESC, or, after one, on a
+byte that reads as a control, DEL or a byte from 0x80, CAN and SUB excepted. -/
+theorem escaped_of_step {v : Vt} {b : UInt8} (h : escaped (v.step b).pstate = true) :
+    b = 0x1B ∨
+      (escaped v.pstate = true ∧
+        (fold b < 0x20 ∨ fold b = 0x7F ∨ 0x80 ≤ fold b) ∧ b ≠ 0x18 ∧ b ≠ 0x1A) := by
+  by_cases hb : b = 0x1B
+  · exact .inl hb
+  right
+  have hin := resume_in v b
+  have hw : ∀ p, (v.resume b).pstate = p → ((v.resume b).abortUtf8 b).pstate = p := fun p hp =>
+    (ps_abortUtf8 _ _).trans hp
+  rw [ps_step] at h
+  split at h
+  · next hr =>
+      rw [ps_stepGround _ b hb, hw _ hr] at h
+      simp [escaped, escAt] at h
+  · next hr =>
+      obtain ⟨hf, h18, h1a⟩ := stepEsc_escaped h
+      refine ⟨?_, hf, ne_of_fold_ne h18 (by decide), ne_of_fold_ne h1a (by decide)⟩
+      rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
+  · next i hr => exact absurd (fold_eq_low (stepEscInter_escaped (hw _ hr) h) (by decide)) hb
+  · next s hr => exact absurd (fold_eq_low (stepCsi_escaped (hw _ hr) h) (by decide)) hb
+  · next acc e hr =>
+      obtain ⟨h18, h1a, ⟨-, h1b⟩ | ⟨he, hf⟩⟩ := stepOsc_escaped h
+      · exact absurd h1b hb
+      · subst he
+        refine ⟨?_, hf, h18, h1a⟩
+        rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
+  · next sos e hr =>
+      obtain ⟨h18, h1a, ⟨-, h1b⟩ | ⟨he, hf⟩⟩ := stepStr_escaped (hw _ hr) h
+      · exact absurd h1b hb
+      · subst he
+        refine ⟨?_, hf, h18, h1a⟩
+        rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
+  · simp [escaped, escAt] at h
+
+/-- After a byte the parser is inside a control sequence only after an ESC, on a byte that reads
+as `[`, with nothing collected, or inside one, on a byte that reads below `@`, as DEL or from
+0x80, other than `[`, ESC, CAN and SUB, and a first parameter of 3 appears only on a byte that
+reads as `3`. -/
+theorem csi_of_step {v : Vt} {b : UInt8} {s' : CsiState} (h : csiOf (v.step b).pstate = some s') :
+    (escaped v.pstate = true ∧ fold b = 0x5B ∧ s' = {}) ∨
+      ∃ s,
+        csiOf v.pstate = some s ∧
+          (fold b < 0x40 ∨ fold b = 0x7F ∨ 0x80 ≤ fold b) ∧
+          fold b ≠ 0x5B ∧
+          b ≠ 0x1B ∧
+          b ≠ 0x18 ∧ b ≠ 0x1A ∧ (Grows.Dangerous s' → Grows.Dangerous s ∨ fold b = 0x33) := by
+  have hin := resume_in v b
+  have hw : ∀ p, (v.resume b).pstate = p → ((v.resume b).abortUtf8 b).pstate = p := fun p hp =>
+    (ps_abortUtf8 _ _).trans hp
+  rw [ps_step] at h
+  split at h
+  · next hr =>
+      rcases stepGround_ps ((v.resume b).abortUtf8 b) b with e | e
+      · rw [e] at h
+        simp [csiOf, csiAt] at h
+      · rw [e, hw _ hr] at h
+        simp [csiOf, csiAt] at h
+  · next hr =>
+      left
+      obtain ⟨hf, hs⟩ := stepEsc_csi (hw _ hr) h
+      refine ⟨?_, hf, hs⟩
+      rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
+  · next i hr => exact absurd h (stepEscInter_csi (hw _ hr) b s')
+  · next s hr =>
+      right
+      obtain ⟨hl, h5b, h1b, h18, h1a, hd⟩ := stepCsi_csi (hw _ hr) h
+      refine
+        ⟨s, ?_, hl, h5b, ne_of_fold_ne h1b (by decide), ne_of_fold_ne h18 (by decide),
+          ne_of_fold_ne h1a (by decide), hd⟩
+      rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
+  · next acc e hr =>
+      left
+      obtain ⟨he, hf, hs⟩ := stepOsc_csi (hw _ hr) h
+      subst he
+      refine ⟨?_, hf, hs⟩
+      rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
+  · next sos e hr =>
+      left
+      obtain ⟨he, hf, hs⟩ := stepStr_csi (hw _ hr) h
+      subst he
+      refine ⟨?_, hf, hs⟩
+      rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
+  · simp [csiOf, csiAt] at h
 
 /-- **The scan keeps up with the parser** across one byte. -/
 theorem tracks_step {v : Vt} {scan : EraseScan} (ht : Tracks scan v) (b : UInt8) :
     Tracks (scan.next b) (v.step b) := by
   refine ⟨fun s' hs' => ?_, fun hs' => ?_⟩
-  rotate_left
+  · rcases csi_of_step hs' with ⟨he, hf, rfl⟩ | ⟨s, hs, hl, h5b, h1b, h18, h1a, hd⟩
+    · refine ⟨false, ?_, fun hd => ?_⟩
+      · rw [ht.2 he]
+        have h1b : b ≠ 0x1B := by
+          rintro rfl
+          exact absurd hf (by decide)
+        have hcs : ¬(b = 0x18 ∨ b = 0x1A) := by rintro (rfl | rfl) <;> exact absurd hf (by decide)
+        unfold EraseScan.next
+        rw [ite_eq_right h1b, ite_eq_right hcs, ite_eq_left hf]
+      · simp [Grows.Dangerous] at hd
+    · obtain ⟨three, hscan, hthree⟩ := ht.1 s hs
+      refine ⟨three || fold b == 0x33, ?_, fun hd' => ?_⟩
+      · rw [hscan]
+        have hcs : ¬(b = 0x18 ∨ b = 0x1A) := by rintro (e | e) <;> contradiction
+        unfold EraseScan.next
+        rw [ite_eq_right h1b, ite_eq_right hcs, ite_eq_right h5b]
+        dsimp only
+        rw [ite_eq_left hl]
+      · rcases hd hd' with hd | h3
+        · simp [hthree hd]
+        · simp [h3]
   · by_cases hb : b = 0x1B
-    · rw [EraseScan.next.eq_def, ite_eq_left hb]
-    rcases esc_of_step hs' with hb' | ⟨hp, hlow⟩
+    · unfold EraseScan.next
+      rw [ite_eq_left hb]
+    rcases escaped_of_step hs' with hb' | ⟨he, hl, h18, h1a⟩
     · exact absurd hb' hb
-    have hb' : b ≠ 0x5B := by
-      rintro rfl; simp at hlow
-    rw [EraseScan.next.eq_def, ite_eq_right hb, ite_eq_right hb', ht.2 hp]
-    exact ite_eq_left hlow
-  have hab : ∀ p, v.pstate = p → (v.abortUtf8 b).pstate = p := fun p hp => by rw [ps_abortUtf8, hp]
-  cases hp : v.pstate with
-  | ground =>
-    rw [step_of_ground b hp] at hs'
-    exact absurd hs' (stepGround_ne_csi (hab _ hp) b s')
-  | esc =>
-    rw [step_of_esc b hp] at hs'
-    obtain ⟨rfl, rfl⟩ := csi_of_stepEsc (hab _ hp) hs'
-    refine ⟨false, by simp [EraseScan.next], fun hd => ?_⟩
-    simp [Grows.Dangerous] at hd
-  | escInter i =>
-    rw [step_of_escInter b hp] at hs'
-    exact absurd hs' (stepEscInter_ne_csi _ i b s')
-  | csi s =>
-    rw [step_of_csi b hp] at hs'
-    obtain ⟨hlow, hne, hesc, hd⟩ := csi_of_stepCsi (hab _ hp) hs'
-    obtain ⟨three, hscan, hthree⟩ := ht.1 s hp
-    refine ⟨three || b == 0x33, ?_, fun hd' => ?_⟩
-    · rw [hscan]
-      simp [EraseScan.next, hne, hlow, hesc]
-    · rcases hd hd' with hd | h3
-      · simp [hthree hd]
-      · simp [h3]
-  | osc acc e =>
-    rw [step_of_osc b hp] at hs'
-    exact absurd hs' (stepOsc_ne_csi _ acc e b s')
-  | str e =>
-    rw [step_of_str b hp] at hs'
-    exact absurd hs' (stepStr_ne_csi _ e b s')
+    have h5b : fold b ≠ 0x5B := by
+      intro e
+      rw [e] at hl
+      revert hl
+      decide
+    have hcs : ¬(b = 0x18 ∨ b = 0x1A) := by rintro (e | e) <;> contradiction
+    rw [ht.2 he]
+    unfold EraseScan.next
+    rw [ite_eq_right hb, ite_eq_right hcs, ite_eq_right h5b]
+    dsimp only
+    rw [ite_eq_left hl]
 
 /-- **Output in which the scan finds no erase request keeps the history.** -/
 theorem feed_grows {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
@@ -903,8 +1375,9 @@ theorem feed_grows {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
 /-! ## What a terminal's history does -/
 
 /-- **Output only adds to history, unless it may ask to erase it.** Output fed between control
-sequences and characters, in which no `J` follows a `[` and bytes below `@` or DEL among which a
-`3`, and no `c` follows an ESC and controls, DEL or bytes from 0x80, keeps the history of a
+sequences and characters, in which no byte that reads as `J` (`fold`) follows a `[` and bytes that
+read below `@`, as DEL or from 0x80, among which one that reads as `3`, and no byte that reads as
+`c` follows an ESC and bytes that read as controls, DEL or from 0x80, keeps the history of a
 terminal the emulator can reach: its history is then the newest `sbCap` rows of the old one
 followed by rows added at its end. -/
 theorem history_feed {v : Vt} (h : Good v) (hb : v.atBoundary = true) (bytes : List UInt8)

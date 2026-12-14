@@ -269,11 +269,11 @@ example : roundtrips ((Vt.init 6 2).feed [0x61, 0xC0, 0x80, 0x62]) = true := by 
 
 example : roundtrips ((Vt.init 6 2).feed [0x61, 0xC1, 0xBF, 0x62]) = true := by native_decide
 
-/-- Capture text scrubs a stored C1 control (U+009B, an 8-bit CSI) as titles and listings
-do; the repaint still reproduces the cell. -/
+/-- A C1 control (U+009B, an 8-bit CSI) is ignored as it is read, so the capture never holds
+one: `a`, U+009B and `31mb` capture as `a31mb`, and the repaint reproduces the row. -/
 example :
     let v := screen 6 1 "a\u009b31mb"
-    screenText v == "a\uFFFD31mb\n".toUTF8.toList && history v == screenText v &&
+    screenText v == "a31mb\n".toUTF8.toList && history v == screenText v &&
       roundtrips v = true := by
   native_decide
 
@@ -898,11 +898,18 @@ def dirtyMidOsc (cols rows : Nat) : Vt := feedStr (dirty cols rows) "\x1b]2;half
 
 example : sane 3 ((dirtyMidOsc 6 3).feed leaveAnsi) = true := by native_decide
 
-/-- **The lead-in is load-bearing**, in the form a code break would show: drop the
-two bytes of `ESC \` and the same receiver eats the entire hand-back, so the shell
-inherits the application's terminal. This is `leave_grounds`'s non-vacuity — its
-`∀ w` really does range over receivers that would otherwise swallow the stream. -/
-example : sane 3 ((dirtyMidOsc 6 3).feed (leaveAnsi.drop 2)) = false := by native_decide
+/-- `leave_grounds`'s `∀ w` ranges over receivers that eat what they are sent: this one reads
+text into the title it is collecting, and its screen shows none of it. -/
+example :
+    (let w := (dirtyMidOsc 6 3).feed "ab".toUTF8.toList
+     w.pstate != .ground && rowStr (w.getRow 0) == rowStr ((dirtyMidOsc 6 3).getRow 0)) =
+      true := by
+  native_decide
+
+/-- The lead-in ends the string as its ST does. Without it the hand-back still grounds this
+receiver: its first `ESC [` abandons the OSC and begins a control sequence, as xterm reads an ESC
+inside a string. -/
+example : sane 3 ((dirtyMidOsc 6 3).feed (leaveAnsi.drop 2)) = true := by native_decide
 
 /-! ## `screenText` — the capture stream, exact bytes -/
 

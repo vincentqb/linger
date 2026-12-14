@@ -79,7 +79,7 @@ theorem rows_text (rows : List Row) :
     rcases List.mem_append.mp hmem with h | h
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp h
       have hs := rowChars_scrubbed row d (dropTrailingBlanks_subset _ d hd)
-      rw [safeChar_eq_self hs.1 hs.2.1]
+      rw [safeChar_eq_self hs]
       exact Or.inr hs
     · exact Or.inl (List.mem_singleton.mp h)
 
@@ -258,8 +258,7 @@ theorem history_screenText_suffix (v : Vt) :
 /-- `safeChar` is the identity on a character a cell is allowed to hold. The emit-side
 guard and the store-side one agree, which is what lets a repaint reproduce a stored
 cell — `printableChar` on store, `safeChar` on emit, both `Emittable`'s range. -/
-theorem safeChar_of_emittable {c : Char} (h : Emittable c) : safeChar c = c :=
-  safeChar_eq_self h.1 h.2
+theorem safeChar_of_emittable {c : Char} (h : Emittable c) : safeChar c = c := safeChar_eq_self h
 
 /-- `linger capture` of a fresh two-column, one-row terminal that printed `A` is the line `A`,
 without its trailing blank. -/

@@ -2413,13 +2413,13 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 6
+def version : Nat := 7
 
 /-- The formats of the handoffs this version reads, the one it writes among them: a newer
 version reads every older format it lists here, and a daemon hands its session only to a
 binary that lists the format it writes. -/
 @[expose]
-def formats : List Nat := [1, 2, 3, 4, 5, 6]
+def formats : List Nat := [1, 2, 3, 4, 5, 6, 7]
 
 /-- The first bytes of a handoff of format `v`. -/
 @[expose]
@@ -2471,9 +2471,9 @@ def readTakes (bytes : ByteArray) : Option Bool :=
   if text = takesLine true then some true else if text = takesLine false then some false else none
 
 /-- The most bytes a probe's answer holds. Every answer a build has given fits: the longest, the
-formats `1 2 3 4 5 6` and a newline, takes twelve bytes, and a list of formats fits until it names a
-thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it and its
-process group as soon as its output passes the cap. -/
+formats `1 2 3 4 5 6 7` and a newline, takes fourteen bytes, and a list of formats fits until it
+names a thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it
+and its process group as soon as its output passes the cap. -/
 @[expose]
 def answerCap : Nat := 4096
 
@@ -2516,20 +2516,21 @@ bytes are framed (`inputFrames`), which protocol levels an attach admits (`admit
 fields of an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and
 steps, and the fields its `info` answer lists (`infoFields`); how a state's handoff is saved
 (`handoffSave`); what linger keeps on disk (`store`): how a checkpoint is written (`save`) and read
-(`load`), given the terminal's operations and the states its decoder's door admits (`decodable`),
-and how a name's end record is written and read, where `afterSave` is what a reader finds once
-linger saved one. Messages that fit their frames read back exactly, however the stream is cut into
-chunks, from a decoder that read nothing (`start`), which has not failed (`failed`), and leave it as
-it started; typed bytes go as `input` messages that fit, carrying them exactly and in order; an
-attach admits exactly this version's protocol; an older daemon's fields read under this version's
-names, its `protocol` as `wire` and every other field as it was; at every state a daemon runs, its
-`info` answer lists the wire's protocol and a handoff it saves begins with this version's header,
-and a handoff of a format this version does not read loads as nothing; a checkpoint of a terminal a
-session can hold reads back with its parser state forgotten; every checkpoint that loads holds a
-terminal the door admits, and saves and loads again exactly; a record of format 3 or 4, the older
-layouts, reads as it meant then: its labels with no starter, and, for format 3 with no description,
-the description a tmux import gives; a record of format 5, whose layout format 6 extends, reads as
-the record of format 6 does; and a name's end record reads back as its answer
+(`load`), given the terminal's operations, how a terminal's cells read as the emulator holds them
+(`fit`), and the states its decoder's door admits (`decodable`), and how a name's end record is
+written and read, where `afterSave` is what a reader finds once linger saved one. Messages that fit
+their frames read back exactly, however the stream is cut into chunks, from a decoder that read
+nothing (`start`), which has not failed (`failed`), and leave it as it started; typed bytes go as
+`input` messages that fit, carrying them exactly and in order; an attach admits exactly this
+version's protocol; an older daemon's fields read under this version's names, its `protocol` as
+`wire` and every other field as it was; at every state a daemon runs, its `info` answer lists the
+wire's protocol and a handoff it saves begins with this version's header, and a handoff of a format
+this version does not read loads as nothing; a checkpoint whose terminal, fitted, is one a session
+can hold reads back as that terminal with its parser state forgotten; every checkpoint that loads
+holds a terminal the door admits, and saves and loads again exactly; a record of format 3 or 4, the
+older layouts, reads as it meant then: its labels with no starter, and, for format 3 with no
+description, the description a tmux import gives; a record of format 5, whose layout format 6
+extends, reads as the record of format 6 does; and a name's end record reads back as its answer
 (`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
@@ -2537,7 +2538,7 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (infoFields : S → List (String × String)) (handoffSave : S → W → Option (List UInt8))
     (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
-    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
+    (resize : V → Nat → Nat → V) (quiesce fit : V → V) (decodable : V → Prop)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
   (∀ (ms : List Wire.Msg),
       (∀ m ∈ ms, m.Fits) →
@@ -2562,8 +2563,8 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (∀ (v : Nat) (rest : List UInt8),
       v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) ∧
     (∀ (c : Checkpoint.Ckpt V),
-      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
-        store.load (store.save c) = some { c with vt := quiesce c.vt }) ∧
+      Terminal.Vt.Live init vtFeed resize quiesce decodable (fit c.vt) →
+        store.load (store.save c) = some { c with vt := quiesce (fit c.vt) }) ∧
     (∀ (b : ByteArray) (c : Checkpoint.Ckpt V),
       store.load b = some c → decodable c.vt ∧ store.load (store.save c) = some c) ∧
     (∀ (c : Checkpoint.Ckpt V),
@@ -3426,9 +3427,9 @@ it saves a state's handoff. -/
 @[expose, reducible]
 def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan)
     (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
-    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
+    (resize : V → Nat → Nat → V) (quiesce fit : V → V) (decodable : V → Prop)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  FormatsRoundTrip codec M.boot M.load M.step M.record M.save store init vtFeed resize quiesce
+  FormatsRoundTrip codec M.boot M.load M.step M.record M.save store init vtFeed resize quiesce fit
     decodable afterSave
 
 /-- **What a connection may do** (`WritersOnly`), of a session machine `M` whose terminal has `cols`

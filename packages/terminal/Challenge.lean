@@ -18,6 +18,8 @@ def Terminal.Vt.Vt.resize : Vt.Vt → (cols rows : Nat) → Vt.Vt := sorry
 
 def Terminal.Vt.Vt.quiesce : Vt.Vt → Vt.Vt := sorry
 
+def Terminal.Vt.Vt.fit : Vt.Vt → Vt.Vt := sorry
+
 def Terminal.Vt.Vt.Decodable : Vt.Vt → Prop := sorry
 
 def Terminal.Vt.Vt.colCount : Vt.Vt → Nat := sorry
@@ -517,9 +519,25 @@ theorem quiesce_forgets_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
+theorem fit_keeps (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    v.fit = v := by sorry
+
+@[kills fit_keeps]
+theorem fit_keeps_rejects_resets :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Ref.resets Vt.Vt.feed v = v := by
+  sorry
+
+@[witness fit_keeps]
+theorem fit_keeps_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
+  sorry
+
 theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = true)
     (nonempty : bytes ≠ [])
-    (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
+    (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B ∧ b ≠ 0x1A) :
     v.feed bytes = v.feed [0x7F] := by sorry
 
 @[kills feed_inert]
@@ -527,12 +545,26 @@ theorem feed_inert_rejects_print :
     ¬∀ (v : Vt.Vt) (bytes : List UInt8),
         v.atBoundary = true →
           bytes ≠ [] →
-          (∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) →
+          (∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B ∧ b ≠ 0x1A) →
           (fun (v : Vt.Vt) (bytes : List UInt8) =>
                 v.feed (bytes.map fun b => if b = 0x7F then 0x3F else b))
               v bytes =
             (fun (v : Vt.Vt) (bytes : List UInt8) =>
                 v.feed (bytes.map fun b => if b = 0x7F then 0x3F else b))
+              v [0x7F] := by
+  sorry
+
+@[kills feed_inert]
+theorem feed_inert_rejects_sub :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8),
+        v.atBoundary = true →
+          bytes ≠ [] →
+          (∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B ∧ b ≠ 0x1A) →
+          (fun (v : Vt.Vt) (bytes : List UInt8) =>
+                v.feed (bytes.map fun b => if b = 0x18 then 0x1A else b))
+              v bytes =
+            (fun (v : Vt.Vt) (bytes : List UInt8) =>
+                v.feed (bytes.map fun b => if b = 0x18 then 0x1A else b))
               v [0x7F] := by
   sorry
 

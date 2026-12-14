@@ -6,7 +6,7 @@ public section
 
 /-! # The VT toolkit's wrong parts
 
-The wrong emulators, resizes, readings of a terminal's size and cursor, bound on its history,
+The wrong emulators, resizes, fits, readings of a terminal's size and cursor, bound on its history,
 rendering, handbacks, titles, repaint steps and mediators the kills put in place of the toolkit's,
 over `Terminal.CoreSpec`. `Challenge.lean` imports this module for its kills. Bodies are exposed:
 each definition here is its own specification. -/
@@ -164,6 +164,11 @@ def keepsCharsets {V : Type} (seq : List UInt8) (feed : V → List UInt8 → V) 
 would; no screen shows it until REP repeats nothing. -/
 @[expose]
 def repeatless {V : Type} (feed : V → List UInt8 → V) (f : V → V) (v : V) : V := feed (f v) [0x7F]
+
+/-- RIS (`ESC c`), the full reset, as a fit that read a record it should keep as a fresh terminal
+would: the screen blanks and the cursor goes home. -/
+@[expose]
+def resets {V : Type} (feed : V → List UInt8 → V) (v : V) : V := feed v (Seq.bytes .ris)
 
 end Ref
 

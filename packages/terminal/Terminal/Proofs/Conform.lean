@@ -6,6 +6,7 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Unread
 import all Terminal.Proofs.Render.Pen
+import all Terminal.Proofs.Render.PendingAccumulator
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Modes
 import all Terminal.Proofs.Conform.Parse
@@ -48,12 +49,12 @@ theorem arg_second {t : CsiState} {a b : Nat} (h : t.params.toList = [(a, false)
 
 theorem count_eq (n : Nat) : (if n = 0 then 1 else n) = Ref.count n := rfl
 
-/-- An OSC payload without BEL or ESC, within the cap, accumulates. -/
+/-- An OSC payload without BEL, ESC, CAN or SUB, within the cap, accumulates. -/
 theorem osc_run :
     ∀ (bs : List UInt8) {v : Vt} {acc : Array UInt8},
       v.pstate = .osc acc false →
         v.u8need = 0 →
-        (∀ b ∈ bs, b ≠ 0x07 ∧ b ≠ 0x1B) →
+        (∀ b ∈ bs, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
         acc.size + bs.length ≤ 2048 →
         v.feed bs = { v with pstate := .osc (acc ++ bs.toArray) false }
   | [], v, acc, hg, _, _, _ => by
@@ -65,8 +66,8 @@ theorem osc_run :
     have hb1 := hb b (by simp)
     have e : v.stepOsc acc false b = { v with pstate := .osc (acc.push b) false } := by
       unfold Vt.stepOsc
-      rw [ite_eq_right (by simp), ite_eq_right (by simpa using hb1.1),
-        ite_eq_right (by simpa using hb1.2),
+      rw [ite_eq_right (by simp [hb1.2.2.1, hb1.2.2.2]), ite_eq_right (by simp),
+        ite_eq_right (by simpa using hb1.1), ite_eq_right (by simpa using hb1.2.1),
         ite_eq_right
           (by
             simp at hcap; omega)]
@@ -122,7 +123,7 @@ theorem title_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (both 
   rw [show ∀ w : Vt, w.feed [0x07] = w.step 0x07 from fun _ => rfl,
     step_of_osc_quiet (v := { v with pstate := .osc _ false }) 0x07 rfl hu]
   unfold Vt.stepOsc
-  rw [ite_eq_right (by simp), ite_eq_left (by decide),
+  rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_left (by decide),
     oscFinish_text _ _ (by cases both <;> simp) text, settle_false (by rfl) (by exact hu)]
   rw [← hg]
 
@@ -302,7 +303,7 @@ theorem conf_decstbm {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (a b
     exact same_refl _
 
 theorem conf_rep {v : Vt} (hf : Facts v)
-    (hl : ∀ c, v.last = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F) (hg : v.pstate = .ground)
+    (hl : ∀ c, v.last = some c → Render.Printable c ∧ Ref.width c = 1) (hg : v.pstate = .ground)
     (hu : v.u8need = 0) (n : Nat) (hs : (Ref.Seq.rep n).Ok) :
     Ref.Same (screenOf (v.feed (Ref.Seq.rep n).bytes)) (Ref.Seq.apply (screenOf v) (.rep n)) := by
   obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x62 hs (by decide) (by decide) hg hu
@@ -408,18 +409,11 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
   cases s with
   | print c =>
     obtain ⟨h1, h2⟩ := hs
-    have hb' : (UInt8.ofNat c.toNat).toNat = c.toNat := by
-      simp [UInt8.toNat_ofNat']; omega
-    rw [Ref.Seq.bytes,
-      print_feed _
-        (by
-          simp [UInt8.le_iff_toNat_le, hb']; omega)
-        (by
-          simp [UInt8.lt_iff_toNat_lt, hb']; omega)
-        hg hu]
-    unfold Vt.acceptChar
-    rw [hb', ite_eq_left (show c.toNat.isValidChar from Or.inl (by omega)), Char.ofNat_toNat]
-    exact print_ok hf c h1 h2 (same_refl _)
+    rw [Ref.Seq.bytes, ← utf8_eq_utf8EncodeChar, utf8_feed_any_acc c h1 hg hu]
+    split
+    · exact print_ok hf c h1 h2 (same_refl _)
+    · have hf' : Facts { v with u8acc := 0 } := { hf with }
+      exact print_ok hf' c h1 h2 (same_refl (screenOf v))
   | cr =>
     rw [Ref.Seq.bytes, ctl_feed _ (by decide) (by decide) hg hu]
     refine same_last (by not_print) ?_
@@ -580,6 +574,22 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
   | memLock => exact conf_memLock hg hu
   | memUnlock => exact conf_memUnlock hg hu
   | underlineStyle k => exact conf_underline hf hg hu k hs
+  | sub =>
+    rw [Ref.Seq.bytes, ctl_feed _ (by decide) (by decide) hg hu]
+    refine same_last (by not_print) ?_
+    rw [show v.ctl 0x1A = v.print '\u2426' from by
+        unfold Vt.ctl; rfl]
+    exact print_ok hf _ (by decide) (by decide +kernel) (same_refl _)
+  | format
+    c =>
+    rw [Ref.Seq.bytes, ← utf8_eq_utf8EncodeChar, utf8_feed_any_acc c (format_printable hs) hg hu,
+      ite_eq_right
+        (by
+          have := format_ge hs; omega),
+      print_format hs]
+    refine same_last (by not_print) ?_
+    have hf' : Facts { v with u8acc := 0 } := { hf with }
+    exact printMark_ok hf' c (same_refl (screenOf v))
 
 /-- A terminal whose cells are one column wide, with insert mode off and printable ASCII, if any,
 for REP to repeat, is plain with every sequence. -/
@@ -588,7 +598,10 @@ theorem plain_of_ascii {v : Vt} (s : Ref.Seq)
       (∀ y < v.rowCount, ∀ x < v.colCount, ((v.getRow y).getD x default).width = 1) ∧
         v.getModes.insert = false ∧ ∀ c, v.repeats = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F) :
     Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v s :=
-  ⟨h.1, h.2.1, .inl h.2.2⟩
+  ⟨h.1, h.2.1,
+    .inl fun c hc =>
+      have hb := h.2.2 c hc
+      ⟨⟨hb.1, by omega, by omega⟩, charWidth_low c (by omega)⟩⟩
 
 /-- **`vt_conforms` is no weaker than the claim it restated**: its statement gives the old claim's
 conclusion of every terminal the old claim covered, one whose cells are one column wide, with
@@ -622,31 +635,39 @@ theorem conforms_old
 /-! ## What linger keeps and skips -/
 
 theorem str_run :
-    ∀ (bs : List UInt8) {v : Vt},
-      v.pstate = .str false → v.u8need = 0 → (∀ b ∈ bs, b ≠ 0x1B) → v.feed bs = v
-  | [], v, _, _, _ => rfl
-  | b :: bs, v, hg, hu, hb => by
+    ∀ (bs : List UInt8) {v : Vt} {sos : Bool},
+      v.pstate = .str sos false →
+        v.u8need = 0 → (∀ b ∈ bs, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) → v.feed bs = v
+  | [], v, _, _, _, _ => rfl
+  | b :: bs, v, sos, hg, hu, hb => by
+    have hb1 := hb b (by simp)
     rw [feed_cons, step_of_str b hg, abortUtf8_of_uz b hu]
-    have e : v.stepStr false b = v := by
+    have e : v.stepStr sos false b = v := by
       unfold Vt.stepStr
-      rw [ite_eq_right (by simp), ite_eq_right (by simpa using hb b (by simp))]
+      rw [ite_eq_right (by simp [hb1.2.2.1, hb1.2.2.2]), ite_eq_right (by simp),
+        ite_eq_right (by simpa using hb1.2.1), ite_eq_right (by simp [hb1.1])]
       rw [← hg]
     rw [e, settle_of_ps _ (by simp [hg])]
     exact str_run bs hg hu fun b' hb' => hb b' (by simp [hb'])
 
-theorem str_feed {v : Vt} (intro : List UInt8) (d : List UInt8) (hg : v.pstate = .ground)
-    (hu : v.u8need = 0) (hd : ∀ b ∈ d, b ≠ 0x1B)
-    (hi : v.feed intro = { v with pstate := .str false }) :
+theorem str_feed {v : Vt} {sos : Bool} (intro : List UInt8) (d : List UInt8)
+    (hg : v.pstate = .ground) (hu : v.u8need = 0)
+    (hd : ∀ b ∈ d, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A)
+    (hi : v.feed intro = { v with pstate := .str sos false }) :
     v.feed (intro ++ d ++ [0x1B, 0x5C]) = { v with last := none } := by
-  rw [feed_append, feed_append, hi, str_run d (v := { v with pstate := .str false }) rfl hu hd,
-    feed_cons, feed_cons, feed_nil, step_of_str (v := { v with pstate := .str false }) 0x1B rfl,
-    abortUtf8_of_uz (v := { v with pstate := .str false }) 0x1B hu]
+  rw [feed_append, feed_append, hi, str_run d (v := { v with pstate := .str sos false }) rfl hu hd,
+    feed_cons, feed_cons, feed_nil, step_of_str (v := { v with pstate := .str sos false }) 0x1B rfl,
+    abortUtf8_of_uz (v := { v with pstate := .str sos false }) 0x1B hu]
   unfold Vt.stepStr
-  rw [ite_eq_right (by simp), ite_eq_left (by decide), settle_of_ps _ (by simp)]
-  rw [step_of_str (v := { v with pstate := .str true }) 0x5C rfl,
-    abortUtf8_of_uz (v := { v with pstate := .str true }) 0x5C hu]
+  rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_left (by decide),
+    settle_of_ps _ (by simp)]
+  rw [step_of_str (v := { v with pstate := .str sos true }) 0x5C rfl,
+    abortUtf8_of_uz (v := { v with pstate := .str sos true }) 0x5C hu]
   unfold Vt.stepStr
-  rw [ite_eq_left (by decide), prints_of_ps (v := { v with pstate := .str true }) 0x5C (by simp),
+  rw [ite_eq_right (by decide), ite_eq_left (by simp)]
+  unfold Vt.strEscape
+  rw [show fold (0x5C : UInt8) = 0x5C by decide, ite_eq_right (by decide), ite_eq_left (by decide),
+    prints_of_ps (v := { v with pstate := .str sos true }) 0x5C (by simp),
     settle_false (by rfl) (by exact hu)]
   rw [← hg]
 
@@ -654,7 +675,7 @@ theorem osc_any :
     ∀ (bs : List UInt8) {v : Vt} {acc : Array UInt8},
       v.pstate = .osc acc false →
         v.u8need = 0 →
-        (∀ b ∈ bs, b ≠ 0x07 ∧ b ≠ 0x1B) →
+        (∀ b ∈ bs, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
         ∃ extra, v.feed bs = { v with pstate := .osc (acc ++ extra) false }
   | [], v, acc, hg, _, _ =>
     ⟨#[], by
@@ -666,8 +687,8 @@ theorem osc_any :
       ∃ acc',
         v.stepOsc acc false b = { v with pstate := .osc acc' false } ∧ ∃ ex, acc' = acc ++ ex := by
       unfold Vt.stepOsc
-      rw [ite_eq_right (by simp), ite_eq_right (by simpa using hb1.1),
-        ite_eq_right (by simpa using hb1.2)]
+      rw [ite_eq_right (by simp [hb1.2.2.1, hb1.2.2.2]), ite_eq_right (by simp),
+        ite_eq_right (by simpa using hb1.1), ite_eq_right (by simpa using hb1.2.1)]
       split
       · exact ⟨acc, rfl, #[], by simp⟩
       · exact ⟨acc.push b, rfl, #[b], by simp⟩
@@ -698,18 +719,21 @@ theorem keeps {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
     · rfl
     · rw [feed_cons, esc_step_eq hg hu, feed_cons,
         step_of_esc_quiet (v := { v with pstate := .esc }) 0x50 rfl hu,
-        show Vt.stepEsc { v with pstate := .esc } 0x50 = { v with pstate := .str false } from rfl,
+        show Vt.stepEsc { v with pstate := .esc } 0x50 = { v with pstate := .str false false } from
+          rfl,
         settle_of_ps _ (by simp), feed_cons, feed_nil,
-        step_of_str (v := { v with pstate := .str false }) 0x71 rfl,
-        abortUtf8_of_uz (v := { v with pstate := .str false }) 0x71 hu]
+        step_of_str (v := { v with pstate := .str false false }) 0x71 rfl,
+        abortUtf8_of_uz (v := { v with pstate := .str false false }) 0x71 hu]
       unfold Vt.stepStr
-      rw [ite_eq_right (by simp), ite_eq_right (by decide), settle_of_ps _ (by simp)]
+      rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_right (by decide),
+        ite_eq_right (by decide), settle_of_ps _ (by simp)]
   | apc d =>
     rw [Ref.Kept.bytes, str_feed _ d hg hu hk]
     · rfl
     · rw [feed_cons, esc_step_eq hg hu, feed_cons, feed_nil,
         step_of_esc_quiet (v := { v with pstate := .esc }) 0x5F rfl hu,
-        show Vt.stepEsc { v with pstate := .esc } 0x5F = { v with pstate := .str false } from rfl,
+        show Vt.stepEsc { v with pstate := .esc } 0x5F = { v with pstate := .str false false } from
+          rfl,
         settle_of_ps _ (by simp)]
   | hyperlink p
     u =>
@@ -742,7 +766,7 @@ theorem keeps {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
     rw [he, show ∀ w : Vt, w.feed [0x07] = w.step 0x07 from fun _ => rfl,
       step_of_osc_quiet (v := { v with pstate := .osc _ false }) 0x07 rfl hu]
     unfold Vt.stepOsc
-    rw [ite_eq_right (by simp), ite_eq_left (by decide),
+    rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_left (by decide),
       settle_false (ps_oscFinish _ _)
         (by
           rw [un_oscFinish]; exact hu)]

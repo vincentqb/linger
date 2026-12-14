@@ -1309,15 +1309,14 @@ theorem printShift_off {v : Vt} (hi : v.modes.insert = false) (w : Nat) : v.prin
 theorem printWrap_modes (v : Vt) : v.printWrap.modes = v.modes :=
   congrArg OffScreen.modes (off_printWrap v)
 
-theorem cell_put {v : Vt} (hs : Shape v) (c : Cell) (hc : c.width = 1) (x' j : Nat)
+theorem cell_put_at {v : Vt} (hs : Shape v) (c : Cell) (hc : c.width = 1) (cx x' j : Nat)
     (hj : j < v.rows) :
-    (((v.putCell v.cursor.x v.cursor.y c).mendRow v.cursor.x v.cursor.y).getRow j).getD x' default =
-      if x' = v.cursor.x ∧ j = v.cursor.y ∧ v.cursor.x < v.cols ∧ v.cursor.y < v.rows then c
+    (((v.putCell cx v.cursor.y c).mendRow cx v.cursor.y).getRow j).getD x' default =
+      if x' = cx ∧ j = v.cursor.y ∧ cx < v.cols ∧ v.cursor.y < v.rows then c
       else (v.getRow j).getD x' default := by
   show
-    ((((v.grid.modify v.cursor.y (·.setIfInBounds v.cursor.x c)).modify v.cursor.y
-                (·.mendNear v.cursor.x))).getD
-            j (blankRow v.cols v.pen)).getD
+    ((((v.grid.modify v.cursor.y (·.setIfInBounds cx c)).modify v.cursor.y (·.mendNear cx))).getD j
+            (blankRow v.cols v.pen)).getD
         x' default =
       _
   simp only [getD_modify', Array.size_modify]
@@ -1332,11 +1331,17 @@ theorem cell_put {v : Vt} (hs : Shape v) (c : Cell) (hc : c.width = 1) (x' j : N
           simp; omega),
       show (v.grid.getD v.cursor.y (blankRow v.cols v.pen)) = v.getRow v.cursor.y from rfl,
       mendNear_narrow (narrow_set (hs.narrow _) _ hc), getD_setIfInBounds', hs.rowSize _ hj]
-    by_cases hx : x' = v.cursor.x ∧ v.cursor.x < v.cols
+    by_cases hx : x' = cx ∧ cx < v.cols
     · rw [ite_eq_left hx, ite_eq_left ⟨hx.1, rfl, hx.2, hj⟩]
     · rw [ite_eq_right hx, ite_eq_right (by omega)]
-  · rw [ite_eq_right (fun h => hjy h.1), ite_eq_right (fun h => hjy h.1), ite_eq_right (by omega)];
+  · rw [ite_eq_right (fun h => hjy h.1), ite_eq_right (fun h => hjy h.1), ite_eq_right (by omega)]
     rfl
+
+theorem cell_put {v : Vt} (hs : Shape v) (c : Cell) (hc : c.width = 1) (x' j : Nat)
+    (hj : j < v.rows) :
+    (((v.putCell v.cursor.x v.cursor.y c).mendRow v.cursor.x v.cursor.y).getRow j).getD x' default =
+      if x' = v.cursor.x ∧ j = v.cursor.y ∧ v.cursor.x < v.cols ∧ v.cursor.y < v.rows then c
+      else (v.getRow j).getD x' default := cell_put_at hs c hc v.cursor.x x' j hj
 
 theorem putAdvance_ok {u : Vt} (hs : Shape u) (hx : u.cursor.x < u.cols) (hy : u.cursor.y < u.rows)
     (d c : Char) {R : Ref.Screen} (hR : Ref.Same (screenOf u) R) (hp : R.pending = false) :
@@ -1386,40 +1391,167 @@ theorem putAdvance_ok {u : Vt} (hs : Shape u) (hx : u.cursor.x < u.cols) (hy : u
       ⟨h1, h2, fun j hj x' hx' => hcells j hj x' hx', by rw [h4], h5, hp.symm, h7, h8, h9, h10, h11,
         h12, h13, h14, h15, h16, rfl, h18, h19, h20⟩
 
-theorem printableChar_of (d : Char) (h1 : 0x20 ≤ d.toNat) (h2 : d.toNat ≠ 0x7F) :
-    printableChar d = d := by
-  unfold printableChar
-  rw [ite_eq_right
-      (by
-        simp; omega)]
+/-- On a terminal of narrow cells a mark attaches to the cell before the cursor, or the cursor's
+own with a wrap pending: there is no wide character's shadow to step over. -/
+theorem printMark_narrow {w : Vt} (h : Facts w) (c : Char) :
+    w.printMark c =
+      if
+          (w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1)
+                w.cursor.y).marks.length ≥
+            8 then
+        w
+      else
+        (w.putCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y
+              { w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y with
+                marks :=
+                  (w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1)
+                        w.cursor.y).marks ++
+                    [c] }).mendRow
+          (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y := by
+  have hw :
+    (w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y).width = 1 :=
+    h.narrow _ _
+  unfold Vt.printMark
+  simp only [hw, show (1 == 0) = false from rfl, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
 
-theorem decGraphic_ok (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
-    0x20 ≤ (Ref.decGraphic c).toNat ∧ (Ref.decGraphic c).toNat ≠ 0x7F := by
+/-- **A mark the emulator attaches is the one the reference attaches**, on a terminal of narrow
+cells. -/
+theorem printMark_ok {w : Vt} (h : Facts w) (c : Char) {R : Ref.Screen}
+    (hR : Ref.Same (screenOf w) R) : Ref.Same (screenOf (w.printMark c)) (R.attach c) := by
+  rw [printMark_narrow h c]
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ :=
+    id hR
+  dsimp only at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20
+  unfold Ref.Screen.attach
+  dsimp only
+  have hx :
+    (if R.pending = true then R.x else R.x - 1) =
+      (if w.cursor.pending = true then w.cursor.x else w.cursor.x - 1) := by
+    rw [← h4, ← h6]
+  rw [hx]
+  have hXlt : (if w.cursor.pending = true then w.cursor.x else w.cursor.x - 1) < w.cols := by
+    have := h.curX
+    split <;> omega
+  generalize (if w.cursor.pending = true then w.cursor.x else w.cursor.x - 1) = X at hXlt ⊢
+  have hcell : R.cell X R.y = w.getCell X w.cursor.y := by
+    rw [← h5]; exact (h3 w.cursor.y h.curY X hXlt).symm
+  rw [hcell]
+  by_cases hm : 8 ≤ (w.getCell X w.cursor.y).marks.length
+  · rw [ite_eq_left hm, ite_eq_left hm]; exact hR
+  · rw [ite_eq_right hm, ite_eq_right hm]
+    have hcw :
+      ({ w.getCell X w.cursor.y with marks := (w.getCell X w.cursor.y).marks ++ [c] } :
+            Cell).width =
+        1 :=
+      h.narrow _ _
+    refine
+      ⟨h1, h2, fun j hj x' hx' => ?_, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16,
+        h17, h18, h19, h20⟩
+    show (((w.putCell X w.cursor.y _).mendRow X w.cursor.y).getRow j).getD x' default = _
+    rw [cell_put_at h.shape _ hcw X x' j hj]
+    dsimp only [Ref.Screen.put]
+    by_cases hc : x' = X ∧ j = w.cursor.y
+    · rw [ite_eq_left ⟨hc.1, hc.2, hXlt, h.curY⟩, ite_eq_left ⟨hc.1, by rw [hc.2, h5]⟩]
+    · rw [ite_eq_right (by omega),
+        ite_eq_right
+          (by
+            rw [← h5]; exact hc)]
+      exact h3 j hj x' hx'
+
+theorem printableChar_of (d : Char) (h : Render.Printable d) : printableChar d = d := by
+  unfold printableChar Render.scrub
+  rw [ite_eq_left h]
+
+theorem decGraphic_ok (c : Char) (h : Render.Printable c) :
+    Render.Printable (Ref.decGraphic c) := by
   unfold Ref.decGraphic
   repeat' split
   all_goals
     first
     | decide
     | (subst_vars; decide)
-    | exact ⟨h1, by omega⟩
+    | exact h
 
-theorem printChar_charset (w : Vt) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
+theorem printChar_charset (w : Vt) (c : Char) (hc : Render.Printable c) :
     w.printChar c =
       if (w.shiftOut && w.g1Line) || (!w.shiftOut && w.g0Line) then Ref.decGraphic c else c := by
   unfold Vt.printChar
-  by_cases hc : ((w.shiftOut && w.g1Line) || (!w.shiftOut && w.g0Line)) = true
-  · rw [ite_eq_left hc];
-    exact printableChar_of _ (decGraphic_ok c h1 h2).1 (decGraphic_ok c h1 h2).2
-  · rw [ite_eq_right hc]; exact printableChar_of c h1 (by omega)
+  by_cases hs : ((w.shiftOut && w.g1Line) || (!w.shiftOut && w.g0Line)) = true
+  · rw [ite_eq_left hs]
+    exact printableChar_of _ (decGraphic_ok c hc)
+  · rw [ite_eq_right hs]; exact printableChar_of c hc
 
-theorem printChar_width (w : Vt) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
+/-- A printable character of one column takes one in either character set. -/
+theorem printChar_width (w : Vt) (c : Char) (hc : Render.Printable c) (hw : Ref.width c = 1) :
     charWidth (w.printChar c) = 1 := by
-  rw [printChar_charset w c h1 h2]
+  rw [printChar_charset w c hc]
   split
-  · rw [charWidth_decGraphic]; exact charWidth_low c (by omega)
-  · exact charWidth_low c (by omega)
+  · rw [charWidth_decGraphic]; exact hw
+  · exact hw
 
-theorem print_ok {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F)
+/-- Whether a character lies in the intervals of a table is kept by a table whose intervals hold
+each of its. -/
+theorem inRanges_mono {t u : List (Nat × Nat)} (htu : ∀ p ∈ t, ∃ q ∈ u, q.1 ≤ p.1 ∧ p.2 ≤ q.2)
+    {n : Nat} (h : Ref.inRanges t n = true) : Ref.inRanges u n = true := by
+  unfold Ref.inRanges at h ⊢
+  rw [List.any_eq_true] at h ⊢
+  obtain ⟨p, hp, hn⟩ := h
+  obtain ⟨q, hq, h1, h2⟩ := htu p hp
+  refine ⟨q, hq, ?_⟩
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hn ⊢
+  omega
+
+/-- A format character lies above U+0890. -/
+theorem format_ge {c : Char} (h : Ref.Format c) : 0x890 ≤ c.toNat := by
+  unfold Ref.Format Ref.inRanges at h
+  rw [List.any_eq_true] at h
+  obtain ⟨p, hp, hc⟩ := h
+  have hlo : ∀ q ∈ Ref.formatting, 0x890 ≤ q.1 := by decide
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+  have := hlo p hp
+  omega
+
+/-- A format character is printable. -/
+theorem format_printable {c : Char} (h : Ref.Format c) : Render.Printable c := by
+  have := format_ge h
+  exact ⟨by omega, by omega, by omega⟩
+
+/-- A format character takes no column. -/
+theorem format_width {c : Char} (h : Ref.Format c) : Ref.width c = 0 := by
+  have hge := format_ge h
+  have hz : Ref.inRanges Ref.zeroWidth c.toNat = true := inRanges_mono (by decide +kernel) h
+  unfold Ref.width
+  rw [ite_eq_right (by omega), ite_eq_left hz]
+
+/-- DEC Special Graphics draws only ASCII anew. -/
+theorem decGraphic_high (c : Char) (h : 0x7F ≤ c.toNat) : Ref.decGraphic c = c := by
+  unfold Ref.decGraphic
+  repeat' split
+  all_goals
+    first
+    | rfl
+    | (subst_vars; revert h; decide)
+
+/-- A character above ASCII is drawn as itself in either character set. -/
+theorem printChar_high (w : Vt) (c : Char) (hc : Render.Printable c) (h : 0x7F ≤ c.toNat) :
+    w.printChar c = c := by
+  rw [printChar_charset w c hc, decGraphic_high c h]
+  split <;> rfl
+
+/-- A format character marks the cell before the cursor and leaves REP nothing to repeat. -/
+theorem print_format {u : Vt} {c : Char} (h : Ref.Format c) :
+    u.print c = { u.printMark c with last := none } := by
+  have hp := format_printable h
+  unfold Vt.print
+  dsimp only
+  rw [printChar_high u c hp
+      (by
+        have := format_ge h; omega),
+    show charWidth c = 0 from format_width h]
+  rw [ite_eq_left (by rfl), ite_eq_left (show isFormatter c.toNat = true from h)]
+
+theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw : Ref.width c = 1)
     {R : Ref.Screen} (hR : Ref.Same (screenOf w) R) :
     Ref.Same (screenOf (w.print c)) (R.print c) := by
   obtain ⟨-, -, -, -, -, e6, -, e8, -, -, -, -, -, -, -, -, -, e18, e19, e20⟩ := id hR
@@ -1429,12 +1561,12 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 :
   replace e19 : w.g1Line = R.g1 := e19
   replace e20 : w.shiftOut = R.so := e20
   have hd : w.printChar c = if (R.so && R.g1) || (!R.so && R.g0) then Ref.decGraphic c else c := by
-    rw [printChar_charset w c h1 h2, e18, e19, e20]
+    rw [printChar_charset w c hc, e18, e19, e20]
   unfold Vt.print
   dsimp only
-  rw [printChar_width w c h1 h2]
+  rw [printChar_width w c hc hw]
   simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
-  rw [printableChar_of c h1 (by omega), printWideWrap_one,
+  rw [printableChar_of c hc, printWideWrap_one,
     printShift_off (v := w.printWrap)
       (by
         rw [printWrap_modes]; exact h.insertOff)]
@@ -1468,8 +1600,8 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 :
       putAdvance_ok (h.shape.cursor { w.cursor with pending := false }) h.curX h.curY _ c
         (same_pending hR false) rfl
 
-theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
-    Facts (w.print c) := by
+theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c)
+    (hw : Ref.width c = 1) : Facts (w.print c) := by
   have hu : Facts w.printWrap := by
     unfold Vt.printWrap
     split
@@ -1477,9 +1609,9 @@ theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h
     · exact h.clearPending
   unfold Vt.print
   dsimp only
-  rw [printChar_width w c h1 h2]
+  rw [printChar_width w c hc hw]
   simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
-  rw [printableChar_of c h1 (by omega), printWideWrap_one,
+  rw [printableChar_of c hc, printWideWrap_one,
     printShift_off (v := w.printWrap)
       (by
         rw [printWrap_modes]; exact h.insertOff)]
@@ -1491,7 +1623,7 @@ theorem repeat_succ {α : Type} (f : α → α) (n : Nat) (a : α) :
     Nat.repeat f (n + 1) a = f (Nat.repeat f n a) := rfl
 
 /-- Printing a character again and again, as REP does. -/
-theorem repeat_ok {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F)
+theorem repeat_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw : Ref.width c = 1)
     {R : Ref.Screen} (hR : Ref.Same (screenOf w) R) (k : Nat) :
     Facts (Nat.repeat (fun t : Vt => t.print c) k w) ∧
       Ref.Same (screenOf (Nat.repeat (fun t : Vt => t.print c) k w))
@@ -1501,7 +1633,7 @@ theorem repeat_ok {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 
   | succ k ih =>
     obtain ⟨hf, hs⟩ := ih
     rw [repeat_succ, repeat_succ]
-    exact ⟨hf.print c h1 h2, print_ok hf c h1 h2 hs⟩
+    exact ⟨hf.print c hc hw, print_ok hf c hc hw hs⟩
 
 theorem act_rep_none (s : Ref.Screen) (n : Nat) (h : s.last = none) :
     Ref.Seq.act s (.rep n) = s := by simp only [Ref.Seq.act, h]
@@ -1511,9 +1643,9 @@ theorem act_rep_some (s : Ref.Screen) (n : Nat) (c : Char) (h : s.last = some c)
       Nat.repeat (fun t : Ref.Screen => t.print c) (min (Ref.count n) (s.cols * s.rows)) s := by
   simp only [Ref.Seq.act, h]
 
-theorem rep_ok {w : Vt} (h : Facts w) (hl : ∀ c, w.last = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F)
-    (n : Nat) (t : CsiState) (hi : t.ignore = false) (hp : t.priv = 0)
-    (ha : ∀ d, t.arg 0 d = if n = 0 then d else n) :
+theorem rep_ok {w : Vt} (h : Facts w)
+    (hl : ∀ c, w.last = some c → Render.Printable c ∧ Ref.width c = 1) (n : Nat) (t : CsiState)
+    (hi : t.ignore = false) (hp : t.priv = 0) (ha : ∀ d, t.arg 0 d = if n = 0 then d else n) :
     Ref.Same (screenOf (Vt.csiDispatch w t 0x62)) (Ref.Seq.act (screenOf w) (.rep n)) := by
   have hd :
     Vt.csiDispatch w t 0x62 =

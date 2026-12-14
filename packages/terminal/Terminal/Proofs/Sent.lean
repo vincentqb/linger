@@ -28,13 +28,15 @@ request's reply (`Stream.Token.reply`), read from the terminal once the request 
 the mediator the shell's marks the stream's OSCs are (`Stream.Token.mark`), as `stream_heard` states
 them; its clients see what `Stream.visible` says, every token but the requests the terminal owns
 (`Stream.Token.owned`), in order, with each REP the terminal acts on seen as the character it
-repeats and a REP of one fewer (`rep_sent`), when the stream is fed between sequences
-(`stream_shown`) or holds no REP (`stream_free`); `stream_sent` states all three. Off a boundary the
-terminal may not act on a REP at all: `ESC [` leaves a parser inside an OSC or a string there
-(`esc_open`). Output that asks to erase no history, fed between control sequences and characters,
-tells that it added rows to the history exactly when the history grew, as long as the history stays
-below its cap (`feed_lines`), and, at the cap too, exactly when it pushed rows onto the history, the
-rows it pushes onto the history of every terminal alike (`feed_pushes`). -/
+repeats and a REP of one fewer (`rep_sent`), SUB as CAN and `␦` (`control_sent`) and a token
+written with a raised byte as the terminal reads it (`feed_raised`), when the stream is fed between
+sequences (`stream_shown`) or holds no REP (`stream_free`); `stream_sent` states all three. Off a
+boundary a REP may repeat another character: an ESC that cuts a character short draws U+FFFD,
+which the REP after it repeats. Output that asks to erase no history, fed between control
+sequences and characters, tells that it added rows to the history exactly when the history grew,
+as long as the history stays below its cap (`feed_lines`), and, at the cap too, exactly when it
+pushed rows onto the history, the rows it pushes onto the history of every terminal alike
+(`feed_pushes`). -/
 
 namespace Terminal.Mediation
 
@@ -67,6 +69,17 @@ theorem sent_one (v : Vt) (s : Scan) (b : UInt8) :
       (feed v s [b]).replies = (s.advance v (v.step b) b).replies ∧
       (feed v s [b]).marks = (s.mark b).toList := by
   simp [feed, advance_scan]
+
+/-- The scanner completes no mark outside an OSC and a C1 byte it holds. -/
+theorem mark_none {s : Scan} (b : UInt8) (h1 : ∀ rev e, s ≠ .osc rev e)
+    (h2 : ∀ inner, s ≠ .c1 inner) : s.mark b = none := by
+  unfold Scan.mark
+  split
+  · rfl
+  · split
+    · next rev e => exact absurd rfl (h1 rev e)
+    · next inner => exact absurd rfl (h2 inner)
+    · rfl
 
 /-! ## Control sequences -/
 
@@ -152,21 +165,22 @@ theorem csi_fill :
   | [], _, _, _, _ => ⟨by simp [feed], rfl, rfl, rfl⟩
   | b :: bs, v, rev, hb, hcap => by
     obtain ⟨h1, h2⟩ := hb b (by simp)
-    have hne : b ≠ ESC := by
-      intro h; rw [h] at h1; exact absurd h1 (by decide)
-    have hnf : (decide (0x40 ≤ b) && decide (b ≤ 0x7E)) = false := by
-      have hlt : ¬(0x40 ≤ b) := by
-        intro h
-        have := UInt8.le_iff_toNat_le.mp h
-        have := UInt8.le_iff_toNat_le.mp h2
-        simp at *; omega
-      simp [hlt]
+    have hne : ¬(b == ESC) = true := by
+      simp only [beq_iff_eq]; rintro rfl; exact absurd h1 (by decide)
+    have hnf : ¬((0x40 ≤ b && b ≤ 0x7E) = true) := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq]
+      intro h
+      exact absurd (UInt8.le_trans h.1 h2) (by decide)
     have hlt : rev.length < csiCap := by
       simp only [List.length_cons] at hcap; omega
     have hstep : (Scan.csi rev).step (v.step b) b = { scan := .csi (b :: rev) } := by
-      simp [Scan.step, hne, hnf, hlt]
-    have h62 : b ≠ 0x62 := by
-      intro h; rw [h] at h2; exact absurd h2 (by decide)
+      rw [step_of_plain (s := .csi rev) (v.step b) (fun _ h => Scan.noConfusion h) h1 h2]
+      unfold Scan.stepLow
+      dsimp only
+      rw [ite_eq_right hne, ite_eq_right hnf, ite_eq_left hlt]
+    have h62 : fold b ≠ 0x62 := by
+      rw [fold_of_le_7e (UInt8.le_trans h2 (by decide))]
+      rintro rfl; exact absurd h2 (by decide)
     have hadv : (Scan.csi rev).advance v (v.step b) b = { scan := .csi (b :: rev) } :=
       (advance_of_ne_rep _ _ _ h62).trans hstep
     obtain ⟨r1, r2, r3, r4⟩ :=
@@ -189,7 +203,8 @@ theorem csi_fill :
           []
       rw [hadv, r3]
       rfl
-    · rw [marks_feed_cons, hstep]
+    · rw [marks_feed_cons, hstep,
+        mark_none (s := .csi rev) b (fun _ _ h => Scan.noConfusion h) fun _ h => Scan.noConfusion h]
       exact r4
 
 /-! ## What the scanner releases of a control sequence -/
@@ -199,7 +214,7 @@ theorem advance_of_release_none (s : Scan) {u : Vt} (v : Vt) {b : UInt8}
     (h : repRelease u b = none) : s.advance u v b = s.step v b := by
   unfold Scan.advance
   rw [h]
-  cases s <;> rfl
+  cases s.resumed b <;> rfl
 
 /-- …and where it releases one, it ends the control sequence it held, after the controls the
 sequence held. -/
@@ -209,13 +224,21 @@ theorem advance_release (rev : Bytes) {u : Vt} (v : Vt) {b : UInt8} {out : Bytes
       { scan := .ground,
         visible := rev.reverse.filter (fun x => x < 0x20 && x != ESC) ++ out } := by
   unfold Scan.advance
-  simp only [h]
+  rw [h]
+  rfl
 
-/-- No REP is released from a collector whose closed parameters REP's final byte does not take. -/
+/-- A terminal within a control sequence resumes as it is, -/
+theorem resume_csi {u : Vt} {s : CsiState} (hs : u.pstate = .csi s) (b : UInt8) :
+    u.resume b = u := resume_of_ps b
+    (by
+      rw [hs]; exact fun _ h => nomatch h)
+
+/-- …so no REP is released from a collector whose closed parameters REP's final byte does not
+take. -/
 theorem repRelease_csi {u : Vt} {s : CsiState} (hs : u.pstate = .csi s)
     (ht : s.close.takes 0x62 = false) : repRelease u 0x62 = none := by
   unfold repRelease
-  rw [hs]
+  rw [resume_csi hs, hs]
   simp [ht]
 
 /-- `ESC [` and a body of parameters and markers hold no control the scanner releases with REP. -/
@@ -252,7 +275,7 @@ theorem csi_last (v : Vt) (body : Bytes) (f : UInt8) (hbody : Body body)
     (feed v .ground [ESC, 0x5B]).scan = .csi [0x5B, ESC] ∧
       (feed v .ground [ESC, 0x5B]).visible = [] ∧
       (feed v .ground [ESC, 0x5B]).replies = [] ∧ (feed v .ground [ESC, 0x5B]).marks = [] := by
-    simp [feed, advance_of_ne, Scan.step, Scan.mark, ESC]
+    simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, escStep, Scan.mark, fold, ESC]
   rw [o.1] at b1 b2 b3 b4
   obtain ⟨c1, c2, c3, c4⟩ := csi_fill body (feed v .ground [ESC, 0x5B]).vt [0x5B, ESC] hbody hcap
   rw [b4, c1] at a1 a2 a3
@@ -271,7 +294,9 @@ theorem csi_last (v : Vt) (body : Bytes) (f : UInt8) (hbody : Body body)
     rfl
   · rw [a2, e3]
     rfl
-  · rw [a3, e4]
+  · rw [a3, e4,
+      mark_none (s := .csi (body.reverse ++ [0x5B, ESC])) f (fun _ _ h => Scan.noConfusion h)
+        fun _ h => Scan.noConfusion h]
     rfl
 
 /-- A whole control sequence, `ESC [`, a body of parameters and markers and a final byte the
@@ -293,173 +318,36 @@ theorem csi_complete (v : Vt) (body : Bytes) (f : UInt8) (hbody : Body body)
     (Scan.csi (body.reverse ++ [0x5B, ESC])).step (v.feed ([ESC, 0x5B] ++ body ++ [f])) f =
       complete (classifyCsi (v.feed ([ESC, 0x5B] ++ body ++ [f])) ([ESC, 0x5B] ++ body ++ [f]))
         ([ESC, 0x5B] ++ body ++ [f]) := by
-    simp [Scan.step, hf, hfinal, ESC]
+    obtain ⟨h1, h2⟩ : 0x40 ≤ f ∧ f ≤ 0x7E := by simpa using hfinal
+    have hne : ¬(f == ESC) = true := by simpa using hf
+    rw [step_of_plain (s := .csi _) _ (fun _ h => Scan.noConfusion h) h1 h2]
+    unfold Scan.stepLow
+    dsimp only
+    rw [ite_eq_right hne, ite_eq_left hfinal]
+    simp
   rw [advance_of_release_none _ _ hr, hstep] at k1 k2
   exact ⟨k1, k2, k3⟩
 
 /-! ## `ESC [` from any terminal
 
-Fed from any terminal, `ESC [` opens a fresh collector with no character pending, or leaves the
-parser inside the OSC or the DCS, SOS, PM or APC string it was in (`esc_open`), where a sequence's
-body keeps it (`feed_inside`): no REP is released from there (`repRelease_off`), nor from a
-collector a private marker opened (`marked_release`). -/
-
-/-- No REP is released from a terminal outside a control sequence. -/
-theorem repRelease_off {u : Vt} (b : UInt8) (h : ∀ s, u.pstate ≠ .csi s) :
-    repRelease u b = none := by
-  unfold repRelease
-  split
-  · rename_i s hs
-    exact absurd hs (h s)
-  · rfl
-
-/-- The parser inside an OSC or a DCS, SOS, PM or APC string, after a byte other than ESC. -/
-def InString (p : PState) : Prop := (∃ acc, p = .osc acc false) ∨ p = .str false
-
-/-- A parser inside a string is outside every control sequence. -/
-theorem InString.ne_csi {p : PState} (h : InString p) (s : CsiState) : p ≠ .csi s := by
-  rcases h with ⟨acc, rfl⟩ | rfl <;> exact fun h => nomatch h
-
-/-- ESC leaves no character pending. -/
-theorem abortUtf8_esc (v : Vt) : (v.abortUtf8 ESC).u8need = 0 := by
-  unfold Vt.abortUtf8
-  split
-  · rfl
-  · rename_i h
-    simp [ESC] at h
-    omega
-
-/-- From any terminal, ESC leaves no character pending, and the parser after an ESC: at the start
-of a sequence, or inside the OSC or string it was in. -/
-theorem step_esc (v : Vt) :
-    (v.step ESC).u8need = 0 ∧
-      ((v.step ESC).pstate = .esc ∨
-        (∃ acc, (v.step ESC).pstate = .osc acc true) ∨ (v.step ESC).pstate = .str true) := by
-  have hu := abortUtf8_esc v
-  cases h : v.pstate with
-  | ground =>
-    rw [step_of_ground ESC h]
-    show
-      ((v.abortUtf8 ESC).stepGround ESC).u8need = 0 ∧
-        (((v.abortUtf8 ESC).stepGround ESC).pstate = .esc ∨ _)
-    unfold Vt.stepGround
-    rw [ite_eq_left (by decide)]
-    exact ⟨hu, Or.inl rfl⟩
-  | esc =>
-    rw [step_of_esc ESC h]
-    show
-      ((v.abortUtf8 ESC).stepEsc ESC).u8need = 0 ∧
-        (((v.abortUtf8 ESC).stepEsc ESC).pstate = .esc ∨ _)
-    have he : (v.abortUtf8 ESC).stepEsc ESC = v.abortUtf8 ESC := rfl
-    rw [he, ps_abortUtf8, h]
-    exact ⟨hu, Or.inl rfl⟩
-  | escInter i =>
-    rw [step_of_escInter ESC h]
-    show
-      ((v.abortUtf8 ESC).stepEscInter i ESC).u8need = 0 ∧
-        (((v.abortUtf8 ESC).stepEscInter i ESC).pstate = .esc ∨ _)
-    refine ⟨(un_stepEscInter _ _ _).trans hu, Or.inl ?_⟩
-    unfold Vt.stepEscInter
-    rw [ite_eq_right (by decide), ite_eq_left (by decide)]
-  | csi s =>
-    rw [step_of_csi ESC h]
-    show
-      ((v.abortUtf8 ESC).stepCsi s ESC).u8need = 0 ∧
-        (((v.abortUtf8 ESC).stepCsi s ESC).pstate = .esc ∨ _)
-    refine ⟨(un_stepCsi _ _ _).trans hu, Or.inl ?_⟩
-    unfold Vt.stepCsi
-    simp [ESC]
-  | osc acc e =>
-    rw [step_of_osc ESC h]
-    show
-      ((v.abortUtf8 ESC).stepOsc acc e ESC).u8need = 0 ∧
-        (((v.abortUtf8 ESC).stepOsc acc e ESC).pstate = .esc ∨ _)
-    refine ⟨(un_stepOsc _ _ _ _).trans hu, Or.inr (Or.inl ⟨acc, ?_⟩)⟩
-    unfold Vt.stepOsc
-    simp [ESC]
-  | str e =>
-    rw [step_of_str ESC h]
-    show
-      ((v.abortUtf8 ESC).stepStr e ESC).u8need = 0 ∧
-        (((v.abortUtf8 ESC).stepStr e ESC).pstate = .esc ∨ _)
-    refine ⟨(un_stepStr _ _ _).trans hu, Or.inr (Or.inr ?_)⟩
-    unfold Vt.stepStr
-    simp [ESC]
-
-/-- **From any terminal, `ESC [` opens a fresh collector** with no character pending, or leaves
-the parser inside the OSC or string it was in. -/
-theorem esc_open (v : Vt) :
-    (v.feed [ESC, 0x5B]).u8need = 0 ∧
-      ((v.feed [ESC, 0x5B]).pstate = .csi {} ∨ InString (v.feed [ESC, 0x5B]).pstate) := by
-  rw [feed_cons, feed_cons, feed_nil]
-  obtain ⟨hu, he | ⟨acc, he⟩ | he⟩ := step_esc v
-  · rw [step_of_esc 0x5B he, abortUtf8_of_uz 0x5B hu]
-    exact ⟨hu, Or.inl rfl⟩
-  · rw [step_of_osc 0x5B he, abortUtf8_of_uz 0x5B hu]
-    show
-      ((v.step ESC).stepOsc acc true 0x5B).u8need = 0 ∧
-        (_ ∨ InString ((v.step ESC).stepOsc acc true 0x5B).pstate)
-    refine ⟨(un_stepOsc _ _ _ _).trans hu, Or.inr (Or.inl ?_)⟩
-    unfold Vt.stepOsc
-    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide)]
-    split
-    · exact ⟨acc, rfl⟩
-    · exact ⟨acc.push 0x5B, rfl⟩
-  · rw [step_of_str 0x5B he, abortUtf8_of_uz 0x5B hu]
-    show
-      ((v.step ESC).stepStr true 0x5B).u8need = 0 ∧
-        (_ ∨ InString ((v.step ESC).stepStr true 0x5B).pstate)
-    refine ⟨(un_stepStr _ _ _).trans hu, Or.inr (Or.inr ?_)⟩
-    unfold Vt.stepStr
-    rw [ite_eq_right (by decide), ite_eq_right (by decide)]
-
-/-- Inside a string, a byte other than ESC and BEL keeps the parser there, -/
-theorem step_inside {v : Vt} (hv : InString v.pstate) {b : UInt8} (h1 : b ≠ ESC) (h7 : b ≠ BEL) :
-    InString (v.step b).pstate := by
-  rcases hv with ⟨acc, hp⟩ | hp
-  · rw [step_of_osc b hp]
-    show InString ((v.abortUtf8 b).stepOsc acc false b).pstate
-    left
-    unfold Vt.stepOsc
-    rw [ite_eq_right (by simp), ite_eq_right (by simpa [BEL] using h7),
-      ite_eq_right (by simpa [ESC] using h1)]
-    split
-    · exact ⟨acc, rfl⟩
-    · exact ⟨acc.push b, rfl⟩
-  · rw [step_of_str b hp]
-    show InString ((v.abortUtf8 b).stepStr false b).pstate
-    right
-    unfold Vt.stepStr
-    rw [ite_eq_right (by simp), ite_eq_right (by simpa [ESC] using h1)]
-
-/-- …and so do bytes none of which is ESC or BEL. -/
-theorem feed_inside :
-    ∀ (bs : Bytes) {v : Vt},
-      InString v.pstate → (∀ b ∈ bs, b ≠ ESC ∧ b ≠ BEL) → InString (v.feed bs).pstate
-  | [], _, hv, _ => hv
-  | b :: bs, v, hv, hb => by
-    rw [feed_cons]
-    exact
-      feed_inside bs (step_inside hv (hb b (by simp)).1 (hb b (by simp)).2) fun c hc =>
-        hb c (by simp [hc])
+Fed from any terminal, `ESC [` opens a fresh collector with no character pending
+(`Conform.esc_open_csi`): an OSC or a string the terminal was in ends at the ESC, and no REP is
+released from a collector a private marker opened (`marked_release`). -/
 
 /-- **No REP is released at a marked sequence's `b`**, from any terminal: `ESC [`, a private
-marker and parameters leave the parser in a collector the marker opened, which takes no `b`, or
-inside a string. -/
+marker and parameters leave the parser in a collector the marker opened, which takes no `b`. -/
 theorem marked_release (v : Vt) {k : UInt8} (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3F) (ps : List Nat) :
     repRelease (v.feed ([ESC, 0x5B] ++ ((some k).toList ++ Ref.params ps))) 0x62 = none := by
   rw [Vt.feed_append]
-  obtain ⟨hu, hc | hin⟩ := esc_open v
-  · rw [Marked.feed_body _ hc hu (Marked.body_marked hk1 hk2 ps)]
-    refine repRelease_csi rfl (Marked.takes_unimplemented ?_ hk1 ?_)
-    · rw [close_priv]
-      show ((Ref.params ps).foldl Marked.bodyStep (Marked.bodyStep {} k)).priv = k
-      rw [Marked.foldl_priv _ (Marked.params_bytes ps), Marked.bodyStep_marker _ hk1,
-        CsiState.mark_fresh]
-    · rintro ⟨-, h | h | h | h⟩ <;> exact absurd h (by decide)
-  · refine repRelease_off 0x62 (InString.ne_csi (feed_inside _ hin fun b hb => ?_))
-    have h := UInt8.le_iff_toNat_le.mp (Marked.body_marked hk1 hk2 ps b hb).1
-    refine ⟨fun e => ?_, fun e => ?_⟩ <;> (rw [e] at h; simp [ESC, BEL] at h)
+  obtain ⟨hu, hc⟩ := Conform.esc_open_csi v
+  rw [show v.feed [ESC, 0x5B] = (v.step 0x1B).step 0x5B from rfl,
+    Marked.feed_body _ hc hu (Marked.body_marked hk1 hk2 ps)]
+  refine repRelease_csi rfl (Marked.takes_unimplemented ?_ hk1 ?_)
+  · rw [close_priv]
+    show ((Ref.params ps).foldl Marked.bodyStep (Marked.bodyStep {} k)).priv = k
+    rw [Marked.foldl_priv _ (Marked.params_bytes ps), Marked.bodyStep_marker _ hk1,
+      CsiState.mark_fresh]
+  · rintro ⟨-, h | h | h | h⟩ <;> exact absurd h (by decide)
 
 /-- A control sequence other than REP, fed from any terminal, sends its bytes unless the terminal
 owns it, its reply, from the terminal after it, and no mark. -/
@@ -494,7 +382,10 @@ theorem csi_sent (v : Vt) (m : Option UInt8) (ps : List Nat) (f : UInt8)
       | some k =>
         obtain ⟨hk1, hk2⟩ := hm k (by simp)
         exact marked_release v hk1 hk2 ps
-    · exact repRelease_none h62
+    · exact
+        repRelease_none
+          (by
+            rw [fold_of_le_7e h2]; exact h62)
   obtain ⟨k1, k2, k3⟩ := csi_complete v _ f hbody hcap hf.1 hf.2 hr
   rw [← hbytes] at k1 k2 k3
   obtain ⟨c1, c2⟩ := classifyCsi_sent (v.feed (Stream.Token.csi m ps f).bytes) _
@@ -621,10 +512,12 @@ theorem rep_sent {v : Vt} (hb : v.atBoundary = true) (ps : List Nat)
   have hrel :
     repRelease (v.feed ([ESC, 0x5B] ++ Ref.params ps)) 0x62 =
       some (repSeen v.last (Ref.count (ps.headD 0)) (v.colCount * v.rowCount)) := by
-    rw [hs]
+    have hps : (v.feed ([ESC, 0x5B] ++ Ref.params ps)).pstate = .csi s := by rw [hs]
     unfold repRelease
+    rw [resume_csi hps, hs]
     dsimp only
-    rw [ite_eq_left (by simp [hi, hig, htk]), harg]
+    rw [fold_of_le_7e (show (0x62 : UInt8) ≤ 0x7E by decide), ite_eq_left (by simp [hi, hig, htk]),
+      harg]
     cases v.last with
     | none => rfl
     | some c =>
@@ -676,11 +569,11 @@ theorem osc_fill (v : Vt) (rev payload : Bytes) (h : Plain payload)
   induction payload generalizing v rev with
   | nil => exact ⟨rfl, rfl, rfl⟩
   | cons b bs ih =>
-    obtain ⟨hbel, hesc⟩ := h b List.mem_cons_self
+    obtain ⟨hbel, hesc, hcan, hsub⟩ := h b List.mem_cons_self
     simp only [List.length_cons] at fits
     have hfit : rev.length < oscCap := by omega
     have hstep : (Scan.osc rev false).step (v.step b) b = { scan := .osc (b :: rev) false } := by
-      simp [Scan.step, hbel, hfit, hesc]
+      simp [Scan.step, Scan.folds, Scan.stepLow, hbel, hfit, hesc, hcan, hsub]
     have hrest :=
       ih (v.step b) (b :: rev) (plain_tail h)
         (by
@@ -858,7 +751,7 @@ theorem append_term_eq {p q term term' : Bytes} (hp : Plain p) (hq : Plain q)
       have hc := hq c List.mem_cons_self
       rcases ht with rfl | rfl
       · simp at h; exact hc.1 h.1.symm
-      · simp at h; exact hc.2 h.1.symm
+      · simp at h; exact hc.2.1 h.1.symm
   | cons a p ih =>
     cases q with
     | nil =>
@@ -866,7 +759,7 @@ theorem append_term_eq {p q term term' : Bytes} (hp : Plain p) (hq : Plain q)
       have ha := hp a List.mem_cons_self
       rcases ht' with rfl | rfl
       · simp at h; exact ha.1 h.1
-      · simp at h; exact ha.2 h.1
+      · simp at h; exact ha.2.1 h.1
     | cons c q =>
       simp only [List.cons_append, List.cons.injEq] at h
       obtain ⟨rfl, h⟩ := h
@@ -992,7 +885,7 @@ theorem osc_sent (v : Vt) (pl : Bytes) (st : Bool) (ht : (Stream.Token.osc pl st
   have o :
     (feed v .ground [ESC, 0x5D]).scan = .osc [0x5D, ESC] false ∧
       (feed v .ground [ESC, 0x5D]).visible = [] ∧ (feed v .ground [ESC, 0x5D]).replies = [] := by
-    simp [feed, advance_of_ne, Scan.step, ESC]
+    simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, escStep, fold, ESC]
   rw [o.1] at b1 b2 b4
   obtain ⟨c1, c2, c3⟩ :=
     osc_fill (feed v .ground [ESC, 0x5D]).vt [0x5D, ESC] pl hplain
@@ -1014,8 +907,8 @@ theorem osc_sent (v : Vt) (pl : Bytes) (st : Bool) (ht : (Stream.Token.osc pl st
         (complete (classifyOsc ([ESC, 0x5D] ++ pl ++ (if st = true then [ESC, STFinal] else [BEL])))
             ([ESC, 0x5D] ++ pl ++ (if st = true then [ESC, STFinal] else [BEL]))).replies := by
     cases st
-    · simp [feed, advance_of_ne, Scan.step, ESC, BEL]
-    · simp [feed, advance_of_ne, Scan.step, ESC, BEL, STFinal, hfit]
+    · simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, BEL]
+    · simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, fold, ESC, BEL, STFinal, hfit]
   obtain ⟨s1, s2⟩ := classifyOsc_sent pl _ hplain hterm
   refine ⟨?_, ?_, ?_⟩
   · rw [a1, key.1, s1]
@@ -1027,54 +920,46 @@ theorem osc_sent (v : Vt) (pl : Bytes) (st : Bool) (ht : (Stream.Token.osc pl st
 
 /-! ## Strings -/
 
-theorem noEsc_free : ∀ bs : Bytes, (∀ b ∈ bs, b ≠ ESC) → StFree false bs ∧ escAfter false bs = false
-  | [], _ => ⟨trivial, rfl⟩
-  | b :: bs, h => by
-    have hb : (b == ESC) = false := by simpa using h b List.mem_cons_self
-    obtain ⟨f1, f2⟩ := noEsc_free bs (fun c hc => h c (List.mem_cons_of_mem b hc))
-    refine ⟨⟨by simp, ?_⟩, ?_⟩
-    · rw [hb]; exact f1
-    · simp only [escAfter, hb]; exact f2
-
-/-- A passthrough string body completes no mark. -/
-theorem strPass_free_marks (v : Vt) (escSeen : Bool) (body : Bytes) (h : StFree escSeen body) :
-    (feed v (.strPass escSeen) body).marks = [] := by
-  induction body generalizing v escSeen with
+/-- A passed string's body completes no mark. -/
+theorem strPass_free_marks (v : Vt) (sos rang : Bool) (body : Bytes) (h : StrBody body) :
+    (feed v (.strPass sos false rang) body).marks = [] := by
+  induction body generalizing v with
   | nil => rfl
-  | cons b bs ih =>
-    simp only [StFree] at h
-    obtain ⟨ht, hrest⟩ := h
-    rw [marks_feed_cons]
-    simp [Scan.mark, Scan.step, ht, ih (v.step b) (b == ESC) hrest]
+  | cons b bs
+    ih =>
+    rw [marks_feed_cons, step_strPass_body (v.step b) sos rang (h b List.mem_cons_self),
+      mark_none (s := .strPass sos false rang) b (fun _ _ h => Scan.noConfusion h) fun _ h =>
+        Scan.noConfusion h]
+    exact ih (v := v.step b) fun c hc => h c (List.mem_cons_of_mem b hc)
 
-/-- A passthrough string body and its ST complete no mark. -/
-theorem strPass_st_marks (v : Vt) (escSeen : Bool) (body : Bytes) (h : StFree escSeen body) :
-    (feed v (.strPass escSeen) (body ++ [ESC, STFinal])).marks = [] := by
-  have hf := feed_strPass_free v escSeen body h
+/-- A passed string's body and its ST complete no mark. -/
+theorem strPass_st_marks (v : Vt) (sos : Bool) (body : Bytes) (h : StrBody body) :
+    (feed v (.strPass sos false false) (body ++ [ESC, STFinal])).marks = [] := by
+  have hf := feed_strPass_free v sos false body h
   simp only at hf
-  rw [feed_append_marks, strPass_free_marks v escSeen body h, hf.1]
-  simp [feed, advance_of_ne, Scan.step, Scan.mark, ESC, STFinal]
+  rw [feed_append_marks, strPass_free_marks v sos false body h, hf.1]
+  simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, Scan.mark, ESC, STFinal]
 
-/-- A string's data and ST, from a passthrough state, are released as they are. -/
-theorem pass_rest (v : Vt) (d : Bytes) (hd : ∀ b ∈ d, b ≠ ESC) :
-    (feed v (.strPass false) (d ++ [ESC, STFinal])).visible = d ++ [ESC, STFinal] ∧
-      (feed v (.strPass false) (d ++ [ESC, STFinal])).replies = [] ∧
-      (feed v (.strPass false) (d ++ [ESC, STFinal])).marks = [] := by
-  have := feed_strPass_st v false d (noEsc_free d hd).1
+/-- A string's data and ST, from a passed string, are released as they are. -/
+theorem pass_rest (v : Vt) (sos : Bool) (d : Bytes) (hd : StrBody d) :
+    (feed v (.strPass sos false false) (d ++ [ESC, STFinal])).visible = d ++ [ESC, STFinal] ∧
+      (feed v (.strPass sos false false) (d ++ [ESC, STFinal])).replies = [] ∧
+      (feed v (.strPass sos false false) (d ++ [ESC, STFinal])).marks = [] := by
+  have := feed_strPass_st v sos d hd
   simp only at this
-  exact ⟨this.2.1, this.2.2, strPass_st_marks v false d (noEsc_free d hd).1⟩
+  exact ⟨this.2.1, this.2.2, strPass_st_marks v sos d hd⟩
 
 /-- A DCS request's payload, held within the cap, is withheld for now; past it, the request is
 released as it is, and passes through. Neither sends a reply or completes a mark. -/
 theorem dcs_fill (k : UInt8) :
     ∀ (payload : Bytes) (v : Vt) (rev : Bytes),
-      (∀ b ∈ payload, b ≠ ESC) →
+      StrBody payload →
         rev.length + 4 ≤ dcsCap →
         (rev.length + payload.length + 4 ≤ dcsCap →
             (feed v (.dcs k rev false) payload).scan = .dcs k (payload.reverse ++ rev) false ∧
               (feed v (.dcs k rev false) payload).visible = []) ∧
           (¬rev.length + payload.length + 4 ≤ dcsCap →
-            (feed v (.dcs k rev false) payload).scan = .strPass false ∧
+            (feed v (.dcs k rev false) payload).scan = .strPass false false false ∧
               (feed v (.dcs k rev false) payload).visible =
                 [ESC, 0x50, k, 0x71] ++ rev.reverse ++ payload) ∧
           (feed v (.dcs k rev false) payload).replies = [] ∧
@@ -1082,13 +967,16 @@ theorem dcs_fill (k : UInt8) :
   | [], v, rev, _, hrev =>
     ⟨fun _ => ⟨by simp [feed], rfl⟩, fun h => absurd (by simpa using hrev) h, rfl, rfl⟩
   | b :: bs, v, rev, h, hrev => by
-    have hb : b ≠ ESC := h b List.mem_cons_self
-    have hbs : ∀ c ∈ bs, c ≠ ESC := fun c hc => h c (List.mem_cons_of_mem b hc)
+    obtain ⟨hb, hbel, hcan, hsub⟩ := h b List.mem_cons_self
+    have hbs : StrBody bs := fun c hc => h c (List.mem_cons_of_mem b hc)
+    have hmark : (Scan.dcs k rev false).mark b = none :=
+      mark_none b (fun _ _ h => Scan.noConfusion h) fun _ h => Scan.noConfusion h
     by_cases hfit : (b :: rev).length + 4 ≤ dcsCap
-    · have hstep :
+    · have hfit' : rev.length + 5 ≤ dcsCap := by
+        simp only [List.length_cons] at hfit; omega
+      have hstep :
         (Scan.dcs k rev false).step (v.step b) b = { scan := .dcs k (b :: rev) false } := by
-        simp only [List.length_cons] at hfit
-        simp [Scan.step, hb, hfit]
+        simp [Scan.step, Scan.folds, Scan.stepLow, hb, hbel, hcan, hsub, hfit']
       obtain ⟨r1, r2, r3, r4⟩ := dcs_fill k bs (v.step b) (b :: rev) hbs hfit
       refine ⟨fun hc => ?_, fun hc => ?_, ?_, ?_⟩
       · have :=
@@ -1124,15 +1012,16 @@ theorem dcs_fill (k : UInt8) :
             []
         rw [hstep, r3]
         rfl
-      · rw [marks_feed_cons, hstep]
+      · rw [marks_feed_cons, hstep, hmark]
         exact r4
-    · have hstep :
+    · have hfit' : ¬rev.length + 5 ≤ dcsCap := by
+        simp only [List.length_cons] at hfit; omega
+      have hstep :
         (Scan.dcs k rev false).step (v.step b) b =
-          { scan := .strPass false, visible := [ESC, 0x50, k, 0x71] ++ rev.reverse ++ [b] } := by
-        simp only [List.length_cons] at hfit
-        simp [Scan.step, hb, hfit, Scan.pending]
-      obtain ⟨f1, f2⟩ := noEsc_free bs hbs
-      have hp := feed_strPass_free (v.step b) false bs f1
+          { scan := .strPass false false false,
+            visible := [ESC, 0x50, k, 0x71] ++ rev.reverse ++ [b] } := by
+        simp [Scan.step, Scan.folds, Scan.stepLow, Scan.held, hb, hbel, hcan, hsub, hfit']
+      have hp := feed_strPass_free (v.step b) false false bs hbs
       refine
         ⟨fun hc =>
           absurd
@@ -1142,7 +1031,7 @@ theorem dcs_fill (k : UInt8) :
           fun _ => ?_, ?_, ?_⟩
       · refine ⟨?_, ?_⟩
         · show (feed (v.step b) ((Scan.dcs k rev false).step (v.step b) b).scan bs).scan = _
-          rw [hstep, hp.1, f2]
+          rw [hstep, hp.1]
         · show
             ((Scan.dcs k rev false).step (v.step b) b).visible ++
                 (feed (v.step b) ((Scan.dcs k rev false).step (v.step b) b).scan bs).visible =
@@ -1155,21 +1044,20 @@ theorem dcs_fill (k : UInt8) :
             []
         rw [hstep, hp.2.2]
         rfl
-      · rw [marks_feed_cons, hstep]
-        exact strPass_free_marks _ _ _ f1
+      · rw [marks_feed_cons, hstep, hmark]
+        exact strPass_free_marks _ _ _ _ hbs
 
 /-- `ESC P`, `+` or `$`, `q`, a payload and ST: an XTGETTCAP or DECRQSS request, withheld and
 answered when the request held before its final byte fits `dcsCap`, and otherwise released as it
 is, unanswered. It completes no mark. -/
 theorem dcs_request (v : Vt) (k : UInt8) (hk : k = 0x2B ∨ k = 0x24) (payload : Bytes)
-    (hp : ∀ b ∈ payload, b ≠ ESC) :
+    (hp : StrBody payload) :
     (feed v .ground ([ESC, 0x50, k, 0x71] ++ payload ++ [ESC, STFinal])).visible =
         (if payload.length + 5 ≤ dcsCap then []
         else [ESC, 0x50, k, 0x71] ++ payload ++ [ESC, STFinal]) ∧
       (feed v .ground ([ESC, 0x50, k, 0x71] ++ payload ++ [ESC, STFinal])).replies =
         (if payload.length + 5 ≤ dcsCap then Stream.dcsReply k payload else []) ∧
       (feed v .ground ([ESC, 0x50, k, 0x71] ++ payload ++ [ESC, STFinal])).marks = [] := by
-  have hk1 : k ≠ ESC := by rcases hk with rfl | rfl <;> decide
   obtain ⟨a1, a2, a3, -⟩ := sent_append v .ground ([ESC, 0x50, k, 0x71] ++ payload) [ESC, STFinal]
   obtain ⟨b1, b2, b3, b4⟩ := sent_append v .ground [ESC, 0x50, k, 0x71] payload
   have o :
@@ -1177,7 +1065,8 @@ theorem dcs_request (v : Vt) (k : UInt8) (hk : k = 0x2B ∨ k = 0x24) (payload :
       (feed v .ground [ESC, 0x50, k, 0x71]).visible = [] ∧
       (feed v .ground [ESC, 0x50, k, 0x71]).replies = [] ∧
       (feed v .ground [ESC, 0x50, k, 0x71]).marks = [] := by
-    rcases hk with rfl | rfl <;> simp [feed, advance_of_ne, Scan.step, Scan.mark, ESC]
+    rcases hk with rfl | rfl <;>
+      simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, escStep, Scan.mark, fold, ESC]
   rw [o.1] at b1 b2 b3 b4
   have fill := dcs_fill k payload (feed v .ground [ESC, 0x50, k, 0x71]).vt [] hp (by simp [dcsCap])
   rw [a1, a2, a3, b1, b2, b3, b4, o.2.1, o.2.2.1, o.2.2.2, fill.2.2.1, fill.2.2.2]
@@ -1189,16 +1078,18 @@ theorem dcs_request (v : Vt) (k : UInt8) (hk : k = 0x2B ∨ k = 0x24) (payload :
     · simp only [h5, ↓reduceIte]
       have hcb : capByte = Stream.capByte := rfl
       rcases hk with rfl | rfl <;>
-        simp [feed, advance_of_ne, Scan.step, Scan.mark, h5, complete, xtgetcapReply, decrqssReply,
-          Stream.dcsReply, hcb, ESC, STFinal]
+        simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, Scan.mark, h5, complete,
+          xtgetcapReply, decrqssReply, Stream.dcsReply, hcb, fold, ESC, STFinal]
     · simp only [h5, ↓reduceIte]
       rcases hk with rfl | rfl <;>
-        simp [feed, advance_of_ne, Scan.step, Scan.mark, h5, Scan.pending]
+        simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, Scan.mark, Scan.held,
+          Scan.owed, h5, fold, ESC, STFinal]
   · obtain ⟨c1, c2⟩ := fill.2.1 (by simpa using h4)
     rw [c1, c2]
     have h5 : ¬payload.length + 5 ≤ dcsCap := by omega
     simp only [h5, ↓reduceIte]
-    simp [feed, advance_of_ne, Scan.step, Scan.mark]
+    simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, Scan.mark, Scan.owed, fold, ESC,
+      STFinal]
 
 theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).Ok) :
     (feed v .ground (Stream.Token.str i d).bytes).visible =
@@ -1207,20 +1098,23 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
         (Stream.Token.str i d).reply versionNumber (seen (v.feed (Stream.Token.str i d).bytes)) ∧
       (feed v .ground (Stream.Token.str i d).bytes).marks = (Stream.Token.str i d).mark.toList := by
   obtain ⟨hi, hd⟩ := ht
+  have hd' : StrBody d := fun b hb =>
+    let ⟨h1, h2, h3, h4⟩ := hd b hb
+    ⟨h2, h1, h3, h4⟩
   rw [show (Stream.Token.str i d).bytes = [ESC, i] ++ d ++ [ESC, STFinal] from rfl]
   have pass :
-    ∀ (pre : Bytes) (rest : Bytes),
-      (∀ b ∈ rest, b ≠ ESC) →
-        (feed v .ground pre).scan = .strPass false →
+    ∀ (pre : Bytes) (sos : Bool) (rest : Bytes),
+      StrBody rest →
+        (feed v .ground pre).scan = .strPass sos false false →
         (feed v .ground pre).visible = pre →
         (feed v .ground pre).replies = [] →
         (feed v .ground pre).marks = [] →
         (feed v .ground (pre ++ rest ++ [ESC, STFinal])).visible = pre ++ rest ++ [ESC, STFinal] ∧
           (feed v .ground (pre ++ rest ++ [ESC, STFinal])).replies = [] ∧
           (feed v .ground (pre ++ rest ++ [ESC, STFinal])).marks = [] := by
-    intro pre rest hr hs hv hrep hm
+    intro pre sos rest hr hs hv hrep hm
     obtain ⟨a1, a2, a3, -⟩ := sent_append v .ground pre (rest ++ [ESC, STFinal])
-    obtain ⟨p1, p2, p3⟩ := pass_rest (feed v .ground pre).vt rest hr
+    obtain ⟨p1, p2, p3⟩ := pass_rest (feed v .ground pre).vt sos rest hr
     rw [List.append_assoc, a1, a2, a3, hs, hv, hrep, hm, p1, p2, p3]
     simp
   have strs :
@@ -1232,29 +1126,32 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
           (feed v .ground ([ESC, j] ++ d ++ [ESC, STFinal])).marks = [] := by
     intro j hj
     have hpre :
-      (feed v .ground [ESC, j]).scan = .strPass false ∧
+      (feed v .ground [ESC, j]).scan = .strPass (j == 0x58) false false ∧
         (feed v .ground [ESC, j]).visible = [ESC, j] ∧
         (feed v .ground [ESC, j]).replies = [] ∧ (feed v .ground [ESC, j]).marks = [] := by
-      rcases hj with rfl | rfl | rfl <;> simp [feed, advance_of_ne, Scan.step, Scan.mark, ESC]
-    exact pass [ESC, j] d hd hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2
+      rcases hj with rfl | rfl | rfl <;>
+        simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, escStep, Scan.mark, fold,
+          ESC]
+    exact pass [ESC, j] _ d hd' hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2
   rcases hi with rfl | rfl | rfl | rfl
   · -- DCS
     cases d with
     | nil =>
-      simp [feed, advance_of_ne, Scan.step, Scan.mark, Stream.Token.owned, Stream.Token.reply,
-        Stream.Token.mark, ESC]
+      simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, escStep, Scan.mark, Scan.owed,
+        fold, Stream.Token.owned, Stream.Token.reply, Stream.Token.mark, ESC, STFinal]
     | cons k d' =>
-      have hk : k ≠ ESC := hd k List.mem_cons_self
-      have hd' : ∀ b ∈ d', b ≠ ESC := fun b hb => hd b (List.mem_cons_of_mem k hb)
+      obtain ⟨hk, hkb, hkc, hks⟩ := hd' k List.mem_cons_self
+      have hd'' : StrBody d' := fun b hb => hd' b (List.mem_cons_of_mem k hb)
       by_cases hkind : k = 0x2B ∨ k = 0x24
       · cases d' with
         | nil =>
           rcases hkind with rfl | rfl <;>
-            simp [feed, advance_of_ne, Scan.step, Scan.mark, Stream.Token.owned, Stream.Token.reply,
-              Stream.Token.mark, ESC]
+            simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, escStep, Scan.mark,
+              Scan.owed, fold, Stream.Token.owned, Stream.Token.reply, Stream.Token.mark, ESC,
+              STFinal]
         | cons c d'' =>
-          have hc : c ≠ ESC := hd' c List.mem_cons_self
-          have hd'' : ∀ b ∈ d'', b ≠ ESC := fun b hb => hd' b (List.mem_cons_of_mem c hb)
+          obtain ⟨hc, hcb, hcc, hcs⟩ := hd'' c List.mem_cons_self
+          have hd3 : StrBody d'' := fun b hb => hd'' b (List.mem_cons_of_mem c hb)
           by_cases hq : c = 0x71
           · subst hq
             have hown :
@@ -1267,7 +1164,7 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
                 if d''.length + 5 ≤ dcsCap then Stream.dcsReply k d'' else [] := by
               rcases hkind with rfl | rfl <;> simp [Stream.Token.reply]
             rw [hown, hrep]
-            have := dcs_request v k hkind d'' hd''
+            have := dcs_request v k hkind d'' hd3
             simp only [List.cons_append, List.nil_append] at this ⊢
             rw [this.1, this.2.1, this.2.2]
             refine ⟨?_, rfl, rfl⟩
@@ -1281,13 +1178,14 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
               simp [Stream.Token.reply, hq]
             rw [hown, hrep]
             have hpre :
-              (feed v .ground [ESC, 0x50, k, c]).scan = .strPass false ∧
+              (feed v .ground [ESC, 0x50, k, c]).scan = .strPass false false false ∧
                 (feed v .ground [ESC, 0x50, k, c]).visible = [ESC, 0x50, k, c] ∧
                 (feed v .ground [ESC, 0x50, k, c]).replies = [] ∧
                 (feed v .ground [ESC, 0x50, k, c]).marks = [] := by
               rcases hkind with rfl | rfl <;>
-                simp [feed, advance_of_ne, Scan.step, Scan.mark, ESC, hq, hc]
-            have := pass [ESC, 0x50, k, c] d'' hd'' hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2
+                simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, escStep, Scan.mark,
+                  fold, ESC, hq, hc, hcb, hcc, hcs]
+            have := pass [ESC, 0x50, k, c] false d'' hd3 hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2
             simp only [List.cons_append, List.nil_append] at this ⊢
             exact ⟨by simpa using this.1, this.2.1, this.2.2⟩
       · have hown : (Stream.Token.str 0x50 (k :: d')).owned = false := by
@@ -1312,12 +1210,13 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
         rw [hown, hrep]
         simp only [not_or] at hkind
         have hpre :
-          (feed v .ground [ESC, 0x50, k]).scan = .strPass false ∧
+          (feed v .ground [ESC, 0x50, k]).scan = .strPass false false false ∧
             (feed v .ground [ESC, 0x50, k]).visible = [ESC, 0x50, k] ∧
             (feed v .ground [ESC, 0x50, k]).replies = [] ∧
             (feed v .ground [ESC, 0x50, k]).marks = [] := by
-          simp [feed, advance_of_ne, Scan.step, Scan.mark, ESC, hkind.1, hkind.2, hk]
-        have := pass [ESC, 0x50, k] d' hd' hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2
+          simp [feed, advance_of_ne, Scan.step, Scan.folds, Scan.stepLow, escStep, Scan.mark, fold,
+            ESC, hkind.1, hkind.2, hk, hkb, hkc, hks]
+        have := pass [ESC, 0x50, k] false d' hd'' hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2
         simp only [List.cons_append, List.nil_append] at this ⊢
         exact ⟨by simpa using this.1, this.2.1, this.2.2⟩
   · obtain ⟨e1, e2, e3⟩ := strs 0x58 (.inl rfl)
@@ -1341,6 +1240,16 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
 
 /-! ## Characters, controls and escape sequences -/
 
+/-- In ground, ESC is held, -/
+theorem ground_esc (v : Vt) : Scan.ground.step v ESC = { scan := .esc } := by
+  simp [Scan.step, Scan.folds, Scan.stepLow, ESC]
+
+/-- …and a byte other than ESC, CAN and SUB is released as it came. -/
+theorem ground_step (v : Vt) {b : UInt8} (h : b ≠ ESC) (hc : (b == 0x18 || b == 0x1A) = false) :
+    Scan.ground.step v b = { scan := .ground, visible := [b] } := by
+  rw [step_of_low (s := .ground) v (fun _ h => Scan.noConfusion h) hc nofun]
+  simp [Scan.stepLow, h]
+
 theorem text_sent (v : Vt) (c : Char) (ht : (Stream.Token.text c).Ok) :
     (feed v .ground (Stream.Token.text c).bytes).visible = (Stream.Token.text c).bytes ∧
       (feed v .ground (Stream.Token.text c).bytes).replies = [] ∧
@@ -1350,36 +1259,125 @@ theorem text_sent (v : Vt) (c : Char) (ht : (Stream.Token.text c).Ok) :
     simp [UInt8.toNat_ofNat']; omega
   have hne : UInt8.ofNat c.toNat ≠ ESC := by
     intro h; have := congrArg UInt8.toNat h; rw [hb'] at this; simp [ESC] at this; omega
-  simp [feed, advance_of_ne, Scan.step, Scan.mark, hne, Stream.Token.bytes]
+  have hge : 0x20 ≤ UInt8.ofNat c.toNat := by
+    rw [UInt8.le_iff_toNat_le, hb']; simpa using h1
+  simp [feed, advance_of_ne, ground_step _ hne (not_cancel_of_ge hge), Scan.mark,
+    Stream.Token.bytes]
 
+/-- SUB as the terminal draws it, `␦`, in UTF-8. -/
+theorem sub_glyph : String.utf8EncodeChar '␦' = [0xE2, 0x90, 0xA6] := by decide
+
+/-- A control reaches the clients as it came, but SUB, which they see as CAN and `␦`. -/
 theorem control_sent (v : Vt) (b : UInt8) (ht : (Stream.Token.control b).Ok) :
-    (feed v .ground (Stream.Token.control b).bytes).visible = (Stream.Token.control b).bytes ∧
+    (feed v .ground (Stream.Token.control b).bytes).visible =
+        (if b = 0x1A then [0x18] ++ String.utf8EncodeChar '␦' else [b]) ∧
       (feed v .ground (Stream.Token.control b).bytes).replies = [] ∧
       (feed v .ground (Stream.Token.control b).bytes).marks = [] := by
   obtain ⟨_, h2⟩ := ht
-  simp [feed, advance_of_ne, Scan.step, Scan.mark, h2, Stream.Token.bytes, ESC]
+  by_cases hc : (b == 0x18 || b == 0x1A) = true
+  · simp only [Bool.or_eq_true, beq_iff_eq] at hc
+    rcases hc with rfl | rfl
+    · simp [feed, advance_of_ne, Scan.step, Scan.cancel, Scan.held, Scan.owed, Scan.mark,
+        Stream.Token.bytes]
+    · simp [feed, advance_of_ne, Scan.step, Scan.cancel, Scan.held, Scan.owed, Scan.mark, sub_glyph,
+        Stream.Token.bytes]
+  · have hc' : (b == 0x18 || b == 0x1A) = false := by simpa using hc
+    have hb : b ≠ 0x1A := by
+      rintro rfl; exact hc rfl
+    simp [feed, advance_of_ne, ground_step _ h2 hc', Scan.mark, hb, Stream.Token.bytes]
 
 theorem esc_sent (v : Vt) (f : UInt8) (ht : (Stream.Token.esc f).Ok) :
     (feed v .ground (Stream.Token.esc f).bytes).visible = (Stream.Token.esc f).bytes ∧
       (feed v .ground (Stream.Token.esc f).bytes).replies = [] ∧
       (feed v .ground (Stream.Token.esc f).bytes).marks = [] := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := ht
-  have hf : f ≠ ESC := by
-    have := UInt8.le_iff_toNat_le.mp h1
-    intro h; rw [h] at this; simp [ESC] at this
-  simp [feed, advance_of_ne, Scan.step, Scan.mark, Stream.Token.bytes, ESC, hf, h3, h4, h5, h6, h7,
-    h8]
+  have hesc : f ≠ ESC := by
+    rintro rfl; exact absurd h1 (by decide)
+  have hdel : f ≠ 0x7F := by
+    rintro rfl; exact absurd h2 (by decide)
+  have h1' := UInt8.le_iff_toNat_le.mp h1
+  simp only [UInt8.reduceToNat] at h1'
+  have hlow : ¬f < 0x20 := by
+    rw [UInt8.lt_iff_toNat_lt]; simp only [UInt8.reduceToNat]; omega
+  have hinter : ¬f ≤ 0x2F := by
+    rw [UInt8.le_iff_toNat_le]; simp only [UInt8.reduceToNat]; omega
+  have hstep (w : Vt) : Scan.esc.step w f = { scan := .ground, visible := [ESC, f] } := by
+    rw [step_of_plain (s := .esc) w (fun _ h => Scan.noConfusion h) h1 h2]
+    simp [Scan.stepLow, escStep, h3, h4, h5, h6, h7, h8, hesc, hdel, hlow, hinter]
+  simp [feed, advance_of_ne, ground_esc, hstep, Scan.mark, Stream.Token.bytes]
 
 /-! ## A stream -/
 
-/-- What the clients see of a token that is neither a character nor REP, as `Stream.visible`
-says. -/
+/-- What the clients see of a token that is neither a character, REP, SUB nor raised, as
+`Stream.visible` says. -/
 theorem visible_other (v : Vt) (last : Option Char) (t : Stream.Token) (ts : List Stream.Token)
-    (h1 : ∀ c, t = .text c → False) (h2 : ∀ ps, t = .csi none ps 0x62 → False) :
+    (h1 : ∀ c, t = .text c → False) (h2 : ∀ ps, t = .csi none ps 0x62 → False)
+    (h3 : t = .control 0x1A → False) (h4 : ∀ t' i, t = .raised t' i → False) :
     Stream.visible Vt.feed Vt.colCount Vt.rowCount v last (t :: ts) =
       (if t.owned then [] else t.bytes) ++
         Stream.visible Vt.feed Vt.colCount Vt.rowCount (v.feed t.bytes) none ts :=
-  Stream.visible.eq_5 _ _ _ _ _ _ _ h1 h2
+  Stream.visible.eq_7 _ _ _ _ _ _ _ h1 h2 h3 h4
+
+/-- **What the clients see of one token but REP**, fed from any terminal, is what
+`Stream.visible` says of it, whatever the terminal holds for REP, before what they see of the
+tokens after it. -/
+theorem token_free {v : Vt} (last : Option Char) (t : Stream.Token) (ht : t.Ok)
+    (h : ∀ ps, t ≠ .csi none ps 0x62) (ts : List Stream.Token) :
+    (feed v .ground t.bytes).visible ++
+        Stream.visible Vt.feed Vt.colCount Vt.rowCount (v.feed t.bytes) (Conform.lastOf t) ts =
+      Stream.visible Vt.feed Vt.colCount Vt.rowCount v last (t :: ts) := by
+  cases t with
+  | text c =>
+    rw [(text_sent v c ht).1, Stream.visible.eq_2]
+    rfl
+  | control b =>
+    rw [(control_sent v b ht).1]
+    by_cases hb : b = 0x1A
+    · subst hb
+      rw [Stream.visible.eq_5, ite_eq_left rfl]
+      rfl
+    · rw [visible_other v last (.control b) ts (fun _ h => nomatch h) (fun _ h => nomatch h)
+          (fun h => hb (Stream.Token.control.inj h)) (fun _ _ h => nomatch h),
+        ite_eq_right hb]
+      rfl
+  | csi m ps
+    f =>
+    have hrep : ¬(m = none ∧ f = 0x62) := by
+      rintro ⟨rfl, rfl⟩; exact h ps rfl
+    rw [(csi_sent v m ps f ht hrep).1,
+      visible_other v last (.csi m ps f) ts (fun _ h => nomatch h)
+        (fun _ h => hrep ⟨(Stream.Token.csi.inj h).1, (Stream.Token.csi.inj h).2.2⟩)
+        (fun h => nomatch h) (fun _ _ h => nomatch h)]
+    rfl
+  | osc pl
+    st =>
+    rw [(osc_sent v pl st ht).1,
+      visible_other v last (.osc pl st) ts (fun _ h => nomatch h) (fun _ h => nomatch h)
+        (fun h => nomatch h) (fun _ _ h => nomatch h)]
+    rfl
+  | str i
+    d =>
+    rw [(str_sent v i d ht).1,
+      visible_other v last (.str i d) ts (fun _ h => nomatch h) (fun _ h => nomatch h)
+        (fun h => nomatch h) (fun _ _ h => nomatch h)]
+    rfl
+  | esc
+    f =>
+    rw [(esc_sent v f ht).1,
+      visible_other v last (.esc f) ts (fun _ h => nomatch h) (fun _ h => nomatch h)
+        (fun h => nomatch h) (fun _ _ h => nomatch h)]
+    rfl
+  | raised t
+    i =>
+    have hs : (feed v .ground t.bytes).visible = if t.owned then [] else t.bytes := by
+      cases t
+      case csi m ps f => exact (csi_sent v m ps f ht.1 ht.2.1).1
+      case esc f =>
+        rw [(esc_sent v f ht.1).1]
+        rfl
+      all_goals exact False.elim ht.2.1
+    rw [feed_raised v t i ht, hs, Stream.visible.eq_6]
+    rfl
 
 /-- **What the clients see of one token**, fed between sequences, is what `Stream.visible` says
 of it, before what they see of the tokens after it. -/
@@ -1388,42 +1386,18 @@ theorem token_visible {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht
     (feed v .ground t.bytes).visible ++
         Stream.visible Vt.feed Vt.colCount Vt.rowCount (v.feed t.bytes) (Conform.lastOf t) ts =
       Stream.visible Vt.feed Vt.colCount Vt.rowCount v v.repeats (t :: ts) := by
-  cases t with
-  | text c =>
-    rw [(text_sent v c ht).1, Stream.visible.eq_2]
+  by_cases hrep : ∃ ps, t = .csi none ps 0x62
+  · obtain ⟨ps, rfl⟩ := hrep
+    rw [(rep_sent hb ps ht).1, visible_rep]
     rfl
-  | control b =>
-    rw [(control_sent v b ht).1]
-    rw [visible_other v v.repeats (.control b) ts (fun _ h => nomatch h) (fun _ h => nomatch h)]
-    rfl
-  | csi m ps f =>
-    by_cases hrep : m = none ∧ f = 0x62
-    · obtain ⟨rfl, rfl⟩ := hrep
-      rw [(rep_sent hb ps ht).1, visible_rep]
-      rfl
-    · rw [(csi_sent v m ps f ht hrep).1,
-        visible_other v v.repeats (.csi m ps f) ts (fun _ h => nomatch h) fun _ h =>
-          hrep ⟨(Stream.Token.csi.inj h).1, (Stream.Token.csi.inj h).2.2⟩]
-      rfl
-  | osc pl st =>
-    rw [(osc_sent v pl st ht).1]
-    rw [visible_other v v.repeats (.osc pl st) ts (fun _ h => nomatch h) (fun _ h => nomatch h)]
-    rfl
-  | str i d =>
-    rw [(str_sent v i d ht).1]
-    rw [visible_other v v.repeats (.str i d) ts (fun _ h => nomatch h) (fun _ h => nomatch h)]
-    rfl
-  | esc f =>
-    rw [(esc_sent v f ht).1]
-    rw [visible_other v v.repeats (.esc f) ts (fun _ h => nomatch h) (fun _ h => nomatch h)]
-    rfl
+  · exact token_free v.repeats t ht (fun ps h => hrep ⟨ps, h⟩) ts
 
 /-- **What one token writes the program and the marks it completes**, fed from any terminal: its
 reply, from the terminal after it, and the mark it is. -/
 theorem token_sent (v : Vt) (t : Stream.Token) (ht : t.Ok) :
     (feed v .ground t.bytes).replies = t.reply versionNumber (seen (v.feed t.bytes)) ∧
       (feed v .ground t.bytes).marks = t.mark.toList := by
-  cases t with
+  induction t with
   | text c =>
     obtain ⟨-, e2, e3⟩ := text_sent v c ht
     exact
@@ -1452,6 +1426,15 @@ theorem token_sent (v : Vt) (t : Stream.Token) (ht : t.Ok) :
       ⟨by
         rw [e2]; rfl, by
         rw [e3]; rfl⟩
+  | raised t i ih =>
+    obtain ⟨r1, r2⟩ := ih ht.1
+    rw [feed_raised v t i ht, Conform.vt_feed_raised v t i ht]
+    refine ⟨r1, ?_⟩
+    rw [r2]
+    cases t <;>
+      first
+      | rfl
+      | exact False.elim ht.2.1
 
 /-- **What the clients see of a stream fed between sequences** is what `Stream.visible` says. -/
 theorem stream_shown (v : Vt) (ts : List Stream.Token) (hb : v.atBoundary = true)
@@ -1468,74 +1451,21 @@ theorem stream_shown (v : Vt) (ts : List Stream.Token) (hb : v.atBoundary = true
       ih (v.feed t.bytes) (Conform.token_title hb t okt).2 fun t' ht' => ok t' (by simp [ht']), hl]
     exact token_visible hb t okt ts
 
-/-- What the clients see of a token that is no REP, fed from any terminal: its bytes, unless the
-terminal owns it. -/
-theorem token_shown (v : Vt) (t : Stream.Token) (ht : t.Ok) (h : ∀ ps, t ≠ .csi none ps 0x62) :
-    (feed v .ground t.bytes).visible = if t.owned then [] else t.bytes := by
-  cases t with
-  | text c =>
-    rw [(text_sent v c ht).1]
-    rfl
-  | control b =>
-    rw [(control_sent v b ht).1]
-    rfl
-  | csi m ps f =>
-    refine (csi_sent v m ps f ht ?_).1
-    rintro ⟨rfl, rfl⟩
-    exact h ps rfl
-  | osc pl st => exact (osc_sent v pl st ht).1
-  | str i d => exact (str_sent v i d ht).1
-  | esc f =>
-    rw [(esc_sent v f ht).1]
-    rfl
-
-/-- What the clients see of a token that is no REP, as `Stream.visible` says, whatever the
-terminal holds for REP. -/
-theorem visible_free (v : Vt) (last : Option Char) (t : Stream.Token) (ts : List Stream.Token)
-    (h : ∀ ps, t ≠ .csi none ps 0x62) :
-    Stream.visible Vt.feed Vt.colCount Vt.rowCount v last (t :: ts) =
-      (if t.owned then [] else t.bytes) ++
-        Stream.visible Vt.feed Vt.colCount Vt.rowCount (v.feed t.bytes) (Conform.lastOf t) ts := by
-  cases t with
-  | text c =>
-    rw [Stream.visible.eq_2]
-    rfl
-  | csi m ps f => exact visible_other v last _ ts (fun _ h' => nomatch h') fun ps' h' => h ps' h'
-  | control b => exact visible_other v last _ ts (fun _ h' => nomatch h') fun _ h' => nomatch h'
-  | osc pl st => exact visible_other v last _ ts (fun _ h' => nomatch h') fun _ h' => nomatch h'
-  | str i d => exact visible_other v last _ ts (fun _ h' => nomatch h') fun _ h' => nomatch h'
-  | esc f => exact visible_other v last _ ts (fun _ h' => nomatch h') fun _ h' => nomatch h'
-
-/-- **On a stream that holds no REP, `Stream.visible` is every token but the requests the
-terminal owns**, in order, whatever the terminal holds for REP. -/
-theorem visible_free_eq (v : Vt) (last : Option Char) (ts : List Stream.Token)
-    (free : ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) :
-    Stream.visible Vt.feed Vt.colCount Vt.rowCount v last ts =
-      (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes := by
-  induction ts generalizing v last with
-  | nil => rfl
-  | cons t ts ih =>
-    rw [visible_free v last t ts (free t (by simp))]
-    rw [ih _ _ fun t' ht' => free t' (by simp [ht'])]
-    cases h : t.owned <;> simp [h]
-
-/-- **What the clients see of a stream that holds no REP**, fed from any terminal: every token but
-the requests the terminal owns, in order, as `Stream.visible` says. -/
+/-- **What the clients see of a stream that holds no REP**, fed from any terminal: what
+`Stream.visible` says, whatever the terminal holds for REP. -/
 theorem stream_free (v : Vt) (last : Option Char) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (free : ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) :
     (feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
       Stream.visible Vt.feed Vt.colCount Vt.rowCount v last ts := by
-  rw [visible_free_eq v last ts free]
-  induction ts generalizing v with
+  induction ts generalizing v last with
   | nil => rfl
   | cons t ts ih =>
     have okt := ok t (by simp)
     obtain ⟨a1, -, -, -⟩ := sent_append v .ground t.bytes (ts.flatMap Stream.Token.bytes)
     rw [List.flatMap_cons, a1, (token_heard v t okt).1, feed_vt,
-      token_shown v t okt (free t (by simp)),
-      ih (v.feed t.bytes) (fun t' ht' => ok t' (by simp [ht'])) fun t' ht' =>
+      ih (v.feed t.bytes) (Conform.lastOf t) (fun t' ht' => ok t' (by simp [ht'])) fun t' ht' =>
         free t' (by simp [ht'])]
-    cases h : t.owned <;> simp [h]
+    exact token_free last t okt (free t (by simp)) ts
 
 /-- **What a stream writes the program and the marks it completes**, fed from any terminal: each
 request's reply, in order, from the terminal once that request has been fed, and the shell's marks
@@ -1670,7 +1600,7 @@ theorem feed_pushes {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v
     ih =>
     simp only [EraseScan.finds, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hb
     obtain ⟨⟨hnot, hnot'⟩, hrest⟩ := hb
-    have hsafe : ∀ s, v.pstate = .csi s → b = 0x4A → ¬Grows.Dangerous s := by
+    have hsafe : ∀ s, csiOf v.pstate = some s → fold b = 0x4A → ¬Grows.Dangerous s := by
       intro s hs hJ hd
       apply hnot
       obtain ⟨three, hscan, hthree⟩ := ht.1 s hs

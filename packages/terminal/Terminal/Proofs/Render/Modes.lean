@@ -34,88 +34,88 @@ receivers rather than five of them. Split in two so that each proof unfolds one
 
 theorem un_abortUtf8_esc (w : Vt) : (w.abortUtf8 0x1B).u8need = 0 := by
   unfold Vt.abortUtf8
-  by_cases h : w.u8need > 0
-  · rw [ite_eq_left (by simp [h])]
-  · rw [ite_eq_right (by simp [h])]
+  split
+  · exact (un_print _ _).trans rfl
+  · rename_i h
+    simp only [fits_of_lt w (show (0x1B : UInt8) < 0x80 by decide), Bool.not_false, Bool.and_true,
+      decide_eq_true_eq] at h
     omega
 
 /-- Where `ESC` lands, from anywhere: `.esc` (including an interrupted
-intermediate sequence), or one of the two string states with its ST check armed.
-The following `\` finishes each of these states. -/
+intermediate sequence and a held C1 byte), or one of the two string states with its ST check
+armed. The following `\` finishes each of these states. -/
 theorem esc_lands (w : Vt) :
     ((w.step 0x1B).pstate = .esc ∨
-        (∃ acc, (w.step 0x1B).pstate = .osc acc true) ∨ (w.step 0x1B).pstate = .str true) ∧
+        (∃ acc, (w.step 0x1B).pstate = .osc acc true) ∨
+        (∃ sos, (w.step 0x1B).pstate = .str sos true)) ∧
       (w.step 0x1B).u8need = 0 := by
-  have hun := un_abortUtf8_esc w
+  have hun := un_abortUtf8_esc (w.resume 0x1B)
+  have hc1 : ∀ p, ((w.resume 0x1B).abortUtf8 0x1B).pstate ≠ .c1 p := by
+    intro p hp
+    rw [ps_abortUtf8] at hp
+    unfold Vt.resume at hp
+    split at hp
+    · exact PState.noConfusion hp
+    · rename_i hne
+      exact hne p hp
   unfold Vt.step
   dsimp only
-  match h : (w.abortUtf8 0x1B).pstate with
+  generalize (w.resume 0x1B).abortUtf8 0x1B = v at hun hc1 ⊢
+  match h : v.pstate with
   | .ground =>
     refine ⟨Or.inl ?_, ?_⟩
-    · show ((w.abortUtf8 0x1B).stepGround 0x1B).pstate = PState.esc
+    · show (v.stepGround 0x1B).pstate = PState.esc
       unfold Vt.stepGround
       rw [ite_eq_left (by decide)]
-    · show ((w.abortUtf8 0x1B).stepGround 0x1B).u8need = 0
+    · show (v.stepGround 0x1B).u8need = 0
       unfold Vt.stepGround
       rw [ite_eq_left (by decide)]
       exact hun
   | .esc =>
     refine ⟨Or.inl ?_, ?_⟩
-    · show ((w.abortUtf8 0x1B).stepEsc 0x1B).pstate = PState.esc
-      unfold Vt.stepEsc
+    · show (v.stepEsc 0x1B).pstate = PState.esc
       exact h
-    · show ((w.abortUtf8 0x1B).stepEsc 0x1B).u8need = 0
-      unfold Vt.stepEsc
+    · show (v.stepEsc 0x1B).u8need = 0
       exact hun
   | .escInter i => exact ⟨Or.inl rfl, hun⟩
-  | .csi s =>
-    refine ⟨Or.inl ?_, ?_⟩
-    · show ((w.abortUtf8 0x1B).stepCsi s 0x1B).pstate = PState.esc
-      unfold Vt.stepCsi
-      rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-        ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-        ite_eq_left (by decide)]
-    · show ((w.abortUtf8 0x1B).stepCsi s 0x1B).u8need = 0
-      unfold Vt.stepCsi
-      rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-        ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-        ite_eq_left (by decide)]
-      exact hun
+  | .csi s => exact ⟨Or.inl rfl, hun⟩
   | .osc acc e =>
     refine ⟨Or.inr (Or.inl ⟨acc, ?_⟩), ?_⟩
-    · show ((w.abortUtf8 0x1B).stepOsc acc e 0x1B).pstate = PState.osc acc true
-      unfold Vt.stepOsc
-      rw [ite_eq_right (by simp), ite_eq_right (by decide), ite_eq_left (by decide)]
-    · show ((w.abortUtf8 0x1B).stepOsc acc e 0x1B).u8need = 0
-      unfold Vt.stepOsc
-      rw [ite_eq_right (by simp), ite_eq_right (by decide), ite_eq_left (by decide)]
-      exact hun
-  | .str e =>
-    refine ⟨Or.inr (Or.inr ?_), ?_⟩
-    · show ((w.abortUtf8 0x1B).stepStr e 0x1B).pstate = PState.str true
-      unfold Vt.stepStr
-      rw [ite_eq_right (by simp), ite_eq_left (by decide)]
-    · show ((w.abortUtf8 0x1B).stepStr e 0x1B).u8need = 0
-      unfold Vt.stepStr
-      rw [ite_eq_right (by simp), ite_eq_left (by decide)]
-      exact hun
+    · show (v.stepOsc acc e 0x1B).pstate = PState.osc acc true
+      cases e
+      · rfl
+      · exact h
+    · show (v.stepOsc acc e 0x1B).u8need = 0
+      cases e <;> exact hun
+  | .str sos e =>
+    refine ⟨Or.inr (Or.inr ⟨sos, ?_⟩), ?_⟩
+    · show (v.stepStr sos e 0x1B).pstate = PState.str sos true
+      cases e
+      · rfl
+      · exact h
+    · show (v.stepStr sos e 0x1B).u8need = 0
+      cases e <;> exact hun
+  | .c1 p => exact absurd h (hc1 p)
 
 /-- …and `\` finishes every one of them. -/
 theorem st_finish (u : Vt) (hu : u.u8need = 0)
     (h :
       u.pstate = .esc ∨
-        u.pstate = .ground ∨ (∃ acc, u.pstate = .osc acc true) ∨ u.pstate = .str true) :
+        u.pstate = .ground ∨
+        (∃ acc, u.pstate = .osc acc true) ∨ (∃ sos, u.pstate = .str sos true)) :
     (u.step 0x5C).pstate = .ground ∧ (u.step 0x5C).u8need = 0 := by
   have ha : u.abortUtf8 0x5C = u := by
     unfold Vt.abortUtf8
     rw [ite_eq_right (by simp [hu])]
+  have hr : u.resume 0x5C = u := by
+    refine resume_of_ps 0x5C ?_
+    rcases h with h | h | ⟨acc, h⟩ | ⟨sos, h⟩ <;> rw [h] <;> nofun
   unfold Vt.step
   dsimp only
-  rw [ha]
-  rcases h with h | h | ⟨acc, h⟩ | h
+  rw [hr, ha]
+  rcases h with h | h | ⟨acc, h⟩ | ⟨sos, h⟩
   · rw [h]
     show ((u.stepEsc 0x5C).pstate = _) ∧ ((u.stepEsc 0x5C).u8need = _)
-    unfold Vt.stepEsc
     exact ⟨rfl, hu⟩
   · rw [h]
     show ((u.stepGround 0x5C).pstate = _) ∧ ((u.stepGround 0x5C).u8need = _)
@@ -125,13 +125,11 @@ theorem st_finish (u : Vt) (hu : u.u8need = 0)
     exact ⟨(ps_acceptChar _ _).trans h, (un_acceptChar _ _).trans hu⟩
   · rw [h]
     show ((u.stepOsc acc true 0x5C).pstate = _) ∧ ((u.stepOsc acc true 0x5C).u8need = _)
-    unfold Vt.stepOsc
-    rw [ite_eq_left (by decide)]
+    have e : u.stepOsc acc true 0x5C = u.oscFinish acc := rfl
+    rw [e]
     exact ⟨ps_oscFinish _ _, (un_oscFinish _ _).trans hu⟩
   · rw [h]
-    show ((u.stepStr true 0x5C).pstate = _) ∧ ((u.stepStr true 0x5C).u8need = _)
-    unfold Vt.stepStr
-    rw [ite_eq_left (by decide)]
+    show ((u.stepStr sos true 0x5C).pstate = _) ∧ ((u.stepStr sos true 0x5C).u8need = _)
     exact ⟨rfl, hu⟩
 
 /-- **`ESC \` returns any receiver to `ground` with nothing half-decoded.** -/
@@ -260,7 +258,9 @@ theorem defaultTitleAnsi_pen {v : Vt} (hg : v.pstate = .ground) :
   rw [defaultTitleAnsi_feed hg]
   show (v.abortUtf8 0x1B).pen = v.pen
   unfold Vt.abortUtf8
-  split <;> rfl
+  split
+  · exact pen_print _ _
+  · rfl
 
 /-- **Hand-back establishes a parser boundary and an empty title for every
 receiver.** Pending OSC, DCS, CSI, escapes, UTF-8 and alternate-screen state are
@@ -362,7 +362,9 @@ theorem irm_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8nee
   have hd :
     (Vt.step { w with pstate := .csi {} }) 0x34 =
       { w with pstate := .csi { cur := 4, haveCur := true } } := by
-    simp [Vt.step, Vt.abortUtf8, hu, Vt.stepCsi]
+    rw [step_of_csi_quiet (v := { w with pstate := .csi {} }) (s := {}) 0x34 rfl
+        (by simpa using hu)]
+    rfl
   simp only [Vt.feed, List.foldl_cons, List.foldl_nil]
   rw [hd]
   have hfin :
@@ -447,31 +449,38 @@ theorem zeroed_eq {w : Vt} (h0 : w.u8need = 0) (ha : w.u8acc = 0) :
   subst ha
   rfl
 
-/-- **`ESC` normalises the decoder, uniformly.** -/
+/-- **`ESC` ends the character the decoder holds**, one U+FFFD for the bytes read so far,
+and leaves it empty. -/
 theorem abort_esc {w : Vt} (hok : U8Ok w) :
     w.abortUtf8 0x1B =
-      { w with
-        u8need := 0, u8acc := 0 } := by
+      if 0 < w.u8need then
+        Vt.print
+          { w with
+            u8need := 0, u8acc := 0 }
+          '\uFFFD'
+      else
+        { w with
+          u8need := 0, u8acc := 0 } := by
   unfold Vt.abortUtf8
   by_cases hn : 0 < w.u8need
-  · rw [ite_eq_left (by simp [hn])]
+  · rw [ite_eq_left (by simp [hn, fits_of_lt w (show (0x1B : UInt8) < 0x80 by decide)]),
+      ite_eq_left hn]
   · have h0 : w.u8need = 0 := by omega
-    rw [ite_eq_right (by simp [h0])]
+    rw [ite_eq_right (by simp [h0]), ite_eq_right hn]
     exact (zeroed_eq h0 (hok h0)).symm
 
-theorem step_esc_eq {w : Vt} (hok : U8Ok w) :
-    w.step 0x1B =
-      Vt.step
-        { w with
-          u8need := 0, u8acc := 0 }
-        0x1B := by
-  unfold Vt.step
-  dsimp only
-  rw [abort_esc hok,
-    abortUtf8_of_uz (v :=
-      { w with
-        u8need := 0, u8acc := 0 })
-      0x1B rfl]
+/-- In ground, `ESC` meets the decoder first: the step is the step from what `abortUtf8`
+leaves. -/
+theorem step_esc_eq {w : Vt} (hg : w.pstate = .ground) :
+    w.step 0x1B = Vt.step (w.abortUtf8 0x1B) 0x1B := by
+  have hg' : (w.abortUtf8 0x1B).pstate = .ground := (ps_abortUtf8 w 0x1B).trans hg
+  rw [step_of_ground 0x1B hg, step_of_ground 0x1B hg', abortUtf8_of_uz 0x1B (un_abortUtf8_esc w)]
+
+theorem modes_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).modes = v.modes := by
+  unfold Vt.abortUtf8
+  split
+  · exact modes_print _ _
+  · rfl
 
 /-- **`MMap` without its `u8need` precondition, for an ESC-leading chunk.**
 
@@ -483,9 +492,8 @@ demands `painted.size = receiver.rows`, which the ring violates by design. So th
 mode re-establishment at the end of the stage would have no route.
 
 The case split is what makes it free. With `u8need = 0` the hypothesis applies
-directly; with `u8need` positive the leading ESC's `abortUtf8` makes the state
-*literally equal* to the quiesced one (it touches `u8need`/`u8acc` and nothing
-else), and the quiesced one has the same `modes`. Both branches land on `h`.
+directly; with `u8need` positive the leading ESC's `abortUtf8` prints one U+FFFD and empties
+the decoder, which keeps `modes`, and the step goes on from there. Both branches land on `h`.
 
 This delivers four of `scrollback_entry`'s sixteen conjuncts at once (`u8need`,
 `insert`, `wrap`, `origin`) — the fifth, `u8acc`, follows by `u8Ok_feed`. -/
@@ -496,8 +504,9 @@ theorem mmap_of_esc_lead {f : Modes → Modes} {rest : Bytes} (h : MMap f ((0x1B
       (v.feed ((0x1B : UInt8) :: rest)).modes = f v.modes := by
   by_cases hu : v.u8need = 0
   · exact h v hg hu
-  · rw [feed_cons, step_esc_eq (fun h0 => absurd h0 hu), ← feed_cons]
-    exact h _ hg rfl
+  · rw [feed_cons, step_esc_eq hg, ← feed_cons]
+    obtain ⟨a, b, c⟩ := h _ ((ps_abortUtf8 v 0x1B).trans hg) (un_abortUtf8_esc v)
+    exact ⟨a, b, by rw [c, modes_abortUtf8]⟩
 
 theorem psBlind_modes : PsBlind (fun v : Vt => v.modes) := fun _ _ _ => rfl
 
@@ -569,7 +578,7 @@ theorem mmap_keypad (on : Bool) :
     intro b hb
     rw [show escSeq b = [0x1B, b] from rfl, show v.feed [0x1B, b] = (v.step 0x1B).step b from rfl,
       esc_step_eq hg hu, step_of_esc_quiet b rfl (by simpa using hu)]
-    rcases hb with h | h <;> subst h <;> (unfold Vt.stepEsc; exact ⟨rfl, by simpa using hu, rfl⟩)
+    rcases hb with h | h <;> subst h <;> exact ⟨rfl, hu, rfl⟩
   cases on
   · simpa using step 0x3E (Or.inr rfl)
   · simpa using step 0x3D (Or.inl rfl)
@@ -730,7 +739,11 @@ theorem proj_glyph_step {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.pr
     (hg : v.pstate = .ground) (hb : 0x20 ≤ b) : π (v.step b) = π v := by
   have hac (w : Vt) (n : Nat) : π (w.acceptChar n) = π w := by
     unfold Vt.acceptChar
-    split <;> exact hprint _ _
+    repeat' split
+    all_goals
+      first
+      | rfl
+      | exact hprint _ _
   have hs (w : Vt) : π (w.stepGround b) = π w := by
     have hesc : ¬(b == 0x1B) = true := by
       intro h
@@ -749,13 +762,14 @@ theorem proj_glyph_step {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.pr
         first
         | rfl
         | exact hac _ _
+        | exact hprint _ _
         | exact hu8 _ _ _
         | exact (hac _ _).trans (hu8 _ _ _)
   rw [step_of_ground b hg,
     show ∀ (p : Bool) (w : Vt), π (Vt.settle p w) = π w from fun _ w => hlast w _, hs]
   unfold Vt.abortUtf8
   split
-  · exact hu8 _ _ _
+  · exact (hprint _ _).trans (hu8 _ _ _)
   · rfl
 
 theorem proj_glyph_run {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.print c) = π w)

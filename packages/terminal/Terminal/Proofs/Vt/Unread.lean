@@ -313,16 +313,26 @@ theorem respects_ctl (b : UInt8) : Respects (·.ctl b) := by
       | exact respects_tab v
       | exact respects_lineFeed v
       | exact respects_carriageReturn v
+      | exact respects_print _ v
+
+theorem respects_cancel (b : UInt8) : Respects (·.cancel b) := by
+  intro v
+  unfold Vt.cancel
+  exact (respects_setPstate _).comp (respects_ctl b) v
+
+theorem respects_high (p : PState) (b : UInt8) : Respects (·.high p b) := fun _ => rfl
 
 theorem respects_acceptChar (n : Nat) : Respects (·.acceptChar n) := by
   intro v
   unfold Vt.acceptChar
-  split <;> exact respects_print _ v
+  split
+  · rfl
+  · split <;> exact respects_print _ v
 
 theorem respects_stepGround (b : UInt8) : Respects (·.stepGround b) := by
   intro v
+  show readable (v.stepGround b) = readable ((readable v).stepGround b)
   unfold Vt.stepGround
-  dsimp only
   repeat' split
   all_goals
     with_reducible
@@ -331,6 +341,7 @@ theorem respects_stepGround (b : UInt8) : Respects (·.stepGround b) := by
       | exact respects_ctl _ v
       | exact respects_acceptChar _ v
       | exact respects_acceptChar _ _
+      | exact respects_print _ v
 
 theorem respects_stepEsc (b : UInt8) : Respects (·.stepEsc b) := by
   intro v
@@ -346,13 +357,22 @@ theorem respects_stepEsc (b : UInt8) : Respects (·.stepEsc b) := by
       | exact respects_lineFeed.comp (respects_setPstate _) v
       | exact (respects_carriageReturn.comp respects_lineFeed).comp (respects_setPstate _) v
       | exact respects_reverseIndex.comp (respects_setPstate _) v
+      | exact respects_cancel _ v
+      | exact respects_high _ _ v
+      | exact respects_ctl _ v
 
 theorem respects_stepEscInter (i b : UInt8) : Respects (·.stepEscInter i b) := by
   intro v
   unfold Vt.stepEscInter
   dsimp only
   repeat' split
-  all_goals rfl
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | exact respects_cancel _ v
+      | exact respects_high _ _ v
+      | exact respects_ctl _ v
 
 theorem respects_csiInterEnd (s : CsiState) (final : UInt8) : Respects (·.csiInterEnd s final) := by
   intro v
@@ -360,11 +380,20 @@ theorem respects_csiInterEnd (s : CsiState) (final : UInt8) : Respects (·.csiIn
   dsimp only
   split <;> rfl
 
+/-- Both sides of a test that reads no terminal take the same branch. -/
+theorem readable_ite_congr {c : Prop} [Decidable c] {a b a' b' : Vt}
+    (h1 : c → readable a = readable a') (h2 : ¬c → readable b = readable b') :
+    readable (if c then a else b) = readable (if c then a' else b') := by
+  by_cases h : c
+  · simp only [h, ↓reduceIte]; exact h1 h
+  · simp only [h, ↓reduceIte]; exact h2 h
+
 theorem respects_stepCsi (s : CsiState) (b : UInt8) : Respects (·.stepCsi s b) := by
   intro v
+  show readable (v.stepCsi s b) = readable ((readable v).stepCsi s b)
   unfold Vt.stepCsi
-  dsimp only
-  repeat' split
+  dsimp -proj only
+  repeat' with_reducible refine readable_ite_congr (fun _ => ?_) (fun _ => ?_)
   all_goals
     with_reducible
       first
@@ -372,6 +401,22 @@ theorem respects_stepCsi (s : CsiState) (b : UInt8) : Respects (·.stepCsi s b) 
       | exact respects_csiFinish _ _ v
       | exact respects_csiInterEnd _ _ v
       | exact respects_ctl _ v
+      | exact respects_cancel _ v
+      | exact respects_high _ _ v
+
+theorem respects_oscEscape (acc : Array UInt8) (b : UInt8) : Respects (·.oscEscape acc b) := by
+  intro v
+  unfold Vt.oscEscape
+  dsimp only
+  repeat' split
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | exact respects_oscFinish _ v
+      | exact respects_ctl _ v
+      | exact respects_high _ _ v
+      | exact (respects_setPstate _).comp (respects_stepEsc _) v
 
 theorem respects_stepOsc (acc : Array UInt8) (e : Bool) (b : UInt8) :
     Respects (·.stepOsc acc e b) := by
@@ -384,18 +429,55 @@ theorem respects_stepOsc (acc : Array UInt8) (e : Bool) (b : UInt8) :
       first
       | rfl
       | exact respects_oscFinish _ v
+      | exact respects_cancel _ v
+      | exact respects_oscEscape _ _ v
 
-theorem respects_stepStr (e : Bool) (b : UInt8) : Respects (·.stepStr e b) := by
+theorem respects_strEscape (sos : Bool) (b : UInt8) : Respects (·.strEscape sos b) := by
+  intro v
+  unfold Vt.strEscape
+  dsimp only
+  repeat' split
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | exact respects_ctl _ v
+      | exact respects_high _ _ v
+      | exact (respects_setPstate _).comp (respects_stepEsc _) v
+
+theorem respects_stepStr (sos e : Bool) (b : UInt8) : Respects (·.stepStr sos e b) := by
   intro v
   unfold Vt.stepStr
   dsimp only
   repeat' split
-  all_goals rfl
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | exact respects_cancel _ v
+      | exact respects_strEscape _ _ v
+      | exact respects_ctl _ v
+
+/-- Whether a byte continues the decoder's character reads only the decoder. -/
+theorem fits_readable (v : Vt) (b : UInt8) : (readable v).fits b = v.fits b := rfl
+
+/-- Whether a byte prints reads only the parser and the decoder. -/
+theorem prints_readable (v : Vt) (b : UInt8) : (readable v).prints b = v.prints b := rfl
 
 theorem respects_abortUtf8 (b : UInt8) : Respects (·.abortUtf8 b) := by
   intro v
   unfold Vt.abortUtf8
   dsimp only
+  rw [fits_readable]
+  split
+  · exact respects_print _ _
+  · rfl
+
+/-- A held C1 byte's resumption reads only the parser. -/
+theorem resume_readable (v : Vt) (b : UInt8) : (readable v).resume b = readable (v.resume b) := by
+  unfold Vt.resume
+  have hp : (readable v).pstate = v.pstate := rfl
+  rw [hp]
   split <;> rfl
 
 /-- What later output reads of a settled step is the settled reading. -/
@@ -404,25 +486,25 @@ theorem readable_settle (p : Bool) (w : Vt) : readable (Vt.settle p w) = Vt.sett
 
 theorem respects_step (b : UInt8) : Respects (·.step b) := by
   intro v
-  have hp : ((readable v).abortUtf8 b).prints b = (v.abortUtf8 b).prints b := by
-    unfold Vt.abortUtf8 Vt.prints
-    dsimp only
-    split <;> rfl
+  have hp :
+    ((readable (v.resume b)).abortUtf8 b).prints b = ((v.resume b).abortUtf8 b).prints b := by
+    rw [← prints_readable, ← respects_abortUtf8 b (v.resume b), prints_readable]
   unfold Vt.step
   dsimp only
-  rw [readable_settle, readable_settle, hp]
+  rw [resume_readable, readable_settle, readable_settle, hp]
   refine congrArg (Vt.settle _) ?_
   simp only [ps_abortUtf8]
   split
   all_goals
     with_reducible
       first
-      | exact (respects_abortUtf8 b).comp (respects_stepGround b) v
-      | exact (respects_abortUtf8 b).comp (respects_stepEsc b) v
-      | exact (respects_abortUtf8 b).comp (respects_stepEscInter _ b) v
-      | exact (respects_abortUtf8 b).comp (respects_stepCsi _ b) v
-      | exact (respects_abortUtf8 b).comp (respects_stepOsc _ _ b) v
-      | exact (respects_abortUtf8 b).comp (respects_stepStr _ b) v
+      | exact (respects_abortUtf8 b).comp (respects_stepGround b) (v.resume b)
+      | exact (respects_abortUtf8 b).comp (respects_stepEsc b) (v.resume b)
+      | exact (respects_abortUtf8 b).comp (respects_stepEscInter _ b) (v.resume b)
+      | exact (respects_abortUtf8 b).comp (respects_stepCsi _ b) (v.resume b)
+      | exact (respects_abortUtf8 b).comp (respects_stepOsc _ _ b) (v.resume b)
+      | exact (respects_abortUtf8 b).comp (respects_stepStr _ _ b) (v.resume b)
+      | exact (respects_abortUtf8 b).comp (respects_setPstate _) (v.resume b)
 
 theorem respects_feed (bs : List UInt8) : Respects (·.feed bs) :=
   Respects.foldl (f := Vt.step) respects_step bs

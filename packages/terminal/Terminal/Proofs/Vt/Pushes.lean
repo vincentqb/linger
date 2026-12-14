@@ -11,11 +11,12 @@ import all Terminal.Proofs.Vt.Unread
 A step of the emulator pushes rows onto the history and never reads it, so the rows it pushes
 depend only on what later output reads of the terminal (`readable`): fed to a terminal and to one
 `alike` it, which differs only in its history, title, bell and mouse mode, a step pushes the same
-rows onto both histories (`Pushes`). One byte pushes at most 4002, the most REP's screenful of
-prints may (`Pushes.rep`), fewer than the ring holds, so a byte added rows to the history exactly
-when it pushed some, at the cap too. Each operation is shown to push its rows, bottom up from the
-record updates to `step`, as `Grows` is shown in `Terminal/Proofs/Vt/History.lean`; `Pushed` is
-opaque so that `split` takes both sides of one down the same branch.
+rows onto both histories (`Pushes`). One byte pushes at most 4004, the most REP's screenful of
+prints may (`Pushes.rep`) after the U+FFFD that ends a character cut short, fewer than the ring
+holds, so a byte added rows to the history exactly when it pushed some, at the cap too. Each
+operation is shown to push its rows, bottom up from the record updates to `step`, as `Grows` is
+shown in `Terminal/Proofs/Vt/History.lean`; `Pushed` is opaque so that `split` takes both sides
+of one down the same branch.
 
 A terminal of one cell to which line feeds fill the history (`feed_lineFeeds_cell`) is the
 history at its cap the kill of `lines_pushed` that counts rows needs. -/
@@ -163,27 +164,33 @@ theorem printAdvance (v : Vt) (w : Nat) : Pushes (·.printAdvance w) 0 v :=
 /-- REP's character is no part of the history. -/
 theorem setLast (l : Option Char) (v : Vt) : Pushes ({ · with last := l }) 0 v := keep fun _ => rfl
 
-theorem abortUtf8 (v : Vt) (b : UInt8) : Pushes (·.abortUtf8 b) 0 v := by
-  intro r t bl m
-  unfold Vt.abortUtf8
-  dsimp only
-  split <;> exact Pushed.none rfl rfl
+/-- A held C1 byte meets the byte after it, which keeps the history. -/
+theorem sb_resume (w : Vt) (b : UInt8) : (w.resume b).sb = w.sb := by
+  unfold Vt.resume
+  split <;> rfl
 
-theorem stepEscInter (v : Vt) (i b : UInt8) : Pushes (·.stepEscInter i b) 0 v :=
-  keep fun w => by rw [frame_stepEscInter]
+theorem resume (v : Vt) (b : UInt8) : Pushes (·.resume b) 0 v := keep fun w => sb_resume w b
 
-theorem stepStr (v : Vt) (e : Bool) (b : UInt8) : Pushes (·.stepStr e b) 0 v :=
-  keep fun w => by rw [frame_stepStr]
+/-- …and reads only the parser, the same of a terminal alike. -/
+theorem resume_alike (v : Vt) (b : UInt8) (r : Ring) (t : String) (bl : Bool) (m : Nat) :
+    (alike v r t bl m).resume b = alike (v.resume b) r t bl m := by
+  unfold Vt.resume
+  have hp : (alike v r t bl m).pstate = v.pstate := rfl
+  rw [hp]
+  split <;> rfl
 
-theorem stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
-    Pushes (·.stepOsc acc e b) 0 v :=
-  keep fun w => by
-    unfold Vt.stepOsc
-    repeat' split
-    all_goals
-      first
-      | rfl
-      | exact sb_oscFinish _ _
+/-- A byte from 0x80 that a sequence does not fold keeps the history. -/
+theorem high (v : Vt) (p : PState) (b : UInt8) : Pushes (·.high p b) 0 v := keep fun _ => rfl
+
+/-- What a terminal pushed depends only on its history. -/
+theorem _root_.Terminal.Vt.Pushed.of_sb {n : Nat} {v w : Vt} {r : Ring} {x y : Vt}
+    (h : w.sb = v.sb) : Pushed n w r x y → Pushed n v r x y
+  | ⟨rows, hl, e1, e2⟩ => ⟨rows, hl, by rw [e1, h], e2⟩
+
+/-- REP's character, the one field a step settles after its arm, is no part of the history. -/
+theorem _root_.Terminal.Vt.Pushed.settle {n : Nat} {v : Vt} {r : Ring} {x y : Vt} (p q : Bool) :
+    Pushed n v r x y → Pushed n v r (Vt.settle p x) (Vt.settle q y)
+  | ⟨rows, hl, e1, e2⟩ => ⟨rows, hl, e1, e2⟩
 
 /-! ## Operations that push -/
 
@@ -243,12 +250,19 @@ theorem print (v : Vt) (ch : Char) : Pushes (·.print ch) 2 v := by
                     ((printAdvance _ _).comp (respects_printAdvance _) (setLast _ _))))))
             r t bl m
 
+/-- A decoded codepoint prints, or is ignored as a C1 control. -/
 theorem acceptChar (v : Vt) (n : Nat) : Pushes (·.acceptChar n) 2 v := by
   intro r t bl m
   unfold Vt.acceptChar
-  split <;> exact print v _ r t bl m
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | exact Pushed.none rfl rfl
+    | exact print v _ r t bl m
 
-theorem ctl (v : Vt) (b : UInt8) : Pushes (·.ctl b) 1 v := by
+/-- A C0 control pushes at most a row, as a line feed, or two, as SUB's `␦`. -/
+theorem ctl (v : Vt) (b : UInt8) : Pushes (·.ctl b) 2 v := by
   intro r t bl m
   unfold Vt.ctl
   split
@@ -258,7 +272,31 @@ theorem ctl (v : Vt) (b : UInt8) : Pushes (·.ctl b) 1 v := by
       | exact Pushed.none rfl rfl
       | exact Pushed.none (sb_backspace _) (sb_backspace _)
       | exact Pushed.none (sb_tab _) (sb_tab _)
-      | exact lineFeed v r t bl m
+      | exact (lineFeed v).mono (by omega) r t bl m
+      | exact print v _ r t bl m
+
+/-- CAN and SUB cancel the sequence, back in ground, where SUB prints `␦`. -/
+theorem cancel (v : Vt) (b : UInt8) : Pushes (·.cancel b) 2 v := by
+  intro r t bl m
+  unfold Vt.cancel
+  exact ((setPstate .ground v).comp (respects_setPstate _) (ctl _ b)) r t bl m
+
+/-- A byte that does not continue the character the decoder holds prints U+FFFD. -/
+theorem abortUtf8 (v : Vt) (b : UInt8) : Pushes (·.abortUtf8 b) 2 v := by
+  intro r t bl m
+  unfold Vt.abortUtf8
+  dsimp only
+  have hf : (alike v r t bl m).fits b = v.fits b := rfl
+  rw [hf]
+  split
+  · exact
+      ((keep (f :=
+              ({ · with
+                u8need := 0, u8acc := 0 }))
+              (v := v) fun _ => rfl).comp
+          (fun _ => rfl) (print _ '\uFFFD'))
+        r t bl m
+  · exact Pushed.none rfl rfl
 
 theorem foldl {α : Type} {f : Vt → α → Vt} {n : Nat} (hf : ∀ w a, Pushes (f · a) n w)
     (hr : ∀ a, Respects (f · a)) : ∀ (l : List α) (v : Vt), Pushes (l.foldl f ·) (n * l.length) v
@@ -297,10 +335,9 @@ theorem reach_le {v : Vt} (h : Good v) : reach v ≤ v.cols := by
   split <;> omega
 
 theorem charWidth_le (c : Char) : charWidth c ≤ 2 := by
-  unfold charWidth
-  split
-  · omega
-  · split <;> omega
+  unfold charWidth Ref.width
+  repeat' split
+  all_goals omega
 
 theorem cursor_printShift (u : Vt) (w : Nat) : (u.printShift w).cursor = u.cursor := by
   rw [frame_printShift]
@@ -616,26 +653,58 @@ theorem stepGround (v : Vt) (b : UInt8) : Pushes (·.stepGround b) 2 v := by
   intro r t bl m
   unfold Vt.stepGround
   dsimp only
-  -- the branches in order: ESC, a C0 control, DEL, ASCII, an orphan continuation byte, the last
-  -- continuation byte, and the rest of UTF-8's lead and continuation bytes
+  -- ESC, a C0 control, DEL and ASCII
+  by_cases h1 : (b == 0x1B) = true
+  · rw [ite_eq_left h1, ite_eq_left h1]
+    exact Pushed.none rfl rfl
+  rw [ite_eq_right h1, ite_eq_right h1]
+  by_cases h2 : b < 0x20
+  · rw [ite_eq_left h2, ite_eq_left h2]
+    exact ctl v b r t bl m
+  rw [ite_eq_right h2, ite_eq_right h2]
+  by_cases h3 : (b == 0x7F) = true
+  · rw [ite_eq_left h3, ite_eq_left h3]
+    exact Pushed.none rfl rfl
+  rw [ite_eq_right h3, ite_eq_right h3]
+  by_cases h4 : b < 0x80
+  · rw [ite_eq_left h4, ite_eq_left h4]
+    exact acceptChar v _ r t bl m
+  rw [ite_eq_right h4, ite_eq_right h4]
+  -- a continuation byte, the last one
+  by_cases h5 : (v.u8need != 0) = true
+  · rw [ite_eq_left h5, ite_eq_left h5]
+    by_cases h6 : (v.u8need == 1) = true
+    · rw [ite_eq_left h6, ite_eq_left h6]
+      exact
+        acceptChar
+          { v with
+            u8need := 0, u8acc := 0 }
+          _ r t bl m
+    · rw [ite_eq_right h6, ite_eq_right h6]
+      exact Pushed.none rfl rfl
+  rw [ite_eq_right h5, ite_eq_right h5]
+  -- a byte that begins no character, which prints U+FFFD, and a lead byte
+  by_cases h7 : b < 0xC2
+  · rw [ite_eq_left h7, ite_eq_left h7]
+    exact print v _ r t bl m
+  rw [ite_eq_right h7, ite_eq_right h7]
   repeat' split
-  · exact Pushed.none rfl rfl
-  · exact (ctl v b).mono (by omega) r t bl m
-  · exact Pushed.none rfl rfl
-  · exact acceptChar v _ r t bl m
-  · exact Pushed.none rfl rfl
-  · exact
-      acceptChar
-        { v with
-          u8need := 0, u8acc := 0 }
-        _ r t bl m
-  all_goals exact Pushed.none rfl rfl
+  all_goals
+    first
+    | exact Pushed.none rfl rfl
+    | exact print v _ r t bl m
 
-/-- After ESC, a byte pushes at most a row unless it is the `c` of RIS, which erases the history. -/
-theorem stepEsc (v : Vt) (b : UInt8) (hb : b ≠ 0x63) : Pushes (·.stepEsc b) 1 v := by
+/-- After ESC, a byte pushes at most two rows unless it reads as the `c` of RIS, which erases the
+history. -/
+theorem stepEsc (v : Vt) (b : UInt8) (hb : fold b ≠ 0x63) : Pushes (·.stepEsc b) 2 v := by
   intro r t bl m
   unfold Vt.stepEsc
   dsimp only
+  generalize fold b = c at hb ⊢
+  split
+  · exact cancel v c r t bl m
+  split
+  · exact Pushed.none rfl rfl
   repeat' split
   all_goals
     with_reducible
@@ -643,55 +712,166 @@ theorem stepEsc (v : Vt) (b : UInt8) (hb : b ≠ 0x63) : Pushes (·.stepEsc b) 1
       | exact absurd rfl hb
       | exact Pushed.none rfl rfl
       | exact Pushed.none (sb_reverseIndex _) (sb_reverseIndex _)
-      | exact ((lineFeed v).comp respects_lineFeed (setPstate _ _)) r t bl m
+      | exact ((lineFeed v).comp respects_lineFeed (setPstate _ _)).mono (by omega) r t bl m
       |
         exact
-          ((crlf v).comp (respects_carriageReturn.comp respects_lineFeed) (setPstate _ _)) r t bl m
+          ((crlf v).comp (respects_carriageReturn.comp respects_lineFeed) (setPstate _ _)).mono
+            (by omega) r t bl m
+      | exact ctl v c r t bl m
+
+theorem stepEscInter (v : Vt) (i b : UInt8) : Pushes (·.stepEscInter i b) 2 v := by
+  intro r t bl m
+  unfold Vt.stepEscInter
+  dsimp only
+  generalize fold b = c
+  repeat' split
+  all_goals
+    with_reducible
+      first
+      | exact cancel v c r t bl m
+      | exact Pushed.none rfl rfl
+      | exact ctl v c r t bl m
 
 theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8)
-    (hsafe : b = 0x4A → ¬Grows.Dangerous s) : Pushes (·.stepCsi s b) 4002 v := by
+    (hsafe : fold b = 0x4A → ¬Grows.Dangerous s) : Pushes (·.stepCsi s b) 4002 v := by
   intro r t bl m
   unfold Vt.stepCsi
   dsimp only
+  generalize fold b = c at hsafe ⊢
+  by_cases h1 : (c == 0x18 || c == 0x1A) = true
+  · rw [ite_eq_left h1, ite_eq_left h1]
+    exact (cancel v c).mono (by omega) r t bl m
+  rw [ite_eq_right h1, ite_eq_right h1]
+  by_cases h2 : 0x80 ≤ c
+  · rw [ite_eq_left h2, ite_eq_left h2]
+    exact Pushed.none rfl rfl
+  rw [ite_eq_right h2, ite_eq_right h2]
   repeat' split
   all_goals
     with_reducible
       first
       | exact Pushed.none rfl rfl
       | exact Pushed.none (sb_csiInterEnd _ _ _) (sb_csiInterEnd _ _ _)
-      | exact csiFinish h s b hsafe r t bl m
-      | exact (ctl v b).mono (by omega) r t bl m
+      | exact csiFinish h s c hsafe r t bl m
+      | exact (ctl v c).mono (by omega) r t bl m
 
-/-- **One byte pushes at most 4002 rows**, the same onto the history of every terminal alike, unless
-it is the `J` of a collector whose first parameter may be 3 or the `c` of an `ESC c`. -/
+/-- An OSC's ESC meets a byte: it pushes at most two rows unless the byte reads as the `c` of
+RIS. -/
+theorem oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) (hb : fold b ≠ 0x63) :
+    Pushes (·.oscEscape acc b) 2 v := by
+  intro r t bl m
+  unfold Vt.oscEscape
+  split
+  · exact Pushed.none rfl rfl
+  split
+  · exact Pushed.none (sb_oscFinish _ _) (sb_oscFinish _ _)
+  split
+  · exact Pushed.none rfl rfl
+  split
+  · exact ctl v b r t bl m
+  · exact ((setPstate .esc v).comp (respects_setPstate _) (stepEsc _ b hb)) r t bl m
+
+theorem stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8)
+    (hb : e = true → fold b ≠ 0x63) : Pushes (·.stepOsc acc e b) 2 v := by
+  intro r t bl m
+  unfold Vt.stepOsc
+  split
+  · exact cancel v b r t bl m
+  split
+  · next he =>
+      exact
+        oscEscape v acc _
+          (by
+            rw [fold_fold]; exact hb he)
+          r t bl m
+  repeat' split
+  all_goals
+    first
+    | exact Pushed.none (sb_oscFinish _ _) (sb_oscFinish _ _)
+    | exact Pushed.none rfl rfl
+
+/-- A string's ESC meets a byte: it pushes at most two rows unless the byte reads as the `c` of
+RIS. -/
+theorem strEscape (v : Vt) (sos : Bool) (b : UInt8) (hb : fold b ≠ 0x63) :
+    Pushes (·.strEscape sos b) 2 v := by
+  intro r t bl m
+  unfold Vt.strEscape
+  split
+  · exact Pushed.none rfl rfl
+  split
+  · exact Pushed.none rfl rfl
+  split
+  · exact Pushed.none rfl rfl
+  split
+  · exact ctl v b r t bl m
+  · exact ((setPstate .esc v).comp (respects_setPstate _) (stepEsc _ b hb)) r t bl m
+
+theorem stepStr (v : Vt) (sos e : Bool) (b : UInt8) (hb : e = true → fold b ≠ 0x63) :
+    Pushes (·.stepStr sos e b) 2 v := by
+  intro r t bl m
+  unfold Vt.stepStr
+  split
+  · exact cancel v b r t bl m
+  split
+  · next he =>
+      exact
+        strEscape v sos _
+          (by
+            rw [fold_fold]; exact hb he)
+          r t bl m
+  split
+  · exact Pushed.none rfl rfl
+  split
+  · exact ctl v b r t bl m
+  · exact Pushed.none rfl rfl
+
+/-- **One byte pushes at most 4004 rows**, the same onto the history of every terminal alike,
+unless it reads as the `J` of a collector whose first parameter may be 3, or as the `c` of an
+`ESC c`, the ESC a string's or with a C1 byte held after it. -/
 theorem step {v : Vt} (h : Good v) (b : UInt8)
-    (hsafe : ∀ s, v.pstate = .csi s → b = 0x4A → ¬Grows.Dangerous s)
-    (hris : v.pstate = .esc → b ≠ 0x63) : Pushes (·.step b) 4002 v := by
-  have ha : Good (v.abortUtf8 b) := by
-    unfold Vt.abortUtf8
-    split
-    · exact Good.set_u8 0 0 (by omega) h
-    · exact h
+    (hsafe : ∀ s, csiOf v.pstate = some s → fold b = 0x4A → ¬Grows.Dangerous s)
+    (hris : escaped v.pstate = true → fold b ≠ 0x63) : Pushes (·.step b) 4004 v := by
+  have hr := Good.resume b h
+  have hin := resume_in v b
   intro r t bl m
   unfold Vt.step
   dsimp only
+  rw [resume_alike v b r t bl m]
+  refine Pushed.of_sb (sb_resume v b) (Pushed.settle _ _ ?_)
+  generalize v.resume b = u at hr hin ⊢
+  have ha := Good.abortUtf8 b hr
   simp only [ps_abortUtf8]
   split
   next =>
-    exact ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepGround _ b)).mono (by omega) r t bl m
-  next heq =>
-    exact
-      ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepEsc _ b (hris heq))).mono (by omega) r t bl
-        m
+    exact ((abortUtf8 u b).comp (respects_abortUtf8 b) (stepGround _ b)).mono (by omega) r t bl m
+  next
+    heq =>
+    refine
+      ((abortUtf8 u b).comp (respects_abortUtf8 b) (stepEsc _ b (hris ?_))).mono (by omega) r t bl m
+    rcases hin _ heq nofun with e | e <;> rw [e] <;> rfl
   next i _ =>
     exact
-      ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepEscInter _ i b)).mono (by omega) r t bl m
-  next s heq =>
-    exact ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepCsi ha s b (hsafe s heq))) r t bl m
-  next acc e _ =>
-    exact ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepOsc _ acc e b)).mono (by omega) r t bl m
-  next e _ =>
-    exact ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepStr _ e b)).mono (by omega) r t bl m
+      ((abortUtf8 u b).comp (respects_abortUtf8 b) (stepEscInter _ i b)).mono (by omega) r t bl m
+  next s
+    heq =>
+    refine ((abortUtf8 u b).comp (respects_abortUtf8 b) (stepCsi ha s b (hsafe s ?_))) r t bl m
+    rcases hin _ heq nofun with e | e <;> rw [e] <;> rfl
+  next acc e
+    heq =>
+    refine
+      ((abortUtf8 u b).comp (respects_abortUtf8 b) (stepOsc _ acc e b fun he => hris ?_)).mono
+        (by omega) r t bl m
+    subst he
+    rcases hin _ heq nofun with e | e <;> rw [e] <;> rfl
+  next sos e
+    heq =>
+    refine
+      ((abortUtf8 u b).comp (respects_abortUtf8 b) (stepStr _ sos e b fun he => hris ?_)).mono
+        (by omega) r t bl m
+    subst he
+    rcases hin _ heq nofun with e | e <;> rw [e] <;> rfl
+  next =>
+    exact ((abortUtf8 u b).comp (respects_abortUtf8 b) (setPstate _ _)).mono (by omega) r t bl m
 
 end Pushes
 

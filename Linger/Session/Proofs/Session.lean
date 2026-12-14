@@ -1974,8 +1974,7 @@ theorem infoText_text (s : State) :
         (0x20 ≤ (Render.textChar d).toNat ∧
           (Render.textChar d).toNat ≠ 0x7F ∧
           ¬(0x80 ≤ (Render.textChar d).toNat ∧ (Render.textChar d).toNat < 0xA0)) :=
-      ⟨Render.safeChar_eq_self (Render.textChar_safe d).1 (Render.textChar_safe d).2.1,
-        Render.textChar_safe d⟩
+      ⟨Render.safeChar_eq_self (Render.textChar_safe d), Render.textChar_safe d⟩
     simp only [List.mem_append, List.mem_map, List.mem_singleton] at hmem
     rcases hmem with ((⟨e, ⟨d, -, rfl⟩, rfl⟩ | rfl) | ⟨e, ⟨d, -, rfl⟩, rfl⟩) | rfl
     · rw [(safe d).1]; exact Or.inr (Or.inr (safe d).2)
@@ -1992,7 +1991,7 @@ theorem utf8s_textChar (cs : List Char) :
     funext c
     have h := Render.textChar_safe c
     show Render.safeChar (Render.textChar c) = Render.scrub c
-    rw [Render.safeChar_eq_self h.1 h.2.1, Render.textChar_eq_scrub]
+    rw [Render.safeChar_eq_self h, Render.textChar_eq_scrub]
   rw [Render.utf8s_eq_flatMap, List.map_map, scrubbed]
   exact congrArg ((cs.map Render.scrub).flatMap ·) (funext Render.utf8_eq_utf8EncodeChar)
 
@@ -2349,7 +2348,7 @@ theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
   · simp [run, State.terminal, step_ptyOut_vt]
   · simp only [State.scanner] at h
     simp [run, State.scanner, step_ptyOut_scan, Mediation.feed, h, Mediation.Scan.advance,
-      Mediation.Scan.step]
+      Mediation.Scan.resumed, Mediation.Scan.step, Mediation.Scan.folds, Mediation.Scan.stepLow]
 
 /-! ## Read-only clients
 
@@ -3313,7 +3312,8 @@ theorem attached_output_witness :
     rw [onMsg_scan]
     rfl
   rw [hscan]
-  simp [Mediation.feed, Mediation.Scan.advance, Mediation.Scan.step, Mediation.ESC]
+  simp [Mediation.feed, Mediation.Scan.advance, Mediation.Scan.resumed, Mediation.Scan.step,
+    Mediation.Scan.folds, Mediation.Scan.stepLow, Mediation.ESC]
 
 /-! ## How a session's processes end -/
 

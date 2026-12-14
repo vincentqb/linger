@@ -79,12 +79,14 @@ private theorem frameChar_printable (raw : Char) : Printable (frameChar raw) := 
 
 private theorem charWidth_cases (c : Char) :
     charWidth c = 0 ∨ charWidth c = 1 ∨ charWidth c = 2 := by
-  unfold charWidth
+  unfold charWidth Terminal.Vt.Ref.width
   split
-  · exact .inl rfl
+  · exact .inr (.inl rfl)
   · split
-    · exact .inr (.inr rfl)
-    · exact .inr (.inl rfl)
+    · exact .inl rfl
+    · split
+      · exact .inr (.inr rfl)
+      · exact .inr (.inl rfl)
 
 private theorem fit_blank : Fit ({} : Cell) :=
   ⟨by
@@ -211,7 +213,7 @@ private theorem fit_printable {c : Cell} (h : Fit c) : Printable c.base := h.1
 
 private theorem safe_printable {c : Char} (h : Printable c) : Terminal.Render.safeChar c = c := by
   simp only [Printable] at h
-  exact Terminal.Render.safeChar_eq_self (by omega) (by omega)
+  exact Terminal.Render.safeChar_eq_self ⟨by omega, by omega, by omega⟩
 
 private theorem clean_utf8 {c : Char} (h : Printable c) :
     Clean (Terminal.Render.utf8 (Terminal.Render.safeChar c)) := by

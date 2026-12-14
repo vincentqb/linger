@@ -173,13 +173,13 @@ theorem charWidth_textChar (c : Char) : charWidth (textChar c) = charWidth c := 
     rw [charWidth_low c
         (by
           simp at h; omega)]
-    decide
+    decide +kernel
   · split
     · rename_i h
       rw [charWidth_low c
           (by
             simp at h; omega)]
-      decide
+      decide +kernel
     · rfl
 
 theorem cols_nil : cols [] = 0 := rfl
@@ -256,7 +256,7 @@ theorem cols_cut (room : Nat) (cs : List Char) : cols (cut room cs) ≤ room := 
     · rw [cols_append]
       have := cols_prefix (dropTrailingBlanks_prefix (takeCols (room - 1) cs))
       have := cols_takeCols (room - 1) cs
-      have : cols ['…'] = 1 := by decide
+      have : cols ['…'] = 1 := by decide +kernel
       omega
 
 theorem mem_takeCols {room : Nat} {cs : List Char} {c : Char} (h : c ∈ takeCols room cs) :
@@ -380,7 +380,7 @@ theorem humanRow_text (layout : Layout) (info : List (String × String)) :
   obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hc
   obtain ⟨piece, hp, hd⟩ := List.mem_flatMap.mp hd
   have h := rowPieces_printable layout info piece hp d hd
-  rw [Terminal.Render.safeChar_eq_self (by omega) (by omega)]
+  rw [Terminal.Render.safeChar_eq_self ⟨by omega, by omega, by omega⟩]
   omega
 
 /-- **Every field of a row is clean text**: each character a row of any width shows is
@@ -589,9 +589,11 @@ theorem rowText_head (width : Option Nat) (layout : Layout) (info : List (String
     List.append_nil, List.cons_append, List.nil_append, List.map_cons]
   exact ⟨_, rfl⟩
 
-theorem cols_icon (st : Status.State) : charWidth (Status.icon st) = 1 := by cases st <;> decide
+theorem cols_icon (st : Status.State) : charWidth (Status.icon st) = 1 := by
+  cases st <;> decide +kernel
 
-theorem cols_mark (a : Status.Attention) : charWidth (Status.mark a) = 1 := by cases a <;> decide
+theorem cols_mark (a : Status.Attention) : charWidth (Status.mark a) = 1 := by
+  cases a <;> decide +kernel
 
 /-- **…and fits the rest within the width**: a row given a width takes no more display columns
 than it, unless its glyph and name alone do. -/

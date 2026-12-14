@@ -62,28 +62,28 @@ theorem digits_range (n : Nat) : ∀ b ∈ digits n, 0x30 ≤ b ∧ b ≤ 0x39 :
       · simp [UInt8.toNat_ofNat', Nat.mod_eq_of_lt h8]
         omega
 
-/-- `safeChar` never yields a C0 control or DEL. -/
-theorem safeChar_ge (c : Char) : (safeChar c).toNat ≥ 0x20 ∧ (safeChar c).toNat ≠ 0x7F := by
+/-- `safeChar` yields a printable character: no C0 or C1 control and no DEL. -/
+theorem safeChar_printable (c : Char) : Printable (safeChar c) := by
   unfold safeChar
-  by_cases h : (c.toNat < 0x20 || c.toNat == 0x7F) = true
-  · simp only [h, ite_true]
-    exact ⟨by decide, by decide⟩
-  · simp only [h, Bool.false_eq_true, ite_false]
-    simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq, not_or, Nat.not_lt] at h
-    exact ⟨h.1, h.2⟩
+  split
+  · decide
+  · rename_i h
+    simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.and_eq_true] at h
+    unfold Printable
+    omega
+
+/-- `safeChar` never yields a C0 control or DEL. -/
+theorem safeChar_ge (c : Char) : (safeChar c).toNat ≥ 0x20 ∧ (safeChar c).toNat ≠ 0x7F :=
+  ⟨(safeChar_printable c).1, (safeChar_printable c).2.1⟩
 
 /-- `textChar` yields no C0 control, DEL or C1 control. -/
 theorem textChar_safe (c : Char) :
     0x20 ≤ (textChar c).toNat ∧
       (textChar c).toNat ≠ 0x7F ∧ ¬(0x80 ≤ (textChar c).toNat ∧ (textChar c).toNat < 0xA0) := by
-  unfold textChar safeChar
+  unfold textChar
   split
   · decide
-  · split
-    · decide
-    · rename_i h1 h2
-      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at h1 h2
-      omega
+  · exact safeChar_printable c
 
 /-- A byte built by `UInt8.ofNat` from an in-range non-control number is
 a non-control byte. The bridge from the emitters' arithmetic to byte
@@ -133,10 +133,11 @@ theorem utf8s_no_ctl (cs : List Char) : ∀ b ∈ utf8s cs, b ≥ 0x20 ∧ b ≠
   exact utf8_no_ctl (safeChar c) hge hne b hmem
 
 /-- `safeChar` keeps every codepoint that is neither a C0 control nor DEL. -/
-theorem safeChar_eq_self {c : Char} (h0 : 0x20 ≤ c.toNat) (h7 : c.toNat ≠ 0x7F) :
-    safeChar c = c := by
-  have h : (c.toNat < 0x20 || c.toNat == 0x7F) = false := by
-    simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not, beq_eq_false_iff_ne]
+theorem safeChar_eq_self {c : Char} (h : Printable c) : safeChar c = c := by
+  obtain ⟨h0, h7, h1⟩ := h
+  have h : (c.toNat < 0x20 || c.toNat == 0x7F || (0x80 ≤ c.toNat && c.toNat < 0xA0)) = false := by
+    simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not, beq_eq_false_iff_ne,
+      Bool.and_eq_false_iff]
     omega
   simp [safeChar, h]
 
@@ -148,7 +149,7 @@ theorem textChar_eq_scrub (c : Char) : textChar c = scrub c := by
 /-- `safeChar` keeps a scrubbed character. -/
 theorem safeChar_scrub (c : Char) : safeChar (scrub c) = scrub c := by
   rw [← textChar_eq_scrub]
-  exact safeChar_eq_self (textChar_safe c).1 (textChar_safe c).2.1
+  exact safeChar_eq_self (textChar_safe c)
 
 /-- `utf8s` is the UTF-8 encoding of the scrubbed characters, one codepoint at a time. -/
 theorem utf8s_eq_flatMap (cs : List Char) : utf8s cs = (cs.map safeChar).flatMap utf8 := by
@@ -473,13 +474,36 @@ theorem u8_bounds {b : UInt8} {lo hi : UInt8} (h1 : lo ≤ b) (h2 : b ≤ hi) :
     lo.toNat ≤ b.toNat ∧ b.toNat ≤ hi.toNat :=
   ⟨UInt8.le_iff_toNat_le.mp h1, UInt8.le_iff_toNat_le.mp h2⟩
 
+/-- A byte from 20 to 7E reads as itself inside a sequence: no fold, no cancel and no C1 byte,
+the three tests `stepEsc`, `stepEscInter` and `stepCsi` begin with. -/
+theorem plain_of_range {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) :
+    fold b = b ∧ (b == 0x18 || b == 0x1A) = false ∧ ¬0x80 ≤ b :=
+  plain_byte
+    (by
+      simp only [UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at h2 ⊢
+      omega)
+    (by rintro rfl; exact absurd h1 (by decide)) (by rintro rfl; exact absurd h1 (by decide))
+
+/-- `plain_of_range` for a byte between two bounds from 20 to 7E. -/
+theorem plain_of_bounds {b lo hi : UInt8} (h1 : lo ≤ b) (h2 : b ≤ hi) (hlo : 0x20 ≤ lo := by decide)
+    (hhi : hi ≤ 0x7E := by decide) : fold b = b ∧ (b == 0x18 || b == 0x1A) = false ∧ ¬0x80 ≤ b :=
+  plain_of_range
+    (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 hlo ⊢; omega)
+    (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h2 hhi ⊢; omega)
+
 /-- A parameter byte (digit, `:`, `;`, or a `<=>?` private marker) keeps
 us inside `.csi` — with some other accumulator, which is all the ladder
 needs to know. -/
 theorem csi_param_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) : ∃ s', (v.step b).pstate = .csi s' := by
+  obtain ⟨hf, hc, hh⟩ :=
+    plain_of_range (b := b)
+      (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2 ⊢; omega)
+      (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2 ⊢; omega)
   rw [Terminal.Vt.step_of_csi b hg]
   unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   -- digit? separator? private marker? — every case stays in `.csi`
   by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
   · rw [ite_eq_left hd]; exact ⟨_, rfl⟩
@@ -516,8 +540,14 @@ intermediate-ignore branch. -/
 theorem csi_final_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (h1 : 0x40 ≤ b) (h2 : b ≤ 0x7E) : (v.step b).pstate = .ground := by
   obtain ⟨g1, g2, g3, g4, g5, g6⟩ := csi_final_guards b h1 h2
+  obtain ⟨hf, hc, hh⟩ :=
+    plain_of_range (b := b)
+      (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2 ⊢; omega)
+      (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2 ⊢; omega)
   rw [Terminal.Vt.step_of_csi b hg]
   unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   rw [ite_eq_right (by simp [g1]), ite_eq_right (by simp [g2]), ite_eq_right (by simp [g3]),
       ite_eq_right (by simp [g4]), ite_eq_right (by simp [g5]), ite_eq_left g6]
   -- both remaining branches assign `.ground`
@@ -628,9 +658,7 @@ theorem ends_csiPriv (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
 theorem csi_space_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) :
     (v.step 0x20).pstate = .csi (s.withInter 0x20) := by
   rw [Terminal.Vt.step_of_csi 0x20 hg]
-  unfold Vt.stepCsi
-  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-    ite_eq_right (by decide), ite_eq_left (by decide)]
+  rfl
 
 /-- **DECSCUSR returns the parser to ground**: `CSI <n> SP q`, whatever its number. -/
 theorem ends_shapeAnsi (n : Nat) : Ends (shapeAnsi n) := by
@@ -775,23 +803,25 @@ theorem osc_open_step {v : Vt} (hg : v.pstate = .esc) :
 would close the sequence as an ST — so the flag has to be carried, not
 existentially quantified. -/
 theorem osc_accum_step {v : Vt} {acc : Array UInt8} (b : UInt8)
-    (hg : v.pstate = .osc acc false) (h1 : b ≠ 0x1B) (h2 : b ≠ 0x07) :
-    ∃ acc', (v.step b).pstate = .osc acc' false := by
+    (hg : v.pstate = .osc acc false) (h1 : b ≠ 0x1B) (h2 : b ≠ 0x07) (h3 : b ≠ 0x18)
+    (h4 : b ≠ 0x1A) : ∃ acc', (v.step b).pstate = .osc acc' false := by
   rw [Terminal.Vt.step_of_osc b hg]
   unfold Vt.stepOsc
-  -- ST needs the esc flag (false here); BEL and ESC are excluded; both
-  -- the cap branch and the accumulate branch stay `.osc … false`
-  rw [ite_eq_right (by simp), ite_eq_right (by simp [h2]), ite_eq_right (by simp [h1])]
+  -- CAN, SUB, BEL and ESC are excluded and the esc flag is false; both the cap branch and the
+  -- accumulate branch stay `.osc … false`
+  rw [ite_eq_right (by simp [h3, h4]), ite_eq_right (by simp), ite_eq_right (by simp [h2]),
+    ite_eq_right (by simp [h1])]
   split
   · exact ⟨_, rfl⟩
   · exact ⟨_, rfl⟩
 
 theorem osc_accum_feed : ∀ (bs : Bytes) {v : Vt} {acc : Array UInt8},
-    v.pstate = .osc acc false → (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07) →
+    v.pstate = .osc acc false → (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
     ∃ acc', (v.feed bs).pstate = .osc acc' false
   | [], _, acc, hg, _ => ⟨acc, hg⟩
   | x :: xs, v, acc, hg, h => by
-    obtain ⟨acc', hs⟩ := osc_accum_step x hg (h x (by simp)).1 (h x (by simp)).2
+    obtain ⟨h1, h2, h3, h4⟩ := h x (by simp)
+    obtain ⟨acc', hs⟩ := osc_accum_step x hg h1 h2 h3 h4
     rw [feed_cons]
     exact osc_accum_feed xs hs (fun b hb => h b (by simp [hb]))
 
@@ -800,15 +830,18 @@ whether the payload was a title. -/
 theorem osc_bel_step {v : Vt} {acc : Array UInt8} {e : Bool}
     (hg : v.pstate = .osc acc e) : (v.step 0x07).pstate = .ground := by
   rw [Terminal.Vt.step_of_osc 0x07 hg]
-  unfold Vt.stepOsc
-  rw [ite_eq_right (by simp), ite_eq_left (by decide)]
+  have h : (v.abortUtf8 0x07).stepOsc acc e 0x07 = (v.abortUtf8 0x07).oscFinish acc := by
+    cases e <;> rfl
+  rw [h]
+  show ((v.abortUtf8 0x07).oscFinish acc).pstate = .ground
   unfold Vt.oscFinish
   dsimp only
   repeat' split
   all_goals rfl
 
-/-- The scrubbed title payload carries neither ESC nor BEL. -/
-theorem utf8s_no_esc_bel (cs : List Char) : ∀ b ∈ utf8s cs, b ≠ 0x1B ∧ b ≠ 0x07 := by
+/-- The scrubbed title payload carries no ESC, BEL, CAN or SUB. -/
+theorem utf8s_no_esc_bel (cs : List Char) :
+    ∀ b ∈ utf8s cs, b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
   intro b hb; have := utf8s_no_ctl cs b hb; grind
 
 /-- An OSC 2 title sequence is `Ends`. -/
@@ -820,8 +853,8 @@ theorem ends_osc (payload : List Char) :
   intro v hg
   rw [hshape, feed_cons, feed_cons, feed_cons, feed_cons]
   have h1 := osc_open_step (esc_step hg)
-  obtain ⟨a2, h2⟩ := osc_accum_step 0x32 h1 (by decide) (by decide)
-  obtain ⟨a3, h3⟩ := osc_accum_step 0x3B h2 (by decide) (by decide)
+  obtain ⟨a2, h2⟩ := osc_accum_step 0x32 h1 (by decide) (by decide) (by decide) (by decide)
+  obtain ⟨a3, h3⟩ := osc_accum_step 0x3B h2 (by decide) (by decide) (by decide) (by decide)
   rw [feed_append]
   obtain ⟨a4, h4⟩ := osc_accum_feed (utf8s payload) h3 (utf8s_no_esc_bel payload)
   exact osc_bel_step h4

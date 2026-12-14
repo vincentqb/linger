@@ -152,8 +152,7 @@ theorem print_mark (v : Vt) (x : Nat) (ms : List Char) (m : Char) (hy : v.cursor
     (markState v x v.cursor.y ms).print m =
       markState { v with last := if isFormatter m.toNat then none else v.last } x v.cursor.y
         (ms ++ [m]) := by
-  have hpc : (markState v x v.cursor.y ms).printChar m = m :=
-    printChar_id_of_ascii h0 h1 hem.1 hem.2
+  have hpc : (markState v x v.cursor.y ms).printChar m = m := printChar_id_of_ascii h0 h1 hem
   have hpm := printMark_mark v x ms m hy hx hpair hn hpend htarget hcap
   unfold Vt.print
   simp only [hpc, hw]
@@ -193,12 +192,9 @@ theorem print_marks (v : Vt) (x : Nat) (hy : v.cursor.y < v.grid.size)
 
 theorem base_width {c : Cell} (hc : CellOk c) (hn : c.width ≠ 0) : c.width = 1 ∨ c.width = 2 := by
   have hw := hc.width hn
-  unfold charWidth at hw
-  split at hw
-  · exact False.elim (hn hw.symm)
-  · split at hw
-    · exact Or.inr hw.symm
-    · exact Or.inl hw.symm
+  unfold charWidth Ref.width at hw
+  repeat' split at hw
+  all_goals omega
 
 theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false)
@@ -216,7 +212,7 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
   let c := w.getCell w.cursor.x w.cursor.y
   have hc := cellOk_getCell hr w.cursor.x w.cursor.y
   have hcw : charWidth c.base = c.width := hc.width hwidth
-  have hpc : w.printChar c.base = c.base := printChar_id_of_ascii h0 h1 hc.base.1 hc.base.2
+  have hpc : w.printChar c.base = c.base := printChar_id_of_ascii h0 h1 hc.base
   have hy : w.cursor.y < w.grid.size := by
     rw [hr.main.1]; exact hg.curY
   have hx : w.cursor.x < (w.getRow w.cursor.y).size := by

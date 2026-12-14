@@ -23,7 +23,7 @@ which the replay ladder in `packages/terminal/Terminal/Proofs/Render.lean` can s
 about. `rowText` (plain text for `history`) is bytes too, which is what lets
 `history_framing`/`history_lines` be stated at all.
 
-Emitted characters pass `safeChar`: a C0/DEL codepoint is replaced by
+Emitted characters pass `safeChar`: a C0 or C1 control or DEL is replaced by
 U+FFFD. That makes the emitter's output provably free of control bytes
 for ANY `Vt` — no invariant hypothesis needed — and it is genuinely
 defensive, since a control byte written into a repaint (or into an OSC
@@ -49,12 +49,12 @@ def digits (n : Nat) : Bytes :=
 termination_by n
 decreasing_by omega
 
-/-- A codepoint safe to emit inside a repaint or an OSC payload: never a
-C0 control or DEL (which the parser would execute rather than print).
-Cells can legitimately hold such a codepoint — an overlong UTF-8
-sequence decodes to one — so the guard is on the emit side, where it
-needs no hypothesis about the state. -/
-private def safeChar (c : Char) : Char := if c.toNat < 0x20 || c.toNat == 0x7F then '\uFFFD' else c
+/-- A codepoint safe to emit inside a repaint or an OSC payload: never a C0 or C1 control or DEL
+(which a terminal may execute rather than print). The scrollback of a decoded checkpoint can hold
+such a codepoint, written by an emulator that stored one, so the guard is on the emit side, where
+it needs no hypothesis about the state. -/
+private def safeChar (c : Char) : Char :=
+  if c.toNat < 0x20 || c.toNat == 0x7F || (0x80 ≤ c.toNat && c.toNat < 0xA0) then '\uFFFD' else c
 
 /-- A codepoint safe to print as text: `safeChar`, with the C1 controls U+0080–U+009F
 replaced too, since a terminal may execute them. Titles, listings, `info` records and
