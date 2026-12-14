@@ -113,9 +113,10 @@ def call : Op → Call
   | .move => .renameNew
 
 /-- What `rename` does, from whether the new name is valid, whether a live or saved session has
-the old name, whether its daemon was started by an older linger, and whether a live or saved
-session has the new name: it refuses an invalid new name, a missing old one, a new one taken,
-and a daemon that keeps no name but its ID, in that order, and otherwise moves the name. -/
+the old name, whether its daemon was started by a linger whose wire this one does not speak, and
+whether a live or saved session has the new name: it refuses an invalid new name, a missing old
+one, a new one taken, and a daemon that keeps no name but its ID, in that order, and otherwise
+moves the name. -/
 def Rename.plan (valid oldHeld older newHeld : Bool) : Rename.Plan :=
   if !valid then .refuse .invalid
   else

@@ -71,7 +71,6 @@ def Remote.asked (request : Api.Request) (name : String) (input : List UInt8) :
       some (.resize name cols rows, [])
     else none
   | .wait _ => if name.startsWith "-" = true then none else some (.wait [name], [])
-  | .upgrade _ => some (.upgrade [name], [])
   | .serve | .serveTable .. => none
 
 /-- The member `key` of the first message among `messages` whose `id` is the integer `n`, and that
@@ -1125,18 +1124,19 @@ the session's processes after each of its signals, the names directory (`N`), wh
 long a rename waits for the names lock another rename holds and what a process does about a
 session's lock it tried, from who holds it, linger's client (`K`), which tells how long
 `ls --summary` waits for the daemons it asks, `start` for its daemon's report and for the socket
-of a daemon it spawned, `upgrade` for its daemon's answer, and a command for a name another
-process holds, as an offline reader holds it while it reads, linger's import (`I`), which tells
-how long `ls --resurrect` waits for each live daemon and how long each command an import runs may
-take, and listings (`L`), which tell what an attached client's sample counts: each of those waits
-is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as hung, since a
-loaded host slows an answer and never changes it; a process that finds a session's lock held
-tries it again only while a process that lets it go holds it, as an offline reader does once it
-has read, until the deadline of the read that waits, and gives up at once on a lock a daemon
-holds, in whichever runtime directory, since a daemon holds its name for its life and no wait
-would end (`Claim.moveOf`); and a sample, whose window is shorter, is a provisional view: a live
-row whose daemon gave no answer within it, whose status is unknown, counts what the sample before
-counted for its name, so that a late daemon changes no count and is told no second time. -/
+of a daemon it spawned, a command that hands its daemon over for the daemon's answer, and a
+command for a name another process holds, as an offline reader holds it while it reads, linger's
+import (`I`), which tells how long `ls --resurrect` waits for each live daemon and how long each
+command an import runs may take, and listings (`L`), which tell what an attached client's sample
+counts: each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is
+taken as hung, since a loaded host slows an answer and never changes it; a process that finds a
+session's lock held tries it again only while a process that lets it go holds it, as an offline
+reader does once it has read, until the deadline of the read that waits, and gives up at once on
+a lock a daemon holds, in whichever runtime directory, since a daemon holds its name for its life
+and no wait would end (`Claim.moveOf`); and a sample, whose window is shorter, is a provisional
+view: a live row whose daemon gave no answer within it, whose status is unknown, counts what the
+sample before counted for its name, so that a late daemon changes no count and is told no second
+time. -/
 @[expose, reducible]
 def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : Client.Policy V)
     (I : Import.Importer V) (L : Display.Listings) : Prop :=
@@ -1243,9 +1243,8 @@ line in help (`Commands.helpLine`): its word and its arguments, then its summary
 prints when its words make no request (`Commands.usageLine`), its word and its arguments, and why
 it says they make none when that line alone does not (`Api.complaint`, of the operands `T` reads,
 `Target.Targets.targetArgs`): that a read-only attach takes no command, or that a size is outside
-1 to 1000; and a command of several requests, as `ls` and `upgrade` of several names, answers the
-worse of their findings (`Api.Found.worse`), the one whose answer's standard status is the
-higher. -/
+1 to 1000; and a command of several requests, as `ls` of several names, answers the worse of
+their findings (`Api.Found.worse`), the one whose answer's standard status is the higher. -/
 @[expose, reducible]
 def CliOneMeaning (C : Cli) (T : Target.Targets) (versionNumber : String) : Prop :=
   C.route = Entry.Route.of ∧
@@ -1369,27 +1368,29 @@ def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
 
 /-! ## What an upgrade carries over -/
 
-/-- **An attach hands a daemon over exactly when it may**, as `plan` decides it of an attach's
-mode, the attaching binary's build `b` and the daemon's `info` answer: it plans the handover
-exactly when it is writable and the daemon can hand its session to this binary and is of an older
-build; and after a writable attach of a daemon that can hand over, the daemon is of this build or
-a later one, or the attach planned the handover and the daemon did not take it, which leaves its
-build as it was. -/
+/-- **A command hands a daemon over exactly when it must speak the session's wire and may**, as
+`plan` decides it of a request's transition, the command's binary's build `b` and the daemon's
+`info` answer: it plans the handover exactly when the transition must speak this linger's wire to
+the daemon (`Api.Act.needsWire`), as an attach in either mode, a send and a rename must, and the
+daemon can hand its session to this binary and is of an older build, so that a listing, a capture,
+a detach, a resize, a wait and a kill never hand one over; and after such a transition of a daemon
+that can hand over, the daemon is of this build or a later one, or the command planned the
+handover and the daemon did not take it, which leaves its build as it was. -/
 @[expose, reducible]
-def Handover.Exact (plan : Session.Mode → Nat → List (String × String) → Handover.Plan) : Prop :=
-  ∀ (mode : Session.Mode) (b : Nat) (info : List (String × String)) (took : Bool),
-    (plan mode b info = .handOver ↔
-        mode = .writable ∧
+def Handover.Exact (plan : Api.Act → Nat → List (String × String) → Handover.Plan) : Prop :=
+  ∀ (act : Api.Act) (b : Nat) (info : List (String × String)) (took : Bool),
+    (plan act b info = .handOver ↔
+        act.needsWire = true ∧
           (Handover.Daemon.ofInfo info).hands = true ∧
           (Handover.Daemon.ofInfo info).older b = true) ∧
-      (mode = .writable →
+      (act.needsWire = true →
         (Handover.Daemon.ofInfo info).hands = true →
         (∃ n,
-            Handover.after (plan mode b info) took (Handover.Daemon.ofInfo info) b = some n ∧
+            Handover.after (plan act b info) took (Handover.Daemon.ofInfo info) b = some n ∧
               b ≤ n) ∨
-          plan mode b info = .handOver ∧
+          plan act b info = .handOver ∧
             took = false ∧
-            Handover.after (plan mode b info) took (Handover.Daemon.ofInfo info) b =
+            Handover.after (plan act b info) took (Handover.Daemon.ofInfo info) b =
               (Handover.Daemon.ofInfo info).build)
 
 /-- **An upgrade carries the session over, and its new image goes on as the old one would**,
@@ -1399,18 +1400,22 @@ saves a handoff, what a session shows (its terminal, its record fields, its `inf
 status it has seen, its connections, when it asks to be woken and its scanner), the session's
 process (`P`), which tells whether a binary takes a handoff, whether an upgrade proceeds, the
 descriptors an upgrade's exec keeps, and what a binary's probes print and how a daemon reads what
-they printed, linger's client (`K`), whose `handover` plans what an attach does with a daemon, and
-how an exec treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when the
-handoff loses nothing, the session unended, its terminal quiet and no input owed to its program;
-from a boot whose terminal a live session can hold, or from a handoff, the bytes it saves load back
-to the world it saved, and the new image then asks for the effects the old one would ask for on
-every later trace of events and shows after it what the old one would show; a binary takes a
-handoff exactly when its own load resumes a session from it; an upgrade proceeds exactly when the
-binary names the format this version writes and answers that it takes the handoff; the exec keeps
-every descriptor the handoff names; an attach hands a daemon over exactly when it may
-(`Handover.Exact`); and a binary prints the formats it reads and whether it takes a handoff as
-`Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a daemon reads what a binary
-printed as `Session.Upgrade.readFormats` and `Session.Upgrade.readTakes` do. -/
+they printed, linger's client (`K`), whose `handover` plans what a command does with a daemon
+before it speaks to it, whose `reach` tells how the command reaches the daemon and whose `refusal`
+what it says when it refuses one for its wire level, and how an exec treats the descriptors it
+keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing, the session
+unended, its terminal quiet and no input owed to its program; from a boot whose terminal a live
+session can hold, or from a handoff, the bytes it saves load back to the world it saved, and the
+new image then asks for the effects the old one would ask for on every later trace of events and
+shows after it what the old one would show; a binary takes a handoff exactly when its own load
+resumes a session from it; an upgrade proceeds exactly when the binary names the format this
+version writes and answers that it takes the handoff; the exec keeps every descriptor the handoff
+names; a command hands a daemon over exactly when it must speak the session's wire and may
+(`Handover.Exact`), tells how it reaches the daemon as `Handover.Reach.of` does, and says why it
+refuses one as `Handover.Refusal.says` does; and a binary prints the formats it reads and whether
+it takes a handoff as `Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a
+daemon reads what a binary printed as `Session.Upgrade.readFormats` and
+`Session.Upgrade.readTakes` do. -/
 @[expose, reducible]
 def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop) (quiet : V → Bool)
@@ -1453,6 +1458,8 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
     (∀ (pid : Nat) (w : Session.Handoff.World),
       w.fds.all (exec pid [w.childPid] (P.kept w)).2.2.contains = true) ∧
     Handover.Exact K.handover ∧
+    K.reach = Handover.Reach.of ∧
+    K.refusal = Handover.Refusal.says ∧
     P.formatsText = Session.Upgrade.formatsText ∧
     P.readFormats = Session.Upgrade.readFormats ∧
     P.takesLine = Session.Upgrade.takesLine ∧ P.readTakes = Session.Upgrade.readTakes

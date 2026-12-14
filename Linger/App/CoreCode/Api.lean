@@ -97,7 +97,6 @@ def parseOp : Commands.Op → List String → Option Request
   | .resize, _ => none
   | .wait, targets =>
     if targets = [] ∨ targets.any (·.startsWith "-") then none else some (.wait targets)
-  | .upgrade, targets => some (.upgrade targets)
   | .serve, [] => some .serve
   | .serve, _ => none
   | .serveTable, args =>

@@ -501,6 +501,13 @@ own fields, is shown to reject them. -/
 @[expose]
 def Listings.unnoticed (L : Listings) : Listings := L.without ["notice"]
 
+/-- Wrong listings: `L`, but a row never says that the listing's linger does not reach the session's
+daemon, as a view that reads no `reach` shows it. The headline that a row's cells are its caption
+cell, its program, its directory cell, its age cell and its watchers cell, each of its own fields,
+is shown to reject them. -/
+@[expose]
+def Listings.unreached (L : Listings) : Listings := L.without ["reach"]
+
 /-- Wrong listings: `L`, but a row never shows the program in its terminal's foreground that the
 operating system reports, only a peer's command, as a view that reads no `fg` shows it. The
 headline that a row's cells are its caption cell, its program, its directory cell, its age cell and

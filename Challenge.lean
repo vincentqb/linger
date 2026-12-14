@@ -3867,11 +3867,35 @@ theorem upgrade_continues_rejects_equal :
   sorry
 
 @[kills upgrade_continues]
-theorem upgrade_continues_rejects_watcher :
+theorem upgrade_continues_rejects_keeps_send :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.anyMode App.client) exec := by
+            Vt.Vt.quiet Session.impl Session.process (App.Client.keepsSend App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_hands_listing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.handsListing App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_unreaching :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.unreaching App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_mute :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.mute App.client) exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -4750,6 +4774,13 @@ theorem listing_exact_rejects_blank_cells :
 @[kills listing_exact]
 theorem listing_exact_rejects_unnoticed :
     ¬App.ListingExact (Display.Listings.unnoticed Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_unreached :
+    ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   sorry

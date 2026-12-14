@@ -855,13 +855,6 @@ theorem reason_sessionTable {p : Value} (hp : p.Valid) :
       (keys_sessionTable) hp
   reason_chain
 
-theorem reason_sessionUpgrade {p : Value} (hp : p.Valid) :
-    reason (Read.sessionUpgrade p) = Params.why "session/upgrade" (listed "session/upgrade") p := by
-  refine
-    decodeFields_reason (rms := (listed "session/upgrade").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionUpgrade) hp
-  reason_chain
-
 theorem reason_sessionWait {p : Value} (hp : p.Valid) :
     reason (Read.sessionWait p) = Params.why "session/wait" (listed "session/wait") p := by
   refine
@@ -901,7 +894,7 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Va
     simp only [Method.params, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
       or_false] at hn
     rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-        rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+        rfl | rfl | rfl | rfl | rfl | rfl <;>
       rfl
   simp only [Params.callWhy, lookup_bind hl, Option.isSome_map]
   change
@@ -911,7 +904,7 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Va
   simp only [Method.params, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
     or_false] at hn
   rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_initialize, reason_withContext,
       reason_initialize hp, Option.isSome_map]
     exact why_alike initializeTyped_alike p
@@ -943,8 +936,6 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Va
       reason_sessionStart hp, Option.isSome_map]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionTable, reason_withContext,
       reason_sessionTable hp, Option.isSome_map]
-  · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionUpgrade, reason_withContext,
-      reason_sessionUpgrade hp, Option.isSome_map]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionWait, reason_withContext,
       reason_sessionWait hp, Option.isSome_map]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionsList, reason_withContext,

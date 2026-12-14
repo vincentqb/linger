@@ -348,8 +348,8 @@ fi
   manager:162 delivery:51 attach:112 agent:75:$agent_skips \
   resume:46:$resume_skips watch:52 title:18:$title_skips graphics:9 robust:47:$robust_skips \
   interop:75:$interop_skips recipes:35 status:51 terminal:31 overview:32:$overview_skips \
-  remote:83 shells:3 identity:41 \
-  quiet:7:$quiet_skips upgrade:31:$upgrade_skips rename:19 api:11 serve:74 table:45 \
+  remote:82 shells:3 identity:41 \
+  quiet:7:$quiet_skips upgrade:37:$upgrade_skips rename:19 api:11 serve:74 table:45 \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

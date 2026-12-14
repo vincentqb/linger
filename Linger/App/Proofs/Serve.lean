@@ -53,7 +53,6 @@ def Method.name : Method → String
   | .«session/capture» .. => "session/capture"
   | .«session/resize» .. => "session/resize"
   | .«session/wait» _ => "session/wait"
-  | .«session/upgrade» _ => "session/upgrade"
 
 /-- A call's object is one member, under its method, that holds its params. -/
 theorem Method.json_name (m : Method) : ∃ params, m.json = .table #[(m.name, params)] := by

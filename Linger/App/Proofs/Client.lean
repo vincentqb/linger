@@ -53,9 +53,17 @@ theorem client_phases : client.phases = Capture.phases := rfl
 @[simp]
 theorem client_shows : client.shows = Capture.shows := rfl
 
-/-- linger's attach does with the session's daemon what `Handover.plan` does. -/
+/-- linger's commands do with the session's daemon what `Handover.plan` does. -/
 @[simp]
 theorem client_handover : client.handover = Handover.plan := rfl
+
+/-- linger's commands reach the session's daemon as `Handover.Reach.of` says. -/
+@[simp]
+theorem client_reach : client.reach = Handover.Reach.of := rfl
+
+/-- linger's commands say why they refuse a daemon as `Handover.Refusal.says` does. -/
+@[simp]
+theorem client_refusal : client.refusal = Handover.Refusal.says := rfl
 
 /-- linger's `send` answers of what it heard what `Send.decide` does. -/
 @[simp]
@@ -77,7 +85,8 @@ theorem client_startWaitMs : client.startWaitMs = Patience.startWaitMs := rfl
 @[simp]
 theorem client_socketWaitCapMs : client.socketWaitCapMs = Patience.socketWaitCapMs := rfl
 
-/-- linger's `upgrade` waits for its daemon's answer `Patience.upgradeWaitMs`. -/
+/-- A linger command that hands its daemon over waits for the daemon's answer
+`Patience.upgradeWaitMs`. -/
 @[simp]
 theorem client_upgradeWaitMs : client.upgradeWaitMs = Patience.upgradeWaitMs := rfl
 

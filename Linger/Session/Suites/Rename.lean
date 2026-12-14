@@ -1,6 +1,8 @@
 module
 
 public import Verify.Harness
+import Linger.App.CoreCode.Cli
+import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Wire
 import Linger.Display.CoreCode.Status
@@ -142,7 +144,8 @@ private def refusalChecks (e : Env) : IO Unit := do
         (← contents s!"{e.dir}/names/d") == some "c")
       "rename refuses a new name a live, saved or ended session has, itself included, and \
         replaces nothing"
-  -- a daemon an older linger started keeps no name but its ID
+  -- a daemon an older linger started keeps no name but its ID: asked to hand its session over to
+  -- this linger, it still speaks its older wire level
   let stop ← IO.mkRef false
   let older ← IO.asTask (olderDaemon s!"{e.dir}/old.sock" stop) Task.Priority.dedicated
   let up ← await s!"{e.dir}/old.sock to exist" (System.FilePath.pathExists s!"{e.dir}/old.sock")
@@ -150,13 +153,12 @@ private def refusalChecks (e : Env) : IO Unit := do
   let names ← listed e
   stop.set true
   discard <| IO.wait older
+  let refusal := Linger.App.cli.render { text := Linger.App.client.refusal "old" [("wire", "4")] }
   expect
-      (up && olderRc == 1 && has olderErr "started by an older linger" &&
-        has olderErr "linger upgrade old" &&
-        names.contains "old" &&
+      (up && olderRc == 1 && (olderErr.splitOn refusal).length == 2 && names.contains "old" &&
         !(← System.FilePath.pathExists s!"{e.dir}/names/new"))
-      s!"rename refuses a session whose daemon an older linger started, saying how to move it \
-        onto this linger, and changes nothing ({olderErr.trimAscii})"
+      s!"rename refuses a session whose daemon an older linger started and does not speak this \
+        linger's wire level, saying so on one line, and changes nothing ({olderErr.trimAscii})"
 
 /-- A rename and a start of one name at once leave exactly one session with it. -/
 private def raceChecks (e : Env) : IO Unit := do

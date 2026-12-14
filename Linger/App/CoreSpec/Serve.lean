@@ -86,7 +86,7 @@ def methods : List (String × Commands.Op × String × Shape) :=
     ("session/send", .send, "send", .ask), ("session/detach", .detach, "detach", .ask),
     ("session/kill", .kill, "kill", .ask), ("session/rename", .rename, "rename", .ask),
     ("session/capture", .capture, "capture", .ask), ("session/resize", .resize, "resize", .ask),
-    ("session/wait", .wait, "wait", .ask), ("session/upgrade", .upgrade, "upgrade", .ask)]
+    ("session/wait", .wait, "wait", .ask)]
 
 /-- **The methods `serve` answers**, one constructor each, named by the method, whose named
 arguments are its params: the handshake, `initialize` and the `initialized` notification, the
@@ -134,8 +134,6 @@ inductive Method where
   | «session/resize» (cols : Nat) (name? : Option String) (rows : Nat) (subscription? : Option Id)
   /-- `session/wait` of a session. -/
   | «session/wait» (name : String)
-  /-- `session/upgrade` of a session. -/
-  | «session/upgrade» (name : String)
   deriving DecidableEq, Repr
 
 /-- **A call as JSON**: the object of one member, its method, that holds its params, the object
@@ -179,7 +177,6 @@ def Method.json : Method → Value
                 [("rows", Value.integer rows)] ++
                 optional "subscription" ExactJSON.RPC.RequestId.value subscription?).toArray)]
   | .«session/wait» name => .table #[("session/wait", Named.json { name })]
-  | .«session/upgrade» name => .table #[("session/upgrade", Named.json { name })]
 
 /-- **A member of a call's params**, as `serve` reads it: its key, whether a call may leave it out,
 what a call sees of its value and why its value does not read, none when it reads. -/
@@ -364,7 +361,7 @@ def Method.params : List (String × List Params.Member) :=
       [.may "args" (Params.items Params.text) (Params.each id), .must "name" Params.text,
         .must "program" Params.text]),
     ("session/table", [.must "name" Params.text, .may "readOnly" Params.flag]),
-    ("session/upgrade", [.must "name" Params.text]), ("session/wait", [.must "name" Params.text]),
+    ("session/wait", [.must "name" Params.text]),
     ("sessions/list", [.may "names" (Params.items Params.text) (Params.each id)]),
     ("sessions/subscribe", []), ("sessions/unsubscribe", [.must "subscription" Params.requestId])]
 
@@ -401,8 +398,6 @@ inductive Call where
   | resize (params : Resizing)
   /-- `session/wait`. -/
   | wait (params : Named)
-  /-- `session/upgrade`. -/
-  | upgrade (params : Named)
   deriving DecidableEq, Repr
 
 /-- A call's method. -/
@@ -423,7 +418,6 @@ def Call.method : Call → String
   | .capture _ => "session/capture"
   | .resize _ => "session/resize"
   | .wait _ => "session/wait"
-  | .upgrade _ => "session/upgrade"
 
 /-- The words of a call's command line after its command's: its options from its params and its
 target last, after `--` where the command reads one, so that a name that starts with `-` stays a
@@ -439,7 +433,7 @@ def Call.operands : Call → List String
     (if p.readOnly?.getD false then ["--read-only"] else []) ++ ["--", p.name] ++ p.command?.getD []
   | .table p => (if p.readOnly?.getD false then ["--read-only"] else []) ++ ["--", p.name]
   | .start p => [p.name, p.program] ++ p.args?.getD []
-  | .resume p | .detach p | .kill p | .wait p | .upgrade p => [p.name]
+  | .resume p | .detach p | .kill p | .wait p => [p.name]
   | .send p => [p.name, "-"]
   | .rename p => [p.name, p.new]
   | .capture p => (if p.history?.getD false then ["--history"] else []) ++ ["--", p.name]
@@ -478,7 +472,6 @@ def Method.call? : Method → Option Call
   | .«session/capture» history? name => some (.capture { history?, name })
   | .«session/resize» cols (some name) rows none => some (.resize { cols, name, rows })
   | .«session/wait» name => some (.wait { name })
-  | .«session/upgrade» name => some (.upgrade { name })
   | _ => none
 
 /-- **Whether a call opens a subscription**: `sessions/subscribe`, the sessions table's, or a
@@ -877,7 +870,7 @@ def Cursor.json (c : Cursor) : Value :=
 /-- What a result shows beside its answer, each member only when it shows it: a screen's `cursor`,
 `rows` and `title`, a capture's bytes in base64, `data`, how a session ended, `ending`, a listing's
 `records`, the last lines a request said, `said`, and how many before them it dropped,
-`saidDropped`, any other text, `text`, and the sessions an upgrade carried over, `upgraded`. -/
+`saidDropped`, and any other text, `text`. -/
 structure Shows where
   /-- A screen's cursor. -/
   cursor? : Option Cursor := none
@@ -897,8 +890,6 @@ structure Shows where
   text? : Option String := none
   /-- A screen's window title. -/
   title? : Option String := none
-  /-- The sessions an upgrade carried over. -/
-  upgraded? : Option (List String) := none
 
 /-- What a result shows as its members, by increasing key. -/
 @[expose]
@@ -910,8 +901,7 @@ def Shows.members (s : Shows) : List (String × Value) :=
     optional "said" strings s.said? ++
     optional "saidDropped" (fun (n : Nat) => Value.integer n) s.saidDropped? ++
     optional "text" Value.string s.text? ++
-    optional "title" Value.string s.title? ++
-    optional "upgraded" strings s.upgraded?
+    optional "title" Value.string s.title?
 
 /-- **What answers a request**: the answer its command line would exit with, by name and code, and
 what it shows. -/

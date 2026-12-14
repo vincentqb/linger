@@ -213,7 +213,6 @@ theorem parse_argv (request : Request) (spelled : request.Spelled) :
     obtain ⟨some, noDash⟩ := spelled
     simp [Request.argv, parse, Commands.lookup, Commands.table, parseOp, some]
     simpa using noDash
-  | upgrade targets => rfl
   | serve => rfl
   | serveTable readOnly target =>
     cases readOnly

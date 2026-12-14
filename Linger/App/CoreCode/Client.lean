@@ -18,9 +18,11 @@ What linger's commands decide as the daemon of a name answers them, or as no dae
 headlines state it: how long `wait` and `kill` look at a held name and what each does after a look
 (`Wait`, `Kill`), what a command does with a name no live session holds, an attach with a saved
 session and whether an attach that found no session begins a daemon (`Recovery`), the steps of a
-capture of a saved session, the phases it runs them in and what it shows (`Capture`), what an
-attach does with the session's daemon (`Handover.plan`), what `send` answers and says of what it
-heard (`Send`), and how long its commands wait for a daemon (`Patience`). -/
+capture of a saved session, the phases it runs them in and what it shows (`Capture`), what a
+command does with the session's daemon before it speaks to it (`Handover.plan`), how it reaches the
+daemon (`Handover.Reach.of`) and what it says when it refuses one (`Handover.Refusal.says`), what
+`send` answers and says of what it heard (`Send`), and how long its commands wait for a daemon
+(`Patience`). -/
 
 namespace Linger.App
 
@@ -40,6 +42,8 @@ def client : Client.Policy Terminal.Vt.Vt where
   phases := Capture.phases
   shows := Capture.shows
   handover := Handover.plan
+  reach := Handover.Reach.of
+  refusal := Handover.Refusal.says
   send := Send.decide
   sendSays := Send.says
   summaryMs := Patience.summaryMs

@@ -434,7 +434,8 @@ inductive Msg where
   program ended; no status follows, since the program has none to report. -/
   | saved (signal : UInt8)
   /-- client → daemon: replace your image with the program at this path, which carries the
-  session over without ending it (`linger upgrade`). -/
+  session over without ending it, as a command does when it hands the daemon over to its own
+  binary. -/
   | upgrade (exe : List UInt8)
   /-- daemon → client: how many bytes of this connection's input the daemon dropped since the
   connection came, as many as `Peer.droppedCap` at most, the session's program having left them
@@ -3046,7 +3047,8 @@ inductive Refusal where
   | missing
   /-- A live or saved session has the new name, an ended one still listed included. -/
   | taken
-  /-- The session's daemon was started by an older linger, which keeps no name but its ID. -/
+  /-- The session's daemon was started by a linger whose wire this one does not speak, which
+  keeps no name but its ID. -/
   | older
   deriving DecidableEq, Repr
 
@@ -3059,9 +3061,10 @@ inductive Plan where
   deriving DecidableEq, Repr
 
 /-- What `rename` does, from whether the new name is valid, whether a live or saved session has
-the old name, whether its daemon was started by an older linger, and whether a live or saved
-session has the new name: it refuses an invalid new name, a missing old one, a new one taken and
-a daemon that keeps no name but its ID, in that order, and otherwise moves the name. -/
+the old name, whether its daemon was started by a linger whose wire this one does not speak, and
+whether a live or saved session has the new name: it refuses an invalid new name, a missing old
+one, a new one taken and a daemon that keeps no name but its ID, in that order, and otherwise
+moves the name. -/
 @[expose]
 def planOf (valid oldHeld older newHeld : Bool) : Plan :=
   if !valid then .refuse .invalid
@@ -3089,8 +3092,8 @@ structure Directory where
   /-- The table once the session with an ID, which the old name leads to, is renamed the new one. -/
   rename : Table → String → String → String → Table
   /-- What a rename does, from whether the new name is valid, whether a live or saved session has
-  the old name, whether its daemon was started by an older linger, and whether a live or saved
-  session has the new name. -/
+  the old name, whether its daemon was started by a linger whose wire this one does not speak, and
+  whether a live or saved session has the new name. -/
   renamePlan : Bool → Bool → Bool → Bool → Rename.Plan
   /-- How each operation places a name on disk. -/
   call : Op → Call

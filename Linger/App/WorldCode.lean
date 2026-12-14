@@ -120,7 +120,7 @@ private def printRows (porcelain : Bool) (rows : List (List (String × String)))
 
 /-- Write what a request shows to standard output: a capture's bytes; a listing's records, a
 named listing's only when there are any; the attention counts, on a line, when any session needs
-attention; a save as it is; and a line for each session an upgrade carried over. -/
+attention; and a save as it is. -/
 private def render (request : Linger.App.Api.Request) : Linger.App.Api.Shown → IO Unit
   | .nothing => pure ()
   | .bytes bytes => writeAll stdoutFd bytes
@@ -136,7 +136,6 @@ private def render (request : Linger.App.Api.Request) : Linger.App.Api.Shown →
       unless text.isEmpty do
         IO.println text
     | _ => IO.print text
-  | .upgraded names => names.forM fun name => IO.println s!"upgraded {name}"
 
 /-- `--version`: print what linger is (`Commands.versionLine`), its version, which sessions also see
 as `TERM_PROGRAM_VERSION`, its build and the protocol version `serve` speaks, then the socket and

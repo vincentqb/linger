@@ -227,7 +227,8 @@ inductive Row where
 name; the status and how a saved session ended, from the caller and the name's end record;
 its attention, from the same reply or record;
 `pid` and `cmd`, which tell a busy daemon or a peer's row; `source`, which marks a row a source
-linger only reads, as a saved tmux pane's, gives; the description, which only the user
+linger only reads, as a saved tmux pane's, gives; `reach`, which says how the listing's linger
+reaches the session's daemon; the description, which only the user
 sets, as the field `description`; the title, which the session's program gave its window, the
 status text it last gave through `sd_notify`, and the text of its last notification since the
 session was last looked at; the command line and exit
@@ -238,8 +239,8 @@ a human row shows. -/
 @[expose]
 def sources : List String :=
   ["name", "attention", "status", "state", "saved", "signal", "outcome", "exit", "pid", "cmd",
-    "source", "description", "title", "status_text", "notice", "lastcmd", "lastexit", "login", "fg",
-    "fgpid", "fgdir", "idle", "clients"]
+    "source", "reach", "description", "title", "status_text", "notice", "lastcmd", "lastexit",
+    "login", "fg", "fgpid", "fgdir", "idle", "clients"]
 
 /-- The fields a human row prints of, each as clean text: every field it reads (`sources`) but
 the processes and the login flag, which only decide what it prints. -/
@@ -264,14 +265,15 @@ def Layout.spans (layout : Layout) : List Nat :=
   2 :: 2 :: layout.nameCol :: layout.widths.map fun w => if w = 0 then 0 else w + 2
 
 /-- The fields each cell after the name reads, in order: the caption, which says how a session
-that is not running stands, the program's title or status text or a description an older linger
-saved, a notification's text while it asks and how the last command ended; the foreground program, which the
+that is not running stands, or that the listing's linger does not reach its daemon, the program's
+title or status text or a description an older linger saved, a notification's text while it asks
+and how the last command ended; the foreground program, which the
 caption may already name; its directory, which the caption may already hold; the age, which a
 printing session lacks; and the watchers. -/
 @[expose]
 def cellSources : List (List String) :=
   [["attention", "status", "state", "saved", "signal", "outcome", "exit", "pid", "cmd", "source",
-      "description", "title", "status_text", "notice", "lastcmd", "lastexit"],
+      "reach", "description", "title", "status_text", "notice", "lastcmd", "lastexit"],
     ["fg", "login", "fgpid", "pid", "cmd", "description", "title", "status_text"],
     ["fgdir", "description", "title", "status_text"], ["status", "idle"], ["clients"]]
 
@@ -372,20 +374,32 @@ def stateText (ofName : String → Status.State) (info : List (String × String)
     if st == .unknown && (look info "pid").isEmpty && (look info "cmd").isEmpty then "(busy)"
     else ""
 
+/-- What a row says of a live session whose daemon the listing's linger does not reach, as the
+`reach` field says: that an older linger started it, which cannot hand it over to this one, or that
+a newer one did; nothing for one it reaches, at its own wire level or by a handover. -/
+@[expose]
+def reachText (info : List (String × String)) : String :=
+  match info.lookup "reach" with
+  | some "older" => "(older linger)"
+  | some "newer" => "(newer linger)"
+  | _ => ""
+
 /-- The fields of `info` that `keys` names, in their order: a cell built from them cannot read any
 other field. -/
 @[expose]
 def only (keys : List String) (info : List (String × String)) : List (String × String) :=
   keys.filterMap fun key => (info.lookup key).map ((key, ·))
 
-/-- The caption cell: how a session that is not running stands, the caption, `caption`, the text
-of a notification while the session asks and how the last command that finished unseen ended, two
-spaces apart, its state and its attention as `ofName` and `ofAttentionName` read them. -/
+/-- The caption cell: how a session that is not running stands, that the listing's linger does not
+reach a live one's daemon (`reachText`), the caption, `caption`, the text of a notification while
+the session asks and how the last command that finished unseen ended, two spaces apart, its state
+and its attention as `ofName` and `ofAttentionName` read them. -/
 @[expose]
 def captionCell (ofName : String → Status.State) (ofAttentionName : String → Status.Attention)
     (caption : String) (info : List (String × String)) : String :=
   String.intercalate "  "
-    ([stateText ofName info, caption, notice ofAttentionName info, lastText info].filter
+    ([stateText ofName info, reachText info, caption, notice ofAttentionName info,
+          lastText info].filter
       (!·.isEmpty))
 
 /-- The directory cell: the foreground program's directory, unless the caption, `caption`, holds

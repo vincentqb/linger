@@ -1557,9 +1557,24 @@ theorem listing_exact_rejects_unnoticed :
     congrArg (fun cells => cells[0]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("attention", "asked"), ("notice", "n"), ("pid", "1")])
   simp [Display.Listings.unnoticed, Display.Listings.without, Listing.cells, Listing.captionCell,
-    Listing.stateText, Listing.caption, Listing.notice, Listing.lastText, Listing.look,
-    Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup, Display.Status.ofName,
-    Display.Status.ofAttentionName] at shown
+    Listing.stateText, Listing.reachText, Listing.caption, Listing.notice, Listing.lastText,
+    Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup,
+    Display.Status.ofName, Display.Status.ofAttentionName] at shown
+
+theorem listing_exact_rejects_unreached :
+    ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a live session whose daemon this linger does not reach, as one an older linger started that
+  -- cannot hand its session over, would not say so
+  intro h
+  have shown :=
+    congrArg (fun cells => cells[0]?)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("reach", "older"), ("pid", "1")])
+  simp [Display.Listings.unreached, Display.Listings.without, Listing.cells, Listing.captionCell,
+    Listing.stateText, Listing.reachText, Listing.caption, Listing.notice, Listing.lastText,
+    Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup,
+    Display.Status.ofName, Display.Status.ofAttentionName] at shown
 
 private theorem program_vim : Listing.program [("fg", "vim"), ("pid", "1")] = "vim" := by
   have fg : Listing.foreground [("fg", "vim"), ("pid", "1")] = "vim" := by decide

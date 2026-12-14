@@ -87,19 +87,19 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)"
     awk "$CODE_AWK" >/dev/null \
   || fail "help no longer prints the command line's help lines (cli.helpLines)"
 # Every one-shot request is given up after replySilenceMs of silence; only `wait` passes its own
-# budget, its deadline's, or none when it has none, since it waits for a program to end, and
-# `upgrade` and an attach that hands its daemon over theirs, `upgradeWaitMs`, since the new image
-# answers only once it serves.
+# budget, its deadline's, or none when it has none, since it waits for a program to end, and a
+# command that hands its daemon over its own, `upgradeWaitMs`, since the new image answers only
+# once it serves.
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)" \
   | CG_RE='(^|[[:space:]])def oneShot [(]name : String[)] [(]m : Msg[)] [(]sink : ByteArray → IO Unit[)] [(]untilDone : Bool := true[)] [(]silenceMs : Int32 := replySilenceMs[)] : IO [(]Option Drained[)] := do([[:space:]]|$)' \
     awk "$CODE_AWK" >/dev/null \
   || fail "a one-shot request must default to the reply silence budget"
-[ "$(code_count 'silenceMs := ' 'Linger/App/*.lean' 'Linger/Session/WorldCode/*.lean')" -eq 3 ] \
+[ "$(code_count 'silenceMs := ' 'Linger/App/*.lean' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
   && code_grep '[(]silenceMs := upgradeWaitMs[)]' Linger/App/WorldCode/Api.lean >/dev/null \
-  || fail "only wait and upgrade may choose a one-shot request's silence budget"
+  || fail "only wait and a handover may choose a one-shot request's silence budget"
 # Each of those waits is one `patient` holds to the hang bound: the silence budget is the
 # process's `replyMs`, and `start`'s wait for its daemon's report, a command's for the socket of a
-# daemon it spawned and `upgrade`'s for its daemon's answer are linger's client's.
+# daemon it spawned and a handover's for its daemon's answer are linger's client's.
 flat_has "$client_code" 'def replySilenceMs : Int32 := Int32[.]ofNat Linger[.]Session[.]process[.]replyMs' \
   || fail "the reply silence budget is not the process's replyMs, which patient states"
 for tie in \
@@ -110,16 +110,25 @@ for tie in \
     || fail "a command waits for a daemon other than as linger's client says, which patient states: $tie"
 done
 
-# An attach hands its session's daemon over to its own binary exactly as `Handover.plan` decides of
-# the attach's mode, this binary's build and the daemon's `info` answer (`upgrade_continues`), and
-# asks for the upgrade as `upgrade` does; after that it attaches as any attach does. Only `upgrade`
-# and the attach ask a daemon to replace its image, so `ls`, the chooser and `capture` never do.
+# A command that must speak its session's wire, an attach in either mode, a send and a rename,
+# reaches the session's daemon through the one `reachOn`, which hands the daemon over to its own
+# binary exactly as `Handover.plan` decides of the request's transition, this binary's build and
+# the daemon's `info` answer (`upgrade_continues`), and then hears the daemon that answers; it
+# speaks to the daemon only once it said that it speaks this linger's wire level, and otherwise
+# refuses it, saying why as linger's client words it (`Handover.Refusal.says`). Only `reachOn`
+# asks a daemon to replace its image, so `ls`, the chooser, `capture`, `detach`, `resize`, `wait`
+# and `kill` never do; and a listing tells how this linger reaches each daemon as linger's client
+# decides it (`Handover.Reach.of`), its record's `reach`.
 for tie in \
-  'let mirror : Watched := [{] name := s[.]name, connect := watchConnect [{] env with say := fun _ => pure [(][)] [}] s final := finalScreen s [}] let [(]heard, silent[)] ← hearInfo fd match heard with [|] [.]ok fields => if Linger[.]App[.]client[.]handover mode Linger[.]App[.]cli[.]build fields == [.]handOver then close fd if let some why[[:space:]]*← handOver env s then say env s!"kept the older daemon: [{]why[}]" match ← Client[.]connect s[.]id with [|] some fd => let [(]heard, silent[)] ← hearInfo fd attachHeard env s[.]name fd mode mirror heard silent' \
-  'let request := Msg[.]upgrade env[.]exe[.]toUTF8[.]toList match ← Client[.]oneShot s[.]id request unshown [(]silenceMs := upgradeWaitMs[)] with [|] some [.]done => return none'; do
+  'if Linger[.]App[.]client[.]handover act Linger[.]App[.]cli[.]build fields == [.]handOver then close fd if let some why[[:space:]]*← handOver env s then say env s!"kept the older daemon: [{]why[}]" let some fd ← Client[.]connect s[.]id [|] return [.]gone let [(]heard, silent[)] ← hearInfo fd match heard with [|] [.]error why => close fd return [.]unheard why[.]toString silent [|] [.]ok fields => spokenOn fd fields else spokenOn fd fields' \
+  'let request := Msg[.]upgrade env[.]exe[.]toUTF8[.]toList match ← Client[.]oneShot s[.]id request unshown [(]silenceMs := upgradeWaitMs[)] with [|] some [.]done => return none' \
+  'private def reachWord [(]info : List [(]String × String[)][)] : Option String := some [(]Linger[.]App[.]client[.]reach Linger[.]App[.]cli[.]build info[)][.]word'; do
   flat_has "$cli_code" "$tie" \
-    || fail "an attach hands its daemon over other than as Linger.App.client.handover decides: $tie"
+    || fail "a command reaches its daemon other than as Linger.App.client's handover, reach and refusal decide: $tie"
 done
-[ "$(code_count 'Msg[.]upgrade' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 2 ] \
-  && [ "$(code_count 'attachSpoken env s fd mode' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
-  || fail "only upgrade and an attach, through attachSpoken, ask a daemon to replace its image"
+[ "$(code_count 'Msg[.]upgrade' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
+  && [ "$(code_count 'handOver env s' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  && [ "$(code_count 'reachOn env s' Linger/App/WorldCode/Api.lean)" -eq 5 ] \
+  && [ "$(code_count 'Linger[.]App[.]client[.]refusal' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 4 ] \
+  && [ "$(code_count '[.]refused fields' Linger/App/WorldCode/Api.lean)" -eq 5 ] \
+  || fail "only reachOn asks a daemon to replace its image, only a command that must speak a session's wire reaches it there, and each refusal of its daemon says what linger's client says"

@@ -377,11 +377,6 @@ theorem reader_wait (p : Named) :
     Method.reader.fromValue? (.table #[("session/wait", p.json)]) =
       .ok (Method.«session/wait» p.name) := reader_object rfl
 
-/-- `session/upgrade`'s params read as its call. -/
-theorem reader_upgrade (p : Named) :
-    Method.reader.fromValue? (.table #[("session/upgrade", p.json)]) =
-      .ok (Method.«session/upgrade» p.name) := reader_object rfl
-
 attribute [local simp] Remote.named Remote.attaching List.lookup Api.parse Commands.lookup
   Commands.table Api.parseOp Call.words Call.operands Call.input Call.method Remote.call
   Call.request? Call.requestOf Method.call? Except.toOption Remote.asked Api.flagged
@@ -401,7 +396,6 @@ theorem Remote.call_performed (request : Api.Request) (name : String) (input : L
   | kill t => simp (config := { decide := true }) [reader_kill, methods]
   | detach t => simp (config := { decide := true }) [reader_detach, methods]
   | resume t => simp (config := { decide := true }) [reader_resume, methods]
-  | upgrade ts => simp (config := { decide := true }) [reader_upgrade, methods]
   | rename t new => simp (config := { decide := true }) [reader_rename, methods]
   | serve => simp
   | serveTable readOnly t => simp

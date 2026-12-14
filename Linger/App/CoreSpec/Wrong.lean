@@ -27,7 +27,7 @@ def aliased : List Command :=
         ("start", .start), ("resume", .resume), ("send", .send), ("s", .send), ("detach", .detach),
         ("d", .detach), ("kill", .kill), ("k", .kill), ("info", .list), ("i", .list),
         ("capture", .capture), ("c", .capture), ("resize", .resize), ("wait", .wait), ("w", .wait),
-        ("get", .list), ("g", .list), ("rename", .rename), ("upgrade", .upgrade)].map
+        ("get", .list), ("g", .list), ("rename", .rename)].map
     fun (word, op) => { word, op, args := "", summary := "" }
 
 /-- A command's row with no arguments and no summary, a part of a wrong table: its word and its
@@ -66,15 +66,30 @@ end Linger.App.Kill
 namespace Linger.App.Handover
 
 /-- A wrong plan, which a kill names: hand over every daemon that can hand its session to this
-binary, whatever its build, so an attach would hand a daemon over to an equal or a lower build. -/
+binary, whatever its build, so a command would hand a daemon over to an equal or a lower build. -/
 @[expose]
-def anyBuild (mode : Session.Mode) (_ : Nat) (fields : List (String × String)) : Plan :=
-  if mode = .writable ∧ (Daemon.ofInfo fields).hands = true then .handOver else .keep
+def anyBuild (act : Api.Act) (_ : Nat) (fields : List (String × String)) : Plan :=
+  if act.needsWire = true ∧ (Daemon.ofInfo fields).hands = true then .handOver else .keep
 
-/-- A wrong plan, which a kill names: hand an older daemon over on a read-only attach too. -/
+/-- A wrong plan, which a kill names: hand an older daemon over before a writable attach alone, as
+linger did before every command that must speak the session's wire handed one over, so that a
+send, a pipe, a rename and a read-only attach refuse a daemon they could have handed over. -/
 @[expose]
-def anyMode (_ : Session.Mode) (b : Nat) (fields : List (String × String)) : Plan :=
-  if (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then .handOver
+def keepsSend (act : Api.Act) (b : Nat) (fields : List (String × String)) : Plan :=
+  match act with
+  | .attach .writable _ =>
+    if (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then .handOver
+    else .keep
+  | _ => .keep
+
+/-- A wrong plan, which a kill names: hand an older daemon over before a listing too, whose `info`
+every wire level answers alike, so that `ls` would replace a daemon's image. -/
+@[expose]
+def handsListing (act : Api.Act) (b : Nat) (fields : List (String × String)) : Plan :=
+  if
+      (act.needsWire || act matches .list _) = true ∧
+        (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then
+    .handOver
   else .keep
 
 end Linger.App.Handover
@@ -286,22 +301,40 @@ way. -/
 def Client.readsUnlocked {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with capture := [.load, .render, .write] }
 
-/-- A wrong client: one whose attach keeps every daemon as it is. -/
+/-- A wrong client: one whose commands keep every daemon as it is. -/
 @[expose]
 def Client.keeps {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with handover := fun _ _ _ => .keep }
 
-/-- A wrong client: one whose attach hands a daemon over whatever its build
+/-- A wrong client: one whose commands hand a daemon over whatever its build
 (`Handover.anyBuild`). -/
 @[expose]
 def Client.anyBuild {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with handover := Handover.anyBuild }
 
-/-- A wrong client: one whose read-only attach hands an older daemon over too
-(`Handover.anyMode`). -/
+/-- A wrong client: one that hands an older daemon over before a writable attach alone
+(`Handover.keepsSend`). -/
 @[expose]
-def Client.anyMode {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with handover := Handover.anyMode }
+def Client.keepsSend {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.keepsSend }
+
+/-- A wrong client: one that hands an older daemon over before a listing too
+(`Handover.handsListing`). -/
+@[expose]
+def Client.handsListing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.handsListing }
+
+/-- A wrong client: one that takes every daemon for one it reaches at this linger's wire level, so
+that a listing never says it does not reach one and a command speaks this linger's wire to a daemon
+of another level. -/
+@[expose]
+def Client.unreaching {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with reach := fun _ _ => .this }
+
+/-- A wrong client: one that says nothing when it refuses a daemon for its wire level. -/
+@[expose]
+def Client.mute {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with refusal := fun _ _ => "" }
 
 /-- A wrong client: one that takes a checkpoint that does not load, as `store` reads it, for no
 checkpoint, and so starts a new session over it when it may. -/
@@ -379,8 +412,8 @@ spawned. The headline that no verdict rests on a wait shorter than the hang boun
 def Client.listensBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with socketWaitCapMs := 1000 }
 
-/-- A wrong client: `K`, but `upgrade` waits a second for its daemon's answer. The headline that no
-verdict rests on a wait shorter than the hang bound rejects it. -/
+/-- A wrong client: `K`, but a command that hands its daemon over waits a second for the daemon's
+answer. The headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
 @[expose]
 def Client.upgradesBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with upgradeWaitMs := 1000 }
@@ -3946,8 +3979,8 @@ read-only attach given a command is told only its usage line. -/
 def Cli.uncomplaining (C : Cli) : Cli := { C with complaint := fun _ _ => none }
 
 /-- A wrong command line: one that refuses every command line of one word, as no call of `serve`'s
-is, so that `linger ls`, `linger serve` and `linger upgrade` are usage errors, while every line a
-call is parses as it would. -/
+is, so that `linger ls` and `linger serve` are usage errors, while every line a call is parses as it
+would. -/
 @[expose]
 def Cli.refusesOneWord (C : Cli) : Cli :=
   { C with parse := fun argv => if argv.length ≤ 1 then none else C.parse argv }

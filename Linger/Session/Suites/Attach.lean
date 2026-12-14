@@ -896,22 +896,24 @@ def olderRun (e : Env) (name mode : String) (options : Array String) : IO OlderR
           client.bye
   return { code, output, ms, served }
 
-/-- A session whose daemon an earlier linger started is refused, by a writable attach and by a
-watcher alike, with the session's name and its level, and is sent no attach: a level-2 daemon
-refuses the attach of this level as a message it does not know, and one from before the level was
-reported drops it without a reply, so an attach sent blind shows a bare refusal or waits for the
-detach key. That a silent daemon is refused once its `info` answer is overdue,
-`Client.replySilenceMs`, is a claim about time, the perf suite's. -/
+/-- A session whose daemon an earlier linger started, which cannot hand its session over, is
+refused, by a writable attach and by a watcher alike, as linger's client words it of the session
+and its level (`Linger.App.client.refusal`), and is sent no attach: a level-2 daemon refuses the attach
+of this level as a message it does not know, and one from before the level was reported drops it
+without a reply, so an attach sent blind shows a bare refusal or waits for the detach key. That a
+silent daemon is refused once its `info` answer is overdue, `Client.replySilenceMs`, is a claim
+about time, the perf suite's. -/
 def olderDaemonChecks (e : Env) : IO Unit := do
   for (mode, said, options) in
-    [("level-2", "(wire 2)", #[]), ("unleveled", "(no wire level)", #[]),
-      ("silent", "did not say which wire level it speaks", #[]),
-      ("level-2", "(wire 2)", #["--read-only"])] do
+    [("level-2", fun name => Linger.App.client.refusal name [("wire", "2")], #[]),
+      ("unleveled", fun name => Linger.App.client.refusal name [], #[]),
+      ("silent", fun _ => "did not say which wire level it speaks", #[]),
+      ("level-2", fun name => Linger.App.client.refusal name [("wire", "2")], #["--read-only"])] do
     let name := s!"older-{mode}{if options.isEmpty then "" else "-watched"}"
     let run ← olderRun e name mode options
     expect
         (run.code == 1 && hasText run.output s!"linger: session '{name}'" &&
-          hasText run.output said &&
+          hasText run.output (said name) &&
           run.served == some 0)
         s!"attach {String.intercalate " " (options.toList ++ [name])} refuses a daemon an older \
           linger started, naming the session and its level, and without attaching (exit \
@@ -949,14 +951,16 @@ reached the daemon, may or may not have reached the session, each as linger's cl
 says it (`sendAnswer`). -/
 private def olderSendChecks (e : Env) : IO Unit := do
   let refused := (sendAnswer "" 0 (.cut 0 "")).1
-  let leveled (level : String) : String → UInt32 × String → Bool := fun name (code, err) =>
-    code == refused && has err s!"linger: session '{name}'" && has err level
+  let leveled (fields : List (String × String)) : String → UInt32 × String → Bool :=
+    fun name (code, err) =>
+    code == refused &&
+      has err (Linger.App.cli.render { text := Linger.App.client.refusal name fields })
   let exactly (heard : String → Linger.App.Send.Heard) : String → UInt32 × String → Bool :=
     fun name answer => answer == sendAnswer name olderTyped.utf8ByteSize (heard name)
   for (mode, said, typed, what) in
-    [("level-2", leveled "(wire 2)", 0,
+    [("level-2", leveled [("wire", "2")], 0,
         "is refused by a daemon an older linger started, naming the session and its level"),
-      ("unleveled", leveled "(no wire level)", 0,
+      ("unleveled", leveled [], 0,
         "is refused by a daemon that names no level, naming the session"),
       ("silent", exactly fun _ => .unanswered, 0,
         "answers late at a daemon that answers nothing, saying that nothing was sent"),

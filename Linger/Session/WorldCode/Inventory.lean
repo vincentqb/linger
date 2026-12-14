@@ -277,11 +277,13 @@ its status unknown. A description an older linger saved shows only while the ses
 ID, so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a
 live session whose end record says what its daemon saw is read from the record without waking the
 daemon (`rowStatus_published`), with when its ask began, when the record dates it
-(`Linger.Display.Alert.startFields`). With `only`, just the rows of the names it holds. A listing
-of every row also lets go of the locks of every ID nothing names, which deletes their lock files
-(`sweepLocks`). -/
+(`Linger.Display.Alert.startFields`). With `only`, just the rows of the names it holds. A live row
+whose daemon answered carries `reach` only as the caller words it of that answer, how the caller
+reaches the daemon, never as the daemon gave it. A listing of every row also lets go of the locks
+of every ID nothing names, which deletes their lock files (`sweepLocks`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
-    (only : Option (List String) := none) (waitMs : Nat := listingMs) :
+    (only : Option (List String) := none)
+    (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs) :
     IO (List (List (String × String))) := do
   let deadline := stopAt.getD ((← monotonicMs) + waitMs)
   let table ← Names.load
@@ -302,6 +304,9 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
         (if listed.name == name then info else info.filter (·.1 != "description")) ++
       ("state", "live") ::
         Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus (.live info))
+  -- how the caller reaches a daemon that answered, never what the daemon gave as `reach`
+  let reached := fun (info : List (String × String)) =>
+    info.filter (·.1 != "reach") ++ ((reach info).map (("reach", ·))).toList
   let mut confirmedLive : List String := []
   let mut rows : List (List (String × String)) := []
   let mut asked := sockets
@@ -326,7 +331,7 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     match result with
     | some info =>
       confirmedLive := confirmedLive ++ [listed.name]
-      rows := rows ++ [liveRow listed name (info.toOption.getD [])]
+      rows := rows ++ [liveRow listed name ((info.toOption.map reached).getD [])]
     | none =>
       if !(← removeStaleSocket listed deadline) then
         -- Failed connect while another process owns (or may own) the ID: keep

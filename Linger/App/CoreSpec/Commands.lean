@@ -74,8 +74,6 @@ inductive Op where
   | resize
   /-- Wait for sessions' programs to end, and answer how they ended. -/
   | wait
-  /-- Carry live sessions over to this linger's image, their programs running on. -/
-  | upgrade
   /-- Answer the operations above, one JSON-RPC 2.0 request each, on standard input and output,
   for a client that runs linger as a child with pipes (`Serve.methods`). -/
   | serve
@@ -89,7 +87,7 @@ inductive Op where
 @[expose]
 def Op.all : List Op :=
   [.attach, .list, .start, .resume, .send, .detach, .kill, .rename, .capture, .resize, .wait,
-    .upgrade, .serve, .serveTable]
+    .serve, .serveTable]
 
 /-- The keys of a session's record an operation's command writes, of a session that exists: a
 rename gives the session its new name, and no other command writes a field of its record, though
@@ -136,8 +134,6 @@ def table : List Command :=
     { word := "resize", op := .resize, args := "<name> <cols> <rows>",
       summary := "Resize a detached session" },
     { word := "wait", op := .wait, args := "<name>...", summary := "Wait for programs to end" },
-    { word := "upgrade", op := .upgrade, args := "[name...]",
-      summary := "Move live sessions onto this linger; programs keep running" },
     { word := "serve", op := .serve, args := "",
       summary := "Answer JSON-RPC 2.0 on stdin and stdout, a message a line" },
     { word := "serve-table", op := .serveTable, args := "[--read-only] <name>",
@@ -248,6 +244,8 @@ def table : List Field :=
     { key := "cmd", kind := .human, owner := .linger, role := "the command the session runs" },
     { key := "source", kind := .human, owner := .linger,
       role := "the source a saved pane came from" },
+    { key := "reach", kind := .human, owner := .linger,
+      role := "how this linger reaches the session's daemon" },
     { key := "description", kind := .human, owner := .linger,
       role := "the caption an older linger saved" },
     { key := "fg", kind := .human, owner := .program, role := "the program in the foreground" },
@@ -387,9 +385,6 @@ inductive Request where
   | resize (target : String) (cols rows : Nat)
   /-- `wait`: wait for the sessions' programs to end. -/
   | wait (targets : List String)
-  /-- `upgrade`: carry the live sessions named, or every local one when none is, over to this
-  linger's image. -/
-  | upgrade (targets : List String)
   /-- `serve`: answer the JSON-RPC requests standard input carries, one message a line, until it
   ends. -/
   | serve
@@ -412,7 +407,6 @@ def Request.op : Request → Commands.Op
   | .capture .. => .capture
   | .resize .. => .resize
   | .wait _ => .wait
-  | .upgrade _ => .upgrade
   | .serve => .serve
   | .serveTable .. => .serveTable
 
@@ -457,7 +451,6 @@ def Request.argv : Request → List String
     "capture" :: ((if history then ["--history"] else []) ++ targetWords target)
   | .resize target cols rows => ["resize", target, toString cols, toString rows]
   | .wait targets => "wait" :: targets
-  | .upgrade targets => "upgrade" :: targets
   | .serve => ["serve"]
   | .serveTable readOnly target =>
     "serve-table" :: ((if readOnly then ["--read-only"] else []) ++ targetWords target)
@@ -522,9 +515,6 @@ inductive Act where
   | ask (request : Session.Wire.Msg)
   /-- Give the session this name, as `Names.Rename.plan` decides and `Names.rename` moves it. -/
   | rename (new : String)
-  /-- Ask each named session's daemon to replace its image with this linger's,
-  `Wire.Msg.upgrade`. -/
-  | upgrade
   /-- Read JSON-RPC requests from standard input until it ends, and take each one's transition as
   its method's command line would (`Serve.words`), answering on standard output. -/
   | serve
@@ -546,9 +536,19 @@ def Request.act : Request → Act
   | .capture history _ => .ask (if history then .history else .screen)
   | .resize _ cols rows => .ask (.resize cols.toUInt32 rows.toUInt32)
   | .wait _ => .ask .wait
-  | .upgrade _ => .upgrade
   | .serve => .serve
   | .serveTable readOnly _ => .attach (if readOnly then .readOnly else .writable) []
+
+/-- **Whether a transition must speak this linger's wire to the session's daemon**, beyond the
+`info` and `kill` frames every level reads alike: an attach, in either mode, a delivery, a pipe and
+a rename, which hand a daemon of an older build over to this binary first, when it can hand its
+session over (`Handover.plan`), and go on only with a daemon that speaks this linger's wire level
+(`Handover.Reach`); a listing, a request a daemon answers as it is (`ask`), a start, a resume and
+`serve`, whose methods take their own requests' transitions, do not. -/
+@[expose]
+def Act.needsWire : Act → Bool
+  | .attach .. | .deliver _ | .pipe | .rename _ => true
+  | .list _ | .start .. | .resume | .ask _ | .serve => false
 
 /-- What a command found, each the condition of the answer it gives (`Found.answer`). -/
 inductive Found where
@@ -930,8 +930,9 @@ namespace Linger.App.Handover
 
 /-! ## Whether an attach hands the session's daemon over to the attaching binary -/
 
-/-- What a daemon's `info` answer says that decides whether an attach hands the daemon over: the
-handoff format it writes and its build number, each when it reports it as a number. -/
+/-- What a daemon's `info` answer says that decides whether a command that must speak the session's
+wire hands the daemon over: the handoff format it writes and its build number, each when it reports
+it as a number. -/
 structure Daemon where
   /-- The handoff format the daemon writes, which it reports as `handoff`. -/
   handoff : Option Nat
@@ -956,23 +957,94 @@ none, as a daemon an older linger started does. -/
 @[expose]
 def Daemon.older (d : Daemon) (b : Nat) : Bool := d.build.all (· < b)
 
-/-- What an attach does with the session's daemon before it attaches. -/
+/-- What a command does with the session's daemon before it speaks to it. -/
 inductive Plan where
-  /-- Hand the daemon over to the attaching binary, by the handoff `linger upgrade` asks for. -/
+  /-- Hand the daemon over to the command's binary, by the handoff `Wire.Msg.upgrade` asks for. -/
   | handOver
   /-- Leave the daemon as it is. -/
   | keep
   deriving Repr, DecidableEq
 
-/-- The build of the session's daemon after an attach by build `b` that planned `p` for the
-daemon `d`, which `took` the handoff or not: `b` when the attach handed the daemon over and the
-daemon took it, the new image being the attaching binary, and `d`'s own otherwise, since a
+/-- The build of the session's daemon after a command by build `b` that planned `p` for the
+daemon `d`, which `took` the handoff or not: `b` when the command handed the daemon over and the
+daemon took it, the new image being the command's binary, and `d`'s own otherwise, since a
 daemon that refuses a handoff serves on as it was (`upgrade_continues`). -/
 @[expose]
 def after (p : Plan) (took : Bool) (d : Daemon) (b : Nat) : Option Nat :=
   match p, took with
   | .handOver, true => some b
   | _, _ => d.build
+
+/-- How this linger reaches the daemon of a session, as the daemon's `info` answer tells, the
+`reach` of the session's record: the daemon speaks this linger's wire level; it speaks an older
+one, or reports none, and can hand its session to this linger, which a command that must speak the
+wire asks it to first (`Api.Act.needsWire`); it speaks an older one, or reports none, and cannot;
+or it speaks a newer one. -/
+inductive Reach where
+  /-- The daemon speaks this linger's wire level (`Session.Wire.protocol`). -/
+  | this
+  /-- It speaks an older level, or reports none, and can hand its session to this linger, being of
+  an older build. -/
+  | handover
+  /-- It speaks an older level, or reports none, and cannot hand its session to this linger. -/
+  | older
+  /-- It speaks a newer level. -/
+  | newer
+  deriving Repr, DecidableEq
+
+/-- **How this linger, of build `b`, reaches the daemon whose `info` answer gave `fields`**: by the
+wire level the answer reports, `wire`, and, of an older level or none, by whether the daemon can
+hand its session to this binary and is of an older build (`Daemon.hands`, `Daemon.older`). -/
+@[expose]
+def Reach.of (b : Nat) (fields : List (String × String)) : Reach :=
+  let handing := (Daemon.ofInfo fields).hands && (Daemon.ofInfo fields).older b
+  match (fields.lookup "wire").bind String.toNat? with
+  | some level =>
+    if level = Session.Wire.protocol then .this
+    else if Session.Wire.protocol < level then .newer else if handing then .handover else .older
+  | none => if handing then .handover else .older
+
+/-- The word a session's record holds of how this linger reaches its daemon, under `reach`. -/
+@[expose]
+def Reach.word : Reach → String
+  | .this => "this"
+  | .handover => "handover"
+  | .older => "older"
+  | .newer => "newer"
+
+/-- Why a command that must speak a session's wire refuses its daemon: it speaks this older level,
+or reports none, or this newer one. -/
+inductive Refusal where
+  /-- The daemon speaks this older level, `none` when it reports none. -/
+  | older (level : Option Nat)
+  /-- The daemon speaks this newer level. -/
+  | newer (level : Nat)
+  deriving Repr, DecidableEq
+
+/-- The refusal of the daemon whose `info` answer gave `fields`, of the level it reports, `wire`: a
+newer one than this linger's, or else an older one, or none. -/
+@[expose]
+def Refusal.of (fields : List (String × String)) : Refusal :=
+  match (fields.lookup "wire").bind String.toNat? with
+  | some level => if Session.Wire.protocol < level then .newer level else .older (some level)
+  | none => .older none
+
+/-- **What a command says when it refuses the daemon of the session `name`** for its wire level,
+whose `info` answer gave `fields`, on one line: which linger started the session, and at which
+level (`Refusal.of`), that this one does not speak it, and what can be done, with that linger or
+by ending the session, which `kill` does whatever its daemon's level. -/
+@[expose]
+def Refusal.says (name : String) (fields : List (String × String)) : String :=
+  match Refusal.of fields with
+  | .older (some level) =>
+    s!"session '{name}' was started by an older linger (wire {level}), which this one does not \
+      speak; use that linger, or end the session with `linger kill {name}`"
+  | .older none =>
+    s!"session '{name}' was started by an older linger (no wire level), which this one does not \
+      speak; use that linger, or end the session with `linger kill {name}`"
+  | .newer level =>
+    s!"session '{name}' was started by a newer linger (wire {level}), which this one does not \
+      speak; use that linger, or end the session with `linger kill {name}`"
 
 end Linger.App.Handover
 
@@ -984,8 +1056,9 @@ namespace Linger.App
 the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
 a command does with a name no live session holds and an attach with a saved session, whether an
 attach that found no session begins a daemon, the steps of a capture of a saved session, the
-phases it runs them in and what it shows, what an attach does with the session's daemon, what
-`send` answers and says of what it heard, and how long its commands wait for a daemon. linger's is
+phases it runs them in and what it shows, what a command does with the session's daemon before it
+speaks to it, how it reaches the daemon and what it says when it refuses it, what `send` answers
+and says of what it heard, and how long its commands wait for a daemon. linger's is
 `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
@@ -1014,9 +1087,15 @@ structure Client.Policy (V : Type) where
   /-- What a capture of a name no live session holds shows, given the bytes it read of the name's
   checkpoint and of its final screen (`Capture.shows`). -/
   shows : Option ByteArray → Option ByteArray → Capture.Shown V
-  /-- What an attach in a mode, by the binary of a build, does with the daemon whose `info`
-  answer gave these fields (`Handover.plan`). -/
-  handover : Session.Mode → Nat → List (String × String) → Handover.Plan
+  /-- What a request's transition, by the binary of a build, does with the daemon whose `info`
+  answer gave these fields before it speaks to it (`Handover.plan`). -/
+  handover : Api.Act → Nat → List (String × String) → Handover.Plan
+  /-- How this linger, of a build, reaches the daemon whose `info` answer gave these fields
+  (`Handover.Reach.of`). -/
+  reach : Nat → List (String × String) → Handover.Reach
+  /-- What a command says when it refuses the daemon of the session of a name for its wire level,
+  whose `info` answer gave these fields (`Handover.Refusal.says`). -/
+  refusal : String → List (String × String) → String
   /-- What `send` answers of what it heard of its daemon (`Send.decide`). -/
   send : Send.Heard → Api.Found
   /-- What `send` says of what it heard of the daemon of the session of a name, of the bytes it
@@ -1031,8 +1110,8 @@ structure Client.Policy (V : Type) where
   /-- The longest, in milliseconds, a command waits for the socket of a daemon it spawned while
   that daemon lives (`Patience.socketWaitCapMs`). -/
   socketWaitCapMs : Nat
-  /-- How long, in milliseconds, `upgrade`, and an attach that hands its daemon over, wait in
-  silence for the daemon's answer (`Patience.upgradeWaitMs`). -/
+  /-- How long, in milliseconds, a command that hands its daemon over waits in silence for the
+  daemon's answer, which comes once the daemon's image is replaced (`Patience.upgradeWaitMs`). -/
   upgradeWaitMs : Nat
 
 end Linger.App

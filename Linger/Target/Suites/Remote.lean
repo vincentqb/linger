@@ -1131,9 +1131,6 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   let runs ← h.far.field "moved" "status"
   expect (detachRc == 0 && detachServed && runs.isSome)
       "detach name@host detaches the far session's clients, the session running on"
-  let (upgradeRc, upgraded, _, upgradeServed) ← h.viaServe e #["upgrade", "moved@far"]
-  expect (upgradeRc == 0 && upgradeServed && has upgraded "upgraded moved@far")
-      s!"upgrade name@host carries the far session over, and says so as name@host ({upgradeRc})"
   let (endsRc, _, _) ←
     e.cliEnv h.procPath #["start", "ends@far", "/bin/sh", "-c", "sleep 1; exit 7"]
   let (waitRc, _, _, waitServed) ← h.viaServe e #["wait", "ends@far"]

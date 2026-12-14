@@ -10,8 +10,8 @@ A command that waits for a daemon gives it at least the hang bound, `Os.hangMs`,
 up on it, since a loaded host slows a daemon's answer and never changes it (`patient`):
 `ls --summary` asks the daemons it counts all together and waits for them `summaryMs`; `start`
 waits for its daemon's report `startWaitMs`, and for the socket of a daemon it spawned at most
-`socketWaitCapMs`; and `upgrade`, and an attach that hands its daemon over, wait in silence for
-the daemon's answer `upgradeWaitMs`. -/
+`socketWaitCapMs`; and a command that hands its daemon over, before it speaks the session's wire to
+it, waits in silence for the daemon's answer `upgradeWaitMs`. -/
 
 namespace Linger.App.Patience
 
@@ -31,9 +31,9 @@ thirty seconds. -/
 @[expose]
 def socketWaitCapMs : Nat := 30000
 
-/-- How long `upgrade`, and an attach that hands its daemon over, wait in silence for the daemon's
-answer: a minute, for its probes of the new binary, its saves and the new image's start, which a
-loaded host slows. -/
+/-- How long a command that hands its daemon over, an attach in either mode, a send or a rename,
+waits in silence for the daemon's answer to the upgrade it asks for: a minute, for the daemon's
+probes of the new binary, its saves and the new image's start, which a loaded host slows. -/
 @[expose]
 def upgradeWaitMs : Nat := 60000
 

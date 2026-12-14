@@ -97,12 +97,14 @@ as live with its status `?`.
 session's daemon took all it was given, 1 when it knows that not all was taken, 124 when the daemon
 answered nothing in time and nothing was sent, and 125 when it cannot tell. A send first asks the
 daemon its wire level, an `info` request, and writes nothing until the daemon said that it speaks
-this linger's: a session an older linger started gets exit 1, as an attach does, `session 'NAME'
-was started by an older linger (wire N); restart it, or send with that linger`, and a daemon that
-answers nothing for 10 s, as a stopped one, gets exit 124, `no answer from 'NAME': nothing was
-sent`. A send then writes an `info` request after what it types, on the same connection, and the
-daemon answers that only once it stepped every frame before it, first telling how many bytes of the
-connection's keys it dropped: as for `session/input`, it drops, whole, each frame of keys that
+this linger's, having first moved a session an earlier build started onto this linger, as an
+attach does (see Upgrades): a session whose daemon this linger does not speak to gets exit 1, as
+an attach does, saying on one line which linger started it, at which wire level, and to use that
+linger or end the session with `linger kill NAME`, and a daemon that answers nothing for 10 s, as
+a stopped one, gets exit 124, `no answer from 'NAME': nothing was sent`. A send then writes an
+`info` request after what it types, on the same connection, and the daemon answers that only once
+it stepped every frame before it, first telling how many bytes of the connection's keys it
+dropped: as for `session/input`, it drops, whole, each frame of keys that
 would pass the 4 MiB it holds for a program that does not read its terminal. A send exits 0 once
 its daemon confirmed all it typed with none dropped, `send -` once its input ended and the daemon
 answered the request after each read, and 1 when the daemon dropped some, `session 'NAME' dropped
@@ -189,8 +191,8 @@ client's request starts, by `session/start` or by a `session/attach` that starts
 client's name as its starter, `started_by`; one the command line starts records `cli`. Each method is one command's request: `sessions/list` (optional `names`),
 `session/start` (`name`, `program`, optional `args`), `session/resume`, `session/send` (`name`,
 `data` in base64), `session/detach`, `session/kill`, `session/rename` (`name`, `new`),
-`session/capture` (`name`, optional `history`), `session/resize` (`name`, `cols`, `rows`),
-`session/wait` (`name`) and `session/upgrade` (`name`). `sessions/subscribe` lists the sessions as `sessions/list` does and opens
+`session/capture` (`name`, optional `history`), `session/resize` (`name`, `cols`, `rows`) and
+`session/wait` (`name`). `sessions/subscribe` lists the sessions as `sessions/list` does and opens
 a subscription named by its request's id: from then on `serve` lists them one second after its
 last listing ended, and whenever its records differ from what the client was last told, read
 without `idle` and `lastout`, the clock's readings, sends `sessions/changed` with that id, the
@@ -334,19 +336,23 @@ among them, and the lines that left the screen.
 
 ## Upgrades
 
-`linger upgrade [name...]`, run by a newer linger, moves each named live session, or every one,
-onto it: its daemon replaces its own image with that binary, keeping its process, its program,
-its terminal and every connection, so the program and attached clients see nothing happen. A
-daemon an older linger started cannot do this; it keeps running, as does one whose new binary
-cannot take the session over, and `upgrade` says why. A writable attach does the same first,
-saying nothing, when the session's daemon was built at an earlier step than the linger that
-attaches, as `ls NAME --porcelain` reports in `build`, or reports no build, and can hand its
-session over: `linger attach NAME`, `linger serve-table NAME` and `serve`'s `session/attach` and
-`session/table` hand it to the linger that runs them, and an attach or a table of a `name@host`
-session to the linger its host's `serve` runs. A daemon that refuses keeps running, and the attach
-says why on one line among what it says, `linger attach NAME` before it attaches. Their read-only
-forms, `attach --read-only`, `serve-table --read-only` and `readOnly`, never upgrade, nor do
-`session/screen`, `session/history`, `ls`, the chooser and `capture`.
+A command that must speak a session's wire, an attach in either mode, a send and a rename, first
+moves the session onto the linger that runs it, saying nothing, when the session's daemon was
+built at an earlier step, as `ls NAME --porcelain` reports in `build`, or reports no build, and
+can hand its session over: the daemon replaces its own image with that binary, keeping its
+process, its program, its terminal and every connection, so the program and attached clients see
+nothing happen. `linger attach NAME`, read-only or not, `linger serve-table NAME`, `linger send`,
+`linger rename` and `serve`'s `session/attach`, `session/table`, `session/screen`,
+`session/history`, `session/send` and `session/rename` hand it to the linger that runs them, and a
+command on a `name@host` session to the linger its host's `serve` runs. A daemon that refuses
+keeps running, and the command says why on one line among what it says. `ls`, the chooser,
+`capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A daemon whose wire this
+linger does not speak, as one an older linger started that cannot hand its session over, or one a
+newer linger started, is refused by every command that must speak its wire, exit 1, saying which
+linger started it, at which wire level, and to use that linger or end the session with
+`linger kill NAME`; its record's `reach` is `older` or `newer`, and its row in `ls` says
+`(older linger)` or `(newer linger)`. A daemon this linger speaks to has `reach` `this`, and one
+that a command would move first `handover`.
 
 Before a daemon replaces its image, it writes the session down for the new binary and asks that
 binary whether it takes it, by the binary's own reading of what was written; on anything but a
@@ -354,9 +360,9 @@ yes within ten seconds it removes what it wrote, keeps running and says why. The
 process group of its own, and its answer is complete only once it has ended and nothing it left in
 that group still holds its output open; one that has not answered within the ten seconds is killed
 with its group. A linger that predates the question never answers yes, so no session moves onto
-one. `upgrade` gives a daemon 10 s to say what it is and a minute to answer the upgrade, so a
+one. A command gives a daemon 10 s to say what it is and a minute to answer the handover, so a
 daemon a loaded host slows still moves; one that answers neither in time, as a stopped one, keeps
-running, and `upgrade` says why.
+running, and the command says why.
 
 ## Names
 
@@ -364,10 +370,11 @@ running, and `upgrade` says why.
 status stay as they were, and so does `LINGER_SESSION`, which holds the session's ID, fixed when
 the session was created. A new session's ID is its name; a name whose ID a renamed session still
 holds gets a fresh one. `rename` refuses a name a live or saved session has, an ended one `ls`
-still lists included, and a session an older linger started until `linger upgrade` moves it onto
-this one. A name whose session's ending was seen it takes as a start does, and the final screen
-that session left goes. `rename` waits up to 10 s for the session's daemon to say what it is, and
-for another rename to let the names go, and refuses, changing nothing, when either takes longer.
+still lists included, and a session whose daemon this linger does not speak to, once it moved one
+an earlier build started onto this linger (see Upgrades). A name whose session's ending was seen
+it takes as a start does, and the final screen that session left goes. `rename` waits up to 10 s
+for the session's daemon to say what it is, and for another rename to let the names go, and
+refuses, changing nothing, when either takes longer.
 
 ## tmux-resurrect saves
 

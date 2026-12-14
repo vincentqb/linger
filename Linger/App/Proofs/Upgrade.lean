@@ -14,8 +14,9 @@ import all Linger.Session.Proofs.Handoff
 
 A daemon saves a handoff exactly when it loses nothing, the new image loads the very state the
 old one saved and so goes on as it would on every later trace, the probes answer by the binary's
-own load, the exec keeps every descriptor the handoff names, an attach hands a daemon over
-exactly when it may, and the probes print and a daemon reads them as the spec's do
+own load, the exec keeps every descriptor the handoff names, a command hands a daemon over
+exactly when it must speak the session's wire and may, reaches it and says why it refuses one as
+the spec's do, and the probes print and a daemon reads them as the spec's do
 (`App.UpgradeContinues`). `upgrade_continues` takes the place of the headlines that stated the
 probes, the exec and an attach's plan alone, which are derived here of any parts that meet it, as
 is that a daemon upgrades to a binary of its own build exactly when that build's load resumes the
@@ -40,9 +41,9 @@ theorem upgrade_continues_holds {exec : Nat → List Nat → List Nat → Nat ×
   rw [UpgradeContinues, client_handover, process_takes, process_proceeds, process_kept]
   refine
     ⟨fun o pre w => Handoff.saveAt_isSome o pre w, fun o live pre rest w => ?_, Upgrade.takes_eq,
-      Upgrade.proceeds_iff, fun pid w => ?_, fun mode b info took =>
-      ⟨Handover.plan_eq_handOver mode b info, Handover.after_plan mode b info took⟩, rfl, rfl, rfl,
-      rfl⟩
+      Upgrade.proceeds_iff, fun pid w => ?_, fun act b info took =>
+      ⟨Handover.plan_eq_handOver act b info, Handover.after_plan act b info took⟩, rfl, rfl, rfl,
+      rfl, rfl, rfl⟩
   · have boots :
       ∀ vt fields metadata, o = .boot vt fields metadata → Terminal.Vt.LiveReachableVt vt := by
       intro vt fields metadata booted
@@ -110,26 +111,43 @@ theorem UpgradeContinues.upgrade_probes
         (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧ taken = some true) :=
   ⟨h.2.2.1 bytes, h.2.2.2.1 reported taken⟩
 
-/-- **An attach hands a daemon over exactly when it may**, of any parts that meet
-`upgrade_continues`: the headline `attach_upgrades` it took the place of. -/
+/-- **A command hands a daemon over exactly when it must speak the session's wire and may**, of
+any parts that meet `upgrade_continues`: the headline `attach_upgrades` it took the place of, of
+every request's transition. -/
 theorem UpgradeContinues.attach_upgrades
     (h :
       UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
         fieldList infoFields seen roster nextTick scanner P K exec)
-    (mode : Mode) (b : Nat) (info : List (String × String)) (took : Bool) :
-    (K.handover mode b info = .handOver ↔
-        mode = .writable ∧
+    (act : Api.Act) (b : Nat) (info : List (String × String)) (took : Bool) :
+    (K.handover act b info = .handOver ↔
+        act.needsWire = true ∧
           (Handover.Daemon.ofInfo info).hands = true ∧
           (Handover.Daemon.ofInfo info).older b = true) ∧
-      (mode = .writable →
+      (act.needsWire = true →
         (Handover.Daemon.ofInfo info).hands = true →
         (∃ n,
-            Handover.after (K.handover mode b info) took (Handover.Daemon.ofInfo info) b = some n ∧
+            Handover.after (K.handover act b info) took (Handover.Daemon.ofInfo info) b = some n ∧
               b ≤ n) ∨
-          K.handover mode b info = .handOver ∧
+          K.handover act b info = .handOver ∧
             took = false ∧
-            Handover.after (K.handover mode b info) took (Handover.Daemon.ofInfo info) b =
-              (Handover.Daemon.ofInfo info).build) := h.2.2.2.2.2.1 mode b info took
+            Handover.after (K.handover act b info) took (Handover.Daemon.ofInfo info) b =
+              (Handover.Daemon.ofInfo info).build) := h.2.2.2.2.2.1 act b info took
+
+/-- **A listing, a capture, a detach, a resize, a wait and a kill never hand a daemon over**, of
+any parts that meet `upgrade_continues`: their transitions read a daemon at any wire level alike,
+so they plan to keep it, whatever its build and its handoff. -/
+theorem UpgradeContinues.reads_keep
+    (h :
+      UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
+        fieldList infoFields seen roster nextTick scanner P K exec)
+    (act : Api.Act) (b : Nat) (info : List (String × String)) (reads : act.needsWire = false) :
+    K.handover act b info = .keep := by
+  cases planned : K.handover act b info with
+  | handOver =>
+    have wire := ((h.attach_upgrades act b info false).1.mp planned).1
+    rw [reads] at wire
+    exact absurd wire (by decide)
+  | keep => rfl
 
 /-- **A daemon upgrades to a binary of its own build exactly when that build's load resumes the
 handoff**, of any parts that meet `upgrade_continues`: a binary whose probes print what `P`'s
@@ -144,7 +162,7 @@ theorem UpgradeContinues.same_build_proceeds
     P.proceeds (P.readFormats (P.formatsText ++ "\n").toUTF8)
         (P.readTakes (P.takesLine (P.takes bytes)).toUTF8) =
       (load bytes).isSome := by
-  obtain ⟨-, -, takes, proceeds, -, -, formatsText, readFormats, takesLine, readTakes⟩ := h
+  obtain ⟨-, -, takes, proceeds, -, -, -, -, formatsText, readFormats, takesLine, readTakes⟩ := h
   rw [formatsText, readFormats, takesLine, readTakes, Upgrade.readFormats_formatsText,
     Upgrade.readTakes_takesLine, takes bytes]
   apply Bool.eq_iff_iff.mpr

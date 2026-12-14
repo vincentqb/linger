@@ -19,8 +19,8 @@ for tie in \
   '[|] [.]attach _ target _, [.]attach mode command => if mode == [.]readOnly then withSession env request target fun s => reply [(]cmdAttach env s mode command[)] else withNew env request target fun s => reply [(]cmdAttach env s mode command[)]' \
   '[|] [.]start target _ _, [.]start program args => withNew env request target fun s => reply [(]cmdStart env s [(]program :: args[)][)]' \
   '[|] [.]resume target, [.]resume => withSession env request target fun s => reply [(]cmdResume env s[)]' \
-  '[|] [.]send target [(][.]text _[)], [.]deliver bytes => withSession env request target fun s => reply [(]requireLiveSend env s bytes[)]' \
-  '[|] some bytes => withSession env request target fun s => reply [(]requireLiveSend env s bytes[.]toList[)]' \
+  '[|] [.]send target [(][.]text _[)], [.]deliver bytes => withSession env request target fun s => reply [(]requireLiveSend env s [(][.]deliver bytes[)] bytes[)]' \
+  '[|] some bytes => withSession env request target fun s => reply [(]requireLiveSend env s [.]pipe bytes[.]toList[)]' \
   '[|] none => withSession env request target fun s => reply [(]cmdSendStdin env s[)]' \
   '[|] [.]detach target, [.]ask m => withSession env request target fun s => reply [(]requireLive env s m[)]' \
   '[|] [.]kill target, [.]ask m => withSession env request target fun s => reply [(]cmdKill env m s[)]' \
@@ -32,8 +32,10 @@ for tie in \
 done
 # A send, of text or of `session/send`'s bytes, and `send -` first ask the daemon its wire level, an
 # `info` request, on the connection they then write on, and write nothing until it said that it
-# speaks this linger's (`sendSpoken`): a daemon that answers no `info` within `replySilenceMs`, as a
-# stopped one, is sent nothing, and one of another level, which may tell no drop, is refused. Then a
+# speaks this linger's, as `reachOn` reaches it, having first handed an older daemon over to this
+# binary (`upgrade_continues`), and say what they heard otherwise (`unreached`): a daemon that
+# answers no `info` within `replySilenceMs`, as a stopped one, is sent nothing, and one of another
+# level, which may tell no drop, is refused. Then a
 # send writes its frames and their fence, an `info` request, and `send -` each read's frames and
 # their fence, at once, on that connection: a daemon writes the `done` that ends an `info`'s answer
 # only once it stepped every frame before it (`Framer.run_stream`), having told first how many bytes
@@ -63,12 +65,13 @@ for tie in \
     || fail "a send no longer awaits, within replySilenceMs, the done of the fence written with its frames, and the drops its daemon tells: $tie"
 done
 for tie in \
-  'let [(]heard, silent[)] ← hearInfo fd let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then return none match heard, level with [|] [.]error why, _ => if silent then return some [.]unanswered' \
+  'private def unreached [(]name : String[)] : Reached → Linger[.]App[.]Send[.]Heard [|] [.]refused fields => [.]cut 0 [(]Linger[.]App[.]client[.]refusal name fields[)] [|] [.]unheard why silent => if silent then [.]unanswered else [.]cut 0 s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" [|] [.]spoken [.][.] [|] [.]gone => [.]unanswered' \
   '[|] [.]silent => if total == 0 then [.]unanswered else [.]cut dropped [(]sendWhy name [.]silent[)] [|] ended => [.]cut dropped [(]sendWhy name ended[)]' \
   'setNonblock fd if let some [(]ended, wrote[)][[:space:]]*← Client[.]writeWithin fd bytes then return if wrote then [.]unconfirmed 0 [(]sendWhy name ended[)] else unwritten name 0 0 ended match ← Client[.]confirmed fd Linger[.]Session[.]wire[.]start 1 with [|] [(][.]done, dropped[)] => return [.]confirmed dropped [|] [(]ended, dropped[)] => return [.]unconfirmed dropped [(]sendWhy name ended[)]' \
   'for line in Linger[.]App[.]client[.]sendSays name total heard do say env line return Linger[.]App[.]client[.]send heard' \
-  'let heard ← match ← sendSpoken s[.]name fd with [|] some refused => pure refused [|] none => sendOn s[.]name fd [(]Client[.]fenced [(]Linger[.]Session[.]wire[.]inputFrames bytes[)][)] sent env s[.]name bytes[.]length heard' \
-  '[|] some fd => try if let some refused[[:space:]]*← sendSpoken s[.]name fd then return ← sent env s[.]name 0 refused setNonblock fd let mut dec : Linger[.]Session[.]Wire[.]Decoder := Linger[.]Session[.]wire[.]start' \
+  'match ← reachOn env s act fd with [|] [.]spoken fd _ => try sent env s[.]name bytes[.]length [(]← sendOn s[.]name fd [(]Client[.]fenced [(]Linger[.]Session[.]wire[.]inputFrames bytes[)][)][)] finally close fd [|] [.]gone => noSession env s[.]name [|] other => sent env s[.]name bytes[.]length [(]unreached s[.]name other[)]' \
+  'match ← reachOn env s [.]pipe fd with [|] [.]spoken fd _ => pipeOn env s fd [|] [.]gone => noSession env s[.]name [|] other => sent env s[.]name 0 [(]unreached s[.]name other[)]' \
+  'pipeOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]fd : UInt32[)] : IO Found := do try setNonblock fd let mut dec : Linger[.]Session[.]Wire[.]Decoder := Linger[.]Session[.]wire[.]start' \
   '[|] [.]done => awaited := awaited - 1 [|] [.]dropped bytes => dropped := max dropped bytes[.]toNat' \
   'if let some [(]ended, wrote[)][[:space:]]*← Client[.]writeWithin fd fence then return ← sent env s[.]name [(]if wrote then total [+] bs[.]size else total[)] [(]if wrote [|][|] awaited != 0 then [.]unconfirmed dropped [(]sendWhy s[.]name ended[)] else unwritten s[.]name total dropped ended[)] awaited := awaited [+] 1 total := total [+] bs[.]size' \
   'let [(]ended, told[)] ← Client[.]confirmed fd dec awaited [(]dropped := dropped[)] sent env s[.]name total [(]match ended with [|] [.]done => [.]confirmed told [|] ended => [.]unconfirmed told [(]sendWhy s[.]name ended[)][)] finally close fd' \
@@ -83,10 +86,10 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "a send answers or says other than as Linger.App.client decides of its daemon's level and of the done of each fence written with its frames: $tie"
 done
-# Every send and `send -` asks its daemon's level first: one connection each, from `sendSpoken`.
-[ "$(code_count 'sendSpoken s[.]name fd' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+# Every send and `send -` asks its daemon's level first: one connection each, through `reachOn`.
+[ "$(code_count 'match ← reachOn env s (act|[.]pipe) fd with' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   && [ "$(code_count 'Client[.]writeWithin' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
-  || fail "a send writes on a connection whose daemon's level it did not ask first (sendSpoken)"
+  || fail "a send writes on a connection whose daemon's level it did not ask first (reachOn)"
 # A command line reaches its operation only through its request (`cli_one_meaning`): the session CLI
 # parses it with `Api.parse`, which looks up its first word in the command table and reads the rest
 # as that row's `Op`'s request, `Api.perform` takes the transition `Api.plan` gives the request, and
@@ -102,20 +105,19 @@ for tie in \
 done
 ! code_grep '^[[:space:]]*[|] [[]?"[a-z][a-z-]*"' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
   || fail "a command word is matched outside the command table (Commands.lookup)"
-# A command of several requests, `ls` and `upgrade` of several names, answers the worse of their
-# findings (`cli_one_meaning`), and a status read back, of a daemon's report of a program that did
-# not start or of a listing that failed, gives the answer `signals_standard` states: each fold of
-# `cmdListNamed` and `cmdUpgrade` takes the worse through the command line's bundle
-# (`Linger.App.cli.worse`), each read of `startStatus` and `resumeStatus` reads through it
-# (`Linger.App.cli.ofCode`), the selector reads a failed listing's status with the reader `main`
-# hands it, the bundle's, as roles.sh holds `main`, and the program names the spec's
-# `Api.Found.worse` and `Os.Answer.ofCode` only in the bundle.
+# A command of several requests, `ls` of several names, answers the worse of their findings
+# (`cli_one_meaning`), and a status read back, of a daemon's report of a program that did not
+# start or of a listing that failed, gives the answer `signals_standard` states: each fold of
+# `cmdListNamed` takes the worse through the command line's bundle (`Linger.App.cli.worse`), each
+# read of `startStatus` and `resumeStatus` reads through it (`Linger.App.cli.ofCode`), the selector
+# reads a failed listing's status with the reader `main` hands it, the bundle's, as roles.sh holds
+# `main`, and the program names the spec's `Api.Found.worse` and `Os.Answer.ofCode` only in the
+# bundle.
 for tie in \
   'found := Linger[.]App[.]cli[.]worse found remote[.]found else match rows[.]find[?] [(]·[.]lookup "name" == some target[.]name[)] with' \
   '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]recorded [(]some ending[)][)] =>' \
   '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]held why[)] =>' \
   'found := Linger[.]App[.]cli[.]worse found [.]refused return [{] found, shown := [.]rows porcelain shown [}]' \
-  'found := Linger[.]App[.]cli[.]worse found one[.]found return [{] found, shown := [.]upgraded upgraded [}]' \
   'did not start: [{]Client[.]replyText "no reason" why[}]" return if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notDone then [.]refused else [.]unstarted status' \
   '[|] [.]notStarted, [.]told [(]some [(][.]failed status why[)][)] => if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notFound then noSession env s[.]name else do' \
   'did not resume: [{]Client[.]replyText "no reason" why[}]" return if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notDone then [.]refused else [.]unstarted status'; do

@@ -1,8 +1,9 @@
 # An attach, writable or watching, goes only to a daemon that says in an info answer on the
 # attach's own connection, within the one-shot reply budget, that it speaks this version's
-# protocol (`formats_round_trip`); the chooser runs `linger attach`. Linger.Session.Suites.Attach checks
-# the refusals against older daemons' answers and against silence, which is refused once the
-# budget passed. A daemon that hangs up, or says its session ended, before it says what it is, or
+# protocol (`formats_round_trip`), as the one `reachOn` hears it, which first hands an older
+# daemon over to this binary and hears the daemon on a new connection (`upgrade_continues`); the
+# chooser runs `linger attach`. Linger.Session.Suites.Attach checks the refusals against older
+# daemons' answers and against silence, which is refused once the budget passed. A daemon that hangs up, or says its session ended, before it says what it is, or
 # that closes the attach before it lets it in (`Client.Outcome.unanswered`), having sent it
 # nothing, as an ending one does, is no refusal: the attach looks at the name again until a daemon
 # answers for it or it is free, for at most `Wait.heldNameMs`, so that one that came as its session
@@ -10,7 +11,11 @@
 # that answers elsewhere holds the name, as one of another runtime directory does (`heldWaits`).
 for tie in \
   'private def hearInfo [(]fd : UInt32[)] : IO [(]Except IO[.]Error [(]List [(]String × String[)][)] × Bool[)] := do let stopAt := [(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg let heard ← [(]Inventory[.]readInfo fd [(]some stopAt[)][)][.]toBaseIO return [(]heard, stopAt ≤ [(]← monotonicMs[)][)]' \
-  'let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] close fd match heard, level with [|] [.]error why, _ => let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid' \
+  'private def reachOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]act : Act[)] [(]fd : UInt32[)] : IO Reached := do let [(]heard, silent[)] ← hearInfo fd match heard with [|] [.]error why => close fd return [.]unheard why[.]toString silent [|] [.]ok fields =>' \
+  'spokenOn [(]fd : UInt32[)] [(]fields : List [(]String × String[)][)] : IO Reached := do let level := [(]fields[.]lookup "wire"[)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then return [.]spoken fd fields close fd return [.]refused fields' \
+  '[|] [.]spoken fd _ => do let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] [|] [.]refused fields => do say env [(]Linger[.]App[.]client[.]refusal name fields[)] return [.]ok [(][.]error [.]refused[)] [|] [.]unheard why silent => do' \
+  'let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid return [.]ok [(][.]error [.]refused[)] [|] [.]gone => do return [.]ok [(][.]error [(]← noSession env name[)][)]' \
+  'attachReached env s[.]name mode mirror [(]← reachOn env s [(][.]attach mode command[)] fd[)]' \
   'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let now ← monotonicMs let first := heldSince[.]getD now heldSince := some first let mut looking := true while looking do if first [+] Linger[.]App[.]client[.]heldNameMs ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else match ← Client[.]connect s[.]id with [|] some fd => close fd looking := false [|] none => unless ← heldWaits s [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] do say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "an attach bypasses its daemon's protocol level (wire.admits): $tie"
@@ -41,7 +46,7 @@ flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost
 # host's `serve` has shaken hands for, and whose far end checks its daemon's level as this one does.
 [ "$(code_count 'Client[.]attach([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   && [ "$(code_count 'Client[.]attach target bridge[.]fd' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
-  || fail "Client.attach is called outside attachHeard, which first asks the daemon's protocol level, and remoteAttach, on its bridge"
+  || fail "Client.attach is called outside attachReached, whose daemon reachOn first asked its protocol level, and remoteAttach, on its bridge"
 # `linger --help` lists the exit statuses from the vocabulary every command answers in
 # (`code_documented`), one line per answer of linger's own.
 flat_has "$cli_code" 'Answer[.]legend[.]map [(]" +" [+][+] ·[)][)]' \
@@ -51,7 +56,9 @@ flat_has "$cli_code" 'Answer[.]legend[.]map [(]" +" [+][+] ·[)][)]' \
 # (`formats_round_trip`), as a watch's later answers are read. An info answer asked with no window
 # is given the process's `replyMs`, which `patient` holds to the hang bound, and a listing's
 # daemons, all together, `listingMs` unless its caller gives it a window or a wait of its own. It
-# takes sessions' sockets and checkpoints in the listings' order of names (`views_stable`).
+# takes sessions' sockets and checkpoints in the listings' order of names (`views_stable`). A live
+# row whose daemon answered carries `reach` only as the listing's caller words it, which `ls`
+# words as linger's client reaches the daemon (`Handover.Reach.of`), never as the daemon gave it.
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
 flat_has "$serve_code" '[|] _ => none return Linger[.]Session[.]wire[.]named fields' \
   || fail "a watch reads an info answer's fields otherwise than as wire.named names them"
@@ -68,7 +75,8 @@ for tie in \
   'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
   'let free ← try listed[.]withLockBy deadline [(]pure true[)] catch _ => pure false return if free then none else some seen' \
   'match ← publishedSeen listed deadline with' \
-  'for [(][(]listed, name[)], result[)] in asked[.]zip infos do match result with [|] some info => confirmedLive := confirmedLive [+][+] [[]listed[.]name[]] rows := rows [+][+] [[]liveRow listed name [(]info[.]toOption[.]getD [[][]][)][]] [|] none => if ![(]← removeStaleSocket listed deadline[)] then'; do
+  'let reached := fun [(]info : List [(]String × String[)][)] => info[.]filter [(]·[.]1 != "reach"[)] [+][+] [(][(]reach info[)][.]map [(][(]"reach", ·[)][)][)][.]toList' \
+  'for [(][(]listed, name[)], result[)] in asked[.]zip infos do match result with [|] some info => confirmedLive := confirmedLive [+][+] [[]listed[.]name[]] rows := rows [+][+] [[]liveRow listed name [(][(]info[.]toOption[.]map reached[)][.]getD [[][]][)][]] [|] none => if ![(]← removeStaleSocket listed deadline[)] then'; do
   flat_has "$inventory_code" "$tie" \
     || fail "listing or prompt bypassed its shared policy: $tie"
 done
@@ -127,7 +135,7 @@ for tie in \
   'if let some output[[:space:]]*← Command[.]poll pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)]' \
   'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]finish pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)] catch _ => pure [(][)] pure outputs' \
   'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
-  'let task ← IO[.]asTask localRows Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
+  'let task ← IO[.]asTask [(]localRows [(]reach := reachWord[)][)] Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
   flat_has "$cli_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done

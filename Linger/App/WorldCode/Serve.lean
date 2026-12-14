@@ -270,9 +270,8 @@ private def stepShared (wake : Std.Condvar) (ev : Event) :
 
 /-- What a result shows of what a request shows, of how a session it found ended (`endingRecord`)
 and of what it said (`said`): a capture's bytes in base64, `data`; a listing's records, `records`,
-each a session's record, its keys and text clean text; any other text, and the sessions an upgrade
-carried over; how the session ended, `ending`; and the last lines it said, `said`, and how many
-before them it dropped. -/
+each a session's record, its keys and text clean text; any other text; how the session ended,
+`ending`; and the last lines it said, `said`, and how many before them it dropped. -/
 private def shows (shown : Api.Shown) (found : Api.Found) (said : Log String) : Shows :=
   let base : Shows := { saidShows said with ending? := endingRecord found }
   match shown with
@@ -280,7 +279,6 @@ private def shows (shown : Api.Shown) (found : Api.Found) (said : Log String) : 
   | .bytes bytes => { base with data? := some (Base64.encode bytes.toList) }
   | .rows _ rows => { base with records? := some (Linger.App.Serve.json.records rows) }
   | .text text => { base with text? := some (Serve.clean text) }
-  | .upgraded names => { base with upgraded? := some (names.map Serve.clean) }
 
 /-- The writer: write what waits, in order, each message through `emit`, and, when nothing else
 waits, the subscriber's update when it has one due, else a watch's, until input has ended and

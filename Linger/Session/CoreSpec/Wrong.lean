@@ -450,8 +450,8 @@ def detachDeaf {S Plan : Type} (step : S → Event → S × List (Effect Plan)) 
   | ev => step s ev
 
 /-- A wrong transition: `step`, which answers an `upgrade` with nothing, asking for no upgrade, as
-a daemon that `linger upgrade` could never replace would. The headline about what a connection may
-do is shown to reject it. -/
+a daemon that no command could ever hand over would. The headline about what a connection may do
+is shown to reject it. -/
 @[expose]
 def upgradeDeaf {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)

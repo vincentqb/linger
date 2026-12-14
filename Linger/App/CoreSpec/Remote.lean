@@ -447,7 +447,6 @@ def Remote.call (request : Api.Request) (name : String) (input : List UInt8) :
     some ("session/capture", Capturing.json { history? := some history, name })
   | .resize _ cols rows => some ("session/resize", Resizing.json { cols, name, rows })
   | .wait _ => some ("session/wait", Remote.named name)
-  | .upgrade _ => some ("session/upgrade", Remote.named name)
   | .serve | .serveTable .. => none
 
 /-- The params of `session/resize` of the attach `id` to a terminal's size, the emulator's, at most
