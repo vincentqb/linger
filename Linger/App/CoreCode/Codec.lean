@@ -15,7 +15,9 @@ defines (`FromValue.view`), so a member a type does not define is left out of wh
 session's record is ExactJSON's dictionary of fields, a colour has a codec of its own
 (`Linger.App.CoreSpec`), and an id is JSON-RPC's (`RPC.RequestId`), read as the string, number or
 null it is. That each codec is lawful and writes the object `Linger.App.CoreSpec` states of its
-type is proved in `Linger.App.Proofs.Codec`. -/
+type is proved in `Linger.App.Proofs.Codec`. A call `serve` refuses says why as `Method.params`
+says (`Method.refusal`), and a control the peer refuses as `Table.Peer.Control.params` says, as
+`Linger.App.Proofs.Params` proves. -/
 
 namespace Linger.App.Serve
 
@@ -37,14 +39,26 @@ derive_json ToValue, FromValue for NoParams, Named, Listed, Attaching, Tabling, 
   Scrolled, Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities,
   Server, Welcome, Method, Table.Peer.Control
 
+/-- **Why `serve` refuses a value that `Method`'s codec refuses**, given the codec's reason: what
+`Method.params` says of a call of a method `serve` answers (`Params.callWhy`), and else the codec's
+reason. -/
+def Method.refusal : Value → String → String
+  | .table ⟨[(method, params)]⟩, e => (Params.callWhy Method.params method params).getD e
+  | _, e => e
+
 /-- **How `serve` reads a call**: `Method`'s codec, which reads the object of one member, a method
-`serve` answers, as that method with the named arguments its params give. -/
+`serve` answers, as that method with the named arguments its params give, and refuses what it does
+not read as the codec does, saying why as `Method.params` says (`Method.refusal`), which names a
+member that holds an object by its key where the codec names the object's type. -/
 @[instance_reducible]
-def Method.reader : FromValue Method := inferInstance
+def Method.reader : FromValue Method where
+  fromValue? w := ((inferInstance : FromValue Method).fromValue? w).mapError (Method.refusal w)
+  view := FromValue.view (α := Method)
 
 /-- **How serve-table's peer reads a control of the pane's**: `Table.Peer.Control`'s codec, which
 reads the object of one member, a control serve-table 1 has, as that control with the named
-arguments its params give, as `serve` reads its calls (`Method.reader`). -/
+arguments its params give, as `serve` reads its calls (`Method.reader`); the reason it gives for a
+control of valid params it refuses is the one `Table.Peer.Control.params` gives. -/
 @[instance_reducible]
 def Table.Peer.Control.reader : FromValue Table.Peer.Control := inferInstance
 

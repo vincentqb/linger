@@ -7,20 +7,22 @@ public import Linger.App.CoreSpec.Screen
 public import Linger.App.CoreSpec.Commands
 public import Linger.App.CoreSpec.Remote
 public import ExactJSON.Value
+public import ExactJSON.Canonical
 public import ExactJSONRPC.Spec
 
 public section
 
 /-! # What `linger serve` reads, writes and shows
 
-The methods `linger serve` answers and the calls they make, and what it reads and writes, a line at
-a time, as JSON-RPC 2.0: the lines of its input (`Received.lines`), the sessions table, what a
-connection watches and a terminal's rows as JSON, the calls a line holds and their answers, the
-connection's machine (`Machine`), its events and effects, a session's screen as serve-table 1's
-frames, its terminal as bytes, serve-table 1 on standard input and output and its peer, and what
-`serve` shows of a screen, with the predicates of its frames and counts. `Linger.App.CoreSpec`,
-which imports this module, states over them that a call names one request and gets one answer
-(`OneRequest`) and that subscriptions are exact (`SubscriptionsExact`). -/
+The methods `linger serve` answers and the calls they make, the params each reads and why a call's
+do not read, and what it reads and writes, a line at a time, as JSON-RPC 2.0: the lines of its
+input (`Received.lines`), the sessions table, what a connection watches and a terminal's rows as
+JSON, the calls a line holds and their answers, the connection's machine (`Machine`), its events
+and effects, a session's screen as serve-table 1's frames, its terminal as bytes, serve-table 1 on
+standard input and output and its peer, and what `serve` shows of a screen, with the predicates of
+its frames and counts. `Linger.App.CoreSpec`, which imports this module, states over them that a
+call names one request and gets one answer (`OneRequest`) and that subscriptions are exact
+(`SubscriptionsExact`). -/
 
 namespace Linger.App.Serve
 
@@ -178,6 +180,193 @@ def Method.json : Method → Value
                 optional "subscription" ExactJSON.RPC.RequestId.value subscription?).toArray)]
   | .«session/wait» name => .table #[("session/wait", Named.json { name })]
   | .«session/upgrade» name => .table #[("session/upgrade", Named.json { name })]
+
+/-- **A member of a call's params**, as `serve` reads it: its key, whether a call may leave it out,
+what a call sees of its value and why its value does not read, none when it reads. -/
+structure Params.Member where
+  /-- The member's key. -/
+  key : String
+  /-- Whether a call may leave the member out. -/
+  optional : Bool
+  /-- What a call sees of the member's value. -/
+  view : Value → Value
+  /-- Why the member's value does not read, none when it reads. -/
+  why : Value → Option String
+
+/-- **What a call sees of params of `members`**: of each member, what it sees of its value, and
+nothing of a member of no key of theirs. -/
+@[expose]
+def Params.view (members : List Params.Member) : Value → Value :=
+  Value.keepWith (members.map fun m => (m.key, m.view))
+
+/-- The kind of a value, as a reason names it. -/
+@[expose]
+def Params.kind : Value → String
+  | .null => "null"
+  | .string _ => "string"
+  | .integer _ => "integer"
+  | .decimal _ => "decimal"
+  | .boolean _ => "boolean"
+  | .array _ => "array"
+  | .table _ => "table"
+
+open ExactJSON (write) in
+/-- **Why a value is not `what` a member holds**: it expected `what` and found null, or the value's
+kind and its canonical text. -/
+@[expose]
+def Params.mismatch (what : String) : Value → String
+  | .null => s!"expected {what}, found null"
+  | v => s!"expected {what}, found {Params.kind v} {write v}"
+
+/-- **Why params of `members` do not read**, a reason that names them `name`: a value that is no
+object is not their table; of an object, the first member a call must give that it lacks, by its
+key, and else the first member whose value does not read, by its key, saying why; none when they
+read. -/
+@[expose]
+def Params.why (name : String) (members : List Params.Member) : Value → Option String
+  | .table ⟨ms⟩ =>
+    match members.find? fun m => !m.optional && (ms.lookup m.key).isNone with
+    | some m => some s!"missing key {ExactJSON.stringText m.key}"
+    | none =>
+      members.findSome? fun m =>
+        (ms.lookup m.key).bind fun v => (m.why v).map fun e => s!"{m.key}: {e}"
+  | v => some (Params.mismatch s!"a table ({name})" v)
+
+/-- A text: a string. -/
+@[expose]
+def Params.text : Value → Option String
+  | .string _ => none
+  | v => some (Params.mismatch "a string" v)
+
+/-- A flag: a boolean. -/
+@[expose]
+def Params.flag : Value → Option String
+  | .boolean _ => none
+  | v => some (Params.mismatch "a boolean" v)
+
+/-- A count: an integer that is not negative. -/
+@[expose]
+def Params.count : Value → Option String
+  | .integer n => if 0 ≤ n then none else some (Params.mismatch "a natural number" (.integer n))
+  | v => some (Params.mismatch "a natural number" v)
+
+/-- A request's id: a string, a number or null (`RPC.RequestId.of?`). -/
+@[expose]
+def Params.requestId (v : Value) : Option String :=
+  match ExactJSON.RPC.RequestId.of? v with
+  | some _ => none
+  | none => some "expected a string, a number or null (an id)"
+
+/-- Why the first of `items` that does not read, as `why` says, does not, by its index, counted
+from `i`; none when each reads. -/
+@[expose]
+def Params.firstItem (why : Value → Option String) : Nat → List Value → Option String
+  | _, [] => none
+  | i, v :: items =>
+    match why v with
+    | some e => some s!"[{i}]: {e}"
+    | none => Params.firstItem why (i + 1) items
+
+/-- Items, each of which reads as `why` says: an array, the first item that does not read saying
+why by its index. -/
+@[expose]
+def Params.items (why : Value → Option String) : Value → Option String
+  | .array ⟨items⟩ => Params.firstItem why 0 items
+  | v => some (Params.mismatch "an array" v)
+
+/-- What a call sees of items: of an array, what `view` sees of each item, and of any other value,
+all of it. -/
+@[expose]
+def Params.each (view : Value → Value) : Value → Value
+  | .array items => .array (items.map view)
+  | v => v
+
+/-- A member a call must give, of key `key`, whose value reads as `why` says and of which a call
+sees what `view` sees, all of it unless said. -/
+@[expose]
+def Params.Member.must (key : String) (why : Value → Option String) (view : Value → Value := id) :
+    Params.Member := { key, optional := false, view, why }
+
+/-- A member a call may leave out, of key `key`, whose value reads as `why` says and of which a
+call sees what `view` sees, all of it unless said. -/
+@[expose]
+def Params.Member.may (key : String) (why : Value → Option String) (view : Value → Value := id) :
+    Params.Member := { key, optional := true, view, why }
+
+/-- A member of key `key`, which a call may leave out when `optional`, whose value is an object of
+`members`, which a reason names by the member's key. -/
+@[expose]
+def Params.Member.table (key : String) (optional : Bool) (members : List Params.Member) :
+    Params.Member := { key, optional, view := Params.view members, why := Params.why key members }
+
+/-- **What a call's object holds of the calls whose params `calls` lists by method**: of a member
+that is such a method, what its params' members see, and nothing of any other member. -/
+@[expose]
+def Params.callView (calls : List (String × List Params.Member)) : Value → Value :=
+  Value.keepWith (calls.map fun c => (c.1, Params.view c.2))
+
+/-- **Why a call of `method` with `params` does not read**, as the calls whose params `calls`
+lists by method read: why its params do not read, a reason that names them by the method, after
+the method; none when they read or `calls` lists no such method. -/
+@[expose]
+def Params.callWhy (calls : List (String × List Params.Member)) (method : String) (params : Value) :
+    Option String :=
+  ((calls.lookup method).bind fun members => Params.why method members params).map fun e =>
+    s!"{method}: {e}"
+
+/-- **A reader reads the calls whose params `calls` lists**, as `json` writes them: lawfully
+(`ExactJSON.LawfulValue`), seeing of a value what their params' members see (`Params.callView`),
+and refusing a call of a method `calls` lists, whose params are valid, saying why as
+`Params.callWhy` does. -/
+@[expose, reducible]
+def Params.Reads {α : Type} (json : α → Value) (reader : FromValue α)
+    (calls : List (String × List Params.Member)) : Prop :=
+  @ExactJSON.LawfulValue α ⟨json⟩ reader ∧
+    reader.view = Params.callView calls ∧
+    ∀ method params e,
+      params.Valid →
+        method ∈ calls.map (·.1) →
+        reader.fromValue? (.table #[(method, params)]) = .error e →
+        Params.callWhy calls method params = some e
+
+/-- The members of who a party is (`Info`): its name, and its version, which it may leave out. -/
+@[expose]
+def Info.members : List Params.Member := [.must "name" Params.text, .may "version" Params.text]
+
+/-- **The params of the methods `serve` answers**, by method in increasing order, each the list of
+its members by increasing key: `initialize`'s capabilities, an object of no member it reads,
+which a call may leave out, who the client is (`Info.members`) and the protocol version, a text;
+the command a session runs, the arguments of a program and the names a listing names, items of
+text; a name, a new name, the data of bytes and keys and a program, texts; whether an attach is
+read-only and a capture holds the history, flags; columns and rows, counts; and a subscription,
+the id of the request that opened it. -/
+@[expose]
+def Method.params : List (String × List Params.Member) :=
+  [("initialize",
+      [.table "capabilities" true [], .table "clientInfo" false Info.members,
+        .must "protocolVersion" Params.text]),
+    ("initialized", []),
+    ("session/attach",
+      [.may "command" (Params.items Params.text) (Params.each id), .must "name" Params.text,
+        .may "readOnly" Params.flag]),
+    ("session/capture", [.may "history" Params.flag, .must "name" Params.text]),
+    ("session/detach", [.may "name" Params.text, .may "subscription" Params.requestId]),
+    ("session/history", [.must "name" Params.text]),
+    ("session/input", [.must "data" Params.text, .must "subscription" Params.requestId]),
+    ("session/kill", [.must "name" Params.text]),
+    ("session/rename", [.must "name" Params.text, .must "new" Params.text]),
+    ("session/resize",
+      [.must "cols" Params.count, .may "name" Params.text, .must "rows" Params.count,
+        .may "subscription" Params.requestId]),
+    ("session/resume", [.must "name" Params.text]), ("session/screen", [.must "name" Params.text]),
+    ("session/send", [.must "data" Params.text, .must "name" Params.text]),
+    ("session/start",
+      [.may "args" (Params.items Params.text) (Params.each id), .must "name" Params.text,
+        .must "program" Params.text]),
+    ("session/table", [.must "name" Params.text, .may "readOnly" Params.flag]),
+    ("session/upgrade", [.must "name" Params.text]), ("session/wait", [.must "name" Params.text]),
+    ("sessions/list", [.may "names" (Params.items Params.text) (Params.each id)]),
+    ("sessions/subscribe", []), ("sessions/unsubscribe", [.must "subscription" Params.requestId])]
 
 /-- **A request of a method `methods` lists**: the method, as one constructor each, and its typed
 params. -/
@@ -2222,14 +2411,15 @@ def Peer.Control.json : Peer.Control → Value
   | .«ui/resize» cols rows =>
     .table #[("ui/resize", .table #[("cols", .integer cols), ("rows", .integer rows)])]
 
-/-- **What a call's object holds of a control**, as the controls' params see it, by name: of a
-member `ui/input`, its `bytes`, and of a member `ui/resize`, its `cols` and `rows`, and nothing of
-any other member, so that a call of a method no control has holds nothing of one. -/
+/-- **The params of serve-table 1's controls**, by method in increasing order, each the list of its
+members by increasing key: `ui/input`'s bytes, a text, and `ui/resize`'s columns and rows, counts;
+so that a call's object holds of a control, by name, of a member `ui/input`, its `bytes`, and of a
+member `ui/resize`, its `cols` and `rows`, and nothing of any other member, and a call of a method
+no control has holds nothing of one (`Params.callView`). -/
 @[expose]
-def Peer.Control.view : Value → Value :=
-  Value.keepWith
-    [("ui/input", Value.keepWith [("bytes", id)]),
-      ("ui/resize", Value.keepWith [("cols", id), ("rows", id)])]
+def Peer.Control.params : List (String × List Params.Member) :=
+  [("ui/input", [.must "bytes" Params.text]),
+    ("ui/resize", [.must "cols" Params.count, .must "rows" Params.count])]
 
 /-- **How a request whose control `reader` does not read is refused**, by JSON-RPC's rule, as
 `serve` refuses a call it does not read (`RPC.call`): a method the reader sees nothing of is not
@@ -2253,10 +2443,11 @@ read-only or not, is `start`, whose states read as `readOnly`, `version` and `en
 the pane's controls as `reader` reads them and whose transition is `step`: its first effect writes
 the hello, it asks `serve` for the session's table, read-only as asked, and it starts having
 written no frame, its table not ended; it stays read-only or not; it reads controls as `serve` reads
-its calls, by a lawful codec of `Peer.Control.json` that sees of a value what the controls' params
-see, by name (`Peer.Control.view`); once its table ended, it does nothing more,
-and its table ends with the table's last update, with an answer of the table's request that is no
-`done`, and with a refusal of it; each line of the pane's gets at most one answer; before the
+its calls, as `Peer.Control.params` states them (`Params.Reads`): by a lawful codec of
+`Peer.Control.json` that sees of a value what the controls' params see, by name, and refuses a
+control of valid params saying why as `Params.callWhy` does; once its table ended, it does nothing
+more, and its table ends with the table's last update, with an answer of the table's request that
+is no `done`, and with a refusal of it; each line of the pane's gets at most one answer; before the
 end, a line that is no JSON text gets JSON-RPC's parse error and one that is no request object its
 invalid request, each with id null, a notification nothing, and a request whose control the reader
 does not read the error `serve` gives such a call (`Peer.refusal`), by its id; a read-only peer
@@ -2277,8 +2468,7 @@ def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effec
         readOnly (start name ro).1 = ro ∧
         version (start name ro).1 = 0 ∧ ended (start name ro).1 = false) ∧
     (∀ s ev, readOnly (step s ev).1 = readOnly s) ∧
-    (@ExactJSON.LawfulValue Peer.Control ⟨Peer.Control.json⟩ reader ∧
-      reader.view = Peer.Control.view) ∧
+    Params.Reads Peer.Control.json reader Peer.Control.params ∧
     (∀ s ev, ended s = true → (step s ev).2 = [] ∧ ended (step s ev).1 = true) ∧
     (∀ s f closed,
       ended

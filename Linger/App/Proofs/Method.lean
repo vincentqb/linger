@@ -15,7 +15,9 @@ reads only what it sees of a value as a call whose object is that part of it (`s
 sees all of what it writes (`covers_…`), and its writer writes a valid value (`valid_…`).
 `derive_json LawfulValue` states the same proof as one declaration, each constructor's part over
 every constructor's reader, so that its elaboration grows with the square of the constructors and
-leaves the heartbeat budget at `Method`'s twenty; these are its terms, a constructor at a time. -/
+leaves the heartbeat budget at `Method`'s twenty; these are its terms, a constructor at a time.
+`serve`'s reader, which reads and sees as the codec does and words its refusals as `Method.params`
+does (`Method.refusal`), is lawful as well (`reader_lawful`). -/
 
 namespace Linger.App.Serve.Method
 
@@ -1153,6 +1155,13 @@ value as the call whose object (`Method.json`) is the part of the value its meth
 and reads back every call's object. -/
 theorem reader_lawful : @LawfulValue Method ⟨Method.json⟩ Method.reader := by
   rw [show Method.json = (toValue : Method → Value) from funext fun m => (toValue_method m).symm]
-  exact lawful
+  have reads : ∀ (a : Method) w,
+      Method.reader.fromValue? w = .ok a ↔ (fromValue? w : Except String Method) = .ok a := by
+    intro a w
+    show Except.mapError (Method.refusal w) (fromValue? w : Except String Method) = .ok a ↔ _
+    cases (fromValue? w : Except String Method) <;> simp [Except.mapError]
+  exact
+    @LawfulValue.mk Method _ Method.reader (fun a w => (reads a w).trans (lawful.fromValue_iff a w))
+      lawful.view_toValue lawful.view_part lawful.view_max lawful.toValue_valid
 
 end Linger.App.Serve.Method

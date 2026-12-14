@@ -114,12 +114,13 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `CoreSpec/Remote.lean`, which `CoreSpec.lean` imports, the base64 `serve` carries bytes in, a
   method's params and their JSON, JSON-RPC's request and notification, and the lines linger
   writes a host's `serve`; `CoreSpec/Serve.lean`, which `CoreSpec.lean` imports, the methods `serve`
-  answers and the calls they make, the lines of its input, the sessions table, what a connection
-  watches, the spec's `Serve.Machine`, its events and effects, serve-table 1's frames and its peer,
-  and what `serve` shows of a screen, with the predicates of a connection's frames and counts, over
-  which `CoreSpec.lean` states `OneRequest` and `SubscriptionsExact`; `CoreSpec/JsonRpc.lean`, over
-  `CoreSpec/Serve.lean`, a line's model, what each of its calls comes to, the requests it performs
-  and its answers, and that a connection speaks JSON-RPC 2.0, `IsJsonRpc`;
+  answers and the calls they make, the params each reads and why a call's do not read, the lines
+  of its input, the sessions table, what a connection watches, the spec's `Serve.Machine`, its
+  events and effects, serve-table 1's frames and its peer, and what `serve` shows of a screen, with
+  the predicates of a connection's frames and counts, over which `CoreSpec.lean` states
+  `OneRequest` and `SubscriptionsExact`; `CoreSpec/JsonRpc.lean`, over `CoreSpec/Serve.lean`, a
+  line's model, what each of its calls comes to, the requests it performs and its answers, and
+  that a connection speaks JSON-RPC 2.0, `IsJsonRpc`;
   `CoreSpec/Owners.lean` states where a session's fields come from, `FieldsFromOwners`, over a
   session's parts, and `CoreSpec/Session.lean` the predicates of `CoreSpec.lean` and of
   `CoreSpec/Owners.lean` that read a session of a `Session.Machine`, over its fields.
@@ -161,9 +162,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   replies and `ls --porcelain`, it reads as any JSON text (`Value.read`, at most `Listing.depth`
   deep), and every one it writes is ExactJSON's canonical text (`Value.render`), each of a typed
   value, through its `ToValue` and `FromValue`: derived for `Method`, the calls `serve` answers,
-  and for each method's params and results (`App/CoreCode/Codec.lean`), and written over
-  `ExactJSON.Value` for a record's fields; `serve` answers each line as `RPC.respond` does
-  (`respondIn`), with JSON-RPC's envelope, ids, batches and errors as ExactJSON writes them.
+  which `Method.reader` reads saying why it refuses one as `Method.params` states
+  (`Params.callWhy`), and for each method's params and results (`App/CoreCode/Codec.lean`), and
+  written over `ExactJSON.Value` for a record's fields; `serve` answers each line as `RPC.respond`
+  does (`respondIn`), with JSON-RPC's envelope, ids, batches and errors as ExactJSON writes them.
 - `first/`: a package linger requires first, which declares nothing and whose build directory is
   linger's: a workspace looks for a module in its dependencies' builds, the first required last,
   before its own, and each package names its challenge `Challenge`, as linger does.

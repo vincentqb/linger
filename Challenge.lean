@@ -1435,6 +1435,36 @@ theorem serve_is_jsonrpc_rejects_stuck_over :
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_exact_calls :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.exactCalls App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_blind_to_arrays :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToArrays App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_forgiving :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgiving App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_reasonless :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "" App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_vague :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "Invalid params" App.Serve.json)
+        ExactJSON.Value.read App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
       App.Serve.screen App.Serve.remote App.Serve.peer := by
@@ -2552,6 +2582,19 @@ theorem subscriptions_exact_rejects_blind_to_arrays :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (Serve.Table.Peer.Machine.blindToArrays App.Serve.peer) := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_reasonless_controls :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.saying "" App.Serve.peer) := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_vague_controls :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote
+        (Serve.Table.Peer.Machine.saying "Invalid params" App.Serve.peer) := by
   sorry
 
 @[kills subscriptions_exact]

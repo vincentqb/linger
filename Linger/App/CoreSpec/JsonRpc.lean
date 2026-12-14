@@ -245,7 +245,9 @@ JSON, `J`, whose `reader` reads a method's call, whose `feed` reads the lines of
 `start`, whose `readLine` reads a line and whose `result` gives its results, JSON's reader of any
 spelling, nested at most a depth deep, its connection, `M` (`Machine`), its first state, how its
 states read as a phase, a subscription and watches, and its transition, linger's version and the
-command line `C`, whose build is this binary's: it reads methods lawfully (`ExactJSON.LawfulValue`);
+command line `C`, whose build is this binary's: it reads methods as `Method.params` states them
+(`Params.Reads`): lawfully (`ExactJSON.LawfulValue`), seeing of a value what their params see, and
+refusing a call of a method `serve` answers, of valid params, saying why as `Params.callWhy` does;
 it reads a line's JSON text in any spelling, nested at most `Listing.depth` deep; it reads its
 input, in whatever chunks it comes (`Json.run`), as the lines of the stream they make
 (`Received.lines`): each up to its newline, a line of at most `lineCap` bytes as its bytes and a
@@ -267,7 +269,7 @@ request performed for a subscription answers the request that opened it, with it
 def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
     (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (M : Machine W)
     (versionNumber : String) (C : Cli) : Prop :=
-  @ExactJSON.LawfulValue Method ⟨Method.json⟩ J.reader ∧
+  Params.Reads Method.json J.reader Method.params ∧
     J.readLine = valueRead Linger.Display.Listing.depth ∧
     (∀ chunks : List (List UInt8), (J.run J.start chunks).2 = Received.lines chunks.flatten) ∧
     Reached M.init M.step

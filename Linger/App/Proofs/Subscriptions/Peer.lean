@@ -229,7 +229,7 @@ theorem Peer.rejects_strict {σ : Type} {start : String → Bool → σ × List 
     {step : σ → Peer.Event → σ × List Peer.Effect} :
     ¬Peer.Projects start readOnly version ended (Peer.Control.strict Peer.Control.reader) step := by
   intro h
-  have seen := congrFun h.2.2.1.2 (.table #[("ui/foo", .table #[])])
+  have seen := congrFun h.2.2.1.2.1 (.table #[("ui/foo", .table #[])])
   revert seen
   decide
 
@@ -241,9 +241,21 @@ theorem Peer.rejects_blindToArrays {σ : Type} {start : String → Bool → σ �
     ¬Peer.Projects start readOnly version ended (Peer.Control.blindToArrays Peer.Control.reader)
         step := by
   intro h
-  have seen := congrFun h.2.2.1.2 (.table #[("ui/input", .array #[])])
+  have seen := congrFun h.2.2.1.2.1 (.table #[("ui/input", .array #[])])
   revert seen
   decide
+
+/-- A reader that refuses each control saying `why`, whatever it lacks, is no projection when `why`
+is not why: of `ui/input` without its bytes, it says `why`, where the controls' params say its key
+`bytes` is missing. -/
+theorem Peer.rejects_saying {σ : Type} {start : String → Bool → σ × List Peer.Effect}
+    {readOnly : σ → Bool} {version : σ → Nat} {ended : σ → Bool}
+    {step : σ → Peer.Event → σ × List Peer.Effect} {why : String}
+    (differs : Params.callWhy Peer.Control.params "ui/input" (.table #[]) ≠ some why) :
+    ¬Peer.Projects start readOnly version ended (Peer.Control.saying why Peer.Control.reader)
+        step := by
+  intro h
+  exact differs (h.2.2.1.2.2 "ui/input" (.table #[]) why rfl (List.mem_cons_self ..) rfl)
 
 /-! ## A wrong ending -/
 

@@ -730,6 +730,76 @@ the empty table (`Method.blindToMany`). -/
 @[expose]
 def Json.blindToMany (J : Json) : Json := { J with reader := Method.blindToMany J.reader }
 
+/-- A wrong part: a reader of calls that reads a value as the call `reader` reads it only when the
+value is that call's object (`Method.json`), and sees all of a value: an exact codec, which refuses
+a call's object with any other member. -/
+@[expose, instance_reducible]
+def Method.exact (reader : FromValue Method) : FromValue Method where
+  fromValue? w :=
+    match reader.fromValue? w with
+    | .ok a => if Method.json a = w then .ok a else .error "no call's object"
+    | .error e => .error e
+  view w := w
+
+/-- A wrong part: a reader of calls that reads each value as `reader` does but sees nothing of a
+call by position, an object of one member that holds an array, which it takes for a call of a
+method `serve` does not answer, and of any other value what `reader` sees. -/
+@[expose, instance_reducible]
+def Method.blindToArrays (reader : FromValue Method) : FromValue Method where
+  fromValue? := reader.fromValue?
+  view
+    | .table ⟨[(_, .array _)]⟩ => .table #[]
+    | w => reader.view w
+
+/-- A call's object as a wrong reader takes it: each member of its params that a call may leave
+out, as `Method.params` lists them, left out when its value does not read, and any other value as
+it is. -/
+@[expose]
+def Method.forgive : Value → Value
+  | .table ⟨[(method, .table ⟨ms⟩)]⟩ =>
+    .table
+      ⟨[(method,
+            .table
+              ⟨ms.filter fun m =>
+                  match ((Method.params.lookup method).getD []).find? (·.key == m.1) with
+                  | some p => !(p.optional && (p.why m.2).isSome)
+                  | none => true⟩)]⟩
+  | w => w
+
+/-- A wrong part: a reader of calls that reads and sees a call's object as `reader` does once it
+left out each member a call may leave out whose value does not read (`Method.forgive`), and any
+other value as `reader` does. -/
+@[expose, instance_reducible]
+def Method.forgiving (reader : FromValue Method) : FromValue Method where
+  fromValue? w := reader.fromValue? (Method.forgive w)
+  view w := reader.view (Method.forgive w)
+
+/-- A wrong part: a reader of calls that reads and sees each value as `reader` does but refuses one
+saying `why`, whatever `reader` says. -/
+@[expose, instance_reducible]
+def Method.saying (why : String) (reader : FromValue Method) : FromValue Method where
+  fromValue? w := (reader.fromValue? w).mapError fun _ => why
+  view := reader.view
+
+/-- A wrong JSON: one whose reader of calls is an exact codec (`Method.exact`). -/
+@[expose]
+def Json.exactCalls (J : Json) : Json := { J with reader := Method.exact J.reader }
+
+/-- A wrong JSON: one whose reader of calls sees nothing of a call by position
+(`Method.blindToArrays`). -/
+@[expose]
+def Json.blindToArrays (J : Json) : Json := { J with reader := Method.blindToArrays J.reader }
+
+/-- A wrong JSON: one whose reader of calls leaves out each member a call may leave out whose value
+does not read (`Method.forgiving`). -/
+@[expose]
+def Json.forgiving (J : Json) : Json := { J with reader := Method.forgiving J.reader }
+
+/-- A wrong JSON: one whose reader of calls refuses a call saying `why`, whatever it lacks
+(`Method.saying`). -/
+@[expose]
+def Json.saying (why : String) (J : Json) : Json := { J with reader := Method.saying why J.reader }
+
 /-- A wrong part's reading of lines, which holds the bytes of the line it is reading: the bytes
 after the last newline of `bytes` after `held`, the bytes of a line they continue, and the lines
 they end, in order, each read by `as` of its bytes, its newline aside. -/
@@ -3169,6 +3239,14 @@ def Peer.Control.blindToArrays (reader : FromValue Peer.Control) : FromValue Pee
   fromValue? := reader.fromValue?
   view w := if Peer.Control.positional w then .table #[] else reader.view w
 
+/-- A wrong part: a reader of controls that reads and sees each value as `reader` does but refuses
+one saying `why`, whatever `reader` says. -/
+@[expose, instance_reducible]
+def Peer.Control.saying (why : String) (reader : FromValue Peer.Control) :
+    FromValue Peer.Control where
+  fromValue? w := (reader.fromValue? w).mapError fun _ => why
+  view := reader.view
+
 /-- A wrong part: a peer, of states read as `ended`, that refuses each request of the pane's whose
 control `reader` does not read with the error `serve` gives such a call (`Peer.refusal`), by its
 id, keeping its state and writing nothing once its table ended, and otherwise steps as `step`
@@ -3431,6 +3509,14 @@ def Peer.Machine.blindToArrays (P : Peer.Machine) : Peer.Machine :=
   { P with
     reader := Peer.Control.blindToArrays P.reader
     step := Peer.refusingBy (Peer.Control.blindToArrays P.reader) P.ended P.step }
+
+/-- A wrong peer: one whose reader of controls refuses a control saying `why`, whatever it lacks
+(`Peer.Control.saying`), and which refuses what that reader does not read (`Peer.refusingBy`). -/
+@[expose]
+def Peer.Machine.saying (why : String) (P : Peer.Machine) : Peer.Machine :=
+  { P with
+    reader := Peer.Control.saying why P.reader
+    step := Peer.refusingBy (Peer.Control.saying why P.reader) P.ended P.step }
 
 /-- A wrong peer: one that, once its table ended, starts over, doing nothing (`Peer.restarts`). -/
 @[expose]

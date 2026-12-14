@@ -7,6 +7,7 @@ import all Linger.App.CoreCode.Serve
 import all Linger.App.CoreCode.Peer
 import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Stream
+import Linger.App.Proofs.Params
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Vt
@@ -2125,8 +2126,14 @@ theorem Peer.Control.reader_json (c : Peer.Control) :
 
 /-- **The peer sees of a value what the controls' params see of it**, by name: of `ui/input`, its
 `bytes`, of `ui/resize`, its `cols` and `rows`, and nothing of any other member. -/
-theorem Peer.Control.reader_view : Peer.Control.reader.view = Peer.Control.view :=
-  funext fun _ => rfl
+theorem Peer.Control.reader_view :
+    Peer.Control.reader.view = Params.callView Peer.Control.params := funext fun _ => rfl
+
+/-- **The peer reads controls as `Peer.Control.params` states them**: lawfully, seeing what their
+params see, and refusing a control of valid params saying why as `Params.callWhy` does. -/
+theorem Peer.Control.reader_reads :
+    Params.Reads Peer.Control.json Peer.Control.reader Peer.Control.params :=
+  ⟨Peer.Control.reader_lawful, Peer.Control.reader_view, Peer.Control.reader_says⟩
 
 /-- How the peer refuses a control it does not read: as `serve` refuses a call it does not read. -/
 theorem Peer.refusal_reader (method : String) (params : Value) :
@@ -2355,9 +2362,9 @@ theorem Peer.projects :
     Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
       Peer.Control.reader Peer.step := by
   refine
-    ⟨fun name ro => ⟨rfl, ?_, rfl, rfl, rfl⟩, Peer.step_readOnly,
-      ⟨Peer.Control.reader_lawful, Peer.Control.reader_view⟩, Peer.ended_quiet, ?_, ?_, ?_,
-      Peer.heard_writes, ?_, ?_, ?_, ?_, ?_, ?_, ?_, Peer.told_writes, ?_⟩
+    ⟨fun name ro => ⟨rfl, ?_, rfl, rfl, rfl⟩, Peer.step_readOnly, Peer.Control.reader_reads,
+      Peer.ended_quiet, ?_, ?_, ?_, Peer.heard_writes, ?_, ?_, ?_, ?_, ?_, ?_, ?_, Peer.told_writes,
+      ?_⟩
   · simp [Peer.start, Peer.asks, Peer.handshake]
   · intro s f closed
     cases ended : Peer.State.ended s

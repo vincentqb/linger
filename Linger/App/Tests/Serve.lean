@@ -214,6 +214,31 @@ def called (method : String) (params : String) : Option String :=
 
 #guard called "session/detach" "{\"subscription\":1}" == none
 
+-- a call says why its params do not read as `Method.params` states them: the first key it must
+-- give that it lacks, and else the first member that does not read, a table by its key
+#guard called "session/kill" "{}" == some "session/kill: missing key \"name\""
+
+#guard
+  called "initialize" "{\"clientInfo\":1,\"protocolVersion\":\"1\"}" ==
+    some "initialize: clientInfo: expected a table (clientInfo), found integer 1"
+
+#guard
+  called "initialize" "{\"clientInfo\":null,\"protocolVersion\":\"1\"}" ==
+    some "initialize: clientInfo: expected a table (clientInfo), found null"
+
+#guard
+  called "initialize"
+      "{\"capabilities\":[],\"clientInfo\":{\"name\":\"x\"},\"protocolVersion\":\"1\"}" ==
+    some "initialize: capabilities: expected a table (capabilities), found array []"
+
+#guard
+  called "initialize" "{\"clientInfo\":{\"name\":1},\"protocolVersion\":\"1\"}" ==
+    some "initialize: clientInfo: name: expected a string, found integer 1"
+
+#guard
+  called "initialize" "{\"clientInfo\":{},\"protocolVersion\":\"1\"}" ==
+    some "initialize: clientInfo: missing key \"name\""
+
 /-- The lines `chunks` end, as `serve` reads them (`json`), as text or `overlong`. -/
 def ended (chunks : List String) : List String :=
   (chunks.foldl

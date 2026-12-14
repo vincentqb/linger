@@ -13,6 +13,7 @@ import all Linger.App.Proofs.Table
 import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
 import all Linger.App.Proofs.Line
+import Linger.App.Proofs.Params
 
 /-! # `serve` speaks JSON-RPC 2.0
 
@@ -34,7 +35,7 @@ variable {W : Session.Wire.Codec} {J : Json}
 /-- **`methods_read`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
 the reader of methods is lawful. -/
 theorem IsJsonRpc.methods_read (h : IsJsonRpc J valueRead M versionNumber C) :
-    @ExactJSON.LawfulValue Method ⟨Method.json⟩ J.reader := h.1
+    @ExactJSON.LawfulValue Method ⟨Method.json⟩ J.reader := h.1.1
 
 /-- **`serve_reads_any_spelling`, which `serve_is_jsonrpc` replaced**: of any connection that speaks
 JSON-RPC, a line reads as JSON's reader of any spelling reads it, nested at most `Listing.depth`
@@ -124,7 +125,7 @@ theorem is_jsonrpc_holds :
     IsJsonRpc json ExactJSON.Value.read impl Terminal.Mediation.versionNumber cli := by
   rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
-    ⟨Method.reader_lawful, readLine_eq, json_lines, fun _ => refuses_unread _, fun _ =>
+    ⟨Method.reader_reads, readLine_eq, json_lines, fun _ => refuses_unread _, fun _ =>
       responds_line _, fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _,
       fun _ => step_initialized _, fun _ => step_answered_stream _⟩
 

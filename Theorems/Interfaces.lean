@@ -1022,7 +1022,7 @@ theorem serve_is_jsonrpc_rejects_crossed :
   intro h
   -- a reader that crosses `session/detach x` to `session/kill x` does not read detach's object as
   -- detach
-  have lawful := h.1
+  have lawful := h.1.1
   have own :=
     (lawful.fromValue_iff (.«session/detach» (some "x") none)
           (App.Serve.Method.json (.«session/detach» (some "x") none))).mpr
@@ -1157,7 +1157,7 @@ theorem serve_is_jsonrpc_rejects_defaulted :
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a reader that fills in `readOnly` for an attach that leaves it out sees what the call lacks
-  have part := h.1.view_part (App.Serve.Method.json (.«session/attach» none "x" none))
+  have part := h.1.1.view_part (App.Serve.Method.json (.«session/attach» none "x" none))
   have seen :
     (App.Serve.Method.defaulted App.Serve.Method.reader).view
         (App.Serve.Method.json (.«session/attach» none "x" none)) =
@@ -1194,7 +1194,7 @@ theorem serve_is_jsonrpc_rejects_blind_to_many :
   intro h
   -- a reader that sees nothing of an object naming two calls loses each call it holds
   have kept :=
-    h.1.view_max (.«session/kill» "x")
+    h.1.1.view_max (.«session/kill» "x")
       (.table
         #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
           ("session/screen", App.Serve.Named.json ⟨"y"⟩)])
@@ -1810,6 +1810,56 @@ theorem serve_is_jsonrpc_rejects_stuck_over :
   rw [cutStuck_replicate _ (by decide), List.nil_append] at lines
   simp [App.Serve.Received.cutStuck, App.Serve.Received.linesAfter,
     App.Serve.Received.ofLine] at lines
+
+theorem serve_is_jsonrpc_rejects_exact_calls :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.exactCalls App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- an exact codec sees all of a call, where `session/kill`'s params see its name alone
+  have seen :=
+    congrFun h.1.2.1
+      (.table #[("session/kill", .table #[("name", .string "x"), ("zz", .integer 1)])])
+  revert seen
+  decide
+
+theorem serve_is_jsonrpc_rejects_blind_to_arrays :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToArrays App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a reader blind to a call by position sees nothing of `session/kill` called with an array,
+  -- where the methods' params see the call's method
+  have seen := congrFun h.1.2.1 (.table #[("session/kill", .array #[])])
+  revert seen
+  decide
+
+theorem serve_is_jsonrpc_rejects_forgiving :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgiving App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a forgiving reader leaves out an attach's `readOnly` that is no flag, where `session/attach`'s
+  -- params see it
+  have seen :=
+    congrFun h.1.2.1
+      (.table #[("session/attach", .table #[("name", .string "x"), ("readOnly", .string "yes")])])
+  revert seen
+  decide
+
+theorem serve_is_jsonrpc_rejects_reasonless :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "" App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a reader that says nothing refuses `session/kill` without its name saying nothing, where the
+  -- method's params say its key `name` is missing
+  exact absurd (h.1.2.2 "session/kill" (.table #[]) "" rfl (by decide) rfl) (by decide)
+
+theorem serve_is_jsonrpc_rejects_vague :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "Invalid params" App.Serve.json)
+        ExactJSON.Value.read App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a reader that says only that params are invalid refuses `session/kill` without its name so,
+  -- where the method's params say its key `name` is missing
+  exact
+    absurd (h.1.2.2 "session/kill" (.table #[]) "Invalid params" rfl (by decide) rfl) (by decide)
 
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
@@ -3176,6 +3226,20 @@ theorem subscriptions_exact_rejects_blind_to_arrays :
         (App.Serve.Table.Peer.Machine.blindToArrays App.Serve.peer) := by
   intro h
   exact App.Serve.Table.Peer.rejects_blindToArrays h.2.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_reasonless_controls :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote
+        (App.Serve.Table.Peer.Machine.saying "" App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_saying (by decide) h.2.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_vague_controls :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote
+        (App.Serve.Table.Peer.Machine.saying "Invalid params" App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_saying (by decide) h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_restarts :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
