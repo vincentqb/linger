@@ -218,4 +218,29 @@ theorem toValue_welcome (w : Welcome) : toValue w = w.json := by
 theorem Result.json_answer (r : Result) : member? "answer" r.json = some (.string r.answer) := by
   simp [Result.json, member?, List.lookup]
 
+/-! ## The lines linger writes a host's `serve`
+
+A request's and a notification's lines, rendered, are those linger wrote before the spec held
+them, each JSON-RPC's object of its members by increasing key; and each typed value's params are
+the object its codec writes (`toValue_attaching`, `toValue_sized` and the others above), so that
+what linger writes a host's `serve` is what it wrote. -/
+
+/-- linger's line of a request, rendered, is the request object, its members by increasing key. -/
+theorem Remote.request_render (id : Nat) (method : String) (params : Value) :
+    Remote.request Value.render id method params =
+      (Value.render
+            (.table
+              #[("id", .integer id), ("jsonrpc", .string "2.0"), ("method", .string method),
+                ("params", params)])).push
+        '\n' := rfl
+
+/-- linger's line of a notification, rendered, is the notification object, its members by
+increasing key. -/
+theorem Remote.notification_render (method : String) (params : Value) :
+    Remote.notification Value.render method params =
+      (Value.render
+            (.table
+              #[("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)])).push
+        '\n' := rfl
+
 end Linger.App.Serve

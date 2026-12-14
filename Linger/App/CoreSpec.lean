@@ -7,7 +7,9 @@ public import Linger.Import.CoreSpec
 public import Linger.Selector.CoreSpec
 public import Linger.App.CoreSpec.Screen
 public import Linger.App.CoreSpec.Commands
+public import Linger.App.CoreSpec.Remote
 public import ExactJSON.Value
+public import ExactJSON.Canonical
 public import ExactJSONRPC.Spec
 
 public section
@@ -17,85 +19,14 @@ public section
 What `linger serve` reads, writes and shows, for its own sessions and as a remote host's client,
 what a resume restores and what a crash costs a session, what a status declares, what an upgrade
 carries over, and what each listing and view shows, over the command line that
-`Linger.App.CoreSpec.Commands` states, which this module imports. It also states what every exit
+`Linger.App.CoreSpec.Commands` states and the JSON and the lines to a host's `serve` that
+`Linger.App.CoreSpec.Remote` states, which this module imports. It also states what every exit
 status and variable linger reads means, and that what linger writes to a terminal is clean
 text. -/
 
 namespace Linger.App.Serve
 
-open ExactJSON (Value ToValue FromValue toValue)
-
-/-! ## Base64
-
-`serve` carries bytes, an attach's stream, a capture's screen and `send`'s input, as padded base64
-text (RFC 4648, section 4), which `Base64.decode` reads back. -/
-
-/-- The value of a base64 digit, in RFC 4648's alphabet: `A`–`Z`, `a`–`z`, `0`–`9`, `+` and `/`. -/
-@[expose]
-def Base64.digit (c : Char) : Option Nat :=
-  if 'A' ≤ c ∧ c ≤ 'Z' then some (c.toNat - 'A'.toNat)
-  else
-    if 'a' ≤ c ∧ c ≤ 'z' then some (c.toNat - 'a'.toNat + 26)
-    else
-      if '0' ≤ c ∧ c ≤ '9' then some (c.toNat - '0'.toNat + 52)
-      else if c = '+' then some 62 else if c = '/' then some 63 else none
-
-/-- The bytes padded base64 text encodes (RFC 4648, section 4): three bytes for each four digits,
-and two or one for a last group padded with one or two `=`; none for any other text. -/
-@[expose]
-def Base64.decode : List Char → Option (List UInt8)
-  | [] => some []
-  | [a, b, '=', '='] => do
-    let w ← digit a
-    let x ← digit b
-    pure [UInt8.ofNat (w * 4 + x / 16)]
-  | [a, b, c, '='] => do
-    let w ← digit a
-    let x ← digit b
-    let y ← digit c
-    pure [UInt8.ofNat (w * 4 + x / 16), UInt8.ofNat (x % 16 * 16 + y / 4)]
-  | a :: b :: c :: d :: rest => do
-    let w ← digit a
-    let x ← digit b
-    let y ← digit c
-    let z ← digit d
-    let tail ← decode rest
-    pure
-        (UInt8.ofNat (w * 4 + x / 16) ::
-          UInt8.ofNat (x % 16 * 16 + y / 4) :: UInt8.ofNat (y % 4 * 64 + z) :: tail)
-  | _ => none
-
-/-- The base64 digit of a value below 64 (RFC 4648, section 4). -/
-@[expose]
-def Base64.char (n : Nat) : Char :=
-  if n < 26 then Char.ofNat (65 + n)
-  else
-    if n < 52 then Char.ofNat (71 + n)
-    else if n < 62 then Char.ofNat (n - 4) else if n = 62 then '+' else '/'
-
-/-- `out` and the padded base64 of `bytes`. -/
-@[expose]
-def Base64.encodeTo (out : String) : List UInt8 → String
-  | a :: b :: c :: rest =>
-    Base64.encodeTo
-      ((((out.push (Base64.char (a.toNat / 4))).push
-                (Base64.char (a.toNat % 4 * 16 + b.toNat / 16))).push
-            (Base64.char (b.toNat % 16 * 4 + c.toNat / 64))).push
-        (Base64.char (c.toNat % 64)))
-      rest
-  | [a, b] =>
-    (((out.push (Base64.char (a.toNat / 4))).push
-              (Base64.char (a.toNat % 4 * 16 + b.toNat / 16))).push
-          (Base64.char (b.toNat % 16 * 4))).push
-      '='
-  | [a] =>
-    (((out.push (Base64.char (a.toNat / 4))).push (Base64.char (a.toNat % 4 * 16))).push '=').push
-      '='
-  | [] => out
-
-/-- The padded base64 of `bytes` (RFC 4648, section 4), which `Base64.decode` reads back. -/
-@[expose]
-def Base64.encode (bytes : List UInt8) : String := Base64.encodeTo "" bytes
+open ExactJSON (Value ToValue FromValue toValue write)
 
 /-- The name an answer goes by, beside its code: its constructor's. -/
 @[expose]
@@ -156,270 +87,6 @@ def methods : List (String × Commands.Op × String × Shape) :=
     ("session/kill", .kill, "kill", .ask), ("session/rename", .rename, "rename", .ask),
     ("session/capture", .capture, "capture", .ask), ("session/resize", .resize, "resize", .ask),
     ("session/wait", .wait, "wait", .ask), ("session/upgrade", .upgrade, "upgrade", .ask)]
-
-/-! ## JSON
-
-Every value `serve` writes or reads is ExactJSON's (`Value`): it reads any JSON text, nested at
-most `Listing.depth` deep (`Value.read`), and writes the canonical text (`Value.render`). A
-method's params, a result, a session's record and each update are typed values, whose JSON is the
-object of their members by increasing key, each of its type, an optional member left out when
-absent, as ExactJSON's derived codecs write them; this section states each such object. -/
-
-/-- The member `key` of an object, the first under it, and none of any other value. -/
-@[expose]
-def member? (key : String) : Value → Option Value
-  | .table members => members.toList.lookup key
-  | _ => none
-
-/-- Strings as a JSON array. -/
-@[expose]
-def strings (texts : List String) : Value := .array (texts.map Value.string).toArray
-
-/-- A member `key` that is present with this value, and none when it is absent: an optional member
-as JSON writes it. -/
-@[expose]
-def optional {α : Type} (key : String) (json : α → Value) (o : Option α) : List (String × Value) :=
-  (o.map fun a => (key, json a)).toList
-
-/-- The protocol version `serve` speaks, which `linger --version` names as `serve`'s
-(`Commands.versionLine`). -/
-@[expose]
-def protocolVersion : String := "1"
-
-/-- The protocol versions `serve` speaks: its one, `protocolVersion`. -/
-@[expose]
-def versions : List String := [protocolVersion]
-
-/-- A request's id, as JSON-RPC 2.0 has it (`RPC.RequestId`): a string, a number, an integer or a
-decimal of the value the request gave, however it spelled it, or null. A subscription is named by
-the id of the request that opened it. -/
-abbrev Id : Type := ExactJSON.RPC.RequestId
-
-/-! ## A method's params
-
-Each method `serve` answers is one constructor of `Method`, named by the method, whose named
-arguments are its params, so that ExactJSON's codec of `Method` reads a call, `{method: params}`,
-as JSON-RPC's `call` reads it: the members of a method's params by name, each of its type, an
-optional one left out when absent, and no other member seen. Each method `methods` lists is a
-command's request (`Call`), with its own typed params, which the method's are. -/
-
-/-- The params of a method that takes none: `{}`. -/
-structure NoParams where
-  deriving DecidableEq, Repr
-
-/-- The params of a method that names a session: its name. -/
-structure Named where
-  /-- The session's name. -/
-  name : String
-  deriving DecidableEq, Repr
-
-/-- `sessions/list`'s params: the names it lists, every session when none. -/
-structure Listed where
-  /-- The names, in order. -/
-  names? : Option (List String)
-  deriving DecidableEq, Repr
-
-/-- `session/attach`'s params: the session, the command a new session under the name runs, the
-shell when none, and whether the attach is read-only. -/
-structure Attaching where
-  /-- The command's words. -/
-  command? : Option (List String)
-  /-- The session's name. -/
-  name : String
-  /-- Whether the attach is read-only. -/
-  readOnly? : Option Bool
-  deriving DecidableEq, Repr
-
-/-- `session/table`'s params: the session, and whether the table's attach is read-only. -/
-structure Tabling where
-  /-- The session's name. -/
-  name : String
-  /-- Whether the attach is read-only. -/
-  readOnly? : Option Bool
-  deriving DecidableEq, Repr
-
-/-- `session/start`'s params: the session's name, its program and the program's arguments. -/
-structure Starting where
-  /-- The program's arguments. -/
-  args? : Option (List String)
-  /-- The session's name. -/
-  name : String
-  /-- The program. -/
-  program : String
-  deriving DecidableEq, Repr
-
-/-- `session/send`'s params: the bytes in base64, and the session. -/
-structure Sending where
-  /-- The bytes, in base64. -/
-  data : String
-  /-- The session's name. -/
-  name : String
-  deriving DecidableEq, Repr
-
-/-- `session/rename`'s params: the session's name, and its new one. -/
-structure Renaming where
-  /-- The session's name. -/
-  name : String
-  /-- Its new name. -/
-  new : String
-  deriving DecidableEq, Repr
-
-/-- `session/capture`'s params: whether with the history, and the session. -/
-structure Capturing where
-  /-- Whether the capture holds the history. -/
-  history? : Option Bool
-  /-- The session's name. -/
-  name : String
-  deriving DecidableEq, Repr
-
-/-- `session/resize`'s params of a session by name: its columns, its name and its rows. -/
-structure Resizing where
-  /-- The columns. -/
-  cols : Nat
-  /-- The session's name. -/
-  name : String
-  /-- The rows. -/
-  rows : Nat
-  deriving DecidableEq, Repr
-
-/-- The params that name a subscription: `sessions/unsubscribe`'s, and `session/detach`'s of an
-attach. -/
-structure Subscription where
-  /-- The id of the request that opened the subscription. -/
-  subscription : Id
-  deriving DecidableEq, Repr
-
-/-- `session/input`'s params: the keys in base64, and the attach they go to. -/
-structure Keys where
-  /-- The keys, in base64. -/
-  data : String
-  /-- The attach, by the id of the request that opened it. -/
-  subscription : Id
-  deriving DecidableEq, Repr
-
-/-- `session/resize`'s params of an attach: its terminal's columns and rows, and the attach. -/
-structure Sized where
-  /-- The columns. -/
-  cols : Nat
-  /-- The rows. -/
-  rows : Nat
-  /-- The attach, by the id of the request that opened it. -/
-  subscription : Id
-  deriving DecidableEq, Repr
-
-/-- Who a client is: its name, and its version when it gives one. -/
-structure Info where
-  /-- The name. -/
-  name : String
-  /-- The version. -/
-  version? : Option String
-  deriving DecidableEq, Repr
-
-/-- `initialize`'s params: what the client can do, none of which `serve` reads, who it is, whose
-name a session it starts records as its starter, and the protocol version it speaks. -/
-structure Initialize where
-  /-- What the client can do: `{}`. -/
-  capabilities? : Option NoParams
-  /-- Who the client is. -/
-  clientInfo : Info
-  /-- The protocol version the client speaks. -/
-  protocolVersion : String
-  deriving DecidableEq, Repr
-
-/-- The most bytes a client's name takes in UTF-8. -/
-@[expose]
-def clientNameBytes : Nat := 255
-
-/-- **A name a client of `serve` may give**: clean text, each of its characters one a terminal
-prints (`Display.Printable`), so that a record shows it as the client gave it (`records_clean`),
-of at most `clientNameBytes` bytes. -/
-@[expose]
-def ClientName (name : String) : Prop :=
-  name.toUTF8.size ≤ clientNameBytes ∧ ∀ c ∈ name.toList, Display.Printable c
-
-/-- Why `initialize` refuses a client's name that is no `ClientName`. -/
-@[expose]
-def unclean : String :=
-  "the client's name must be clean text: no control character, and at most 255 bytes"
-
-/-- `{}`. -/
-@[expose]
-def NoParams.json (_ : NoParams) : Value := .table #[]
-
-/-- A name as params: `{"name"}`. -/
-@[expose]
-def Named.json (p : Named) : Value := .table #[("name", .string p.name)]
-
-/-- `sessions/list`'s params as JSON. -/
-@[expose]
-def Listed.json (p : Listed) : Value := .table (optional "names" strings p.names?).toArray
-
-/-- `session/attach`'s params as JSON. -/
-@[expose]
-def Attaching.json (p : Attaching) : Value :=
-  .table
-    (optional "command" strings p.command? ++ [("name", Value.string p.name)] ++
-        optional "readOnly" Value.boolean p.readOnly?).toArray
-
-/-- `session/table`'s params as JSON. -/
-@[expose]
-def Tabling.json (p : Tabling) : Value :=
-  .table ([("name", Value.string p.name)] ++ optional "readOnly" Value.boolean p.readOnly?).toArray
-
-/-- `session/start`'s params as JSON. -/
-@[expose]
-def Starting.json (p : Starting) : Value :=
-  .table
-    (optional "args" strings p.args? ++
-        [("name", Value.string p.name), ("program", Value.string p.program)]).toArray
-
-/-- `session/send`'s params as JSON. -/
-@[expose]
-def Sending.json (p : Sending) : Value :=
-  .table #[("data", .string p.data), ("name", .string p.name)]
-
-/-- `session/rename`'s params as JSON. -/
-@[expose]
-def Renaming.json (p : Renaming) : Value :=
-  .table #[("name", .string p.name), ("new", .string p.new)]
-
-/-- `session/capture`'s params as JSON. -/
-@[expose]
-def Capturing.json (p : Capturing) : Value :=
-  .table (optional "history" Value.boolean p.history? ++ [("name", Value.string p.name)]).toArray
-
-/-- `session/resize`'s params of a session by name as JSON. -/
-@[expose]
-def Resizing.json (p : Resizing) : Value :=
-  .table #[("cols", .integer p.cols), ("name", .string p.name), ("rows", .integer p.rows)]
-
-/-- The params that name a subscription as JSON. -/
-@[expose]
-def Subscription.json (p : Subscription) : Value := .table #[("subscription", p.subscription.value)]
-
-/-- `session/input`'s params as JSON. -/
-@[expose]
-def Keys.json (p : Keys) : Value :=
-  .table #[("data", .string p.data), ("subscription", p.subscription.value)]
-
-/-- `session/resize`'s params of an attach as JSON. -/
-@[expose]
-def Sized.json (p : Sized) : Value :=
-  .table
-    #[("cols", .integer p.cols), ("rows", .integer p.rows), ("subscription", p.subscription.value)]
-
-/-- Who a client is, as JSON. -/
-@[expose]
-def Info.json (p : Info) : Value :=
-  .table ([("name", Value.string p.name)] ++ optional "version" Value.string p.version?).toArray
-
-/-- `initialize`'s params as JSON. -/
-@[expose]
-def Initialize.json (p : Initialize) : Value :=
-  .table
-    (optional "capabilities" NoParams.json p.capabilities? ++
-        [("clientInfo", p.clientInfo.json),
-          ("protocolVersion", Value.string p.protocolVersion)]).toArray
 
 /-- **The methods `serve` answers**, one constructor each, named by the method, whose named
 arguments are its params: the handshake, `initialize` and the `initialized` notification, the
@@ -1176,19 +843,6 @@ value (`1.50` as `1.5`); a notification gets none; and a batch gets one array of
 its members, in order. What linger answers is each call's answer: an error of its own, a result at
 once, or the result of the request it performs, so the response waits for each request it
 performs. -/
-
-/-- A request object, as JSON-RPC writes it: its id, `jsonrpc` `"2.0"`, its method and its params,
-its members by increasing key. -/
-@[expose]
-def request (id : Id) (method : String) (params : Value) : Value :=
-  .table
-    #[("id", id.value), ("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)]
-
-/-- A notification `serve` sends: `jsonrpc` `"2.0"`, its method and its params, its members by
-increasing key. -/
-@[expose]
-def notification (method : String) (params : Value) : Value :=
-  .table #[("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)]
 
 /-- The error of a request before the handshake ends, -32002, the code LSP gives it. -/
 @[expose]
@@ -2593,8 +2247,8 @@ def Remote.Rows (heard : List Value → UInt32 → Remote.Heard)
 /-- What linger does as the client of a remote host's `serve`: how it writes a remote call, reads
 what the host wrote and its command's exit status, finds and says what the host answered and
 makes the host's rows of the records it listed, how it relays the host's attach and writes the keys
-typed into it, and on which hosts it opens no writable attach or table. linger's is
-`Linger.App.Serve.remote`. -/
+typed into it, on which hosts it opens no writable attach or table, and the lines it writes the
+host's `serve`. linger's is `Linger.App.Serve.remote`. -/
 structure RemoteClient where
   /-- The method and params of the call that asks a host a request, of the session it names and
   the input it carries, or none when the request takes no remote call (`Remote.call`). -/
@@ -2625,6 +2279,31 @@ structure RemoteClient where
   linger takes as no confirmation, of whether they carry keys and what the host wrote, or none
   (`Remote.keysUncounted`). -/
   keysUncounted : Bool → List Value → Option Nat
+  /-- The handshake linger writes a host's `serve` for a client (`Remote.handshake`). -/
+  handshake : String → String
+  /-- A request, with its id, method and params, as the line linger writes a host's `serve`
+  (`Remote.request`). -/
+  request : Nat → String → Value → String
+  /-- The lines linger writes a host's `serve` for a call of a client, of its method and params
+  (`Remote.lines`). -/
+  lines : String → String → Value → String
+  /-- What linger writes a host's `serve` of a message an attach client sends an attach, of the
+  session it names, its command, whether the host is fenced and the id of the next request
+  (`Remote.up`). -/
+  up : Id → String → List String → Bool → Nat → Session.Wire.Msg → List String
+  /-- What linger writes a host's `serve` of the keys and the size a client sends an attach or a
+  table, of whether the host is fenced and the id of the next request (`Remote.noted`). -/
+  noted : Id → Bool → Nat → Session.Wire.Msg → List String
+  /-- What linger writes a host's `serve` of a message a control of `serve`'s attach or table
+  forwards to it, of whether the control awaits the host's answers and the id of the next request,
+  or nothing (`Remote.forwarded`). -/
+  forwarded : Id → Bool → Nat → Session.Wire.Msg → Option String
+  /-- What linger writes a host's `serve` when an attach's client leaves, of the id of the next
+  request (`Remote.leave`). -/
+  leave : Id → Nat → String
+  /-- What a table of a host's session asks its host's `serve`, read-only on request
+  (`Remote.tabling`). -/
+  tabling : String → Bool → String
 
 /-- **A call names one request and gets one answer**, of what `serve` reads and writes as JSON,
 `J`, whose `request?` reads a call's request and input, whose `result` is the result `serve` gives
@@ -2635,9 +2314,11 @@ whose `parse` reads its words, whose `answer` gives the answer of what a request
 (`RemoteClient`), whose `call` writes a remote call, whose `heard` reads what a host's `serve` wrote
 and its command's exit status, whose `found` gives what a command finds of a host's answer, whose
 `said` the lines a command says of what a host said, whose `rows` makes a host's rows of the
-records it listed, whose `refusing` names the build of a host it opens no attach or table on and
+records it listed, whose `refusing` names the build of a host it opens no attach or table on,
 whose `sendUncounted` and `keysUncounted` name the build of a host whose answers of a send and of
-a control's keys it takes as no confirmation, and linger's targets, `T`, whose `scrub` makes a name
+a control's keys it takes as no confirmation, whose `keys` writes the keys typed into an attach and
+whose `handshake`, `request`, `lines`, `up`, `noted`, `forwarded`, `leave` and `tabling` write the
+lines it writes a host's `serve`, and linger's targets, `T`, whose `scrub` makes a name
 or a line clean text, whose `checkHosts` checks a list of hosts, whose `config` reads the remotes
 file, whose `transportFor` gives the transport that reaches a host, whose
 `accept` says which names a command takes and whose `argv` gives the words a transport runs, and
@@ -2665,7 +2346,12 @@ fewer than `maxWatches` watches; and linger's targets make text clean by droppin
 characters (`Target.Remote.dropControls`), check a list of hosts as `Target.Remote.exactHosts` does,
 naming the first mistake, read the remotes file as `Target.Remote.configOf` reads it with that check
 and that cleaning, and give a host the transport the file gives it, or ssh
-(`Target.Remote.transportIn`). -/
+(`Target.Remote.transportIn`); and linger writes a host's `serve` its handshake, a request's line,
+a call's lines, an attach's, a table's and a forwarded control's lines, its leaving and a table's
+request as `Remote.handshake`, `Remote.request`, `Remote.lines`, `Remote.up`, `Remote.noted`,
+`Remote.forwarded`, `Remote.leave` and `Remote.tabling` write them in ExactJSON's canonical text
+(`ExactJSON.write`), the keys as `R.keys` writes them, and a call's method and params as
+`Remote.call` writes them. -/
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) (S : Linger.Display.Statuses) : Prop :=
@@ -2747,7 +2433,14 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
     (∀ s, T.scrub s = Linger.Target.Remote.dropControls s) ∧
     (∀ hosts, T.checkHosts hosts = Linger.Target.Remote.exactHosts hosts) ∧
     (∀ lines, T.config lines = Linger.Target.Remote.configOf T.checkHosts T.scrub lines) ∧
-    ∀ config host, T.transportFor config host = Linger.Target.Remote.transportIn config host
+    (∀ config host, T.transportFor config host = Linger.Target.Remote.transportIn config host) ∧
+    R.handshake = Remote.handshake write ∧
+    R.request = Remote.request write ∧
+    R.lines = Remote.lines write ∧
+    R.up = Remote.up write R.keys ∧
+    R.noted = Remote.noted write R.keys ∧
+    R.forwarded = Remote.forwarded write R.keys ∧
+    R.leave = Remote.leave write ∧ R.tabling = Remote.tabling write ∧ R.call = Remote.call
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
 params. -/

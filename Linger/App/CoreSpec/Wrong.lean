@@ -644,7 +644,7 @@ def rowsTwice (frames : Nat → Option Grid → Grid → Frame) (version : Nat) 
 
 end Table
 
-open ExactJSON (Value ToValue FromValue toValue)
+open ExactJSON (Value ToValue FromValue toValue write)
 
 /-- A wrong part: a reader of calls that reads `session/detach` of a session by name as
 `session/kill` of it, and any other call as `reader` reads it. -/
@@ -2767,6 +2767,99 @@ def Remote.doubled (id : Id) (bytes : List UInt8) : Value :=
 member (`Remote.doubled`). -/
 @[expose]
 def RemoteClient.doubled (R : RemoteClient) : RemoteClient := { R with keys := Remote.doubled }
+
+/-- A wrong remote client: one that writes no handshake, so that a host's `serve` refuses its call
+as one before the handshake. -/
+@[expose]
+def RemoteClient.silent (R : RemoteClient) : RemoteClient := { R with handshake := fun _ => "" }
+
+/-- A wrong part: the handshake of the client `client`, written with `render`, with `initialized`
+before `initialize`. -/
+@[expose]
+def Remote.reordered (render : Value → String) (client : String) : String :=
+  Remote.notification render "initialized" (NoParams.json {}) ++
+    Remote.request render 1 "initialize"
+      (Initialize.json
+        { capabilities? := some {}, clientInfo := { name := client, version? := none },
+          protocolVersion := protocolVersion })
+
+/-- A wrong remote client: one whose handshake writes `initialized` before `initialize`, so that a
+host's `serve`, never told the handshake ended, refuses its call (`Remote.reordered`). -/
+@[expose]
+def RemoteClient.reordered (R : RemoteClient) : RemoteClient :=
+  { R with handshake := Remote.reordered write }
+
+/-- A wrong part: the handshake of the client `client`, written with `render`, whose `initialize`
+names no protocol version. -/
+@[expose]
+def Remote.unversioned (render : Value → String) (client : String) : String :=
+  Remote.request render 1 "initialize"
+      (.table
+        #[("capabilities", NoParams.json {}),
+          ("clientInfo", Info.json { name := client, version? := none })]) ++
+    Remote.notification render "initialized" (NoParams.json {})
+
+/-- A wrong remote client: one whose handshake's `initialize` names no protocol version, which a
+host's `serve` refuses with invalid params (`Remote.unversioned`). -/
+@[expose]
+def RemoteClient.unversioned (R : RemoteClient) : RemoteClient :=
+  { R with handshake := Remote.unversioned write }
+
+/-- A wrong remote client: one whose lines of a call write its handshake and no call. -/
+@[expose]
+def RemoteClient.callless (R : RemoteClient) : RemoteClient :=
+  { R with lines := fun client _ _ => R.handshake client }
+
+/-- A wrong remote client: one that writes each request with the id one past the one it is given,
+so that the host answers it under an id linger does not await. -/
+@[expose]
+def RemoteClient.renumbered (R : RemoteClient) : RemoteClient :=
+  { R with request := fun id => R.request (id + 1) }
+
+/-- A wrong remote client: one that writes of each message an attach client sends at most its
+first line, so that a writable attach's terminal size never follows its `session/attach`. -/
+@[expose]
+def RemoteClient.sizeless (R : RemoteClient) : RemoteClient :=
+  { R with
+    up := fun id name command fenced next message =>
+      (R.up id name command fenced next message).take 1 }
+
+/-- A wrong remote client: one that writes nothing of the keys typed into a remote table. -/
+@[expose]
+def RemoteClient.deaf (R : RemoteClient) : RemoteClient :=
+  { R with
+    noted := fun id fenced next message =>
+      if message matches .input _ then [] else R.noted id fenced next message }
+
+/-- A wrong remote client: one that forwards to its host no key and no size of `serve`'s attach or
+table. -/
+@[expose]
+def RemoteClient.dropping (R : RemoteClient) : RemoteClient :=
+  { R with forwarded := fun _ _ _ _ => none }
+
+/-- A wrong remote client: one that writes no `session/detach` when an attach's client leaves. -/
+@[expose]
+def RemoteClient.staying (R : RemoteClient) : RemoteClient := { R with leave := fun _ _ => "" }
+
+/-- A wrong remote client: one that asks a host for a writable table whatever was asked. -/
+@[expose]
+def RemoteClient.writableTable (R : RemoteClient) : RemoteClient :=
+  { R with tabling := fun name _ => R.tabling name false }
+
+/-- A wrong remote client: one whose call of a writable attach writes `readOnly` false, a member
+linger leaves out, which a host reads as the same request. -/
+@[expose]
+def RemoteClient.padded (R : RemoteClient) : RemoteClient :=
+  { R with
+    call := fun request name input =>
+      match request with
+      | .attach false _ command =>
+        some
+          ("session/attach",
+            Attaching.json
+              { command? := if command.isEmpty then none else some command, name,
+                readOnly? := some false })
+      | _ => R.call request name input }
 
 namespace Table
 

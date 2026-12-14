@@ -1128,6 +1128,72 @@ theorem one_request_rejects_blank :
         (Target.blank Target.impl) Display.status := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_silent :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.silent App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_reordered :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.reordered App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_unversioned :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.unversioned App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_callless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.callless App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_renumbered :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.renumbered App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_sizeless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.sizeless App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_deaf :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.deaf App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_dropping :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.dropping App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_staying :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.staying App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_writable_table :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.writableTable App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_padded :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.padded App.Serve.remote) Target.impl Display.status := by
+  sorry
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := by

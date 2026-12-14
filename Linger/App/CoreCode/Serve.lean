@@ -1199,82 +1199,6 @@ size as the attach's conversation, notifications, which await no answer, to a ho
 `Remote.fencedBuild` or later (`Remote.fenced`) and requests to an older one (`Remote.up`), and its
 leaving as a request. -/
 
-/-- A request, with this id, as the line linger writes a host's `serve`, its members by increasing
-key. -/
-def Remote.request (id : Nat) (method : String) (params : ExactJSON.Value) : String :=
-  (ExactJSON.Value.render
-        (.table
-          #[("id", .integer id), ("jsonrpc", .string "2.0"), ("method", .string method),
-            ("params", params)])).push
-    '\n'
-
-/-- A notification as the line linger writes a host's `serve`. -/
-def Remote.notification (method : String) (params : ExactJSON.Value) : String :=
-  (ExactJSON.Value.render
-        (.table #[("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)])).push
-    '\n'
-
-/-- The handshake linger writes a host's `serve` for the client `client`, whose request it calls
-there: `initialize`, request 1, asking for the version this linger speaks and giving the client's
-name, which a session the call starts there records as its starter, as a start here would, and
-`initialized`. -/
-def Remote.handshake (client : String) : String :=
-  Remote.request 1 "initialize"
-      (ExactJSON.toValue
-        ({ capabilities? := some {}, clientInfo := { name := client, version? := none },
-           protocolVersion := protocolVersion } :
-          Initialize)) ++
-    Remote.notification "initialized" (ExactJSON.toValue ({} : NoParams))
-
-/-- **The lines linger writes a host's `serve` for a call** of the client `client`: the
-handshake, then the call, request 2; then its standard input ends, and `serve` answers what it
-read and ends. -/
-def Remote.lines (client method : String) (params : ExactJSON.Value) : String :=
-  Remote.handshake client ++ Remote.request 2 method params
-
-/-- A method's params that name only a session. -/
-def Remote.named (name : String) : ExactJSON.Value := ExactJSON.toValue ({ name } : Named)
-
-/-- `session/attach`'s params: the session, read-only on request, and its command, when one is
-given. -/
-def Remote.attaching (name : String) (readOnly : Bool) (command : List String) : ExactJSON.Value :=
-  ExactJSON.toValue
-    ({ command? := if command.isEmpty then none else some command, name,
-       readOnly? := if readOnly then some true else none } :
-      Attaching)
-
-/-- **The call a request at a host's session makes**, the session `name` there, its standard
-input `input`: the method of the request's operation and the params that carry each of its
-arguments (`Remote.asked`), as JSON, so no word reaches a shell; none for a request no method
-performs on one session. -/
-def Remote.call (request : Api.Request) (name : String) (input : List UInt8) :
-    Option (String × ExactJSON.Value) :=
-  match request with
-  | .attach readOnly _ command => some ("session/attach", Remote.attaching name readOnly command)
-  | .list (.named _ _) =>
-    some ("sessions/list", ExactJSON.toValue ({ names? := some [name] } : Listed))
-  | .list _ => none
-  | .start _ program args =>
-    some ("session/start", ExactJSON.toValue ({ args? := some args, name, program } : Starting))
-  | .resume _ => some ("session/resume", Remote.named name)
-  | .send _ (.text words) =>
-    some
-      ("session/send",
-        ExactJSON.toValue
-          ({ data := Base64.encode (String.intercalate " " words).toUTF8.toList, name } : Sending))
-  | .send _ .stdin =>
-    some ("session/send", ExactJSON.toValue ({ data := Base64.encode input, name } : Sending))
-  | .detach _ => some ("session/detach", Remote.named name)
-  | .kill _ => some ("session/kill", Remote.named name)
-  | .rename _ new => some ("session/rename", ExactJSON.toValue ({ name, new } : Renaming))
-  | .capture history _ =>
-    some ("session/capture", ExactJSON.toValue ({ history? := some history, name } : Capturing))
-  | .resize _ cols rows =>
-    some ("session/resize", ExactJSON.toValue ({ cols, name, rows } : Resizing))
-  | .wait _ => some ("session/wait", Remote.named name)
-  | .upgrade _ => some ("session/upgrade", Remote.named name)
-  | .serve | .serveTable .. => none
-
 /-- **A host's reply read exactly as a type writes it**: what the type's codec reads of the value,
 when writing that writes the value back; none otherwise, as for a member the type does not see, so
 that linger takes a host's answer only when it is exactly what one of linger's builds writes. -/
@@ -1557,63 +1481,7 @@ def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wir
                 1024).copy.toUTF8.toList]
     else []
 
-/-- The params of `session/resize` of the attach `id` to a terminal's size, the emulator's, at most
-1000 either way (`Vt.clampDim`). -/
-def Remote.size (id : Id) (cols rows : UInt32) : ExactJSON.Value :=
-  ExactJSON.toValue
-    ({ cols := Terminal.Vt.clampDim cols.toNat, rows := Terminal.Vt.clampDim rows.toNat,
-       subscription := id } :
-      Sized)
-
-/-- What linger writes the host's `serve` of a control, the method `method` with the params
-`params`, that awaits no answer: to a host of `Remote.fencedBuild` or later (`fenced`), a
-notification, which it answers nothing, since as a request it would await the session's daemon
-there, and one past the controls that may await it (`awaitCap`) would be refused, its keys lost; to
-an older host, whose `serve` answers a control once it wrote it, and before build 245 performs none
-that is a notification, the request `next`. -/
-def Remote.control (fenced : Bool) (next : Nat) (method : String) (params : ExactJSON.Value) :
-    String :=
-  if fenced then Remote.notification method params else Remote.request next method params
-
-/-- What linger writes the host's `serve` of the keys and the size an attach client sends the
-attach or the table `id`, to a host that is `fenced` or not, `next` the id of the next request:
-the keys as `session/input`, with the params `keys` writes of them, and a size its terminal has as
-`session/resize` (`Remote.size`), each a control that awaits no answer (`Remote.control`); and
-nothing of any other message. -/
-def Remote.noted (keys : Id → List UInt8 → ExactJSON.Value) (id : Id) (fenced : Bool) (next : Nat) :
-    Linger.Session.Wire.Msg → List String
-  | .input bytes => [Remote.control fenced next "session/input" (keys id bytes)]
-  | .resize cols rows =>
-    if cols == 0 || rows == 0 then []
-    else [Remote.control fenced next "session/resize" (Remote.size id cols rows)]
-  | _ => []
-
-/-- What linger writes the host's `serve` of a message an attach client sends the attach `id`, to a
-host that is `fenced` or not, `next` the id of the next request: `session/attach` of the session
-`name`, with its mode and its command, request 2, then, for a writable attach whose terminal has a
-size, that size; and the keys, with the params `keys` writes of them, and the size the client sends
-then (`Remote.noted`). -/
-def Remote.up (keys : Id → List UInt8 → ExactJSON.Value) (id : Id) (name : String)
-    (command : List String) (fenced : Bool) (next : Nat) : Linger.Session.Wire.Msg → List String
-  | .attach mode cols rows =>
-    let readOnly := mode == .readOnly
-    let attached := Remote.request 2 "session/attach" (Remote.attaching name readOnly command)
-    if readOnly then [attached]
-    else attached :: Remote.noted keys id fenced next (.resize cols rows)
-  | message => Remote.noted keys id fenced next message
-
-/-- What linger writes the host's `serve` when the attach `id`'s client leaves: `session/detach`
-of it, the session running on. -/
-def Remote.leave (id : Id) (next : Nat) : String :=
-  Remote.request next "session/detach" (ExactJSON.toValue ({ subscription := id } : Subscription))
-
 /-! ## A remote table -/
-
-/-- `session/table` of the session `name`, request 2, read-only on request: what a table of a
-host's session asks its host's `serve` once it has shaken hands. -/
-def Remote.tabling (name : String) (readOnly : Bool) : String :=
-  Remote.request 2 "session/table"
-    (ExactJSON.toValue ({ name, readOnly? := if readOnly then some true else none } : Tabling))
 
 /-- **What linger takes of a line the host's `serve` wrote** for the table `id`, whose subscriber
 holds `grid`: an update of the table, `session/table/changed` naming it, is a frame, which it
@@ -1638,23 +1506,6 @@ def Remote.tableRelay (id : Id) (grid : Option Table.Grid) (message : ExactJSON.
   | _, _ => (none, Remote.relay id message)
 
 /-! ## A control forwarded to a host -/
-
-/-- What linger writes a host's `serve` of a message a control of `serve`'s attach or table `id`
-forwards to it (`Effect.forward`), `next` the id of the next request: its keys as `session/input`,
-with the params `keys` writes of them, and its size as `session/resize`, as an attach's
-(`Remote.up`), each a request with that id when the control awaits the host's answers (`asks`), and
-otherwise a notification, which the host answers nothing; nothing of any other message. -/
-def Remote.forwarded (keys : Id → List UInt8 → ExactJSON.Value) (id : Id) (asks : Bool)
-    (next : Nat) : Linger.Session.Wire.Msg → Option String
-  | .input bytes =>
-    some
-      (if asks then Remote.request next "session/input" (keys id bytes)
-      else Remote.notification "session/input" (keys id bytes))
-  | .resize cols rows =>
-    some
-      (if asks then Remote.request next "session/resize" (Remote.size id cols rows)
-      else Remote.notification "session/resize" (Remote.size id cols rows))
-  | _ => none
 
 /-- The error object a host's response holds, as JSON-RPC writes one: its code, its message and,
 when it has them, its data; none for any other value. -/

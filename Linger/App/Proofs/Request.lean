@@ -15,6 +15,7 @@ import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
 import Linger.App.CoreCode.RemoteClient
 import all Linger.App.Proofs.RemoteClient
+import ExactJSON.Write
 
 /-! # A call names one request and gets one answer
 
@@ -233,9 +234,12 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds :
     OneRequest json cli impl remote Linger.Target.impl Linger.Display.status := by
+  -- linger's lines are rendered as ExactJSON's canonical text writes them (`ExactJSON.write`)
+  have written : ExactJSON.Value.render = ExactJSON.write := funext ExactJSON.Value.render_eq_write
   rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
     remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_refusing,
-    remote_sendUncounted, remote_keysUncounted]
+    remote_sendUncounted, remote_keysUncounted, remote_handshake, remote_request, remote_lines,
+    remote_up, remote_noted, remote_forwarded, remote_leave, remote_tabling, remote_keys, written]
   exact
     ⟨Call.request?_iff, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
       ⟨performs_client _ ev, client_after _ ev,
@@ -252,6 +256,7 @@ theorem one_request_holds :
       ready_request _ (keyed_reached evs) version v id params m c req bytes ready asked read called
         parsed,
       Linger.Target.Remote.scrub_spec, Linger.Target.Remote.checkHosts_spec,
-      Linger.Target.Remote.config_spec, Linger.Target.Remote.transportFor_spec⟩
+      Linger.Target.Remote.config_spec, Linger.Target.Remote.transportFor_spec, rfl, rfl, rfl, rfl,
+      rfl, rfl, rfl, rfl, rfl⟩
 
 end Linger.App.Serve

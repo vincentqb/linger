@@ -5,6 +5,7 @@ public import Linger.App.Suites.Serve
 
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Peer
+import Linger.App.CoreCode.RemoteClient
 import Linger.App.CoreCode.Serve
 import Linger.App.WorldCode.Remote
 import Linger.App.WorldCode.Serve
@@ -685,7 +686,7 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   IO.FS.writeFile readOnlyHost
       (filtered e.bin (transport / "readonly.log").toString far.dir
         ("      *'\"method\":\"session/table\"'*) printf '%s' " ++
-          shellQuote (Linger.App.Serve.Remote.tabling "denied" true) ++
+          shellQuote (Linger.App.Serve.remote.tabling "denied" true) ++
           " ;;\n"))
   Os.Shell.chmod readOnlyHost.toString 0o755
   -- a host whose `serve` hears nothing from the first `session/input` on, which it keeps

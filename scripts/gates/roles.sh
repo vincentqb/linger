@@ -3,10 +3,11 @@
 # a hypothesis is about a hole, and writes comparator.json, and `./lake comparator` checks that
 # Theorems.Solution proves the same statements. What the library does not see is outside linger,
 # which it trusts: so a statement's meaning rests on no package's code either, as a spec module
-# imports, from anywhere, only spec modules, a CoreSpec or WorldSpec one, `ExactJSON.Value`, the
-# values and classes ExactJSON's own challenge states its laws over, or `ExactJSONRPC.Spec`, the
-# JSON-RPC envelope and `respond` its JSON-RPC's challenge states its laws over, and none of them
-# all of one.
+# imports, from anywhere, only spec modules, a CoreSpec or WorldSpec one, the modules ExactJSON's
+# own challenge states its laws over, `ExactJSON.Value`, its values and classes,
+# `ExactJSON.Rfc8259`, RFC 8259's grammar, and `ExactJSON.Canonical`, its canonical text, or
+# `ExactJSONRPC.Spec`, the JSON-RPC envelope and `respond` its JSON-RPC's challenge states its laws
+# over, and none of them all of one.
 spec_imports_bad="$(module_imports 'Linger/*/CoreSpec*.lean' 'Linger/*/WorldSpec*.lean' \
 | awk -F: "$IMPORT_AWK"'
   function role(mod,    n, i, part) {
@@ -16,17 +17,19 @@ spec_imports_bad="$(module_imports 'Linger/*/CoreSpec*.lean' 'Linger/*/WorldSpec
   { mod = import_mod($3); r = role(mod)
     if ($3 ~ /import[[:space:]]+all[[:space:]]/ \
         || (r != "CoreSpec" && r != "WorldSpec" && mod != "ExactJSON.Value" \
+          && mod != "ExactJSON.Rfc8259" && mod != "ExactJSON.Canonical" \
           && mod != "ExactJSONRPC.Spec"))
       print "  " $0 }')"
 [ -z "$spec_imports_bad" ] || {
   printf '%s\n' "$spec_imports_bad" >&2
-  fail "a spec module imports code: it may import only CoreSpec and WorldSpec modules, ExactJSON.Value and ExactJSONRPC.Spec"; }
+  fail "a spec module imports code: it may import only CoreSpec and WorldSpec modules, ExactJSON.Value, ExactJSON.Rfc8259, ExactJSON.Canonical and ExactJSONRPC.Spec"; }
 # The roles' rules, which the challenge library no longer reads from a module's name: a CoreSpec
 # module imports only CoreSpec modules, a WorldSpec module only CoreSpec and WorldSpec ones and a
 # CoreCode module only CoreSpec and CoreCode ones, linger's or a package's, and pure code, CoreSpec
 # and CoreCode, names no IO, initializer or `dbg` tracing. ExactJSON, whose modules have no role,
-# is pure code: a CoreSpec module may import its values and classes, `ExactJSON.Value`, and its
-# JSON-RPC's envelope, `ExactJSONRPC.Spec`, and a CoreCode module any of its modules.
+# is pure code: a CoreSpec module may import its values and classes, `ExactJSON.Value`, RFC 8259's
+# grammar, `ExactJSON.Rfc8259`, its canonical text, `ExactJSON.Canonical`, and its JSON-RPC's
+# envelope, `ExactJSONRPC.Spec`, and a CoreCode module any of its modules.
 role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/WorldSpec*.lean' \
 | awk -F: "$IMPORT_AWK"'
   function role(name, sep,    n, i, part) {
@@ -36,7 +39,8 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
       if (p ~ /^(CoreSpec|CoreCode|WorldSpec|WorldCode)$/) return p }
     return "" }
   { own = role($1, "/"); mod = import_mod($3); r = role(mod, ".")
-    if (mod == "ExactJSON.Value" || mod == "ExactJSONRPC.Spec") r = "CoreSpec"
+    if (mod == "ExactJSON.Value" || mod == "ExactJSON.Rfc8259" || mod == "ExactJSON.Canonical" \
+        || mod == "ExactJSONRPC.Spec") r = "CoreSpec"
     else if (mod ~ /^ExactJSON(RPC)?([.]|$)/) r = "CoreCode"
     if (own == "CoreSpec" && r != "CoreSpec" \
         || own == "WorldSpec" && r != "CoreSpec" && r != "WorldSpec" \

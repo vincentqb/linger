@@ -52,4 +52,40 @@ theorem remote_sendUncounted : remote.sendUncounted = Remote.sendUncounted := rf
 @[simp]
 theorem remote_keysUncounted : remote.keysUncounted = Remote.keysUncounted := rfl
 
+/-- linger writes a host's `serve` the handshake `Remote.handshake` writes, with `Value.render`. -/
+@[simp]
+theorem remote_handshake : remote.handshake = Remote.handshake ExactJSON.Value.render := rfl
+
+/-- linger writes a request's line as `Remote.request` writes it, with `Value.render`. -/
+@[simp]
+theorem remote_request : remote.request = Remote.request ExactJSON.Value.render := rfl
+
+/-- linger writes a call's lines as `Remote.lines` writes them, with `Value.render`. -/
+@[simp]
+theorem remote_lines : remote.lines = Remote.lines ExactJSON.Value.render := rfl
+
+/-- linger writes an attach's lines as `Remote.up` writes them, with `Value.render` and the keys
+`Remote.keys` writes. -/
+@[simp]
+theorem remote_up : remote.up = Remote.up ExactJSON.Value.render Remote.keys := rfl
+
+/-- linger writes a table's keys and size as `Remote.noted` writes them, with `Value.render` and
+the keys `Remote.keys` writes. -/
+@[simp]
+theorem remote_noted : remote.noted = Remote.noted ExactJSON.Value.render Remote.keys := rfl
+
+/-- linger writes a forwarded control as `Remote.forwarded` writes it, with `Value.render` and the
+keys `Remote.keys` writes. -/
+@[simp]
+theorem remote_forwarded :
+    remote.forwarded = Remote.forwarded ExactJSON.Value.render Remote.keys := rfl
+
+/-- linger writes an attach's leaving as `Remote.leave` writes it, with `Value.render`. -/
+@[simp]
+theorem remote_leave : remote.leave = Remote.leave ExactJSON.Value.render := rfl
+
+/-- linger writes a table's request as `Remote.tabling` writes it, with `Value.render`. -/
+@[simp]
+theorem remote_tabling : remote.tabling = Remote.tabling ExactJSON.Value.render := rfl
+
 end Linger.App.Serve

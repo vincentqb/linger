@@ -12,14 +12,19 @@ a remote call (`Remote.call`), reads what the host wrote and its command's exit 
 (`Remote.heard`), finds and says what the host answered (`Remote.found`, `Remote.said`) and makes
 the host's rows of the records it listed (`Remote.rows`), how it relays the host's attach
 (`Remote.relay`) and writes the keys typed into it (`Remote.keys`), on which hosts it opens no
-writable attach or table (`Remote.refusing`), and of which hosts it takes the answers of a send
-and of a control's keys as no confirmation (`Remote.sendUncounted`, `Remote.keysUncounted`). -/
+writable attach or table (`Remote.refusing`), of which hosts it takes the answers of a send and of
+a control's keys as no confirmation (`Remote.sendUncounted`, `Remote.keysUncounted`), and the lines
+it writes the host's `serve`, the spec's, each written by ExactJSON's `Value.render`: its handshake
+(`Remote.handshake`), a request's line (`Remote.request`), a call's lines (`Remote.lines`), an
+attach's, a table's and a forwarded control's lines (`Remote.up`, `Remote.noted`,
+`Remote.forwarded`), its leaving (`Remote.leave`) and a table's request (`Remote.tabling`). -/
 
 namespace Linger.App.Serve
 
 /-- What linger does as a remote host's client, the bundle `one_request` and `subscriptions_exact`
 state: each field is the function of its name, which the pure code calls by that name and the
-`WorldCode` modules through the bundle. -/
+`WorldCode` modules through the bundle, each writer of the lines linger writes a host's `serve`
+with ExactJSON's `Value.render`, and those of keys with `Remote.keys`. -/
 def remote : RemoteClient where
   call := Remote.call
   heard := Remote.heard
@@ -31,5 +36,13 @@ def remote : RemoteClient where
   refusing := Remote.refusing
   sendUncounted := Remote.sendUncounted
   keysUncounted := Remote.keysUncounted
+  handshake := Remote.handshake ExactJSON.Value.render
+  request := Remote.request ExactJSON.Value.render
+  lines := Remote.lines ExactJSON.Value.render
+  up := Remote.up ExactJSON.Value.render Remote.keys
+  noted := Remote.noted ExactJSON.Value.render Remote.keys
+  forwarded := Remote.forwarded ExactJSON.Value.render Remote.keys
+  leave := Remote.leave ExactJSON.Value.render
+  tabling := Remote.tabling ExactJSON.Value.render
 
 end Linger.App.Serve

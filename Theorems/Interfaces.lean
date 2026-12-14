@@ -69,6 +69,7 @@ import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import all Linger.Session.Proofs.Driver
+import ExactJSON.Write
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
@@ -792,7 +793,7 @@ theorem one_request_rejects_fileless :
   -- a host the remotes file reaches with `docker exec` would be reached with ssh
   exact
     Target.Remote.transportFor_rejects_fileless
-      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [("box", { command := ["docker", "exec", "-i", "box"] })]
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("box", { command := ["docker", "exec", "-i", "box"] })]
         "box")
 
 theorem one_request_rejects_dashless :
@@ -802,14 +803,14 @@ theorem one_request_rejects_dashless :
   -- a host that starts with `-` would reach ssh as an option
   exact
     Target.Remote.transportFor_rejects_dashless
-      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [] "-oProxyCommand=x")
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [] "-oProxyCommand=x")
 
 theorem one_request_rejects_terminal :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.withTerminal Target.impl) Display.status := by
   intro h
   -- ssh would ask for a terminal at the far end
-  exact Target.Remote.transportFor_rejects_terminal (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [] "dev")
+  exact Target.Remote.transportFor_rejects_terminal (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [] "dev")
 
 theorem one_request_rejects_clean_first :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
@@ -833,6 +834,154 @@ theorem one_request_rejects_blank :
   intro h
   -- a host's text `a` would be made empty
   exact Target.Remote.scrub_rejects_blank (h.2.2.2.2.2.2.2.2.2.2.2.1 "a")
+
+/-- `1` as an integer's text. -/
+private theorem repr_one : Int.repr 1 = "1" := by
+  rw [Int.repr_eq_ite, ite_eq_left (by decide), Nat.repr_of_lt (by decide),
+    Nat.digitChar_eq_one.mpr (show Int.toNat 1 = 1 by decide)]
+  rfl
+
+/-- `2` as an integer's text. -/
+private theorem repr_two : Int.repr 2 = "2" := by
+  rw [Int.repr_eq_ite, ite_eq_left (by decide), Nat.repr_of_lt (by decide),
+    Nat.digitChar_eq_two.mpr (show Int.toNat 2 = 2 by decide)]
+  rfl
+
+theorem one_request_rejects_silent :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.silent App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- linger's handshake would be no text
+  have written := congrArg String.length (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c")
+  simp [App.Serve.RemoteClient.silent, App.Serve.Remote.handshake, App.Serve.Remote.request,
+    App.Serve.Remote.notification, String.length_append, String.length_push] at written
+
+theorem one_request_rejects_reordered :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.reordered App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- linger's handshake would write `initialized` first
+  have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
+  revert written
+  simp [App.Serve.RemoteClient.reordered, App.Serve.Remote.reordered, App.Serve.Remote.handshake,
+    App.Serve.Remote.request, App.Serve.Remote.notification, App.Serve.request,
+    App.Serve.notification, ExactJSON.RPC.RequestId.value, ExactJSON.write, ExactJSON.writeMembers,
+    ExactJSON.stringText, ExactJSON.escapeChar, ExactJSON.mustEscape, App.Serve.Initialize.json,
+    App.Serve.Info.json, App.Serve.NoParams.json, App.Serve.protocolVersion, App.Serve.optional,
+    repr_one]
+
+theorem one_request_rejects_unversioned :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.unversioned App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- linger's `initialize` would name no protocol version
+  have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
+  revert written
+  simp [App.Serve.RemoteClient.unversioned, App.Serve.Remote.unversioned,
+    App.Serve.Remote.handshake, App.Serve.Remote.request, App.Serve.Remote.notification,
+    App.Serve.request, App.Serve.notification, ExactJSON.RPC.RequestId.value, ExactJSON.write,
+    ExactJSON.writeMembers, ExactJSON.stringText, ExactJSON.escapeChar, ExactJSON.mustEscape,
+    App.Serve.Initialize.json, App.Serve.Info.json, App.Serve.NoParams.json,
+    App.Serve.protocolVersion, App.Serve.optional, repr_one]
+
+theorem one_request_rejects_callless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.callless App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a call's lines would end with the handshake
+  have written :=
+    congrArg String.length
+      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c") "m") .null)
+  simp [App.Serve.RemoteClient.callless, App.Serve.Remote.lines, App.Serve.Remote.handshake,
+    App.Serve.Remote.request, App.Serve.Remote.notification, ExactJSON.Value.render_eq_write,
+    String.length_append, String.length_push] at written
+
+theorem one_request_rejects_renumbered :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.renumbered App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- request 1 would be written as request 2
+  have written := congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 1) "m") .null
+  revert written
+  simp [App.Serve.RemoteClient.renumbered, App.Serve.Remote.request, App.Serve.request,
+    ExactJSON.RPC.RequestId.value, ExactJSON.Value.render_eq_write, ExactJSON.write,
+    ExactJSON.writeMembers, ExactJSON.stringText, ExactJSON.escapeChar, ExactJSON.mustEscape,
+    repr_one, repr_two]
+
+theorem one_request_rejects_sizeless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.sizeless App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a writable attach's size would not follow its `session/attach`
+  have written :=
+    congrArg List.length
+      (congrFun
+        (congrFun
+          (congrFun
+            (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) "a")
+              [])
+            true)
+          3)
+        (.attach .writable 80 24))
+  simp +decide at written
+
+theorem one_request_rejects_deaf :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.deaf App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a table's keys would be written as nothing
+  have written :=
+    congrFun
+      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) true) 3)
+      (.input [97])
+  simp [App.Serve.RemoteClient.deaf, App.Serve.Remote.noted] at written
+
+theorem one_request_rejects_dropping :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.dropping App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a control's keys would be forwarded as nothing
+  have written :=
+    congrFun
+      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) false)
+        3)
+      (.input [97])
+  simp [App.Serve.RemoteClient.dropping, App.Serve.Remote.forwarded] at written
+
+theorem one_request_rejects_staying :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.staying App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- an attach's leaving would write nothing
+  have written :=
+    congrArg String.length
+      (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) 3)
+  simp [App.Serve.RemoteClient.staying, App.Serve.Remote.leave, App.Serve.Remote.request,
+    String.length_push] at written
+
+theorem one_request_rejects_writable_table :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.writableTable App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a read-only table would be asked for as a writable one
+  have written := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a") true
+  revert written
+  simp [App.Serve.RemoteClient.writableTable, App.Serve.Remote.tabling, App.Serve.Remote.request,
+    App.Serve.request, ExactJSON.RPC.RequestId.value, ExactJSON.Value.render_eq_write,
+    ExactJSON.write, ExactJSON.writeMembers, ExactJSON.stringText, ExactJSON.escapeChar,
+    ExactJSON.mustEscape, App.Serve.Tabling.json, App.Serve.optional, repr_two]
+
+theorem one_request_rejects_padded :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.padded App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a writable attach's call would name `readOnly` false
+  have written :=
+    congrFun
+      (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.attach false "a" []))
+        "a")
+      []
+  simp +decide at written
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl

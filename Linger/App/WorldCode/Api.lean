@@ -20,7 +20,6 @@ public import Linger.App.CoreSpec
 import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
-import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
 public import Linger.App.WorldCode.Remote
 import Os.WorldCode.Command
@@ -774,8 +773,8 @@ private def listRemotes (client : String)
                   (some
                     (←
                       Command.startFeeding cmd args.toArray
-                          (Serve.Remote.lines client "sessions/list"
-                              (ExactJSON.toValue ({ names? := none } : Serve.Listed))).toUTF8))
+                          (Linger.App.Serve.remote.lines client "sessions/list"
+                              (Serve.Listed.json { names? := none })).toUTF8))
           catch _ =>
             pure ()
         let mut running := #[]

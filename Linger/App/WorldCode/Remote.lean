@@ -3,7 +3,6 @@ module
 public import Linger.App.CoreSpec
 public import Linger.Target.CoreSpec
 import Linger.App.CoreCode.Serve
-import Linger.App.CoreCode.Codec
 import Linger.Target.CoreCode.Remote
 public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
 import Os.WorldCode
@@ -120,7 +119,7 @@ def ask (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client m
     (params : ExactJSON.Value) : IO Asked := do
   let some talk ← start transport terminal | return { heard := .silent, errors := [] }
   try
-    discard <| talk.say (Serve.Remote.lines client method params)
+    discard <| talk.say (Linger.App.Serve.remote.lines client method params)
     finish talk []
   catch err =>
     talk.stop
@@ -134,7 +133,7 @@ def stream (transport : Linger.Target.Remote.Transport) (terminal : Bool) (clien
     (read : IO (Option ByteArray)) : IO Asked := do
   let some talk ← start transport terminal | return { heard := .silent, errors := [] }
   try
-    discard <| talk.say (Serve.Remote.handshake client)
+    discard <| talk.say (Linger.App.Serve.remote.handshake client)
     let some hello ← answerTo talk 1 | finish talk []
     unless Serve.Remote.shook [hello] do
       return ← finish talk [hello]
@@ -151,8 +150,8 @@ def stream (transport : Linger.Target.Remote.Transport) (terminal : Bool) (clien
       sent := true
       discard <|
           talk.say
-            (Serve.Remote.request 2 "session/send"
-              (ExactJSON.toValue ({ data := Base64.encode bytes.toList, name } : Sending)))
+            (Linger.App.Serve.remote.request 2 "session/send"
+              (Sending.json { data := Base64.encode bytes.toList, name }))
       let some answered ← answerTo talk 2 | return ← finish talk [hello]
       last := [hello, answered]
       unless Linger.App.Serve.remote.heard last 0 matches .answered .done _ do
@@ -317,8 +316,7 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
           asks.kinds.modifyGet fun
               | kind :: rest => (kind, rest)
               | [] => (false, [])
-        if let some line :=
-            Serve.Remote.forwarded Linger.App.Serve.remote.keys id request next message then
+        if let some line := Linger.App.Serve.remote.forwarded id request next message then
           if request then
             awaited.modify (· ++ [(next, message matches .input _)])
           discard <| talk.say line
@@ -327,7 +325,7 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
         for line in up next message do
           discard <| talk.say line
           next := next + 1
-  discard <| talk.say (Serve.Remote.leave id next)
+  discard <| talk.say (Linger.App.Serve.remote.leave id next)
   talk.hangUp
 
 /-- Bridge a client to a host's `serve`, the host `host`, as the attach `id`, request 2, for the
@@ -349,7 +347,7 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
     (asks : Option Asks) : IO (Except Asked Bridge) := do
   let some talk ← start transport terminal | return .error { heard := .silent, errors := [] }
   try
-    discard <| talk.say (Serve.Remote.handshake client)
+    discard <| talk.say (Linger.App.Serve.remote.handshake client)
     let some hello ← answerTo talk 1 | return .error (← finish talk [])
     unless Serve.Remote.shook [hello] do
       return .error (← finish talk [hello])
@@ -410,7 +408,7 @@ def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
     IO (Except Asked Bridge) :=
   bridgeWith transport terminal client host [] "session/output"
     (fun message => pure (Linger.App.Serve.remote.relay (.integer 2) message))
-    (Serve.Remote.up Linger.App.Serve.remote.keys (.integer 2) name command) readOnly asks
+    (Linger.App.Serve.remote.up (.integer 2) name command) readOnly asks
 
 /-- **Bridge a table to a host's `session/table`** of the session `name` of `host`, for the client
 `client`, read-only on request: once the host's `serve` has shaken hands, it asks for the table
@@ -425,7 +423,7 @@ def tableBridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
     (client host name : String) (readOnly : Bool) (grids : Serve.Table.Grid → IO Unit)
     (asks : Option Asks) : IO (Except Asked Bridge) := do
   let held ← IO.mkRef (none : Option Serve.Table.Grid)
-  bridgeWith transport terminal client host [Serve.Remote.tabling name readOnly]
+  bridgeWith transport terminal client host [Linger.App.Serve.remote.tabling name readOnly]
       "session/table/changed"
       (fun message => do
         let (grid, frames) := Serve.Remote.tableRelay (.integer 2) (← held.get) message
@@ -433,6 +431,6 @@ def tableBridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
           held.set (some grid)
           grids grid
         return frames)
-      (Serve.Remote.noted Linger.App.Serve.remote.keys (.integer 2)) readOnly asks
+      (Linger.App.Serve.remote.noted (.integer 2)) readOnly asks
 
 end Linger.App.Remote
