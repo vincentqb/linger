@@ -1,6 +1,6 @@
 module
 
-public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Serve
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
 

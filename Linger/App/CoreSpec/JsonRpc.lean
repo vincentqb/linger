@@ -1,6 +1,6 @@
 module
 
-public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Serve
 
 public section
 

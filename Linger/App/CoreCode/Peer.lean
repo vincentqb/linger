@@ -1,6 +1,5 @@
 module
 
-public import Linger.App.CoreSpec
 public import Linger.App.CoreCode.Codec
 import Linger.Os.CoreCode.Answer
 

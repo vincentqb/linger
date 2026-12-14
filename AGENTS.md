@@ -110,6 +110,15 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `Serve.Table.Peer.Machine` (`CoreCode/Peer.lean`), and `WorldCode/Serve.lean` its executor;
   `CoreSpec/Commands.lean`, which `CoreSpec.lean` imports, states the route, the operations and
   their commands, a record's fields, the requests, and the spec's `Cli` and `Client.Policy`;
+  `CoreSpec/Remote.lean`, which `CoreSpec.lean` imports, the base64 `serve` carries bytes in, a
+  method's params and their JSON, JSON-RPC's request and notification, and the lines linger
+  writes a host's `serve`; `CoreSpec/Serve.lean`, which `CoreSpec.lean` imports, the methods
+  `serve` answers and the calls they make, the sessions table, what a connection watches, the
+  spec's `Serve.Machine`, its events and effects, serve-table 1's frames and its peer, and what
+  `serve` shows of a screen, with the predicates of a connection's frames and counts, over which
+  `CoreSpec.lean` states `OneRequest` and `SubscriptionsExact`; `CoreSpec/JsonRpc.lean`, over
+  `CoreSpec/Serve.lean`, a line's model, what each of its calls comes to, the requests it performs
+  and its answers, and that a connection speaks JSON-RPC 2.0, `IsJsonRpc`;
   `CoreSpec/Owners.lean` states where a session's fields come from, `FieldsFromOwners`, over a
   session's parts, and `CoreSpec/Session.lean` the predicates of `CoreSpec.lean` and of
   `CoreSpec/Owners.lean` that read a session of a `Session.Machine`, over its fields.
@@ -177,11 +186,12 @@ size: Lean erases proofs regardless of file placement.
 - `CoreSpec` and `CoreCode` modules are pure: `scripts/gates.sh` rejects IO, initializers and
   `dbg` there, `partial`, `unsafe` and `@[implemented_by]` everywhere and `@[extern]` outside
   `packages/os/Os/WorldSpec.lean`, and lets `CoreSpec` import only `CoreSpec`,
-  `ExactJSON.Value`, ExactJSON's values and classes, and `ExactJSONRPC.Spec`, its JSON-RPC,
-  `WorldSpec` also `WorldSpec` and `CoreCode` also `CoreCode` and the rest of ExactJSON and its
-  JSON-RPC; the challenge library's lint refuses any of them in what a hole computes through. A
-  `WorldSpec` module holds `@[extern] opaque` declarations and world claims and is otherwise pure,
-  and `WorldCode` does the IO. Model effects as data; execute them in `WorldCode`.
+  `ExactJSON.Value`, ExactJSON's values and classes, `ExactJSON.Rfc8259`, RFC 8259's grammar,
+  `ExactJSON.Canonical`, its canonical text, and `ExactJSONRPC.Spec`, its JSON-RPC, `WorldSpec`
+  also `WorldSpec` and `CoreCode` also `CoreCode` and the rest of ExactJSON and its JSON-RPC; the
+  challenge library's lint refuses any of them in what a hole computes through. A `WorldSpec`
+  module holds `@[extern] opaque` declarations and world claims and is otherwise pure, and
+  `WorldCode` does the IO. Model effects as data; execute them in `WorldCode`.
 - State invariants in `Challenge.lean` and the `CoreSpec` modules, and design code for
   provability.
 - The owned files (`Challenge.lean`, each module of the package it imports, the `CoreSpec` and
