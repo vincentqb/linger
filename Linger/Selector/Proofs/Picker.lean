@@ -1193,6 +1193,9 @@ namespace Linger.Selector
 /-- linger's chooser takes an action as `Picker.step` does. -/
 theorem impl_step : impl.step = Picker.step := rfl
 
+/-- linger's chooser binds the keys a person presses as the spec's `Key.ofInput` does. -/
+theorem impl_keyOf : impl.keyOf = Key.ofInput := rfl
+
 /-- linger's chooser opens on its first listing as `Picker.enter` does. -/
 theorem impl_enter : impl.enter = Picker.enter := rfl
 

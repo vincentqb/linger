@@ -92,7 +92,11 @@ theorem Explicit.enterAnsi_takeover (h : Explicit Sel L) :
 is the standard sequences that turn every attribute and bracketed paste off, show the cursor and
 return to the main screen (`handback`). -/
 theorem Explicit.exitAnsi_handback (h : Explicit Sel L) :
-    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes := h.2.2.2
+    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes := h.2.2.2.1
+
+/-- Of any chooser that does only what one asks of it, each key a person presses requests the
+action a line editor and fzf bind it to (`Key.ofInput`). -/
+theorem Explicit.keyOf_ofInput (h : Explicit Sel L) : Sel.keyOf = Key.ofInput := h.2.2.2.2
 
 end Linger.Selector.Picker
 
@@ -148,7 +152,7 @@ theorem explicit_holds : Explicit Linger.Selector.impl Linger.Display.listing :=
       obtain ⟨accept, row⟩ := step_create_row s key target created
       exact ⟨accept, row, absent, nonempty, valid⟩, step_deleteCharEof s, step_keeps_visit s,
       fun n k rows row => moves_cycle s n k rows row, matchCount_push s, step_onKey s⟩,
-    Linger.Display.View.hidden_adds_up, enterAnsi_takeover, exitAnsi_handback⟩
+    Linger.Display.View.hidden_adds_up, enterAnsi_takeover, exitAnsi_handback, rfl⟩
 
 /-- Of the two rows `a` and `b`, the second selected, a clamped down stays there, where the cycle
 selects the first: `clamped`'s moves do not cycle at this state. -/

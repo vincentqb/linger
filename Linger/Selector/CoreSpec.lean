@@ -2,15 +2,17 @@ module
 
 public import Linger.Display.CoreSpec
 public import Linger.Target.CoreSpec
+public import Input.CoreSpec
 
 public section
 
 /-! # What selector headlines are stated in
 
-The actions the selector takes, the state of one selection visit, the listing it shows, what one
-action leads to and what keys pressed in order lead to, the events its listings follow: which of
-them query remote hosts, the states a visit reaches, what the chooser does at each of them, and
-what its frames show. The wrong parts the kills put in place of linger's are in
+The actions the selector takes and the keys a person presses that request them, as a line editor
+and fzf bind them, the state of one selection visit, the listing it shows, what one action leads
+to and what keys pressed in order lead to, the events its listings follow: which of them query
+remote hosts, the states a visit reaches, what the chooser does at each of them, and what its
+frames show. The wrong parts the kills put in place of linger's are in
 `Linger.Selector.CoreSpec.Wrong`. -/
 
 namespace Linger.Selector
@@ -42,6 +44,33 @@ inductive Key where
   /-- Clear and redraw the screen, and list the sessions again, the remote hosts' included. -/
   | refresh
   deriving BEq, Repr
+
+/-- The selector's fixed bindings, of the keys the `input` package's decoder reports, which reports
+physical events without deciding which actions they request. A key means what it means in a line
+editor and in fzf, and nothing of linger's own: Ctrl-L clears and redraws the screen, which for a
+view of live sessions also lists them again, remote hosts included (`refresh`); Ctrl-D deletes the
+character under the cursor and on an empty line ends the input (`deleteCharEof`); Ctrl-R, a
+reverse history search there, which the chooser has no history for, does nothing. Unbound control
+bytes have no action. -/
+@[expose]
+def Key.ofInput : Input.Key → Option Key
+  | .text char => some (.text char)
+  | .control byte =>
+    match byte with
+    | 21 => some .clear
+    | 16 => some .up
+    | 14 => some .down
+    | 12 => some .refresh
+    | 3 => some .cancel
+    | 4 => some .deleteCharEof
+    | _ => none
+  | .backspace => some .backspace
+  | .tab | .down => some .down
+  | .enter => some .accept
+  | .escape => some .cancel
+  | .up => some .up
+  | .home => some .first
+  | .end => some .last
 
 end Linger.Selector
 
@@ -462,14 +491,17 @@ end Linger.Selector.Picker
 
 namespace Linger.Selector
 
-/-- **What a chooser is made of**: how it steps on a key, enters with its first listing and lists
-its rows again, counts the rows its query matches, paints a frame and each of its rows and updates
-the rows one frame paints to another's, decides when a listing queries remote hosts, takes the
-terminal and gives it back, reads a listing and the fields of a listed target's row, and keeps the
-rows a listing found no answer for. -/
+/-- **What a chooser is made of**: how it steps on an action and which action each key a person
+presses requests, enters with its first listing and lists its rows again, counts the rows its query
+matches, paints a frame and each of its rows and updates the rows one frame paints to another's,
+decides when a listing queries remote hosts, takes the terminal and gives it back, reads a listing
+and the fields of a listed target's row, and keeps the rows a listing found no answer for. -/
 structure Machine where
   /-- What one action does to a visit's state: a next state, or a decision for the executor. -/
   step : Picker.State → Key → Picker.Outcome
+  /-- The action a key a person presses requests, if any, of the key the terminal's decoder
+  reports. -/
+  keyOf : Input.Key → Option Key
   /-- The state a visit's first listing leaves, of the targets a view showed, the one to return
   to, if any, the listed targets as a view sorts them and their descriptions. -/
   enter :
@@ -514,8 +546,9 @@ end Linger.Selector
 namespace Linger.Selector.Picker
 
 /-- **The chooser does only what one asks of it**, given its parts (`Selector.Machine`), how it
-steps on a key, enters with its first listing, lists its rows again and counts the rows its query
-matches, and listings (`Linger.Display.Listings`), whose `hidden` counts the rows it leaves out: at
+steps on an action, which action each key a person presses requests, enters with its first listing,
+lists its rows again and counts the rows its query matches, and listings
+(`Linger.Display.Listings`), whose `hidden` counts the rows it leaves out: at
 every state a visit reaches (`Reached`), it attaches only to a listed target; it creates only on
 Enter with the cursor on its create row, the row past those its query matches, and only a target
 that is not listed, not empty, and a name a command takes (`Target.Name.Accepted`) before any `@`;
@@ -527,7 +560,8 @@ left out is the sum of the counts it names, when it names any; and the chooser t
 with the standard sequences that switch to the alternate screen, saving the cursor, hide the cursor
 and turn bracketed paste on (`takeover`), and gives it back with the standard sequences that turn
 every attribute and bracketed paste off, show the cursor and return to the main screen
-(`handback`). -/
+(`handback`); and each key a person presses requests the action a line editor and fzf bind it to
+(`Key.ofInput`). -/
 @[expose, reducible]
 def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
   Reached Sel.step Sel.enter Sel.relist
@@ -556,7 +590,7 @@ def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
     (∀ targets,
       (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1) ∧
     Sel.enterAnsi = takeover.flatMap Terminal.Vt.Ref.Seq.bytes ∧
-    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes
+    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes ∧ Sel.keyOf = Key.ofInput
 
 /-- **Each frame shows what the chooser's state says**, given its parts (`Selector.Machine`), which
 paint a frame and give the fields of a listed target's row, the terminals it draws on (`ready`),

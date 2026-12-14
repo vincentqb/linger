@@ -4565,4 +4565,18 @@ theorem chooser_explicit_rejects_keeps_screen :
 theorem chooser_explicit_rejects_draws_over :
     ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing := by sorry
 
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_unbound :
+    ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_ctrl_c_accepts :
+    ¬Selector.Picker.Explicit (Selector.Machine.ctrlCAccepts Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_ctrl_d_cancels :
+    ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing := by
+  sorry
+
 end Linger

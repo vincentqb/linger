@@ -1807,11 +1807,33 @@ theorem chooser_explicit_rejects_deaf :
 theorem chooser_explicit_rejects_keeps_screen :
     ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing :=
   -- a chooser that writes nothing as it gives the terminal back leaves it on the alternate screen
-  fun h => absurd h.2.2.2 (by decide +kernel)
+  fun h => absurd h.2.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_draws_over :
     ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing :=
   -- a chooser that writes nothing as it takes the terminal draws over the shell's screen
   fun h => absurd h.2.2.1 (by decide +kernel)
+
+theorem chooser_explicit_rejects_unbound :
+    ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by
+  -- a chooser that binds no key requests nothing on Enter, which accepts the selected row
+  intro h
+  have pressed : (none : Option Selector.Key) = some .accept := congrFun h.2.2.2.2 .enter
+  simp at pressed
+
+theorem chooser_explicit_rejects_ctrl_c_accepts :
+    ¬Selector.Picker.Explicit (Selector.Machine.ctrlCAccepts Selector.impl) Display.listing := by
+  -- a chooser whose Ctrl-C accepts attaches to the selected row, where fzf's Ctrl-C cancels
+  intro h
+  have pressed : some Selector.Key.accept = some .cancel := congrFun h.2.2.2.2 (.control 3)
+  simp at pressed
+
+theorem chooser_explicit_rejects_ctrl_d_cancels :
+    ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing := by
+  -- a chooser whose Ctrl-D cancels ends a visit whatever the query holds, where Ctrl-D deletes the
+  -- character under the cursor
+  intro h
+  have pressed : some Selector.Key.cancel = some .deleteCharEof := congrFun h.2.2.2.2 (.control 4)
+  simp at pressed
 
 end Linger

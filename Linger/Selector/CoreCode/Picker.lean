@@ -515,11 +515,13 @@ namespace Linger.Selector
 
 /-- **linger's chooser**, the bundle `chooser_explicit`, `writes_clean`, `views_stable`,
 `chooser_shows` and `listing_exact` state: each field is the picker's function of its name, `fetch`
-the one of `Linger/Selector/CoreCode/Fetch.lean` and `row` the snapshot's `Snapshot.row`, which the
-pure code calls by that name and the chooser's runtime through the bundle. -/
+the one of `Linger/Selector/CoreCode/Fetch.lean`, `row` the snapshot's `Snapshot.row`, which the
+pure code calls by that name and the chooser's runtime through the bundle, and `keyOf` the spec's
+bindings, `Key.ofInput`. -/
 @[expose]
 def impl : Machine where
   step := Picker.step
+  keyOf := Key.ofInput
   enter := Picker.enter
   relist := Picker.relist
   matchCount := Picker.matchCount

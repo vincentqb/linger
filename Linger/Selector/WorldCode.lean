@@ -9,7 +9,6 @@ import Os.WorldCode.Command
 import Linger.Display.CoreCode.Listing
 import Std.Data.HashMap.Basic
 import Linger.Display.CoreCode.Status
-import Linger.Selector.CoreCode.Key
 import Input.CoreCode
 import Linger.Os.CoreCode.Env
 
@@ -148,11 +147,11 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
           for byte in bytes do
             let (next, emitted) := Input.feed decoder byte
             decoder := next
-            keys := keys ++ (emitted.filterMap Linger.Selector.Key.ofInput).toArray
+            keys := keys ++ (emitted.filterMap Linger.Selector.impl.keyOf).toArray
       else if Input.pending decoder && (← monotonicMs) - lastInput ≥ 150 then
         let (next, emitted) := Input.flush decoder
         decoder := next
-        keys := (emitted.filterMap Linger.Selector.Key.ofInput).toArray
+        keys := (emitted.filterMap Linger.Selector.impl.keyOf).toArray
       for key in keys do
         remoteDue := Linger.Selector.impl.fetch remoteDue (.key key)
         if key == .refresh then

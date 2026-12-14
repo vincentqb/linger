@@ -78,6 +78,23 @@ def readOnly (relist : State → Bool → List String → List (String × String
         (min s.cursor
           ((rows { relist s resort ordered descriptions with allowCreate := false }).length - 1)) }
 
+/-- A wrong binding: `keyOf`, but Ctrl-C accepts, attaching to the selected row, where fzf's
+Ctrl-C, as a shell's, cancels. The headline that each key a person presses requests the action a
+line editor and fzf bind it to is shown to reject it. -/
+@[expose]
+def ctrlCAccepts (keyOf : Input.Key → Option Key) : Input.Key → Option Key
+  | .control 3 => some .accept
+  | key => keyOf key
+
+/-- A wrong binding: `keyOf`, but Ctrl-D cancels whatever the query holds, where a line editor's
+and fzf's Ctrl-D end the input only on an empty line and otherwise delete the character under the
+cursor. The headline that each key a person presses requests the action a line editor and fzf bind
+it to is shown to reject it. -/
+@[expose]
+def ctrlDCancels (keyOf : Input.Key → Option Key) : Input.Key → Option Key
+  | .control 4 => some .cancel
+  | key => keyOf key
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -349,6 +366,23 @@ terminal on the alternate screen, its cursor hidden and bracketed paste on. The 
 chooser gives the terminal back with the standard sequences that say so is shown to reject it. -/
 @[expose]
 def keepsScreen (Sel : Machine) : Machine := { Sel with exitAnsi := [] }
+
+/-- A wrong chooser: `Sel`, but it binds no key a person presses to an action, so that no key does
+anything and only a signal ends a visit. The headline that each key a person presses requests the
+action a line editor and fzf bind it to is shown to reject it. -/
+@[expose]
+def unbound (Sel : Machine) : Machine := { Sel with keyOf := fun _ => none }
+
+/-- A wrong chooser: `Sel`, but Ctrl-C accepts (`Picker.ctrlCAccepts`). The headline that each key
+a person presses requests the action a line editor and fzf bind it to is shown to reject it. -/
+@[expose]
+def ctrlCAccepts (Sel : Machine) : Machine := { Sel with keyOf := Picker.ctrlCAccepts Sel.keyOf }
+
+/-- A wrong chooser: `Sel`, but Ctrl-D cancels whatever the query holds (`Picker.ctrlDCancels`).
+The headline that each key a person presses requests the action a line editor and fzf bind it to
+is shown to reject it. -/
+@[expose]
+def ctrlDCancels (Sel : Machine) : Machine := { Sel with keyOf := Picker.ctrlDCancels Sel.keyOf }
 
 /-- A wrong chooser: `Sel`, but each row of a frame first erases its line (`ESC [ 2 K`), then
 paints what `Sel` paints. The headline that each row of a frame a chooser holds is clean is shown

@@ -1,10 +1,10 @@
 module
 
-import all Linger.Selector.CoreCode.Key
+import Linger.Selector.CoreSpec
 import Input.Proofs
 
-/-! The selector's bindings are checked against concrete byte defaults.
-The generic decoder owns recognition and paste suppression; this adapter owns
+/-! The selector's bindings, the spec's `Key.ofInput`, are checked against concrete byte defaults.
+The generic decoder owns recognition and paste suppression; the bindings own
 actions. These contracts do not claim to verify terminal polling or IO. -/
 
 namespace Linger.Selector.Key

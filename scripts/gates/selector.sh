@@ -40,10 +40,10 @@ picker_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Selector/WorldCode.lea
 # replacement. Computing rows or refreshed state without consuming them is
 # insufficient. The loop seams fix the frame, poll/decode/step, then refresh ordering.
 # A completed snapshot must not replace the target underneath an unread key.
-# Preserve byte order and consume both decoder results through the proved
-# application binding before dispatch.
+# Preserve byte order and consume both decoder results through the chooser's binding, its bundle's
+# `keyOf` (chooser_explicit), before dispatch.
 for tie in \
-  'for byte in bytes do let [(]next, emitted[)] := Input[.]feed decoder byte decoder := next keys := keys [+][+] [(]emitted[.]filterMap Linger[.]Selector[.]Key[.]ofInput[)][.]toArray else if Input[.]pending decoder && [(]← monotonicMs[)] - lastInput ≥ 150 then let [(]next, emitted[)] := Input[.]flush decoder decoder := next keys := [(]emitted[.]filterMap Linger[.]Selector[.]Key[.]ofInput[)][.]toArray for key in keys do' \
+  'for byte in bytes do let [(]next, emitted[)] := Input[.]feed decoder byte decoder := next keys := keys [+][+] [(]emitted[.]filterMap Linger[.]Selector[.]impl[.]keyOf[)][.]toArray else if Input[.]pending decoder && [(]← monotonicMs[)] - lastInput ≥ 150 then let [(]next, emitted[)] := Input[.]flush decoder decoder := next keys := [(]emitted[.]filterMap Linger[.]Selector[.]impl[.]keyOf[)][.]toArray for key in keys do' \
   'let incomingStatuses := statusesOf incoming let ordered := Linger[.]Display[.]listing[.]sort [(]incomingStatuses[.]getD · default[)] incoming[.]candidates let next := if loaded then Linger[.]Selector[.]impl[.]relist state sorting ordered incoming[.]descriptions else Linger[.]Selector[.]impl[.]enter state left focus ordered incoming[.]descriptions let atHome := [(]incoming[.]atHome home[)][.]keepColumns [(]if loaded && !sorting then snapshot[.]layout else none[)] let now ← monotonicMs let age := fetched[.]map fun start => [(]now - start[)] / 1000 dirty := dirty [|][|] !loaded [|][|] next != state [|][|] atHome != snapshot [|][|] age != remoteAge state := next snapshot := atHome statuses := incomingStatuses remoteAge := age loaded := true nextListing := [(]← monotonicMs[)] [+] 1000' \
   'while true do let current ← winsizeGet stdoutFd if dirty [|][|] current != size then let rows := Linger[.]Selector[.]impl[.]frameRows state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat let frame := match shown with [|] some before => if current == size then Linger[.]Selector[.]impl[.]update before rows else Linger[.]Selector[.]impl[.]frame state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat [|] none => Linger[.]Selector[.]impl[.]frame state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat if !frame[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk frame[.]toArray[)] shown := some rows size := current dirty := false let ready ← poll fds events 50' \
   'for key in keys do remoteDue := Linger[.]Selector[.]impl[.]fetch remoteDue [(][.]key key[)] if key == [.]refresh then shown := none dirty := true state := Linger[.]Selector[.]impl[.]relist state true [(]Linger[.]Display[.]listing[.]sort [(]statuses[.]getD · default[)] state[.]candidates[)] state[.]descriptions snapshot := snapshot[.]keepColumns none sortNext := true if !loaded && key == [.]accept then continue match Linger[.]Selector[.]impl[.]step state key with [|] [.]stay next => dirty := dirty [|][|] next != state state := next [|] [.]attach target [|] [.]create target => return [.]attach target [{] snapshot with candidates := state[.]candidates [}] [|] [.]cancel => return [.]cancel if let some result[[:space:]]*← Os[.]Shell[.]Command[.]poll pending then' \
@@ -61,6 +61,13 @@ for tie in \
   flat_has "$picker_code" "$tie" \
     || fail "manager lost its selection, refresh, process ownership or attach contract: $tie"
 done
+# The keys a person presses request actions only as the chooser's bundle binds them
+# (`Linger.Selector.impl.keyOf`), which chooser_explicit holds to the spec's `Key.ofInput`: the
+# program names the spec's bindings only in the bundle.
+[ -z "$(code_grep '(^|[^[:alnum:]_])Key[.]ofInput([^[:alnum:]_]|$)' \
+      'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' ':!Linger/Selector/CoreCode/Picker.lean')" ] \
+  || fail "the program binds a key outside Linger.Selector.impl, whose keyOf chooser_explicit states"
 # Work follows events (views_stable): no clock decides a remote query. Whether a listing
 # queries remote hosts is set only where it starts and only from what the chooser's fetch says of
 # the events since the chooser opened.
