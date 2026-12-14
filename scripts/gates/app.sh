@@ -134,8 +134,7 @@ tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[
 flat_has "$cli_code" "$tie" \
   || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
 for tie in \
-  'let onAttached : IO Unit := do gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id number opened grid if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do let drawn ← IO[.]mkRef [(][[][]] : Table[.]Drawn[)] try discard <[|] follow conn id number false [(]fun vt _ => do let grid ← drawn[.]modifyGet fun kept => let [(]next, grid[)] := Table[.]look kept vt [(]grid, next[)] tableLook conn wake id number opened grid[)] watched' \
-  'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id number opened fd mode onAttached' \
+  'let onLetIn : IO Unit := do if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do let drawn ← IO[.]mkRef [(][[][]] : Table[.]Drawn[)] try discard <[|] follow conn id number false [(]fun vt _ => do let grid ← drawn[.]modifyGet fun kept => let [(]next, grid[)] := Table[.]look kept vt [(]grid, next[)] tableLook conn wake id number opened grid[)] watched' \
   'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task tablePart conn wake id number opened [(][(]← watched[.]final[)][.]map Linger[.]App[.]Serve[.]screen[.]grid[)] return outcome' \
   'tablePart conn wake id number opened [(]some [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] if hold then' \
   'discard <[|] stepShared wake [(][.]tabled id grid[)]' \
@@ -162,6 +161,27 @@ done
   && [ "$(code_count '[(]fun vt _ =>' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count 'Table[.]look ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   || fail "a table's look reaches the step other than through tableLook, or serve-table writes outside its peer's step"
+# A table's mirror attaches once the session's daemon let the table in, at the first message on
+# the table's connection that does not end its attach, its repaint, and once for each table: the
+# mirror's task starts at one place, in that hook, which converseOn runs once and an attach leaves
+# empty, and a table let in has heard its daemon, so its attach is not `unanswered` and it looks at
+# the name no more (`Api.cmdAttach`; client.sh pins `heard`). So no watch of the table's sees the
+# session before the table does: a session that ends first was seen by none, so its daemon keeps
+# the checkpoint the table looks at again, and a detach closes the table's connection with its
+# mirror's (the table suite's held checks).
+for tie in \
+  'let onAttached : IO Unit := gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id number opened grid let onLetIn : IO Unit := do' \
+  'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id number opened fd mode onAttached onLetIn' \
+  'let mut heard := false let mut letIn := false repeat' \
+  'if let some outcome := endingIn messages then return outcome if !letIn && !messages[.]isEmpty then letIn := true onLetIn return [.]detached finally' \
+  'attach := fun _ fd mode _ => converseOn conn wake id number opened fd mode [(]pure [(][)][)] [(]pure [(][)][)]'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "a table's mirror starts other than once its daemon let the table in, once for each table: $tie"
+done
+[ "$(code_count 'IO[.]asTask looks' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])onLetIn([^[:alnum:]_]|$)' Linger/App/WorldCode/Serve.lean)" -eq 4 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])letIn :=' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  || fail "a table's mirror starts other than from the hook its connection runs once its daemon let the table in"
 # serve-table's loop wakes on a pair of its own, which a writer the table started may still wake
 # once the table has ended by an error, its machine's writer running on: every wake and the close
 # take the waker's lock, a wake writes only while the pair is open, and the table closes the pair

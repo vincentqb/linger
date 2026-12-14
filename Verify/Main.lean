@@ -105,6 +105,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Attach.olderDaemon socketPath readyPath mode
   | ["--cutting-daemon", socketPath, readyPath, countPath] =>
     Linger.Session.Suites.Attach.cuttingDaemon socketPath readyPath countPath
+  | ["--held-daemon", socketPath, readyPath, ckptPath, mode] =>
+    Linger.App.Suites.Table.heldDaemon socketPath readyPath ckptPath mode
   | ["--previous-daemon", socketPath, readyPath, stopPath] =>
     Linger.App.Suites.Serve.previousDaemon socketPath readyPath stopPath
   | ["--fence-daemon", base] =>

@@ -69,11 +69,12 @@ none came (`Link.settle`).
 A table, `session/table`, attaches to the session as an attach does, over a connection whose
 output it reads and lets go and whose endings it reads as an attach client does, and on which the
 step relays its keys and its size; its looks are a watch's, of a mirror over a connection of its
-own, read-only, which it attaches again where the session's size changed, each the grid the mirror
-renders, drawn anew only in the rows the mirror holds otherwise than at the last look, from the rows
-that look kept (`Table.look`), which is the grid `Table.render` draws whole (`Table.look_exact`),
-and whose frames the writer sends when it is free. A remote session's table is its host's
-`session/table`, whose grids the bridge hands on (`Remote.tableBridge`).
+own, read-only, which attaches once the session's daemon let the table in, so that no watch of the
+table's sees the session before the table does, and again where the session's size changed, each
+the grid the mirror renders, drawn anew only in the rows the mirror holds otherwise than at the
+last look, from the rows that look kept (`Table.look`), which is the grid `Table.render` draws
+whole (`Table.look_exact`), and whose frames the writer sends when it is free. A remote session's
+table is its host's `session/table`, whose grids the bridge hands on (`Remote.tableBridge`).
 
 `serve-table` is serve-table 1's peer (`table`): it runs a connection's machine of its own, as
 `serve` does, and speaks to the pane on standard input and output through the peer's state machine
@@ -652,14 +653,16 @@ step relays, a control's followed by an `info` when none is in flight (`Near.fen
 when the step holds it no more, the attach's end or its subscriber's having closed it, when a read
 ends it, as it ends an attach client (`endingIn`), or when the daemon closes the connection, which
 is lost, or `unanswered` when it sent nothing first, as an ending daemon closes the connections it
-has not let attach. The first read answers an attach's request, which then counts as answered. The
-connection is the attach's or the table's while the follow numbered `number` holds it (`holds`):
-it is registered only then, and a read, as its parting, is handed the step only then, so that a
-connection a closed attach or table still holds open tells nothing to a later one with the same
-id; one that holds it no more lets the connection go. -/
+has not let attach. The first read answers an attach's request, which then counts as answered.
+`onAttached` runs once the connection is registered, its attach queued, and `onLetIn` once the
+daemon let the attach in, at the first read that brings a message that does not end the attach, its
+repaint. The connection is the attach's or the table's while the follow numbered `number` holds it
+(`holds`): it is registered only then, and a read, as its parting, is handed the step only then, so
+that a connection a closed attach or table still holds open tells nothing to a later one with the
+same id; one that holds it no more lets the connection go. -/
 private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (opened : IO.Ref Bool) (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit) :
-    IO Linger.Session.Shell.Client.Outcome := do
+    (opened : IO.Ref Bool) (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit)
+    (onLetIn : IO Unit) : IO Linger.Session.Shell.Client.Outcome := do
   -- what converses writable from now on relays on the connection registered here, after the
   -- attach, and it is there before anything that follows the attach starts
   let held ←
@@ -676,8 +679,10 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
   try
     onAttached
     let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
-    -- whether the daemon sent anything: one that closes first never let the attach in
+    -- whether the daemon sent anything, as one that closes first never let the attach in, and
+    -- whether it let the attach in, which the first message that does not end the attach says
     let mut heard := false
+    let mut letIn := false
     repeat
       let closed ←
         conn.atomicallyOnce wake
@@ -712,6 +717,9 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
         return .lost "invalid response from daemon"
       if let some outcome := endingIn messages then
         return outcome
+      if !letIn && !messages.isEmpty then
+        letIn := true
+        onLetIn
     return .detached
   finally
     -- the attach or the table converses read-only once its connection parted, so nothing more is
@@ -809,7 +817,7 @@ what it says kept for its result, then tell the step how it ended (`Event.unwatc
 private def followAttach (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) : IO Unit :=
   followWith env conn wake id number kinds request fun opened =>
-    { attach := fun _ fd mode _ => converseOn conn wake id number opened fd mode (pure ())
+    { attach := fun _ fd mode _ => converseOn conn wake id number opened fd mode (pure ()) (pure ())
       view := fun _ vt hold => showOn conn wake id number opened vt hold }
 
 /-- Hand the step a table's look, the grid its subscriber is to hold, while the follow numbered
@@ -853,9 +861,14 @@ private def tablePart (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (
 
 /-- Converse with a session's daemon over `fd` as the table `id`, as an attach does (`converseOn`),
 and, once the connection is registered, so that a writable table's keys and size reach it, take
-the grids a host's table held for it (`gate`) and, for a local session, which a watch reaches as
-`mirror` says, follow its screen as a watch does (`follow`), over connections of its own: read-only
-ones, which take no part in the session's size, attached again at the size its daemon confirms.
+the grids a host's table held for it (`gate`), and, for a local session, which a watch reaches as
+`mirror` says, once its daemon let the table in, follow its screen as a watch does (`follow`), over
+connections of its own: read-only ones, which take no part in the session's size, attached again
+at the size its daemon confirms. So no watch of the table's sees the session before the table: a
+session that ends before its daemon let the table in was seen by none, so its daemon, unless
+another client saw the ending, keeps its checkpoint, which the table looks at again
+(`Api.cmdAttach`), and a detach, which closes every attached client, closes the table's connection
+with its watch's.
 Each look is the grid the mirror renders, drawn anew only in the rows the mirror holds otherwise
 than at the last look, from the rows that look kept (`Table.look`), which is the grid
 `Table.render` draws whole (`Table.look_exact`); the looks keep those rows in a reference made on
@@ -870,14 +883,16 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
     (mode : Linger.Session.Mode) (mirror : Option Api.Watched) :
     IO Linger.Session.Shell.Client.Outcome := do
   let mirrored ← IO.mkRef (none : Option (Task (Except IO.Error Unit)))
-  -- a host's grids and a local session's mirror wait for the connection the table's keys and size
-  -- go on, since the first of them opens the table
-  let onAttached : IO Unit := do
+  -- a host's grids wait for the connection the table's keys and size go on, since the first of
+  -- them opens the table, and a local session's mirror for its daemon to let the table in: a
+  -- table let in looks at the name no more, so its mirror starts once
+  let onAttached : IO Unit :=
     gate.atomically do
-        let (_, held) ← get
-        set (true, (none : Option Table.Grid))
-        if let some grid := held then
-          tableLook conn wake id number opened grid
+      let (_, held) ← get
+      set (true, (none : Option Table.Grid))
+      if let some grid := held then
+        tableLook conn wake id number opened grid
+  let onLetIn : IO Unit := do
     if let some watched := mirror then
       conn.atomically (modify fun s => { s with following := s.following + 1 })
       let looks : IO Unit := do
@@ -896,7 +911,7 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
           conn.atomically (modify fun s => { s with following := s.following - 1 })
           wake.notifyAll
       mirrored.set (some (← IO.asTask looks .dedicated))
-  let outcome ← converseOn conn wake id number opened fd mode onAttached
+  let outcome ← converseOn conn wake id number opened fd mode onAttached onLetIn
   -- the daemon sends its last output to every client before it closes their connections: the
   -- mirror's last look comes first, then the screen the program left
   if let .ended _ := outcome then

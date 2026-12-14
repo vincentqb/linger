@@ -11,6 +11,8 @@ import Linger.App.WorldCode.Remote
 import Linger.App.WorldCode.Serve
 import Linger.Display.CoreSpec
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Wire
+import Linger.Session.WorldCode.Client
 import Linger.Target.Suites.Remote
 import Os.WorldCode
 import Terminal.CoreCode.Vt
@@ -32,9 +34,11 @@ JSON-RPC 2.0's own error, a notification nothing. A pane that comes late gets th
 one frame, not what led to it. When the session ends, the last frame shows its last screen, output
 that comes with the ending included, never an older screen a checkpoint holds, and the command
 exits as `attach` does of that ending, as it does when the session's daemon closes the table's
-connection before it lets the table in, as an ending one does; when the pane's standard input ends
-first, the table lets the session go, which runs on, and the command
-exits 0, as `serve` does. A saved session resumes, or shows its screen to a read-only table and
+connection before it lets the table in, as an ending one does; the table watches the session only
+once its daemon let the table in, so that a session that ends before was seen by no watch of the
+table's, and a detach from elsewhere ends the command as it ends `attach`; when the pane's standard
+input ends first, the table lets the session go, which runs on, and the command exits 0, as
+`serve` does. A saved session resumes, or shows its screen to a read-only table and
 stays saved, an ended one shows its final screen, and a `name@host` session is served through its
 host's `serve`, a fake host's transport. Through `linger serve`, `session/table` refuses params it
 does not take, refuses a target as `session/attach` does, and, read-only, refuses `session/input`
@@ -452,6 +456,223 @@ private def unletChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
           IO.FS.removeFile path
         catch _ =>
           pure ()
+
+/-- How long `heldDaemon` holds the writable attach it read first before it takes it: long enough
+that a watch its client starts at once attaches meanwhile, in a few round trips to the fixture. -/
+def holdMs : Nat := 3000
+
+/-- A session's daemon at `socketPath` that holds the writable attach it reads first for `holdMs`
+before it takes it, as a daemon that reads another client's attach first does, and answers `info`
+on every connection as this linger's daemon does, of a terminal of 80×24. A read-only attach that
+comes before it took the writable one is taken first: with `end`, the session ends then, seen by
+that attach alone, which is told it ended (status 6), so the daemon deletes the session's
+checkpoint, `ckptPath`, as one does once a client saw the ending, and is gone, its socket removed
+and every connection closed, the writable attach never let in; with `detach`, a detach comes then,
+which closes that attach's connection, the only one attached, and the writable attach is let in
+after, its repaint sent. With no such attach by the hold's end, `end` is gone then, the session
+having ended unseen, its checkpoint kept, and `detach` lets the writable attach in, then, at the
+next read-only attach, closes every connection, as a detach closes every attached one. It ends with
+5 when a read-only attach came before it took the writable one, at once with `end`, and with
+`detach` once the client leaves or `outlastMs` passed; 3 when `end` was gone at the hold's end; 4
+when `detach` closed both; and 1 when no writable attach came, or nothing came after, under the
+hang guard. -/
+def heldDaemon (socketPath readyPath ckptPath mode : String) : IO UInt32 := do
+  let lfd ← Os.Shell.unixListen socketPath
+  Os.Shell.setNonblock lfd
+  -- every connection, with what it sent so far
+  let conns ← IO.mkRef (#[] : Array (UInt32 × Linger.Session.Wire.Decoder))
+  try
+    IO.FS.writeFile readyPath "ready"
+    let fields :=
+      s!"pid\t1\ncmd\tfixture\nwire\t{Linger.Session.Wire.protocol}\ncols\t80\nrows\t24\n"
+    let send (fd : UInt32) (m : Linger.Session.Wire.Msg) : IO Unit := do
+      -- a client that left may close before the last write
+      try
+        Linger.Session.Shell.Client.sendMsg fd m
+      catch _ =>
+        pure ()
+    let repaint := Linger.Session.Wire.Msg.output "\x1b[H\x1b[2Jheld-ready".toUTF8.toList
+    let gone : IO Unit := do
+      try
+        IO.FS.removeFile socketPath
+      catch _ =>
+        pure ()
+    let start ← Os.Shell.monotonicMs
+    -- the writable attach's connection and when its hold ends, once it came
+    let mut held : Option (UInt32 × Nat) := none
+    let mut letIn := false
+    -- whether a read-only attach came before the writable one was taken
+    let mut early := false
+    while (← Os.Shell.monotonicMs) < start + (if early then outlastMs else hangMs) do
+      if let some (fd, due) := held then
+        if !letIn && !early && due ≤ (← Os.Shell.monotonicMs) then
+          if mode == "end" then
+            gone
+            return 3
+          send fd repaint
+          letIn := true
+      -- a connection or a message, waited for 20 ms at most, so that the hold's end is seen
+      let now ← conns.get
+      let revs ←
+        Os.Shell.poll (#[lfd] ++ now.map (·.1))
+            (#[Os.Shell.POLLIN] ++ now.map fun _ => Os.Shell.POLLIN) 20
+      if revs[0]! &&& Os.Shell.POLLIN != 0 then
+        let accepted ← Os.Shell.accept lfd
+        if accepted ≥ 0 then
+          conns.modify (·.push (accepted.toUInt64.toUInt32, {}))
+      for (fd, dec) in now, rev in revs.extract 1 revs.size do
+        if rev &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) == 0 then
+          continue
+        -- a client that left closes the connection or resets it
+        let received ←
+          try
+            Os.Shell.read fd 65536
+          catch _ =>
+            pure none
+        let some bytes := received |
+          do
+            if held.map (·.1) == some fd then
+              return if early then 5 else 1
+            Os.Shell.close fd
+            conns.modify (·.filter (·.1 != fd))
+            continue
+        let (next, msgs) := dec.feed bytes.toList
+        conns.modify (·.map fun c => if c.1 == fd then (fd, next) else c)
+        for m in msgs do
+          match m with
+          | .info =>
+            send fd (.infoReply fields.toUTF8.toList)
+            send fd .done
+          | .attach .readOnly _ _ =>
+            if !letIn then
+              if mode == "end" then
+                send fd (.ended (.exited 6))
+                try
+                  IO.FS.removeFile ckptPath
+                catch _ =>
+                  pure ()
+                gone
+                return 5
+              -- a detach closes every attached connection, this one alone
+              early := true
+              Os.Shell.close fd
+              conns.modify (·.filter (·.1 != fd))
+              if let some (heldFd, _) := held then
+                send heldFd repaint
+                letIn := true
+            else if !early then
+              gone
+              return 4
+          | .attach _ _ _ =>
+            if held.isNone then
+              held := some (fd, (← Os.Shell.monotonicMs) + holdMs)
+              if early then
+                send fd repaint
+                letIn := true
+          | _ =>
+            pure ()
+    return if early then 5 else 1
+  finally
+    for (fd, _) in ← conns.get do
+      Os.Shell.close fd
+    Os.Shell.close lfd
+
+/-- What a table of a session showed beside the fixture daemon `heldDaemon` (`heldRun`). -/
+private structure HeldRun where
+  /-- Whether the session ended by itself, unseen, its checkpoint kept, and the fixture listened at
+  its socket. -/
+  ready : Bool
+  /-- serve-table's exit status; none when it outlived the hang guard. -/
+  code : Option UInt32
+  /-- Whether the pane's output ended. -/
+  over : Bool
+  /-- Whether the pane's last frame showed the screen the session's program left. -/
+  final : Bool
+  /-- What serve-table wrote on its standard error. -/
+  err : String
+  /-- How the fixture daemon ended. -/
+  served : Option UInt32
+  /-- Whether a daemon answered for the name after. -/
+  live : Bool
+
+private instance : ToString HeldRun where
+  toString r :=
+    s!"ready {r.ready}, exit {r.code}, ended {r.over}, final screen {r.final}, fixture {r.served}, \
+      live {r.live}, {r.err}"
+
+/-- Run a table of the session `name` beside the fixture daemon `heldDaemon` in `mode`, in the
+place of the session's own, which ended by itself before the fixture listened at its socket, with
+no client attached: what the table showed, and how the fixture ended. A session the table began
+under the name is killed after. -/
+private def heldRun (panes : IO.Ref (List Peer)) (e : Env) (name mode : String) : IO HeldRun := do
+  let ready ← started e name "printf 'held-ready'; read a; echo held-$((6*7)); exit 6" "held-ready"
+  let daemon ← e.daemonPid name
+  let _ ← e.cli #["send", name, "\r"]
+  let (waitRc, _, _) ← e.cli #["wait", name]
+  -- the session's daemon removes its socket as it goes, so the fixture binds there once it is gone
+  let gone ←
+    match daemon with
+    | some pid =>
+      await s!"the daemon of {name} to end" (hasEnded pid)
+    | none =>
+      pure false
+  let socketPath := s!"{e.dir}/{name}.sock"
+  let readyPath := s!"{e.dir}/{name}.ready"
+  let ckptPath := s!"{e.dir}/{name}.ckpt"
+  -- no client saw the ending, so its daemon kept the checkpoint
+  let kept ← System.FilePath.pathExists ckptPath
+  let server ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString
+          args := #["--held-daemon", socketPath, readyPath, ckptPath, mode]
+          stdout := .null, stderr := .null }
+  try
+    let listening ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
+    let p ← Pane.start panes e #[name]
+    try
+      let code ← awaitProcess p.child s!"serve-table of {name} to end"
+      let over ← awaitEnded p
+      let final := has (← shown p) "held-42"
+      let err ← errors p
+      let served ← awaitProcess server s!"the fixture daemon of {name} to end"
+      let live := (← e.daemonPid name).isSome
+      let fit := ready && waitRc == 6 && gone && kept && listening
+      return { ready := fit, code, over, final, err := err.trimAscii.copy, served, live }
+    finally
+      reapOrKill p.child 1000
+  finally
+    reapOrKill server 0
+    -- a table that began a session under the name tables it until the kill
+    discard <| e.cli #["kill", name]
+    for path in [socketPath, readyPath] do
+      try
+        IO.FS.removeFile path
+      catch _ =>
+        pure ()
+
+/-- A table watches its session only once the session's daemon let the table in: a daemon that
+reads the table's attach after a watch's sees no watch of the table's before it. A session that
+ends before its daemon lets the table in was then seen by no client, so the table looks again,
+shows the screen the program left and exits 6 saying how the session ended, and no session begins
+under the name; and a detach from elsewhere then closes the table's own connection with its
+watch's, which ends serve-table as it ends `attach`, exit 1, saying the connection was lost, never
+a table that runs on with no watch. The daemon is a fixture in the place of the session's, which
+ended unseen. -/
+private def heldChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let ended ← heldRun panes e "held-end" "end"
+  expect
+      (ended.ready && ended.code == some 6 && ended.over && ended.final &&
+        has ended.err "session 'held-end' ended (status 6)" &&
+        !has ended.err "lost" &&
+        ended.served == some 3 &&
+        !ended.live)
+      s!"a table whose session ends before its daemon lets the table in watches no screen of it, so no client saw the ending: the table looks again, shows the screen the program left and exits 6 saying how the session ended, and no session begins under the name ({ended})"
+  let loosed ← heldRun panes e "held-detach" "detach"
+  expect
+      (loosed.ready && loosed.code == some 1 &&
+        has loosed.err "connection lost for 'held-detach'" &&
+        loosed.served == some 4)
+      s!"a table watches its session only once its daemon let the table in, so a detach from elsewhere ends serve-table as it ends attach: exit 1, saying the connection was lost ({loosed})"
 
 /-- A pane that stops reading, its standard input still open, ends serve-table at once, which lets
 the session go, and the session runs on. -/
@@ -961,6 +1182,7 @@ def run : IO UInt32 :=
       briefChecks panes e
       staleChecks panes e
       unletChecks panes e
+      heldChecks panes e
       deafChecks e
       detachChecks panes e
       everySessionChecks panes e
