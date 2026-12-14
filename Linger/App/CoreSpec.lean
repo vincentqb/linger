@@ -506,9 +506,10 @@ first state holds no subscription, has told nothing, holds no latest records and
 and at every state it holds, an event keeps every watch but those it names (`WatchesKept`), and
 each effect it writes is one the event owns (`EffectsNamed`): a response, of a line or a performed
 request's answer; an answer to a subscription's request, of that request's answer, or of a watch
-it holds, at a line that ends the watch or at the watch's own event; `sessions/changed` only when
-the writer is free once it told records and holds the latest, and any other notification of the
-watch it names, at the watch's flush, end or read; a performance only at a line, and a
+it holds not answered yet, at a line that unsubscribes it or, an attach's or a table's, detaches it,
+or at its end or the event of its kind that answers it; `sessions/changed` only when the writer is
+free once it told records and holds the latest, and any other notification of the watch it names, of
+an open one at its flush or its end, or of an attach at a read; a performance only at a line, and a
 subscription's only at its own request; a relay or a forward only at a line that is a control of
 the attach or the table, or at a read of its connection; and a control's answer only of one a
 watch's link awaits. At every state it holds, an event also writes each subject at most once,

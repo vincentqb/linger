@@ -8,16 +8,20 @@ import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Watches
+import all Linger.App.Proofs.Table
 
 /-! # Subscriptions are exact: a connection's first state and each event's frame
 
 The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
 with its first state or the frame of an event made wrong (`Machine`): a subscription, a watch, told
 records or latest records in its first state; a new subscription's opening of the records the open
-one told; a watch a request's answer ends; and an effect, written at the writer's being free or at
-a listing before the subscriber was told anything, that the event does not own. Each holds of the
-wrong connection's first state, or of a state linger's connection reaches from a clean handshake
-and what followed it, which the wrong connection reaches too, and of the event its kill gives. -/
+one told; a watch a request's answer ends; an effect, written at the writer's being free or at a
+listing before the subscriber was told anything, that the event does not own; and an answer or a
+notification of a watch at an event that takes none of its kind: an open screen's answer at its
+end, an attach's asked for at a screen's look, a history's update at a read and a screen's answer
+asked for at its `session/detach`. Each holds of the wrong connection's first state, or of a state
+linger's connection reaches from a clean handshake and what followed it, which the wrong connection
+reaches too, and of the event its kill gives. -/
 
 namespace Linger.App.Serve
 
@@ -76,7 +80,26 @@ theorem addsUntold_fst {σ : Type} (phase : σ → Phase) (told : σ → Option 
     | rfl
     | exact untold_fst _
 
+/-- **A connection that writes more at each event holds the states the connection it wraps holds**,
+from its first state. -/
+theorem reach_addsAt (extra : State → Event → List Effect) (evs : List Event) :
+    reach State.init (addsAt extra step) evs = reach State.init step evs :=
+  reach_states State.init (fun _ _ => rfl) evs
+
 /-! ## States the kills hold -/
+
+/-- **A history's first look opens its watch**, holding the lines it left to send. -/
+theorem reach_historyShown :
+    reach State.init step (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}]) =
+      ({ stage := .ready protocolVersion, clientName := "leanvim",
+         watches := [(.integer 2, .history (Log.append historyCap {} {}))] } :
+        StateRec) := by
+  rw [show
+      cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}] =
+        (cleanHandshake ++ [historyLine]) ++ [.watched (.integer 2) blankScreen {}]
+      from rfl,
+    reach_append, reach_history]
+  simp [reach, step, watched, State.phase, State.watching, State.setWatch]
 
 /-- `sessions/subscribe`, as the request 3. -/
 def subscribeThree : Event :=
@@ -269,17 +292,23 @@ theorem SubscriptionsExact.rejects_samplesLoud :
   rw [reach_subscribed] at owned
   cases ((owned _ (List.mem_singleton_self _)).1 rfl).1
 
-/-- **A connection that answers the request 0 when the writer is free** answers a request it holds
-no watch of, at an event that is no request's answer. -/
+/-- **A connection that answers the request 0 when the writer is free** answers a request at an
+event that is no request's answer, no line and no watch's. -/
 theorem SubscriptionsExact.rejects_answersFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersFree impl) json C Sc R colCount utf8s trim P := by
   intro h
   have owned := h.untold_owns cleanHandshake .writable
   rw [reach_cleanHandshake] at owned
-  rcases owned _ (List.mem_singleton_self _) with ⟨_, _, answered⟩ | ⟨watched, -⟩
+  rcases owned _ (List.mem_singleton_self _) with ⟨_, _, answered⟩ | ⟨_, line, -⟩ |
+    ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
   · cases answered
-  · exact Bool.false_ne_true watched
+  · cases line
+  · cases looked
+  · cases tabled
+  · cases ended
+  · cases read
+  · cases parted
 
 /-- **A connection that performs `kill` when the writer is free** performs a request at an event
 that is no line. -/
@@ -293,7 +322,7 @@ theorem SubscriptionsExact.rejects_performsFree :
   cases heard
 
 /-- **A connection that sends the screen watch 2's latest look whole when the writer is free**
-notifies the watch at an event that is not its flush, its end or a read. -/
+notifies the watch at an event that is not its flush or its end, and no read of an attach. -/
 theorem SubscriptionsExact.rejects_screensFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.screensFree impl) json C Sc R colCount utf8s trim P := by
@@ -301,7 +330,7 @@ theorem SubscriptionsExact.rejects_screensFree :
   have owned :=
     h.untold_owns (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}]) .writable
   rw [reach_shown] at owned
-  obtain ⟨_, -, flushed | ⟨_, _, ended⟩ | ⟨_, read⟩⟩ :=
+  obtain ⟨_, -, ⟨flushed | ⟨_, _, ended⟩, -⟩ | ⟨⟨_, read⟩, -⟩⟩ :=
     (owned _ (List.mem_singleton_self _)).2 (by decide)
   · cases flushed
   · cases ended
@@ -350,6 +379,147 @@ theorem SubscriptionsExact.rejects_relaysFree :
   rcases owned _ (List.mem_singleton_self _) with ⟨_, heard, -⟩ | ⟨_, read⟩
   · cases heard
   · cases read
+
+/-- **Each effect a connection that writes more at each event writes, at a state linger's
+connection reaches, is one the event owns**, if that connection meets the frame. -/
+theorem SubscriptionsExact.addsAt_owns {extra : State → Event → List Effect}
+    (h :
+      SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (impl.addsAt extra) json C Sc R colCount utf8s trim P)
+    (evs : List Event) (ev : Event) :
+    ∀ e ∈ (addsAt extra step (reach State.init step evs) ev).2,
+      ev.Owns json.reader (State.told (reach State.init step evs))
+        (State.latest (reach State.init step evs)) (State.watching (reach State.init step evs))
+        e := by
+  have held :
+    EffectsNamed json.reader State.told State.latest State.watching (addsAt extra step)
+      (reach State.init (addsAt extra step) evs) ev :=
+    (h.2.2.2.2.1.2.2.2.2 evs ev).2.1
+  rw [reach_addsAt] at held
+  exact held
+
+/-- **A connection that answers an open screen again at its end** answers a watch at its end that
+is no longer asked for, when only a watch not answered yet takes an answer there. -/
+theorem SubscriptionsExact.rejects_answersEnd :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.answersEnd impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have owned :=
+    h.addsAt_owns (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
+      (.unwatched (.integer 2) .done {})
+  have written :
+    Effect.answer (.integer 2) .null ∈
+      answersEnd State.phase State.watching
+        (reach State.init step
+          (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}]))
+        (.unwatched (.integer 2) .done {}) := by
+    rw [reach_shown]
+    exact List.mem_singleton_self _
+  have owns := owned _ (List.mem_append_right _ written)
+  rw [reach_shown] at owns
+  rcases owns with ⟨_, _, answered⟩ | ⟨_, line, -⟩ | ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ |
+    ⟨-, w, held, unanswered⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
+  · cases answered
+  · cases line
+  · cases looked
+  · cases tabled
+  · simp [State.watching] at held
+    subst held
+    exact unanswered
+  · cases read
+  · cases parted
+
+/-- **A connection that answers an attach asked for at a screen's look** answers a watch at a look
+that answers only a screen or a history asked for. -/
+theorem SubscriptionsExact.rejects_answersLook :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.answersLook impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have owned :=
+    h.addsAt_owns (cleanHandshake ++ [attachLine]) (.watched (.integer 2) blankScreen {})
+  have written :
+    Effect.answer (.integer 2) .null ∈
+      answersLook State.phase State.watching
+        (reach State.init step (cleanHandshake ++ [attachLine]))
+        (.watched (.integer 2) blankScreen {}) := by
+    rw [reach_attach]
+    exact List.mem_singleton_self _
+  have owns := owned _ (List.mem_append_right _ written)
+  rw [reach_attach] at owns
+  rcases owns with ⟨_, _, answered⟩ | ⟨_, line, -⟩ | ⟨_, _, -, _, held⟩ | ⟨_, tabled, -⟩ |
+    ⟨⟨_, _, ended⟩, -⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
+  · cases answered
+  · cases line
+  · simp [State.watching] at held
+  · cases tabled
+  · cases ended
+  · cases read
+  · cases parted
+
+/-- **A connection that sends an open history's update at a read** notifies a watch at a read,
+which notifies only an attach. -/
+theorem SubscriptionsExact.rejects_notifiesRead :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.notifiesRead impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have owned :=
+    h.addsAt_owns (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
+      (.read (.integer 2) [])
+  have written :
+    Effect.notify "session/history/changed"
+        (Log.update (.integer 2) (Log.append historyCap {} {})) ∈
+      notifiesRead State.phase State.watching
+        (reach State.init step
+          (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}]))
+        (.read (.integer 2) []) := by
+    rw [reach_historyShown]
+    exact List.mem_singleton_self _
+  have owns := owned _ (List.mem_append_right _ written)
+  rw [reach_historyShown] at owns
+  obtain ⟨id, names, ⟨heard, -⟩ | ⟨⟨_, read⟩, w, held, attach⟩⟩ := owns.2 (by decide)
+  · rcases heard with flushed | ⟨_, _, ended⟩
+    · cases flushed
+    · cases ended
+  · cases read
+    simp [State.watching] at held
+    subst held
+    exact attach
+
+/-- **A connection that answers a screen asked for at its `session/detach`** answers a watch at a
+line that detaches, which answers only an attach or a table. -/
+theorem SubscriptionsExact.rejects_answersDetach :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.answersDetach impl json.reader) json C Sc R colCount utf8s trim P := by
+  intro h
+  obtain ⟨line, read⟩ := detaching_line (.integer 3) (.integer 2)
+  have owned := h.addsAt_owns (cleanHandshake ++ [screenLine]) (detaching (.integer 3) (.integer 2))
+  have written :
+    Effect.answer (.integer 2) .null ∈
+      answersDetach Method.reader State.phase State.watching
+        (reach State.init step (cleanHandshake ++ [screenLine]))
+        (detaching (.integer 3) (.integer 2)) := by
+    rw [reach_screen]
+    simp only [answersDetach, detaching, line, read]
+    exact List.mem_singleton_self _
+  have owns := owned _ (List.mem_append_right _ written)
+  rw [reach_screen] at owns
+  have calls := Calls_request Method.reader line
+  rw [read] at calls
+  rcases owns with ⟨_, _, answered⟩ |
+    ⟨_, heard, ⟨within, -⟩ | ⟨-, ⟨_, _, held⟩ | ⟨_, _, _, held⟩⟩⟩ | ⟨_, _, looked, -⟩ |
+    ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, bytes, -⟩ | ⟨_, parted, -⟩
+  · cases answered
+  · cases heard
+    change Method.«sessions/unsubscribe» _ ∈ Calls Method.reader _ at within
+    rw [calls] at within
+    simp at within
+  · simp [State.watching] at held
+  · simp [State.watching] at held
+  · cases looked
+  · cases tabled
+  · cases ended
+  · cases bytes
+  · cases parted
 
 end
 

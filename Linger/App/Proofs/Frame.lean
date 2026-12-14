@@ -11,10 +11,12 @@ An event keeps every watch a connection holds but those it names (`WatchesKept`)
 watch a request of its own asks for and those its calls end or are a control of, any other event
 of a watch names that watch, and a request's answer, a listing and the writer's being free name
 none. Each effect an event writes is one it owns (`EffectsNamed`): a line's calls each write only
-what `Quiet` admits and what the call owns (`CallOwns`), the answer of a watch it ends and of the
-controls that watch's link awaits, and the messages of a control; any other event writes only of
-the watch it names, or a response, or `sessions/changed` once the connection told records and holds
-the latest. Both hold at every state, reached or not (`frame_step`). -/
+what `Quiet` admits and what the call owns (`CallOwns`), the answer of a watch not answered yet
+that it unsubscribes or, an attach's or a table's, detaches, the answers of the controls the link
+of a watch it ends awaits, and the messages of a control; any other event writes only of the watch
+it names, of the kinds `Event.Owns` admits there, or a response, or `sessions/changed` once the
+connection told records and holds the latest. Both hold at every state, reached or not
+(`frame_step`). -/
 
 namespace Linger.App.Serve
 
@@ -27,11 +29,16 @@ abbrev watchMethods : List String :=
   ["session/screen", "session/history", "session/attach", "session/table"]
 
 /-- What a call owns of what it writes, from a connection at `s`: the answer to the request of a
-watch held there that it ends (`Method.ends?`); messages relayed or forwarded to the attach or the
-table it is a control of (`Method.control?`); the answer of a control that the link of a watch
-it ends awaits (`Link.awaits`); and anything else, which `Quiet` bounds. -/
+watch held there not answered yet (`Watch.Unanswered`) that it unsubscribes, or of an attach or a
+table asked for that it detaches; messages relayed or forwarded to the attach or the table it is a
+control of (`Method.control?`); the answer of a control that the link of a watch it ends
+(`Method.ends?`) awaits (`Link.awaits`); and anything else, which `Quiet` bounds. -/
 def CallOwns (s : State) (m : Method) : Effect → Prop
-  | .answer id _ => (s.watching id).isSome ∧ m.ends? = some id
+  | .answer id _ =>
+    (m = .«sessions/unsubscribe» id ∧ ∃ w, s.watching id = some w ∧ w.Unanswered) ∨
+      m = .«session/detach» none (some id) ∧
+        ((∃ readOnly host, s.watching id = some (.attaching readOnly host)) ∨
+          ∃ readOnly host decoder, s.watching id = some (.tabling readOnly host decoder))
   | .relay id .. | .forward id .. => m.control? = some id
   | .reply n _ =>
     ∃ id w link, s.watching id = some w ∧ w.link? = some link ∧ n ∈ link.awaits ∧ m.ends? = some id
@@ -168,9 +175,13 @@ theorem far?_link {D : Type} {w : Watch D} {far : Far} (bridged : w.far? = some 
 /-- A link just opened awaits nothing. -/
 theorem fresh_awaits (host : Option String) : (Link.fresh host).awaits = [] := by cases host <;> rfl
 
-/-- `sessions/unsubscribe` of a key the call ends, framed. -/
+/-- `sessions/unsubscribe` of a key, of the call that unsubscribes it, framed. -/
 theorem unsubscribe_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (ends : m.ends? = some key) : Framed ctx m s (unsubscribe s key).1 (unsubscribe s key).2.1 := by
+    (same : m = .«sessions/unsubscribe» key) :
+    Framed ctx m s (unsubscribe s key).1 (unsubscribe s key).2.1 := by
+  have ends : m.ends? = some key := by
+    subst same
+    rfl
   unfold unsubscribe
   split
   · refine ⟨fun id => ?_, fun e held => ?_⟩
@@ -184,19 +195,13 @@ theorem unsubscribe_framed (ctx : Option (Option Id)) (m : Method) (s : State) (
       split at held
       · rename_i heq
         rw [List.mem_singleton.mp held]
-        exact
-          ⟨by
-            rw [heq]; rfl, ends⟩
+        exact .inl ⟨same, _, heq, trivial⟩
       · rename_i heq
         rw [List.mem_singleton.mp held]
-        exact
-          ⟨by
-            rw [heq]; rfl, ends⟩
+        exact .inl ⟨same, _, heq, trivial⟩
       · rename_i heq
         rw [List.mem_singleton.mp held]
-        exact
-          ⟨by
-            rw [heq]; rfl, ends⟩
+        exact .inl ⟨same, _, heq, trivial⟩
       · rename_i w _ _ _ heq
         cases linked : w.link? with
         | none =>
@@ -267,14 +272,18 @@ theorem forward_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key 
         rw [List.mem_singleton.mp held]; exact controls⟩
   · exact Framed.idle
 
-/-- A request of an attach's or a table's conversation, framed, of a call that ends the attach or
-the table when it detaches and is a control of it when it does not. -/
+/-- A request of an attach's or a table's conversation, framed, of a call that is `session/detach`
+of the attach or the table when it detaches and is a control of it when it does not. -/
 theorem converse_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
     (detach : Bool) (messages : Except String (List Session.Wire.Msg))
-    (ends : detach = true → m.ends? = some key)
+    (ends : detach = true → m = .«session/detach» none (some key))
     (controls : detach = false → m.control? = some key) :
     Framed ctx m s (converse s ctx key detach messages).1
       (converse s ctx key detach messages).2.1 := by
+  have ends' : detach = true → m.ends? = some key := fun detaching => by
+    have same := ends detaching
+    subst same
+    rfl
   unfold converse
   cases messages with
   | error why => exact Framed.idle
@@ -288,21 +297,17 @@ theorem converse_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key
         dsimp only
         split
         · rename_i detaching
-          refine dropped_framed ctx m s key _ (ends detaching) fun e sent => ?_
+          refine dropped_framed ctx m s key _ (ends' detaching) fun e sent => ?_
           rw [List.mem_singleton.mp sent]
-          exact
-            ⟨by
-              rw [held]; rfl, ends detaching⟩
+          exact .inr ⟨ends detaching, .inl ⟨_, _, held⟩⟩
         · exact Framed.idle
       | tabling r h d =>
         dsimp only
         split
         · rename_i detaching
-          refine dropped_framed ctx m s key _ (ends detaching) fun e sent => ?_
+          refine dropped_framed ctx m s key _ (ends' detaching) fun e sent => ?_
           rw [List.mem_singleton.mp sent]
-          exact
-            ⟨by
-              rw [held]; rfl, ends detaching⟩
+          exact .inr ⟨ends detaching, .inr ⟨_, _, _, held⟩⟩
         · exact Framed.idle
       | asked h => exact Framed.idle
       | screen t l => exact Framed.idle
@@ -311,9 +316,9 @@ theorem converse_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key
         dsimp only [Watch.converses, Watch.link?]
         split
         · rename_i detaching
-          refine dropped_framed ctx m s key _ (ends detaching) fun e sent => ?_
+          refine dropped_framed ctx m s key _ (ends' detaching) fun e sent => ?_
           obtain ⟨n, answer, rfl, within⟩ := settle_awaits g e sent
-          exact ⟨key, _, g, held, rfl, within, ends detaching⟩
+          exact ⟨key, _, g, held, rfl, within, ends' detaching⟩
         · rename_i staying
           simp only [Bool.not_eq_true] at staying
           split
@@ -325,9 +330,9 @@ theorem converse_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key
         dsimp only [Watch.converses, Watch.link?]
         split
         · rename_i detaching
-          refine dropped_framed ctx m s key _ (ends detaching) fun e sent => ?_
+          refine dropped_framed ctx m s key _ (ends' detaching) fun e sent => ?_
           obtain ⟨n, answer, rfl, within⟩ := settle_awaits g e sent
-          exact ⟨key, _, g, held, rfl, within, ends detaching⟩
+          exact ⟨key, _, g, held, rfl, within, ends' detaching⟩
         · rename_i staying
           simp only [Bool.not_eq_true] at staying
           split
@@ -420,11 +425,11 @@ theorem CallOwns.back {s s' : State} {m : Method} {e : Effect}
     CallOwns s m e := by
   cases e with
   | answer id r =>
-    obtain ⟨held, ends⟩ := owns
-    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp held
-    exact
-      ⟨by
-        rw [shrinks id w hw]; rfl, ends⟩
+    rcases owns with ⟨same, w, hw, un⟩ | ⟨same, held⟩
+    · exact .inl ⟨same, w, shrinks id w hw, un⟩
+    · rcases held with ⟨readOnly, host, hw⟩ | ⟨readOnly, host, decoder, hw⟩
+      · exact .inr ⟨same, .inl ⟨readOnly, host, shrinks id _ hw⟩⟩
+      · exact .inr ⟨same, .inr ⟨readOnly, host, decoder, shrinks id _ hw⟩⟩
   | reply n r =>
     obtain ⟨id, w, link, held, linked, within, ends⟩ := owns
     exact ⟨id, w, link, shrinks id w held, linked, within, ends⟩
@@ -539,8 +544,9 @@ theorem line_owns (s : State) (read : Except ExactJSON.ReadError Value) (e : Eff
   cases e with
   | respond r => exact .inl ⟨read, rfl⟩
   | answer id r =>
-    obtain ⟨held, ends⟩ := owns
-    exact .inr ⟨held, .inl ⟨read, rfl, m, within, ends⟩⟩
+    rcases owns with ⟨rfl, w, hw, un⟩ | ⟨rfl, kind⟩
+    · exact .inr (.inl ⟨read, rfl, .inl ⟨within, w, hw, un⟩⟩)
+    · exact .inr (.inl ⟨read, rfl, .inr ⟨within, kind⟩⟩)
   | notify method params => exact quiet.elim
   | perform asker method request input client =>
     cases asker with
@@ -670,16 +676,26 @@ theorem replied_other (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error
     · rfl
   · rfl
 
-/-- A watch's notification of a method other than `sessions/changed`, whose params name the watch,
-at its flush, its end or a read, is one the event owns. -/
-theorem owns_notify {D : Type} {told latest : Option (List Record)}
+/-- A notification of a method other than `sessions/changed`, naming an open watch, at its flush
+or its end, is owned. -/
+theorem owns_notify_open {D : Type} {told latest : Option (List Record)}
     {watching : Id → Option (Watch D)} {ev : Event} {method : String} {params : Value} {id : Id}
-    (other : method ≠ "sessions/changed") (names : member? "subscription" params = some id.value)
-    (heard :
-      ev = .flush id ∨
-        (∃ found said, ev = .unwatched id found said) ∨ ∃ bytes, ev = .read id bytes) :
-    ev.Owns Method.reader told latest watching (.notify method params) :=
-  ⟨fun same => absurd same other, fun _ => ⟨id, names, heard⟩⟩
+    {w : Watch D} (other : method ≠ "sessions/changed")
+    (names : member? "subscription" params = some id.value)
+    (heard : ev = .flush id ∨ ∃ found said, ev = .unwatched id found said)
+    (held : watching id = some w) (opened : w.Open) :
+    Event.Owns Method.reader told latest watching ev (.notify method params) :=
+  ⟨fun same => absurd same other, fun _ => ⟨id, names, .inl ⟨heard, w, held, opened⟩⟩⟩
+
+/-- A notification of a method other than `sessions/changed`, naming an attach, at a read of its
+connection, is owned. -/
+theorem owns_notify_attach {D : Type} {told latest : Option (List Record)}
+    {watching : Id → Option (Watch D)} {method : String} {params : Value} {id : Id}
+    {bytes : List UInt8} {w : Watch D} (other : method ≠ "sessions/changed")
+    (names : member? "subscription" params = some id.value) (held : watching id = some w)
+    (attach : w.Attach) :
+    Event.Owns Method.reader told latest watching (.read id bytes) (.notify method params) :=
+  ⟨fun same => absurd same other, fun _ => ⟨id, names, .inr ⟨⟨bytes, rfl⟩, w, held, attach⟩⟩⟩
 
 /-- What a read of an attach's connection writes: the stream's updates, each naming the attach,
 the answers of controls its link awaited, and an `info` relayed to the attach. -/
@@ -808,7 +824,7 @@ theorem watched_frame (s : State) (id : Id) (screen : Screen) (left : Log Line) 
       | (cases held; done)
       | ( rename_i hw
           rw [List.mem_singleton.mp held]
-          exact .inr ⟨Option.isSome_iff_exists.mpr ⟨_, hw⟩, .inr (.inl ⟨_, _, rfl⟩)⟩)
+          exact .inr (.inr (.inl ⟨_, _, rfl, _, hw⟩)))
 
 /-- A table's look, framed: it keeps every other watch and writes at most the answer to the
 table's request. -/
@@ -829,7 +845,7 @@ theorem tabled_frame (s : State) (id : Id) (grid : Table.Grid) :
       | (cases held; done)
       | ( rename_i hw
           rw [List.mem_singleton.mp held]
-          exact .inr ⟨Option.isSome_iff_exists.mpr ⟨_, hw⟩, .inr (.inr (.inl ⟨_, rfl⟩))⟩)
+          exact .inr (.inr (.inr (.inl ⟨_, rfl, _, _, _, hw⟩))))
 
 /-- A free writer's update of a watch, framed: it keeps every other watch and writes at most the
 watch's update, which names it. -/
@@ -847,10 +863,11 @@ theorem flush_frame (s : State) (id : Id) :
     all_goals
       first
       | (cases held; done)
-      | ( split at held
+      | ( rename_i hw
+          split at held
           · cases held
           · rw [List.mem_singleton.mp held]
-            refine owns_notify (by decide) ?_ (.inl rfl)
+            refine owns_notify_open (by decide) ?_ (.inl rfl) hw trivial
             first
             | exact screen_update_names _ _ _
             | exact log_update_names _ _ _
@@ -876,9 +893,10 @@ theorem unwatched_frame (s : State) (id : Id) (found : Api.Found) (said : Log St
       | (cases held; done)
       | ( rename_i hw
           rw [List.mem_singleton.mp held]
-          exact .inr ⟨Option.isSome_iff_exists.mpr ⟨_, hw⟩, .inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))⟩)
-      | ( rw [List.mem_singleton.mp held]
-          refine owns_notify (by decide) ?_ (.inr (.inl ⟨_, _, rfl⟩))
+          exact .inr (.inr (.inr (.inr (.inl ⟨⟨_, _, rfl⟩, _, hw, trivial⟩)))))
+      | ( rename_i hw
+          rw [List.mem_singleton.mp held]
+          refine owns_notify_open (by decide) ?_ (.inr ⟨_, _, rfl⟩) hw trivial
           first
           | exact screen_update_names _ _ _
           | exact log_update_names _ _ _)
@@ -887,7 +905,7 @@ theorem unwatched_frame (s : State) (id : Id) (found : Api.Found) (said : Log St
           · obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e settled
             exact ⟨id, _, _, hw, rfl, within, .inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))⟩
           · rw [List.mem_singleton.mp sent]
-            refine owns_notify (by decide) ?_ (.inr (.inl ⟨_, _, rfl⟩))
+            refine owns_notify_open (by decide) ?_ (.inr ⟨_, _, rfl⟩) hw trivial
             first
             | exact table_update_names _ _ _
             | exact output_update_names _ _ _)
@@ -905,12 +923,6 @@ theorem read_frame (s : State) (id : Id) (bytes : List UInt8) :
     · exact .inr same
     · exact .inl (readAttach_other s id bytes (Ne.symm same))
   · change e ∈ (readAttach s id bytes).2 at held
-    have notified :
-      ∀ params,
-        member? "subscription" params = some id.value →
-          Event.Owns Method.reader (State.told s) (State.latest s) s.watching (.read id bytes)
-            (.notify "session/output" params) :=
-      fun params names => owns_notify (by decide) names (.inr (.inr ⟨bytes, rfl⟩))
     have relayed :
       Event.Owns Method.reader (State.told s) (State.latest s) s.watching (.read id bytes)
         (.relay id none [.info]) :=
@@ -919,18 +931,17 @@ theorem read_frame (s : State) (id : Id) (bytes : List UInt8) :
     split at held
     · rename_i readOnly host _ hw
       rcases List.mem_cons.mp held with rfl | sent
-      · exact
-          .inr ⟨Option.isSome_iff_exists.mpr ⟨_, hw⟩, .inr (.inr (.inr (.inr (.inl ⟨bytes, rfl⟩))))⟩
+      · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨bytes, rfl, _, _, hw⟩)))))
       · rcases streamed_owns s id readOnly _ {} [] bytes e sent with ⟨params, rfl, names⟩ |
           ⟨n, answer, rfl, within⟩ | rfl
-        · exact notified params names
+        · exact owns_notify_attach (by decide) names hw trivial
         · rw [fresh_awaits] at within
           cases within
         · exact relayed
     · rename_i readOnly dec pending link _ hw
       rcases streamed_owns s id readOnly link dec pending bytes e held with ⟨params, rfl, names⟩ |
         ⟨n, answer, rfl, within⟩ | rfl
-      · exact notified params names
+      · exact owns_notify_attach (by decide) names hw trivial
       · exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, rfl⟩)⟩
       · exact relayed
     · cases held
@@ -960,7 +971,7 @@ theorem parted_frame (s : State) (id : Id) (last : Option Table.Grid) :
     · rename_i hw
       split at held
       · rw [List.mem_singleton.mp held]
-        exact .inr ⟨Option.isSome_iff_exists.mpr ⟨_, hw⟩, .inr (.inr (.inr (.inr (.inr ⟨_, rfl⟩))))⟩
+        exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, rfl, _, _, _, hw⟩)))))
       · cases held
     · rename_i hw
       obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e held

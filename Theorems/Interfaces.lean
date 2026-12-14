@@ -2564,6 +2564,31 @@ theorem subscriptions_exact_rejects_relays_free :
   intro h
   exact App.Serve.SubscriptionsExact.rejects_relaysFree h
 
+theorem subscriptions_exact_rejects_answers_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.answersEnd App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_answersEnd h
+
+theorem subscriptions_exact_rejects_answers_look :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.answersLook App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_answersLook h
+
+theorem subscriptions_exact_rejects_notifies_read :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.notifiesRead App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_notifiesRead h
+
+theorem subscriptions_exact_rejects_answers_detach :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.answersDetach App.Serve.impl App.Serve.json.reader) App.Serve.json
+        App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_answersDetach h
+
 theorem subscriptions_exact_rejects_relays_twice :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.relaysTwice App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by

@@ -520,6 +520,24 @@ def Watch.withLink {D : Type} (link : Link) : Watch D → Watch D
     .table readOnly version told latest decoder link
   | w => w
 
+/-- A watch asked for and not answered yet: a screen's or a history's, an attach's or a table's. -/
+@[expose]
+def Watch.Unanswered {D : Type} : Watch D → Prop
+  | .asked _ | .attaching .. | .tabling .. => True
+  | _ => False
+
+/-- A watch open: on a screen or a history, or an attach or a table answered. -/
+@[expose]
+def Watch.Open {D : Type} : Watch D → Prop
+  | .screen .. | .history _ | .stream .. | .table .. => True
+  | _ => False
+
+/-- An attach, asked for or open. -/
+@[expose]
+def Watch.Attach {D : Type} : Watch D → Prop
+  | .attaching .. | .stream .. => True
+  | _ => False
+
 /-- The two lowercase hexadecimal digits of a byte. -/
 @[expose]
 def hexByte (b : UInt8) : String :=
@@ -2372,14 +2390,17 @@ def Event.Names (reader : FromValue Method) (id : Id) : Event → Prop
 /-- **The effects an event owns**, of a connection whose calls `reader` reads, which told its
 subscriber `told`, holds `latest` as the latest records and holds `watching`, hearing `ev`: a
 response, of a line or of a performed request's answer; an answer to a subscription's request, of
-that request's answer, or, of a watch it holds, of a line that ends the watch (`Method.ends?`), the
-watch's look, its end, a read or a parting; `sessions/changed` only when the writer is free, once
-it told records and holds the latest, and any other notification only of the watch its params name,
-at its flush, its end or a read; a request performed for a line's call only at a line, and a
-subscription's only at a request of its own with its id; messages relayed or forwarded to an
-attach or a table only at a line that is a control of it (`Method.control?`) or at a read of its
-connection; and the answer of a control only of one a watch's link awaits (`Link.awaits`), at a
-line that ends the watch, a read, a parting, the watch's end or its host's answer. -/
+that request's answer, or, of a watch it holds not answered yet (`Watch.Unanswered`), of a line that
+calls `sessions/unsubscribe` of it, or `session/detach` of it when it is an attach's or a table's,
+of a screen's or a history's look, a table's look, its end, a read of an attach's connection or a
+table's parting; `sessions/changed` only when the writer is free, once it told records and holds the
+latest, and any other notification only of the watch its params name, an open one (`Watch.Open`) at
+its flush or its end, or an attach (`Watch.Attach`) at a read of its connection; a request performed
+for a line's call only at a line, and a subscription's only at a request of its own with its id;
+messages relayed or forwarded to an attach or a table only at a line that is a control of it
+(`Method.control?`) or at a read of its connection; and the answer of a control only of one a
+watch's link awaits (`Link.awaits`), at a line that ends the watch, a read, a parting, the watch's
+end or its host's answer. -/
 @[expose]
 def Event.Owns {D : Type} (reader : FromValue Method) (told latest : Option (List Record))
     (watching : Id → Option (Watch D)) (ev : Event) : Effect → Prop
@@ -2387,19 +2408,32 @@ def Event.Owns {D : Type} (reader : FromValue Method) (told latest : Option (Lis
     (∃ read, ev = .received read) ∨ ∃ ticket found shows, ev = .answered (.call ticket) found shows
   | .answer id _ =>
     (∃ found shows, ev = .answered (.stream id) found shows) ∨
-      (watching id).isSome ∧
-        ((∃ read, ev = .received read ∧ ∃ m ∈ Calls reader read, m.ends? = some id) ∨
-          (∃ screen left, ev = .watched id screen left) ∨
-          (∃ grid, ev = .tabled id grid) ∨
-          (∃ found said, ev = .unwatched id found said) ∨
-          (∃ bytes, ev = .read id bytes) ∨ ∃ last, ev = .parted id last)
+      (∃ read,
+        ev = .received read ∧
+          ((Method.«sessions/unsubscribe» id ∈ Calls reader read ∧
+              ∃ w, watching id = some w ∧ w.Unanswered) ∨
+            Method.«session/detach» none (some id) ∈ Calls reader read ∧
+              ((∃ readOnly host, watching id = some (.attaching readOnly host)) ∨
+                ∃ readOnly host decoder, watching id = some (.tabling readOnly host decoder)))) ∨
+      (∃ screen left,
+        ev = .watched id screen left ∧ ∃ history, watching id = some (.asked history)) ∨
+      (∃ grid,
+        ev = .tabled id grid ∧
+          ∃ readOnly host decoder, watching id = some (.tabling readOnly host decoder)) ∨
+      ((∃ found said, ev = .unwatched id found said) ∧ ∃ w, watching id = some w ∧ w.Unanswered) ∨
+      (∃ bytes,
+        ev = .read id bytes ∧ ∃ readOnly host, watching id = some (.attaching readOnly host)) ∨
+      ∃ last,
+        ev = .parted id last ∧
+          ∃ readOnly host decoder, watching id = some (.tabling readOnly host decoder)
   | .notify method params =>
     (method = "sessions/changed" → ev = .writable ∧ told.isSome ∧ latest.isSome) ∧
       (method ≠ "sessions/changed" →
         ∃ id,
           member? "subscription" params = some id.value ∧
-            (ev = .flush id ∨
-              (∃ found said, ev = .unwatched id found said) ∨ ∃ bytes, ev = .read id bytes))
+            (((ev = .flush id ∨ ∃ found said, ev = .unwatched id found said) ∧
+                ∃ w, watching id = some w ∧ w.Open) ∨
+              (∃ bytes, ev = .read id bytes) ∧ ∃ w, watching id = some w ∧ w.Attach))
   | .perform (.call _) .. => ∃ read, ev = .received read
   | .perform (.stream id) .. =>
     ∃ v method params,

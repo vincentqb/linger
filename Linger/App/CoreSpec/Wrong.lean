@@ -1826,6 +1826,64 @@ def relaysFree {σ D : Type} (watching : σ → Id → Option (Watch D)) (s : σ
     else []
   | _ => []
 
+/-- A part of wrong parts: what `step` does at `s` hearing `ev`, and also the effects `extra` gives
+of the state and the event, after those. -/
+@[expose]
+def addsAt {σ : Type} (extra : σ → Event → List Effect) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : σ × List Effect := ((step s ev).1, (step s ev).2 ++ extra s ev)
+
+/-- A wrong part's effects, of states read as `phase` and `watching`: an open screen's answer
+`null` at its end, in a ready connection. -/
+@[expose]
+def answersEnd {σ D : Type} (phase : σ → Phase) (watching : σ → Id → Option (Watch D)) (s : σ) :
+    Event → List Effect
+  | .unwatched id _ _ =>
+    match phase s, watching s id with
+    | .ready _, some (.screen ..) => [.answer id .null]
+    | _, _ => []
+  | _ => []
+
+/-- A wrong part's effects, of states read as `phase` and `watching`: an attach's answer `null`,
+asked for, at a screen's look, in a ready connection. -/
+@[expose]
+def answersLook {σ D : Type} (phase : σ → Phase) (watching : σ → Id → Option (Watch D)) (s : σ) :
+    Event → List Effect
+  | .watched id _ _ =>
+    match phase s, watching s id with
+    | .ready _, some (.attaching ..) => [.answer id .null]
+    | _, _ => []
+  | _ => []
+
+/-- A wrong part's effects, of states read as `phase` and `watching`: an open history's update, of
+the lines that wait, at a read, in a ready connection. -/
+@[expose]
+def notifiesRead {σ D : Type} (phase : σ → Phase) (watching : σ → Id → Option (Watch D)) (s : σ) :
+    Event → List Effect
+  | .read id _ =>
+    match phase s, watching s id with
+    | .ready _, some (.history pending) =>
+      [.notify "session/history/changed" (Log.update id pending)]
+    | _, _ => []
+  | _ => []
+
+/-- A wrong part's effects, of calls `reader` reads and states read as `phase` and `watching`: a
+screen's or a history's answer `null`, asked for, at a request alone on its line that is
+`session/detach` of it, in a ready connection. -/
+@[expose]
+def answersDetach {σ D : Type} (reader : FromValue Method) (phase : σ → Phase)
+    (watching : σ → Id → Option (Watch D)) (s : σ) : Event → List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some _, method, params) =>
+      match reader.fromValue? (.table #[(method, params)]) with
+      | .ok (.«session/detach» none (some key)) =>
+        match phase s, watching s key with
+        | .ready _, some (.asked _) => [.answer key .null]
+        | _, _ => []
+      | _ => []
+    | _ => []
+  | _ => []
+
 /-- A part of wrong parts: what `step` does at `s` hearing `ev`, and again the first of its
 effects `pick` picks. -/
 @[expose]
@@ -2503,6 +2561,32 @@ def Machine.repliesFree (M : Machine W) : Machine W := M.withUntold (Serve.repli
 before it told its subscriber anything (`relaysFree`). -/
 @[expose]
 def Machine.relaysFree (M : Machine W) : Machine W := M.withUntold (Serve.relaysFree M.watching)
+
+/-- The connection `M`, writing also the effects `extra` gives at each event (`addsAt`). -/
+@[expose]
+def Machine.addsAt (M : Machine W) (extra : M.State → Event → List Effect) : Machine W :=
+  { M with step := Serve.addsAt extra M.step }
+
+/-- A wrong connection: one that answers an open screen again at its end (`answersEnd`). -/
+@[expose]
+def Machine.answersEnd (M : Machine W) : Machine W :=
+  M.addsAt (Serve.answersEnd M.phase M.watching)
+
+/-- A wrong connection: one that answers an attach asked for at a screen's look (`answersLook`). -/
+@[expose]
+def Machine.answersLook (M : Machine W) : Machine W :=
+  M.addsAt (Serve.answersLook M.phase M.watching)
+
+/-- A wrong connection: one that sends an open history's update at a read (`notifiesRead`). -/
+@[expose]
+def Machine.notifiesRead (M : Machine W) : Machine W :=
+  M.addsAt (Serve.notifiesRead M.phase M.watching)
+
+/-- A wrong connection, of calls `reader` reads: one that answers a screen or a history asked for
+at its `session/detach` (`answersDetach`). -/
+@[expose]
+def Machine.answersDetach (M : Machine W) (reader : FromValue Method) : Machine W :=
+  M.addsAt (Serve.answersDetach reader M.phase M.watching)
 
 /-- A wrong connection: one that relays again, at a line, the first messages it relays for no
 control (`relayedAlone`). -/
