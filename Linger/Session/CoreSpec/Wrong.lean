@@ -621,7 +621,22 @@ bytes name, as a reader that never looked at the version would. The headline tha
 reads back is shown to reject it. -/
 @[expose]
 def versionBlind {V : Type} (S : Store V) : Store V :=
-  { S with load := fun b => S.load (b.set! 4 5) }
+  { S with load := fun b => S.load (b.set! 4 6) }
+
+/-- A wrong store: `S`, refusing every checkpoint of format 5, as a reader that dropped the
+format version 6 extends would. The headline that every format reads back is shown to reject it.
+-/
+@[expose]
+def refusesFive {V : Type} (S : Store V) : Store V :=
+  { S with
+    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 5] then none else S.load b }
+
+/-- A wrong store: `S`, saving each checkpoint's terminal as it is once `feed` gave it DEL, which
+leaves it no character for REP to repeat, as format version 5's writer, which had no place for
+it, did. The headline that every format reads back is shown to reject it. -/
+@[expose]
+def forgetsRepeat {V : Type} (S : Store V) (feed : V → List UInt8 → V) : Store V :=
+  { S with save := fun c => S.save { c with vt := feed c.vt [0x7F] } }
 
 /-- A wrong store: `S`, reading every record file as an ending linger did not see. The headline
 that what linger says of an ending is what happened is shown to reject it. -/

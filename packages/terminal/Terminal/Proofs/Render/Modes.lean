@@ -226,7 +226,7 @@ assumed. The hand-back supplies the ground premise with its ST lead-in. -/
 theorem defaultTitleAnsi_feed {v : Vt} (hg : v.pstate = .ground) :
     v.feed defaultTitleAnsi =
       { v.abortUtf8 0x1B with
-        pstate := .ground, title := "" } := by
+        pstate := .ground, title := "", last := none } := by
   let u := v.abortUtf8 0x1B
   have hu : u.u8need = 0 := un_abortUtf8_esc v
   have he : v.step 0x1B = { u with pstate := .esc } := by
@@ -250,8 +250,10 @@ theorem defaultTitleAnsi_feed {v : Vt} (hg : v.pstate = .ground) :
       rw [step_of_osc_quiet 0x3B rfl (by simpa using hu)]
       rfl]
   rw [step_of_osc_quiet 0x07 rfl (by simpa using hu)]
-  change (Vt.oscFinish { u with pstate := .osc #[0x32, 0x3B] false }) #[0x32, 0x3B] = _
+  change
+    Vt.settle false ((Vt.oscFinish { u with pstate := .osc #[0x32, 0x3B] false }) #[0x32, 0x3B]) = _
   rw [finish_empty_title]
+  exact settle_false rfl hu
 
 theorem defaultTitleAnsi_pen {v : Vt} (hg : v.pstate = .ground) :
     (v.feed defaultTitleAnsi).pen = v.pen := by
@@ -331,7 +333,9 @@ with the parser back in ground. `modeSet_modes` gave only the `Modes` field, whi
 `?1049h`'s real work — stashing the grid and blanking the screen. -/
 theorem modeSet_feed_eq (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) {v : Vt}
     (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed (modeSet n on) = { v.setMode true n on with pstate := .ground } := by
+    v.feed (modeSet n on) =
+      { v.setMode true n on with
+        pstate := .ground, last := none } := by
   rw [show modeSet n on = [0x1B, 0x5B, 0x3F] ++ (digits n ++ [(if on then 0x68 else 0x6C : UInt8)])
       from by simp [modeSet, csiPriv, csiB],
     feed_append, csi_priv_open_eq hg hu]
@@ -350,7 +354,8 @@ theorem modeSet_feed_eq (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) {v 
 /-- IRM changes no state beyond its own mode bit. -/
 theorem irm_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (csiNum 4 (if on then 0x68 else 0x6C)) =
-      { w with modes := { w.modes with insert := on } } := by
+      { w with
+        modes := { w.modes with insert := on }, last := none } := by
   rw [show csiNum 4 (if on then 0x68 else 0x6C) = [0x1B, 0x5B] ++ [0x34, if on then 0x68 else 0x6C]
       from by simp [csiNum, csiB, digits],
     feed_append, keeps_csi_open hg hu]
@@ -370,7 +375,7 @@ theorem irm_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8nee
     ({
           (Vt.csiDispatch { w with pstate := .csi { cur := 4, haveCur := true } })
             { cur := 4, haveCur := true, params := #[(4, false)] } (if on then 0x68 else 0x6C) with
-          pstate := .ground } :
+          pstate := .ground, last := none } :
         Vt) =
       _
   cases on
@@ -384,7 +389,12 @@ theorem irm_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8nee
 theorem charset_feed_eq (i b : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ b) (hhi : b ≤ 0x7E)
     {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (escCharset i b) =
-      if i == 0x28 then { w with g0Line := b == 0x30 } else { w with g1Line := b == 0x30 } := by
+      if i == 0x28 then
+        { w with
+          g0Line := b == 0x30, last := none }
+      else
+        { w with
+          g1Line := b == 0x30, last := none } := by
   rw [show escCharset i b = [0x1B] ++ [i, b] from rfl,
     show ∀ v : Vt, v.feed ([0x1B] ++ [i, b]) = ((v.step 0x1B).step i).step b from fun _ => by
       simp [Vt.feed],
@@ -394,14 +404,16 @@ theorem charset_feed_eq (i b : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 �
     rcases hi with h | h <;> subst h <;> rfl
   rw [hinter, step_of_escInter_quiet (v := { w with pstate := .escInter i }) b rfl hu]
   rw [stepEscInter_final _ i b hlo hhi]
-  rcases hi with h | h <;> subst h <;> simp [← hg]
+  rcases hi with h | h <;> subst h <;> simp [← hg, hu]
 
 /-- SI and SO do not touch the cursor or its pending bit. -/
 theorem shift_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
-    w.feed [if on then 0x0E else 0x0F] = { w with shiftOut := on } := by
+    w.feed [if on then 0x0E else 0x0F] =
+      { w with
+        shiftOut := on, last := none } := by
   cases on <;>
     (simp only [Bool.false_eq_true, ↓reduceIte, Vt.feed, List.foldl_cons, List.foldl_nil];
-     rw [step_of_ground_quiet _ hg hu]; simp [Vt.stepGround, Vt.ctl])
+     rw [step_of_ground_quiet _ hg hu]; simp [Vt.stepGround, Vt.ctl, Vt.prints, hg, hu])
 
 theorem modeSet_modes (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) {v : Vt}
     (hg : v.pstate = .ground) (hu : v.u8need = 0) :
@@ -487,11 +499,11 @@ theorem mmap_of_esc_lead {f : Modes → Modes} {rest : Bytes} (h : MMap f ((0x1B
   · rw [feed_cons, step_esc_eq (fun h0 => absurd h0 hu), ← feed_cons]
     exact h _ hg rfl
 
-theorem psBlind_modes : PsBlind (fun v : Vt => v.modes) := fun _ _ => rfl
+theorem psBlind_modes : PsBlind (fun v : Vt => v.modes) := fun _ _ _ => rfl
 
-theorem psBlind_pen : PsBlind (fun v : Vt => v.pen) := fun _ _ => rfl
+theorem psBlind_pen : PsBlind (fun v : Vt => v.pen) := fun _ _ _ => rfl
 
-theorem psBlind_stick : PsBlind stick := fun _ _ => rfl
+theorem psBlind_stick : PsBlind stick := fun _ _ _ => rfl
 
 theorem mmap_id_csi_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params)
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
@@ -569,7 +581,11 @@ theorem mmap_id_charset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 �
   split <;> exact ⟨hg, hu, rfl⟩
 
 theorem mmap_id_si : MMap id [0x0F] := fun v hg hu => by
-  have h : v.feed [0x0F] = { v with shiftOut := false } := shift_feed_eq false hg hu
+  have h :
+    v.feed [0x0F] =
+      { v with
+        shiftOut := false, last := none } :=
+    shift_feed_eq false hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
 theorem mmap_id_stbm : MMap id (csiPlain 0x72) := by
@@ -687,7 +703,11 @@ theorem mmap_id_penSgr (p : Pen) : MMap id (penSgr p) :=
   fixes_penSgr psBlind_modes p modes_csiDispatch_sgr
 
 theorem mmap_id_so : MMap id [0x0E] := fun v hg hu => by
-  have h : v.feed [0x0E] = { v with shiftOut := true } := shift_feed_eq true hg hu
+  have h :
+    v.feed [0x0E] =
+      { v with
+        shiftOut := true, last := none } :=
+    shift_feed_eq true hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
 theorem mmap_id_charsetAnsi (v : Vt) : MMap id (charsetAnsi v) :=
@@ -706,7 +726,8 @@ theorem proj_glyph_step {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.pr
             { w with
               u8need := n, u8acc := a } =
           π w)
-    {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hb : 0x20 ≤ b) : π (v.step b) = π v := by
+    (hlast : ∀ (w : Vt) l, π { w with last := l } = π w) {v : Vt} (b : UInt8)
+    (hg : v.pstate = .ground) (hb : 0x20 ≤ b) : π (v.step b) = π v := by
   have hac (w : Vt) (n : Nat) : π (w.acceptChar n) = π w := by
     unfold Vt.acceptChar
     split <;> exact hprint _ _
@@ -730,7 +751,8 @@ theorem proj_glyph_step {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.pr
         | exact hac _ _
         | exact hu8 _ _ _
         | exact (hac _ _).trans (hu8 _ _ _)
-  rw [step_of_ground b hg, hs]
+  rw [step_of_ground b hg,
+    show ∀ (p : Bool) (w : Vt), π (Vt.settle p w) = π w from fun _ w => hlast w _, hs]
   unfold Vt.abortUtf8
   split
   · exact hu8 _ _ _
@@ -742,21 +764,22 @@ theorem proj_glyph_run {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.pri
         π
             { w with
               u8need := n, u8acc := a } =
-          π w) :
+          π w)
+    (hlast : ∀ (w : Vt) l, π { w with last := l } = π w) :
     ∀ (bs : Bytes) (v : Vt), v.pstate = .ground → (∀ b ∈ bs, 0x20 ≤ b) → π (v.feed bs) = π v
   | [], _, _, _ => rfl
   | b :: bs, v, hg, hb => by
     have h := hb b (by simp)
     rw [feed_cons]
     exact
-      (proj_glyph_run hprint hu8 bs _
+      (proj_glyph_run hprint hu8 hlast bs _
             (ground_step b hg
               (by
                 intro he
                 subst b
                 exact (by decide : ¬(0x20 : UInt8) ≤ 0x1B) h))
             (fun c hc => hb c (by simp [hc]))).trans
-        (proj_glyph_step hprint hu8 b hg h)
+        (proj_glyph_step hprint hu8 hlast b hg h)
 
 theorem proj_cellText {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.print c) = π w)
     (hu8 :
@@ -765,8 +788,9 @@ theorem proj_cellText {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.prin
             { w with
               u8need := n, u8acc := a } =
           π w)
-    (c : Cell) {v : Vt} (hg : v.pstate = .ground) : π (v.feed (cellText c)) = π v := by
-  apply proj_glyph_run hprint hu8 _ _ hg
+    (hlast : ∀ (w : Vt) l, π { w with last := l } = π w) (c : Cell) {v : Vt}
+    (hg : v.pstate = .ground) : π (v.feed (cellText c)) = π v := by
+  apply proj_glyph_run hprint hu8 hlast _ _ hg
   intro b hb
   rcases List.mem_append.mp hb with hb | hb
   · exact (utf8_no_ctl _ (safeChar_ge c.base).1 (safeChar_ge c.base).2 b hb).1
@@ -774,7 +798,7 @@ theorem proj_cellText {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.prin
 
 theorem modes_cellText (c : Cell) {v : Vt} (hg : v.pstate = .ground) :
     (v.feed (cellText c)).modes = v.modes :=
-  proj_cellText (π := (·.modes)) modes_print (fun _ _ _ => rfl) c hg
+  proj_cellText (π := (·.modes)) modes_print (fun _ _ _ => rfl) (fun _ _ => rfl) c hg
 
 theorem mmap_penSgr_of_ground (p : Pen) {v : Vt} (hg : v.pstate = .ground) :
     (v.feed (penSgr p)).pstate = .ground ∧

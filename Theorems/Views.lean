@@ -791,7 +791,8 @@ private theorem views_stable_rejects_self_update_parts :
   simp only [Selector.Machine.selfUpdate, loading, loaded] at brought
   rw [show Selector.impl.update = Selector.Picker.update from rfl, Selector.Picker.update,
     same] at brought
-  exact absurd brought (by decide +kernel)
+  -- the first cell stays faint, where the loaded frame draws it reversed
+  exact absurd (congrArg (fun r => r[0]!.pen.reverse) brought) (by decide +kernel)
 
 theorem views_stable_rejects_self_update :
     ¬App.ViewsStable.on Terminal.ops (Selector.Machine.selfUpdate Selector.impl) Session.impl

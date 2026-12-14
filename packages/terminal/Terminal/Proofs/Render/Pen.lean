@@ -63,9 +63,32 @@ theorem acceptChar_toNat (v : Vt) (c : Char) : v.acceptChar c.toNat = v.print c 
 theorem abortUtf8_of_uz {v : Vt} (b : UInt8) (h : v.u8need = 0) : v.abortUtf8 b = v := by
   unfold Vt.abortUtf8; rw [ite_eq_right (by simp [h])]
 
-/-- With nothing pending, `step` is `stepGround`. -/
+/-- With nothing pending, `step` is `stepGround`, settled. -/
 theorem step_of_ground_quiet {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.step b = v.stepGround b := by rw [Terminal.Vt.step_of_ground b hg, abortUtf8_of_uz b hu]
+    v.step b = Vt.settle (v.prints b) (v.stepGround b) := by
+  rw [Terminal.Vt.step_of_ground b hg, abortUtf8_of_uz b hu]
+
+/-- A printable ASCII byte, or the last byte of a character, prints from ground. -/
+theorem prints_of_toNat {v : Vt} {b : UInt8} (hg : v.pstate = .ground)
+    (h : (0x20 ≤ b.toNat ∧ b.toNat < 0x7F) ∨ (0x80 ≤ b.toNat ∧ b.toNat < 0xC0 ∧ v.u8need = 1)) :
+    v.prints b = true := by
+  unfold Vt.prints
+  simp only [hg, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat, beq_self_eq_true,
+    Bool.and_true, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+  omega
+
+/-- Inside CSI nothing prints. -/
+theorem prints_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s) :
+    v.prints b = false := by
+  unfold Vt.prints
+  simp [hg]
+
+/-- A line feed neither reads nor writes REP's character. -/
+theorem lineFeed_last (w : Vt) (l : Option Char) :
+    Vt.lineFeed { w with last := l } = { w.lineFeed with last := l } := by
+  unfold Vt.lineFeed Vt.scrollUp Vt.scrollUpIn Vt.clearPending
+  dsimp only
+  split <;> (try split) <;> (try split) <;> rfl
 
 /-! #### Byte comparisons, once
 
@@ -75,7 +98,12 @@ every guard on a literal-offset byte into `Nat` arithmetic that `omega` reads. -
 /-- An ASCII byte ≥ 0x20 other than DEL prints. -/
 theorem step_ascii {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0) (h20 : 0x20 ≤ m)
     (hlt : m < 0x80) (hdel : m ≠ 0x7F) : v.step (UInt8.ofNat m) = v.acceptChar m := by
-  rw [step_of_ground_quiet _ hg hu]
+  rw [step_of_ground_quiet _ hg hu,
+    prints_of_toNat hg
+      (Or.inl
+        (by
+          rw [u8_ofNat_toNat m (by omega)]; omega)),
+    settle_true]
   simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
     u8_ofNat_toNat m (by omega), UInt8.reduceToNat]
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left hlt]
@@ -89,33 +117,51 @@ theorem step_lead2 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need =
       { v with
         u8need := 1, u8acc := m } := by
   rw [step_of_ground_quiet _ hg hu]
-  simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
-    u8_ofNat_toNat _ (show 0xC0 + m < 256 by omega), UInt8.reduceToNat]
-  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-    ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega),
-    Nat.add_sub_cancel_left]
+  have h :
+    v.stepGround (UInt8.ofNat (0xC0 + m)) =
+      { v with
+        u8need := 1, u8acc := m } := by
+    simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
+      u8_ofNat_toNat _ (show 0xC0 + m < 256 by omega), UInt8.reduceToNat]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega),
+      Nat.add_sub_cancel_left]
+  rw [h]
+  exact settle_of_u8 _ (by simp)
 
 theorem step_lead3 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0) (hm : m < 16) :
     v.step (UInt8.ofNat (0xE0 + m)) =
       { v with
         u8need := 2, u8acc := m } := by
   rw [step_of_ground_quiet _ hg hu]
-  simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
-    u8_ofNat_toNat _ (show 0xE0 + m < 256 by omega), UInt8.reduceToNat]
-  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-    ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-    ite_eq_left (by omega), Nat.add_sub_cancel_left]
+  have h :
+    v.stepGround (UInt8.ofNat (0xE0 + m)) =
+      { v with
+        u8need := 2, u8acc := m } := by
+    simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
+      u8_ofNat_toNat _ (show 0xE0 + m < 256 by omega), UInt8.reduceToNat]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_left (by omega), Nat.add_sub_cancel_left]
+  rw [h]
+  exact settle_of_u8 _ (by simp)
 
 theorem step_lead4 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0) (hm : m < 8) :
     v.step (UInt8.ofNat (0xF0 + m)) =
       { v with
         u8need := 3, u8acc := m } := by
   rw [step_of_ground_quiet _ hg hu]
-  simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
-    u8_ofNat_toNat _ (show 0xF0 + m < 256 by omega), UInt8.reduceToNat]
-  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-    ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-    ite_eq_right (by omega), ite_eq_left (by omega), Nat.add_sub_cancel_left]
+  have h :
+    v.stepGround (UInt8.ofNat (0xF0 + m)) =
+      { v with
+        u8need := 3, u8acc := m } := by
+    simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
+      u8_ofNat_toNat _ (show 0xF0 + m < 256 by omega), UInt8.reduceToNat]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_left (by omega), Nat.add_sub_cancel_left]
+  rw [h]
+  exact settle_of_u8 _ (by simp)
 
 /-- A continuation byte never aborts a sequence — that is what makes the
 `abortUtf8` guard invisible to a well-formed encoding. -/
@@ -130,7 +176,8 @@ theorem abortUtf8_cont (v : Vt) {m : Nat} (hm : m < 64) :
 byte is exactly the byte \`abortUtf8\` lets through. Stated as its own lemma
 so the \`pstate\` rewrite cannot touch the callers' right-hand sides. -/
 theorem step_cont_bridge {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hm : m < 64) :
-    v.step (UInt8.ofNat (0x80 + m)) = v.stepGround (UInt8.ofNat (0x80 + m)) := by
+    v.step (UInt8.ofNat (0x80 + m)) =
+      Vt.settle (v.prints (UInt8.ofNat (0x80 + m))) (v.stepGround (UInt8.ofNat (0x80 + m))) := by
   rw [Terminal.Vt.step_of_ground _ hg, abortUtf8_cont v hm]
 
 /-- A continuation byte with more to come: folds six bits in. -/
@@ -140,13 +187,19 @@ theorem step_cont_more {v : Vt} {k acc m : Nat} (hg : v.pstate = .ground) (hu : 
       { v with
         u8need := k + 1, u8acc := acc * 64 + m } := by
   rw [step_cont_bridge hg hm]
-  simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
-    u8_ofNat_toNat _ (show 0x80 + m < 256 by omega), UInt8.reduceToNat, hu, hacc]
-  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-    ite_eq_right (by omega), ite_eq_left (by omega), ite_eq_right (by omega),
-    ite_eq_right (by omega),
-    show min (acc * 64 + (0x80 + m - 0x80)) 2097151 = acc * 64 + m by omega,
-    show k + 2 - 1 = k + 1 by omega]
+  have h :
+    v.stepGround (UInt8.ofNat (0x80 + m)) =
+      { v with
+        u8need := k + 1, u8acc := acc * 64 + m } := by
+    simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
+      u8_ofNat_toNat _ (show 0x80 + m < 256 by omega), UInt8.reduceToNat, hu, hacc]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_left (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega),
+      show min (acc * 64 + (0x80 + m - 0x80)) 2097151 = acc * 64 + m by omega,
+      show k + 2 - 1 = k + 1 by omega]
+  rw [h]
+  exact settle_of_u8 _ (by simp)
 
 /-- The last continuation byte: the codepoint is complete, so it prints. -/
 theorem step_cont_last {v : Vt} {acc m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 1)
@@ -156,7 +209,13 @@ theorem step_cont_last {v : Vt} {acc m : Nat} (hg : v.pstate = .ground) (hu : v.
         { v with
           u8need := 0, u8acc := 0 }
         (acc * 64 + m) := by
-  rw [step_cont_bridge hg hm]
+  rw [step_cont_bridge hg hm,
+    prints_of_toNat hg
+      (Or.inr
+        ⟨by
+          rw [u8_ofNat_toNat _ (by omega)]; omega, by
+          rw [u8_ofNat_toNat _ (by omega)]; omega, hu⟩),
+    settle_true]
   simp only [Vt.stepGround, beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt,
     u8_ofNat_toNat _ (show 0x80 + m < 256 by omega), UInt8.reduceToNat, hu, hacc]
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
@@ -280,20 +339,36 @@ theorem cellText_feed {v : Vt} (c : Cell) (hg : v.pstate = .ground) (hu : v.u8ne
 `joinCRLF` emits no trailing one, which is what keeps the last row from
 scrolling the screen away. -/
 theorem crlf_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed [0x0D, 0x0A] = v.carriageReturn.lineFeed := by
-  have hcr : v.step 0x0D = v.carriageReturn := by
-    rw [step_of_ground_quiet _ hg hu]
-    unfold Vt.stepGround
-    rw [ite_eq_right (by decide), ite_eq_left (by decide)]
-    rfl
-  have hg2 : v.carriageReturn.pstate = .ground := by
-    rw [Terminal.Vt.ps_carriageReturn]; exact hg
-  have hu2 : v.carriageReturn.u8need = 0 := by
-    rw [Terminal.Vt.un_carriageReturn]; exact hu
-  rw [feed2, hcr, step_of_ground_quiet _ hg2 hu2]
-  unfold Vt.stepGround
-  rw [ite_eq_right (by decide), ite_eq_left (by decide)]
-  rfl
+    v.feed [0x0D, 0x0A] = { v.carriageReturn.lineFeed with last := none } := by
+  have hcr : v.step 0x0D = { v.carriageReturn with last := none } := by
+    rw [step_of_ground_quiet _ hg hu, prints_ctl v (Or.inl (by decide))]
+    have h : v.stepGround 0x0D = v.carriageReturn := by
+      unfold Vt.stepGround
+      rw [ite_eq_right (by decide), ite_eq_left (by decide)]
+      rfl
+    rw [h,
+      settle_false
+        (by
+          rw [Terminal.Vt.ps_carriageReturn]; exact hg)
+        (by
+          rw [Terminal.Vt.un_carriageReturn]; exact hu)]
+  have hlf :
+    Vt.step { v.carriageReturn with last := none } 0x0A =
+      { v.carriageReturn.lineFeed with last := none } := by
+    rw [step_of_ground_quiet _
+        (by
+          rw [← Terminal.Vt.ps_carriageReturn v] at hg; exact hg)
+        (by
+          rw [← Terminal.Vt.un_carriageReturn v] at hu; exact hu),
+      prints_ctl _ (Or.inl (by decide))]
+    have h :
+      Vt.stepGround { v.carriageReturn with last := none } 0x0A =
+        Vt.lineFeed { v.carriageReturn with last := none } := by
+      unfold Vt.stepGround
+      rw [ite_eq_right (by decide), ite_eq_left (by decide)]
+      rfl
+    rw [h, lineFeed_last, settle_of_none _ rfl]
+  rw [feed2, hcr, hlf]
 
 /-! ### The pen round trip, semantic half — `applySgr` inverts the encoding
 
@@ -304,8 +379,8 @@ pen — the attribute sequence leads with `0`, so it resets first.
 
 Two shapes of proof, both driven by the guards in `applySgr`'s fold:
 
-* the attributes are seven independent `Bool`s, so 128 concrete branches
-  settle it outright — cheaper than seven step lemmas plus a composition;
+* the attributes are nine independent `Bool`s, so 512 concrete branches
+  settle it outright — cheaper than nine step lemmas plus a composition;
 * a colour lands in one of four forms, and the 16-colour ones are 8
   concrete codes each, which lets `sgrAttr`'s long `if`-chain decide by
   computation instead of needing a disequality per rung.
@@ -333,9 +408,11 @@ attribute code touches a colour. -/
 theorem penAfter_attrCodes (q : Pen) (p : Pen) :
     penAfter q (penAttrCodes p) =
       { bold := p.bold, dim := p.dim, italic := p.italic, underline := p.underline,
-        blink := p.blink, reverse := p.reverse, strike := p.strike } := by
-  obtain ⟨fg, bg, b, d, i, u, bl, r, s⟩ := p
-  cases b <;> cases d <;> cases i <;> cases u <;> cases bl <;> cases r <;> cases s <;>
+        blink := p.blink, reverse := p.reverse, strike := p.strike, conceal := p.conceal,
+        doubleUnderline := p.doubleUnderline } := by
+  obtain ⟨fg, bg, b, d, i, u, bl, r, s, c, du⟩ := p
+  cases b <;> cases d <;> cases i <;> cases u <;> cases bl <;> cases r <;> cases s <;> cases c <;>
+    cases du <;>
     simp [penAfter, sgrParamsOf, penAttrCodes, Vt.applySgr.go, Vt.sgrAttr]
 
 /-- **A colour sequence writes exactly that colour**, in all four emitted
@@ -438,18 +515,21 @@ exactly what `csiFinish` performs — carrying `dropLast`/`getLast` through the
 induction instead would fight `joinSemi`'s three-arm recursion for no gain.
 -/
 
-/-- Inside a CSI with nothing half-decoded, `step` is `stepCsi`. -/
+/-- Inside a CSI with nothing half-decoded, `step` is `stepCsi`, settled with nothing printed. -/
 theorem step_of_csi_quiet {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
-    (hu : v.u8need = 0) : v.step b = v.stepCsi s b := by
-  rw [Terminal.Vt.step_of_csi b hg, abortUtf8_of_uz b hu]
+    (hu : v.u8need = 0) : v.step b = Vt.settle false (v.stepCsi s b) := by
+  rw [Terminal.Vt.step_of_csi b hg, abortUtf8_of_uz b hu, prints_csi b hg]
 
 /-- From ground, `ESC` only arms the parser. Stated as an equation (not just a
 `pstate` fact) so the layers that care about other fields can use it. -/
 theorem esc_step_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.step 0x1B = { v with pstate := .esc } := by
   rw [step_of_ground_quiet _ hg hu]
-  unfold Vt.stepGround
-  rw [ite_eq_left (by decide)]
+  have h : v.stepGround 0x1B = { v with pstate := .esc } := by
+    unfold Vt.stepGround
+    rw [ite_eq_left (by decide)]
+  rw [h]
+  exact settle_of_ps _ (by simp)
 
 /-- `ESC [` from a quiet ground state opens an empty CSI and touches nothing
 else. -/
@@ -549,11 +629,13 @@ theorem csi_joinSemi_feed :
     simp
 
 /-- **The pen round trip.** Feeding one emitted SGR sets the pen to exactly
-what its parameter numbers encode, and touches nothing else. With
-`pen_codes_recover`, this is what makes a pen replay. -/
+what its parameter numbers encode, clears REP's character, as a sequence does, and touches
+nothing else. With `pen_codes_recover`, this is what makes a pen replay. -/
 theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : codes.length ≤ 16)
     (hle : ∀ n ∈ codes, n ≤ 65535) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed (sgrOf codes) = { v with pen := penAfter v.pen codes } := by
+    v.feed (sgrOf codes) =
+      { v with
+        pen := penAfter v.pen codes, last := none } := by
   rw [show sgrOf codes = 0x1B :: 0x5B :: (joinSemi codes ++ [0x6D]) from by simp [sgrOf, csiB]]
   rw [feed_cons, feed_cons, csi_open_feed hg hu, feed_append]
   -- the run: only the parser state moves, and we know what it holds
@@ -570,6 +652,9 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
   rw [hid] at hframe
   rw [hframe, show ∀ (w : Vt), w.feed [(0x6D : UInt8)] = w.step 0x6D from fun _ => rfl]
   rw [step_of_csi_quiet (v := { v with pstate := .csi s' }) (s := s') 0x6D rfl hu]
+  suffices hstep :
+    Vt.stepCsi { v with pstate := .csi s' } s' 0x6D = { v with pen := penAfter v.pen codes } by
+    rw [hstep, settle_false (w := { v with pen := penAfter v.pen codes }) hg hu]
   -- 0x6D is a final byte, with no intermediate, so it dispatches
   unfold Vt.stepCsi
   rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
@@ -649,26 +734,30 @@ theorem sgrColorSeq_eq (c : Color) (isFg : Bool) :
     · rw [ite_eq_right h16]; simp
   | rgb r g b => simp [colorCodes]
 
+/-- A colour sequence after REP's character is cleared sets the colour and nothing else, sent or
+not. -/
 theorem sgrColorSeq_feed {v : Vt} (c : Color) (isFg : Bool) (hg : v.pstate = .ground)
-    (hu : v.u8need = 0) :
+    (hu : v.u8need = 0) (hl : v.last = none) :
     v.feed (sgrColorSeq c isFg) = { v with pen := penAfterColor v.pen c isFg } := by
   rw [sgrColorSeq_eq]
   unfold penAfterColor
   by_cases hc : c = .default
   · rw [ite_eq_left hc, ite_eq_left hc, feed_nil]
-  · rw [ite_eq_right hc, ite_eq_right hc]
-    exact
+  · rw [ite_eq_right hc, ite_eq_right hc,
       sgrOf_feed _ (fun h => hc ((colorCodes_eq_nil_iff c isFg).mp h))
         (by
           have := colorCodes_length c isFg; omega)
-        (colorCodes_le c isFg) hg hu
+        (colorCodes_le c isFg) hg hu,
+      ← hl]
 
 /-- **A pen replays exactly.** Feeding the sequences `penSgr` emits to a
 quiet emulator sets its pen to `p` and changes nothing else — the parser
 half (`sgrOf_feed`) composed with the semantic half
 (`pen_codes_recover`). The restore's pen claim, `restore_pen_any`, rests on it. -/
 theorem penSgr_feed {v : Vt} (p : Pen) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed (penSgr p) = { v with pen := p } := by
+    v.feed (penSgr p) =
+      { v with
+        pen := p, last := none } := by
   -- each stage's starting state is the previous stage's result, so they are
   -- pinned explicitly rather than left to unification
   have h1 :=
@@ -677,13 +766,23 @@ theorem penSgr_feed {v : Vt} (p : Pen) (hg : v.pstate = .ground) (hu : v.u8need 
         have := penAttrCodes_length p; omega)
       (penAttrCodes_le p) hg hu
   have h2 :=
-    sgrColorSeq_feed (v := { v with pen := penAfter v.pen (penAttrCodes p) }) p.fg true hg hu
+    sgrColorSeq_feed (v :=
+      { v with
+        pen := penAfter v.pen (penAttrCodes p), last := none })
+      p.fg true hg hu rfl
   have h3 :=
     sgrColorSeq_feed (v :=
-      { v with pen := penAfterColor (penAfter v.pen (penAttrCodes p)) p.fg true }) p.bg false hg hu
+      { v with
+        pen := penAfterColor (penAfter v.pen (penAttrCodes p)) p.fg true, last := none })
+      p.bg false hg hu rfl
   unfold penSgr
   rw [feed_append, feed_append, h1, h2, h3]
-  exact congrArg (fun q => { v with pen := q }) (pen_codes_recover v.pen p)
+  exact
+    congrArg
+      (fun q =>
+        { v with
+          pen := q, last := none })
+      (pen_codes_recover v.pen p)
 
 /-! ### One glyph, placed
 
@@ -700,6 +799,14 @@ but `Good` does not say so: `Renderable` does (`GridOk`), so here the shape
 is a hypothesis.
 -/
 
+/-- REP's character is no cell. -/
+theorem getCell_last (w : Vt) (l : Option Char) (x y : Nat) :
+    Vt.getCell { w with last := l } x y = w.getCell x y := rfl
+
+/-- …and no row. -/
+theorem getRow_last (w : Vt) (l : Option Char) (y : Nat) :
+    Vt.getRow { w with last := l } y = w.getRow y := rfl
+
 /-- **One narrow glyph writes one cell.** `hpc` says the glyph is stored as
 itself: no charset translation is in effect — true of a fresh emulator, and the
 reason `charsetAnsi` is emitted *after* the repaint, since with `ESC ( 0` in
@@ -711,7 +818,7 @@ theorem print_narrow {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : char
     (hx : v.cursor.x < v.cols) (hy : v.cursor.y < v.rows) :
     (v.print ch).getCell v.cursor.x v.cursor.y =
       { base := ch, marks := [], width := 1, pen := v.pen } := by
-  rw [print_narrow_eq hpc hw hins hpend, getCell_printAdvance]
+  rw [print_narrow_eq hpc hw hins hpend, getCell_last, getCell_printAdvance]
   refine getCell_write_mendRow_narrow _ _ _ _ rfl ?_ ?_
   · show v.cursor.y < v.grid.size
     rw [hgrid]; exact hy
@@ -726,7 +833,7 @@ where the row is known pair-consistent (`Renderable`), not here. -/
 theorem print_narrow_frame {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
     (hins : v.modes.insert = false) (hpend : v.cursor.pending = false) (x' y' : Nat)
     (hne : y' ≠ v.cursor.y) : (v.print ch).getCell x' y' = v.getCell x' y' := by
-  rw [print_narrow_eq hpc hw hins hpend, getCell_printAdvance]
+  rw [print_narrow_eq hpc hw hins hpend, getCell_last, getCell_printAdvance]
   rw [getCell_write_mendRow_other _ _ _ _ _ _ (show y' ≠ v.cursor.y from hne)]
   rfl
 
@@ -742,7 +849,8 @@ theorem print_wide {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWi
         { base := ch, marks := [], width := 2, pen := v.pen } ∧
       (v.print ch).getCell (v.cursor.x + 1) v.cursor.y =
         { base := ' ', marks := [], width := 0, pen := v.pen } := by
-  rw [print_wide_eq hpc hw hins hpend hfit, getCell_printAdvance, getCell_printAdvance]
+  rw [print_wide_eq hpc hw hins hpend hfit]
+  simp only [getCell_last, getCell_printAdvance]
   refine getCell_write_mendRow_wide _ _ _ _ rfl ?_ ?_
   · show v.cursor.y < v.grid.size
     rw [hgrid]; exact hy

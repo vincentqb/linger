@@ -128,9 +128,9 @@ def withZeros (l : List UInt8) (start : Nat) : List Nat → List UInt8
   | [] => l.drop start
   | e :: es => (l.drop start).take (e - start) ++ [0] ++ withZeros l e es
 
-/-- A handoff of format 4, `old`, as this build writes its session back: format 5's header, and a
-count of dropped input, none, after each connection's record, each ending at an offset of `ends`,
-in order. -/
+/-- A handoff of format 4, `old`, as a build of format 5 wrote its session back: format 5's header,
+and a count of dropped input, none, after each connection's record, each ending at an offset of
+`ends`, in order. -/
 def asFormat5 (old : List UInt8) (ends : List Nat) : List UInt8 :=
   Handoff.header 5 ++ withZeros old 5 ends
 
@@ -175,15 +175,16 @@ def build257 : List UInt8 :=
           "6e2f73680973746172745f646972012f0001baa1efc507010909000000000901dba1efc50701dda1efc507a68a",
           "e9d806000193ca0501072f62696e2f7368012f0100000000000d1193ca050f10020b0c02120000130000000013"]).toList
 
-/-- This build takes the handoff build 257 wrote and writes it back in format 5, its connections'
-records ending at offsets 1051 and 1061, byte for byte but the flag that said connection 18's last
-read had a request answered, at offset 1048, which it writes 0: this build answers every request,
-and reads the flag as nothing. -/
+/-- This build takes the handoff build 257 wrote and writes it back as a build of format 5 did, its
+connections' records ending at offsets 1051 and 1061, byte for byte but three: the handoff's
+version byte, at offset 4, and that of the checkpoint it holds, at offset 11, which it writes 6, and
+the flag that said connection 18's last read had a request answered, at offset 1048, which it writes
+0: this build answers every request, and reads the flag as nothing. -/
 example :
     ((Handoff.load build257).map fun r =>
         ((asFormat5 build257 [1051, 1061]).length, (Handoff.encode r.1 r.2).length,
           diffs (asFormat5 build257 [1051, 1061]) (Handoff.encode r.1 r.2))) =
-      some (1217, 1217, [(1048, 1, 0)]) := by
+      some (1217, 1217, [(4, 5, 6), (11, 5, 6), (1048, 1, 0)]) := by
   native_decide
 
 /-- It takes the connections build 257 handed over: connection 18 attached and writable at 80 by
@@ -242,13 +243,15 @@ def build321 : List UInt8 :=
           "72745f646972012f0001b8baa2c607020f0f000000000f01a1bba2c60701a2bba2c607ed90e9d8060001c7b303",
           "01072f62696e2f7368012f0100000000000d11c7b3030f10020b0c02120000140000000014"]).toList
 
-/-- This build takes the handoff build 321 wrote for its own build and writes it back in format 5,
-its connections' records ending at offsets 1493 and 1503, byte for byte. -/
+/-- This build takes the handoff build 321 wrote for its own build and writes it back as a build of
+format 5 did, its connections' records ending at offsets 1493 and 1503, byte for byte but the
+handoff's version byte, at offset 4, and that of the checkpoint it holds, at offset 11, which it
+writes 6. -/
 example :
     ((Handoff.load build321).map fun r =>
         ((asFormat5 build321 [1493, 1503]).length, (Handoff.encode r.1 r.2).length,
           diffs (asFormat5 build321 [1493, 1503]) (Handoff.encode r.1 r.2))) =
-      some (1659, 1659, []) := by
+      some (1659, 1659, [(4, 5, 6), (11, 5, 6)]) := by
   native_decide
 
 /-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by

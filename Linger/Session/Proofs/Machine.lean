@@ -1990,13 +1990,26 @@ theorem older_record_unstarted
           vt := quiesce c.vt, fields := c.fields.filter (·.1 != "started_by") } :=
   h.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format4
 
+/-- **A record of format 5 reads as today's does**, where the door admits what the store loads,
+of a machine whose formats read back: format 6 extends its layout. -/
+theorem older_record_extended
+    (h :
+      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
+        decodable afterSave)
+    (c : Checkpoint.Ckpt V)
+    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
+    (old : ByteArray)
+    (format5 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 5] ++ (store.save c).data.toList.drop 5) :
+    store.load old = some { c with vt := quiesce c.vt } :=
+  h.2.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format5
+
 /-- **`record_answer`, which `formats_round_trip` states**: of a machine whose formats read back, a
 name's end record reads back as its answer. -/
 theorem record_answer
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
         decodable afterSave) :
-    Record.ReadsBack store.writeRecord store.readRecord afterSave := h.2.2.2.2.2.2.2.2.2.2
+    Record.ReadsBack store.writeRecord store.readRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2
 
 end FormatsRoundTrip
 

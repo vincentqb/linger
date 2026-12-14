@@ -38,19 +38,34 @@ hypothesis is what separates a dispatched sequence from an ignored one
 (`DECSCUSR` and friends take the intermediate branch). -/
 theorem csi_final_step_eq {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (hu : v.u8need = 0) (hi : s.inter = 0) (h1 : 0x40 ≤ b) (h2 : b ≤ 0x7E) :
-    v.step b = v.csiFinish s b := by
+    v.step b = { v.csiFinish s b with last := none } := by
   obtain ⟨g1, g2, g3, g4, g5, g6⟩ := csi_final_guards b h1 h2
   rw [step_of_csi_quiet b hg hu]
   unfold Vt.stepCsi
   rw [ite_eq_right (by simp [g1]), ite_eq_right (by simp [g2]), ite_eq_right (by simp [g3]),
     ite_eq_right (by simp [g4]), ite_eq_right (by simp [g5]), ite_eq_left g6]
   rw [ite_eq_right (by simp [hi])]
+  exact
+    settle_false
+      (by
+        unfold Vt.csiFinish; rfl)
+      (by
+        rw [un_csiFinish]; exact hu)
 
-/-- **A projection blind to the parser state.** Every field accessor but `pstate`
-is one, by `rfl`. It is the one thing the CSI walk needs of a projection, because
-the walk to the final byte is a chain of `pstate` updates and nothing else. -/
+/-- **A projection blind to the parser state and to REP's character.** Every field accessor but
+`pstate` and `last` is one, by `rfl`. It is the one thing the CSI walk needs of a projection,
+because the walk to the final byte is a chain of `pstate` updates and nothing else, and the final
+byte clears REP's character. -/
 def PsBlind {α : Type} (π : Vt → α) : Prop :=
-  ∀ (v : Vt) (p : PState), π { v with pstate := p } = π v
+  ∀ (v : Vt) (p : PState) (l : Option Char),
+    π
+        { v with
+          pstate := p, last := l } =
+      π v
+
+/-- What a step settles is REP's character alone. -/
+theorem PsBlind.settle {α : Type} {π : Vt → α} (hb : PsBlind π) (p : Bool) (w : Vt) :
+    π (Vt.settle p w) = π w := hb w w.pstate _
 
 /-! ## Stream preservation for any projection -/
 
@@ -74,9 +89,9 @@ theorem Fixes.streamPred {α : Type} (π : Vt → α) : StreamPred (Fixes π) :=
 
 def Keeps (bs : Bytes) : Prop := Fixes (fun v : Vt => v.grid) bs
 
-theorem psBlind_grid : PsBlind (fun v : Vt => v.grid) := fun _ _ => rfl
+theorem psBlind_grid : PsBlind (fun v : Vt => v.grid) := fun _ _ _ => rfl
 
-theorem psBlind_sb : PsBlind (fun v : Vt => v.sb) := fun _ _ => rfl
+theorem psBlind_sb : PsBlind (fun v : Vt => v.sb) := fun _ _ _ => rfl
 
 theorem sb_csiDispatch_cup (v : Vt) (s : CsiState) : (v.csiDispatch s 0x48).sb = v.sb := by
   rw [frame_csiDispatch_cup]
@@ -155,13 +170,13 @@ theorem csi_marker_open_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0
     v.feed [0x1B, 0x5B, mk] = { v with pstate := .csi ({ priv := mk } : CsiState) } := by
   rw [show v.feed [(0x1B : UInt8), 0x5B, mk] = (v.feed [0x1B, 0x5B]).step mk from by
       simp [Vt.feed],
-    keeps_csi_open hg hu]
-  unfold Vt.step Vt.abortUtf8
-  dsimp only
-  rw [ite_eq_right (by simp [hu])]
-  show
-    ((Vt.stepCsi { v with pstate := .csi ({} : CsiState) }) ({} : CsiState) mk) =
-      { v with pstate := .csi ({ priv := mk } : CsiState) }
+    keeps_csi_open hg hu,
+    step_of_csi_quiet mk (v := { v with pstate := .csi ({} : CsiState) }) (s := {}) rfl hu]
+  suffices h :
+      Vt.stepCsi { v with pstate := .csi ({} : CsiState) } ({} : CsiState) mk =
+        { v with pstate := .csi ({ priv := mk } : CsiState) } by
+    rw [h]
+    exact settle_of_ps _ (by simp)
   have l : 60 ≤ mk.toNat := UInt8.le_iff_toNat_le.mp h1
   have r : mk.toNat ≤ 63 := UInt8.le_iff_toNat_le.mp h2
   unfold Vt.stepCsi
@@ -344,13 +359,18 @@ because every branch `stepEsc`/`stepEscInter`/`ctl` takes for these bytes is a
 record update on some *other* field — the saved slot, the tab ruler, a mode flag,
 the charset flags, `shiftOut`. -/
 
+/-- Nothing prints outside ground. -/
+theorem prints_of_ps {v : Vt} (b : UInt8) (h : v.pstate ≠ .ground) : v.prints b = false := by
+  unfold Vt.prints
+  simp [h]
+
 theorem step_of_esc_quiet {v : Vt} (b : UInt8) (hg : v.pstate = .esc) (hu : v.u8need = 0) :
-    v.step b = v.stepEsc b := by
-  rw [step_of_esc b hg, abortUtf8_of_uz b hu]
+    v.step b = Vt.settle false (v.stepEsc b) := by
+  rw [step_of_esc b hg, abortUtf8_of_uz b hu, prints_of_ps b (by simp [hg])]
 
 theorem step_of_escInter_quiet {v : Vt} {i : UInt8} (b : UInt8) (hg : v.pstate = .escInter i)
-    (hu : v.u8need = 0) : v.step b = v.stepEscInter i b := by
-  rw [step_of_escInter b hg, abortUtf8_of_uz b hu]
+    (hu : v.u8need = 0) : v.step b = Vt.settle false (v.stepEscInter i b) := by
+  rw [step_of_escInter b hg, abortUtf8_of_uz b hu, prints_of_ps b (by simp [hg])]
 
 /-- `ESC 7` (DECSC), `ESC H` (HTS), `ESC =`/`ESC >` (keypad modes) and `ESC \` (ST)
 write the saved slot, the tab ruler, a mode flag or nothing — never a cell. -/
@@ -429,8 +449,9 @@ needs an induction. Every step is still a `pstate` record update — the accumul
 lives inside the parser state — and `oscFinish` writes the title and nothing else. -/
 
 theorem step_of_osc_quiet {v : Vt} {acc : Array UInt8} {e : Bool} (b : UInt8)
-    (hg : v.pstate = .osc acc e) (hu : v.u8need = 0) : v.step b = v.stepOsc acc e b := by
-  rw [step_of_osc b hg, abortUtf8_of_uz b hu]
+    (hg : v.pstate = .osc acc e) (hu : v.u8need = 0) :
+    v.step b = Vt.settle false (v.stepOsc acc e b) := by
+  rw [step_of_osc b hg, abortUtf8_of_uz b hu, prints_of_ps b (by simp [hg])]
 
 theorem grid_oscFinish (v : Vt) (acc : Array UInt8) : (v.oscFinish acc).grid = v.grid := by
   unfold Vt.oscFinish
@@ -506,7 +527,7 @@ theorem fixes_osc {α : Type} {π : Vt → α} (hb : PsBlind π) (payload : List
   rw [ite_eq_right (by decide), ite_eq_left (by decide)]
   exact
     ⟨ps_oscFinish _ _, by
-      rw [un_oscFinish]; simpa using hu, by rw [hπ, hb v (PState.osc acc2 false)]⟩
+      rw [un_oscFinish]; simpa using hu, by rw [hb.settle, hπ, hb v (PState.osc acc2 false)]⟩
 
 /-- **The title writes no cell.** The payload cannot terminate its own sequence:
 `utf8s` puts every byte at or above `0x20`, so neither `ESC` nor `BEL` can appear
@@ -561,7 +582,7 @@ theorem csi_digits_tail_eq (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
     v.feed (digits n ++ [final]) =
       { (Vt.csiDispatch { v with pstate := .csi t })
           { t with params := s.params.push (min n 65535, s.curSub) } final with
-        pstate := .ground } := by
+        pstate := .ground, last := none } := by
   dsimp only
   rw [feed_append, csi_digits_feed_eq n hg hu hcur]
   rw [show ∀ w : Vt, w.feed [final] = w.step final from fun _ => rfl]
@@ -573,7 +594,8 @@ theorem csi_digits_tail_eq (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
 /-- `SP q` ends a collected CSI as DECSCUSR: the intermediate, then `csiInterEnd`. -/
 theorem space_q_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w.u8need = 0) :
     w.feed [0x20, 0x71] =
-      Vt.csiInterEnd { w with pstate := .csi (s.withInter 0x20) } (s.withInter 0x20) 0x71 := by
+      { Vt.csiInterEnd { w with pstate := .csi (s.withInter 0x20) } (s.withInter 0x20) 0x71 with
+        last := none } := by
   show (w.step 0x20).step 0x71 = _
   rw [step_of_csi_quiet 0x20 hg hu]
   have h1 : w.stepCsi s 0x20 = { w with pstate := .csi (s.withInter 0x20) } := by
@@ -583,15 +605,26 @@ theorem space_q_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w
   have hi : ((s.withInter 0x20).inter != 0) = true := by
     unfold CsiState.withInter
     split <;> rfl
-  rw [h1, step_of_csi_quiet 0x71 rfl (by simpa using hu)]
-  unfold Vt.stepCsi
-  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-    ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide), ite_eq_left hi]
+  rw [h1, settle_of_ps _ (by simp), step_of_csi_quiet 0x71 rfl (by simpa using hu)]
+  have h2 :
+      Vt.stepCsi { w with pstate := .csi (s.withInter 0x20) } (s.withInter 0x20) 0x71 =
+        Vt.csiInterEnd { w with pstate := .csi (s.withInter 0x20) } (s.withInter 0x20) 0x71 := by
+    unfold Vt.stepCsi
+    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+      ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide), ite_eq_left hi]
+  rw [h2]
+  refine settle_false ?_ ?_
+  · unfold Vt.csiInterEnd Vt.softReset
+    dsimp only
+    split <;> rfl
+  · rw [un_csiInterEnd]
+    exact hu
 
 /-- **DECSCUSR, as a state equation.** From ground with nothing half-decoded, `CSI k SP q` for
 a shape `k` sets the cursor's shape and nothing else. -/
 theorem shape_feed_eq (k : Fin 7) {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed (shapeAnsi k.val) = { v with modes := { v.modes with cursorShape := k } } := by
+    v.feed (shapeAnsi k.val) =
+      { v with modes := { v.modes with cursorShape := k }, last := none } := by
   have hk : min k.val 65535 = k.val := Nat.min_eq_left (by omega)
   rw [show shapeAnsi k.val = [0x1B, 0x5B] ++ (digits k.val ++ [0x20, 0x71]) from by
       simp [shapeAnsi, csiB],
@@ -599,17 +632,20 @@ theorem shape_feed_eq (k : Fin 7) {v : Vt} (hg : v.pstate = .ground) (hu : v.u8n
     csi_digits_feed_eq k.val (v := { v with pstate := .csi {} }) (s := ({} : CsiState)) rfl
       (by simpa using hu) rfl,
     space_q_feed_eq rfl (by simpa using hu)]
-  simp [Vt.csiInterEnd, CsiState.shape, CsiState.first, CsiState.withInter, hk, ← hg]
+  simp [Vt.csiInterEnd, CsiState.shape, CsiState.first, CsiState.withInter, CsiState.softResets,
+    hk, ← hg]
 
 /-- DECSCUSR leaves alone every projection blind to the modes: it returns to ground, decodes
 nothing and writes only the cursor's shape. -/
-theorem fixes_shapeAnsi {α : Type} {π : Vt → α} (hπ : ∀ (v : Vt) (m : Modes), π { v with modes := m } = π v)
+theorem fixes_shapeAnsi {α : Type} {π : Vt → α}
+    (hπ : ∀ (v : Vt) (m : Modes) (l : Option Char), π { v with modes := m, last := l } = π v)
     (k : Fin 7) : Fixes π (shapeAnsi k.val) := by
   intro v hg hu
   rw [shape_feed_eq k hg hu]
-  exact ⟨hg, hu, hπ v _⟩
+  exact ⟨hg, hu, hπ v _ _⟩
 
-theorem keeps_shapeAnsi (k : Fin 7) : Keeps (shapeAnsi k.val) := fixes_shapeAnsi (fun _ _ => rfl) k
+theorem keeps_shapeAnsi (k : Fin 7) : Keeps (shapeAnsi k.val) :=
+  fixes_shapeAnsi (fun _ _ _ => rfl) k
 
 theorem grid_csiDispatch_sm (v : Vt) (s : CsiState)
     (h : ∀ p ∈ s.params.toList, p.1 ≠ 47 ∧ p.1 ≠ 1047 ∧ p.1 ≠ 1049) :
@@ -647,7 +683,7 @@ theorem fixes_csi_digits_tail {α : Type} {π : Vt → α} (hb : PsBlind π) (n 
   dsimp only
   refine ⟨rfl, by rw [un_csiDispatch]; simpa using hu, ?_⟩
   rw [hb _ PState.ground, hπ _ _ s.curSub (by simp [hpar])]
-  exact hb _ _
+  exact hb _ _ _
 
 /-- `CSI ? n <final>` with a grid fact that may depend on `n`. -/
 theorem keeps_csiPriv_arg (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)

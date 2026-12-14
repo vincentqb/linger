@@ -41,6 +41,12 @@ theorem Respects.foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ a, Respects 
     show readable (l.foldl f (f v a)) = readable (l.foldl f (f (readable v) a))
     rw [Respects.foldl hf l (f v a), hf a v, ← Respects.foldl hf l (f (readable v) a)]
 
+/-- Setting REP's character, which later output reads, to a value no terminal decides keeps an
+operation's respect. -/
+theorem Respects.set_last {f : Vt → Vt} (hf : Respects f) (l : Option Char) :
+    Respects (fun v => { f v with last := l }) := fun v =>
+  congrArg (fun w : Vt => { w with last := l }) (hf v)
+
 theorem respects_repeatAtMost (cap count : Nat) {f : Vt → Vt} (hf : Respects f) :
     Respects (·.repeatAtMost cap count f) := Respects.foldl (f := fun w _ => f w) (fun _ => hf) _
 
@@ -159,11 +165,14 @@ theorem respects_print (ch : Char) : Respects (·.print ch) := by
     with_reducible
       first
       | exact respects_printMark _ v
+      | exact (respects_printMark _).set_last _ v
       |
         exact
-          ((((respects_printWrap.comp (respects_printWideWrap _)).comp (respects_printShift _)).comp
-                  (respects_printPut _ _)).comp
-              (respects_printAdvance _))
+          (((((respects_printWrap.comp (respects_printWideWrap _)).comp
+                          (respects_printShift _)).comp
+                      (respects_printPut _ _)).comp
+                  (respects_printAdvance _)).set_last
+              _)
             v
 
 theorem respects_setPstate (p : PState) : Respects ({ · with pstate := p }) := fun _ => rfl
@@ -277,6 +286,7 @@ theorem respects_csiDispatch (s : CsiState) (final : UInt8) : Respects (·.csiDi
       | exact respects_applySgr _ v
       | exact respects_saveCursor v
       | exact respects_restoreCursor v
+      | exact respects_repeatAtMost _ _ (respects_print _) v
 
 theorem respects_csiFinish (s : CsiState) (final : UInt8) : Respects (·.csiFinish s final) := by
   intro v
@@ -344,8 +354,11 @@ theorem respects_stepEscInter (i b : UInt8) : Respects (·.stepEscInter i b) := 
   repeat' split
   all_goals rfl
 
-theorem respects_csiInterEnd (s : CsiState) (final : UInt8) :
-    Respects (·.csiInterEnd s final) := fun _ => rfl
+theorem respects_csiInterEnd (s : CsiState) (final : UInt8) : Respects (·.csiInterEnd s final) := by
+  intro v
+  unfold Vt.csiInterEnd Vt.softReset
+  dsimp only
+  split <;> rfl
 
 theorem respects_stepCsi (s : CsiState) (b : UInt8) : Respects (·.stepCsi s b) := by
   intro v
@@ -385,10 +398,20 @@ theorem respects_abortUtf8 (b : UInt8) : Respects (·.abortUtf8 b) := by
   dsimp only
   split <;> rfl
 
+/-- What later output reads of a settled step is the settled reading. -/
+theorem readable_settle (p : Bool) (w : Vt) : readable (Vt.settle p w) = Vt.settle p (readable w) :=
+  rfl
+
 theorem respects_step (b : UInt8) : Respects (·.step b) := by
   intro v
+  have hp : ((readable v).abortUtf8 b).prints b = (v.abortUtf8 b).prints b := by
+    unfold Vt.abortUtf8 Vt.prints
+    dsimp only
+    split <;> rfl
   unfold Vt.step
   dsimp only
+  rw [readable_settle, readable_settle, hp]
+  refine congrArg (Vt.settle _) ?_
   simp only [ps_abortUtf8]
   split
   all_goals

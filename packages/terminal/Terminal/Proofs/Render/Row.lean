@@ -214,7 +214,7 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
   · -- the painted row is still `cols` long: a write and a sweep resize nothing
     rw [hy]
     show ((w.feed (cellText (g.at k))).getRow P.y).size = (w.feed (cellText (g.at k))).cols
-    rw [hfeed, hwrite]
+    rw [hfeed, hwrite, getRow_last]
     obtain ⟨hcl, -, hrw⟩ :=
       write_shape w.clearPending w.cursor.x w.cursor.y
         { base := (g.at k).base, marks := [], width := 1, pen := w.pen } 1 hgs
@@ -238,7 +238,7 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
     intro j hj
     rw [hy]
     show (w.feed (cellText (g.at k))).getCell j P.y = g.at j
-    rw [hfeed, hwrite, getCell_printAdvance, show P.y = w.cursor.y from hm.curY.symm]
+    rw [hfeed, hwrite, getCell_last, getCell_printAdvance, show P.y = w.cursor.y from hm.curY.symm]
     rcases Nat.lt_or_ge j k with hjk | hjk
     · have hcellsW :
         ∀ i,
@@ -366,7 +366,7 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
   · rw [hfeed, g1_print]; exact hm.ascii1
   · rw [hy]
     show ((w.feed (cellText (g.at k))).getRow P.y).size = (w.feed (cellText (g.at k))).cols
-    rw [hfeed, hwrite]
+    rw [hfeed, hwrite, getRow_last]
     obtain ⟨hcl, -, hrw⟩ :=
       write_shape2 w.clearPending w.cursor.x w.cursor.y
         { base := (g.at k).base, marks := [], width := 2, pen := w.pen }
@@ -392,7 +392,7 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
   · intro j hj
     rw [hy]
     show (w.feed (cellText (g.at k))).getCell j P.y = g.at j
-    rw [hfeed, hwrite, getCell_printAdvance, show P.y = w.cursor.y from hm.curY.symm]
+    rw [hfeed, hwrite, getCell_last, getCell_printAdvance, show P.y = w.cursor.y from hm.curY.symm]
     rcases Nat.lt_or_ge j k with hjk | hjk
     · -- the prefix: both writes are above it, then the sweep keeps it
       have hcellsW :
@@ -470,20 +470,50 @@ colour, so the cell the receiver *stores* takes the receiver's current pen
 and it is where the invariant's `pen` field earns its keep. -/
 theorem step_pen {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hm : Matches w P g k) (p : Pen) :
     Matches (w.feed (penSgr p)) { P with pen := p } g k := by
-  have heq : w.feed (penSgr p) = { w with pen := p } := penSgr_feed p hm.ground hm.u8need
+  have heq :
+    w.feed (penSgr p) =
+      { w with
+        pen := p, last := none } :=
+    penSgr_feed p hm.ground hm.u8need
   -- the pen is in `getRow`'s *default* row, so a cell read only survives because the
   -- invariant says the row index is in the grid
-  have hcell : ∀ j, (Vt.getCell { w with pen := p }) j P.y = w.getCell j P.y := by
+  have hcell :
+    ∀ j,
+      (Vt.getCell
+            { w with
+              pen := p, last := none })
+          j P.y =
+        w.getCell j P.y := by
     intro j
     show
-      (((({ w with pen := p } : Vt)).grid.getD P.y
-              (blankRow ({ w with pen := p } : Vt).cols p)).getD
+      (((({ w with
+                    pen := p, last := none } :
+                  Vt)).grid.getD
+              P.y
+              (blankRow
+                ({ w with
+                      pen := p, last := none } :
+                    Vt).cols
+                p)).getD
           j default) =
         ((w.grid.getD P.y (blankRow w.cols w.pen)).getD j default)
     rw [getD_of_lt w.grid P.y (blankRow w.cols p) (blankRow w.cols w.pen) hm.inGrid]
-  have hrow : ((Vt.getRow { w with pen := p }) P.y) = w.getRow P.y := by
+  have hrow :
+    ((Vt.getRow
+          { w with
+            pen := p, last := none })
+        P.y) =
+      w.getRow P.y := by
     show
-      ((({ w with pen := p } : Vt)).grid.getD P.y (blankRow ({ w with pen := p } : Vt).cols p)) =
+      ((({ w with
+                pen := p, last := none } :
+              Vt)).grid.getD
+          P.y
+          (blankRow
+            ({ w with
+                  pen := p, last := none } :
+                Vt).cols
+            p)) =
         w.grid.getD P.y (blankRow w.cols w.pen)
     rw [getD_of_lt w.grid P.y (blankRow w.cols p) (blankRow w.cols w.pen) hm.inGrid]
   rw [heq]
@@ -759,7 +789,10 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
   -- the write, whichever branch: the source cell with one more mark
   obtain ⟨hpm, hcur⟩ :
     w.print (safeChar m) =
-        (w.putCell wcol Q.y { g.at wcol with marks := done ++ [safeChar m] }).mendRow wcol Q.y ∧
+        {
+          (w.putCell wcol Q.y { g.at wcol with marks := done ++ [safeChar m] }).mendRow wcol
+            Q.y with
+          last := if isFormatter (safeChar m).toNat then none else w.last } ∧
       (w.print (safeChar m)).cursor = w.cursor :=
     by
     rcases hdisj with ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩
@@ -819,7 +852,7 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
   · rw [g0_print]; exact hm.ascii0
   · rw [g1_print]; exact hm.ascii1
   · show ((w.print (safeChar m)).getRow Q.y).size = (w.print (safeChar m)).cols
-    rw [hpm,
+    rw [hpm, getRow_last,
       show
         ((w.putCell wcol Q.y { g.at wcol with marks := done ++ [safeChar m] }).mendRow wcol
               Q.y).cols =
@@ -832,7 +865,7 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
     rw [hpm, grid_size_mendRow, grid_size_putCell]; exact hgs
   · intro j hj
     show (w.print (safeChar m)).getCell j Q.y = (withMarks g wcol (done ++ [safeChar m])).at j
-    rw [hpm]
+    rw [hpm, getCell_last]
     have hcellsW :
       ∀ i,
         i < kf →
@@ -1276,7 +1309,7 @@ theorem dance_cols {w : Vt} (b : Char) (ms : List Char) (a a' : Nat) (hg : w.pst
   -- after the first CHA
   have e2 :
     (w.feed (utf8 (safeChar b))).feed (csiNum a 0x47) =
-      (w.feed (utf8 (safeChar b))).setCol (a - 1) := by
+      { (w.feed (utf8 (safeChar b))).setCol (a - 1) with last := none } := by
     rw [e1]; exact cha_feed_eq a hg1 hu1 ha1 ha1'
   have hg2 : ((w.feed (utf8 (safeChar b))).feed (csiNum a 0x47)).pstate = .ground := by
     rw [e2, Terminal.Vt.ps_setCol, e1]; exact hg1

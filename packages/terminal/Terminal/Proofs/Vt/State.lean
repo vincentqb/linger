@@ -191,10 +191,10 @@ emulator's own theorems are all false of. -/
 theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell =
+          shiftOut bell last =
         some v) :
     Good v := by
   unfold Vt.ofDecoded at h
@@ -233,9 +233,9 @@ never resumed. -/
 theorem ofDecoded_none_of_cols_zero {rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} :
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} :
     Vt.ofDecoded 0 rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell =
+        shiftOut bell last =
       none := by
   have hno :
     (Vt.decodedOk 0 rows cursor modes.origin top bot sb altGrid saved &&
@@ -356,13 +356,17 @@ theorem csiDispatch_private_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (h
     v.csiDispatch s 0x75 = v := by
   unfold Vt.csiDispatch; rw [ite_eq_left (by simp [CsiState.takes, hi, hp])]
 
-/-- Public ANSI `CSI u` still restores the saved cursor and pen. -/
-theorem csiDispatch_public_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
-    v.csiDispatch s 0x75 = v.restoreCursor := by simp [Vt.csiDispatch, CsiState.takes, hi, hp]
+/-- Public ANSI `CSI u` with no parameter still restores the saved cursor and pen. -/
+theorem csiDispatch_public_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0)
+    (hn : s.params.isEmpty = true) : v.csiDispatch s 0x75 = v.restoreCursor := by
+  simp [Vt.csiDispatch, CsiState.takes, hi, hp, Array.isEmpty_iff.mp hn]
 
-/-- DECSC records the cursor with its wrap-pending flag, the pen and origin mode. -/
+/-- DECSC records the cursor with its wrap-pending flag, the pen, origin mode and the character
+sets. -/
 theorem cursorSaved_eq (v : Vt) :
-    v.cursorSaved = { cur := v.cursor, pen := v.pen, origin := v.modes.origin } := rfl
+    v.cursorSaved =
+      { cur := v.cursor, pen := v.pen, origin := v.modes.origin, g0Line := v.g0Line,
+        g1Line := v.g1Line, shiftOut := v.shiftOut } := rfl
 
 /-- **DECRC restores what DECSC saved**: under origin mode the cursor is inside the region, so
 the clamp moves nothing, and restoring right after saving changes nothing. -/
@@ -394,14 +398,42 @@ theorem set_ground {v : Vt} (h : Good v) : Good { v with pstate := .ground } :=
   { h with
     csiLe := fun _ hp => (nomatch hp), oscLe := fun _ _ hp => (nomatch hp) }
 
+/-- DECSTR keeps every invariant: origin mode goes off, the region becomes the whole screen and
+the saved cursor DEC's home, which every screen holds. -/
+theorem softReset {v : Vt} (h : Good v) : Good v.softReset := by
+  have hr := h.rowsPos
+  have hc := h.colsPos
+  exact
+    { h with
+      savX := hc, savY := hr, topLe := Nat.zero_le _,
+      botLt := by
+        show v.rows - 1 < v.rows; omega,
+      originIn := fun hf => False.elim (Eq.mp Bool.false_eq_true hf),
+      savPendX := fun hf => False.elim (Eq.mp Bool.false_eq_true hf),
+      region := by
+        show 0 < v.rows - 1 ∨ v.rows = 1; omega }
+
 /-- A sequence with an intermediate byte ends: back in ground, with at most a new cursor shape,
-which nothing Good watches. -/
+which nothing Good watches, or DECSTR's soft reset. -/
 theorem csiInterEnd {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
-    Good (v.csiInterEnd s final) :=
-  { h with
-    csiLe := fun _ hp => (nomatch hp), oscLe := fun _ _ hp => (nomatch hp) }
+    Good (v.csiInterEnd s final) := by
+  have hw :
+    Good
+      { v with
+        pstate := .ground,
+        modes := { v.modes with cursorShape := s.shape final v.modes.cursorShape } } :=
+    { h with
+      csiLe := fun _ hp => (nomatch hp), oscLe := fun _ _ hp => (nomatch hp) }
+  unfold Vt.csiInterEnd
+  dsimp only
+  split
+  · exact softReset hw
+  · exact hw
 
 theorem set_tabs {v : Vt} (t : Array Bool) (h : Good v) : Good { v with tabs := t } := { h with }
+
+/-- REP's character is no field Good watches. -/
+theorem set_last {v : Vt} (l : Option Char) (h : Good v) : Good { v with last := l } := { h with }
 
 /-! ## Cursor-writing primitives -/
 
@@ -593,14 +625,14 @@ theorem restoreFrom {v : Vt} (s : Saved) (hx : s.cur.x < v.cols) (hy : s.cur.y <
   unfold Vt.restoreFrom
   cases ho : s.origin
   · exact
-      set_pen s.pen
-        (set_cursor_modes v { v.modes with origin := false } s.cur hx hy (fun hf => by simp at hf)
-          hp h)
+      { set_pen s.pen
+          (set_cursor_modes v { v.modes with origin := false } s.cur hx hy
+            (fun hf => by simp at hf) hp h) with }
   · exact
-      set_pen s.pen
-        (set_cursor_modes v { v.modes with origin := true }
-          { s.cur with y := min (max s.cur.y v.top) v.bot } hx (by dsimp only; omega)
-          (fun _ => by dsimp only; omega) hp h)
+      { set_pen s.pen
+          (set_cursor_modes v { v.modes with origin := true }
+            { s.cur with y := min (max s.cur.y v.top) v.bot } hx (by dsimp only; omega)
+            (fun _ => by dsimp only; omega) hp h) with }
 
 /-- DECRC keeps every invariant. -/
 theorem restoreCursor {v : Vt} (h : Good v) : Good v.restoreCursor :=
@@ -704,67 +736,6 @@ theorem setModes {v : Vt} (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) (h
     Good (v.setModes priv ps on) :=
   setModes_invariant Good priv on ps (fun _ p _ hh => setMode priv p.1 on hh) v h
 
-/-! ## CSI dispatch -/
-
-/-- DECSTBM: a region of two rows or more, then the cursor homed into it. -/
-theorem stbm {v : Vt} (t b : Nat) (htb : t < b) (hb : b < v.rows) (h : Good v) :
-    Good (Vt.moveTo { v with top := t, bot := b } 0 0) := by
-  have := h.colsPos
-  have := h.rowsPos
-  unfold Vt.moveTo
-  refine
-    { h with
-      curX := ?_, curY := ?_, topLe := ?_, botLt := hb, originIn := ?_,
-      pendX := pend_of_false rfl, region := Or.inl htb }
-  · dsimp only; omega
-  · by_cases ho : v.modes.origin <;> simp [ho] <;> omega
-  · dsimp only; omega
-  · intro ho
-    dsimp only at ho ⊢
-    simp only [ho, ↓reduceIte]
-    omega
-
-theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
-    Good (v.csiDispatch s final) := by
-  unfold Vt.csiDispatch Vt.repeatAtMost
-  split
-  · exact h
-  · split
-    all_goals
-      with_reducible
-        first
-        | exact h
-        | exact good_foldl (fun v' i hh => tab hh) _ h
-        | exact good_foldl (fun v' i hh => scrollUp hh) _ h
-        | exact good_foldl (fun v' i hh => scrollDown hh) _ h
-        | exact good_foldl (fun v' i hh => backTab hh) _ h
-        | exact insertChars _ h
-        | exact moveRel _ _ h
-        | exact carriageReturn (moveRel _ _ h)
-        | exact setCol _ h
-        | exact moveTo _ _ h
-        | exact eraseScreen _ h
-        | exact eraseLine _ h
-        | exact insertLines _ h
-        | exact deleteLines _ h
-        | exact deleteChars _ h
-        | exact eraseChars _ h
-        | exact setModes _ _ _ h
-        | exact saveCursor h
-        | exact applySgr _ h
-        | exact restoreCursor h
-        |
-          ( dsimp only
-            split <;>
-              with_reducible
-                first
-                | exact set_tabs _ h
-                | exact h
-                | exact good_foldl (fun v' i hh => scrollDown hh) _ h
-                | ( rename_i hg
-                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
-                    exact stbm _ _ hg.1 hg.2 h))
-
 /-! ## Printing -/
 
 theorem putCell {v : Vt} (x y : Nat) (c : Cell) (h : Good v) : Good (v.putCell x y c) := { h with }
@@ -825,17 +796,94 @@ theorem printMark {v : Vt} (ch : Char) (h : Good v) : Good (v.printMark ch) := b
       | exact mendRow _ _ (putCell _ _ _ h)
 
 theorem print {v : Vt} (ch : Char) (h : Good v) : Good (v.print ch) := by
+  have hm := printMark (v.printChar ch) h
+  have ha :=
+    printAdvance (charWidth (v.printChar ch))
+      (printPut (v.printChar ch) (charWidth (v.printChar ch))
+        (printShift (charWidth (v.printChar ch))
+          (printWideWrap (charWidth (v.printChar ch)) (printWrap h))))
   unfold Vt.print
   dsimp only
   split
-  · exact printMark _ h
-  · exact printAdvance _ (printPut _ _ (printShift _ (printWideWrap _ (printWrap h))))
+  · split
+    · exact set_last _ hm
+    · exact hm
+  · exact set_last _ ha
 
 theorem acceptChar {v : Vt} (n : Nat) (h : Good v) : Good (v.acceptChar n) := by
   unfold Vt.acceptChar
   split
   · exact print _ h
   · exact print _ h
+
+/-! ## CSI dispatch -/
+
+/-- DECSTBM: a region of two rows or more, then the cursor homed into it. -/
+theorem stbm {v : Vt} (t b : Nat) (htb : t < b) (hb : b < v.rows) (h : Good v) :
+    Good (Vt.moveTo { v with top := t, bot := b } 0 0) := by
+  have := h.colsPos
+  have := h.rowsPos
+  unfold Vt.moveTo
+  refine
+    { h with
+      curX := ?_, curY := ?_, topLe := ?_, botLt := hb, originIn := ?_,
+      pendX := pend_of_false rfl, region := Or.inl htb }
+  · dsimp only; omega
+  · by_cases ho : v.modes.origin <;> simp [ho] <;> omega
+  · dsimp only; omega
+  · intro ho
+    dsimp only at ho ⊢
+    simp only [ho, ↓reduceIte]
+    omega
+
+theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
+    Good (v.csiDispatch s final) := by
+  unfold Vt.csiDispatch Vt.repeatAtMost
+  split
+  · exact h
+  · split
+    all_goals
+      with_reducible
+        first
+        | exact h
+        | exact good_foldl (fun v' i hh => tab hh) _ h
+        | exact good_foldl (fun v' i hh => scrollUp hh) _ h
+        | exact good_foldl (fun v' i hh => scrollDown hh) _ h
+        | exact good_foldl (fun v' i hh => backTab hh) _ h
+        | exact insertChars _ h
+        | exact moveRel _ _ h
+        | exact carriageReturn (moveRel _ _ h)
+        | exact setCol _ h
+        | exact moveTo _ _ h
+        | exact eraseScreen _ h
+        | exact eraseLine _ h
+        | exact insertLines _ h
+        | exact deleteLines _ h
+        | exact deleteChars _ h
+        | exact eraseChars _ h
+        | exact setModes _ _ _ h
+        | exact saveCursor h
+        | exact applySgr _ h
+        | exact restoreCursor h
+        |
+          ( split <;>
+              with_reducible
+                first
+                | exact h
+                | exact saveCursor h
+                | exact restoreCursor h
+                | exact good_foldl (fun v' i hh => print _ hh) _ h)
+        |
+          ( dsimp only
+            split <;>
+              with_reducible
+                first
+                | exact set_tabs _ h
+                | exact h
+                | exact good_foldl (fun v' i hh => scrollDown hh) _ h
+                | ( rename_i hg
+                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
+                    exact stbm _ _ hg.1 hg.2 h))
 
 /-! ## Control bytes and parser transitions -/
 
@@ -912,6 +960,44 @@ theorem set_u8 {v : Vt} (n a : Nat) (hn : n ≤ 3) (h : Good v) :
 theorem set_sb {v : Vt} (r : Ring) (hr : r.size ≤ sbCap) (h : Good v) : Good { v with sb := r } :=
   { h with sbLe := hr }
 
+/-- HP's memory lock (`ESC l`) keeps every invariant: the cursor's row becomes the region's top
+only above its bottom margin, so the region keeps two rows or more and holds the cursor. -/
+theorem memLock {v : Vt} (h : Good v) :
+    Good
+      { v with
+        top := if v.cursor.y < v.bot then v.cursor.y else v.top, pstate := .ground } := by
+  have := h.topLe
+  refine
+    { h with
+      topLe := ?_, originIn := ?_, region := ?_, csiLe := fun _ hp => (nomatch hp),
+      oscLe := fun _ _ hp => (nomatch hp) }
+  · dsimp only
+    split <;> omega
+  · intro ho
+    have := h.originIn ho
+    dsimp only
+    split <;> omega
+  · dsimp only
+    split
+    · left
+      omega
+    · exact h.region
+
+/-- HP's memory unlock (`ESC m`) keeps every invariant: the region's top goes back to the
+screen's. -/
+theorem memUnlock {v : Vt} (h : Good v) : Good { v with top := 0, pstate := .ground } := by
+  have := h.topLe
+  refine
+    { h with
+      topLe := Nat.zero_le _, originIn := fun ho => ⟨Nat.zero_le _, (h.originIn ho).2⟩,
+      region := ?_, csiLe := fun _ hp => (nomatch hp), oscLe := fun _ _ hp => (nomatch hp) }
+  dsimp only
+  rcases h.region with hr | hr
+  · left
+    omega
+  · right
+    exact hr
+
 /-! ## Per-parser-state steps -/
 
 theorem stepGround {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepGround b) := by
@@ -962,8 +1048,10 @@ theorem stepEsc {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepEsc b) := by
         exact set_ground (restoreCursor h)
       | -- HTS: tabs + ground
         exact { set_ground h with }
-      | -- RIS: fresh screen, its history carried
-        exact set_sb _ h.sbLe (good_init v.cols v.rows)
+      | -- RIS: a fresh screen, its title and bell kept
+        exact { good_init v.cols v.rows with }
+      | exact memLock h
+      | exact memUnlock h
       | ( repeat' split
           all_goals
             with_reducible
@@ -1026,12 +1114,17 @@ theorem stepStr {v : Vt} (e : Bool) (b : UInt8) (h : Good v) : Good (v.stepStr e
 
 /-! ## A sane screen and the bounds, one byte and a whole stream -/
 
+/-- REP's character, the one field a step settles after its arm, is no field Good watches. -/
+theorem settle {w : Vt} (p : Bool) (h : Good w) : Good (Vt.settle p w) := { h with }
+
 /-- `step` preserves the composite invariant for ANY byte: the cursor
 and every stashed cursor stay in bounds, and no buffer exceeds its cap.
 This is the bounds theorem at the emulator layer. -/
 theorem step {v : Vt} (b : UInt8) (h : Good v) : Good (v.step b) := by
-  unfold Vt.step Vt.abortUtf8
+  unfold Vt.step
   dsimp only
+  apply settle
+  unfold Vt.abortUtf8
   by_cases hc : (v.u8need > 0 && (b < 0x80 || b ≥ 0xC0)) = true
   · rw [ite_eq_left hc]
     have h' := set_u8 0 0 (by omega) h
@@ -1400,7 +1493,8 @@ theorem frame_leaveAlt (v : Vt) (s : Bool) :
       { v with
         grid := (v.leaveAlt s).grid, cursor := (v.leaveAlt s).cursor, pen := (v.leaveAlt s).pen,
         modes := (v.leaveAlt s).modes, altGrid := (v.leaveAlt s).altGrid,
-        top := (v.leaveAlt s).top, bot := (v.leaveAlt s).bot } := by
+        top := (v.leaveAlt s).top, bot := (v.leaveAlt s).bot, g0Line := (v.leaveAlt s).g0Line,
+        g1Line := (v.leaveAlt s).g1Line, shiftOut := (v.leaveAlt s).shiftOut } := by
   unfold Vt.leaveAlt; split <;> rfl
 
 theorem frame_stepEscInter (v : Vt) (i b : UInt8) :
@@ -1531,6 +1625,10 @@ def offScreen (v : Vt) : OffScreen :=
 
 /-! The stages, one `rw` each — the payoff of the frames pass. -/
 
+/-- REP's character is not off the screen's record. -/
+theorem off_set_last (v : Vt) (l : Option Char) : offScreen { v with last := l } = offScreen v :=
+  rfl
+
 theorem off_printWrap (v : Vt) : offScreen v.printWrap = offScreen v := by
   rw [frame_printWrap]; rfl
 
@@ -1555,11 +1653,14 @@ theorem off_print (v : Vt) (ch : Char) : offScreen (v.print ch) = offScreen v :=
   unfold Vt.print
   dsimp only
   split
-  · exact off_printMark _ _
+  · split
+    · exact (off_set_last _ _).trans (off_printMark _ _)
+    · exact off_printMark _ _
   · exact
-      ((((off_printAdvance _ _).trans (off_printPut _ _ _)).trans (off_printShift _ _)).trans
-            (off_printWideWrap _ _)).trans
-        (off_printWrap _)
+      (off_set_last _ _).trans
+        (((((off_printAdvance _ _).trans (off_printPut _ _ _)).trans (off_printShift _ _)).trans
+              (off_printWideWrap _ _)).trans
+          (off_printWrap _))
 
 /-! The corollaries the row induction asks for. Each is a `congrArg`, so a field the
 next layer wants costs one line rather than a proof. -/
@@ -1646,31 +1747,54 @@ theorem ps_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).pstate = v.pstate :=
   unfold Vt.abortUtf8; split <;> rfl
 
 /-! Since `abortUtf8` leaves `pstate` alone, the incoming parser state selects `step`'s
-arm. One equation per state, shared by the VT and render proof layers. -/
+arm, whose result the step settles (`Vt.settle`), which writes REP's character alone. One
+equation per state, shared by the VT and render proof layers. -/
 
 theorem step_of_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) :
-    v.step b = (v.abortUtf8 b).stepGround b := by
+    v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepGround b) := by
   unfold Vt.step; dsimp only; rw [ps_abortUtf8, hg]
 
 theorem step_of_esc {v : Vt} (b : UInt8) (hg : v.pstate = .esc) :
-    v.step b = (v.abortUtf8 b).stepEsc b := by
+    v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepEsc b) := by
   unfold Vt.step; dsimp only; rw [ps_abortUtf8, hg]
 
 theorem step_of_escInter {v : Vt} {i : UInt8} (b : UInt8) (hg : v.pstate = .escInter i) :
-    v.step b = (v.abortUtf8 b).stepEscInter i b := by
+    v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepEscInter i b) := by
   unfold Vt.step; dsimp only; rw [ps_abortUtf8, hg]
 
 theorem step_of_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s) :
-    v.step b = (v.abortUtf8 b).stepCsi s b := by
+    v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepCsi s b) := by
   unfold Vt.step; dsimp only; rw [ps_abortUtf8, hg]
 
 theorem step_of_osc {v : Vt} {acc : Array UInt8} {e : Bool} (b : UInt8)
-    (hg : v.pstate = .osc acc e) : v.step b = (v.abortUtf8 b).stepOsc acc e b := by
+    (hg : v.pstate = .osc acc e) :
+    v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepOsc acc e b) := by
   unfold Vt.step; dsimp only; rw [ps_abortUtf8, hg]
 
 theorem step_of_str {v : Vt} {e : Bool} (b : UInt8) (hg : v.pstate = .str e) :
-    v.step b = (v.abortUtf8 b).stepStr e b := by
+    v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepStr e b) := by
   unfold Vt.step; dsimp only; rw [ps_abortUtf8, hg]
+
+/-! What settling leaves: a byte that prints keeps what its arm left REP, and so does a step that
+ends inside a sequence or a character, or one that found REP's character already cleared; any
+other step clears it. -/
+
+theorem settle_true (w : Vt) : Vt.settle true w = w := by
+  simp [Vt.settle]
+
+theorem settle_of_ps {w : Vt} (p : Bool) (h : w.pstate ≠ .ground) : Vt.settle p w = w := by
+  simp [Vt.settle, h]
+
+theorem settle_of_u8 {w : Vt} (p : Bool) (h : w.u8need ≠ 0) : Vt.settle p w = w := by
+  simp [Vt.settle, h]
+
+theorem settle_of_none {w : Vt} (p : Bool) (h : w.last = none) : Vt.settle p w = w := by
+  unfold Vt.settle
+  rw [h, ite_self, ← h]
+
+theorem settle_false {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
+    Vt.settle false w = { w with last := none } := by
+  simp [Vt.settle, hg, hu]
 
 /-- A rung of the replay's parser half: from `ground`, any byte other than ESC leaves the
 parser in `ground`. (`u8need` may change — a UTF-8 lead byte — which is

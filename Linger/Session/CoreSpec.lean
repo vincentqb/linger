@@ -2377,13 +2377,13 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 5
+def version : Nat := 6
 
 /-- The formats of the handoffs this version reads, the one it writes among them: a newer
 version reads every older format it lists here, and a daemon hands its session only to a
 binary that lists the format it writes. -/
 @[expose]
-def formats : List Nat := [1, 2, 3, 4, 5]
+def formats : List Nat := [1, 2, 3, 4, 5, 6]
 
 /-- The first bytes of a handoff of format `v`. -/
 @[expose]
@@ -2431,7 +2431,8 @@ and a handoff of a format this version does not read loads as nothing; a checkpo
 session can hold reads back with its parser state forgotten; every checkpoint that loads holds a
 terminal the door admits, and saves and loads again exactly; a record of format 3 or 4, the older
 layouts, reads as it meant then: its labels with no starter, and, for format 3 with no description,
-the description a tmux import gives; and a name's end record reads back as its answer
+the description a tmux import gives; a record of format 5, whose layout format 6 extends, reads as
+the record of format 6 does; and a name's end record reads back as its answer
 (`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
@@ -2488,6 +2489,11 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
               some
                 { c with
                   vt := quiesce c.vt, fields := c.fields.filter (·.1 != "started_by") }) ∧
+    (∀ (c : Checkpoint.Ckpt V),
+      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
+        ∀ (old : ByteArray),
+          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 5] ++ (store.save c).data.toList.drop 5 →
+            store.load old = some { c with vt := quiesce c.vt }) ∧
     Record.ReadsBack store.writeRecord store.readRecord afterSave
 
 end Linger.Session

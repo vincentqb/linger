@@ -137,6 +137,34 @@ def markerless {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List 
 def readsAs {V : Type} (seq alt : List UInt8) (feed : V → List UInt8 → V) (v : V)
     (bytes : List UInt8) : V := if bytes = seq then feed v alt else feed v bytes
 
+/-- An emulator whose DECSTR, the soft reset (`CSI ! p`), keeps faint text, as xterm's does where
+DEC STD 070 resets the whole pen. -/
+@[expose]
+def decstrKeepsFaint {V : Type} (feed : V → List UInt8 → V) (getPen : V → Pen) (v : V)
+    (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes .decstr ∧ (getPen v).dim = true then
+    feed v (Seq.bytes .decstr ++ Seq.bytes (.sgr [.faint]))
+  else feed v bytes
+
+/-- The output that designates the character sets `k` holds, G0's and then G1's, and shifts to the
+one `k` selects. -/
+@[expose]
+def charsets (k : Sticky) : List UInt8 :=
+  Seq.bytes (.designate false k.g0) ++ Seq.bytes (.designate true k.g1) ++ Seq.bytes (.shift k.so)
+
+/-- An emulator whose `seq` keeps the character sets as they stood before it, where it should
+restore the ones saved with the cursor or with the main screen: after `seq` it designates and
+shifts back to them (`charsets`). -/
+@[expose]
+def keepsCharsets {V : Type} (seq : List UInt8) (feed : V → List UInt8 → V) (stick : V → Sticky)
+    (v : V) (bytes : List UInt8) : V :=
+  if bytes = seq then feed v (seq ++ charsets (stick v)) else feed v bytes
+
+/-- `f`, then DEL, which drops the character a terminal holds for REP, as a quiesce that forgot it
+would; no screen shows it until REP repeats nothing. -/
+@[expose]
+def repeatless {V : Type} (feed : V → List UInt8 → V) (f : V → V) (v : V) : V := feed (f v) [0x7F]
+
 end Ref
 
 /-! ### Wrong parts of a live terminal's history and shape -/
@@ -353,5 +381,13 @@ def titleProgress {V : Type} (title : V → String)
     progress :=
       if title (feed v s bytes).vt = title v then (feed v s bytes).progress
       else some (some .indeterminate) }
+
+/-- A wrong mediator that releases output ending in REP as it came, so that a client repeats the
+character its own terminal holds, which need not be the one the emulator repeats. -/
+@[expose]
+def unrepeated {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    visible := if bytes.getLast? = some 0x62 then bytes else (feed v s bytes).visible }
 
 end Terminal.Stream

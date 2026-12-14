@@ -521,7 +521,7 @@ code_grep '^[[:space:]]+let [(]out, detach[)] := splitDetach bs detachEnabled$' 
 
 # The checkpoint decoder must not grow its forge back.
 # `Linger/Session/CoreCode/Checkpoint.lean` keeps a PERMANENT `import all Terminal.Vt`: `wVt` reads
-# 17 sealed fields, and dropping the import would force `Vt.ofDecoded` to be public — a
+# 18 sealed fields, and dropping the import would force `Vt.ofDecoded` to be public — a
 # second public door admitting any `Good` state, for every module forever, which is a
 # wider hole than the one it replaces. The trade is that this one file retains the raw
 # constructor, so "the decoder validates instead of forging" is a source-tree property,

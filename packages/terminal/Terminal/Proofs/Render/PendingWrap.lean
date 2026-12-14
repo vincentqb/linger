@@ -86,18 +86,21 @@ theorem cellText_feed_of_cellOk {w : Vt} {c : Cell} (hc : CellOk c) (hg : w.psta
       exact ih _ (fun n hn => hm n (by simp [hn]))
   exact hfold _ _ (fun m hm => (hc.marks m hm).2)
 
-/-- The byte-level form of the complete-state margin repaint. -/
+/-- The byte-level form of the complete-state margin repaint; REP's character is whatever the
+glyph leaves. -/
 theorem cellText_reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false)
     (hpend : w.cursor.pending = false) (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
     (hwidth : (w.getCell w.cursor.x w.cursor.y).width ≠ 0)
     (hmargin : w.cursor.x + charWidth (w.getCell w.cursor.x w.cursor.y).base = w.cols)
     (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0) :
-    w.feed (cellText (w.getCell w.cursor.x w.cursor.y)) =
-      { w with
-        cursor :=
-          { w.cursor with
-            x := w.cols - 1, pending := true } } := by
+    ∃ l : Option Char,
+      w.feed (cellText (w.getCell w.cursor.x w.cursor.y)) =
+        { w with
+          cursor :=
+            { w.cursor with
+              x := w.cols - 1, pending := true },
+          last := l } := by
   rw [cellText_feed_of_cellOk (cellOk_getCell hr _ _) hps hun hua]
   exact reprint_margin w hg hr h0 h1 hwrap hins hpend hp hwidth hmargin
 
@@ -119,18 +122,20 @@ theorem reprintAnsi_feed_eq (w : Vt) (x y row : Nat) (pen : Pen) (hg : Good w) (
         (csiNum2 row (x + 1) 0x48 ++ penSgr (w.getCell x y).pen ++ cellText (w.getCell x y) ++
           penSgr pen) =
       { w with
-        cursor := { x := w.cols - 1, y := y, pending := true }, pen := pen } := by
-  let u : Vt := { w.moveTo x (row - 1) with pen := (w.getCell x y).pen }
+        cursor := { x := w.cols - 1, y := y, pending := true }, pen := pen, last := none } := by
+  let u : Vt :=
+    { w.moveTo x (row - 1) with
+      pen := (w.getCell x y).pen, last := none }
   have hux : u.cursor.x = x := by
     dsimp [u, Vt.moveTo]
     omega
   have huy : u.cursor.y = y := hrow
   have hcell : u.getCell u.cursor.x u.cursor.y = w.getCell x y := by
     rw [hux, huy]
-    rw [getCell_set_pen _ _ x y (by simpa [Vt.moveTo, hr.main.1] using hy)]
-    rfl
-  have hrep :=
-    cellText_reprint_margin u (Good.set_pen _ (Good.moveTo _ _ hg))
+    exact getCell_set_pen (w.moveTo x (row - 1)) _ x y (by simpa [Vt.moveTo, hr.main.1] using hy)
+  have hgu : Good u := Good.set_last none (Good.set_pen (w.getCell x y).pen (Good.moveTo _ _ hg))
+  obtain ⟨l, hrep⟩ :=
+    cellText_reprint_margin u hgu
       (renderable_congr (v := w.moveTo x (row - 1)) (renderable_moveTo hr x (row - 1)) rfl rfl rfl
         rfl)
       h0 h1 hwrap hins rfl (by rw [hcell])
@@ -146,18 +151,20 @@ theorem reprintAnsi_feed_eq (w : Vt) (x y row : Nat) (pen : Pen) (hg : Good w) (
         have := hg.colsLe; omega)
       hps hun]
   simp only [Nat.add_sub_cancel]
-  rw [penSgr_feed (v := w.moveTo x (row - 1)) _ hps hun]
+  rw [penSgr_feed (v := { w.moveTo x (row - 1) with last := none }) _ hps hun]
   change (u.feed (cellText (w.getCell x y))).feed (penSgr pen) = _
   rw [hrep,
     penSgr_feed (v :=
       { u with
         cursor :=
           { u.cursor with
-            x := u.cols - 1, pending := true } })
+            x := u.cols - 1, pending := true },
+        last := l })
       _ hps hun]
   change
     ({ w with
-          cursor := { x := w.cols - 1, y := u.cursor.y, pending := true }, pen := pen } :
+          cursor := { x := w.cols - 1, y := u.cursor.y, pending := true }, pen := pen,
+          last := none } :
         Vt) =
       _
   rw [huy]
@@ -174,7 +181,7 @@ theorem pendingAnsi_feed_eq (w : Vt) (cur : Cursor) (row : Nat) (pen : Pen) (hg 
       if pendingAnsi w.cols w.grid cur row pen = [] then w
       else
         { w with
-          cursor := cur, pen := pen } := by
+          cursor := cur, pen := pen, last := none } := by
   let cells := w.grid.getD cur.y #[]
   let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
   let c := cellFit (cells.at x)
@@ -198,7 +205,7 @@ theorem pendingAnsi_feed_eq (w : Vt) (cur : Cursor) (row : Nat) (pen : Pen) (hg 
         w
       else
         { w with
-          cursor := cur, pen := pen }
+          cursor := cur, pen := pen, last := none }
   by_cases h :
     (cur.pending && cur.y < w.grid.size && cur.x < cells.size && cur.x + 1 == w.cols &&
         charWidth c.base != 0 &&
@@ -252,7 +259,9 @@ theorem pendingAnsi_feed_eq (w : Vt) (cur : Cursor) (row : Nat) (pen : Pen) (hg 
 
 /-- Autowrap can be restored after a repaint without clearing pending wrap. -/
 theorem wrap_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
-    w.feed (modeSet 7 on) = { w with modes := { w.modes with wrap := on } } := by
+    w.feed (modeSet 7 on) =
+      { w with
+        modes := { w.modes with wrap := on }, last := none } := by
   rw [modeSet_feed_eq 7 on (by decide) (by decide) hg hu]
   simp [Vt.setMode, ← hg]
 
@@ -261,21 +270,26 @@ theorem charsetAnsi_feed_eq (v w : Vt) (hs : w.shiftOut = false) (hg : w.pstate 
     (hu : w.u8need = 0) :
     w.feed (charsetAnsi v) =
       { w with
-        g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut } := by
+        g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut, last := none } := by
   have h0 :
     w.feed (if v.g0Line then escCharset 0x28 0x30 else escCharset 0x28 0x42) =
-      { w with g0Line := v.g0Line } := by
+      { w with
+        g0Line := v.g0Line, last := none } := by
     cases v.g0Line <;> simp only [Bool.false_eq_true, ↓reduceIte] <;>
       rw [charset_feed_eq _ _ (Or.inl rfl) (by decide) (by decide) hg hu] <;>
       rfl
   have h1 :
-    (Vt.feed { w with g0Line := v.g0Line })
+    (Vt.feed
+          { w with
+            g0Line := v.g0Line, last := none })
         (if v.g1Line then escCharset 0x29 0x30 else escCharset 0x29 0x42) =
       { w with
-        g0Line := v.g0Line, g1Line := v.g1Line } := by
+        g0Line := v.g0Line, g1Line := v.g1Line, last := none } := by
     cases v.g1Line <;> simp only [Bool.false_eq_true, ↓reduceIte] <;>
-      rw [charset_feed_eq (w := { w with g0Line := v.g0Line }) _ _ (Or.inr rfl) (by decide)
-          (by decide) hg hu] <;>
+      rw [charset_feed_eq (w :=
+          { w with
+            g0Line := v.g0Line, last := none })
+          _ _ (Or.inr rfl) (by decide) (by decide) hg hu] <;>
       rfl
   unfold charsetAnsi
   rw [feed_append, feed_append, h0, h1]
@@ -285,7 +299,7 @@ theorem charsetAnsi_feed_eq (v w : Vt) (hs : w.shiftOut = false) (hg : w.pstate 
   · exact
       shift_feed_eq true (w :=
         { w with
-          g0Line := v.g0Line, g1Line := v.g1Line })
+          g0Line := v.g0Line, g1Line := v.g1Line, last := none })
         hg hu
 
 /-- The active repaint establishes only the modes and charsets it reads. -/
@@ -297,16 +311,21 @@ theorem pending_prepare_feed (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need =
         modes :=
           { w.modes with
             wrap := true, insert := false },
-        g0Line := false, g1Line := false, shiftOut := false } := by
+        g0Line := false, g1Line := false, shiftOut := false, last := none } := by
   simp only [feed_append]
-  have hi := irm_feed_eq (w := { w with modes := { w.modes with wrap := true } }) false hg hu
+  have hi :=
+    irm_feed_eq (w :=
+      { w with
+        modes := { w.modes with wrap := true }, last := none })
+      false hg hu
   simp only [Bool.false_eq_true, ↓reduceIte] at hi
   rw [wrap_feed_eq true hg hu, hi,
     charset_feed_eq (w :=
       { w with
         modes :=
           { w.modes with
-            wrap := true, insert := false } })
+            wrap := true, insert := false },
+        last := none })
       0x28 0x42 (Or.inl rfl) (by decide) (by decide) hg hu]
   simp only [beq_self_eq_true, show ((0x42 : UInt8) == 0x30) = false from rfl, ↓reduceIte]
   rw [charset_feed_eq (w :=
@@ -314,7 +333,7 @@ theorem pending_prepare_feed (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need =
         modes :=
           { w.modes with
             wrap := true, insert := false },
-        g0Line := false })
+        g0Line := false, last := none })
       0x29 0x42 (Or.inr rfl) (by decide) (by decide) hg hu]
   simp only [show ((0x29 : UInt8) == 0x28) = false from rfl,
     show ((0x42 : UInt8) == 0x30) = false from rfl, Bool.false_eq_true, ↓reduceIte]
@@ -324,7 +343,7 @@ theorem pending_prepare_feed (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need =
         modes :=
           { w.modes with
             wrap := true, insert := false },
-        g0Line := false, g1Line := false })
+        g0Line := false, g1Line := false, last := none })
       hg hu
 
 /-- Finishing the active repaint preserves the cursor, including pending wrap. -/
@@ -338,22 +357,27 @@ theorem pending_finish_feed (v w : Vt) (hs : w.shiftOut = false) (hg : w.pstate 
         modes :=
           { w.modes with
             wrap := v.modes.wrap, insert := v.modes.insert },
-        g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut, pen := v.pen } := by
+        g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut, pen := v.pen,
+        last := none } := by
   simp only [feed_append]
   rw [wrap_feed_eq _ hg hu,
-    irm_feed_eq (w := { w with modes := { w.modes with wrap := v.modes.wrap } }) _ hg hu,
+    irm_feed_eq (w :=
+      { w with
+        modes := { w.modes with wrap := v.modes.wrap }, last := none })
+      _ hg hu,
     charsetAnsi_feed_eq v
       { w with
         modes :=
           { w.modes with
-            wrap := v.modes.wrap, insert := v.modes.insert } }
+            wrap := v.modes.wrap, insert := v.modes.insert },
+        last := none }
       hs hg hu,
     penSgr_feed (v :=
       { w with
         modes :=
           { w.modes with
             wrap := v.modes.wrap, insert := v.modes.insert },
-        g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut })
+        g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut, last := none })
       _ hg hu]
 
 /-- CUP and a margin glyph restore the cursor without any grid assumptions. -/
@@ -364,7 +388,9 @@ theorem reprintAnsi_cursor_eq (w : Vt) (c : Cell) (x y row : Nat) (pen : Pen) (h
     (hmargin : x + charWidth c.base = w.cols) (hps : w.pstate = .ground) (hun : w.u8need = 0) :
     (w.feed (csiNum2 row (x + 1) 0x48 ++ penSgr c.pen ++ cellText c ++ penSgr pen)).cursor =
       { x := w.cols - 1, y := y, pending := true } := by
-  let u : Vt := { w.moveTo x (row - 1) with pen := c.pen }
+  let u : Vt :=
+    { w.moveTo x (row - 1) with
+      pen := c.pen, last := none }
   have hux : u.cursor.x = x := by
     dsimp [u, Vt.moveTo]; omega
   have hrep :=
@@ -381,7 +407,7 @@ theorem reprintAnsi_cursor_eq (w : Vt) (c : Cell) (x y row : Nat) (pen : Pen) (h
         have := hg.colsLe; omega)
       hps hun]
   simp only [Nat.add_sub_cancel]
-  rw [penSgr_feed (v := w.moveTo x (row - 1)) _ hps hun]
+  rw [penSgr_feed (v := { w.moveTo x (row - 1) with last := none }) _ hps hun]
   change ((u.feed (cellText c)).feed (penSgr pen)).cursor = _
   have hu := (cellText_ground_need_any_acc u c hps hun).2
   rw [penSgr_feed _ (ends_cellText c u hps) hu]
@@ -472,7 +498,8 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
           modes :=
             { w.modes with
               wrap := v.modes.wrap, insert := v.modes.insert },
-          g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut, pen := v.pen }
+          g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut, pen := v.pen,
+          last := none }
       else w := by
   unfold cursorPendingAnsi
   split
@@ -482,7 +509,7 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
         modes :=
           { w.modes with
             wrap := true, insert := false },
-        g0Line := false, g1Line := false, shiftOut := false }
+        g0Line := false, g1Line := false, shiftOut := false, last := none }
     have hprep :
       w.feed
           (modeSet 7 true ++ csiNum 4 0x6C ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++
@@ -512,7 +539,7 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
           a
         else
           { a with
-            cursor := v.cursor, pen := v.pen } := by
+            cursor := v.cursor, pen := v.pen, last := none } := by
       simpa only [← hcols, ← hgrid] using hp
     refine
       Eq.trans (b :=
@@ -538,7 +565,7 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
     · simp only [hbs, ↓reduceIte]
       rw [pending_finish_feed v
           { a with
-            cursor := v.cursor, pen := v.pen }
+            cursor := v.cursor, pen := v.pen, last := none }
           rfl hps hun]
   · rfl
 
@@ -582,36 +609,64 @@ theorem pending_row_active (v w : Vt) (hg : Good w) (hrows : w.rows = v.rows)
     have := hon.2.2
     omega
 
-/-- DECSC saves the complete cursor, including deferred wrap, the pen and origin mode. -/
+/-- DECSC saves the complete cursor, including deferred wrap, the pen, origin mode and the
+character sets, and, a sequence, clears REP's character. -/
 theorem save_feed_eq (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
-    w.feed (escSeq 0x37) = { w with saved := ⟨w.cursor, w.pen, w.modes.origin⟩ } := by
+    w.feed (escSeq 0x37) =
+      { w with
+        saved := ⟨w.cursor, w.pen, w.modes.origin, w.g0Line, w.g1Line, w.shiftOut⟩,
+        last := none } := by
   rw [show escSeq 0x37 = [0x1B, 0x37] from rfl,
     show w.feed [0x1B, 0x37] = (w.step 0x1B).step 0x37 from by simp [Vt.feed], esc_step_eq hg hu,
     step_of_esc_quiet (v := { w with pstate := .esc }) 0x37 rfl hu]
-  simp [Vt.stepEsc, Vt.saveCursor, Vt.cursorSaved, ← hg]
+  have h :
+    Vt.stepEsc { w with pstate := .esc } 0x37 =
+      { w with saved := ⟨w.cursor, w.pen, w.modes.origin, w.g0Line, w.g1Line, w.shiftOut⟩ } := by
+    simp [Vt.stepEsc, Vt.saveCursor, Vt.cursorSaved, ← hg]
+  rw [h]
+  exact settle_false (by exact hg) (by exact hu)
 
-/-- **A cursor address writes the cursor and nothing else**, whatever its parameters: the walk
-to the final byte moves only the parser state, and `CUP` only the cursor. -/
+/-- A complete CSI sequence of two parameters clears REP's character, whatever the parameters:
+its final byte returns the parser to ground. -/
+theorem csiNum2_last (a b : Nat) (final : UInt8) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) {w : Vt}
+    (hg : w.pstate = .ground) (hu : w.u8need = 0) : (w.feed (csiNum2 a b final)).last = none := by
+  rw [show csiNum2 a b final = [0x1B, 0x5B] ++ (digits a ++ [0x3B] ++ digits b) ++ [final] from by
+      unfold csiNum2 csiB; simp,
+    feed_append, feed_append, keeps_csi_open hg hu]
+  obtain ⟨s', hs', hsi⟩ :=
+    csi_param_run_inter (digits a ++ [0x3B] ++ digits b) (v := { w with pstate := .csi {} }) (s :=
+      {}) rfl hu (paramBytes_digits2 a b)
+  rw [hs', show ∀ u : Vt, u.feed [final] = u.step final from fun _ => rfl,
+    csi_final_step_eq final (v := { w with pstate := .csi s' }) (s := s') rfl hu (hsi.trans rfl) h1
+      h2]
+
+/-- **A cursor address writes the cursor, clears REP's character and does nothing else**, whatever
+its parameters: the walk to the final byte moves only the parser state, and `CUP` only the
+cursor. -/
 theorem cup_frame (a b : Nat) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
-    ∃ c, w.feed (csiNum2 a b 0x48) = { w with cursor := c } := by
+    ∃ c,
+      w.feed (csiNum2 a b 0x48) =
+        { w with
+          cursor := c, last := none } := by
   obtain ⟨hp, -, he⟩ :=
     fixes_csiNum2 (π := fun u : Vt =>
       ({ u with
-          cursor := {}, pstate := .ground } :
+          cursor := {}, pstate := .ground, last := none } :
         Vt))
-      (fun _ _ => rfl) a b 0x48 (by decide) (by decide)
+      (fun _ _ _ => rfl) a b 0x48 (by decide) (by decide)
       (fun u t => by rw [frame_csiDispatch_cup u t]) w hg hu
+  have hl := csiNum2_last a b 0x48 (by decide) (by decide) hg hu
   refine ⟨(w.feed (csiNum2 a b 0x48)).cursor, ?_⟩
-  generalize w.feed (csiNum2 a b 0x48) = w' at hp he ⊢
+  generalize w.feed (csiNum2 a b 0x48) = w' at hp he hl ⊢
   cases w
   cases w'
   simp only [VtRec.mk.injEq] at he hp hg ⊢
   simp_all
 
 /-- **A park changes only the cursor, the pen and origin mode**, which it turns on with the saved
-one, on a receiver whose region is the whole screen, with ASCII charsets, autowrap on and
-replacement mode: the deferred-wrap repaint reprints an existing cell. No bound on the saved
-cursor is needed. -/
+one, and clears REP's character, on a receiver whose region is the whole screen, with ASCII
+charsets, autowrap on and replacement mode: the deferred-wrap repaint reprints an existing cell.
+No bound on the saved cursor is needed. -/
 theorem parkAnsi_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
     (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true)
     (hins : w.modes.insert = false) (htop : w.top = 0) (hbot : w.bot = w.rows - 1)
@@ -620,52 +675,53 @@ theorem parkAnsi_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
       w.feed (parkAnsi w.cols w.grid sv) =
         { w with
           cursor := c, pen := p,
-          modes := if sv.origin then { w.modes with origin := true } else w.modes } := by
+          modes := if sv.origin then { w.modes with origin := true } else w.modes,
+          last := none } := by
   generalize hm : (if sv.origin then { w.modes with origin := true } else w.modes) = M
   -- the origin set: DECOM on homes the cursor into the whole-screen region
-  obtain ⟨c1, hw1⟩ :
-    ∃ c1,
+  obtain ⟨c1, l1, hw1⟩ :
+    ∃ c1 l1,
       w.feed (if sv.origin then modeSet 6 true else []) =
         { w with
-          cursor := c1, modes := M } :=
+          cursor := c1, modes := M, last := l1 } :=
     by
     rw [← hm]
     cases ho : sv.origin
-    · exact ⟨w.cursor, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil]⟩
-    · refine ⟨(Vt.moveTo { w with modes := { w.modes with origin := true } } 0 0).cursor, ?_⟩
+    · exact ⟨w.cursor, w.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil]⟩
+    · refine ⟨(Vt.moveTo { w with modes := { w.modes with origin := true } } 0 0).cursor, none, ?_⟩
       simp only [↓reduceIte]
       rw [modeSet_feed_eq 6 true (by decide) (by decide) hps hun]
       simp [Vt.setMode, Vt.moveTo, ← hps]
   have hw2 :
     w.feed ((if sv.origin then modeSet 6 true else []) ++ penSgr sv.pen) =
       { w with
-        cursor := c1, modes := M, pen := sv.pen } := by
+        cursor := c1, modes := M, pen := sv.pen, last := none } := by
     rw [feed_append, hw1,
       penSgr_feed (v :=
         { w with
-          cursor := c1, modes := M })
+          cursor := c1, modes := M, last := l1 })
         sv.pen hps hun]
   obtain ⟨c3, hw3⟩ :=
     cup_frame (sv.cur.y + 1) (sv.cur.x + 1) (w :=
       { w with
-        cursor := c1, modes := M, pen := sv.pen })
+        cursor := c1, modes := M, pen := sv.pen, last := none })
       hps hun
   have e3 :
     w.feed
         ((if sv.origin then modeSet 6 true else []) ++ penSgr sv.pen ++
           csiNum2 (sv.cur.y + 1) (sv.cur.x + 1) 0x48) =
       { w with
-        cursor := c3, modes := M, pen := sv.pen } := by
+        cursor := c3, modes := M, pen := sv.pen, last := none } := by
     rw [feed_append, hw2, hw3]
   have g3 :
     Good
       { w with
-        cursor := c3, modes := M, pen := sv.pen } :=
+        cursor := c3, modes := M, pen := sv.pen, last := none } :=
     e3 ▸ Good.feed _ hg
   have r3 :
     Renderable
       { w with
-        cursor := c3, modes := M, pen := sv.pen } :=
+        cursor := c3, modes := M, pen := sv.pen, last := none } :=
     e3 ▸ renderable_feed hr _
   have hMwrap : M.wrap = true := by
     rw [← hm]; split <;> exact hwrap
@@ -675,7 +731,7 @@ theorem parkAnsi_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
   have he :=
     pendingAnsi_feed_eq
       { w with
-        cursor := c3, modes := M, pen := sv.pen }
+        cursor := c3, modes := M, pen := sv.pen, last := none }
       sv.cur (sv.cur.y + 1) sv.pen g3 r3 h0 h1 hMwrap hMins
       (fun hy => by
         refine
@@ -709,42 +765,119 @@ theorem mmap_id_hts : MMap id (escSeq 0x48) := by
     step_of_esc_quiet (v := { w with pstate := .esc }) 0x48 rfl hu]
   exact ⟨rfl, hu, rfl⟩
 
-/-- **The DECSC slot's replay changes only the cursor, the pen and the saved slot** on a receiver
-in the paint's state: its park turns origin mode on with the saved one, and the reset after
-`ESC 7` turns it off again. -/
+/-- Bytes that write at most the character sets, the shift state, the saved slot and REP's
+character, from a quiet emulator. -/
+def CsFrame (bs : Bytes) : Prop :=
+  ∀ X : Vt,
+    X.pstate = .ground →
+      X.u8need = 0 →
+      ∃ g0 g1 so sv l,
+        X.feed bs =
+          { X with
+            g0Line := g0, g1Line := g1, shiftOut := so, saved := sv, last := l }
+
+/-- No bytes write nothing. -/
+theorem CsFrame.nil : CsFrame [] := fun X _ _ =>
+  ⟨X.g0Line, X.g1Line, X.shiftOut, X.saved, X.last, rfl⟩
+
+/-- Two such runs make one. -/
+theorem CsFrame.append {a b : Bytes} (ha : CsFrame a) (hb : CsFrame b) : CsFrame (a ++ b) := by
+  intro X hg hu
+  obtain ⟨g0, g1, so, sv, l, hx⟩ := ha X hg hu
+  obtain ⟨g0', g1', so', sv', l', hy⟩ :=
+    hb
+      { X with
+        g0Line := g0, g1Line := g1, shiftOut := so, saved := sv, last := l }
+      hg hu
+  exact ⟨g0', g1', so', sv', l', by rw [feed_append, hx, hy]⟩
+
+/-- Either of two such runs is one. -/
+theorem CsFrame.ite {c : Prop} [Decidable c] {a b : Bytes} (ha : CsFrame a) (hb : CsFrame b) :
+    CsFrame (if c then a else b) := by
+  split
+  · exact ha
+  · exact hb
+
+/-- A designation writes a character set. -/
+theorem csFrame_escCharset (i b : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ b)
+    (hhi : b ≤ 0x7E) : CsFrame (escCharset i b) := by
+  intro X hg hu
+  rw [charset_feed_eq i b hi hlo hhi hg hu]
+  by_cases h : (i == 0x28) = true
+  · rw [ite_eq_left h]
+    exact ⟨_, _, _, _, _, rfl⟩
+  · rw [ite_eq_right h]
+    exact ⟨_, _, _, _, _, rfl⟩
+
+/-- SO writes the shift state. -/
+theorem csFrame_so : CsFrame [0x0E] := fun _ hg hu => ⟨_, _, _, _, _, shift_feed_eq true hg hu⟩
+
+/-- SI writes the shift state. -/
+theorem csFrame_si : CsFrame [0x0F] := fun _ hg hu => ⟨_, _, _, _, _, shift_feed_eq false hg hu⟩
+
+/-- DECSC writes the saved slot. -/
+theorem csFrame_save : CsFrame (escSeq 0x37) := by
+  intro X hg hu
+  exact ⟨_, _, _, _, _, save_feed_eq X hg hu⟩
+
+/-- The save that carries a parked cursor's character sets writes no more than they do. -/
+theorem csFrame_charsetsAround (s : Saved) : CsFrame (charsetsAround s (escSeq 0x37)) := by
+  have hd0 := csFrame_escCharset 0x28 0x30 (Or.inl rfl) (by decide) (by decide)
+  have hd1 := csFrame_escCharset 0x29 0x30 (Or.inr rfl) (by decide) (by decide)
+  have ha0 := csFrame_escCharset 0x28 0x42 (Or.inl rfl) (by decide) (by decide)
+  have ha1 := csFrame_escCharset 0x29 0x42 (Or.inr rfl) (by decide) (by decide)
+  unfold charsetsAround
+  exact
+    CsFrame.ite
+      (((((((CsFrame.ite hd0 CsFrame.nil).append (CsFrame.ite hd1 CsFrame.nil)).append
+                        (CsFrame.ite csFrame_so CsFrame.nil)).append
+                    csFrame_save).append
+                ha0).append
+            ha1).append
+        csFrame_si)
+      csFrame_save
+
+/-- **The DECSC slot's replay changes only the cursor, the pen, the saved slot, the character sets
+and REP's character** on a receiver in the paint's state: its park turns origin mode on with the
+saved one, and the reset after `ESC 7` turns it off again. -/
 theorem savedAnsi_frame (v w : Vt) (hg : Good w) (hr : Renderable w) (hcols : w.cols = v.cols)
     (hgrid : w.grid = v.grid) (h0 : w.g0Line = false) (h1 : w.g1Line = false)
     (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false) (ho : w.modes.origin = false)
     (htop : w.top = 0) (hbot : w.bot = w.rows - 1) (hps : w.pstate = .ground) (hun : w.u8need = 0)
     (hua : w.u8acc = 0) :
-    ∃ c p sv,
+    ∃ c p sv g0 g1 so l,
       w.feed (savedAnsi v) =
         { w with
-          cursor := c, pen := p, saved := sv } := by
+          cursor := c, pen := p, saved := sv, g0Line := g0, g1Line := g1, shiftOut := so,
+          last := l } := by
   obtain ⟨c, p, hpk⟩ := parkAnsi_frame w v.saved hg hr h0 h1 hwrap hins htop hbot hps hun hua
   generalize hM : (if v.saved.origin then { w.modes with origin := true } else w.modes) = M at hpk
-  rw [show savedAnsi v = parkAnsi w.cols w.grid v.saved ++ escSeq 0x37 ++ originOffAnsi v.saved from
-      by
-      rw [hcols, hgrid]; rfl,
-    feed_append, feed_append, hpk,
-    save_feed_eq
+  obtain ⟨g0, g1, so, sv, l, hcs⟩ :=
+    csFrame_charsetsAround v.saved
       { w with
-        cursor := c, pen := p, modes := M }
-      hps hun]
+        cursor := c, pen := p, modes := M, last := none }
+      hps hun
+  rw [show
+      savedAnsi v =
+        parkAnsi w.cols w.grid v.saved ++ charsetsAround v.saved (escSeq 0x37) ++
+          originOffAnsi v.saved
+      from by
+      rw [hcols, hgrid]; rfl,
+    feed_append, feed_append, hpk, hcs]
   have hmeq : ({ w.modes with origin := false } : Modes) = w.modes := by rw [← ho]
   unfold originOffAnsi
   cases hs : v.saved.origin
   · rw [hs] at hM
     simp only [Bool.false_eq_true, ↓reduceIte] at hM ⊢
     subst hM
-    exact ⟨c, p, _, rfl⟩
+    exact ⟨c, p, sv, g0, g1, so, l, rfl⟩
   · rw [hs] at hM
     simp only [↓reduceIte] at hM ⊢
     subst hM
     rw [modeSet_feed_eq 6 false (by decide) (by decide) ?hg ?hu]
     · simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hps]
       rw [hmeq]
-      exact ⟨_, _, _, rfl⟩
+      exact ⟨_, _, _, _, _, _, _, rfl⟩
     · exact hps
     · exact hun
 
@@ -835,7 +968,7 @@ theorem cursorPendingAnsi_cursor_eq (v w : Vt) (hg : Good w) (hcols : w.cols = v
         modes :=
           { w.modes with
             wrap := true, insert := false },
-        g0Line := false, g1Line := false, shiftOut := false }
+        g0Line := false, g1Line := false, shiftOut := false, last := none }
     let bs :=
       pendingAnsi v.cols v.grid v.cursor
         (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen
@@ -970,10 +1103,22 @@ theorem regionAnsi_charsets (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need 
         from by simp [csiNum2, csiB, joinSemi, List.append_assoc],
       feed_append, keeps_csi_open hg hu]
     have h :=
-      (csi_tail_proj (π := fun u : Vt => (u.g0Line, u.g1Line)) (fun _ _ => rfl)
+      (csi_tail_proj (π := fun u : Vt => (u.g0Line, u.g1Line)) (fun _ _ _ => rfl)
           (joinSemi [v.top + 1, v.bot + 1]) 0x72 (paramBytes_joinSemi _) (by decide) (by decide) hf
           (v := { w with pstate := .csi {} }) rfl hu rfl).1
     exact ⟨congrArg Prod.fst h, congrArg Prod.snd h⟩
+
+/-- The ASCII reset after a save leaves the region where it was. -/
+theorem stAscii_top (c : Bool) (s : Sticky) : (stAscii c s).top = s.top := by
+  unfold stAscii; split <;> rfl
+
+/-- The ASCII reset after a save leaves the region where it was. -/
+theorem stAscii_bot (c : Bool) (s : Sticky) : (stAscii c s).bot = s.bot := by
+  unfold stAscii; split <;> rfl
+
+/-- The ASCII reset after a save leaves the screen's height. -/
+theorem stAscii_rows (c : Bool) (s : Sticky) : (stAscii c s).rows = s.rows := by
+  unfold stAscii; split <;> rfl
 
 /-- A region that the source can address is still installed after the metadata
 tail. Invalid decoded regions do not acquire a new fidelity premise. -/
@@ -991,43 +1136,40 @@ theorem pending_tail_region (v u : Vt) (hg : Good u) (hrows : u.rows = v.rows) (
   have htc : v.top + 1 < 65535 := by rcases hreg with h | h <;> omega
   have hbc : v.bot + 1 < 65535 := by rcases hreg with h | h <;> omega
   have hmid := ((smap_id_tabsAnsi v).append (smap_id_titleAnsi v)).append (smap_id_modesAnsi v)
-  have hm :=
-    (((smap_id_savedAnsi v).comp (smap_regionAnsi v htc hbc)).comp hmid).congr (fun _ => rfl)
+  have hm := (((smap_savedAnsi v).comp (smap_regionAnsi v htc hbc)).comp hmid).congr (fun _ => rfl)
   have hs :=
     (hm.comp (smap_charsetAnsi v)).comp ((smap_id_penSgr v.pen).append (smap_id_cursorAnsi v))
   have he := (hs u hp).2
   simp only [List.append_assoc, id_eq] at he
+  generalize hT : stAscii (v.saved.g0Line || v.saved.g1Line || v.saved.shiftOut) (stick u) = T at he
+  have hTt : T.top = u.top := by rw [← hT, stAscii_top, stick_top]
+  have hTb : T.bot = u.bot := by rw [← hT, stAscii_bot, stick_bot]
+  have hTr : T.rows = u.rows := by rw [← hT, stAscii_rows, stick_rows]
   have hfun :
-    (if v.top == 0 && v.bot == v.rows - 1 then id else stStbm v.top v.bot) (stick u) =
-      if v.top == 0 && v.bot == v.rows - 1 then stick u else stStbm v.top v.bot (stick u) := by
+    (if v.top == 0 && v.bot == v.rows - 1 then id else stStbm v.top v.bot) T =
+      if v.top == 0 && v.bot == v.rows - 1 then T else stStbm v.top v.bot T := by
     split <;> rfl
   rw [hfun] at he
   dsimp only
   simp only [List.append_assoc]
   have htop := congrArg Sticky.top he
   have hbot := congrArg Sticky.bot he
-  change
-    _ =
-      (if v.top == 0 && v.bot == v.rows - 1 then stick u
-        else stStbm v.top v.bot (stick u)).top at htop
-  change
-    _ =
-      (if v.top == 0 && v.bot == v.rows - 1 then stick u
-        else stStbm v.top v.bot (stick u)).bot at hbot
+  change _ = (if v.top == 0 && v.bot == v.rows - 1 then T else stStbm v.top v.bot T).top at htop
+  change _ = (if v.top == 0 && v.bot == v.rows - 1 then T else stStbm v.top v.bot T).bot at hbot
   rw [stick_top] at htop
   rw [stick_bot] at hbot
   rw [htop, hbot]
   split
   · rename_i h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
-    exact ⟨ht.trans h.1.symm, hb.trans h.2.symm⟩
+    exact ⟨hTt.trans (ht.trans h.1.symm), hTb.trans (hb.trans h.2.symm)⟩
   · rename_i h
-    have hh : v.top < v.bot ∧ v.bot < u.rows := by
+    have hh : v.top < v.bot ∧ v.bot < T.rows := by
       rcases hreg with heq | hh
       · exact False.elim (h (by simp [heq.1, heq.2]))
       · exact
           ⟨hh.1, by
-            rw [hrows]; exact hh.2⟩
+            rw [hTr, hrows]; exact hh.2⟩
     rw [stStbm_of hh.1 hh.2]
     exact ⟨rfl, rfl⟩
 
@@ -1051,7 +1193,7 @@ theorem pending_tail_frames (v u : Vt) (hg : Good u) (hr : Renderable u) (hcols 
       a.grid = u.grid ∧
       a.sb = u.sb ∧ c.pstate = .ground ∧ c.u8need = 0 ∧ d.grid = c.grid ∧ d.sb = c.sb := by
   intro a c d
-  obtain ⟨c0, p0, s0, hsa⟩ :=
+  obtain ⟨c0, p0, s0, g0, g1, so0, l0, hsa⟩ :=
     savedAnsi_frame v u hg hr hcols hgrid h0 h1 hwrap hins ho ht (hb.trans (by rw [hrows])) hp hn ha
   have ap : a.pstate = .ground := by
     simp only [a, hsa]; exact hp

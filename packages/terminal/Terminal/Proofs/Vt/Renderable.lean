@@ -869,10 +869,12 @@ theorem getCell_mark_off (u : Vt) (x y : Nat) (c : Cell) (x' y' : Nat) (hne : y'
 theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
     (hins : v.modes.insert = false) (hpend : v.cursor.pending = false) :
     v.print ch =
-      ((v.clearPending.putCell v.cursor.x v.cursor.y
-                { base := ch, marks := [], width := 1, pen := v.pen }).mendRow
-            v.cursor.x v.cursor.y).printAdvance
-        1 := by
+      {
+        ((v.clearPending.putCell v.cursor.x v.cursor.y
+                  { base := ch, marks := [], width := 1, pen := v.pen }).mendRow
+              v.cursor.x v.cursor.y).printAdvance
+          1 with
+        last := some (printableChar ch) } := by
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_right (by decide)]
@@ -903,12 +905,14 @@ theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : cha
     (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
     (hfit : v.cursor.x + 1 < v.cols) :
     v.print ch =
-      (((v.clearPending.putCell v.cursor.x v.cursor.y
-                    { base := ch, marks := [], width := 2, pen := v.pen }).putCell
-                (v.cursor.x + 1) v.cursor.y
-                (Cell.shadow { base := ch, marks := [], width := 2, pen := v.pen })).mendRow
-            v.cursor.x v.cursor.y).printAdvance
-        2 := by
+      {
+        (((v.clearPending.putCell v.cursor.x v.cursor.y
+                      { base := ch, marks := [], width := 2, pen := v.pen }).putCell
+                  (v.cursor.x + 1) v.cursor.y
+                  (Cell.shadow { base := ch, marks := [], width := 2, pen := v.pen })).mendRow
+              v.cursor.x v.cursor.y).printAdvance
+          2 with
+        last := some (printableChar ch) } := by
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_right (by decide)]
@@ -961,10 +965,12 @@ theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWi
     (hpend : v.cursor.pending = false) (hnw : (v.getCell (v.cursor.x - 1) v.cursor.y).width ≠ 0)
     (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
     v.print m =
-      (v.putCell (v.cursor.x - 1) v.cursor.y
-            { v.getCell (v.cursor.x - 1) v.cursor.y with
-              marks := (v.getCell (v.cursor.x - 1) v.cursor.y).marks ++ [m] }).mendRow
-        (v.cursor.x - 1) v.cursor.y := by
+      {
+        (v.putCell (v.cursor.x - 1) v.cursor.y
+              { v.getCell (v.cursor.x - 1) v.cursor.y with
+                marks := (v.getCell (v.cursor.x - 1) v.cursor.y).marks ++ [m] }).mendRow
+          (v.cursor.x - 1) v.cursor.y with
+        last := if isFormatter m.toNat then none else v.last } := by
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_left (by decide)]
@@ -976,6 +982,7 @@ theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWi
         simp only [Bool.and_eq_true, beq_iff_eq]
         exact fun h => hnw h.1)]
   rw [ite_eq_right (show ¬((v.getCell (v.cursor.x - 1) v.cursor.y).marks.length ≥ 8) from by omega)]
+  split <;> rfl
 
 /-- The same, for a receiver with **wrap pending**. Not a variation for its own sake:
 the row painter reaches this state on every marked cell in the final column. There the
@@ -987,10 +994,12 @@ theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw 
     (hpend : v.cursor.pending = true) (hnw : (v.getCell v.cursor.x v.cursor.y).width ≠ 0)
     (hcap : (v.getCell v.cursor.x v.cursor.y).marks.length < 8) :
     v.print m =
-      (v.putCell v.cursor.x v.cursor.y
-            { v.getCell v.cursor.x v.cursor.y with
-              marks := (v.getCell v.cursor.x v.cursor.y).marks ++ [m] }).mendRow
-        v.cursor.x v.cursor.y := by
+      {
+        (v.putCell v.cursor.x v.cursor.y
+              { v.getCell v.cursor.x v.cursor.y with
+                marks := (v.getCell v.cursor.x v.cursor.y).marks ++ [m] }).mendRow
+          v.cursor.x v.cursor.y with
+        last := if isFormatter m.toNat then none else v.last } := by
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_left (by decide)]
@@ -1001,6 +1010,7 @@ theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw 
         simp only [Bool.and_eq_true, beq_iff_eq]
         exact fun h => hnw h.1)]
   rw [ite_eq_right (show ¬((v.getCell v.cursor.x v.cursor.y).marks.length ≥ 8) from by omega)]
+  split <;> rfl
 
 /-! ## The emulator only reaches grids a repaint can reproduce
 
@@ -1450,10 +1460,10 @@ the real path, for *arbitrary bytes*. -/
 theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell =
+          shiftOut bell last =
         some v) :
     Renderable v := by
   unfold Vt.ofDecoded at h
@@ -1471,10 +1481,10 @@ because `TabsOk` is not one of `Renderable`'s clauses and the claims that consum
 theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell =
+          shiftOut bell last =
         some v) :
     TabsOk v := by
   unfold Vt.ofDecoded at h
@@ -1505,7 +1515,7 @@ is what "validate, not clamp" means, and establishing `Renderable` from a bad re
 would mean rebuilding the grid, which is `Vt.resize`, which the resume path refuses. -/
 theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell =
+        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last =
       some v.quiesce := by
   unfold Vt.ofDecoded
   rw [ite_eq_left
@@ -1530,9 +1540,9 @@ decoder to be handed the grid. `Linger/Session/Tests/Checkpoint.lean` pins the b
 theorem ofDecoded_none_of_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
     {pen : Pen} {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} (hne : grid.size ≠ rows) :
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} (hne : grid.size ≠ rows) :
     Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell =
+        shiftOut bell last =
       none := by
   have hno :
     (Vt.decodedOk cols rows cursor modes.origin top bot sb altGrid saved &&
@@ -1558,6 +1568,10 @@ theorem renderable_congr {v w : Vt} (h : Renderable v) (hg : w.grid = v.grid) (h
     h.alt g s
       (by
         rw [← ha]; exact hs)
+
+/-- REP's character is no field `Renderable` reads. -/
+theorem renderable_set_last {v : Vt} (h : Renderable v) (l : Option Char) :
+    Renderable { v with last := l } := renderable_congr h rfl rfl rfl rfl
 
 /-! ### Writing cells -/
 
@@ -2003,10 +2017,13 @@ theorem renderable_print {v : Vt} (h : Renderable v) (ch : Char) :
   dsimp only
   split
   · rename_i h0
-    exact renderable_printMark h _ (hpc' v ch) (by simpa using h0)
-  · exact renderable_printAdvance (renderable_printPut
+    have hm := renderable_printMark h _ (hpc' v ch) (by simpa using h0)
+    split
+    · exact renderable_set_last hm _
+    · exact hm
+  · exact renderable_set_last (renderable_printAdvance (renderable_printPut
       (renderable_printShift (renderable_printWideWrap (renderable_printWrap h) _) _) _ _
-        (hpc' v ch) rfl) _
+        (hpc' v ch) rfl) _) _
 
 /-! #### Erase, insert, delete -/
 
@@ -2168,6 +2185,10 @@ theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final
       | exact renderable_eraseChars h _
       | exact renderable_setModes h _ _ _
       | exact renderable_applySgr h _
+      | (split <;> with_reducible first
+          | exact renderable_congr h rfl rfl rfl rfl
+          | exact h
+          | exact renderable_foldl (fun u i hu => renderable_print hu _) _ _ h)
       | (dsimp only
          split <;> with_reducible first
           | exact renderable_congr h rfl rfl rfl rfl
@@ -2239,12 +2260,20 @@ theorem renderable_stepEscInter {v : Vt} (h : Renderable v) (i b : UInt8) :
   repeat' split
   all_goals exact renderable_congr h rfl rfl rfl rfl
 
+/-- A sequence with an intermediate byte, DECSTR's soft reset among them, writes no cell. -/
+theorem renderable_csiInterEnd {v : Vt} (h : Renderable v) (s : CsiState) (final : UInt8) :
+    Renderable (v.csiInterEnd s final) := by
+  unfold Vt.csiInterEnd Vt.softReset
+  dsimp only
+  split <;> exact renderable_congr h rfl rfl rfl rfl
+
 theorem renderable_stepCsi {v : Vt} (h : Renderable v) (s : CsiState) (b : UInt8) :
     Renderable (v.stepCsi s b) := by
   fun_cases Vt.stepCsi v s b
   all_goals with_reducible first
     | exact renderable_congr h rfl rfl rfl rfl
     | exact renderable_csiFinish h _ _
+    | exact renderable_csiInterEnd h _ _
     | exact renderable_ctl h _
 
 theorem renderable_stepOsc {v : Vt} (h : Renderable v) (acc : Array UInt8) (e : Bool)
@@ -2266,8 +2295,10 @@ and the decoder's door this covers every state the daemon can hold
 (`renderable_of_liveReachable`): the emulator never stores a grid the row painter cannot
 express, for any input at all. -/
 theorem renderable_step {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.step b) := by
-  unfold Vt.step Vt.abortUtf8
+  unfold Vt.step
   dsimp only
+  apply renderable_set_last
+  unfold Vt.abortUtf8
   have h' : Renderable (if v.u8need > 0 && (b < 0x80 || b ≥ 0xC0) then
       { v with u8need := 0, u8acc := 0 } else v) := by
     split

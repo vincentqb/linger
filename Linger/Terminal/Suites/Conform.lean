@@ -20,7 +20,18 @@ row of history, it empties the history and leaves the rows and the cursor as the
 three sequences linger does not implement, which do nothing: xterm's XTSMGRAPHICS
 (`CSI ? 1 ; 1 ; 0 S`) and XTHIMOUSE (`CSI 2 ; 1 ; 1 ; 1 ; 2 T`), whose final bytes are SU's and
 SD's, scroll nothing, and a private marker after a sequence's first byte voids the sequence, as
-xterm's parser ignores it: `CSI 1 ? h` sets no mode, nor `CSI > ? 25 l` resets one. -/
+xterm's parser ignores it: `CSI 1 ? h` sets no mode, nor `CSI > ? 25 l` resets one.
+
+Then what the advertised terminal draws, each as the standard that defines it says, or xterm
+where it is silent, against the reference's own bytes: REP (`CSI Pn b`) repeats the character
+before it, at most a screenful of times, and nothing after DEL, a control or a sequence, REP among
+them; DECSTR (`CSI ! p`) resets the pen, the modes it names, the region, the saved cursor and the
+character sets, keeping autowrap on and the cursor where it is; RIS (`ESC c`) erases the history
+and keeps the title; SGR 8 and 28 conceal and reveal, 21 underlines doubly and 24 ends both
+underlines, and `4:0` to `4:5` set the underline's style, no sub-parameter read as a parameter of
+its own; DEC Special Graphics draws xterm's table, `_` as a blank and `0` as itself; `CSI s` and
+`CSI u` with a parameter do nothing; HP's memory lock and unlock (`ESC l`, `ESC m`) set the
+region's top; and DECRC and leaving the alternate screen with 1049 restore the character sets. -/
 
 namespace Linger.Terminal.Suites.Conform
 
@@ -61,8 +72,128 @@ def tmuxCursor : Nat × Nat := (9, 2)
 def rowChars (row : Row) (cols : Nat) : String :=
   String.ofList ((List.range cols).map fun x => (row.getD x default).base)
 
+/-- The base character of a terminal's cell. -/
+def baseAt (v : Vt) (x y : Nat) : Char := ((v.getRow y).getD x default).base
+
+/-- What the advertised terminal draws: REP, DECSTR, RIS, the SGR attributes and underline
+styles, DEC Special Graphics, `CSI s` and `CSI u` with a parameter, HP's memory lock and the
+character sets DECRC and 1049 restore. -/
+def drawn : IO Unit := do
+  let rep := (Vt.init 4 2).feed ([0x61] ++ Seq.bytes (.rep 2))
+  let capped := (Vt.init 2 2).feed ([0x61] ++ Seq.bytes (.rep 65535))
+  expect
+      (rowChars (rep.getRow 0) 4 == "aaa " && rep.cursorPos == (3, 0) &&
+        capped.scrollback.length == 1 &&
+        rowChars (capped.getRow 0) 2 == "aa" &&
+        rowChars (capped.getRow 1) 2 == "a " &&
+        capped.cursorPos == (1, 1))
+      "REP repeats the character before it, as ECMA-48 says, at most a screenful of times: a then CSI 2 b prints aaa, and a then CSI 65535 b on a 2×2 screen prints four more a"
+  let afterDel := (Vt.init 4 2).feed ([0x61, 0x7F] ++ Seq.bytes (.rep 1))
+  let afterLf := (Vt.init 4 2).feed ([0x61, 0x0A] ++ Seq.bytes (.rep 1))
+  let afterSeq := (Vt.init 4 2).feed ([0x61] ++ Seq.bytes .decsc ++ Seq.bytes (.rep 1))
+  let twice := (Vt.init 4 2).feed ([0x61] ++ Seq.bytes (.rep 1) ++ Seq.bytes (.rep 1))
+  expect
+      (rowChars (afterDel.getRow 0) 4 == "a   " && rowChars (afterLf.getRow 1) 4 == "    " &&
+        rowChars (afterSeq.getRow 0) 4 == "a   " &&
+        rowChars (twice.getRow 0) 4 == "aa  ")
+      "REP repeats nothing after DEL, a control or a sequence, REP among them, as in xterm"
+  let set :=
+    [0x61, 0x62] ++ Seq.bytes (.sgr [.bold, .faint]) ++ Seq.bytes (.set .wrap false) ++
+      csi [4] 0x68 ++
+      [0x1B, 0x5B, 0x3F, 0x31, 0x68] ++
+      [0x1B, 0x3D] ++
+      Seq.bytes (.set .cursor false) ++
+      [0x1B, 0x5B, 0x32, 0x20, 0x71] ++
+      Seq.bytes (.decstbm 2 3) ++
+      [0x1B, 0x5B, 0x3F, 0x36, 0x68] ++
+      Seq.bytes (.cup 1 3) ++
+      Seq.bytes .decsc ++
+      Seq.bytes (.designate false true) ++
+      Seq.bytes (.designate true true) ++
+      Seq.bytes (.shift true)
+  let soft := (Vt.init 4 3).feed (set ++ Seq.bytes .decstr)
+  let m := soft.getModes
+  let homed := soft.feed (Seq.bytes .decrc)
+  expect
+      (soft.getPen == {} && m.wrap && !m.origin && !m.insert && m.cursorVisible && !m.appCursor &&
+        !m.appKeypad &&
+        m.cursorShape == 0 &&
+        (stick soft).top == 0 &&
+        (stick soft).bot == 2 &&
+        !(stick soft).g0 &&
+        !(stick soft).g1 &&
+        !(stick soft).so &&
+        soft.cursorPos == (2, 1) &&
+        rowChars (soft.getRow 0) 4 == "ab  " &&
+        homed.cursorPos == (0, 0))
+      "DECSTR resets the pen, the modes, the region, the saved cursor and the character sets, as DEC STD 070 says, keeps autowrap on, as the terminfo entry's am, and leaves the cursor and the screen"
+  let titled :=
+    (Vt.init 4 2).feed (Seq.bytes (.title false "t") ++ [0x61, 0x0D, 0x0A, 0x62, 0x0D, 0x0A, 0x63])
+  let reset := titled.feed (Seq.bytes .ris)
+  expect
+      (titled.scrollback.length == 1 && reset.scrollback.isEmpty && reset.windowTitle == "t" &&
+        rowChars (reset.getRow 0) 4 == "    " &&
+        reset.cursorPos == (0, 0))
+      "RIS erases the history, as xterm's does, and keeps the window title, as xterm's does where ECMA-48 is silent"
+  let pen (bytes : List UInt8) : Pen := ((Vt.init 2 1).feed bytes).getPen
+  let p8 := pen (Seq.bytes (.sgr [.conceal]))
+  let p28 := pen (Seq.bytes (.sgr [.conceal]) ++ Seq.bytes (.sgr [.reveal]))
+  let p21 := pen (Seq.bytes (.sgr [.bold]) ++ Seq.bytes (.sgr [.doubleUnderline]))
+  let p24 :=
+    pen (Seq.bytes (.sgr [.underline, .doubleUnderline]) ++ Seq.bytes (.sgr [.notUnderlined]))
+  expect
+      (p8.conceal && !p28.conceal && p21.doubleUnderline && p21.bold && !p21.underline &&
+        !p24.underline &&
+        !p24.doubleUnderline)
+      "SGR 8 conceals and 28 reveals, SGR 21 underlines doubly and keeps bold, as ECMA-48 says, and SGR 24 ends both underlines"
+  let u2 := pen (Seq.bytes (.underlineStyle 2))
+  let u3 := pen (Seq.bytes (.underlineStyle 3))
+  let u0 := pen (Seq.bytes (.sgr [.underline]) ++ Seq.bytes (.underlineStyle 0))
+  expect
+      (u2.doubleUnderline && !u2.underline && !u2.dim && u3.underline && !u3.doubleUnderline &&
+        !u3.italic &&
+        !u0.underline &&
+        !u0.doubleUnderline)
+      "SGR 4:2 underlines doubly, 4:3 singly and 4:0 not at all, as kitty's underline styles, and no sub-parameter reads as a parameter of its own: 4:2 is not faint, nor 4:3 italic"
+  let graphics := (Vt.init 4 1).feed (Seq.bytes (.designate false true) ++ [0x5F, 0x30, 0x70, 0x7B])
+  expect
+      (baseAt graphics 0 0 == ' ' && baseAt graphics 1 0 == '0' && baseAt graphics 2 0 == '⎻' &&
+        baseAt graphics 3 0 == 'π')
+      "DEC Special Graphics draws xterm's charsets.dat: _ as a blank, 0 as itself, p as scan line 3 and { as pi"
+  let moved :=
+    (Vt.init 4 2).feed
+      (Seq.bytes .decsc ++ [0x61] ++ Seq.bytes (.scosc [1]) ++ [0x62] ++ Seq.bytes (.scorc [1]))
+  let back := moved.feed (Seq.bytes .decrc)
+  expect (moved.cursorPos == (2, 0) && back.cursorPos == (0, 0))
+      "CSI s and CSI u with a parameter save and restore nothing, as in xterm, where SCOSC and SCORC take none"
+  let locked :=
+    (Vt.init 2 3).feed
+      ([0x61, 0x0D, 0x0A] ++ Seq.bytes .memLock ++ [0x62, 0x0D, 0x0A, 0x63, 0x0D, 0x0A, 0x64])
+  let unlocked := locked.feed (Seq.bytes .memUnlock ++ [0x0D, 0x0A, 0x65])
+  expect
+      (rowChars (locked.getRow 0) 2 == "a " && rowChars (locked.getRow 1) 2 == "c " &&
+        rowChars (locked.getRow 2) 2 == "d " &&
+        locked.scrollback.isEmpty &&
+        rowChars (unlocked.getRow 0) 2 == "c " &&
+        unlocked.scrollback.length == 1)
+      "ESC l keeps the rows above the cursor out of scrolling and ESC m lets them scroll again, as HP's memory lock and unlock in xterm"
+  let restored :=
+    (Vt.init 2 1).feed
+      (Seq.bytes (.designate false true) ++ Seq.bytes .decsc ++
+        Seq.bytes (.designate false false) ++
+        Seq.bytes .decrc ++
+        [0x71])
+  let left :=
+    (Vt.init 2 1).feed
+      (Seq.bytes (.set .alt true) ++ Seq.bytes (.designate false true) ++
+        Seq.bytes (.set .alt false) ++
+        [0x71])
+  expect (baseAt restored 0 0 == '─' && baseAt left 0 0 == 'q')
+      "DECRC and leaving the alternate screen with 1049 restore the character sets DECSC and 1049 saved, as DEC and xterm do"
+
 /-- The checks: the emulator against the reference, cell by cell, and against tmux, its ED 3
-against xterm's, and the sequences it does not implement, which do nothing. -/
+against xterm's, the sequences it does not implement, which do nothing, and what the advertised
+terminal draws (`drawn`). -/
 def checks : IO Unit := do
   let bytes := fixture.flatMap Seq.bytes
   let v := (Vt.init 10 6).feed bytes
@@ -118,5 +249,6 @@ def checks : IO Unit := do
         tracked.cursorPos == full.cursorPos &&
         tracked.scrollback.isEmpty)
       "CSI 2 ; 1 ; 1 ; 1 ; 2 T, xterm's XTHIMOUSE, scrolls nothing down and keeps the rows and the cursor"
+  drawn
 
 end Linger.Terminal.Suites.Conform

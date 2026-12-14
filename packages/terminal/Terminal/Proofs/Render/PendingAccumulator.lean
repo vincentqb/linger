@@ -61,6 +61,7 @@ theorem cursor_mark (m : Char) (w : Vt) (h0 : w.g0Line = false) (h1 : w.g1Line =
   rw [safeChar_of_emittable hm.2]
   simp only [Vt.print, printChar_id_of_ascii h0 h1 hm.2.1 hm.2.2, hm.1, beq_self_eq_true, ite_true]
   rw [frame_printMark]
+  split <;> rfl
 
 theorem utf8s_marks_cursor_any_acc (ms : List Char) (w : Vt) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hm : ∀ m ∈ ms, charWidth m = 0 ∧ Emittable m) (hg : w.pstate = .ground)

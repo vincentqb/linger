@@ -138,13 +138,14 @@ example :
 
 /-! ### The format tag
 
-`save` writes `"LNGR"` v5, and `load` reads it, `"LNGR"` v4, v3, v2 and v1 and nothing else.
+`save` writes `"LNGR"` v6, and `load` reads it, `"LNGR"` v5, v4, v3, v2 and v1 and nothing else.
 The theorems are about the *constants*, so these pin the bytes — which is what catches someone
 editing four hex literals to the wrong value, a change no round-trip theorem can see. -/
 
 /-- The bytes themselves, spelled out. -/
 example :
-    (magic == [0x4C, 0x4E, 0x47, 0x52, 5] && magicV4 == [0x4C, 0x4E, 0x47, 0x52, 4] &&
+    (magic == [0x4C, 0x4E, 0x47, 0x52, 6] && magicV5 == [0x4C, 0x4E, 0x47, 0x52, 5] &&
+        magicV4 == [0x4C, 0x4E, 0x47, 0x52, 4] &&
         magicV3 == [0x4C, 0x4E, 0x47, 0x52, 3] &&
         magicV2 == [0x4C, 0x4E, 0x47, 0x52, 2] &&
         legacyMagic == [0x4C, 0x4E, 0x47, 0x52, 1]) =
@@ -158,13 +159,13 @@ example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "", fields := [] }
      let body := (save c).drop 5
      (load ([0x4C, 0x5A, 0x4D, 0x58, 1] ++ body)).isNone      -- "LZMX" v1
-       && (load ([0x4C, 0x4E, 0x47, 0x52, 6] ++ body)).isNone  -- "LNGR" v6
+       && (load ([0x4C, 0x4E, 0x47, 0x52, 7] ++ body)).isNone  -- "LNGR" v7
        && (load ([0x00, 0x00, 0x00, 0x00, 0] ++ body)).isNone) = true := by
   native_decide
 
-/-- Each tag needs its own layout: a version 5 body under a tag older than 3, and the reverse,
+/-- Each tag needs its own layout: a version 6 body under a tag older than 3, and the reverse,
 are refused, since version 2 adds a byte after each saved cursor and version 3 one after the
-modes; the tags of versions 3 and 4 take version 5's layout. -/
+modes; the tags of versions 3 to 5 take version 6's layout. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "", fields := [] }
      (load (legacyMagic ++ (save c).drop 5)).isNone
@@ -173,12 +174,13 @@ example :
        && (load (magic ++ (saveV2 c).drop 5)).isNone
        && (load (saveV1 c)).isSome && (load (saveV2 c)).isSome
        && saveV3 c == magicV3 ++ (save c).drop 5 && (load (saveV3 c)).isSome
-       && saveV4 c == magicV4 ++ (save c).drop 5 && (load (saveV4 c)).isSome) = true := by
+       && saveV4 c == magicV4 ++ (save c).drop 5 && (load (saveV4 c)).isSome
+       && saveV5 c == magicV5 ++ (save c).drop 5 && (load (saveV5 c)).isSome) = true := by
   native_decide
 
 /-! ### The corrupt record
 
-`rVt` hands its seventeen decoded values to
+`rVt` hands its eighteen decoded values to
 `Vt.ofDecoded`, which returns `none` unless they describe a `Good` screen, so a hostile
 file cannot put `cols := 0` — or a cursor off the screen, or an inverted scroll region —
 into the emulator. `Linger/Session/Proofs/Checkpoint.lean`'s `load_good` states it for *any* byte
@@ -405,10 +407,11 @@ swapping two fields that hold the same value, such as two false modes, still pas
 
 Format version 2 adds one byte to version 1: the origin mode after each saved cursor's pen, in
 the DECSC slot and in the stashed main screen. Format version 3 adds one more: the cursor's shape
-after the modes, and format versions 4 and 5 keep that layout under their own tags. The version 1,
-2, 3 and 4 bytes below are what those writers wrote, so they pin that `saveV1`, `saveV2`, `saveV3`
-and `saveV4`, which `load_saveV1_live`, `load_saveV2_live`, `load_saveV3_live` and
-`load_saveV4_live` are about, are those formats. -/
+after the modes, and format versions 4 and 5 keep that layout under their own tags. Format
+version 6 extends it, and writes a terminal that holds none of its additions as version 5 did,
+but the tag. The version 1 to 5 bytes below are what those writers wrote, so they pin that
+`saveV1` to `saveV5`, which `load_saveV1_live` to `load_saveV5_live` are about, are those
+formats. -/
 
 /-- A record with indexed and RGB colours, nondefault modes, a blinking bar cursor, both cursors,
 a title, a line drawing set, a cwd and a label. -/
@@ -424,10 +427,10 @@ def golden : Ckpt Vt.Vt :=
 since neither format saved a shape. -/
 def goldenOwnShape : Ckpt Vt.Vt := { golden with vt.modes.cursorShape := 0 }
 
-/-- Its bytes in format version 5, the shape 5 after the modes. Change them only together with
+/-- Its bytes in format version 6, the shape 5 after the modes. Change them only together with
 the version byte in `magic`. -/
 def goldenBytes : List UInt8 :=
-  [76, 78, 71, 82, 5, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1, 1, 66, 0, 1,
+  [76, 78, 71, 82, 6, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1, 1, 66, 0, 1,
     0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 67, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 32, 0, 1, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 234, 7, 1, 1, 5, 0, 1,
     3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 1, 0, 0, 0, 2, 47, 99, 1, 1,
@@ -438,6 +441,22 @@ example : ((saveBytes golden).toList == goldenBytes) = true := by native_decide
 
 /-- The reader decodes those bytes to the record, with its parser quiesced. -/
 example : ((loadBytes ⟨goldenBytes.toArray⟩).map saveBytes == some (saveBytes golden)) = true := by
+  native_decide
+
+/-- Its bytes in format version 5, as the version 5 writer wrote them. Never change them: they
+are the checkpoints version 5 left on disk. -/
+def goldenV5Bytes : List UInt8 :=
+  [76, 78, 71, 82, 5, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1, 1, 66, 0, 1,
+    0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 67, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 32, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 234, 7, 1, 1, 5, 0, 1,
+    3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 1, 0, 0, 0, 2, 47, 99, 1, 1,
+    107, 1, 118]
+
+/-- `saveV5` writes those bytes, and a version 5 checkpoint loads to the record. -/
+example :
+    (saveV5 golden == goldenV5Bytes &&
+        (loadBytes ⟨goldenV5Bytes.toArray⟩).map saveBytes == some (saveBytes golden)) =
+      true := by
   native_decide
 
 /-- Its bytes in format version 4, as the version 4 writer wrote them. Never change them: they
@@ -456,12 +475,13 @@ example :
       true := by
   native_decide
 
-/-- A record's starter, `started_by`, reads only from a version 5 record: in an earlier one it is
-a label a person set while labels were generic, which reads as no field, beside the others. -/
+/-- A record's starter, `started_by`, reads only from a version 5 or 6 record: in an earlier one it
+is a label a person set while labels were generic, which reads as no field, beside the others. -/
 example :
     (let labelled : Ckpt Vt.Vt := { golden with fields := [("started_by", "x"), ("k", "v")] }
      let read (bytes : List UInt8) := (loadBytes ⟨bytes.toArray⟩).map (·.fields)
      read (save labelled) == some labelled.fields &&
+       read (saveV5 labelled) == some labelled.fields &&
        [saveV1 labelled, saveV2 labelled, saveV3 labelled, saveV4 labelled].all
          (read · == some [("k", "v")])) =
       true := by
@@ -484,10 +504,10 @@ example :
       true := by
   native_decide
 
-/-- A record an import made before a row had a description, in each earlier format: its labels
-read with the description the import gives them, the window's name, after the import's labels.
-A version 5 record without one reads without one, as does an earlier record with one, an empty
-one included, and an earlier record of a session no import made or of a window with no name. -/
+/-- A record an import made before a row had a description, in each earlier format: its labels read
+with the description the import gives them, the window's name, after the import's labels. A record
+of today's format without one reads without one, as does an earlier record with one, an empty one
+included, and an earlier record of a session no import made or of a window with no name. -/
 example :
     (let tmux := [("tmux.session", "s"), ("tmux.window", "1"), ("tmux.window-title", "w")]
      let read (bytes : List UInt8) := (loadBytes ⟨bytes.toArray⟩).map (·.fields)
@@ -543,7 +563,7 @@ def originGolden : Ckpt Vt.Vt :=
 
 /-- Its bytes. -/
 def originBytes : List UInt8 :=
-  [76, 78, 71, 82, 5, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0,
+  [76, 78, 71, 82, 6, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3,
     0, 0, 0, 0, 0, 1, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
@@ -557,6 +577,38 @@ example :
        (saveBytes originGolden).toList == originBytes &&
        (loadBytes ⟨originBytes.toArray⟩).map saved == some (true, some true) &&
        (loadBytes ⟨(saveV1 originGolden).toArray⟩).map saved == some (false, some false)) =
+      true := by
+  native_decide
+
+/-- What format version 6 added: concealed and doubly underlined text, drawn in two cells and kept
+by the pen, a DECSC slot saved with G0 line drawing and Shift Out, both undone since, and `x`,
+the character REP repeats. -/
+def tailGolden : Ckpt Vt.Vt :=
+  { vt := (Vt.init 3 2).feedBytes "\x1b[8;21mA\x1b(0\x0e\x1b7\x0f\x1b(Bx".toUTF8, cwd := "",
+    fields := [] }
+
+/-- Its bytes: each flag version 5 wrote as a byte of 0 or 1 with bit 1 set, and after it what it
+says follows, `2, 3` after each pen's struck-through text, `2, 5` after the slot's origin mode
+and `2, 120` after the bell. -/
+def tailBytes : List UInt8 :=
+  [76, 78, 71, 82, 6, 3, 2, 2, 3, 1, 65, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 120, 0, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 2, 3, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0,
+    0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 2, 5, 0, 0, 0, 0, 2, 120, 0, 0]
+
+/-- The writer produces those bytes and the reader keeps what they hold, and the record in format
+version 1 loads with the slot's character sets ASCII, G0 shifted in, as `load_saveV1_live`
+states. -/
+example :
+    (let held (c : Ckpt Vt.Vt) :=
+       (c.vt.pen.conceal, c.vt.pen.doubleUnderline, c.vt.saved.g0Line, c.vt.saved.g1Line,
+         c.vt.saved.shiftOut, c.vt.last)
+     held tailGolden == (true, true, true, false, true, some 'x') &&
+       !tailGolden.vt.g0Line && !tailGolden.vt.shiftOut &&
+       (saveBytes tailGolden).toList == tailBytes &&
+       (loadBytes ⟨tailBytes.toArray⟩).map held == some (held tailGolden) &&
+       (loadBytes ⟨(saveV1 tailGolden).toArray⟩).map held ==
+         some (true, true, false, false, false, some 'x')) =
       true := by
   native_decide
 

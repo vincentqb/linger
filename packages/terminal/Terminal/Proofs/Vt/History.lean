@@ -10,12 +10,13 @@ import all Terminal.Proofs.Render.Keeps
 
 A terminal's history only gains rows at its end, keeping its newest `sbCap` rows, until output
 asks to erase it. `Grows` is that relation between two states, and every operation of the
-emulator but the erase of `CSI 3 J` moves along it. A scan of the output (`EraseScan`) keeps up
-with the parser: whenever the parser could be completing `CSI 3 J`, the scan has seen a `[` and
-a `3` since, so output in which the scan finds no such `J` (`mayErase`) keeps the history
-(`history_feed`). A resize keeps it too, adding the main screen's rows that leave its top
-(`history_resize`); `CSI 3 J` empties it (`history_erase`) and a reset (`ESC c`) keeps it
-(`history_reset`). -/
+emulator but the erase of `CSI 3 J` and the reset of `ESC c` moves along it. A scan of the
+output (`EraseScan`) keeps up with the parser: whenever the parser could be completing `CSI 3 J`,
+the scan has seen a `[` and a `3` since, and whenever the parser waits after an ESC, so does the
+scan, so output in which the scan finds no such `J` and no such `c` (`mayErase`) keeps the
+history (`history_feed`). A resize keeps it too, adding the main screen's rows that leave its top
+(`history_resize`); `CSI 3 J` empties it (`history_erase`), and so does a reset (`ESC c`), as
+xterm's does (`history_reset`). -/
 
 namespace Terminal.Vt
 
@@ -166,6 +167,10 @@ theorem Grows.trans {u v w : Vt} (h₁ : Grows u v) (h₂ : Grows v w) : Grows u
 /-- Adding one row moves along `Grows`. -/
 theorem Grows.push {v w : Vt} (row : Row) (hsb : w.sb = v.sb.push row) : Grows v w := ⟨[row], hsb⟩
 
+/-- REP's character is no part of the history. -/
+theorem Grows.withLast {v w : Vt} (h : Grows v w) (l : Option Char) :
+    Grows v { w with last := l } := h
+
 /-- What `Grows` says of the history: rows added at its end, of which the newest `sbCap` stay. -/
 theorem Grows.toList {v w : Vt} (h : v.sb.data.size ≤ sbCap) (hg : Grows v w) :
     ∃ added : List Row, w.sb.toList = newest sbCap (v.sb.toList ++ added) := by
@@ -173,6 +178,17 @@ theorem Grows.toList {v w : Vt} (h : v.sb.data.size ≤ sbCap) (hg : Grows v w) 
   exact ⟨added, by rw [he, ring_toList_pushAll v.sb added h]⟩
 
 /-! ## Each operation moves along it -/
+
+/-- A sequence with an intermediate byte keeps the history: DECSTR resets no history. -/
+theorem sb_csiInterEnd (v : Vt) (s : CsiState) (b : UInt8) : (v.csiInterEnd s b).sb = v.sb := by
+  unfold Vt.csiInterEnd Vt.softReset
+  split <;> rfl
+
+/-- A sequence with an intermediate byte ends in ground. -/
+theorem ps_csiInterEnd (v : Vt) (s : CsiState) (b : UInt8) :
+    (v.csiInterEnd s b).pstate = .ground := by
+  unfold Vt.csiInterEnd Vt.softReset
+  split <;> rfl
 
 namespace Grows
 
@@ -297,43 +313,6 @@ theorem moveRelReturn {v : Vt} (h : Good v) (dx dy : Int) :
     Grows v (v.moveRel dx dy).carriageReturn :=
   (moveRel h dx dy).trans (carriageReturn (Good.moveRel dx dy h))
 
-/-- A dispatch keeps the history unless it is an `ED` whose first parameter is 3. -/
-theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
-    (hsafe : final = 0x4A → s.ignore = false → s.arg 0 0 ≠ 3) :
-    Grows v (v.csiDispatch s final) := by
-  unfold Vt.csiDispatch
-  split
-  · exact refl
-  · next hi =>
-      have hi' : s.ignore = false := (CsiState.of_gate hi).1
-      dsimp only
-      split
-      -- `ED`, the eleventh final, is the one dispatch that may erase the history
-      case h_11 => exact eraseScreen h _ (hsafe rfl hi')
-      all_goals
-        repeat' split
-        all_goals
-          with_reducible
-            first
-            | exact insertChars h _
-            | exact moveRel h _ _
-            | exact moveRelReturn h _ _
-            | exact setCol h _
-            | exact moveTo h _ _
-            | exact repeatAtMost h _ _ (fun _ hw => tab hw) (fun _ hw => Good.tab hw)
-            | exact repeatAtMost h _ _ (fun _ hw => backTab hw) (fun _ hw => Good.backTab hw)
-            | exact repeatAtMost h _ _ (fun _ hw => scrollUp hw) (fun _ hw => Good.scrollUp hw)
-            | exact repeatAtMost h _ _ (fun _ hw => scrollDown hw) (fun _ hw => Good.scrollDown hw)
-            | exact eraseLine h _
-            | exact insertLines h _
-            | exact deleteLines h _
-            | exact deleteChars h _
-            | exact eraseChars h _
-            | exact setModes h _ _ _
-            | exact applySgr h _
-            | exact frame h (by rw [frame_moveTo])
-            | exact frame h rfl
-
 theorem putCell {v : Vt} (h : Good v) (x y : Nat) (c : Cell) : Grows v (v.putCell x y c) :=
   frame h (by rw [frame_putCell])
 
@@ -368,19 +347,61 @@ theorem print {v : Vt} (h : Good v) (ch : Char) : Grows v (v.print ch) := by
   unfold Vt.print
   dsimp only
   split
-  · exact printMark h _
+  · split
+    · exact (printMark h _).withLast _
+    · exact printMark h _
   · have h1 := Good.printWrap h
     have h2 := Good.printWideWrap (charWidth (v.printChar ch)) h1
     have h3 := Good.printShift (charWidth (v.printChar ch)) h2
     have h4 := Good.printPut (v.printChar ch) (charWidth (v.printChar ch)) h3
     exact
-      (printWrap h).trans
-        ((printWideWrap h1 _).trans
-          ((printShift h2 _).trans ((printPut h3 _ _).trans (printAdvance h4 _))))
+      Grows.withLast
+        ((printWrap h).trans
+          ((printWideWrap h1 _).trans
+            ((printShift h2 _).trans ((printPut h3 _ _).trans (printAdvance h4 _)))))
+        _
 
 theorem acceptChar {v : Vt} (h : Good v) (n : Nat) : Grows v (v.acceptChar n) := by
   unfold Vt.acceptChar
   split <;> exact print h _
+
+/-- A dispatch keeps the history unless it is an `ED` whose first parameter is 3. -/
+theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
+    (hsafe : final = 0x4A → s.ignore = false → s.arg 0 0 ≠ 3) :
+    Grows v (v.csiDispatch s final) := by
+  unfold Vt.csiDispatch
+  split
+  · exact refl
+  · next hi =>
+      have hi' : s.ignore = false := (CsiState.of_gate hi).1
+      dsimp only
+      split
+      -- `ED`, the eleventh final, is the one dispatch that may erase the history
+      case h_11 => exact eraseScreen h _ (hsafe rfl hi')
+      all_goals
+        repeat' split
+        all_goals
+          with_reducible
+            first
+            | exact insertChars h _
+            | exact moveRel h _ _
+            | exact moveRelReturn h _ _
+            | exact setCol h _
+            | exact moveTo h _ _
+            | exact repeatAtMost h _ _ (fun _ hw => tab hw) (fun _ hw => Good.tab hw)
+            | exact repeatAtMost h _ _ (fun _ hw => backTab hw) (fun _ hw => Good.backTab hw)
+            | exact repeatAtMost h _ _ (fun _ hw => scrollUp hw) (fun _ hw => Good.scrollUp hw)
+            | exact repeatAtMost h _ _ (fun _ hw => scrollDown hw) (fun _ hw => Good.scrollDown hw)
+            | exact eraseLine h _
+            | exact insertLines h _
+            | exact deleteLines h _
+            | exact deleteChars h _
+            | exact eraseChars h _
+            | exact setModes h _ _ _
+            | exact applySgr h _
+            | exact repeatAtMost h _ _ (fun _ hw => print hw _) (fun _ hw => Good.print _ hw)
+            | exact frame h (by rw [frame_moveTo])
+            | exact frame h rfl
 
 theorem ctl {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.ctl b) := by
   unfold Vt.ctl
@@ -500,12 +521,14 @@ theorem stepGround {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepGround b) 
   · exact frame h rfl
   · exact refl
 
-theorem stepEsc {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepEsc b) := by
+/-- After ESC, a byte keeps the history unless it is the `c` of RIS. -/
+theorem stepEsc {v : Vt} (h : Good v) (b : UInt8) (hb : b ≠ 0x63) : Grows v (v.stepEsc b) := by
   unfold Vt.stepEsc
   repeat' split
   all_goals
     with_reducible
       first
+      | exact absurd rfl hb
       | exact (lineFeed h).trans (frame (Good.lineFeed h) rfl)
       |
         exact
@@ -526,6 +549,7 @@ theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8) (hsafe : b = 0x
     with_reducible
       first
       | exact csiFinish h _ _ hsafe
+      | exact .of_eq (sb_csiInterEnd _ _ _)
       | exact ctl h _
       | exact refl
       | exact frame h rfl
@@ -549,9 +573,10 @@ theorem abortUtf8 {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.abortUtf8 b) :=
   · exact refl
 
 /-- **One byte moves along `Grows`** unless it is the `J` of a collector whose first parameter
-may be 3. -/
+may be 3, or the `c` of an `ESC c`. -/
 theorem step {v : Vt} (h : Good v) (b : UInt8)
-    (hsafe : ∀ s, v.pstate = .csi s → b = 0x4A → ¬Dangerous s) : Grows v (v.step b) := by
+    (hsafe : ∀ s, v.pstate = .csi s → b = 0x4A → ¬Dangerous s) (hris : v.pstate = .esc → b ≠ 0x63) :
+    Grows v (v.step b) := by
   have ha : Good (v.abortUtf8 b) := by
     unfold Vt.abortUtf8
     split
@@ -562,7 +587,7 @@ theorem step {v : Vt} (h : Good v) (b : UInt8)
   | ground =>
     rw [step_of_ground b hp]; exact stepGround ha b
   | esc =>
-    rw [step_of_esc b hp]; exact stepEsc ha b
+    rw [step_of_esc b hp]; exact stepEsc ha b (hris hp)
   | escInter i =>
     rw [step_of_escInter b hp]; exact stepEscInter ha i b
   | csi s =>
@@ -577,15 +602,19 @@ end Grows
 /-! ## The scan keeps up with the parser -/
 
 /-- The scan keeps up with the parser `v`: inside a control sequence, the scan is inside one too,
-and has seen a `3` whenever the sequence's first parameter may be 3. -/
+and has seen a `3` whenever the sequence's first parameter may be 3; after an ESC, the scan is
+after one too. -/
 def Tracks (scan : EraseScan) (v : Vt) : Prop :=
-  ∀ s, v.pstate = .csi s → ∃ three, scan = .inside three ∧ (Grows.Dangerous s → three = true)
+  (∀ s, v.pstate = .csi s → ∃ three, scan = .inside three ∧ (Grows.Dangerous s → three = true)) ∧
+    (v.pstate = .esc → scan = .escape)
 
 /-- Between sequences the parser collects nothing, so any scan keeps up with it. -/
 theorem tracks_ground {v : Vt} (hg : v.pstate = .ground) (scan : EraseScan) : Tracks scan v := by
-  intro s hs
-  rw [hg] at hs
-  cases hs
+  refine ⟨fun s hs => ?_, fun hs => ?_⟩
+  · rw [hg] at hs
+    cases hs
+  · rw [hg] at hs
+    cases hs
 
 theorem stepGround_ne_csi {v : Vt} (hg : v.pstate = .ground) (b : UInt8) (s : CsiState) :
     (v.stepGround b).pstate ≠ .csi s := by
@@ -609,6 +638,95 @@ theorem csi_of_stepEsc {v : Vt} (hp : v.pstate = .esc) {b : UInt8} {s : CsiState
         · simp at h
         · split at h <;> simp [hp] at h)
     | (simp [hp, Vt.init] at h; done)
+
+/-- After ESC the parser waits for the final byte on ESC, a control, DEL or a byte from 0x80. -/
+theorem esc_of_stepEsc {v : Vt} {b : UInt8} (h : (v.stepEsc b).pstate = .esc) :
+    b = 0x1B ∨ b < 0x20 ∨ b = 0x7F ∨ 0x80 ≤ b := by
+  unfold Vt.stepEsc at h
+  split at h
+  all_goals
+    first
+    | (simp [Vt.init] at h; done)
+    | decide
+    | ( split at h
+        · simp at h
+        · split at h
+          · simp at h
+          · rename_i h1 h2
+            simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, UInt8.le_iff_toNat_le,
+              UInt8.lt_iff_toNat_lt, UInt8.reduceToNat, ← UInt8.toNat_inj, not_and, Nat.not_le] at *
+            omega)
+
+/-- After an intermediate byte only ESC returns the parser to after an ESC. -/
+theorem esc_of_stepEscInter {v : Vt} {i b : UInt8} (h : (v.stepEscInter i b).pstate = .esc) :
+    b = 0x1B := by
+  unfold Vt.stepEscInter at h
+  repeat' split at h
+  all_goals
+    first
+    | (simp at h; done)
+    | (rename_i hb; simpa using hb)
+
+/-- Inside a control sequence only ESC leaves the parser after an ESC. -/
+theorem esc_of_stepCsi {v : Vt} {s : CsiState} (hp : v.pstate = .csi s) {b : UInt8}
+    (h : (v.stepCsi s b).pstate = .esc) : b = 0x1B := by
+  unfold Vt.stepCsi at h
+  repeat' split at h
+  all_goals
+    first
+    | (simp at h; done)
+    | (rw [ps_csiInterEnd] at h; simp at h; done)
+    | (simp [Vt.csiFinish] at h; done)
+    | (rw [hp] at h; simp at h; done)
+    | (rw [ps_ctl, hp] at h; simp at h; done)
+    | (rename_i hb; simpa using hb)
+
+theorem stepOsc_ne_esc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
+    (v.stepOsc acc e b).pstate ≠ .esc := by
+  unfold Vt.stepOsc
+  repeat' split
+  all_goals
+    first
+    | (rw [Render.ps_oscFinish]; simp)
+    | simp
+
+theorem stepStr_ne_esc (v : Vt) (e : Bool) (b : UInt8) : (v.stepStr e b).pstate ≠ .esc := by
+  unfold Vt.stepStr
+  repeat' split
+  all_goals simp
+
+/-- After a byte the parser waits after an ESC only on that ESC, or on a control, DEL or a byte
+from 0x80 after one. -/
+theorem esc_of_step {v : Vt} {b : UInt8} (h : (v.step b).pstate = .esc) :
+    b = 0x1B ∨ (v.pstate = .esc ∧ (b < 0x20 ∨ b = 0x7F ∨ 0x80 ≤ b)) := by
+  by_cases hb : b = 0x1B
+  · exact .inl hb
+  right
+  have hab : ∀ p, v.pstate = p → (v.abortUtf8 b).pstate = p := fun p hp => by rw [ps_abortUtf8, hp]
+  cases hp : v.pstate with
+  | ground =>
+    rw [step_of_ground b hp] at h
+    have h' : ((v.abortUtf8 b).stepGround b).pstate = .esc := h
+    rw [ps_stepGround _ b hb, hab _ hp] at h'
+    cases h'
+  | esc =>
+    rw [step_of_esc b hp] at h
+    have h' : ((v.abortUtf8 b).stepEsc b).pstate = .esc := h
+    rcases esc_of_stepEsc h' with h1 | h1
+    · exact absurd h1 hb
+    · exact ⟨rfl, h1⟩
+  | escInter i =>
+    rw [step_of_escInter b hp] at h
+    exact absurd (esc_of_stepEscInter h) hb
+  | csi s =>
+    rw [step_of_csi b hp] at h
+    exact absurd (esc_of_stepCsi (hab _ hp) h) hb
+  | osc acc e =>
+    rw [step_of_osc b hp] at h
+    exact absurd h (stepOsc_ne_esc _ acc e b)
+  | str e =>
+    rw [step_of_str b hp] at h
+    exact absurd h (stepStr_ne_esc _ e b)
 
 theorem stepEscInter_ne_csi (v : Vt) (i b : UInt8) (s : CsiState) :
     (v.stepEscInter i b).pstate ≠ .csi s := by
@@ -638,18 +756,20 @@ theorem u8_le {a b : UInt8} : a ≤ b ↔ a.toNat ≤ b.toNat := UInt8.le_iff_to
 than `[`, and a first parameter of 3 appears only on the byte `3`. -/
 theorem csi_of_stepCsi {v : Vt} {s s' : CsiState} (hp : v.pstate = .csi s) {b : UInt8}
     (h : (v.stepCsi s b).pstate = .csi s') :
-    (b < 0x40 ∨ b = 0x7F) ∧ b ≠ 0x5B ∧ (Grows.Dangerous s' → Grows.Dangerous s ∨ b = 0x33) := by
-  have low : b.toNat < 0x40 → b < 0x40 ∧ b ≠ 0x5B := fun hb =>
+    (b < 0x40 ∨ b = 0x7F) ∧
+      b ≠ 0x5B ∧ b ≠ 0x1B ∧ (Grows.Dangerous s' → Grows.Dangerous s ∨ b = 0x33) := by
+  have low : b.toNat < 0x40 → 0x20 ≤ b.toNat → b < 0x40 ∧ b ≠ 0x5B ∧ b ≠ 0x1B := fun hb h20 =>
     ⟨UInt8.lt_iff_toNat_lt.mpr (by simpa using hb), by
-      rintro rfl; simp at hb⟩
+      rintro rfl; simp at hb, by
+      rintro rfl; simp at h20⟩
   unfold Vt.stepCsi at h
   split at h
   · rename_i hd
     simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, u8_le, UInt8.reduceToNat] at hd
     have hs := PState.csi.inj h
     subst hs
-    obtain ⟨hlt, hne⟩ := low (by omega)
-    refine ⟨Or.inl hlt, hne, fun hd' => ?_⟩
+    obtain ⟨hlt, hne, hne'⟩ := low (by omega) (by omega)
+    refine ⟨Or.inl hlt, hne, hne', fun hd' => ?_⟩
     unfold Grows.Dangerous at hd' ⊢
     rcases hd' with hd' | hd'
     · exact Or.inl (Or.inl hd')
@@ -664,31 +784,34 @@ theorem csi_of_stepCsi {v : Vt} {s s' : CsiState} (hp : v.pstate = .csi s) {b : 
     subst hs
     simp only [beq_iff_eq] at hsemi
     subst hsemi
-    exact ⟨Or.inl (by decide), by decide, fun hd => Or.inl (Grows.dangerous_csiPush false hd)⟩
+    exact
+      ⟨Or.inl (by decide), by decide, by decide, fun hd =>
+        Or.inl (Grows.dangerous_csiPush false hd)⟩
   split at h
   · rename_i hcolon
     have hs := PState.csi.inj h
     subst hs
     simp only [beq_iff_eq] at hcolon
     subst hcolon
-    exact ⟨Or.inl (by decide), by decide, fun hd => Or.inl (Grows.dangerous_csiPush true hd)⟩
+    exact
+      ⟨Or.inl (by decide), by decide, by decide, fun hd => Or.inl (Grows.dangerous_csiPush true hd)⟩
   split at h
   · rename_i hpriv
     have hs := PState.csi.inj h
     subst hs
     simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, u8_le, UInt8.reduceToNat] at hpriv
-    obtain ⟨hlt, hne⟩ := low (by omega)
-    exact ⟨Or.inl hlt, hne, fun hd => Or.inl (Grows.dangerous_mark hd)⟩
+    obtain ⟨hlt, hne, hne'⟩ := low (by omega) (by omega)
+    exact ⟨Or.inl hlt, hne, hne', fun hd => Or.inl (Grows.dangerous_mark hd)⟩
   split at h
   · rename_i hinter
     have hs := PState.csi.inj h
     subst hs
     simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, u8_le, UInt8.reduceToNat] at hinter
-    obtain ⟨hlt, hne⟩ := low (by omega)
-    exact ⟨Or.inl hlt, hne, fun hd => Or.inl hd⟩
+    obtain ⟨hlt, hne, hne'⟩ := low (by omega) (by omega)
+    exact ⟨Or.inl hlt, hne, hne', fun hd => Or.inl hd⟩
   split at h
   · split at h
-    · simp [Vt.csiInterEnd] at h
+    · rw [ps_csiInterEnd] at h; simp at h
     · simp [Vt.csiFinish] at h
   split at h
   · simp at h
@@ -700,23 +823,37 @@ theorem csi_of_stepCsi {v : Vt} {s s' : CsiState} (hp : v.pstate = .csi s) {b : 
     simp only [beq_iff_eq] at hdel
     exact
       ⟨Or.inr hdel, by
+        rw [hdel]; decide, by
         rw [hdel]; decide, fun hd => Or.inl hd⟩
   split at h
-  · rename_i hc0
+  · rename_i hesc _ hc0
     rw [ps_ctl, hp] at h
     have hs := PState.csi.inj h
     subst hs
-    obtain ⟨hlt, hne⟩ :=
-      low
-        (by
-          rw [UInt8.lt_iff_toNat_lt] at hc0; simp at hc0; omega)
-    exact ⟨Or.inl hlt, hne, fun hd => Or.inl hd⟩
+    have hc0' : b.toNat < 0x20 := by
+      rw [UInt8.lt_iff_toNat_lt] at hc0; simpa using hc0
+    exact
+      ⟨Or.inl
+          (UInt8.lt_iff_toNat_lt.mpr
+            (by
+              simp; omega)),
+        by
+        rintro rfl; simp at hc0', by simpa using hesc, fun hd => Or.inl hd⟩
   · simp at h
 
 /-- **The scan keeps up with the parser** across one byte. -/
 theorem tracks_step {v : Vt} {scan : EraseScan} (ht : Tracks scan v) (b : UInt8) :
     Tracks (scan.next b) (v.step b) := by
-  intro s' hs'
+  refine ⟨fun s' hs' => ?_, fun hs' => ?_⟩
+  rotate_left
+  · by_cases hb : b = 0x1B
+    · rw [EraseScan.next.eq_def, ite_eq_left hb]
+    rcases esc_of_step hs' with hb' | ⟨hp, hlow⟩
+    · exact absurd hb' hb
+    have hb' : b ≠ 0x5B := by
+      rintro rfl; simp at hlow
+    rw [EraseScan.next.eq_def, ite_eq_right hb, ite_eq_right hb', ht.2 hp]
+    exact ite_eq_left hlow
   have hab : ∀ p, v.pstate = p → (v.abortUtf8 b).pstate = p := fun p hp => by rw [ps_abortUtf8, hp]
   cases hp : v.pstate with
   | ground =>
@@ -732,11 +869,11 @@ theorem tracks_step {v : Vt} {scan : EraseScan} (ht : Tracks scan v) (b : UInt8)
     exact absurd hs' (stepEscInter_ne_csi _ i b s')
   | csi s =>
     rw [step_of_csi b hp] at hs'
-    obtain ⟨hlow, hne, hd⟩ := csi_of_stepCsi (hab _ hp) hs'
-    obtain ⟨three, hscan, hthree⟩ := ht s hp
+    obtain ⟨hlow, hne, hesc, hd⟩ := csi_of_stepCsi (hab _ hp) hs'
+    obtain ⟨three, hscan, hthree⟩ := ht.1 s hp
     refine ⟨three || b == 0x33, ?_, fun hd' => ?_⟩
     · rw [hscan]
-      simp [EraseScan.next, hne, hlow]
+      simp [EraseScan.next, hne, hlow, hesc]
     · rcases hd hd' with hd | h3
       · simp [hthree hd]
       · simp [h3]
@@ -755,19 +892,21 @@ theorem feed_grows {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
   | cons b bs
     ih =>
     simp only [EraseScan.finds, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hb
-    obtain ⟨hnot, hrest⟩ := hb
+    obtain ⟨⟨hnot, hnot'⟩, hrest⟩ := hb
     rw [feed_cons]
     refine
-      (Grows.step h b fun s hs hJ hd => hnot ?_).trans (ih (Good.step b h) (tracks_step ht b) hrest)
-    obtain ⟨three, hscan, hthree⟩ := ht s hs
+      (Grows.step h b (fun s hs hJ hd => hnot ?_) fun he hc => hnot' ⟨ht.2 he, hc⟩).trans
+        (ih (Good.step b h) (tracks_step ht b) hrest)
+    obtain ⟨three, hscan, hthree⟩ := ht.1 s hs
     exact ⟨by rw [hscan, hthree hd], hJ⟩
 
 /-! ## What a terminal's history does -/
 
 /-- **Output only adds to history, unless it may ask to erase it.** Output fed between control
 sequences and characters, in which no `J` follows a `[` and bytes below `@` or DEL among which a
-`3`, keeps the history of a terminal the emulator can reach: its history is then the newest
-`sbCap` rows of the old one followed by rows added at its end. -/
+`3`, and no `c` follows an ESC and controls, DEL or bytes from 0x80, keeps the history of a
+terminal the emulator can reach: its history is then the newest `sbCap` rows of the old one
+followed by rows added at its end. -/
 theorem history_feed {v : Vt} (h : Good v) (hb : v.atBoundary = true) (bytes : List UInt8)
     (he : mayErase bytes = false) :
     ∃ added : List Row, (v.feed bytes).scrollback = newest sbCap (v.scrollback ++ added) :=
@@ -799,10 +938,10 @@ theorem history_resize {v : Vt} (h : Good v) (hr : Renderable v) (cols rows : Na
       Vt.getRow]
     simp [Array.getD, show i < v.grid.size by omega]
 
-/-- **A reset keeps history**: `ESC c` between control sequences and characters leaves the
-history as it was. -/
+/-- **A reset erases history**: `ESC c` between control sequences and characters leaves none, as
+xterm's reset does. -/
 theorem history_reset {v : Vt} (hb : v.atBoundary = true) :
-    (v.feed [0x1B, 0x63]).scrollback = v.scrollback := by
+    (v.feed [0x1B, 0x63]).scrollback = [] := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).mp hb
   rw [show v.feed [(0x1B : UInt8), 0x63] = (v.step 0x1B).step 0x63 from rfl,
     Render.esc_step_eq hg hu, step_of_esc (v := { v with pstate := .esc }) 0x63 rfl,

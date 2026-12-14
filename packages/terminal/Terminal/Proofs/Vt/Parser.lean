@@ -149,6 +149,7 @@ theorem un_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
       | exact un_foldl _ (fun w _ => un_scrollUp w) _ _
       | exact un_foldl _ (fun w _ => un_scrollDown w) _ _
       | exact un_foldl _ (fun w _ => un_backTab w) _ _
+      | exact un_foldl _ (fun w _ => un_print w _) _ _
 
 theorem un_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiFinish s final).u8need = v.u8need := by
@@ -157,7 +158,8 @@ theorem un_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
   split <;> exact un_csiDispatch _ _ _
 
 theorem un_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
-    (v.csiInterEnd s final).u8need = v.u8need := rfl
+    (v.csiInterEnd s final).u8need = v.u8need := by
+  unfold Vt.csiInterEnd Vt.softReset; dsimp only; split <;> rfl
 
 theorem un_stepCsi (v : Vt) (s : CsiState) (b : UInt8) : (v.stepCsi s b).u8need = v.u8need := by
   unfold Vt.stepCsi
@@ -323,6 +325,7 @@ theorem ua_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
       | exact ua_foldl _ (fun w _ => ua_scrollUp w) _ _
       | exact ua_foldl _ (fun w _ => ua_scrollDown w) _ _
       | exact ua_foldl _ (fun w _ => ua_backTab w) _ _
+      | exact ua_foldl _ (fun w _ => ua_print w _) _ _
 
 theorem ua_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiFinish s final).u8acc = v.u8acc := by
@@ -331,7 +334,8 @@ theorem ua_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
   split <;> exact ua_csiDispatch _ _ _
 
 theorem ua_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
-    (v.csiInterEnd s final).u8acc = v.u8acc := rfl
+    (v.csiInterEnd s final).u8acc = v.u8acc := by
+  unfold Vt.csiInterEnd Vt.softReset; dsimp only; split <;> rfl
 
 theorem ua_stepCsi (v : Vt) (s : CsiState) (b : UInt8) : (v.stepCsi s b).u8acc = v.u8acc := by
   unfold Vt.stepCsi
@@ -624,6 +628,7 @@ theorem dims_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
         dims_eraseChars, dims_setModes, dims_applySgr]
   all_goals
     first
+    | with_reducible exact dims_foldl _ (fun w _ => dims_print w _) _ _
     | rfl
     | exact dims_foldl _ (fun w _ => dims_tab w) _ _
     | exact dims_foldl _ (fun w _ => dims_scrollUp w) _ _
@@ -637,7 +642,8 @@ theorem dims_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
   split <;> exact dims_csiDispatch _ _ _
 
 theorem dims_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
-    dims (v.csiInterEnd s final) = dims v := rfl
+    dims (v.csiInterEnd s final) = dims v := by
+  unfold Vt.csiInterEnd Vt.softReset; dsimp only; split <;> rfl
 
 theorem dims_stepCsi (v : Vt) (s : CsiState) (b : UInt8) : dims (v.stepCsi s b) = dims v := by
   unfold Vt.stepCsi
@@ -667,6 +673,8 @@ theorem dims_stepStr (v : Vt) (e : Bool) (b : UInt8) : dims (v.stepStr e b) = di
 
 theorem dims_abortUtf8 (v : Vt) (b : UInt8) : dims (v.abortUtf8 b) = dims v := by
   unfold Vt.abortUtf8; split <;> rfl
+
+theorem dims_settle (p : Bool) (w : Vt) : dims (Vt.settle p w) = dims w := rfl
 
 /-- `RIS` rebuilds the state through `Vt.init`, which re-clamps the
 dimensions — the identity exactly when they are already in range, which
@@ -701,6 +709,7 @@ theorem dims_step {v : Vt} (b : UInt8) (h : Good v) : dims (v.step b) = dims v :
   have hd : dims (v.abortUtf8 b) = dims v := dims_abortUtf8 v b
   unfold Vt.step
   dsimp only
+  rw [dims_settle]
   split
   all_goals
     try simp only [dims_stepGround, dims_stepEscInter, dims_stepCsi, dims_stepOsc, dims_stepStr]
@@ -743,6 +752,7 @@ theorem dims_step_ne_ris {v : Vt} (b : UInt8) (h : b ≠ 0x63) : dims (v.step b)
   have hd : dims (v.abortUtf8 b) = dims v := dims_abortUtf8 v b
   unfold Vt.step
   dsimp only
+  rw [dims_settle]
   split
   all_goals
     try simp only [dims_stepGround, dims_stepEscInter, dims_stepCsi, dims_stepOsc, dims_stepStr]
@@ -920,6 +930,8 @@ theorem tsz_stepStr (v : Vt) (e : Bool) (b : UInt8) : tsz (v.stepStr e b) = tsz 
 theorem tsz_abortUtf8 (v : Vt) (b : UInt8) : tsz (v.abortUtf8 b) = tsz v := by
   unfold Vt.abortUtf8; split <;> rfl
 
+theorem tsz_settle (p : Bool) (w : Vt) : tsz (Vt.settle p w) = tsz w := rfl
+
 theorem tsz_stepGround (v : Vt) (b : UInt8) : tsz (v.stepGround b) = tsz v := by
   fun_cases Vt.stepGround v b
   all_goals try simp only [tsz_ctl, tsz_acceptChar]
@@ -943,6 +955,7 @@ theorem tsz_csiDispatch_ne_tbc {v : Vt} (s : CsiState) (final : UInt8) (h : fina
         tsz_eraseChars, tsz_setModes, tsz_applySgr]
   all_goals
     first
+    | with_reducible exact tsz_foldl _ (fun w _ => tsz_print w _) _ _
     | rfl
     | exact tsz_foldl _ (fun w _ => tsz_tab w) _ _
     | exact tsz_foldl _ (fun w _ => tsz_scrollUp w) _ _
@@ -984,12 +997,17 @@ theorem tabsOk_csiFinish {v : Vt} (s : CsiState) (final : UInt8) (h : TabsOk v) 
   dsimp only
   split <;> exact tabsOk_csiDispatch _ _ h
 
+theorem tsz_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
+    tsz (v.csiInterEnd s final) = tsz v := by
+  unfold Vt.csiInterEnd Vt.softReset; dsimp only; split <;> rfl
+
 theorem tabsOk_stepCsi {v : Vt} (s : CsiState) (b : UInt8) (h : TabsOk v) :
     TabsOk (v.stepCsi s b) := by
   fun_cases Vt.stepCsi v s b
   all_goals
     first
     | exact tabsOk_csiFinish _ _ h
+    | exact h.transfer (tsz_csiInterEnd _ _ _) (dims_csiInterEnd _ _ _)
     | exact h.transfer (tsz_ctl _ _) (dims_ctl _ _)
     | exact h
 
@@ -1039,6 +1057,7 @@ theorem tabsOk_step {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.step b) := b
   have hab : TabsOk (v.abortUtf8 b) := h.transfer (tsz_abortUtf8 v b) (dims_abortUtf8 v b)
   unfold Vt.step
   dsimp only
+  refine TabsOk.transfer ?_ (tsz_settle _ _) (dims_settle _ _)
   split
   · exact hab.transfer (tsz_stepGround _ _) (dims_stepGround _ _)
   · exact tabsOk_stepEsc _ hab
@@ -1051,7 +1070,7 @@ theorem tabsOk_step {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.step b) := b
 theorem tabsOk_feed : ∀ (bs : List UInt8) {v : Vt}, TabsOk v → TabsOk (v.feed bs) := fun bs {v} h =>
   invariant_foldl TabsOk Vt.step (fun _ b hw => tabsOk_step b hw) bs v h
 
-/-! ## Origin mode survives everything that is not a mode set or a cursor restore
+/-! ## Origin mode survives everything that is not a mode set, a cursor restore or a reset
 
 The rung the replay's *restore-level* cursor claim stands on: a session with
 DECOM off must replay with DECOM off, or the final `CUP` would be read
@@ -1059,7 +1078,8 @@ region-relative and land somewhere else.
 
 The structural fact that makes this cheap: `origin` is only ever written
 by `setMode` and by the restores of a saved cursor, which `csiDispatch` reaches through the
-`h`/`l` finals and `CSI u`, and `stepEsc` through `ESC 8` and `RIS`. So one conditional lemma
+`h`/`l` finals and `CSI u`, `stepEsc` through `ESC 8` and `RIS`, and by DECSTR, which
+`csiInterEnd` reaches through `p`. So one conditional lemma
 (`org_setMode`: only *private* mode 6 and the resets of 1048 and 1049, which restore a saved
 cursor, touch `origin`) plus the usual arm sweep carries it. Fourth instance of the
 invariance-layer recipe.
@@ -1069,6 +1089,9 @@ theorem org_foldl {α : Type} (f : Vt → α → Vt) (hf : ∀ v a, (f v a).mode
     ∀ (l : List α) (v : Vt), (l.foldl f v).modes.origin = v.modes.origin := fun l v =>
   invariant_foldl (fun w => w.modes.origin = v.modes.origin) f (fun w a hw => (hf w a).trans hw) l v
     rfl
+
+theorem org_print (v : Vt) (c : Char) : (v.print c).modes.origin = v.modes.origin :=
+  congrArg (fun s => s.modes.origin) (off_print v c)
 
 theorem org_clearPending (v : Vt) : v.clearPending.modes.origin = v.modes.origin := by rfl
 
@@ -1248,11 +1271,21 @@ theorem org_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) (hu : final ≠ 
       | exact org_foldl _ (fun w _ => org_scrollUp w) _ _
       | exact org_foldl _ (fun w _ => org_scrollDown w) _ _
       | exact org_foldl _ (fun w _ => org_backTab w) _ _
+      | exact org_foldl _ (fun w _ => org_print w _) _ _
 
 theorem priv_csiPush (s : CsiState) (sub : Bool) : (csiPush s sub).priv = s.priv := by
   unfold csiPush
   repeat' split
   all_goals rfl
+
+/-- A collector closes keeping its private marker. -/
+theorem close_priv (s : CsiState) : s.close.priv = s.priv := by
+  unfold CsiState.close
+  split
+  · split <;> rfl
+  · split
+    · rfl
+    · exact priv_csiPush s false
 
 theorem org_csiFinish (v : Vt) (s : CsiState) (final : UInt8) (hu : final ≠ 0x75)
     (hp : (s.priv == 0x3F) = false) : (v.csiFinish s final).modes.origin = v.modes.origin := by
@@ -1288,21 +1321,26 @@ theorem org_ctl (v : Vt) (b : UInt8) : (v.ctl b).modes.origin = v.modes.origin :
       | exact org_carriageReturn v
       | rfl
 
-/-- A sequence with an intermediate byte leaves origin mode alone: it sets at most the cursor's
-shape. -/
-theorem org_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
-    (v.csiInterEnd s final).modes.origin = v.modes.origin := rfl
+/-- A sequence with an intermediate byte that does not end with `p` leaves origin mode alone: it
+sets at most the cursor's shape. DECSTR, `CSI ! p`, resets it. -/
+theorem org_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) (hr : final ≠ 0x70) :
+    (v.csiInterEnd s final).modes.origin = v.modes.origin := by
+  have hs : s.softResets final = false := by
+    unfold CsiState.softResets
+    simp [hr]
+  unfold Vt.csiInterEnd
+  dsimp only
+  rw [hs]
+  rfl
 
 /-- Inside a CSI, `origin` survives unless the sequence is a private
-mode-6 set/reset or a cursor restore — and a private-marker byte only *records* the marker. -/
-theorem org_stepCsi (v : Vt) (s : CsiState) (b : UInt8) (hu : b ≠ 0x75)
+mode-6 set/reset, a cursor restore or DECSTR — and a private-marker byte only *records* the
+marker. -/
+theorem org_stepCsi (v : Vt) (s : CsiState) (b : UInt8) (hu : b ≠ 0x75) (hr : b ≠ 0x70)
     (hp : (s.priv == 0x3F) = false) : (v.stepCsi s b).modes.origin = v.modes.origin := by
   unfold Vt.stepCsi
-  simp only [apply_ite (fun w : Vt => w.modes.origin), org_csiFinish _ _ _ hu hp, org_csiInterEnd,
-    org_ctl, ite_self]
-
-theorem org_print (v : Vt) (c : Char) : (v.print c).modes.origin = v.modes.origin :=
-  congrArg (fun s => s.modes.origin) (off_print v c)
+  simp only [apply_ite (fun w : Vt => w.modes.origin), org_csiFinish _ _ _ hu hp,
+    org_csiInterEnd _ _ _ hr, org_ctl, ite_self]
 
 theorem org_acceptChar (v : Vt) (n : Nat) : (v.acceptChar n).modes.origin = v.modes.origin := by
   unfold Vt.acceptChar; split <;> exact org_print _ _
@@ -1381,13 +1419,14 @@ theorem org_csiFinish_pending (v : Vt) (s : CsiState) (final : UInt8) (hu : fina
     · exact h49 hl h6
 
 /-- `stepCsi` under the same knowledge: no branch can turn `origin` on. -/
-theorem org_stepCsi_pending (v : Vt) (s : CsiState) (b : UInt8) (hu : b ≠ 0x75)
+theorem org_stepCsi_pending (v : Vt) (s : CsiState) (b : UInt8) (hu : b ≠ 0x75) (hr : b ≠ 0x70)
     (hparams : s.params = #[]) (hhave : s.haveCur = true) (hne : min s.cur 65535 ≠ 6)
     (h48 : b = 0x6C → min s.cur 65535 ≠ 1048) (h49 : b = 0x6C → min s.cur 65535 ≠ 1049) :
     (v.stepCsi s b).modes.origin = v.modes.origin := by
   unfold Vt.stepCsi
   simp only [apply_ite (fun w : Vt => w.modes.origin),
-    org_csiFinish_pending _ _ _ hu hparams hhave hne h48 h49, org_csiInterEnd, org_ctl, ite_self]
+    org_csiFinish_pending _ _ _ hu hparams hhave hne h48 h49, org_csiInterEnd _ _ _ hr, org_ctl,
+    ite_self]
 
 /-! ### The dispatcher: `origin` across one whole `Vt.step`
 
@@ -1419,14 +1458,14 @@ theorem org_step_of_osc {v : Vt} {acc : Array UInt8} {e : Bool} (b : UInt8)
   rw [step_of_osc b hg, org_stepOsc, org_abortUtf8]
 
 theorem org_step_of_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s) (hu : b ≠ 0x75)
-    (hp : (s.priv == 0x3F) = false) : (v.step b).modes.origin = v.modes.origin := by
-  rw [step_of_csi b hg, org_stepCsi _ _ _ hu hp, org_abortUtf8]
+    (hr : b ≠ 0x70) (hp : (s.priv == 0x3F) = false) : (v.step b).modes.origin = v.modes.origin := by
+  rw [step_of_csi b hg, org_stepCsi _ _ _ hu hr hp, org_abortUtf8]
 
 /-- The marker-tolerant companion of `org_step_of_csi`. -/
 theorem org_step_of_csi_pending {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
-    (hu : b ≠ 0x75) (hparams : s.params = #[]) (hhave : s.haveCur = true)
+    (hu : b ≠ 0x75) (hr : b ≠ 0x70) (hparams : s.params = #[]) (hhave : s.haveCur = true)
     (hne : min s.cur 65535 ≠ 6) (h48 : b = 0x6C → min s.cur 65535 ≠ 1048)
     (h49 : b = 0x6C → min s.cur 65535 ≠ 1049) : (v.step b).modes.origin = v.modes.origin := by
-  rw [step_of_csi b hg, org_stepCsi_pending _ _ _ hu hparams hhave hne h48 h49, org_abortUtf8]
+  rw [step_of_csi b hg, org_stepCsi_pending _ _ _ hu hr hparams hhave hne h48 h49, org_abortUtf8]
 
 end Terminal.Vt

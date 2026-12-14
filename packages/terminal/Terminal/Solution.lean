@@ -28,6 +28,7 @@ import all Terminal.Proofs.Conform
 import all Terminal.Proofs.Marked
 import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Sent
+import all Terminal.Proofs.Repeat
 
 /-! The VT toolkit's headline theorems, proved of the toolkit: `lake comparator` checks that
 these are exactly the statements of `Challenge.lean`. -/
@@ -458,11 +459,12 @@ theorem quiesce_forgets (v : Vt.Vt)
       (Vt.Vt.quiesce v).getPen = v.getPen ∧
       (Vt.Vt.quiesce v).getModes = v.getModes ∧
       (Vt.Vt.quiesce v).scrollback = v.scrollback ∧
-      (Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧ Vt.Vt.Decodable (Vt.Vt.quiesce v) := by
+      (Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧
+      (Vt.Vt.quiesce v).repeats = v.repeats ∧ Vt.Vt.Decodable (Vt.Vt.quiesce v) := by
   obtain ⟨ground, cols, rows, row, cursor, modes, pen, history, sticky, title⟩ :=
     Vt.quiesce_observed v
   exact
-    ⟨ground, ⟨cols, rows, fun y _ => row y, cursor, sticky⟩, pen, modes, history, title,
+    ⟨ground, ⟨cols, rows, fun y _ => row y, cursor, sticky⟩, pen, modes, history, title, rfl,
       Vt.quiesce_decodable hv⟩
 
 theorem quiesce_forgets_rejects_keeps :
@@ -475,6 +477,7 @@ theorem quiesce_forgets_rejects_keeps :
             ((fun (w : Vt.Vt) => w) v).getModes = v.getModes ∧
             ((fun (w : Vt.Vt) => w) v).scrollback = v.scrollback ∧
             ((fun (w : Vt.Vt) => w) v).windowTitle = v.windowTitle ∧
+            ((fun (w : Vt.Vt) => w) v).repeats = v.repeats ∧
             Vt.Vt.Decodable ((fun (w : Vt.Vt) => w) v) := by
   intro h
   -- an ESC fed to a fresh terminal, which a quiesce that keeps it leaves inside a sequence
@@ -490,10 +493,30 @@ theorem quiesce_forgets_rejects_undecodable :
             (Vt.Vt.quiesce v).getModes = v.getModes ∧
             (Vt.Vt.quiesce v).scrollback = v.scrollback ∧
             (Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧
+            (Vt.Vt.quiesce v).repeats = v.repeats ∧
             (fun (_ : Vt.Vt) => False) (Vt.Vt.quiesce v) := by
   intro h
   -- a fresh terminal, whose checkpoint a door that admits nothing refuses
-  exact (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2
+  exact (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.2
+
+theorem quiesce_forgets_rejects_repeatless :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce)
+            Vt.Vt.Decodable v →
+          (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).atBoundary = true ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v) ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).getPen = v.getPen ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).getModes = v.getModes ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).scrollback = v.scrollback ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).repeats = v.repeats ∧
+            Vt.Vt.Decodable (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v) := by
+  intro h
+  -- a printed `A`, the character REP repeats, which a quiesce followed by DEL forgets
+  exact
+    absurd (h ((Vt.Vt.init 2 1).feed [0x41]) (.feed (.init 2 1) [0x41])).2.2.2.2.2.2.1
+      (by decide +kernel)
 
 theorem quiesce_keeps (v : Vt.Vt) (pre : List UInt8)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
@@ -544,21 +567,29 @@ theorem quiesce_keeps_rejects_resaves :
       (by decide +kernel)
 
 theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = true)
+    (nonempty : bytes ≠ [])
     (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
-    v.feed bytes = v := by
+    v.feed bytes = v.feed [0x7F] := by
   have ground : v.pstate = .ground ∧ v.u8need = 0 := by simpa [Vt.Vt.atBoundary] using between
   have hosc : ∀ acc e, v.pstate ≠ .osc acc e := by
     intro acc e
     rw [ground.1]
     simp
-  have hstr : v.pstate ≠ .str true := by
-    rw [ground.1]
-    simp
-  have step (b : UInt8) (hb : b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
-    v.step b = v := by
+  -- between sequences, each inert byte clears REP's character and keeps the rest, as DEL does
+  have step (w : Vt.Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) (b : UInt8)
+    (hb : b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
+    w.step b = { w with last := none } := by
+    have hosc : ∀ acc e, w.pstate ≠ .osc acc e := by
+      intro acc e
+      rw [hg]
+      simp
+    have hstr : w.pstate ≠ .str true := by
+      rw [hg]
+      simp
+    refine Eq.trans ?_ (Vt.settle_false hg hu)
     rcases hb with del | low | ⟨above, below, notEsc⟩
     · subst del
-      exact Vt.step_del_inert ground.2 hosc hstr
+      exact Vt.step_del_inert hu hosc hstr
     · have below : b < 0x20 := by
         simp only [UInt8.lt_iff_toNat_lt] at low ⊢
         simp only [UInt8.reduceToNat] at low ⊢
@@ -566,30 +597,92 @@ theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = tr
       have notEsc : b ≠ 0x1B := by
         rintro rfl
         exact absurd low (by decide)
-      exact Vt.step_c0_inert below (.inl low) notEsc ground.2 hosc hstr
-    · exact Vt.step_c0_inert below (.inr above) notEsc ground.2 hosc hstr
-  show bytes.foldl Vt.Vt.step v = v
-  induction bytes with
-  | nil => rfl
-  | cons b rest ih =>
-    rw [List.foldl_cons, step b (inert b (by simp))]
-    exact ih (fun b hb => inert b (by simp [hb]))
+      exact Vt.step_c0_inert below (.inl low) notEsc hu hosc hstr
+    · exact Vt.step_c0_inert below (.inr above) notEsc hu hosc hstr
+  -- once it is cleared, further inert bytes change nothing
+  have rest :
+    ∀ l : List UInt8,
+      (∀ b ∈ l, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) →
+        l.foldl Vt.Vt.step { v with last := none } = { v with last := none } := by
+    intro l
+    induction l with
+    | nil => exact fun _ => rfl
+    | cons b l ih =>
+      intro hl
+      rw [List.foldl_cons, step { v with last := none } ground.1 ground.2 b (hl b (by simp))]
+      exact ih (fun b hb => hl b (by simp [hb]))
+  obtain ⟨b, l, rfl⟩ := List.exists_cons_of_ne_nil nonempty
+  show l.foldl Vt.Vt.step (v.step b) = v.step 0x7F
+  rw [step v ground.1 ground.2 b (inert b (by simp)), step v ground.1 ground.2 0x7F (.inl rfl)]
+  exact rest l (fun b' hb' => inert b' (by simp [hb']))
 
 theorem feed_inert_rejects_print :
     ¬∀ (v : Vt.Vt) (bytes : List UInt8),
         v.atBoundary = true →
+          bytes ≠ [] →
           (∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) →
           (fun (v : Vt.Vt) (bytes : List UInt8) =>
                 v.feed (bytes.map fun b => if b = 0x7F then 0x3F else b))
               v bytes =
-            v := by
+            (fun (v : Vt.Vt) (bytes : List UInt8) =>
+                v.feed (bytes.map fun b => if b = 0x7F then 0x3F else b))
+              v [0x7F] := by
   intro h
-  have same := congrArg Vt.Vt.cursorPos (h (Vt.Vt.init 2 2) [0x7F] (by decide +kernel) (by simp))
+  -- a NUL, which moves no cursor, where the `?` the wrong part prints for DEL moves it
+  have same :=
+    congrArg Vt.Vt.cursorPos (h (Vt.Vt.init 2 2) [0x00] (by decide +kernel) (by decide) (by decide))
   exact absurd same (by decide +kernel)
+
+theorem del_forgets (v : Vt.Vt) (between : v.atBoundary = true) :
+    (v.feed [0x7F]).repeats = none ∧
+      Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+        (v.feed [0x7F]) ∧
+      (v.feed [0x7F]).getPen = v.getPen ∧
+      (v.feed [0x7F]).getModes = v.getModes ∧
+      (v.feed [0x7F]).scrollback = v.scrollback ∧
+      (v.feed [0x7F]).windowTitle = v.windowTitle ∧
+      (v.feed [0x7F]).atBoundary = true ∧ (v.repeats = none → v.feed [0x7F] = v) := by
+  have ground : v.pstate = .ground ∧ v.u8need = 0 := by simpa [Vt.Vt.atBoundary] using between
+  rw [Vt.Conform.del_feed ground.1 ground.2]
+  refine ⟨rfl, ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, between, fun h => ?_⟩
+  exact (Vt.settle_false ground.1 ground.2).symm.trans (Vt.settle_of_none false h)
+
+theorem del_forgets_rejects_kept :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).repeats = none ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]) ∧
+            (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).getPen = v.getPen ∧
+            (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).getModes = v.getModes ∧
+            (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).scrollback = v.scrollback ∧
+            (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).windowTitle = v.windowTitle ∧
+            (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).atBoundary = true ∧
+            (v.repeats = none → Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F] = v) := by
+  intro h
+  -- a printed `A`, which DEL takes from REP and a DEL read as nothing leaves it
+  exact absurd (h ((Vt.Vt.init 2 1).feed [0x41]) (by decide +kernel)).1 (by decide +kernel)
+
+theorem del_forgets_rejects_backspace :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).repeats = none ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]) ∧
+            (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).getPen = v.getPen ∧
+            (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).getModes = v.getModes ∧
+            (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).scrollback = v.scrollback ∧
+            (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).windowTitle = v.windowTitle ∧
+            (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).atBoundary = true ∧
+            (v.repeats = none → Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F] = v) := by
+  intro h
+  -- a printed `A` leaves the cursor after it, where DEL leaves it and a backspace moves it back
+  exact
+    absurd (h ((Vt.Vt.init 2 1).feed [0x41]) (by decide +kernel)).2.1.2.2.2.1 (by decide +kernel)
 
 theorem unimplemented_keeps (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8)
     (between : v.atBoundary = true) (unimplemented : Vt.Unimplemented marker params final) :
-    v.feed (Stream.Token.csi marker params final).bytes = v := by
+    v.feed (Stream.Token.csi marker params final).bytes = v.feed [0x7F] := by
   have ground : v.pstate = .ground ∧ v.u8need = 0 := by simpa [Vt.Vt.atBoundary] using between
   obtain ⟨h1, h2, ⟨k, rfl, hk1, hk2, hn⟩ | ⟨rfl, rfl, hlen⟩⟩ := unimplemented
   · exact Vt.Marked.marked_keeps ground.1 ground.2 hk1 hk2 params h1 h2 hn
@@ -599,7 +692,8 @@ theorem unimplemented_keeps_rejects_unmarked :
     ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
         v.atBoundary = true →
           Vt.Unimplemented marker params final →
-          Vt.Ref.markerless Vt.Vt.feed v (Stream.Token.csi marker params final).bytes = v := by
+          Vt.Ref.markerless Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            Vt.Ref.markerless Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg (fun w : Vt.Vt => w.scrollback.length)
@@ -614,7 +708,8 @@ theorem unimplemented_keeps_rejects_graphics_scroll :
           Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [1, 1, 0] 0x53).bytes
               (Vt.Ref.csi [1, 1, 0] 0x53) Vt.Vt.feed v
               (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [1, 1, 0] 0x53).bytes
+              (Vt.Ref.csi [1, 1, 0] 0x53) Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg (fun w : Vt.Vt => w.scrollback.length)
@@ -628,7 +723,8 @@ theorem unimplemented_keeps_rejects_title_scroll :
           Vt.Unimplemented marker params final →
           Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x54).bytes (Vt.Ref.csi [] 0x54)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x54).bytes (Vt.Ref.csi [] 0x54)
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg (fun w : Vt.Vt => w.getRow 0)
@@ -642,7 +738,8 @@ theorem unimplemented_keeps_rejects_cursor_save :
           Vt.Unimplemented marker params final →
           Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [1] 0x73).bytes (Vt.Ref.csi [] 0x73)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [1] 0x73).bytes (Vt.Ref.csi [] 0x73)
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg (fun w : Vt.Vt => (w.feed [0x1B, 0x38]).cursorPos)
@@ -656,7 +753,8 @@ theorem unimplemented_keeps_rejects_margins_down :
           Vt.Unimplemented marker params final →
           Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x65).bytes (Vt.Ref.csi [] 0x65)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x65).bytes (Vt.Ref.csi [] 0x65)
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg Vt.Vt.cursorPos
@@ -670,7 +768,8 @@ theorem unimplemented_keeps_rejects_format_home :
           Vt.Unimplemented marker params final →
           Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x66).bytes (Vt.Ref.csi [] 0x66)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x66).bytes (Vt.Ref.csi [] 0x66)
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg Vt.Vt.cursorPos
@@ -684,7 +783,8 @@ theorem unimplemented_keeps_rejects_format_tabs :
           Vt.Unimplemented marker params final →
           Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [3] 0x67).bytes (Vt.Ref.csi [3] 0x67)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [3] 0x67).bytes (Vt.Ref.csi [3] 0x67)
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg (fun w : Vt.Vt => (w.feed [0x09]).cursorPos)
@@ -698,7 +798,8 @@ theorem unimplemented_keeps_rejects_marked_erase :
           Vt.Unimplemented marker params final →
           Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [2] 0x4A).bytes (Vt.Ref.csi [2] 0x4A)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [2] 0x4A).bytes (Vt.Ref.csi [2] 0x4A)
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg (fun w : Vt.Vt => w.getRow 0)
@@ -712,7 +813,8 @@ theorem unimplemented_keeps_rejects_marked_insert :
           Vt.Unimplemented marker params final →
           Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [4] 0x68).bytes (Vt.Ref.csi [4] 0x68)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [4] 0x68).bytes (Vt.Ref.csi [4] 0x68)
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg Vt.Vt.getModes
@@ -726,7 +828,8 @@ theorem unimplemented_keeps_rejects_mouse_scroll :
           Vt.Unimplemented marker params final →
           Vt.Ref.readsAs (Stream.Token.csi none [1, 1, 1, 1, 2] 0x54).bytes (Vt.Ref.csi [1] 0x54)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            v := by
+            Vt.Ref.readsAs (Stream.Token.csi none [1, 1, 1, 1, 2] 0x54).bytes (Vt.Ref.csi [1] 0x54)
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg (fun w : Vt.Vt => w.getRow 0)
@@ -771,7 +874,8 @@ theorem selective_erase_rejects_decsel_ignored :
 
 theorem late_marker_keeps (v : Vt.Vt) (body : List UInt8) (final : UInt8)
     (between : v.atBoundary = true) (late : Vt.LateMarked body)
-    (ends : 0x40 ≤ final ∧ final ≤ 0x7E) : v.feed ([0x1B, 0x5B] ++ body ++ [final]) = v := by
+    (ends : 0x40 ≤ final ∧ final ≤ 0x7E) :
+    v.feed ([0x1B, 0x5B] ++ body ++ [final]) = v.feed [0x7F] := by
   have ground : v.pstate = .ground ∧ v.u8need = 0 := by simpa [Vt.Vt.atBoundary] using between
   exact Vt.Marked.late_marked_keeps ground.1 ground.2 late ends.1 ends.2
 
@@ -782,7 +886,8 @@ theorem late_marker_keeps_rejects_remarked :
           0x40 ≤ final ∧ final ≤ 0x7E →
           Vt.Ref.readsAs [0x1B, 0x5B, 0x3E, 0x31, 0x3F, 0x68] [0x1B, 0x5B, 0x3F, 0x31, 0x68]
               Vt.Vt.feed v ([0x1B, 0x5B] ++ body ++ [final]) =
-            v := by
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x3E, 0x31, 0x3F, 0x68] [0x1B, 0x5B, 0x3F, 0x31, 0x68]
+              Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg Vt.Vt.getModes
@@ -1074,11 +1179,11 @@ theorem vt_conforms :
     ∃ screen : Vt.Vt → Vt.Ref.Screen,
       (∀ v,
           Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-            Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle v (screen v)) ∧
+            Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
         ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
             v.atBoundary = true →
-            Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.stick v →
+            Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v →
             s.Ok → Vt.Ref.Same (screen (v.feed s.bytes)) (Vt.Ref.Seq.apply (screen v) s) :=
   ⟨Vt.Conform.screenOf, Vt.Conform.reads_screenOf, fun _ s hv hb hp hs =>
     Vt.Conform.conforms hv hb hp s hs⟩
@@ -1087,12 +1192,13 @@ theorem vt_conforms_rejects_elWhole :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle v (screen v)) ∧
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.elWhole Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.stick v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.elWhole Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1110,8 +1216,8 @@ theorem vt_conforms_rejects_elWhole :
       (by
         rw [(hR _).1]; decide +kernel)
   rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel)] at hc
-  simp only [Vt.Ref.Seq.apply, Vt.Ref.Screen.erase, (hR _).2.2.2.1, (hR _).2.2.2.2.1,
-    (hR _).2.2.2.2.2.1] at hc
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.erase, (hR _).2.2.2.1,
+    (hR _).2.2.2.2.1, (hR _).2.2.2.2.2.1] at hc
   rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel)] at hc
   exact absurd (congrArg Vt.Cell.base hc) (by decide +kernel)
 
@@ -1119,12 +1225,13 @@ theorem vt_conforms_rejects_cupFromZero :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle v (screen v)) ∧
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.cupFromZero Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.stick v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.cupFromZero Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1136,19 +1243,20 @@ theorem vt_conforms_rejects_cupFromZero :
           unfold Vt.Ref.Plain; decide +kernel)
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
-  simp only [Vt.Ref.Seq.apply, (hR _).2.2.2.1, (hR _).1] at h
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.1, (hR _).1] at h
   exact absurd h (by decide +kernel)
 
 theorem vt_conforms_rejects_eagerWrap :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle v (screen v)) ∧
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.eagerWrap Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.stick v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
               s.Ok →
               Vt.Ref.Same
                 (screen ((Vt.Ref.eagerWrap Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos) v s.bytes))
@@ -1174,12 +1282,13 @@ theorem vt_conforms_rejects_resetKeepsBold :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle v (screen v)) ∧
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.resetKeepsBold Vt.Vt.feed Vt.Vt.getPen) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.stick v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.resetKeepsBold Vt.Vt.feed Vt.Vt.getPen) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1191,19 +1300,20 @@ theorem vt_conforms_rejects_resetKeepsBold :
           unfold Vt.Ref.Plain; decide +kernel)
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
-  simp only [Vt.Ref.Seq.apply, (hR _).2.2.2.2.2.1] at h
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
   exact absurd (congrArg Vt.Pen.bold h) (by decide +kernel)
 
 theorem vt_conforms_rejects_ilKeepsColumn :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle v (screen v)) ∧
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.ilKeepsColumn Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.stick v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.ilKeepsColumn Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1220,6 +1330,640 @@ theorem vt_conforms_rejects_ilKeepsColumn :
         rw [(hR _).2.2.2.2.1, (hR _).2.2.2.2.2.2.2.1, (hR _).2.2.2.2.2.2.2.2.1]
         decide +kernel),
     (hR _).2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_rep_ignored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 1)) [0x7F] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 1)) [0x7F] Vt.Vt.feed) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `a` printed with autowrap off, which REP repeats a column on and DEL leaves where it is
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.rep 1) (.feed (.init 4 1) [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0x61]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  rw [Vt.Conform.rep_x _ 1 (c := 'a')
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.1, (hR _).1]; decide +kernel)
+      (by
+        rw [(hR _).1, (hR _).2.1]; decide +kernel)] at h
+  simp only [(hR _).2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_rep_once :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 2)) (Vt.Ref.Seq.bytes (.rep 1)) Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 2)) (Vt.Ref.Seq.bytes (.rep 1))
+                      Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `a` printed with autowrap off, which REP 2 repeats twice and REP 1 once
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.rep 2) (.feed (.init 4 1) [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0x61]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  rw [Vt.Conform.rep_x _ 2 (c := 'a')
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.1, (hR _).1]; decide +kernel)
+      (by
+        rw [(hR _).1, (hR _).2.1]; decide +kernel)] at h
+  simp only [(hR _).2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_rep_uncapped :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 3))
+                  (Vt.Ref.Seq.bytes (.rep 2) ++ [0x61, 0x7F]) Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 3))
+                      (Vt.Ref.Seq.bytes (.rep 2) ++ [0x61, 0x7F]) Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `a` on a fresh row of two columns, which leaves no wrap pending: REP 3 prints it a screenful
+  -- of times, twice, wrapping once and leaving the second column blank, where three prints fill it
+  rintro ⟨scr, hR, hS⟩
+  have hp :=
+    (hS _ (.print 'a') (.init 2 1) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  rw [show Vt.Ref.Seq.apply (scr (Vt.Vt.init 2 1)) (.print 'a') = (scr (Vt.Vt.init 2 1)).print 'a'
+      from rfl,
+    Vt.Conform.print_pending _ _
+      (by
+        rw [(hR _).2.2.2.1, (hR _).1]; decide +kernel)] at hp
+  have h :=
+    Vt.Conform.Same.cell_at
+      (hS _ (.rep 3) (.feed (.init 2 1) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+      (x := 1) (y := 0)
+      (by
+        rw [(hR _).2.1]; decide +kernel)
+      (by
+        rw [(hR _).1]; decide +kernel)
+  rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel),
+    Vt.Conform.rep_wraps _ (c := 'a')
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).1]; decide +kernel)
+      (by
+        rw [(hR _).2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.1]; decide +kernel)
+      hp
+      (by
+        rw [(hR _).2.2.2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.1]; decide +kernel),
+    (hR _).2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Cell.base h) (by decide +kernel)
+
+theorem vt_conforms_rejects_decstr_ignored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr) [0x7F] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr) [0x7F] Vt.Vt.feed) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- a bold pen, which DECSTR resets and DEL keeps
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ .decstr (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.bold]).bytes) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Pen.bold h) (by decide +kernel)
+
+theorem vt_conforms_rejects_decstr_keeps_faint :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.decstrKeepsFaint Vt.Vt.feed Vt.Vt.getPen) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.decstrKeepsFaint Vt.Vt.feed Vt.Vt.getPen) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- a faint pen, which DECSTR resets
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ .decstr (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.faint]).bytes) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Pen.dim h) (by decide +kernel)
+
+theorem vt_conforms_rejects_decstr_unwraps :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr)
+                  (Vt.Ref.Seq.bytes .decstr ++ Vt.Ref.Seq.bytes (.set .wrap false)) Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr)
+                      (Vt.Ref.Seq.bytes .decstr ++ Vt.Ref.Seq.bytes (.set .wrap false)) Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- DECSTR turns autowrap on, as the terminfo entry declares it
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ .decstr (.init 1 1) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Modes.wrap h) (by decide +kernel)
+
+theorem vt_conforms_rejects_conceal_ignored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.conceal])) [0x7F] Vt.Vt.feed) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.conceal])) [0x7F] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- SGR 8 conceals, where DEL changes nothing
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.sgr [.conceal]) (.init 1 1) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Pen.conceal h) (by decide +kernel)
+
+theorem vt_conforms_rejects_reveal_ignored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.reveal])) [0x7F] Vt.Vt.feed) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.reveal])) [0x7F] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- SGR 28 reveals a concealed pen, where DEL keeps it concealed
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.sgr [.reveal]) (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.conceal]).bytes) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Pen.conceal h) (by decide +kernel)
+
+theorem vt_conforms_rejects_double_underline_unbolds :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.doubleUnderline])) (Vt.Ref.csi [22] 0x6D)
+                  Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.doubleUnderline]))
+                      (Vt.Ref.csi [22] 0x6D) Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- SGR 21 underlines doubly, which SGR 22 does not
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.sgr [.doubleUnderline]) (.init 1 1) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Pen.doubleUnderline h) (by decide +kernel)
+
+theorem vt_conforms_rejects_sub_parameters :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.underlineStyle 2)) (Vt.Ref.csi [4, 2] 0x6D)
+                  Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.underlineStyle 2)) (Vt.Ref.csi [4, 2] 0x6D)
+                      Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `4:2` underlines doubly, where `4;2` underlines singly and fades
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.underlineStyle 2) (.init 1 1) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Pen.doubleUnderline h) (by decide +kernel)
+
+theorem vt_conforms_rejects_graphics_block :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '0')) [0xE2, 0x96, 0x88] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '0')) [0xE2, 0x96, 0x88] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `0`, which DEC Special Graphics leaves as it is, where the wrong part draws a block
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    Vt.Conform.Same.cell_at
+      (hS _ (.print '0') (.init 1 1) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+      (x := 0) (y := 0)
+      (by
+        rw [(hR _).2.1]; decide +kernel)
+      (by
+        rw [(hR _).1]; decide +kernel)
+  rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel),
+    show Vt.Ref.Seq.apply (scr (Vt.Vt.init 1 1)) (.print '0') = (scr (Vt.Vt.init 1 1)).print '0'
+      from rfl] at h
+  have hc := congrArg Vt.Cell.base h
+  rw [Vt.Conform.print_origin _ _ rfl
+      (by
+        rw [(hR _).2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.1]; decide +kernel)] at hc
+  exact absurd hc (by decide +kernel)
+
+theorem vt_conforms_rejects_scosc_parameter :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scosc [1])) (Vt.Ref.Seq.bytes .decsc)
+                  Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scosc [1])) (Vt.Ref.Seq.bytes .decsc)
+                      Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- after `a` and DECSTR, which saves nothing, `CSI 1 s` saves nothing either, so DECRC homes the
+  -- cursor; read as DECSC, it saves the cursor after `a`, where DECRC then leaves it
+  rintro ⟨scr, hR, hS⟩
+  have h1 :=
+    (hS _ .decstr (.feed (.init 2 1) [0x61]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
+  have h2 :=
+    (hS _ (.scosc [1]) (.feed (.feed (.init 2 1) [0x61]) (Vt.Ref.Seq.bytes .decstr))
+        (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
+  have h3 :=
+    (hS _ .decrc
+        (.feed (.feed (.feed (.init 2 1) [0x61]) (Vt.Ref.Seq.bytes .decstr))
+          (Vt.Ref.Seq.bytes (.scosc [1])))
+        (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, List.cons_ne_nil, ↓reduceIte] at h1 h2
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.restore, h2, h1, (hR _).2.2.2.1] at h3
+  exact absurd h3 (by decide +kernel)
+
+theorem vt_conforms_rejects_scorc_parameter :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) (Vt.Ref.Seq.bytes .decrc)
+                  Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) (Vt.Ref.Seq.bytes .decrc)
+                      Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `CSI 1 u` restores nothing, so the cursor stays after `a`; read as DECRC, it goes home
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.scorc [1]) (.feed (.init 2 1) [0x61]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, List.cons_ne_nil, ↓reduceIte, (hR _).2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_lock_ignored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- the cursor on the second of three rows, whose memory lock makes it the region's top
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ .memLock (.feed (.init 1 3) [0x0A]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.1
+  rw [Vt.Conform.memLock_top _
+      (by
+        rw [(hR _).2.2.2.2.1, (hR _).2.2.2.2.2.2.2.2.1]; decide +kernel)] at h
+  simp only [(hR _).2.2.2.2.2.2.2.1, (hR _).2.2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_unlock_ignored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memUnlock) [0x7F] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memUnlock) [0x7F] Vt.Vt.feed) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- a region from the second row, whose top memory unlock moves back to the screen's
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ .memUnlock (.feed (.init 1 3) (Vt.Ref.Seq.decstbm 2 3).bytes) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_restore_keeps_charsets :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes .decrc) Vt.Vt.feed Vt.stick)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes .decrc) Vt.Vt.feed Vt.stick) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- DECSC saves ASCII as G0, `ESC ( 0` designates DEC Special Graphics, and DECRC restores ASCII,
+  -- where restoring the cursor alone keeps the graphics
+  rintro ⟨scr, hR, hS⟩
+  have h1 :=
+    (hS _ .decsc (.init 1 1) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
+  have h2 :=
+    (hS _ (.designate false true) (.feed (.init 1 1) (Vt.Ref.Seq.bytes .decsc)) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
+  have h3 :=
+    (hS _ .decrc
+        (.feed (.feed (.init 1 1) (Vt.Ref.Seq.bytes .decsc))
+          (Vt.Ref.Seq.bytes (.designate false true)))
+        (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Bool.false_eq_true, ↓reduceIte] at h1 h2
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.restore, h2, h1, Vt.Ref.Screen.cursor,
+    (hR _).2.2.2.2.2.2.2.2.2.2.2.2.1] at h3
+  exact absurd h3 (by decide +kernel)
+
+theorem vt_conforms_rejects_leave_keeps_charsets :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes (.set .alt false)) Vt.Vt.feed Vt.stick)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+                v →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes (.set .alt false)) Vt.Vt.feed Vt.stick) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- entering the alternate screen stashes ASCII as G0, `ESC ( 0` designates DEC Special Graphics,
+  -- and leaving restores ASCII, where restoring the screen alone keeps the graphics
+  rintro ⟨scr, hR, hS⟩
+  have m0 : (scr (Vt.Vt.init 1 1)).main = none := by
+    have h0 : (scr (Vt.Vt.init 1 1)).main.isSome = false := by
+      rw [(hR _).2.2.2.2.2.2.2.2.2.1]
+      decide +kernel
+    cases hm : (scr (Vt.Vt.init 1 1)).main with
+    | none => rfl
+    | some p =>
+      rw [hm] at h0
+      simp at h0
+  obtain ⟨g1, hm1⟩ :=
+    Vt.Conform.Same.main_some
+      (hS _ (.set .alt true) (.init 1 1) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.2.1]; decide +kernel)
+      (scr (Vt.Vt.init 1 1)).cell (scr (Vt.Vt.init 1 1)).cursor
+      (by simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, ↓reduceIte, Vt.Ref.Screen.enterAlt, m0])
+  obtain ⟨g2, hm2⟩ :=
+    Vt.Conform.Same.main_some
+      (hS _ (.designate false true) (.feed (.init 1 1) (Vt.Ref.Seq.bytes (.set .alt true)))
+        (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.2.1]; decide +kernel)
+      g1 (scr (Vt.Vt.init 1 1)).cursor
+      (by simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Bool.false_eq_true, ↓reduceIte, hm1])
+  have h :=
+    (hS _ (.set .alt false)
+        (.feed (.feed (.init 1 1) (Vt.Ref.Seq.bytes (.set .alt true)))
+          (Vt.Ref.Seq.bytes (.designate false true)))
+        (by decide +kernel)
+        (by
+          unfold Vt.Ref.Plain; decide +kernel)
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Bool.false_eq_true, ↓reduceIte,
+    Vt.Ref.Screen.leaveAlt, hm2, Vt.Ref.Screen.cursor, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.1] at h
   exact absurd h (by decide +kernel)
 
 theorem vt_keeps (v : Vt.Vt) (k : Vt.Ref.Kept) (between : v.atBoundary = true) (ok : k.Ok) :
@@ -1380,12 +2124,13 @@ theorem erase_saved (v : Vt.Vt) (between : v.atBoundary = true) :
       (v.feed Vt.Ref.eraseSaved).atBoundary = true ∧
       (v.feed Vt.Ref.eraseSaved).scrollback = [] ∧
       ∀ later : List UInt8,
-        Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick (v.feed later)
-            (v.feed (Vt.Ref.eraseSaved ++ later)) ∧
-          (v.feed (Vt.Ref.eraseSaved ++ later)).getPen = (v.feed later).getPen ∧
+        Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
+            (v.feed (0x7F :: later)) (v.feed (Vt.Ref.eraseSaved ++ later)) ∧
+          (v.feed (Vt.Ref.eraseSaved ++ later)).getPen = (v.feed (0x7F :: later)).getPen ∧
           ({ (v.feed (Vt.Ref.eraseSaved ++ later)).getModes with mouse := 0 } : Vt.Modes) =
-            { (v.feed later).getModes with mouse := 0 } ∧
-          (v.feed (Vt.Ref.eraseSaved ++ later)).atBoundary = (v.feed later).atBoundary := by
+            { (v.feed (0x7F :: later)).getModes with mouse := 0 } ∧
+          (v.feed (Vt.Ref.eraseSaved ++ later)).atBoundary =
+            (v.feed (0x7F :: later)).atBoundary := by
   rw [Vt.Conform.feed_eraseSaved between]
   refine ⟨⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, between, rfl, fun later => ?_⟩
   have reads := Vt.Conform.eraseSaved_reads between later
@@ -1408,16 +2153,16 @@ theorem erase_saved_rejects_ignored :
             ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
             ∀ later : List UInt8,
               Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
-                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (0x7F :: later))
                   ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
                 ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
-                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).getPen ∧
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (0x7F :: later)).getPen ∧
                 ({ ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
                       mouse := 0 } :
                     Vt.Modes) =
-                  { ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                  { ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (0x7F :: later)).getModes with mouse := 0 } ∧
                 ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
-                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).atBoundary := by
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (0x7F :: later)).atBoundary := by
   intro h
   -- a line feed on a terminal of one row keeps its row as history, which an ignored ED 3 keeps
   exact
@@ -1435,16 +2180,16 @@ theorem erase_saved_rejects_blanking :
             ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
             ∀ later : List UInt8,
               Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
-                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (0x7F :: later))
                   ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
                 ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
-                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).getPen ∧
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (0x7F :: later)).getPen ∧
                 ({ ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
                       mouse := 0 } :
                     Vt.Modes) =
-                  { ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                  { ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (0x7F :: later)).getModes with mouse := 0 } ∧
                 ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
-                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).atBoundary := by
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (0x7F :: later)).atBoundary := by
   intro h
   -- an `A` printed on a fresh terminal two columns wide, which an ED 3 that blanks erases
   exact
@@ -1463,22 +2208,39 @@ theorem erase_saved_rejects_tabless :
             ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
             ∀ later : List UInt8,
               Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
-                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (0x7F :: later))
                   ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
                 ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
-                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).getPen ∧
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (0x7F :: later)).getPen ∧
                 ({ ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
                       mouse := 0 } :
                     Vt.Modes) =
-                  { ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                  { ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (0x7F :: later)).getModes with mouse := 0 } ∧
                 ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
-                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).atBoundary := by
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (0x7F :: later)).atBoundary := by
   intro h
   -- a tab on a fresh terminal ten columns wide stops at column 8, and at the margin once an ED 3
   -- has cleared the tab stops
   exact
     absurd ((h (Vt.Vt.init 10 1) (by decide +kernel)).2.2.2.2.2.2 [0x09]).1.2.2.2.1
       (by decide +kernel)
+
+theorem reset_erases (v : Vt.Vt) (between : v.atBoundary = true) :
+    (v.feed [0x1B, 0x63]).scrollback = [] := by
+  have ground : v.pstate = .ground ∧ v.u8need = 0 := by simpa [Vt.Vt.atBoundary] using between
+  exact
+    (congrArg Vt.Vt.scrollback (Vt.Conform.esc_feed_ground 0x63 ground.1 ground.2 rfl rfl)).trans
+      rfl
+
+theorem reset_erases_rejects_kept :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          (Vt.Ref.readsAs [0x1B, 0x63] (Vt.Ref.Seq.bytes (.ed 2)) Vt.Vt.feed v
+                [0x1B, 0x63]).scrollback =
+            [] := by
+  intro h
+  -- a line feed on a terminal of one row keeps its row as history, which a RIS read as ED 2 keeps
+  exact absurd (h ((Vt.Vt.init 1 1).feed [0x0A]) (by decide +kernel)) (by decide +kernel)
 
 theorem title_source (v : Vt.Vt) (ts : List Stream.Token) (between : v.atBoundary = true)
     (ok : ∀ t ∈ ts, t.Ok) :
@@ -1518,6 +2280,25 @@ theorem title_source_rejects_end_unseen :
         (by
           intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2
   exact absurd boundary (by decide +kernel)
+
+theorem title_source_rejects_reset_clears :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        v.atBoundary = true →
+          (∀ t ∈ ts, t.Ok) →
+          ((Vt.Ref.readsAs [0x1B, 0x63] ([0x1B, 0x63] ++ [0x1B, 0x5D, 0x32, 0x3B, 0x07]) Vt.Vt.feed)
+                  v (ts.flatMap Stream.Token.bytes)).windowTitle =
+              ts.foldl Stream.Token.retitle v.windowTitle ∧
+            ((Vt.Ref.readsAs [0x1B, 0x63] ([0x1B, 0x63] ++ [0x1B, 0x5D, 0x32, 0x3B, 0x07])
+                    Vt.Vt.feed)
+                  v (ts.flatMap Stream.Token.bytes)).atBoundary =
+              true := by
+  intro h
+  -- a titled terminal, whose title RIS keeps and a RIS that also clears it loses
+  have :=
+    (h ((Vt.Vt.init 2 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07]) [.esc 0x63] (by decide +kernel)
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
+  exact absurd this (by decide +kernel)
 
 theorem asks_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).vt =
@@ -1619,8 +2400,9 @@ theorem progress_source_rejects_title :
   exact absurd this (by decide +kernel)
 
 theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
-    (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
-        (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+    ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+        (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
+          Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
         Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
           Vt.stick Mediation.versionNumber v ts ∧
@@ -1630,8 +2412,9 @@ theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.
 theorem stream_exact_rejects_silent :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-              (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -1639,17 +2422,17 @@ theorem stream_exact_rejects_silent :
               ts.filterMap Stream.Token.mark := by
   intro h
   -- a printed character, which a mediator that releases nothing keeps from every client
-  have :=
-    (h (Vt.Vt.init 2 1) [.text 'A']
-        (by
-          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
+  have ok : ∀ t ∈ [Stream.Token.text 'A'], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
 theorem stream_exact_rejects_mute :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-              (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -1657,17 +2440,17 @@ theorem stream_exact_rejects_mute :
               ts.filterMap Stream.Token.mark := by
   intro h
   -- a primary device attributes request, which a mediator that answers nothing leaves unanswered
-  have :=
-    (h (Vt.Vt.init 2 1) [.csi none [] 0x63]
-        (by
-          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.1
+  have ok : ∀ t ∈ [Stream.Token.csi none [] 0x63], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).2.1
   exact absurd this (by decide +kernel)
 
 theorem stream_exact_rejects_unmarked :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-              (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -1675,17 +2458,17 @@ theorem stream_exact_rejects_unmarked :
               ts.filterMap Stream.Token.mark := by
   intro h
   -- a shell's prompt mark, OSC 133 ; A, which a mediator that drops marks never hears
-  have :=
-    (h (Vt.Vt.init 2 1) [.osc [0x31, 0x33, 0x33, 0x3B, 0x41] false]
-        (by
-          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.2
+  have ok : ∀ t ∈ [Stream.Token.osc [0x31, 0x33, 0x33, 0x3B, 0x41] false], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).2.2
   exact absurd this (by decide +kernel)
 
 theorem stream_exact_rejects_unversioned :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
-              (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick "" v ts ∧
@@ -1693,10 +2476,31 @@ theorem stream_exact_rejects_unversioned :
               ts.filterMap Stream.Token.mark := by
   intro h
   -- xterm's version query, which the terminal answers with its version, not an empty one
-  have :=
-    (h (Vt.Vt.init 2 1) [.csi (some 0x3E) [] 0x71]
-        (by
-          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.1
+  have ok : ∀ t ∈ [Stream.Token.csi (some 0x3E) [] 0x71], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).2.1
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_unrepeated :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              ((Stream.unrepeated Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.unrepeated Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.unrepeated Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- `A` and a REP, which the terminal shows as a second `A`, and which a mediator that passes
+  -- REP on raw would leave to a client that holds no character for it
+  have ok : ∀ t ∈ [Stream.Token.text 'A', .csi none [] 0x62], t.Ok := by
+    intro t ht
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at ht
+    rcases ht with rfl | rfl <;> (unfold Stream.Token.Ok; decide)
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
 theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
@@ -1749,18 +2553,37 @@ theorem lines_exact_rejects_lineless :
 
 theorem lines_pushed (v : Vt.Vt) (bytes : List UInt8)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
-    (between : v.atBoundary = true) (kept : Vt.mayErase bytes = false) :
+    (between : v.atBoundary = true) (kept : Vt.mayErase bytes = false)
+    (lead : v.repeats = none ∨ Vt.repLed bytes = false) :
     (Mediation.feed v .ground bytes).lines =
       decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
   -- the rows the output pushes onto `v`'s history it pushes onto the empty history `CSI 3 J`
-  -- leaves, which then holds them
+  -- leaves, which then holds them: `CSI 3 J` also clears REP's character, which output that
+  -- opens with no REP does not read, and which `v` may hold none of
   obtain ⟨rows, hl, hsb⟩ :=
     Mediation.feed_pushes (Vt.good_of_liveReachable hv)
       (Vt.tracks_ground ((Vt.atBoundary_iff v).mp between).1 .outside) .ground bytes kept {} v.title
       v.bell v.modes.mouse
-  rw [hl, Vt.feed_append, Vt.Conform.feed_eraseSaved between]
-  show _ = decide (((Vt.alike v {} v.title v.bell v.modes.mouse).feed bytes).sb.toList ≠ [])
-  rw [hsb, Vt.ring_toList_pushAll {} rows (by decide)]
+  have e :
+    (Vt.Vt.feed
+          { v with
+            sb := {}, last := none }
+          bytes).sb =
+      ((Vt.alike v {} v.title v.bell v.modes.mouse).feed bytes).sb := by
+    rcases lead with hr | hr
+    · rw [Vt.eq_of_unrep (x :=
+          { v with
+            sb := {}, last := none })
+          (y := Vt.alike v {} v.title v.bell v.modes.mouse) rfl hr.symm]
+    · exact
+        Vt.sb_of_unrep
+          (Vt.feed_unrep bytes .ground
+            { v with
+              sb := {}, last := none }
+            (Vt.alike v {} v.title v.bell v.modes.mouse) ((Vt.atBoundary_iff v).mp between).1 rfl
+            hr)
+  rw [hl, Vt.feed_append, Vt.Conform.feed_eraseSaved between, Vt.scrollback_eq, e, hsb,
+    Vt.ring_toList_pushAll {} rows (by decide)]
   exact decide_eq_decide.mpr (Vt.newest_ne_nil rows).symm
 
 theorem lines_pushed_rejects_lineless :
@@ -1768,11 +2591,13 @@ theorem lines_pushed_rejects_lineless :
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
           v.atBoundary = true →
           Vt.mayErase bytes = false →
+          v.repeats = none ∨ Vt.repLed bytes = false →
           ((Stream.lineless Mediation.feed) v .ground bytes).lines =
             decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
   intro h
   -- a line feed on the one row of a fresh terminal, which moves that row into the history
-  have := h (Vt.Vt.init 2 1) [0x0A] (.init 2 1) (by decide +kernel) (by decide +kernel)
+  have :=
+    h (Vt.Vt.init 2 1) [0x0A] (.init 2 1) (by decide +kernel) (by decide +kernel) (.inr (by decide))
   exact absurd this (by decide +kernel)
 
 theorem lines_pushed_rejects_counted :
@@ -1780,6 +2605,7 @@ theorem lines_pushed_rejects_counted :
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
           v.atBoundary = true →
           Vt.mayErase bytes = false →
+          v.repeats = none ∨ Vt.repLed bytes = false →
           ((Stream.counted Vt.Vt.scrollback Mediation.feed) v .ground bytes).lines =
             decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
   intro h
@@ -1829,7 +2655,7 @@ theorem lines_pushed_rejects_counted :
     decide
   have :=
     h ((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)) [0x0A] (.feed (.init 1 1) _) hb
-      (by decide)
+      (by decide) (.inr (by decide))
   exact Bool.false_ne_true (hlhs.symm.trans (this.trans hrhs))
 
 theorem replay_history_applies :
@@ -1896,6 +2722,12 @@ theorem erase_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
 theorem title_source_applies : ∃ (v : Vt.Vt) (_ : List Stream.Token), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
 
+theorem del_forgets_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem reset_erases_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
 theorem quiesce_forgets_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
@@ -1917,8 +2749,10 @@ theorem lines_exact_applies :
   ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 theorem lines_pushed_applies :
-    ∃ (v : Vt.Vt) (_ : List UInt8) (_ :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
-      v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel⟩
+    ∃ (v : Vt.Vt) (bytes : List UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true) (_ : Vt.mayErase bytes = false),
+      v.repeats = none ∨ Vt.repLed bytes = false :=
+  ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 end Terminal

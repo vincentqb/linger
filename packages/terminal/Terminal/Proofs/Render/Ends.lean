@@ -357,12 +357,30 @@ theorem parkAnsi {P : Bytes → Prop} (hP : StreamPred P) (hon : P (Terminal.Ren
     (cols : Nat) (grid : Array Row) (s : Saved) : P (Terminal.Render.parkAnsi cols grid s) :=
   hP.append4 (hP.ite (fun _ => hon) fun _ => hP.nil) (hpen _) (hcup _ _) (hpend _ _ _ _ _)
 
-/-- The DECSC slot: its park, `ESC 7`, and origin mode off. -/
+/-- A save with the saved character sets around it: those sets designated and shifted, the save,
+then ASCII in both slots and G0 shifted in. -/
+theorem charsetsAround {P : Bytes → Prop} (hP : StreamPred P)
+    (h : ∀ i x : UInt8, (i = 0x28 ∨ i = 0x29) → (x = 0x30 ∨ x = 0x42) → P (escCharset i x))
+    (hso : P [0x0E]) (hsi : P [0x0F]) (s : Saved) {save : Bytes} (hsave : P save) :
+    P (Terminal.Render.charsetsAround s save) := by
+  unfold Terminal.Render.charsetsAround
+  split
+  · refine hP.append (hP.append (hP.append (hP.append (hP.append3 ?_ ?_ ?_) hsave) ?_) ?_) hsi
+    · exact hP.ite (fun _ => h _ _ (.inl rfl) (.inl rfl)) fun _ => hP.nil
+    · exact hP.ite (fun _ => h _ _ (.inr rfl) (.inl rfl)) fun _ => hP.nil
+    · exact hP.ite (fun _ => hso) fun _ => hP.nil
+    · exact h _ _ (.inl rfl) (.inr rfl)
+    · exact h _ _ (.inr rfl) (.inr rfl)
+  · exact hsave
+
+/-- The DECSC slot: its park, `ESC 7` with the saved character sets around it, and origin mode
+off. -/
 theorem savedAnsi {P : Bytes → Prop} (hP : StreamPred P)
-    (hpark : ∀ cols grid s, P (Terminal.Render.parkAnsi cols grid s)) (hsc : P (escSeq 0x37))
+    (hpark : ∀ cols grid s, P (Terminal.Render.parkAnsi cols grid s))
+    (hsc : ∀ s, P (Terminal.Render.charsetsAround s (escSeq 0x37)))
     (hoff : ∀ s, P (Terminal.Render.originOffAnsi s)) (v : Vt) :
     P (Terminal.Render.savedAnsi v) :=
-  hP.append3 (hpark _ _ _) hsc (hoff _)
+  hP.append3 (hpark _ _ _) (hsc _) (hoff _)
 
 /-- The mode replay, from the modes it names: the fixed set, the guarded mouse mode, the
 session's DECOM, both keypad escapes, IRM either way and the cursor's shape. The chain is
@@ -504,7 +522,10 @@ theorem csi_final_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
       ite_eq_right (by simp [g4]), ite_eq_right (by simp [g5]), ite_eq_left g6]
   -- both remaining branches assign `.ground`
   split
-  · rfl
+  · show (Vt.csiInterEnd _ s b).pstate = .ground
+    unfold Vt.csiInterEnd Vt.softReset
+    dsimp only
+    split <;> rfl
   · unfold Vt.csiFinish
     rfl
 
@@ -651,7 +672,7 @@ theorem ite_len (c : Prop) [Decidable c] (n : Nat) :
     (if c then [n] else []).length ≤ 1 := by
   by_cases h : c <;> simp [h]
 
-theorem penAttrCodes_length (p : Pen) : (penAttrCodes p).length ≤ 8 := by
+theorem penAttrCodes_length (p : Pen) : (penAttrCodes p).length ≤ 10 := by
   unfold penAttrCodes
   simp only [List.length_cons, List.length_append]
   have h1 := ite_len (p.bold = true) 1
@@ -661,6 +682,8 @@ theorem penAttrCodes_length (p : Pen) : (penAttrCodes p).length ≤ 8 := by
   have h5 := ite_len (p.blink = true) 5
   have h6 := ite_len (p.reverse = true) 7
   have h7 := ite_len (p.strike = true) 9
+  have h8 := ite_len (p.conceal = true) 8
+  have h9 := ite_len (p.doubleUnderline = true) 21
   omega
 
 theorem colorCodes_length (c : Color) (isFg : Bool) : (colorCodes c isFg).length ≤ 5 := by
@@ -887,6 +910,11 @@ behind `prologue_grounds`, for any receiver, and `restore_quiesced_any`
 (`packages/terminal/Terminal/Proofs/Render/Sticky.lean`) adds the decoder half.
 -/
 
+theorem ends_charsetsAround (s : Saved) {save : Bytes} (h : Ends save) :
+    Ends (charsetsAround s save) :=
+  Ends.streamPred.charsetsAround (fun _ _ hi hx => ends_escCharset _ _ hi (by grind) (by grind))
+    (Ends.text (by decide)) (Ends.text (by decide)) s h
+
 theorem ends_parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) : Ends (parkAnsi cols grid s) :=
   Ends.streamPred.parkAnsi (ends_modeSet 6 true) ends_penSgr
     (fun _ _ => ends_csiNum2 _ _ 0x48 (by decide) (by decide)) ends_pendingAnsi cols grid s
@@ -900,7 +928,8 @@ theorem ends_screensAnsi (v : Vt) : Ends (screensAnsi v) := by
   split
   · exact ends_gridAnsi _
   · exact ((((ends_gridAnsi _).append (ends_parkAnsi _ _ _)).append
-      (ends_csiPriv 1049 0x68 (by decide) (by decide))).append (ends_originOffAnsi _)).append
+      (ends_charsetsAround _ (ends_csiPriv 1049 0x68 (by decide) (by decide)))).append
+        (ends_originOffAnsi _)).append
       (ends_gridAnsi _)
 
 theorem ends_regionAnsi (v : Vt) : Ends (regionAnsi v) :=
@@ -911,7 +940,8 @@ theorem ends_tabsAnsi (v : Vt) : Ends (tabsAnsi v) :=
     (fun n => ends_csiNum n 0x47 (by decide) (by decide)) (ends_escSeq 0x48 (by decide)) v
 
 theorem ends_savedAnsi (v : Vt) : Ends (savedAnsi v) :=
-  Ends.streamPred.savedAnsi ends_parkAnsi (ends_escSeq 0x37 (by decide)) ends_originOffAnsi v
+  Ends.streamPred.savedAnsi ends_parkAnsi
+    (fun s => ends_charsetsAround s (ends_escSeq 0x37 (by decide))) ends_originOffAnsi v
 
 theorem ends_charsetAnsi (v : Vt) : Ends (charsetAnsi v) :=
   Ends.streamPred.charsetAnsi (fun _ _ hi hx => ends_escCharset _ _ hi (by grind) (by grind))

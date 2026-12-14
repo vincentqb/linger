@@ -16,12 +16,12 @@ import all Terminal.Proofs.Render.Sync
 `step` reads every field of a terminal but four (`Terminal.Proofs.Vt.Unread`): the cells, the
 cursor with its deferred wrap, the pen, the modes but the mouse mode, the scroll region, the tab
 ruler, the stashed main screen with its cursor, the DECSC slot, the charsets and the shift state,
-the parser state and the UTF-8 decoder. `restore_readable_quiesce` says that a live receiver of
-the repaint of a live terminal of its size holds each of them as the terminal does once its
-partial parser state is forgotten, which between control sequences and characters is the
-terminal itself (`restore_readable`). `restores` reads that through the emulator's accessors, as
-`Terminal.Vt.Restores` states it, and later output keeps the two reading the same by
-`readable_feed`.
+the parser state, the UTF-8 decoder and the character REP repeats. `restore_readable_quiesce` says
+that a live receiver of the repaint of a live terminal of its size holds each of them as the
+terminal does once its partial parser state and REP's character are forgotten, which between control
+sequences and characters is the terminal after a DEL (`restore_readable`). `restores` reads that
+through the emulator's accessors, as `Terminal.Vt.Restores` states it, and later output keeps the
+two reading the same by `readable_feed`.
 
 The paint's lemmas give the grid, the pen, the modes and the ruler (`restore_grid_any`,
 `restore_pen_any`, `restore_modes_any`, `restore_tabs_any`). This module adds the rest: the stash
@@ -83,7 +83,7 @@ theorem pendingAnsi_ne_nil {cols rows : Nat} {grid : Array Row} {cur : Cursor} (
 
 /-- **A park establishes its saved cursor exactly**, deferred wrap included, on a receiver in the
 paint's state whose grid can be repainted: the cursor, the pen and origin mode, which it turns on
-with the saved one, and nothing else. -/
+with the saved one, and, its sequences, REP's character, and nothing else. -/
 theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false)
     (htop : w.top = 0) (hbot : w.bot = w.rows - 1) (hps : w.pstate = .ground) (hun : w.u8need = 0)
@@ -92,18 +92,19 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
     w.feed (parkAnsi w.cols w.grid sv) =
       { w with
         cursor := sv.cur, pen := sv.pen,
-        modes := if sv.origin then { w.modes with origin := true } else w.modes } := by
+        modes := if sv.origin then { w.modes with origin := true } else w.modes,
+        last := none } := by
   generalize hm : (if sv.origin then { w.modes with origin := true } else w.modes) = M
-  obtain ⟨c1, hw1⟩ :
-    ∃ c1,
+  obtain ⟨c1, l1, hw1⟩ :
+    ∃ c1 l1,
       w.feed (if sv.origin then modeSet 6 true else []) =
         { w with
-          cursor := c1, modes := M } :=
+          cursor := c1, modes := M, last := l1 } :=
     by
     rw [← hm]
     cases ho : sv.origin
-    · exact ⟨w.cursor, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil]⟩
-    · refine ⟨(Vt.moveTo { w with modes := { w.modes with origin := true } } 0 0).cursor, ?_⟩
+    · exact ⟨w.cursor, w.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil]⟩
+    · refine ⟨(Vt.moveTo { w with modes := { w.modes with origin := true } } 0 0).cursor, none, ?_⟩
       simp only [↓reduceIte]
       rw [modeSet_feed_eq 6 true (by decide) (by decide) hps hun]
       simp [Vt.setMode, Vt.moveTo, ← hps]
@@ -116,11 +117,11 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
   have hw2 :
     w.feed ((if sv.origin then modeSet 6 true else []) ++ penSgr sv.pen) =
       { w with
-        cursor := c1, modes := M, pen := sv.pen } := by
+        cursor := c1, modes := M, pen := sv.pen, last := none } := by
     rw [feed_append, hw1,
       penSgr_feed (v :=
         { w with
-          cursor := c1, modes := M })
+          cursor := c1, modes := M, last := l1 })
         sv.pen hps hun]
   -- the address: the region is the whole screen, so it is absolute under either origin mode
   have e3 :
@@ -128,12 +129,12 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
         ((if sv.origin then modeSet 6 true else []) ++ penSgr sv.pen ++
           csiNum2 (sv.cur.y + 1) (sv.cur.x + 1) 0x48) =
       { w with
-        cursor := { x := sv.cur.x, y := sv.cur.y, pending := false }, modes := M,
-        pen := sv.pen } := by
+        cursor := { x := sv.cur.x, y := sv.cur.y, pending := false }, modes := M, pen := sv.pen,
+        last := none } := by
     rw [feed_append, hw2,
       cup_feed_eq (v :=
         { w with
-          cursor := c1, modes := M, pen := sv.pen })
+          cursor := c1, modes := M, pen := sv.pen, last := none })
         (sv.cur.y + 1) (sv.cur.x + 1) (by omega) (by omega) (by omega) (by omega) hps hun]
     simp only [Vt.moveTo, Nat.add_sub_cancel]
     congr 2
@@ -141,7 +142,8 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
     · by_cases hM : M.origin <;> simp [hM, htop, hbot] <;> omega
   generalize hu :
     ({ w with
-        cursor := { x := sv.cur.x, y := sv.cur.y, pending := false }, modes := M, pen := sv.pen } :
+        cursor := { x := sv.cur.x, y := sv.cur.y, pending := false }, modes := M, pen := sv.pen,
+        last := none } :
       Vt) =
     u at e3
   have g3 : Good u := e3 ▸ Good.feed _ hg
@@ -200,33 +202,220 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
       simp
     rw [hc]
 
+/-- `G0` as `charsetsAround` designates it before its save: DEC Special Graphics when the stash
+holds it, and nothing otherwise. -/
+theorem g0Pre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
+    ∃ l,
+      X.feed (if c then escCharset 0x28 0x30 else []) =
+        { X with
+          g0Line := c || X.g0Line, last := l } := by
+  cases c
+  · exact ⟨X.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil, Bool.false_or]⟩
+  · refine ⟨none, ?_⟩
+    rw [ite_eq_left rfl, charset_feed_eq 0x28 0x30 (Or.inl rfl) (by decide) (by decide) hg hu]
+    rfl
+
+/-- `G1` as `charsetsAround` designates it before its save. -/
+theorem g1Pre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
+    ∃ l,
+      X.feed (if c then escCharset 0x29 0x30 else []) =
+        { X with
+          g1Line := c || X.g1Line, last := l } := by
+  cases c
+  · exact ⟨X.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil, Bool.false_or]⟩
+  · refine ⟨none, ?_⟩
+    rw [ite_eq_left rfl, charset_feed_eq 0x29 0x30 (Or.inr rfl) (by decide) (by decide) hg hu]
+    rfl
+
+/-- The shift as `charsetsAround` sends it before its save. -/
+theorem soPre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
+    ∃ l,
+      X.feed (if c then [0x0E] else []) =
+        { X with
+          shiftOut := c || X.shiftOut, last := l } := by
+  cases c
+  · exact ⟨X.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil, Bool.false_or]⟩
+  · exact ⟨none, shift_feed_eq true hg hu⟩
+
+/-- **The designations `charsetsAround` sends before its save** add the stashed sets and shift to
+the receiver's. -/
+theorem charsets_pre_feed (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
+    ∃ l,
+      X.feed
+          ((if s.g0Line then escCharset 0x28 0x30 else []) ++
+            (if s.g1Line then escCharset 0x29 0x30 else []) ++
+            (if s.shiftOut then [0x0E] else [])) =
+        { X with
+          g0Line := s.g0Line || X.g0Line, g1Line := s.g1Line || X.g1Line,
+          shiftOut := s.shiftOut || X.shiftOut, last := l } := by
+  obtain ⟨l0, e0⟩ := g0Pre_feed s.g0Line hg hu
+  obtain ⟨l1, e1⟩ :=
+    g1Pre_feed s.g1Line (X :=
+      { X with
+        g0Line := s.g0Line || X.g0Line, last := l0 })
+      hg hu
+  obtain ⟨l2, e2⟩ :=
+    soPre_feed s.shiftOut (X :=
+      { X with
+        g0Line := s.g0Line || X.g0Line, g1Line := s.g1Line || X.g1Line, last := l1 })
+      hg hu
+  rw [feed_append, feed_append, e0, e1, e2]
+  exact ⟨l2, rfl⟩
+
+/-- **The stashed character sets around DECSC**, on a receiver in ASCII with no shift: the save
+records the stashed sets, the reset after it leaves the receiver's, and the sequences clear REP's
+character. -/
+theorem charsetsSave_feed (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0)
+    (h0 : X.g0Line = false) (h1 : X.g1Line = false) (hso : X.shiftOut = false) :
+    X.feed (charsetsAround s (escSeq 0x37)) =
+      { X with
+        saved := ⟨X.cursor, X.pen, X.modes.origin, s.g0Line, s.g1Line, s.shiftOut⟩,
+        last := none } := by
+  unfold charsetsAround
+  by_cases hc : (s.g0Line || s.g1Line || s.shiftOut) = true
+  · obtain ⟨l, hpre⟩ := charsets_pre_feed s hg hu
+    generalize hP :
+      ({ X with
+          g0Line := s.g0Line || X.g0Line, g1Line := s.g1Line || X.g1Line,
+          shiftOut := s.shiftOut || X.shiftOut, last := l } :
+        Vt) =
+      P at hpre
+    have hPg : P.pstate = .ground := by
+      rw [← hP]; exact hg
+    have hPu : P.u8need = 0 := by
+      rw [← hP]; exact hu
+    have hsave := save_feed_eq P hPg hPu
+    generalize hQ :
+      ({ P with
+          saved := ⟨P.cursor, P.pen, P.modes.origin, P.g0Line, P.g1Line, P.shiftOut⟩,
+          last := none } :
+        Vt) =
+      Q at hsave
+    have hQg : Q.pstate = .ground := by
+      rw [← hQ]; exact hPg
+    have hQu : Q.u8need = 0 := by
+      rw [← hQ]; exact hPu
+    rw [ite_eq_left hc,
+      show
+        ∀ a b c d e f g : Bytes,
+          a ++ b ++ c ++ d ++ e ++ f ++ g = (a ++ b ++ c) ++ (d ++ (e ++ f ++ g))
+        from fun _ _ _ _ _ _ _ => by simp only [List.append_assoc],
+      feed_append, hpre, feed_append, hsave, ascii_feed_eq hQg hQu, ← hQ, ← hP]
+    cases X
+    dsimp only at h0 h1 hso ⊢
+    subst h0 h1 hso
+    simp only [Bool.or_false]
+  · rw [ite_eq_right hc, save_feed_eq X hg hu]
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hc
+    obtain ⟨⟨a0, a1⟩, a2⟩ := hc
+    rw [h0, h1, hso, a0, a1, a2]
+
+/-- **The switch with the stashed character sets around it stashes them**: on a receiver on the
+main screen in ASCII with no shift, `?1049h` saves the stashed sets with the cursor, and the
+parser ends between sequences and characters. -/
+theorem charsetsSwitch_stash (s : Saved) {X : Vt} (halt : X.altGrid = none)
+    (hg : X.pstate = .ground) (hu : X.u8need = 0) (h0 : X.g0Line = false) (h1 : X.g1Line = false)
+    (hso : X.shiftOut = false) :
+    let z := X.feed (charsetsAround s (csiPriv 1049 0x68))
+    z.altGrid = some (X.grid, ⟨X.cursor, X.pen, X.modes.origin, s.g0Line, s.g1Line, s.shiftOut⟩) ∧
+      z.pstate = .ground ∧ z.u8need = 0 := by
+  intro z
+  have hsw :
+    ∀ Y : Vt,
+      Y.altGrid = none →
+        Y.pstate = .ground →
+        Y.u8need = 0 →
+        Y.feed (csiPriv 1049 0x68) =
+            { Y.setMode true 1049 true with
+              pstate := .ground, last := none } ∧
+          (Y.setMode true 1049 true).altGrid =
+            some (Y.grid, ⟨Y.cursor, Y.pen, Y.modes.origin, Y.g0Line, Y.g1Line, Y.shiftOut⟩) ∧
+          (Y.setMode true 1049 true).u8need = Y.u8need := by
+    intro Y ha hYg hYu
+    refine
+      ⟨modeSet_feed_eq 1049 true (by decide) (by decide) hYg hYu, ?_, un_setMode _ true 1049 true⟩
+    show (Y.enterAlt true).altGrid = _
+    unfold Vt.enterAlt Vt.cursorSaved
+    dsimp only
+    rw [ite_eq_right
+        (show ¬(Y.altGrid.isSome = true) from by
+          rw [ha]; simp)]
+  show
+    (X.feed (charsetsAround s (csiPriv 1049 0x68))).altGrid = _ ∧
+      (X.feed (charsetsAround s (csiPriv 1049 0x68))).pstate = .ground ∧
+      (X.feed (charsetsAround s (csiPriv 1049 0x68))).u8need = 0
+  unfold charsetsAround
+  by_cases hc : (s.g0Line || s.g1Line || s.shiftOut) = true
+  · obtain ⟨l, hpre⟩ := charsets_pre_feed s hg hu
+    generalize hP :
+      ({ X with
+          g0Line := s.g0Line || X.g0Line, g1Line := s.g1Line || X.g1Line,
+          shiftOut := s.shiftOut || X.shiftOut, last := l } :
+        Vt) =
+      P at hpre
+    have hPa : P.altGrid = none := by
+      rw [← hP]; exact halt
+    have hPg : P.pstate = .ground := by
+      rw [← hP]; exact hg
+    have hPu : P.u8need = 0 := by
+      rw [← hP]; exact hu
+    obtain ⟨he, ha, hn⟩ := hsw P hPa hPg hPu
+    rw [ite_eq_left hc,
+      show
+        ∀ a b c d e f g : Bytes,
+          a ++ b ++ c ++ d ++ e ++ f ++ g = (a ++ b ++ c) ++ (d ++ (e ++ f ++ g))
+        from fun _ _ _ _ _ _ _ => by simp only [List.append_assoc],
+      feed_append, hpre, feed_append, he,
+      ascii_feed_eq (w :=
+        { Vt.setMode P true 1049 true with
+          pstate := .ground, last := none })
+        rfl (hn.trans hPu)]
+    refine ⟨?_, rfl, hn.trans hPu⟩
+    show (Vt.setMode P true 1049 true).altGrid = _
+    rw [ha, ← hP, h0, h1, hso]
+    simp only [Bool.or_false]
+  · obtain ⟨he, ha, hn⟩ := hsw X halt hg hu
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hc
+    obtain ⟨⟨a0, a1⟩, a2⟩ := hc
+    rw [ite_eq_right (by simp [a0, a1, a2]), he]
+    refine ⟨?_, rfl, hn.trans hu⟩
+    show (X.setMode true 1049 true).altGrid = _
+    rw [ha, h0, h1, hso, a0, a1, a2]
+
 /-- **The DECSC slot's replay installs the session's slot exactly**, cursor with its deferred
-wrap, pen and origin mode, on a receiver in the paint's state that already shows the session's
-grid; it changes nothing else but the cursor and the pen. -/
+wrap, pen, origin mode and character sets, on a receiver in the paint's state that already shows
+the session's grid; it changes nothing else but the cursor, the pen and REP's character. -/
 theorem savedAnsi_eq (v w : Vt) (hgv : Good v) (hg : Good w) (hr : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hgrid : w.grid = v.grid)
-    (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true)
-    (hins : w.modes.insert = false) (ho : w.modes.origin = false) (htop : w.top = 0)
-    (hbot : w.bot = w.rows - 1) (hps : w.pstate = .ground) (hun : w.u8need = 0)
+    (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hso : w.shiftOut = false)
+    (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false) (ho : w.modes.origin = false)
+    (htop : w.top = 0) (hbot : w.bot = w.rows - 1) (hps : w.pstate = .ground) (hun : w.u8need = 0)
     (hua : w.u8acc = 0) :
     ∃ c p,
       w.feed (savedAnsi v) =
         { w with
-          cursor := c, pen := p, saved := v.saved } := by
+          cursor := c, pen := p, saved := v.saved, last := none } := by
   have hpk :=
     parkAnsi_eq w v.saved hg hr h0 h1 hwrap hins htop hbot hps hun hua (hcols ▸ hgv.savX)
       (hrows ▸ hgv.savY) (fun h => hcols ▸ hgv.savPendX h)
   generalize hM : (if v.saved.origin then { w.modes with origin := true } else w.modes) = M at hpk
-  rw [show savedAnsi v = parkAnsi w.cols w.grid v.saved ++ escSeq 0x37 ++ originOffAnsi v.saved from
-      by
+  rw [show
+      savedAnsi v =
+        parkAnsi w.cols w.grid v.saved ++ charsetsAround v.saved (escSeq 0x37) ++
+          originOffAnsi v.saved
+      from by
       rw [hcols, hgrid]; rfl,
     feed_append, feed_append, hpk,
-    save_feed_eq
+    charsetsSave_feed v.saved (X :=
       { w with
-        cursor := v.saved.cur, pen := v.saved.pen, modes := M }
-      hps hun]
+        cursor := v.saved.cur, pen := v.saved.pen, modes := M, last := none })
+      hps hun h0 h1 hso]
   have hmeq : ({ w.modes with origin := false } : Modes) = w.modes := by rw [← ho]
-  have hsv : ∀ o, o = v.saved.origin → (⟨v.saved.cur, v.saved.pen, o⟩ : Saved) = v.saved := by
+  have hsv :
+    ∀ o,
+      o = v.saved.origin →
+        (⟨v.saved.cur, v.saved.pen, o, v.saved.g0Line, v.saved.g1Line, v.saved.shiftOut⟩ : Saved) =
+          v.saved := by
     rintro o rfl; rfl
   unfold originOffAnsi
   cases hs : v.saved.origin
@@ -255,7 +444,7 @@ the per-construct facts below the way `Keeps` is at the grid. -/
 /-- The stashed main screen and the DECSC slot. -/
 def stash (v : Vt) : Option (Array Row × Saved) × Saved := (v.altGrid, v.saved)
 
-theorem psBlind_stash : PsBlind stash := fun _ _ => rfl
+theorem psBlind_stash : PsBlind stash := fun _ _ _ => rfl
 
 /-- From ground, `bs` returns to ground with nothing half-decoded and keeps the stash and the slot. -/
 abbrev Stays (bs : Bytes) : Prop := Fixes stash bs
@@ -313,15 +502,13 @@ theorem stays_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 
   all_goals exact ⟨rfl, by simpa using hu, rfl⟩
 
 /-- `SO` sets the shift flag. -/
-theorem stays_shiftOut : Stays [0x0E] := by
-  intro v hg hu
-  rw [show ∀ (w : Vt), w.feed [(0x0E : UInt8)] = w.step 0x0E from fun _ => rfl]
-  rw [step_of_ground_quiet (0x0E : UInt8) hg hu]
-  show _ ∧ _ ∧ _
-  unfold Vt.stepGround
-  rw [ite_eq_right (by decide), ite_eq_left (by decide)]
-  unfold Vt.ctl
-  exact ⟨hg, by simpa using hu, rfl⟩
+theorem stays_shiftOut : Stays [0x0E] := fun v hg hu => by
+  have h :
+    v.feed [0x0E] =
+      { v with
+        shiftOut := true, last := none } :=
+    shift_feed_eq true hg hu
+  rw [h]; exact ⟨hg, hu, rfl⟩
 
 theorem stays_penSgr (p : Pen) : Stays (penSgr p) := fixes_penSgr psBlind_stash p stash_sgr
 
@@ -431,7 +618,7 @@ theorem stays_modesAnsi (v : Vt) : Stays (modesAnsi v) :=
       exact stays_modeSet _ _ (by omega) (by omega) (by omega) (by omega) (by omega))
     (stays_modeSet 6 _ (by omega) (by omega) (by omega) (by omega) (by omega))
     (stays_escSeq 0x3D (by decide)) (stays_escSeq 0x3E (by decide)) stays_irm
-    (fixes_shapeAnsi (fun _ _ => rfl) _)
+    (fixes_shapeAnsi (fun _ _ _ => rfl) _)
 
 theorem stays_utf8_safe (ch : Char) : Stays (utf8 (safeChar ch)) := by
   intro w hg hu
@@ -439,7 +626,7 @@ theorem stays_utf8_safe (ch : Char) : Stays (utf8 (safeChar ch)) := by
     utf8_feed_ground_need (safeChar ch) ⟨(safeChar_ge ch).1, (safeChar_ge ch).2⟩ hg hu
   exact
     ⟨hg', hu',
-      proj_glyph_run stash_print (fun _ _ _ => rfl) _ _ hg fun b hb =>
+      proj_glyph_run stash_print (fun _ _ _ => rfl) (fun _ _ => rfl) _ _ hg fun b hb =>
         (utf8_no_ctl _ (safeChar_ge ch).1 (safeChar_ge ch).2 b hb).1⟩
 
 theorem stays_utf8s (cs : List Char) : Stays (utf8s cs) := by
@@ -447,22 +634,12 @@ theorem stays_utf8s (cs : List Char) : Stays (utf8s cs) := by
   obtain ⟨hg', hu'⟩ := utf8s_feed_ground_need cs hg hu
   exact
     ⟨hg', hu',
-      proj_glyph_run stash_print (fun _ _ _ => rfl) _ _ hg fun b hb => (utf8s_no_ctl cs b hb).1⟩
-
-/-- A C0 control from ground executes. -/
-theorem step_ctl_of_ground {w : Vt} (b : UInt8) (hg : w.pstate = .ground) (hu : w.u8need = 0)
-    (hb : b < 0x20) (he : b ≠ 0x1B) : w.step b = w.ctl b := by
-  rw [step_of_ground_quiet b hg hu]
-  unfold Vt.stepGround
-  rw [ite_eq_right (by simpa using he), ite_eq_left hb]
+      proj_glyph_run stash_print (fun _ _ _ => rfl) (fun _ _ => rfl) _ _ hg fun b hb =>
+        (utf8s_no_ctl cs b hb).1⟩
 
 theorem stays_crlf : Stays [0x0D, 0x0A] := by
   intro w hg hu
-  have e : w.feed [0x0D, 0x0A] = w.carriageReturn.lineFeed := by
-    rw [show w.feed [0x0D, 0x0A] = (w.step 0x0D).step 0x0A from rfl,
-      step_ctl_of_ground 0x0D hg hu (by decide) (by decide)]
-    exact step_ctl_of_ground (w := w.carriageReturn) 0x0A hg hu (by decide) (by decide)
-  rw [e]
+  rw [crlf_feed hg hu]
   refine
     ⟨by
       rw [ps_lineFeed]; exact hg, by
@@ -506,9 +683,22 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
           rw [hns]; simp)
   | some (mainGrid, ms) =>
     obtain ⟨hmsz, hmok⟩ := hvren.alt mainGrid ms halt
-    obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, falt, -⟩ :=
+    obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, falt, fst⟩ :=
       scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)) (v := v)
         (Good.feed _ hgood) (renderable_feed hren _) e1 e2 e5 e7 est
+    have sso :
+      (((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)).feed
+            (gridAnsi mainGrid)).shiftOut =
+        false := by
+      have hst :
+        stick
+            (((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed
+                  (scrollbackAnsi v)).feed
+              (gridAnsi mainGrid)) =
+          stick
+            ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) :=
+        (smap_id_gridAnsi mainGrid _ f5).2
+      exact congrArg Sticky.so (hst.trans fst)
     have hgz :
       Good ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) :=
       Good.feed _ (Good.feed _ hgood)
@@ -526,57 +716,59 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
     generalize hs :
       ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)).feed
         (gridAnsi mainGrid) =
-      s at sc sr st sbt salt sg sn sa sins swrap sorg s0 s1 sgrid hgs hrs
+      s at sc sr st sbt salt sg sn sa sins swrap sorg s0 s1 sgrid hgs hrs sso
     obtain ⟨hmx, hmy⟩ := hgv.altCur mainGrid ms halt
     -- the park, exactly
     have hpark :
       s.feed (parkAnsi v.cols mainGrid ms) =
         { s with
           cursor := ms.cur, pen := ms.pen,
-          modes := if ms.origin then { s.modes with origin := true } else s.modes } := by
+          modes := if ms.origin then { s.modes with origin := true } else s.modes,
+          last := none } := by
       rw [← sc, ← sgrid]
       exact
         parkAnsi_eq s ms hgs hrs s0 s1 swrap sins st (by rw [sbt, sr]) sg sn sa (by omega)
           (by omega) (fun h => (hgv.altPendX mainGrid ms halt h).trans sc.symm)
-    -- the switch stashes the parked cursor with the painted main screen
-    have hsw :
-      ((s.feed (parkAnsi v.cols mainGrid ms)).feed (csiPriv 1049 0x68)).altGrid =
+    -- the switch, between the stashed character sets and ASCII, stashes the parked cursor and
+    -- the stashed sets with the painted main screen
+    obtain ⟨hsw, hzp, hzn⟩ :=
+      charsetsSwitch_stash ms (X := s.feed (parkAnsi v.cols mainGrid ms))
+        (by
+          rw [hpark]; exact salt)
+        (by
+          rw [hpark]; exact sg)
+        (by
+          rw [hpark]; exact sn)
+        (by
+          rw [hpark]; exact s0)
+        (by
+          rw [hpark]; exact s1)
+        (by
+          rw [hpark]; exact sso)
+    have hor :
+      (if ms.origin then { s.modes with origin := true } else s.modes).origin = ms.origin := by
+      cases ms.origin
+      · exact sorg
+      · rfl
+    have hz :
+      ((s.feed (parkAnsi v.cols mainGrid ms)).feed
+            (charsetsAround ms (csiPriv 1049 0x68))).altGrid =
         some (mainGrid, ms) := by
-      rw [show csiPriv 1049 0x68 = modeSet 1049 true from rfl,
-        modeSet_feed_eq 1049 true (by decide) (by decide)
-          (by
-            rw [hpark]; exact sg)
-          (by
-            rw [hpark]; exact sn),
-        show
-          (s.feed (parkAnsi v.cols mainGrid ms)).setMode true 1049 true =
-            (s.feed (parkAnsi v.cols mainGrid ms)).enterAlt true
-          from rfl,
-        hpark]
-      unfold Vt.enterAlt Vt.cursorSaved
-      dsimp only
-      rw [ite_eq_right
-          (show ¬(s.altGrid.isSome = true) from by
-            rw [salt]; simp),
-        sgrid]
-      congr 2
-      cases ms
-      cases ho : ‹Bool› <;> simp_all
+      rw [hsw, hpark]
+      show
+        some
+            (s.grid,
+              (⟨ms.cur, ms.pen,
+                  (if ms.origin then { s.modes with origin := true } else s.modes).origin,
+                  ms.g0Line, ms.g1Line, ms.shiftOut⟩ :
+                Saved)) =
+          some (mainGrid, ms)
+      rw [sgrid, hor]
     -- the rest of the paint keeps it
-    have hz := hsw
-    generalize hzv : (s.feed (parkAnsi v.cols mainGrid ms)).feed (csiPriv 1049 0x68) = z at hz
-    have hzg : z.pstate = .ground ∧ z.u8need = 0 := by
-      rw [← hzv, show csiPriv 1049 0x68 = modeSet 1049 true from rfl,
-        modeSet_feed_eq 1049 true (by decide) (by decide)
-          (by
-            rw [hpark]; exact sg)
-          (by
-            rw [hpark]; exact sn)]
-      exact
-        ⟨rfl,
-          (un_setMode _ true 1049 true).trans
-            (by
-              rw [hpark]; exact sn)⟩
+    generalize hzv :
+      (s.feed (parkAnsi v.cols mainGrid ms)).feed (charsetsAround ms (csiPriv 1049 0x68)) =
+      z at hz hzp hzn
+    have hzg : z.pstate = .ground ∧ z.u8need = 0 := ⟨hzp, hzn⟩
     have hk :=
       (Stays.streamPred.append
           (Stays.streamPred.originOffAnsi
@@ -589,7 +781,7 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
       rw [show
           screensAnsi v =
             scrollbackAnsi v ++ gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++
-              csiPriv 1049 0x68 ++
+              charsetsAround ms (csiPriv 1049 0x68) ++
               (originOffAnsi ms ++ gridAnsi v.grid)
           from by
           unfold screensAnsi; rw [halt]; simp only [List.append_assoc],
@@ -601,8 +793,8 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
 /-- **The tail establishes the rest exactly.** On a receiver in the state the paint leaves —
 the session's grid and stash, the whole screen as the region, ASCII charsets with no shift,
 autowrap on, replacement and origin mode off, the decoder quiet — the tail installs the
-session's cursor with its deferred wrap, its region, its DECSC slot and its charsets, and keeps
-the stash. -/
+session's cursor with its deferred wrap, its region, its DECSC slot and its charsets, keeps
+the stash, and, ending in a sequence, leaves no character for REP. -/
 theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u)
     (hr : Renderable u) (hcols : u.cols = v.cols) (hrows : u.rows = v.rows)
     (hgrid : u.grid = v.grid) (ht : u.top = 0) (hb : u.bot = v.rows - 1) (h0 : u.g0Line = false)
@@ -619,7 +811,8 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
       d.top = v.top ∧
       d.bot = v.bot ∧
       d.altGrid = v.altGrid ∧
-      d.saved = v.saved ∧ d.g0Line = v.g0Line ∧ d.g1Line = v.g1Line ∧ d.shiftOut = v.shiftOut := by
+      d.saved = v.saved ∧
+      d.g0Line = v.g0Line ∧ d.g1Line = v.g1Line ∧ d.shiftOut = v.shiftOut ∧ d.last = none := by
   intro d
   have hrowsLe : v.rows ≤ 1000 := hrows ▸ hg.rowsLe
   have hcolsLe : v.cols ≤ 1000 := hcols ▸ hg.colsLe
@@ -644,13 +837,13 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
     have hbc : v.bot + 1 < 65535 := by rcases hreg with h | h <;> omega
     have hmid := ((smap_id_tabsAnsi v).append (smap_id_titleAnsi v)).append (smap_id_modesAnsi v)
     have hm :=
-      (((smap_id_savedAnsi v).comp (smap_regionAnsi v htc hbc)).comp hmid).congr (fun _ => rfl)
+      (((smap_savedAnsi v).comp (smap_regionAnsi v htc hbc)).comp hmid).congr (fun _ => rfl)
     have hs :=
       (hm.comp (smap_charsetAnsi v)).comp ((smap_id_penSgr v.pen).append (smap_id_cursorAnsi v))
     have he := (hs u hp).2
     simp only [List.append_assoc, id_eq] at he
     simp only [List.append_assoc]
-    rw [he]
+    rw [he, stAscii_of (s := stick u) (by exact h0) (by exact h1) (by exact hso)]
     have hrg :
       (if v.top == 0 && v.bot == v.rows - 1 then id else stStbm v.top v.bot) (stick u) =
         { stick u with
@@ -680,8 +873,8 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
     cases v.shiftOut <;> rfl
   -- the DECSC slot
   obtain ⟨c1, p1, hsa⟩ :=
-    savedAnsi_eq v u hgv hg hr hcols hrows hgrid h0 h1 hwrap hins ho ht (hb.trans (by rw [hrows]))
-      hp hn ha
+    savedAnsi_eq v u hgv hg hr hcols hrows hgrid h0 h1 hso hwrap hins ho ht
+      (hb.trans (by rw [hrows])) hp hn ha
   have hdeq :
     d =
       (((u.feed (savedAnsi v)).feed
@@ -772,7 +965,12 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
   have bcols : b.cols = v.cols := by rw [← dims_fst, hdims, dims_fst, hcols]
   have brows : b.rows = v.rows := by rw [← dims_snd, hdims, dims_snd, hrows]
   -- the final address writes only the cursor
-  obtain ⟨cc, hcc⟩ : ∃ cc, b.feed (cursorAnsi v) = { b with cursor := cc } := by
+  obtain ⟨cc, hcc⟩ :
+    ∃ cc,
+      b.feed (cursorAnsi v) =
+        { b with
+          cursor := cc, last := none } :=
+    by
     unfold cursorAnsi; split <;> exact cup_frame _ _ bp bn
   rw [hcc] at hst' hdeq
   have hbt : b.top = v.top := congrArg Sticky.top hst'
@@ -805,15 +1003,22 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
       congr 1 <;> omega
   subst hccv
   -- the deferred wrap
-  have cgood : Good { b with cursor := { x := v.cursor.x, y := v.cursor.y, pending := false } } :=
+  have cgood :
+    Good
+      { b with
+        cursor := { x := v.cursor.x, y := v.cursor.y, pending := false }, last := none } :=
     hcc ▸ Good.feed _ hgood
   have cren :
-    Renderable { b with cursor := { x := v.cursor.x, y := v.cursor.y, pending := false } } :=
+    Renderable
+      { b with
+        cursor := { x := v.cursor.x, y := v.cursor.y, pending := false }, last := none } :=
     renderable_congr hren rfl rfl rfl rfl
   have hpd :=
     cursorPendingAnsi_feed_eq v
-      { b with cursor := { x := v.cursor.x, y := v.cursor.y, pending := false } } cgood cren bcols
-      bgrid (fun hon hy => pending_row_active v _ cgood brows bo (fun _ => ⟨hbt, hbb⟩) hon hy) bp bn
+      { b with
+        cursor := { x := v.cursor.x, y := v.cursor.y, pending := false }, last := none }
+      cgood cren bcols bgrid
+      (fun hon hy => pending_row_active v _ cgood brows bo (fun _ => ⟨hbt, hbb⟩) hon hy) bp bn
       (hua bn)
   rw [hdeq, hpd]
   have hstash : (b.altGrid, b.saved) = (v.altGrid, v.saved) := by
@@ -839,9 +1044,9 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
         · simp [hpend, h, hy1, hy2]
     rw [ite_eq_left hcond,
       ite_eq_right (pendingAnsi_ne_nil _ _ hvren.main hgv.curY hpend (hgv.pendX hpend))]
-    exact ⟨rfl, hbt, hbb, balt, bsaved, rfl, rfl, rfl⟩
+    exact ⟨rfl, hbt, hbb, balt, bsaved, rfl, rfl, rfl, rfl⟩
   · rw [ite_eq_right (by simp [hpend])]
-    refine ⟨?_, hbt, hbb, balt, bsaved, hb0, hb1, hbso⟩
+    refine ⟨?_, hbt, hbb, balt, bsaved, hb0, hb1, hbso, rfl⟩
     show ({ x := v.cursor.x, y := v.cursor.y, pending := false } : Cursor) = v.cursor
     revert hpend
     cases v.cursor
@@ -873,18 +1078,19 @@ theorem readable_eq {r v : Vt} (hc : r.cols = v.cols) (hr : r.rows = v.rows) (hg
     (hb : r.bot = v.bot) (htabs : r.tabs = v.tabs) (halt : r.altGrid = v.altGrid)
     (hs : r.saved = v.saved) (h0 : r.g0Line = v.g0Line) (h1 : r.g1Line = v.g1Line)
     (hso : r.shiftOut = v.shiftOut) (hps : r.pstate = v.pstate) (hun : r.u8need = v.u8need)
-    (hua : r.u8acc = v.u8acc) : readable r = readable v := by
+    (hua : r.u8acc = v.u8acc) (hl : r.last = v.last) : readable r = readable v := by
   unfold readable
-  rw [hc, hr, hg, hcur, hp, hm, ht, hb, htabs, halt, hs, h0, h1, hso, hps, hun, hua]
+  rw [hc, hr, hg, hcur, hp, hm, ht, hb, htabs, halt, hs, h0, h1, hso, hps, hun, hua, hl]
 
-/-- **The repaint reproduces everything later output reads but a partial sequence.** A live
-receiver of a live terminal's size that has parsed the terminal's repaint reads the same as the
-terminal with its partial parser state forgotten: the grid and the stashed main screen, the
-cursor with its deferred wrap, the DECSC slot, the pen, the modes but the mouse mode, the scroll
-region, the tab ruler, the charsets and shift state, and a quiet decoder. -/
+/-- **The repaint reproduces everything later output reads but a partial sequence and REP's
+character.** A live receiver of a live terminal's size that has parsed the terminal's repaint
+reads the same as the terminal with its partial parser state and REP's character forgotten: the
+grid and the stashed main screen, the cursor with its deferred wrap, the DECSC slot, the pen, the
+modes but the mouse mode, the scroll region, the tab ruler, the charsets and shift state, a quiet
+decoder, and no character for REP, as the repaint ends in a sequence. -/
 theorem restore_readable_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) :
-    readable (w.feed (restore v)) = readable v.quiesce := by
+    readable (w.feed (restore v)) = readable { v.quiesce with last := none } := by
   rw [feed_restore_zeroed v w (u8Ok_of_liveReachable hw)]
   have hgood :
     Good
@@ -920,21 +1126,16 @@ theorem restore_readable_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveR
     obtain ⟨-, -, -, -, ep, -, -, -, -, -, -, -, -, -, -, es⟩ :=
       paint_entry v w0 hgood hren hc0 hr0 hua hun
     have hs := (smap_screensAnsi v _ ep).2
-    rw [es] at hs
+    rw [es, stScreens_canonical] at hs
     have h := congrArg Sticky.so hs
     rw [stick_so, ← feed_append] at h
-    rw [h]
-    split
-    · unfold stAlt
-      dsimp only
-      split <;> rfl
-    · rfl
+    exact h
   have ugood := Good.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v) hgood
   have uren :=
     renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
   have uua :=
     u8Ok_feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v) (fun _ => hua) un
-  obtain ⟨dcur, dtop, dbot, dalt, dsaved, d0, d1, dso⟩ :=
+  obtain ⟨dcur, dtop, dbot, dalt, dsaved, d0, d1, dso, dlast⟩ :=
     tail_shows v _ hgv hvren ugood uren uc ur ugrid ut ub u0 u1 uso uwrap uins uo ups un uua ualt
   have hrest :
     Vt.feed w0 (restore v) =
@@ -963,6 +1164,7 @@ theorem restore_readable_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveR
   · exact qp
   · exact qn
   · exact u8Ok_feed (restore v) (fun _ => hua) qn
+  · rw [hrest]; exact dlast
 
 /-- A terminal between control sequences and characters, whose decoder keeps no bits once it
 expects no byte, has no partial parser state to forget. -/
@@ -975,14 +1177,28 @@ theorem quiesce_of_atBoundary {v : Vt} (hu : U8Ok v) (hb : v.atBoundary = true) 
   cases v
   simp_all [Vt.quiesce]
 
+/-- **DEL between sequences and characters forgets REP's character and nothing else**: from
+ground with nothing half-decoded it is ignored, and it is no character. -/
+theorem feed_del_quiet {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    v.feed [0x7F] = { v with last := none } := by
+  show v.step 0x7F = _
+  rw [step_of_ground_quiet _ hg hu, prints_ctl v (Or.inr rfl)]
+  have h : v.stepGround 0x7F = v := by
+    unfold Vt.stepGround
+    rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
+  rw [h, settle_false hg hu]
+
 /-- **The repaint reproduces everything later output reads.** Taken between control sequences
 and characters, the terminal has no partial parser state, and its live receiver reads the same
-as the terminal itself. -/
+as the terminal after a DEL, which forgets REP's character as the repaint's last sequence does. -/
 theorem restore_readable (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hb : v.atBoundary = true) :
-    readable (w.feed (restore v)) = readable v := by
+    readable (w.feed (restore v)) = readable (v.feed [0x7F]) := by
+  have hvb : v.pstate = .ground ∧ v.u8need = 0 := by
+    unfold Vt.atBoundary at hb
+    simpa using hb
   rw [restore_readable_quiesce v w hv hw hcols hrows,
-    quiesce_of_atBoundary (u8Ok_of_liveReachable hv) hb]
+    quiesce_of_atBoundary (u8Ok_of_liveReachable hv) hb, feed_del_quiet hvb.1 hvb.2]
 
 /-- Two terminals later output reads the same of show the same screen. -/
 theorem shows_readable {u v : Vt} (h : readable u = readable v) :
@@ -1017,12 +1233,73 @@ theorem restore_restores (v w : Vt) :
       ⟨shows_readable h, (congrArg Vt.getPen h :), (congrArg Vt.getModes h :),
         (congrArg Vt.atBoundary h :)⟩
 
+/-- A pen replay from ground leaves no character for REP, whatever is half-decoded: its leading
+`ESC` abandons that. -/
+theorem penSgr_last_of_ground (p : Pen) {X : Vt} (hg : X.pstate = .ground) :
+    (X.feed (penSgr p)).last = none := by
+  have he : penSgr p = 0x1B :: (penSgr p).drop 1 := by simp [penSgr, sgrOf, csiB]
+  have hf : X.feed (penSgr p) = (X.abortUtf8 0x1B).feed (penSgr p) := by
+    rw [he]
+    exact feed_esc_of_abort X _
+  rw [hf, penSgr_feed p ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc X)]
+
+/-- The final address from ground leaves no character for REP and nothing half-decoded. -/
+theorem cursorAnsi_last_of_ground (v : Vt) {X : Vt} (hg : X.pstate = .ground) :
+    (X.feed (cursorAnsi v)).last = none ∧ (X.feed (cursorAnsi v)).pstate = .ground := by
+  have key :
+    ∀ a b : Nat,
+      (X.feed (csiNum2 a b 0x48)).last = none ∧ (X.feed (csiNum2 a b 0x48)).pstate = .ground := by
+    intro a b
+    have he : csiNum2 a b 0x48 = 0x1B :: (csiNum2 a b 0x48).drop 1 := by simp [csiNum2, csiB]
+    have hf : X.feed (csiNum2 a b 0x48) = (X.abortUtf8 0x1B).feed (csiNum2 a b 0x48) := by
+      rw [he]
+      exact feed_esc_of_abort X _
+    obtain ⟨c, hc⟩ := cup_frame a b ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc X)
+    rw [hf, hc]
+    exact ⟨rfl, (ps_abortUtf8 _ _).trans hg⟩
+  unfold cursorAnsi
+  split <;> exact key _ _
+
+/-- The deferred wrap's stage keeps a receiver with no character for REP so: it is empty or ends
+in a pen replay. -/
+theorem cursorPendingAnsi_last (v : Vt) {Z : Vt} (hg : Z.pstate = .ground) (hl : Z.last = none) :
+    (Z.feed (cursorPendingAnsi v)).last = none := by
+  unfold cursorPendingAnsi
+  split
+  · rw [feed_append]
+    refine penSgr_last_of_ground v.pen ?_
+    refine (Ends.append ?_ (ends_charsetAnsi _)) Z hg
+    refine Ends.append ?_ (ends_irm _)
+    refine Ends.append ?_ (ends_modeSet 7 _)
+    refine Ends.append ?_ (ends_pendingAnsi _ _ _ _ _)
+    refine Ends.append ?_ (Ends.text (bs := [0x0F]) (by decide))
+    refine Ends.append ?_ (ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide))
+    refine Ends.append ?_ (ends_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
+    exact (ends_modeSet 7 true).append (ends_irm false)
+  · exact hl
+
+/-- **The repaint leaves no character for REP**, on any receiver: it ends in a sequence. -/
+theorem restore_last_any (v w : Vt) : (w.feed (restore v)).last = none := by
+  unfold restore
+  rw [feed_append, feed_append]
+  obtain ⟨hl, hg⟩ := cursorAnsi_last_of_ground v (restoreBody_grounds v w)
+  exact cursorPendingAnsi_last v hg hl
+
+/-- Clearing REP's character of a terminal that holds none changes nothing. -/
+theorem with_last_none {u : Vt} (h : u.last = none) : ({ u with last := none } : Vt) = u := by
+  cases u
+  simp only at h
+  subst h
+  rfl
+
 /-- The repaint as one synchronized update: the closing bracket finds the receiver between
-control sequences and characters, where it changes nothing (`feed_syncEnd`). -/
+control sequences and characters with no character for REP, where it changes nothing
+(`feed_syncEnd`, `restore_last_any`). -/
 theorem feed_synced (v w : Vt) : w.feed (synced v) = (w.feed syncBegin).feed (restore v) := by
   unfold synced
-  rw [feed_append, feed_append, feed_syncEnd]
   obtain ⟨hp, hn⟩ := restore_quiesced_any v (w.feed syncBegin)
+  rw [feed_append, feed_append, feed_syncEnd ?hb,
+    with_last_none (restore_last_any v (w.feed syncBegin))]
   simp [Vt.atBoundary, hp, hn]
 
 /-- The opening bracket keeps what `Restores` asks of the receiver: its size, and that a session

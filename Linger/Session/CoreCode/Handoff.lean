@@ -455,7 +455,7 @@ def readTakes (text : String) : Option Bool :=
   if text = takesLine true then some true else if text = takesLine false then some false else none
 
 /-- The most bytes a probe's answer holds. Every answer a build has given fits: the longest, the
-formats `1 2 3 4 5` and a newline, takes ten bytes, and a list of formats fits until it names a
+formats `1 2 3 4 5 6` and a newline, takes twelve bytes, and a list of formats fits until it names a
 thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it and its
 process group as soon as its output passes the cap. -/
 def answerCap : Nat := 4096

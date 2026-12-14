@@ -24,7 +24,8 @@ abbrev gridOf (g : Array Row) (cols : Nat) (p : Pen) : Ref.Grid := fun x y =>
 
 /-- What DECSC saved, as the reference holds it. -/
 abbrev savedOf (s : Saved) : Ref.Saved :=
-  { x := s.cur.x, y := s.cur.y, pending := s.cur.pending, pen := s.pen, origin := s.origin }
+  { x := s.cur.x, y := s.cur.y, pending := s.cur.pending, pen := s.pen, origin := s.origin,
+    g0 := s.g0Line, g1 := s.g1Line, so := s.shiftOut }
 
 /-- A terminal as the reference's screen. -/
 abbrev screenOf (v : Vt) : Ref.Screen :=
@@ -32,7 +33,7 @@ abbrev screenOf (v : Vt) : Ref.Screen :=
     y := v.cursor.y, pending := v.cursor.pending, pen := v.pen, modes := v.modes, top := v.top,
     bot := v.bot, tabs := fun i => v.tabs.getD i false, saved := savedOf v.saved,
     main := v.altGrid.map fun gs => (gridOf gs.1 v.cols {}, savedOf gs.2), title := v.title,
-    bell := v.bell }
+    bell := v.bell, last := v.last, g0 := v.g0Line, g1 := v.g1Line, so := v.shiftOut }
 
 /-- A `Bool` predicate of the reference against its emulator form: both as propositions, then
 arithmetic. -/
@@ -60,8 +61,9 @@ structure Facts (v : Vt) : Prop where
   narrow : ∀ y x, ((v.grid.getD y (blankRow v.cols v.pen)).getD x default).width = 1
   tabsSize : v.tabs.size = v.cols
   insertOff : v.modes.insert = false
-  g0 : v.g0Line = false
-  g1 : v.g1Line = false
+  colsLe : v.cols ≤ 1000
+  rowsLe : v.rows ≤ 1000
+  lastOk : ∀ c, v.last = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
   altSize : ∀ g s, v.altGrid = some (g, s) → g.size = v.rows
 
 theorem screenOf_pstate (v : Vt) (p : PState) : screenOf { v with pstate := p } = screenOf v := rfl
@@ -75,17 +77,18 @@ theorem getD_blankRow (cols : Nat) (p : Pen) (x : Nat) :
   by_cases hx : x < cols <;> simp [Array.getD, hx]
 
 theorem facts_of_live {v : Vt} (hv : LiveReachableVt v)
-    (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes stick v) : Facts v := by
+    (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v) : Facts v := by
   have hg := good_of_liveReachable hv
   have hr := renderable_of_liveReachable hv
   have ht := tabsOk_of_liveReachable hv
-  obtain ⟨hn, hi, h0, h1⟩ := hp
+  obtain ⟨hn, hi, hl⟩ := hp
   refine
     { colsPos := hg.colsPos, rowsPos := hg.rowsPos, curX := hg.curX, curY := hg.curY,
       topLe := hg.topLe, botLt := hg.botLt, region := hg.region, originIn := hg.originIn,
       pendX := hg.pendX, savX := hg.savX, savY := hg.savY, gridSize := hr.main.1,
-      rowSize := fun y _ => ?_, narrow := fun y x => ?_, tabsSize := ht, insertOff := hi, g0 := h0,
-      g1 := h1, altSize := fun g s hg => (hr.alt g s hg).1 }
+      rowSize := fun y _ => ?_, narrow := fun y x => ?_, tabsSize := ht, insertOff := hi,
+      colsLe := hg.colsLe, rowsLe := hg.rowsLe, lastOk := hl,
+      altSize := fun g s hg => (hr.alt g s hg).1 }
   · have := (hr.main.2 y).size
     by_cases hy : y < v.grid.size
     · rwa [getD_of_lt v.grid y _ (blankRow v.cols {}) hy]
@@ -113,7 +116,7 @@ theorem same_refl (a : Ref.Screen) : Ref.Same a a := by
   unfold Ref.Same
   refine
     ⟨rfl, rfl, fun _ _ _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
-      fun g c h => ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl⟩
+      fun g c h => ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem same_of_eq {a b : Ref.Screen} (h : a = b) : Ref.Same a b := h ▸ same_refl a
 
@@ -123,7 +126,7 @@ theorem same_cell (b : Ref.Screen) (c : Ref.Grid)
   unfold Ref.Same
   refine
     ⟨rfl, rfl, h, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c h =>
-      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl⟩
+      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ## Cursor motion -/
 
@@ -420,7 +423,7 @@ theorem same_cells (b : Ref.Screen) (c c' : Ref.Grid)
   unfold Ref.Same
   refine
     ⟨rfl, rfl, h, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c h =>
-      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl⟩
+      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem screenOf_grid (v : Vt) (g : Array Row) :
     screenOf { v with grid := g } = { screenOf v with cell := gridOf g v.cols v.pen } := rfl
@@ -442,7 +445,7 @@ theorem span_ok {w : Vt} (h : Facts w) (a b : Nat) (f : Nat → Nat → Bool)
     rfl
 
 theorem eraseLine_ok {w : Vt} (h : Facts w) (m : Fin 3) :
-    Ref.Same (screenOf (w.eraseLine m.val)) (Ref.Seq.apply (screenOf w) (.el m)) := by
+    Ref.Same (screenOf (w.eraseLine m.val)) (Ref.Seq.act (screenOf w) (.el m)) := by
   have hx := h.curX
   rcases m with ⟨_ | _ | _ | m, hm⟩
   all_goals
@@ -501,7 +504,7 @@ theorem rows_ok {w : Vt} (g : Array Row) (hsu : Shape { w with grid := g }) (bas
     · rw [ite_eq_right (by simp [hfx]), ite_eq_right hfx]; rfl
 
 theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
-    Ref.Same (screenOf (w.eraseScreen m.val)) (Ref.Seq.apply (screenOf w) (.ed m)) := by
+    Ref.Same (screenOf (w.eraseScreen m.val)) (Ref.Seq.act (screenOf w) (.ed m)) := by
   have hs := h.shape
   have hx := h.curX
   rcases m with ⟨_ | _ | _ | m, hm⟩
@@ -570,7 +573,7 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
   · omega
 
 theorem eraseChars_ok {w : Vt} (h : Facts w) (n : Nat) :
-    Ref.Same (screenOf (w.eraseChars (Ref.count n))) (Ref.Seq.apply (screenOf w) (.ech n)) :=
+    Ref.Same (screenOf (w.eraseChars (Ref.count n))) (Ref.Seq.act (screenOf w) (.ech n)) :=
   span_ok h _ _ _ fun x hx y _ => by bool_omega
 
 /-! ## Scrolling -/
@@ -734,8 +737,110 @@ theorem scrollDown_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb : w.bo
 
 theorem same_pending {a b : Ref.Screen} (h : Ref.Same a b) (p : Bool) :
     Ref.Same { a with pending := p } { b with pending := p } := by
-  obtain ⟨h1, h2, h3, h4, h5, _, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩
+  obtain
+    ⟨h1, h2, h3, h4, h5, _, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+
+theorem same_trans {a b d : Ref.Screen} (h : Ref.Same a b) (h' : Ref.Same b d) : Ref.Same a d := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+  obtain
+    ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20⟩ :=
+    h'
+  refine
+    ⟨h1.trans k1, h2.trans k2, fun y hy x hx => (h3 y hy x hx).trans (k3 y (by omega) x (by omega)),
+      h4.trans k4, h5.trans k5, h6.trans k6, h7.trans k7, h8.trans k8, h9.trans k9, h10.trans k10,
+      fun x hx => (h11 x hx).trans (k11 x (by omega)), h12.trans k12, fun g c hg => ?_, fun hn =>
+      k14 (h14 hn), h15.trans k15, h16.trans k16, h17.trans k17, h18.trans k18, h19.trans k19,
+      h20.trans k20⟩
+  obtain ⟨g', hg', hgg⟩ := h13 g c hg
+  obtain ⟨g'', hg'', hgg'⟩ := k13 g' c hg'
+  exact ⟨g'', hg'', fun y hy x hx => (hgg y hy x hx).trans (hgg' y (by omega) x (by omega))⟩
+
+theorem same_cr {a b : Ref.Screen} (h : Ref.Same a b) : Ref.Same a.cr b.cr := by
+  obtain
+    ⟨h1, h2, h3, -, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+  exact
+    ⟨h1, h2, h3, rfl, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+
+theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows) :
+    Ref.Same a.scrollUp b.scrollUp := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+  refine
+    ⟨h1, h2, fun y hy x hx => ?_, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17,
+      h18, h19, h20⟩
+  show
+    (if a.top ≤ y ∧ y < a.bot then a.cell x (y + 1)
+      else if y = a.bot then Ref.blank a.pen else a.cell x y) =
+      if b.top ≤ y ∧ y < b.bot then b.cell x (y + 1)
+      else if y = b.bot then Ref.blank b.pen else b.cell x y
+  rw [← h9, ← h10, ← h7]
+  by_cases e1 : a.top ≤ y ∧ y < a.bot
+  · rw [ite_eq_left e1, ite_eq_left e1]; exact h3 (y + 1) (by omega) x hx
+  · rw [ite_eq_right e1, ite_eq_right e1]
+    by_cases e2 : y = a.bot
+    · rw [ite_eq_left e2, ite_eq_left e2]
+    · rw [ite_eq_right e2, ite_eq_right e2]; exact h3 y hy x hx
+
+theorem same_lineFeed {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows) :
+    Ref.Same a.lineFeed b.lineFeed := by
+  have h' := id h
+  obtain
+    ⟨h1, h2, h3, h4, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h'
+  unfold Ref.Screen.lineFeed
+  by_cases hy : a.y = a.bot
+  · rw [ite_eq_left hy,
+      ite_eq_left
+        (show b.y = b.bot by
+          rw [← h5, ← h10]; exact hy)]
+    exact same_pending (same_scrollUp h hb) false
+  · rw [ite_eq_right hy,
+      ite_eq_right
+        (show ¬b.y = b.bot by
+          rw [← h5, ← h10]; exact hy)]
+    by_cases hr : a.y + 1 < a.rows
+    · rw [ite_eq_left hr,
+        ite_eq_left
+          (show b.y + 1 < b.rows by
+            rw [← h5, ← h2]; exact hr)]
+      exact
+        ⟨h1, h2, h3, h4,
+          (by
+            show a.y + 1 = b.y + 1; rw [h5]),
+          rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+    · rw [ite_eq_right hr,
+        ite_eq_right
+          (show ¬b.y + 1 < b.rows by
+            rw [← h5, ← h2]; exact hr)]
+      exact same_pending h false
+
+theorem same_noLast {a b : Ref.Screen} (h : Ref.Same a b) :
+    Ref.Same { a with last := none } { b with last := none } := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, -, h18, h19, h20⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, rfl, h18, h19, h20⟩
+
+/-- A sequence but a character does what it does and leaves REP no character. -/
+theorem apply_of_ne (s : Ref.Screen) {q : Ref.Seq} (hq : ∀ c, q ≠ .print c) :
+    Ref.Seq.apply s q = { Ref.Seq.act s q with last := none } := by
+  cases q with
+  | print c => exact absurd rfl (hq c)
+  | _ => rfl
+
+theorem same_last {w : Vt} {s : Ref.Screen} {q : Ref.Seq} (hq : ∀ c, q ≠ .print c)
+    (h : Ref.Same (screenOf w) (Ref.Seq.act s q)) :
+    Ref.Same (screenOf { w with last := none }) (Ref.Seq.apply s q) := by
+  rw [apply_of_ne s hq]; exact same_noLast h
+
+theorem same_ground_last {w : Vt} {s : Ref.Screen} {q : Ref.Seq} (hq : ∀ c, q ≠ .print c)
+    (h : Ref.Same (screenOf w) (Ref.Seq.act s q)) :
+    Ref.Same
+      (screenOf
+        { w with
+          pstate := .ground, last := none })
+      (Ref.Seq.apply s q) := by
+  rw [apply_of_ne s hq]; exact same_noLast h
 
 theorem Shape.cursor {v : Vt} (hs : Shape v) (c : Cursor) : Shape { v with cursor := c } :=
   ⟨hs.size, hs.rowSize, hs.narrow⟩
@@ -861,9 +966,9 @@ theorem repeat_scrollUp {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot) 
         | (exfalso; omega)
 
 theorem insertLines_ok {w : Vt} (h : Facts w) (n : Nat) :
-    Ref.Same (screenOf (w.insertLines (Ref.count n))) (Ref.Seq.apply (screenOf w) (.il n)) := by
+    Ref.Same (screenOf (w.insertLines (Ref.count n))) (Ref.Seq.act (screenOf w) (.il n)) := by
   unfold Vt.insertLines Vt.repeatAtMost
-  simp only [Ref.Seq.apply]
+  simp only [Ref.Seq.act]
   by_cases hout : w.cursor.y < w.top ∨ w.bot < w.cursor.y
   · rw [ite_eq_left
         (by
@@ -903,9 +1008,9 @@ theorem insertLines_ok {w : Vt} (h : Facts w) (n : Nat) :
       rfl
 
 theorem deleteLines_ok {w : Vt} (h : Facts w) (n : Nat) :
-    Ref.Same (screenOf (w.deleteLines (Ref.count n))) (Ref.Seq.apply (screenOf w) (.dl n)) := by
+    Ref.Same (screenOf (w.deleteLines (Ref.count n))) (Ref.Seq.act (screenOf w) (.dl n)) := by
   unfold Vt.deleteLines Vt.repeatAtMost
-  simp only [Ref.Seq.apply]
+  simp only [Ref.Seq.act]
   by_cases hout : w.cursor.y < w.top ∨ w.bot < w.cursor.y
   · rw [ite_eq_left
         (by
@@ -960,12 +1065,12 @@ theorem cell_setRow {v : Vt} (hs : Shape v) (R : Row) (hR : Narrow R) (x j : Nat
   · rw [ite_eq_right (fun h => hjy h.1), ite_eq_right hjy]; rfl
 
 theorem insertChars_ok {w : Vt} (h : Facts w) (n : Nat) :
-    Ref.Same (screenOf (w.insertChars (Ref.count n))) (Ref.Seq.apply (screenOf w) (.ich n)) := by
+    Ref.Same (screenOf (w.insertChars (Ref.count n))) (Ref.Seq.act (screenOf w) (.ich n)) := by
   have hs := h.shape
   have hx := h.curX
   have hy := h.curY
   have hp := count_pos n
-  simp only [Ref.Seq.apply]
+  simp only [Ref.Seq.act]
   refine same_on (screenOf w) _ _ rfl fun j hj x' hx' => ?_
   unfold Vt.insertChars
   change j < w.rows at hj
@@ -992,12 +1097,12 @@ theorem insertChars_ok {w : Vt} (h : Facts w) (n : Nat) :
   · rw [ite_eq_right hjy, ite_eq_right (fun h => hjy h.1)]; rfl
 
 theorem deleteChars_ok {w : Vt} (h : Facts w) (n : Nat) :
-    Ref.Same (screenOf (w.deleteChars (Ref.count n))) (Ref.Seq.apply (screenOf w) (.dch n)) := by
+    Ref.Same (screenOf (w.deleteChars (Ref.count n))) (Ref.Seq.act (screenOf w) (.dch n)) := by
   have hs := h.shape
   have hx := h.curX
   have hy := h.curY
   have hp := count_pos n
-  simp only [Ref.Seq.apply]
+  simp only [Ref.Seq.act]
   refine same_on (screenOf w) _ _ rfl fun j hj x' hx' => ?_
   unfold Vt.deleteChars
   change j < w.rows at hj
@@ -1071,6 +1176,144 @@ theorem lineFeed_x (w : Vt) : w.lineFeed.cursor.x = w.cursor.x := by
     rw [e]
   · split <;> rfl
 
+theorem lineFeed_pending (w : Vt) : w.lineFeed.cursor.pending = false := by
+  unfold Vt.lineFeed Vt.clearPending Vt.scrollUp
+  dsimp only
+  split
+  · obtain ⟨sb, e⟩ :=
+      scrollUpIn_fields { w with cursor := { w.cursor with pending := false } } w.top w.bot true
+    rw [e]
+  · split <;> rfl
+
+theorem lineFeed_origin {w : Vt} (h : Facts w) (ho : w.modes.origin = true) :
+    w.top ≤ w.lineFeed.cursor.y ∧ w.lineFeed.cursor.y ≤ w.bot := by
+  obtain ⟨o1, o2⟩ := h.originIn ho
+  unfold Vt.lineFeed Vt.clearPending Vt.scrollUp
+  dsimp only
+  by_cases hy : w.cursor.y = w.bot
+  · rw [ite_eq_left (by simpa using hy)]
+    obtain ⟨sb, e⟩ :=
+      scrollUpIn_fields { w with cursor := { w.cursor with pending := false } } w.top w.bot true
+    rw [e]
+    exact ⟨o1, o2⟩
+  · rw [ite_eq_right (by simpa using hy)]
+    split
+    · show w.top ≤ w.cursor.y + 1 ∧ w.cursor.y + 1 ≤ w.bot
+      exact ⟨by omega, by omega⟩
+    · exact ⟨o1, o2⟩
+
+theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
+  have hs := shape_lineFeed h.shape
+  have hy := lineFeed_cursor h
+  have hx := lineFeed_x w
+  have hp := lineFeed_pending w
+  have ho := lineFeed_origin h
+  have := h.curX
+  rw [frame_lineFeed] at hs ⊢
+  exact
+    { h with
+      curX :=
+        (by
+          show w.lineFeed.cursor.x < w.cols; omega)
+      curY := hy
+      originIn := ho
+      pendX := fun hq => absurd (hp.symm.trans hq) (by decide)
+      gridSize := hs.size
+      rowSize := hs.rowSize
+      narrow := fun y x => hs.narrow y x }
+
+theorem Facts.clearPending {w : Vt} (h : Facts w) : Facts w.clearPending :=
+  { h with pendX := fun hp => absurd hp (by simp [Vt.clearPending]) }
+
+/-- A put and its mend write only the grid. -/
+theorem frame_put (v : Vt) (x y : Nat) (c : Cell) :
+    (v.putCell x y c).mendRow x y =
+      { v with grid := (v.grid.modify y (·.setIfInBounds x c)).modify y (·.mendNear x) } := rfl
+
+theorem getRow_withGrid (v : Vt) (g : Array Row) (j : Nat) :
+    Vt.getRow { v with grid := g } j = g.getD j (blankRow v.cols v.pen) := rfl
+
+theorem shape_put {v : Vt} (hs : Shape v) (hy : v.cursor.y < v.rows) (c : Cell) (hc : c.width = 1) :
+    Shape ((v.putCell v.cursor.x v.cursor.y c).mendRow v.cursor.x v.cursor.y) := by
+  have hsz := hs.size
+  have e :
+    ∀ j,
+      ((v.grid.modify v.cursor.y (·.setIfInBounds v.cursor.x c)).modify v.cursor.y
+              (·.mendNear v.cursor.x)).getD
+          j (blankRow v.cols v.pen) =
+        if j = v.cursor.y then (v.getRow v.cursor.y).setIfInBounds v.cursor.x c
+        else v.getRow j := by
+    intro j
+    simp only [getD_modify', Array.size_modify]
+    by_cases hjy : j = v.cursor.y
+    · subst hjy
+      rw [ite_eq_left
+          (by
+            simp; omega),
+        ite_eq_left
+          (by
+            simp; omega),
+        show (v.grid.getD v.cursor.y (blankRow v.cols v.pen)) = v.getRow v.cursor.y from rfl,
+        mendNear_narrow (narrow_set (hs.narrow v.cursor.y) v.cursor.x hc) v.cursor.x,
+        ite_eq_left rfl]
+    · rw [ite_eq_right (fun h => hjy h.1), ite_eq_right (fun h => hjy h.1), ite_eq_right hjy]; rfl
+  rw [frame_put]
+  refine ⟨by simp [hsz], fun j hj => ?_, fun j => ?_⟩
+  · rw [getRow_withGrid, e j]
+    split
+    · rw [Array.size_setIfInBounds]; exact hs.rowSize _ hy
+    · exact hs.rowSize j hj
+  · rw [getRow_withGrid, e j]
+    split
+    · exact narrow_set (hs.narrow _) _ hc
+    · exact hs.narrow j
+
+theorem Facts.put {u : Vt} (h : Facts u) (d : Char) :
+    Facts
+      ((u.putCell u.cursor.x u.cursor.y
+            { base := d, marks := [], width := 1, pen := u.pen }).mendRow
+        u.cursor.x u.cursor.y) := by
+  have hs := shape_put h.shape h.curY { base := d, marks := [], width := 1, pen := u.pen } rfl
+  exact
+    { h with
+      gridSize := hs.size, rowSize := hs.rowSize, narrow := fun y x => hs.narrow y x }
+
+theorem Facts.advance {u : Vt} (h : Facts u) : Facts (u.printAdvance 1) := by
+  have := h.curX
+  have := h.colsPos
+  unfold Vt.printAdvance
+  dsimp only
+  split
+  · exact
+      { h with
+        curX :=
+          (by
+            show u.cols - 1 < u.cols; omega)
+        pendX := fun _ =>
+          (by
+            show u.cols - 1 + 1 = u.cols; omega) }
+  · exact
+      { h with
+        curX :=
+          (by
+            show u.cursor.x + 1 < u.cols; omega)
+        pendX := fun hq => absurd hq (by simp) }
+
+theorem Facts.withLast {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat)
+    (h2 : c.toNat < 0x7F) : Facts { w with last := some c } :=
+  { h with
+    lastOk := fun d hd => by
+      obtain rfl : c = d := Option.some.inj hd; exact ⟨h1, h2⟩ }
+
+theorem printWideWrap_one (v : Vt) : v.printWideWrap 1 = v := by
+  unfold Vt.printWideWrap; simp
+
+theorem printShift_off {v : Vt} (hi : v.modes.insert = false) (w : Nat) : v.printShift w = v := by
+  unfold Vt.printShift; rw [ite_eq_right (by simp [hi])]
+
+theorem printWrap_modes (v : Vt) : v.printWrap.modes = v.modes :=
+  congrArg OffScreen.modes (off_printWrap v)
+
 theorem cell_put {v : Vt} (hs : Shape v) (c : Cell) (hc : c.width = 1) (x' j : Nat)
     (hj : j < v.rows) :
     (((v.putCell v.cursor.x v.cursor.y c).mendRow v.cursor.x v.cursor.y).getRow j).getD x' default =
@@ -1101,20 +1344,23 @@ theorem cell_put {v : Vt} (hs : Shape v) (c : Cell) (hc : c.width = 1) (x' j : N
     rfl
 
 theorem putAdvance_ok {u : Vt} (hs : Shape u) (hx : u.cursor.x < u.cols) (hy : u.cursor.y < u.rows)
-    (c : Char) {R : Ref.Screen} (hR : Ref.Same (screenOf u) R) (hp : R.pending = false) :
+    (d c : Char) {R : Ref.Screen} (hR : Ref.Same (screenOf u) R) (hp : R.pending = false) :
     Ref.Same
       (screenOf
-        (((u.putCell u.cursor.x u.cursor.y
-                  { base := c, marks := [], width := 1, pen := u.pen }).mendRow
-              u.cursor.x u.cursor.y).printAdvance
-          1))
-      (let s := R.put R.x R.y { base := c, pen := R.pen }
+        {
+          ((u.putCell u.cursor.x u.cursor.y
+                    { base := d, marks := [], width := 1, pen := u.pen }).mendRow
+                u.cursor.x u.cursor.y).printAdvance
+            1 with
+          last := some c })
+      (let s : Ref.Screen := { R.put R.x R.y { base := d, pen := R.pen } with last := some c }
        if s.cols ≤ s.x + 1 then
         { s with
           x := s.cols - 1, pending := s.modes.wrap }
       else { s with x := s.x + 1 }) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := hR
-  dsimp only at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, -, h18, h19, h20⟩ := hR
+  dsimp only at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h18 h19 h20
   unfold Vt.printAdvance
   dsimp only
   dsimp only [Ref.Screen.put]
@@ -1122,11 +1368,11 @@ theorem putAdvance_ok {u : Vt} (hs : Shape u) (hx : u.cursor.x < u.cols) (hy : u
     ∀ j < u.rows,
       ∀ x' < u.cols,
         (((u.putCell u.cursor.x u.cursor.y
-                        { base := c, marks := [], width := 1, pen := u.pen }).mendRow
+                        { base := d, marks := [], width := 1, pen := u.pen }).mendRow
                     u.cursor.x u.cursor.y).getRow
                 j).getD
             x' default =
-          (if x' = R.x ∧ j = R.y then ({ base := c, pen := R.pen } : Cell) else R.cell x' j) := by
+          (if x' = R.x ∧ j = R.y then ({ base := d, pen := R.pen } : Cell) else R.cell x' j) := by
     intro j hj x' hx'
     rw [cell_put hs _ rfl x' j hj, ← h4, ← h5, ← h7]
     by_cases hc : x' = u.cursor.x ∧ j = u.cursor.y
@@ -1138,62 +1384,159 @@ theorem putAdvance_ok {u : Vt} (hs : Shape u) (hx : u.cursor.x < u.cols) (hy : u
     simp only [hm', ↓reduceIte, Vt.putCell, Vt.mendRow, hm]
     exact
       ⟨h1, h2, fun j hj x' hx' => hcells j hj x' hx', by rw [h1], h5, by rw [h8], h7, h8, h9, h10,
-        h11, h12, h13, h14, h15, h16⟩
+        h11, h12, h13, h14, h15, h16, rfl, h18, h19, h20⟩
   · have hm' : ¬R.cols ≤ R.x + 1 := hm2 ▸ hm
     simp only [hm', ↓reduceIte, Vt.putCell, Vt.mendRow, hm]
     exact
       ⟨h1, h2, fun j hj x' hx' => hcells j hj x' hx', by rw [h4], h5, hp.symm, h7, h8, h9, h10, h11,
-        h12, h13, h14, h15, h16⟩
+        h12, h13, h14, h15, h16, rfl, h18, h19, h20⟩
 
-theorem printChar_ascii {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat)
-    (h2 : c.toNat < 0x7F) : w.printChar c = c := by
-  unfold Vt.printChar printableChar
-  simp only [h.g0, h.g1, Bool.and_false, Bool.or_false, Bool.false_eq_true, ite_false]
+theorem printableChar_of (d : Char) (h1 : 0x20 ≤ d.toNat) (h2 : d.toNat ≠ 0x7F) :
+    printableChar d = d := by
+  unfold printableChar
   rw [ite_eq_right
       (by
         simp; omega)]
 
-theorem print_ok {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
-    Ref.Same (screenOf (w.print c)) ((screenOf w).print c) := by
-  have hw : charWidth c = 1 := charWidth_low c (by omega)
+theorem decGraphic_ok (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
+    0x20 ≤ (Ref.decGraphic c).toNat ∧ (Ref.decGraphic c).toNat ≠ 0x7F := by
+  unfold Ref.decGraphic
+  repeat' split
+  all_goals
+    first
+    | decide
+    | (subst_vars; decide)
+    | exact ⟨h1, by omega⟩
+
+theorem printChar_charset (w : Vt) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
+    w.printChar c =
+      if (w.shiftOut && w.g1Line) || (!w.shiftOut && w.g0Line) then Ref.decGraphic c else c := by
+  unfold Vt.printChar
+  by_cases hc : ((w.shiftOut && w.g1Line) || (!w.shiftOut && w.g0Line)) = true
+  · rw [ite_eq_left hc];
+    exact printableChar_of _ (decGraphic_ok c h1 h2).1 (decGraphic_ok c h1 h2).2
+  · rw [ite_eq_right hc]; exact printableChar_of c h1 (by omega)
+
+theorem printChar_width (w : Vt) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
+    charWidth (w.printChar c) = 1 := by
+  rw [printChar_charset w c h1 h2]
+  split
+  · rw [charWidth_decGraphic]; exact charWidth_low c (by omega)
+  · exact charWidth_low c (by omega)
+
+theorem print_ok {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F)
+    {R : Ref.Screen} (hR : Ref.Same (screenOf w) R) :
+    Ref.Same (screenOf (w.print c)) (R.print c) := by
+  obtain ⟨-, -, -, -, -, e6, -, e8, -, -, -, -, -, -, -, -, -, e18, e19, e20⟩ := id hR
+  replace e6 : w.cursor.pending = R.pending := e6
+  replace e8 : w.modes = R.modes := e8
+  replace e18 : w.g0Line = R.g0 := e18
+  replace e19 : w.g1Line = R.g1 := e19
+  replace e20 : w.shiftOut = R.so := e20
+  have hd : w.printChar c = if (R.so && R.g1) || (!R.so && R.g0) then Ref.decGraphic c else c := by
+    rw [printChar_charset w c h1 h2, e18, e19, e20]
   unfold Vt.print
-  rw [printChar_ascii h c h1 h2]
   dsimp only
-  rw [hw]
+  rw [printChar_width w c h1 h2]
   simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
-  have hwrap : (w.printWrap.printWideWrap 1) = w.printWrap := by
-    unfold Vt.printWideWrap; simp
-  have hshift : (w.printWrap.printShift 1) = w.printWrap := by
-    unfold Vt.printShift
-    rw [ite_eq_right]
-    show ¬w.printWrap.modes.insert = true
-    unfold Vt.printWrap Vt.clearPending
-    split
-    · rw [(lineFeed_frame _).2.2.2]; simp [Vt.carriageReturn, h.insertOff]
-    · simp [h.insertOff]
-  rw [hwrap, hshift]
+  rw [printableChar_of c h1 (by omega), printWideWrap_one,
+    printShift_off (v := w.printWrap)
+      (by
+        rw [printWrap_modes]; exact h.insertOff)]
   unfold Vt.printPut
   simp only [show (1 == 2) = false from rfl, Bool.false_eq_true, Bool.false_and, ↓reduceIte]
+  rw [hd]
   unfold Ref.Screen.print
   dsimp only
   unfold Vt.printWrap
   by_cases hp : w.cursor.pending = true ∧ w.modes.wrap = true
-  · rw [ite_eq_left (by simp [hp])]
-    rw [ite_eq_left (show (screenOf w).pending = true ∧ (screenOf w).modes.wrap = true from hp)]
+  · rw [ite_eq_left (by simp [hp]),
+      ite_eq_left
+        (show R.pending = true ∧ R.modes.wrap = true by
+          rw [← e6, ← e8]; exact hp)]
     have hc := h.cr
     have hs := shape_lineFeed hc.shape
     have hf := lineFeed_frame w.carriageReturn
-    refine putAdvance_ok hs ?_ ?_ c (lineFeed_ok hc) ?_
+    refine
+      putAdvance_ok hs ?_ ?_ _ c (same_trans (lineFeed_ok hc) (same_lineFeed (same_cr hR) h.botLt))
+        ?_
     · rw [hf.1, lineFeed_x]; exact hc.curX
     · rw [hf.2.1]; exact lineFeed_cursor hc
     · unfold Ref.Screen.lineFeed; split
       · rfl
       · split <;> rfl
-  · rw [ite_eq_right (by simpa using hp)]
-    rw [ite_eq_right (show ¬((screenOf w).pending = true ∧ (screenOf w).modes.wrap = true) from hp)]
+  · rw [ite_eq_right (by simpa using hp),
+      ite_eq_right
+        (show ¬(R.pending = true ∧ R.modes.wrap = true) by
+          rw [← e6, ← e8]; exact hp)]
     exact
-      putAdvance_ok (h.shape.cursor { w.cursor with pending := false }) h.curX h.curY c
-        (same_refl _) rfl
+      putAdvance_ok (h.shape.cursor { w.cursor with pending := false }) h.curX h.curY _ c
+        (same_pending hR false) rfl
+
+theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
+    Facts (w.print c) := by
+  have hu : Facts w.printWrap := by
+    unfold Vt.printWrap
+    split
+    · exact h.cr.lineFeed
+    · exact h.clearPending
+  unfold Vt.print
+  dsimp only
+  rw [printChar_width w c h1 h2]
+  simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  rw [printableChar_of c h1 (by omega), printWideWrap_one,
+    printShift_off (v := w.printWrap)
+      (by
+        rw [printWrap_modes]; exact h.insertOff)]
+  unfold Vt.printPut
+  simp only [show (1 == 2) = false from rfl, Bool.false_eq_true, Bool.false_and, ↓reduceIte]
+  exact ((hu.put _).advance).withLast c h1 h2
+
+theorem repeat_succ {α : Type} (f : α → α) (n : Nat) (a : α) :
+    Nat.repeat f (n + 1) a = f (Nat.repeat f n a) := rfl
+
+/-- Printing a character again and again, as REP does. -/
+theorem repeat_ok {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F)
+    {R : Ref.Screen} (hR : Ref.Same (screenOf w) R) (k : Nat) :
+    Facts (Nat.repeat (fun t : Vt => t.print c) k w) ∧
+      Ref.Same (screenOf (Nat.repeat (fun t : Vt => t.print c) k w))
+        (Nat.repeat (fun t : Ref.Screen => t.print c) k R) := by
+  induction k with
+  | zero => exact ⟨h, hR⟩
+  | succ k ih =>
+    obtain ⟨hf, hs⟩ := ih
+    rw [repeat_succ, repeat_succ]
+    exact ⟨hf.print c h1 h2, print_ok hf c h1 h2 hs⟩
+
+theorem act_rep_none (s : Ref.Screen) (n : Nat) (h : s.last = none) :
+    Ref.Seq.act s (.rep n) = s := by simp only [Ref.Seq.act, h]
+
+theorem act_rep_some (s : Ref.Screen) (n : Nat) (c : Char) (h : s.last = some c) :
+    Ref.Seq.act s (.rep n) =
+      Nat.repeat (fun t : Ref.Screen => t.print c) (min (Ref.count n) (s.cols * s.rows)) s := by
+  simp only [Ref.Seq.act, h]
+
+theorem rep_ok {w : Vt} (h : Facts w) (n : Nat) (t : CsiState) (hi : t.ignore = false)
+    (hp : t.priv = 0) (ha : ∀ d, t.arg 0 d = if n = 0 then d else n) :
+    Ref.Same (screenOf (Vt.csiDispatch w t 0x62)) (Ref.Seq.act (screenOf w) (.rep n)) := by
+  have hd :
+    Vt.csiDispatch w t 0x62 =
+      match w.last with
+      | some c => w.repeatAtMost (w.cols * w.rows) (Ref.count n) (·.print c)
+      | none => w := by
+    unfold Vt.csiDispatch
+    rw [ite_eq_right (by simp [hi, CsiState.takes, hp]), ha 1]
+    rfl
+  rw [hd]
+  cases hl : w.last with
+  | none =>
+    rw [act_rep_none (screenOf w) n hl]; exact same_refl _
+  | some c =>
+    have hc := h.lastOk c hl
+    rw [act_rep_some (screenOf w) n c hl]
+    show Ref.Same (screenOf (w.repeatAtMost (w.cols * w.rows) (Ref.count n) (·.print c))) _
+    rw [repeatAtMost_eq_repeat]
+    exact (repeat_ok h c hc.1 hc.2 (same_refl _) _).2
 
 /-! ## The cursor, the pen, the modes and the title -/
 
@@ -1227,7 +1570,7 @@ theorem tab_ok (w : Vt) : screenOf w.tab = (screenOf w).tab := by
   unfold Vt.tab Vt.clearPending Ref.Screen.tab
   simp only [screenOf, nextStop_eq]
 
-theorem saveCursor_ok (w : Vt) : screenOf w.saveCursor = Ref.Seq.apply (screenOf w) .decsc := rfl
+theorem saveCursor_ok (w : Vt) : screenOf w.saveCursor = Ref.Seq.act (screenOf w) .decsc := rfl
 
 /-- A screen differing from another only in the pen its rows past the screen read in. -/
 theorem same_pen {w : Vt} (h : Facts w) (u : Vt) (B : Ref.Screen) (hg : u.grid = w.grid)
@@ -1245,15 +1588,56 @@ theorem same_pen {w : Vt} (h : Facts w) (u : Vt) (B : Ref.Screen) (hg : u.grid =
   exact this
 
 theorem restoreCursor_ok {w : Vt} (h : Facts w) :
-    Ref.Same (screenOf w.restoreCursor) (Ref.Seq.apply (screenOf w) .decrc) := by
+    Ref.Same (screenOf w.restoreCursor) (Ref.Seq.act (screenOf w) .decrc) := by
   refine same_pen h _ _ rfl ?_ rfl rfl
   unfold Vt.restoreCursor Vt.restoreFrom
-  simp only [Ref.Seq.apply]
+  simp only [Ref.Seq.act, Ref.Screen.restore]
   by_cases ho : w.saved.origin = true
   · rw [ite_eq_left ho]; simp [ho]
   · rw [ite_eq_right ho]; simp [ho]
 
-theorem bell_ok (w : Vt) : screenOf { w with bell := true } = Ref.Seq.apply (screenOf w) .bel := rfl
+theorem bell_ok (w : Vt) : screenOf { w with bell := true } = Ref.Seq.act (screenOf w) .bel := rfl
+
+theorem ris_ok {w : Vt} (h : Facts w) :
+    Ref.Same
+      (screenOf
+        { Vt.init w.cols w.rows with
+          title := w.title, bell := w.bell })
+      (Ref.Seq.act (screenOf w) .ris) := by
+  have hc : clampDim w.cols = w.cols := (clampDim_eq_self_iff _).2 ⟨h.colsPos, h.colsLe⟩
+  have hr : clampDim w.rows = w.rows := (clampDim_eq_self_iff _).2 ⟨h.rowsPos, h.rowsLe⟩
+  refine
+    ⟨hc, hr, fun y hy x hx => ?_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun x hx => ?_, rfl,
+      fun _ _ hg => ?_, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · change y < clampDim w.rows at hy
+    change x < clampDim w.cols at hx
+    show
+      ((Array.replicate (clampDim w.rows) (blankRow (clampDim w.cols) {})).getD y
+              (blankRow (clampDim w.cols) {})).getD
+          x default =
+        {}
+    rw [show
+        (Array.replicate (clampDim w.rows) (blankRow (clampDim w.cols) {})).getD y
+            (blankRow (clampDim w.cols) {}) =
+          blankRow (clampDim w.cols) {}
+        from by simp [Array.getD, hy],
+      getD_blankRow, ite_eq_left hx]
+    rfl
+  · show clampDim w.rows - 1 = w.rows - 1
+    rw [hr]
+  · change x < clampDim w.cols at hx
+    show (defaultTabs (clampDim w.cols)).getD x false = (x % 8 == 0 && x != 0)
+    unfold defaultTabs
+    simp [Array.getD, hx]
+  · cases hg
+
+theorem memLock_ok (w : Vt) :
+    screenOf
+        { w with
+          top := if w.cursor.y < w.bot then w.cursor.y else w.top, pstate := .ground } =
+      Ref.Seq.act (screenOf w) .memLock := by
+  show _ = if w.cursor.y < w.bot then { screenOf w with top := w.cursor.y } else screenOf w
+  split <;> rfl
 
 /-! ## SGR -/
 
@@ -1261,38 +1645,71 @@ theorem u8_min (i : UInt8) : UInt8.ofNat (min i.toNat 255) = i := by
   have h := i.toNat_lt
   rw [Nat.min_eq_left (by omega), UInt8.ofNat_toNat]
 
-theorem go_attr (p : Pen) (a : Ref.Sgr) (rest : List (Nat × Bool)) :
-    Vt.applySgr.go p ((a.params.map fun n => (n, false)) ++ rest) =
-      Vt.applySgr.go (a.apply p) rest := by
+theorem sgrSub_four (p : Pen) (k : Nat) :
+    Vt.sgrSub p 4 k =
+      if k = 0 then
+        { p with
+          underline := false, doubleUnderline := false }
+      else
+        if k = 2 then
+          { p with
+            underline := false, doubleUnderline := true }
+        else
+          if k ≤ 5 then
+            { p with
+              underline := true, doubleUnderline := false }
+          else p := by
+  unfold Vt.sgrSub
+  rw [ite_eq_left (show ((4 : Nat) == 4) = true from rfl)]
+  by_cases h0 : k = 0
+  · rw [ite_eq_left (by simpa using h0), ite_eq_left h0]
+  · rw [ite_eq_right (by simpa using h0), ite_eq_right h0]
+    by_cases h2 : k = 2
+    · rw [ite_eq_left (by simpa using h2), ite_eq_left h2]
+    · rw [ite_eq_right (by simpa using h2), ite_eq_right h2]
+
+theorem go_attr (p : Pen) (a : Ref.Sgr) (rest : List Nat) :
+    Vt.applySgr.go p ((a.params.map fun n => (n, false)) ++ rest.map fun n => (n, false)) =
+      Vt.applySgr.go (a.apply p) (rest.map fun n => (n, false)) := by
   cases a with
   | fg8 i =>
     rcases i with ⟨i, hi⟩
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
     rw [Vt.applySgr.go]
+    case x_2 =>
+      intro _ _ h; cases rest <;> simp at h
     match i, hi with
-    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => cases rest <;> rfl
   | bg8 i =>
     rcases i with ⟨i, hi⟩
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
     rw [Vt.applySgr.go]
+    case x_2 =>
+      intro _ _ h; cases rest <;> simp at h
     match i, hi with
-    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
+    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => cases rest <;> rfl
   | fg256 i
   | bg256
     i =>
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
     rw [Vt.applySgr.go]
+    case x_2 =>
+      intro _ _ h; simp at h
     simp [color256, u8_min]
   | fgRgb r g b
   | bgRgb r g
     b =>
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
     rw [Vt.applySgr.go]
+    case x_2 =>
+      intro _ _ h; simp at h
     simp [u8_min]
   | _ =>
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
     rw [Vt.applySgr.go]
-    rfl
+    case x_2 =>
+      intro _ _ h; cases rest <;> simp at h
+    cases rest <;> rfl
 
 theorem go_attrs (p : Pen) (attrs : List Ref.Sgr) :
     Vt.applySgr.go p ((attrs.flatMap Ref.Sgr.params).map fun n => (n, false)) =
@@ -1319,7 +1736,7 @@ theorem enterAlt_ok {w : Vt} (h : Facts w) :
     simp only [Option.map_none]
     refine
       ⟨rfl, rfl, fun y hy x hx => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
-        fun g c hgc => ?_, fun hn => by simp at hn, rfl, rfl⟩
+        fun g c hgc => ?_, fun hn => by simp at hn, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · simp only [gridOf] at hy hx ⊢
       rw [show
           (Array.replicate w.rows (blankRow w.cols {})).getD y (blankRow w.cols w.pen) =
@@ -1354,6 +1771,6 @@ theorem leaveAlt_ok {w : Vt} (h : Facts w) :
           (by
             rw [hg]; exact hy),
         rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c hgc => by simp at hgc,
-        fun _ => rfl, rfl, rfl⟩
+        fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Terminal.Vt.Conform

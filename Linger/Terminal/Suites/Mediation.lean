@@ -284,6 +284,15 @@ presentation clients attached. -/
 def run : IO UInt32 :=
   Env.suite "terminal" fun e => do
     Linger.Terminal.Suites.Conform.checks
+    -- REP: a client repeats what linger repeats, whatever its own terminal drew last
+    let held := (Terminal.Vt.Vt.init 4 2).feed [0x61]
+    let rep (n : Nat) : List UInt8 := Terminal.Vt.Ref.Seq.bytes (.rep n)
+    let repeated := Terminal.Mediation.feed held .ground (rep 3)
+    let once := Terminal.Mediation.feed held .ground (rep 1)
+    let nothing := Terminal.Mediation.feed (held.feed [0x7F]) .ground (rep 3)
+    expect
+        (repeated.visible == [0x61] ++ rep 2 && once.visible == [0x61] && nothing.visible.isEmpty)
+        "the mediator sends a REP linger acts on as the character linger repeats and a REP of one fewer, and withholds a REP with nothing to repeat"
     -- zero, one and two presentation clients — and a different inherited `TERM`
     -- each time, with none at all in the first, so the override is exercised from
     -- three different starting environments

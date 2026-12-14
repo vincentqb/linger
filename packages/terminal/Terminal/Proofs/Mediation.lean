@@ -147,6 +147,69 @@ exact classifier result was selected. -/
 theorem complete_scan (decision : Decision) (seq : Bytes) :
     (complete decision seq).scan = .ground := by cases decision <;> rfl
 
+/-! ## REP, as clients see it
+
+A REP the terminal acts on is released as `repRelease` writes it, and any other byte as
+`Scan.step` releases it; either way the scanner moves on as `Scan.step` moves it, since REP's final
+byte ends the sequence it held (`advance_scan`), and a REP's release writes the child nothing. -/
+
+/-- A byte released as REP's is REP's final byte. -/
+theorem repRelease_final {u : Vt} {b : UInt8} {out : Bytes} (h : repRelease u b = some out) :
+    b = 0x62 := by
+  unfold repRelease at h
+  split at h
+  · split at h
+    · next hc =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        exact hc.1.1.1
+    · cases h
+  · cases h
+
+/-- Away from REP's final byte, nothing is released as REP's, -/
+theorem repRelease_none {u : Vt} {b : UInt8} (hb : b ≠ 0x62) : repRelease u b = none := by
+  cases h : repRelease u b with
+  | none => rfl
+  | some out => exact absurd (repRelease_final h) hb
+
+/-- …so the scanner steps there as `Scan.step` does, -/
+theorem advance_of_ne_rep (s : Scan) (u v : Vt) {b : UInt8} (hb : b ≠ 0x62) :
+    s.advance u v b = s.step v b := by
+  unfold Scan.advance
+  rw [repRelease_none hb]
+  cases s <;> rfl
+
+/-- …and so it does outside a control sequence. -/
+theorem advance_of_ne {s : Scan} (u v : Vt) (b : UInt8) (h : ∀ rev, s ≠ .csi rev) :
+    s.advance u v b = s.step v b := by
+  cases s
+  case csi rev => exact absurd rfl (h rev)
+  all_goals rfl
+
+/-- The scanner moves on as `Scan.step` moves it, whatever the byte releases: REP's final byte
+ends the sequence it held. -/
+theorem advance_scan (s : Scan) (u v : Vt) (b : UInt8) :
+    (s.advance u v b).scan = (s.step v b).scan := by
+  by_cases hb : b = 0x62
+  · subst hb
+    cases s
+    case csi rev =>
+      unfold Scan.advance
+      cases repRelease u 0x62 with
+      | none => rfl
+      | some out =>
+        show Scan.ground = _
+        simp [Scan.step, complete_scan, ESC]
+    all_goals rfl
+  · rw [advance_of_ne_rep s u v hb]
+
+/-- A REP's release writes the child nothing, and any other byte what `Scan.step` writes. -/
+theorem advance_replies (s : Scan) (u v : Vt) (b : UInt8) :
+    (s.advance u v b).replies = [] ∨ (s.advance u v b).replies = (s.step v b).replies := by
+  unfold Scan.advance
+  split
+  · exact .inl rfl
+  · exact .inr rfl
+
 /-- Any complete CSI outside the owned table is emitted exactly once. -/
 theorem step_csi_unowned (v : Vt) (rev : Bytes) (b : UInt8) (he : b ≠ ESC)
     (hf : 0x40 ≤ b ∧ b ≤ 0x7E) (hc : classifyCsi v (b :: rev).reverse = .unowned) :
@@ -310,6 +373,14 @@ theorem step_reply_noNl (s : Scan) (v : Vt) (b : UInt8) : NoNl (s.step v b).repl
           (fun r hr => by
             injection hr with e; subst e; exact noNl_lit (by decide))
 
+/-- …and so does a byte the scanner releases as REP's, which writes none. -/
+theorem advance_reply_noNl (s : Scan) (u v : Vt) (b : UInt8) : NoNl (s.advance u v b).replies := by
+  rcases advance_replies s u v b with h | h
+  · rw [h]
+    exact NoNl.nil
+  · rw [h]
+    exact step_reply_noNl s v b
+
 /-- One version for `linger --version`, the child's `TERM_PROGRAM_VERSION` and XTVERSION. -/
 theorem versionNumber_eq : versionNumber = "0.1.0" := rfl
 
@@ -323,7 +394,7 @@ theorem feed_replies_noNl (v : Vt) (s : Scan) (bs : Bytes) : NoNl (feed v s bs).
     intro b hb; simp [feed] at hb
   | cons c cs ih =>
     simp only [feed]
-    exact NoNl.append (step_reply_noNl s (v.step c) c) (ih (v.step c) _)
+    exact NoNl.append (advance_reply_noNl s v (v.step c) c) (ih (v.step c) _)
 
 /-! ## Stream laws -/
 
@@ -352,7 +423,7 @@ theorem feed_vt (v : Vt) (s : Scan) (bytes : Bytes) : (feed v s bytes).vt = v.fe
   | nil => rfl
   | cons b bs ih =>
     simp only [feed, Vt.feed, List.foldl_cons]
-    exact ih (v := v.step b) (s := (s.step (v.step b) b).scan)
+    exact ih (v := v.step b) (s := (s.advance v (v.step b) b).scan)
 
 /-! ## Exact passthrough for string protocols -/
 
@@ -379,7 +450,7 @@ theorem feed_strPass_free (v : Vt) (escSeen : Bool) (body : Bytes) (h : StFree e
     simp only [StFree] at h
     obtain ⟨ht, hrest⟩ := h
     have hr := ih (v := v.step b) (escSeen := b == ESC) hrest
-    simp [feed, Scan.step, ht, escAfter, hr]
+    simp [feed, advance_of_ne, Scan.step, ht, escAfter, hr]
 
 /-- Appending ST to a terminator-free passthrough body emits the complete
 string exactly and returns to ground. This remains true when the body ends in
@@ -392,7 +463,7 @@ theorem feed_strPass_st (v : Vt) (escSeen : Bool) (body : Bytes) (h : StFree esc
   simp only at hf ⊢
   obtain ⟨hs, hv, hr⟩ := hf
   rw [hs, hv, hr]
-  simp [feed, Scan.step, ESC, STFinal]
+  simp [feed, advance_of_ne, Scan.step, ESC, STFinal]
 
 /-- APC/kitty graphics payloads are arbitrary apart from not containing their
 own terminator: they pass byte-for-byte and cannot trigger owned CSI queries
@@ -407,7 +478,7 @@ theorem apc_passthrough (v : Vt) (payload : Bytes) (h : StFree false payload) :
   dsimp only
   rw [feed_append]
   simp only at hp ⊢
-  simp [feed, Scan.step, ESC, STFinal, hp]
+  simp [feed, advance_of_ne, Scan.step, ESC, STFinal, hp]
 
 /-- Sixel starts with `DCS q`, which is rejected as an owned-DCS candidate on
 its first payload byte and then streams in constant memory. -/
@@ -423,7 +494,7 @@ theorem sixel_passthrough (v : Vt) (payload : Bytes) (h : StFree false payload) 
   dsimp only
   rw [feed_append]
   simp only at hp ⊢
-  simp [feed, Scan.step, ESC, STFinal, hp]
+  simp [feed, advance_of_ne, Scan.step, ESC, STFinal, hp]
 
 /-! ## Scanner bound -/
 
@@ -435,6 +506,12 @@ theorem Scan.Bounded.step {s : Scan} {v : Vt} {b : UInt8} (h : s.Bounded) :
   all_goals
     simp_all [Scan.Bounded, Scan.pending, complete_scan, Nat.succ_le_iff, csiCap, oscCap, dcsCap]
 
+/-- …and so does a byte the scanner releases as REP's. -/
+theorem Scan.Bounded.advance {s : Scan} {u v : Vt} {b : UInt8} (h : s.Bounded) :
+    (s.advance u v b).scan.Bounded := by
+  rw [advance_scan]
+  exact h.step
+
 /-- Every finite child-output stream preserves the candidate-buffer caps. -/
 theorem feed_bounded (v : Vt) (s : Scan) (bytes : Bytes) (h : s.Bounded) :
     (feed v s bytes).scan.Bounded := by
@@ -442,7 +519,7 @@ theorem feed_bounded (v : Vt) (s : Scan) (bytes : Bytes) (h : s.Bounded) :
   | nil => simpa [feed] using h
   | cons b bs ih =>
     simp only [feed]
-    exact ih (v := v.step b) (s := (s.step (v.step b) b).scan) h.step
+    exact ih (v := v.step b) (s := (s.advance v (v.step b) b).scan) h.advance
 
 /-- `finish` emits exactly the pending bytes and always resets to a bounded
 scanner. It cannot emit a child reply because its type has no reply field. -/
@@ -553,14 +630,21 @@ theorem hears_feed_cons (v : Vt) (s : Scan) (b : UInt8) (bs : Bytes) :
     (feed v s (b :: bs)).asks =
         ((s.hears b).asks || (feed (v.step b) (s.step (v.step b) b).scan bs).asks) ∧
       (feed v s (b :: bs)).notice =
-        (feed (v.step b) (s.step (v.step b) b).scan bs).notice.or (s.hears b).notice := ⟨rfl, rfl⟩
+        (feed (v.step b) (s.step (v.step b) b).scan bs).notice.or (s.hears b).notice := by
+  simp only [feed, advance_scan, and_self]
+
+/-- Feeding a byte, then the rest, leaves the scanner where the rest leaves it from the byte's
+step. -/
+theorem scan_feed_cons (v : Vt) (s : Scan) (b : UInt8) (bs : Bytes) :
+    (feed v s (b :: bs)).scan = (feed (v.step b) (s.step (v.step b) b).scan bs).scan := by
+  simp only [feed, advance_scan]
 
 /-- One byte asks as `Scan.hears` hears it, and posts what it hears. -/
 theorem feed_single (v : Vt) (s : Scan) (b : UInt8) :
     (feed v s [b]).asks = (s.hears b).asks ∧
       (feed v s [b]).notice = (s.hears b).notice ∧
       (feed v s [b]).scan = (s.step (v.step b) b).scan := by
-  simp [feed]
+  simp [feed, advance_scan]
 
 /-- `feed_append`, read through what the chunk tells of asking and where it leaves the
 scanner. -/
@@ -660,7 +744,7 @@ theorem heldPayload_plain (payload : Bytes) (h : Plain payload) :
 theorem feed_osc_open (v : Vt) :
     (feed v .ground [ESC, 0x5D]).scan = .osc [0x5D, ESC] false ∧
       (feed v .ground [ESC, 0x5D]).asks = false ∧ (feed v .ground [ESC, 0x5D]).notice = none := by
-  simp [feed, Scan.step, Scan.hears, ESC, BEL]
+  simp [feed, advance_of_ne, Scan.step, Scan.hears, ESC, BEL]
 
 /-- **A notification is heard as its string ends**: an OSC with a plain payload, within its cap
 and ended by BEL or by ST, asks exactly when the payload posts a notification, with that
@@ -790,7 +874,8 @@ cap. -/
 /-- Feeding a byte, then the rest, completes the byte's mark, then the rest's. -/
 theorem marks_feed_cons (v : Vt) (s : Scan) (b : UInt8) (bs : Bytes) :
     (feed v s (b :: bs)).marks =
-      (s.mark b).toList ++ (feed (v.step b) (s.step (v.step b) b).scan bs).marks := rfl
+      (s.mark b).toList ++ (feed (v.step b) (s.step (v.step b) b).scan bs).marks := by
+  simp only [feed, advance_scan]
 
 /-- `feed_append`, read through the marks. -/
 theorem feed_append_marks (v : Vt) (s : Scan) (a b : Bytes) :
@@ -825,7 +910,7 @@ theorem mark_releases (s : Scan) (v : Vt) (b : UInt8) (h : (s.mark b).isSome) :
 
 /-- `ESC ]` from ground opens an OSC and completes no mark. -/
 theorem feed_osc_open_marks (v : Vt) : (feed v .ground [ESC, 0x5D]).marks = [] := by
-  simp [feed, Scan.step, Scan.mark, ESC]
+  simp [feed, advance_of_ne, Scan.step, Scan.mark, ESC]
 
 /-- An OSC within its cap reads plain payload bytes and completes no mark yet. -/
 theorem feed_osc_plain_marks (v : Vt) (rev payload : Bytes) (h : Plain payload)
@@ -960,7 +1045,8 @@ its payload is, whatever the chunks. -/
 /-- Feeding a byte, then the rest, reports the rest's last progress, else the byte's. -/
 theorem progress_feed_cons (v : Vt) (s : Scan) (b : UInt8) (bs : Bytes) :
     (feed v s (b :: bs)).progress =
-      (feed (v.step b) (s.step (v.step b) b).scan bs).progress.or (s.hears b).progress := rfl
+      (feed (v.step b) (s.step (v.step b) b).scan bs).progress.or (s.hears b).progress := by
+  simp only [feed, advance_scan]
 
 /-- `feed_append`, read through the progress. -/
 theorem feed_append_progress (v : Vt) (s : Scan) (a b : Bytes) :
@@ -974,7 +1060,7 @@ theorem feed_single_progress (v : Vt) (s : Scan) (b : UInt8) :
 
 /-- `ESC ]` from ground opens an OSC and reports no progress. -/
 theorem feed_osc_open_progress (v : Vt) : (feed v .ground [ESC, 0x5D]).progress = none := by
-  simp [feed, Scan.step, Scan.hears, ESC, BEL]
+  simp [feed, advance_of_ne, Scan.step, Scan.hears, ESC, BEL]
 
 /-- An OSC within its cap reads plain payload bytes and reports no progress yet. -/
 theorem feed_osc_plain_progress (v : Vt) (rev payload : Bytes) (h : Plain payload)

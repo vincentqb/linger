@@ -427,7 +427,11 @@ theorem fixes_sb_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x
   split <;> exact ⟨hg, hu, rfl⟩
 
 theorem fixes_sb_shiftOut : Fixes (fun v : Vt => v.sb) [0x0E] := fun v hg hu => by
-  have h : v.feed [0x0E] = { v with shiftOut := true } := shift_feed_eq true hg hu
+  have h :
+    v.feed [0x0E] =
+      { v with
+        shiftOut := true, last := none } :=
+    shift_feed_eq true hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
 theorem fixes_sb_modeSet (n : Nat) (on : Bool) : Fixes (fun v : Vt => v.sb) (modeSet n on) := by
@@ -445,7 +449,7 @@ theorem fixes_sb_irm (on : Bool) :
 theorem fixes_sb_modesAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (modesAnsi v) :=
   (Fixes.streamPred _).modesAnsi v (fun n on _ => fixes_sb_modeSet n on)
     (fun _ => fixes_sb_modeSet _ _) (fixes_sb_modeSet 6 _) (fixes_sb_escSeq 0x3D (by decide))
-    (fixes_sb_escSeq 0x3E (by decide)) fixes_sb_irm (fixes_shapeAnsi (fun _ _ => rfl) _)
+    (fixes_sb_escSeq 0x3E (by decide)) fixes_sb_irm (fixes_shapeAnsi (fun _ _ _ => rfl) _)
 
 theorem fixes_sb_titleAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (titleAnsi v) := by
   unfold titleAnsi
@@ -482,9 +486,11 @@ The history push is the other case on purpose: each `CRLF` at `bot` scrolls the 
 pushes the row that was on top into the receiver's ring, which is the only way to put a line
 into a terminal's own scrollback. -/
 
-/-- **`CRLF` at the region bottom scrolls**, as a full state equation. `crlf_step`'s twin. -/
+/-- **`CRLF` at the region bottom scrolls**, as a full state equation. `crlf_step`'s twin:
+the controls clear REP's character. -/
 theorem crlf_scroll_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
-    (hy : v.cursor.y = v.bot) : v.feed [0x0D, 0x0A] = v.carriageReturn.scrollUp := by
+    (hy : v.cursor.y = v.bot) :
+    v.feed [0x0D, 0x0A] = { v.carriageReturn.scrollUp with last := none } := by
   rw [crlf_feed hg hu,
     lineFeed_scroll v.carriageReturn
       (by
@@ -499,6 +505,7 @@ theorem crlf_scroll_sb {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (hy : v.cursor.y = v.bot) (htop : v.top = 0) (hbot : v.bot = v.rows - 1)
     (halt : v.altGrid = none) : (v.feed [0x0D, 0x0A]).sb = v.sb.push (v.getRow 0) := by
   rw [crlf_scroll_step hg hu hy]
+  show v.carriageReturn.scrollUp.sb = _
   unfold Vt.scrollUp
   rw [show v.carriageReturn.top = 0 from by
       rw [frame_carriageReturn]; exact htop,
@@ -600,7 +607,11 @@ theorem ed3_empties (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
 /-- `SI` (shift in). `fixes_sb_shiftOut` is `SO` (`0x0E`), which `charsetAnsi` emits; the
 prologue emits this one. -/
 theorem fixes_sb_shiftIn : Fixes (fun v : Vt => v.sb) [0x0F] := fun v hg hu => by
-  have h : v.feed [0x0F] = { v with shiftOut := false } := shift_feed_eq false hg hu
+  have h :
+    v.feed [0x0F] =
+      { v with
+        shiftOut := false, last := none } :=
+    shift_feed_eq false hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
 /-- **The prologue keeps the ring.** Nine stages, and every byte is inside the family: no
@@ -769,7 +780,9 @@ theorem painted_crlf_down {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
   have hcury := hP.cury
   have hrowsEq := hP.rowsEq
   have hstate :
-    u.feed crlfB = { u with cursor := { x := 0, y := u.cursor.y + 1, pending := false } } := by
+    u.feed crlfB =
+      { u with
+        cursor := { x := 0, y := u.cursor.y + 1, pending := false }, last := none } := by
     rw [show (crlfB : Bytes) = [0x0D, 0x0A] from rfl,
       crlf_step hP.ground hP.u8need
         (by
@@ -824,7 +837,8 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
       { u with
         cursor := { x := 0, y := u.cursor.y, pending := false }
         grid := (u.carriageReturn.scrollUpIn 0 (rows - 1) true).grid
-        sb := u.sb.push (u.getRow 0) } := by
+        sb := u.sb.push (u.getRow 0)
+        last := none } := by
     rw [show (crlfB : Bytes) = [0x0D, 0x0A] from rfl,
       crlf_scroll_step hP.ground hP.u8need (by rw [hP.cury, hP.bot, hy]), hsu, frame_scrollUpIn,
       hsbEq]
@@ -1081,18 +1095,54 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
     rw [gridAnsi_eq, hcrlfsplit, pushBytes_eq _ {} hLne]
     simp only [List.append_assoc]
   -- the entry state: reset the pen, home the cursor
-  have hsgr : w.feed (csiNum 0 0x6D) = { w with pen := {} } := by
+  have hsgr :
+    w.feed (csiNum 0 0x6D) =
+      { w with
+        pen := {}, last := none } := by
     rw [show csiNum 0 0x6D = sgrOf [0] from by simp [csiNum, sgrOf, joinSemi],
       sgrOf_feed [0] (by decide) (by decide) (by decide) hgr hun,
       show penAfter w.pen [0] = ({} : Pen) from by
         simp [penAfter, sgrParamsOf, Vt.applySgr.go, Vt.sgrAttr]]
   have hu1 :
-    w.feed (csiNum 0 0x6D ++ (csiB ++ [0x48])) = (Vt.moveTo { w with pen := ({} : Pen) }) 0 0 := by
-    rw [feed_append, hsgr, home_feed_eq (v := { w with pen := ({} : Pen) }) hgr hun]
+    w.feed (csiNum 0 0x6D ++ (csiB ++ [0x48])) =
+      (Vt.moveTo
+          { w with
+            pen := ({} : Pen), last := none })
+        0 0 := by
+    rw [feed_append, hsgr,
+      home_feed_eq (v :=
+        { w with
+          pen := ({} : Pen), last := none })
+        hgr hun,
+      show
+        ({
+              Vt.moveTo
+                { w with
+                  pen := ({} : Pen), last := none }
+                0 0 with
+              last := none } :
+            Vt) =
+          Vt.moveTo
+            { w with
+              pen := ({} : Pen), last := none }
+            0 0
+        from rfl]
   have hcur :
-    ((Vt.moveTo { w with pen := ({} : Pen) }) 0 0).cursor.x = 0 ∧
-      ((Vt.moveTo { w with pen := ({} : Pen) }) 0 0).cursor.y = 0 ∧
-      ((Vt.moveTo { w with pen := ({} : Pen) }) 0 0).cursor.pending = false := by
+    ((Vt.moveTo
+              { w with
+                pen := ({} : Pen), last := none })
+            0 0).cursor.x =
+        0 ∧
+      ((Vt.moveTo
+              { w with
+                pen := ({} : Pen), last := none })
+            0 0).cursor.y =
+        0 ∧
+      ((Vt.moveTo
+              { w with
+                pen := ({} : Pen), last := none })
+            0 0).cursor.pending =
+        false := by
     simp [Vt.moveTo, horg]
   have hrlw : ∀ (P : Pen) (y' : Nat), ((Vt.getRow { w with pen := P }) y').size = v.cols := by
     intro P y'
@@ -1133,7 +1183,11 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
       rw [hgsz]; exact hrows
     · intro y'
       rw [show
-          ((Vt.moveTo { w with pen := ({} : Pen) }) 0 0).getRow y' =
+          ((Vt.moveTo
+                    { w with
+                      pen := ({} : Pen), last := none })
+                  0 0).getRow
+              y' =
             (Vt.getRow { w with pen := ({} : Pen) }) y'
           from by
           unfold Vt.getRow; rw [frame_moveTo]]

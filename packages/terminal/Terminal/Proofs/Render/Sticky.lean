@@ -34,7 +34,10 @@ character, and nothing sticky rides on it).
 
 The four transforms are exactly the four things in a restore stream that write a
 sticky field: `?1049 h/l`, `CSI t;b r`, `ESC ( x` / `ESC ) x`, and `SO`/`SI`.
-Everything else — the whole repaint included — is `SMap id`. -/
+Everything else — the whole repaint included — is `SMap id`, but the saves that carry a
+parked cursor's character sets (`charsetsAround`), which designate them with the last two and
+leave ASCII behind them (`stAscii`), and `?1049 l`, which restores the stash's character sets
+(`sput_leave1049`). -/
 
 /-- From a ground parser, `bs` returns to ground and moves the sticky fields by
 `f`. No `u8need` hypothesis: the CSI/ESC chunks clear it themselves at their
@@ -288,8 +291,11 @@ theorem smap_csi_one_arg (n : Nat) (final : UInt8) (priv : Bool) (f : Sticky →
     exact ⟨hp, by rw [ht, hcs]⟩
 
 /-- **`?n h`/`l`: the screen-switch modes are the only ones that move a sticky
-field**, and `stSetMode` says which. -/
-theorem smap_modeSet (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) :
+field**, and `stSetMode` says which. The cursor restores, `?1048 l` and `?1049 l`, restore the
+character sets the saved cursor holds, which no sticky field does, and are left out (`hr`);
+`smap_leave1049` states the second. -/
+theorem smap_modeSet (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535)
+    (hr : on = false → n ≠ 1048 ∧ n ≠ 1049 := by decide) :
     SMap (stSetMode n on) (modeSet n on) := by
   have key :
     ∀ (w : Vt) (t : CsiState) (sub : Bool),
@@ -303,16 +309,54 @@ theorem smap_modeSet (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) :
     cases on
     · rw [show (if (false : Bool) then (0x68 : UInt8) else 0x6C) = 0x6C from rfl,
         csiDispatch_rm_one w t n sub hig hpar (CsiState.takes_mode (.inr hpv) (.inr rfl)), hpb]
-      exact stick_setMode w n false
+      exact stick_setMode w n false hr
     · rw [show (if (true : Bool) then (0x68 : UInt8) else 0x6C) = 0x68 from rfl,
         csiDispatch_sm_one w t n sub hig hpar (CsiState.takes_mode (.inr hpv) (.inl rfl)), hpb]
-      exact stick_setMode w n true
+      exact stick_setMode w n true hr
   have h :=
     smap_csi_one_arg n (if on then 0x68 else 0x6C) true (stSetMode n on) hn hlt
       (by cases on <;> decide) (by cases on <;> decide)
       (fun w t sub hpv hig hpar => key w t sub (by simpa using hpv) hig hpar)
   rw [ite_eq_left rfl] at h
   exact h
+
+/-- `?1049 l` after the parameter's collector opened: the region and the screen move as
+`stAlt false` moves them, and the character sets are the stash's, which no sticky field holds. -/
+theorem stick_leave1049_tail {w : Vt} (hm : w.pstate = .csi ({ priv := 0x3F } : CsiState))
+    (hwu : w.u8need = 0) :
+    ∃ g0 g1 so : Bool,
+      stick (w.feed (digits 1049 ++ [0x6C])) =
+          { stAlt false (stick w) with
+            g0, g1, so } ∧
+        (w.feed (digits 1049 ++ [0x6C])).pstate = .ground := by
+  rw [csi_digits_tail_eq 1049 0x6C (by decide) (by decide) hm hwu rfl rfl (by decide),
+    show min 1049 65535 = 1049 from rfl]
+  dsimp only
+  rw [csiDispatch_rm_one _ _ 1049 false rfl rfl (CsiState.takes_mode (.inr rfl) (.inr rfl))]
+  obtain ⟨g0, g1, so, h⟩ :=
+    stick_leaveAlt_restore
+      { w with
+        pstate :=
+          .csi
+            { ({ priv := 0x3F } : CsiState) with
+              cur := 1049, haveCur := true } }
+  exact ⟨g0, g1, so, h, rfl⟩
+
+/-- **`?1049 l` leaves the alternate screen and restores the stash's character sets**: from
+ground, the region and the screen move as `stAlt false` moves them, and the character sets are
+the stash's, which no sticky field holds. -/
+theorem smap_leave1049 {v : Vt} (hg : v.pstate = .ground) :
+    ∃ g0 g1 so : Bool,
+      (v.feed (modeSet 1049 false)).pstate = .ground ∧
+        stick (v.feed (modeSet 1049 false)) =
+          { stAlt false (stick v) with
+            g0, g1, so } := by
+  rw [show modeSet 1049 false = [0x1B, 0x5B, 0x3F] ++ (digits 1049 ++ [0x6C]) from by
+      simp [modeSet, csiPriv, csiB],
+    feed_append]
+  obtain ⟨hc, hcu, hcs⟩ := stick_priv_open hg
+  obtain ⟨g0, g1, so, h, hp⟩ := stick_leave1049_tail hc hcu
+  exact ⟨g0, g1, so, hp, by rw [h, hcs]⟩
 
 /-- IRM is a *non*-private `CSI 4 h/l`, so its `setMode` cannot reach a screen
 switch at all. -/
@@ -421,6 +465,7 @@ theorem stick_csi_semi_open (a : Nat) (halt : a < 65535) {g : Vt}
       hfA, step_of_csi_quiet 0x3B (v := { g with pstate := .csi sa }) rfl (by rw [hgu])]
     unfold Vt.stepCsi
     rw [ite_eq_right (by decide), ite_eq_left (by decide)]
+    exact settle_of_ps _ (by simp)
   have hpush :
     csiPush sa false =
       { sa with
@@ -532,28 +577,117 @@ theorem stSetMode_of_screen {n : Nat} (on : Bool) (s : Sticky)
     (h : (n == 47 || n == 1047 || n == 1049) = true := by decide) :
     stSetMode n on s = stAlt on s := by simp [stSetMode, h]
 
-/-- **A private mode emit that is not a screen switch moves no sticky field.**
-`stSetMode`'s only non-identity case is 47/1047/1049, so naming the three
-exclusions is the whole content. `smap_id_modesAnsi` and the scrollback stage's
+/-- **A private mode emit that is not a screen switch moves no sticky field.** `stSetMode`'s only
+non-identity case is 47/1047/1049, and `?1048 l` restores the saved cursor's character sets, so
+naming the four exclusions is the whole content. `smap_id_modesAnsi` and the scrollback stage's
 `?6l`/`?7h` use it. -/
 theorem smap_id_modeSet_safe (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) (h47 : n ≠ 47)
-    (h1047 : n ≠ 1047) (h1049 : n ≠ 1049) : SMap id (modeSet n on) :=
-  (smap_modeSet n on hn hlt).congr fun s =>
+    (h1047 : n ≠ 1047) (h1048 : n ≠ 1048) (h1049 : n ≠ 1049) : SMap id (modeSet n on) :=
+  (smap_modeSet n on hn hlt (fun _ => ⟨h1048, h1049⟩)).congr fun s =>
     stSetMode_of_not_screen on s (by simp [h47, h1047, h1049])
 
 theorem smap_id_parkAnsi (cols : Nat) (grid : Array Row) (sv : Saved) :
     SMap id (parkAnsi cols grid sv) :=
   SMap.streamPred.parkAnsi
-    (smap_id_modeSet_safe 6 true (by decide) (by decide) (by decide) (by decide) (by decide))
+    (smap_id_modeSet_safe 6 true (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide))
     smap_id_penSgr smap_id_cup smap_id_pendingAnsi cols grid sv
 
 theorem smap_id_originOffAnsi (sv : Saved) : SMap id (originOffAnsi sv) :=
   SMap.streamPred.originOffAnsi
-    (smap_id_modeSet_safe 6 false (by decide) (by decide) (by decide) (by decide) (by decide)) sv
+    (smap_id_modeSet_safe 6 false (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide))
+    sv
 
-theorem smap_id_savedAnsi (v : Vt) : SMap id (savedAnsi v) :=
-  SMap.streamPred.savedAnsi smap_id_parkAnsi (smap_id_escSeq 0x37 (by decide)) smap_id_originOffAnsi
-    v
+/-- A save that carries a parked cursor's character sets (`charsetsAround`) leaves both sets
+ASCII and G0 shifted in when it designated the cursor's, and the sets as they were otherwise. -/
+def stAscii (c : Bool) (s : Sticky) : Sticky :=
+  if c then
+    { s with
+      g0 := false, g1 := false, so := false }
+  else s
+
+/-- `stAscii` leaves the sets a receiver that already holds ASCII, G0 shifted in, holds. -/
+theorem stAscii_of {c : Bool} {s : Sticky} (h0 : s.g0 = false) (h1 : s.g1 = false)
+    (hso : s.so = false) : stAscii c s = s := by
+  unfold stAscii
+  split
+  · obtain ⟨r, t, b, g0, g1, so, a⟩ := s
+    simp only at h0 h1 hso
+    subst h0 h1 hso
+    rfl
+  · rfl
+
+/-- **The character sets around a save** (`charsetsAround`): the parked cursor's sets are
+designated and shifted before the save, and ASCII with G0 shifted in after it, when they are
+not ASCII. `hf` asks the save's own transform to leave the character sets alone, as `ESC 7` and
+`?1049 h` do. -/
+theorem smap_charsetsAround (s : Saved) {save : Bytes} {f : Sticky → Sticky} (h : SMap f save)
+    (hf :
+      ∀ (t : Sticky) (a b c : Bool),
+        f
+            { t with
+              g0 := a, g1 := b, so := c } =
+          { f t with
+            g0 := a, g1 := b, so := c }) :
+    SMap (fun t => stAscii (s.g0Line || s.g1Line || s.shiftOut) (f t)) (charsetsAround s save) := by
+  unfold charsetsAround
+  by_cases hc : (s.g0Line || s.g1Line || s.shiftOut) = true
+  · rw [ite_eq_left hc]
+    have hd0 :
+      SMap (fun t => { t with g0 := s.g0Line || t.g0 })
+        (if s.g0Line then escCharset 0x28 0x30 else []) := by
+      by_cases h0 : s.g0Line = true
+      · rw [ite_eq_left h0]
+        exact
+          (smap_charset 0x28 0x30 (Or.inl rfl) (by decide) (by decide)).congr
+            (fun t => by simp [stCharset, h0])
+      · rw [ite_eq_right h0]
+        exact SMap.nil.congr (fun t => by simp [show s.g0Line = false from by simpa using h0])
+    have hd1 :
+      SMap (fun t => { t with g1 := s.g1Line || t.g1 })
+        (if s.g1Line then escCharset 0x29 0x30 else []) := by
+      by_cases h1 : s.g1Line = true
+      · rw [ite_eq_left h1]
+        exact
+          (smap_charset 0x29 0x30 (Or.inr rfl) (by decide) (by decide)).congr
+            (fun t => by simp [stCharset, h1])
+      · rw [ite_eq_right h1]
+        exact SMap.nil.congr (fun t => by simp [show s.g1Line = false from by simpa using h1])
+    have hd2 :
+      SMap (fun t => { t with so := s.shiftOut || t.so }) (if s.shiftOut then [0x0E] else []) := by
+      by_cases h2 : s.shiftOut = true
+      · rw [ite_eq_left h2]
+        exact smap_so.congr (fun t => by simp [h2])
+      · rw [ite_eq_right h2]
+        exact SMap.nil.congr (fun t => by simp [show s.shiftOut = false from by simpa using h2])
+    refine
+      ((((((hd0.comp hd1).comp hd2).comp h).comp
+                    (smap_charset 0x28 0x42 (Or.inl rfl) (by decide) (by decide))).comp
+                (smap_charset 0x29 0x42 (Or.inr rfl) (by decide) (by decide))).comp
+            smap_si).congr
+        (fun t => ?_)
+    have e := hf t (s.g0Line || t.g0) (s.g1Line || t.g1) (s.shiftOut || t.so)
+    dsimp only at e ⊢
+    rw [e, hc]
+    simp [stAscii, stCharset]
+  · rw [ite_eq_right hc]
+    exact
+      h.congr
+        (fun t => by
+          simp [stAscii, show (s.g0Line || s.g1Line || s.shiftOut) = false from by simpa using hc])
+
+/-- **The DECSC slot moves no sticky field but the character sets**, which its save leaves
+ASCII with G0 shifted in when it designated the saved cursor's (`stAscii`). -/
+theorem smap_savedAnsi (v : Vt) :
+    SMap (stAscii (v.saved.g0Line || v.saved.g1Line || v.saved.shiftOut)) (savedAnsi v) := by
+  unfold savedAnsi
+  exact
+    (((smap_id_parkAnsi _ _ _).comp
+              (smap_charsetsAround v.saved (smap_id_escSeq 0x37 (by decide))
+                (fun _ _ _ _ => rfl))).comp
+          (smap_id_originOffAnsi _)).congr
+      (fun _ => rfl)
 
 /-- Feeding `ESC` is the same as discarding a half-decoded character first: `step`
 aborts before it dispatches, and a second abort at `0x1B` is the identity. -/
@@ -584,11 +718,13 @@ switch — including the mouse field, whose *guard* is what rules 47/1047/1049 o
 (the same allowlist that `restore_modes_any` needs) — and the cursor's shape is none. -/
 theorem smap_id_modesAnsi (v : Vt) : SMap id (modesAnsi v) :=
   SMap.streamPred.modesAnsi v
-    (fun n on h => smap_id_modeSet_safe n on (by omega) (by omega) (by omega) (by omega) (by omega))
+    (fun n on h =>
+      smap_id_modeSet_safe n on (by omega) (by omega) (by omega) (by omega) (by omega) (by omega))
     (fun h => by
       simp only [Bool.or_eq_true, beq_iff_eq] at h
-      exact smap_id_modeSet_safe _ _ (by omega) (by omega) (by omega) (by omega) (by omega))
-    (smap_id_modeSet_safe 6 _ (by omega) (by omega) (by omega) (by omega) (by omega))
+      exact
+        smap_id_modeSet_safe _ _ (by omega) (by omega) (by omega) (by omega) (by omega) (by omega))
+    (smap_id_modeSet_safe 6 _ (by omega) (by omega) (by omega) (by omega) (by omega) (by omega))
     (smap_id_escSeq 0x3D (by decide)) (smap_id_escSeq 0x3E (by decide)) smap_id_irm
     (smap_id_shapeAnsi _)
 
@@ -645,6 +781,7 @@ theorem stick_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hs : stick
   split
   · have hwrap (on : Bool) :=
       smap_id_modeSet_safe 7 on (by decide) (by decide) (by decide) (by decide) (by decide)
+        (by decide)
     have hstart :=
       ((((hwrap true).append smap_id_irm_reset).comp
                 (smap_charset 0x28 0x42 (Or.inl rfl) (by decide) (by decide))).comp
@@ -692,32 +829,57 @@ theorem smap_id_scrollbackAnsi (v : Vt) : SMap id (scrollbackAnsi v) := by
   exact
     SMap.append
       (SMap.append (SMap.append (smap_id_sbPush v) smap_id_irm_reset)
-        (smap_id_modeSet_safe 6 false (by decide) (by decide) (by decide) (by decide) (by decide)))
-      (smap_id_modeSet_safe 7 true (by decide) (by decide) (by decide) (by decide) (by decide))
+        (smap_id_modeSet_safe 6 false (by decide) (by decide) (by decide) (by decide) (by decide)
+          (by decide)))
+      (smap_id_modeSet_safe 7 true (by decide) (by decide) (by decide) (by decide) (by decide)
+        (by decide))
+
+/-- The sticky transform of `screensAnsi`: none on the main screen, and on the alternate
+screen the switch, whose save leaves the character sets ASCII when it designated the stash's. -/
+def stScreens : Option (Array Row × Saved) → Sticky → Sticky
+  | none => id
+  | some (_, ms) => fun s => stAscii (ms.g0Line || ms.g1Line || ms.shiftOut) (stAlt true s)
 
 /-- The alt switch, in the middle of the repaint: `screensAnsi` sends `?1049h`
 only when the session *is* on the alt screen, and the prologue's `?1049l` is what
 makes that switch land (`enterAlt` is a no-op when already there). The history
 stage sits ahead of both branches and is transparent, so the transform is
 unchanged. -/
-theorem smap_screensAnsi (v : Vt) :
-    SMap (if v.altGrid.isSome then stAlt true else id) (screensAnsi v) := by
+theorem smap_screensAnsi (v : Vt) : SMap (stScreens v.altGrid) (screensAnsi v) := by
   have h1049 : SMap (stAlt true) (csiPriv 1049 0x68) := by
     have h := smap_modeSet 1049 true (by decide) (by decide)
     rw [show modeSet 1049 true = csiPriv 1049 0x68 from rfl] at h
     exact h.congr (fun s => stSetMode_of_screen true s)
+  have hf (t : Sticky) (a b c : Bool) :
+    stAlt true
+        { t with
+          g0 := a, g1 := b, so := c } =
+      { stAlt true t with
+        g0 := a, g1 := b, so := c } := by
+    unfold stAlt
+    dsimp only
+    split <;> rfl
   unfold screensAnsi
   refine ((smap_id_scrollbackAnsi v).comp ?_).congr (fun s => rfl)
   rcases hv : v.altGrid with - | x
-  · rw [ite_eq_right (by simp)]
-    exact smap_id_gridAnsi _
+  · exact smap_id_gridAnsi _
   · obtain ⟨mg, ms⟩ := x
-    rw [ite_eq_left (by simp)]
     exact
-      ((((((smap_id_gridAnsi mg).append (smap_id_parkAnsi _ _ _)).comp h1049).comp
+      ((((((smap_id_gridAnsi mg).append (smap_id_parkAnsi _ _ _)).comp
+                    (smap_charsetsAround ms h1049 hf)).comp
                 (smap_id_originOffAnsi ms)).comp
             (smap_id_gridAnsi v.grid)).congr
         (fun s => rfl))
+
+/-- From the prologue's sticky state, `screensAnsi` switches to the alternate screen when the
+session is on it, and leaves the region whole and the character sets ASCII. -/
+theorem stScreens_canonical (a : Option (Array Row × Saved)) (r : Nat) :
+    stScreens a ⟨r, 0, r - 1, false, false, false, false⟩ =
+      ⟨r, 0, r - 1, false, false, false, a.isSome⟩ := by
+  rcases a with - | ⟨mg, ms⟩
+  · rfl
+  · dsimp only [stScreens, stAscii]
+    split <;> rfl
 
 /-- The scroll region. The `[]` branch is the interesting one: it emits nothing,
 so the claim there rests on the prologue's `CSI 1 ; rows r` — the second
@@ -750,6 +912,19 @@ field. -/
 theorem sput_congr {w : Vt} {a : Bytes} {x y : Sticky}
     (h : (w.feed a).pstate = .ground ∧ stick (w.feed a) = x) (hxy : x = y) :
     (w.feed a).pstate = .ground ∧ stick (w.feed a) = y := ⟨h.1, h.2.trans hxy⟩
+
+/-- …and the one step whose result is no function of the sticky fields before it: `?1049 l`
+restores the stash's character sets (`smap_leave1049`). -/
+theorem sput_leave1049 {w : Vt} {a : Bytes} {x : Sticky}
+    (ha : (w.feed a).pstate = .ground ∧ stick (w.feed a) = x) :
+    ∃ g0 g1 so : Bool,
+      (w.feed (a ++ modeSet 1049 false)).pstate = .ground ∧
+        stick (w.feed (a ++ modeSet 1049 false)) =
+          { stAlt false x with
+            g0, g1, so } := by
+  obtain ⟨g0, g1, so, hp, hs⟩ := smap_leave1049 ha.1
+  rw [feed_append]
+  exact ⟨g0, g1, so, hp, by rw [hs, ha.2]⟩
 
 /-- The lead-in cannot change the receiver's **height**, which is all the
 prologue's `DECSTBM` needs of it. It *can* change a charset designation — a
@@ -800,25 +975,29 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
           penSgr v.pen ++
           cursorAnsi v
       from by simp only [restoreBody, prologueAnsi]]
-  -- the lead-in leaves an unknown sticky state; only its height is known, and
-  -- the prologue overwrites every other field absolutely
-  obtain ⟨A, hA⟩ : ∃ y : Sticky, stAlt false (stick (w.feed (escSeq 0x5C))) = y := ⟨_, rfl⟩
+  -- the lead-in leaves an unknown sticky state, and `?1049l` the stash's character sets; only
+  -- the height is known, and the prologue overwrites every other field absolutely
+  have h0 :
+    (w.feed (escSeq 0x5C)).pstate = .ground ∧
+      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
+    ⟨(st_grounds w).1, rfl⟩
+  -- the prologue: `?1049l`, IRM, DECOM, DECAWM, DECSTBM, both charsets, SI
+  obtain ⟨c0, c1, cso, h1'⟩ := sput_leave1049 h0
+  obtain ⟨A, hA⟩ :
+    ∃ y : Sticky,
+      { stAlt false (stick (w.feed (escSeq 0x5C))) with
+          g0 := c0, g1 := c1, so := cso } =
+        y :=
+    ⟨_, rfl⟩
   have hArows : A.rows = v.rows := by
-    rw [← hA, stAlt_rows]
-    exact (rows_st_lead w).trans hrows
+    rw [← hA]
+    exact (stAlt_rows false _).trans ((rows_st_lead w).trans hrows)
   have hAalt : A.alt = false := by
     rw [← hA]; exact stAlt_alt false _
   obtain ⟨Ar, At, Ab, Ag0, Ag1, Aso, Aal⟩ := A
   simp only at hArows hAalt
   subst hArows hAalt
-  -- the prologue: `?1049l`, IRM, DECOM, DECAWM, DECSTBM, both charsets, SI
-  have h0 :
-    (w.feed (escSeq 0x5C)).pstate = .ground ∧
-      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
-    ⟨(st_grounds w).1, rfl⟩
-  have h1 :=
-    sput_congr (sput_step h0 (smap_modeSet 1049 false (by decide) (by decide)))
-      ((stSetMode_of_screen (n := 1049) false _).trans hA)
+  have h1 := sput_congr h1' hA
   have h2 := sput_congr (sput_step h1 smap_id_irm_reset) (id_eq _)
   have h3 :=
     sput_congr (sput_step h2 (smap_modeSet 6 false (by decide) (by decide)))
@@ -858,22 +1037,9 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   -- the repaint and the alt switch
   have h9 := sput_congr (sput_step h8 (smap_id_sgrNum 0)) (id_eq _)
   have h10 := sput_congr (sput_step h9 (smap_id_ed 2)) (id_eq _)
-  have h11 :=
-    sput_congr (sput_step h10 (smap_screensAnsi v))
-      (show
-        (if v.altGrid.isSome then stAlt true else id)
-            (⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ : Sticky) =
-          ⟨v.rows, 0, v.rows - 1, false, false, false, v.altGrid.isSome⟩
-        from by
-        by_cases hv : v.altGrid.isSome = true
-        · rw [ite_eq_left hv, hv]
-          unfold stAlt
-          dsimp only
-          rw [ite_eq_right (by simp)]
-        · rw [ite_eq_right hv, show v.altGrid.isSome = false from by simpa using hv]
-          rfl)
+  have h11 := sput_congr (sput_step h10 (smap_screensAnsi v)) (stScreens_canonical v.altGrid v.rows)
   -- the DECSC slot, then the scroll region
-  have h11s := sput_congr (sput_step h11 (smap_id_savedAnsi v)) (id_eq _)
+  have h11s := sput_congr (sput_step h11 (smap_savedAnsi v)) (stAscii_of rfl rfl rfl)
   have h12 :=
     sput_congr (sput_step h11s (smap_regionAnsi v (by omega) (by omega)))
       (show
@@ -1024,21 +1190,25 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) :
       (w.feed leaveAnsi).modes = ({} : Modes) ∧
       stick (w.feed leaveAnsi) = ⟨w.rows, 0, w.rows - 1, false, false, false, false⟩ ∧
       (w.feed leaveAnsi).pen = ({} : Pen) ∧ (w.feed leaveAnsi).title = "" := by
-  obtain ⟨B, hB⟩ : ∃ y : Sticky, stAlt false (stick (w.feed (escSeq 0x5C))) = y := ⟨_, rfl⟩
+  have l0 :
+    (w.feed (escSeq 0x5C)).pstate = .ground ∧
+      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
+    ⟨(st_grounds w).1, rfl⟩
+  obtain ⟨c0, c1, cso, l1'⟩ := sput_leave1049 l0
+  obtain ⟨B, hB⟩ :
+    ∃ y : Sticky,
+      { stAlt false (stick (w.feed (escSeq 0x5C))) with
+          g0 := c0, g1 := c1, so := cso } =
+        y :=
+    ⟨_, rfl⟩
   have hBrows : B.rows = w.rows := by
-    rw [← hB, stAlt_rows]; exact rows_st_lead w
+    rw [← hB]; exact (stAlt_rows false _).trans (rows_st_lead w)
   have hBalt : B.alt = false := by
     rw [← hB]; exact stAlt_alt false _
   obtain ⟨Br, Bt, Bb, Bg0, Bg1, Bso, Bal⟩ := B
   simp only at hBrows hBalt
   subst hBrows hBalt
-  have l0 :
-    (w.feed (escSeq 0x5C)).pstate = .ground ∧
-      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
-    ⟨(st_grounds w).1, rfl⟩
-  have l1 :=
-    sput_congr (sput_step l0 (smap_modeSet 1049 false (by decide) (by decide)))
-      ((stSetMode_of_screen (n := 1049) false _).trans hB)
+  have l1 := sput_congr l1' hB
   have l2 := sput_congr (sput_step l1 smap_id_irm_reset) (id_eq _)
   have l3 :=
     sput_congr (sput_step l2 (smap_modeSet 25 true (by decide) (by decide)))
@@ -1156,7 +1326,7 @@ Both are the same walk as `cup_feed_eq`, one parameter shorter. -/
 The receiver's origin mode and region are retained in `moveTo`. -/
 theorem cup_feed_eq (row col : Nat) (hr : 0 < row) (hc : 0 < col) (hrcap : row ≤ 65535)
     (hccap : col ≤ 65535) {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed (csiNum2 row col 0x48) = v.moveTo (col - 1) (row - 1) := by
+    v.feed (csiNum2 row col 0x48) = { v.moveTo (col - 1) (row - 1) with last := none } := by
   rw [show csiNum2 row col 0x48 = [0x1B, 0x5B] ++ (joinSemi [row, col] ++ [0x48]) from by
       simp [csiNum2, csiB, joinSemi, List.append_assoc],
     feed_append, keeps_csi_open hg hu, feed_append]
@@ -1194,7 +1364,7 @@ ground and `setCol` keeps the ground `pstate` a `Matches` receiver already has, 
 non-cursor field frames through `setCol` at once — which is what a `Matches`-across-`CHA`
 step needs, rather than one preservation lemma per field. -/
 theorem cha_feed_eq {v : Vt} (n : Nat) (hg : v.pstate = .ground) (hu : v.u8need = 0) (hn : 0 < n)
-    (hlt : n < 65535) : v.feed (csiNum n 0x47) = v.setCol (n - 1) := by
+    (hlt : n < 65535) : v.feed (csiNum n 0x47) = { v.setCol (n - 1) with last := none } := by
   rw [show csiNum n 0x47 = [0x1B, 0x5B] ++ (digits n ++ [(0x47 : UInt8)]) from by
       simp [csiNum, csiB],
     feed_append, keeps_csi_open hg hu,
@@ -1205,7 +1375,7 @@ theorem cha_feed_eq {v : Vt} (n : Nat) (hg : v.pstate = .ground) (hu : v.u8need 
     {
         (Vt.setCol { v with pstate := .csi { cur := n, haveCur := true } })
           (({ params := #[(n, false)] } : CsiState).arg 0 1 - 1) with
-        pstate := .ground } =
+        pstate := .ground, last := none } =
       _
   rw [arg_of_one_of 1 rfl, ite_eq_right (by omega)]
   unfold Vt.setCol
@@ -1277,14 +1447,14 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
     refine Quiet.append ?_ (quiet_regionAnsi v)
     refine Quiet.append ?_ (quiet_savedAnsi v)
     refine Quiet.append ?_ (quiet_screensAnsi v)
-    refine Quiet.append ?_ (quiet_csiNum 2 0x4A (by decide) (by decide) (by decide))
-    refine Quiet.append ?_ (quiet_csiNum 0 0x6D (by decide) (by decide) (by decide))
+    refine Quiet.append ?_ (quiet_csiNum 2 0x4A (by decide) (by decide) (by decide) (by decide))
+    refine Quiet.append ?_ (quiet_csiNum 0 0x6D (by decide) (by decide) (by decide) (by decide))
     refine Quiet.append ?_ (Quiet.text (bs := [0x0F]) (by decide))
     refine Quiet.append ?_ (quiet_escCharset 0x29 0x42 (by decide) (by decide) (by decide))
     refine Quiet.append ?_ (quiet_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
     exact
       (quiet_modeSet 7 true (by decide) (by decide)).append
-        (quiet_csiNum2 1 v.rows 0x72 (by decide) (by decide) (by decide))
+        (quiet_csiNum2 1 v.rows 0x72 (by decide) (by decide) (by decide) (by decide))
   -- `?1049l` restores whatever origin mode the receiver's stash held; `4l ?6l` then turn
   -- insert mode and DECOM off, whatever they were
   have hm : MMap _ (csiNum 4 0x6C ++ modeSet 6 false) := (mmap_irm false).comp (mmap_origin false)

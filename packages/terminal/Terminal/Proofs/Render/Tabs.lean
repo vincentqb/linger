@@ -29,7 +29,7 @@ needs no transform algebra: the only transform in the stream is inside `tabsAnsi
 itself, so a *preservation* predicate (`Fixes (·.tabs)`) plus one fold lemma is the
 whole story. -/
 
-theorem psBlind_tabs : PsBlind (fun v : Vt => v.tabs) := fun _ _ => rfl
+theorem psBlind_tabs : PsBlind (fun v : Vt => v.tabs) := fun _ _ _ => rfl
 
 /-! ### The ruler is untouched by everything the tail emits
 
@@ -139,7 +139,7 @@ one-liner. -/
 theorem fixes_tabs_modesAnsi (v : Vt) : Fixes (fun v : Vt => v.tabs) (modesAnsi v) :=
   (Fixes.streamPred _).modesAnsi v (fun n on _ => fixes_tabs_modeSet n on)
     (fun _ => fixes_tabs_modeSet _ _) (fixes_tabs_modeSet 6 _) (fixes_tabs_escSeq 0x3D (by decide))
-    (fixes_tabs_escSeq 0x3E (by decide)) fixes_tabs_irm (fixes_shapeAnsi (fun _ _ => rfl) _)
+    (fixes_tabs_escSeq 0x3E (by decide)) fixes_tabs_irm (fixes_shapeAnsi (fun _ _ _ => rfl) _)
 
 theorem fixes_tabs_titleAnsi (v : Vt) : Fixes (fun v : Vt => v.tabs) (titleAnsi v) := by
   unfold titleAnsi
@@ -274,7 +274,7 @@ theorem cols_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).cols = v.cols := b
 theorem tabs_cellText (c : Cell) {v : Vt} (hg : v.pstate = .ground) :
     (v.feed (cellText c)).tabs = v.tabs :=
   proj_cellText (π := (·.tabs)) (fun w c => congrArg OffScreen.tabs (off_print w c))
-    (fun _ _ _ => rfl) c hg
+    (fun _ _ _ => rfl) (fun _ _ => rfl) c hg
 
 /-- The leading ESC aborts any partial glyph before the pen replay preserves tabs. -/
 theorem tabs_penSgr_of_ground (p : Pen) {v : Vt} (hg : v.pstate = .ground) :
@@ -343,10 +343,12 @@ theorem fixes_tabs_pending_tail (v : Vt) :
   refine Fixes.append ?_ (fixes_tabs_charsetAnsi v)
   exact (fixes_tabs_titleAnsi v).append (fixes_tabs_modesAnsi v)
 
-/-- `CSI 3 g` (TBC 3) as a state equation: it clears every stop and touches nothing
-else. -/
+/-- `CSI 3 g` (TBC 3) as a state equation: it clears every stop and REP's character, a
+sequence's, and touches nothing else. -/
 theorem tbc3_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed (csiNum 3 0x67) = { v with tabs := Array.replicate v.cols false } := by
+    v.feed (csiNum 3 0x67) =
+      { v with
+        tabs := Array.replicate v.cols false, last := none } := by
   rw [show csiNum 3 0x67 = [0x1B, 0x5B] ++ (digits 3 ++ [(0x67 : UInt8)]) from by
       simp [csiNum, csiB],
     feed_append, keeps_csi_open hg hu,
@@ -354,7 +356,7 @@ theorem tbc3_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
       rfl (by decide)]
   change
     { v with
-        tabs := Array.replicate v.cols false, pstate := .ground } =
+        tabs := Array.replicate v.cols false, pstate := .ground, last := none } =
       _
   rw [hg]
 
@@ -377,22 +379,30 @@ theorem tbc3_clears {u : Vt} (hg : u.pstate = .ground) :
     ⟨by rw [cols_abortUtf8], cols_abortUtf8 u 0x1B, by
       rw [ps_abortUtf8]; exact hg, un_abortUtf8_esc u⟩
 
-/-- `ESC H` (HTS) as a state equation: it sets a stop at the cursor. -/
+/-- `ESC H` (HTS) as a state equation: it sets a stop at the cursor and clears REP's
+character, a sequence's. -/
 theorem hts_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed (escSeq 0x48) = { v with tabs := v.tabs.setIfInBounds v.cursor.x true } := by
+    v.feed (escSeq 0x48) =
+      { v with
+        tabs := v.tabs.setIfInBounds v.cursor.x true, last := none } := by
   rw [show escSeq 0x48 = [0x1B] ++ [(0x48 : UInt8)] from rfl]
   rw [show ∀ (w : Vt), w.feed ([0x1B] ++ [(0x48 : UInt8)]) = (w.step 0x1B).step 0x48 from fun w =>
       by simp [Vt.feed]]
   rw [esc_step_eq hg hu, step_of_esc_quiet (0x48 : UInt8) rfl (by simpa using hu)]
-  show
-    ({ ({ v with pstate := .esc } : Vt) with
-          tabs :=
-            ({ v with pstate := .esc } : Vt).tabs.setIfInBounds
-              ({ v with pstate := .esc } : Vt).cursor.x true,
-          pstate := .ground } :
-        Vt) =
-      { v with tabs := v.tabs.setIfInBounds v.cursor.x true }
-  rw [hg]
+  have h :
+    Vt.stepEsc { v with pstate := .esc } 0x48 =
+      { v with tabs := v.tabs.setIfInBounds v.cursor.x true } := by
+    show
+      ({ ({ v with pstate := .esc } : Vt) with
+            tabs :=
+              ({ v with pstate := .esc } : Vt).tabs.setIfInBounds
+                ({ v with pstate := .esc } : Vt).cursor.x true,
+            pstate := .ground } :
+          Vt) =
+        { v with tabs := v.tabs.setIfInBounds v.cursor.x true }
+    rw [hg]
+  rw [h]
+  exact settle_false (by exact hg) (by exact hu)
 
 /-- **The stops, as one array fold.** Each `CHA` parks the cursor on its column and
 the `HTS` after it sets the stop there, so the whole run *is* `setIfInBounds` folded
@@ -417,24 +427,27 @@ theorem hts_run :
   | i :: is, u, hg, hu, hlt, hmem => by
     have hi : i < u.cols := hmem i (by simp)
     -- `CHA (i+1)` parks the cursor on column `i`; only the cursor moves
-    have hcha : u.feed (csiNum (i + 1) 0x47) = u.setCol i := by
+    have hcha : u.feed (csiNum (i + 1) 0x47) = { u.setCol i with last := none } := by
       rw [cha_feed_eq (i + 1) hg hu (by omega) (by omega), show i + 1 - 1 = i from by omega]
-    have hx : (u.setCol i).cursor.x = i := by
+    have hx : ({ u.setCol i with last := none } : Vt).cursor.x = i := by
       show min i (u.cols - 1) = i
       omega
     -- …then `HTS` sets the stop the cursor is on
     have hhts :
-      (u.setCol i).feed (escSeq 0x48) =
-        { u.setCol i with tabs := u.tabs.setIfInBounds i true } := by
+      Vt.feed { u.setCol i with last := none } (escSeq 0x48) =
+        { u.setCol i with
+          tabs := u.tabs.setIfInBounds i true, last := none } := by
       rw [hts_feed_eq
           (by
             rw [frame_setCol]; exact hg)
           (by
             rw [frame_setCol]; exact hu),
-        hx, show (u.setCol i).tabs = u.tabs from by rw [frame_setCol]]
+        hx, show ({ u.setCol i with last := none } : Vt).tabs = u.tabs from by rw [frame_setCol]]
     rw [List.flatMap_cons, feed_append, feed_append, hcha, hhts, List.foldl_cons]
     obtain ⟨h1, h2, h3, h4⟩ :=
-      hts_run is { u.setCol i with tabs := u.tabs.setIfInBounds i true }
+      hts_run is
+        { u.setCol i with
+          tabs := u.tabs.setIfInBounds i true, last := none }
         (by
           show (u.setCol i).pstate = _; rw [frame_setCol]; exact hg)
         (by

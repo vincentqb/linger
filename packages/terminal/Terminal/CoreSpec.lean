@@ -62,6 +62,10 @@ structure Pen where
   reverse : Bool := false
   /-- Struck through (SGR 9). -/
   strike : Bool := false
+  /-- Concealed (SGR 8). -/
+  conceal : Bool := false
+  /-- Doubly underlined (SGR 21, or `4:2`). -/
+  doubleUnderline : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
 /-- One grid cell. The decoder does not check scrollback rows, so a cell loaded into
@@ -119,36 +123,106 @@ them. -/
 @[expose]
 def newest {α : Type} (n : Nat) (l : List α) : List α := l.drop (l.length - n)
 
-/-- Where a scan of output for a request to erase history stands: outside one, or after a `[`
-and bytes below `@` (0x40) or DEL, having seen a `3` among them or not. -/
+/-- Where a scan of output for a request to erase history stands: outside one, after a `[` and
+bytes below `@` (0x40) or DEL, having seen a `3` among them or not, or after an ESC and controls,
+DEL or bytes from 0x80, which a terminal waits through for the escape sequence's final byte. -/
 inductive EraseScan where
-  /-- No `[` begins a possible request. -/
+  /-- No `[` and no ESC begins a possible request. -/
   | outside
   /-- After a `[` and bytes below `@` or DEL, among which a `3` when `three` holds. -/
   | inside (three : Bool)
+  /-- After an ESC and controls, DEL or bytes from 0x80. -/
+  | escape
   deriving DecidableEq
 
-/-- The scan after one more byte: a `[` begins a possible request, and any byte but one below `@`
-or DEL ends it. -/
+/-- The scan after one more byte: an ESC begins a possible escape sequence and a `[` a possible
+control sequence; after a `[`, any byte but ESC, one below `@` or DEL ends it, and after an ESC,
+any byte but a control, DEL or one from 0x80. -/
 @[expose]
 def EraseScan.next (scan : EraseScan) (b : UInt8) : EraseScan :=
-  if b = 0x5B then .inside false
+  if b = 0x1B then .escape
   else
-    match scan with
-    | .inside three => if b < 0x40 ∨ b = 0x7F then .inside (three || b == 0x33) else .outside
-    | .outside => .outside
+    if b = 0x5B then .inside false
+    else
+      match scan with
+      | .inside three => if b < 0x40 ∨ b = 0x7F then .inside (three || b == 0x33) else .outside
+      | .escape => if b < 0x20 ∨ b = 0x7F ∨ 0x80 ≤ b then .escape else .outside
+      | .outside => .outside
 
 /-- Whether output, scanned from `scan`, may ask to erase history: a `J` comes after a `[` and
-bytes below `@` or DEL among which a `3`. -/
+bytes below `@` or DEL among which a `3`, or a `c` after an ESC and controls, DEL or bytes from
+0x80. -/
 @[expose]
 def EraseScan.finds (scan : EraseScan) : List UInt8 → Bool
   | [] => false
-  | b :: bs => decide (scan = .inside true ∧ b = 0x4A) || (scan.next b).finds bs
+  | b :: bs =>
+    decide (scan = .inside true ∧ b = 0x4A) || decide (scan = .escape ∧ b = 0x63) ||
+      (scan.next b).finds bs
 
 /-- Whether output may ask a terminal to erase its history: it holds a `[`, then bytes below `@`
-(0x40) or DEL among which a `3`, then `J`, the shape of the erase request `CSI 3 J`. -/
+(0x40) or DEL among which a `3`, then `J`, the shape of the erase request `CSI 3 J`, or an ESC,
+then controls, DEL or bytes from 0x80, then `c`, the shape of RIS (`ESC c`), which resets the
+terminal and its history with it. -/
 @[expose]
 def mayErase (bytes : List UInt8) : Bool := EraseScan.outside.finds bytes
+
+/-- Where a scan of output for a REP (`CSI Ps b`) that comes before anything else ends stands: in
+ground, after an ESC, after an ESC and an intermediate byte, or inside a control sequence, which
+`acts` while it has had neither a private marker nor an intermediate byte, after `seps`
+separators. -/
+inductive RepScan where
+  /-- Between sequences, after nothing or bytes from 0x80. -/
+  | ground
+  /-- After an ESC. -/
+  | esc
+  /-- After an ESC and an intermediate byte, `0x20` to `0x2F`. -/
+  | inter
+  /-- Inside a control sequence. -/
+  | csi (acts : Bool) (seps : Nat)
+  deriving DecidableEq
+
+/-- Whether output, scanned from `scan`, opens with a REP that acts: a `b` ends a control sequence
+that has neither a private marker nor an intermediate byte and fewer than 16 separators, so that
+it has at most 16 parameters, before any other byte below 0x80 in ground but ESC, any final byte
+of an escape sequence or a control sequence, any string's introducer, `]`, `P`, `X`, `^` or `_`,
+and any byte from 0x80 in a control sequence, each of which a terminal reads as a character, a
+control, the end of a sequence or the start of a string. Bytes from 0x80 in ground never end the
+scan, since it does not decode the characters they encode. -/
+@[expose]
+def RepScan.finds : RepScan → List UInt8 → Bool
+  | _, [] => false
+  | .ground, b :: bs =>
+    if b = 0x1B then RepScan.esc.finds bs else if b < 0x80 then false else RepScan.ground.finds bs
+  | .esc, b :: bs =>
+    if b = 0x5B then (RepScan.csi true 0).finds bs
+    else
+      if b = 0x5D ∨ b = 0x50 ∨ b = 0x58 ∨ b = 0x5E ∨ b = 0x5F then false
+      else
+        if 0x20 ≤ b ∧ b ≤ 0x2F then RepScan.inter.finds bs
+        else if 0x30 ≤ b ∧ b ≤ 0x7E then false else RepScan.esc.finds bs
+  | .inter, b :: bs =>
+    if 0x30 ≤ b ∧ b ≤ 0x7E then false
+    else if b = 0x1B then RepScan.esc.finds bs else RepScan.inter.finds bs
+  | .csi acts seps, b :: bs =>
+    if b = 0x62 then acts && decide (seps < 16)
+    else
+      if 0x40 ≤ b ∧ b ≤ 0x7E then false
+      else
+        if 0x30 ≤ b ∧ b ≤ 0x39 then (RepScan.csi acts seps).finds bs
+        else
+          if b = 0x3A ∨ b = 0x3B then (RepScan.csi acts (seps + 1)).finds bs
+          else
+            if 0x3C ≤ b ∧ b ≤ 0x3F ∨ 0x20 ≤ b ∧ b ≤ 0x2F then (RepScan.csi false seps).finds bs
+            else
+              if b = 0x1B then RepScan.esc.finds bs
+              else if 0x80 ≤ b then false else (RepScan.csi acts seps).finds bs
+
+/-- Whether output may open with a REP (`CSI Ps b`), which repeats the character a terminal holds
+from before it (`RepScan.finds`): output that does not opens with a character, a control, the end
+of a sequence or a string, after which a terminal holds the same character to repeat whatever it
+held before. -/
+@[expose]
+def repLed (bytes : List UInt8) : Bool := RepScan.ground.finds bytes
 
 /-- Output that opens a sequence or a character and acts on nothing yet, as DEC's parser
 (vt100.net) and UTF-8 read it: ESC alone or with intermediate bytes, `0x20` to `0x2F`; `ESC [`
@@ -254,9 +328,10 @@ program enables (1000, 1002 or 1003), and sits between control sequences and cha
 under 65535 rows, `u` has `v`'s `Sticky` fields. When `v` and `w` are `live` and of one size, `u`
 shows the screen `v` shows (`Shows`), and, when `v` sits between control sequences and characters
 too, no output fed to both tells the two apart by the screens they show, their pens, their modes
-but the mouse mode or whether they sit between them. A terminal inside a sequence or a character
-holds a partial one its receiver does not. The history and the window title are not compared,
-nor the mouse mode once output follows. -/
+but the mouse mode or whether they sit between them, once a DEL has dropped the character `v`
+holds for REP: a repaint ends with a control sequence, which leaves its receiver none. A terminal
+inside a sequence or a character holds a partial one its receiver does not. The history and the
+window title are not compared, nor the mouse mode once output follows. -/
 @[expose]
 def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (colCount rowCount : S → Nat)
     (getRow : S → Nat → Row) (cursorPos : S → Nat × Nat) (getPen : S → Pen) (getModes : S → Modes)
@@ -277,20 +352,25 @@ def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (col
       Shows colCount rowCount getRow cursorPos stick v u ∧
         (atBoundary v = true →
           ∀ later : List UInt8,
-            Shows colCount rowCount getRow cursorPos stick (feed v later) (feed u later) ∧
-              getPen (feed u later) = getPen (feed v later) ∧
+            Shows colCount rowCount getRow cursorPos stick (feed v (0x7F :: later)) (feed u later) ∧
+              getPen (feed u later) = getPen (feed v (0x7F :: later)) ∧
               ({ getModes (feed u later) with mouse := 0 } : Modes) =
-                { getModes (feed v later) with mouse := 0 } ∧
-              atBoundary (feed u later) = atBoundary (feed v later)))
+                { getModes (feed v (0x7F :: later)) with mouse := 0 } ∧
+              atBoundary (feed u later) = atBoundary (feed v (0x7F :: later))))
 
 /-! ## A reference model of the core sequences
 
 What each sequence of a small standard set does to an abstract screen, written from the
-standards rather than from the emulator: ECMA-48 (5th edition, 1991) for the controls and
-control functions, xterm's `ctlseqs` (Thomas Dickey) for the private modes and OSC titles, and
-the DEC VT510 manual for the margins and DECSC. A screen is its cells, as a function of column and
-row, the cursor and its deferred wrap, the pen, the modes, the scroll region, the tab stops, what
-DECSC saved, the main screen the alternate one stashes, the title and whether the bell rang.
+standards rather than from the emulator. A sequence means first what the terminfo entry linger
+advertises to its programs, `xterm-256color`, says or implies of it, then what the standard that
+defines it says, and, where that standard is silent, what xterm 414 does. The standards are
+ECMA-48 (5th edition, 1991) for the controls and control functions, REP among them, DEC STD 070
+and the VT510 manual for the margins, DECSC, the character sets and DECSTR, xterm's `ctlseqs`
+(Thomas Dickey) for the private modes, the OSC titles and HP's memory lock, and kitty's underline
+styles for SGR's `4:` forms. A screen is its cells, as a function of column and row, the
+cursor and its deferred wrap, the pen, the modes, the scroll region, the tab stops, what DECSC
+saved, the main screen the alternate one stashes, the title, whether the bell rang, the character
+REP repeats and the character sets.
 
 The deferred wrap is DEC's: a print in the last column leaves the cursor there with a wrap
 pending, which the next print resolves by wrapping first, under autowrap (DECAWM). Every cursor
@@ -299,13 +379,17 @@ insertion or deletion of characters, which moves no cursor, keeps it, as tmux do
 
 Where linger departs from xterm it says so: entering the alternate screen (1049) homes the cursor
 and makes the whole screen the scroll region, as leaving it does, where xterm keeps both, and
-clears it with the default pen; synchronized output (2026) changes no state a screen holds. The
-character sets, insert mode and wide characters are outside the model. -/
+clears it with the default pen; REP repeats its character at most a screenful of times, where
+xterm repeats it as often as it is asked; DECSTR resets the whole pen and saves a homed cursor
+with no wrap pending, as DEC STD 070 says, where xterm keeps faint, struck-through and doubly
+underlined text and the pending wrap; SGR's `4:` forms set an underline, which xterm ignores; DEC
+Special Graphics draws `_` as a space, where xterm leaves the cell empty; synchronized output
+(2026) changes no state a screen holds. Insert mode and wide characters are outside the model. -/
 
 namespace Ref
 
 /-- What DECSC (`ESC 7`) saves, as the VT510 says: the cursor's position and its deferred wrap,
-the pen and origin mode. -/
+the pen, origin mode and the character sets, G0, G1 and the shift state. -/
 structure Saved where
   /-- The saved column, from 0. -/
   x : Nat := 0
@@ -317,6 +401,12 @@ structure Saved where
   pen : Pen := {}
   /-- The saved origin mode. -/
   origin : Bool := false
+  /-- The saved G0 is DEC Special Graphics. -/
+  g0 : Bool := false
+  /-- The saved G1 is DEC Special Graphics. -/
+  g1 : Bool := false
+  /-- The saved shift state: Shift Out selected G1. -/
+  so : Bool := false
   deriving DecidableEq
 
 /-- Cells by column and row, from 0. -/
@@ -354,6 +444,55 @@ structure Screen where
   title : String
   /-- The bell rang. -/
   bell : Bool
+  /-- The character REP repeats: the one printed last, until a control or a sequence ends. -/
+  last : Option Char := none
+  /-- G0 is DEC Special Graphics. -/
+  g0 : Bool := false
+  /-- G1 is DEC Special Graphics. -/
+  g1 : Bool := false
+  /-- Shift Out selected G1, Shift In G0. -/
+  so : Bool := false
+
+/-- What DEC Special Graphics (`ESC ( 0`) draws for a character, as xterm draws it: for `_` a
+space, for `` ` `` to `~` the diamond, the checkerboard, the pictures of HT, FF, CR and LF, the
+degree and plus-minus signs, the pictures of NL and VT, the corners, crossing and lines of a box,
+the scan lines, ≤, ≥, π, ≠, £ and the centred dot, and for any other character itself. -/
+@[expose]
+def decGraphic (c : Char) : Char :=
+  match c with
+  | '_' => ' '
+  | '`' => '◆'
+  | 'a' => '▒'
+  | 'b' => '␉'
+  | 'c' => '␌'
+  | 'd' => '␍'
+  | 'e' => '␊'
+  | 'f' => '°'
+  | 'g' => '±'
+  | 'h' => '␤'
+  | 'i' => '␋'
+  | 'j' => '┘'
+  | 'k' => '┐'
+  | 'l' => '┌'
+  | 'm' => '└'
+  | 'n' => '┼'
+  | 'o' => '⎺'
+  | 'p' => '⎻'
+  | 'q' => '─'
+  | 'r' => '⎼'
+  | 's' => '⎽'
+  | 't' => '├'
+  | 'u' => '┤'
+  | 'v' => '┴'
+  | 'w' => '┬'
+  | 'x' => '│'
+  | 'y' => '≤'
+  | 'z' => '≥'
+  | '{' => 'π'
+  | '|' => '≠'
+  | '}' => '£'
+  | '~' => '·'
+  | _ => c
 
 /-- An erased cell: blank, in the background of the pen that erased it, as xterm erases with
 its background colour erase. -/
@@ -380,7 +519,8 @@ def put (s : Screen) (x y : Nat) (c : Cell) : Screen :=
 /-- What DECSC saves of the screen. -/
 @[expose]
 def cursor (s : Screen) : Saved :=
-  { x := s.x, y := s.y, pending := s.pending, pen := s.pen, origin := s.modes.origin }
+  { x := s.x, y := s.y, pending := s.pending, pen := s.pen, origin := s.modes.origin, g0 := s.g0,
+    g1 := s.g1, so := s.so }
 
 /-- Scroll the region up a row: its top row leaves, and its bottom row comes in blank. -/
 @[expose]
@@ -424,12 +564,15 @@ def reverseIndex (s : Screen) : Screen :=
       y := s.y - 1, pending := false }
 
 /-- A printable character: a pending wrap wraps first under autowrap, the character takes the
-cursor's cell with the pen, and the cursor advances, holding at the last column with a wrap
-pending under autowrap (DECAWM). -/
+cursor's cell with the pen, drawn from the character set in use, G1 after Shift Out and else G0,
+as DEC Special Graphics draws it when that is the set (`decGraphic`), it becomes the character REP
+repeats, and the cursor advances, holding at the last column with a wrap pending under autowrap
+(DECAWM). -/
 @[expose]
 def print (s : Screen) (c : Char) : Screen :=
+  let drawn := if (s.so && s.g1) || (!s.so && s.g0) then decGraphic c else c
   let s := if s.pending ∧ s.modes.wrap then s.cr.lineFeed else { s with pending := false }
-  let s := s.put s.x s.y { base := c, pen := s.pen }
+  let s : Screen := { s.put s.x s.y { base := drawn, pen := s.pen } with last := some c }
   if s.cols ≤ s.x + 1 then
     { s with
       x := s.cols - 1, pending := s.modes.wrap }
@@ -484,7 +627,18 @@ def leaveAlt (s : Screen) : Screen :=
   | some (g, c) =>
     { s with
       main := none, cell := g, x := c.x, y := c.y, pending := c.pending, pen := c.pen,
-      modes := { s.modes with origin := c.origin }, top := 0, bot := s.rows - 1 }
+      modes := { s.modes with origin := c.origin }, top := 0, bot := s.rows - 1, g0 := c.g0,
+      g1 := c.g1, so := c.so }
+
+/-- DECRC: restore what DECSC saved, the cursor's row confined to the region under the saved
+origin mode (DECOM). -/
+@[expose]
+def restore (s : Screen) : Screen :=
+  { s with
+    x := s.saved.x, y := if s.saved.origin then min (max s.saved.y s.top) s.bot else s.saved.y,
+    pending := s.saved.pending, pen := s.saved.pen,
+    modes := { s.modes with origin := s.saved.origin }, g0 := s.saved.g0, g1 := s.saved.g1,
+    so := s.saved.so }
 
 end Screen
 
@@ -502,6 +656,14 @@ inductive Sgr where
   | underline
   /-- 7: inverse. -/
   | inverse
+  /-- 8: concealed. -/
+  | conceal
+  /-- 21: doubly underlined, as ECMA-48 says, a single underline kept as it was. -/
+  | doubleUnderline
+  /-- 24: neither underlined nor doubly underlined. -/
+  | notUnderlined
+  /-- 28: no longer concealed. -/
+  | reveal
   /-- 30 to 37: one of the eight colours as the foreground. -/
   | fg8 (i : Fin 8)
   /-- 40 to 47: one of the eight colours as the background. -/
@@ -528,6 +690,10 @@ def Sgr.params : Sgr → List Nat
   | .italic => [3]
   | .underline => [4]
   | .inverse => [7]
+  | .conceal => [8]
+  | .doubleUnderline => [21]
+  | .notUnderlined => [24]
+  | .reveal => [28]
   | .fg8 i => [30 + i.val]
   | .bg8 i => [40 + i.val]
   | .fg256 i => [38, 5, i.toNat]
@@ -546,6 +712,12 @@ def Sgr.apply (p : Pen) : Sgr → Pen
   | .italic => { p with italic := true }
   | .underline => { p with underline := true }
   | .inverse => { p with reverse := true }
+  | .conceal => { p with conceal := true }
+  | .doubleUnderline => { p with doubleUnderline := true }
+  | .notUnderlined =>
+    { p with
+      underline := false, doubleUnderline := false }
+  | .reveal => { p with conceal := false }
   | .fg8 i => { p with fg := .idx (UInt8.ofNat i.val) }
   | .bg8 i => { p with bg := .idx (UInt8.ofNat i.val) }
   | .fg256 i => { p with fg := .idx i }
@@ -658,6 +830,29 @@ inductive Seq where
   | set (mode : Mode) (on : Bool)
   /-- OSC 0 when `both`, which also names the icon, else OSC 2: the window title, ended by BEL. -/
   | title (both : Bool) (text : String)
+  /-- REP (`CSI n b`): the preceding character, `n` times (ECMA-48 8.3.103). Which character
+  that is, where ECMA-48 leaves it undefined, is xterm's: the last one printed, unless a control
+  or a sequence has ended since. -/
+  | rep (n : Nat)
+  /-- DECSTR (`CSI ! p`), the soft reset (DEC STD 070). -/
+  | decstr
+  /-- RIS (`ESC c`), the full reset (ECMA-48 8.3.105). -/
+  | ris
+  /-- SCS: G1 when `g1`, else G0, becomes DEC Special Graphics (`ESC ( 0`, `ESC ) 0`) when
+  `graphics`, else ASCII (`ESC ( B`, `ESC ) B`). -/
+  | designate (g1 graphics : Bool)
+  /-- SO (`0x0E`) when `out`, which selects G1, else SI (`0x0F`), which selects G0. -/
+  | shift (out : Bool)
+  /-- SCOSC (`CSI s`), with parameters `ps`. -/
+  | scosc (ps : List Nat)
+  /-- SCORC (`CSI u`), with parameters `ps`. -/
+  | scorc (ps : List Nat)
+  /-- HP's memory lock (`ESC l`). -/
+  | memLock
+  /-- HP's memory unlock (`ESC m`). -/
+  | memUnlock
+  /-- An underline style (`CSI 4 : k m`), kitty's sub-parameter of SGR 4. -/
+  | underlineStyle (k : Nat)
 
 /-- The bytes of a sequence. -/
 @[expose]
@@ -691,24 +886,51 @@ def Seq.bytes : Seq → List UInt8
   | .set m on => [0x1B, 0x5B, 0x3F] ++ dec m.number ++ [if on then 0x68 else 0x6C]
   | .title both text =>
     [0x1B, 0x5D, if both then 0x30 else 0x32, 0x3B] ++ text.toUTF8.data.toList ++ [0x07]
+  | .rep n => csi [n] 0x62
+  | .decstr => [0x1B, 0x5B, 0x21, 0x70]
+  | .ris => [0x1B, 0x63]
+  | .designate g1 graphics => [0x1B, if g1 then 0x29 else 0x28, if graphics then 0x30 else 0x42]
+  | .shift out => [if out then 0x0E else 0x0F]
+  | .scosc ps => csi ps 0x73
+  | .scorc ps => csi ps 0x75
+  | .memLock => [0x1B, 0x6C]
+  | .memUnlock => [0x1B, 0x6D]
+  | .underlineStyle k => [0x1B, 0x5B, 0x34, 0x3A] ++ dec k ++ [0x6D]
 
 /-- A sequence of the set as a program writes it: a printable character is ASCII, a parameter is
-at most 65535, the largest xterm reads, an SGR has at most 16 parameters, and a title holds no
-BEL or ESC and fits the 2048 bytes an OSC payload keeps, `0;` or `2;` included. -/
+at most 65535, the largest xterm reads, an SGR, SCOSC or SCORC has at most 16 parameters, and a
+title holds no BEL or ESC and fits the 2048 bytes an OSC payload keeps, `0;` or `2;` included. -/
 @[expose]
 def Seq.Ok : Seq → Prop
   | .print c => 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
-  | .cuu n | .cud n | .cuf n | .cub n | .cha n | .vpa n | .il n | .dl n | .ich n | .dch n |
-    .ech n => n ≤ 65535
+  | .cuu n | .cud n | .cuf n | .cub n | .cha n | .vpa n | .il n | .dl n | .ich n | .dch n | .ech n |
+    .rep n | .underlineStyle n => n ≤ 65535
+  | .scosc ps | .scorc ps => ps.length ≤ 16 ∧ ∀ n ∈ ps, n ≤ 65535
   | .cup a b | .decstbm a b => a ≤ 65535 ∧ b ≤ 65535
   | .sgr attrs => (attrs.flatMap Sgr.params).length ≤ 16
   | .title _ text =>
     (∀ b ∈ text.toUTF8.data.toList, b ≠ 0x07 ∧ b ≠ 0x1B) ∧ text.toUTF8.data.size + 2 ≤ 2048
   | _ => True
 
-/-- What a sequence does to a screen. -/
+/-- What a sequence does to a screen but to the character REP repeats, which `Seq.apply` sets.
+
+REP prints the character its screen holds for it, `n` times, at most a screenful, the bound where
+linger stops and xterm does not, and nothing when it holds none. DECSTR resets what DEC STD 070
+lists: the cursor shown, insert, origin and the keypad's and cursor keys' application modes off,
+the cursor's shape the terminal's own, the whole screen the scroll region, the pen SGR 0's, the
+character sets ASCII in G0 and G1 with G0 selected, and the saved cursor DEC's home position, with
+no wrap pending; it keeps autowrap on, as `xterm-256color` implies, whose reset strings send
+DECSTR with no `CSI ? 7 h` and which declares automatic margins (`am`). It moves no cursor. RIS
+resets the terminal to its initial state: a blank screen, homed, every mode, the pen and the tab
+stops as a fresh one has them, on the main screen; it keeps the title and whether the bell rang,
+as xterm does where ECMA-48 is silent. SCOSC and SCORC save and restore the cursor as DECSC and
+DECRC do, and only with no parameter, as xterm reads them. HP's memory lock makes the cursor's
+row the scroll region's top, when it is above the bottom, and memory unlock the screen's top;
+neither moves the cursor, as xterm does. The underline styles: 0 none, 2 double, and 1 and the
+curly, dotted and dashed 3 to 5 single, as linger draws no curly underline; any other leaves the
+pen as it was. -/
 @[expose]
-def Seq.apply (s : Screen) : Seq → Screen
+def Seq.act (s : Screen) : Seq → Screen
   | .print c => s.print c
   | .cr => s.cr
   | .lf | .ind => s.lineFeed
@@ -784,11 +1006,7 @@ def Seq.apply (s : Screen) : Seq → Screen
           top := count t - 1, bot := (if b = 0 then s.rows else b) - 1 }.home
     else s
   | .decsc => { s with saved := s.cursor }
-  | .decrc =>
-    { s with
-      x := s.saved.x, y := if s.saved.origin then min (max s.saved.y s.top) s.bot else s.saved.y,
-      pending := s.saved.pending, pen := s.saved.pen,
-      modes := { s.modes with origin := s.saved.origin } }
+  | .decrc => s.restore
   | .ri => s.reverseIndex
   | .set .cursor on => { s with modes := { s.modes with cursorVisible := on } }
   | .set .wrap on => { s with modes := { s.modes with wrap := on } }
@@ -796,13 +1014,58 @@ def Seq.apply (s : Screen) : Seq → Screen
   | .set .sync _ => s
   | .set .alt on => if on then s.enterAlt else s.leaveAlt
   | .title _ text => { s with title := text }
+  | .rep n =>
+    match s.last with
+    | some c => Nat.repeat (fun t => t.print c) (min (count n) (s.cols * s.rows)) s
+    | none => s
+  | .decstr =>
+    { s with
+      pen := {},
+      modes :=
+        { s.modes with
+          wrap := true, origin := false, insert := false, cursorVisible := true, appCursor := false,
+          appKeypad := false, cursorShape := 0 },
+      top := 0, bot := s.rows - 1, saved := {}, g0 := false, g1 := false, so := false }
+  | .ris =>
+    { cols := s.cols, rows := s.rows, cell := fun _ _ => {}, x := 0, y := 0, pending := false,
+      pen := {}, modes := {}, top := 0, bot := s.rows - 1, tabs := fun i => i % 8 == 0 && i != 0,
+      saved := {}, main := none, title := s.title, bell := s.bell }
+  | .designate g1 graphics => if g1 then { s with g1 := graphics } else { s with g0 := graphics }
+  | .shift out => { s with so := out }
+  | .scosc ps => if ps = [] then { s with saved := s.cursor } else s
+  | .scorc ps => if ps = [] then s.restore else s
+  | .memLock => if s.y < s.bot then { s with top := s.y } else s
+  | .memUnlock => { s with top := 0 }
+  | .underlineStyle k =>
+    { s with
+      pen :=
+        if k = 0 then
+          { s.pen with
+            underline := false, doubleUnderline := false }
+        else
+          if k = 2 then
+            { s.pen with
+              underline := false, doubleUnderline := true }
+          else
+            if k ≤ 5 then
+              { s.pen with
+                underline := true, doubleUnderline := false }
+            else s.pen }
+
+/-- What a sequence does to a screen: a character becomes the one REP repeats, and any other
+sequence leaves none, as xterm forgets it once a control or a sequence ends. -/
+@[expose]
+def Seq.apply (s : Screen) : Seq → Screen
+  | .print c => s.print c
+  | q => { Seq.act s q with last := none }
 
 /-- `s` is what a terminal shows through its accessors: its size, each cell on the screen, the
-cursor, the pen, the modes, the scroll region, which screen is shown and the title. -/
+cursor, the pen, the modes, the scroll region, which screen is shown, the title, the character
+REP repeats and the character sets. -/
 @[expose]
 def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
     (cursorPos : V → Nat × Nat) (getPen : V → Pen) (getModes : V → Modes) (stick : V → Sticky)
-    (windowTitle : V → String) (v : V) (s : Screen) : Prop :=
+    (windowTitle : V → String) (repeats : V → Option Char) (v : V) (s : Screen) : Prop :=
   s.cols = colCount v ∧
     s.rows = rowCount v ∧
     (∀ y < s.rows, ∀ x < s.cols, s.cell x y = (getRow v y).getD x default) ∧
@@ -811,7 +1074,10 @@ def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
     s.pen = getPen v ∧
     s.modes = getModes v ∧
     s.top = (stick v).top ∧
-    s.bot = (stick v).bot ∧ s.main.isSome = (stick v).alt ∧ s.title = windowTitle v
+    s.bot = (stick v).bot ∧
+    s.main.isSome = (stick v).alt ∧
+    s.title = windowTitle v ∧
+    s.last = repeats v ∧ s.g0 = (stick v).g0 ∧ s.g1 = (stick v).g1 ∧ s.so = (stick v).so
 
 /-- Two screens agree on everything a screen holds, each grid on the screen's cells. -/
 @[expose]
@@ -831,15 +1097,16 @@ def Same (a b : Screen) : Prop :=
     (∀ g c,
       a.main = some (g, c) →
         ∃ g', b.main = some (g', c) ∧ ∀ y < a.rows, ∀ x < a.cols, g x y = g' x y) ∧
-    (a.main = none → b.main = none) ∧ a.title = b.title ∧ a.bell = b.bell
+    (a.main = none → b.main = none) ∧
+    a.title = b.title ∧ a.bell = b.bell ∧ a.last = b.last ∧ a.g0 = b.g0 ∧ a.g1 = b.g1 ∧ a.so = b.so
 
 /-- A terminal the model covers, through its accessors: every cell on its screen is one column
-wide, insert mode is off and neither G0 nor G1 is DEC line drawing. -/
+wide, insert mode is off and the character REP repeats, if any, is printable ASCII. -/
 @[expose]
 def Plain {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row) (getModes : V → Modes)
-    (stick : V → Sticky) (v : V) : Prop :=
+    (repeats : V → Option Char) (v : V) : Prop :=
   (∀ y < rowCount v, ∀ x < colCount v, ((getRow v y).getD x default).width = 1) ∧
-    (getModes v).insert = false ∧ (stick v).g0 = false ∧ (stick v).g1 = false
+    (getModes v).insert = false ∧ ∀ c, repeats v = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
 
 /-! ### What linger keeps without drawing, and what it skips -/
 
@@ -1403,14 +1670,13 @@ def Token.Ok : Token → Prop
   | .esc f => 0x30 ≤ f ∧ f ≤ 0x7E ∧ f ≠ 0x50 ∧ f ≠ 0x58 ∧ f ≠ 0x5B ∧ f ≠ 0x5D ∧ f ≠ 0x5E ∧ f ≠ 0x5F
 
 /-- The window title after a token: OSC 0 and OSC 2 (xterm's `ctlseqs`) set it to their text when
-it is UTF-8, and `0` or `2` alone to the empty one; RIS (`ESC c`) resets the terminal, its title
-with it; nothing else sets it, OSC 1, the icon name, among them. -/
+it is UTF-8, and `0` or `2` alone to the empty one; nothing else sets it, OSC 1, the icon name,
+among them, nor RIS (`ESC c`), which keeps the title, as xterm does where ECMA-48 is silent. -/
 @[expose]
 def Token.retitle (title : String) : Token → String
   | .osc [0x30] _ | .osc [0x32] _ => ""
   | .osc (0x30 :: 0x3B :: rest) _ | .osc (0x32 :: 0x3B :: rest) _ =>
     (String.fromUTF8? ⟨rest.toArray⟩).getD title
-  | .esc 0x63 => ""
   | _ => title
 
 /-- The text of the notification a token posts: an OSC whose payload posts one (`noticeOf`). -/
@@ -1641,5 +1907,29 @@ whole. -/
 def Token.mark : Token → Option Mediation.Mark
   | .osc p _ => Mediation.markOf p true
   | _ => none
+
+/-- What the clients see of a stream fed from `v`, a terminal that holds `last` for REP: each
+token as written, but a request the terminal owns, which they never see, and REP (`CSI n b`,
+unmarked). They see a REP as the character the terminal repeats, then a REP of one fewer, so that
+each draws what the terminal draws whatever character it holds itself: that character, at most as
+many times as the terminal has cells as the REP comes, and nothing when the terminal holds none.
+A character token is the one the next REP repeats, and any other token leaves none. -/
+@[expose]
+def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat) :
+    V → Option Char → List Token → List UInt8
+  | _, _, [] => []
+  | v, _, .text c :: ts =>
+    (Token.text c).bytes ++ visible feed colCount rowCount (feed v (Token.text c).bytes) (some c) ts
+  | v, last, .csi none ps 0x62 :: ts =>
+    (match last with
+      | some c =>
+        String.utf8EncodeChar (Render.scrub c) ++
+          (if 2 ≤ min (Vt.Ref.count (ps.headD 0)) (colCount v * rowCount v) then
+            Vt.Ref.csi [min (Vt.Ref.count (ps.headD 0)) (colCount v * rowCount v) - 1] 0x62
+          else [])
+      | none => []) ++
+      visible feed colCount rowCount (feed v (Token.csi none ps 0x62).bytes) none ts
+  | v, _, t :: ts =>
+    (if t.owned then [] else t.bytes) ++ visible feed colCount rowCount (feed v t.bytes) none ts
 
 end Terminal.Stream

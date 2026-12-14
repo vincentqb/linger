@@ -298,6 +298,33 @@ private def Scan.step (s : Scan) (v : Vt) (b : UInt8) : ScanStep :=
     if escSeen && b == STFinal then { scan := .ground, visible := [b] }
     else { scan := .strPass (b == ESC), visible := [b] }
 
+/-- What clients see of the byte `b` that ends REP, `CSI Ps b` with no marker and no
+intermediate, from `u`, the terminal before it, when the terminal acts on it: the character the
+terminal repeats, as text (`textChar`), then a REP of one fewer, so that each client draws what the
+terminal draws whatever character it holds itself, at most a screenful (`Vt.repeatAtMost`), and
+nothing when the terminal holds none; `none` for any other byte. -/
+def repRelease (u : Vt) (b : UInt8) : Option Bytes :=
+  match u.pstate with
+  | .csi s =>
+    if b == 0x62 && s.inter == 0 && !s.close.ignore && s.close.takes 0x62 then
+      some
+        (match u.last with
+        | some ch =>
+          let k := min (s.close.arg 0 1) (u.cols * u.rows)
+          utf8s [textChar ch] ++ (if 2 ≤ k then csiNum (k - 1) 0x62 else [])
+        | none => [])
+    else none
+  | _ => none
+
+/-- One scanner step from `u`, the terminal before byte `b`, to `v`, the terminal after it: a REP
+the terminal acts on is released as `repRelease` writes it, after the controls it held, which the
+terminal executed, and any other byte as `Scan.step` releases it. -/
+private def Scan.advance (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
+  match s, repRelease u b with
+  | .csi rev, some out =>
+    { scan := .ground, visible := rev.reverse.filter (fun x => x < 0x20 && x != ESC) ++ out }
+  | _, _ => s.step v b
+
 /-- Flush an incomplete prefix exactly once and reset the scanner. The bytes
 have already reached `Vt`, so callers must only broadcast them. -/
 def finish (s : Scan) : Bytes × Scan := (s.pending, .ground)
@@ -402,7 +429,7 @@ def feed (v : Vt) (scan : Scan) : Bytes → Result Vt
   | [] => { vt := v, scan, visible := [], replies := [] }
   | b :: bs =>
       let v' := v.step b
-      let out := scan.step v' b
+      let out := scan.advance v v' b
       let heard := scan.hears b
       let rest := feed v' out.scan bs
       { vt := rest.vt, scan := rest.scan, visible := out.visible ++ rest.visible,

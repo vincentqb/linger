@@ -13,6 +13,7 @@ import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Mediation
 import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform
+import all Terminal.Proofs.Conform.Screen
 
 -- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
 
@@ -64,12 +65,16 @@ theorem tt_setModes (v : Vt) (p : Bool) (ps : List (Nat × Bool)) (on : Bool) :
   unfold Vt.setModes
   exact tt_foldl _ (fun w (q : Nat × Bool) => tt_setMode w _ q.1 _) _ _
 
+theorem tt_print (w : Vt) (c : Char) : (w.print c).title = w.title :=
+  congrArg OffScreen.title (off_print w c)
+
 theorem tt_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiDispatch s final).title = v.title := by
   fun_cases Vt.csiDispatch v s final
   all_goals try simp only [Vt.repeatAtMost]
   all_goals
     first
+    | with_reducible exact tt_foldl _ (fun w _ => tt_print w _) _ _
     | rfl
     | (rw [frame_eraseScreen])
     | (rw [frame_eraseLine])
@@ -111,7 +116,8 @@ theorem csi_marker_codes_feed {v : Vt} {mk : UInt8} (hm1 : 0x3C ≤ mk) (hm2 : m
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
       v.feed ([0x1B, 0x5B, mk] ++ joinSemi codes ++ [final]) =
-        { Vt.csiDispatch { v with pstate := p } t final with pstate := .ground } := by
+        { Vt.csiDispatch { v with pstate := p } t final with
+          pstate := .ground, last := none } := by
   rw [List.append_assoc, feed_append, csi_marker_open_eq hg hu hm1 hm2]
   cases codes with
   | nil =>
@@ -171,6 +177,85 @@ theorem esc_rest (w : Vt) (f : UInt8) (hu : w.u8need = 0) (h1 : 0x30 ≤ f) (h2 
   rw [ite_eq_right e1, ite_eq_left e2]
   exact ⟨rfl, rfl, hu⟩
 
+/-- A control sequence token, from a quiet ground state, is one dispatch, and clears REP's
+character. -/
+theorem csi_token_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (m : Option UInt8)
+    (ps : List Nat) (f : UInt8) (ht : (Stream.Token.csi m ps f).Ok) :
+    ∃ (t : CsiState) (p : PState),
+      v.feed (Stream.Token.csi m ps f).bytes =
+        { Vt.csiDispatch { v with pstate := p } t f with
+          pstate := .ground, last := none } := by
+  obtain ⟨hm, hcap, hle, h1, h2⟩ := ht
+  cases m with
+  | none =>
+    rw [Stream.Token.bytes,
+      show [0x1B, 0x5B] ++ (none : Option UInt8).toList ++ Vt.Ref.params ps ++ [f] = Vt.Ref.csi ps f
+        from by simp [Vt.Ref.csi]]
+    cases ps with
+    | nil => exact ⟨_, _, csi_bare_feed f h1 h2 hg hu⟩
+    | cons c
+      cs =>
+      obtain ⟨t, p, -, -, -, he⟩ := csi_codes_feed (c :: cs) f (by simp) hcap hle h1 h2 hg hu
+      exact ⟨t, p, he⟩
+  | some mk =>
+    obtain ⟨hm1, hm2⟩ := hm mk (by simp)
+    rw [Stream.Token.bytes,
+      show
+        [0x1B, 0x5B] ++ (some mk).toList ++ Vt.Ref.params ps ++ [f] =
+          [0x1B, 0x5B, mk] ++ joinSemi ps ++ [f]
+        from by simp [params_eq_joinSemi]]
+    exact csi_marker_codes_feed hm1 hm2 ps f hcap h1 h2 hg hu
+
+/-- An OSC token, from a quiet ground state, is one `oscFinish` of its payload, and clears REP's
+character. -/
+theorem osc_token_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (pl : List UInt8)
+    (st : Bool) (ht : (Stream.Token.osc pl st).Ok) :
+    v.feed (Stream.Token.osc pl st).bytes =
+      { Vt.oscFinish { v with pstate := .osc (#[] ++ pl.toArray) false } (#[] ++ pl.toArray) with
+        last := none } := by
+  obtain ⟨hp, hcap⟩ := ht
+  have hcap' : pl.length + 3 ≤ 256 := hcap
+  rw [Stream.Token.bytes, List.append_assoc, feed_append, feed_cons, esc_step_eq hg hu, feed_cons,
+    feed_nil, step_of_esc_quiet (v := { v with pstate := .esc }) 0x5D rfl hu,
+    show Vt.stepEsc { v with pstate := .esc } 0x5D = { v with pstate := .osc #[] false } from rfl,
+    settle_of_ps _ (by simp), feed_append,
+    osc_run pl (v := { v with pstate := .osc #[] false }) (acc := #[]) rfl hu hp
+      (by
+        simp; omega)]
+  have hfin :
+    ∀ (w : Vt),
+      w.pstate = .osc (#[] ++ pl.toArray) false →
+        w.u8need = 0 →
+        w.feed (if st = true then [0x1B, 0x5C] else [0x07]) =
+          { w.oscFinish (#[] ++ pl.toArray) with last := none } := by
+    intro w hw hwu
+    cases st with
+    | false =>
+      show w.step 0x07 = _
+      rw [step_of_osc_quiet 0x07 hw hwu]
+      unfold Vt.stepOsc
+      rw [ite_eq_right (by simp), ite_eq_left (by decide),
+        settle_false (ps_oscFinish _ _)
+          (by
+            rw [un_oscFinish]; exact hwu)]
+    | true =>
+      show (w.step 0x1B).step 0x5C = _
+      rw [step_of_osc_quiet 0x1B hw hwu]
+      have e1 :
+        w.stepOsc (#[] ++ pl.toArray) false 0x1B =
+          { w with pstate := .osc (#[] ++ pl.toArray) true } := by
+        unfold Vt.stepOsc
+        rw [ite_eq_right (by simp), ite_eq_right (by decide), ite_eq_left (by decide)]
+      rw [e1, settle_of_ps _ (by simp),
+        step_of_osc_quiet (v := { w with pstate := .osc (#[] ++ pl.toArray) true }) 0x5C rfl hwu]
+      unfold Vt.stepOsc
+      rw [ite_eq_left (by decide),
+        settle_false (ps_oscFinish _ _)
+          (by
+            rw [un_oscFinish]; exact hwu)]
+      rfl
+  exact hfin { v with pstate := .osc (#[] ++ pl.toArray) false } rfl hu
+
 theorem token_title {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht : t.Ok) :
     (v.feed t.bytes).title = Stream.Token.retitle v.title t ∧
       (v.feed t.bytes).atBoundary = true := by
@@ -199,33 +284,7 @@ theorem token_title {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht :
     rw [Stream.Token.bytes, ctl_feed b h1 h2 hg hu]
     exact ⟨tt_ctl v b, atBoundary_of ((ps_ctl v b).trans hg) ((un_ctl v b).trans hu)⟩
   | csi m ps f =>
-    obtain ⟨hm, hcap, hle, h1, h2⟩ := ht
-    have hd :
-      ∃ (t : CsiState) (p : PState),
-        v.feed (Stream.Token.csi m ps f).bytes =
-          { Vt.csiDispatch { v with pstate := p } t f with pstate := .ground } := by
-      cases m with
-      | none =>
-        rw [Stream.Token.bytes,
-          show
-            [0x1B, 0x5B] ++ (none : Option UInt8).toList ++ Vt.Ref.params ps ++ [f] =
-              Vt.Ref.csi ps f
-            from by simp [Vt.Ref.csi]]
-        cases ps with
-        | nil => exact ⟨_, _, csi_bare_feed f h1 h2 hg hu⟩
-        | cons c
-          cs =>
-          obtain ⟨t, p, -, -, -, he⟩ := csi_codes_feed (c :: cs) f (by simp) hcap hle h1 h2 hg hu
-          exact ⟨t, p, he⟩
-      | some mk =>
-        obtain ⟨hm1, hm2⟩ := hm mk (by simp)
-        rw [Stream.Token.bytes,
-          show
-            [0x1B, 0x5B] ++ (some mk).toList ++ Vt.Ref.params ps ++ [f] =
-              [0x1B, 0x5B, mk] ++ joinSemi ps ++ [f]
-            from by simp [params_eq_joinSemi]]
-        exact csi_marker_codes_feed hm1 hm2 ps f hcap h1 h2 hg hu
-    obtain ⟨t, p, he⟩ := hd
+    obtain ⟨t, p, he⟩ := csi_token_feed hg hu m ps f ht
     rw [he]
     refine
       ⟨by
@@ -235,42 +294,7 @@ theorem token_title {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht :
     show (Vt.csiDispatch { v with pstate := p } t f).u8need = 0
     rw [un_csiDispatch]; exact hu
   | osc pl st =>
-    obtain ⟨hp, hcap⟩ := ht
-    have hcap' : pl.length + 3 ≤ 256 := hcap
-    rw [Stream.Token.bytes, List.append_assoc, feed_append, feed_cons, esc_step_eq hg hu, feed_cons,
-      feed_nil, step_of_esc_quiet (v := { v with pstate := .esc }) 0x5D rfl hu,
-      show Vt.stepEsc { v with pstate := .esc } 0x5D = { v with pstate := .osc #[] false } from rfl,
-      feed_append,
-      osc_run pl (v := { v with pstate := .osc #[] false }) (acc := #[]) rfl hu hp
-        (by
-          simp; omega)]
-    have hfin :
-      ∀ (w : Vt),
-        w.pstate = .osc (#[] ++ pl.toArray) false →
-          w.u8need = 0 →
-          w.feed (if st = true then [0x1B, 0x5C] else [0x07]) =
-            w.oscFinish (#[] ++ pl.toArray) := by
-      intro w hw hwu
-      cases st with
-      | false =>
-        show w.step 0x07 = _
-        rw [step_of_osc_quiet 0x07 hw hwu]
-        unfold Vt.stepOsc
-        rw [ite_eq_right (by simp), ite_eq_left (by decide)]
-      | true =>
-        show (w.step 0x1B).step 0x5C = _
-        rw [step_of_osc_quiet 0x1B hw hwu]
-        have e1 :
-          w.stepOsc (#[] ++ pl.toArray) false 0x1B =
-            { w with pstate := .osc (#[] ++ pl.toArray) true } := by
-          unfold Vt.stepOsc
-          rw [ite_eq_right (by simp), ite_eq_right (by decide), ite_eq_left (by decide)]
-        rw [e1,
-          step_of_osc_quiet (v := { w with pstate := .osc (#[] ++ pl.toArray) true }) 0x5C rfl hwu]
-        unfold Vt.stepOsc
-        rw [ite_eq_left (by decide)]
-        rfl
-    rw [hfin { v with pstate := .osc (#[] ++ pl.toArray) false } rfl hu]
+    rw [osc_token_feed hg hu pl st ht]
     obtain ⟨e1, e2, e3⟩ :=
       oscFinish_title { v with pstate := .osc (#[] ++ pl.toArray) false } (#[] ++ pl.toArray) st
     refine ⟨?_, atBoundary_of e2 (e3.trans hu)⟩
@@ -293,6 +317,67 @@ theorem token_title {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht :
       rw [hr]
       have hw := esc_rest { v with pstate := .esc } f hu h1 h2 h3 h4 h5 h6 h7 h8 hc
       exact ⟨hw.1, atBoundary_of hw.2.1 hw.2.2⟩
+
+/-- What REP repeats after a token: the character a character token prints, and nothing after
+any other token. -/
+def lastOf : Stream.Token → Option Char
+  | .text c => some c
+  | _ => none
+
+/-- A printable ASCII character takes a cell in either character set, and is then the one REP
+repeats. -/
+theorem print_last (w : Vt) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
+    (w.print c).last = some c := by
+  unfold Vt.print
+  dsimp only
+  rw [printChar_width w c h1 h2]
+  simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  rw [printableChar_of c h1 (by omega)]
+
+/-- **A character token is the one REP repeats next, and any other token leaves none.** -/
+theorem token_last {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht : t.Ok) :
+    (v.feed t.bytes).last = lastOf t := by
+  obtain ⟨hg, hu⟩ := boundary hb
+  cases t with
+  | text c =>
+    obtain ⟨h1, h2⟩ := ht
+    have hb' : (UInt8.ofNat c.toNat).toNat = c.toNat := by
+      simp [UInt8.toNat_ofNat']; omega
+    rw [Stream.Token.bytes,
+      print_feed _
+        (by
+          simp [UInt8.le_iff_toNat_le, hb']; omega)
+        (by
+          simp [UInt8.lt_iff_toNat_lt, hb']; omega)
+        hg hu,
+      hb', acceptChar_toNat]
+    exact print_last v c h1 h2
+  | control b =>
+    obtain ⟨h1, h2⟩ := ht
+    rw [Stream.Token.bytes, ctl_feed b h1 h2 hg hu]
+    rfl
+  | csi m ps f =>
+    obtain ⟨t, p, he⟩ := csi_token_feed hg hu m ps f ht
+    rw [he]
+    rfl
+  | osc pl st =>
+    rw [osc_token_feed hg hu pl st ht]
+    rfl
+  | str i d =>
+    obtain ⟨hi, hd⟩ := ht
+    rw [Stream.Token.bytes, str_feed [0x1B, i] d hg hu hd ?_]
+    · rfl
+    · rw [esc_feed i hg hu]
+      rcases hi with rfl | rfl | rfl | rfl <;> rfl
+  | esc f =>
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := ht
+    rw [Stream.Token.bytes, esc_feed f hg hu]
+    by_cases hc : f = 0x63
+    · subst hc
+      rfl
+    · have hw := esc_rest { v with pstate := .esc } f hu h1 h2 h3 h4 h5 h6 h7 h8 hc
+      rw [settle_false hw.2.1 hw.2.2]
+      rfl
 
 theorem title_stream {v : Vt} (hb : v.atBoundary = true) (ts : List Stream.Token)
     (ok : ∀ t ∈ ts, t.Ok) :
@@ -381,7 +466,8 @@ theorem csi_body :
       · exact (hears_outside b hbel []).2.2.2
     obtain ⟨r1, r2, r3, r4⟩ := csi_body bs (v.step b) _ (fun c hc => hb c (by simp [hc])) hstep
     refine ⟨?_, ?_, ?_, ?_⟩
-    · exact r1
+    · rw [scan_feed_cons]
+      exact r1
     · rw [(hears_feed_cons v s b bs).1, hheard, r2]; rfl
     · rw [(hears_feed_cons v s b bs).2, hheard, r3]; rfl
     · rw [progress_feed_cons, hheard, r4]; rfl
@@ -415,7 +501,9 @@ theorem str_body :
     have hheard : s.hears b = {} := by rcases hs with rfl | ⟨k, rfl⟩ | ⟨k, p, rfl⟩ | rfl <;> rfl
     obtain ⟨r1, r2, r3, r4⟩ := str_body bs (v.step b) _ (fun c hc => hb c (by simp [hc])) hstep
     exact
-      ⟨r1, by
+      ⟨by
+        rw [scan_feed_cons]
+        exact r1, by
         rw [(hears_feed_cons v s b bs).1, hheard, r2]; rfl, by
         rw [(hears_feed_cons v s b bs).2, hheard, r3]; rfl, by
         rw [progress_feed_cons, hheard, r4]; rfl⟩
@@ -439,8 +527,7 @@ theorem str_end (v : Vt) (s : Scan) (hs : InStr s) :
   obtain ⟨c1, c2⟩ := hears_feed_cons v s ESC [STFinal]
   obtain ⟨e1, e2, e3⟩ := feed_single (v.step ESC) (s.step (v.step ESC) ESC).scan STFinal
   refine ⟨?_, ?_, ?_, ?_⟩
-  · show (feed (v.step ESC) (s.step (v.step ESC) ESC).scan [STFinal]).scan = _
-    rw [e3]
+  · rw [scan_feed_cons, e3]
     rcases hend with h | ⟨k, p, h⟩ <;> rw [h]
     · simp [Scan.step]
     · simp only [Scan.step, beq_self_eq_true, Bool.and_self, ↓reduceIte]
@@ -526,7 +613,7 @@ theorem token_heard (v : Vt) (t : Stream.Token) (ht : t.Ok) :
         (feed v .ground [ESC, 0x5B]).asks = false ∧
         (feed v .ground [ESC, 0x5B]).notice = none ∧
         (feed v .ground [ESC, 0x5B]).progress = none := by
-      simp [feed, Scan.step, Scan.hears, ESC, BEL]
+      simp [feed, advance_scan, Scan.step, Scan.hears, ESC, BEL]
     rw [t1, t2, t3, t4, o.1, o.2.1, o.2.2.1, o.2.2.2]
     obtain ⟨b1, b2, b3, b4⟩ :=
       csi_body _ (feed v .ground [ESC, 0x5B]).vt (.csi [0x5B, ESC]) hbody (.inl ⟨_, rfl⟩)
@@ -602,7 +689,8 @@ theorem token_heard (v : Vt) (t : Stream.Token) (ht : t.Ok) :
       InStr (feed v .ground [ESC, i]).scan ∧
         (feed v .ground [ESC, i]).asks = false ∧
         (feed v .ground [ESC, i]).notice = none ∧ (feed v .ground [ESC, i]).progress = none := by
-      rcases hi with rfl | rfl | rfl | rfl <;> simp [feed, Scan.step, Scan.hears, ESC, BEL, InStr]
+      rcases hi with rfl | rfl | rfl | rfl <;>
+        simp [feed, advance_scan, Scan.step, Scan.hears, ESC, BEL, InStr]
     obtain ⟨s1, s2, s3, s4⟩ := str_body d (feed v .ground [ESC, i]).vt _ hd o.1
     obtain ⟨f1, f2, f3, f4⟩ :=
       str_end (feed (feed v .ground [ESC, i]).vt (feed v .ground [ESC, i]).scan d).vt _ s1
@@ -614,7 +702,7 @@ theorem token_heard (v : Vt) (t : Stream.Token) (ht : t.Ok) :
     have hf : f ≠ ESC ∧ f ≠ BEL := by
       have := UInt8.le_iff_toNat_le.mp h1
       refine ⟨fun h => ?_, fun h => ?_⟩ <;> rw [h] at this <;> simp [ESC, BEL] at this
-    simp [feed, Scan.step, Scan.hears, Stream.Token.asks, Stream.Token.notice,
+    simp [feed, advance_scan, Scan.step, Scan.hears, Stream.Token.asks, Stream.Token.notice,
       Stream.Token.progress, ESC, BEL, hf.1, hf.2, h3, h4, h5, h6, h7, h8]
 
 theorem notice_foldl (ts : List Stream.Token) (acc : Option Bytes) :

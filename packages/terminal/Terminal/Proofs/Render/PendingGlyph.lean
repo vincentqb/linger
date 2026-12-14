@@ -103,22 +103,20 @@ theorem markState_mend {v : Vt} {x y : Nat} (ms : List Char) (hy : y < v.grid.si
   rw [getRow_putCell_same _ _ _ _ hy]
   exact pairs_set hpair x _ hx rfl rfl hn
 
-theorem print_mark (v : Vt) (x : Nat) (ms : List Char) (m : Char) (hy : v.cursor.y < v.grid.size)
-    (hx : x < (v.getRow v.cursor.y).size) (hpair : ∀ j, PairOk (v.getRow v.cursor.y) j)
-    (hn : (v.getCell x v.cursor.y).width ≠ 0) (h0 : v.g0Line = false) (h1 : v.g1Line = false)
+theorem markState_last (v : Vt) (x y : Nat) (ms : List Char) (l : Option Char) :
+    { markState v x y ms with last := l } = markState { v with last := l } x y ms := rfl
+
+theorem printMark_mark (v : Vt) (x : Nat) (ms : List Char) (m : Char)
+    (hy : v.cursor.y < v.grid.size) (hx : x < (v.getRow v.cursor.y).size)
+    (hpair : ∀ j, PairOk (v.getRow v.cursor.y) j) (hn : (v.getCell x v.cursor.y).width ≠ 0)
     (hpend : v.cursor.pending = true)
     (htarget :
       (if (v.getCell v.cursor.x v.cursor.y).width == 0 && v.cursor.x != 0 then v.cursor.x - 1
         else v.cursor.x) =
         x)
-    (hw : charWidth m = 0) (hem : Emittable m) (hcap : ms.length < 8) :
-    (markState v x v.cursor.y ms).print m = markState v x v.cursor.y (ms ++ [m]) := by
-  have hpc : (markState v x v.cursor.y ms).printChar m = m :=
-    printChar_id_of_ascii h0 h1 hem.1 hem.2
+    (hcap : ms.length < 8) :
+    (markState v x v.cursor.y ms).printMark m = markState v x v.cursor.y (ms ++ [m]) := by
   have hcur : (markState v x v.cursor.y ms).cursor = v.cursor := rfl
-  unfold Vt.print
-  simp only [hpc, hw]
-  rw [ite_eq_left (by decide)]
   unfold Vt.printMark
   have htarget' :
     (if
@@ -140,6 +138,29 @@ theorem print_mark (v : Vt) (x : Nat) (ms : List Char) (m : Char) (hy : v.cursor
   rw [put_twice v x v.cursor.y _ _ hy]
   exact markState_mend _ hy hx hpair hn
 
+/-- A mark joins the margin glyph, and leaves REP the character before it, or, a format
+character xterm ignores, none. -/
+theorem print_mark (v : Vt) (x : Nat) (ms : List Char) (m : Char) (hy : v.cursor.y < v.grid.size)
+    (hx : x < (v.getRow v.cursor.y).size) (hpair : ∀ j, PairOk (v.getRow v.cursor.y) j)
+    (hn : (v.getCell x v.cursor.y).width ≠ 0) (h0 : v.g0Line = false) (h1 : v.g1Line = false)
+    (hpend : v.cursor.pending = true)
+    (htarget :
+      (if (v.getCell v.cursor.x v.cursor.y).width == 0 && v.cursor.x != 0 then v.cursor.x - 1
+        else v.cursor.x) =
+        x)
+    (hw : charWidth m = 0) (hem : Emittable m) (hcap : ms.length < 8) :
+    (markState v x v.cursor.y ms).print m =
+      markState { v with last := if isFormatter m.toNat then none else v.last } x v.cursor.y
+        (ms ++ [m]) := by
+  have hpc : (markState v x v.cursor.y ms).printChar m = m :=
+    printChar_id_of_ascii h0 h1 hem.1 hem.2
+  have hpm := printMark_mark v x ms m hy hx hpair hn hpend htarget hcap
+  unfold Vt.print
+  simp only [hpc, hw]
+  rw [ite_eq_left (by decide)]
+  rw [hpm]
+  cases isFormatter m.toNat <;> rfl
+
 theorem print_marks (v : Vt) (x : Nat) (hy : v.cursor.y < v.grid.size)
     (hx : x < (v.getRow v.cursor.y).size) (hpair : ∀ j, PairOk (v.getRow v.cursor.y) j)
     (hn : (v.getCell x v.cursor.y).width ≠ 0) (h0 : v.g0Line = false) (h1 : v.g1Line = false)
@@ -148,25 +169,27 @@ theorem print_marks (v : Vt) (x : Nat) (hy : v.cursor.y < v.grid.size)
       (if (v.getCell v.cursor.x v.cursor.y).width == 0 && v.cursor.x != 0 then v.cursor.x - 1
         else v.cursor.x) =
         x) :
-    ∀ (rest ms : List Char),
+    ∀ (rest ms : List Char) (l : Option Char),
       (ms ++ rest).length ≤ 8 →
         (∀ m ∈ rest, charWidth m = 0 ∧ Emittable m) →
-        rest.foldl (fun u m => u.print m) (markState v x v.cursor.y ms) =
-          markState v x v.cursor.y (ms ++ rest) := by
+        ∃ l' : Option Char,
+          rest.foldl (fun u m => u.print m) (markState { v with last := l } x v.cursor.y ms) =
+            markState { v with last := l' } x v.cursor.y (ms ++ rest) := by
   intro rest
   induction rest with
   | nil =>
-    intro ms _ _; simp
+    intro ms l _ _; exact ⟨l, by simp⟩
   | cons m rest ih =>
-    intro ms hcap hmarks
+    intro ms l hcap hmarks
     have hm := hmarks m (by simp)
     rw [List.foldl_cons,
-      print_mark v x ms m hy hx hpair hn h0 h1 hpend htarget hm.1 hm.2
+      print_mark { v with last := l } x ms m hy hx hpair hn h0 h1 hpend htarget hm.1 hm.2
         (by
           simp only [List.length_append, List.length_cons] at hcap; omega)]
-    rw [ih (ms ++ [m]) (by simpa [List.append_assoc] using hcap)
-        (fun c hc => hmarks c (by simp [hc]))]
-    simp only [List.append_assoc, List.cons_append, List.nil_append]
+    obtain ⟨l', h⟩ :=
+      ih (ms ++ [m]) (if isFormatter m.toNat then none else l)
+        (by simpa [List.append_assoc] using hcap) (fun c hc => hmarks c (by simp [hc]))
+    exact ⟨l', by simpa only [List.append_assoc, List.cons_append, List.nil_append] using h⟩
 
 theorem base_width {c : Cell} (hc : CellOk c) (hn : c.width ≠ 0) : c.width = 1 ∨ c.width = 2 := by
   have hw := hc.width hn
@@ -187,7 +210,8 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
         { w with
           cursor :=
             { w.cursor with
-              x := w.cols - 1, pending := true } }
+              x := w.cols - 1, pending := true },
+          last := some (printableChar (w.getCell w.cursor.x w.cursor.y).base) }
         w.cursor.x w.cursor.y [] := by
   let c := w.getCell w.cursor.x w.cursor.y
   have hc := cellOk_getCell hr w.cursor.x w.cursor.y
@@ -219,9 +243,14 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
       ({ base := c.base, marks := [], width := 1, pen := w.pen } : Cell) = { c with marks := [] } :=
       Cell.ext rfl rfl hw.symm hp.symm
     rw [print_narrow_eq hpc (hcw.trans hw) hins hpend, hclear, hcell]
-    change ((markState w w.cursor.x w.cursor.y []).mendRow w.cursor.x w.cursor.y).printAdvance 1 = _
+    change
+      { ((markState w w.cursor.x w.cursor.y []).mendRow w.cursor.x w.cursor.y).printAdvance 1 with
+          last := some (printableChar c.base) } =
+        _
     rw [markState_mend [] hy hx hpair hwidth]
-    simpa only [c, hw] using hadv
+    rw [hw] at hadv
+    rw [hadv]
+    rfl
   · have hfit : w.cursor.x + 1 < w.cols := by
       rw [hcw, hw] at hmargin
       omega
@@ -235,30 +264,36 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
       exact (hpair w.cursor.x).1 hw
     rw [print_wide_eq hpc (hcw.trans hw) hins hpend hfit, hclear, hcell]
     change
-      (((markState w w.cursor.x w.cursor.y []).putCell (w.cursor.x + 1) w.cursor.y
-                  (Cell.shadow c)).mendRow
-              w.cursor.x w.cursor.y).printAdvance
-          2 =
+      {
+          (((markState w w.cursor.x w.cursor.y []).putCell (w.cursor.x + 1) w.cursor.y
+                    (Cell.shadow c)).mendRow
+                w.cursor.x w.cursor.y).printAdvance
+            2 with
+          last := some (printableChar c.base) } =
         _
     rw [← hshadow, put_self, markState_mend [] hy hx hpair hwidth]
-    simpa only [c, hw] using hadv
+    rw [hw] at hadv
+    rw [hadv]
+    rfl
 
 end PendingGlyph
 
 /-- Replaying the base and all stored marks of a canonical margin glyph changes
-only the cursor to the margin with wrap pending. The equation preserves every
-other field, including both grids, saved state, parser state and scrollback. -/
+only the cursor to the margin with wrap pending, and the character REP repeats. The equation
+preserves every other field, including both grids, saved state, parser state and scrollback. -/
 theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false)
     (hpend : w.cursor.pending = false) (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
     (hwidth : (w.getCell w.cursor.x w.cursor.y).width ≠ 0)
     (hmargin : w.cursor.x + charWidth (w.getCell w.cursor.x w.cursor.y).base = w.cols) :
-    ((w.getCell w.cursor.x w.cursor.y).marks.foldl (fun v m => v.print m)
-        (w.print (w.getCell w.cursor.x w.cursor.y).base)) =
-      { w with
-        cursor :=
-          { w.cursor with
-            x := w.cols - 1, pending := true } } := by
+    ∃ l : Option Char,
+      ((w.getCell w.cursor.x w.cursor.y).marks.foldl (fun v m => v.print m)
+          (w.print (w.getCell w.cursor.x w.cursor.y).base)) =
+        { w with
+          cursor :=
+            { w.cursor with
+              x := w.cols - 1, pending := true },
+          last := l } := by
   let t : Vt :=
     { w with
       cursor :=
@@ -295,12 +330,15 @@ theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line
         ((rowOk_getRow hr w.cursor.y).pairs w.cursor.x).1 hw
       rw [hm, hshadow]
       simp [Cell.shadow]
-  rw [PendingGlyph.print_base w hg hr h0 h1 hwrap hins hpend hp hwidth hmargin]
-  have hmarks :=
+  obtain ⟨l', hmarks⟩ :=
     PendingGlyph.print_marks t w.cursor.x hy hx hpair hwidth h0 h1 rfl htarget
-      (w.getCell w.cursor.x w.cursor.y).marks [] (by simpa using hc.marksLe) hc.marks
+      (w.getCell w.cursor.x w.cursor.y).marks []
+      (some (printableChar (w.getCell w.cursor.x w.cursor.y).base)) (by simpa using hc.marksLe)
+      hc.marks
   simp only [List.nil_append] at hmarks
+  refine ⟨l', ?_⟩
+  rw [PendingGlyph.print_base w hg hr h0 h1 hwrap hins hpend hp hwidth hmargin]
   rw [hmarks]
-  exact PendingGlyph.markState_self t w.cursor.x t.cursor.y
+  exact PendingGlyph.markState_self { t with last := l' } w.cursor.x t.cursor.y
 
 end Terminal.Render

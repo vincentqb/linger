@@ -116,9 +116,9 @@ theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (quiet : s.vt
     (rest : List UInt8) : rState version (wState s ++ rest) = some (s, rest) := by
   unfold rState wState
   simp only [List.append_assoc, rTerminal_wTerminal s.vt live quiet, rt_scan,
-    rt_list (show RT wClient (rClient 5) from rt_client), rt_fields, rt_opt rt_ending, rt_bool,
+    rt_list (show RT wClient (rClient 6) from rt_client), rt_fields, rt_opt rt_ending, rt_bool,
     rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline, rt_opt rt_finished, rt_opt rt_nat,
-    rt_opt rt_progress, rt_opt (show RT wObservation (rObservation 5) from rt_observation), version,
+    rt_opt rt_progress, rt_opt (show RT wObservation (rObservation 6) from rt_observation), version,
     Nat.reduceLT, ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
 
 theorem rt_conn : RT wConn rConn := by

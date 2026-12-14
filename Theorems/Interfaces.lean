@@ -3084,6 +3084,7 @@ theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
       Checkpoint.readFields_three c.fields undescribed],
     fun c live old format4 => by
     rw [store_load, Checkpoint.loadBytes_format4 c live old format4, Checkpoint.readFields_four],
+    fun c live old format5 => Checkpoint.loadBytes_format5 c live old format5,
     Record.reads_back kept⟩
 
 private theorem formats_round_trip_rejects_silence_parts :
@@ -3322,6 +3323,52 @@ theorem formats_round_trip_rejects_current :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire Session.impl (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
   formats_round_trip_rejects_current_parts
 
+private theorem formats_round_trip_rejects_refuses_five_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save (Checkpoint.Store.refusesFive Session.store)
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a reader that refuses a record of format 5, whose layout today's extends
+  have k :=
+    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
+      ⟨(Checkpoint.saveV5 ⟨Vt.Vt.init 1 1, "", []⟩).toArray⟩
+      (by simp [Checkpoint.saveV5_bytes, Checkpoint.Store.refusesFive])
+  simp [Checkpoint.Store.refusesFive, Checkpoint.saveV5_bytes] at k
+
+theorem formats_round_trip_rejects_refuses_five :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesFive Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_refuses_five_parts
+
+private theorem formats_round_trip_rejects_forgets_repeat_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save
+            (Checkpoint.Store.forgetsRepeat Session.store Vt.Vt.feed) Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a writer with no place for the character REP repeats, which a printed character leaves
+  have k :=
+    (h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x61], "", []⟩
+      (.feed (.init 1 1) [0x61])
+  simp only [Checkpoint.Store.forgetsRepeat, store_load, store_save] at k
+  rw [Checkpoint.loadBytes_saveBytes_live _ (.feed (.feed (.init 1 1) [0x61]) [0x7F])] at k
+  exact absurd (congrArg (Option.map fun c => c.vt.last) k) (by decide +kernel)
+
+theorem formats_round_trip_rejects_forgets_repeat :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.forgetsRepeat Session.store Vt.Vt.feed) Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_forgets_repeat_parts
+
 private theorem formats_round_trip_rejects_level_only_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -3415,7 +3462,7 @@ private theorem formats_round_trip_rejects_unreaped_parts :
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a program that exited 0 would read as an ending linger did not see
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2 (.exited 0) 0 none none).1
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2 (.exited 0) 0 none none).1
   change some (Ending.program .unknown) = _ at k
   simp at k
 
@@ -3436,7 +3483,7 @@ private theorem formats_round_trip_rejects_leaves_running_parts :
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a session SIGTERM stopped would read as an ending linger did not see
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2 .unknown 15 none none).2.1
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2 .unknown 15 none none).2.1
   change some (Ending.program .unknown) = _ at k
   simp at k
 
@@ -3457,7 +3504,7 @@ private theorem formats_round_trip_rejects_presumes_success_parts :
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a running session's record would read as that of a program that exited 0
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.1
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.1
   change some (Ending.program (.exited 0)) = _ at k
   simp at k
 
@@ -3478,7 +3525,7 @@ private theorem formats_round_trip_rejects_answers_missing_parts :
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a name with no record file would read as an ending linger did not see
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.2
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.2
   revert k
   decide
 

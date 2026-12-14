@@ -11,11 +11,11 @@ import all Terminal.Proofs.Vt.Unread
 A step of the emulator pushes rows onto the history and never reads it, so the rows it pushes
 depend only on what later output reads of the terminal (`readable`): fed to a terminal and to one
 `alike` it, which differs only in its history, title, bell and mouse mode, a step pushes the same
-rows onto both histories (`Pushes`). One byte pushes at most 1000, the most a scroll up of the
-whole screen does (`Pushes.step`), fewer than the ring holds, so a byte added rows to the history
-exactly when it pushed some, at the cap too. Each operation is shown to push its rows, bottom up
-from the record updates to `step`, as `Grows` is shown in `Terminal/Proofs/Vt/History.lean`;
-`Pushed` is opaque so that `split` takes both sides of one down the same branch.
+rows onto both histories (`Pushes`). One byte pushes at most 4002, the most REP's screenful of
+prints may (`Pushes.rep`), fewer than the ring holds, so a byte added rows to the history exactly
+when it pushed some, at the cap too. Each operation is shown to push its rows, bottom up from the
+record updates to `step`, as `Grows` is shown in `Terminal/Proofs/Vt/History.lean`; `Pushed` is
+opaque so that `split` takes both sides of one down the same branch.
 
 A terminal of one cell to which line feeds fill the history (`feed_lineFeeds_cell`) is the
 history at its cap the kill of `lines_pushed` that counts rows needs. -/
@@ -160,6 +160,9 @@ theorem printPut (v : Vt) (ch : Char) (w : Nat) : Pushes (·.printPut ch w) 0 v 
 theorem printAdvance (v : Vt) (w : Nat) : Pushes (·.printAdvance w) 0 v :=
   keep fun x => by rw [frame_printAdvance]
 
+/-- REP's character is no part of the history. -/
+theorem setLast (l : Option Char) (v : Vt) : Pushes ({ · with last := l }) 0 v := keep fun _ => rfl
+
 theorem abortUtf8 (v : Vt) (b : UInt8) : Pushes (·.abortUtf8 b) 0 v := by
   intro r t bl m
   unfold Vt.abortUtf8
@@ -236,7 +239,8 @@ theorem print (v : Vt) (ch : Char) : Pushes (·.print ch) 2 v := by
           ((printWrap v).comp respects_printWrap
               ((printWideWrap _ _).comp (respects_printWideWrap _)
                 ((printShift _ _).comp (respects_printShift _)
-                  ((printPut _ _ _).comp (respects_printPut _ _) (printAdvance _ _)))))
+                  ((printPut _ _ _).comp (respects_printPut _ _)
+                    ((printAdvance _ _).comp (respects_printAdvance _) (setLast _ _))))))
             r t bl m
 
 theorem acceptChar (v : Vt) (n : Nat) : Pushes (·.acceptChar n) 2 v := by
@@ -270,11 +274,268 @@ theorem repeatAtMost {f : Vt → Vt} (hf : ∀ w, Pushes f 1 w) (hr : Respects f
         v).mono
     (by simp)
 
-/-- A dispatch pushes at most 1000 rows, as many as a scroll up of the whole screen, unless it is
-an `ED` whose first parameter is 3. -/
+/-! ## How far REP's prints go
+
+A print wraps at most twice, but a wrap that pushes a row takes the cursor back across the row:
+how far along its row the cursor has gone (`reach`) falls by the row's width less one at least,
+for each, and a print moves it on by at most two (`print_reach`). REP's prints, at most a
+screenful, so push at most four rows for each of the screen's, and two more (`rep`). -/
+
+/-- How far along its row the cursor has gone: its column, or the row's width once a wrap is
+pending. -/
+def reach (v : Vt) : Nat := if v.cursor.pending then v.cols else v.cursor.x
+
+theorem reach_settled {v : Vt} (h : v.cursor.pending = false) : reach v = v.cursor.x := by
+  simp [reach, h]
+
+theorem reach_pending {v : Vt} (h : v.cursor.pending = true) : reach v = v.cols := by
+  simp [reach, h]
+
+theorem reach_le {v : Vt} (h : Good v) : reach v ≤ v.cols := by
+  have := h.curX
+  unfold reach
+  split <;> omega
+
+theorem charWidth_le (c : Char) : charWidth c ≤ 2 := by
+  unfold charWidth
+  split
+  · omega
+  · split <;> omega
+
+theorem cursor_printShift (u : Vt) (w : Nat) : (u.printShift w).cursor = u.cursor := by
+  rw [frame_printShift]
+
+theorem cursor_printPut (u : Vt) (c : Char) (w : Nat) : (u.printPut c w).cursor = u.cursor := by
+  rw [frame_printPut]
+
+theorem cursor_printMark (u : Vt) (c : Char) : (u.printMark c).cursor = u.cursor := by
+  rw [frame_printMark]
+
+/-- A wrap leaves the cursor at the start of a row with nothing pending. -/
+theorem crlf_cursor (u : Vt) :
+    u.carriageReturn.lineFeed.cursor.x = 0 ∧ u.carriageReturn.lineFeed.cursor.pending = false := by
+  unfold Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
+  dsimp only
+  repeat' split
+  all_goals exact ⟨rfl, rfl⟩
+
+/-- A pending wrap pushes a row only under autowrap, -/
+theorem printWrap_le (v : Vt) :
+    Pushes Vt.printWrap (if v.cursor.pending && v.modes.wrap then 1 else 0) v := by
+  intro r t bl m
+  unfold Vt.printWrap
+  split
+  · exact crlf v r t bl m
+  · exact Pushed.none rfl rfl
+
+/-- …and so does a wide character at the margin. -/
+theorem printWideWrap_le (v : Vt) (w : Nat) :
+    Pushes (·.printWideWrap w) (if w == 2 && v.cursor.x + 1 ≥ v.cols && v.modes.wrap then 1 else 0)
+      v := by
+  intro r t bl m
+  unfold Vt.printWideWrap
+  dsimp only
+  split
+  · exact crlf v r t bl m
+  · exact Pushed.none rfl rfl
+
+/-- A pending wrap, resolved, pushes at most one row, and only by taking the cursor back from the
+end of its row to the start of one; nothing is pending after it. -/
+theorem printWrap_reach {u : Vt} (h : Good u) :
+    ∃ p,
+      Pushes Vt.printWrap p u ∧
+        p ≤ 1 ∧
+        reach u.printWrap + p * (u.cols - 1) ≤ reach u ∧ u.printWrap.cursor.pending = false := by
+  have hcx := h.curX
+  refine ⟨_, printWrap_le u, by split <;> omega, ?_⟩
+  by_cases hc : (u.cursor.pending && u.modes.wrap) = true
+  · have hp : u.cursor.pending = true := by
+      have hc' := hc
+      rw [Bool.and_eq_true] at hc'
+      exact hc'.1
+    obtain ⟨h1, h2⟩ := crlf_cursor u
+    have e : u.printWrap = u.carriageReturn.lineFeed := by
+      unfold Vt.printWrap
+      exact ite_eq_left hc
+    rw [e, ite_eq_left hc, reach_settled h2, h1, reach_pending hp]
+    exact ⟨by omega, h2⟩
+  · have e : u.printWrap = u.clearPending := by
+      unfold Vt.printWrap
+      exact ite_eq_right hc
+    rw [e, ite_eq_right hc, reach_settled (rfl : u.clearPending.cursor.pending = false)]
+    refine ⟨?_, rfl⟩
+    show u.cursor.x + 0 * (u.cols - 1) ≤ reach u
+    unfold reach
+    split <;> omega
+
+/-- A wide character at the margin wraps early, pushing at most one row, and only by taking the
+cursor back across its row. -/
+theorem printWideWrap_reach {u : Vt} (hp : u.cursor.pending = false) (w : Nat) :
+    ∃ p,
+      Pushes (·.printWideWrap w) p u ∧
+        p ≤ 1 ∧
+        reach (u.printWideWrap w) + p * (u.cols - 1) ≤ reach u ∧
+        (u.printWideWrap w).cursor.pending = false := by
+  refine ⟨_, printWideWrap_le u w, by split <;> omega, ?_⟩
+  rw [reach_settled hp]
+  by_cases hc : (w == 2 && u.cursor.x + 1 ≥ u.cols && u.modes.wrap) = true
+  · have hx : u.cols ≤ u.cursor.x + 1 := by
+      have hc' := hc
+      rw [Bool.and_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc'
+      exact hc'.1.2
+    obtain ⟨h1, h2⟩ := crlf_cursor u
+    have e : u.printWideWrap w = u.carriageReturn.lineFeed := by
+      unfold Vt.printWideWrap
+      exact ite_eq_left hc
+    rw [e, ite_eq_left hc, reach_settled h2, h1]
+    exact ⟨by omega, h2⟩
+  · have e : u.printWideWrap w = u := by
+      unfold Vt.printWideWrap
+      exact ite_eq_right hc
+    rw [e, ite_eq_right hc, reach_settled hp]
+    exact ⟨by omega, hp⟩
+
+/-- An advance moves the cursor on by at most its width. -/
+theorem printAdvance_reach (u : Vt) (w : Nat) : reach (u.printAdvance w) ≤ u.cursor.x + w := by
+  have hcol : (u.printAdvance w).cols = u.cols := congrArg OffScreen.cols (off_printAdvance u w)
+  by_cases hc : u.cols ≤ u.cursor.x + w
+  · have e := cursor_printAdvance_ge u w hc
+    have h1 : (u.printAdvance w).cursor.pending = u.modes.wrap := congrArg Cursor.pending e
+    have h2 : (u.printAdvance w).cursor.x = u.cols - 1 := congrArg Cursor.x e
+    unfold reach
+    rw [h1, h2, hcol]
+    split <;> omega
+  · have e := cursor_printAdvance_lt u w (by omega)
+    have h1 : (u.printAdvance w).cursor.pending = false := congrArg Cursor.pending e
+    have h2 : (u.printAdvance w).cursor.x = u.cursor.x + w := congrArg Cursor.x e
+    exact Nat.le_of_eq ((reach_settled h1).trans h2)
+
+/-- A print of a character that takes a cell, stage by stage. -/
+theorem print_eq {u : Vt} {ch c : Char} (hc : u.printChar ch = c) (hw : charWidth c ≠ 0) :
+    u.print ch =
+      {
+        ((((u.printWrap).printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
+              (charWidth c)).printAdvance
+          (charWidth c) with
+        last := some (printableChar ch) } := by
+  unfold Vt.print
+  rw [hc]
+  dsimp only
+  exact ite_eq_right (by simpa using hw)
+
+/-- A print of a character that takes no cell moves nothing and pushes nothing. -/
+theorem print_zero {u : Vt} {ch : Char} (hw : charWidth (u.printChar ch) = 0) :
+    (u.print ch).sb = u.sb ∧ (u.print ch).cursor = u.cursor := by
+  unfold Vt.print
+  dsimp only
+  rw [ite_eq_left (by simpa using hw)]
+  split
+  · exact ⟨sb_printMark _ _, cursor_printMark _ _⟩
+  · exact ⟨sb_printMark _ _, cursor_printMark _ _⟩
+
+/-- **A print pushes at most two rows, and the cursor crosses its row back for each**: how far
+along its row the cursor has gone rises by at most two, less the row's width less one for each
+row pushed. -/
+theorem print_reach {v : Vt} (h : Good v) (ch : Char) :
+    ∃ p, Pushes (·.print ch) p v ∧ p ≤ 2 ∧ p * (v.cols - 1) + reach (v.print ch) ≤ reach v + 2 := by
+  have hcol : (v.print ch).cols = v.cols := congrArg OffScreen.cols (off_print v ch)
+  by_cases hw0 : charWidth (v.printChar ch) = 0
+  · refine
+      ⟨0, fun r t bl m => Pushed.none (print_zero hw0).1 (print_zero (u := alike v r t bl m) hw0).1,
+        by omega, ?_⟩
+    have e : reach (v.print ch) = reach v := by
+      unfold reach
+      rw [(print_zero hw0).2, hcol]
+    omega
+  · obtain ⟨c, hc⟩ : ∃ c, v.printChar ch = c := ⟨_, rfl⟩
+    have hw : charWidth c ≠ 0 := by
+      rw [← hc]
+      exact hw0
+    have hw2 := charWidth_le c
+    obtain ⟨p1, P1, hp1, rr1, pd1⟩ := printWrap_reach h
+    obtain ⟨p2, P2, hp2, rr2, pd2⟩ := printWideWrap_reach pd1 (charWidth c)
+    have col1 : v.printWrap.cols = v.cols := congrArg OffScreen.cols (off_printWrap v)
+    rw [col1] at rr2
+    have rr5 :=
+      printAdvance_reach
+        (((v.printWrap.printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
+          (charWidth c))
+        (charWidth c)
+    rw [cursor_printPut, cursor_printShift, ← reach_settled pd2] at rr5
+    have r6 :
+      reach (v.print ch) =
+        reach
+          ((((v.printWrap.printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
+                (charWidth c)).printAdvance
+            (charWidth c)) := by
+      rw [print_eq hc hw]
+      rfl
+    refine ⟨p1 + p2, ?_, by omega, ?_⟩
+    · intro r t bl m
+      show Pushed (p1 + p2) v r (v.print ch) ((alike v r t bl m).print ch)
+      rw [print_eq hc hw, print_eq (u := alike v r t bl m) hc hw]
+      exact
+        ((P1.comp respects_printWrap
+                (P2.comp (respects_printWideWrap _)
+                  ((printShift _ _).comp (respects_printShift _)
+                    ((printPut _ _ _).comp (respects_printPut _ _)
+                      ((printAdvance _ _).comp (respects_printAdvance _) (setLast _ _)))))).mono
+            (by omega))
+          r t bl m
+    · rw [Nat.add_mul, r6]
+      omega
+
+/-- Prints of one character, as many as a list holds: at most two rows pushed for each, and for
+each a row the cursor crosses, two columns a print. -/
+theorem prints (c : Char) :
+    ∀ (l : List Nat) {v : Vt},
+      Good v →
+        ∃ p,
+          Pushes (fun w => l.foldl (fun x _ => x.print c) w) p v ∧
+            p ≤ 2 * l.length ∧ p * (v.cols - 1) ≤ reach v + 2 * l.length
+  | [], _, _ => ⟨0, keep fun _ => rfl, by omega, by omega⟩
+  | _ :: l, v, h => by
+    obtain ⟨p1, P1, hp1, rr1⟩ := print_reach h c
+    obtain ⟨p2, P2, hp2, rr2⟩ := prints c l (Good.print c h)
+    have hcol : (v.print c).cols = v.cols := congrArg OffScreen.cols (off_print v c)
+    rw [hcol] at rr2
+    refine ⟨p1 + p2, P1.comp (respects_print c) P2, ?_, ?_⟩
+    · rw [List.length_cons]
+      omega
+    · rw [List.length_cons, Nat.add_mul]
+      omega
+
+/-- **REP pushes at most four rows for each of the screen's, and two more**: its prints, at most a
+screenful, cross at most two columns each. -/
+theorem rep {v : Vt} (h : Good v) (c : Char) (n : Nat) :
+    Pushes (·.repeatAtMost (v.cols * v.rows) n (·.print c)) (4 * v.rows + 2) v := by
+  obtain ⟨p, hP, hp, hr⟩ := prints c (List.range (min n (v.cols * v.rows))) h
+  have hk : (List.range (min n (v.cols * v.rows))).length ≤ v.cols * v.rows := by
+    rw [List.length_range]
+    exact Nat.min_le_right _ _
+  generalize (List.range (min n (v.cols * v.rows))).length = k at hp hr hk
+  have hre := reach_le h
+  have hc1 := h.colsPos
+  refine hP.mono ?_
+  rcases Nat.lt_or_ge v.cols 2 with hlt | hge
+  · have h1 : v.cols = 1 := by omega
+    rw [h1, Nat.one_mul] at hk
+    omega
+  · obtain ⟨d, hd⟩ : ∃ d, v.cols = d + 1 := ⟨v.cols - 1, by omega⟩
+    rw [hd, Nat.add_sub_cancel] at hr
+    rw [hd] at hre
+    rw [hd, Nat.add_mul, Nat.one_mul] at hk
+    have hdr : v.rows ≤ d * v.rows := Nat.le_mul_of_pos_left _ (by omega)
+    have hm : p * d ≤ (4 * v.rows + 2) * d := by
+      rw [Nat.add_mul, Nat.mul_assoc, Nat.mul_comm v.rows d]
+      omega
+    exact Nat.le_of_mul_le_mul_right hm (by omega)
+
+/-- A dispatch pushes at most 4002 rows, as many as REP's screenful of prints may (`rep`), unless
+it is an `ED` whose first parameter is 3. -/
 theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
     (hsafe : final = 0x4A → s.ignore = false → s.arg 0 0 ≠ 3) :
-    Pushes (·.csiDispatch s final) 1000 v := by
+    Pushes (·.csiDispatch s final) 4002 v := by
   intro r t bl m
   unfold Vt.csiDispatch
   split
@@ -284,13 +545,18 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
       dsimp only
       split
       -- `ED`, the eleventh final, is the one dispatch that may erase the history, and `SU`, the
-      -- sixteenth, the one that pushes
+      -- sixteenth, and `REP`, the twenty-second, the ones that push
       case h_11 =>
         exact Pushed.none (sb_eraseScreen _ _ (hsafe rfl hi')) (sb_eraseScreen _ _ (hsafe rfl hi'))
       case h_16 =>
         have := h.botLt
         have := h.rowsLe
         exact (repeatAtMost scrollUp respects_scrollUp _ _ v).mono (by omega) r t bl m
+      case h_22 =>
+        have := h.rowsLe
+        split
+        · exact (rep h _ _).mono (by omega) r t bl m
+        · exact Pushed.none rfl rfl
       all_goals
         repeat' split
         all_goals
@@ -316,7 +582,7 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
 
 /-- A final byte dispatches the first parameter its collector held. -/
 theorem csiFinish {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
-    (hsafe : final = 0x4A → ¬Grows.Dangerous s) : Pushes (·.csiFinish s final) 1000 v := by
+    (hsafe : final = 0x4A → ¬Grows.Dangerous s) : Pushes (·.csiFinish s final) 4002 v := by
   intro r t bl m
   unfold Vt.csiFinish
   dsimp only
@@ -365,7 +631,8 @@ theorem stepGround (v : Vt) (b : UInt8) : Pushes (·.stepGround b) 2 v := by
         _ r t bl m
   all_goals exact Pushed.none rfl rfl
 
-theorem stepEsc (v : Vt) (b : UInt8) : Pushes (·.stepEsc b) 1 v := by
+/-- After ESC, a byte pushes at most a row unless it is the `c` of RIS, which erases the history. -/
+theorem stepEsc (v : Vt) (b : UInt8) (hb : b ≠ 0x63) : Pushes (·.stepEsc b) 1 v := by
   intro r t bl m
   unfold Vt.stepEsc
   dsimp only
@@ -373,6 +640,7 @@ theorem stepEsc (v : Vt) (b : UInt8) : Pushes (·.stepEsc b) 1 v := by
   all_goals
     with_reducible
       first
+      | exact absurd rfl hb
       | exact Pushed.none rfl rfl
       | exact Pushed.none (sb_reverseIndex _) (sb_reverseIndex _)
       | exact ((lineFeed v).comp respects_lineFeed (setPstate _ _)) r t bl m
@@ -381,7 +649,7 @@ theorem stepEsc (v : Vt) (b : UInt8) : Pushes (·.stepEsc b) 1 v := by
           ((crlf v).comp (respects_carriageReturn.comp respects_lineFeed) (setPstate _ _)) r t bl m
 
 theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8)
-    (hsafe : b = 0x4A → ¬Grows.Dangerous s) : Pushes (·.stepCsi s b) 1000 v := by
+    (hsafe : b = 0x4A → ¬Grows.Dangerous s) : Pushes (·.stepCsi s b) 4002 v := by
   intro r t bl m
   unfold Vt.stepCsi
   dsimp only
@@ -390,14 +658,15 @@ theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8)
     with_reducible
       first
       | exact Pushed.none rfl rfl
+      | exact Pushed.none (sb_csiInterEnd _ _ _) (sb_csiInterEnd _ _ _)
       | exact csiFinish h s b hsafe r t bl m
       | exact (ctl v b).mono (by omega) r t bl m
 
-/-- **One byte pushes at most 1000 rows**, the same onto the history of every terminal alike, unless
-it is the `J` of a collector whose first parameter may be 3. -/
+/-- **One byte pushes at most 4002 rows**, the same onto the history of every terminal alike, unless
+it is the `J` of a collector whose first parameter may be 3 or the `c` of an `ESC c`. -/
 theorem step {v : Vt} (h : Good v) (b : UInt8)
-    (hsafe : ∀ s, v.pstate = .csi s → b = 0x4A → ¬Grows.Dangerous s) :
-    Pushes (·.step b) 1000 v := by
+    (hsafe : ∀ s, v.pstate = .csi s → b = 0x4A → ¬Grows.Dangerous s)
+    (hris : v.pstate = .esc → b ≠ 0x63) : Pushes (·.step b) 4002 v := by
   have ha : Good (v.abortUtf8 b) := by
     unfold Vt.abortUtf8
     split
@@ -410,7 +679,10 @@ theorem step {v : Vt} (h : Good v) (b : UInt8)
   split
   next =>
     exact ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepGround _ b)).mono (by omega) r t bl m
-  next => exact ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepEsc _ b)).mono (by omega) r t bl m
+  next heq =>
+    exact
+      ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepEsc _ b (hris heq))).mono (by omega) r t bl
+        m
   next i _ =>
     exact
       ((abortUtf8 v b).comp (respects_abortUtf8 b) (stepEscInter _ i b)).mono (by omega) r t bl m

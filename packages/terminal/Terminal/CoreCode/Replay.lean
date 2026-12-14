@@ -60,7 +60,8 @@ def start (v : Vt) : Plan :=
     | some (mainGrid, ms) =>
       [Part.rows mainGrid.toList {},
         .bytes
-          (Render.parkAnsi v.cols mainGrid ms ++ Render.csiPriv 1049 0x68 ++
+          (Render.parkAnsi v.cols mainGrid ms ++
+            Render.charsetsAround ms (Render.csiPriv 1049 0x68) ++
             Render.originOffAnsi ms ++
             header),
         .rows v.grid.toList {}]

@@ -2365,7 +2365,8 @@ theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
   · simpa [run, step] using closeClient_client? s id
   · simp [run, State.terminal, step_ptyOut_vt]
   · simp only [State.scanner] at h
-    simp [run, State.scanner, step_ptyOut_scan, Mediation.feed, h, Mediation.Scan.step]
+    simp [run, State.scanner, step_ptyOut_scan, Mediation.feed, h, Mediation.Scan.advance,
+      Mediation.Scan.step]
 
 /-! ## Read-only clients
 
@@ -3329,7 +3330,7 @@ theorem attached_output_witness :
     rw [onMsg_scan]
     rfl
   rw [hscan]
-  simp [Mediation.feed, Mediation.Scan.step, Mediation.ESC]
+  simp [Mediation.feed, Mediation.Scan.advance, Mediation.Scan.step, Mediation.ESC]
 
 /-! ## How a session's processes end -/
 

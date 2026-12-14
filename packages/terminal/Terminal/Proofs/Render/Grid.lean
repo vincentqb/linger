@@ -46,6 +46,10 @@ structure OffRow (y : Nat) (u u' : Vt) : Prop where
 theorem OffRow.refl (y : Nat) (u : Vt) : OffRow y u u :=
   ⟨fun _ _ _ _ => rfl, fun _ => rfl, rfl, rfl, rfl⟩
 
+/-- REP's character is no cell's: setting it keeps a row frame. -/
+theorem OffRow.set_last {y : Nat} {u u' : Vt} (l : Option Char) (h : OffRow y u u') :
+    OffRow y u { u' with last := l } := ⟨h.cells, h.sizes, h.gridSize, h.cols, h.sb⟩
+
 theorem OffRow.trans {y : Nat} {u u' u'' : Vt} (h1 : OffRow y u u') (h2 : OffRow y u' u'') :
     OffRow y u u'' :=
   ⟨fun i y' hne hlt =>
@@ -120,6 +124,7 @@ theorem offRow_narrow {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowO
     show w.cursor.y < w.grid.size
     rw [hm.curY]; exact hm.inGrid
   rw [hfeed, print_narrow_eq hpc hcw hm.ins hpd]
+  refine OffRow.set_last _ ?_
   obtain ⟨hc, hgz, hr⟩ :=
     write_shape w.clearPending w.cursor.x w.cursor.y
       { base := (g.at k).base, marks := [], width := 1, pen := w.pen } 1 hgs
@@ -159,6 +164,7 @@ theorem offRow_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk 
     show w.cursor.y < w.grid.size
     rw [hm.curY]; exact hm.inGrid
   rw [hfeed, print_wide_eq hpc hcw hm.ins hpd hfitc]
+  refine OffRow.set_last _ ?_
   obtain ⟨hc, hgz, hr⟩ :=
     write_shape2 w.clearPending w.cursor.x w.cursor.y
       { base := (g.at k).base, marks := [], width := 2, pen := w.pen }
@@ -205,9 +211,12 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
     rw [hgetk]; show done.length < 8; exact hcap
   have hpm :
     w.print (safeChar m) =
-      (w.putCell wcol Q.y
-            { w.getCell wcol Q.y with marks := (w.getCell wcol Q.y).marks ++ [safeChar m] }).mendRow
-        wcol Q.y := by
+      {
+        (w.putCell wcol Q.y
+              { w.getCell wcol Q.y with
+                marks := (w.getCell wcol Q.y).marks ++ [safeChar m] }).mendRow
+          wcol Q.y with
+        last := if isFormatter (safeChar m).toNat then none else w.last } := by
     rcases hdisj with ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩
     · have hx : w.cursor.x = wcol + 1 := by rw [hm.curX, hQx]
       have hpd : w.cursor.pending = false := by rw [hm.pend, hQp]
@@ -225,6 +234,7 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
         rw [hx, hyk]; exact hcapk
       rw [print_mark_pending_eq hpc hcw hpd hnw hcapp, hx, hyk]
   rw [hpm]
+  refine OffRow.set_last _ ?_
   refine ⟨fun i y' hne _ => getCell_mark_off w wcol Q.y _ i y' hne, fun y' => ?_, ?_, ?_, ?_⟩
   · rw [size_getRow_mendRow _ Q.y
         (by
@@ -728,11 +738,13 @@ between rows the cursor sits at `y < bot`, so the `LF` moves down rather than sc
 
 /-- **`CRLF` between rows: cursor to the next row's start, every cell untouched.** The `CR`
 discards any wrap-`pending` the row's last cell armed, and the `LF` (below `bot`) does not
-scroll — so the whole `CRLF` is one clean cursor move on `v`, leaving grid, dims and modes. -/
+scroll — so the whole `CRLF` is one clean cursor move on `v`, leaving grid, dims and modes,
+and, controls, clearing REP's character. -/
 theorem crlf_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (hy : v.cursor.y < v.bot)
     (hlt : v.bot < v.rows) :
     v.feed [0x0D, 0x0A] =
-      { v with cursor := { x := 0, y := v.cursor.y + 1, pending := false } } := by
+      { v with
+        cursor := { x := 0, y := v.cursor.y + 1, pending := false }, last := none } := by
   rw [crlf_feed hg hu, lineFeed_interior v.carriageReturn (by exact hy) (by exact hlt)]
   rfl
 
@@ -1003,7 +1015,8 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hcb : cols < 65533) (hpos
         feed_append, feed_append, hcrlf, hcuryY]
       have hwalk :
         Walking cols rows tg
-          { (w.feed (rowAnsi r p).1) with cursor := { x := 0, y := Y + 1, pending := false } }
+          { (w.feed (rowAnsi r p).1) with
+            cursor := { x := 0, y := Y + 1, pending := false }, last := none }
           (Y + 1) (rowAnsi r p).2 := by
         refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, rfl, rfl, ?_, ?_, ?_, ?_⟩
         · show (w.feed (rowAnsi r p).1).cols = cols
@@ -1038,7 +1051,8 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hcb : cols < 65533) (hpos
             exact hw.done y' x (by omega)
       obtain ⟨hcellR, hgszR, hrlR, hgrR, hunR, huaR, hinsR, hwrapR, hsbR⟩ :=
         paint_rows hcb hpos (r' :: rest') (Y + 1)
-          { (w.feed (rowAnsi r p).1) with cursor := { x := 0, y := Y + 1, pending := false } }
+          { (w.feed (rowAnsi r p).1) with
+            cursor := { x := 0, y := Y + 1, pending := false }, last := none }
           (rowAnsi r p).2 hwalk
           (by
             simp only [List.length_cons] at hsum ⊢; omega)
@@ -1067,9 +1081,9 @@ whatever the receiver's cursor and pen were; `paint_rows` does the rest. -/
 arguments fall back to `1`, and with DECOM off `moveTo 0 0` is the true origin rather than
 the scroll region's top, which is why `prologueAnsi` resets `?6l` before the paint.
 `csiFinish` returns to ground and `moveTo` keeps it, so every non-cursor field frames
-through at once. -/
+through at once, but REP's character, which a sequence clears. -/
 theorem home_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed (csiB ++ [0x48]) = v.moveTo 0 0 := by
+    v.feed (csiB ++ [0x48]) = { v.moveTo 0 0 with last := none } := by
   rw [show (csiB ++ [0x48] : Bytes) = [0x1B, 0x5B] ++ [(0x48 : UInt8)] from by simp [csiB]]
   rw [feed_append, keeps_csi_open hg hu,
     show ∀ (u : Vt), u.feed [(0x48 : UInt8)] = u.step 0x48 from fun _ => rfl]
@@ -1084,8 +1098,10 @@ theorem home_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
       from by
       unfold Vt.csiDispatch; rw [ite_eq_right (by decide)]; rfl]
   show
-    ({ (Vt.moveTo { v with pstate := .csi ({} : CsiState) }) 0 0 with pstate := .ground } : Vt) =
-      v.moveTo 0 0
+    ({ (Vt.moveTo { v with pstate := .csi ({} : CsiState) }) 0 0 with
+          pstate := .ground, last := none } :
+        Vt) =
+      { v.moveTo 0 0 with last := none }
   unfold Vt.moveTo
   rw [hg]
 
@@ -1120,19 +1136,56 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
   -- about the whole `gridAnsi` term and would not survive `gridAnsi_eq`'s rewrite here.)
   rw [gridAnsi_eq]
   -- reset the pen, then home the cursor: a known (0, 0, {}) entry state
-  have hsgr : u.feed (csiNum 0 0x6D) = { u with pen := {} } := by
+  have hsgr :
+    u.feed (csiNum 0 0x6D) =
+      { u with
+        pen := {}, last := none } := by
     rw [show csiNum 0 0x6D = sgrOf [0] from by simp [csiNum, sgrOf, joinSemi],
       sgrOf_feed [0] (by decide) (by decide) (by decide) hg hun,
       show penAfter u.pen [0] = ({} : Pen) from by
         simp [penAfter, sgrParamsOf, Vt.applySgr.go, Vt.sgrAttr]]
-  rw [feed_append, feed_append, hsgr, home_feed_eq (v := { u with pen := ({} : Pen) }) hg hun]
+  rw [feed_append, feed_append, hsgr,
+    home_feed_eq (v :=
+      { u with
+        pen := ({} : Pen), last := none })
+      hg hun,
+    show
+      ({
+            Vt.moveTo
+              { u with
+                pen := ({} : Pen), last := none }
+              0 0 with
+            last := none } :
+          Vt) =
+        Vt.moveTo
+          { u with
+            pen := ({} : Pen), last := none }
+          0 0
+      from rfl]
   have hu2cursor :
-    ((Vt.moveTo { u with pen := ({} : Pen) } 0 0)).cursor.x = 0 ∧
-      ((Vt.moveTo { u with pen := ({} : Pen) } 0 0)).cursor.y = 0 ∧
-      ((Vt.moveTo { u with pen := ({} : Pen) } 0 0)).cursor.pending = false := by
+    ((Vt.moveTo
+            { u with
+              pen := ({} : Pen), last := none }
+            0 0)).cursor.x =
+        0 ∧
+      ((Vt.moveTo
+            { u with
+              pen := ({} : Pen), last := none }
+            0 0)).cursor.y =
+        0 ∧
+      ((Vt.moveTo
+            { u with
+              pen := ({} : Pen), last := none }
+            0 0)).cursor.pending =
+        false := by
     simp [Vt.moveTo, horg]
   have hwalk :
-    Walking v.cols v.rows v.grid ((Vt.moveTo { u with pen := ({} : Pen) } 0 0)) 0 {} := by
+    Walking v.cols v.rows v.grid
+      ((Vt.moveTo
+        { u with
+          pen := ({} : Pen), last := none }
+        0 0))
+      0 {} := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [frame_moveTo]; exact hcols
     · rw [frame_moveTo]; exact hrows
@@ -1152,8 +1205,12 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
     · rw [frame_moveTo]; exact hgsz
     · intro y'
       exact
-        (size_getRow_congr (v := (Vt.moveTo { u with pen := ({} : Pen) } 0 0)) (w := u)
-              (by rw [frame_moveTo]) (by rw [frame_moveTo]) y').trans
+        (size_getRow_congr (v :=
+              (Vt.moveTo
+                { u with
+                  pen := ({} : Pen), last := none }
+                0 0))
+              (w := u) (by rw [frame_moveTo]) (by rw [frame_moveTo]) y').trans
           (hrlens y')
     · intro y' x h; exact absurd h (by omega)
   have hrs_len : v.grid.toList.length = v.rows := by
@@ -1163,7 +1220,12 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
     fun i hi => by
     rw [Array.getElem_toList, getD_lt' v.grid i (blankRow v.cols {}) (by simpa using hi)]
   obtain ⟨hcell, hgsz', hrl', hpg', hpu', hpa', hpi', hpw', hpsb⟩ :=
-    paint_rows hub hpos v.grid.toList 0 ((Vt.moveTo { u with pen := ({} : Pen) } 0 0)) {} hwalk
+    paint_rows hub hpos v.grid.toList 0
+      ((Vt.moveTo
+        { u with
+          pen := ({} : Pen), last := none }
+        0 0))
+      {} hwalk
       (by
         rw [Nat.zero_add]; exact hrs_len)
       (fun i hi => by
@@ -1222,9 +1284,21 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
           escCharset 0x29 0x42 ++
           [0x0F]
       from by simp only [prologueAnsi]]
-  obtain ⟨A, hA⟩ : ∃ y : Sticky, stAlt false (stick (w.feed (escSeq 0x5C))) = y := ⟨_, rfl⟩
+  have h0 :
+    (w.feed (escSeq 0x5C)).pstate = .ground ∧
+      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
+    ⟨(st_grounds w).1, rfl⟩
+  -- `?1049l` restores the stash's character sets, which the prologue then overwrites
+  obtain ⟨c0, c1, cso, h1'⟩ := sput_leave1049 h0
+  obtain ⟨A, hA⟩ :
+    ∃ y : Sticky,
+      { stAlt false (stick (w.feed (escSeq 0x5C))) with
+          g0 := c0, g1 := c1, so := cso } =
+        y :=
+    ⟨_, rfl⟩
   have hArows : A.rows = v.rows := by
-    rw [← hA, stAlt_rows]; exact (rows_st_lead w).trans hrows
+    rw [← hA]
+    exact (stAlt_rows false _).trans ((rows_st_lead w).trans hrows)
   have hAalt : A.alt = false := by
     rw [← hA]; exact stAlt_alt false _
   obtain ⟨Ar, At, Ab, Ag0, Ag1, Aso, Aal⟩ := A
@@ -1255,14 +1329,8 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
           ⟨by
             show (stick (w.feed (escSeq 0x5C))).top = 0; rw [stick_top]; exact ht0, by
             show (stick (w.feed (escSeq 0x5C))).bot = 0; rw [stick_bot]; exact hb0⟩
-    rw [hA] at key; exact key
-  have h0 :
-    (w.feed (escSeq 0x5C)).pstate = .ground ∧
-      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
-    ⟨(st_grounds w).1, rfl⟩
-  have h1 :=
-    sput_congr (sput_step h0 (smap_modeSet 1049 false (by decide) (by decide)))
-      ((stSetMode_of_screen (n := 1049) false _).trans hA)
+    exact ⟨(congrArg Sticky.top hA).symm.trans key.1, (congrArg Sticky.bot hA).symm.trans key.2⟩
+  have h1 := sput_congr h1' hA
   have h2s := sput_congr (sput_step h1 smap_id_irm_reset) (id_eq _)
   have h3 :=
     sput_congr (sput_step h2s (smap_modeSet 6 false (by decide) (by decide)))
@@ -1666,13 +1734,7 @@ theorem restore_paint_canonical (v w : Vt) (hgood : Good w) (hren : Renderable w
   obtain ⟨-, -, -, -, ep, -, -, -, -, eo, -, -, -, -, -, es⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
   have hs := (smap_screensAnsi v _ ep).2
-  rw [es] at hs
-  have hf :
-    (if v.altGrid.isSome then stAlt true else id)
-        ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ =
-      ⟨v.rows, 0, v.rows - 1, false, false, false, v.altGrid.isSome⟩ := by
-    split <;> simp_all only [stAlt, Bool.false_eq_true, ↓reduceIte, id_eq]
-  rw [hf] at hs
+  rw [es, stScreens_canonical] at hs
   have hsu : stick u = ⟨v.rows, 0, v.rows - 1, false, false, false, v.altGrid.isSome⟩ := by
     simpa only [u, feed_append] using hs
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -1799,7 +1861,10 @@ theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .gr
       z.grid = Array.replicate u.rows (blankRow u.cols {}) ∧
       z.cursor.x = 0 ∧ z.cursor.y = 0 ∧ z.cursor.pending = false ∧ z.sb = u.sb := by
   intro z
-  have heq : z = { u.enterAlt true with pstate := .ground } := by
+  have heq :
+    z =
+      { u.enterAlt true with
+        pstate := .ground, last := none } := by
     show u.feed (csiPriv 1049 0x68) = _
     rw [show csiPriv 1049 0x68 = modeSet 1049 true from rfl,
       modeSet_feed_eq 1049 true (by decide) (by decide) hg hun,
@@ -1818,6 +1883,85 @@ theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .gr
       ite_eq_left rfl]
   rw [heq, hent]
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Resetting both character sets to ASCII and shifting in writes only them and clears REP's
+character. -/
+theorem ascii_feed_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
+    w.feed (escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++ [0x0F]) =
+      { w with
+        g0Line := false, g1Line := false, shiftOut := false, last := none } := by
+  simp only [feed_append]
+  rw [charset_feed_eq 0x28 0x42 (Or.inl rfl) (by decide) (by decide) hg hu]
+  simp only [beq_self_eq_true, show ((0x42 : UInt8) == 0x30) = false from rfl, ↓reduceIte]
+  rw [charset_feed_eq (w :=
+      { w with
+        g0Line := false, last := none })
+      0x29 0x42 (Or.inr rfl) (by decide) (by decide) hg hu]
+  simp only [show ((0x29 : UInt8) == 0x28) = false from rfl,
+    show ((0x42 : UInt8) == 0x30) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  exact
+    shift_feed_eq false (w :=
+      { w with
+        g0Line := false, g1Line := false, last := none })
+      hg hu
+
+/-- **The alt switch with the stashed character sets around it.** The designations before
+`?1049h` reach only the stash, and the reset after it leaves both sets ASCII, so the second
+paint's entry state is the one `alt_switch_entry` gives. -/
+theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
+    (hg : u.pstate = .ground) (hun : u.u8need = 0) (h0 : u.g0Line = false) (h1 : u.g1Line = false) :
+    let z := u.feed (charsetsAround ms (csiPriv 1049 0x68))
+    z.cols = u.cols ∧
+      z.rows = u.rows ∧
+      z.top = 0 ∧
+      z.bot = u.rows - 1 ∧
+      z.pstate = .ground ∧
+      z.u8need = u.u8need ∧
+      z.u8acc = u.u8acc ∧
+      z.modes = u.modes ∧
+      z.g0Line = false ∧
+      z.g1Line = false ∧ z.grid = Array.replicate u.rows (blankRow u.cols {}) ∧ z.sb = u.sb := by
+  intro z
+  by_cases hc : (ms.g0Line || ms.g1Line || ms.shiftOut) = true
+  · obtain ⟨g0, g1, so, sv, l, hpre⟩ :=
+      ((CsFrame.ite (c := ms.g0Line = true)
+                (csFrame_escCharset 0x28 0x30 (Or.inl rfl) (by decide) (by decide))
+                CsFrame.nil).append
+            (CsFrame.ite (c := ms.g1Line = true)
+              (csFrame_escCharset 0x29 0x30 (Or.inr rfl) (by decide) (by decide))
+              CsFrame.nil)).append
+        (CsFrame.ite (c := ms.shiftOut = true) csFrame_so CsFrame.nil) u hg hun
+    obtain ⟨qc, qr, qt, qb, qg, qn, qa, qm, -, -, qgrid, -, -, -, qsb⟩ :=
+      alt_switch_entry (u :=
+        { u with
+          g0Line := g0, g1Line := g1, shiftOut := so, saved := sv, last := l })
+        halt hg hun
+    have hz :
+      z =
+        {
+          Vt.feed
+            { u with
+              g0Line := g0, g1Line := g1, shiftOut := so, saved := sv, last := l }
+            (csiPriv 1049 0x68) with
+          g0Line := false, g1Line := false, shiftOut := false, last := none } := by
+      show u.feed (charsetsAround ms (csiPriv 1049 0x68)) = _
+      unfold charsetsAround
+      rw [ite_eq_left hc,
+        show
+          ∀ a b c d e f g : Bytes,
+            a ++ b ++ c ++ d ++ e ++ f ++ g = (a ++ b ++ c) ++ (d ++ (e ++ f ++ g))
+          from fun _ _ _ _ _ _ _ => by simp only [List.append_assoc],
+        feed_append, hpre, feed_append, ascii_feed_eq qg (qn.trans hun)]
+    rw [hz]
+    exact ⟨qc, qr, qt, qb, qg, qn, qa, qm, rfl, rfl, qgrid, qsb⟩
+  · have hz : z = u.feed (csiPriv 1049 0x68) := by
+      show u.feed (charsetsAround ms (csiPriv 1049 0x68)) = _
+      unfold charsetsAround
+      rw [ite_eq_right hc]
+    obtain ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0, q1, qgrid, -, -, -, qsb⟩ :=
+      alt_switch_entry halt hg hun
+    rw [hz]
+    exact ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0.trans h0, q1.trans h1, qgrid, qsb⟩
 
 /-- Every row of a freshly-blanked grid (what `enterAlt` installs) is `cols` cells long,
 whatever the default the `getRow` lookup would fall back to. -/
@@ -1879,25 +2023,26 @@ theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols
   · rw [← stick_g0, hAstick, stick_g0, hg0]
   · rw [← stick_g1, hAstick, stick_g1, hg1]
 
-/-- **DECOM off after a park that turned it on**: the reset homes the cursor and writes nothing
-else; without the saved origin mode there is nothing to emit. -/
+/-- **DECOM off after a park that turned it on**: the reset homes the cursor, clears REP's
+character and writes nothing else; without the saved origin mode there is nothing to emit. -/
 theorem originOffAnsi_frame (z : Vt) (sv : Saved) (hg : z.pstate = .ground) (hun : z.u8need = 0) :
-    ∃ c,
+    ∃ c l,
       z.feed (originOffAnsi sv) =
         { z with
-          cursor := c,
-          modes := if sv.origin then { z.modes with origin := false } else z.modes } := by
+          cursor := c, modes := if sv.origin then { z.modes with origin := false } else z.modes,
+          last := l } := by
   unfold originOffAnsi
   cases hs : sv.origin
-  · exact ⟨z.cursor, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil]⟩
+  · exact ⟨z.cursor, z.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil]⟩
   · simp only [↓reduceIte]
     rw [modeSet_feed_eq 6 false (by decide) (by decide) hg hun]
     simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hg]
-    exact ⟨_, rfl⟩
+    exact ⟨_, _, rfl⟩
 
 /-- **The screens, painted — alt screen.** `screensAnsi` paints the stashed main grid, parks
-the stashed cursor, pen and origin mode (reprinting its margin cell), switches with `?1049h`,
-turns DECOM back off, then paints the visible grid. `alt_pre_park` carries the entry state
+the stashed cursor, pen and origin mode (reprinting its margin cell), switches with `?1049h`
+between the stashed character sets and ASCII, turns DECOM back off, then paints the visible
+grid. `alt_pre_park` carries the entry state
 across the discarded paint, `parkAnsi_frame` across the park, and `alt_switch_entry` hands the
 second paint a blank grid of the receiver's shape. **The discarded paint's row count is
 load-bearing for the ring**: a stashed grid taller than the receiver pushes before the switch
@@ -1947,22 +2092,27 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     s.feed (parkAnsi v.cols mainGrid ms) =
       { s with
         cursor := pc, pen := pp,
-        modes := if ms.origin then { s.modes with origin := true } else s.modes } := by
+        modes := if ms.origin then { s.modes with origin := true } else s.modes,
+        last := none } := by
     rw [← sc, ← sgrid]; exact hpk
-  -- the switch: a blank grid of the receiver's shape, the region whole
-  obtain
-    ⟨hZcols, hZrows, hZtop, hZbot, hZg, hZun, hZua, hZmodes, hZg0, hZg1, hZgrid, -, -, -, hZsb⟩ :=
-    alt_switch_entry (u := s.feed (parkAnsi v.cols mainGrid ms))
+  -- the switch: a blank grid of the receiver's shape, the region whole, ASCII around it
+  obtain ⟨hZcols, hZrows, hZtop, hZbot, hZg, hZun, hZua, hZmodes, hZg0, hZg1, hZgrid, hZsb⟩ :=
+    alt_switch_charsets (u := s.feed (parkAnsi v.cols mainGrid ms)) ms
       (by
         rw [hpark]; exact salt)
       (by
         rw [hpark]; exact sg)
       (by
         rw [hpark]; exact sn)
-  generalize hz : (s.feed (parkAnsi v.cols mainGrid ms)).feed (csiPriv 1049 0x68) =
+      (by
+        rw [hpark]; exact s0)
+      (by
+        rw [hpark]; exact s1)
+  generalize hz :
+    (s.feed (parkAnsi v.cols mainGrid ms)).feed (charsetsAround ms (csiPriv 1049 0x68)) =
     z at hZcols hZrows hZtop hZbot hZg hZun hZua hZmodes hZg0 hZg1 hZgrid hZsb
   -- DECOM off again
-  obtain ⟨oc, hoff⟩ :=
+  obtain ⟨oc, ol, hoff⟩ :=
     originOffAnsi_frame z ms hZg
       (hZun.trans
         (by
@@ -1981,10 +2131,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     rw [hpark]; exact sc
   have hpr : (s.feed (parkAnsi v.cols mainGrid ms)).rows = v.rows := by
     rw [hpark]; exact sr
-  have hp0 : (s.feed (parkAnsi v.cols mainGrid ms)).g0Line = false := by
-    rw [hpark]; exact s0
-  have hp1 : (s.feed (parkAnsi v.cols mainGrid ms)).g1Line = false := by
-    rw [hpark]; exact s1
   have hpa : (s.feed (parkAnsi v.cols mainGrid ms)).u8acc = 0 := by
     rw [hpark]; exact sa
   have hpn : (s.feed (parkAnsi v.cols mainGrid ms)).u8need = 0 := by
@@ -2015,9 +2161,9 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
       (by
         rw [hoff]; exact zorg)
       (by
-        rw [hoff]; exact hZg0.trans hp0)
+        rw [hoff]; exact hZg0)
       (by
-        rw [hoff]; exact hZg1.trans hp1)
+        rw [hoff]; exact hZg1)
       (by
         rw [hoff]; dsimp only; rw [hZgrid, Array.size_replicate]; exact hpr)
       (fun y' => by
@@ -2032,7 +2178,7 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     rw [show
         screensAnsi v =
           scrollbackAnsi v ++ gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++
-            csiPriv 1049 0x68 ++
+            charsetsAround ms (csiPriv 1049 0x68) ++
             originOffAnsi ms ++
             gridAnsi v.grid
         from by

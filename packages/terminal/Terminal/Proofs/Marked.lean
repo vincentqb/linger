@@ -15,10 +15,11 @@ import all Terminal.Proofs.Conform.Parse
 Between `ESC [` and its final byte, a sequence's parameter and private-marker bytes, `0` to `?`,
 move only the collector, one `bodyStep` each (`feed_body`), and the final byte dispatches the
 collector with the parameter being read closed (`closed`, `feed_csi_body`). The collector keeps
-its private marker through the parameters, so a marked sequence the gate does not take ends where
-it began (`marked_keeps`) and, with `?`, ED and EL erase as they do without it (`selective_feed`);
-a marker after the first byte sets `ignore`, which no later byte clears (`late_marked_keeps`);
-and SD's arm does nothing with XTHIMOUSE's second parameter (`himouse_keeps`). -/
+its private marker through the parameters, so a marked sequence the gate does not take does what
+DEL does, ending where it began but for REP's character, which it clears (`marked_keeps`), and,
+with `?`, ED and EL erase as they do without it (`selective_feed`); a marker after the first byte
+sets `ignore`, which no later byte clears (`late_marked_keeps`); and SD's arm does nothing with
+XTHIMOUSE's second parameter (`himouse_keeps`). -/
 
 namespace Terminal.Vt.Marked
 
@@ -41,19 +42,20 @@ def Body (bs : Bytes) : Prop := ∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x3F
 /-- A body byte moves only the collector, through `bodyStep`. -/
 theorem step_body {v : Vt} {s : CsiState} {b : UInt8} (hg : v.pstate = .csi s) (hu : v.u8need = 0)
     (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) : v.step b = { v with pstate := .csi (bodyStep s b) } := by
-  rw [step_of_csi_quiet b hg hu]
-  unfold Vt.stepCsi bodyStep
-  by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
-  · rw [ite_eq_left hd, ite_eq_left hd]
-  · rw [ite_eq_right hd, ite_eq_right hd]
-    by_cases hsemi : (b == 0x3B) = true
-    · rw [ite_eq_left hsemi, ite_eq_left hsemi]
-    · rw [ite_eq_right hsemi, ite_eq_right hsemi]
-      by_cases hcolon : (b == 0x3A) = true
-      · rw [ite_eq_left hcolon, ite_eq_left hcolon]
-      · rw [ite_eq_right hcolon, ite_eq_right hcolon]
-        have hm : (b ≥ 0x3C && b ≤ 0x3F) = true := by grind
-        rw [ite_eq_left hm]
+  have h : v.stepCsi s b = { v with pstate := .csi (bodyStep s b) } := by
+    unfold Vt.stepCsi bodyStep
+    by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
+    · rw [ite_eq_left hd, ite_eq_left hd]
+    · rw [ite_eq_right hd, ite_eq_right hd]
+      by_cases hsemi : (b == 0x3B) = true
+      · rw [ite_eq_left hsemi, ite_eq_left hsemi]
+      · rw [ite_eq_right hsemi, ite_eq_right hsemi]
+        by_cases hcolon : (b == 0x3A) = true
+        · rw [ite_eq_left hcolon, ite_eq_left hcolon]
+        · rw [ite_eq_right hcolon, ite_eq_right hcolon]
+          have hm : (b ≥ 0x3C && b ≤ 0x3F) = true := by grind
+          rw [ite_eq_left hm]
+  rw [step_of_csi_quiet b hg hu, h, settle_of_ps _ (by simp)]
 
 /-- A run of body bytes moves only the collector, to the fold of `bodyStep`. -/
 theorem feed_body :
@@ -106,25 +108,29 @@ theorem csiFinish_closed (v : Vt) (s : CsiState) (final : UInt8) :
     v.csiFinish s final = { v.csiDispatch (closed s) final with pstate := .ground } := rfl
 
 /-- `ESC [`, a body and a final byte, from a quiet ground state: one dispatch of the collector the
-body leaves, closed, and back to ground. -/
+body leaves, closed, and back to ground, with REP's character cleared. -/
 theorem feed_csi_body {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {body : Bytes}
     (hb : Body body) {final : UInt8} (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
     v.feed ([0x1B, 0x5B] ++ body ++ [final]) =
       {
         Vt.csiDispatch { v with pstate := .csi (body.foldl bodyStep {}) }
           (closed (body.foldl bodyStep {})) final with
-        pstate := .ground } := by
+        pstate := .ground, last := none } := by
   rw [feed_append, feed_append, keeps_csi_open hg hu,
     feed_body body (v := { v with pstate := .csi {} }) (s := {}) rfl hu hb,
     show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl]
   have hi := foldl_inter body {}
   generalize body.foldl bodyStep {} = S at hi ⊢
   rw [csi_final_step_eq (v := { v with pstate := .csi S }) (s := S) final rfl hu hi h1 h2]
-  exact csiFinish_closed _ _ _
+  exact congrArg (fun w : Vt => { w with last := none }) (csiFinish_closed _ _ _)
 
-/-- A sequence ends where it began when its dispatch does nothing. -/
-theorem ground_back {v : Vt} (hg : v.pstate = .ground) (s : CsiState) :
-    { ({ v with pstate := .csi s } : Vt) with pstate := .ground } = v := by rw [← hg]
+/-- A sequence whose dispatch does nothing does what DEL does: it ends where it began, but for
+REP's character, which it clears. -/
+theorem ground_back {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (s : CsiState) :
+    { ({ v with pstate := .csi s } : Vt) with
+        pstate := .ground, last := none } =
+      v.feed [0x7F] := by
+  rw [Conform.del_feed hg hu, ← hg]
 
 /-- A control sequence's bytes, with its marker and parameters as its body. -/
 theorem csi_bytes (m : Option UInt8) (ps : List Nat) (f : UInt8) :
@@ -325,11 +331,11 @@ theorem head_spent : ∀ {head : Bytes}, head ≠ [] → Body head → Spent (he
     foldl_inv Spent (fun _ => True) (fun t c _ ht => bodyStep_spent ht c) bs _ (fun _ _ => trivial)
       (bodyStep_fresh (hb b (by simp)).1 (hb b (by simp)).2)
 
-/-- **A marker after a sequence's first byte voids it.** The sequence leaves the terminal as it
-was, whatever its final byte. -/
+/-- **A marker after a sequence's first byte voids it.** The sequence does what DEL does, whatever
+its final byte. -/
 theorem late_marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {body : Bytes}
     (late : LateMarked body) {final : UInt8} (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
-    v.feed ([0x1B, 0x5B] ++ body ++ [final]) = v := by
+    v.feed ([0x1B, 0x5B] ++ body ++ [final]) = v.feed [0x7F] := by
   obtain ⟨hall, head, k, tail, rfl, hne, hk1, hk2⟩ := late
   rw [feed_csi_body hg hu hall h1 h2]
   have hi : (closed ((head ++ k :: tail).foldl bodyStep {})).ignore = true := by
@@ -339,7 +345,7 @@ theorem late_marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
     rw [bodyStep_marker _ hk1,
       mark_spent (head_spent hne fun b hb => hall b (List.mem_append_left _ hb))]
   rw [csiDispatch_ignored _ _ hi]
-  exact ground_back hg _
+  exact ground_back hg hu _
 
 /-! ## A marked sequence the gate does not take -/
 
@@ -361,19 +367,19 @@ theorem takes_unimplemented {t : CsiState} {k final : UInt8} (hp : t.priv = k) (
     simp [hf.1, hf.2.1, hf.2.2.1, hf.2.2.2]
   · simp [hq]
 
-/-- **A marked sequence the gate does not take leaves the terminal as it was.** -/
+/-- **A marked sequence the gate does not take does what DEL does.** -/
 theorem marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {k : UInt8}
     (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3F) (ps : List Nat) {final : UInt8} (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E)
     (hn : ¬(k = 0x3F ∧ (final = 0x68 ∨ final = 0x6C ∨ final = 0x4A ∨ final = 0x4B))) :
-    v.feed (Stream.Token.csi (some k) ps final).bytes = v := by
+    v.feed (Stream.Token.csi (some k) ps final).bytes = v.feed [0x7F] := by
   rw [csi_bytes, feed_csi_body hg hu (body_marked hk1 hk2 ps) h1 h2]
   have hp : (closed (((some k).toList ++ Ref.params ps).foldl bodyStep {})).priv = k := by
     rw [closed_priv]
     show ((Ref.params ps).foldl bodyStep (bodyStep {} k)).priv = k
     rw [foldl_priv _ (params_bytes ps), bodyStep_marker _ hk1, CsiState.mark_fresh]
   rw [csiDispatch_untaken _ (takes_unimplemented hp hk1 hn)]
-  exact ground_back hg _
+  exact ground_back hg hu _
 
 /-! ## XTHIMOUSE -/
 
@@ -385,10 +391,9 @@ theorem csiDispatch_sd_many (v : Vt) {s : CsiState} (hi : s.ignore = false) (hp 
   show (if s.params.size ≤ 1 then _ else v) = v
   exact ite_eq_right (by omega)
 
-/-- **`CSI Ps ; Ps … T` with more than one parameter, xterm's XTHIMOUSE, leaves the terminal as
-it was.** -/
+/-- **`CSI Ps ; Ps … T` with more than one parameter, xterm's XTHIMOUSE, does what DEL does.** -/
 theorem himouse_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps : List Nat)
-    (hlen : 2 ≤ ps.length) : v.feed (Stream.Token.csi none ps 0x54).bytes = v := by
+    (hlen : 2 ≤ ps.length) : v.feed (Stream.Token.csi none ps 0x54).bytes = v.feed [0x7F] := by
   rcases ps with _ | ⟨a, _ | ⟨b, rest⟩⟩
   · simp at hlen
   · simp at hlen
@@ -409,9 +414,9 @@ theorem himouse_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps
     · rcases closed_two hone with h | h
       · exact absurd (hi.symm.trans h) Bool.false_ne_true
       · rw [csiDispatch_sd_many _ hi hp h]
-        exact ground_back hg _
+        exact ground_back hg hu _
     · rw [csiDispatch_ignored _ _ hi]
-      exact ground_back hg _
+      exact ground_back hg hu _
 
 /-! ## DECSED and DECSEL -/
 

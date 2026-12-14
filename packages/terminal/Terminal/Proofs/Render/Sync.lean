@@ -13,7 +13,8 @@ import all Terminal.Proofs.Render.Grid
 `Replay.start` streams `restore` between `syncBegin` and `syncEnd`. This module shows the repaint
 holds neither bracket (`restore_noBracket`), so a receiver sees one update open and one close,
 and that the closing bracket leaves a terminal between control sequences and characters as it
-was (`feed_syncEnd`), since the emulator keeps no DEC mode 2026.
+was but for REP's character, which a sequence clears (`feed_syncEnd`), since the emulator keeps no
+DEC mode 2026.
 
 `NoBracket` is the invariant that composes over `++`: no bracket inside, and no nonempty tail a
 following piece could complete to one, which is a prefix of `syncStem`. Every escape the
@@ -454,6 +455,13 @@ theorem cursorPendingAnsi_noBracket (v : Vt) : NoBracket (cursorPendingAnsi v) :
   refine (NoBracket.append ?_ (pendingAnsi_noBracket _ _ _ _ _))
   no_bracket
 
+/-- The stashed character sets around a save that holds no bracket. -/
+theorem charsetsAround_noBracket (s : Saved) {save : Bytes} (h : NoBracket save) :
+    NoBracket (charsetsAround s save) := by
+  unfold charsetsAround
+  refine NoBracket.ite ((((NoBracket.append ?_ h).append ?_).append ?_).append ?_) h
+  all_goals no_bracket
+
 theorem screensAnsi_noBracket (v : Vt) : NoBracket (screensAnsi v) := by
   unfold screensAnsi
   refine (scrollbackAnsi_noBracket v).append ?_
@@ -461,14 +469,15 @@ theorem screensAnsi_noBracket (v : Vt) : NoBracket (screensAnsi v) := by
   · exact gridAnsi_noBracket _
   · exact
       ((((gridAnsi_noBracket _).append (parkAnsi_noBracket _ _ _)).append
-                (mode_noBracket 1049 (by simp) true)).append
+                (charsetsAround_noBracket _ (mode_noBracket 1049 (by simp) true))).append
             (originOffAnsi_noBracket _)).append
         (gridAnsi_noBracket _)
 
 theorem savedAnsi_noBracket (v : Vt) : NoBracket (savedAnsi v) := by
   unfold savedAnsi
   exact
-    ((parkAnsi_noBracket _ _ _).append (escSeq_noBracket 0x37 (by decide))).append
+    ((parkAnsi_noBracket _ _ _).append
+          (charsetsAround_noBracket _ (escSeq_noBracket 0x37 (by decide)))).append
       (originOffAnsi_noBracket _)
 
 theorem regionAnsi_noBracket (v : Vt) : NoBracket (regionAnsi v) := by
@@ -493,10 +502,11 @@ theorem restore_noBracket (v : Vt) : NoBracket (restore v) := by
     ((prologueAnsi_noBracket v).append (csiNum_noBracket 0 0x6D (by decide))).append
       (csiNum_noBracket 2 0x4A (by decide))
 
-/-- **The closing bracket leaves its terminal as it was.** Between control sequences and
-characters, `CSI ? 2026 l` resets a mode the emulator does not keep and returns to where it
-started. -/
-theorem feed_syncEnd {u : Vt} (h : u.atBoundary = true) : u.feed syncEnd = u := by
+/-- **The closing bracket leaves its terminal as it was but for REP's character.** Between
+control sequences and characters, `CSI ? 2026 l` resets a mode the emulator does not keep and
+returns to where it started, and, a sequence, leaves no character for REP. -/
+theorem feed_syncEnd {u : Vt} (h : u.atBoundary = true) :
+    u.feed syncEnd = { u with last := none } := by
   have hp : u.pstate = .ground ∧ u.u8need = 0 := by
     unfold Vt.atBoundary at h
     simpa using h
@@ -505,6 +515,7 @@ theorem feed_syncEnd {u : Vt} (h : u.atBoundary = true) : u.feed syncEnd = u := 
   simp only at hg hn
   subst hg hn
   simp [Vt.feed, syncEnd, Vt.step, Vt.abortUtf8, Vt.stepGround, Vt.stepEsc, Vt.stepCsi,
-    CsiState.mark_fresh, Vt.csiFinish, Vt.csiDispatch, CsiState.takes, Vt.setModes, Vt.setMode]
+    CsiState.mark_fresh, Vt.csiFinish, Vt.csiDispatch, CsiState.takes, Vt.setModes, Vt.setMode,
+    Vt.settle, Vt.prints]
 
 end Terminal.Render

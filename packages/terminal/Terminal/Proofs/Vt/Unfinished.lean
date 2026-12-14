@@ -53,12 +53,14 @@ theorem esc_inter_run {v : Vt} (hu : v.u8need = 0) (inter : List UInt8)
     · refine ⟨.escInter b, .inr ⟨b, rfl⟩, ?_⟩
       rw [step_of_esc_quiet (v := { v with pstate := .esc }) b rfl hu,
         stepEsc_intermediate _ b hb.1 hb.2]
+      exact settle_of_ps _ (by simp)
     · refine ⟨.escInter 0, .inr ⟨0, rfl⟩, ?_⟩
       rw [step_of_escInter_quiet (v := { v with pstate := .escInter i }) b rfl hu]
       unfold Vt.stepEscInter
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, ge_iff_le, UInt8.le_iff_toNat_le,
         ← UInt8.toNat_inj, UInt8.reduceToNat]
       rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega)]
+      exact settle_of_ps _ (by simp)
   obtain ⟨p, -, h⟩ := feed_pstate_run _ _ hstep inter .esc (.inl rfl) hi
   exact ⟨p, h⟩
 
@@ -91,7 +93,8 @@ theorem csi_body_run {v : Vt} (hu : v.u8need = 0) (body : List UInt8)
     obtain ⟨s', hs'⟩ := csi_body_step { v with pstate := .csi s } s hb
     exact
       ⟨.csi s', ⟨s', rfl⟩, by
-        rw [step_of_csi_quiet (v := { v with pstate := .csi s }) b rfl hu, hs']⟩
+        rw [step_of_csi_quiet (v := { v with pstate := .csi s }) b rfl hu, hs']
+        exact settle_of_ps _ (by simp)⟩
   obtain ⟨p, -, h⟩ := feed_pstate_run _ _ hstep body (.csi {}) ⟨{}, rfl⟩ hbody
   exact ⟨p, h⟩
 
@@ -107,8 +110,12 @@ theorem str_data_run {v : Vt} (hu : v.u8need = 0) (data : List UInt8) (hd : ∀ 
     refine ⟨.str false, rfl, ?_⟩
     rw [step_of_str (v := { v with pstate := .str false }) b rfl,
       abortUtf8_of_uz (v := { v with pstate := .str false }) b hu]
-    unfold Vt.stepStr
-    rw [ite_eq_right (by simp), ite_eq_right (by simpa using hb)]
+    have h :
+      Vt.stepStr { v with pstate := .str false } false b = { v with pstate := .str false } := by
+      unfold Vt.stepStr
+      rw [ite_eq_right (by simp), ite_eq_right (by simpa using hb)]
+    rw [h]
+    exact settle_of_ps _ (by simp)
   obtain ⟨p, rfl, h⟩ := feed_pstate_run _ _ hstep data (.str false) rfl hd
   exact h
 
@@ -200,7 +207,8 @@ theorem feed_unfinished {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8}
   · have hopen : Vt.stepEsc { v with pstate := .esc } 0x5D = { v with pstate := .osc #[] false } :=
       rfl
     rw [feed_cons, feed_cons, esc_step_eq hg hu,
-      step_of_esc_quiet (v := { v with pstate := .esc }) 0x5D rfl hu, hopen, feed_append]
+      step_of_esc_quiet (v := { v with pstate := .esc }) 0x5D rfl hu, hopen,
+      settle_of_ps (w := { v with pstate := .osc #[] false }) _ (by simp), feed_append]
     obtain ⟨acc, hacc⟩ :=
       osc_accum_run payload (v := { v with pstate := .osc #[] false }) (acc := #[]) rfl hu
         (fun b hb => ⟨(hp b hb).2, (hp b hb).1⟩)
@@ -214,10 +222,12 @@ theorem feed_unfinished {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8}
       rw [feed1, step_of_osc_quiet (v := { v with pstate := .osc acc false }) 0x1B rfl hu]
       unfold Vt.stepOsc
       rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
+      exact settle_of_ps _ (by simp)
   · have hopen : Vt.stepEsc { v with pstate := .esc } intro = { v with pstate := .str false } := by
       rcases hintro with rfl | rfl | rfl | rfl <;> rfl
     rw [feed_cons, feed_cons, esc_step_eq hg hu,
-      step_of_esc_quiet (v := { v with pstate := .esc }) intro rfl hu, hopen, feed_append,
+      step_of_esc_quiet (v := { v with pstate := .esc }) intro rfl hu, hopen,
+      settle_of_ps (w := { v with pstate := .str false }) _ (by simp), feed_append,
       str_data_run hu data hd]
     rcases hst with rfl | rfl
     · exact ⟨.str false, v.u8need, v.u8acc, rfl⟩
@@ -226,6 +236,7 @@ theorem feed_unfinished {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8}
         abortUtf8_of_uz (v := { v with pstate := .str false }) _ hu]
       unfold Vt.stepStr
       rw [ite_eq_right (by decide), ite_eq_left (by decide)]
+      exact settle_of_ps _ (by simp)
   · rw [← utf8_eq_utf8EncodeChar] at hn ⊢
     obtain ⟨k, a, he⟩ := feed_utf8_take hg hu c n h0 hn
     exact ⟨v.pstate, k, a, he⟩

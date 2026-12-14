@@ -193,26 +193,34 @@ private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g 
             u.getRow y' := by
   rw [feed_append, cup_feed_eq (y + 1) 1 (by omega) (by omega) hcap (by omega) hu.ground hu.u8need,
     show y + 1 - 1 = y from by omega, show 1 - 1 = 0 from rfl]
-  have hmove : u.moveTo 0 y = { u with cursor := { x := 0, y := y, pending := false } } := by
+  have hmove :
+    { u.moveTo 0 y with last := none } =
+      { u with
+        cursor := { x := 0, y := y, pending := false }, last := none } := by
     have hx : min 0 (u.cols - 1) = 0 := Nat.zero_min _
     have hy' : min (0 + y) (u.rows - 1) = y := by
       rw [hu.rowsEq]; omega
     simp only [Vt.moveTo, hu.origin, Bool.false_eq_true, ↓reduceIte, hx, hy']
   rw [hmove, feed_append]
   have hsgr :
-    Vt.feed { u with cursor := { x := 0, y := y, pending := false } } (csiNum 0 0x6D) =
+    Vt.feed
+        { u with
+          cursor := { x := 0, y := y, pending := false }, last := none }
+        (csiNum 0 0x6D) =
       { u with
-        cursor := { x := 0, y := y, pending := false }, pen := {} } := by
+        cursor := { x := 0, y := y, pending := false }, pen := {}, last := none } := by
     rw [show csiNum 0 0x6D = sgrOf [0] from by simp [csiNum, sgrOf, joinSemi],
-      sgrOf_feed (v := { u with cursor := { x := 0, y := y, pending := false } }) [0] (by decide)
-        (by decide) (by decide) hu.ground hu.u8need,
+      sgrOf_feed (v :=
+        { u with
+          cursor := { x := 0, y := y, pending := false }, last := none })
+        [0] (by decide) (by decide) (by decide) hu.ground hu.u8need,
       show penAfter u.pen [0] = ({} : Pen) from by
         simp [penAfter, sgrParamsOf, Vt.applySgr.go, Vt.sgrAttr]]
   rw [hsgr]
   obtain ⟨w, hw⟩ :
     ∃ w : Vt,
       ({ u with
-            cursor := { x := 0, y := y, pending := false }, pen := {} } :
+            cursor := { x := 0, y := y, pending := false }, pen := {}, last := none } :
           Vt) =
         w :=
     ⟨_, rfl⟩

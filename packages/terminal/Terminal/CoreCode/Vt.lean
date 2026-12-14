@@ -60,6 +60,10 @@ private def isZeroWidth (c : Nat) : Bool :=
     c == 0x200D ||
     c == 0xFEFF
 
+/-- Is the codepoint one of the zero-width format characters, ZWSP, ZWNJ, ZWJ or BOM, which xterm
+ignores, so that after one REP has nothing to repeat, though linger attaches it as a mark? -/
+private def isFormatter (c : Nat) : Bool := c == 0x200B || c == 0x200C || c == 0x200D || c == 0xFEFF
+
 /-- Is the codepoint East Asian wide or an emoji, occupying two columns? -/
 private def isWide (c : Nat) : Bool :=
   (0x1100 ≤ c && c ≤ 0x115F) || -- Hangul Jamo leads
@@ -322,9 +326,9 @@ structure Cursor where
   pending : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
-/-- What DECSC saves and DECRC restores, as the VT510 and xterm do: the cursor, the pen and origin
-mode. Entering the alternate screen with mode 1049 saves the same three with the main screen,
-and leaving it restores them. -/
+/-- What DECSC saves and DECRC restores, as the VT510 and xterm do: the cursor, the pen, origin
+mode and the character sets. Entering the alternate screen with mode 1049 saves the same with the
+main screen, and leaving it restores them. -/
 structure Saved where
   /-- The saved cursor, including its wrap-pending flag. -/
   cur : Cursor := {}
@@ -332,6 +336,12 @@ structure Saved where
   pen : Pen := {}
   /-- Origin mode (DECOM) when saved. -/
   origin : Bool := false
+  /-- G0 was DEC Special Graphics when saved. -/
+  g0Line : Bool := false
+  /-- G1 was DEC Special Graphics when saved. -/
+  g1Line : Bool := false
+  /-- Shift Out had selected G1 when saved. -/
+  shiftOut : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
 /-- The emulator state. **The representation is sealed**: every field is
@@ -443,6 +453,7 @@ structure VtRec where
   private u8need : Nat := 0 -- UTF-8 continuation bytes still expected (≤ 3)
   private u8acc : Nat := 0 -- accumulated codepoint bits
   private bell : Bool := false -- sticky until the runtime clears it (activity signal)
+  private last : Option Char := none -- the character REP repeats, xterm's lastchar
 
 /-- The emulator state, as the headline theorems name it: a definition, because `Challenge.lean`
 declares the type as a hole the program fills, over the sealed record `VtRec`. -/
@@ -493,6 +504,10 @@ def Vt.inAlt (v : Vt) : Bool := v.altGrid.isSome
 
 /-- The most recent application window title, as received through OSC 0 or 2. -/
 def Vt.windowTitle (v : Vt) : String := v.title
+
+/-- The character REP (`CSI Ps b`) repeats, as xterm keeps it: the last one printed, until a byte
+that prints nothing leaves the parser between sequences and characters. -/
+def Vt.repeats (v : Vt) : Option Char := v.last
 
 /-- Injected terminal output is safe only between complete control sequences and
 UTF-8 characters. Ground parser state alone does not imply the latter. -/
@@ -677,20 +692,20 @@ junk records are refused) in `packages/terminal/Terminal/Proofs/Vt/`. -/
 private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) (pen : Pen)
     (modes : Modes) (top bot : Nat) (tabs : Array Bool) (sb : Ring)
     (altGrid : Option (Array Row × Saved)) (saved : Saved) (title : String)
-    (g0Line g1Line shiftOut bell : Bool) : Option Vt :=
+    (g0Line g1Line shiftOut bell : Bool) (last : Option Char) : Option Vt :=
   if
       Vt.decodedOk cols rows cursor modes.origin top bot sb altGrid saved &&
         Vt.decodedRenderable cols rows grid tabs altGrid then
     some
       { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
-        g1Line, shiftOut, bell, pstate := .ground, u8need := 0, u8acc := 0 }
+        g1Line, shiftOut, bell, last, pstate := .ground, u8need := 0, u8acc := 0 }
   else none
 
 /-- `v` is a state the decoder's door admits: `Vt.ofDecoded` of its own record returns it.
 Every state the door returns is one (`Vt.decodable_of_ofDecoded`). -/
 def Vt.Decodable (v : Vt) : Prop :=
   Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid v.saved
-      v.title v.g0Line v.g1Line v.shiftOut v.bell =
+      v.title v.g0Line v.g1Line v.shiftOut v.bell v.last =
     some v
 
 /-! ## Grid primitives (all total) -/
@@ -745,9 +760,9 @@ private def Vt.scrollDown (v : Vt) : Vt := v.scrollDownIn v.top v.bot
 /-! ## Input-controlled repeats -/
 
 /-- Apply `f` `count` times, but at most `cap` times (`repeatAtMost_eq_repeat`). A CSI
-count is input and reaches 65535, so every caller passes as `cap` the screen
-measurement past which further repeats leave the screen as it is, and the screen's
-dimensions are clamped to [1, 1000]. -/
+count is input and reaches 65535, so every caller passes as `cap` a screen measurement, the one
+past which further repeats leave the screen as it is, or for REP a screenful, where linger stops
+and xterm does not, and the screen's dimensions are clamped to [1, 1000]. -/
 def Vt.repeatAtMost (v : Vt) (cap count : Nat) (f : Vt → Vt) : Vt :=
   (List.range (min count cap)).foldl (fun w _ => f w) v
 
@@ -825,50 +840,29 @@ private def Vt.backTab (v : Vt) : Vt :=
 
 /-! ## Saving and restoring the cursor -/
 
-/-- What DECSC saves of the state: the cursor with its wrap-pending flag, the pen and origin
-mode. -/
+/-- What DECSC saves of the state: the cursor with its wrap-pending flag, the pen, origin mode and
+the character sets. -/
 private def Vt.cursorSaved (v : Vt) : Saved :=
-  { cur := v.cursor, pen := v.pen, origin := v.modes.origin }
+  { cur := v.cursor, pen := v.pen, origin := v.modes.origin, g0Line := v.g0Line, g1Line := v.g1Line,
+    shiftOut := v.shiftOut }
 
-/-- DECSC (`ESC 7`, `CSI s`, mode 1048 set): save the cursor, the pen and origin mode. -/
+/-- DECSC (`ESC 7`, `CSI s`, mode 1048 set): save the cursor, the pen, origin mode and the
+character sets. -/
 private def Vt.saveCursor (v : Vt) : Vt := { v with saved := v.cursorSaved }
 
-/-- Restore a saved cursor, pen and origin mode. With origin mode on the cursor cannot leave
-the scroll region (DECOM), so a row saved outside the current region is clamped into it; the
-column and the wrap-pending flag are kept. -/
+/-- Restore a saved cursor, pen, origin mode and character sets. With origin mode on the cursor
+cannot leave the scroll region (DECOM), so a row saved outside the current region is clamped into
+it; the column and the wrap-pending flag are kept. -/
 private def Vt.restoreFrom (v : Vt) (s : Saved) : Vt :=
   { v with
     cursor := if s.origin then { s.cur with y := min (max s.cur.y v.top) v.bot } else s.cur,
-    pen := s.pen, modes := { v.modes with origin := s.origin } }
+    pen := s.pen, modes := { v.modes with origin := s.origin }, g0Line := s.g0Line,
+    g1Line := s.g1Line, shiftOut := s.shiftOut }
 
 /-- DECRC (`ESC 8`, `CSI u`, mode 1048 reset): restore what DECSC saved. -/
 private def Vt.restoreCursor (v : Vt) : Vt := v.restoreFrom v.saved
 
 /-! ## Printing -/
-
-/-- DEC special graphics for box drawing (ESC ( 0). -/
-private def decLine (c : Char) : Char :=
-  match c with
-  | 'j' => '┘'
-  | 'k' => '┐'
-  | 'l' => '┌'
-  | 'm' => '└'
-  | 'n' => '┼'
-  | 'q' => '─'
-  | 't' => '├'
-  | 'u' => '┤'
-  | 'v' => '┴'
-  | 'w' => '┬'
-  | 'x' => '│'
-  | 'a' => '▒'
-  | '`' => '◆'
-  | '~' => '·'
-  | 'f' => '°'
-  | 'g' => '±'
-  | 'o' => '⎺'
-  | 's' => '⎽'
-  | '0' => '█'
-  | _ => c
 
 /-- Wrap-pending resolution: if a previous print left us hanging at the
 right margin, a new printable wraps to the next line first (DECAWM). -/
@@ -935,12 +929,13 @@ private def Vt.printAdvance (v : Vt) (w : Nat) : Vt :=
         { v.cursor with
           x := nx, pending := false } }
 
-/-- The codepoint a print actually stores: charset translation, then control
-neutralization. A named stage so a proof never has to peel these two `if`s out
-of `print`'s width scrutinee — `split` picks the first splittable term it
-finds, which would otherwise be the charset test rather than the width test. -/
+/-- The codepoint a print actually stores: charset translation, DEC Special Graphics as xterm's
+`charsets.dat` draws it (`Ref.decGraphic`), then control neutralization. A named stage so a proof
+never has to peel these two `if`s out of `print`'s width scrutinee — `split` picks the first
+splittable term it finds, which would otherwise be the charset test rather than the width test. -/
 private def Vt.printChar (v : Vt) (ch : Char) : Char :=
-  printableChar (if (v.shiftOut && v.g1Line) || (!v.shiftOut && v.g0Line) then decLine ch else ch)
+  printableChar
+    (if (v.shiftOut && v.g1Line) || (!v.shiftOut && v.g0Line) then Ref.decGraphic ch else ch)
 
 /-- A combining mark attaches to the cell before the cursor — and to a wide
 glyph's **base**, never to its shadow.
@@ -964,12 +959,18 @@ private def Vt.printMark (v : Vt) (ch : Char) : Vt :=
   else (v.putCell cx v.cursor.y { cell with marks := cell.marks ++ [ch] }).mendRow cx v.cursor.y
 
 /-- Place one printable character at the cursor, handling wrap-pending,
-wide characters, insert mode, and combining marks. -/
+wide characters, insert mode, and combining marks. A character that takes a cell is then the one
+REP repeats, as it came, before its character set draws it, as xterm keeps it; a mark leaves the
+one before it, and a format character xterm ignores leaves none (`isFormatter`). -/
 private def Vt.print (v : Vt) (ch : Char) : Vt :=
-  let ch := v.printChar ch
-  let w := charWidth ch
-  if w == 0 then v.printMark ch
-  else ((((v.printWrap).printWideWrap w).printShift w).printPut ch w).printAdvance w
+  let c := v.printChar ch
+  let w := charWidth c
+  if w == 0 then
+    let v := v.printMark c
+    if isFormatter c.toNat then { v with last := none } else v
+  else
+    { ((((v.printWrap).printWideWrap w).printShift w).printPut c w).printAdvance w with
+      last := some (printableChar ch) }
 
 /-! ## Erase / insert / delete -/
 
@@ -1050,7 +1051,8 @@ private def Vt.eraseChars (v : Vt) (n : Nat) : Vt :=
 /-- A 256-colour palette index, saturating at 255. -/
 private def color256 (n : Nat) : Color := .idx (UInt8.ofNat (min n 255))
 
-/-- One single-number SGR code: a reset, an attribute or a 16-colour index; others are no-ops. -/
+/-- One single-number SGR code: a reset, an attribute or a 16-colour index; others are no-ops.
+SGR 21 underlines doubly and 22 ends bold and faint, as ECMA-48 says. -/
 private def Vt.sgrAttr (p : Pen) (n : Nat) : Pen :=
   if n == 0 then {}
   else
@@ -1066,45 +1068,76 @@ private def Vt.sgrAttr (p : Pen) (n : Nat) : Pen :=
             else
               if n == 7 then { p with reverse := true }
               else
-                if n == 9 then { p with strike := true }
+                if n == 8 then { p with conceal := true }
                 else
-                  if n == 21 || n == 22 then
-                    { p with
-                      bold := false, dim := false }
+                  if n == 9 then { p with strike := true }
                   else
-                    if n == 23 then { p with italic := false }
+                    if n == 21 then { p with doubleUnderline := true }
                     else
-                      if n == 24 then { p with underline := false }
+                      if n == 22 then
+                        { p with
+                          bold := false, dim := false }
                       else
-                        if n == 25 then { p with blink := false }
+                        if n == 23 then { p with italic := false }
                         else
-                          if n == 27 then { p with reverse := false }
+                          if n == 24 then
+                            { p with
+                              underline := false, doubleUnderline := false }
                           else
-                            if n == 29 then { p with strike := false }
+                            if n == 25 then { p with blink := false }
                             else
-                              if 30 ≤ n && n ≤ 37 then { p with fg := .idx (UInt8.ofNat (n - 30)) }
+                              if n == 27 then { p with reverse := false }
                               else
-                                if n == 39 then { p with fg := .default }
+                                if n == 28 then { p with conceal := false }
                                 else
-                                  if 40 ≤ n && n ≤ 47 then
-                                    { p with bg := .idx (UInt8.ofNat (n - 40)) }
+                                  if n == 29 then { p with strike := false }
                                   else
-                                    if n == 49 then { p with bg := .default }
+                                    if 30 ≤ n && n ≤ 37 then
+                                      { p with fg := .idx (UInt8.ofNat (n - 30)) }
                                     else
-                                      if 90 ≤ n && n ≤ 97 then
-                                        { p with fg := .idx (UInt8.ofNat (n - 90 + 8)) }
+                                      if n == 39 then { p with fg := .default }
                                       else
-                                        if 100 ≤ n && n ≤ 107 then
-                                          { p with bg := .idx (UInt8.ofNat (n - 100 + 8)) }
-                                        else p
+                                        if 40 ≤ n && n ≤ 47 then
+                                          { p with bg := .idx (UInt8.ofNat (n - 40)) }
+                                        else
+                                          if n == 49 then { p with bg := .default }
+                                          else
+                                            if 90 ≤ n && n ≤ 97 then
+                                              { p with fg := .idx (UInt8.ofNat (n - 90 + 8)) }
+                                            else
+                                              if 100 ≤ n && n ≤ 107 then
+                                                { p with bg := .idx (UInt8.ofNat (n - 100 + 8)) }
+                                              else p
+
+/-- A code given a sub-parameter `k`: `4:k`, kitty's underline style, none for 0, double for 2
+and single for 1 and 3 to 5, since linger draws no curled, dotted or dashed underline; any other
+code given one has no effect. -/
+private def Vt.sgrSub (p : Pen) (n k : Nat) : Pen :=
+  if n == 4 then
+    if k == 0 then
+      { p with
+        underline := false, doubleUnderline := false }
+    else
+      if k == 2 then
+        { p with
+          underline := false, doubleUnderline := true }
+      else
+        if k ≤ 5 then
+          { p with
+            underline := true, doubleUnderline := false }
+        else p
+  else p
 
 /-- Apply an SGR parameter list; an empty one resets. `38`/`48` take `5;n` or `2;r;g;b`, either
-separator, or `2:id:r:g:b` with the colour-space id ignored; other codes go to `sgrAttr`. -/
+separator, or `2:id:r:g:b` with the colour-space id ignored; a code with sub-parameters goes to
+`sgrSub` with the first, and the rest are skipped, so that no sub-parameter reads as a code of its
+own; other codes go to `sgrAttr`. -/
 private def Vt.applySgr (v : Vt) (params : List (Nat × Bool)) : Vt :=
   -- (value, isSubParam)
   let rec go (p : Pen) : List (Nat × Bool) → Pen
     | [] => p
-    | (n, _) :: rest =>
+    | (_, true) :: rest => go p rest
+    | (n, false) :: rest =>
       -- extended color: consume its argument chain
       if n == 38 || n == 48 then
         let isFg := n == 38
@@ -1121,14 +1154,19 @@ private def Vt.applySgr (v : Vt) (params : List (Nat × Bool)) : Vt :=
           go (if isFg then { p with fg := c } else { p with bg := c }) r
         | (2, _) :: r => go p r
         | _ => p
-      else go (Vt.sgrAttr p n) rest
+      else
+        go
+          (match rest with
+          | (k, true) :: _ => Vt.sgrSub p n k
+          | _ => Vt.sgrAttr p n)
+          rest
   let ps := if params.isEmpty then [(0, false)] else params
   { v with pen := go v.pen ps }
 
 /-! ## Alt screen -/
 
-/-- Switch to the alternate screen: stash the main grid with the cursor, pen and origin mode,
-and with `saveCursor` (mode 1049) save those three as DECSC does. -/
+/-- Switch to the alternate screen: stash the main grid with the cursor, pen, origin mode and
+character sets, and with `saveCursor` (mode 1049) save those as DECSC does. -/
 private def Vt.enterAlt (v : Vt) (saveCursor : Bool) : Vt :=
   if v.altGrid.isSome then v -- already there
   else
@@ -1138,8 +1176,8 @@ private def Vt.enterAlt (v : Vt) (saveCursor : Bool) : Vt :=
       cursor := {}, saved, top := 0, bot := v.rows - 1 }
 
 /-- Switch back to the main screen, with the whole screen as the region, and with
-`restoreCursor` (mode 1049) restore the stashed cursor, pen and origin mode. The whole screen
-holds every cursor, so none is clamped. -/
+`restoreCursor` (mode 1049) restore the stashed cursor, pen, origin mode and character sets. The
+whole screen holds every cursor, so none is clamped. -/
 private def Vt.leaveAlt (v : Vt) (restoreCursor : Bool) : Vt :=
   match v.altGrid with
   | none => v
@@ -1148,7 +1186,9 @@ private def Vt.leaveAlt (v : Vt) (restoreCursor : Bool) : Vt :=
       altGrid := none, grid := g, cursor := if restoreCursor then s.cur else v.cursor,
       pen := if restoreCursor then s.pen else v.pen,
       modes := if restoreCursor then { v.modes with origin := s.origin } else v.modes, top := 0,
-      bot := v.rows - 1 }
+      bot := v.rows - 1, g0Line := if restoreCursor then s.g0Line else v.g0Line,
+      g1Line := if restoreCursor then s.g1Line else v.g1Line,
+      shiftOut := if restoreCursor then s.shiftOut else v.shiftOut }
 
 /-! ## Resize (truncate/pad; no reflow — see header) -/
 
@@ -1253,7 +1293,8 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     let a1 := s.arg 0 1 -- first arg, default 1
     -- Repeat counts stop where the screen stops changing (`repeatAtMost`): CHT/CBT reach
     -- a margin within `cols` moves and SU/SD blank the region within its height. Like
-    -- tmux, SU therefore pushes at most one region of history.
+    -- tmux, SU therefore pushes at most one region of history. REP stops at a screenful,
+    -- where xterm goes on, and SCOSC and SCORC act only without a parameter, as xterm's.
     match final with
     | 0x40 => v.insertChars a1 -- @ ICH
     | 0x41 => v.moveRel 0 (-(Int.ofNat a1)) -- A CUU
@@ -1277,6 +1318,10 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     | 0x5A => v.repeatAtMost v.cols a1 Vt.backTab -- Z CBT
     | 0x60 => v.setCol (a1 - 1) -- ` HPA
     | 0x61 => v.moveRel (Int.ofNat a1) 0 -- a HPR
+    | 0x62 => -- b REP: the character before, at most a screenful of times
+      match v.last with
+      | some c => v.repeatAtMost (v.cols * v.rows) a1 (·.print c)
+      | none => v
     | 0x64 => v.moveTo v.cursor.x (a1 - 1) -- d VPA, relative to DECOM's origin
     | 0x65 => v.moveRel 0 (Int.ofNat a1) -- e VPR
     | 0x66 => v.moveTo (s.arg 1 1 - 1) (a1 - 1) -- f HVP
@@ -1297,8 +1342,8 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
             top := t, bot := b }
           0 0
       else v
-    | 0x73 => v.saveCursor -- s DECSC (ANSI)
-    | 0x75 => v.restoreCursor -- u DECRC (ANSI)
+    | 0x73 => if s.params.isEmpty then v.saveCursor else v -- s SCOSC, with no parameter
+    | 0x75 => if s.params.isEmpty then v.restoreCursor else v -- u SCORC, with no parameter
     | _ => v -- DA/DSR/CPR/… : queries we don't act on
 
 /-! ## Byte-at-a-time parser -/
@@ -1313,6 +1358,17 @@ private def csiPush (s : CsiState) (sub : Bool) : CsiState :=
     { s with
       params := s.params.push (min s.cur 65535, s.curSub), cur := 0, curSub := sub,
       haveCur := false }
+
+/-- The collector as a final byte closes it: its digits, or a trailing omitted parameter, closed
+as `csiFinish` closes them. -/
+private def CsiState.close (s : CsiState) : CsiState :=
+  if s.haveCur then
+    (if s.params.size ≥ 16 then { s with ignore := true }
+    else { s with params := s.params.push (min s.cur 65535, s.curSub) })
+  else
+    match s.params.toList with
+    | [] => s
+    | _ :: _ => csiPush s false
 
 private def Vt.csiFinish (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
   -- A final byte closes digits or a trailing omitted parameter. With no digits
@@ -1413,9 +1469,15 @@ private def Vt.stepEsc (v : Vt) (b : UInt8) : Vt :=
       tabs := v.tabs.setIfInBounds v.cursor.x true, -- H HTS
       pstate := .ground }
   | 0x4D => { v.reverseIndex with pstate := .ground } -- M RI
-  | 0x63 => -- c RIS: resets the screen and its modes, and keeps the history
-    let fresh := Vt.init v.cols v.rows
-    { fresh with sb := v.sb }
+  | 0x63 => -- c RIS: resets the terminal and erases its history, as xterm's does; keeps the title
+    { Vt.init v.cols v.rows with
+      title := v.title, bell := v.bell }
+  | 0x6C => -- l HP memory lock: the rows above the cursor leave the region, as in xterm
+    { v with
+      top := if v.cursor.y < v.bot then v.cursor.y else v.top, pstate := .ground }
+  | 0x6D =>
+    { v with
+      top := 0, pstate := .ground } -- m HP memory unlock
   | 0x3D =>
     { v with
       modes := { v.modes with appKeypad := true }, pstate := .ground }
@@ -1469,11 +1531,34 @@ which no sequence with an effect has. -/
 private def CsiState.withInter (s : CsiState) (b : UInt8) : CsiState :=
   { s with inter := if s.inter == 0 then b else 0xFF }
 
-/-- A sequence with an intermediate byte ends with `final`, back in ground: DECSCUSR sets the
-cursor's shape (`CsiState.shape`), and no other such sequence has an effect. -/
-private def Vt.csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
+/-- DECSTR, the soft reset (`CSI ! p`), as DEC STD 070 resets the terminal: the cursor shown,
+insert, origin, cursor-key and keypad modes off and the cursor's shape the default, the pen SGR
+0's, the whole screen the region, the saved cursor DEC's home with nothing saved, and the
+character sets ASCII, G0 shifted in; autowrap on, as the terminfo entry linger advertises declares
+(`am`) and resets it (`rs2`, DECSTR with no DECAWM); the cursor and the screen as they are. -/
+private def Vt.softReset (v : Vt) : Vt :=
   { v with
-    pstate := .ground, modes := { v.modes with cursorShape := s.shape final v.modes.cursorShape } }
+    modes :=
+      { v.modes with
+        cursorVisible := true, insert := false, origin := false, appCursor := false,
+        appKeypad := false, cursorShape := 0, wrap := true },
+    pen := {}, top := 0, bot := v.rows - 1, saved := {}, g0Line := false, g1Line := false,
+    shiftOut := false }
+
+/-- Whether a sequence with an intermediate byte that ends with `final` is DECSTR, `CSI ! p`, with
+no private marker. -/
+private def CsiState.softResets (s : CsiState) (final : UInt8) : Bool :=
+  final == 0x70 && s.inter == 0x21 && s.priv == 0 && !s.ignore
+
+/-- A sequence with an intermediate byte ends with `final`, back in ground: DECSCUSR sets the
+cursor's shape (`CsiState.shape`), DECSTR resets the terminal softly (`Vt.softReset`), and no
+other such sequence has an effect. -/
+private def Vt.csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
+  let w : Vt :=
+    { v with
+      pstate := .ground,
+      modes := { v.modes with cursorShape := s.shape final v.modes.cursorShape } }
+  if s.softResets final then w.softReset else w
 
 /-- Inside CSI. -/
 private def Vt.stepCsi (v : Vt) (s : CsiState) (b : UInt8) : Vt :=
@@ -1526,16 +1611,28 @@ private def Vt.abortUtf8 (v : Vt) (b : UInt8) : Vt :=
       u8need := 0, u8acc := 0 }
   else v
 
+/-- Whether byte `b` prints from `v`: printable ASCII, or the last byte of a UTF-8 character, in
+ground. -/
+private def Vt.prints (v : Vt) (b : UInt8) : Bool :=
+  ((0x20 ≤ b && b < 0x7F) || (0x80 ≤ b && b < 0xC0 && v.u8need == 1)) && v.pstate == .ground
+
+/-- REP's character after a step to `w`: a byte that printed nothing and left the parser between
+sequences and characters, a control, DEL, an orphan UTF-8 byte or a sequence's last, REP's own
+among them, leaves it none, as in xterm; any other keeps what the step left. -/
+private abbrev Vt.settle (prints : Bool) (w : Vt) : Vt :=
+  { w with last := if w.pstate == .ground && w.u8need == 0 && !prints then none else w.last }
+
 /-- The single-byte step, the emulator's one transition: `feed` folds it. -/
 def Vt.step (v : Vt) (b : UInt8) : Vt :=
   let v := v.abortUtf8 b
-  match v.pstate with
-  | .ground => v.stepGround b
-  | .esc => v.stepEsc b
-  | .escInter i => v.stepEscInter i b
-  | .csi s => v.stepCsi s b
-  | .osc acc esc => v.stepOsc acc esc b
-  | .str esc => v.stepStr esc b
+  Vt.settle (v.prints b)
+    (match v.pstate with
+    | .ground => v.stepGround b
+    | .esc => v.stepEsc b
+    | .escInter i => v.stepEscInter i b
+    | .csi s => v.stepCsi s b
+    | .osc acc esc => v.stepOsc acc esc b
+    | .str esc => v.stepStr esc b)
 
 /-- Feed a chunk. Re-chunking invariance holds definitionally: `List.foldl_append`. -/
 def Vt.feed (v : Vt) (bytes : List UInt8) : Vt := bytes.foldl Vt.step v

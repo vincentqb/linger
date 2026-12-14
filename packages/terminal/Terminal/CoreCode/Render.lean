@@ -132,7 +132,9 @@ private def penAttrCodes (p : Pen) : List Nat :=
       (if p.underline then [4] else []) ++
       (if p.blink then [5] else []) ++
       (if p.reverse then [7] else []) ++
-      (if p.strike then [9] else []))
+      (if p.strike then [9] else []) ++
+      (if p.conceal then [8] else []) ++
+      (if p.doubleUnderline then [21] else []))
 
 /-- `<n1>;<n2>;…` — parameters joined by `;`, with no leading separator (a
 leading `;` would mean an empty first parameter, which SGR reads as a
@@ -158,13 +160,13 @@ then background.
 
 **Why three and not one.** The parser honours at most 16 parameters and
 sets `ignore` on the 17th, dropping the whole sequence. A single combined
-SGR for a pen with all seven attributes and truecolour foreground *and*
-background carries 18 (`0` + 7 + 5 + 5), so such a pen replayed as one
+SGR for a pen with all nine attributes and truecolour foreground *and*
+background carries 20 (`0` + 9 + 5 + 5), so such a pen replayed as one
 sequence comes back **entirely default** — every attribute and both
 colours lost. That pen is reachable: an application sets attributes and
 colours in separate SGRs, and nothing merges them.
 
-Split this way each sequence carries at most 8, and no colour triplet can
+Split this way each sequence carries at most 10, and no colour triplet can
 straddle a boundary. Found by proving the replay, not by testing (the
 18-parameter roundtrip example in `packages/terminal/Terminal/Tests/Render.lean` pins it). -/
 def penSgr (p : Pen) : Bytes :=
@@ -562,6 +564,22 @@ def parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) : Bytes :=
 /-- Origin mode off again, after a park that set it. -/
 def originOffAnsi (s : Saved) : Bytes := if s.origin then modeSet 6 false else []
 
+/-- **Save the character sets with a parked cursor**: `save`, `ESC 7` or `?1049h`, saves the
+character sets in use with the cursor, so a saved cursor whose sets are not ASCII, G0 shifted in,
+as the prologue left them, has its sets designated and shifted before `save` and ASCII, G0
+shifted in, again after it, for the rows painted next. After the park, whose margin cell is
+painted in ASCII. -/
+def charsetsAround (s : Saved) (save : Bytes) : Bytes :=
+  if s.g0Line || s.g1Line || s.shiftOut then
+    (if s.g0Line then escCharset 0x28 0x30 else []) ++
+      (if s.g1Line then escCharset 0x29 0x30 else []) ++
+      (if s.shiftOut then [0x0E] else []) ++
+      save ++
+      escCharset 0x28 0x42 ++
+      escCharset 0x29 0x42 ++
+      [0x0F]
+  else save
+
 /-- The history, then the two screens: in alt, paint main, park the stashed
 cursor/pen, switch, then paint alt.
 
@@ -582,7 +600,8 @@ private def screensAnsi (v : Vt) : Bytes :=
     match v.altGrid with
     | none => gridAnsi v.grid
     | some (mainGrid, ms) =>
-      gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++ csiPriv 1049 0x68 ++ originOffAnsi ms ++
+      gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++ charsetsAround ms (csiPriv 1049 0x68) ++
+        originOffAnsi ms ++
         gridAnsi v.grid
 
 /-- Scroll region, when it is not the whole screen. -/
@@ -611,10 +630,10 @@ def tabsAnsi (v : Vt) : Bytes :=
     (((List.range v.cols).filter (fun i => v.tabs.getD i false)).flatMap
       (fun i => csiNum (i + 1) 0x47 ++ escSeq 0x48))
 
-/-- Replay the DECSC slot: park it and save it, cursor, wrap-pending flag, pen and origin mode,
-then leave origin mode off. -/
+/-- Replay the DECSC slot: park it and save it, cursor, wrap-pending flag, pen, origin mode and
+character sets, then leave origin mode off. -/
 def savedAnsi (v : Vt) : Bytes :=
-  parkAnsi v.cols v.grid v.saved ++ escSeq 0x37 ++ originOffAnsi v.saved
+  parkAnsi v.cols v.grid v.saved ++ charsetsAround v.saved (escSeq 0x37) ++ originOffAnsi v.saved
 
 /-- Charset designations and the shift state. -/
 def charsetAnsi (v : Vt) : Bytes :=
