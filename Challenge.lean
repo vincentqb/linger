@@ -2715,6 +2715,36 @@ theorem subscriptions_exact_rejects_latestless :
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
   sorry
 
+theorem updates_in_turn : App.Serve.UpdatesInTurn App.Serve.impl := by sorry
+
+@[kills updates_in_turn]
+theorem updates_in_turn_rejects_unqueued :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.unqueued App.Serve.impl) := by sorry
+
+@[kills updates_in_turn]
+theorem updates_in_turn_rejects_favouring :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.favouring (.integer 3) App.Serve.impl) := by sorry
+
+@[kills updates_in_turn]
+theorem updates_in_turn_rejects_table_first :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.tableFirst App.Serve.impl) := by sorry
+
+@[kills updates_in_turn]
+theorem updates_in_turn_rejects_newest_first :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.newestFirst App.Serve.impl) := by sorry
+
+@[kills updates_in_turn]
+theorem updates_in_turn_rejects_repeated :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.repeated App.Serve.impl) := by sorry
+
+@[kills updates_in_turn]
+theorem updates_in_turn_rejects_always_table :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.alwaysTable App.Serve.impl) := by sorry
+
+@[kills updates_in_turn]
+theorem updates_in_turn_rejects_ghost :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.ghost (.integer 0) App.Serve.impl) := by sorry
+
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
     Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed

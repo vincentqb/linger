@@ -168,7 +168,8 @@ theorem streamed_spec (s : State) (id : Id) (readOnly : Bool) (link : Link)
       simp only [streamed, whole, ends, Bool.false_eq_true, ↓reduceIte, dropWatch_watching]
       exact ⟨by simp, _, rfl, Output.update_carries id _ _, Output.update_closed id _ _⟩
     · rename_i going
-      simp only [streamed, whole, going, Bool.false_eq_true, ↓reduceIte, setWatch_watching]
+      simp only [streamed, whole, going, Bool.false_eq_true, ↓reduceIte, queueTurn_watching,
+        setWatch_watching]
       obtain ⟨w, holds⟩ := Option.isSome_iff_exists.mp held
       simp [holds]
 

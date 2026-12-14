@@ -92,14 +92,15 @@ theorem reach_addsAt (extra : State → Event → List Effect) (evs : List Event
 theorem reach_historyShown :
     reach State.init step (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .history (Log.append historyCap {} {}))] } :
+         watches := [(.integer 2, .history (Log.append historyCap {} {}))],
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}] =
         (cleanHandshake ++ [historyLine]) ++ [.watched (.integer 2) blankScreen {}]
       from rfl,
     reach_append, reach_history]
-  simp [reach, step, watched, State.phase, State.watching, State.setWatch]
+  simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
 /-- `sessions/subscribe`, as the request 3. -/
 def subscribeThree : Event :=

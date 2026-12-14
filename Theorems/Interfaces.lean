@@ -31,6 +31,7 @@ import all Linger.App.Proofs.Subscriptions.Controls
 import all Linger.App.Proofs.Subscriptions.Peer
 import all Linger.App.Proofs.Subscriptions.Frame
 import all Linger.App.Proofs.Subscriptions.Count
+import all Linger.App.Proofs.Turns
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
@@ -680,8 +681,8 @@ theorem one_request_rejects_asks_none :
     (App.Serve.ready_request
           ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
             App.Serve.StateRec)
-          List.nodup_nil App.Serve.protocolVersion _ (.integer 2) _ _ (.list { names? := none }) req
-          bytes rfl asked read rfl parsed).1
+          ⟨List.nodup_nil, Nat.zero_le _⟩ App.Serve.protocolVersion _ (.integer 2) _ _
+          (.list { names? := none }) req bytes rfl asked read rfl parsed).1
       rfl
   have k := h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.Machine.asksNone, App.Serve.impl] at k
@@ -756,8 +757,8 @@ theorem one_request_rejects_watches_none :
     (App.Serve.ready_request
           ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
             App.Serve.StateRec)
-          List.nodup_nil App.Serve.protocolVersion _ (.integer 2) _ _ (.history { name := "a" }) req
-          bytes rfl asked read rfl parsed).2
+          ⟨List.nodup_nil, Nat.zero_le _⟩ App.Serve.protocolVersion _ (.integer 2) _ _
+          (.history { name := "a" }) req bytes rfl asked read rfl parsed).2
       rfl unopened unwatched room
   have k := h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.Machine.watchesNone, App.Serve.impl] at k
@@ -1368,7 +1369,8 @@ theorem serve_is_jsonrpc_rejects_misasked :
   have fenced :=
     ((App.Serve.controls_reach_spec
               ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
-                 watches := [(.integer 2, .stream false {} [] (.near {}))] } :
+                 watches := [(.integer 2, .stream false {} [] (.near {}))],
+                 queue := [.watch (.integer 2)] } :
                 App.Serve.StateRec)
               App.Serve.protocolVersion rfl (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
               ⟨"", none⟩ ⟨none, "", none⟩).2.1
@@ -1400,7 +1402,8 @@ theorem serve_is_jsonrpc_rejects_types_always :
     .relay (.integer 2) none [.input []] ∈
       (App.Serve.typesAlways App.Serve.step
           ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
-             watches := [(.integer 2, .stream true {} [] (.near {}))] } :
+             watches := [(.integer 2, .stream true {} [] (.near {}))],
+             queue := [.watch (.integer 2)] } :
             App.Serve.StateRec)
           (App.Serve.typing (.integer 3) (.integer 2) "")).2 := by
     simp only [App.Serve.typing, App.Serve.typesAlways, asked]
@@ -3362,6 +3365,36 @@ theorem subscriptions_exact_rejects_latestless :
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
   intro h
   exact App.Serve.SubscriptionsExact.rejects_latestless h
+
+theorem updates_in_turn : App.Serve.UpdatesInTurn App.Serve.impl := App.Serve.updates_in_turn_holds
+
+theorem updates_in_turn_rejects_unqueued :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.unqueued App.Serve.impl) :=
+  App.Serve.UpdatesInTurn.rejects_unqueued
+
+theorem updates_in_turn_rejects_favouring :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.favouring (.integer 3) App.Serve.impl) :=
+  App.Serve.UpdatesInTurn.rejects_favouring
+
+theorem updates_in_turn_rejects_table_first :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.tableFirst App.Serve.impl) :=
+  App.Serve.UpdatesInTurn.rejects_tableFirst
+
+theorem updates_in_turn_rejects_newest_first :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.newestFirst App.Serve.impl) :=
+  App.Serve.UpdatesInTurn.rejects_newestFirst
+
+theorem updates_in_turn_rejects_repeated :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.repeated App.Serve.impl) :=
+  App.Serve.UpdatesInTurn.rejects_repeated
+
+theorem updates_in_turn_rejects_always_table :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.alwaysTable App.Serve.impl) :=
+  App.Serve.UpdatesInTurn.rejects_alwaysTable
+
+theorem updates_in_turn_rejects_ghost :
+    ¬App.Serve.UpdatesInTurn (App.Serve.Machine.ghost (.integer 0) App.Serve.impl) :=
+  App.Serve.UpdatesInTurn.rejects_ghost
 
 private theorem init_quiet : (Vt.Vt.init 1 1).quiesce = Vt.Vt.init 1 1 := Vt.quiesce_of_quiet rfl
 

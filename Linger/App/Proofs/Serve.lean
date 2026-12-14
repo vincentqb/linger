@@ -527,12 +527,12 @@ theorem clientName_leanvim : ClientName "leanvim" := (cleanName_iff _).mp (by de
 theorem setWatch_eq (s : State) (id : Id) (w : Watch Session.Wire.Decoder) :
     ∃ ws, s.setWatch id w = { s with watches := ws } := ⟨_, rfl⟩
 
-/-- A watch dropped, with its mark, leaves the rest of a connection as it was. -/
+/-- A watch dropped, with its turn, leaves the rest of a connection as it was. -/
 theorem dropWatch_eq (s : State) (id : Id) :
-    ∃ ws ls,
+    ∃ ws qs,
       s.dropWatch id =
         { s with
-          watches := ws, looked := ls } := ⟨_, _, rfl⟩
+          watches := ws, queue := qs } := ⟨_, _, rfl⟩
 
 /-- Looking up a key among pairs, one of which is set to a value under its key. -/
 theorem lookup_set {β : Type} (id : Id) (w : β) :
@@ -597,14 +597,15 @@ theorem dropWatch_watching (s : State) (id : Id) (key : Id) :
     (s.dropWatch id).watching key = if key = id then none else s.watching key :=
   lookup_drop id s.watches key
 
-/-- What a connection holds once a table's look is marked: what it held. -/
+/-- What a connection holds once a turn is queued: what it held. -/
 @[simp]
-theorem look_watching (s : State) (id key : Id) : (s.look id).watching key = s.watching key := rfl
+theorem queueTurn_watching (s : State) (t : Turn) (key : Id) :
+    (s.queueTurn t).watching key = s.watching key := rfl
 
-/-- What a connection holds once a table's look is no longer marked: what it held. -/
+/-- What a connection holds once a turn is taken: what it held. -/
 @[simp]
-theorem unlook_watching (s : State) (id key : Id) : (s.unlook id).watching key = s.watching key :=
-  rfl
+theorem dropTurn_watching (s : State) (t : Turn) (key : Id) :
+    (s.dropTurn t).watching key = s.watching key := rfl
 
 /-- Looking up a key among pairs, one more appended. -/
 theorem lookup_append_one {β : Type} (id : Id) (w : β) :
@@ -625,54 +626,52 @@ theorem lookup_append_one {β : Type} (id : Id) (w : β) :
       simp only [List.cons_append, List.lookup_cons, other]
       exact ih
 
-/-- A watch's look sets the watch it finds and nothing else. -/
+/-- A watch's look sets the watch it finds and queues its turn, and nothing else. -/
 theorem watched_eq (s : State) (id : Id) (screen : Screen) (left : Log Line) :
-    ∃ ws, (watched s id screen left).1 = { s with watches := ws } := by
+    ∃ ws qs,
+      (watched s id screen left).1 =
+        { s with
+          watches := ws, queue := qs } := by
   unfold watched
   split
-  all_goals
-    first
-    | exact setWatch_eq _ _ _
-    | exact ⟨s.watches, rfl⟩
+  all_goals exact ⟨_, _, rfl⟩
 
-/-- A free writer's update of a watch sets the watch it finds and the tables marked as having taken
-a look, and nothing else. -/
+/-- A free writer's update of a watch sets the watch it finds and takes its turn, and nothing
+else. -/
 theorem flushed_eq (s : State) (id : Id) :
-    ∃ ws ls,
+    ∃ ws qs,
       (flushed s id).1 =
         { s with
-          watches := ws, looked := ls } := by
+          watches := ws, queue := qs } := by
   unfold flushed
   split
   all_goals
     first
-    | exact ⟨_, s.looked, rfl⟩
-    | ( split
-        · exact ⟨s.watches, _, rfl⟩
-        · exact ⟨_, _, rfl⟩)
+    | exact ⟨_, _, rfl⟩
+    | (split <;> exact ⟨_, _, rfl⟩)
 
-/-- A watch's end drops the watch it finds, with its mark, and nothing else. -/
+/-- A watch's end drops the watch it finds, with its turn, and nothing else. -/
 theorem unwatched_eq (s : State) (id : Id) (found : Api.Found) (said : Log String) :
-    ∃ ws ls,
+    ∃ ws qs,
       (unwatched s id found said).1 =
         { s with
-          watches := ws, looked := ls } := by
+          watches := ws, queue := qs } := by
   unfold unwatched
   split
   all_goals
     first
     | exact dropWatch_eq _ _
-    | exact ⟨s.watches, s.looked, rfl⟩
+    | exact ⟨s.watches, s.queue, rfl⟩
 
 /-- A watch's look holds a watch under an id exactly where the connection held one. -/
 theorem watched_watching (s : State) (id : Id) (screen : Screen) (left : Log Line) (key : Id) :
     ((watched s id screen left).1.watching key).isSome = (s.watching key).isSome := by
   unfold watched
   split
-  · rw [setWatch_watching]; split <;> simp
-  · rw [setWatch_watching]; split <;> simp
-  · rw [setWatch_watching]; split <;> simp
-  · rw [setWatch_watching]; split <;> simp
+  · rw [queueTurn_watching, setWatch_watching]; split <;> simp
+  · rw [queueTurn_watching, setWatch_watching]; split <;> simp
+  · rw [queueTurn_watching, setWatch_watching]; split <;> simp
+  · rw [queueTurn_watching, setWatch_watching]; split <;> simp
   · rfl
 
 /-- A free writer's update holds a watch under an id exactly where the connection held one. -/
@@ -680,12 +679,12 @@ theorem flushed_watching (s : State) (id : Id) (key : Id) :
     ((flushed s id).1.watching key).isSome = (s.watching key).isSome := by
   unfold flushed
   split
-  · rw [setWatch_watching]; split <;> simp
-  · rw [setWatch_watching]; split <;> simp
-  · rw [setWatch_watching]; split <;> simp
+  · rw [dropTurn_watching, setWatch_watching]; split <;> simp
+  · rw [dropTurn_watching, setWatch_watching]; split <;> simp
+  · rw [dropTurn_watching, setWatch_watching]; split <;> simp
   · split
     · rfl
-    · rw [unlook_watching, setWatch_watching]; split <;> simp
+    · rw [dropTurn_watching, setWatch_watching]; split <;> simp
   · rfl
 
 /-- A watch's end holds a watch under an id only where the connection held one. -/
@@ -701,37 +700,37 @@ theorem unwatched_watching (s : State) (id : Id) (found : Api.Found) (said : Log
         · simp at held
         · exact held)
 
-/-- A read of an attach's connection sets the attach, or drops it with its mark, and nothing
-else. -/
+/-- A read of an attach's connection sets the attach and queues its turn, or drops it with its
+turn, and nothing else. -/
 theorem streamed_eq (s : State) (id : Id) (readOnly : Bool) (link : Link)
     (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
-    ∃ ws ls,
+    ∃ ws qs,
       (streamed s id readOnly link dec pending bytes).1 =
         { s with
-          watches := ws, looked := ls } := by
+          watches := ws, queue := qs } := by
   simp only [streamed]
   split
   · exact dropWatch_eq _ _
   · split
     · exact dropWatch_eq _ _
-    · exact ⟨_, s.looked, rfl⟩
+    · exact ⟨_, _, rfl⟩
 
-/-- A read of an attach's connection, as a connection takes it, sets the attach, or drops it with
-its mark, and nothing else. -/
+/-- A read of an attach's connection, as a connection takes it, sets the attach and queues its
+turn, or drops it with its turn, and nothing else. -/
 theorem readAttach_eq (s : State) (id : Id) (bytes : List UInt8) :
-    ∃ ws ls,
+    ∃ ws qs,
       (readAttach s id bytes).1 =
         { s with
-          watches := ws, looked := ls } := by
+          watches := ws, queue := qs } := by
   unfold readAttach
   split
   · exact streamed_eq _ _ _ _ _ _ _
   · exact streamed_eq _ _ _ _ _ _ _
-  · exact ⟨_, s.looked, rfl⟩
+  · exact ⟨_, s.queue, rfl⟩
   · split
-    · exact ⟨_, s.looked, rfl⟩
-    · exact ⟨_, s.looked, rfl⟩
-  · exact ⟨s.watches, s.looked, rfl⟩
+    · exact ⟨_, s.queue, rfl⟩
+    · exact ⟨_, s.queue, rfl⟩
+  · exact ⟨s.watches, s.queue, rfl⟩
 
 /-- A read of an attach's connection holds a watch under an id only where the connection held
 one. -/
@@ -750,7 +749,7 @@ theorem streamed_watching (s : State) (id : Id) (readOnly : Bool) (link : Link)
       split at held
       · simp at held
       · exact held
-    · rw [setWatch_watching] at held
+    · rw [queueTurn_watching, setWatch_watching] at held
       split at held
       · simpa using held
       · exact held
@@ -1109,17 +1108,6 @@ theorem Later.right (a : List Effect) {b : List Effect} (h : Later b) : Later (a
   · exact .inr ⟨key, asker, messages, .inl (List.mem_append_right _ held)⟩
   · exact .inr ⟨key, asker, messages, .inr (List.mem_append_right _ held)⟩
 
-/-- A watch that takes another link is the watch it was in every other field. -/
-theorem withLink_table {w : Watch Session.Wire.Decoder} {link : Link} {r : Bool} {v : Nat}
-    {t : Option Table.Grid} {l : Table.Grid} {d : Session.Wire.Decoder} {g : Link}
-    (h : w.withLink link = .table r v t l d g) : ∃ was, w = .table r v t l d was := by
-  cases w with
-  | table r' v' t' l' d' g' =>
-    simp only [Watch.withLink, Watch.table.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl, rfl, -⟩ := h
-    exact ⟨_, rfl⟩
-  | _ => simp [Watch.withLink] at h
-
 /-- A watch that takes another link converses as it did. -/
 theorem withLink_converses (w : Watch Session.Wire.Decoder) (link : Link) :
     (w.withLink link).converses = w.converses := by
@@ -1181,142 +1169,397 @@ def Opens (ctx : Option (Option Id)) (s : State) (m : Method) (id : Id) (methods
   ctx = some (some id) ∧ (∃ version, s.stage = .ready version) ∧
     ∃ call, m.call? = some call ∧ call.method ∈ methods
 
-/-- **What a connection's tables and marks are kept**, from `s` to `s'`: the marks `s'` holds are
-some of those `s` held, in order, each of a watch `s'` holds where `s` held one; and every table
-`s'` holds, `s` held, as it was but for its decoder and its link, and marked if `s` marked it. -/
-def Tables (s s' : State) : Prop :=
-  s'.looked.Sublist s.looked ∧
-    (∀ id ∈ s'.looked, (s.watching id).isSome → (s'.watching id).isSome) ∧
-    ∀ id readOnly version told latest dec link,
-      s'.watching id = some (.table readOnly version told latest dec link) →
-        (∃ dec' was, s.watching id = some (.table readOnly version told latest dec' was)) ∧
-          (id ∈ s.looked → id ∈ s'.looked)
+/-- A turn is among the turns `ts` with `u` queued (`enqueue`) when it was among them or is `u`. -/
+theorem mem_enqueue {ts : List Turn} {t u : Turn} : t ∈ enqueue ts u ↔ t ∈ ts ∨ t = u := by
+  unfold enqueue
+  split
+  · rename_i already
+    exact ⟨.inl, fun h => h.elim id fun same => same ▸ already⟩
+  · simp
 
-/-- A connection whose watches and marks are those of another keeps its tables. -/
-theorem Tables.of {s s' : State} (same : s'.watches = s.watches) (looked : s'.looked = s.looked) :
-    Tables s s' := by
+/-- Distinct turns stay distinct with one more queued (`enqueue`). -/
+theorem nodup_enqueue {ts : List Turn} (nodup : ts.Nodup) (u : Turn) : (enqueue ts u).Nodup := by
+  unfold enqueue
+  split
+  · exact nodup
+  · rename_i fresh
+    refine List.nodup_append.mpr ⟨nodup, by simp, fun a held b other same => ?_⟩
+    rw [List.mem_singleton] at other
+    subst other
+    subst same
+    exact fresh held
+
+/-- The turns `ts` with `u` queued (`enqueue`) are `ts`, or `ts` followed by `u`, which they did not
+hold. -/
+theorem enqueue_cases (ts : List Turn) (u : Turn) :
+    enqueue ts u = ts ∨ u ∉ ts ∧ enqueue ts u = ts ++ [u] := by
+  unfold enqueue
+  split
+  · exact .inl rfl
+  · rename_i fresh
+    exact .inr ⟨fresh, rfl⟩
+
+/-- A turn is among the turns `ts` less `u` when it was among them and is not `u`. -/
+theorem mem_dropped {ts : List Turn} {t u : Turn} : t ∈ ts.filter (· != u) ↔ t ∈ ts ∧ t ≠ u := by
+  simp [List.mem_filter]
+
+/-- **Whether a watch owes its subscriber an update**, which its flush sends (`flushed`): a screen
+whose latest look is not what its subscriber was told, a history with lines or drops, an attach with
+bytes waiting, or a table whose latest grid is not the one its subscriber holds. -/
+def Watch.Owes : Watch Session.Wire.Decoder → Prop
+  | .screen told latest => told ≠ latest
+  | .history pending => ¬(pending.tail = [] ∧ pending.dropped = 0)
+  | .stream _ _ pending _ => pending ≠ []
+  | .table _ _ told latest _ _ => told ≠ some latest
+  | _ => False
+
+/-- A watch with another link owes what it owed. -/
+theorem Watch.owes_withLink (w : Watch Session.Wire.Decoder) (link : Link) :
+    (w.withLink link).Owes ↔ w.Owes := by
+  cases w <;> exact Iff.rfl
+
+/-- A watch with another link is open when it was. -/
+theorem Watch.open_withLink (w : Watch Session.Wire.Decoder) (link : Link) :
+    (w.withLink link).Open ↔ w.Open := by
+  cases w <;> exact Iff.rfl
+
+/-- **A connection's turns are kept**: distinct; the sessions table's only of a ready connection's
+open subscription that told records and holds the latest; a watch's only of a ready connection's
+open watch; every watch that owes its subscriber an update has its turn; and the sessions table has
+its turn when the latest records are not those its subscriber was told. -/
+structure Queue (s : State) : Prop where
+  /-- The turns are distinct. -/
+  nodup : s.queue.Nodup
+  /-- The sessions table's turn is of a ready connection's open subscription that told records and
+  holds the latest. -/
+  table :
+    Turn.table ∈ s.queue →
+      (∃ v, s.stage = .ready v) ∧ s.open?.isSome ∧ s.toldRecords.isSome ∧ s.latestRecords.isSome
+  /-- A watch's turn is of a ready connection's open watch. -/
+  watch :
+    ∀ id, Turn.watch id ∈ s.queue →
+      (∃ v, s.stage = .ready v) ∧ ∃ w, s.watching id = some w ∧ w.Open
+  /-- Every watch that owes its subscriber an update has its turn. -/
+  owed : ∀ id w, s.watching id = some w → w.Owes → Turn.watch id ∈ s.queue
+  /-- The sessions table has its turn when the latest records are not those told. -/
+  told :
+    ∀ id was now,
+      s.open? = some id → s.toldRecords = some was → s.latestRecords = some now → was ≠ now →
+        Turn.table ∈ s.queue
+
+/-- A connection before any message keeps its turns: it holds none. -/
+theorem Queue.init : Queue State.init where
+  nodup := List.nodup_nil
+  table := fun h => by cases h
+  watch := fun _ h => by cases h
+  owed := fun _ _ h => by cases h
+  told := fun _ _ _ h => by cases h
+
+/-- Turns kept are kept by a connection whose turns, watches and sessions table are those of `s`,
+where a ready connection stays ready. -/
+theorem Queue.of {s s' : State} (q : Queue s) (watches : s'.watches = s.watches)
+    (queue : s'.queue = s.queue) (ready : ∀ v, s.stage = .ready v → s'.stage = .ready v)
+    (opened : s'.open? = s.open?) (told : s'.toldRecords = s.toldRecords)
+    (latest : s'.latestRecords = s.latestRecords) : Queue s' := by
   have watching : ∀ id, s'.watching id = s.watching id := fun id => by
     change s'.watches.lookup id = s.watches.lookup id
-    rw [same]
+    rw [watches]
   refine
-    ⟨by rw [looked]; exact List.Sublist.refl _, fun id _ held => ?_,
-      fun id _ _ _ _ _ _ held => ?_⟩
-  · rw [watching]
-    exact held
-  · rw [watching] at held
-    exact ⟨⟨_, _, held⟩, fun marked => by rw [looked]; exact marked⟩
+    ⟨by rw [queue]; exact q.nodup, fun h => ?_, fun id h => ?_, fun id w h o => ?_,
+      fun id was now a b c d => ?_⟩
+  · rw [queue] at h
+    obtain ⟨⟨v, hv⟩, rest⟩ := q.table h
+    rw [opened, told, latest]
+    exact ⟨⟨v, ready v hv⟩, rest⟩
+  · rw [queue] at h
+    obtain ⟨⟨v, hv⟩, rest⟩ := q.watch id h
+    rw [watching]
+    exact ⟨⟨v, ready v hv⟩, rest⟩
+  · rw [watching] at h
+    rw [queue]
+    exact q.owed id w h o
+  · rw [opened] at a
+    rw [told] at b
+    rw [latest] at c
+    rw [queue]
+    exact q.told id was now a b c d
 
-/-- Tables kept, then kept again, are kept. -/
-theorem Tables.trans {s s1 s2 : State} (first : Tables s s1) (next : Tables s1 s2) :
-    Tables s s2 := by
-  refine ⟨next.1.trans first.1, fun id marked held => ?_, fun id r v t l d g held => ?_⟩
-  · exact next.2.1 id marked (first.2.1 id (next.1.subset marked) held)
-  · obtain ⟨⟨d', g', was⟩, kept⟩ := next.2.2 id r v t l d g held
-    obtain ⟨was', kept'⟩ := first.2.2 id r v t l d' g' was
-    exact ⟨was', fun marked => kept (kept' marked)⟩
-
-/-- A watch dropped, with its mark, from a connection whose watches and marks are those of `s`,
-keeps its tables. -/
-theorem Tables.drop {s s' : State} {key : Id} (same : s'.watches = s.watches)
-    (looked : s'.looked = s.looked) : Tables s (s'.dropWatch key) := by
-  have watching : ∀ id, s'.watching id = s.watching id := fun id => by
-    change s'.watches.lookup id = s.watches.lookup id
-    rw [same]
-  refine ⟨?_, fun id marked held => ?_, fun id _ _ _ _ _ _ held => ?_⟩
-  · change (s'.looked.filter (· != key)).Sublist s.looked
-    rw [looked]
-    exact List.filter_sublist
-  · change id ∈ s'.looked.filter (· != key) at marked
-    rw [List.mem_filter] at marked
-    have other : id ≠ key := by simpa using marked.2
-    rw [dropWatch_watching, ite_eq_right other, watching]
-    exact held
-  · rw [dropWatch_watching] at held
-    split at held
-    · cases held
-    · rename_i other
-      rw [watching] at held
-      refine ⟨⟨_, _, held⟩, fun marked => ?_⟩
-      change id ∈ s'.looked.filter (· != key)
-      rw [List.mem_filter, looked]
-      exact ⟨marked, by simpa using other⟩
-
-/-- One more watch asked for, which is no table, keeps the connection's tables. -/
-theorem Tables.asked {s : State} {key : Id} {w : Watch Session.Wire.Decoder}
-    (other : ∀ r v t l d g, w ≠ .table r v t l d g) :
-    Tables s { s with watches := s.watches ++ [(key, w)] } := by
+/-- Turns kept are kept by a watch dropped, with its turn. -/
+theorem Queue.dropWatch {s : State} (q : Queue s) (key : Id) : Queue (s.dropWatch key) := by
   refine
-    ⟨List.Sublist.refl _, fun id _ held => ?_,
-      fun id r v t l d g held => ⟨?_, fun marked => marked⟩⟩
-  · change ((s.watches ++ [(key, w)]).lookup id).isSome
-    change (s.watches.lookup id).isSome at held
-    rw [lookup_append_one]
-    cases h : s.watches.lookup id with
-    | none => rw [h] at held; cases held
-    | some w' => rfl
-  · change (s.watches ++ [(key, w)]).lookup id = _ at held
-    rw [lookup_append_one] at held
-    cases h : s.watches.lookup id with
-    | some w' =>
-      rw [h] at held
-      simp only [Option.or] at held
-      change ∃ dec' was, s.watches.lookup id = _
-      rw [h]
-      exact ⟨d, g, held⟩
+    ⟨List.filter_sublist.nodup q.nodup, fun h => q.table (mem_dropped.mp h).1, fun id h => ?_,
+      fun id w h o => ?_, fun id was now a b c d => ?_⟩
+  · obtain ⟨mem, other⟩ := mem_dropped.mp h
+    have ne : id ≠ key := fun same => other (by rw [same])
+    obtain ⟨ready, w, held, opened⟩ := q.watch id mem
+    refine ⟨ready, w, ?_, opened⟩
+    rw [dropWatch_watching, ite_eq_right ne]
+    exact held
+  · rw [dropWatch_watching] at h
+    split at h
+    · cases h
+    · rename_i ne
+      exact mem_dropped.mpr ⟨q.owed id w h o, fun same => ne (Turn.watch.inj same)⟩
+  · exact mem_dropped.mpr ⟨q.told id was now a b c d, by simp⟩
+
+/-- Turns kept are kept by the sessions table closed, with its turn. -/
+theorem Queue.closed {s : State} (q : Queue s) :
+    Queue
+      { s with
+        open? := none, toldRecords := none, latestRecords := none,
+        queue := s.queue.filter (· != .table) } := by
+  refine
+    ⟨List.filter_sublist.nodup q.nodup, fun h => absurd rfl (mem_dropped.mp h).2,
+      fun id h => q.watch id (mem_dropped.mp h).1,
+      fun id w h o => mem_dropped.mpr ⟨q.owed id w h o, by simp⟩, fun _ _ _ a => by cases a⟩
+
+/-- Turns kept are kept by the sessions table opened, which told nothing and has no turn yet. -/
+theorem Queue.subscribed {s : State} (q : Queue s) (id : Id) :
+    Queue
+      { s with
+        open? := some id, toldRecords := none, latestRecords := none,
+        queue := s.queue.filter (· != .table) } := by
+  refine
+    ⟨List.filter_sublist.nodup q.nodup, fun h => absurd rfl (mem_dropped.mp h).2,
+      fun key h => q.watch key (mem_dropped.mp h).1,
+      fun key w h o => mem_dropped.mpr ⟨q.owed key w h o, by simp⟩, fun _ _ _ _ b => by cases b⟩
+
+/-- Turns kept are kept by a watch asked for, which owes nothing yet. -/
+theorem Queue.asked {s : State} (q : Queue s) {key : Id} {w : Watch Session.Wire.Decoder}
+    (owes : ¬w.Owes) :
+    Queue { s with watches := s.watches ++ [(key, w)] } := by
+  have watching :
+      ∀ id,
+        State.watching { s with watches := s.watches ++ [(key, w)] } id =
+          (s.watching id).or (if id = key then some w else none) := fun id =>
+    lookup_append_one key w s.watches id
+  refine ⟨q.nodup, q.table, fun id h => ?_, fun id w' h o => ?_, q.told⟩
+  · obtain ⟨ready, w', held, opened⟩ := q.watch id h
+    refine ⟨ready, w', ?_, opened⟩
+    rw [watching, held]
+    rfl
+  · rw [watching] at h
+    cases held : s.watching id with
+    | some w'' =>
+      rw [held] at h
+      cases h
+      exact q.owed id _ held o
     | none =>
-      rw [h] at held
-      split at held
-      · simp only [Option.none_or, Option.some.injEq] at held
-        exact absurd held (other r v t l d g)
-      · simp at held
+      rw [held] at h
+      split at h
+      · cases h
+        exact absurd o owes
+      · cases h
 
-/-- A watch the connection holds that takes another link keeps the connection's tables. -/
-theorem Tables.withLink {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (link : Link)
-    (held : s.watching key = some w) : Tables s (s.setWatch key (w.withLink link)) := by
-  refine
-    ⟨List.Sublist.refl _, fun id _ h => ?_, fun id r v t l d g h => ⟨?_, fun marked => marked⟩⟩
-  · rw [setWatch_watching]
+/-- Turns kept are kept by a watch the connection holds set to one that owes only what it owed and
+is open where it was. -/
+theorem Queue.set {s : State} (q : Queue s) {key : Id} {w w' : Watch Session.Wire.Decoder}
+    (held : s.watching key = some w) (owes : w'.Owes → w.Owes) (opened : w.Open → w'.Open) :
+    Queue (s.setWatch key w') := by
+  refine ⟨q.nodup, q.table, fun id h => ?_, fun id w'' h o => ?_, q.told⟩
+  · obtain ⟨ready, w₀, at_, open₀⟩ := q.watch id h
+    refine ⟨ready, ?_⟩
+    rw [setWatch_watching]
     split
-    · rw [Option.isSome_map]
-      exact h
-    · exact h
+    · rename_i same
+      subst same
+      rw [held] at at_ ⊢
+      cases at_
+      exact ⟨w', rfl, opened open₀⟩
+    · exact ⟨w₀, at_, open₀⟩
   · rw [setWatch_watching] at h
     split at h
     · rename_i same
       subst same
       rw [held] at h
-      simp only [Option.map_some, Option.some.injEq] at h
-      obtain ⟨was, rfl⟩ := withLink_table h
-      exact ⟨d, was, held⟩
-    · exact ⟨d, g, h⟩
+      cases h
+      exact q.owed id w held (owes o)
+    · exact q.owed id w'' h o
 
-/-- A table the connection holds that takes another decoder and another link keeps the
-connection's tables. -/
-theorem Tables.retable {s : State} {key : Id} {readOnly : Bool} {version : Nat}
-    {told : Option Table.Grid} {latest : Table.Grid} {dec dec' : Session.Wire.Decoder}
-    {link link' : Link}
-    (held : s.watching key = some (.table readOnly version told latest dec link)) :
-    Tables s (s.setWatch key (.table readOnly version told latest dec' link')) := by
+/-- Turns kept are kept by a watch the connection holds that takes another link. -/
+theorem Queue.withLink {s : State} (q : Queue s) {key : Id} {w : Watch Session.Wire.Decoder}
+    (link : Link) (held : s.watching key = some w) : Queue (s.setWatch key (w.withLink link)) :=
+  q.set held (Watch.owes_withLink w link).mp (Watch.open_withLink w link).mpr
+
+/-- Turns kept are kept by a ready connection's look of a watch it holds, the watch set to an open
+one, with its turn queued. -/
+theorem Queue.look {s : State} (q : Queue s) {key : Id} {w w' : Watch Session.Wire.Decoder}
+    (ready : ∃ v, s.stage = .ready v) (held : s.watching key = some w) (opened : w'.Open) :
+    Queue ((s.setWatch key w').queueTurn (.watch key)) := by
+  have set :
+      ∀ id, ((s.setWatch key w').queueTurn (.watch key)).watching id =
+        (s.setWatch key w').watching id := fun _ => rfl
   refine
-    ⟨List.Sublist.refl _, fun id _ h => ?_, fun id r v t l d g h => ⟨?_, fun marked => marked⟩⟩
-  · rw [setWatch_watching]
-    split
-    · rw [Option.isSome_map]
-      exact h
-    · exact h
-  · rw [setWatch_watching] at h
+    ⟨nodup_enqueue q.nodup _, fun h => ?_, fun id h => ?_, fun id w'' h o => ?_,
+      fun id was now a b c d => mem_enqueue.mpr (.inl (q.told id was now a b c d))⟩
+  · rcases mem_enqueue.mp h with h | h
+    · exact q.table h
+    · cases h
+  · rw [set, setWatch_watching]
+    rcases mem_enqueue.mp h with h | h
+    · obtain ⟨r, w₀, at_, open₀⟩ := q.watch id h
+      refine ⟨r, ?_⟩
+      split
+      · rename_i same
+        subst same
+        rw [held]
+        exact ⟨w', rfl, opened⟩
+      · exact ⟨w₀, at_, open₀⟩
+    · cases h
+      refine ⟨ready, w', ?_, opened⟩
+      rw [ite_eq_left rfl, held]
+      rfl
+  · rw [set, setWatch_watching] at h
+    split at h
+    · rename_i same
+      subst same
+      exact mem_enqueue.mpr (.inr rfl)
+    · exact mem_enqueue.mpr (.inl (q.owed id w'' h o))
+
+/-- Turns kept are kept by the writer's flush of a watch the connection holds, which sets it to one
+that owes nothing and takes its turn. -/
+theorem Queue.flush {s : State} (q : Queue s) {key : Id} {w w' : Watch Session.Wire.Decoder}
+    (held : s.watching key = some w) (settled : ¬w'.Owes) :
+    Queue ((s.setWatch key w').dropTurn (.watch key)) := by
+  have set :
+      ∀ id, ((s.setWatch key w').dropTurn (.watch key)).watching id =
+        (s.setWatch key w').watching id := fun _ => rfl
+  refine
+    ⟨List.filter_sublist.nodup q.nodup, fun h => q.table (mem_dropped.mp h).1, fun id h => ?_,
+      fun id w'' h o => ?_,
+      fun id was now a b c d => mem_dropped.mpr ⟨q.told id was now a b c d, by simp⟩⟩
+  · obtain ⟨mem, other⟩ := mem_dropped.mp h
+    have ne : id ≠ key := fun same => other (by rw [same])
+    obtain ⟨ready, w₀, at_, open₀⟩ := q.watch id mem
+    refine ⟨ready, w₀, ?_, open₀⟩
+    rw [set, setWatch_watching, ite_eq_right ne]
+    exact at_
+  · rw [set, setWatch_watching] at h
     split at h
     · rename_i same
       subst same
       rw [held] at h
-      simp only [Option.map_some, Option.some.injEq, Watch.table.injEq] at h
-      obtain ⟨rfl, rfl, rfl, rfl, -, -⟩ := h
-      exact ⟨dec, link, held⟩
-    · exact ⟨d, g, h⟩
+      cases h
+      exact absurd o settled
+    · rename_i ne
+      exact mem_dropped.mpr ⟨q.owed id w'' h o, fun same => ne (Turn.watch.inj same)⟩
 
-/-- **No two watches a connection holds share an id**: the ids of its watches, in order, are
-distinct, so that it holds as many watches as ids it holds one under (`Keyed.counts`). -/
-def Keyed (s : State) : Prop := (s.watches.map Prod.fst).Nodup
+/-- Turns kept are kept by the writer's flush of a watch that owes nothing, which takes its turn
+and nothing else. -/
+theorem Queue.taken {s : State} (q : Queue s) {key : Id} {w : Watch Session.Wire.Decoder}
+    (held : s.watching key = some w) (settled : ¬w.Owes) : Queue (s.dropTurn (.watch key)) := by
+  refine
+    ⟨List.filter_sublist.nodup q.nodup, fun h => q.table (mem_dropped.mp h).1,
+      fun id h => q.watch id (mem_dropped.mp h).1, fun id w'' h o => ?_,
+      fun id was now a b c d => mem_dropped.mpr ⟨q.told id was now a b c d, by simp⟩⟩
+  refine mem_dropped.mpr ⟨q.owed id w'' h o, fun same => ?_⟩
+  cases same
+  have at_ : s.watching key = some w'' := h
+  rw [held] at at_
+  cases at_
+  exact settled o
+
+/-- Turns kept are kept by a listing's records taken as the latest at a ready connection whose open
+subscription told records, with the sessions table's turn queued. -/
+theorem Queue.sampled {s : State} (q : Queue s) (records : List Record)
+    (ready : ∃ v, s.stage = .ready v) (subscribed : s.open?.isSome)
+    (told : s.toldRecords.isSome) :
+    Queue { s with latestRecords := some records, queue := enqueue s.queue .table } := by
+  refine
+    ⟨nodup_enqueue q.nodup _, fun _ => ⟨ready, subscribed, told, rfl⟩, fun id h => ?_,
+      fun id w h o => mem_enqueue.mpr (.inl (q.owed id w h o)),
+      fun _ _ _ _ _ _ _ => mem_enqueue.mpr (.inr rfl)⟩
+  rcases mem_enqueue.mp h with h | h
+  · exact q.watch id h
+  · cases h
+
+/-- Turns kept are kept by the writer's telling the latest records, with the sessions table's turn
+taken. -/
+theorem Queue.toldLatest {s : State} (q : Queue s) {latest : List Record}
+    (at_ : s.latestRecords = some latest) :
+    Queue { s with toldRecords := some latest, queue := s.queue.filter (· != .table) } := by
+  refine
+    ⟨List.filter_sublist.nodup q.nodup, fun h => absurd rfl (mem_dropped.mp h).2,
+      fun id h => q.watch id (mem_dropped.mp h).1,
+      fun id w h o => mem_dropped.mpr ⟨q.owed id w h o, by simp⟩, fun id was now _ b c d => ?_⟩
+  have b' : some latest = some was := b
+  have c' : s.latestRecords = some now := c
+  rw [at_] at c'
+  cases b'
+  cases c'
+  exact absurd rfl d
+
+/-- Turns kept are kept by the sessions table's opening, which tells its first records and holds
+them as the latest. -/
+theorem Queue.opened {s : State} (q : Queue s) (records : List Record) :
+    Queue { s with toldRecords := some records, latestRecords := some records } := by
+  refine ⟨q.nodup, fun h => ?_, q.watch, q.owed, fun id was now _ b c d => ?_⟩
+  · obtain ⟨ready, subscribed, -, -⟩ := q.table h
+    exact ⟨ready, subscribed, rfl, rfl⟩
+  · have b' : some records = some was := b
+    have c' : some records = some now := c
+    cases b'
+    cases c'
+    exact absurd rfl d
+
+/-- **What a line keeps of a connection's turns**, from `s` to `s'`: the turns `s'` queues are some
+of those `s` queued, in their order, kept (`Queue`) when they were. -/
+def Turned (s s' : State) : Prop := s'.queue.Sublist s.queue ∧ (Queue s → Queue s')
+
+/-- A connection as it was keeps its turns. -/
+theorem Turned.refl (s : State) : Turned s s := ⟨List.Sublist.refl _, id⟩
+
+/-- A connection whose turns, watches and sessions table are those of `s`, where a ready connection
+stays ready, keeps its turns. -/
+theorem Turned.of {s s' : State} (watches : s'.watches = s.watches) (queue : s'.queue = s.queue)
+    (ready : ∀ v, s.stage = .ready v → s'.stage = .ready v) (opened : s'.open? = s.open?)
+    (told : s'.toldRecords = s.toldRecords) (latest : s'.latestRecords = s.latestRecords) :
+    Turned s s' :=
+  ⟨by rw [queue]; exact List.Sublist.refl _, fun q => q.of watches queue ready opened told latest⟩
+
+/-- Turns kept, then kept again, are kept. -/
+theorem Turned.trans {s s1 s2 : State} (first : Turned s s1) (next : Turned s1 s2) :
+    Turned s s2 :=
+  ⟨next.1.trans first.1, fun q => next.2 (first.2 q)⟩
+
+/-- A watch dropped, with its turn, keeps the connection's turns. -/
+theorem Turned.drop (s : State) (key : Id) : Turned s (s.dropWatch key) :=
+  ⟨List.filter_sublist, fun q => q.dropWatch key⟩
+
+/-- The sessions table closed, with its turn, then a watch dropped, with its turn, keeps the
+connection's turns. -/
+theorem Turned.closed (s : State) (key : Id) :
+    Turned s
+      (State.dropWatch
+        { s with
+          open? := none, toldRecords := none, latestRecords := none,
+          queue := s.queue.filter (· != .table) }
+        key) :=
+  ⟨List.filter_sublist.trans List.filter_sublist, fun q => q.closed.dropWatch key⟩
+
+/-- The sessions table opened, which told nothing and has no turn yet, keeps the connection's
+turns. -/
+theorem Turned.subscribed (s : State) (id : Id) :
+    Turned s
+      { s with
+        open? := some id, toldRecords := none, latestRecords := none,
+        queue := s.queue.filter (· != .table) } :=
+  ⟨List.filter_sublist, fun q => q.subscribed id⟩
+
+/-- A watch asked for, owing nothing yet, keeps the connection's turns. -/
+theorem Turned.asked {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (owes : ¬w.Owes) :
+    Turned s { s with watches := s.watches ++ [(key, w)] } :=
+  ⟨List.Sublist.refl _, fun q => q.asked owes⟩
+
+/-- A watch the connection holds that takes another link keeps the connection's turns. -/
+theorem Turned.withLink {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (link : Link)
+    (held : s.watching key = some w) : Turned s (s.setWatch key (w.withLink link)) :=
+  ⟨List.Sublist.refl _, fun q => q.withLink link held⟩
+
+/-- **No two watches a connection holds share an id, and it holds at most `maxWatches`**: the ids of
+its watches, in order, are distinct, so that it holds as many watches as ids it holds one under
+(`Keyed.counts`), and they are at most `maxWatches`. -/
+def Keyed (s : State) : Prop := (s.watches.map Prod.fst).Nodup ∧ s.watches.length ≤ maxWatches
 
 /-- A watch dropped from a connection whose watches are those of `s` leaves no two under one id,
 when `s` held none. -/
@@ -1325,14 +1568,16 @@ theorem Keyed.drop {s s' : State} {key : Id} (same : s'.watches = s.watches) (ke
   unfold Keyed State.dropWatch
   dsimp only
   rw [same]
-  exact (List.filter_sublist.map Prod.fst).nodup keyed
+  exact
+    ⟨(List.filter_sublist.map Prod.fst).nodup keyed.1,
+      Nat.le_trans (List.length_filter_le _ _) keyed.2⟩
 
 /-- A watch set keeps the ids of the connection's watches. -/
 theorem Keyed.set {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (keyed : Keyed s) :
     Keyed (s.setWatch key w) := by
   unfold Keyed State.setWatch
   dsimp only
-  rw [List.map_map]
+  rw [List.map_map, List.length_map]
   have keys :
       (Prod.fst ∘ fun entry : Id × Watch Session.Wire.Decoder =>
           if entry.1 = key then (key, w) else entry) = Prod.fst := by
@@ -1345,13 +1590,15 @@ theorem Keyed.set {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (keyed
   rw [keys]
   exact keyed
 
-/-- A watch asked for under an id the connection holds no watch under leaves no two under one id.
--/
+/-- A watch asked for under an id the connection holds no watch under, while it holds fewer than
+`maxWatches`, leaves no two under one id and at most `maxWatches`. -/
 theorem Keyed.asked {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (keyed : Keyed s)
-    (fresh : s.watching key = none) : Keyed { s with watches := s.watches ++ [(key, w)] } := by
+    (fresh : s.watching key = none) (room : s.watches.length < maxWatches) :
+    Keyed { s with watches := s.watches ++ [(key, w)] } := by
   unfold Keyed
-  simp only [List.map_append, List.map_cons, List.map_nil]
-  refine List.nodup_append.mpr ⟨keyed, by simp, fun a held b other same => ?_⟩
+  simp only [List.map_append, List.map_cons, List.map_nil, List.length_append,
+    List.length_singleton]
+  refine ⟨List.nodup_append.mpr ⟨keyed.1, by simp, fun a held b other same => ?_⟩, by omega⟩
   rw [List.mem_singleton] at other
   subst other
   subst same
@@ -1364,20 +1611,19 @@ ids of its watches are distinct, each held, and as many as its watches. -/
 theorem Keyed.counts {s : State} (keyed : Keyed s) :
     (s.watches.map Prod.fst).Nodup ∧ (∀ i ∈ s.watches.map Prod.fst, (s.watching i).isSome) ∧
       (s.watches.map Prod.fst).length = s.watches.length := by
-  refine ⟨keyed, fun i held => ?_, List.length_map _⟩
+  refine ⟨keyed.1, fun i held => ?_, List.length_map _⟩
   obtain ⟨p, mem, rfl⟩ := List.mem_map.mp held
   change (s.watches.lookup p.1).isSome
   rw [List.lookup_isSome_iff]
   exact ⟨p, mem, by simp⟩
 
-/-- What a watch's request asks for is no table yet. -/
-theorem asking_other (method : String) (readOnly : Bool) (host : Option String) :
-    ∀ r v t l d g, Watch.asking method readOnly host ≠ .table r v t l d g := by
-  intro r v t l d g
+/-- What a watch's request asks for owes its subscriber nothing yet. -/
+theorem asking_unowed (method : String) (readOnly : Bool) (host : Option String) :
+    ¬(Watch.asking method readOnly host).Owes := by
   unfold Watch.asking
   split
-  · simp
-  · split <;> simp
+  · exact id
+  · split <;> exact id
 
 /-- A watch asked for has no link yet: it opens one once its request is answered. -/
 theorem asking_unlinked (method : String) (readOnly : Bool) (host : Option String) :
@@ -1622,8 +1868,8 @@ structure Handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s s' : 
       (s'.watching id).isSome →
         (s.watching id).isSome ∨
           Opens ctx s m id ["session/screen", "session/history", "session/attach", "session/table"]
-  /-- The connection's tables are kept (`Tables`). -/
-  tables : Tables s s'
+  /-- The connection's turns are kept (`Turned`). -/
+  turns : Turned s s'
   /-- No two of its watches share an id after, when none did before (`Keyed`). -/
   keyed : Keyed s → Keyed s'
   /-- The connection's links stay within (`Awaits`). -/
@@ -1648,7 +1894,7 @@ theorem Handled.idle {ctx : Option (Option Id)} {limit : Nat} {m : Method} {s : 
   opens := fun _ h => .inl h
   records := .inl ⟨rfl, rfl, rfl⟩
   watches := fun _ h => .inl h
-  tables := Tables.of rfl rfl
+  turns := Turned.refl s
   keyed := fun keyed => keyed
   awaits := Awaits.of rfl
   unready := fun h => ⟨rfl, by obtain ⟨e, rfl⟩ := unready h; exact ⟨e, rfl⟩⟩
@@ -1696,7 +1942,7 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
             split at h
             · cases h
             · exact .inl h
-          tables := Tables.drop rfl rfl
+          turns := Turned.closed s key
           keyed := Keyed.drop rfl
           awaits := Awaits.drop rfl key
           unready := fun h => (ready_unready ready h).elim }
@@ -1716,7 +1962,7 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
             split at h
             · cases h
             · exact .inl h
-          tables := Tables.drop rfl rfl
+          turns := Turned.drop s key
           keyed := Keyed.drop rfl
           awaits := Awaits.drop rfl key
           unready := fun h => (ready_unready ready h).elim }
@@ -1744,7 +1990,7 @@ theorem dropped_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
     split at h
     · cases h
     · exact .inl h
-  tables := Tables.drop rfl rfl
+  turns := Turned.drop s key
   keyed := Keyed.drop rfl
   awaits := Awaits.drop rfl key
   unready := fun h => (ready_unready ready h).elim
@@ -1766,7 +2012,7 @@ theorem told_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : 
   opens := fun _ h => .inl h
   records := .inl ⟨rfl, rfl, rfl⟩
   watches := fun _ h => .inl h
-  tables := Tables.of rfl rfl
+  turns := Turned.refl s
   keyed := fun keyed => keyed
   awaits := Awaits.of rfl
   unready := fun h => (ready_unready ready h).elim
@@ -1811,7 +2057,7 @@ theorem fence_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s :
               · rw [Option.isSome_map] at h
                 exact .inl h
               · exact .inl h
-            tables := Tables.withLink _ held
+            turns := Turned.withLink _ held
             keyed := Keyed.set
             awaits :=
               Awaits.set
@@ -1855,7 +2101,7 @@ theorem forward_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
               · rw [Option.isSome_map] at h
                 exact .inl h
               · exact .inl h
-            tables := Tables.withLink _ held
+            turns := Turned.withLink _ held
             keyed := Keyed.set
             awaits :=
               Awaits.set
@@ -1952,7 +2198,7 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
             records :=
               .inr ⟨rfl, rfl, .inl ⟨id, rfl, rfl, ready, call, called, by simp [subscribe]⟩⟩
             watches := fun id h => .inl h
-            tables := Tables.of rfl rfl
+            turns := Turned.subscribed s id
             keyed := fun keyed => keyed
             awaits := Awaits.of rfl
             unready := fun h => (ready_unready ready h).elim }
@@ -1992,8 +2238,8 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
                     · simp [h]
                     · simp [h]
                   · simp at h
-              tables := Tables.asked (asking_other _ _ _)
-              keyed := fun keyed => keyed.asked (Option.isNone_iff_eq_none.mp room.2.2)
+              turns := Turned.asked (asking_unowed _ _ _)
+              keyed := fun keyed => keyed.asked (Option.isNone_iff_eq_none.mp room.2.2) room.1
               awaits := Awaits.asked (Watch.Within.unlinked (asking_unlinked _ _ _))
               unready := fun h => (ready_unready ready h).elim }
         · exact Handled.idle fun h => (ready_unready ready h).elim
@@ -2011,7 +2257,7 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
           opens := fun id h => .inl h
           records := .inl ⟨rfl, rfl, rfl⟩
           watches := fun id h => .inl h
-          tables := Tables.of rfl rfl
+          turns := Turned.of rfl rfl (fun _ h => h) rfl rfl rfl
           keyed := fun keyed => keyed
           awaits := Awaits.of rfl
           unready := fun h => (ready_unready ready h).elim }
@@ -2151,8 +2397,8 @@ structure HandledAll (ctx : Option (Option Id)) (limit : Nat) (ms : List Method)
       (s'.watching id).isSome →
         (s.watching id).isSome ∨
           ∃ m ∈ ms, Opens ctx s m id ["session/screen", "session/history", "session/attach", "session/table"]
-  /-- The connection's tables are kept (`Tables`). -/
-  tables : Tables s s'
+  /-- The connection's turns are kept (`Turned`). -/
+  turns : Turned s s'
   /-- No two of its watches share an id after, when none did before (`Keyed`). -/
   keyed : Keyed s → Keyed s'
   /-- The connection's bridges stay within the cap (`Awaits`). -/
@@ -2229,7 +2475,7 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
       opens := fun _ h => .inl h
       records := fun _ => .inl ⟨rfl, rfl, rfl⟩
       watches := fun _ h => .inl h
-      tables := Tables.of rfl rfl
+      turns := Turned.refl s
       keyed := fun keyed => keyed
       awaits := Awaits.of rfl
       unready := fun _ => ⟨rfl, fun _ h => by cases h⟩ }
@@ -2323,7 +2569,7 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
             · exact .inl h
             · exact .inr ⟨m, List.mem_cons.mpr (.inl rfl), o⟩
           · exact .inr ⟨m', List.mem_cons.mpr (.inr held), Opens.back first.stage o⟩
-        tables := first.tables.trans rest.tables
+        turns := first.turns.trans rest.turns
         keyed := fun keyed => rest.keyed (first.keyed keyed)
         awaits := fun a => rest.awaits (first.awaits a)
         unready := fun h => by
@@ -2643,21 +2889,24 @@ theorem greet_cases (s : State) (asked : Option Id) (m : Method) :
       | ready v => exact .inr (.inr ⟨notInitialized, by simp only [greet, State.phase, stage]⟩)
   all_goals exact .inr (.inr ⟨notInitialized, rfl⟩)
 
-/-- **A line keeps a connection's tables and marks**: the handshake's call changes neither, and
-the calls of any other line keep them (`Handled.tables`). -/
-theorem received_tables (s : State) (read : Except ExactJSON.ReadError Value) :
-    Tables s (step s (.received read)).1 := by
+/-- **A line keeps a connection's turns**: the handshake's call, which makes a connection ready
+or leaves it so, changes none, and the calls of any other line keep them (`Handled.turns`). -/
+theorem received_turned (s : State) (read : Except ExactJSON.ReadError Value) :
+    Turned s (step s (.received read)).1 := by
   rcases received_line s read with ⟨asked, m, -, -, -, h⟩ | h
   · rw [h]
-    rcases greet_cases s asked m with ⟨_, _, _, _, -, -, -, -, -, g⟩ | ⟨_, -, -, -, g⟩ | ⟨_, g⟩ <;>
-      rw [g] <;>
-      exact Tables.of rfl rfl
+    rcases greet_cases s asked m with
+      ⟨_, _, _, _, -, -, fresh, -, -, g⟩ | ⟨_, -, -, was, g⟩ | ⟨_, g⟩ <;>
+      rw [g]
+    · exact Turned.of rfl rfl (fun _ h => by rw [fresh] at h; cases h) rfl rfl rfl
+    · exact Turned.of rfl rfl (fun _ h => by rw [was] at h; cases h) rfl rfl rfl
+    · exact Turned.refl s
   · rw [h]
     obtain ⟨s', effects, slots, handled, cases⟩ := handleLine_cases s read
     rcases cases with ⟨-, h'⟩ | ⟨-, -, h'⟩ | ⟨-, -, h'⟩ <;> rw [h']
-    · exact handled.tables
-    · exact handled.tables.trans (Tables.of rfl rfl)
-    · exact handled.tables
+    · exact handled.turns
+    · exact handled.turns.trans (Turned.of rfl rfl (fun _ h => h) rfl rfl rfl)
+    · exact handled.turns
 
 /-- **A line keeps no two watches under one id**: the handshake's call changes no watch, and the
 calls of any other line keep them so (`Handled.keyed`). -/
@@ -2787,7 +3036,7 @@ for only under an id it holds none under. -/
 theorem keyed_reached : Reached State.init step Keyed := by
   intro evs
   suffices kept : ∀ s, Keyed s → Keyed (evs.foldl (fun s ev => (step s ev).1) s) from
-    kept State.init List.nodup_nil
+    kept State.init ⟨List.nodup_nil, Nat.zero_le _⟩
   induction evs with
   | nil => exact fun _ keyed => keyed
   | cons ev rest ih => exact fun s keyed => ih _ (keyed.step ev)
@@ -3071,9 +3320,9 @@ theorem read_relays (s : State) (awaits : Awaits s) (id : Id) (bytes : List UInt
   · rcases read_effects s id bytes _ held with same | ⟨_, same, -⟩ | ⟨_, _, same⟩ | same <;>
       cases same
 
-/-- A table's look sets the table it finds and marks its look, and nothing else. -/
+/-- A table's look sets the table it finds and queues its turn, and nothing else. -/
 theorem tabled_eq (s : State) (id : Id) (grid : Table.Grid) :
-    ∃ ws ls, (tabled s id grid).1 = { s with watches := ws, looked := ls } := by
+    ∃ ws qs, (tabled s id grid).1 = { s with watches := ws, queue := qs } := by
   unfold tabled
   split
   all_goals exact ⟨_, _, rfl⟩
@@ -3083,8 +3332,8 @@ theorem tabled_watching (s : State) (id : Id) (grid : Table.Grid) (key : Id) :
     ((tabled s id grid).1.watching key).isSome = (s.watching key).isSome := by
   unfold tabled
   split
-  · rw [look_watching, setWatch_watching]; split <;> simp
-  · rw [look_watching, setWatch_watching]; split <;> simp
+  · rw [queueTurn_watching, setWatch_watching]; split <;> simp
+  · rw [queueTurn_watching, setWatch_watching]; split <;> simp
   · rfl
 
 /-- What a table's look writes: at most the answer `done` to the request that asked for it. -/
@@ -3093,9 +3342,9 @@ theorem tabled_effects (s : State) (id : Id) (grid : Table.Grid) :
   unfold tabled
   split <;> simp
 
-/-- A parting changes only the watches and the tables marked as having taken a look. -/
+/-- A parting changes only the watches and the turns. -/
 theorem parted_eq (s : State) (id : Id) (last : Option Table.Grid) :
-    ∃ ws ls, (parted s id last).1 = { s with watches := ws, looked := ls } := by
+    ∃ ws qs, (parted s id last).1 = { s with watches := ws, queue := qs } := by
   unfold parted
   split
   · split <;> exact ⟨_, _, rfl⟩
@@ -3106,8 +3355,8 @@ theorem parted_watching (s : State) (id : Id) (last : Option Table.Grid) (key : 
     ((parted s id last).1.watching key).isSome = (s.watching key).isSome := by
   unfold parted
   split
-  · split <;> (simp only [look_watching]; rw [setWatch_watching]; split <;> simp)
-  all_goals first | (simp only [look_watching]; rw [setWatch_watching]; split <;> simp) | rfl
+  · split <;> (simp only [queueTurn_watching]; rw [setWatch_watching]; split <;> simp)
+  all_goals first | (simp only [queueTurn_watching]; rw [setWatch_watching]; split <;> simp) | rfl
 
 /-- What a parting writes: at most the answer `done` to the request of a table not answered yet,
 and the answers of the controls an open one's bridge awaited. -/
@@ -3176,7 +3425,7 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     simp only [step]
     split <;> exact ⟨rfl, rfl, rfl, fun _ h => h⟩
   | watched id screen left =>
-    obtain ⟨ws, h⟩ := watched_eq s id screen left
+    obtain ⟨ws, qs, h⟩ := watched_eq s id screen left
     refine ⟨?_, ?_, ?_, fun key held => ?_⟩
     · show (watched s id screen left).1.stage = s.stage
       rw [h]
@@ -3187,7 +3436,7 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     · rw [← watched_watching s id screen left key]
       exact held
   | flush id =>
-    obtain ⟨ws, ls, h⟩ := flushed_eq s id
+    obtain ⟨ws, qs, h⟩ := flushed_eq s id
     refine ⟨?_, ?_, ?_, fun key held => ?_⟩
     · show (flushed s id).1.stage = s.stage
       rw [h]
@@ -3198,7 +3447,7 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     · rw [← flushed_watching s id key]
       exact held
   | unwatched id found said =>
-    obtain ⟨ws, ls, h⟩ := unwatched_eq s id found said
+    obtain ⟨ws, qs, h⟩ := unwatched_eq s id found said
     refine ⟨?_, ?_, ?_, fun key held => unwatched_watching s id found said key held⟩
     · show (unwatched s id found said).1.stage = s.stage
       rw [h]
@@ -3207,7 +3456,7 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     · show (unwatched s id found said).1.clientName = s.clientName
       rw [h]
   | read id bytes =>
-    obtain ⟨ws, ls, h⟩ := readAttach_eq s id bytes
+    obtain ⟨ws, qs, h⟩ := readAttach_eq s id bytes
     refine ⟨?_, ?_, ?_, fun key held => read_watching s id bytes key held⟩
     · show (readAttach s id bytes).1.stage = s.stage
       rw [h]
@@ -3216,7 +3465,7 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     · show (readAttach s id bytes).1.clientName = s.clientName
       rw [h]
   | tabled id grid =>
-    obtain ⟨ws, ls, h⟩ := tabled_eq s id grid
+    obtain ⟨ws, qs, h⟩ := tabled_eq s id grid
     refine ⟨?_, ?_, ?_, fun key held => ?_⟩
     · show (tabled s id grid).1.stage = s.stage
       rw [h]
@@ -3227,7 +3476,7 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     · rw [← tabled_watching s id grid key]
       exact held
   | parted id last =>
-    obtain ⟨ws, ls, h⟩ := parted_eq s id last
+    obtain ⟨ws, qs, h⟩ := parted_eq s id last
     refine ⟨?_, ?_, ?_, fun key held => ?_⟩
     · show (parted s id last).1.stage = s.stage
       rw [h]
@@ -4084,33 +4333,33 @@ theorem other_table (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
       rw [same]
       exact .inl ⟨rfl, rfl, rfl⟩
   | watched id screen left =>
-    obtain ⟨ws, h⟩ := watched_eq s id screen left
-    have h' : (step s (.watched id screen left)).1 = { s with watches := ws } := h
+    obtain ⟨ws, qs, h⟩ := watched_eq s id screen left
+    have h' : (step s (.watched id screen left)).1 = { s with watches := ws, queue := qs } := h
     rw [h']
     exact .inl ⟨rfl, rfl, rfl⟩
   | tabled id grid =>
-    obtain ⟨ws, ls, h⟩ := tabled_eq s id grid
-    have h' : (step s (.tabled id grid)).1 = { s with watches := ws, looked := ls } := h
+    obtain ⟨ws, qs, h⟩ := tabled_eq s id grid
+    have h' : (step s (.tabled id grid)).1 = { s with watches := ws, queue := qs } := h
     rw [h']
     exact .inl ⟨rfl, rfl, rfl⟩
   | flush id =>
-    obtain ⟨ws, ls, h⟩ := flushed_eq s id
-    have h' : (step s (.flush id)).1 = { s with watches := ws, looked := ls } := h
+    obtain ⟨ws, qs, h⟩ := flushed_eq s id
+    have h' : (step s (.flush id)).1 = { s with watches := ws, queue := qs } := h
     rw [h']
     exact .inl ⟨rfl, rfl, rfl⟩
   | unwatched id found said =>
-    obtain ⟨ws, ls, h⟩ := unwatched_eq s id found said
-    have h' : (step s (.unwatched id found said)).1 = { s with watches := ws, looked := ls } := h
+    obtain ⟨ws, qs, h⟩ := unwatched_eq s id found said
+    have h' : (step s (.unwatched id found said)).1 = { s with watches := ws, queue := qs } := h
     rw [h']
     exact .inl ⟨rfl, rfl, rfl⟩
   | read id bytes =>
-    obtain ⟨ws, ls, h⟩ := readAttach_eq s id bytes
-    have h' : (step s (.read id bytes)).1 = { s with watches := ws, looked := ls } := h
+    obtain ⟨ws, qs, h⟩ := readAttach_eq s id bytes
+    have h' : (step s (.read id bytes)).1 = { s with watches := ws, queue := qs } := h
     rw [h']
     exact .inl ⟨rfl, rfl, rfl⟩
   | parted id last =>
-    obtain ⟨ws, ls, h⟩ := parted_eq s id last
-    have h' : (step s (.parted id last)).1 = { s with watches := ws, looked := ls } := h
+    obtain ⟨ws, qs, h⟩ := parted_eq s id last
+    have h' : (step s (.parted id last)).1 = { s with watches := ws, queue := qs } := h
     rw [h']
     exact .inl ⟨rfl, rfl, rfl⟩
   | replied id answer =>
@@ -4288,9 +4537,13 @@ theorem unsubscribe_closes (s : State) (id other : Id) (version : String)
   show (step s _).1.open? = none
   rw [(line_one s _ other _ _ _ asked (read_unsubscribe id) rfl version ready).1]
   simp only [readyCall, unsubscribe, subscribed, true_or, ↓reduceIte]
-  obtain ⟨ws, ls, same⟩ :=
+  obtain ⟨ws, qs, same⟩ :=
     dropWatch_eq
-      ({ s with open? := none, toldRecords := none, latestRecords := none } : State) id
+      ({ s with
+          open? := none, toldRecords := none, latestRecords := none,
+          queue := s.queue.filter (· != .table) } :
+        State)
+      id
   rw [same]
 
 /-- **A `sessions/unsubscribe` of a watch closes it.** -/

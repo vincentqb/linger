@@ -111,12 +111,12 @@ theorem hostless_attaching (s : State) :
 /-! ## What linger's connection reaches -/
 
 /-- linger's connection after a clean handshake with the table `2` of the session `a` open on
-`blankGrid`, its subscriber told no grid, the table marked as having taken a look, and its link
-awaiting its daemon's confirmation of the controls `near`. -/
+`blankGrid`, its subscriber told no grid, the table's turn queued, and its link awaiting its
+daemon's confirmation of the controls `near`. -/
 def tableAwaiting (near : Near) : StateRec :=
   { stage := .ready protocolVersion, clientName := "leanvim",
     watches := [(.integer 2, .table false 0 none blankGrid {} (.near near))],
-    looked := [.integer 2] }
+    queue := [.watch (.integer 2)] }
 
 /-- **A size of the table `2` that its link has room for goes to its daemon**, the link awaiting
 its confirmation (`Near.took`). -/
@@ -193,7 +193,8 @@ the host `host` open, having shown nothing, its bridge awaiting its host's answe
 `awaiting`. -/
 def streamAwaiting (host : String) (awaiting : List Awaiting) : StateRec :=
   { stage := .ready protocolVersion, clientName := "leanvim",
-    watches := [(.integer 2, .stream false {} [] (.far { host, awaiting }))] }
+    watches := [(.integer 2, .stream false {} [] (.far { host, awaiting }))],
+    queue := [.watch (.integer 2)] }
 
 /-- **A size of the attach `2` that its bridge has room for is forwarded to its host**, the bridge
 awaiting the one request it became. -/

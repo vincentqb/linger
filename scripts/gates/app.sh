@@ -68,6 +68,16 @@ for tie in \
 done
 [ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 10 ] \
   || fail "serve's executor reads its connection's watches or subscription other than through Serve.impl"
+# serve's writer wakes when its connection has a turn and takes the first, at its event, as the turns
+# `updates_in_turn` states, and reads the turns nowhere else.
+for tie in \
+  'return [!]s[.]room[.]outbox[.]isEmpty [|][|] [!][(]Linger[.]App[.]Serve[.]impl[.]turns s[.]state[)][.]isEmpty [|][|] s[.]ended [|][|] s[.]room[.]broken[)]' \
+  'match [(]Linger[.]App[.]Serve[.]impl[.]turns s[.]state[)][.]head[?][.]map Turn[.]event with [|] some ev =>'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "serve's writer takes an update other than the first in its turn: $tie"
+done
+[ "$(code_count 'Linger[.]App[.]Serve[.]impl[.]turns ' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  || fail "serve's executor reads its connection's turns other than to wake its writer and take the first"
 # serve reads its standard input, and serve-table its pane's, a line at a time as `Serve.json`
 # reads them (`serve_is_jsonrpc`): from the line its reader starts with (`json.start`), each chunk
 # through the reader (`json.feed`), and each line it ends read with the bundle's reader of a line's

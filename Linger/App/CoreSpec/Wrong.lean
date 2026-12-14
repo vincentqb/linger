@@ -2667,6 +2667,7 @@ def Machine.flagged (M : Machine W) (emptyTold emptyLatest : Bool) : Machine W w
   told s := if emptyTold && s.2 then some [] else M.told s.1
   latest s := if emptyLatest && s.2 then some [] else M.latest s.1
   watching s := M.watching s.1
+  turns s := M.turns s.1
   client s := M.client s.1
   step s ev :=
     (((M.step s.1 ev).1, s.2 && decide (M.subscription (M.step s.1 ev).1 = M.subscription s.1)),
@@ -2859,6 +2860,52 @@ def Machine.asAlone (M : Machine W) (J : Json) : Machine W :=
       Serve.reanswered J.reader
         (Serve.batchAnswered J.reader M.phase Method.subscribes (.ok (J.result .refused {})))
         M.step }
+
+/-- The turns `ts` with `t` first when they hold it: the order of a writer that takes `t`'s update
+before every other. -/
+@[expose]
+def foremost (t : Turn) (ts : List Turn) : List Turn := if t ∈ ts then t :: ts.erase t else ts
+
+/-- A wrong connection: one whose writer finds no update due. -/
+@[expose]
+def Machine.unqueued (M : Machine W) : Machine W := { M with turns := fun _ => [] }
+
+/-- A wrong connection: one whose writer takes the update of the watch `a` before every other, as a
+writer that seeks the first watch due among those it holds, the oldest first, does (`foremost`). -/
+@[expose]
+def Machine.favouring (a : Id) (M : Machine W) : Machine W :=
+  { M with turns := fun s => foremost (.watch a) (M.turns s) }
+
+/-- A wrong connection: one whose writer takes the sessions table's update before any watch's
+(`foremost`). -/
+@[expose]
+def Machine.tableFirst (M : Machine W) : Machine W :=
+  { M with turns := fun s => foremost .table (M.turns s) }
+
+/-- A wrong connection: one whose writer takes the update that came last first. -/
+@[expose]
+def Machine.newestFirst (M : Machine W) : Machine W :=
+  { M with turns := fun s => (M.turns s).reverse }
+
+/-- A wrong connection: one that gives each update two turns. -/
+@[expose]
+def Machine.repeated (M : Machine W) : Machine W :=
+  { M with turns := fun s => M.turns s ++ M.turns s }
+
+/-- A wrong connection: one whose writer takes the sessions table's update, after the others, at
+every turn while a subscription is open, whether the update is due or not. -/
+@[expose]
+def Machine.alwaysTable (M : Machine W) : Machine W :=
+  { M with
+    turns := fun s =>
+      if (M.subscription s).isSome ∧ Turn.table ∉ M.turns s then M.turns s ++ [.table]
+      else M.turns s }
+
+/-- A wrong connection: one whose writer takes, after the others, the update of the watch with id
+`id`, whether it holds that watch or not. -/
+@[expose]
+def Machine.ghost (id : Id) (M : Machine W) : Machine W :=
+  { M with turns := fun s => M.turns s ++ [.watch id] }
 
 end
 

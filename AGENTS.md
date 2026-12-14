@@ -116,11 +116,12 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   writes a host's `serve`; `CoreSpec/Serve.lean`, which `CoreSpec.lean` imports, the methods `serve`
   answers and the calls they make, the params each reads and why a call's do not read, the lines
   of its input, the sessions table, what a connection watches, the spec's `Serve.Machine`, its
-  events and effects, serve-table 1's frames and its peer, and what `serve` shows of a screen, with
-  the predicates of a connection's frames and counts, over which `CoreSpec.lean` states
-  `OneRequest` and `SubscriptionsExact`; `CoreSpec/JsonRpc.lean`, over `CoreSpec/Serve.lean`, a
-  line's model, what each of its calls comes to, the requests it performs and its answers, and
-  that a connection speaks JSON-RPC 2.0, `IsJsonRpc`;
+  events and effects, the turns its writer takes, serve-table 1's frames and its peer, and what
+  `serve` shows of a screen, with the predicates of a connection's frames and counts, over which
+  `CoreSpec.lean` states `OneRequest`, `SubscriptionsExact` and `UpdatesInTurn`;
+  `CoreSpec/JsonRpc.lean`, over `CoreSpec/Serve.lean`, a line's model, what each of its calls
+  comes to, the requests it performs and its answers, and that a connection speaks JSON-RPC 2.0,
+  `IsJsonRpc`;
   `CoreSpec/Owners.lean` states where a session's fields come from, `FieldsFromOwners`, over a
   session's parts, and `CoreSpec/Session.lean` the predicates of `CoreSpec.lean` and of
   `CoreSpec/Owners.lean` that read a session of a `Session.Machine`, over its fields.

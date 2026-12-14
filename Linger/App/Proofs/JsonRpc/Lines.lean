@@ -154,7 +154,7 @@ theorem IsJsonRpc.rejects_controlsDone :
         cli :=
   IsJsonRpc.rejects_response (cleanHandshake ++ [attachLine, .read (.integer 2) []])
     ({ stage := .ready protocolVersion, clientName := "leanvim",
-       watches := [(.integer 2, .stream false {} [] (.near {}))] } :
+       watches := [(.integer 2, .stream false {} [] (.near {}))], queue := [.watch (.integer 2)] } :
       StateRec)
     ((reach_states State.init (reanswered_fst _ _ step) _).trans reach_stream) typedBatch
     (.array #[ExactJSON.RPC.response (.integer 1) (.ok (json.result .done {}))]) rfl

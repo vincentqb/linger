@@ -231,7 +231,9 @@ changed, the latest when the client reads late, never a backlog. `session/histor
 update, in the same form, and how many it `dropped` before them, at most 1000 between two
 updates. Each update names its subscription, the id of the request that opened it, and the last,
 when the session ends, carries `closed` with the answer its ending gives; `sessions/unsubscribe`
-closes either, and a connection holds at most 16.
+closes either, and a connection holds at most 16. Updates go first come, first served: one that
+comes due waits behind at most one update of each other subscription, however much their sessions
+print and however slowly the client reads.
 
 A client that is a terminal attaches to a session as `linger attach` does. `session/attach`
 (`name`, optional `readOnly` and `command`) attaches, writable unless `readOnly`, starting the

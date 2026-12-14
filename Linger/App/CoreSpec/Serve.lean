@@ -21,8 +21,8 @@ JSON, the calls a line holds and their answers, the connection's machine (`Machi
 and effects, a session's screen as serve-table 1's frames, its terminal as bytes, serve-table 1 on
 standard input and output and its peer, and what `serve` shows of a screen, with the predicates of
 its frames and counts. `Linger.App.CoreSpec`, which imports this module, states over them that a
-call names one request and gets one answer (`OneRequest`) and that subscriptions are exact
-(`SubscriptionsExact`). -/
+call names one request and gets one answer (`OneRequest`), that subscriptions are exact
+(`SubscriptionsExact`) and that the writer takes updates in their turn (`UpdatesInTurn`). -/
 
 namespace Linger.App.Serve
 
@@ -1302,6 +1302,28 @@ inductive Event where
   controls became that it had yet to answer, as the host gave it: its result, or its error. -/
   | replied (id : Id) (answer : Except ExactJSON.RPC.Error Value)
 
+/-- An update the writer sends in its turn, when nothing else waits: the sessions table's, or the
+update of the watch with this id. -/
+inductive Turn where
+  /-- The sessions table's update, which the writer takes at `writable`. -/
+  | table
+  /-- The update of the watch with this id, which the writer takes at its `flush`. -/
+  | watch (id : Id)
+  deriving DecidableEq, Repr
+
+/-- The event at which the writer takes a turn's update: `writable` for the sessions table's, and
+the watch's `flush` for a watch's. -/
+@[expose]
+def Turn.event : Turn → Event
+  | .table => .writable
+  | .watch id => .flush id
+
+/-- Whether the writer takes an update at an event: `writable` and a watch's `flush`. -/
+@[expose]
+def Event.writer : Event → Bool
+  | .writable | .flush _ => true
+  | _ => false
+
 /-- What a connection does. -/
 inductive Effect where
   /-- Write the response to a line, as `RPC.respond` gives it. -/
@@ -1502,8 +1524,9 @@ def Reached {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) 
 
 /-- **`serve`'s connection, a machine**: its states, its first state, how a state reads as where its
 handshake stands, the subscription open, the records its subscriber was last told, the latest a
-listing found, the watches it holds and the name its client gave, and its transition. linger's is
-`Linger.App.Serve.impl`. An attach decodes its connection's frames with the codec `W`. -/
+listing found, the watches it holds, the updates its writer takes in turn and the name its client
+gave, and its transition. linger's is `Linger.App.Serve.impl`. An attach decodes its connection's
+frames with the codec `W`. -/
 structure Machine (W : Session.Wire.Codec) where
   /-- The connection's states (`State`). -/
   State : Type
@@ -1519,6 +1542,9 @@ structure Machine (W : Session.Wire.Codec) where
   latest : State → Option (List Record)
   /-- What the connection holds for the watch with an id (`State.watching`). -/
   watching : State → Id → Option (Watch W.D)
+  /-- The updates the writer sends when nothing else waits, in the order it takes them, the first at
+  its next turn (`State.turns`). -/
+  turns : State → List Turn
   /-- The name the client gave in `initialize`, as which the connection performs each request
   (`State.client`). -/
   client : State → String

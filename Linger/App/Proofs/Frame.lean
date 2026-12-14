@@ -614,13 +614,13 @@ theorem line_frame (s : State) (read : Except ExactJSON.ReadError Value) :
 theorem watched_other (s : State) (id : Id) (screen : Screen) (left : Log Line) {key : Id}
     (other : key ≠ id) : (watched s id screen left).1.watching key = s.watching key := by
   unfold watched
-  split <;> simp only [setWatch_watching, other, ↓reduceIte]
+  split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
 
 /-- A table's look holds every other watch as it was. -/
 theorem tabled_other (s : State) (id : Id) (grid : Table.Grid) {key : Id} (other : key ≠ id) :
     (tabled s id grid).1.watching key = s.watching key := by
   unfold tabled
-  split <;> simp only [look_watching, setWatch_watching, other, ↓reduceIte]
+  split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
 
 /-- A free writer's update of a watch holds every other watch as it was. -/
 theorem flushed_other (s : State) (id : Id) {key : Id} (other : key ≠ id) :
@@ -630,7 +630,7 @@ theorem flushed_other (s : State) (id : Id) {key : Id} (other : key ≠ id) :
   all_goals
     first
     | rfl
-    | split <;> simp only [unlook_watching, setWatch_watching, other, ↓reduceIte]
+    | split <;> simp only [dropTurn_watching, setWatch_watching, other, ↓reduceIte]
 
 /-- A watch's end holds every other watch as it was. -/
 theorem unwatched_other (s : State) (id : Id) (found : Api.Found) (said : Log String) {key : Id}
@@ -645,7 +645,8 @@ theorem streamed_other (s : State) (id : Id) (readOnly : Bool) (link : Link)
   simp only [streamed]
   split
   · simp only [dropWatch_watching, other, ↓reduceIte]
-  · split <;> simp only [dropWatch_watching, setWatch_watching, other, ↓reduceIte]
+  · split <;>
+      simp only [dropWatch_watching, queueTurn_watching, setWatch_watching, other, ↓reduceIte]
 
 /-- A read of an attach's or a table's connection holds every other watch as it was. -/
 theorem readAttach_other (s : State) (id : Id) (bytes : List UInt8) {key : Id} (other : key ≠ id) :
@@ -663,8 +664,8 @@ theorem parted_other (s : State) (id : Id) (last : Option Table.Grid) {key : Id}
     (other : key ≠ id) : (parted s id last).1.watching key = s.watching key := by
   unfold parted
   split
-  · split <;> simp only [look_watching, setWatch_watching, other, ↓reduceIte]
-  all_goals simp only [look_watching, setWatch_watching, other, ↓reduceIte]
+  · split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
+  all_goals simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
 
 /-- A host's answer holds every other watch as it was. -/
 theorem replied_other (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error Value) {key : Id}

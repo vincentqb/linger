@@ -673,6 +673,50 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
           entries.length) ∧
     R.keys = Remote.keys ∧ ∀ id, Remote.Tables R.tableRelay R.relay id
 
+/-! ## `serve`'s writer takes updates in their turn -/
+
+/-- **Whether a turn's update is due** at a state `s` of `M`: the writer would send something at the
+turn's event (`Turn.event`), and, for the sessions table's, the records the subscriber was last told
+are not the latest. -/
+@[expose]
+def Turn.Due {W : Session.Wire.Codec} (M : Machine W) (s : M.State) : Turn → Prop
+  | .table => (M.step s .writable).2 ≠ [] ∧ M.told s ≠ M.latest s
+  | .watch id => (M.step s (.flush id)).2 ≠ []
+
+/-- **The writer takes updates in their turn**, first come, first served: at every state a
+connection reaches, its turns (`Machine.turns`) are distinct and at most `maxWatches + 1`, each the
+sessions table's while a subscription is open or a watch's it holds; every update due has its turn
+(`Turn.Due`); the writer's taking the first turn's update, at its event (`Turn.event`), leaves the
+other turns in their order; and any other event keeps the turns it keeps in their order, followed by
+the turns it adds, none of which it held. So an update that stays due is sent within
+`maxWatches + 1` of the writer's turns, however much the other watches' sessions print and however
+slowly the client reads (`UpdatesInTurn.wait_bounded`). -/
+@[expose]
+def UpdatesInTurn {W : Session.Wire.Codec} (M : Machine W) : Prop :=
+  Reached M.init M.step fun s =>
+    (M.turns s).Nodup ∧
+      (M.turns s).length ≤ maxWatches + 1 ∧
+      (∀ t ∈ M.turns s,
+        (t = .table ∧ (M.subscription s).isSome) ∨ ∃ id, t = .watch id ∧ (M.watching s id).isSome) ∧
+      (∀ t, t.Due M s → t ∈ M.turns s) ∧
+      (∀ t rest, M.turns s = t :: rest → M.turns (M.step s t.event).1 = rest) ∧
+      ∀ ev,
+        ev.writer = false →
+          ∃ kept added,
+            kept.Sublist (M.turns s) ∧
+              M.turns (M.step s ev).1 = kept ++ added ∧ ∀ t ∈ added, t ∉ M.turns s
+
+/-- **A turn waits through events** from a state `s` of `M`: before each event its update is due
+(`Turn.Due`), and at each of the writer's events (`Event.writer`) the writer takes the first turn,
+at its event (`Turn.event`), and that turn is another. -/
+@[expose]
+def Turn.Waits {W : Session.Wire.Codec} (M : Machine W) (t : Turn) : M.State → List Event → Prop
+  | _, [] => True
+  | s, ev :: evs =>
+    t.Due M s ∧
+      (ev.writer = true → ∃ first rest, M.turns s = first :: rest ∧ first ≠ t ∧ ev = first.event) ∧
+      Turn.Waits M t (M.step s ev).1 evs
+
 end Linger.App.Serve
 
 namespace Linger.App

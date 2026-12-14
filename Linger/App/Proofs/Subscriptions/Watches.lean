@@ -250,14 +250,14 @@ theorem reach_screen :
 theorem reach_shown (screen : Screen) (left : Log Line) :
     reach State.init step (cleanHandshake ++ [screenLine, .watched (.integer 2) screen left]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .screen screen screen)] } :
+         watches := [(.integer 2, .screen screen screen)], queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++ [screenLine, .watched (.integer 2) screen left] =
         (cleanHandshake ++ [screenLine]) ++ [.watched (.integer 2) screen left]
       from rfl,
     reach_append, reach_screen]
-  simp [reach, step, watched, State.phase, State.watching, State.setWatch]
+  simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
 /-- **A screen's later look replaces the latest screen**, keeping what its subscriber holds. -/
 theorem reach_relooked (screen latest : Screen) (left more : Log Line) :
@@ -265,7 +265,7 @@ theorem reach_relooked (screen latest : Screen) (left more : Log Line) :
         (cleanHandshake ++
           [screenLine, .watched (.integer 2) screen left, .watched (.integer 2) latest more]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .screen screen latest)] } :
+         watches := [(.integer 2, .screen screen latest)], queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++
@@ -274,21 +274,22 @@ theorem reach_relooked (screen latest : Screen) (left more : Log Line) :
           [.watched (.integer 2) latest more]
       from rfl,
     reach_append, reach_shown]
-  simp [reach, step, watched, State.phase, State.watching, State.setWatch]
+  simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
 /-- **A history's first look opens its watch on the log of the lines that left**, as a log of
 none takes them. -/
 theorem reach_looked (screen : Screen) (left : Log Line) :
     reach State.init step (cleanHandshake ++ [historyLine, .watched (.integer 2) screen left]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .history (Log.append historyCap {} left))] } :
+         watches := [(.integer 2, .history (Log.append historyCap {} left))],
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++ [historyLine, .watched (.integer 2) screen left] =
         (cleanHandshake ++ [historyLine]) ++ [.watched (.integer 2) screen left]
       from rfl,
     reach_append, reach_history]
-  simp [reach, step, watched, State.phase, State.watching, State.setWatch]
+  simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
 /-- **A decoder that read nothing reads well-formed frames whole**, keeping nothing. -/
 theorem feed_frames (ms : List Session.Wire.Msg) (fits : ∀ m ∈ ms, m.Fits) :
@@ -330,7 +331,8 @@ theorem reach_output :
           [attachLine, .read (.integer 2) [],
             .read (.integer 2) (Session.Wire.encode (.output [65]))]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream false {} [65] (.near {}))] } :
+         watches := [(.integer 2, .stream false {} [65] (.near {}))],
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++
@@ -342,7 +344,7 @@ theorem reach_output :
     reach_append, reach_stream]
   simp [reach, step, readAttach, State.phase, State.watching, streamed, State.setWatch,
     feed_frame (.output [65]) (by simp [Session.Wire.Msg.Fits, Session.Wire.maxPayload]),
-    Session.Wire.shown, Session.Wire.Msg.ends, Link.heard]
+    Session.Wire.shown, Session.Wire.Msg.ends, Link.heard, State.queueTurn, enqueue]
 
 /-- **A connection that heard a clean handshake and `sessions/subscribe` opens its subscription**,
 its listing not yet come. -/
@@ -361,12 +363,12 @@ theorem reach_subscribed :
   rfl
 
 /-- **A listing after the sessions table's opening holds its records as the latest**, the
-subscriber told none. -/
+subscriber told none, and queues the sessions table's turn. -/
 theorem reach_sampled (records : List Record) :
     reach State.init step
         (cleanHandshake ++ [subscribeLine, .opened (.integer 2) [], .sampled records]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
-         toldRecords := some [], latestRecords := some records } :
+         toldRecords := some [], latestRecords := some records, queue := [.table] } :
         StateRec) := by
   rw [show
       cleanHandshake ++ [subscribeLine, .opened (.integer 2) [], .sampled records] =
@@ -423,7 +425,7 @@ theorem SubscriptionsExact.rejects_lookSends_history :
             { tail := [blankLine] }).2
         rfl).1
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
-    flushed, State.phase, State.setWatch, Log.append, Log.push, historyCap] at leaf
+    flushed, State.phase, State.setWatch, State.queueTurn, Log.append, Log.push, historyCap] at leaf
 
 /-- **A history's later look that keeps the state it had** keeps none of the lines that left, where
 its log should mask them. -/
@@ -546,7 +548,7 @@ theorem SubscriptionsExact.rejects_framingIgnored :
             (.near {})).2
         rfl).1
   simp [Streamed, framingIgnored, State.watching, feed_broken, step, readAttach, State.phase,
-    streamed, feed_nothing, State.setWatch] at leaf
+    streamed, feed_nothing, State.setWatch, State.queueTurn] at leaf
 
 /-- **A read whose notifications go unsent** sends no last update when the framing breaks. -/
 theorem SubscriptionsExact.rejects_silentReads :
@@ -766,7 +768,7 @@ theorem SubscriptionsExact.rejects_lookSends_screen :
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen movedScreen {}).2.1
         rfl).1
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
-    flushed, State.phase, State.setWatch, blankScreen, movedScreen] at leaf
+    flushed, State.phase, State.setWatch, State.queueTurn, blankScreen, movedScreen] at leaf
 
 /-- **A screen's later look that also takes the state a flush leaves** takes the subscriber for
 told of a screen it was not sent. -/
@@ -791,7 +793,8 @@ theorem SubscriptionsExact.rejects_lookFlushes_screen :
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen movedScreen {}).2.1
         rfl).2.1
   simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
-    flushed, State.phase, State.setWatch, blankScreen, movedScreen] at leaf
+    flushed, State.phase, State.setWatch, State.queueTurn, State.dropTurn, blankScreen,
+    movedScreen] at leaf
 
 /-- **A screen's flush that sends an update when nothing changed** sends one, where it should send
 nothing. -/
@@ -918,15 +921,23 @@ theorem SubscriptionsExact.rejects_openedEmpty :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []])
   simp only [Machine.openedEmpty, impl] at held
+  have pre :
+    reach State.init (openedEmpty step) (cleanHandshake ++ [subscribeLine]) =
+      reach State.init step (cleanHandshake ++ [subscribeLine]) :=
+    reach_avoiding _ Event.isOpening (openedEmpty_off step) _ rfl
   have same :
     reach State.init (openedEmpty step)
         (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]) =
-      reach State.init step (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]) :=
-    reach_then (f := openedEmpty step) (g := step) _ (cleanHandshake ++ [subscribeLine]) _
-      (reach_avoiding _ Event.isOpening (openedEmpty_off step) _ rfl)
-      (by
-        rw [reach_subscribed]; rfl)
-  rw [same, reach_opened] at held
+      ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
+         toldRecords := some [], latestRecords := some [], queue := [.table] } :
+        StateRec) := by
+    rw [show
+        cleanHandshake ++ [subscribeLine, .opened (.integer 2) []] =
+          (cleanHandshake ++ [subscribeLine]) ++ [.opened (.integer 2) []]
+        from rfl,
+      reach_append, pre, reach_subscribed]
+    rfl
+  rw [same] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 [∅]).2.2.1
   simp [openedEmpty, step, State.phase, State.subscription, State.told, State.latest] at leaf

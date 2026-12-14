@@ -35,9 +35,12 @@ subscription, relays its keys and its size to its daemon and ends it (`converse`
 its connection are its stream (`readAttach`). A table's looks are grids (`Table.render`, `tabled`),
 each drawn from the rows the last look kept, anew only where the terminal holds another row
 (`Table.look`), which the writer sends as serve-table 1's frames when it is free (`Table.changes`,
-`flushed`), comparing rows and grids with direct calls (`Table.sameRow`, `Table.Grid.held`), each
-look marking the table due (`State.look`, `State.dueOf`), so that the writer reads no grid to find
-it, and its conversation is an attach's; a read-only attach or table refuses keys and sizes. -/
+`flushed`), comparing rows and grids with direct calls (`Table.sameRow`, `Table.Grid.held`), and
+its conversation is an attach's; a read-only attach or table refuses keys and sizes. The writer
+sends each update in its turn, first come, first served (`State.turns`): a listing queues the
+sessions table's turn, and a watch's look, or a read of an attach's connection, the watch's, unless
+it is queued already (`State.queueTurn`), and each time nothing else waits the writer takes the
+first, so that it reads no screen and no grid to find an update due. -/
 
 namespace Linger.App.Serve
 
@@ -77,9 +80,10 @@ structure StateRec where
   latestRecords : Option (List Record) := none
   /-- The watches, each under the id of the request that asked for it. -/
   watches : List (Id × Watch Session.Wire.Decoder) := []
-  /-- The tables that took a look since the writer last flushed them, by id, by which the writer
-  finds a table due without reading its grids (`State.dueOf`). -/
-  looked : List Id := []
+  /-- The updates the writer sends when nothing else waits, in the order it takes them: each the
+  turn of the sessions table, queued by a listing, or of a watch, queued by its look or by a read of
+  its connection, since the writer last took it (`State.turns`). -/
+  queue : List Turn := []
   /-- The name the client gave in `initialize`, once `initialize` took it; empty before. -/
   clientName : String := ""
   /-- The lines whose responses wait for the requests they performed, the latest first. -/
@@ -109,6 +113,9 @@ def State.latest (s : State) : Option (List Record) := s.latestRecords
 def State.watching (s : State) (id : Id) : Option (Watch Session.Wire.Decoder) :=
   s.watches.lookup id
 
+/-- The updates the writer sends when nothing else waits, in the order it takes them. -/
+def State.turns (s : State) : List Turn := s.queue
+
 /-- The name the client gave in `initialize`, as which the connection performs each request
 (`Effect.perform`), which only an `initialize` that takes it sets: a connection performs nothing
 before it, and a later `initialize` is refused. -/
@@ -126,18 +133,21 @@ def cleanName (name : String) : Bool :=
 def State.setWatch (s : State) (id : Id) (w : Watch Session.Wire.Decoder) : State :=
   { s with watches := s.watches.map fun entry => if entry.1 = id then (id, w) else entry }
 
-/-- The connection without the watch under `id`, nor its mark (`State.look`). -/
+/-- The turns `ts` with `t` last, unless they hold it: an update keeps its turn, first come, first
+served, until the writer takes it. -/
+def enqueue (ts : List Turn) (t : Turn) : List Turn := if t ∈ ts then ts else ts ++ [t]
+
+/-- The connection with the turn `t` queued (`enqueue`). -/
+def State.queueTurn (s : State) (t : Turn) : State := { s with queue := enqueue s.queue t }
+
+/-- The connection without the turn `t`: the writer took it, or what it updates closed. -/
+def State.dropTurn (s : State) (t : Turn) : State := { s with queue := s.queue.filter (· != t) }
+
+/-- The connection without the watch under `id`, nor its turn. -/
 def State.dropWatch (s : State) (id : Id) : State :=
   { s with
-    watches := s.watches.filter fun entry => entry.1 != id, looked := s.looked.filter (· != id) }
-
-/-- The connection with the table under `id` marked as having taken a look since the writer last
-flushed it. -/
-def State.look (s : State) (id : Id) : State := { s with looked := s.looked.insert id }
-
-/-- The connection with the table under `id` no longer marked as having taken a look: the writer
-flushed it. -/
-def State.unlook (s : State) (id : Id) : State := { s with looked := s.looked.filter (· != id) }
+    watches := s.watches.filter fun entry => entry.1 != id,
+    queue := s.queue.filter (· != .watch id) }
 
 /-- Whether what waits for the subscriber of the attach `id` has reached `cap` bytes, so that the
 attach's connection is read no further until its writer sends it: the bound that makes a reader that
@@ -448,34 +458,6 @@ def feedLeaving (v : Terminal.Vt.Vt) (bytes : List UInt8) (left : Log Line) :
           rows.foldl (fun log row => Log.push historyCap log (Line.of row)) acc.2))
     (v, left)
 
-/-- Whether the writer finds the watch `entry` due: an open screen whose latest look differs from
-what its subscriber was last told, an open history with lines it has not sent or a count of drops,
-an open attach with bytes waiting for its subscriber, or an open table that took a look since the
-writer last flushed it (`looked`), whether or not the look found another grid than the one its
-subscriber holds, since the flush of a table whose two grids are one sends nothing and changes no
-watch (`flushed`). -/
-def State.dueOf (s : State) (entry : Id × Watch Session.Wire.Decoder) : Bool :=
-  match entry.2 with
-  | .screen told latest => told != latest
-  | .history pending => !pending.tail.isEmpty || pending.dropped != 0
-  | .stream _ _ pending _ => !pending.isEmpty
-  | .table .. => s.looked.contains entry.1
-  | .asked _ | .attaching .. | .tabling .. => false
-
-/-- The first watch the writer finds due (`State.dueOf`), by its id. -/
-def State.watchDue (s : State) : Option Id :=
-  match s.phase with
-  | .ready _ => (s.watches.find? s.dueOf).map (·.1)
-  | _ => none
-
-/-- Whether the subscriber has an update due: the latest records differ from those it was last
-told, read without the clock (`changes`, `removed`). -/
-def State.due (s : State) : Bool :=
-  match s.phase, s.subscription, s.told, s.latest with
-  | .ready _, some _, some told, some latest =>
-    !(changes told latest).isEmpty || !(removed told latest).isEmpty
-  | _, _, _, _ => false
-
 /-- **The request of a call**, its command line's, as the spec reads it (`Call.requestOf`): the
 request `Api.parse` reads from the words of the command line the call is (`Call.words`), with the
 standard input it gives (`Call.input`); for a call whose words its command line does not take, or
@@ -493,15 +475,16 @@ def result (found : Api.Found) (shows : Shows) : ExactJSON.Value :=
   ExactJSON.toValue (answered (Api.answer found) shows)
 
 /-- `sessions/unsubscribe` of the subscription `key` names: the sessions table's, a watch's, or both
-when they share the id, each closed; a watch, an attach or a table not answered yet is answered
-`done`, as a detach ends an attach, and every control an open one's link awaits is answered that
-its daemon did not confirm it or that its host gave no answer (`Link.settle`). A key that names
-none is refused. -/
+when they share the id, each closed, with its turn; a watch, an attach or a table not answered yet
+is answered `done`, as a detach ends an attach, and every control an open one's link awaits is
+answered that its daemon did not confirm it or that its host gave no answer (`Link.settle`). A key
+that names none is refused. -/
 def unsubscribe (s : State) (key : Id) : State × List Effect × Slot :=
   if s.subscription = some key ∨ (s.watching key).isSome then
     ((if s.subscription = some key then
             { s with
-              open? := none, toldRecords := none, latestRecords := none }
+              open? := none, toldRecords := none, latestRecords := none,
+              queue := s.queue.filter (· != .table) }
           else s).dropWatch
         key,
       (match s.watching key with
@@ -545,10 +528,11 @@ def subscribes (method : String) : Bool :=
 
 /-- What a connection does with a call of a method `methods` lists, the command line's request
 `req` with the standard input `bytes`, of a session on `host` or on this one, which it performs as
-its client: a subscription's request, alone with its id (`ctx`), opens the sessions table, or asks
-for a watch or an attach under the id, unless the connection holds `maxWatches` or a subscription
-under the id already, when it is refused; any other call is performed under the next ticket, unless
-the line has performed as many as `limit` allows already, when it is refused. -/
+its client: a subscription's request, alone with its id (`ctx`), opens the sessions table, which
+has told nothing and has no turn yet, or asks for a watch or an attach under the id, unless the
+connection holds `maxWatches` or a subscription under the id already, when it is refused; any other
+call is performed under the next ticket, unless the line has performed as many as `limit` allows
+already, when it is refused. -/
 def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : String)
     (req : Api.Request) (bytes : List UInt8) (host : Option String) : State × List Effect × Slot :=
   if subscribes method then
@@ -556,7 +540,8 @@ def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : Stri
     | some (some id) =>
       if method = "sessions/subscribe" then
         ({ s with
-            open? := some id, toldRecords := none, latestRecords := none },
+            open? := some id, toldRecords := none, latestRecords := none,
+            queue := s.queue.filter (· != .table) },
           [.perform (.stream id) method req bytes s.client], .stream)
       else
         if s.watches.length < maxWatches ∧ s.subscription ≠ some id ∧ (s.watching id).isNone then
@@ -836,16 +821,19 @@ def saidShows (said : Log String) : Shows :=
 /-- What a connection does with a watch's look: the first one answers the watch's request, a
 screen's with the screen and a history's with nothing, and holds what it found, and a later one
 replaces a screen's latest look, or adds the lines that left to a history's log, and sends
-nothing. -/
+nothing; each queues the watch's turn (`State.queueTurn`). -/
 def watched (s : State) (id : Id) (screen : Screen) (left : Log Line) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.asked false) =>
-    (s.setWatch id (.screen screen screen), [.answer id (result .done screen.shows)])
+    ((s.setWatch id (.screen screen screen)).queueTurn (.watch id),
+      [.answer id (result .done screen.shows)])
   | .ready _, some (.asked true) =>
-    (s.setWatch id (.history (Log.append historyCap {} left)), [.answer id (result .done {})])
-  | .ready _, some (.screen told _) => (s.setWatch id (.screen told screen), [])
+    ((s.setWatch id (.history (Log.append historyCap {} left))).queueTurn (.watch id),
+      [.answer id (result .done {})])
+  | .ready _, some (.screen told _) =>
+    ((s.setWatch id (.screen told screen)).queueTurn (.watch id), [])
   | .ready _, some (.history pending) =>
-    (s.setWatch id (.history (Log.append historyCap pending left)), [])
+    ((s.setWatch id (.history (Log.append historyCap pending left))).queueTurn (.watch id), [])
   | _, _ => (s, [])
 
 /-- The params of `session/output`: the subscription it updates, the id of the request that opened
@@ -893,12 +881,13 @@ def stopFound (messages : List Session.Wire.Msg) : Api.Found :=
 /-- What a read of an attach's connection does, the attach, read-only or not, holding the decoder
 `dec` and `pending` for its subscriber, and its link `link`: the messages the read's bytes end
 decode (`Wire.Decoder.feed`) add the bytes an attach client writes of them (`Wire.shown`) after what
-waits, and answer the controls they confirm (`Link.heard`); when one of them ends the attach it
-answers every other control its link awaits that its daemon did not confirm or its host did not
-answer (`Link.settle`), sends what waits as the stream's last update, with `closed` and what the
-attach found, and holds the attach no more, and when the framing breaks, where an attach client
-writes nothing of the read and loses the connection, it answers every control its link awaits so
-and sends what waited so, `closed` with `refused`. -/
+waits, queue the attach's turn (`State.queueTurn`) and answer the controls they confirm
+(`Link.heard`); when one of them ends the attach it answers every other control its link awaits
+that its daemon did not confirm or its host did not answer (`Link.settle`), sends what waits as the
+stream's last update, with `closed` and what the attach found, and holds the attach no more, and
+when the framing breaks, where an attach client writes nothing of the read and loses the
+connection, it answers every control its link awaits so and sends what waited so, `closed` with
+`refused`. -/
 def streamed (s : State) (id : Id) (readOnly : Bool) (link : Link) (dec : Session.Wire.Decoder)
     (pending bytes : List UInt8) : State × List Effect :=
   let decoded := dec.feed bytes
@@ -914,7 +903,8 @@ def streamed (s : State) (id : Id) (readOnly : Bool) (link : Link) (dec : Sessio
         heard.2 ++ heard.1.settle ++
           [.notify "session/output"
               (Output.update id waiting (some (closedResult (stopFound decoded.2))))])
-    else (s.setWatch id (.stream readOnly decoded.1 waiting heard.1), heard.2)
+    else
+      ((s.setWatch id (.stream readOnly decoded.1 waiting heard.1)).queueTurn (.watch id), heard.2)
 
 /-- **The read a screen an attach shows is**, as a daemon sends an attach its repaint: the screen's
 bytes as output frames, each holding at most a frame's worth (`Wire.inputChunks`), in order. -/
@@ -951,39 +941,40 @@ def readAttach (s : State) (id : Id) (bytes : List UInt8) : State × List Effect
 /-- What a connection does with a table's look: the first answers the table's request `done` and
 holds the grid it found, whose subscriber holds none yet, and opens its link, which awaits nothing
 yet, to its host's session when its session is a host's, and a later one replaces the latest grid
-and sends nothing; either marks the table as having taken a look (`State.look`). -/
+and sends nothing; either queues the table's turn (`State.queueTurn`). -/
 def tabled (s : State) (id : Id) (grid : Table.Grid) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.tabling readOnly host dec) =>
-    ((s.setWatch id (.table readOnly 0 none grid dec (Link.fresh host))).look id,
+    ((s.setWatch id (.table readOnly 0 none grid dec (Link.fresh host))).queueTurn (.watch id),
       [.answer id (result .done {})])
   | .ready _, some (.table readOnly version told _ dec link) =>
-    ((s.setWatch id (.table readOnly version told grid dec link)).look id, [])
+    ((s.setWatch id (.table readOnly version told grid dec link)).queueTurn (.watch id), [])
   | _, _ => (s, [])
 
-/-- What a free writer sends a watch: a screen's changes since what its subscriber was last told,
-when any, a history's lines and drops since its last update, when any, the bytes waiting for an
-attach's subscriber, when any, or a table's next frame, from the grid its subscriber holds to the
-latest, when they differ (`Table.Grid.held`, `Table.changes`); then it has told them, and a table
-is no longer marked as having taken a look (`State.unlook`), which is all its flush does when the
-two grids are one. -/
+/-- What a free writer sends a watch at its turn: a screen's changes since what its subscriber was
+last told, when any, a history's lines and drops since its last update, when any, the bytes waiting
+for an attach's subscriber, when any, or a table's next frame, from the grid its subscriber holds
+to the latest, when they differ (`Table.Grid.held`, `Table.changes`), without reading a grid to find
+whether a table has one due; then it has told them, and the watch's turn is taken
+(`State.dropTurn`), which is all its flush does when a table's two grids are one. -/
 def flushed (s : State) (id : Id) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.screen told latest) =>
-    (s.setWatch id (.screen latest latest),
+    ((s.setWatch id (.screen latest latest)).dropTurn (.watch id),
       if told = latest then []
       else [.notify "session/screen/changed" (Screen.changed id (Screen.changes told latest))])
   | .ready _, some (.history pending) =>
-    (s.setWatch id (.history {}),
+    ((s.setWatch id (.history {})).dropTurn (.watch id),
       if pending.tail = [] ∧ pending.dropped = 0 then []
       else [.notify "session/history/changed" (Log.changed id pending)])
   | .ready _, some (.stream readOnly dec pending link) =>
-    (s.setWatch id (.stream readOnly dec [] link),
+    ((s.setWatch id (.stream readOnly dec [] link)).dropTurn (.watch id),
       if pending = [] then [] else [.notify "session/output" (Output.update id pending)])
   | .ready _, some (.table readOnly version told latest dec link) =>
-    if Table.Grid.held told latest then (s.unlook id, [])
+    if Table.Grid.held told latest then (s.dropTurn (.watch id), [])
     else
-      ((s.setWatch id (.table readOnly (version + 1) (some latest) latest dec link)).unlook id,
+      ((s.setWatch id (.table readOnly (version + 1) (some latest) latest dec link)).dropTurn
+          (.watch id),
         [.notify "session/table/changed"
             (Table.update id (Table.changes (version + 1) told latest) none)])
   | _, _ => (s, [])
@@ -993,19 +984,19 @@ carries, for a table, the last grid its session's program left, when there is on
 the table converses read-only from then on, so nothing more reaches its session, and an open one
 answers every control its link awaits that its daemon did not confirm or its host did not answer
 (`Link.settle`), its link awaiting nothing more; a table not answered yet takes that grid as its
-first look, which
-answers its request, and an open one as its latest, each a look (`State.look`); and it sends
-nothing else. -/
+first look, which answers its request, and an open one as its latest, each a look, which queues the
+table's turn (`State.queueTurn`); and it sends nothing else. -/
 def parted (s : State) (id : Id) (last : Option Table.Grid) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.tabling _ host dec) =>
     match last with
     | some grid =>
-      ((s.setWatch id (.table true 0 none grid dec (Link.fresh host))).look id,
+      ((s.setWatch id (.table true 0 none grid dec (Link.fresh host))).queueTurn (.watch id),
         [.answer id (result .done {})])
     | none => (s.setWatch id (.tabling true host dec), [])
   | .ready _, some (.table _ version told latest dec link) =>
-    ((s.setWatch id (.table true version told (last.getD latest) dec link.drained)).look id,
+    ((s.setWatch id (.table true version told (last.getD latest) dec link.drained)).queueTurn
+        (.watch id),
       link.settle)
   | .ready _, some (.attaching _ host) => (s.setWatch id (.attaching true host), [])
   | .ready _, some (.stream _ dec pending link) =>
@@ -1067,8 +1058,9 @@ the requests it performed answered (`serve_is_jsonrpc`); a listing's records rep
 holds and send nothing, and each time the writer is free it sends the records that differ from
 those it last told the subscriber, and the keys that went, when any do (`subscriptions_exact`);
 a read of an attach's connection keeps what an attach client would write of it for the attach's
-subscriber (`subscriptions_exact`); and a table's look replaces its latest grid, which the writer
-sends as the next frame when it is free (`table_follows`). -/
+subscriber (`subscriptions_exact`); a table's look replaces its latest grid, which the writer
+sends as the next frame when it is free (`table_follows`); and the writer takes the updates in
+their turn, first come, first served (`updates_in_turn`). -/
 def step (s : State) : Event → State × List Effect
   | .received read => received s read
   | .answered (.call ticket) found shows =>
@@ -1093,13 +1085,17 @@ def step (s : State) : Event → State × List Effect
   | .sampled records =>
     match s.phase with
     | .ready _ =>
-      if s.subscription.isSome ∧ s.told.isSome then ({ s with latestRecords := some records }, [])
+      if s.subscription.isSome ∧ s.told.isSome then
+        ({ s with
+            latestRecords := some records, queue := enqueue s.queue .table },
+          [])
       else (s, [])
     | _ => (s, [])
   | .writable =>
     match s.phase, s.subscription, s.told, s.latest with
     | .ready _, some id, some told, some latest =>
-      ({ s with toldRecords := some latest },
+      ({ s with
+          toldRecords := some latest, queue := s.queue.filter (· != .table) },
         if changes told latest = [] ∧ removed told latest = [] then []
         else [.notify "sessions/changed" (changed id (changes told latest) (removed told latest))])
     | _, _, _, _ => (s, [])
@@ -1443,10 +1439,10 @@ def Remote.answer? (message : ExactJSON.Value) :
   | none, some error => (Remote.error? error).map .error
   | _, _ => none
 
-/-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc` and `subscriptions_exact`
-state: its states are `State`, and each other field is the function of its name, which the pure
-code calls by that name and the `WorldCode` modules through the bundle; exposed, as the peer is, so
-that a `WorldCode` module reads a state the bundle gives as a `State`. -/
+/-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc`, `subscriptions_exact` and
+`updates_in_turn` state: its states are `State`, and each other field is the function of its name,
+which the pure code calls by that name and the `WorldCode` modules through the bundle; exposed, as
+the peer is, so that a `WorldCode` module reads a state the bundle gives as a `State`. -/
 @[expose]
 def impl : Machine Session.wire where
   State := State
@@ -1456,6 +1452,7 @@ def impl : Machine Session.wire where
   told := State.told
   latest := State.latest
   watching := State.watching
+  turns := State.turns
   client := State.client
   step := step
 

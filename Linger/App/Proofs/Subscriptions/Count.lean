@@ -155,7 +155,7 @@ abbrev screenAsked : State :=
 /-- The state of a ready connection whose attach 2 is open and writable. -/
 abbrev streamOpen : State :=
   { stage := .ready protocolVersion, clientName := "leanvim",
-    watches := [(.integer 2, .stream false {} [] (.near {}))] }
+    watches := [(.integer 2, .stream false {} [] (.near {}))], queue := [.watch (.integer 2)] }
 
 /-- The state of a ready connection whose attach 2 awaits its daemon's confirmation of the keys
 of the request 3. -/
@@ -163,7 +163,8 @@ abbrev streamTyped : State :=
   { stage := .ready protocolVersion, clientName := "leanvim",
     watches :=
       [(.integer 2,
-          .stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := true }] }))] }
+          .stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := true }] }))],
+    queue := [.watch (.integer 2)] }
 
 /-- The handshake, then a writable attach 2, open. -/
 abbrev attachRun : List Event := cleanHandshake ++ [attachLine, .read (.integer 2) []]

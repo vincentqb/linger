@@ -22,12 +22,17 @@ control's keys, which go on as input frames and await their daemon's confirmatio
 `info`'s answer to the controls it confirms, `done` to those of keys only when their daemon told no
 more of their keys dropped than at its last answer, and else how many it dropped since, a count
 split from its `done` kept for it, and `done` to those of no keys, sizes, whatever it told; the
-writer's finding a table due by its looks, without reading its grids; a table's look, which draws
-anew only the rows its terminal changed and whose grid is the one `Table.render` draws whole; a
-table's colours, pens, cells, rows and grids compared with direct calls, each one exactly when its
-derived equality finds them one; and the compiled code of those calls, which makes and applies no
-closure, allocates no cell and changes no reference count, and through which a frame and its flush
-compare rows and grids, calling no derived equality. -/
+writer's turns, first come, first served: the update that came due first goes first, though its
+watch is the younger, another look keeps a waiting turn's place, a turn taken leaves the one that
+waited longest, and a younger watch's update goes within two turns though an older one has another
+due at each, the sessions table taking its turn as a watch does; a table's turn, which each look
+queues whether or not it found another grid, so that the writer reads no grid, and whose flush
+sends nothing when the table's two grids are one; a table's look, which draws anew only the rows
+its terminal changed and whose grid is the one `Table.render` draws whole; a table's colours, pens,
+cells, rows and grids compared with direct calls, each one exactly when its derived equality finds
+them one; and the compiled code of those calls, which makes and applies no closure, allocates no
+cell and changes no reference count, and through which a frame and its flush compare rows and
+grids, calling no derived equality. -/
 
 namespace Linger.App.Tests.Serve
 
@@ -293,31 +298,102 @@ def grid (title : String) : Table.Grid :=
   { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title }
 
 /-- A ready connection that holds one table, read-only, which sent a frame of `grid ""` and whose
-latest look found `latest`. -/
+latest look found `latest`, with no turn queued. -/
 def tableAt (latest : Table.Grid) : State :=
   { stage := .ready "2025-06-18"
     watches := [(.integer 1, .table true 1 (some (grid "")) latest {} (.near {}))] }
 
--- the writer finds a table due without reading its grids: a table that took no look since the
--- writer last flushed it is not due, whether or not its latest grid is the one its subscriber
--- holds, and one that took a look is due, whether or not the look found another grid
-#guard [grid "", grid "t"].all fun latest => (tableAt latest).watchDue == none
+/-- The turn the writer takes next at `s`, when nothing else waits: the first queued. -/
+def next (s : State) : Option Turn := (impl.turns s).head?
+
+-- the writer reads a table's turn, not its grids: a table that took no look since the writer last
+-- flushed it has no turn, whether or not its latest grid is the one its subscriber holds, and a
+-- look queues its turn, whether or not the look found another grid
+#guard [grid "", grid "t"].all fun latest => impl.turns (tableAt latest) == []
 
 #guard
   [grid "", grid "t"].all fun latest =>
-    ((tableAt latest).look (.integer 1)).watchDue == some (.integer 1)
+    impl.turns (step (tableAt (grid "")) (.tabled (.integer 1) latest)).1 == [.watch (.integer 1)]
 
--- each path that gives a table a look marks it, so that the writer finds it due: a look, and the
--- parting of its conversation, which carries the last grid its session's program left; the flush
--- that sends the table its latest grid drops the mark, and so does its end
+-- each path that gives a table a look queues its turn: a look, and the parting of its
+-- conversation, which carries the last grid its session's program left; the flush that sends the
+-- table its latest grid takes the turn, and so does its end
 #guard
   [(step (tableAt (grid "")) (.tabled (.integer 1) (grid "t"))).1,
         (step (tableAt (grid "")) (.parted (.integer 1) (some (grid "t")))).1].all
-    fun s => s.watchDue == some (.integer 1) && (step s (.flush (.integer 1))).1.watchDue == none
+    fun s =>
+    next s == some (.watch (.integer 1)) && impl.turns (step s (.flush (.integer 1))).1 == []
 
 #guard
-  ((step ((tableAt (grid "t")).look (.integer 1)) (.unwatched (.integer 1) .done {})).1).looked ==
+  impl.turns
+      (step (step (tableAt (grid "t")) (.tabled (.integer 1) (grid "t"))).1
+          (.unwatched (.integer 1) .done {})).1 ==
     []
+
+-- the flush of a table whose two grids are one takes its turn and sends nothing
+#guard
+  let looked := (step (tableAt (grid "")) (.tabled (.integer 1) (grid ""))).1
+  (step looked (.flush (.integer 1))).2.isEmpty &&
+    impl.turns (step looked (.flush (.integer 1))).1 == []
+
+/-- A screen of no lines, its cursor at the column `x` of the first row, and of no title. -/
+def screenAt (x : Nat) : Screen := { lines := [], cursor := ⟨x, 0, true⟩, title := "" }
+
+/-- A ready connection that holds two screen watches, 2 then 3, each told what it found last, a
+blank screen, with no turn queued. -/
+def twoScreens : State :=
+  { stage := .ready "2025-06-18"
+    watches :=
+      [(.integer 2, .screen (screenAt 0) (screenAt 0)),
+        (.integer 3, .screen (screenAt 0) (screenAt 0))] }
+
+/-- `twoScreens` after a look of 3, then one of 2, each finding its cursor moved. -/
+def bothDue : State :=
+  reach twoScreens step
+    [.watched (.integer 3) (screenAt 1) {}, .watched (.integer 2) (screenAt 1) {}]
+
+/-- The turns the writer takes in `n` rounds from `s`, each giving watch 2 another look, which
+moves its cursor, before the writer's turn. -/
+def busyRounds : Nat → State → List Turn
+  | 0, _ => []
+  | n + 1, s =>
+    let looked := (step s (.watched (.integer 2) (screenAt (n + 2)) {})).1
+    match next looked with
+    | some t => t :: busyRounds n (step looked t.event).1
+    | none => busyRounds n looked
+
+/-- A ready connection with the sessions table open and told the records it found, which hold
+none, and a screen watch 2, told what it found, with no turn queued. -/
+def tableAndWatch : State :=
+  { stage := .ready "2025-06-18", open? := some (.integer 5), toldRecords := some [],
+    latestRecords := some [], watches := [(.integer 2, .screen (screenAt 0) (screenAt 0))] }
+
+/-- `tableAndWatch` after a look of watch 2, then a listing that found the session `w`. -/
+def tableAfter : State :=
+  reach tableAndWatch step
+    [.watched (.integer 2) (screenAt 1) {}, .sampled (records [[("name", "w")]])]
+
+-- first come, first served: the update that came due first is sent first, though its watch is
+-- the younger
+#guard next bothDue == some (.watch (.integer 3))
+
+-- another look of a watch whose update waits keeps its place
+#guard next (step bothDue (.watched (.integer 3) (screenAt 2) {})).1 == some (.watch (.integer 3))
+
+-- taking a turn takes it off, and the next is the one that waited longest
+#guard next (step bothDue (.flush (.integer 3))).1 == some (.watch (.integer 2))
+
+-- every turn taken, none waits
+#guard next (step (step bothDue (.flush (.integer 3))).1 (.flush (.integer 2))).1 == none
+
+-- a younger watch's update is sent within two turns though the older has another due at each
+#guard (busyRounds 4 bothDue).take 2 |>.contains (.watch (.integer 3))
+
+-- the sessions table takes its turn as a watch does: its update, due after the watch's, waits
+-- for it, then goes
+#guard next tableAfter == some (.watch (.integer 2))
+
+#guard next (step tableAfter (.flush (.integer 2))).1 == some .table
 
 /-- A ready connection that holds a writable attach of this host's session under the id 1, whose
 daemon has yet to confirm the controls `near` holds. -/

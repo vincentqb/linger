@@ -45,4 +45,8 @@ theorem impl_client : impl.client = State.client := rfl
 @[simp]
 theorem impl_step : impl.step = step := rfl
 
+/-- The connection's turns are those `State.turns` gives. -/
+@[simp]
+theorem impl_turns : impl.turns = State.turns := rfl
+
 end Linger.App.Serve

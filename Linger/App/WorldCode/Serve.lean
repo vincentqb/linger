@@ -19,15 +19,17 @@ own, through `Api.perform` in the command line's namespace, the same path a comm
 request's standard input is its `data` (`Api.Env.input`), never this process's, and what it says
 goes into its result's `said`, the last `saidCap` lines of it (`Log.push`), never to a standard
 stream. One writer thread writes every message, one line each, in the order the state machine
-and the requests queued them, and, each time nothing else waits, the update the subscriber has
-due (`Serve.State.due`, `Event.writable`). While a subscription is open a sampler lists the
-sessions `sampleMs` after its last listing ended and hands the step their records, which replace
-the latest it holds (`Event.sampled`), so a subscriber that reads slowly holds back nothing but the
-writer, and gets the latest records when it reads. At most `maxInFlight` requests are performed,
-or messages wait, at once: past them `serve` reads no more input until one has answered or been
-written. It waits only for input, its requests, its writer and, while a subscription is open, its
-sampler's deadline: once standard input ends, it waits for the requests it read, writes what
-waits and ends, finding `done`, or `refused` when its output was closed.
+and the requests queued them, and, each time nothing else waits, the update whose turn is first,
+first come, first served, the subscriber's or a watch's (`Machine.turns`, `Turn.event`). While a
+subscription is open a sampler lists the sessions `sampleMs` after its last listing ended and hands
+the step their records, which replace the latest it holds (`Event.sampled`), so a subscriber that
+reads slowly holds back nothing but the writer, and gets the latest records when it reads; nor
+does a watch whose session prints without end hold back another's update past its turn. At most
+`maxInFlight` requests are performed, or messages wait, at once: past them `serve` reads no more
+input until one has answered or been written. It waits only for input, its requests, its writer
+and, while a subscription is open, its sampler's deadline: once standard input ends, it waits for
+the requests it read, writes what waits and ends, finding `done`, or `refused` when its output was
+closed.
 
 A watch of a session's terminal, `session/screen` or `session/history`, attaches to the session
 read-only on a thread of its own, as `attach --read-only` does once its daemon has said it speaks
@@ -38,9 +40,9 @@ for a history's log. Output is the event: after a read that brought some, the wa
 daemon for its `info` on the same connection, whose answer comes after that output, and where the
 answer gives the size the mirror has, hands the step the screen the mirror renders there and the
 lines that left since (`Event.watched`); where the size changed, it attaches again, for a repaint
-at the new size. The writer sends each watch's update when nothing else waits (`Event.flush`). A
-watch ends with its session, its connection or its subscription: an `info` request on its
-connection wakes it when the step closes it, and when standard input ends.
+at the new size. The writer sends each watch's update in its turn when nothing else waits
+(`Event.flush`). A watch ends with its session, its connection or its subscription: an `info`
+request on its connection wakes it when the step closes it, and when standard input ends.
 
 An attach, `session/attach`, attaches to the session, writable unless asked to be read-only, on a
 thread of its own, through `Api.perform`, as `attach` does, a saved session resumed, on a terminal
@@ -281,8 +283,8 @@ private def shows (shown : Api.Shown) (found : Api.Found) (said : Log String) : 
   | .text text => { base with text? := some (Serve.clean text) }
 
 /-- The writer: write what waits, in order, each message through `emit`, and, when nothing else
-waits, the subscriber's update when it has one due, else a watch's, until input has ended and
-nothing waits, or writing fails. -/
+waits, the update whose turn is first (`Machine.turns`), taken at its event (`Turn.event`), until
+input has ended and nothing waits, or writing fails. -/
 private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared)
     (wake : Std.Condvar) : IO Unit := do
   let mut writing := true
@@ -291,7 +293,8 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
       conn.atomicallyOnce wake
           (do
             let s ← get
-            return !s.room.outbox.isEmpty || s.state.due || s.state.watchDue.isSome || s.ended ||
+            return !s.room.outbox.isEmpty || !(Linger.App.Serve.impl.turns s.state).isEmpty ||
+                s.ended ||
                 s.room.broken)
           (do
             let s ← get
@@ -300,8 +303,7 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
               reroom wake (·.written)
               return some out
             | [] =>
-              let free := if s.state.due then some .writable else s.state.watchDue.map .flush
-              match free with
+              match (Linger.App.Serve.impl.turns s.state).head?.map Turn.event with
               | some ev =>
                 if s.ended || s.room.broken then
                   return none

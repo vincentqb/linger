@@ -64,8 +64,10 @@ every line `serve` writes is canonical JSON; and `ls --porcelain` prints exactly
 integer. A session `session/start` or a `session/attach` starts records the name the client gave as
 its `started_by`, and one the command line starts `cli`; another client's attach and detach, and a
 resume of the checkpoint a signal saved, keep it; the record names its daemon's wire level `wire`;
-and a screen watch asked for again after `sessions/unsubscribe` answers with every row. Once its
-standard input ends, `serve` exits 0. -/
+and a screen watch asked for again after `sessions/unsubscribe` answers with every row. A client
+that reads slowly, while the session of the older of two screen watches prints without end, gets
+the younger watch's update once it is due within the writer's next turns. Once its standard input
+ends, `serve` exits 0. -/
 
 namespace Linger.App.Suites.Serve
 
@@ -74,7 +76,8 @@ open Os.Shell
 open Linger.App.Serve hiding Json
 
 /-- A `linger serve` child: its process, the handle of its standard input while the suite holds it
-open, the lines it wrote so far, and whether its output ended. -/
+open, the lines it wrote so far, whether its output ended, and what its reader does before it reads
+each line. -/
 structure Peer where
   /-- The child, its standard input taken. -/
   child : IO.Process.Child { stdin := .null, stdout := .piped, stderr := .piped }
@@ -84,9 +87,11 @@ structure Peer where
   lines : IO.Ref (Array String)
   /-- Whether its output ended, so that `lines` holds every line it wrote. -/
   ended : IO.Ref Bool
+  /-- What its reader does before it reads each line: nothing, unless a check slows it down. -/
+  pace : IO.Ref (IO Unit)
 
 /-- Start `linger serve`, or the command `args` name, in the suite's namespace with the variables
-`extra` sets, reading what it writes on a thread of its own. -/
+`extra` sets, reading what it writes on a thread of its own, at the pace a check sets. -/
 def Peer.start (e : Env) (args : Array String := #["serve"])
     (extra : Array (String × Option String) := #[]) : IO Peer := do
   let child0 ←
@@ -97,12 +102,14 @@ def Peer.start (e : Env) (args : Array String := #["serve"])
   let input ← IO.mkRef (some handle)
   let lines ← IO.mkRef (#[] : Array String)
   let ended ← IO.mkRef false
+  let pace ← IO.mkRef (pure () : IO Unit)
   let out := child.stdout
   discard <|
       IO.asTask
         (try
           let mut reading := true
           while reading do
+            (← pace.get)
             let line ← out.getLine
             if line.isEmpty then
               reading := false
@@ -111,7 +118,7 @@ def Peer.start (e : Env) (args : Array String := #["serve"])
         finally
           ended.set true)
         Task.Priority.dedicated
-  return { child, input, lines, ended }
+  return { child, input, lines, ended, pace }
 
 /-- Write one line to the peer. -/
 def Peer.say (p : Peer) (line : String) : IO Unit := do
@@ -1990,6 +1997,109 @@ private def dropChecks (e : Env) (p : Peer) : IO Unit := do
   let _ ← p.answer 4006
   e.killAll #[name]
 
+/-- The `session/screen/changed` notifications of the watch `id` the peer wrote after its line
+`first`. -/
+def Peer.screenUpdates (p : Peer) (id : Nat) (first : Nat) : IO (List Json) := do
+  return ((← p.lines.get).toList.drop first).filterMap fun line =>
+      (Json.parse line).toOption.filter fun message =>
+        textAt? message ["method"] == some "session/screen/changed" &&
+          textAt? message ["params", "subscription"] == some (toString id)
+
+/-- Whether an update carries a row whose text is `text`. -/
+def carries (text : String) (update : Json) : Bool :=
+  match at? update ["params", "rows"] with
+  | some (.arr rows) => rows.any fun row => textAt? row ["text"] == some text
+  | _ => false
+
+/-- Updates in turn: a client that reads slowly, while the session of the older of two screen
+watches prints without end, so that the older watch has an update due at each of the writer's
+turns, gets the younger watch's update once it is due within the writer's next turns, behind no
+more of the older watch's updates than its pipe held. Each of the older watch's updates holds more
+bytes than one read of the client's takes from its pipe, so that the writer takes its next turn only
+once the client read most of the last. -/
+private def turnsChecks (e : Env) : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let count := (dir / "busy.count").toString
+    -- a line of 35 runs of two letters, each in colours of its own, then four lines of it each
+    -- with the count so far, and the count, then a hundredth of a second, without end
+    let busy :=
+      "L=$(j=0; while [ $j -lt 35 ]; do printf '\\033[38;5;%d;48;5;%dmab' $((16+j)) " ++
+        "$((232+j%24)); j=$((j+1)); done); i=0; while :; do for k in 0 1 2 3; do i=$((i+1)); " ++
+        s!"printf '%s\\033[0m%08d\\n' \"$L\" $i; done; echo $i > '{count}'; sleep 0.01; done"
+    let quiet := "printf 'ready\\n'; read a; printf 'MARK\\n'; exec sleep 600"
+    let start (id : Nat) (name program : String) : String :=
+      request id "session/start"
+        (.obj
+          [("name", .str name), ("program", .str "/bin/sh"),
+            ("args", .arr [.str "-c", .str program])])
+    let q ← Peer.ready e "turns-suite"
+    try
+      q.say (start 2 "busy" busy)
+      let _ ← q.answer 2
+      q.say (start 3 "quiet" quiet)
+      let _ ← q.answer 3
+      let _ ← captureUntil q "quiet" "ready" 100
+      q.say (request 4 "session/screen" (named "busy"))
+      let older ← q.answer 4
+      q.say (request 5 "session/screen" (named "quiet"))
+      let younger ← q.answer 5
+      -- the client reads its next line only once busy printed two more runs of lines since it
+      -- last read
+      let printed : IO (Option Nat) := do
+        try
+          return (← IO.FS.readFile count).trimAscii.toString.toNat?
+        catch _ =>
+          return none
+      let mark ← IO.mkRef 0
+      q.pace.set do
+          let last ← mark.get
+          discard <|
+              waitFor 2000 do
+                match ← printed with
+                | some n =>
+                  if n ≥ last + 8 then
+                    mark.set n
+                    return true
+                  else
+                    return false
+                | none =>
+                  return false
+      -- the writer, ahead of the client, fills the client's pipe with busy's updates
+      let reading := (← q.lines.get).size
+      let filled ←
+        await "4 of busy's updates while the client reads slowly" do
+            return (← q.screenUpdates 4 reading).length ≥ 4
+      let before := (← q.lines.get).size
+      q.say
+          (request 6 "session/send"
+            (named "quiet" [("data", .str (Base64.encode "\r".toUTF8.toList))]))
+      let sent ← q.answer 6
+      let settled ←
+        await "quiet's MARK, or 25 of busy's updates after it was typed" do
+            return (← q.screenUpdates 5 before).any (carries "MARK") ||
+                (← q.screenUpdates 4 before).length ≥ 25
+      let after := ((← q.lines.get).toList.drop before).filterMap (Json.parse · |>.toOption)
+      let ahead :=
+        (after.takeWhile fun message =>
+              !(textAt? message ["params", "subscription"] == some "5" &&
+                  carries "MARK" message)).filter
+          fun message =>
+          textAt? message ["method"] == some "session/screen/changed" &&
+            textAt? message ["params", "subscription"] == some "4"
+      let marked := (← q.screenUpdates 5 before).any (carries "MARK")
+      expect
+          (answerOf older == some ("done", "0") && answerOf younger == some ("done", "0") &&
+            filled &&
+            answerOf sent == some ("done", "0") &&
+            settled &&
+            marked &&
+            ahead.length < 25)
+          s!"a younger watch's update, due, comes within the writer's next turns though the older watch has another due at each and the client reads slowly ({answerOf older}, {answerOf younger}, {filled}, {answerOf sent}, {marked}, {ahead.length} of busy's updates ahead)"
+    finally
+      q.pace.set (pure ())
+      e.killAll #["busy", "quiet"]
+      discard <| q.close
+
 /-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
@@ -2013,6 +2123,7 @@ private def peerChecks (e : Env) : IO Unit := do
     reuseChecks e p
     roomChecks e
     dropChecks e p
+    turnsChecks e
     let rc ← p.close
     expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
   finally

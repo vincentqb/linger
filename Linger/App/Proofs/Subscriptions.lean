@@ -382,14 +382,15 @@ theorem reach_attach :
 theorem reach_stream :
     reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream false {} [] (.near {}))] } : StateRec) := by
+         watches := [(.integer 2, .stream false {} [] (.near {}))],
+         queue := [.watch (.integer 2)] } : StateRec) := by
   rw [show cleanHandshake ++ [attachLine, .read (.integer 2) []] =
       (cleanHandshake ++ [attachLine]) ++ [.read (.integer 2) []] from rfl,
     reach_append, reach_attach]
   have quiet : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
   simp [reach, step, readAttach, State.phase, State.watching, streamed, quiet, State.setWatch,
-    Session.Wire.shown, Link.fresh, Link.heard]
+    Session.Wire.shown, Link.fresh, Link.heard, State.queueTurn, enqueue]
 
 /-- **A size a writable attach of this host's session hands its daemon awaits its daemon's
 confirmation**: an `info` follows it, which confirms it once answered. -/
@@ -400,7 +401,8 @@ theorem reach_nearSized :
          watches :=
            [(.integer 2,
              .stream false {} []
-               (.near { fenced := [{ asker := .integer 3, keys := false }] }))] } :
+               (.near { fenced := [{ asker := .integer 3, keys := false }] }))],
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1] =
@@ -421,7 +423,8 @@ theorem reach_nearTyped :
       ({ stage := .ready protocolVersion, clientName := "leanvim",
          watches :=
            [(.integer 2,
-             .stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := true }] }))] } :
+             .stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := true }] }))],
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++
@@ -434,13 +437,15 @@ theorem reach_nearTyped :
   have conversed :
       converse
           ({ stage := .ready protocolVersion, clientName := "leanvim",
-             watches := [(.integer 2, .stream false {} [] (.near {}))] } : StateRec)
+             watches := [(.integer 2, .stream false {} [] (.near {}))],
+             queue := [.watch (.integer 2)] } : StateRec)
           (some (some (.integer 3))) (.integer 2) false (keyFrames (Base64.encode [97])) =
         (({ stage := .ready protocolVersion, clientName := "leanvim",
             watches :=
               [(.integer 2,
                 .stream false {} []
-                  (.near { fenced := [{ asker := .integer 3, keys := true }] }))] } :
+                  (.near { fenced := [{ asker := .integer 3, keys := true }] }))],
+            queue := [.watch (.integer 2)] } :
             StateRec),
           [.relay (.integer 2) (some (.integer 3)) [.input [97], .info]], .stream) := by
     rw [keyFrames_decoded (Base64.decode_encode [97]), inputFrames_single]
@@ -478,14 +483,15 @@ nothing. -/
 theorem reach_readOnlyStream :
     reach State.init step (cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream true {} [] (.near {}))] } : StateRec) := by
+         watches := [(.integer 2, .stream true {} [] (.near {}))],
+         queue := [.watch (.integer 2)] } : StateRec) := by
   rw [show cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []] =
       (cleanHandshake ++ [readOnlyAttachLine]) ++ [.read (.integer 2) []] from rfl,
     reach_append, reach_readOnlyAttach]
   have quiet : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
   simp [reach, step, readAttach, State.phase, State.watching, streamed, quiet, State.setWatch,
-    Session.Wire.shown, Link.fresh, Link.heard]
+    Session.Wire.shown, Link.fresh, Link.heard, State.queueTurn, enqueue]
 
 /-- `session/attach` of the session `a` of the host `h`, writable, as the request 2. -/
 def farAttachLine : Event :=
@@ -513,14 +519,15 @@ bridge**, which awaits nothing. -/
 theorem reach_farStream (host : String) (named : targetHost "a@h" = some host) :
     reach State.init step (cleanHandshake ++ [farAttachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream false {} [] (.far { host }))] } : StateRec) := by
+         watches := [(.integer 2, .stream false {} [] (.far { host }))],
+         queue := [.watch (.integer 2)] } : StateRec) := by
   rw [show cleanHandshake ++ [farAttachLine, .read (.integer 2) []] =
       (cleanHandshake ++ [farAttachLine]) ++ [.read (.integer 2) []] from rfl,
     reach_append, reach_farAttach host named]
   have quiet : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
   simp [reach, step, readAttach, State.phase, State.watching, streamed, quiet, State.setWatch,
-    Session.Wire.shown, Far.fresh, Link.fresh, Link.heard]
+    Session.Wire.shown, Far.fresh, Link.fresh, Link.heard, State.queueTurn, enqueue]
 
 /-- **A size the attach of a host's session forwards awaits its host's answer**: its bridge
 awaits the one request it became. -/
@@ -532,7 +539,8 @@ theorem reach_farSized (host : String) (named : targetHost "a@h" = some host) :
          watches :=
           [(.integer 2,
             .stream false {} []
-              (.far { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))] } :
+              (.far { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))],
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++

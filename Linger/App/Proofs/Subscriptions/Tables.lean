@@ -125,19 +125,20 @@ def movedGrid : Table.Grid :=
   { rows := 1, cols := 1, lines := [[]], cursor := ⟨1, 0, true⟩, title := "" }
 
 /-- **A table's first look opens it on the grid it found**, whose subscriber holds none yet, with a
-link to its daemon that awaits nothing, and marks it as having taken a look. -/
+link to its daemon that awaits nothing, and queues its turn. -/
 theorem reach_tabled (grid : Table.Grid) :
     reach State.init step (cleanHandshake ++ [tableLine, .tabled (.integer 2) grid]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
          watches := [(.integer 2, .table false 0 none grid {} (.near {}))],
-         looked := [.integer 2] } :
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++ [tableLine, .tabled (.integer 2) grid] =
         (cleanHandshake ++ [tableLine]) ++ [.tabled (.integer 2) grid]
       from rfl,
     reach_append, reach_tabling]
-  simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.look, Link.fresh]
+  simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue,
+    Link.fresh]
 
 /-- **A size an open table of this host's session hands its daemon awaits its daemon's
 confirmation**: an `info` follows it, which confirms it once answered. -/
@@ -150,7 +151,7 @@ theorem reach_fenced :
            [(.integer 2,
                .table false 0 none blankGrid {}
                  (.near { fenced := [{ asker := .integer 3, keys := false }] }))],
-         looked := [.integer 2] } :
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++
@@ -164,7 +165,7 @@ theorem reach_fenced :
   rfl
 
 /-- **A free writer sends an open table's first frame**, after which its subscriber holds the
-grid, and the table is no longer marked. -/
+grid, and the table's turn is taken. -/
 theorem reach_told :
     reach State.init step
         (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid, .flush (.integer 2)]) =
@@ -176,7 +177,7 @@ theorem reach_told :
         (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid]) ++ [.flush (.integer 2)]
       from rfl,
     reach_append, reach_tabled]
-  simp [reach, step, flushed, State.phase, State.watching, State.setWatch, State.unlook,
+  simp [reach, step, flushed, State.phase, State.watching, State.setWatch, State.dropTurn,
     Table.Grid.held]
 
 /-- **A table's later look replaces the latest grid**, keeping what its subscriber holds. -/
@@ -187,7 +188,7 @@ theorem reach_retabled :
             .tabled (.integer 2) movedGrid]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
          watches := [(.integer 2, .table false 1 (some blankGrid) movedGrid {} (.near {}))],
-         looked := [.integer 2] } :
+         queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++
@@ -197,7 +198,7 @@ theorem reach_retabled :
           [.tabled (.integer 2) movedGrid]
       from rfl,
     reach_append, reach_told]
-  simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.look]
+  simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
 /-! ## The kills -/
 
@@ -258,7 +259,7 @@ theorem SubscriptionsExact.rejects_lookSends_tabling :
             {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).1
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, tabled, flushed,
-    State.phase, State.setWatch, State.look, Table.Grid.held] at leaf
+    State.phase, State.setWatch, State.queueTurn, enqueue, Table.Grid.held] at leaf
 
 /-- **A table's first look that also takes the state a flush leaves** takes the subscriber for told
 of the grid it was not sent. -/
@@ -276,7 +277,8 @@ theorem SubscriptionsExact.rejects_lookFlushes_tabling :
             {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.1
   simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, Session.wire, step, tabled,
-    flushed, State.phase, State.setWatch, State.look, State.unlook, Table.Grid.held] at leaf
+    flushed, State.phase, State.setWatch, State.queueTurn, enqueue, State.dropTurn,
+    Table.Grid.held] at leaf
 
 /-- **A read before a table's first look that answers its request** sends the answer, where it
 should send nothing. -/
@@ -328,7 +330,7 @@ theorem SubscriptionsExact.rejects_partedLook :
             {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.2.2.2.2.1
   simp [partedLook, State.watching, Session.wire, step, tabled, State.phase, State.setWatch,
-    State.look, Link.fresh] at leaf
+    State.queueTurn, enqueue, Link.fresh] at leaf
 
 /-- **A parting before a table's first look that answers its request** sends the answer, where it
 should send nothing. -/
@@ -415,7 +417,7 @@ theorem SubscriptionsExact.rejects_lookSends_table :
             {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).1
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, tabled, flushed,
-    State.phase, State.setWatch, State.look, Table.Grid.held] at leaf
+    State.phase, State.setWatch, State.queueTurn, enqueue, Table.Grid.held] at leaf
 
 /-- **An open table's later look that keeps the state it had** keeps the grid it found before. -/
 theorem SubscriptionsExact.rejects_keepsOn_look_table :
@@ -584,7 +586,7 @@ theorem SubscriptionsExact.rejects_partedToTold :
             .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.2.2.2.1
   simp [partedToTold, State.watching, Session.wire, step, parted, State.phase, State.setWatch,
-    State.look, Link.drained, blankGrid, movedGrid] at leaf
+    State.queueTurn, enqueue, Link.drained, blankGrid, movedGrid] at leaf
 
 /-- **An open table's flush that sends nothing** sends no frame of the grid its subscriber does
 not hold. -/
