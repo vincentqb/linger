@@ -32,6 +32,9 @@ namespace Linger.Session.Handoff
 open Terminal
 open Linger.Session.Checkpoint
 
+/-- The formats this version reads, one by one. -/
+theorem formats_eq : formats = [1, 2, 3, 4, 5, 6, 7, 8] := rfl
+
 theorem rt_byte : RT wByte rByte := fun _ _ => rfl
 
 theorem rt_bytes : RT wBytes rBytes := fun bs rest => rt_list rt_byte bs rest
@@ -145,7 +148,7 @@ theorem decode_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt)
   have strip :
     stripHeader (header version ++ (wState s ++ wWorld w)) =
       some (version, wState s ++ wWorld w) := by
-    simp [stripHeader, header, magic, version, formats]
+    simp [stripHeader, header, magic, version, formats_eq]
   have world := rt_world w []
   rw [List.append_nil] at world
   unfold decode encode
@@ -474,7 +477,7 @@ theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took).toUTF8 = 
 spaces. -/
 theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7 8" := by
   rw [← String.toList_inj]
-  simp [formatsText, Handoff.formats, Nat.repr_of_lt, toString]
+  simp [formatsText, Handoff.formats_eq, Nat.repr_of_lt, toString]
 
 /-- The words of the line this binary prints when asked which formats it reads. -/
 theorem formats_words :
@@ -499,7 +502,7 @@ theorem readFormats_formatsText :
     readFormats (formatsText ++ "\n").toUTF8 = some Handoff.formats := by
   simp only [readFormats]
   rw [answerText_toUTF8, formats_words]
-  simp [Handoff.formats, digit_toNat? 1 "1" (by decide) (by simp),
+  simp [Handoff.formats_eq, digit_toNat? 1 "1" (by decide) (by simp),
     digit_toNat? 2 "2" (by decide) (by simp), digit_toNat? 3 "3" (by decide) (by simp),
     digit_toNat? 4 "4" (by decide) (by simp), digit_toNat? 5 "5" (by decide) (by simp),
     digit_toNat? 6 "6" (by decide) (by simp), digit_toNat? 7 "7" (by decide) (by simp),

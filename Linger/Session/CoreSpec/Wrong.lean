@@ -68,6 +68,19 @@ def broken (W : Codec) : Codec := { W with failed := fun _ => true }
 def levelOnly (W : Codec) : Codec :=
   { W with named := fun fields => (W.named fields).filter (·.1 == "wire") }
 
+/-- The byte 6 as 250 and 250 as 6, every other byte as itself. -/
+@[expose]
+def swapSix (b : UInt8) : UInt8 := if b = 6 then 250 else if b = 250 then 6 else b
+
+/-- A wrong codec: `W`, which writes every byte 6 as 250 and 250 as 6 and reads them back, so
+that its frames read back but its `info` goes with a tag no older daemon knows. The headline that
+every format linger writes reads back rejects it. -/
+@[expose]
+def renumbersInfo (W : Codec) : Codec :=
+  { W with
+    encode := fun m => (W.encode m).map swapSix
+    feed := fun d chunk => W.feed d (chunk.map swapSix) }
+
 end Codec
 
 end Linger.Session.Wire
@@ -703,6 +716,34 @@ record had said so. The headline that every format reads back is shown to reject
 @[expose]
 def answersMissing {V : Type} (S : Store V) : Store V :=
   { S with readRecord := fun file => (S.readRecord file).or (some (.program .unknown)) }
+
+/-- A wrong store: `S`, refusing every checkpoint of format 1 or 2, as a reader that dropped the
+formats before the first a handoff ever carried would. The headline that every format reads back
+is shown to reject it. -/
+@[expose]
+def refusesFirst {V : Type} (S : Store V) : Store V :=
+  { S with
+    load := fun b => if headed 1 b.data.toList || headed 2 b.data.toList then none else S.load b }
+
+/-- A wrong store: `S`, loading every checkpoint of format 1 or 2 with the terminal `blank`, as a
+reader that kept an older checkpoint's directory and fields but not its screen would. The headline
+that every format reads back is shown to reject it. -/
+@[expose]
+def blanksOld {V : Type} (S : Store V) (blank : V) : Store V :=
+  { S with
+    load := fun b =>
+      if headed 1 b.data.toList || headed 2 b.data.toList then
+        (S.load b).map fun c => { c with vt := blank }
+      else S.load b }
+
+/-- A wrong store: `S`, reading every end record of format 2 as a dismissed pane's, as a reader
+that took the format's running record for one it does not know would. The headline that every
+format reads back is shown to reject it. -/
+@[expose]
+def misreadsTwo {V : Type} (S : Store V) : Store V :=
+  { S with
+    readRecord := fun file =>
+      if Record.headed 2 (file.getD []) then some .dismissed else S.readRecord file }
 
 end Store
 
@@ -2003,6 +2044,30 @@ def staleHeader {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     save := fun s w =>
       (M.save s w).map fun bytes => Handoff.header 3 ++ bytes.drop (Handoff.header 3).length }
+
+/-- A wrong machine: `M`, which loads only a handoff of the format this version writes, as a
+reader that dropped every older format would. The headline that every format reads back rejects
+it. -/
+@[expose]
+def newestOnly {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    load := fun bytes => if Handoff.headed Handoff.version bytes then M.load bytes else none }
+
+/-- A wrong machine: `M`, which refuses every handoff of format 3, as a reader that skipped one
+older format would. The headline that every format reads back rejects it. -/
+@[expose]
+def refusesThree {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with load := fun bytes => if Handoff.headed 3 bytes then none else M.load bytes }
+
+/-- A wrong machine: `M`, which loads a handoff of an older format as a fresh boot of the session
+it carries, with the descriptors and metadata it held but a blank screen and no connections, as a
+takeover without a checkpoint serves it. The headline that every format reads back rejects it. -/
+@[expose]
+def blanksOld {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    load := fun bytes =>
+      if Handoff.headed Handoff.version bytes then M.load bytes
+      else (M.load bytes).map fun r => (M.boot (M.bootVt none) (M.own r.1) (M.metadata r.1), r.2) }
 
 /-- A wrong machine: `M`, whose every boot starts from the terminal `vt`, a resume's among them.
 The headline that a resume restores the session rejects it. -/

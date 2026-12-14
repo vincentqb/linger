@@ -1,6 +1,7 @@
 module
 
 public import Linger.Os.CoreSpec
+public import Linger.Session.CoreSpec.Frozen
 public import Os.CoreSpec
 public import Terminal.CoreSpec
 
@@ -14,14 +15,15 @@ what a session hears of its shell's commands from the shell's marks, the caps it
 how long its changes may go unsaved, the time its events tell it, and predicates over the session's
 operations, which they take as parameters: which messages fit a frame or look at the session, and
 what a decoder reads from a chunked stream, the bounds a state keeps, what every format linger
-writes reads back as, the events a session handles when every effect succeeds, where the state a
-daemon runs comes from and the states it reaches, what a session does as an event ends it, what a
-connection may do after its messages and the sizes a message owes the pty, what changes the screen
-and what reaches the program, the reachable states and histories of the daemon's byte queues, and a
-model of how daemons and offline readers claim a session's resources, and the names that lead to
-sessions' IDs. Bodies are exposed: each definition here is its own specification. What the
-headlines assume of the world, the effect executor's answers among it, is in
-`Linger.Session.WorldSpec`, and the wrong parts the kills put in place of the program's are in
+writes reads back as and what every format an older linger wrote reads as, the events a session
+handles when every effect succeeds, where the state a daemon runs comes from and the states it
+reaches, what a session does as an event ends it, what a connection may do after its messages and
+the sizes a message owes the pty, what changes the screen and what reaches the program, the
+reachable states and histories of the daemon's byte queues, and a model of how daemons and offline
+readers claim a session's resources, and the names that lead to sessions' IDs. Bodies are exposed:
+each definition here is its own specification. What the headlines assume of the world, the effect
+executor's answers among it, is in `Linger.Session.WorldSpec`, the bytes older lingers wrote in
+`Linger.Session.CoreSpec.Frozen`, and the wrong parts the kills put in place of the program's in
 `Linger.Session.CoreSpec.Wrong`. -/
 
 namespace Linger.Session
@@ -544,6 +546,28 @@ def readOutcome : List UInt8 → Outcome
   | 1 :: signal :: _ => .signaled signal
   | _ => .unknown
 
+/-- The frame of a message whose tag is `tag` and whose payload is `payload`: the tag, the
+payload's length in four bytes, the least significant first, and the payload. -/
+@[expose]
+def frame (tag : UInt8) (payload : List UInt8) : List UInt8 :=
+  tag ::
+      [UInt8.ofNat payload.length, UInt8.ofNat (payload.length / 256),
+        UInt8.ofNat (payload.length / 65536), UInt8.ofNat (payload.length / 16777216)] ++
+    payload
+
+/-- **The frames of the requests a linger sends an older daemon**, as every linger that has them
+frames them: a request for the session's record (`info`, tag 6) and one to end it (`kill`, tag 5),
+each with no payload, as every linger since the first that spoke the wire, the daemons a takeover
+reaches among them; and a request to replace the daemon's image with the program at a path
+(`upgrade`, tag 20), whose payload is the path, as every linger since the first that handed a
+session over, at format 1; `none` for every other message. -/
+@[expose]
+def frozen : Msg → Option (List UInt8)
+  | .info => some (frame 6 [])
+  | .kill => some (frame 5 [])
+  | .upgrade exe => some (frame 20 exe)
+  | _ => none
+
 end Linger.Session.Wire
 
 /-! ## What the bytes of a name's end record hold -/
@@ -584,6 +608,49 @@ def decode : List UInt8 → Option Record
   | [0x4C, 0x4E, 0x47, 0x45, 1, 2, signal] => some (.saved signal)
   | [0x4C, 0x4E, 0x47, 0x45, 1, 3] => some .dismissed
   | _ => none
+
+/-- The newest format of the end records this version writes, a running session's whose ask has a
+start. -/
+@[expose]
+def version : Nat := 4
+
+/-- The formats of the end records this version reads: every format from the first to the newest
+it writes. -/
+@[expose]
+def formats : List Nat := List.range' 1 version
+
+/-- The first bytes of an end record of format `v`: `"LNGE"`, then the format's number, one
+byte. -/
+@[expose]
+def header (v : Nat) : List UInt8 := [0x4C, 0x4E, 0x47, 0x45, UInt8.ofNat v]
+
+/-- Whether `bytes` begin with the header of format `v`, as an end record of that format does. -/
+@[expose]
+def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
+
+/-- **An end record an older linger wrote**, frozen: the format its header names, its bytes, and
+what a reader holding the name learns from them. -/
+structure Reference where
+  /-- The format its header names. -/
+  format : Nat
+  /-- Its bytes, as a linger of that format wrote them. -/
+  bytes : List UInt8
+  /-- What a reader holding the name learns from them. -/
+  answer : Ending
+
+/-- **An end record of each format**, from the first to the newest this version writes, as a
+daemon of a linger that writes it wrote it, and what a reader holding the name learns from each:
+of format 1, the record of a program SIGHUP ended, as the daemon of linger build 161 wrote it at a
+kill; of formats 2, 3 and 4, the records of running sessions, as the daemons of linger builds 198,
+241 and 439 wrote them, the last of a session that rang the bell, whose ending a reader does not
+learn. -/
+@[expose]
+def references : List Reference :=
+  [{ format := 1, bytes := [0x4C, 0x4E, 0x47, 0x45, 1, 1, 1, 1], answer := .program (.signaled 1) },
+    { format := 2, bytes := [0x4C, 0x4E, 0x47, 0x45, 2, 0, 1], answer := .program .unknown },
+    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 0], answer := .program .unknown },
+    { format := 4, bytes := [0x4C, 0x4E, 0x47, 0x45, 4, 0, 4, 144, 154, 189, 242],
+      answer := .program .unknown }]
 
 end Linger.Session.Record
 
@@ -1709,6 +1776,12 @@ def Info.line (field : String × String) : List Char :=
 def Info.text (record : List (String × String)) : List UInt8 :=
   (record.flatMap Info.line).flatMap String.utf8EncodeChar
 
+/-- The keys of the fields a session's record gives of the build that answers rather than of the
+session: the protocol level of its wire, its version, its build's number, the format of the
+handoffs it writes and that it renames sessions. -/
+@[expose]
+def Info.built : List String := ["wire", "version", "build", "handoff", "renames"]
+
 /-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
 session's record** (`drops_counted`), of a machine, how it boots, how it loads a handoff and its
 transition, whose records of connections `client?` finds, whose record its `info` answers list
@@ -2360,6 +2433,47 @@ structure Store (V : Type) where
   `none`. -/
   readRecord : Option (List UInt8) → Option Ending
 
+/-- The format of the checkpoints this version writes. -/
+@[expose]
+def version : Nat := 6
+
+/-- The formats of the checkpoints this version reads: every format from the first to the one it
+writes. -/
+@[expose]
+def formats : List Nat := List.range' 1 version
+
+/-- The first bytes of a checkpoint of format `v`: `"LNGR"`, then the format's number, one byte. -/
+@[expose]
+def header (v : Nat) : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, UInt8.ofNat v]
+
+/-- Whether `bytes` begin with the header of format `v`, as a checkpoint of that format does. -/
+@[expose]
+def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
+
+/-- **A checkpoint an older linger wrote**, frozen: the format its header names, its bytes, and
+the bytes this version's store saves of the checkpoint they load as. -/
+structure Reference where
+  /-- The format its header names. -/
+  format : Nat
+  /-- Its bytes, as a linger of that format wrote them (`Linger.Session.Frozen`). -/
+  bytes : List UInt8
+  /-- The bytes this version's store saves of the checkpoint they load as. -/
+  saved : List UInt8
+
+/-- **A checkpoint of each format**, from the first to this version's, as a linger that writes it
+wrote it, and the bytes this version's store saves of the checkpoint each loads as: what the
+linger that wrote it held, as its own decoder reads the bytes, with what a later format added at
+what a checkpoint without it loads as. The checkpoint of format 4, 5 or 6 is of the session whose
+handoff of format 4, 5 or 8 is frozen too, and saves as that handoff's snapshot does. -/
+@[expose]
+def references : List Reference :=
+  [{ format := 1, bytes := Frozen.checkpoint1, saved := Frozen.saved1 },
+    { format := 2, bytes := Frozen.checkpoint2, saved := Frozen.saved2 },
+    { format := 3, bytes := Frozen.checkpoint3, saved := Frozen.saved3 },
+    { format := 4, bytes := Frozen.checkpoint4, saved := Frozen.snapshot4 },
+    { format := 5, bytes := Frozen.checkpoint5, saved := Frozen.snapshot5 },
+    { format := 6, bytes := Frozen.checkpoint6, saved := Frozen.snapshot8 }]
+
 end Linger.Session.Checkpoint
 
 namespace Linger.Session.Handoff
@@ -2421,11 +2535,11 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 @[expose]
 def version : Nat := 8
 
-/-- The formats of the handoffs this version reads, the one it writes among them: a newer
-version reads every older format it lists here, and a daemon hands its session only to a
-binary that lists the format it writes. -/
+/-- The formats of the handoffs this version reads: every format from the first to the one it
+writes, so that a newer version reads every older format, and a daemon hands its session only to
+a binary that lists the format it writes. -/
 @[expose]
-def formats : List Nat := [1, 2, 3, 4, 5, 6, 7, 8]
+def formats : List Nat := List.range' 1 version
 
 /-- The first bytes of a handoff of format `v`. -/
 @[expose]
@@ -2434,6 +2548,421 @@ def header (v : Nat) : List UInt8 := magic ++ [UInt8.ofNat v]
 /-- Whether `bytes` begin with the header of format `v`, as a handoff of that format does. -/
 @[expose]
 def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
+
+/-- What a session machine shows of a state a handoff's bytes loaded, and of the world they loaded
+with (`Machine.loaded`): its connections, as the protocol shows them, its snapshot, as the store
+saves it, its scanner, its status, what its owners told it, the tick it asks for, its record but
+the fields the build that answers gives of itself (`Info.built`), and its metadata; the text its
+`info` answers carry is its record's (`CountsDrops`). -/
+structure Loaded where
+  /-- The connections, as the protocol shows them, in admission order. -/
+  peers : List Peer
+  /-- The bytes the store saves of the snapshot: the terminal, the directory the session started
+  in and its own record fields. -/
+  snapshot : List UInt8
+  /-- The scanner of the program's output. -/
+  scan : Terminal.Mediation.Scan
+  /-- What the daemon last saw of its program. -/
+  status : Seen
+  /-- What the session's owners told it. -/
+  owned : Owned
+  /-- The tick the state asks for, by the monotonic clock, if any. -/
+  wake : Option Nat
+  /-- The fields of the session's record, but those the build that answers gives of itself. -/
+  record : List (String × String)
+  /-- The metadata the state holds. -/
+  metadata : List (String × String)
+  /-- What the old image kept for the new one. -/
+  world : World
+  deriving DecidableEq
+
+/-- **A handoff an older linger wrote**, frozen: the format its header names, its bytes, and what
+a session machine shows of the state they load. -/
+structure Reference where
+  /-- The format its header names. -/
+  format : Nat
+  /-- Its bytes, as a linger of that format wrote them (`Linger.Session.Frozen`). -/
+  bytes : List UInt8
+  /-- What a session machine shows of the state they load, and of the world they load with. -/
+  loaded : Loaded
+
+/-- **A handoff of each format**, from the first to this version's, as a linger that writes it
+wrote it, and what a session machine shows of the state each loads: what the linger that wrote it
+held, as its own decoder reads the bytes, with what a later format added at what a handoff without
+it loads as. -/
+@[expose]
+def references : List Reference :=
+  [{ format := 1, bytes := Frozen.handoff1,
+     loaded :=
+       {
+         peers :=
+           [{ id := 17, cols := 11, rows := 3, attached := true, mode := .writable, seq := 0,
+              waiting := false, dropped := 0 },
+             { id := 18, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 }],
+         snapshot := Frozen.snapshot1, scan := .ground,
+         status :=
+           { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+         owned :=
+           { title := "t198", asks := false, notice := none,
+             commands := { running := none, finished := none },
+             observed :=
+               some
+                 { nowMs := 2425369095, wallS := 1797283545, login := false,
+                   foreground :=
+                     some { pid := 165740, argv := ["sleep", "7171"], dir := "/usr/bin" },
+                   echo := none },
+             ready := false, status := none, progress := none },
+         wake := none,
+         record :=
+           [("name", "r198"), ("pid", "165740"), ("created", "1797283456"),
+             ("cmd",
+               "sh -c stty -echo; read x; printf 'one198\\r\\ntwo\\r\\nthree\\r\\nfour\\r\\n\
+               five\\033]2;t198\\033\\\\\\033[1;32m\\033[1;4H'; exec sleep 7171"),
+             ("start_dir", "/usr/bin"), ("clients", "1"), ("unseen", "false"), ("running", "false"),
+             ("asks", "false"), ("behind", "0"), ("progress", "none"), ("cols", "11"),
+             ("rows", "3"), ("cursorx", "3"), ("cursory", "0"), ("alt", "false"), ("outseq", "1"),
+             ("title", "t198"), ("idle", "14"), ("lastout", "1797283531"), ("fg", "sleep 7171"),
+             ("fgpid", "165740"), ("fgdir", "/usr/bin"), ("ready", "false")],
+         metadata :=
+           [("name", "r198"), ("pid", "165740"), ("created", "1797283456"),
+             ("cmd",
+               "sh -c stty -echo; read x; printf 'one198\\r\\ntwo\\r\\nthree\\r\\nfour\\r\\n\
+               five\\033]2;t198\\033\\\\\\033[1;32m\\033[1;4H'; exec sleep 7171"),
+             ("start_dir", "/usr/bin")],
+         world :=
+           { listenFd := 13, ptyFd := 16, childPid := 165740, programFd := none,
+             signals := (14, 15), locks := [11, 12],
+             conns :=
+               [{ fd := 17, owed := [], closeBy := none },
+                 { fd := 18, owed := [], closeBy := none }],
+             ptyIn := [], login := false, asker := 18 } } },
+    { format := 2, bytes := Frozen.handoff2,
+      loaded :=
+        {
+          peers :=
+            [{ id := 17, cols := 7, rows := 3, attached := true, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 },
+              { id := 18, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+                waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot2, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t206", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2420071400, wallS := 1797283060, login := false,
+                    foreground := some { pid := 120610, argv := ["sleep", "7171"], dir := "/srv" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := none,
+          record :=
+            [("name", "r206"), ("pid", "120610"), ("created", "1797283010"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'u206\\r\\nv\\r\\nw\\r\\nx\\r\\n\
+               y206\\033]2;t206\\033\\\\\\033[3;33m\\033[1;5H'; exec sleep 7171"),
+              ("start_dir", "/srv"), ("clients", "1"), ("unseen", "false"), ("running", "false"),
+              ("asks", "false"), ("behind", "0"), ("progress", "none"), ("cols", "7"),
+              ("rows", "3"), ("cursorx", "4"), ("cursory", "0"), ("alt", "false"), ("outseq", "1"),
+              ("title", "t206"), ("idle", "61"), ("lastout", "1797282999"), ("fg", "sleep 7171"),
+              ("fgpid", "120610"), ("fgdir", "/srv"), ("echo", "false"), ("ready", "false")],
+          metadata :=
+            [("name", "r206"), ("pid", "120610"), ("created", "1797283010"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'u206\\r\\nv\\r\\nw\\r\\nx\\r\\n\
+               y206\\033]2;t206\\033\\\\\\033[3;33m\\033[1;5H'; exec sleep 7171"),
+              ("start_dir", "/srv")],
+          world :=
+            { listenFd := 13, ptyFd := 16, childPid := 120610, programFd := none,
+              signals := (14, 15), locks := [11, 12],
+              conns :=
+                [{ fd := 17, owed := [], closeBy := none },
+                  { fd := 18, owed := [], closeBy := none }],
+              ptyIn := [], login := false, asker := 18 } } },
+    { format := 3, bytes := Frozen.handoff3,
+      loaded :=
+        {
+          peers :=
+            [{ id := 18, cols := 12, rows := 3, attached := true, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 },
+              { id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+                waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot3, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t214", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2425673781, wallS := 1797283849, login := false,
+                    foreground :=
+                      some { pid := 120938, argv := ["sleep", "7171"], dir := "/usr/lib" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := none,
+          record :=
+            [("name", "r214"), ("pid", "120938"), ("created", "1797283757"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'uno214\\r\\ndos\\r\\ntres\\r\\n\
+               cuatro\\r\\ncinco\\033]2;t214\\033\\\\\\033[1;33m\\033[2;2H'; exec sleep 7171"),
+              ("start_dir", "/usr/lib"), ("clients", "1"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
+              ("cols", "12"), ("rows", "3"), ("cursorx", "1"), ("cursory", "1"), ("alt", "false"),
+              ("outseq", "1"), ("title", "t214"), ("idle", "17"), ("lastout", "1797283832"),
+              ("fg", "sleep 7171"), ("fgpid", "120938"), ("fgdir", "/usr/lib"), ("echo", "false"),
+              ("ready", "false")],
+          metadata :=
+            [("name", "r214"), ("pid", "120938"), ("created", "1797283757"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'uno214\\r\\ndos\\r\\ntres\\r\\n\
+               cuatro\\r\\ncinco\\033]2;t214\\033\\\\\\033[1;33m\\033[2;2H'; exec sleep 7171"),
+              ("start_dir", "/usr/lib")],
+          world :=
+            { listenFd := 13, ptyFd := 17, childPid := 120938, programFd := none,
+              signals := (15, 16), locks := [11, 12],
+              conns :=
+                [{ fd := 18, owed := [], closeBy := none },
+                  { fd := 19, owed := [], closeBy := none }],
+              ptyIn := [], login := false, asker := 19 } } },
+    { format := 4, bytes := Frozen.handoff4,
+      loaded :=
+        {
+          peers :=
+            [{ id := 18, cols := 9, rows := 4, attached := true, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 },
+              { id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+                waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot4, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t241", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2425917761, wallS := 1797284093, login := false,
+                    foreground :=
+                      some { pid := 116566, argv := ["sleep", "7171"], dir := "/usr/share" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := none,
+          record :=
+            [("name", "r241"), ("pid", "116566"), ("created", "1797283941"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'un241\\r\\ndeux\\r\\ntrois\\r\\n\
+               quatre\\r\\ncinq\\r\\nsix\\033]2;t241\\033\\\\\\033[1;34m\\033[3;2H'; exec sleep \
+               7171"),
+              ("start_dir", "/usr/share"), ("clients", "1"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
+              ("cols", "9"), ("rows", "4"), ("cursorx", "1"), ("cursory", "2"), ("alt", "false"),
+              ("outseq", "2"), ("title", "t241"), ("idle", "72"), ("lastout", "1797284021"),
+              ("fg", "sleep 7171"), ("fgpid", "116566"), ("fgdir", "/usr/share"), ("echo", "false"),
+              ("ready", "false")],
+          metadata :=
+            [("name", "r241"), ("pid", "116566"), ("created", "1797283941"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'un241\\r\\ndeux\\r\\ntrois\\r\\n\
+               quatre\\r\\ncinq\\r\\nsix\\033]2;t241\\033\\\\\\033[1;34m\\033[3;2H'; exec sleep \
+               7171"),
+              ("start_dir", "/usr/share")],
+          world :=
+            { listenFd := 13, ptyFd := 17, childPid := 116566, programFd := none,
+              signals := (15, 16), locks := [11, 12],
+              conns :=
+                [{ fd := 18, owed := [], closeBy := none },
+                  { fd := 19, owed := [], closeBy := none }],
+              ptyIn := [], login := false, asker := 19 } } },
+    { format := 5, bytes := Frozen.handoff5,
+      loaded :=
+        {
+          peers :=
+            [{ id := 19, cols := 10, rows := 4, attached := true, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 },
+              { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+                waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot5, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t439", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2426192011, wallS := 1797284368, login := false,
+                    foreground := some { pid := 2327, argv := ["sleep", "7171"], dir := "/etc" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := none,
+          record :=
+            [("name", "r439"), ("pid", "2327"), ("created", "1797284236"),
+              ("cmd",
+                "sh -c stty -echo; printf '\\a'; read x; printf 'eins439\\r\\nzwei\\r\\n\
+               drei\\r\\nvier\\r\\nfuenf\\r\\nsechs\\033]2;t439\\033\\\\\\033[1;35m\\033[2;5H'; \
+               exec sleep 7171"),
+              ("start_dir", "/etc"), ("clients", "1"), ("unseen", "false"), ("running", "false"),
+              ("asks", "false"), ("behind", "0"), ("progress", "none"), ("cols", "10"),
+              ("rows", "4"), ("cursorx", "4"), ("cursory", "1"), ("alt", "false"), ("outseq", "3"),
+              ("title", "t439"), ("idle", "25"), ("lastout", "1797284343"), ("fg", "sleep 7171"),
+              ("fgpid", "2327"), ("fgdir", "/etc"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
+          metadata :=
+            [("name", "r439"), ("pid", "2327"), ("created", "1797284236"),
+              ("cmd",
+                "sh -c stty -echo; printf '\\a'; read x; printf 'eins439\\r\\nzwei\\r\\n\
+               drei\\r\\nvier\\r\\nfuenf\\r\\nsechs\\033]2;t439\\033\\\\\\033[1;35m\\033[2;5H'; \
+               exec sleep 7171"),
+              ("start_dir", "/etc")],
+          world :=
+            { listenFd := 13, ptyFd := 18, childPid := 2327, programFd := none, signals := (16, 17),
+              locks := [3, 12, 14],
+              conns :=
+                [{ fd := 19, owed := [], closeBy := none },
+                  { fd := 20, owed := [], closeBy := none }],
+              ptyIn := [], login := false, asker := 20 } } },
+    { format := 6, bytes := Frozen.handoff6,
+      loaded :=
+        {
+          peers :=
+            [{ id := 19, cols := 11, rows := 4, attached := true, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 },
+              { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+                waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot6, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t452", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2426485839, wallS := 1797284661, login := false,
+                    foreground := some { pid := 72506, argv := ["sleep", "7171"], dir := "/var" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := none,
+          record :=
+            [("name", "r452"), ("pid", "72506"), ("created", "1797284528"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'uno452\\r\\ndue\\r\\ntre\\r\\n\
+               quattro\\r\\ncinque\\r\\nsei\\033]2;t452\\033\\\\\\033[1;36m\\033[3;4H'; exec \
+               sleep 7171"),
+              ("start_dir", "/var"), ("clients", "1"), ("unseen", "false"), ("running", "false"),
+              ("asks", "false"), ("behind", "0"), ("progress", "none"), ("cols", "11"),
+              ("rows", "4"), ("cursorx", "3"), ("cursory", "2"), ("alt", "false"), ("outseq", "1"),
+              ("title", "t452"), ("idle", "54"), ("lastout", "1797284607"), ("fg", "sleep 7171"),
+              ("fgpid", "72506"), ("fgdir", "/var"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
+          metadata :=
+            [("name", "r452"), ("pid", "72506"), ("created", "1797284528"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'uno452\\r\\ndue\\r\\ntre\\r\\n\
+               quattro\\r\\ncinque\\r\\nsei\\033]2;t452\\033\\\\\\033[1;36m\\033[3;4H'; exec \
+               sleep 7171"),
+              ("start_dir", "/var")],
+          world :=
+            { listenFd := 13, ptyFd := 18, childPid := 72506, programFd := none,
+              signals := (16, 17), locks := [3, 12, 14],
+              conns :=
+                [{ fd := 19, owed := [], closeBy := none },
+                  { fd := 20, owed := [], closeBy := none }],
+              ptyIn := [], login := false, asker := 20 } } },
+    { format := 7, bytes := Frozen.handoff7,
+      loaded :=
+        {
+          peers :=
+            [{ id := 19, cols := 12, rows := 4, attached := true, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 },
+              { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+                waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot7, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t454", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2426718806, wallS := 1797284894, login := false,
+                    foreground :=
+                      some { pid := 191297, argv := ["sleep", "7171"], dir := "/usr/sbin" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := none,
+          record :=
+            [("name", "r454"), ("pid", "191297"), ("created", "1797284756"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'een454\\r\\ntwee\\r\\ndrie\\r\\nvier\\r\\n\
+               vijf\\r\\nzes\\033]2;t454\\033\\\\\\033[4;31m\\033[1;6H'; exec sleep 7171"),
+              ("start_dir", "/usr/sbin"), ("clients", "1"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
+              ("cols", "12"), ("rows", "4"), ("cursorx", "5"), ("cursory", "0"), ("alt", "false"),
+              ("outseq", "2"), ("title", "t454"), ("idle", "65"), ("lastout", "1797284829"),
+              ("fg", "sleep 7171"), ("fgpid", "191297"), ("fgdir", "/usr/sbin"), ("echo", "false"),
+              ("ready", "false"), ("started_by", "cli")],
+          metadata :=
+            [("name", "r454"), ("pid", "191297"), ("created", "1797284756"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'een454\\r\\ntwee\\r\\ndrie\\r\\nvier\\r\\n\
+               vijf\\r\\nzes\\033]2;t454\\033\\\\\\033[4;31m\\033[1;6H'; exec sleep 7171"),
+              ("start_dir", "/usr/sbin")],
+          world :=
+            { listenFd := 13, ptyFd := 18, childPid := 191297, programFd := none,
+              signals := (16, 17), locks := [3, 12, 14],
+              conns :=
+                [{ fd := 19, owed := [], closeBy := none },
+                  { fd := 20, owed := [], closeBy := none }],
+              ptyIn := [], login := false, asker := 20 } } },
+    { format := 8, bytes := Frozen.handoff8,
+      loaded :=
+        {
+          peers :=
+            [{ id := 19, cols := 8, rows := 4, attached := true, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 },
+              { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+                waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot8, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t455", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2426981191, wallS := 1797285157, login := false,
+                    foreground :=
+                      some { pid := 125944, argv := ["sleep", "7171"], dir := "/usr/local" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := none,
+          record :=
+            [("name", "r455"), ("pid", "125944"), ("created", "1797285022"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'jed455\\r\\ndwa\\r\\ntrzy\\r\\n\
+               cztery\\r\\npiec\\r\\nszesc\\033]2;t455\\033\\\\\\033[7;32m\\033[4;2H'; exec sleep \
+               7171"),
+              ("start_dir", "/usr/local"), ("clients", "1"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
+              ("cols", "8"), ("rows", "4"), ("cursorx", "1"), ("cursory", "3"), ("alt", "false"),
+              ("outseq", "1"), ("title", "t455"), ("idle", "53"), ("lastout", "1797285104"),
+              ("fg", "sleep 7171"), ("fgpid", "125944"), ("fgdir", "/usr/local"), ("echo", "false"),
+              ("ready", "false"), ("started_by", "cli")],
+          metadata :=
+            [("name", "r455"), ("pid", "125944"), ("created", "1797285022"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'jed455\\r\\ndwa\\r\\ntrzy\\r\\n\
+               cztery\\r\\npiec\\r\\nszesc\\033]2;t455\\033\\\\\\033[7;32m\\033[4;2H'; exec sleep \
+               7171"),
+              ("start_dir", "/usr/local")],
+          world :=
+            { listenFd := 13, ptyFd := 18, childPid := 125944, programFd := none,
+              signals := (16, 17), locks := [3, 12, 14],
+              conns :=
+                [{ fd := 19, owed := [], closeBy := none },
+                  { fd := 20, owed := [], closeBy := none }],
+              ptyIn := [], login := false, asker := 20 } } }]
 
 end Linger.Session.Handoff
 
@@ -2599,6 +3128,36 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
           old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 5] ++ (store.save c).data.toList.drop 5 →
             store.load old = some { c with vt := quiesce c.vt }) ∧
     Record.ReadsBack store.writeRecord store.readRecord afterSave
+
+/-- **Every format an older linger wrote reads as it meant then**, given a codec (`codec`), what a
+session machine shows of the state a handoff's bytes load (`loaded`, `Machine.loaded`) and what
+linger keeps on disk (`store`): the frames of the requests a linger sends an older daemon are
+those every linger that has them sends (`Wire.frozen`); every format of a handoff, from the first
+to this version's, has a frozen handoff (`Handoff.references`), and each loads as what its
+reference states; every format of a checkpoint, from the first to this version's, has a frozen
+checkpoint (`Checkpoint.references`), each loads as the checkpoint its reference saves as, and
+every checkpoint this version saves names this version's format; and every format of an end
+record, from the first to the newest this version writes, has a frozen record
+(`Record.references`), each reads as its reference answers, and every record this version writes
+names one of them. A format added later adds its reference and raises its kind's `version`, and
+changes nothing here. -/
+@[expose, reducible]
+def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Option Handoff.Loaded)
+    (store : Checkpoint.Store V) : Prop :=
+  (∀ (m : Wire.Msg) (bytes : List UInt8),
+      m.Fits → Wire.frozen m = some bytes → codec.encode m = bytes) ∧
+    (∀ v ∈ Handoff.formats,
+      ∃ r ∈ Handoff.references, r.format = v ∧ Handoff.headed v r.bytes = true) ∧
+    (∀ r ∈ Handoff.references, loaded r.bytes = some r.loaded) ∧
+    (∀ v ∈ Checkpoint.formats,
+      ∃ r ∈ Checkpoint.references, r.format = v ∧ Checkpoint.headed v r.bytes = true) ∧
+    (∀ r ∈ Checkpoint.references,
+      (store.load ⟨r.bytes.toArray⟩).map (fun c => (store.save c).data.toList) = some r.saved) ∧
+    (∀ (c : Checkpoint.Ckpt V),
+      Checkpoint.headed Checkpoint.version (store.save c).data.toList = true) ∧
+    (∀ v ∈ Record.formats, ∃ r ∈ Record.references, r.format = v ∧ Record.headed v r.bytes = true) ∧
+    (∀ r ∈ Record.references, store.readRecord (some r.bytes) = some r.answer) ∧
+    ∀ (record : Record), ∃ v ∈ Record.formats, Record.headed v (store.writeRecord record) = true
 
 end Linger.Session
 
@@ -3474,6 +4033,20 @@ the first of its peers with that identifier, if any. -/
 def client? {V Plan : Type} (M : Machine V Plan) (s : M.State) (id : Nat) : Option Peer :=
   (M.peers s).find? (·.id == id)
 
+/-- What the machine `M` shows of the state a handoff's bytes load, and of the world they load
+with (`Handoff.Loaded`), given what linger keeps on disk (`store`): its connections, its snapshot
+as the store saves it, its scanner, its status, what its owners told it, the tick it asks for, its
+record but the fields the build that answers gives of itself (`Info.built`), its metadata and the
+world; none for bytes it refuses. -/
+@[expose, reducible]
+def loaded {V Plan : Type} (M : Machine V Plan) (store : Checkpoint.Store V) (bytes : List UInt8) :
+    Option Handoff.Loaded :=
+  (M.load bytes).map fun r =>
+    { peers := M.peers r.1, snapshot := (store.save (M.snapshot r.1)).data.toList,
+      scan := M.scan r.1, status := M.status r.1, owned := M.owned r.1, wake := M.wake r.1,
+      record := (M.record r.1).filter fun field => !Info.built.contains field.1,
+      metadata := M.metadata r.1, world := r.2 }
+
 end Machine
 
 /-- **The screen is the program's output** (`ScreenIsOutput`), of a session machine `M`: its
@@ -3510,16 +4083,18 @@ def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → 
   ClientsSeeScreen M.boot M.load M.step M.client? M.peers M.screen M.scan cols rows resize mediate
     finish start screenText historyText
 
-/-- **Every format linger writes reads back to what it wrote, and names its version**
-(`FormatsRoundTrip`), of a session machine `M`: its record, which its `info` answer lists, and how
-it saves a state's handoff. -/
+/-- **Every format linger writes reads back to what it wrote, and names its version, and every
+format an older linger wrote reads as it meant then** (`FormatsRoundTrip`, `FormatsFrozen`), of a
+session machine `M`: its record, which its `info` answer lists, how it saves a state's handoff,
+and what it shows of the state a handoff loads (`Machine.loaded`). -/
 @[expose, reducible]
 def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan)
     (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce fit : V → V) (decodable : V → Prop)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
   FormatsRoundTrip codec M.boot M.load M.step M.record M.save store init vtFeed resize quiesce fit
-    decodable afterSave
+      decodable afterSave ∧
+    FormatsFrozen codec (M.loaded store) store
 
 /-- **What a connection may do** (`WritersOnly`), of a session machine `M` whose terminal has `cols`
 columns and `rows` rows: the record an identifier finds among its connections, its connections, its

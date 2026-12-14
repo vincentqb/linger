@@ -1,0 +1,323 @@
+module
+
+public import Linger.Session.CoreSpec
+import all Linger.Session.CoreSpec
+import Linger.Session.CoreSpec.Wrong
+import all Linger.Session.CoreCode
+import all Linger.Session.CoreCode.Checkpoint
+import all Linger.Session.CoreCode.Handoff
+import all Linger.Session.CoreCode.Machine
+import all Linger.Session.CoreCode.Record
+import all Linger.Session.CoreCode.Wire
+import all Linger.Session.Proofs.Checkpoint
+import all Terminal.CoreCode.Vt
+import all Init.Data.Repr
+import all Init.Data.String.Defs
+
+/-! # What every format an older linger wrote reads as
+
+The headline `formats_round_trip` (`Challenge.lean`) states, beside its round trips, that this
+version reads each frozen reference of `Linger.Session.Frozen` as the linger that wrote it held it
+(`FormatsFrozen`): a handoff of each format as what the session machine shows of the state it
+loads, a checkpoint of each format as the bytes its store saves of it, and an end record of each
+format as what a reader learns from it, and that the frames of the requests a linger sends an older
+daemon are as every linger frames them. Each reference is a closed term, so the kernel evaluates
+it: the decoders on byte arrays are first rewritten to their list mirrors (`loadBytes_eq`,
+`saveBytes_eq`), which reduce structurally, and the declarations they reach are imported whole,
+their bodies being otherwise hidden from the kernel. -/
+
+namespace Linger.Session.FormatsFrozen
+
+open Terminal
+
+/-- A handoff's terminal, read by the checkpoint's list reader. -/
+def rTerminalList : Checkpoint.R Vt.Vt := fun l => do
+  let (blob, l) ← Handoff.rBytes l
+  let c ← Checkpoint.load blob
+  some (c.vt, l)
+
+/-- A handoff's terminal reader is the list reader. -/
+theorem rTerminal_eq : Handoff.rTerminal = rTerminalList := by
+  funext l
+  simp only [Handoff.rTerminal, rTerminalList, Checkpoint.loadBytes_eq]
+
+/-- A byte of a number is the byte of its remainder by 256. -/
+theorem ofNat_mod (x : Nat) : UInt8.ofNat (x % 256) = UInt8.ofNat x :=
+  UInt8.toNat_inj.mp (by simp [UInt8.toNat_ofNat'])
+
+/-- **The frames of the requests a linger sends an older daemon** are as every linger frames
+them: `info`, `kill` and `upgrade`, with the length of its path. -/
+theorem frames (m : Wire.Msg) (bytes : List UInt8) (fits : m.Fits)
+    (frozen : Wire.frozen m = some bytes) : wire.encode m = bytes := by
+  cases m with
+  | kill =>
+    simp only [Wire.frozen, Option.some.injEq] at frozen
+    subst frozen
+    decide
+  | info =>
+    simp only [Wire.frozen, Option.some.injEq] at frozen
+    subst frozen
+    decide
+  | upgrade exe =>
+    simp only [Wire.frozen, Option.some.injEq] at frozen
+    subst frozen
+    have small : exe.length < 4294967296 := by
+      have : exe.length ≤ Wire.maxPayload := fits
+      unfold Wire.maxPayload at this
+      omega
+    simp only [wire, Wire.encode, Wire.Msg.tag, Wire.Msg.payload, Wire.writeU32, Wire.frame,
+      UInt32.toNat_ofNat', Nat.mod_eq_of_lt small, ofNat_mod, List.cons_append, List.nil_append]
+  | _ => simp [Wire.frozen] at frozen
+
+/-- Every format of a handoff this version reads has a reference, headed as that format. -/
+theorem handoffs_covered :
+    ∀ v ∈ Handoff.formats,
+      ∃ r ∈ Handoff.references, r.format = v ∧ Handoff.headed v r.bytes = true := by
+  decide +kernel
+
+/-- The handoff of format 1, as the daemon of linger build 179 wrote it, loads as its reference
+says. -/
+theorem handoff_one :
+    impl.loaded store (Handoff.references[0]).bytes = some (Handoff.references[0]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 2 loads as its reference says. -/
+theorem handoff_two :
+    impl.loaded store (Handoff.references[1]).bytes = some (Handoff.references[1]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 3 loads as its reference says. -/
+theorem handoff_three :
+    impl.loaded store (Handoff.references[2]).bytes = some (Handoff.references[2]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 4 loads as its reference says. -/
+theorem handoff_four :
+    impl.loaded store (Handoff.references[3]).bytes = some (Handoff.references[3]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 5 loads as its reference says. -/
+theorem handoff_five :
+    impl.loaded store (Handoff.references[4]).bytes = some (Handoff.references[4]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 6 loads as its reference says. -/
+theorem handoff_six :
+    impl.loaded store (Handoff.references[5]).bytes = some (Handoff.references[5]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 7 loads as its reference says. -/
+theorem handoff_seven :
+    impl.loaded store (Handoff.references[6]).bytes = some (Handoff.references[6]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 8 loads as its reference says. -/
+theorem handoff_eight :
+    impl.loaded store (Handoff.references[7]).bytes = some (Handoff.references[7]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- **Every handoff reference loads as it says.** -/
+theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes = some r.loaded := by
+  intro r mem
+  obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
+  have length : Handoff.references.length = 8 := rfl
+  match i, h with
+  | 0, _ => exact handoff_one
+  | 1, _ => exact handoff_two
+  | 2, _ => exact handoff_three
+  | 3, _ => exact handoff_four
+  | 4, _ => exact handoff_five
+  | 5, _ => exact handoff_six
+  | 6, _ => exact handoff_seven
+  | 7, _ => exact handoff_eight
+  | _ + 8, h => omega
+
+/-- Every format of a checkpoint this version reads has a reference, headed as that format. -/
+theorem checkpoints_covered :
+    ∀ v ∈ Checkpoint.formats,
+      ∃ r ∈ Checkpoint.references, r.format = v ∧ Checkpoint.headed v r.bytes = true := by
+  decide +kernel
+
+/-- What the store saves of what a checkpoint's bytes load as. -/
+abbrev Resaves (r : Checkpoint.Reference) : Prop :=
+  (store.load ⟨r.bytes.toArray⟩).map (fun c => (store.save c).data.toList) = some r.saved
+
+/-- The checkpoint of format 1 loads as its reference says. -/
+theorem checkpoint_one : Resaves Checkpoint.references[0] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- The checkpoint of format 2 loads as its reference says. -/
+theorem checkpoint_two : Resaves Checkpoint.references[1] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- The checkpoint of format 3 loads as its reference says. -/
+theorem checkpoint_three : Resaves Checkpoint.references[2] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- The checkpoint of format 4 loads as its reference says. -/
+theorem checkpoint_four : Resaves Checkpoint.references[3] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- The checkpoint of format 5 loads as its reference says. -/
+theorem checkpoint_five : Resaves Checkpoint.references[4] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- The checkpoint of format 6 loads as its reference says. -/
+theorem checkpoint_six : Resaves Checkpoint.references[5] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- **Every checkpoint reference loads as it says.** -/
+theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
+  intro r mem
+  obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
+  have length : Checkpoint.references.length = 6 := rfl
+  match i, h with
+  | 0, _ => exact checkpoint_one
+  | 1, _ => exact checkpoint_two
+  | 2, _ => exact checkpoint_three
+  | 3, _ => exact checkpoint_four
+  | 4, _ => exact checkpoint_five
+  | 5, _ => exact checkpoint_six
+  | _ + 6, h => omega
+
+/-- **Every checkpoint this version saves is headed as the format it writes.** -/
+theorem saves_headed (c : Checkpoint.Ckpt Vt.Vt) :
+    Checkpoint.headed Checkpoint.version (store.save c).data.toList = true := by
+  rw [store_save, Checkpoint.saveBytes_eq]
+  simp [Checkpoint.save, Checkpoint.magic, Checkpoint.headed, Checkpoint.header, Checkpoint.version]
+
+/-- Every format of an end record this version reads has a reference, headed as that format. -/
+theorem records_covered :
+    ∀ v ∈ Record.formats,
+      ∃ r ∈ Record.references, r.format = v ∧ Record.headed v r.bytes = true := by
+  decide +kernel
+
+/-- **Every end record reference reads as it says.** -/
+theorem records_read :
+    ∀ r ∈ Record.references, store.readRecord (some r.bytes) = some r.answer := by
+  simp only [store_readRecord]
+  decide +kernel
+
+/-- **Every end record this version writes is headed as a format it reads.** -/
+theorem writes_headed (record : Record) :
+    ∃ v ∈ Record.formats, Record.headed v (store.writeRecord record) = true := by
+  rw [store_writeRecord]
+  cases record with
+  | running seen =>
+    cases seen with
+    | none => exact ⟨1, by decide, by decide⟩
+    | some seen =>
+      simp only [Record.encode]
+      split
+      · exact ⟨3, by decide, by simp [Record.headed, Record.header]⟩
+      · exact ⟨4, by decide, by simp [Record.headed, Record.header]⟩
+  | ended outcome => exact ⟨1, by decide, by simp [Record.encode, Record.headed, Record.header]⟩
+  | saved signal => exact ⟨1, by decide, by simp [Record.encode, Record.headed, Record.header]⟩
+  | dismissed => exact ⟨1, by decide, by decide⟩
+
+/-! ## The wrong parts the frozen references reject -/
+
+/-- The handoff reference at `i` is one. -/
+theorem handoff_mem (i : Nat) (h : i < Handoff.references.length) :
+    Handoff.references[i] ∈ Handoff.references := List.getElem_mem h
+
+/-- The checkpoint reference at `i` is one. -/
+theorem checkpoint_mem (i : Nat) (h : i < Checkpoint.references.length) :
+    Checkpoint.references[i] ∈ Checkpoint.references := List.getElem_mem h
+
+/-- The end record reference at `i` is one. -/
+theorem record_mem (i : Nat) (h : i < Record.references.length) :
+    Record.references[i] ∈ Record.references := List.getElem_mem h
+
+/-- **A reader of the newest handoff format alone** refuses the handoff of format 1. -/
+theorem rejects_newestOnly : ¬FormatsFrozen wire ((Machine.newestOnly impl).loaded store) store :=
+  fun h => absurd (h.2.2.1 _ (handoff_mem 0 (by decide))) (by decide +kernel)
+
+/-- **A reader that skips handoff format 3** refuses its reference. -/
+theorem rejects_refusesThree :
+    ¬FormatsFrozen wire ((Machine.refusesThree impl).loaded store) store := fun h =>
+  absurd (h.2.2.1 _ (handoff_mem 2 (by decide))) (by decide +kernel)
+
+/-- **A reader that boots an older handoff's session afresh** shows the handoff of format 1 with
+none of the connections it carries. -/
+theorem rejects_blanksOld : ¬FormatsFrozen wire ((Machine.blanksOld impl).loaded store) store := by
+  intro h
+  have k := h.2.2.1 _ (handoff_mem 0 (by decide))
+  revert k
+  simp only [Machine.loaded, Machine.blanksOld, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- **A codec that renumbers `info`** frames it with a tag no older daemon reads as one. -/
+theorem rejects_renumbersInfo :
+    ¬FormatsFrozen (Wire.Codec.renumbersInfo wire) (impl.loaded store) store := fun h =>
+  absurd (h.1 .info (Wire.frame 6 []) trivial rfl) (by decide +kernel)
+
+/-- **A store that refuses checkpoint formats 1 and 2** refuses the checkpoint of format 1. -/
+theorem rejects_refusesFirst :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.refusesFirst store))
+        (Checkpoint.Store.refusesFirst store) :=
+  fun h => absurd (h.2.2.2.2.1 _ (checkpoint_mem 0 (by decide))) (by decide +kernel)
+
+/-- **A store that loads an older checkpoint with a blank screen** saves the checkpoint of format
+1 as another terminal's. -/
+theorem rejects_blanksOld_checkpoint :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.blanksOld store (Vt.Vt.init 80 24)))
+        (Checkpoint.Store.blanksOld store (Vt.Vt.init 80 24)) := by
+  intro h
+  have k := h.2.2.2.2.1 _ (checkpoint_mem 0 (by decide))
+  revert k
+  simp only [Checkpoint.Store.blanksOld, store_load, store_save, Checkpoint.loadBytes_eq,
+    Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- **A store that misreads end record format 2** answers its running record as a dismissed
+pane's. -/
+theorem rejects_misreadsTwo :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.misreadsTwo store))
+        (Checkpoint.Store.misreadsTwo store) :=
+  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))) (by decide +kernel)
+
+end Linger.Session.FormatsFrozen
+
+namespace Linger.Session
+
+/-- **linger reads every format an older linger wrote**, as `formats_round_trip` states: its
+frames, handoffs, checkpoints and end records. -/
+theorem formats_frozen : FormatsFrozen wire (impl.loaded store) store :=
+  ⟨FormatsFrozen.frames, FormatsFrozen.handoffs_covered, FormatsFrozen.handoffs_load,
+    FormatsFrozen.checkpoints_covered, FormatsFrozen.checkpoints_load, FormatsFrozen.saves_headed,
+    FormatsFrozen.records_covered, FormatsFrozen.records_read, FormatsFrozen.writes_headed⟩
+
+end Linger.Session

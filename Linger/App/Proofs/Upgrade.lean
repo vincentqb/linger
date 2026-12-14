@@ -176,6 +176,6 @@ theorem UpgradeContinues.same_build_proceeds
     Upgrade.readTakes_takesLine, takes bytes]
   apply Bool.eq_iff_iff.mpr
   rw [proceeds]
-  simp [Handoff.formats, Handoff.version]
+  simp [Handoff.formats_eq, Handoff.version]
 
 end Linger.App
