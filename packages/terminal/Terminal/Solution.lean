@@ -1183,10 +1183,11 @@ theorem vt_conforms :
         ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
             v.atBoundary = true →
-            Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v →
+            Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+              s →
             s.Ok → Vt.Ref.Same (screen (v.feed s.bytes)) (Vt.Ref.Seq.apply (screen v) s) :=
   ⟨Vt.Conform.screenOf, Vt.Conform.reads_screenOf, fun _ s hv hb hp hs =>
-    Vt.Conform.conforms hv hb hp s hs⟩
+    Vt.Conform.conforms hv hb s hp hs⟩
 
 theorem vt_conforms_rejects_elWhole :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
@@ -1197,8 +1198,8 @@ theorem vt_conforms_rejects_elWhole :
             Vt.Live Vt.Vt.init (Vt.Ref.elWhole Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.elWhole Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1206,9 +1207,7 @@ theorem vt_conforms_rejects_elWhole :
   rintro ⟨scr, hR, hS⟩
   have h :=
     hS _ (.el 0) (.feed (.init 3 1) [0x61, 0x62]) (by decide +kernel)
-      (by
-        unfold Vt.Ref.Plain; decide +kernel)
-      trivial
+      (Vt.Conform.plain_of_ascii _ (by decide +kernel)) trivial
   have hc :=
     Vt.Conform.Same.cell_at h (x := 0) (y := 0)
       (by
@@ -1230,8 +1229,8 @@ theorem vt_conforms_rejects_cupFromZero :
             Vt.Live Vt.Vt.init (Vt.Ref.cupFromZero Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.cupFromZero Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1239,8 +1238,7 @@ theorem vt_conforms_rejects_cupFromZero :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.cup 1 1) (.init 3 3) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.1, (hR _).1] at h
@@ -1255,8 +1253,8 @@ theorem vt_conforms_rejects_eagerWrap :
             Vt.Live Vt.Vt.init (Vt.Ref.eagerWrap Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen ((Vt.Ref.eagerWrap Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos) v s.bytes))
@@ -1265,8 +1263,7 @@ theorem vt_conforms_rejects_eagerWrap :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.print 'b') (.feed (.init 2 2) [0x61]) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
   simp only [Vt.Ref.Seq.apply] at h
@@ -1287,8 +1284,8 @@ theorem vt_conforms_rejects_resetKeepsBold :
             Vt.Live Vt.Vt.init (Vt.Ref.resetKeepsBold Vt.Vt.feed Vt.Vt.getPen) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.resetKeepsBold Vt.Vt.feed Vt.Vt.getPen) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1296,8 +1293,7 @@ theorem vt_conforms_rejects_resetKeepsBold :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr [.reset]) (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.bold]).bytes) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
@@ -1312,8 +1308,8 @@ theorem vt_conforms_rejects_ilKeepsColumn :
             Vt.Live Vt.Vt.init (Vt.Ref.ilKeepsColumn Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.ilKeepsColumn Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1321,8 +1317,7 @@ theorem vt_conforms_rejects_ilKeepsColumn :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.il 1) (.feed (.init 3 2) [0x61, 0x62]) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
   rw [Vt.Conform.il_x _ _
@@ -1341,8 +1336,8 @@ theorem vt_conforms_rejects_rep_ignored :
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 1)) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 1)) [0x7F] Vt.Vt.feed) v s.bytes))
@@ -1351,8 +1346,7 @@ theorem vt_conforms_rejects_rep_ignored :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.rep 1) (.feed (.init 4 1) [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0x61]) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
   rw [Vt.Conform.rep_x _ 1 (c := 'a')
@@ -1377,8 +1371,8 @@ theorem vt_conforms_rejects_rep_once :
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 2)) (Vt.Ref.Seq.bytes (.rep 1)) Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1390,8 +1384,7 @@ theorem vt_conforms_rejects_rep_once :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.rep 2) (.feed (.init 4 1) [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0x61]) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
   rw [Vt.Conform.rep_x _ 2 (c := 'a')
@@ -1417,8 +1410,8 @@ theorem vt_conforms_rejects_rep_uncapped :
                   (Vt.Ref.Seq.bytes (.rep 2) ++ [0x61, 0x7F]) Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1431,8 +1424,7 @@ theorem vt_conforms_rejects_rep_uncapped :
   rintro ⟨scr, hR, hS⟩
   have hp :=
     (hS _ (.print 'a') (.init 2 1) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
   rw [show Vt.Ref.Seq.apply (scr (Vt.Vt.init 2 1)) (.print 'a') = (scr (Vt.Vt.init 2 1)).print 'a'
@@ -1443,8 +1435,7 @@ theorem vt_conforms_rejects_rep_uncapped :
   have h :=
     Vt.Conform.Same.cell_at
       (hS _ (.rep 3) (.feed (.init 2 1) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide))
       (x := 1) (y := 0)
@@ -1481,8 +1472,8 @@ theorem vt_conforms_rejects_decstr_ignored :
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr) [0x7F] Vt.Vt.feed) v s.bytes))
@@ -1491,8 +1482,7 @@ theorem vt_conforms_rejects_decstr_ignored :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .decstr (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.bold]).bytes) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
@@ -1507,8 +1497,8 @@ theorem vt_conforms_rejects_decstr_keeps_faint :
             Vt.Live Vt.Vt.init (Vt.Ref.decstrKeepsFaint Vt.Vt.feed Vt.Vt.getPen) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.decstrKeepsFaint Vt.Vt.feed Vt.Vt.getPen) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
@@ -1516,8 +1506,7 @@ theorem vt_conforms_rejects_decstr_keeps_faint :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .decstr (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.faint]).bytes) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
@@ -1534,8 +1523,8 @@ theorem vt_conforms_rejects_decstr_unwraps :
                   (Vt.Ref.Seq.bytes .decstr ++ Vt.Ref.Seq.bytes (.set .wrap false)) Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1546,9 +1535,7 @@ theorem vt_conforms_rejects_decstr_unwraps :
   -- DECSTR turns autowrap on, as the terminfo entry declares it
   rintro ⟨scr, hR, hS⟩
   have h :=
-    (hS _ .decstr (.init 1 1) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+    (hS _ .decstr (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.1] at h
@@ -1564,8 +1551,8 @@ theorem vt_conforms_rejects_conceal_ignored :
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.conceal])) [0x7F] Vt.Vt.feed) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1576,8 +1563,7 @@ theorem vt_conforms_rejects_conceal_ignored :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr [.conceal]) (.init 1 1) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
@@ -1593,8 +1579,8 @@ theorem vt_conforms_rejects_reveal_ignored :
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.reveal])) [0x7F] Vt.Vt.feed) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1605,8 +1591,7 @@ theorem vt_conforms_rejects_reveal_ignored :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr [.reveal]) (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.conceal]).bytes) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
@@ -1623,8 +1608,8 @@ theorem vt_conforms_rejects_double_underline_unbolds :
                   Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1636,8 +1621,7 @@ theorem vt_conforms_rejects_double_underline_unbolds :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr [.doubleUnderline]) (.init 1 1) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
@@ -1654,8 +1638,8 @@ theorem vt_conforms_rejects_sub_parameters :
                   Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1667,8 +1651,7 @@ theorem vt_conforms_rejects_sub_parameters :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.underlineStyle 2) (.init 1 1) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
@@ -1684,8 +1667,8 @@ theorem vt_conforms_rejects_graphics_block :
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '0')) [0xE2, 0x96, 0x88] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1697,8 +1680,7 @@ theorem vt_conforms_rejects_graphics_block :
   have h :=
     Vt.Conform.Same.cell_at
       (hS _ (.print '0') (.init 1 1) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide))
       (x := 0) (y := 0)
@@ -1730,8 +1712,8 @@ theorem vt_conforms_rejects_scosc_parameter :
                   Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1744,24 +1726,19 @@ theorem vt_conforms_rejects_scosc_parameter :
   rintro ⟨scr, hR, hS⟩
   have h1 :=
     (hS _ .decstr (.feed (.init 2 1) [0x61]) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
   have h2 :=
     (hS _ (.scosc [1]) (.feed (.feed (.init 2 1) [0x61]) (Vt.Ref.Seq.bytes .decstr))
-        (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
   have h3 :=
     (hS _ .decrc
         (.feed (.feed (.feed (.init 2 1) [0x61]) (Vt.Ref.Seq.bytes .decstr))
           (Vt.Ref.Seq.bytes (.scosc [1])))
-        (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, List.cons_ne_nil, ↓reduceIte] at h1 h2
@@ -1779,8 +1756,8 @@ theorem vt_conforms_rejects_scorc_parameter :
                   Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1792,8 +1769,7 @@ theorem vt_conforms_rejects_scorc_parameter :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.scorc [1]) (.feed (.init 2 1) [0x61]) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, List.cons_ne_nil, ↓reduceIte, (hR _).2.2.2.1] at h
@@ -1808,8 +1784,8 @@ theorem vt_conforms_rejects_lock_ignored :
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed) v s.bytes))
@@ -1818,8 +1794,7 @@ theorem vt_conforms_rejects_lock_ignored :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .memLock (.feed (.init 1 3) [0x0A]) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.1
   rw [Vt.Conform.memLock_top _
@@ -1837,8 +1812,8 @@ theorem vt_conforms_rejects_unlock_ignored :
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memUnlock) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1848,8 +1823,7 @@ theorem vt_conforms_rejects_unlock_ignored :
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .memUnlock (.feed (.init 1 3) (Vt.Ref.Seq.decstbm 2 3).bytes) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.2.1] at h
@@ -1864,8 +1838,8 @@ theorem vt_conforms_rejects_restore_keeps_charsets :
             Vt.Live Vt.Vt.init (Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes .decrc) Vt.Vt.feed Vt.stick)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1875,24 +1849,19 @@ theorem vt_conforms_rejects_restore_keeps_charsets :
   -- where restoring the cursor alone keeps the graphics
   rintro ⟨scr, hR, hS⟩
   have h1 :=
-    (hS _ .decsc (.init 1 1) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+    (hS _ .decsc (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
   have h2 :=
     (hS _ (.designate false true) (.feed (.init 1 1) (Vt.Ref.Seq.bytes .decsc)) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
   have h3 :=
     (hS _ .decrc
         (.feed (.feed (.init 1 1) (Vt.Ref.Seq.bytes .decsc))
           (Vt.Ref.Seq.bytes (.designate false true)))
-        (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Bool.false_eq_true, ↓reduceIte] at h1 h2
@@ -1910,8 +1879,8 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
                 (Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes (.set .alt false)) Vt.Vt.feed Vt.stick)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
-                v →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
               s.Ok →
               Vt.Ref.Same
                 (screen
@@ -1933,8 +1902,7 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
   obtain ⟨g1, hm1⟩ :=
     Vt.Conform.Same.main_some
       (hS _ (.set .alt true) (.init 1 1) (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide))
       (by
@@ -1944,9 +1912,7 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
   obtain ⟨g2, hm2⟩ :=
     Vt.Conform.Same.main_some
       (hS _ (.designate false true) (.feed (.init 1 1) (Vt.Ref.Seq.bytes (.set .alt true)))
-        (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide))
       (by
@@ -1957,9 +1923,7 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
     (hS _ (.set .alt false)
         (.feed (.feed (.init 1 1) (Vt.Ref.Seq.bytes (.set .alt true)))
           (Vt.Ref.Seq.bytes (.designate false true)))
-        (by decide +kernel)
-        (by
-          unfold Vt.Ref.Plain; decide +kernel)
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Bool.false_eq_true, ↓reduceIte,

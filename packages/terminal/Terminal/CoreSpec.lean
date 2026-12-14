@@ -1100,13 +1100,15 @@ def Same (a b : Screen) : Prop :=
     (a.main = none → b.main = none) ∧
     a.title = b.title ∧ a.bell = b.bell ∧ a.last = b.last ∧ a.g0 = b.g0 ∧ a.g1 = b.g1 ∧ a.so = b.so
 
-/-- A terminal the model covers, through its accessors: every cell on its screen is one column
-wide, insert mode is off and the character REP repeats, if any, is printable ASCII. -/
+/-- A terminal and a sequence the model covers, through the terminal's accessors: every cell on
+its screen is one column wide, insert mode is off and, when the sequence is a REP, which alone of
+the set reads the character REP repeats, that character, if any, is printable ASCII. -/
 @[expose]
 def Plain {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row) (getModes : V → Modes)
-    (repeats : V → Option Char) (v : V) : Prop :=
+    (repeats : V → Option Char) (v : V) (s : Seq) : Prop :=
   (∀ y < rowCount v, ∀ x < colCount v, ((getRow v y).getD x default).width = 1) ∧
-    (getModes v).insert = false ∧ ∀ c, repeats v = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
+    (getModes v).insert = false ∧
+    ((∀ c, repeats v = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F) ∨ ∀ n, s ≠ .rep n)
 
 /-! ### What linger keeps without drawing, and what it skips -/
 

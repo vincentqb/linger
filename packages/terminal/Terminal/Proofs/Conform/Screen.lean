@@ -63,7 +63,6 @@ structure Facts (v : Vt) : Prop where
   insertOff : v.modes.insert = false
   colsLe : v.cols ≤ 1000
   rowsLe : v.rows ≤ 1000
-  lastOk : ∀ c, v.last = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
   altSize : ∀ g s, v.altGrid = some (g, s) → g.size = v.rows
 
 theorem screenOf_pstate (v : Vt) (p : PState) : screenOf { v with pstate := p } = screenOf v := rfl
@@ -76,19 +75,18 @@ theorem getD_blankRow (cols : Nat) (p : Pen) (x : Nat) :
   unfold blankRow
   by_cases hx : x < cols <;> simp [Array.getD, hx]
 
-theorem facts_of_live {v : Vt} (hv : LiveReachableVt v)
-    (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v) : Facts v := by
+theorem facts_of_live {v : Vt} (hv : LiveReachableVt v) {s : Ref.Seq}
+    (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v s) : Facts v := by
   have hg := good_of_liveReachable hv
   have hr := renderable_of_liveReachable hv
   have ht := tabsOk_of_liveReachable hv
-  obtain ⟨hn, hi, hl⟩ := hp
+  obtain ⟨hn, hi, -⟩ := hp
   refine
     { colsPos := hg.colsPos, rowsPos := hg.rowsPos, curX := hg.curX, curY := hg.curY,
       topLe := hg.topLe, botLt := hg.botLt, region := hg.region, originIn := hg.originIn,
       pendX := hg.pendX, savX := hg.savX, savY := hg.savY, gridSize := hr.main.1,
       rowSize := fun y _ => ?_, narrow := fun y x => ?_, tabsSize := ht, insertOff := hi,
-      colsLe := hg.colsLe, rowsLe := hg.rowsLe, lastOk := hl,
-      altSize := fun g s hg => (hr.alt g s hg).1 }
+      colsLe := hg.colsLe, rowsLe := hg.rowsLe, altSize := fun g s hg => (hr.alt g s hg).1 }
   · have := (hr.main.2 y).size
     by_cases hy : y < v.grid.size
     · rwa [getD_of_lt v.grid y _ (blankRow v.cols {}) hy]
@@ -1299,11 +1297,8 @@ theorem Facts.advance {u : Vt} (h : Facts u) : Facts (u.printAdvance 1) := by
             show u.cursor.x + 1 < u.cols; omega)
         pendX := fun hq => absurd hq (by simp) }
 
-theorem Facts.withLast {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat)
-    (h2 : c.toNat < 0x7F) : Facts { w with last := some c } :=
-  { h with
-    lastOk := fun d hd => by
-      obtain rfl : c = d := Option.some.inj hd; exact ⟨h1, h2⟩ }
+theorem Facts.withLast {w : Vt} (h : Facts w) (l : Option Char) : Facts { w with last := l } :=
+  { h with }
 
 theorem printWideWrap_one (v : Vt) : v.printWideWrap 1 = v := by
   unfold Vt.printWideWrap; simp
@@ -1490,7 +1485,7 @@ theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (h1 : 0x20 ≤ c.toNat) (h
         rw [printWrap_modes]; exact h.insertOff)]
   unfold Vt.printPut
   simp only [show (1 == 2) = false from rfl, Bool.false_eq_true, Bool.false_and, ↓reduceIte]
-  exact ((hu.put _).advance).withLast c h1 h2
+  exact ((hu.put _).advance).withLast (some c)
 
 theorem repeat_succ {α : Type} (f : α → α) (n : Nat) (a : α) :
     Nat.repeat f (n + 1) a = f (Nat.repeat f n a) := rfl
@@ -1516,8 +1511,9 @@ theorem act_rep_some (s : Ref.Screen) (n : Nat) (c : Char) (h : s.last = some c)
       Nat.repeat (fun t : Ref.Screen => t.print c) (min (Ref.count n) (s.cols * s.rows)) s := by
   simp only [Ref.Seq.act, h]
 
-theorem rep_ok {w : Vt} (h : Facts w) (n : Nat) (t : CsiState) (hi : t.ignore = false)
-    (hp : t.priv = 0) (ha : ∀ d, t.arg 0 d = if n = 0 then d else n) :
+theorem rep_ok {w : Vt} (h : Facts w) (hl : ∀ c, w.last = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F)
+    (n : Nat) (t : CsiState) (hi : t.ignore = false) (hp : t.priv = 0)
+    (ha : ∀ d, t.arg 0 d = if n = 0 then d else n) :
     Ref.Same (screenOf (Vt.csiDispatch w t 0x62)) (Ref.Seq.act (screenOf w) (.rep n)) := by
   have hd :
     Vt.csiDispatch w t 0x62 =
@@ -1528,12 +1524,12 @@ theorem rep_ok {w : Vt} (h : Facts w) (n : Nat) (t : CsiState) (hi : t.ignore = 
     rw [ite_eq_right (by simp [hi, CsiState.takes, hp]), ha 1]
     rfl
   rw [hd]
-  cases hl : w.last with
+  cases hw : w.last with
   | none =>
-    rw [act_rep_none (screenOf w) n hl]; exact same_refl _
+    rw [act_rep_none (screenOf w) n hw]; exact same_refl _
   | some c =>
-    have hc := h.lastOk c hl
-    rw [act_rep_some (screenOf w) n c hl]
+    have hc := hl c hw
+    rw [act_rep_some (screenOf w) n c hw]
     show Ref.Same (screenOf (w.repeatAtMost (w.cols * w.rows) (Ref.count n) (·.print c))) _
     rw [repeatAtMost_eq_repeat]
     exact (repeat_ok h c hc.1 hc.2 (same_refl _) _).2

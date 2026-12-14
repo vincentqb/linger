@@ -301,13 +301,14 @@ theorem conf_decstbm {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (a b
   · rw [ite_eq_right hc, ite_eq_right hc]
     exact same_refl _
 
-theorem conf_rep {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8need = 0) (n : Nat)
-    (hs : (Ref.Seq.rep n).Ok) :
+theorem conf_rep {v : Vt} (hf : Facts v)
+    (hl : ∀ c, v.last = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F) (hg : v.pstate = .ground)
+    (hu : v.u8need = 0) (n : Nat) (hs : (Ref.Seq.rep n).Ok) :
     Ref.Same (screenOf (v.feed (Ref.Seq.rep n).bytes)) (Ref.Seq.apply (screenOf v) (.rep n)) := by
   obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x62 hs (by decide) (by decide) hg hu
   rw [Ref.Seq.bytes, he]
   refine same_ground_last (by not_print) ?_
-  exact rep_ok (facts_pstate hf p) n t hi hpv ha
+  exact rep_ok (facts_pstate hf p) hl n t hi hpv ha
 
 theorem conf_decstr {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     Ref.Same (screenOf (v.feed Ref.Seq.decstr.bytes)) (Ref.Seq.apply (screenOf v) .decstr) := by
@@ -399,9 +400,9 @@ theorem conf_underline {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v
   exact same_pen hf _ _ rfl rfl rfl rfl
 
 /-- **The emulator conforms.** -/
-theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
-    (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v) (s : Ref.Seq)
-    (hs : s.Ok) : Ref.Same (screenOf (v.feed s.bytes)) (Ref.Seq.apply (screenOf v) s) := by
+theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s : Ref.Seq)
+    (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v s) (hs : s.Ok) :
+    Ref.Same (screenOf (v.feed s.bytes)) (Ref.Seq.apply (screenOf v) s) := by
   have hf := facts_of_live hv hp
   obtain ⟨hg, hu⟩ := boundary hb
   cases s with
@@ -569,7 +570,7 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
   | set m on => exact conf_set hf hg hu m on
   | sgr attrs => exact conf_sgr hf hg hu attrs hs
   | decstbm a b => exact conf_decstbm hg hu a b hs
-  | rep n => exact conf_rep hf hg hu n hs
+  | rep n => exact conf_rep hf (hp.2.2.resolve_right fun h => h n rfl) hg hu n hs
   | decstr => exact conf_decstr hf hg hu
   | ris => exact conf_ris hf hg hu
   | designate g1 gr => exact conf_designate hg hu g1 gr
@@ -579,6 +580,44 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
   | memLock => exact conf_memLock hg hu
   | memUnlock => exact conf_memUnlock hg hu
   | underlineStyle k => exact conf_underline hf hg hu k hs
+
+/-- A terminal whose cells are one column wide, with insert mode off and printable ASCII, if any,
+for REP to repeat, is plain with every sequence. -/
+theorem plain_of_ascii {v : Vt} (s : Ref.Seq)
+    (h :
+      (∀ y < v.rowCount, ∀ x < v.colCount, ((v.getRow y).getD x default).width = 1) ∧
+        v.getModes.insert = false ∧ ∀ c, v.repeats = some c → 0x20 ≤ c.toNat ∧ c.toNat < 0x7F) :
+    Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v s :=
+  ⟨h.1, h.2.1, .inl h.2.2⟩
+
+/-- **`vt_conforms` is no weaker than the claim it restated**: its statement gives the old claim's
+conclusion of every terminal the old claim covered, one whose cells are one column wide, with
+insert mode off and neither G0 nor G1 DEC line drawing, and of every sequence but a REP, which the
+old set did not hold, whatever character the terminal holds for REP. -/
+theorem conforms_old
+    (h :
+      ∃ screen : Vt → Ref.Screen,
+        (∀ v,
+            Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen Vt.getModes stick
+              Vt.windowTitle Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt) (s : Ref.Seq),
+            Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v →
+              v.atBoundary = true →
+              Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v s →
+              s.Ok → Ref.Same (screen (v.feed s.bytes)) (Ref.Seq.apply (screen v) s)) :
+    ∃ screen : Vt → Ref.Screen,
+      (∀ v,
+          Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen Vt.getModes stick
+            Vt.windowTitle Vt.repeats v (screen v)) ∧
+        ∀ (v : Vt) (s : Ref.Seq),
+          Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v →
+            v.atBoundary = true →
+            ((∀ y < v.rowCount, ∀ x < v.colCount, ((v.getRow y).getD x default).width = 1) ∧
+              v.getModes.insert = false ∧ (stick v).g0 = false ∧ (stick v).g1 = false) →
+            (∀ n, s ≠ .rep n) →
+            s.Ok → Ref.Same (screen (v.feed s.bytes)) (Ref.Seq.apply (screen v) s) :=
+  let ⟨screen, hr, hc⟩ := h
+  ⟨screen, hr, fun v s hl hb ⟨hw, hi, _⟩ hn ho => hc v s hl hb ⟨hw, hi, .inr hn⟩ ho⟩
 
 /-! ## What linger keeps and skips -/
 
