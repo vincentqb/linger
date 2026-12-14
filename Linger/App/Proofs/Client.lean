@@ -65,6 +65,11 @@ theorem client_reach : client.reach = Handover.Reach.of := rfl
 @[simp]
 theorem client_refusal : client.refusal = Handover.Refusal.says := rfl
 
+/-- linger's commands run the image that started a session's daemon in their place, once neither
+a handover nor a takeover reached it, as `Handover.runsImage` decides. -/
+@[simp]
+theorem client_runsImage : client.runsImage = Handover.runsImage := rfl
+
 /-- linger's `send` answers of what it heard what `Send.decide` does. -/
 @[simp]
 theorem client_send : client.send = Send.decide := rfl

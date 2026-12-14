@@ -40,12 +40,15 @@
 #include <netinet/in.h>  /* IPPROTO_UDP: the /proc-less read of what a process is bound to */
 #else
 #include <dirent.h>       /* the /proc listing of linger_signal_session */
-#include <sys/syscall.h>  /* pidfd_open, pidfd_send_signal and close_range, which glibc may not wrap */
+#include <sys/syscall.h>  /* the pidfd calls and close_range, which glibc may not wrap */
 #ifndef SYS_pidfd_open
 #define SYS_pidfd_open 434 /* the same number on x86-64 and arm64 */
 #endif
 #ifndef SYS_pidfd_send_signal
 #define SYS_pidfd_send_signal 424
+#endif
+#ifndef SYS_pidfd_getfd
+#define SYS_pidfd_getfd 438 /* Linux 5.6; the same number on x86-64 and arm64 */
 #endif
 #if defined(__linux__) && !defined(SYS_close_range)
 #define SYS_close_range 436 /* Linux 5.9; the same number on x86-64 and arm64 */
@@ -773,25 +776,34 @@ LEAN_EXPORT lean_obj_res linger_accept(uint32_t fd) {
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(int64_t)c));
 }
 
-/* linger_peer_pid : UInt32 -> IO Int64
- * The process at the other end of the Unix stream connection fd, as the
- * kernel recorded it when that end listened or connected, so for a
- * connection to a listener the process that listens: SO_PEERCRED on Linux,
- * LOCAL_PEERPID on macOS (untested here: no macOS host runs the suites), or
- * -errno. Lean core reads no socket option. */
-LEAN_EXPORT lean_obj_res linger_peer_pid(uint32_t fd) {
+/* linger_peer_cred : UInt32 -> IO (UInt32 × UInt32)
+ * The process at the other end of the Unix stream connection fd and its effective user, as the
+ * kernel recorded them when that end listened or connected, so for a connection to a listener
+ * the process that called listen(2) and its user then: SO_PEERCRED on Linux, LOCAL_PEERPID and
+ * getpeereid(3) on macOS (untested here: no macOS host runs the suites). Fails with errno when
+ * the kernel cannot tell, as for a descriptor that is no such connection. Lean core reads no
+ * socket option. */
+LEAN_EXPORT lean_obj_res linger_peer_cred(uint32_t fd) {
 #ifdef __APPLE__
     pid_t pid = 0;
     socklen_t len = sizeof pid;
-    int r = getsockopt((int)fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len);
+    if (getsockopt((int)fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) < 0)
+        return io_err("getsockopt(LOCAL_PEERPID)");
+    uid_t uid;
+    gid_t gid;
+    if (getpeereid((int)fd, &uid, &gid) < 0) return io_err("getpeereid");
 #else
     struct ucred cred;
     socklen_t len = sizeof cred;
-    int r = getsockopt((int)fd, SOL_SOCKET, SO_PEERCRED, &cred, &len);
-    pid_t pid = r < 0 ? 0 : cred.pid;
+    if (getsockopt((int)fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) < 0)
+        return io_err("getsockopt(SO_PEERCRED)");
+    pid_t pid = cred.pid;
+    uid_t uid = cred.uid;
 #endif
-    int64_t out = r < 0 ? -(int64_t)errno : (int64_t)pid;
-    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)out));
+    lean_object *pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box_uint32((uint32_t)pid));
+    lean_ctor_set(pair, 1, lean_box_uint32((uint32_t)uid));
+    return lean_io_result_mk_ok(pair);
 }
 
 /* linger_flock : @& String -> UInt32 -> IO Int64
@@ -1172,6 +1184,30 @@ LEAN_EXPORT lean_obj_res linger_exec_image(b_lean_obj_arg prog, b_lean_obj_arg a
     return io_err_code("execve", e);
 }
 
+/* linger_exec_fd : UInt32 -> @& String -> @& Array String -> IO Unit
+ * Replace this process's image with the program the descriptor fd holds open, by fexecve(3),
+ * with `name` as its first word, `args` after it and this process's environment. The exec keeps
+ * the process's id, the calling thread's signal mask and every descriptor not marked
+ * close-on-exec; fd itself may close on exec, as the image of a program, which the kernel opens
+ * before it closes those, needs no path. Returns only when the exec fails, with its errno. macOS
+ * has no image of a process to open, and fails with ENOSYS. */
+LEAN_EXPORT lean_obj_res linger_exec_fd(uint32_t fd, b_lean_obj_arg name, b_lean_obj_arg args) {
+#ifdef __APPLE__
+    (void)fd;
+    (void)name;
+    (void)args;
+    return io_err_code("fexecve", ENOSYS);
+#else
+    char **argv = exec_argv(name, args);
+    if (!argv) return io_msg("exec: out of memory");
+    extern char **environ;
+    fexecve((int)fd, argv, environ);
+    int e = errno;
+    free(argv);
+    return io_err_code("fexecve", e);
+#endif
+}
+
 /* linger_signal_session : UInt32 -> UInt32 -> IO UInt32
  * Send sig (0 only tests) to every process whose session id is sid, other
  * than sid itself, and return how many it reached. Processes of another
@@ -1227,6 +1263,98 @@ LEAN_EXPORT lean_obj_res linger_signal_session(uint32_t sid, uint32_t sig) {
     closedir(dir);
 #endif
     return lean_io_result_mk_ok(lean_box_uint32(reached));
+}
+
+/* -------------------------------------------------------------------- */
+/* process handles                                                       */
+
+/* A descriptor (Except.ok), or why there is none (Except.error): its kind, 0 for a process that
+ * has ended (ESRCH, and ENOENT for its /proc entry), 1 for a call this system lacks (ENOSYS), 2
+ * for one this process may not make (EPERM, EACCES), 3 for a descriptor the process does not hold
+ * (EBADF), 4 for any other, and the OS's words for it, so that the Lean side reads no errno
+ * number, which differs by platform. */
+static lean_obj_res fd_or_why(long fd, int code) {
+    if (fd >= 0) {
+        lean_object *ok = lean_alloc_ctor(1, 1, 0);
+        lean_ctor_set(ok, 0, lean_box_uint32((uint32_t)fd));
+        return lean_io_result_mk_ok(ok);
+    }
+    uint8_t why = (code == ESRCH || code == ENOENT) ? 0
+        : code == ENOSYS ? 1
+        : (code == EPERM || code == EACCES) ? 2
+        : code == EBADF ? 3 : 4;
+    lean_object *pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box(why));
+    lean_ctor_set(pair, 1, lean_mk_string(strerror(code)));
+    lean_object *err = lean_alloc_ctor(0, 1, 0);
+    lean_ctor_set(err, 0, pair);
+    return lean_io_result_mk_ok(err);
+}
+
+/* linger_pidfd_open : UInt32 -> IO (Except (UInt8 × String) UInt32)
+ * A pidfd of the process pid, pidfd_open(2): a descriptor, which closes on exec, that refers to
+ * that process alone for as long as it is open, so that a signal through it reaches that process
+ * or, once it has ended, none, whatever process holds the pid then, and that polls readable once
+ * the process has ended. Linux before 5.3 and macOS have none (ENOSYS). */
+LEAN_EXPORT lean_obj_res linger_pidfd_open(uint32_t pid) {
+#ifdef __APPLE__
+    (void)pid;
+    return fd_or_why(-1, ENOSYS);
+#else
+    long fd = syscall(SYS_pidfd_open, (pid_t)pid, 0);
+    return fd_or_why(fd, fd < 0 ? errno : 0);
+#endif
+}
+
+/* linger_pidfd_signal : UInt32 -> UInt32 -> IO Bool
+ * pidfd_send_signal(2) of sig, 0 only tests, to the process the pidfd refers to: true once sent,
+ * false once that process has ended (ESRCH), whatever process holds its pid then; other failures
+ * throw, ENOSYS on macOS among them. */
+LEAN_EXPORT lean_obj_res linger_pidfd_signal(uint32_t pidfd, uint32_t sig) {
+#ifdef __APPLE__
+    (void)pidfd;
+    (void)sig;
+    return io_err_code("pidfd_send_signal", ENOSYS);
+#else
+    if (syscall(SYS_pidfd_send_signal, (int)pidfd, (int)sig, NULL, 0) == 0)
+        return lean_io_result_mk_ok(lean_box(1));
+    if (errno == ESRCH) return lean_io_result_mk_ok(lean_box(0));
+    return io_err("pidfd_send_signal");
+#endif
+}
+
+/* linger_pidfd_getfd : UInt32 -> UInt32 -> IO (Except (UInt8 × String) UInt32)
+ * A descriptor in this process, which closes on exec, of the open file that the descriptor fd of
+ * the process the pidfd refers to holds, pidfd_getfd(2): the same open file description, so that
+ * its offset, its status flags and a flock(2) lock it holds are shared, and the file stays open
+ * while either descriptor holds it. The kernel gives one only of a process this one may ptrace:
+ * of this user's, and, where Yama's ptrace_scope is 1 or more, of its descendants alone (EPERM);
+ * Linux before 5.6 and macOS have none (ENOSYS). */
+LEAN_EXPORT lean_obj_res linger_pidfd_getfd(uint32_t pidfd, uint32_t fd) {
+#ifdef __APPLE__
+    (void)pidfd;
+    (void)fd;
+    return fd_or_why(-1, ENOSYS);
+#else
+    long got = syscall(SYS_pidfd_getfd, (int)pidfd, (int)fd, 0);
+    return fd_or_why(got, got < 0 ? errno : 0);
+#endif
+}
+
+/* linger_open_image : UInt32 -> IO (Except (UInt8 × String) UInt32)
+ * A read-only descriptor, which closes on exec, of the file the process pid runs, by its link
+ * /proc/<pid>/exe, which opens that file even once its path names another file or none. macOS
+ * has no /proc (ENOSYS). */
+LEAN_EXPORT lean_obj_res linger_open_image(uint32_t pid) {
+#ifdef __APPLE__
+    (void)pid;
+    return fd_or_why(-1, ENOSYS);
+#else
+    char path[32];
+    snprintf(path, sizeof path, "/proc/%u/exe", (unsigned)pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    return fd_or_why(fd, fd < 0 ? errno : 0);
+#endif
 }
 
 /* -------------------------------------------------------------------- */

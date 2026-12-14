@@ -29,7 +29,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 # claims, and the hang guard they wait under (`Os.WorldCode.Checks.Guard`), are no part of the
 # program: they run apart from it, and its modules never import them.
 #   App/WorldCode/Api: a started daemon's report, every 10 ms for at most startWaitMs (30 s), then, once
-#     the daemon took the request's ticket, every 10 ms while it lives (`pause`); a spawned
+#     the daemon took the request's ticket, every 10 ms while it lives (`pause`); what a daemon
+#     that takes an older one's session over tells, every 10 ms for at most upgradeWaitMs (60 s)
+#     while it lives (`awaitMarks`), and its end once it is killed past that, as `Pidfd.endsBy`
+#     waits, for at most the hang bound (`Os.hangMs`, 10 s); a spawned
 #     daemon's socket, every 30 ms while that daemon lives, up to socketWaitCapMs (30 s), and
 #     once more after; remote listings, every 5 ms for at most
 #     remoteQueryTimeoutMs (3 s); an attach, and `serve-table`'s, looks at a name whose daemon
@@ -74,7 +77,9 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     every 5 ms for at most 1 s; on Linux, a process that stopped itself in its terminal's
 #     background before it sets the terminal (`stopSelf`), every 10 ms with no deadline (`pause`)
 #     until it has been continued, which SIGCONT tells, or SIGTTOU no longer stops it: it looks
-#     only until the stop takes it and once it is continued; Os/WorldCode/Command: a stopped
+#     only until the stop takes it and once it is continued; a pidfd's look whether its process
+#     ended (`Pidfd.ended`), which does not wait, and its wait for that end (`Pidfd.endsBy`),
+#     every 10 ms until the deadline its caller gives; Os/WorldCode/Command: a stopped
 #     command's output, every 5 ms for its grace period.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
@@ -95,6 +100,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     asks for its daemon's protocol level, and replyMs (10 s) for one asked with no deadline; a
 #     listing's, all of them together, listingMs (2 s), a summary's summaryMs (10 s), an export's
 #     exportMs (10 s) and an attached title's sample titleSampleMs (1 s).
+#   Session/WorldCode/Takeover: an older daemon's stop, every 10 ms for at most the hang bound
+#     (`Os.hangMs`, 10 s), and its end once it is killed, as `Pidfd.endsBy` waits, as long.
 #   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most
 #     lockWaitMs (10 s).
 #   Session/WorldCode/Paths: a daemon's daemon lock, which a probe holds only for its one
@@ -112,6 +119,7 @@ expected_timers='Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: pause 10
 Linger/App/WorldCode/Api.lean: unless ← nap (start + socketWaitCapMs) 30 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
+Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
@@ -143,6 +151,7 @@ Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int3
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Session/WorldCode/Paths.lean: acquire (← daemonLockPath name) (Os.Shell.nap deadline 10) false
 Linger/Session/WorldCode/Paths.lean: Os.Shell.nap deadline 10
+Linger/Session/WorldCode/Takeover.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
 packages/os/Os/WorldCode.lean: let _ ← poll #[3] #[POLLIN] (-1)
 packages/os/Os/WorldCode.lean: def nap (deadline step : Nat) : IO Bool := do
@@ -151,6 +160,8 @@ packages/os/Os/WorldCode.lean: def pause (ms : Nat) : IO Unit := IO.sleep ms.toU
 packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
 packages/os/Os/WorldCode.lean: unless ← nap reaped 5 do
 packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
+packages/os/Os/WorldCode.lean: return (← poll #[p.fd] #[POLLIN] 0).any (· &&& POLLIN != 0)
+packages/os/Os/WorldCode.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: pause 10
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do'
 [ "$timers" = "$expected_timers" ] \

@@ -60,16 +60,9 @@ def socketDir : IO String := do
       return s!"{d}/linger"
   return s!"/tmp/linger-{← Os.Shell.getuid}"
 
-/-- Checkpoints and logs. The default is namespaced by hostname: a
-network-mounted `$HOME` is shared between machines, and two hosts each
-running a session called `work` would otherwise clobber one another's
-checkpoint — and resuming machine B's terminal on machine A is wrong
-anyway (different working tree, different process world). An explicit
-`LINGER_DIR` is taken verbatim: an override is an instruction, not an
-accident. The named namespace's comes first. -/
-def stateDir : IO String := do
-  if let some d← named.get then
-    return d.state
+/-- The state directory the environment names, as `stateDir` reads it without a named
+namespace. -/
+private def stateOfEnvironment : IO String := do
   if let some d← IO.getEnv "LINGER_DIR" then
     return d
   let host := sanitize (← Os.Shell.gethostname)
@@ -81,9 +74,40 @@ def stateDir : IO String := do
       return s!"{home}/.local/state/linger/{host}"
   return s!"/tmp/linger-{← Os.Shell.getuid}/state/{host}"
 
+/-- Checkpoints and logs. The default is namespaced by hostname: a
+network-mounted `$HOME` is shared between machines, and two hosts each
+running a session called `work` would otherwise clobber one another's
+checkpoint — and resuming machine B's terminal on machine A is wrong
+anyway (different working tree, different process world). An explicit
+`LINGER_DIR` is taken verbatim: an override is an instruction, not an
+accident. The named namespace's comes first. -/
+def stateDir : IO String := do
+  if let some d← named.get then
+    return d.state
+  stateOfEnvironment
+
 /-- The namespace this process works in: the named one, else the environment's. -/
 def dirs : IO Dirs := do
   return { sockets := ← socketDir, state := ← stateDir }
+
+/-- Whether a linger of a build before the one that read an empty `XDG_RUNTIME_DIR` as unset, run
+with this process's environment, would work in another namespace than this process: one whose
+sockets' directory such a build read from the environment as this one does, but an empty
+`XDG_RUNTIME_DIR` as the directory `/linger`, and whose state's as this one does, where no such
+build reads a named namespace (`withDirs`). -/
+def misreadByOlder : IO Bool := do
+  let sockets ←
+    match ← IO.getEnv "LINGER_DIR" with
+    | some d =>
+      pure d
+    | none =>
+      match ← IO.getEnv "XDG_RUNTIME_DIR" with
+      | some d =>
+        pure s!"{d}/linger"
+      | none =>
+        pure s!"/tmp/linger-{← Os.Shell.getuid}"
+  let older : Dirs := { sockets, state := ← stateOfEnvironment }
+  return older != (← dirs)
 
 /-- Run `action` in the namespace `d`, whatever the environment names, and then in the one named
 before. A process works in one namespace at a time. -/
@@ -209,8 +233,9 @@ def lockPath (name : String) : IO String := do
   namedPath (← socketDir) name ".lock"
 
 /-- Persistent checkpoint ownership, independent of the runtime directory. Its holder deletes it,
-holding it, once no record names the name, as `lockPath`'s. -/
-private def stateLockPath (name : String) : IO String := do
+holding it, once no record names the name, as `lockPath`'s. A takeover looks for the descriptor
+of the daemon it replaces that holds it (`Shell.Takeover`). -/
+def stateLockPath (name : String) : IO String := do
   namedPath ((← stateDir) ++ "/.locks") name ".lock"
 
 /-- The session's daemon lock, `.locks/<name>.daemon` in `stateDir`, beside its checkpoint lock:
@@ -231,6 +256,12 @@ def logPath (name : String) : IO String := do
 `stateDir`: a name each `start` makes its own with `nonce`. -/
 def startReportPath (name nonce : String) : IO String := do
   namedPath ((← stateDir) ++ "/logs") name s!".start-{nonce}"
+
+/-- Where the daemon a command began to take a session over from one that hands nothing over tells
+the command how far it went (`Shell.Takeover`), `logs/<name>.takeover-<nonce>` in `stateDir`: a
+name each command makes its own with `nonce`. -/
+def takeoverReportPath (name nonce : String) : IO String := do
+  namedPath ((← stateDir) ++ "/logs") name s!".takeover-{nonce}"
 
 /-- Where a daemon that upgrades leaves its handoff for the image that replaces it,
 `logs/<name>.handoff` in `stateDir`; the new image reads it and removes it. -/

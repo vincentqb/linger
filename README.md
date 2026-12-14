@@ -348,13 +348,24 @@ nothing happen. `linger attach NAME`, read-only or not, `linger serve-table NAME
 `session/history`, `session/send` and `session/rename` hand it to the linger that runs them, and a
 command on a `name@host` session to the linger its host's `serve` runs. A daemon that refuses
 keeps running, and the command says why on one line among what it says. `ls`, the chooser,
-`capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A daemon whose wire this
-linger does not speak, as one an older linger started that cannot hand its session over, or one a
-newer linger started, is refused by every command that must speak its wire, exit 1, saying which
-linger started it, at which wire level, and to use that linger or end the session with
-`linger kill NAME`; its record's `reach` is `older` or `newer`, and its row in `ls` says
-`(older linger)` or `(newer linger)`. A daemon this linger speaks to has `reach` `this`, and one
-that a command would move first `handover`.
+`capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A command that must speak
+a session's wire takes the session over instead from a daemon an older linger started that cannot
+hand it over: a daemon of this linger checks that the old one is the session's, this user's, the
+parent of the session's program and the holder of its terminal, neither stopped nor traced, stops
+it, takes its terminal, its socket and its locks, ends it with SIGKILL and serves the session,
+whose program goes on as before. The screen starts as the old daemon last saved it, or blank, up
+to that daemon's checkpoint interval old, until the program redraws or the terminal is resized,
+and a client attached to the old daemon loses its connection. A takeover that fails continues the
+daemon it stopped. A daemon whose wire this linger does not speak, as one it could not take over,
+or one a newer linger started, is refused by every command that must speak its wire, exit 1,
+saying which linger started it, at which wire level, and to use that linger or end the session
+with `linger kill NAME`, unless the linger that started it reads the command line as this one
+does: of a newer linger any command line, and of an older one `linger attach NAME` and
+`linger send NAME TEXT...`, which then run that linger in this one's place, with the same words.
+Its record's `reach` is `older` or `newer`, and its row in `ls` says `(older linger)` or
+`(newer linger)`. A daemon this linger speaks to has `reach` `this`, and one that a command would
+move first `handover`. A takeover needs Linux 5.6 or later, with Yama's `ptrace_scope` at 0 where
+the kernel has Yama; on macOS it is unsupported, and the command is refused.
 
 Before a daemon replaces its image, it writes the session down for the new binary and asks that
 binary whether it takes it, by the binary's own reading of what was written; on anything but a
@@ -362,9 +373,9 @@ yes within ten seconds it removes what it wrote, keeps running and says why. The
 process group of its own, and its answer is complete only once it has ended and nothing it left in
 that group still holds its output open; one that has not answered within the ten seconds is killed
 with its group. A linger that predates the question never answers yes, so no session moves onto
-one. A command gives a daemon 10 s to say what it is and a minute to answer the handover, so a
-daemon a loaded host slows still moves; one that answers neither in time, as a stopped one, keeps
-running, and the command says why.
+one. A command gives a daemon 10 s to say what it is and a minute to answer the handover, and a
+takeover a minute, so a daemon a loaded host slows still moves; one that answers neither in time,
+as a stopped one, keeps running, and the command says why.
 
 ## Names
 

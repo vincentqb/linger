@@ -7,6 +7,7 @@ import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Daemon
 public import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Inventory
+import Linger.Session.WorldCode.Takeover
 import Linger.Target.CoreCode.Remote
 import Linger.Target.CoreCode.Name
 import Terminal.CoreCode.Render
@@ -165,6 +166,10 @@ structure Env where
   table : Option (String → Bool → IO Found) := none
   /-- The terminal an attach converses on: none for this process's, the attach client's. -/
   tty : Option Tty := none
+  /-- The words the person gave the command line after `linger`, with which a command that can
+  neither hand a session's daemon over nor take the session over runs that daemon's image in its
+  place (`Handover.runsImage`): none for a request of `serve` or of the Lean API. -/
+  argv : Option (List String) := none
 
 /-- What a request shows besides what it found. -/
 inductive Shown where
@@ -509,6 +514,17 @@ def serveResume (report id name cwd client : String) (handed : Option (List (Str
 def serveUpgraded (id path : String) (pid : UInt32) : IO Unit := do
   Daemon.adopt Session.impl id path pid (← Resume.saver Session.impl id) (Resume.dropCkpt id)
       (recordFile id)
+
+/-- The daemon a command began to take the session with ID `id` over from its daemon, the process
+`pid`, which hands nothing over, as `__take-over` runs it, telling the command how far it went at
+`report` (`Takeover.run`): it takes the session over from a daemon that linger's client reaches as
+one of an older wire that cannot hand its session over (`Handover.Reach.of`), and boots it from
+that daemon's last checkpoint, as an attach that may start nothing reads it (`recoverFor`). -/
+def serveTakeover (report id : String) (pid : UInt32) : IO Unit := do
+  Linger.Session.Shell.Takeover.run Session.impl id report pid
+      (fun fields => Linger.App.client.reach Linger.App.cli.build fields == .older)
+      (recoverFor { name := ← Names.said id, id } false) (← Resume.saver Session.impl id)
+      (Resume.dropCkpt id) (recordFile id)
 
 /-- A resumed session whose directory is gone runs in `$HOME`: say where it runs and where it was
 saved, from its info fields start_dir and saved_dir. -/
@@ -868,8 +884,9 @@ private def endingFound : Client.Ending → Found
 private def unshown (_ : ByteArray) : IO Unit := pure ()
 
 /-- How long a command that hands its daemon over waits for the daemon's answer: its probe of the
-new binary, its saves and the new image's start, which a loaded host slows; the client's
-`upgradeWaitMs`, past the hang bound (`patient`). -/
+new binary, its saves and the new image's start, which a loaded host slows, as long as one that
+begins a daemon to take its session over waits for that daemon to serve it or give up
+(`awaitMarks`); the client's `upgradeWaitMs`, past the hang bound (`patient`). -/
 private def upgradeWaitMs : Int32 := Int32.ofNat Linger.App.client.upgradeWaitMs
 
 /-- The `info` answer of `fd`'s daemon, within `Client.replySilenceMs`, and whether that window
@@ -905,59 +922,275 @@ private inductive Reached where
   wire level; the caller closes `fd`. -/
   | spoken (fd : UInt32) (fields : List (String × String))
   /-- The daemon answered, in an `info` answer with these fields, at another level, or none, and
-  was not handed over to this binary. -/
+  was neither handed over nor taken over to this binary. -/
   | refused (fields : List (String × String))
   /-- The daemon did not answer `info`, as `why` says: it was silent through
   `Client.replySilenceMs`, when `silent`, and otherwise it hung up, refused or said that its session
   ended before it answered, as an ending daemon does. -/
   | unheard (why : String) (silent : Bool)
-  /-- No daemon answered for the session once the command handed it over: the session ended. -/
+  /-- No daemon answered for the session once the command handed it over or took it over: the
+  session ended. -/
   | gone
+
+/-- The process at the other end of a connection to a session's socket, as a command pins it before
+the daemon answers there (`pinPeer`). -/
+private inductive Pin where
+  /-- Pinned by this pidfd: the process that called listen(2) on the socket, this user's. -/
+  | pinned (pidfd : Os.Shell.Pidfd)
+  /-- Not pinned, as `why` says: `unsupported` on a system with no pidfd, as macOS. -/
+  | unpinned (unsupported : Bool) (why : String)
+
+/-- The pidfd of a pinned process, if any. -/
+private def Pin.pidfd? : Pin → Option Os.Shell.Pidfd
+  | .pinned pidfd => some pidfd
+  | .unpinned .. => none
+
+/-- Pin the process at the other end of `fd`, a connection to a session's socket, by a pidfd
+(`Os.Shell.pidfdOpen`): the process that called listen(2) on the socket, as the kernel recorded it
+then (`Os.Shell.peerCred`), when it is this user's. A pidfd opened before the daemon answers on
+`fd` is of the daemon that answered, when that daemon listened on the socket and no other process
+holds it. -/
+private def pinPeer (fd : UInt32) : IO Pin := do
+  let untold := "the system does not tell which process listens at its socket"
+  let some (pid, uid) ← peerCred fd | return .unpinned false untold
+  unless uid == (← getuid) do
+    return .unpinned false s!"the process {pid} that listens at its socket is another user's"
+  match ← pidfdOpen pid with
+  | .ok pidfd =>
+    return .pinned pidfd
+  | .error why =>
+    return .unpinned (why == .unsupported)
+        s!"the process {pid} that listens at its socket cannot be pinned: \
+          {Linger.Session.Shell.Takeover.withheldText why}"
+
+/-- Whether the pinned process `p` is the daemon of the session `s` now: the holder of the socket
+that listens at the session's path, as its descriptors show (`Os.Shell.listenersAt`), and not
+reaped once they were read, so that they were its own, and not those of a process that took its
+pid. -/
+private def holds (s : Names.Ref) (p : Os.Shell.Pidfd) : IO Bool := do
+  try
+    let some held ← listenersAt p.pid (← Paths.socketPath s.id) | return false
+    return !held.isEmpty && (← p.alive)
+  catch _ =>
+    return false
+
+/-- What a command says when it could not take the session `name` over from the daemon an older
+linger started, as `why` says (`takeOver`). -/
+def takeoverFailed (name why : String) : String :=
+  s!"session '{name}': taking it over from the older linger that started it failed: {why}"
+
+/-- What a command says when this system cannot take the session `name` over, as `why` says, as on
+a system with no pidfd, such as macOS (`takeOver`). -/
+def takeoverUnsupported (name why : String) : String :=
+  s!"session '{name}': taking it over from the older linger that started it is unsupported on \
+    this system: {why}"
+
+/-- What a command says as it runs the image that started the daemon of the session `name` in its
+own place (`Handover.runsImage`). -/
+def runsImageSaid (name : String) : String :=
+  s!"session '{name}': running the linger that started its daemon in this one's place"
+
+/-- **What a command does with a daemon it can neither hand over nor take the session over from**,
+whose `info` answer gave `fields`, as linger's client decides it (`Handover.runsImage`): of a
+daemon that proved to be the session's, this user's, pinned by `pin` and holding the session's
+socket (`holds`), and, of an older one, `checked`, as the takeover found before it stopped it, on
+a command line whose words the daemon's linger reads as this one does, it runs the daemon's image,
+`/proc/<pid>/exe`, in this process's place with those words unchanged, once it opened that image
+while the pinned daemon was not reaped, so that it is that daemon's, and not this binary. Otherwise,
+or when that exec fails, saying why, the daemon is refused. -/
+private def stranded (env : Env) (s : Names.Ref) (fields : List (String × String))
+    (reach : Handover.Reach) (checked : Bool) (pin : Pin) : IO Reached := do
+  let (some argv, some p) := (env.argv, pin.pidfd?) | return .refused fields
+  -- no image on a system without `/proc`, as macOS, and none of a daemon that ended
+  let .ok image ← openImage p.pid | return .refused fields
+  try
+    let verified := checked && (← holds s p)
+    let self ←
+      try
+        namesHeld image "/proc/self/exe"
+      catch _ =>
+        pure true
+    let stuck : Handover.Stranded :=
+      { reach, verified, argv := some argv, id := s.id, misread := ← Paths.misreadByOlder, self,
+        images := true }
+    if Linger.App.client.runsImage stuck then
+      let name := ((← cmdlineOf (← getpid)).head?).getD "linger"
+      say env (runsImageSaid s.name)
+      try
+        execFd image name argv.toArray
+      catch err =>
+        say env s!"session '{s.name}': running the linger that started its daemon failed: {err}"
+    return .refused fields
+  finally
+    close image
+
+/-- The daemon whose `info` answer on `fd` gave `fields`, pinned by `pin`, once any handover or
+takeover is over: spoken to when it says that it speaks this version's wire level, and otherwise,
+`fd` closed, one of a newer level gone on with as a command does with a daemon it cannot reach
+(`stranded`), and any other refused. -/
+private def spokenOn (env : Env) (s : Names.Ref) (fd : UInt32) (fields : List (String × String))
+    (pin : Pin) : IO Reached := do
+  let level := (fields.lookup "wire").bind String.toNat?
+  if Linger.Session.wire.admits level then
+    return .spoken fd fields
+  close fd
+  if Linger.App.client.reach Linger.App.cli.build fields == .newer then
+    return ← stranded env s fields .newer true pin
+  return .refused fields
+
+/-- The daemon at the other end of `fd`, pinned (`pinPeer`) and then heard, its `info` answer on
+`fd` within `Client.replySilenceMs` (`hearInfo`), which `k` goes on with, with the pin, closed once
+`k` is done; `unheard`, `fd` closed, when it does not answer. -/
+private def pinnedHear (fd : UInt32) (k : List (String × String) → Pin → IO Reached) : IO Reached :=
+  do
+  let pin ← pinPeer fd
+  try
+    let (heard, silent) ← hearInfo fd
+    match heard with
+    | .error why =>
+      close fd
+      return .unheard why.toString silent
+    | .ok fields =>
+      k fields pin
+  finally
+    if let some p := pin.pidfd? then
+      p.close
+
+/-- Hear the daemon of `s` anew, on a new connection, once a handover or a takeover is over
+(`spokenOn`): `gone` when none answers for the session. -/
+private def reconnect (env : Env) (s : Names.Ref) : IO Reached := do
+  let some fd ← Client.connect s.id | return .gone
+  pinnedHear fd fun fields pin => spokenOn env s fd fields pin
+
+/-- The marks the daemon this command began to take a session over told at `report`
+(`Takeover.Mark`), looked for every 10 ms until it serves the session or gives up, ends, or
+`upgradeWaitMs` passes; and whether it ended, as `taker`, its pidfd, tells, or, with none, whether
+its pid `pid` names no process. -/
+private def awaitMarks (taker : Option Os.Shell.Pidfd) (pid : UInt32) (report : String) :
+    IO (List Linger.Session.Shell.Takeover.Mark × Bool) := do
+  let ended : IO Bool := do
+    match taker with
+    | some p =>
+      p.ended
+    | none =>
+      return !(← alive pid)
+  let deadline := (← monotonicMs) + Linger.App.client.upgradeWaitMs
+  repeat
+    let marks ← Linger.Session.Shell.Takeover.readMarks report
+    if marks.any fun m => m == .served || m matches .refused _ then
+      return (marks, ← ended)
+    if ← ended then
+      return (← Linger.Session.Shell.Takeover.readMarks report, true)
+    unless ← nap deadline 10 do
+      return (← Linger.Session.Shell.Takeover.readMarks report, ← ended)
+  return ([], false)
+
+/-- **Take the session `s` over from its daemon**, pinned by `pin`, whose `info` answer gave
+`fields` and which speaks an older wire and cannot hand its session over (`Handover.plan`): begin
+a daemon of this binary that takes the session over (`Takeover.run`), and wait for it as long as
+`upgradeWaitMs` (`awaitMarks`); once it serves the session, hear the session's daemon anew on a new
+connection (`reconnect`). Otherwise say why, end that daemon when it has not ended in that time,
+continue the session's daemon when that daemon said it stopped it and did not say it continued it,
+once it has ended, and the session's daemon is still stopped and the session's, and go on as a
+command does with a daemon it cannot reach (`stranded`). On a system with no pidfd, as macOS, the
+takeover is unsupported, and the daemon refused. -/
+private def takeOver (env : Env) (s : Names.Ref) (fields : List (String × String)) (pin : Pin) :
+    IO Reached := do
+  let unable (why : String) : IO Unit := say env (takeoverFailed s.name why)
+  match pin with
+  | .unpinned true why =>
+    say env (takeoverUnsupported s.name why)
+    return .refused fields
+  | .unpinned false why =>
+    unable why
+    stranded env s fields .older false pin
+  | .pinned d =>
+    unless ← d.alive do
+      return .unheard "it ended as linger took it over" false
+    let report ← Paths.takeoverReportPath s.id s!"{← getpid}-{← IO.rand 0 0xFFFFFFFF}"
+    let log ← Paths.logPath s.id
+    let taker ←
+      try
+        beginDaemon env log ["__take-over", report, s.id, toString d.pid]
+      catch err =>
+        unable s!"its daemon could not begin: {err}"
+        return ← stranded env s fields .older false pin
+    let takerFd := (← pidfdOpen taker).toOption
+    try
+      let (marks, ended) ← awaitMarks takerFd taker report
+      if marks.contains .served then
+        return ← reconnect env s
+      -- one that did not end in that time is ended, so that the daemon it stopped goes on alone
+      if !ended then
+        if let some t := takerFd then
+          try
+            if ← t.signal sigkill then
+              discard <| t.endsBy ((← monotonicMs) + Os.hangMs)
+          catch _ =>
+            pure ()
+      let takerEnded ←
+        match takerFd with
+        | some t =>
+          t.ended
+        | none =>
+          pure ended
+      if takerEnded && marks.contains .stopped && !marks.contains .resumed then
+        let stopped :=
+          match ← threadStates d.pid with
+          | some states => !states.isEmpty && states.all (· == "T")
+          | none => false
+        if stopped && (← holds s d) then
+          try
+            discard <| d.signal sigcont
+          catch _ =>
+            pure ()
+      let said :=
+        marks.findSome? fun
+          | .refused why => some why
+          | _ => none
+      let waited := Linger.App.client.upgradeWaitMs / 1000
+      let why :=
+        if takerEnded then s!"its daemon ended without saying why (see {log})"
+        else s!"its daemon did not finish within {waited} s (see {log})"
+      unable (said.getD why)
+      stranded env s fields .older (marks.contains .checked) pin
+    finally
+      if let some t := takerFd then
+        t.close
+      -- the report, and the sibling a taker ended as it told leaves (`Os.Shell.replaceFile`)
+      for path in [report, s!"{report}.tmp"] do
+        discard <| (IO.FS.removeFile path).toBaseIO
 
 /-- **Reach the daemon of `s` over `fd` for the transition `act`**, as linger's client decides it
 of the daemon's `info` answer on `fd`, the one place a command decides whether it speaks a
-daemon's wire: hand the daemon over to this binary first when `Handover.plan` says so, as it says
-of a transition that must speak the session's wire to a daemon of an older build that can hand its
-session over (`upgrade_continues`), closing `fd`, saying on one line why when the daemon keeps its
-own image, and hearing the daemon that answers on a new connection; then go on over the connection
-only when the daemon says that it speaks this version's wire level (`Wire.admits`), as linger's
-client reaches it (`Handover.Reach.of`), and otherwise close it and find why. -/
+daemon's wire, the daemon pinned before it answers (`pinnedHear`): hand the daemon over to this
+binary first when `Handover.plan` says so, as it says of a transition that must speak the
+session's wire to a daemon of an older build that can hand its session over (`upgrade_continues`),
+closing `fd`, saying on one line why when the daemon keeps its own image, and hearing the daemon
+that answers on a new connection; take the session over from a daemon of an older wire that
+cannot hand it over when the plan says so (`takeOver`); then go on over the connection only when
+the daemon says that it speaks this version's wire level (`Wire.admits`), as linger's client
+reaches it (`Handover.Reach.of`), and otherwise close it and find why (`spokenOn`). -/
 private def reachOn (env : Env) (s : Names.Ref) (act : Act) (fd : UInt32) : IO Reached := do
-  let (heard, silent) ← hearInfo fd
-  match heard with
-  | .error why =>
-    close fd
-    return .unheard why.toString silent
-  | .ok fields =>
-    if Linger.App.client.handover act Linger.App.cli.build fields == .handOver then
-      close fd
-      if let some why← handOver env s then
-        say env s!"kept the older daemon: {why}"
-      let some fd ← Client.connect s.id | return .gone
-      let (heard, silent) ← hearInfo fd
-      match heard with
-      | .error why =>
+  pinnedHear fd fun fields pin => do
+      match Linger.App.client.handover act Linger.App.cli.build fields with
+      | .handOver =>
         close fd
-        return .unheard why.toString silent
-      | .ok fields =>
-        spokenOn fd fields
-    else
-      spokenOn fd fields
-where
-  /-- The daemon whose `info` answer on `fd` gave `fields`, once any handover is over: spoken to
-  when it says that it speaks this version's wire level, and otherwise refused, `fd` closed. -/
-  spokenOn (fd : UInt32) (fields : List (String × String)) : IO Reached := do
-    let level := (fields.lookup "wire").bind String.toNat?
-    if Linger.Session.wire.admits level then
-      return .spoken fd fields
-    close fd
-    return .refused fields
+        if let some why← handOver env s then
+          say env s!"kept the older daemon: {why}"
+        reconnect env s
+      | .takeOver =>
+        close fd
+        takeOver env s fields pin
+      | .keep =>
+        spokenOn env s fd fields pin
 
 /-- A connection a watch attaches over, to the daemon of the session `s` names, reached as a
-read-only attach reaches it (`reachOn`), which hands an older daemon over first: open once the
-daemon has said, in an `info` answer on it, that it speaks this linger's wire level, with that
-answer's fields, which give the terminal's size. None, saying why, when no daemon answers for the
-session, or it does not say which level it speaks, or this linger does not reach it. -/
+read-only attach reaches it (`reachOn`), which hands an older daemon over or takes its session
+over first: open once the daemon has said, in an `info` answer on it, that it speaks this linger's
+wire level, with that answer's fields, which give the terminal's size. None, saying why, when no
+daemon answers for the session, or it does not say which level it speaks, or this linger does not
+reach it. -/
 private def watchConnect (env : Env) (s : Names.Ref) :
     IO (Option (UInt32 × List (String × String))) := do
   let some fd ← Client.connect s.id |

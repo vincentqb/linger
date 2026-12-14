@@ -122,9 +122,9 @@ theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (quiet : s.vt
     (rest : List UInt8) : rState version (wState s ++ rest) = some (s, rest) := by
   unfold rState wState
   simp only [List.append_assoc, rTerminal_wTerminal s.vt live quiet, rt_scan,
-    rt_list (show RT wClient (rClient 7) from rt_client), rt_fields, rt_opt rt_ending, rt_bool,
+    rt_list (show RT wClient (rClient 8) from rt_client), rt_fields, rt_opt rt_ending, rt_bool,
     rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline, rt_opt rt_finished, rt_opt rt_nat,
-    rt_opt rt_progress, rt_opt (show RT wObservation (rObservation 7) from rt_observation), version,
+    rt_opt rt_progress, rt_opt (show RT wObservation (rObservation 8) from rt_observation), version,
     Nat.reduceLT, ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
 
 theorem rt_conn : RT wConn rConn := by
@@ -132,10 +132,11 @@ theorem rt_conn : RT wConn rConn := by
   simp only [wConn, rConn, List.append_assoc, rt_nat, rt_bytes, rt_opt rt_nat, Option.bind_eq_bind,
     Option.bind_some]
 
-theorem rt_world : RT wWorld rWorld := by
+theorem rt_world : RT wWorld (rWorld version) := by
   intro w rest
   simp only [wWorld, rWorld, List.append_assoc, rt_nat, rt_pair rt_nat rt_nat, rt_list rt_nat,
-    rt_list rt_conn, rt_bytes, rt_bool, Option.bind_eq_bind, Option.bind_some]
+    rt_list rt_conn, rt_bytes, rt_bool, rt_opt rt_nat, version, Nat.reduceLT, ↓reduceIte,
+    Option.bind_eq_bind, Option.bind_some]
 
 /-- **Carried, not rebuilt.** The handoff of a live session whose terminal's parser is quiet
 decodes as that session's state and what its daemon kept for it, every field. -/
@@ -471,14 +472,14 @@ theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took).toUTF8 = 
 
 /-- What this binary prints when asked which formats it reads, `Handoff.formats`, separated by
 spaces. -/
-theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7" := by
+theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7 8" := by
   rw [← String.toList_inj]
   simp [formatsText, Handoff.formats, Nat.repr_of_lt, toString]
 
 /-- The words of the line this binary prints when asked which formats it reads. -/
 theorem formats_words :
     ((formatsText ++ "\n").split Char.isWhitespace).toStringList =
-      ["1", "2", "3", "4", "5", "6", "7", ""] := by
+      ["1", "2", "3", "4", "5", "6", "7", "8", ""] := by
   rw [formatsText_eq]
   simp [String.toList_split_bool, List.splitOnP_cons_eq_ite_splitOnPPrepend,
     List.splitOnPPrepend_cons_eq_ite]
@@ -501,7 +502,8 @@ theorem readFormats_formatsText :
   simp [Handoff.formats, digit_toNat? 1 "1" (by decide) (by simp),
     digit_toNat? 2 "2" (by decide) (by simp), digit_toNat? 3 "3" (by decide) (by simp),
     digit_toNat? 4 "4" (by decide) (by simp), digit_toNat? 5 "5" (by decide) (by simp),
-    digit_toNat? 6 "6" (by decide) (by simp), digit_toNat? 7 "7" (by decide) (by simp)]
+    digit_toNat? 6 "6" (by decide) (by simp), digit_toNat? 7 "7" (by decide) (by simp),
+    digit_toNat? 8 "8" (by decide) (by simp)]
 
 /-- A daemon holds what it has read of a probe's answer, all of it, exactly while it fits the cap,
 and refuses the binary once it passes it. -/

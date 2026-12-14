@@ -128,8 +128,25 @@ private opaque readLink (path : @& String) : IO String
 @[extern "linger_sockets_of"]
 private opaque socketsOf (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) : IO (Array String)
 
-@[extern "linger_peer_pid"]
-private opaque peerPid (fd : UInt32) : IO Int64
+@[extern "linger_peer_cred"]
+private opaque peerCred (fd : UInt32) : IO (UInt32 × UInt32)
+
+@[extern "linger_pidfd_open"]
+private opaque pidfdOpen (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) :
+    IO (Except (UInt8 × String) UInt32)
+
+@[extern "linger_pidfd_signal"]
+private opaque pidfdSignal (pidfd sig : UInt32) : IO Bool
+
+@[extern "linger_pidfd_getfd"]
+private opaque pidfdGetfd (pidfd fd : UInt32) : IO (Except (UInt8 × String) UInt32)
+
+@[extern "linger_open_image"]
+private opaque openImage (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) :
+    IO (Except (UInt8 × String) UInt32)
+
+@[extern "linger_exec_fd"]
+private opaque execFd (fd : UInt32) (name : @& String) (args : @& Array String) : IO Unit
 
 end Os.Boundary
 

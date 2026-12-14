@@ -414,7 +414,7 @@ private theorem upgrade_continues_rejects_hears_nothing_parts :
   -- the yes of a binary that takes the handoff, in which the wrong daemon reads no answer
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 (Upgrade.takesLine true).toUTF8
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine true).toUTF8
   rw [Upgrade.readTakes_takesLine] at read
   simp [Process.hearsNothing] at read
 
@@ -435,7 +435,7 @@ private theorem upgrade_continues_rejects_hears_yes_parts :
   -- the no of a binary whose load refuses the handoff, in which the wrong daemon reads a yes
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 (Upgrade.takesLine false).toUTF8
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine false).toUTF8
   rw [Upgrade.readTakes_takesLine] at read
   simp [Process.hearsYes] at read
 
@@ -584,6 +584,387 @@ private theorem upgrade_continues_rejects_mute_parts :
 theorem upgrade_continues_rejects_mute :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.mute App.client) exec :=
   upgrade_continues_rejects_mute_parts
+
+private theorem upgrade_continues_rejects_trusting_pid_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.trustsPid Session.process) App.client exec := by
+  -- a takeover first proves the daemon's user, where the wrong one first reads its state
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have wrong : (Process.trustsPid Session.process).takeover [] = .run .state := rfl
+  have right : Takeover.next [] = .run .user := rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_trusting_pid :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.trustsPid Session.process) App.client exec :=
+  upgrade_continues_rejects_trusting_pid_parts
+
+private theorem upgrade_continues_rejects_any_user_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.anyUser Session.process) App.client exec := by
+  -- a takeover first proves the daemon's user, which the wrong one never proves
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have wrong : (Process.anyUser Session.process).takeover [] = .run .listener := rfl
+  have right : Takeover.next [] = .run .user := rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_any_user :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.anyUser Session.process) App.client exec :=
+  upgrade_continues_rejects_any_user_parts
+
+private theorem upgrade_continues_rejects_any_terminal_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.anyTerminal Session.process) App.client exec := by
+  -- after the user, the socket and the parent, a takeover proves the terminal
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true]
+  have wrong :
+      (Process.anyTerminal Session.process).takeover [true, true, true] =
+        .run .state := rfl
+  have right : Takeover.next [true, true, true] = .run .terminal := rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_any_terminal :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.anyTerminal Session.process) App.client exec :=
+  upgrade_continues_rejects_any_terminal_parts
+
+private theorem upgrade_continues_rejects_taking_early_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.takesEarly Session.process) App.client exec := by
+  -- once the daemon proved to be the session's, a takeover stops it before it takes anything
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true]
+  have wrong :
+      (Process.takesEarly Session.process).takeover [true, true, true, true, true] =
+        .run .take := rfl
+  have right : Takeover.next [true, true, true, true, true] = .run .stop := rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_taking_early :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.takesEarly Session.process) App.client exec :=
+  upgrade_continues_rejects_taking_early_parts
+
+private theorem upgrade_continues_rejects_killing_first_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.killsFirst Session.process) App.client exec := by
+  -- once it proved it all again, a takeover takes the descriptors before it ends the daemon
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step :=
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, true, true]
+  have wrong :
+      (Process.killsFirst Session.process).takeover
+          [true, true, true, true, true, true, true, true] =
+        .run .kill := rfl
+  have right : Takeover.next [true, true, true, true, true, true, true, true] = .run .take := rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_killing_first :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.killsFirst Session.process) App.client exec :=
+  upgrade_continues_rejects_killing_first_parts
+
+private theorem upgrade_continues_rejects_leaving_stopped_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.leavesStopped Session.process) App.client exec := by
+  -- a takeover that failed after the stop continues the daemon it stopped
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, false]
+  have wrong :
+      (Process.leavesStopped Session.process).takeover [true, true, true, true, true, true, false] =
+        .quit := rfl
+  have right : Takeover.next [true, true, true, true, true, true, false] = .resume := rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_leaving_stopped :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.leavesStopped Session.process) App.client exec :=
+  upgrade_continues_rejects_leaving_stopped_parts
+
+private theorem upgrade_continues_rejects_continuing_others_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.continuesOthers Session.process) App.client exec := by
+  -- a takeover that failed before the stop leaves the daemon untouched
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [false]
+  have wrong : (Process.continuesOthers Session.process).takeover [false] = .resume := rfl
+  have right : Takeover.next [false] = .quit := rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_continuing_others :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.continuesOthers Session.process) App.client exec :=
+  upgrade_continues_rejects_continuing_others_parts
+
+private theorem upgrade_continues_rejects_giving_up_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.givesUp Session.process) App.client exec := by
+  -- a takeover starts by proving the daemon's user, where the wrong one gives up
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have wrong : (Process.givesUp Session.process).takeover [] = .quit := rfl
+  have right : Takeover.next [] = .run .user := rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_giving_up :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.givesUp Session.process) App.client exec :=
+  upgrade_continues_rejects_giving_up_parts
+
+private theorem upgrade_continues_rejects_stranding_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            Session.process (App.Client.strands App.client) exec := by
+  -- a writable attach of a daemon that reports nothing, as one an older linger started, takes
+  -- the session over
+  intro h
+  have taken :=
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+          (.attach .writable []) 1 [] true).2.1.mpr
+      ⟨rfl, by decide⟩
+  exact absurd taken (by decide)
+
+theorem upgrade_continues_rejects_stranding :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.strands App.client) exec :=
+  upgrade_continues_rejects_stranding_parts
+
+private theorem upgrade_continues_rejects_takes_listing_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            Session.process (App.Client.takesListing App.client) exec := by
+  -- a listing would take the session over from a daemon that reports nothing
+  intro h
+  have listed :=
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+          (.list .summary) 1 [] true).2.1.mp
+      (by decide)
+  exact absurd listed.1 (by decide)
+
+theorem upgrade_continues_rejects_takes_listing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.takesListing App.client) exec :=
+  upgrade_continues_rejects_takes_listing_parts
+
+private theorem upgrade_continues_rejects_takes_handing_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            Session.process (App.Client.takesHanding App.client) exec := by
+  -- a daemon of build 0 that hands its session over to this version is handed over, not taken
+  intro h
+  have handed :=
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+          (.attach .writable []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
+          true).1.mpr
+      ⟨rfl, by
+        rw [reported]; decide, by
+        rw [reported]; decide⟩
+  revert handed
+  simp only [App.Client.takesHanding, App.Handover.takesHanding]
+  split <;> simp
+
+theorem upgrade_continues_rejects_takes_handing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.takesHanding App.client) exec :=
+  upgrade_continues_rejects_takes_handing_parts
+
+private theorem upgrade_continues_rejects_running_any_words_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            Session.process (App.Client.runsAnyWords App.client) exec := by
+  -- a rename, which no older linger had, runs no older daemon's image
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have ran :=
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+      { reach := .older, verified := true, argv := some ["rename", "a", "b"], id := "a",
+        misread := false, self := false, images := true }
+  exact absurd ran (by decide)
+
+theorem upgrade_continues_rejects_running_any_words :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsAnyWords App.client) exec :=
+  upgrade_continues_rejects_running_any_words_parts
+
+private theorem upgrade_continues_rejects_running_itself_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            Session.process (App.Client.runsItself App.client) exec := by
+  -- a command never runs its own binary in its place
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have ran :=
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+      { reach := .newer, verified := true, argv := some ["ls"], id := "a",
+        misread := false, self := true, images := true }
+  exact absurd ran (by decide)
+
+theorem upgrade_continues_rejects_running_itself :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsItself App.client) exec :=
+  upgrade_continues_rejects_running_itself_parts
+
+private theorem upgrade_continues_rejects_running_unverified_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            Session.process (App.Client.runsUnverified App.client) exec := by
+  -- a command runs the image of no process that did not prove to be the session's daemon
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have ran :=
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+      { reach := .newer, verified := false, argv := some ["ls"], id := "a",
+        misread := false, self := false, images := true }
+  exact absurd ran (by decide)
+
+theorem upgrade_continues_rejects_running_unverified :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsUnverified App.client) exec :=
+  upgrade_continues_rejects_running_unverified_parts
+
+private theorem upgrade_continues_rejects_running_misread_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            Session.process (App.Client.runsMisread App.client) exec := by
+  -- an older daemon's image does not run where it would read an empty `XDG_RUNTIME_DIR`
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have ran :=
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+      { reach := .older, verified := true, argv := some ["attach", "a"], id := "a",
+        misread := true, self := false, images := true }
+  exact absurd ran (by decide)
+
+theorem upgrade_continues_rejects_running_misread :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsMisread App.client) exec :=
+  upgrade_continues_rejects_running_misread_parts
+
+private theorem upgrade_continues_rejects_running_nothing_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            Session.process (App.Client.runsNothing App.client) exec := by
+  -- a writable attach of an older daemon that the takeover proved runs its image
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have ran :=
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+      { reach := .older, verified := true, argv := some ["attach", "a"], id := "a",
+        misread := false, self := false, images := true }
+  exact absurd ran (by decide)
+
+theorem upgrade_continues_rejects_running_nothing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsNothing App.client) exec :=
+  upgrade_continues_rejects_running_nothing_parts
 
 private theorem resume_restores_parts :
     App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce

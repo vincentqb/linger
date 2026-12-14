@@ -42,8 +42,9 @@ theorem upgrade_continues_holds {exec : Nat → List Nat → List Nat → Nat ×
   refine
     ⟨fun o pre w => Handoff.saveAt_isSome o pre w, fun o live pre rest w => ?_, Upgrade.takes_eq,
       Upgrade.proceeds_iff, fun pid w => ?_, fun act b info took =>
-      ⟨Handover.plan_eq_handOver act b info, Handover.after_plan act b info took⟩, rfl, rfl, rfl,
-      rfl, rfl, rfl⟩
+      ⟨Handover.plan_eq_handOver act b info, Handover.plan_eq_takeOver act b info,
+        Handover.after_plan act b info took⟩,
+      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · have boots :
       ∀ vt fields metadata, o = .boot vt fields metadata → Terminal.Vt.LiveReachableVt vt := by
       intro vt fields metadata booted
@@ -111,9 +112,10 @@ theorem UpgradeContinues.upgrade_probes
         (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧ taken = some true) :=
   ⟨h.2.2.1 bytes, h.2.2.2.1 reported taken⟩
 
-/-- **A command hands a daemon over exactly when it must speak the session's wire and may**, of
-any parts that meet `upgrade_continues`: the headline `attach_upgrades` it took the place of, of
-every request's transition. -/
+/-- **A command hands a daemon over exactly when it must speak the session's wire and may, and
+takes the session over exactly when it must and the daemon hands nothing over**, of any parts that
+meet `upgrade_continues`: the headline `attach_upgrades` it took the place of, of every request's
+transition. -/
 theorem UpgradeContinues.attach_upgrades
     (h :
       UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
@@ -123,6 +125,8 @@ theorem UpgradeContinues.attach_upgrades
         act.needsWire = true ∧
           (Handover.Daemon.ofInfo info).hands = true ∧
           (Handover.Daemon.ofInfo info).older b = true) ∧
+      (K.handover act b info = .takeOver ↔
+        act.needsWire = true ∧ Handover.Reach.of b info = .older) ∧
       (act.needsWire = true →
         (Handover.Daemon.ofInfo info).hands = true →
         (∃ n,
@@ -133,9 +137,9 @@ theorem UpgradeContinues.attach_upgrades
             Handover.after (K.handover act b info) took (Handover.Daemon.ofInfo info) b =
               (Handover.Daemon.ofInfo info).build) := h.2.2.2.2.2.1 act b info took
 
-/-- **A listing, a capture, a detach, a resize, a wait and a kill never hand a daemon over**, of
-any parts that meet `upgrade_continues`: their transitions read a daemon at any wire level alike,
-so they plan to keep it, whatever its build and its handoff. -/
+/-- **A listing, a capture, a detach, a resize, a wait and a kill never hand a daemon over, nor
+take its session over**, of any parts that meet `upgrade_continues`: their transitions read a
+daemon at any wire level alike, so they plan to keep it, whatever its build and its handoff. -/
 theorem UpgradeContinues.reads_keep
     (h :
       UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
@@ -145,6 +149,10 @@ theorem UpgradeContinues.reads_keep
   cases planned : K.handover act b info with
   | handOver =>
     have wire := ((h.attach_upgrades act b info false).1.mp planned).1
+    rw [reads] at wire
+    exact absurd wire (by decide)
+  | takeOver =>
+    have wire := ((h.attach_upgrades act b info false).2.1.mp planned).1
     rw [reads] at wire
     exact absurd wire (by decide)
   | keep => rfl
@@ -162,7 +170,8 @@ theorem UpgradeContinues.same_build_proceeds
     P.proceeds (P.readFormats (P.formatsText ++ "\n").toUTF8)
         (P.readTakes (P.takesLine (P.takes bytes)).toUTF8) =
       (load bytes).isSome := by
-  obtain ⟨-, -, takes, proceeds, -, -, -, -, formatsText, readFormats, takesLine, readTakes⟩ := h
+  obtain
+    ⟨-, -, takes, proceeds, -, -, -, -, formatsText, readFormats, takesLine, readTakes, -, -⟩ := h
   rw [formatsText, readFormats, takesLine, readTakes, Upgrade.readFormats_formatsText,
     Upgrade.readTakes_takesLine, takes bytes]
   apply Bool.eq_iff_iff.mpr

@@ -184,6 +184,13 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
       return .done
     | none =>
       return .usage
+  | ["__take-over", report, id, pid] =>
+    match pid.toNat? with
+    | some pid =>
+      Linger.App.Api.serveTakeover report id (UInt32.ofNat pid)
+      return .done
+    | none =>
+      return .usage
   | ["__handoff-formats"] =>
     IO.println Linger.Session.process.formatsText
     return .done
@@ -202,11 +209,13 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
       let env : Linger.App.Api.Env :=
         { dirs := ← Paths.dirs, client := "cli", exe := (← IO.appPath).toString, source,
           remote := some { config := remoteConfig, terminal := true },
-          say := fun said => IO.eprint (Linger.App.cli.render said) }
+          say := fun said => IO.eprint (Linger.App.cli.render said), argv := some args }
       -- `serve` and `serve-table` perform requests in this namespace and reach the remote hosts,
       -- as this command line would, but no transport of theirs shares their terminal, which is
-      -- their client's
-      let served := { env with remote := some { config := remoteConfig } }
+      -- their client's, and none is a command line
+      let served :=
+        { env with
+          remote := some { config := remoteConfig }, argv := none }
       let env :=
         { env with
           serve := some (server served), table := some (peer served) }

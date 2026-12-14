@@ -2385,8 +2385,13 @@ structure World where
   listenFd : Nat
   /-- The pty master of the session's terminal. -/
   ptyFd : Nat
-  /-- The session's program, the daemon's child. -/
+  /-- The session's program: the daemon's child, or, with `programFd`, the program of a session a
+  takeover took, whose parent ended (`Takeover.next`). -/
   childPid : Nat
+  /-- The pidfd of the session's program when it is not the daemon's child, as a takeover leaves
+  it: the daemon hears its end and signals it through this descriptor. A handoff of a format
+  before 8 holds none. -/
+  programFd : Option Nat := none
   /-- The signal pipe's read end and write end. -/
   signals : Nat × Nat
   /-- The descriptors that hold the session's locks. -/
@@ -2402,10 +2407,11 @@ structure World where
   deriving DecidableEq, Repr
 
 /-- Every descriptor a handoff names, which its new image reads from: the listening socket, the
-pty, both ends of the signal pipe, the locks and every connection. -/
+pty, both ends of the signal pipe, the locks, every connection and the program's pidfd, if any. -/
 @[expose]
 def World.fds (w : World) : List Nat :=
-  [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd)
+  [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd) ++
+    w.programFd.toList
 
 /-- What begins every handoff: `"LNGH"`, then its format's number, one byte. -/
 @[expose]
@@ -2413,13 +2419,13 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 7
+def version : Nat := 8
 
 /-- The formats of the handoffs this version reads, the one it writes among them: a newer
 version reads every older format it lists here, and a daemon hands its session only to a
 binary that lists the format it writes. -/
 @[expose]
-def formats : List Nat := [1, 2, 3, 4, 5, 6, 7]
+def formats : List Nat := [1, 2, 3, 4, 5, 6, 7, 8]
 
 /-- The first bytes of a handoff of format `v`. -/
 @[expose]
@@ -2471,7 +2477,7 @@ def readTakes (bytes : ByteArray) : Option Bool :=
   if text = takesLine true then some true else if text = takesLine false then some false else none
 
 /-- The most bytes a probe's answer holds. Every answer a build has given fits: the longest, the
-formats `1 2 3 4 5 6 7` and a newline, takes fourteen bytes, and a list of formats fits until it
+formats `1 2 3 4 5 6 7 8` and a newline, takes sixteen bytes, and a list of formats fits until it
 names a thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it
 and its process group as soon as its output passes the cap. -/
 @[expose]
@@ -3116,6 +3122,85 @@ structure Directory where
 
 end Linger.Session.Names
 
+namespace Linger.Session.Takeover
+
+/-! ## How a daemon takes a session over from one that hands nothing over
+
+The daemon of a linger that hands its session to no later one, as every linger before handoffs,
+holds the master of its program's pseudo-terminal. A daemon of this linger takes such a session
+over: it proves that the process `D` it was told of is the session's daemon, stops it, takes its
+terminal's master, its socket and its locks, and ends it, and the program `C` goes on under the
+new daemon. -/
+
+/-- A step of a takeover of the daemon `D` of a session whose program is `C`, as the daemon that
+takes the session over runs it. -/
+inductive Step where
+  /-- Every user ID of `D` is this user's. -/
+  | user
+  /-- `D` holds the session's socket, the one that listens at its path. -/
+  | listener
+  /-- `C`, the program `D`'s `info` answer reports, is `D`'s child. -/
+  | parent
+  /-- `D` holds the master of `C`'s controlling terminal. -/
+  | terminal
+  /-- No thread of `D` is stopped, by a signal or a tracer, or ending, so that the takeover
+  continues no process another stopped. -/
+  | state
+  /-- SIGSTOP stops every thread of `D`, which then neither reads its master nor reaps `C`. -/
+  | stop
+  /-- A pidfd of `C` pins its ID, which its stopped parent cannot reap. -/
+  | pin
+  /-- Each check before the stop holds again, of the stopped `D`. -/
+  | recheck
+  /-- The daemon takes `D`'s master, socket and locks, by pidfd_getfd(2). -/
+  | take
+  /-- The master taken is that of `C`'s terminal, and the socket taken the session's. -/
+  | «match»
+  /-- SIGKILL ends `D`, which no longer holds the master alone, so that `C` goes on. -/
+  | kill
+  deriving DecidableEq, Repr
+
+/-- **The steps of linger's takeover, in the order it runs them**: it proves that the process is
+the session's daemon before it stops it, pins the program while its stopped parent cannot reap
+it, proves it all again, takes the daemon's descriptors while it is stopped, and ends it only once
+it holds them. -/
+@[expose]
+def order : List Step :=
+  [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .take, .match, .kill]
+
+/-- What a takeover does next. -/
+inductive Next where
+  /-- Run this step. -/
+  | run (step : Step)
+  /-- Give the daemon SIGCONT, close what it took and give up: a step from the stop on failed. -/
+  | resume
+  /-- Give up, the daemon untouched: a step before the stop failed. -/
+  | quit
+  /-- Serve the session: every step passed. -/
+  | serve
+  deriving DecidableEq, Repr
+
+/-- What a takeover that runs the steps `steps` in order does next, of whether each step it ran
+passed, in order: after a failed step, continue the daemon it stopped, or give up untouched one
+it did not stop; otherwise run the next step, or serve once none is left. -/
+@[expose]
+def nextIn (steps : List Step) (passed : List Bool) : Next :=
+  match passed.findIdx? (· == false) with
+  | some i => if i < steps.idxOf .stop then .quit else .resume
+  | none =>
+    match steps[passed.length]? with
+    | some step => .run step
+    | none => .serve
+
+/-- **What linger's takeover does next**, of whether each step it ran passed, in `order`: it never
+stops a process it has not proved to be the session's daemon, never takes a descriptor of a
+daemon that runs, never ends one before it holds what it took, never continues a process it did
+not stop and never leaves one stopped. -/
+@[expose]
+def next (passed : List Bool) : Next := nextIn order passed
+
+end Linger.Session.Takeover
+
 namespace Linger.Session
 
 /-- What the daemon of the session with ID `id` listens on or is bound to in the directory `dir`:
@@ -3163,7 +3248,8 @@ record fields a start gives and the status of a program that could not start; ho
 its environment to the daemon it begins and how much of it, and how, the daemon reads; the
 descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
 proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's answer
-it reads and holds; and what a session's daemon listens on. -/
+it reads and holds; what a session's daemon listens on; and what a daemon that takes a session over
+from one that hands nothing over does next. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -3268,6 +3354,9 @@ structure Process where
   /-- How long, in milliseconds, a command waits in silence for a daemon's reply, its `info`
   answer or a request's, before it takes the daemon as hung. -/
   replyMs : Nat
+  /-- What a daemon that takes a session over from one that hands nothing over does next, of
+  whether each step it ran passed, in order (`Takeover.next`). -/
+  takeover : List Bool → Takeover.Next
 
 end Linger.Session
 

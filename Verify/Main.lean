@@ -26,6 +26,7 @@ import Linger.Session.Suites.Identity
 import Linger.Session.Suites.Quiet
 import Linger.Session.Suites.Upgrade
 import Linger.Session.Suites.Rename
+import Linger.Session.Suites.Takeover
 import Linger.Session.Suites.Perf
 import Verify.Runner
 
@@ -58,10 +59,10 @@ def suites : List (String × IO UInt32) :=
     ("serve", Linger.App.Suites.Serve.run), ("interop", Linger.Import.Suites.Interop.run),
     ("status", Linger.Display.Suites.Status.run), ("table", Linger.App.Suites.Table.run),
     ("rename", Linger.Session.Suites.Rename.run), ("robust", Linger.Session.Suites.Robust.run),
-    ("title", Linger.Display.Suites.Title.run), ("hygiene", Verify.Hygiene.run),
-    ("agent", Linger.Session.Suites.Agent.run), ("delivery", Linger.Session.Suites.Delivery.run),
-    ("quiet", Linger.Session.Suites.Quiet.run), ("overview", Linger.Session.Suites.Paths.run),
-    ("recipes", Linger.Import.Suites.Recipes.run),
+    ("takeover", Linger.Session.Suites.Takeover.run), ("title", Linger.Display.Suites.Title.run),
+    ("hygiene", Verify.Hygiene.run), ("agent", Linger.Session.Suites.Agent.run),
+    ("delivery", Linger.Session.Suites.Delivery.run), ("quiet", Linger.Session.Suites.Quiet.run),
+    ("overview", Linger.Session.Suites.Paths.run), ("recipes", Linger.Import.Suites.Recipes.run),
     ("graphics", Linger.Terminal.Suites.Graphics.run),
     ("terminal", Linger.Terminal.Suites.Mediation.run), ("shells", Linger.Target.Suites.Shells.run),
     ("api", Linger.App.Suites.Api.run),
@@ -101,6 +102,12 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Robust.streamInfoServer socketPath readyPath
   | "--nonblocking-stdout" :: full :: cmd :: args =>
     Linger.Session.Suites.Robust.nonblockingStdout full cmd args
+  | ["--ancient-daemon", socketPath, readyPath, socketLock, stateLock, mode] =>
+    Linger.Session.Suites.Takeover.ancientDaemon socketPath readyPath socketLock stateLock mode
+  -- Not a suite: the image of the ancient daemon, which a command runs in its own place with the
+  -- words of a send (`Linger.Session.Suites.Takeover.fallbackProbe`).
+  | "send" :: words =>
+    Linger.Session.Suites.Takeover.fallbackProbe words
   | ["--older-daemon", socketPath, readyPath, mode] =>
     Linger.Session.Suites.Attach.olderDaemon socketPath readyPath mode
   | ["--cutting-daemon", socketPath, readyPath, countPath] =>

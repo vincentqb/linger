@@ -159,6 +159,10 @@ theorem process_probeMs : process.probeMs = probeMs := rfl
 @[simp]
 theorem process_replyMs : process.replyMs = replyMs := rfl
 
+/-- linger's session process takes a session over as `Takeover.next` orders it. -/
+@[simp]
+theorem process_takeover : process.takeover = Takeover.next := rfl
+
 /-- A daemon's signal pipe stops it only when it carried one of `stopSignals`. -/
 theorem stopOf_none (bytes : List UInt8) : stopOf bytes = none ↔ ∀ b ∈ bytes, b ∉ stopSignals := by
   simp [stopOf, List.find?_eq_none]

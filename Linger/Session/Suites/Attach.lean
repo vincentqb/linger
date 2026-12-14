@@ -896,9 +896,10 @@ def olderRun (e : Env) (name mode : String) (options : Array String) : IO OlderR
           client.bye
   return { code, output, ms, served }
 
-/-- A session whose daemon an earlier linger started, which cannot hand its session over, is
-refused, by a writable attach and by a watcher alike, as linger's client words it of the session
-and its level (`Linger.App.client.refusal`), and is sent no attach: a level-2 daemon refuses the attach
+/-- A session whose daemon an earlier linger started, which cannot hand its session over, and from
+which a takeover fails, as it does from this fixture, which serves one connection, is refused, by a
+writable attach and by a watcher alike, as linger's client words it of the session and its level
+(`Linger.App.client.refusal`), and is sent no attach: a level-2 daemon refuses the attach
 of this level as a message it does not know, and one from before the level was reported drops it
 without a reply, so an attach sent blind shows a bare refusal or waits for the detach key. That a
 silent daemon is refused once its `info` answer is overdue, `Client.replySilenceMs`, is a claim
@@ -943,7 +944,8 @@ private def olderSend (e : Env) (name mode : String) :
 
 /-- A send asks its daemon's wire level, an `info` request, before it writes anything, and writes
 only once the daemon said that it speaks this linger's, as an attach does: to a session whose daemon
-an earlier linger started, it is refused, naming the session and its level, and sends nothing; to
+an earlier linger started, from which a takeover fails, as it does from this fixture, it is refused,
+naming the session and its level, and sends nothing; to
 one that answers nothing, as a stopped daemon, it answers late once the answer is overdue,
 `Client.replySilenceMs`, saying that nothing was sent, and sends nothing; and to one that answers
 the level and then nothing, it answers that it could not find out, saying that what it sent, which

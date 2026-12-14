@@ -182,15 +182,17 @@ done
 # and the attach suite test), while the program is unreaped, by every ending alike, a kill's, a
 # stop signal's and the program's own (`stopProgram`: `stopChild` unless the program has ended,
 # then `endSession`), and only then tells anyone how the session ended (`step_ending_order`) or
-# writes the end record. A stop that cannot send a signal reports it and sends the next all the
-# same.
+# writes the end record. A program the daemon took over from an older one is signalled through
+# its pidfd, and its group and terminal session by its pid only while that pidfd says its new
+# parent has not reaped it (`Program.unreaped`), since its pid may name another process after. A
+# stop that cannot send a signal reports it and sends the next all the same.
 for tie in \
-  'match send[.]target with [|] [.]program => try kill pid send[.]signal catch err => report s!"[^"]*" [|] [.]group => try discard <[|] signalGroup pid send[.]signal catch err => report s!"[^"]*" try discard <[|] signalSession pid send[.]signal catch err => report s!"[^"]*"' \
-  'for send in Linger[.]Session[.]process[.]ending do if ← gone then return deliver pid send if ← within send[.]wait 50 gone then return' \
-  'try endAll pid ended catch err => report s!"[^"]*"' \
-  'private def endSession [(]pid : UInt32[)] : IO Unit := endAll pid [(]pure true[)]' \
-  'private def stopProgram [(]rt : Rt M[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]childPid try endSession rt[.]childPid catch err => report s!"[^"]*" return outcome' \
-  'try endSession pid catch err => report s!"[^"]*" try record[.]save [(][.]ended outcome[)]'; do
+  'match send[.]target with [|] [.]program => try match program[.]taken with [|] some pidfd => discard <[|] pidfd[.]signal send[.]signal [|] none => kill pid send[.]signal catch err => report s!"[^"]*" [|] [.]group => if ← program[.]unreaped then try discard <[|] signalGroup pid send[.]signal catch err => report s!"[^"]*" try discard <[|] signalSession pid send[.]signal catch err => report s!"[^"]*"' \
+  'for send in Linger[.]Session[.]process[.]ending do if ← gone then return deliver program send if ← within send[.]wait 50 gone then return' \
+  'try endAll program ended catch err => report s!"[^"]*"' \
+  'private def endSession [(]program : Program[)] : IO Unit := endAll program [(]pure true[)]' \
+  'private def stopProgram [(]rt : Rt M[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]program try endSession rt[.]program catch err => report s!"[^"]*" return outcome' \
+  'try endSession [{] pid [}] catch err => report s!"[^"]*" try record[.]save [(][.]ended outcome[)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's processes end other than by Session.process.ending: $tie"
 done

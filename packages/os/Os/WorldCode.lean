@@ -23,7 +23,10 @@ are thin wrappers over Lean core's own primitives rather than our shim — `getp
 `lockHeld` — so the shim is smaller for them. A process's words and directory are read from
 Linux's `/proc` in Lean (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the
 command line asks a tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which
-runs no tool, tells neither (`Os.Lack`). A detached start runs `/bin/sh` through Lean's spawn
+runs no tool, tells neither (`Os.Lack`). Another process's state, user ids and descriptors are
+read from Linux's `/proc` in Lean too (`procStat`, `threadStates`, `userIds`, `descriptors`,
+`masters`, `listenersAt`), and a pidfd refers to that process alone (`pidfdOpen`), as a descriptor
+it holds does once taken (`Pidfd.takeFd`). A detached start runs `/bin/sh` through Lean's spawn
 (`spawnDetached`), and a fresh daemon closes what it was left open reading `/proc`
 (`closeInherited`). A terminal's raw mode is `/bin/stty`'s, which runs once the process is in the
 terminal's foreground (`termRaw`).
@@ -256,13 +259,22 @@ descriptor exhaustion, throw. The accepted fd is close-on-exec and blocking on e
 platform; callers that poll it set nonblocking. -/
 def accept (fd : UInt32) : IO Int64 := Boundary.accept fd
 
-/-- The process at the other end of the Unix stream connection `fd`, as the kernel recorded it when
-that end listened or connected (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS, untested there):
-for a connection to a listener, the process that listens. `none` when the kernel cannot tell, as
-for a descriptor that is no such connection. -/
+/-- The process at the other end of the Unix stream connection `fd` and its effective user, as the
+kernel recorded them when that end listened or connected (`SO_PEERCRED` on Linux, `LOCAL_PEERPID`
+and `getpeereid` on macOS, untested there): for a connection to a listener, the process that
+called listen(2) and its user then. `none` when the kernel cannot tell, as for a descriptor that is
+no such connection. -/
+def peerCred (fd : UInt32) : IO (Option (UInt32 × UInt32)) := do
+  match ← (Boundary.peerCred fd).toBaseIO with
+  | .ok (pid, uid) =>
+    return if 0 < pid && pid ≤ 0x7FFFFFFF then some (pid, uid) else none
+  | .error _ =>
+    return none
+
+/-- The process at the other end of the Unix stream connection `fd`, as `peerCred` reads it: for a
+connection to a listener, the process that listens. `none` when the kernel cannot tell. -/
 def peerPid (fd : UInt32) : IO (Option UInt32) := do
-  let pid ← Boundary.peerPid fd
-  return if 0 < pid && pid ≤ 0x7FFFFFFF then some pid.toNatClampNeg.toUInt32 else none
+  return (← peerCred fd).map (·.1)
 
 /-- Whether `path` names the file the descriptor `fd` holds open, as `fstat` and `stat` report
 their device and inode numbers (the world claim `Os.Lock.Tells`); `false` when the path names
@@ -746,14 +758,16 @@ setuid. -/
 private initialize realUid : IO.Ref (Option UInt32) ←
   IO.mkRef none
 
+/-- The user ids that a Linux `/proc/<pid>/status` states, the numbers of its `Uid:` line: the
+real, effective, saved and filesystem ones. -/
+private def statusUids (status : String) : List Nat :=
+  ((status.splitOn "\n").find? (·.startsWith "Uid:")).elim [] fun line =>
+    ((line.drop 4).toString.split (fun c => c == '\t' || c == ' ')).toStringList.filterMap
+      String.toNat?
+
 /-- The real user id that a Linux `/proc/self/status` states: the first number of its `Uid:`
 line. -/
-private def statusUid (status : String) : Option Nat :=
-  (status.splitOn "\n").findSome? fun line =>
-    if line.startsWith "Uid:" then
-      ((line.drop 4).toString.split (fun c => c == '\t' || c == ' ')).toStringList.findSome?
-        String.toNat?
-    else none
+private def statusUid (status : String) : Option Nat := (statusUids status).head?
 
 /-- getuid(2): the real user id, which names the default socket directory, read once per process.
 On Linux it is the first number of the `Uid:` line of `/proc/self/status`. Where no `/proc` tells
@@ -1209,26 +1223,254 @@ def stdoutFd : UInt32 := 1
 terminal: 22 on Linux and on macOS. -/
 private def sigttou : UInt32 := 22
 
+/-- What Linux's `/proc/<pid>/stat`, or a thread's `/proc/<pid>/task/<tid>/stat`, states of its
+process or thread after its name (`procStat`). -/
+structure ProcStat where
+  /-- Its state, a letter: `R` running, `S` and `D` asleep, `T` stopped by a signal, `t` stopped by
+  a tracer, `Z` ended and not yet reaped and `X` being reaped, among others. -/
+  state : String
+  /-- Its parent's id. -/
+  parent : Nat
+  /-- Its process group. -/
+  group : Nat
+  /-- Its session. -/
+  session : Nat
+  /-- Its controlling terminal's device number, as Linux packs it, the major in bits 8 to 19
+  and the minor in bits 0 to 7 and 20 to 31: 0 for none. -/
+  terminal : Nat
+  deriving Repr, DecidableEq
+
+/-- The index `N` of the terminal `/dev/pts/N` that is the controlling terminal of the process a
+stat states, by its device number: major 136, Linux's for every terminal of `/dev/pts`, whose minor
+is `N`; `none` for no terminal or a terminal of another kind. -/
+def ProcStat.pts (s : ProcStat) : Option Nat :=
+  if (s.terminal >>> 8) &&& 0xFFF == 136 then
+    some ((s.terminal &&& 0xFF) ||| ((s.terminal >>> 12) &&& 0xFFF00))
+  else none
+
 /-- What a Linux `/proc/<pid>/stat` states of its process after the process's name, which may hold
-any byte and ends at the line's last `)`: its state, its parent's id, its process group and its
-session. -/
-private def statFields (stat : String) : Option (String × Nat × Nat × Nat) :=
+any byte and ends at the line's last `)`. -/
+private def statFields (stat : String) : Option ProcStat :=
   match stat.splitOn ")" with
   | [] | [_] => none
   | pieces =>
     match ((pieces.getLast?.getD "").splitOn " ").filter (· != "") with
-    | state :: parent :: group :: session :: _ => do
-      return (state, ← parent.toNat?, ← group.toNat?, ← session.toNat?)
+    | state :: parent :: group :: session :: terminal :: _ => do
+      return { state, parent := ← parent.toNat?, group := ← group.toNat?,
+               session := ← session.toNat?, terminal := ← terminal.toNat? }
     | _ => none
 
-/-- What Linux's `/proc/<pid>/stat` states of the process `pid` (`statFields`): `none` when it
-tells nothing, as of a process that has ended. -/
-private def statOf (pid : Nat) : IO (Option (String × Nat × Nat × Nat)) := do
-  match ← (IO.FS.readFile s!"/proc/{pid}/stat").toBaseIO with
+/-- What the stat file at `path` states (`statFields`): `none` when it tells nothing, as of a
+process or thread that has ended. -/
+private def statAt (path : String) : IO (Option ProcStat) := do
+  match ← (IO.FS.readFile path).toBaseIO with
   | .ok text =>
     return statFields text
   | .error _ =>
     return none
+
+/-- What Linux's `/proc/<pid>/stat` states of the process `pid` (`statFields`): `none` when it
+tells nothing, as of a process that has ended. -/
+private def statOf (pid : Nat) : IO (Option ProcStat) := statAt s!"/proc/{pid}/stat"
+
+/-- What Linux's `/proc/<pid>/stat` states of the process `pid`: `none` when it tells nothing, as of
+a process that has ended and been reaped, and on a host without `/proc`. -/
+def procStat (pid : UInt32) : IO (Option ProcStat) := do
+  discard <| checkPid "procStat" pid
+  statOf pid.toNat
+
+/-- The state of each thread of the process `pid`, by `/proc/<pid>/task/<tid>/stat`, in no order:
+`none` when none can be read, as of a process that has ended and been reaped, and on a host
+without `/proc`. A thread that ends while they are read is left out. -/
+def threadStates (pid : UInt32) : IO (Option (List String)) := do
+  discard <| checkPid "threadStates" pid
+  let some entries := (← (System.FilePath.readDir s!"/proc/{pid}/task").toBaseIO).toOption
+    | return none
+  let mut states := []
+  for entry in entries do
+    if let some stat← statAt s!"{entry.path}/stat" then
+      states := stat.state :: states
+  return if states.isEmpty then none else some states
+
+/-- The user ids of the process `pid`, as its `/proc/<pid>/status` states them: the real, the
+effective, the saved and the filesystem one; `none` when they cannot be read, as of a process that
+has ended and been reaped, and on a host without `/proc`. -/
+def userIds (pid : UInt32) : IO (Option (List Nat)) := do
+  discard <| checkPid "userIds" pid
+  let some status := (← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO).toOption | return none
+  let ids := statusUids status
+  return if ids.isEmpty then none else some ids
+
+/-- Each descriptor the process `pid` holds and what its link under `/proc/<pid>/fd` names, in no
+order: `none` when they cannot be listed, as for a process that has ended, one this user may not
+trace, and on a host without `/proc`. A descriptor that closes while they are read is left out. -/
+def descriptors (pid : UInt32) : IO (Option (List (Nat × String))) := do
+  discard <| checkPid "descriptors" pid
+  let some entries := (← (System.FilePath.readDir s!"/proc/{pid}/fd").toBaseIO).toOption
+    | return none
+  let mut held := []
+  for entry in entries do
+    let some fd := entry.fileName.toNat? | continue
+    if let some link := (← (readLink entry.path.toString).toBaseIO).toOption.join then
+      held := (fd, link) :: held
+  return some held
+
+/-- The index `N` of the terminal `/dev/pts/N` whose master the descriptor `fd` of the process `pid`
+holds, by the `tty-index:` line of `/proc/<pid>/fdinfo/<fd>`, which Linux writes for a master
+alone, opened by `/dev/ptmx` or `/dev/pts/ptmx`, which its link names: `none` for a descriptor that
+holds no master, one that has closed, a process that has ended or one this user may not trace, and
+on a host without `/proc`. -/
+def masterIndex (pid : UInt32) (fd : Nat) : IO (Option Nat) := do
+  discard <| checkPid "masterIndex" pid
+  let some link := (← (readLink s!"/proc/{pid}/fd/{fd}").toBaseIO).toOption.join | return none
+  unless link == "/dev/ptmx" || link == "/dev/pts/ptmx" do
+    return none
+  let some info := (← (IO.FS.readFile s!"/proc/{pid}/fdinfo/{fd}").toBaseIO).toOption
+    | return none
+  return (info.splitOn "\n").findSome? fun line =>
+      (line.dropPrefix? "tty-index:").bind (·.toString.trimAscii.toString.toNat?)
+
+/-- Each descriptor of the process `pid` that holds a pseudo-terminal's master, with the index of
+its terminal (`masterIndex`): `none` when its descriptors cannot be listed (`descriptors`). -/
+def masters (pid : UInt32) : IO (Option (List (Nat × Nat))) := do
+  let some held ← descriptors pid | return none
+  let mut found := []
+  for (fd, _) in held do
+    if let some index← masterIndex pid fd then
+      found := (fd, index) :: found
+  return some found
+
+/-- The inode of the socket the descriptor `fd` of the process `pid` holds, by its link under
+`/proc/<pid>/fd`: `none` for a descriptor that holds no socket, one that has closed, a process that
+has ended or one this user may not trace, and on a host without `/proc`. -/
+def socketOf (pid : UInt32) (fd : Nat) : IO (Option Nat) := do
+  discard <| checkPid "socketOf" pid
+  return (← (readLink s!"/proc/{pid}/fd/{fd}").toBaseIO).toOption.join.bind Os.Listen.socketInode
+
+/-- Each descriptor of the process `pid` that holds a Unix stream or sequenced-packet socket that
+listens at `path`, with the socket's inode, by the socket table of the process's network namespace,
+`/proc/<pid>/net/unix`, which names a socket by the path it was bound to as it was given
+(`Os.Listen.unixRows`): `none` when its descriptors cannot be listed (`descriptors`). -/
+def listenersAt (pid : UInt32) (path : String) : IO (Option (List (Nat × Nat))) := do
+  let some held ← descriptors pid | return none
+  let table ← (procFile s!"/proc/{pid}/net/unix").toBaseIO
+  let rows := Os.Listen.unixRows (table.toOption.getD ByteArray.empty)
+  let listening := (rows.filter (·.endpoint == some (.unix path true))).map (·.inode)
+  let listener (fd : Nat) (link : String) : Option (Nat × Nat) :=
+    (Os.Listen.socketInode link).bind fun inode =>
+      if listening.contains inode then some (fd, inode) else none
+  return some (held.filterMap fun (fd, link) => listener fd link)
+
+/-- Why the system gave no descriptor of another process or of what one holds. -/
+inductive Withheld where
+  /-- The process has ended, or the file asked for is gone. -/
+  | gone
+  /-- This system has no such call, as Linux before 5.3, for a pidfd, or 5.6, for a descriptor
+  another process holds, and macOS. -/
+  | unsupported
+  /-- This process may not ask it, as of another user's process, or of a process that is not its
+  descendant where Yama's ptrace scope is 1 or more. -/
+  | denied
+  /-- The process holds no such descriptor. -/
+  | missing
+  /-- Any other failure, in the system's words. -/
+  | failed (words : String)
+  deriving Repr, DecidableEq
+
+/-- Why the shim gave nothing, by the kind its C side tells and the system's words. -/
+private def withheldOf (kind : UInt8) (words : String) : Withheld :=
+  match kind with
+  | 0 => .gone
+  | 1 => .unsupported
+  | 2 => .denied
+  | 3 => .missing
+  | _ => .failed words
+
+/-- A descriptor the shim returned, or why there is none, by the kind its C side tells. -/
+private def withheld : Except (UInt8 × String) UInt32 → Except Withheld UInt32
+  | .ok fd => .ok fd
+  | .error (kind, words) => .error (withheldOf kind words)
+
+/-- A pidfd: a descriptor of this process that refers to one process alone, for as long as it is
+open (`pidfdOpen`). -/
+structure Pidfd where
+  /-- The id the process had when the descriptor was opened, which another process may hold once
+  this one has ended and been reaped. -/
+  pid : UInt32
+  /-- The descriptor. -/
+  fd : UInt32
+  deriving Repr, DecidableEq
+
+/-- A pidfd of the process `pid`, pidfd_open(2), which closes on exec: a signal through it
+(`Pidfd.signal`) reaches that process alone, or none once it has ended, whatever process holds its
+id then, and it polls readable once the process has ended (`Pidfd.ended`). While it reports its
+process not yet reaped (`Pidfd.alive`), no other process holds the id, so what `/proc/<pid>` told
+before that report was of this process. Linux before 5.3 and macOS have none (`unsupported`). -/
+def pidfdOpen (pid : UInt32) : IO (Except Withheld Pidfd) := do
+  let ⟨valid⟩ ← checkPid "pidfdOpen" pid
+  return (withheld (← Boundary.pidfdOpen pid valid)).map fun fd => { pid, fd }
+
+/-- Send `sig` to the pidfd's process, pidfd_send_signal(2): `true` once sent, `false` once that
+process has ended and been reaped, which no signal reaches; other failures throw, as for a process
+this user may not signal and on macOS. -/
+def Pidfd.signal (p : Pidfd) (sig : UInt32) : IO Bool := Boundary.pidfdSignal p.fd sig
+
+/-- Whether the pidfd's process has not been reaped yet, signal 0 through the pidfd: while it has
+not, no other process holds its id, even once it has ended. -/
+def Pidfd.alive (p : Pidfd) : IO Bool := p.signal 0
+
+/-- Whether the pidfd's process has ended, every thread of it: whether the pidfd polls readable. -/
+def Pidfd.ended (p : Pidfd) : IO Bool := do
+  return (← poll #[p.fd] #[POLLIN] 0).any (· &&& POLLIN != 0)
+
+/-- Wait until the pidfd's process has ended (`Pidfd.ended`) or the monotonic clock passes
+`deadline`, and say whether it ended. -/
+def Pidfd.endsBy (p : Pidfd) (deadline : Nat) : IO Bool := do
+  repeat
+    if ← p.ended then
+      return true
+    unless ← nap deadline 10 do
+      return ← p.ended
+  return false
+
+/-- A descriptor in this process of the open file that the descriptor `fd` of the pidfd's process
+holds, pidfd_getfd(2), which closes on exec: the same open file, whose offset, status flags and
+`flock(2)` lock the two descriptors share, and which stays open while either holds it. The system
+gives one only of a process this one may trace, of this user, and, where Yama's ptrace scope is 1
+or more, a descendant (`denied`); Linux before 5.6 and macOS have none (`unsupported`). -/
+def Pidfd.takeFd (p : Pidfd) (fd : UInt32) : IO (Except Withheld UInt32) := do
+  return withheld (← Boundary.pidfdGetfd p.fd fd)
+
+/-- Close the pidfd. -/
+def Pidfd.close (p : Pidfd) : IO Unit := Os.Shell.close p.fd
+
+/-- The number of SIGSTOP, which stops a process and which no process can catch, ignore or block:
+19 on Linux, 17 on macOS. -/
+def sigstop : UInt32 := if System.Platform.isOSX then 17 else 19
+
+/-- The number of SIGCONT, which continues a stopped process: 18 on Linux, 19 on macOS. -/
+def sigcont : UInt32 := if System.Platform.isOSX then 19 else 18
+
+/-- The number of SIGKILL, which ends a process and which no process can catch, ignore or block: 9
+on Linux and macOS. -/
+def sigkill : UInt32 := 9
+
+/-- A read-only descriptor, which closes on exec, of the file the process `pid` runs, by its link
+`/proc/<pid>/exe`, which opens that file even once a path names another file or none in its place:
+`gone` for a process that has ended, `denied` for one this user may not trace, and `unsupported` on
+macOS. -/
+def openImage (pid : UInt32) : IO (Except Withheld UInt32) := do
+  let ⟨valid⟩ ← checkPid "openImage" pid
+  return withheld (← Boundary.openImage pid valid)
+
+/-- Replace this process's program with the one the descriptor `fd` holds open, by fexecve(3), run
+with `name` as its first word, `args` after it and this process's environment: the exec keeps the
+process's id, the calling thread's signal mask and every descriptor not marked close-on-exec, and
+`fd` may close on exec. Returns only when the exec fails, and throws with the reason, so the process
+carries on as it was; on macOS it always fails. -/
+def execFd (fd : UInt32) (name : String) (args : Array String) : IO Unit := do
+  checkCommand "execFd" name args
+  Boundary.execFd fd name args
 
 /-- The hexadecimal number on the line of a Linux `/proc/self/status` that begins with `key`, as it
 writes each of a process's signal masks, in lowercase. -/
@@ -1262,7 +1504,7 @@ private def ownGroup : IO UInt32 := do
     return group
   let group ←
     if ← procfs then
-      pure ((← statOf (← getpid).toNat).map (·.2.2.1))
+      pure ((← statOf (← getpid).toNat).map (·.group))
     else
       psNumber "pgid"
   let some group := group.filter (fun g => 0 < g && g ≤ 0x7FFFFFFF)
@@ -1294,16 +1536,16 @@ private def ttouStops (group : UInt32) : IO Bool := do
     if mask &&& bit != 0 then
       return false
   let me := (← getpid).toNat
-  let some (_, _, _, session) ← statOf me | return false
+  let some own ← statOf me | return false
   let mut member := me
   let mut seen : List Nat := []
   while !seen.contains member do
     seen := member :: seen
-    let some (_, parent, _, _) ← statOf member | return false
-    let some (_, _, parentGroup, parentSession) ← statOf parent | return false
-    if parentGroup != group.toNat then
-      return parentSession == session
-    member := parent
+    let some stat ← statOf member | return false
+    let some above ← statOf stat.parent | return false
+    if above.group != group.toNat then
+      return above.session == own.session
+    member := stat.parent
   return false
 
 /-- Send SIGTTOU to `group`, this process's own, as the kernel sends it before tcsetattr(3) in a

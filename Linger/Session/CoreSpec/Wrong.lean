@@ -1006,6 +1006,65 @@ end Directory
 
 end Linger.Session.Names
 
+namespace Linger.Session.Takeover
+
+/-- A wrong takeover: it stops the process the socket's peer names, proving nothing of it, though
+SO_PEERCRED names whichever process called listen(2), whose ID may since name another. The
+headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def trustsPid : List Bool → Next := nextIn (order.drop 4)
+
+/-- A wrong takeover: it stops a process whatever its user. The headline that an upgrade carries
+the session over rejects it. -/
+@[expose]
+def anyUser : List Bool → Next := nextIn (order.erase .user)
+
+/-- A wrong takeover: it stops the daemon before it proves that the daemon holds its program's
+terminal, so that it may stop a process that is not the session's daemon. The headline that an
+upgrade carries the session over rejects it. -/
+@[expose]
+def anyTerminal : List Bool → Next := nextIn (order.erase .terminal)
+
+/-- A wrong takeover: it takes the daemon's descriptors before it stops it, while the daemon still
+reads its master and may reap its program. The headline that an upgrade carries the session over
+rejects it. -/
+@[expose]
+def takesEarly : List Bool → Next :=
+  nextIn [.user, .listener, .parent, .terminal, .state, .take, .stop, .pin, .recheck, .match, .kill]
+
+/-- A wrong takeover: it ends the daemon before it takes its descriptors, so that the master's last
+descriptor closes and the program hears SIGHUP. The headline that an upgrade carries the session
+over rejects it. -/
+@[expose]
+def killsFirst : List Bool → Next :=
+  nextIn [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .kill, .take, .match]
+
+/-- A wrong takeover: it gives up after a failed step without continuing the daemon it stopped,
+which then stays stopped, its session frozen. The headline that an upgrade carries the session
+over rejects it. -/
+@[expose]
+def leavesStopped (passed : List Bool) : Next :=
+  match next passed with
+  | .resume => Next.quit
+  | n => n
+
+/-- A wrong takeover: it continues the daemon after a failed step before the stop too, though it
+did not stop it, so that it wakes a process another stopped. The headline that an upgrade carries
+the session over rejects it. -/
+@[expose]
+def continuesOthers (passed : List Bool) : Next :=
+  match next passed with
+  | .quit => .resume
+  | n => n
+
+/-- A wrong takeover: it gives up at once, as linger did before it took a session over from a
+daemon that hands nothing over, which left the session unreachable. The headline that an upgrade
+carries the session over rejects it. -/
+@[expose]
+def givesUp : List Bool → Next := fun _ => .quit
+
+end Linger.Session.Takeover
+
 namespace Linger.Session
 
 /-- A wrong part for what a session's daemon listens on: the sockets `listens` lists, and TCP port
@@ -1367,6 +1426,46 @@ linger bounds rejects it. -/
 @[expose]
 def gathersAll (P : Process) : Process :=
   { P with gather := fun held chunk => some (held ++ chunk) }
+
+/-- A wrong process: its takeover trusts the socket's peer (`Takeover.trustsPid`). The headline
+that an upgrade carries the session over rejects it. -/
+@[expose]
+def trustsPid (P : Process) : Process := { P with takeover := Takeover.trustsPid }
+
+/-- A wrong process: its takeover stops a process of any user (`Takeover.anyUser`). The headline
+that an upgrade carries the session over rejects it. -/
+@[expose]
+def anyUser (P : Process) : Process := { P with takeover := Takeover.anyUser }
+
+/-- A wrong process: its takeover stops a daemon it has not proved holds its program's terminal
+(`Takeover.anyTerminal`). The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def anyTerminal (P : Process) : Process := { P with takeover := Takeover.anyTerminal }
+
+/-- A wrong process: its takeover takes a running daemon's descriptors (`Takeover.takesEarly`). The
+headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def takesEarly (P : Process) : Process := { P with takeover := Takeover.takesEarly }
+
+/-- A wrong process: its takeover ends the daemon before it takes its descriptors
+(`Takeover.killsFirst`). The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def killsFirst (P : Process) : Process := { P with takeover := Takeover.killsFirst }
+
+/-- A wrong process: its takeover leaves a daemon it stopped stopped (`Takeover.leavesStopped`).
+The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def leavesStopped (P : Process) : Process := { P with takeover := Takeover.leavesStopped }
+
+/-- A wrong process: its takeover continues a daemon it did not stop
+(`Takeover.continuesOthers`). The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def continuesOthers (P : Process) : Process := { P with takeover := Takeover.continuesOthers }
+
+/-- A wrong process: its takeover gives up at once (`Takeover.givesUp`). The headline that an
+upgrade carries the session over rejects it. -/
+@[expose]
+def givesUp (P : Process) : Process := { P with takeover := Takeover.givesUp }
 
 end Process
 

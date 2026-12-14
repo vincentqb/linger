@@ -357,12 +357,12 @@ done
 # A program that ends by itself leaves the name its final screen (`step_final_screen`): the daemon
 # performs `.finalScreen` at once, before the effects after it tell anyone how the program ended,
 # saving the state the step left, which the driver passes it, not `rt.st`, which the driver sets
-# only once every effect of the step is performed. Every daemon a command begins, and every one
-# that adopts an upgraded image, keeps the command's final screen. The attach suite captures
-# sessions as their programs end and after a kill.
+# only once every effect of the step is performed. Every daemon a command begins, every one that
+# adopts an upgraded image and every one that takes a session over keeps the command's final
+# screen. The attach suite captures sessions as their programs end and after a kill.
 flat_has "$daemon_code" '[|] [.]finalScreen => do try rt[.]saveFinal st catch err =>' \
   || fail "the daemon no longer saves the stepped state as the final screen when the step asks"
-[ "$(code_count 'saveFinal := record[.]saveFinal' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
+[ "$(code_count 'saveFinal := record[.]saveFinal' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
   || fail "a daemon serves without the final screen of its record file"
 # A live session has left no final screen, so a daemon that takes over an upgraded session removes
 # one under its ID, which an older linger that began the session left.
@@ -373,12 +373,23 @@ flat_has "$cli_code" "$tie" \
   || fail "a daemon's record file does not keep the name's final screen: $tie"
 # The daemon and its checkpoint hooks run the session machine they are handed, through its fields
 # alone, as the ties above pin, and the Lean API, the one program module that begins a daemon,
-# adopts an upgraded image or makes the hooks and the record file, hands each linger's,
-# `Linger.Session.impl`, the machine the headlines state.
-for part in 'Daemon[.](serve|adopt|RecordFile)' 'Resume[.](saver|saveFinal)'; do
-  [ "$(code_count "(^|[^[:alnum:]_])$part([^[:alnum:]_]|\$)" 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 5 ] \
-    && [ "$(code_count "(^|[^[:alnum:]_])$part Session[.]impl " 'Linger/App/WorldCode/Api.lean')" -eq 5 ] \
-    || fail "a daemon or a checkpoint hook runs a session machine other than Linger.Session.impl, the machine the headlines state: $part"
+# adopts an upgraded image, takes a session over or makes the hooks and the record file, hands
+# each linger's, `Linger.Session.impl`, the machine the headlines state; the daemon that takes a
+# session over serves it with the machine and the record file it is handed (`Takeover.run`), the
+# one other mention. Each part is `name:mentions:handed`.
+takeover_flat="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Takeover.lean)"
+for part in 'Daemon[.](serve|adopt|RecordFile):6:5' 'Resume[.](saver|saveFinal):6:6' \
+    'Takeover[.]run:1:1'; do
+  re="${part%%:*}" counts="${part#*:}"
+  [ "$(code_count "(^|[^[:alnum:]_])$re([^[:alnum:]_]|\$)" 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq "${counts%%:*}" ] \
+    && [ "$(code_count "(^|[^[:alnum:]_])$re Session[.]impl " 'Linger/App/WorldCode/Api.lean')" -eq "${counts#*:}" ] \
+    || fail "a daemon or a checkpoint hook runs a session machine other than Linger.Session.impl, the machine the headlines state: $re"
+done
+for tie in \
+  '[(]saveCkpt : M[.]State → IO Unit[)] [(]dropCkpt : IO Unit[)] [(]record : Daemon[.]RecordFile M[)] :' \
+  'Daemon[.]serveTaken M id [{] listenFd, ptyFd, program, locks := h[.]locks [}] vt0 saved metadata'; do
+  flat_has "$takeover_flat" "$tie" \
+    || fail "the daemon that takes a session over serves a machine or a record file other than the ones it is handed: $tie"
 done
 # A kill of a saved session discards its final screen with its checkpoint, so a capture then
 # finds no session.
@@ -627,4 +638,24 @@ for tie in \
   'def saveFinal [{]Plan : Type[}] [(]M : Session[.]Machine Terminal[.]Vt[.]Vt Plan[)] [(]name : String[)] [(]st : M[.]State[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]Linger[.]Session[.]store[.]save [(]M[.]snapshot st[)][)]'; do
   flat_has "$resume_code" "$tie" \
     || fail "checkpoint hooks bypassed the proved codec: $tie"
+done
+# A takeover runs its steps as the process's table orders them (`Linger.Session.process.takeover`,
+# `upgrade_continues`), each check of the daemon of the process its pidfd pinned, and only while
+# that pidfd says it is not reaped: a step before the stop that fails gives up with the daemon
+# untouched, one from the stop on gives back what it took and then continues the daemon it
+# stopped, and only once every step passed does it serve the session. It stops, continues and
+# kills the daemon only through that pidfd, once each. Linger.Session.Suites.Takeover takes a
+# session over and gives one up.
+takeover_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Takeover.lean)"
+for tie in \
+  'for _ in [[]0:Linger[.]Session[.]Takeover[.]order[.]length [+] 1[]] do match Linger[.]Session[.]process[.]takeover passed with [|] [.]run step => passed := passed [+][+] [[]← guarded step[]] [|] [.]quit => giveUp d [{] [(]← held[.]get[)] with stopped := false [}] d[.]close return ← refuse [(]← failure[.]get[)] [|] [.]resume => giveUp d [(]← held[.]get[)] d[.]close' \
+  'unless ← runStep step do return false if step != [.]kill then unless ← d[.]alive do return ← fail s!"[^"]*"' \
+  'for fd in h[.]ptyFd[.]toList [+][+] h[.]listenFd[.]toList [+][+] h[.]locks do close fd if let some pin := h[.]pin then pin[.]close if h[.]stopped then try discard <[|] d[.]signal sigcont'; do
+  flat_has "$takeover_code" "$tie" \
+    || fail "a takeover runs other than as Linger.Session.process.takeover orders it: $tie"
+done
+for signal in sigstop sigcont sigkill; do
+  [ "$(code_count "d[.]signal $signal" Linger/Session/WorldCode/Takeover.lean)" -eq 1 ] \
+    && [ "$(code_count "$signal" Linger/Session/WorldCode/Takeover.lean)" -eq 1 ] \
+    || fail "a takeover sends $signal other than once, through its daemon's pidfd"
 done

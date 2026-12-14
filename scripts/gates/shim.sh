@@ -54,7 +54,16 @@
 # background linger stops itself with SIGTTOU to its group, as tcsetattr would have stopped it,
 # and on Linux, where another thread may take the signal, looks again once SIGCONT says it was
 # continued; what the signal would not stop, as an orphaned group, it leaves to the kernel.
-SHIM_CAP=33
+# 38: the takeover of a session whose daemon's build hands nothing over, on Linux: the peer's
+# user with its process (SO_PEERCRED's uid, getpeereid), in place of the process alone, so that a
+# command acts on a daemon of its own user only; a pidfd (pidfd_open), and a signal through it
+# (pidfd_send_signal), which reach the process the daemon was and never one that took its id
+# after it (`Pidfd.Pins`); a descriptor of the stopped daemon's, its terminal's master and its
+# listener, by pidfd_getfd (`Getfd.Shares`); and the daemon's image, opened by its
+# /proc/<pid>/exe and run by fexecve(3), so that a command it cannot take runs that build on
+# the user's words (`Exe.Opens`). Lean core has no pidfd, no descriptor of another process and
+# no exec.
+SHIM_CAP=38
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

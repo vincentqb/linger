@@ -1,8 +1,10 @@
 # An attach, writable or watching, goes only to a daemon that says in an info answer on the
 # attach's own connection, within the one-shot reply budget, that it speaks this version's
-# protocol (`formats_round_trip`), as the one `reachOn` hears it, which first hands an older
-# daemon over to this binary and hears the daemon on a new connection (`upgrade_continues`); the
-# chooser runs `linger attach`. Linger.Session.Suites.Attach checks the refusals against older
+# protocol (`formats_round_trip`), as the one `reachOn` hears it, the daemon pinned by a pidfd
+# before it answers (`pinnedHear`), which first hands an older daemon over to this binary, or
+# takes its session over from one too old to hand it over, and hears the daemon on a new
+# connection (`upgrade_continues`); the chooser runs `linger attach`.
+# Linger.Session.Suites.Attach checks the refusals against older
 # daemons' answers and against silence, which is refused once the budget passed. A daemon that hangs up, or says its session ended, before it says what it is, or
 # that closes the attach before it lets it in (`Client.Outcome.unanswered`), having sent it
 # nothing, as an ending one does, is no refusal: the attach looks at the name again until a daemon
@@ -11,8 +13,10 @@
 # that answers elsewhere holds the name, as one of another runtime directory does (`heldWaits`).
 for tie in \
   'private def hearInfo [(]fd : UInt32[)] : IO [(]Except IO[.]Error [(]List [(]String × String[)][)] × Bool[)] := do let stopAt := [(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg let heard ← [(]Inventory[.]readInfo fd [(]some stopAt[)][)][.]toBaseIO return [(]heard, stopAt ≤ [(]← monotonicMs[)][)]' \
-  'private def reachOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]act : Act[)] [(]fd : UInt32[)] : IO Reached := do let [(]heard, silent[)] ← hearInfo fd match heard with [|] [.]error why => close fd return [.]unheard why[.]toString silent [|] [.]ok fields =>' \
-  'spokenOn [(]fd : UInt32[)] [(]fields : List [(]String × String[)][)] : IO Reached := do let level := [(]fields[.]lookup "wire"[)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then return [.]spoken fd fields close fd return [.]refused fields' \
+  'private def pinnedHear [(]fd : UInt32[)] [(]k : List [(]String × String[)] → Pin → IO Reached[)] : IO Reached := do let pin ← pinPeer fd try let [(]heard, silent[)] ← hearInfo fd match heard with [|] [.]error why => close fd return [.]unheard why[.]toString silent [|] [.]ok fields => k fields pin' \
+  'private def reachOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]act : Act[)] [(]fd : UInt32[)] : IO Reached := do pinnedHear fd fun fields pin => do match' \
+  'private def spokenOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]fd : UInt32[)] [(]fields : List [(]String × String[)][)] [(]pin : Pin[)] : IO Reached := do let level := [(]fields[.]lookup "wire"[)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then return [.]spoken fd fields close fd if Linger[.]App[.]client[.]reach Linger[.]App[.]cli[.]build fields == [.]newer then return ← stranded env s fields [.]newer true pin return [.]refused fields' \
+  'private def reconnect [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Reached := do let some fd ← Client[.]connect s[.]id [|] return [.]gone pinnedHear fd fun fields pin => spokenOn env s fd fields pin' \
   '[|] [.]spoken fd _ => do let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] [|] [.]refused fields => do say env [(]Linger[.]App[.]client[.]refusal name fields[)] return [.]ok [(][.]error [.]refused[)] [|] [.]unheard why silent => do' \
   'let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid return [.]ok [(][.]error [.]refused[)] [|] [.]gone => do return [.]ok [(][.]error [(]← noSession env name[)][)]' \
   'attachReached env s[.]name mode mirror [(]← reachOn env s [(][.]attach mode command[)] fd[)]' \
@@ -25,16 +29,19 @@ done
 # look, which it then records, and the record is the attach's own, fresh for each command; so an
 # attach whose daemon hung up before it said what it is, as one whose program cannot start does,
 # answers from what that daemon left. `start` and `resume` begin theirs once each, through
-# `beginRequest`, and answer from its report; `beginDaemon` has no caller but that and the upsert's
-# `spawnDaemon`, and `serve` reaches them only through `Api.perform`, once a request.
+# `beginRequest`, and answer from its report; `beginDaemon` has no caller but that, the upsert's
+# `spawnDaemon` and a takeover's (`takeOver`), which begins a daemon that takes over the session an
+# older linger's daemon runs and starts none, as `Handover.plan` decides of that daemon's answer,
+# and `serve` reaches them only through `Api.perform`, once a request.
 # Linger.Session.Suites.Agent attaches to create a session whose program cannot start and reads
 # that its daemon's log says why once and the attach that its daemon did not come up.
 flat_has "$cli_code" 'let mut spawned : Option UInt32 := none if Linger[.]App[.]client[.]starts [(]← began[.]get[)] then spawned := some [(]← spawnDaemon env s cwd cmd[)] began[.]set true' \
   && flat_has "$cli_code" 'IO Found := do let mut heldSince : Option Nat := none let began ← IO[.]mkRef false repeat' \
+  && flat_has "$cli_code" 'beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]]' \
   && [ "$(code_count 'spawnDaemon env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'connectUpsert env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'beginRequest env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
-  && [ "$(code_count 'beginDaemon env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count 'beginDaemon env' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
   || fail "a command begins a daemon other than once at most: an attach as Linger.App.client.starts decides (starts_once), start and resume once each"
 # An attach whose daemon closes the connection before it sent anything was never let in, for the
 # attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`).

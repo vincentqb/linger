@@ -11,7 +11,13 @@ constrains, which it takes as a parameter, and each with the observation that wo
 what the file system keeps of what linger saves, what a program in raw mode reads, what a started
 program sees of its start, what a pty reports of its foreground and of its echo, how SIGKILL and
 poll(2) behave, that every process on the host reads one monotonic clock, that the effect executor
-answers every effect, and that the operating system grants a lock only when no process holds it. -/
+answers every effect, and that the operating system grants a lock only when no process holds it.
+The takeover of a session whose daemon's build hands nothing over rests on more, which no headline
+takes, since the takeover's order is pure (`Session.Takeover.next`) and what it does is tested: that
+a connection names the process that listens and its user, that a pidfd refers to its process alone,
+that SIGSTOP holds a process until SIGCONT or SIGKILL, that a descriptor taken from another process
+is its open file, that a terminal's master and its program name one index, that a program outlives
+its parent's SIGKILL while its master stays open, and that a process's image opens by `/proc`. -/
 
 namespace Linger.Session
 
@@ -148,6 +154,78 @@ its own, whose monotonic clock Linux offsets, can read one. -/
 @[expose, reducible]
 def Clock.Shared (read : Nat → Nat → Nat) : Prop :=
   ∀ first second earlier later, earlier ≤ later → read first earlier ≤ read second later
+
+/-- A connection to a listening Unix socket names the process that listens and its user.
+`cred pid uid` is what a client reads of its connection's other end (`Os.Shell.peerCred`) when the
+process `pid`, running as the user `uid`, called listen(2) on the socket: that process and that
+user, as SO_PEERCRED records them on Linux, whichever process serves the socket now. A connection
+that names another process or another user falsifies it. -/
+@[expose, reducible]
+def Peer.Names (cred : Nat → Nat → Option (Nat × Nat)) : Prop :=
+  ∀ pid uid, cred pid uid = some (pid, uid)
+
+/-- A pidfd refers to its process alone, which keeps its id until it is reaped. `answers pid reaped`
+is what a signal 0 through a pidfd of the process `pid` answers (`Os.Shell.Pidfd.alive`) once the
+process has, with `reaped`, or has not yet been reaped, whether or not it has ended: that it was
+sent until the process is reaped, and never after, whatever process holds the id then. Linux frees
+an id only as it reaps its process, so while the answer is `true` the id names that process alone,
+and what `/proc/<pid>` told before the answer was of it. An answer that a signal reached a reaped
+process, or missed one not yet reaped, falsifies it. Linux before 5.3 and macOS have no pidfds. -/
+@[expose, reducible]
+def Pidfd.Pins (answers : Nat → Bool → Bool) : Prop := ∀ pid reaped, answers pid reaped = !reaped
+
+/-- A process that SIGSTOP stopped runs nothing of its own until SIGCONT or SIGKILL reaches it.
+`answers ms` says whether a process every thread of which SIGSTOP has stopped, each in state `T`
+of its `/proc/<pid>/task/<tid>/stat`, answers within `ms` milliseconds what is sent to it then,
+before any SIGCONT or SIGKILL: it never does, since Linux stops a thread only on its way back to
+the process's own code, and a stopped thread leaves the stop only for SIGCONT, which continues the
+process as it was, or SIGKILL, which ends it there. An answer from a process so stopped, or a
+descriptor it opens or closes meanwhile, falsifies it. -/
+@[expose, reducible]
+def Stop.Holds (answers : Nat → Bool) : Prop := ∀ ms, answers ms = false
+
+/-- A descriptor taken from another process holds that process's open file. `shares pid fd` says,
+of a descriptor this process took (`Os.Shell.Pidfd.takeFd`, pidfd_getfd(2)) of the descriptor `fd`
+of the process `pid`, whether it holds the open file `fd` holds: the same file, a socket of the
+same inode or the master of the same terminal, whose offset, status flags and `flock(2)` lock the
+two share, the lock held and the file open while either descriptor is; `none` when the system gave
+none. A taken descriptor of another file, one that misses what the file reads, or one whose lock
+ends with the process it was taken from falsifies it. The system gives one only of a process this
+one may trace: of this user's, and, where Yama's ptrace scope is 1 or more, as Ubuntu's default,
+of a descendant alone; Linux before 5.6 and macOS give none. -/
+@[expose, reducible]
+def Getfd.Shares (shares : Nat → Nat → Option Bool) : Prop :=
+  ∀ pid fd shared, shares pid fd = some shared → shared = true
+
+/-- A pseudo-terminal's master and the program it runs name one terminal by one index. `master n`
+is what linger reads (`Os.Shell.masterIndex`) of a descriptor that holds the master of
+`/dev/pts/n`, the `tty-index:` line of its `/proc/<pid>/fdinfo` entry, and `program n` what it reads
+(`Os.Shell.ProcStat.pts`) of a process whose controlling terminal is `/dev/pts/n`, by the device
+number its `/proc/<pid>/stat` states: both are `n`. A master read with another index or none, or a
+program whose terminal's number names another, falsifies it. -/
+@[expose, reducible]
+def Pty.Index (master program : Nat → Option Nat) : Prop :=
+  ∀ n, master n = some n ∧ program n = some n
+
+/-- A program outlives its parent's SIGKILL while its terminal's master stays open. `runs held`
+says whether a program that leads a session of its own on a pseudo-terminal, whose master its
+parent holds, still runs and reads its terminal once SIGKILL has ended the parent, when another
+process holds the master too, with `held`: it does, since the system ends no child with its parent
+and hangs a terminal up only once the last descriptor of its master closes. A program that ends,
+or hears SIGHUP, while another process holds its master falsifies it. Of a program whose master no
+other process holds it says nothing: that one hears SIGHUP. A program that asked to be signalled
+as its parent ends, by `prctl(PR_SET_PDEATHSIG)`, is outside it. -/
+@[expose, reducible]
+def Kill.Spares (runs : Bool → Bool) : Prop := runs true = true
+
+/-- A process's image opens by its `/proc` entry, whatever a path names now. `opened pid` is the
+file linger opens (`Os.Shell.openImage`) of the process `pid` by its link `/proc/<pid>/exe`, by its
+device and inode numbers, and `runs pid` the file the process runs: the same, even once the path it
+was started from names another file or none. An open that gives another file falsifies it. macOS
+has no `/proc`, and opens none. -/
+@[expose, reducible]
+def Exe.Opens (opened runs : Nat → Option Nat) : Prop :=
+  ∀ pid image, opened pid = some image → runs pid = some image
 
 end Linger.Session
 

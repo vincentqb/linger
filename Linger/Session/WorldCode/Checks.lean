@@ -710,4 +710,401 @@ public def checkSignalGroup : IO Unit := do
         discard <| (signalGroup pid 9).toBaseIO
         stop pid master
 
+/-- The ids a holder wrote to its `ready` file (`holder`): its own and its program's. -/
+def holderIds (text : String) : Option (UInt32 × UInt32) :=
+  match text.trimAscii.toString.splitOn " " with
+  | [own, program] => do
+    return ((← own.toNat?).toUInt32, (← program.toNat?).toUInt32)
+  | _ => none
+
+/-- A process of the checks' own executable that holds what a session's daemon holds, as
+`checks --holder DIR` runs it (`Verify.Checks`), for the checks of what a takeover rests on: it
+listens at `DIR/h.sock` and sends each connection back what it sends, holds the lock of
+`DIR/h.lock`, and runs a program on a terminal of its own, which echoes nothing and writes back
+each line it reads, and reads what the program writes. Once the program has started it writes its
+own id and the program's to `DIR/ready`; it ends once the hang guard has passed, if nothing ended
+it before. -/
+public def holder (dir : String) : IO Unit := do
+  let listen ← unixListen s!"{dir}/h.sock"
+  unless (← flock Linger.Os.Env.fileMode s!"{dir}/h.lock") ≥ 0 do
+    refute s!"the holder could not take the lock of {dir}/h.lock"
+  let (program, master) ←
+    spawnPty 80 24 "" "/bin/sh" #["-c", "stty -echo; printf held; exec cat"] #[]
+  unless ← shows master "held" "the holder's program to start" do
+    refute "the holder's program ended before it started"
+  replaceFile Linger.Os.Env.fileMode s!"{dir}/ready" s!"{← getpid} {program}\n".toUTF8
+  let deadline := (← monotonicMs) + Os.Checks.hangMs
+  let mut conns : Array UInt32 := #[]
+  let mut terminal := true
+  while (← monotonicMs) < deadline do
+    let fds := #[listen] ++ (if terminal then #[master] else #[]) ++ conns
+    let revs ← poll fds (Array.replicate fds.size POLLIN) 100
+    if revs.getD 0 0 &&& POLLIN != 0 then
+      let conn ← accept listen
+      if conn ≥ 0 then
+        conns := conns.push conn.toUInt64.toUInt32
+    if terminal && revs.getD 1 0 &&& (POLLIN ||| POLLHUP) != 0 then
+      if (← read master 4096).isNone then
+        terminal := false
+    let first := if terminal then 2 else 1
+    let mut kept := #[]
+    for i in [0:conns.size] do
+      let conn := conns[i]!
+      if revs.getD (first + i) 0 &&& (POLLIN ||| POLLHUP) == 0 then
+        kept := kept.push conn
+        continue
+      let answered ←
+        (do
+              match ← read conn 4096 with
+              | some bytes =>
+                writeAll conn bytes
+                return true
+              | none =>
+                return false).toBaseIO
+      if answered.toOption == some true then
+        kept := kept.push conn
+      else
+        close conn
+    conns := kept
+    discard <| reapNohang program
+
+/-- Run `act` with a holder (`holder`) started for it in a directory of its own, given the
+directory, the holder's id and its program's, once the holder has said it holds all it holds; then
+end the holder with SIGKILL, unless it has ended, and wait under the hang guard to reap it. -/
+def withHolder {α : Type} (act : String → UInt32 → UInt32 → IO α) : IO α :=
+  IO.FS.withTempDir fun dir => do
+    let child ←
+      IO.Process.spawn
+          { cmd := (← IO.appPath).toString, args := #["--holder", dir.toString], stdin := .null,
+            stdout := .null, stderr := .null, setsid := true }
+    let pid := child.pid
+    try
+      let found ←
+        awaitSome (fun _ => "the holder to hold its socket, its lock and its program")
+            (do
+              if (← peekNohang pid) != .running then
+                return some none
+              let ready ← (IO.FS.readFile (dir / "ready")).toBaseIO
+              return (ready.toOption.bind holderIds).map some)
+            id
+      let some (holderPid, program) := found
+        | refute "the holder ended before it held its socket, its lock and its program"
+      unless holderPid == pid do
+        refute s!"the holder {pid} says it is process {holderPid}"
+      act dir.toString holderPid program
+    finally
+      if (← peekNohang pid) == .running then
+        kill pid 9
+      discard <|
+          settle s!"the holder {pid}, killed, to be reaped" do
+            return (← reapNohang pid) != .running
+
+/-- On a host without pidfds, as macOS, where linger takes over no daemon: whether a pidfd of this
+process is refused there as unsupported, which is all a check of what a takeover rests on checks on
+such a host. -/
+def takesNoDaemon : IO Bool := do
+  unless System.Platform.isOSX do
+    return false
+  match ← pidfdOpen (← getpid) with
+  | .error .unsupported =>
+    return true
+  | _ =>
+    refute "macOS gave a pidfd, or failed to for another reason than that it has none"
+
+/-- A pidfd of the process `pid`, which the check started, or the check's failure. -/
+def pidfdOf (pid : UInt32) : IO Pidfd := do
+  match ← pidfdOpen pid with
+  | .ok p =>
+    return p
+  | .error why =>
+    refute s!"no pidfd of the check's process {pid}: {repr why}"
+
+/-- Stop the process the pidfd `p` refers to with SIGSTOP through it, and wait under the hang guard
+for every thread of it to be stopped, in state `T`. -/
+def stopAll (p : Pidfd) : IO Unit := do
+  unless ← p.signal sigstop do
+    refute s!"SIGSTOP through a pidfd missed its process {p.pid}"
+  await s!"every thread of the process {p.pid}, sent SIGSTOP, to stop" do
+      return (← threadStates p.pid).any (·.all (· == "T"))
+
+/-- The descriptor `fd` of the process the pidfd `p` refers to, its `what`, taken into this process
+(`Pidfd.takeFd`), or the check's failure. -/
+def takeFrom (p : Pidfd) (what : String) (fd : Nat) : IO UInt32 := do
+  match ← p.takeFd fd.toUInt32 with
+  | .ok taken =>
+    return taken
+  | .error why =>
+    refute s!"no descriptor taken of the {what}, descriptor {fd} of process {p.pid}: {repr why}"
+
+/-- A connection names the process that listens and its user: a connection to the socket that a
+holder (`holder`), a process of the checks' own executable started for the check, listens on names
+the holder and this process's user. -/
+@[tests Peer.Names]
+public def checkPeerNames : IO Unit :=
+  withHolder fun dir holderPid _ => do
+    let conn ← unixConnect s!"{dir}/h.sock"
+    unless conn ≥ 0 do
+      refute s!"could not connect to the holder's socket ({conn})"
+    let fd := conn.toUInt64.toUInt32
+    try
+      let uid ← getuid
+      match ← peerCred fd with
+      | some (pid, user) =>
+        unless pid == holderPid && user == uid do
+          refute
+              s!"a connection to the socket process {holderPid} of user {uid} listens on \
+              names process {pid} of user {user}"
+      | none =>
+        refute "a connection to the holder's socket names no process"
+    finally
+      close fd
+
+/-- A pidfd refers to its process alone, which keeps its id until it is reaped: through a pidfd of
+a child of the check's, a signal 0 reaches the child while it runs, SIGKILL reaches it, and once it
+has ended, every thread of it, a signal 0 still reaches it, a zombie of state `Z`, until the check
+reaps it, and after that neither reaches anything. On macOS a pidfd is refused as unsupported. -/
+@[tests Pidfd.Pins]
+public def checkPidfdPins : IO Unit := do
+  if ← takesNoDaemon then
+    return
+  let child ←
+    IO.Process.spawn
+        { cmd := "/bin/sleep", args := #["60"], stdin := .null, stdout := .null, stderr := .null }
+  let pid := child.pid
+  try
+    let p ← pidfdOf pid
+    try
+      unless ← p.alive do
+        refute "a signal 0 through a pidfd missed its running process"
+      unless ← p.signal 9 do
+        refute "SIGKILL through a pidfd missed its running process"
+      await "the process SIGKILL reached through its pidfd to end" p.ended
+      unless ← p.alive do
+        refute "a signal 0 through a pidfd missed its process, ended and not yet reaped"
+      match ← procStat pid with
+      | some stat =>
+        unless stat.state == "Z" do
+          refute s!"the process {pid}, ended and not yet reaped, is in state {stat.state}"
+      | none =>
+        refute s!"/proc tells nothing of the process {pid}, ended and not yet reaped"
+      discard <| child.wait
+      if ← p.alive then
+        refute "a signal 0 through a pidfd reached its process once it was reaped"
+      if ← p.signal 9 then
+        refute "SIGKILL through a pidfd reached its process once it was reaped"
+    finally
+      p.close
+  finally
+    if (← peekNohang pid) == .running then
+      kill pid 9
+    discard <|
+        settle s!"the process {pid}, killed, to be reaped" do
+          return (← reapNohang pid) != .running
+
+/-- A process that SIGSTOP stopped answers nothing until SIGCONT: a holder (`holder`), a Lean
+program of several threads as a daemon is, sends back what a connection sends it; once SIGSTOP
+through its pidfd has stopped every thread of it, what the connection sends goes unanswered for
+200 ms, every thread still stopped, and once SIGCONT reaches it, it answers. -/
+@[tests Stop.Holds]
+public def checkStopHolds : IO Unit := do
+  if ← takesNoDaemon then
+    return
+  withHolder fun dir holderPid _ => do
+      let p ← pidfdOf holderPid
+      let conn ← unixConnect s!"{dir}/h.sock"
+      unless conn ≥ 0 do
+        refute s!"could not connect to the holder's socket ({conn})"
+      let fd := conn.toUInt64.toUInt32
+      try
+        writeAll fd "first".toUTF8
+        unless ← shows fd "first" "the holder to send back what it was sent" do
+          refute "the holder hung up before it answered"
+        stopAll p
+        writeAll fd "second".toUTF8
+        -- A window in which nothing may come, not a wait: load can only make it miss an answer.
+        let revs ← poll #[fd] #[POLLIN] 200
+        if revs.getD 0 0 &&& POLLIN != 0 then
+          refute "a process every thread of which SIGSTOP stopped answered"
+        unless (← threadStates holderPid).any (·.all (· == "T")) do
+          refute "a thread of a process SIGSTOP stopped ran on before SIGCONT"
+        unless ← p.signal sigcont do
+          refute "SIGCONT through a pidfd missed its stopped process"
+        unless ← shows fd "second" "the holder, continued, to send back what it was sent" do
+          refute "the holder, continued, hung up before it answered"
+      finally
+        close fd
+        p.close
+
+/-- A descriptor taken from another process holds its open file: of a holder (`holder`) stopped
+with SIGSTOP, as a takeover stops a daemon, the check takes the master of its program's terminal,
+its listening socket and the descriptor of its lock, and finds the master's terminal of the same
+index and the socket of the same inode; once SIGKILL has ended the holder, the lock is still held
+and the socket still listens, a connection to its path accepted by the descriptor taken, and once
+the taken descriptor of the lock closes, nothing holds it. On macOS a pidfd is refused as
+unsupported. -/
+@[tests Getfd.Shares]
+public def checkGetfdShares : IO Unit := do
+  if ← takesNoDaemon then
+    return
+  withHolder fun dir holderPid _ => do
+      let p ← pidfdOf holderPid
+      let taken ← IO.mkRef (#[] : Array UInt32)
+      let lockPath := s!"{dir}/h.lock"
+      try
+        stopAll p
+        let some [(masterFd, index)] ←
+          masters holderPid | refute "the holder holds no master of a terminal, or more than one"
+        let sockPath := s!"{dir}/h.sock"
+        let unheld := "the holder holds no socket listening at its path, or more than one"
+        let some [(listenFd, inode)] ← listenersAt holderPid sockPath | refute unheld
+        let some held ← descriptors holderPid | refute "the holder's descriptors cannot be read"
+        let real := (← IO.FS.realPath lockPath).toString
+        let some (lockFd, _) := held.find? (·.2 == real)
+          | refute s!"the holder holds no descriptor of {real}"
+        let master ← takeFrom p "master" masterFd
+        taken.modify (·.push master)
+        let listen ← takeFrom p "listening socket" listenFd
+        taken.modify (·.push listen)
+        let lock ← takeFrom p "lock" lockFd
+        taken.modify (·.push lock)
+        let me ← getpid
+        unless (← masterIndex me master.toNat) == some index do
+          refute s!"a master taken of the terminal {index} reads {← masterIndex me master.toNat}"
+        unless (← socketOf me listen.toNat) == some inode do
+          refute s!"a socket taken of the inode {inode} reads {← socketOf me listen.toNat}"
+        unless ← p.signal 9 do
+          refute "SIGKILL through a pidfd missed its stopped process"
+        await "the holder, stopped and sent SIGKILL, to end" p.ended
+        unless ← lockHeld lockPath do
+          refute
+              "the lock the holder held ended with it, though a descriptor taken from it holds it"
+        let conn ← unixConnect s!"{dir}/h.sock"
+        unless conn ≥ 0 do
+          refute s!"the holder's socket, taken, refused a connection once the holder ended ({conn})"
+        close conn.toUInt64.toUInt32
+        let served ← accept listen
+        unless served ≥ 0 do
+          refute s!"the socket taken of the holder accepted no connection ({served})"
+        close served.toUInt64.toUInt32
+        taken.modify (·.erase lock)
+        close lock
+        if ← lockHeld lockPath then
+          refute "the lock stayed held once its last descriptor, the one taken, closed"
+      finally
+        for fd in ← taken.get do
+          close fd
+        p.close
+
+/-- A terminal's master and its program name one index: of a program `spawnPty` started on a
+terminal of its own, the `tty-index:` of the master's `fdinfo` and the device number of the
+program's controlling terminal name one `/dev/pts/N`, the file its standard input's link names. -/
+@[tests Pty.Index]
+public def checkPtyIndex : IO Unit := do
+  if ← takesNoDaemon then
+    return
+  let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "printf ready; exec sleep 60"] #[]
+  try
+    unless ← shows master "ready" "the program to say it started" do
+      refute "the program's terminal ended before it started"
+    let some index ←
+      masterIndex (← getpid) master.toNat | refute "a terminal's master reads no index"
+    let some stat ← procStat pid | refute s!"/proc tells nothing of the program {pid}"
+    unless stat.pts == some index do
+      refute s!"the program on the terminal {index} has the controlling terminal {stat.pts}"
+    let named ← readLink s!"/proc/{pid}/fd/0"
+    unless named == some s!"/dev/pts/{index}" do
+      refute s!"the program on the terminal {index} reads its input from {named}"
+  finally
+    stop pid master
+
+/-- A program outlives its parent's SIGKILL while its terminal's master stays open: a holder
+(`holder`), stopped with SIGSTOP, has its program's master taken into the check and is ended with
+SIGKILL; its program, a child no more, runs on and writes back what the check writes to the
+master, and once the check closes the master, the last descriptor of it, the program ends, as the
+claim leaves to a terminal no one holds. On macOS a pidfd is refused as unsupported. -/
+@[tests Kill.Spares]
+public def checkKillSpares : IO Unit := do
+  if ← takesNoDaemon then
+    return
+  withHolder fun _ holderPid program => do
+      let p ← pidfdOf holderPid
+      let q ← pidfdOf program
+      let taken ← IO.mkRef (none : Option UInt32)
+      try
+        let some stat ←
+          procStat program | refute s!"/proc tells nothing of the holder's program {program}"
+        unless stat.parent == holderPid.toNat do
+          refute s!"the holder's program {program} has the parent {stat.parent}"
+        stopAll p
+        let some [(masterFd, _)] ←
+          masters holderPid | refute "the holder holds no master of a terminal, or more than one"
+        let master ← takeFrom p "master" masterFd
+        taken.set (some master)
+        unless ← p.signal 9 do
+          refute "SIGKILL through a pidfd missed its stopped process"
+        await "the holder, stopped and sent SIGKILL, to end" p.ended
+        if ← q.ended then
+          refute "the program ended with its parent, though its terminal's master stayed open"
+        writeAll master "again\n".toUTF8
+        unless ← shows master "again" "the program, its parent gone, to write back a line" do
+          refute "the program's terminal hung up with its parent, though its master stayed open"
+        if ← q.ended then
+          refute "the program ended with its parent, though its terminal's master stayed open"
+        taken.set none
+        close master
+        await "the program to end once the last descriptor of its terminal's master closed" q.ended
+      finally
+        if let some master← taken.get then
+          close master
+        if !(← q.ended) then
+          discard <| q.signal 9
+        p.close
+        q.close
+
+/-- A process's image opens by its `/proc` entry: a copy of `/bin/sleep`, linked at a second name,
+runs from the first, which then names another file; the image opened by `/proc/<pid>/exe` is the
+file the second name names, not the one the first names now. On macOS an image is refused as
+unsupported. -/
+@[tests Exe.Opens]
+public def checkExeOpens : IO Unit := do
+  if System.Platform.isOSX then
+    match ← openImage (← getpid) with
+    | .error .unsupported =>
+      return
+    | _ =>
+      refute "macOS opened a process's image, or failed to for another reason than that it has none"
+  IO.FS.withTempDir fun dir => do
+      let first := (dir / "image").toString
+      let second := (dir / "image.link").toString
+      IO.FS.writeBinFile first (← IO.FS.readBinFile "/bin/sleep")
+      chmod first 0o700
+      unless ← linkNew first second do
+        refute s!"could not link {first} at {second}"
+      let child ←
+        IO.Process.spawn
+            { cmd := first, args := #["60"], stdin := .null, stdout := .null, stderr := .null }
+      let pid := child.pid
+      try
+        await "the copy of /bin/sleep to run" do
+            return (← (readLink s!"/proc/{pid}/exe").toBaseIO).toOption.join == some first
+        IO.FS.removeFile first
+        IO.FS.writeFile first "another file\n"
+        match ← openImage pid with
+        | .ok fd =>
+          try
+            unless ← namesHeld fd second do
+              refute "the image opened by /proc is not the file the process runs"
+            if ← namesHeld fd first then
+              refute "the image opened by /proc is the file that took its path"
+          finally
+            close fd
+        | .error why =>
+          refute s!"no image of the running process {pid}: {repr why}"
+      finally
+        if (← peekNohang pid) == .running then
+          kill pid 9
+        discard <|
+            settle s!"the copy of /bin/sleep {pid}, killed, to be reaped" do
+              return (← reapNohang pid) != .running
+
 end Linger.Session.Checks

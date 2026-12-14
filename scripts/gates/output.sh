@@ -112,15 +112,23 @@ done
 
 # A command that must speak its session's wire, an attach in either mode, a send and a rename,
 # reaches the session's daemon through the one `reachOn`, which hands the daemon over to its own
-# binary exactly as `Handover.plan` decides of the request's transition, this binary's build and
-# the daemon's `info` answer (`upgrade_continues`), and then hears the daemon that answers; it
-# speaks to the daemon only once it said that it speaks this linger's wire level, and otherwise
-# refuses it, saying why as linger's client words it (`Handover.Refusal.says`). Only `reachOn`
-# asks a daemon to replace its image, so `ls`, the chooser, `capture`, `detach`, `resize`, `wait`
-# and `kill` never do; and a listing tells how this linger reaches each daemon as linger's client
-# decides it (`Handover.Reach.of`), its record's `reach`.
+# binary, or takes its session over from a daemon too old to hand it over, exactly as
+# `Handover.plan` decides of the request's transition, this binary's build and the daemon's `info`
+# answer (`upgrade_continues`), and then hears the daemon that answers; it speaks to the daemon
+# only once it said that it speaks this linger's wire level, and otherwise refuses it, saying why
+# as linger's client words it (`Handover.Refusal.says`), or, where linger's client says so
+# (`Handover.runsImage`), runs the image that started the daemon in its place, which is the one
+# exec of a command. Only `reachOn` asks a daemon to replace its image or takes its session over,
+# so `ls`, the chooser, `capture`, `detach`, `resize`, `wait` and `kill` never do; and a listing
+# tells how this linger reaches each daemon as linger's client decides it (`Handover.Reach.of`),
+# its record's `reach`. A command continues the daemon it found only when the takeover's daemon
+# said it stopped it and did not say it continued it, has ended, and the daemon is still stopped
+# and the session's.
 for tie in \
-  'if Linger[.]App[.]client[.]handover act Linger[.]App[.]cli[.]build fields == [.]handOver then close fd if let some why[[:space:]]*← handOver env s then say env s!"kept the older daemon: [{]why[}]" let some fd ← Client[.]connect s[.]id [|] return [.]gone let [(]heard, silent[)] ← hearInfo fd match heard with [|] [.]error why => close fd return [.]unheard why[.]toString silent [|] [.]ok fields => spokenOn fd fields else spokenOn fd fields' \
+  'match Linger[.]App[.]client[.]handover act Linger[.]App[.]cli[.]build fields with [|] [.]handOver => close fd if let some why[[:space:]]*← handOver env s then say env s!"kept the older daemon: [{]why[}]" reconnect env s [|] [.]takeOver => close fd takeOver env s fields pin [|] [.]keep => spokenOn env s fd fields pin' \
+  'if Linger[.]App[.]client[.]runsImage stuck then let name := [(][(]← cmdlineOf [(]← getpid[)][)][.]head[?][)][.]getD "linger" say env [(]runsImageSaid s[.]name[)] try execFd image name argv[.]toArray' \
+  'if takerEnded && marks[.]contains [.]stopped && !marks[.]contains [.]resumed then' \
+  'if stopped && [(]← holds s d[)] then try discard <[|] d[.]signal sigcont' \
   'let request := Msg[.]upgrade env[.]exe[.]toUTF8[.]toList match ← Client[.]oneShot s[.]id request unshown [(]silenceMs := upgradeWaitMs[)] with [|] some [.]done => return none' \
   'private def reachWord [(]info : List [(]String × String[)][)] : Option String := some [(]Linger[.]App[.]client[.]reach Linger[.]App[.]cli[.]build info[)][.]word'; do
   flat_has "$cli_code" "$tie" \
@@ -130,5 +138,7 @@ done
   && [ "$(code_count 'handOver env s' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'reachOn env s' Linger/App/WorldCode/Api.lean)" -eq 5 ] \
   && [ "$(code_count 'Linger[.]App[.]client[.]refusal' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 4 ] \
-  && [ "$(code_count '[.]refused fields' Linger/App/WorldCode/Api.lean)" -eq 5 ] \
+  && [ "$(code_count '[.]refused fields' Linger/App/WorldCode/Api.lean)" -eq 9 ] \
+  && [ "$(code_count 'execFd' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
+  && [ "$(code_count 'sigcont' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   || fail "only reachOn asks a daemon to replace its image, only a command that must speak a session's wire reaches it there, and each refusal of its daemon says what linger's client says"

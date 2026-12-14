@@ -20,7 +20,8 @@ the descriptors an upgrade's exec keeps, whether a binary takes a handoff and wh
 proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's answer
 it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on (`listens`); and
 how long a daemon waits for its name's locks and for an upgrade's probes, and a command for a
-daemon's reply (`claimWaitMs`, `probeMs`, `replyMs`). -/
+daemon's reply (`claimWaitMs`, `probeMs`, `replyMs`); and what a daemon that takes a session over
+from one that hands nothing over does next (`Takeover.next`). -/
 
 namespace Linger.Session
 
@@ -66,5 +67,6 @@ def process : Process where
   claimWaitMs := claimWaitMs
   probeMs := probeMs
   replyMs := replyMs
+  takeover := Takeover.next
 
 end Linger.Session

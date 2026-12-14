@@ -152,7 +152,7 @@ for tie in \
   'let bridged ← match env[.]tty[.]bind [(]·[.]grids[)] with [|] some grids => Linger[.]App[.]Remote[.]tableBridge transport remote[.]terminal env[.]client host name readOnly grids [(]env[.]tty[.]bind [(]·[.]asks[)][)] [|] none => Linger[.]App[.]Remote[.]bridge transport remote[.]terminal env[.]client host name readOnly command [(]env[.]tty[.]bind [(]·[.]asks[)][)] match bridged with' \
   'match env[.]tty with [|] some tty => tty[.]attach target bridge[.]fd mode none [|] none => Client[.]attach target bridge[.]fd [(]attentionSample target[)] readOnly catch err => discard bridge[.]join throw err let asked ← bridge[.]join' \
   'remote := some [{] config := remoteConfig, terminal := true [}],' \
-  'let served := [{] env with remote := some [{] config := remoteConfig [}] [}] let env := [{] env with serve := some [(]server served[)], table := some [(]peer served[)] [}]' \
+  'let served := [{] env with remote := some [{] config := remoteConfig [}], argv := none [}] let env := [{] env with serve := some [(]server served[)], table := some [(]peer served[)] [}]' \
   'if args[.]head[?] = some flag then [(]true, Linger[.]Target[.]Remote[.]targetArgs args[.]tail[)] else [(]false, Linger[.]Target[.]Remote[.]targetArgs args[)]' \
   'match flagged "--read-only" args with [|] [(]true, some [(]target, [[][]][)][)] => some [(][.]attach true target [[][]][)] [|] [(]false, some [(]target, command[)][)] => some [(][.]attach false target command[)]' \
   'match flagged "--history" args with [|] [(]history, some [(]target, [[][]][)][)] => some [(][.]capture history target[)]' \

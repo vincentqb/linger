@@ -3992,6 +3992,135 @@ theorem upgrade_continues_rejects_hears_yes :
             Vt.Vt.quiet Session.impl (Process.hearsYes Session.process) App.client exec := by
   sorry
 
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_trusting_pid :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.trustsPid Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_any_user :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.anyUser Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_any_terminal :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.anyTerminal Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_taking_early :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.takesEarly Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_killing_first :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.killsFirst Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_leaving_stopped :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.leavesStopped Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_continuing_others :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.continuesOthers Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_giving_up :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.givesUp Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_stranding :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.strands App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_takes_listing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.takesListing App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_takes_handing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.takesHanding App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_running_any_words :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsAnyWords App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_running_itself :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsItself App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_running_unverified :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsUnverified App.client)
+            exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_running_misread :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsMisread App.client) exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_running_nothing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.runsNothing App.client) exec := by
+  sorry
+
 theorem resume_restores :
     App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
       Vt.Vt.Decodable Session.impl Import.impl := by

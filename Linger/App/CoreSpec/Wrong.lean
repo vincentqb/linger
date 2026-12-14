@@ -92,6 +92,67 @@ def handsListing (act : Api.Act) (b : Nat) (fields : List (String × String)) : 
     .handOver
   else .keep
 
+/-- A wrong plan, which a kill names: hand an older daemon over when it can, and otherwise keep it,
+as linger did before it took a session over, so that a command refuses a daemon that hands nothing
+over and the session stays unreachable. -/
+@[expose]
+def strands (act : Api.Act) (b : Nat) (fields : List (String × String)) : Plan :=
+  if
+      act.needsWire = true ∧
+        (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then
+    .handOver
+  else .keep
+
+/-- A wrong plan, which a kill names: take the session over before a listing too, so that `ls`
+would end a daemon. -/
+@[expose]
+def takesListing (act : Api.Act) (b : Nat) (fields : List (String × String)) : Plan :=
+  if
+      act.needsWire = true ∧
+        (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then
+    .handOver
+  else
+    if (act.needsWire || act matches .list _) = true ∧ Reach.of b fields = .older then .takeOver
+    else .keep
+
+/-- A wrong plan, which a kill names: take the session over from every daemon that speaks an older
+wire, or none, one that could hand its session over included, whose handoff carries what a
+takeover loses: its screen as it is, its clients and its program's end. -/
+@[expose]
+def takesHanding (act : Api.Act) (b : Nat) (fields : List (String × String)) : Plan :=
+  if act.needsWire = true ∧ (Reach.of b fields = .older ∨ Reach.of b fields = .handover) then
+    .takeOver
+  else .keep
+
+/-- A wrong policy, which a kill names: run the image of an older daemon whatever the words, so
+that a command that linger before names reads otherwise, a rename it did not have or a read-only
+attach it read as a session named `--read-only`, would act on another session, or create one. -/
+@[expose]
+def runsAnyWords (s : Stranded) : Bool :=
+  s.images && s.verified && !s.self && s.argv.isSome && (s.reach == .older || s.reach == .newer)
+
+/-- A wrong policy, which a kill names: run the daemon's image even when it is the command's own
+binary, which would run itself again without end. -/
+@[expose]
+def runsItself (s : Stranded) : Bool := runsImage { s with self := false }
+
+/-- A wrong policy, which a kill names: run the image of the process that answered on the
+session's socket without proving that it is the session's daemon. -/
+@[expose]
+def runsUnverified (s : Stranded) : Bool := runsImage { s with verified := true }
+
+/-- A wrong policy, which a kill names: run an older daemon's image where it reads the
+environment's directories otherwise, an empty `XDG_RUNTIME_DIR` as the directory `/linger`, so
+that it would look for the session where it is not, and create one there. -/
+@[expose]
+def runsMisread (s : Stranded) : Bool := runsImage { s with misread := false }
+
+/-- A wrong policy, which a kill names: never run a daemon's image, so that a command refuses a
+session wherever the takeover fails, as on a system that lets no process take another's
+descriptors. -/
+@[expose]
+def runsNothing (_ : Stranded) : Bool := false
+
 end Linger.App.Handover
 
 namespace Linger.App
@@ -335,6 +396,52 @@ def Client.unreaching {V : Type} (K : Client.Policy V) : Client.Policy V :=
 @[expose]
 def Client.mute {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with refusal := fun _ _ => "" }
+
+/-- A wrong client: one that never takes a session over (`Handover.strands`). -/
+@[expose]
+def Client.strands {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.strands }
+
+/-- A wrong client: one that takes a session over before a listing too (`Handover.takesListing`).
+-/
+@[expose]
+def Client.takesListing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.takesListing }
+
+/-- A wrong client: one that takes a session over from a daemon that could hand it over
+(`Handover.takesHanding`). -/
+@[expose]
+def Client.takesHanding {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.takesHanding }
+
+/-- A wrong client: one that runs an older daemon's image whatever the words
+(`Handover.runsAnyWords`). -/
+@[expose]
+def Client.runsAnyWords {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with runsImage := Handover.runsAnyWords }
+
+/-- A wrong client: one that runs a daemon's image that is its own binary
+(`Handover.runsItself`). -/
+@[expose]
+def Client.runsItself {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with runsImage := Handover.runsItself }
+
+/-- A wrong client: one that runs the image of a process it has not proved to be the session's
+daemon (`Handover.runsUnverified`). -/
+@[expose]
+def Client.runsUnverified {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with runsImage := Handover.runsUnverified }
+
+/-- A wrong client: one that runs an older daemon's image where it reads the environment's
+directories otherwise (`Handover.runsMisread`). -/
+@[expose]
+def Client.runsMisread {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with runsImage := Handover.runsMisread }
+
+/-- A wrong client: one that never runs a daemon's image (`Handover.runsNothing`). -/
+@[expose]
+def Client.runsNothing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with runsImage := Handover.runsNothing }
 
 /-- A wrong client: one that takes a checkpoint that does not load, as `store` reads it, for no
 checkpoint, and so starts a new session over it when it may. -/

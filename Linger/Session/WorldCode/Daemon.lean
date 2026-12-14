@@ -1,6 +1,6 @@
 module
 
-import Os.WorldCode
+public import Os.WorldCode
 import Os.CoreCode.Write
 public import Linger.Session.CoreCode.Buf
 import Linger.Session.CoreCode.Driver
@@ -199,8 +199,15 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   listenFd : UInt32
   /-- The nonblocking pty master of the session's terminal. -/
   ptyFd : UInt32
-  /-- The session's program, the child on the pty. -/
+  /-- The session's program, the child on the pty, or the program of a session the daemon took
+  over (`programFd`). -/
   childPid : UInt32
+  /-- The pidfd of the session's program when it is not the daemon's child, as a daemon that took
+  the session over from one that hands nothing over holds it (`Shell.Takeover`): the program's new
+  parent reaps it once it ends, so its pid may then be another process's, and the daemon hears its
+  end, and signals it, through this descriptor alone, which every image of the daemon keeps
+  (`Handoff.World.programFd`). `none` for the daemon's child. -/
+  programFd : Option Os.Shell.Pidfd := none
   /-- Owned transports, open or draining after a close, in admission order; never more
   than `maxClients`. -/
   conns : List Conn := []
@@ -295,8 +302,9 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
 
 variable {M : Session.Machine Terminal.Vt.Vt Plan}
 
-/-- A diagnostic write failure must not turn recovery into session loss. -/
-private def report (message : String) : IO Unit := do
+/-- Writes a diagnostic line to the daemon's log, its standard error: a write failure must not turn
+recovery into session loss, so it raises none. The takeover's daemon reports through it too. -/
+def report (message : String) : IO Unit := do
   try
     IO.eprintln message
   catch _ =>
@@ -529,11 +537,42 @@ def queuePty (rt : Rt M) (bytes : List UInt8) : IO (Rt M × Bool) := do
     return ({ rt with ptyInFull := true }, true)
   return ({ rt with ptyIn := q }, false)
 
+/-- The session's program as the daemon reaches it: its pid, and, of a program that is not the
+daemon's child, the pidfd the daemon took it over by (`Rt.programFd`). -/
+structure Program where
+  /-- The program's pid. -/
+  pid : UInt32
+  /-- The pidfd of a program that is not the daemon's child, which says when it has ended and
+  reaches it alone, whatever process its pid names once its new parent has reaped it; `none` for
+  the daemon's child. -/
+  taken : Option Os.Shell.Pidfd := none
+
+/-- The session's program as the runtime reaches it. -/
+def Rt.program (rt : Rt M) : Program := { pid := rt.childPid, taken := rt.programFd }
+
+/-- Whether the program's pid is still its own, and so its process group's and its terminal
+session's id and no one else's: always, of the daemon's child, which stays unreaped until the
+session's other processes have ended, and of a program the daemon took over, while its pidfd says
+that its new parent has not reaped it (`Os.Shell.Pidfd.alive`). A pidfd that cannot say answers
+no. -/
+private def Program.unreaped (program : Program) : IO Bool := do
+  match program.taken with
+  | none =>
+    return true
+  | some pidfd =>
+    try
+      pidfd.alive
+    catch _ =>
+      return false
+
 /-- How the program ended, if it has: its exit code or signal, or `unknown` when it is no longer
-ours to wait for. It stays unreaped, so its zombie keeps its pid, which is its session's id,
-until `serve` has ended the session's other processes (`signalSession`). -/
-private def programEnd (pid : UInt32) : IO (Option Outcome) := do
-  match ← peekNohang pid with
+ours to wait for, as a program the daemon took over never is, whose pidfd says that it ended and
+nothing of how. The daemon's child stays unreaped, so its zombie keeps its pid, which is its
+session's id, until `serve` has ended the session's other processes (`signalSession`). -/
+private def programEnd (program : Program) : IO (Option Outcome) := do
+  if let some pidfd := program.taken then
+    return if ← pidfd.ended then some .unknown else none
+  match ← peekNohang program.pid with
   | .running =>
     return none
   | .exited code =>
@@ -553,77 +592,89 @@ private def within (ms step : Nat) (done : IO Bool) : IO Bool := do
       break
   done
 
-/-- Send one signal of `Session.ending`: to the program alone, or to the program's process group
-at once (`Os.Shell.signalGroup`) and to every other process of its terminal session
-(`signalSession`). A signal that cannot be sent is reported, and the stop goes on. -/
-private def deliver (pid : UInt32) (send : Linger.Session.Stop.Send) : IO Unit := do
+/-- Send one signal of `Session.ending`: to the program alone, through its pidfd when the daemon
+took it over, or to the program's process group at once (`Os.Shell.signalGroup`) and to every other
+process of its terminal session (`signalSession`), by the program's pid, only while that is still
+its own (`Program.unreaped`). A signal that cannot be sent is reported, and the stop goes on. -/
+private def deliver (program : Program) (send : Linger.Session.Stop.Send) : IO Unit := do
+  let pid := program.pid
   match send.target with
   | .program =>
     try
-      kill pid send.signal
+      match program.taken with
+      | some pidfd =>
+        discard <| pidfd.signal send.signal
+      | none =>
+        kill pid send.signal
     catch err =>
       report s!"linger: signalling the program failed: {err}"
   | .group =>
-    try
-      discard <| signalGroup pid send.signal
-    catch err =>
-      report s!"linger: signalling the program's process group failed: {err}"
-    try
-      discard <| signalSession pid send.signal
-    catch err =>
-      report s!"linger: signalling the program's terminal session failed: {err}"
+    if ← program.unreaped then
+      try
+        discard <| signalGroup pid send.signal
+      catch err =>
+        report s!"linger: signalling the program's process group failed: {err}"
+      try
+        discard <| signalSession pid send.signal
+      catch err =>
+        report s!"linger: signalling the program's terminal session failed: {err}"
 
 /-- End the program's process group and the rest of its terminal session, with each signal of
 `Session.ending` in turn, SIGHUP to them all and SIGKILL to whatever outlives the grace, until
-`programEnded` holds and no other process of the session runs. Run while the program is
-unreaped, so its pid is still its group's and its session's id and no one else's. A process that
-left the session with `setsid` is not reached. Each look at the session lists every process on
-the host, so it looks every 50 ms. -/
-private def endAll (pid : UInt32) (programEnded : IO Bool) : IO Unit := do
+`programEnded` holds and no other process of the session runs. Run while the daemon's child is
+unreaped, so its pid is still its group's and its session's id and no one else's. A program the
+daemon took over is reaped by its new parent once it ends, when its pid may become another
+process's, so its stop ends once it has ended: what of its group and terminal session outlives it
+is left running. A process that left the session with `setsid` is not reached. Each look at the
+session lists every process on the host, so it looks every 50 ms. -/
+private def endAll (program : Program) (programEnded : IO Bool) : IO Unit := do
   let gone : IO Bool := do
-    return (← programEnded) && (← signalSession pid 0) == 0
+    if program.taken.isSome then
+      programEnded
+    else
+      return (← programEnded) && (← signalSession program.pid 0) == 0
   for send in Linger.Session.process.ending do
     if ← gone then
       return
-    deliver pid send
+    deliver program send
     if ← within send.wait 50 gone then
       return
 
 /-- How the program ended, ending it first if it still runs, with the rest of its group and its
 terminal session (`endAll`), and `unknown` if it has not ended once the last wait is over. A stop
-that cannot even look whether the program ended is reported and answers `unknown`. The program
-stays unreaped (`programEnd`). -/
-private def stopChild (pid : UInt32) : IO Outcome := do
+that cannot even look whether the program ended is reported and answers `unknown`. The daemon's
+child stays unreaped (`programEnd`). -/
+private def stopChild (program : Program) : IO Outcome := do
   let ending ← IO.mkRef (none : Option Outcome)
   let ended : IO Bool := do
     if (← ending.get).isNone then
-      ending.set (← programEnd pid)
+      ending.set (← programEnd program)
     return (← ending.get).isSome
   try
-    endAll pid ended
+    endAll program ended
   catch err =>
     report s!"linger: stopping the program failed: {err}"
   return (← ending.get).getD .unknown
 
 /-- End every other process of the program's process group and terminal session once the
 program has ended (`endAll`). -/
-private def endSession (pid : UInt32) : IO Unit := endAll pid (pure true)
+private def endSession (program : Program) : IO Unit := endAll program (pure true)
 
 /-- How the program ended, once it and every other process of its group and its terminal session
 have ended, before anyone hears how the session ended or its end record says so: the program is
 ended first, with the rest (`stopChild`), unless a wait already said how it ended, and what of the
 group and the session outlives it is ended then, as it is after the program's own end
 (`endSession`). A stop that cannot end them is reported, and answers how the program ended as far
-as it saw. The program stays unreaped (`programEnd`). -/
+as it saw. The daemon's child stays unreaped (`programEnd`). -/
 private def stopProgram (rt : Rt M) : IO Outcome := do
   let outcome ←
     match rt.ending with
     | some outcome =>
       pure outcome
     | none =>
-      stopChild rt.childPid
+      stopChild rt.program
   try
-    endSession rt.childPid
+    endSession rt.program
   catch err =>
     report s!"linger: ending the session's processes failed: {err}"
   return outcome
@@ -824,7 +875,8 @@ however long that takes, unless the caller bounds the wait with `limitMs`, as a 
 the round by hand does. A connection is read only while its framer holds nothing, and each gives
 one release of its framer a round (`framing_exact`); while an upgrade waits for the framers, no
 connection is read and none is admitted (`upgradeAsked`). The program's end is asked after only
-when the signal pipe carried a byte, or every round without one, and a stop signal the pipe
+when the signal pipe carried a byte, or every round without one, or, of a program the daemon took
+over, which is not its child, when its pidfd polls readable, and a stop signal the pipe
 carried is the session's event, before the program's end when it came first, as the session's
 process reads the pipe and ends the round (`Session.process.stopOf`, `endOfRound`). The round that
 raises the session's ending reads each open connection once more, at most 64 KiB, without waiting,
@@ -863,12 +915,15 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- this round join the NEXT one (revs stays index-aligned)
   let polled := rt.conns
   let watchEnd := rt.ending.isNone && rt.signals.isSome
+  -- a program the daemon took over is not its child, whose end no signal tells: its pidfd does
+  let watchTaken := rt.ending.isNone && rt.programFd.isSome
   let mut fds : Array UInt32 :=
     #[rt.listenFd, if rt.ptyOpen then rt.ptyFd else closedFd,
-      if watchEnd then rt.signals.getD closedFd else closedFd, rt.notifyFd.getD closedFd]
+      if watchEnd then rt.signals.getD closedFd else closedFd, rt.notifyFd.getD closedFd,
+      if watchTaken then (rt.programFd.map (·.fd)).getD closedFd else closedFd]
   let mut evts : Array UInt32 :=
     #[(if accepting then POLLIN else 0),
-      POLLIN ||| (if Session.queue.owed rt.ptyIn != 0 then POLLOUT else 0), POLLIN, POLLIN]
+      POLLIN ||| (if Session.queue.owed rt.ptyIn != 0 then POLLOUT else 0), POLLIN, POLLIN, POLLIN]
   for c in polled do
     fds := fds.push c.fd
     evts :=
@@ -931,7 +986,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       catch err =>
         report s!"linger: reading the program's notifications failed: {err}"
   -- clients (the polled snapshot only)
-  let mut idx := 4
+  let mut idx := 5
   for c in polled do
     let r := revs[idx]!
     idx := idx + 1
@@ -979,17 +1034,20 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       events := events ++ released
   -- the program's end, whatever still holds its terminal, and the daemon's stop: the pipe
   -- carries them in the order they came, a 0 for a child's end and a stop signal's number. The
-  -- end is asked after when the pipe carried a byte, and every round with no pipe. The bytes
-  -- are read first, so a signal after this read wakes the next round.
+  -- end is asked after when the pipe carried a byte, and every round with no pipe, and of a
+  -- program the daemon took over when its pidfd polled readable. The bytes are read first, so a
+  -- signal after this read wakes the next round.
   let mut heard : List UInt8 := []
   let mut asked := !watchEnd
   if watchEnd && revs[2]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
     asked := true
     if let .ok (some bytes)← (read (rt.signals.getD closedFd) 65536).toBaseIO then
       heard := bytes.toList
+  if watchTaken && revs[4]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+    asked := true
   let mut ended : List Event := []
   if rt.ending.isNone && asked then
-    match ← programEnd rt.childPid with
+    match ← programEnd rt.program with
     | none =>
       if !rt.ptyOpen then
         rt := { rt with reapWaitMs := min 1000 (2 * rt.reapWaitMs) }
@@ -1283,7 +1341,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
     conns := conns ++ [{ fd := c.fd.toNat, owed := ← owedOf c, closeBy := c.closeBy }]
   let world : Linger.Session.Handoff.World :=
     { listenFd := rt.listenFd.toNat, ptyFd := rt.ptyFd.toNat, childPid := rt.childPid.toNat,
-      signals := (sigRead.toNat, sigWrite.toNat),
+      programFd := rt.programFd.map (·.fd.toNat), signals := (sigRead.toNat, sigWrite.toNat),
       locks := (rt.locks ++ rt.daemonLock.toList).map (·.toNat), conns,
       ptyIn := (Session.queue.pending rt.ptyIn).toList, login, asker }
   let path ← Paths.handoffPath id
@@ -1345,7 +1403,8 @@ to the program, and asks the name's end record to say what the daemon sees. Once
 exits it drains the connections; however the loop ends, it closes every connection still open,
 as the runtime's record of them says (`owned`), stops the program if it still runs, ends what of
 the program's process group and terminal session outlives it, writes the end record, waits for the
-saves, reaps the program, and closes the pty. The signal pipe stays open until the process exits:
+saves, reaps the program, unless it took the program over, whose new parent reaps it, and closes
+the pty. The signal pipe stays open until the process exits:
 its handlers write to it whenever a signal comes, as the system's stop may once the session has
 ended, and the number of a pipe it closed may be another descriptor's by then. First it logs what
 the host keeps from it (`Os.Shell.lacks`), once an image. -/
@@ -1390,7 +1449,9 @@ def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (R
     -- is its group's and its session's id, so ending their other processes reached no one else
     -- the session's last screen reaches the disk while the name is still this session's
     discard <| finishSaves rt
-    discard <| reapNohang rt.childPid
+    -- a program the daemon took over is its new parent's to reap
+    if rt.programFd.isNone then
+      discard <| reapNohang rt.childPid
     close rt.ptyFd
 
 /-- The request of the command that began this daemon, as `start` and `resume` do: the command
@@ -1507,9 +1568,9 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
       report
           s!"linger: session '{← Names.said id}': the handoff from the image this one replaced does not \
             load; ending the session, whose checkpoint stays"
-      let outcome ← stopChild pid
+      let outcome ← stopChild { pid }
       try
-        endSession pid
+        endSession { pid }
       catch err =>
         report s!"linger: ending the session's processes failed: {err}"
       try
@@ -1570,7 +1631,10 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
   -- that held none, to take
   let (locks, daemonLock) ← handedLocks id (w.locks.map UInt32.ofNat)
   let rt : Rt M :=
-    { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid, conns,
+    { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid,
+      programFd :=
+        w.programFd.map fun fd => { pid := UInt32.ofNat w.childPid, fd := UInt32.ofNat fd },
+      conns,
       ptyIn := (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
       owned := ← IO.mkRef (conns.map (·.fd)), signals := signals.map (·.1),
       signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
@@ -1589,6 +1653,76 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
     catch _ =>
       pure ()
     for fd in (← latest.get).locks do
+      close fd
+
+/-- What a daemon took of a session it takes over from one that hands nothing over
+(`Shell.Takeover`), each a descriptor of this process of an open file the replaced daemon held,
+which the replaced daemon's end leaves open. -/
+structure Taken where
+  /-- The socket that listens at the session's path. -/
+  listenFd : UInt32
+  /-- The master of the program's terminal. -/
+  ptyFd : UInt32
+  /-- The pidfd of the session's program, which is not this daemon's child. -/
+  program : Os.Shell.Pidfd
+  /-- The descriptors that hold the name's two locks. -/
+  locks : List UInt32
+
+/-- Serve, as `run` does, the session of the machine `M` a daemon took over from one that hands
+nothing over (`Shell.Takeover`): its program, which is not this daemon's child, on the terminal,
+at the socket and under the locks `taken` holds, the session booted from `vt0`, the replaced
+daemon's last checkpoint or a blank screen, with the record fields `fields` and the `info` fields
+`metadata` the replaced daemon's answer gave (`Machine.boot`), `login` when that answer said the
+program is the session's login shell. The terminal takes `vt0`'s size when it has another, which
+the program hears as SIGWINCH. A live session leaves no final screen, so one under its ID is an
+earlier session's, which goes. The daemon takes the daemon lock, as one does once it listens, binds
+no notification socket, which the program's environment names none of, and hears the program's
+end on its pidfd (`pollRound`). Once the session ends it closes what it took, as an upgraded image
+closes what it was handed (`adopt`). -/
+def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : Taken)
+    (vt0 : Terminal.Vt.Vt) (fields metadata : List (String × String)) (login : Bool)
+    (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit := do
+  let sockPath ← Paths.socketPath id
+  let daemonLock ← Paths.takeDaemonLock id
+  if daemonLock.isNone then
+    report (daemonLockLine (← Names.said id))
+  try
+    setNonblock taken.listenFd
+    try
+      record.restoreFinal none
+    catch err =>
+      report s!"linger: removing an earlier session's final screen failed: {err}"
+    let cols := UInt32.ofNat (Terminal.Vt.clampDim vt0.colCount)
+    let rows := UInt32.ofNat (Terminal.Vt.clampDim vt0.rowCount)
+    try
+      if (← winsizeGet taken.ptyFd) != (cols, rows) then
+        winsizeSet taken.ptyFd cols rows
+    catch err =>
+      report s!"linger: setting the terminal's size failed: {err}"
+    let signals ←
+      match ← signalPipe.toBaseIO with
+      | .ok fds =>
+        pure (some fds)
+      | .error err =>
+        report
+            s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
+              daemon at once: {err}"
+        pure none
+    let latest ←
+      IO.mkRef
+          ({ st := M.boot vt0 fields metadata, listenFd := taken.listenFd, ptyFd := taken.ptyFd,
+             childPid := taken.program.pid, programFd := some taken.program, owned := ← IO.mkRef [],
+             signals := signals.map (·.1), signalWrite := signals.map (·.2), locks := taken.locks,
+             daemonLock, saveCkpt, dropCkpt, saveRecord := record.save,
+             saveFinal := record.saveFinal } :
+            Rt M)
+    run id login record latest
+  finally
+    if let some fd := daemonLock then
+      close fd
+    close taken.listenFd
+    discard <| (IO.FS.removeFile sockPath).toBaseIO
+    for fd in taken.locks do
       close fd
 
 /-- The environment of the command that began this daemon, which that command handed it on

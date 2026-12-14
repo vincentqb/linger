@@ -1,0 +1,355 @@
+module
+
+public import Verify.Harness
+import Linger.App.CoreCode.Cli
+import Linger.App.CoreCode.Client
+import Linger.App.WorldCode.Api
+import Linger.Session.CoreCode.Build
+import Linger.Session.CoreCode.Wire
+import Linger.Session.WorldCode.Client
+import Linger.Session.Suites.Upgrade
+
+public section
+
+/-! # Takeover: a command takes a session over from a daemon that cannot hand it over
+
+A daemon of a linger from before handoffs, which `--ancient-daemon` stands in for, runs its program
+on a terminal of its own as its child and answers `info` with no wire level. A send to its session
+takes the session over (`Session.Takeover.order`): the daemon ends by SIGKILL, and a daemon of this
+binary serves its program, terminal, socket and locks, hands its session over to a newer build as
+every daemon of this one does, its program's pid kept, and ends it as it ends its own. A takeover
+that fails before it stops the daemon leaves it untouched; one that fails once it stopped it
+continues it, and a command whose words every older linger reads as this one does then runs the
+image that started that daemon in its own place, its words unchanged, and any other is refused. -/
+
+namespace Linger.Session.Suites.Takeover
+
+open Verify.Harness
+open Os.Shell
+
+/-- How long the fixture daemon lives at most: longer than any check of it takes. -/
+private def ancientMs : Nat := 12 * hangMs
+
+/-- A daemon of a linger from before handoffs, of the session at `socketPath`: it holds the
+session's locks, `socketLock` and `stateLock`, and in mode `unlocked` only the first; runs
+`/bin/sh` on a terminal of its own as its child, which answers each line it reads, `l`, with
+`got-l`; listens at `socketPath`; names its program's pid at `readyPath` once it listens; and
+answers each connection's `info` with that pid, or with 1 in mode `foreign`, and no wire level, as
+such a daemon did, reading its terminal all the while. It ends when its program ends, 0, and
+otherwise after `ancientMs`, 1; 2 when it cannot hold its locks. -/
+def ancientDaemon (socketPath readyPath socketLock stateLock mode : String) : IO UInt32 := do
+  if let some dir := (System.FilePath.mk stateLock).parent then
+    IO.FS.createDirAll dir
+  let locks ←
+    (if mode == "unlocked" then [socketLock] else [socketLock, stateLock]).mapM (flock 0o600)
+  unless locks.all (· ≥ 0) do
+    return 2
+  let (program, master) ←
+    spawnPty 80 24 "" "/bin/sh" #["-c", "while read l; do echo \"got-$l\"; done"] #[]
+  setNonblock master
+  let lfd ← unixListen socketPath
+  setNonblock lfd
+  IO.FS.writeFile s!"{readyPath}.part" (toString program)
+  IO.FS.rename s!"{readyPath}.part" readyPath
+  let named := if mode == "foreign" then 1 else program
+  let fields := s!"pid\t{named}\ncmd\t/bin/sh\nstart_dir\t/\ncreated\t0\n"
+  let mut conns : Array (UInt32 × Linger.Session.Wire.Decoder) := #[]
+  let mut draining := true
+  let deadline := (← monotonicMs) + ancientMs
+  while (← monotonicMs) < deadline do
+    if (← peekNohang program) != .running then
+      return 0
+    let watched := if draining then #[lfd, master] else #[lfd]
+    let fds := watched ++ conns.map (·.1)
+    let revs ← poll fds (fds.map fun _ => POLLIN) 100
+    -- a terminal whose program ended reads as its end of file, or fails, as on Linux
+    if draining && revs[1]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+      match ← (read master 65536).toBaseIO with
+      | .ok (some _) =>
+        pure ()
+      | _ =>
+        draining := false
+    let mut kept : Array (UInt32 × Linger.Session.Wire.Decoder) := #[]
+    for ((fd, dec), rev) in conns.toList.zip (revs.toList.drop watched.size) do
+      if rev &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
+        kept := kept.push (fd, dec)
+        continue
+      match ← (read fd 65536).toBaseIO with
+      | .ok (some bytes) =>
+        let (next, msgs) := dec.feed bytes.toList
+        for m in msgs do
+          if let .info := m then
+            -- a client that is done may close before the last write
+            try
+              Linger.Session.Shell.Client.sendMsg fd (.infoReply fields.toUTF8.toList)
+              Linger.Session.Shell.Client.sendMsg fd .done
+            catch _ =>
+              pure ()
+        kept := kept.push (fd, next)
+      | _ =>
+        close fd
+    -- a connection accepted now is polled from the next round on
+    if revs[0]! &&& POLLIN != 0 then
+      let fd ← accept lfd
+      if fd ≥ 0 then
+        kept := kept.push (fd.toUInt64.toUInt32, {})
+    conns := kept
+  return 1
+
+/-- What the image of the fixture daemon does when a command runs it in its own place with the
+words of a send (`Handover.runsImage`): print those words on one line, `fallbackLine`, and answer
+3, so that a check sees that the command ran it and gave it its words unchanged. -/
+def fallbackProbe (words : List String) : IO UInt32 := do
+  IO.println (fallbackLine ("send" :: words))
+  return 3
+where
+  /-- The line `fallbackProbe` prints of the words `argv`. -/
+  fallbackLine (argv : List String) : String := s!"fallback-probe {repr argv}"
+
+/-- A fixture daemon of a linger from before handoffs (`--ancient-daemon`), as `besideAncient`
+starts it. -/
+private structure Ancient where
+  /-- The fixture daemon's pid. -/
+  daemon : UInt32
+  /-- Its program's pid. -/
+  program : UInt32
+
+/-- Run `action` beside the fixture daemon of the session `name`, a linger's from before handoffs,
+in `mode` (`--ancient-daemon`), with it and a wait for its end under the hang guard, and then end
+it, its socket and its ready file gone. -/
+private def besideAncient {α : Type} (e : Env) (name mode : String)
+    (action : Ancient → IO (Option UInt32) → IO α) : IO α := do
+  let socketPath := s!"{e.dir}/{name}.sock"
+  let readyPath := s!"{e.dir}/{name}.ready"
+  let server ←
+    launch
+        (IO.Process.spawn
+          { cmd := (← IO.appPath).toString,
+            args :=
+              #["--ancient-daemon", socketPath, readyPath, s!"{e.dir}/{name}.lock",
+                s!"{e.dir}/.locks/{name}.lock", mode],
+            stdout := .null, stderr := .null })
+  try
+    let named : IO (Option Nat) := do
+      try
+        return (← IO.FS.readFile readyPath).trimAscii.toString.toNat?
+      catch _ =>
+        return none
+    unless ← await s!"{readyPath} to name a program" (return (← named).isSome) do
+      throw (IO.userError s!"the ancient daemon of {name} did not become ready")
+    let program := UInt32.ofNat ((← named).getD 0)
+    action { daemon := server.pid, program }
+        (awaitProcess server s!"the ancient daemon of {name} to end")
+  finally
+    reapOrKill server 0
+    for path in [socketPath, readyPath] do
+      try
+        IO.FS.removeFile path
+      catch _ =>
+        pure ()
+
+/-- The process that runs the daemon a command began to take the session `id` of the state
+directory `dir` over: the one whose command line names `__take-over` and a report of that session
+there. -/
+private def takerOf (dir id : String) : IO (Option UInt32) := do
+  let report := s!"{dir}/logs/{id}.takeover-"
+  for entry in ← System.FilePath.readDir "/proc" do
+    let some pid := entry.fileName.toNat? | continue
+    unless 0 < pid && pid ≤ 0x7FFFFFFF do
+      continue
+    let words ←
+      try
+        cmdlineOf (UInt32.ofNat pid)
+      catch _ =>
+        pure []
+    if words.contains "__take-over" && words.any (·.startsWith report) then
+      return some (UInt32.ofNat pid)
+  return none
+
+/-- Whether this system has pidfds: whether this process can open its own. -/
+private def pidfdsHere : IO Bool := do
+  match ← pidfdOpen (← getpid) with
+  | .ok own =>
+    own.close
+    return true
+  | .error _ =>
+    return false
+
+/-- Whether a daemon here may take a descriptor from a process that is not its descendant, as a
+takeover does: this system has `pidfd_getfd(2)`, which this process tries on itself, taking its
+own pidfd, and Yama's ptrace scope (`/proc/sys/kernel/yama/ptrace_scope`), where the kernel has
+Yama, is 0. -/
+private def takesHere : IO Bool := do
+  let .ok own ← pidfdOpen (← getpid) | return false
+  try
+    let .ok fd ← own.takeFd own.fd | return false
+    close fd
+    let scope ←
+      try
+        pure (← IO.FS.readFile "/proc/sys/kernel/yama/ptrace_scope").trimAscii.toString
+      catch _ =>
+        pure "0"
+    return scope == "0"
+  finally
+    own.close
+
+/-- The exit status of a command whose daemon it refused, as linger's client answers a send that
+reached none (`Linger.App.client.send`). -/
+private def refusedCode : UInt32 :=
+  Linger.App.cli.code (Linger.App.cli.answer (Linger.App.client.send (.cut 0 "")))
+
+/-- What a command says, as the command line renders it, that it refused the daemon of the session
+`name` that names no wire level (`Linger.App.client.refusal`). -/
+private def refusalLine (name : String) : String :=
+  Linger.App.cli.render { text := Linger.App.client.refusal name [] }
+
+/-- Whether the fixture daemon `ancient` and its program still run, neither stopped. -/
+private def untouched (ancient : Ancient) : IO Bool := do
+  return !(← hasEnded ancient.daemon) && !(← stopped ancient.daemon) &&
+      !(← hasEnded ancient.program)
+
+/-- A send to a session whose daemon a linger from before handoffs started takes the session over:
+the send answers once the daemon that took it over serves it, the replaced daemon ended by SIGKILL,
+and the session's program is the same process, which its record names and whose output its screen
+shows. That daemon hands its session over to a newer build as a daemon of this one does, in the same
+process, its program's pid kept, and a kill ends the program and the session. Where a daemon may not
+take a descriptor from a process that is not its descendant, or this system has no pidfd, the
+takeover fails, and the send runs the image that started the daemon in its place, or, with no
+pidfd, is refused, saying that the takeover is unsupported. -/
+private def takenChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
+  let name := "ancient"
+  besideAncient e name "taken" fun ancient ended => do
+      let sent ← e.cliTimeout #["send", name, "probe\n"] (ms := 7 * hangMs)
+      let (rc, out, err) := sent.getD (1, "", "hung")
+      let failed := has err (Linger.App.Api.takeoverFailed name "")
+      if takes then
+        let killed ← ended
+        let shown ← e.awaitCapture name "got-probe"
+        expect
+            (rc == 0 && !failed && killed == some (128 + 9) &&
+              (← e.info name "pid") == some (toString ancient.program) &&
+              (← e.info name "build") == some (toString Linger.Session.Build.number) &&
+              shown &&
+              !(← hasEnded ancient.program))
+            s!"a send to a session whose daemon a linger from before handoffs started takes the \
+            session over: the replaced daemon ends by SIGKILL, and a daemon of this build serves \
+            the same program, which its record names and whose output its screen shows \
+            (exit {rc}, the old daemon {killed}: {err.trimAscii})"
+      else
+        let cond :=
+          if pidfds then rc == 3 && has out (fallbackProbe.fallbackLine ["send", name, "probe\n"])
+          else
+            rc == refusedCode && has err (Linger.App.Api.takeoverUnsupported name "") &&
+              has err (refusalLine name)
+        expectMeasured false cond
+            s!"a send to a session whose daemon a linger from before handoffs started takes the \
+            session over (exit {rc}: {err.trimAscii})"
+      let newer := s!"{e.dir}/linger-999"
+      if takes then
+        let stamped ← Linger.Session.Suites.Upgrade.copyAsBuild e.bin newer 999
+        let taker ← takerOf e.dir name
+        let after ← Linger.Session.Suites.Upgrade.runAs e newer #["send", name, "after\n"]
+        let handed ←
+          await s!"{name}'s daemon to report build 999" do
+              return (← e.info name "build") == some "999"
+        let shown ← e.awaitCapture name "got-after"
+        let image ←
+          match taker with
+          | some pid =>
+            Linger.Session.Suites.Upgrade.imageOf pid
+          | none =>
+            pure none
+        expect
+            (stamped && after.any (·.1 == 0) && handed && shown &&
+              (← e.info name "pid") == some (toString ancient.program) &&
+              image == some (← IO.FS.realPath newer).toString)
+            s!"the daemon that took a session over hands it over to a newer build as a daemon of \
+            this one does, in the same process, its program's pid kept ({taker}, {image})"
+        let (killRc, _, _) ← e.cli #["kill", name]
+        let programGone ← await s!"the program of {name} to end" (hasEnded ancient.program)
+        let daemonGone ←
+          match taker with
+          | some pid =>
+            await s!"the daemon of {name} to end" (return !(← alive pid))
+          | none =>
+            pure false
+        expect (killRc == 0 && programGone && daemonGone)
+            s!"a kill ends the program a daemon took over and its session (exit {killRc})"
+      else
+        expectMeasured false true
+            "the daemon that took a session over hands it over to a newer build as a daemon of \
+            this one does, in the same process, its program's pid kept"
+        expectMeasured false true "a kill ends the program a daemon took over and its session"
+
+/-- A takeover that fails before it stops the daemon, as of a program that is not the daemon's
+child, leaves the daemon running and runs no image: the send is refused, saying why. -/
+private def foreignChecks (e : Env) (pidfds : Bool) : IO Unit := do
+  let name := "foreign"
+  besideAncient e name "foreign" fun ancient _ => do
+      let sent ← e.cliTimeout #["send", name, "foreign-probe"] (ms := 7 * hangMs)
+      let (rc, out, err) := sent.getD (1, "", "hung")
+      let why := Linger.App.Api.takeoverFailed name "its program 1 is not its child"
+      expectMeasured pidfds
+          (rc == refusedCode && has err (refusalLine name) && !has out "fallback-probe" &&
+            (← untouched ancient) &&
+            (!pidfds || has err why))
+          s!"a takeover that fails before it stops the daemon, at a program that is not the \
+          daemon's child, leaves the daemon running, and the send is refused, saying why and \
+          running no image (exit {rc}: {err.trimAscii})"
+
+/-- A takeover that fails once it stopped the daemon, as at a lock another process holds, or, where
+a daemon may not take a descriptor from a process that is not its descendant, at its terminal,
+continues it, and a send of words then runs the image that started the daemon in its place, its
+words unchanged; a send of standard input, which no older linger read so, is refused and runs
+none. -/
+private def unlockedChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
+  let name := "unlocked"
+  IO.FS.createDirAll s!"{e.dir}/.locks"
+  let lock ← flock 0o600 s!"{e.dir}/.locks/{name}.lock"
+  try
+    besideAncient e name "unlocked" fun ancient _ => do
+        let sent ← e.cliTimeout #["send", name, "fallback-probe"] (ms := 7 * hangMs)
+        let (rc, out, err) := sent.getD (1, "", "hung")
+        let ran := fallbackProbe.fallbackLine ["send", name, "fallback-probe"]
+        -- each after the stop
+        let why :=
+          if takes then s!"another process holds {e.dir}/.locks/{name}.lock"
+          else "its terminal's master cannot be taken"
+        -- with no pidfd there is no takeover, and the send is refused
+        let cond :=
+          if pidfds then
+            rc == 3 && has out ran && has err (Linger.App.Api.takeoverFailed name why) &&
+              has err (Linger.App.Api.runsImageSaid name)
+          else
+            rc == refusedCode && has err (Linger.App.Api.takeoverUnsupported name "") &&
+              !has out "fallback-probe"
+        expectMeasured pidfds (lock ≥ 0 && cond && (← untouched ancient))
+            s!"a takeover that fails once it stopped the daemon continues it, and a send of words \
+            then runs the image that started the daemon in its place, its words unchanged \
+            (exit {rc}: {err.trimAscii})"
+        let piped ← e.cliTimeout #["send", name, "-"] (ms := 7 * hangMs)
+        let (pipeRc, pipeOut, pipeErr) := piped.getD (1, "", "hung")
+        expect
+            (pipeRc == refusedCode && has pipeErr (refusalLine name) &&
+              !has pipeOut "fallback-probe" &&
+              (← untouched ancient))
+            s!"a send of standard input to a session whose daemon a linger from before handoffs \
+            started is refused, running no image, and leaves the daemon running \
+            (exit {pipeRc}: {pipeErr.trimAscii})"
+  finally
+    if lock ≥ 0 then
+      close lock.toUInt64.toUInt32
+
+/-- The takeover suite. -/
+def run : IO UInt32 :=
+  Env.suite "takeover" fun e => do
+    let pidfds ← pidfdsHere
+    let takes ← takesHere
+    try
+      takenChecks e pidfds takes
+      foreignChecks e pidfds
+      unlockedChecks e pidfds takes
+    finally
+      e.endSessions
+
+end Linger.Session.Suites.Takeover

@@ -145,8 +145,8 @@ def rClient (v : Nat) : R Peer := fun l => do
     none
 
 /-- The mediator's scanner: its kind, then what it holds. Kind 9, a passed string with only its
-held ESC, is what format 6 wrote; format 7 writes kind 11, which also says whether the string is
-an SOS and whether it owes a bell. -/
+held ESC, is what format 6 wrote; format 7 and later write kind 11, which also says whether the
+string is an SOS and whether it owes a bell. -/
 def wScan : Mediation.Scan → List UInt8
   | .ground => [0]
   | .esc => [1]
@@ -343,10 +343,12 @@ def wWorld (w : World) : List UInt8 :=
     wList wConn w.conns ++
     wBytes w.ptyIn ++
     wBool w.login ++
-    wNat w.asker
+    wNat w.asker ++
+    wOpt wNat w.programFd
 
-/-- Inverse of `wWorld`. -/
-def rWorld : R World := fun l => do
+/-- Inverse of `wWorld`, in a handoff of format `v`. A handoff of a format before 8 holds no
+program's pidfd: its program is its daemon's child. -/
+def rWorld (v : Nat) : R World := fun l => do
   let (listenFd, l) ← rNat l
   let (ptyFd, l) ← rNat l
   let (childPid, l) ← rNat l
@@ -356,7 +358,12 @@ def rWorld : R World := fun l => do
   let (ptyIn, l) ← rBytes l
   let (login, l) ← rBool l
   let (asker, l) ← rNat l
-  some ({ listenFd, ptyFd, childPid, signals, locks, conns, ptyIn, login, asker }, l)
+  let (programFd, l) ←
+    if v < 8 then
+      some (none, l)
+    else
+      rOpt rNat l
+  some ({ listenFd, ptyFd, childPid, programFd, signals, locks, conns, ptyIn, login, asker }, l)
 
 /-- The handoff of a session: the header of the format this version writes, the state, then what
 the daemon kept for it. -/
@@ -375,7 +382,7 @@ def stripHeader (l : List UInt8) : Option (Nat × List UInt8) :=
 def decode (l : List UInt8) : Option (State × World) := do
   let (v, l) ← stripHeader l
   let (s, l) ← rState v l
-  let (w, l) ← rWorld l
+  let (w, l) ← rWorld v l
   if l.isEmpty then
     some (s, w)
   else
@@ -419,10 +426,11 @@ state some boot's trace holds (`load_valid`), and every handoff a daemon writes 
 def load (l : List UInt8) : Option (State × World) := (decode l).filter fun r => valid r.1
 
 /-- The descriptors an upgrade's exec keeps open for the new image: the listening socket, the pty,
-both ends of the signal pipe, the locks and every connection, each one the handoff names
-(`upgrade_continues`). -/
+both ends of the signal pipe, the locks, every connection and the program's pidfd, if any, each
+one the handoff names (`upgrade_continues`). -/
 def kept (w : World) : List Nat :=
-  [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd)
+  [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd) ++
+    w.programFd.toList
 
 /-- The handoff a daemon writes of its session `s`, with what it kept for it (`w`), when the
 handoff loses nothing: the session unended, its terminal's parser quiet, since the terminal's

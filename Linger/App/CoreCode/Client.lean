@@ -20,7 +20,9 @@ headlines state it: how long `wait` and `kill` look at a held name and what each
 session and whether an attach that found no session begins a daemon (`Recovery`), the steps of a
 capture of a saved session, the phases it runs them in and what it shows (`Capture`), what a
 command does with the session's daemon before it speaks to it (`Handover.plan`), how it reaches the
-daemon (`Handover.Reach.of`) and what it says when it refuses one (`Handover.Refusal.says`), what
+daemon (`Handover.Reach.of`), what it says when it refuses one (`Handover.Refusal.says`) and
+whether it runs the image of a daemon it can neither hand over nor take over
+(`Handover.runsImage`), what
 `send` answers and says of what it heard (`Send`), and how long its commands wait for a daemon
 (`Patience`). -/
 
@@ -44,6 +46,7 @@ def client : Client.Policy Terminal.Vt.Vt where
   handover := Handover.plan
   reach := Handover.Reach.of
   refusal := Handover.Refusal.says
+  runsImage := Handover.runsImage
   send := Send.decide
   sendSays := Send.says
   summaryMs := Patience.summaryMs

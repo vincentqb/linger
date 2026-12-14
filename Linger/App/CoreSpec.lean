@@ -1412,13 +1412,16 @@ def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
 
 /-! ## What an upgrade carries over -/
 
-/-- **A command hands a daemon over exactly when it must speak the session's wire and may**, as
-`plan` decides it of a request's transition, the command's binary's build `b` and the daemon's
-`info` answer: it plans the handover exactly when the transition must speak this linger's wire to
-the daemon (`Api.Act.needsWire`), as an attach in either mode, a send and a rename must, and the
-daemon can hand its session to this binary and is of an older build, so that a listing, a capture,
-a detach, a resize, a wait and a kill never hand one over; and after such a transition of a daemon
-that can hand over, the daemon is of this build or a later one, or the command planned the
+/-- **A command hands a daemon over exactly when it must speak the session's wire and may, and
+takes the session over exactly when it must and the daemon speaks an older wire and cannot hand it
+over**, as `plan` decides it of a request's transition, the command's binary's build `b` and the
+daemon's `info` answer: it plans the handover exactly when the transition must speak this linger's
+wire to the daemon (`Api.Act.needsWire`), as an attach in either mode, a send and a rename must,
+and the daemon can hand its session to this binary and is of an older build, so that a listing, a
+capture, a detach, a resize, a wait and a kill never hand one over; it plans the takeover exactly
+when the transition must speak the wire and this linger reaches the daemon as `.older`
+(`Handover.Reach.of`), so that those never take one over either; and after such a transition of a
+daemon that can hand over, the daemon is of this build or a later one, or the command planned the
 handover and the daemon did not take it, which leaves its build as it was. -/
 @[expose, reducible]
 def Handover.Exact (plan : Api.Act → Nat → List (String × String) → Handover.Plan) : Prop :=
@@ -1427,6 +1430,7 @@ def Handover.Exact (plan : Api.Act → Nat → List (String × String) → Hando
         act.needsWire = true ∧
           (Handover.Daemon.ofInfo info).hands = true ∧
           (Handover.Daemon.ofInfo info).older b = true) ∧
+      (plan act b info = .takeOver ↔ act.needsWire = true ∧ Handover.Reach.of b info = .older) ∧
       (act.needsWire = true →
         (Handover.Daemon.ofInfo info).hands = true →
         (∃ n,
@@ -1445,8 +1449,9 @@ status it has seen, its connections, when it asks to be woken and its scanner), 
 process (`P`), which tells whether a binary takes a handoff, whether an upgrade proceeds, the
 descriptors an upgrade's exec keeps, and what a binary's probes print and how a daemon reads what
 they printed, linger's client (`K`), whose `handover` plans what a command does with a daemon
-before it speaks to it, whose `reach` tells how the command reaches the daemon and whose `refusal`
-what it says when it refuses one for its wire level, and how an exec treats the descriptors it
+before it speaks to it, whose `reach` tells how the command reaches the daemon, whose `refusal`
+what it says when it refuses one for its wire level and whose `runsImage` whether it runs the image
+of a daemon it can neither hand over nor take over, and how an exec treats the descriptors it
 keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing, the session
 unended, its terminal quiet and no input owed to its program; from a boot whose terminal a live
 session can hold, or from a handoff, the bytes it saves load back to the world it saved, and the
@@ -1454,12 +1459,14 @@ new image then asks for the effects the old one would ask for on every later tra
 shows after it what the old one would show; a binary takes a handoff exactly when its own load
 resumes a session from it; an upgrade proceeds exactly when the binary names the format this
 version writes and answers that it takes the handoff; the exec keeps every descriptor the handoff
-names; a command hands a daemon over exactly when it must speak the session's wire and may
+names; a command hands a daemon over exactly when it must speak the session's wire and may, and
+takes the session over exactly when it must and the daemon hands nothing over
 (`Handover.Exact`), tells how it reaches the daemon as `Handover.Reach.of` does, and says why it
-refuses one as `Handover.Refusal.says` does; and a binary prints the formats it reads and whether
-it takes a handoff as `Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a
-daemon reads what a binary printed as `Session.Upgrade.readFormats` and
-`Session.Upgrade.readTakes` do. -/
+refuses one as `Handover.Refusal.says` does; a binary prints the formats it reads and whether it
+takes a handoff as `Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a daemon
+reads what a binary printed as `Session.Upgrade.readFormats` and `Session.Upgrade.readTakes` do;
+a takeover runs its steps as `Session.Takeover.next` orders them; and a command runs the image of
+a daemon it can neither hand over nor take over as `Handover.runsImage` decides. -/
 @[expose, reducible]
 def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop) (quiet : V → Bool)
@@ -1506,7 +1513,9 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
     K.refusal = Handover.Refusal.says ∧
     P.formatsText = Session.Upgrade.formatsText ∧
     P.readFormats = Session.Upgrade.readFormats ∧
-    P.takesLine = Session.Upgrade.takesLine ∧ P.readTakes = Session.Upgrade.readTakes
+    P.takesLine = Session.Upgrade.takesLine ∧
+    P.readTakes = Session.Upgrade.readTakes ∧
+    P.takeover = Session.Takeover.next ∧ K.runsImage = Handover.runsImage
 
 /-! ## What each listing shows -/
 
