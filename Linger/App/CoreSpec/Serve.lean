@@ -1688,6 +1688,12 @@ def Frame.tail (f : Frame) : List (String × Value) :=
 @[expose]
 def Frame.json (f : Frame) : Value := .table (f.head ++ f.tail).toArray
 
+/-- **A frame written in params**: each of its members, as `Frame.json` writes them, is one of the
+params', by its key, whatever other members they hold. -/
+@[expose]
+def Frame.WrittenIn (f : Frame) (params : Value) : Prop :=
+  ∀ m ∈ f.head ++ f.tail, member? m.1 params = some m.2
+
 /-- **The params of `session/table/changed`**: the frame's members, the subscription it updates, by
 the id of the request that opened it, and, on its last update, how the table ended. -/
 @[expose]
@@ -2216,6 +2222,15 @@ def Peer.Control.json : Peer.Control → Value
   | .«ui/resize» cols rows =>
     .table #[("ui/resize", .table #[("cols", .integer cols), ("rows", .integer rows)])]
 
+/-- **What a call's object holds of a control**, as the controls' params see it, by name: of a
+member `ui/input`, its `bytes`, and of a member `ui/resize`, its `cols` and `rows`, and nothing of
+any other member, so that a call of a method no control has holds nothing of one. -/
+@[expose]
+def Peer.Control.view : Value → Value :=
+  Value.keepWith
+    [("ui/input", Value.keepWith [("bytes", id)]),
+      ("ui/resize", Value.keepWith [("cols", id), ("rows", id)])]
+
 /-- **How a request whose control `reader` does not read is refused**, by JSON-RPC's rule, as
 `serve` refuses a call it does not read (`RPC.call`): a method the reader sees nothing of is not
 found (-32601), and otherwise its params are invalid (-32602), saying why; none when the reader
@@ -2238,7 +2253,8 @@ read-only or not, is `start`, whose states read as `readOnly`, `version` and `en
 the pane's controls as `reader` reads them and whose transition is `step`: its first effect writes
 the hello, it asks `serve` for the session's table, read-only as asked, and it starts having
 written no frame, its table not ended; it stays read-only or not; it reads controls as `serve` reads
-its calls, by a lawful codec of `Peer.Control.json`; once its table ended, it does nothing more,
+its calls, by a lawful codec of `Peer.Control.json` that sees of a value what the controls' params
+see, by name (`Peer.Control.view`); once its table ended, it does nothing more,
 and its table ends with the table's last update, with an answer of the table's request that is no
 `done`, and with a refusal of it; each line of the pane's gets at most one answer; before the
 end, a line that is no JSON text gets JSON-RPC's parse error and one that is no request object its
@@ -2261,7 +2277,8 @@ def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effec
         readOnly (start name ro).1 = ro ∧
         version (start name ro).1 = 0 ∧ ended (start name ro).1 = false) ∧
     (∀ s ev, readOnly (step s ev).1 = readOnly s) ∧
-    @ExactJSON.LawfulValue Peer.Control ⟨Peer.Control.json⟩ reader ∧
+    (@ExactJSON.LawfulValue Peer.Control ⟨Peer.Control.json⟩ reader ∧
+      reader.view = Peer.Control.view) ∧
     (∀ s ev, ended s = true → (step s ev).2 = [] ∧ ended (step s ev).1 = true) ∧
     (∀ s f closed,
       ended

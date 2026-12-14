@@ -123,7 +123,7 @@ flat_has "$cli_code" "$tie" \
 # session's, of the screen its mirror follows, drawn anew only in the rows the mirror changed since
 # the last look, from the rows that look kept, from none at the first (`Table.look`), which is the
 # grid the one renderer draws whole (`Table.look_exact`), a saved one's, of its screen, and a
-# remote one's, the grid its host's frames give (`Serve.Remote.tableRelay`); `session/table`
+# remote one's, the grid its host's frames give (`Serve.remote.tableRelay`); `session/table`
 # follows its table so, conversing as an attach does and, once the session ended, waiting for its
 # mirror's last look and then parting with the screen the program left (`Watched.final`), so that
 # output that came with the ending is in the last frame and a table that ends as it opens still

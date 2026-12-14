@@ -1423,30 +1423,6 @@ def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wir
                 1024).copy.toUTF8.toList]
     else []
 
-/-! ## A remote table -/
-
-/-- **What linger takes of a line the host's `serve` wrote** for the table `id`, whose subscriber
-holds `grid`: an update of the table, `session/table/changed` naming it, is a frame, which it
-applies to the grid by serve-table 1's rule (`Table.Grid.apply`), giving the grid its subscriber
-then holds, and, when the update carries `closed`, the message that ends the attach as the host's
-table ended (`Remote.ending`); a frame serve-table 1 does not admit (`Table.Frame.read?`) ends it
-as a lost connection does; and any other line is relayed as an attach's (`Remote.relay`), the
-answer of the table's request, when it is no `done`, a refusal that says what the host said. -/
-def Remote.tableRelay (id : Id) (grid : Option Table.Grid) (message : ExactJSON.Value) :
-    Option Table.Grid × List Linger.Session.Wire.Msg :=
-  match member? "method" message, member? "params" message with
-  | some (.string "session/table/changed"), some params =>
-    if (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? = some id then
-      match Table.Frame.read? params with
-      | some frame =>
-        (some (Table.Grid.apply grid frame),
-          match member? "closed" params with
-          | some closed => [Remote.ending closed]
-          | none => [])
-      | none => (none, [.err "the host sent a frame serve-table 1 does not admit".toUTF8.toList])
-    else (none, [])
-  | _, _ => (none, Remote.relay id message)
-
 /-! ## A control forwarded to a host -/
 
 /-- The error object a host's response holds, as JSON-RPC writes one: its code, its message and,

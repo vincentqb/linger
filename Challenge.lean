@@ -1797,6 +1797,49 @@ theorem subscriptions_exact_rejects_doubled :
   sorry
 
 @[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_tableless :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.tableless App.Serve.remote) App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_fresh_grids :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.freshGrids App.Serve.remote) App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_uncapped_frames :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.uncappedFrames App.Serve.remote)
+        App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_quiet_frames :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.quietFrames App.Serve.remote) App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_any_table :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.anyTable App.Serve.remote) App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_endless_table :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.endlessTable App.Serve.remote) App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_table_only :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.tableOnly App.Serve.remote) App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_uncounted_log :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         (App.Serve.Screener.uncountedLog App.Serve.screen) App.Serve.remote App.Serve.peer := by
@@ -2496,6 +2539,19 @@ theorem subscriptions_exact_rejects_blind_to_many :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (Serve.Table.Peer.Machine.blindToMany App.Serve.peer) := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_strict_controls :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.strict App.Serve.peer) := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_blind_to_arrays :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote
+        (Serve.Table.Peer.Machine.blindToArrays App.Serve.peer) := by
   sorry
 
 @[kills subscriptions_exact]

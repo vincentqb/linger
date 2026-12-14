@@ -19,6 +19,7 @@ import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
 import Linger.App.CoreCode.RemoteClient
 import all Linger.App.Proofs.RemoteClient
+import all Linger.App.Proofs.RemoteTable
 import Linger.App.CoreCode.Screener
 import all Linger.App.Proofs.Screener
 import all Init.Data.String.Legacy
@@ -32,10 +33,11 @@ sessions table follow what they watch, and what a control's answer means; what e
 the sessions table (`TableKept`); the connection's first state, and the watches every event keeps,
 the effects it owns and their counts (`WatchesKept`, `EffectsNamed`, proved in
 Linger/App/Proofs/Frame.lean, and `EffectsCounted`, in Linger/App/Proofs/Count.lean); how a remote
-attach is relayed, how a table's projection is serve-table 1's peer and how a log keeps
-its last entries, as `Linger.App.Serve.SubscriptionsExact`. The headlines it took the place of are
-derived here of any parts that meet it, at every state a connection holds where they were stated of
-every ready state, and it is proved of linger's own. -/
+attach is relayed, how a table's projection is serve-table 1's peer, how a log keeps its last
+entries and how a remote table shows the frames its host sends (`Remote.Tables`, proved in
+Linger/App/Proofs/RemoteTable.lean), as `Linger.App.Serve.SubscriptionsExact`. The headlines it
+took the place of are derived here of any parts that meet it, at every state a connection holds
+where they were stated of every ready state, and it is proved of linger's own. -/
 
 public section
 
@@ -278,7 +280,8 @@ theorem subscriptions_exact_holds :
       Terminal.Render.textChar Terminal.Render.rowText impl json cli screen remote
       Terminal.Vt.Vt.colCount Terminal.Render.utf8s Terminal.Render.dropTrailingBlanks peer := by
   rw [SubscriptionsExact, cli_answer, cli_code, json_result, screen_render, screen_line,
-    screen_paint, screen_changes, screen_runs, screen_grid, screen_frames, remote_relay, remote_keys]
+    screen_paint, screen_changes, screen_runs, screen_grid, screen_frames, remote_relay, remote_keys,
+    remote_tableRelay]
   exact
     ⟨fun v row hv =>
       ⟨Screen.render_capture v hv, Screen.render_lines v, Line.of_text row, Line.of_spans row,
@@ -297,7 +300,7 @@ theorem subscriptions_exact_holds :
       table_kept,
       ⟨rfl, rfl, rfl, fun _ => rfl, fun evs ev =>
         ⟨(frame_reached evs ev).1, (frame_reached evs ev).2, count_reached evs ev⟩⟩,
-      Remote.relays, Table.Peer.projects, log_bounded, rfl⟩
+      Remote.relays, Table.Peer.projects, log_bounded, rfl, Remote.tables⟩
 
 /-! ## States a connection reaches, for the kills -/
 

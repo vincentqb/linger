@@ -238,8 +238,8 @@ def Remote.Rows (heard : List Value → UInt32 → Remote.Heard)
 /-- What linger does as the client of a remote host's `serve`: how it writes a remote call, reads
 what the host wrote and its command's exit status, finds and says what the host answered and
 makes the host's rows of the records it listed, how it relays the host's attach and writes the keys
-typed into it, on which hosts it opens no writable attach or table, and the lines it writes the
-host's `serve`. linger's is `Linger.App.Serve.remote`. -/
+typed into it, what it takes of the host's table, on which hosts it opens no writable attach or
+table, and the lines it writes the host's `serve`. linger's is `Linger.App.Serve.remote`. -/
 structure RemoteClient where
   /-- The method and params of the call that asks a host a request, of the session it names and
   the input it carries, or none when the request takes no remote call (`Remote.call`). -/
@@ -257,6 +257,10 @@ structure RemoteClient where
   /-- What linger relays to its attach client of a line a host's `serve` writes for an attach
   (`Remote.relay`). -/
   relay : Id → Value → List Session.Wire.Msg
+  /-- What linger takes of a line a host's `serve` writes for a table, whose subscriber holds a
+  grid: the grid the subscriber holds next, when the line gives one, and what linger relays to
+  its attach client (`Remote.tableRelay`). -/
+  tableRelay : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg
   /-- The params of the `session/input` linger writes of keys typed into an attach
   (`Remote.keys`). -/
   keys : Id → List UInt8 → Value
@@ -467,6 +471,63 @@ def Remote.Relays (relay : Id → Value → List Session.Wire.Msg) (keys : Id �
         (member? "closed" params).isSome → ∃ m ∈ relay id (Remote.output params), m.ends = true) ∧
     Carries id typed (keys id typed)
 
+/-- `the host sent a frame serve-table 1 does not admit`, in UTF-8: what ends a remote table whose
+host sent such a frame. -/
+@[expose]
+def Remote.unadmitted : List UInt8 :=
+  "the host sent a frame serve-table 1 does not admit".toUTF8.toList
+
+/-- **What ends a remote table as an update says**, of what linger relays of a line a host's
+`serve` writes for an attach, `relay`, and the update's params: of an update that carries
+`closed`, what `relay` relays of the update of the attach `id` that carries the same `closed` and
+no bytes, so that a table ends as an attach does; and nothing of one that carries none. -/
+@[expose]
+def Remote.tableEnd (relay : Id → Value → List Session.Wire.Msg) (id : Id) (params : Value) :
+    List Session.Wire.Msg :=
+  match member? "closed" params with
+  | some closed =>
+    relay id (Remote.output (.table #[("closed", closed), ("subscription", id.value)]))
+  | none => []
+
+/-- **A remote table shows exactly the frames its host's `serve` sends**, of what linger takes of a
+line a host's `serve` writes for the table `id`, `tableRelay`, whose subscriber holds `grid`, and
+what it relays of a line for an attach, `relay`: an update of the table, `session/table/changed`
+whose params name its subscription, holding a frame serve-table 1 admits (`Table.Admits`) written in
+them (`Table.Frame.WrittenIn`), gives the grid serve-table 1's rule makes of the frame and `grid`
+(`Table.Grid.apply`), which the subscriber then holds, and relays what ends the table as the update
+says (`Remote.tableEnd`); one whose params hold no frame serve-table 1 admits gives no grid and
+ends the table, with `Remote.unadmitted`; an update of another subscription gives nothing; and
+any other line gives no grid and is relayed as an attach's (`relay`), so that a refused answer of
+the table's request is a refusal that says what the host said. The four cases cover every line, so
+that of a given `relay` at most one `tableRelay` meets them at `id` (`Remote.Tables.unique`): they
+state what it takes of each line as an equation. -/
+@[expose]
+def Remote.Tables
+    (tableRelay : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg)
+    (relay : Id → Value → List Session.Wire.Msg) (id : Id) : Prop :=
+  (∀ grid message params (f : Table.Frame),
+      member? "method" message = some (.string "session/table/changed") →
+        member? "params" message = some params →
+        member? "subscription" params = some id.value →
+        Table.Admits f →
+        f.WrittenIn params →
+        tableRelay id grid message =
+          (some (Table.Grid.apply grid f), Remote.tableEnd relay id params)) ∧
+    (∀ grid message params,
+      member? "method" message = some (.string "session/table/changed") →
+        member? "params" message = some params →
+        member? "subscription" params = some id.value →
+        (∀ f : Table.Frame, Table.Admits f → ¬f.WrittenIn params) →
+        tableRelay id grid message = (none, [.err Remote.unadmitted])) ∧
+    (∀ grid message params,
+      member? "method" message = some (.string "session/table/changed") →
+        member? "params" message = some params →
+        member? "subscription" params ≠ some id.value → tableRelay id grid message = (none, [])) ∧
+    ∀ grid message,
+      member? "method" message ≠ some (.string "session/table/changed") ∨
+          member? "params" message = none →
+        tableRelay id grid message = (none, relay id message)
+
 /-! ## `serve`'s subscriptions are exact -/
 
 /-- **Subscriptions are exact**, of what `serve` shows of a terminal, `Sc` (`Screener`), whose
@@ -481,7 +542,8 @@ and `M.watching`, whose transition is `M.step` and whose results are what `serve
 an answer's code, `Sc.paint` frames a screen an attach shows, `W` decodes what a daemon sends as
 an attach client decodes it and `Sc.changes` gives a screen's updates; of the logs `Sc.push` keeps;
 of what linger, as a remote host's client, `R` (`RemoteClient`), relays of a host's attach
-(`R.relay`) and the params it writes for keys (`R.keys`); of a table's grids, which `Sc.grid` gives
+(`R.relay`), takes of a host's table (`R.tableRelay`) and the params it writes for keys (`R.keys`);
+of a table's grids, which `Sc.grid` gives
 of terminals whose columns `colCount` counts, of the runs `Sc.runs` draws of a row, where `utf8s`
 writes scalars in UTF-8 and `trim` drops trailing blanks, and of the frames `Sc.frames` gives; and
 of serve-table 1's peer, `P` (`Table.Peer.Machine`), whose start for a session's name is `P.start`,
@@ -519,9 +581,10 @@ controls the links of distinct watches it names await, each at most once and old
 (`EffectsCounted`). A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
 serve-table 1's peer
 (`Table.Peer.Projects`); a log keeps its last entries, at most its cap, and counts the ones
-before them that it dropped; and the params of the `session/input` linger writes of keys typed
+before them that it dropped; the params of the `session/input` linger writes of keys typed
 into a remote attach are the spec's (`Remote.keys`): the keys in base64, then the attach's
-subscription, and no other member. -/
+subscription, and no other member; and a remote table shows exactly the frames its host sends
+(`Remote.Tables`). -/
 @[expose]
 def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
     (screenText : V → List UInt8) (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row)
@@ -609,7 +672,7 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
         (entries.foldl (Sc.push cap) {}).dropped = entries.length - cap ∧
         (entries.foldl (Sc.push cap) {}).tail.length + (entries.foldl (Sc.push cap) {}).dropped =
           entries.length) ∧
-    R.keys = Remote.keys
+    R.keys = Remote.keys ∧ ∀ id, Remote.Tables R.tableRelay R.relay id
 
 end Linger.App.Serve
 

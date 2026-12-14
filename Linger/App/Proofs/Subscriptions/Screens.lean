@@ -10,6 +10,7 @@ import all Linger.App.CoreCode.RemoteClient
 import all Linger.App.CoreCode.Codec
 import all Linger.App.Proofs.Screener
 import all Linger.App.Proofs.RemoteClient
+import all Linger.App.Proofs.RemoteTable
 import all Linger.App.Proofs.Screen
 import all Linger.App.Proofs.Table
 import all Linger.App.Proofs.Hosts
@@ -25,11 +26,13 @@ import all Linger.Display.CoreCode.Listing
 
 The refutations behind the kills of `subscriptions_exact` whose wrong part is what `serve` shows of
 a terminal (`Screener`) or what linger relays of a host's attach and writes of the keys typed into
-it (`RemoteClient`), each of the wrong part wrapped around linger's own and at the input its kill
-gives: a line of a screen and a run or a frame of a table, at a fresh terminal of a cell or two, or
-one fed a sequence; an update of a screen's table and a table's frame, at the state a clean handshake
-reaches, of any screener (`SubscriptionsExact.changes_exact`, `SubscriptionsExact.follows_ready`);
-a log, of one entry and a cap of none; and a remote attach, of a stream of one update or of none. -/
+it and takes of a host's table (`RemoteClient`), each of the wrong part wrapped around linger's own
+and at the input its kill gives: a line of a screen and a run or a frame of a table, at a fresh
+terminal of a cell or two, or one fed a sequence; an update of a screen's table and a table's
+frame, at the state a clean handshake reaches, of any screener (`SubscriptionsExact.changes_exact`,
+`SubscriptionsExact.follows_ready`); a log, of one entry and a cap of none; a remote attach, of a
+stream of one update or of none; and a remote table, of an update of a blank frame or of one of
+1001 rows, or of a refused answer of its request (`Remote.tables`). -/
 
 namespace Linger.App.Serve
 
@@ -395,6 +398,177 @@ theorem Remote.keys_rejects_doubled : Remote.doubled ≠ Remote.keys := by
   intro h
   have same := congrFun (congrFun h (.integer 2)) [0]
   simp [Remote.doubled, Remote.keys, Keys.json] at same
+
+/-! ## A remote table -/
+
+/-- A blank frame of one cell, the first of its table, admitted. -/
+theorem Remote.blank : Table.Admits ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ := by
+  unfold Table.Admits
+  simp
+
+/-- The params of an update of the table 2 whose frame has 1001 rows hold no frame serve-table 1
+admits: each frame written in them has as many rows. -/
+theorem Remote.big_unadmitted :
+    ∀ f : Table.Frame,
+      Table.Admits f →
+        ¬f.WrittenIn (Table.update (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, ""⟩ none) := by
+  intro f admits written
+  have size :=
+    written ("size", .array #[.integer f.rows, .integer f.cols]) (by simp [Table.Frame.head])
+  rw [Table.update_writtenIn (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, ""⟩ none
+      ("size", .array #[.integer 1001, .integer 0]) (by simp [Table.Frame.head])] at size
+  simp at size
+  have := admits.1
+  omega
+
+/-- A remote client that takes nothing of a host's table gives no grid of its first frame. -/
+theorem Remote.tables_rejects_tableless :
+    ¬Remote.Tables (RemoteClient.tableless remote).tableRelay (RemoteClient.tableless remote).relay
+        (.integer 2) := by
+  intro h
+  have wrong :=
+    h.1 none _ _ _ (Table.update_method (.integer 2) _ none)
+      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
+      Remote.blank (Table.update_writtenIn (.integer 2) _ none)
+  simp [RemoteClient.tableless] at wrong
+
+/-- A remote client that applies each frame to no grid loses the row a grid of one cell holds,
+which a frame of the grid's size that carries no row keeps. -/
+theorem Remote.tables_rejects_freshGrids :
+    ¬Remote.Tables (RemoteClient.freshGrids remote).tableRelay
+        (RemoteClient.freshGrids remote).relay (.integer 2) := by
+  intro h
+  have wrong :=
+    h.1 (some ⟨1, 1, [[⟨⟨.own, .own, 0⟩, [⟨1, ['a']⟩]⟩]], ⟨0, 0, false⟩, ""⟩) _ _ _
+      (Table.update_method (.integer 2) _ none) (Table.update_params (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.blank
+      (Table.update_writtenIn (.integer 2) _ none)
+  have right :=
+    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_method (.integer 2) _ none)
+      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
+      Remote.blank (Table.update_writtenIn (.integer 2) _ none)
+  simp only [RemoteClient.freshGrids, remote_tableRelay, remote_relay, right] at wrong
+  simp [Table.Grid.apply, Table.Grid.base] at wrong
+
+/-- A remote client that reads a frame of more than 1000 rows as one of 1000 gives a grid of a frame
+of 1001 rows, which serve-table 1 does not admit. -/
+theorem Remote.tables_rejects_uncappedFrames :
+    ¬Remote.Tables (RemoteClient.uncappedFrames remote).tableRelay
+        (RemoteClient.uncappedFrames remote).relay (.integer 2) := by
+  intro h
+  have wrong :=
+    h.2.1 none _ _ (Table.update_method (.integer 2) _ none)
+      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
+      Remote.big_unadmitted
+  have capped :
+    Remote.withMember "params" (Remote.withMember "size" Remote.cappedSize)
+        (Serve.notification "session/table/changed"
+          (Table.update (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, ""⟩ none)) =
+      Serve.notification "session/table/changed"
+        (Table.update (.integer 2) ⟨1, 1000, 0, [], ⟨0, 0, false⟩, ""⟩ none) := by
+    decide
+  have right :=
+    (Remote.tables (.integer 2)).1 none _ _ ⟨1, 1000, 0, [], ⟨0, 0, false⟩, ""⟩
+      (Table.update_method (.integer 2) _ none) (Table.update_params (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none)
+      (by
+        unfold Table.Admits; simp)
+      (Table.update_writtenIn (.integer 2) _ none)
+  simp only [RemoteClient.uncappedFrames, remote_tableRelay, capped, right] at wrong
+  simp at wrong
+
+/-- A remote client that reads past a frame serve-table 1 does not admit relays nothing of a frame
+of 1001 rows, which ends the table. -/
+theorem Remote.tables_rejects_quietFrames :
+    ¬Remote.Tables (RemoteClient.quietFrames remote).tableRelay
+        (RemoteClient.quietFrames remote).relay (.integer 2) := by
+  intro h
+  have wrong :=
+    h.2.1 none _ _ (Table.update_method (.integer 2) _ none)
+      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
+      Remote.big_unadmitted
+  have right :=
+    (Remote.tables (.integer 2)).2.1 none _ _ (Table.update_method (.integer 2) _ none)
+      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
+      Remote.big_unadmitted
+  simp only [RemoteClient.quietFrames, remote_tableRelay, Table.update_method, ↓reduceIte,
+    right] at wrong
+  simp at wrong
+
+/-- A remote client that takes an update of any table for its own gives a grid of an update of the
+table 3 to the table 2. -/
+theorem Remote.tables_rejects_anyTable :
+    ¬Remote.Tables (RemoteClient.anyTable remote).tableRelay (RemoteClient.anyTable remote).relay
+        (.integer 2) := by
+  intro h
+  have wrong :=
+    h.2.2.1 none _ _ (Table.update_method (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none)
+      (Table.update_params (.integer 3) _ none)
+      (by
+        rw [Table.update_subscription]; decide)
+  have named :
+    Remote.withMember "params"
+        (Remote.withMember "subscription" fun _ => (ExactJSON.RPC.RequestId.integer 2).value)
+        (Serve.notification "session/table/changed"
+          (Table.update (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none)) =
+      Serve.notification "session/table/changed"
+        (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none) := by
+    decide
+  have right :=
+    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_method (.integer 2) _ none)
+      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
+      Remote.blank (Table.update_writtenIn (.integer 2) _ none)
+  simp only [RemoteClient.anyTable, remote_tableRelay, named, right] at wrong
+  simp at wrong
+
+/-- A remote client that takes no update for its table's last does not end the table at an update
+that carries `closed`. -/
+theorem Remote.tables_rejects_endlessTable :
+    ¬Remote.Tables (RemoteClient.endlessTable remote).tableRelay
+        (RemoteClient.endlessTable remote).relay (.integer 2) := by
+  intro h
+  have wrong :=
+    h.1 none _ _ _ (Table.update_method (.integer 2) _ (some ⟨{}, "done", 0⟩))
+      (Table.update_params (.integer 2) _ _) (Table.update_subscription (.integer 2) _ _)
+      Remote.blank (Table.update_writtenIn (.integer 2) _ _)
+  have unclosed :
+    Table.Peer.unclosed
+        (Serve.notification "session/table/changed"
+          (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ (some ⟨{}, "done", 0⟩))) =
+      Serve.notification "session/table/changed"
+        (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none) := by
+    decide
+  have right :=
+    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_method (.integer 2) _ none)
+      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
+      Remote.blank (Table.update_writtenIn (.integer 2) _ none)
+  simp only [RemoteClient.endlessTable, remote_tableRelay, remote_relay, unclosed, right,
+    Remote.tableEnd_relay, Table.update_closed] at wrong
+  simp at wrong
+
+/-- A remote client that relays nothing of a line that is no update of its table does not refuse
+the table when the host refuses its request. -/
+theorem Remote.tables_rejects_tableOnly :
+    ¬Remote.Tables (RemoteClient.tableOnly remote).tableRelay (RemoteClient.tableOnly remote).relay
+        (.integer 2) := by
+  intro h
+  have wrong :=
+    h.2.2.2 none
+      (ExactJSON.RPC.response (.integer 2)
+        (.ok (.table #[("answer", .string "refused"), ("code", .integer 5)])))
+      (.inl (by simp [ExactJSON.RPC.response, member?, List.lookup]))
+  have noMethod :
+    member? "method"
+        (ExactJSON.RPC.response (.integer 2)
+          (.ok (.table #[("answer", .string "refused"), ("code", .integer 5)]))) =
+      none := by
+    simp [ExactJSON.RPC.response, member?, List.lookup]
+  simp only [RemoteClient.tableOnly, remote_tableRelay, remote_relay, noMethod, reduceCtorEq,
+    ↓reduceIte] at wrong
+  have := congrArg (fun r => r.2.length) wrong
+  simp only [List.length_nil] at this
+  revert this
+  decide
 
 /-! ## A log -/
 

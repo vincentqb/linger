@@ -209,7 +209,7 @@ private def tell (lock : Std.Mutex Unit) (ours : UInt32) (messages : List Linger
 
 /-- Relay what the host's `serve` writes for the attach `id` to the client's connection, over
 `ours`, as frames, those `down` gives of each line (`Serve.Remote.relay`,
-`Serve.Remote.tableRelay`), keeping in `final` the host's answer of the attach, its request's and
+`Serve.remote.tableRelay`), keeping in `final` the host's answer of the attach, its request's and
 then the `closed` of its updates, `updates`, until the host's output ends; a stream that ends
 without ending the attach tells the client its connection was lost. For an attach or a table of
 `serve`, whose controls the step forwards to the host (`asks`), a response is the host's answer of
@@ -416,7 +416,7 @@ def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
 attach does with a daemon, its keys and its size relayed as the table's `session/input` and
 `session/resize` (`Serve.Remote.noted`), while each update of the host's table is applied to the
 grid its subscriber holds, which `grids` takes, before what ends the attach, as the update's
-`closed` says, is relayed (`Serve.Remote.tableRelay`), speaking for `serve`'s step as `asks` says;
+`closed` says, is relayed (`Serve.remote.tableRelay`), speaking for `serve`'s step as `asks` says;
 or, when the host did not shake hands or `serve` opens no table, writable unless `readOnly`, on it
 (`Serve.Remote.refusing`), what it told linger. -/
 def tableBridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
@@ -426,7 +426,7 @@ def tableBridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
   bridgeWith transport terminal client host [Linger.App.Serve.remote.tabling name readOnly]
       "session/table/changed"
       (fun message => do
-        let (grid, frames) := Serve.Remote.tableRelay (.integer 2) (← held.get) message
+        let (grid, frames) := Linger.App.Serve.remote.tableRelay (.integer 2) (← held.get) message
         if let some grid := grid then
           held.set (some grid)
           grids grid

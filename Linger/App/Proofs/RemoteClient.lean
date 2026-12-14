@@ -35,6 +35,10 @@ theorem remote_rows : remote.rows = Remote.rows := rfl
 @[simp]
 theorem remote_relay : remote.relay = Remote.relay := rfl
 
+/-- linger takes of a host's table what `Remote.tableRelay` takes. -/
+@[simp]
+theorem remote_tableRelay : remote.tableRelay = Remote.tableRelay := rfl
+
 /-- linger writes the keys typed into a remote attach as `Remote.keys` writes them. -/
 @[simp]
 theorem remote_keys : remote.keys = Remote.keys := rfl

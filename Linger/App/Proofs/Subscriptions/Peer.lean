@@ -165,8 +165,8 @@ theorem Peer.rejects_crossed :
         (Peer.Control.crossed Peer.Control.reader) Peer.step := by
   intro h
   have own :=
-    (h.2.2.1.fromValue_iff (.«ui/resize» 2 1) (Peer.Control.json (.«ui/resize» 2 1))).mpr
-      (h.2.2.1.view_toValue _)
+    (h.2.2.1.1.fromValue_iff (.«ui/resize» 2 1) (Peer.Control.json (.«ui/resize» 2 1))).mpr
+      (h.2.2.1.1.view_toValue _)
   have crossed :
     (Peer.Control.crossed Peer.Control.reader).fromValue? (Peer.Control.json (.«ui/resize» 2 1)) =
       .ok (.«ui/resize» 1 2) := by
@@ -189,7 +189,7 @@ theorem Peer.rejects_square :
     ¬Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
         (Peer.Control.square Peer.Control.reader) Peer.step := by
   intro h
-  have part := h.2.2.1.view_part (.table #[("ui/resize", .table #[("cols", .integer 3)])])
+  have part := h.2.2.1.1.view_part (.table #[("ui/resize", .table #[("cols", .integer 3)])])
   have squared :
     Peer.Control.squared (.table #[("ui/resize", .table #[("cols", .integer 3)])]) =
       Peer.Control.json (.«ui/resize» 3 3) := by
@@ -212,7 +212,7 @@ theorem Peer.rejects_blindToMany :
         (Peer.Control.blindToMany Peer.Control.reader) Peer.step := by
   intro h
   have maximal :=
-    h.2.2.1.view_max (.«ui/input» "a")
+    h.2.2.1.1.view_max (.«ui/input» "a")
       (.table
         #[("ui/input", .table #[("bytes", .string "a")]),
           ("ui/resize", .table #[("cols", .integer 1), ("rows", .integer 1)])])
@@ -221,6 +221,29 @@ theorem Peer.rejects_blindToMany :
   change (Peer.Control.json (.«ui/input» "a")).Part (.table #[]) at maximal
   have := Peer.part_size maximal
   simp at this
+
+/-- A reader that sees all of a value, an exact codec, is no projection: of a call of `ui/foo`, a
+method no control has, it sees the call, where the controls' params see nothing. -/
+theorem Peer.rejects_strict {σ : Type} {start : String → Bool → σ × List Peer.Effect}
+    {readOnly : σ → Bool} {version : σ → Nat} {ended : σ → Bool}
+    {step : σ → Peer.Event → σ × List Peer.Effect} :
+    ¬Peer.Projects start readOnly version ended (Peer.Control.strict Peer.Control.reader) step := by
+  intro h
+  have seen := congrFun h.2.2.1.2 (.table #[("ui/foo", .table #[])])
+  revert seen
+  decide
+
+/-- A reader that sees nothing of a call by position is no projection: of `ui/input` called with an
+array, it sees nothing, where the controls' params see the call's method. -/
+theorem Peer.rejects_blindToArrays {σ : Type} {start : String → Bool → σ × List Peer.Effect}
+    {readOnly : σ → Bool} {version : σ → Nat} {ended : σ → Bool}
+    {step : σ → Peer.Event → σ × List Peer.Effect} :
+    ¬Peer.Projects start readOnly version ended (Peer.Control.blindToArrays Peer.Control.reader)
+        step := by
+  intro h
+  have seen := congrFun h.2.2.1.2 (.table #[("ui/input", .array #[])])
+  revert seen
+  decide
 
 /-! ## A wrong ending -/
 

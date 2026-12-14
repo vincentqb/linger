@@ -3143,6 +3143,48 @@ def Peer.Control.blindToMany (reader : FromValue Peer.Control) : FromValue Peer.
     | .table members => if members.size ≤ 1 then reader.view (.table members) else .table #[]
     | w => reader.view w
 
+/-- A wrong part: a reader of controls that reads a value as the control `reader` reads it only when
+the value is that control's object (`Peer.Control.json`), and sees all of a value: an exact codec,
+which refuses a control's object with any other member and takes a call of a method no control has
+for one whose params are invalid. -/
+@[expose, instance_reducible]
+def Peer.Control.strict (reader : FromValue Peer.Control) : FromValue Peer.Control where
+  fromValue? w :=
+    match reader.fromValue? w with
+    | .ok a => if Peer.Control.json a = w then .ok a else .error "no control's object"
+    | .error e => .error e
+  view w := w
+
+/-- Whether a value is a call by position: an object of one member, which holds an array. -/
+@[expose]
+def Peer.Control.positional : Value → Bool
+  | .table ⟨[(_, .array _)]⟩ => true
+  | _ => false
+
+/-- A wrong part: a reader of controls that reads each value as `reader` does but sees nothing of a
+call by position (`Peer.Control.positional`), which it takes for a call of a method no control has,
+and of any other value what `reader` sees. -/
+@[expose, instance_reducible]
+def Peer.Control.blindToArrays (reader : FromValue Peer.Control) : FromValue Peer.Control where
+  fromValue? := reader.fromValue?
+  view w := if Peer.Control.positional w then .table #[] else reader.view w
+
+/-- A wrong part: a peer, of states read as `ended`, that refuses each request of the pane's whose
+control `reader` does not read with the error `serve` gives such a call (`Peer.refusal`), by its
+id, keeping its state and writing nothing once its table ended, and otherwise steps as `step`
+does: the peer of `step` with the reader `reader`. -/
+@[expose]
+def Peer.refusingBy {σ : Type} (reader : FromValue Peer.Control) (ended : σ → Bool)
+    (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) : Peer.Event → σ × List Peer.Effect
+  | .pane (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, method, params) =>
+      match Peer.refusal reader method params with
+      | some e => (s, if ended s then [] else [.write (ExactJSON.RPC.response id (.error e))])
+      | none => step s (.pane (.ok v))
+    | _ => step s (.pane (.ok v))
+  | ev => step s ev
+
 /-- A wrong part: a peer, of states read as `readOnly` and `ended`, that once its table ended starts
 over, doing nothing, in the state `start` gives for a session of no name, read-only as it was, and
 otherwise steps as `step` does. -/
@@ -3374,6 +3416,22 @@ def Peer.Machine.square (P : Peer.Machine) : Peer.Machine :=
 def Peer.Machine.blindToMany (P : Peer.Machine) : Peer.Machine :=
   { P with reader := Peer.Control.blindToMany P.reader }
 
+/-- A wrong peer: one whose reader of controls is an exact codec (`Peer.Control.strict`), and which
+refuses what that reader does not read (`Peer.refusingBy`). -/
+@[expose]
+def Peer.Machine.strict (P : Peer.Machine) : Peer.Machine :=
+  { P with
+    reader := Peer.Control.strict P.reader
+    step := Peer.refusingBy (Peer.Control.strict P.reader) P.ended P.step }
+
+/-- A wrong peer: one that sees nothing of a call by position (`Peer.Control.blindToArrays`), and
+which refuses what its reader does not read (`Peer.refusingBy`). -/
+@[expose]
+def Peer.Machine.blindToArrays (P : Peer.Machine) : Peer.Machine :=
+  { P with
+    reader := Peer.Control.blindToArrays P.reader
+    step := Peer.refusingBy (Peer.Control.blindToArrays P.reader) P.ended P.step }
+
 /-- A wrong peer: one that, once its table ended, starts over, doing nothing (`Peer.restarts`). -/
 @[expose]
 def Peer.Machine.restarts (P : Peer.Machine) : Peer.Machine :=
@@ -3436,6 +3494,79 @@ def Peer.Machine.wholeParams (P : Peer.Machine) : Peer.Machine :=
   { P with step := Peer.wholeParams P.step }
 
 end Table
+
+/-- A value with the member `key` of an object as `f` makes it, and any other value as it is. -/
+@[expose]
+def Remote.withMember (key : String) (f : Value → Value) : Value → Value
+  | .table members =>
+    .table (members.toList.map fun m => if m.1 = key then (m.1, f m.2) else m).toArray
+  | v => v
+
+/-- A frame's size as a wrong relay reads it: at most 1000 rows and at most 1000 columns. -/
+@[expose]
+def Remote.cappedSize : Value → Value
+  | .array #[.integer rows, .integer cols] =>
+    .array #[.integer (min rows 1000), .integer (min cols 1000)]
+  | v => v
+
+/-- A wrong remote client: one that takes nothing of any line a host's `serve` writes for a table,
+no grid and no message. -/
+@[expose]
+def RemoteClient.tableless (R : RemoteClient) : RemoteClient :=
+  { R with tableRelay := fun _ _ _ => (none, []) }
+
+/-- A wrong remote client: one that applies each frame of a host's table to no grid, as if its
+subscriber held none. -/
+@[expose]
+def RemoteClient.freshGrids (R : RemoteClient) : RemoteClient :=
+  { R with tableRelay := fun id _ message => R.tableRelay id none message }
+
+/-- A wrong remote client: one that reads a frame of more than 1000 rows or columns as one of 1000
+(`Remote.cappedSize`). -/
+@[expose]
+def RemoteClient.uncappedFrames (R : RemoteClient) : RemoteClient :=
+  { R with
+    tableRelay := fun id grid message =>
+      R.tableRelay id grid
+        (Remote.withMember "params" (Remote.withMember "size" Remote.cappedSize) message) }
+
+/-- A wrong remote client: one that reads past an update of a table that would end it with a
+refusal and give no grid, a frame serve-table 1 does not admit, relaying nothing of it. -/
+@[expose]
+def RemoteClient.quietFrames (R : RemoteClient) : RemoteClient :=
+  { R with
+    tableRelay := fun id grid message =>
+      if member? "method" message = some (.string "session/table/changed") then
+        match R.tableRelay id grid message with
+        | (none, [.err _]) => (none, [])
+        | taken => taken
+      else R.tableRelay id grid message }
+
+/-- A wrong remote client: one that takes an update of any table for one of its own, as if it
+named its subscription. -/
+@[expose]
+def RemoteClient.anyTable (R : RemoteClient) : RemoteClient :=
+  { R with
+    tableRelay := fun id grid message =>
+      R.tableRelay id grid
+        (Remote.withMember "params" (Remote.withMember "subscription" fun _ => id.value)
+          message) }
+
+/-- A wrong remote client: one that takes no update of a table for its last, reading each without
+its `closed` (`Table.Peer.unclosed`). -/
+@[expose]
+def RemoteClient.endlessTable (R : RemoteClient) : RemoteClient :=
+  { R with tableRelay := fun id grid message => R.tableRelay id grid (Table.Peer.unclosed message) }
+
+/-- A wrong remote client: one that relays nothing of a line of a host's table that is no update,
+such as the refused answer of the table's request. -/
+@[expose]
+def RemoteClient.tableOnly (R : RemoteClient) : RemoteClient :=
+  { R with
+    tableRelay := fun id grid message =>
+      if member? "method" message = some (.string "session/table/changed") then
+        R.tableRelay id grid message
+      else (none, []) }
 
 /-- A wrong screener: one with a second renderer of a terminal's screen, of the rows `rows` reads
 from it, which writes each cell's character as it is, keeping trailing blanks, and draws no pens

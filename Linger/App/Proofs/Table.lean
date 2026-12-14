@@ -2123,6 +2123,11 @@ theorem Peer.Control.reader_json (c : Peer.Control) :
   (Peer.Control.reader_lawful.fromValue_iff c c.json).mpr
     (Peer.Control.reader_lawful.view_toValue c)
 
+/-- **The peer sees of a value what the controls' params see of it**, by name: of `ui/input`, its
+`bytes`, of `ui/resize`, its `cols` and `rows`, and nothing of any other member. -/
+theorem Peer.Control.reader_view : Peer.Control.reader.view = Peer.Control.view :=
+  funext fun _ => rfl
+
 /-- How the peer refuses a control it does not read: as `serve` refuses a call it does not read. -/
 theorem Peer.refusal_reader (method : String) (params : Value) :
     Peer.refusal Peer.Control.reader method params =
@@ -2350,9 +2355,9 @@ theorem Peer.projects :
     Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
       Peer.Control.reader Peer.step := by
   refine
-    ⟨fun name ro => ⟨rfl, ?_, rfl, rfl, rfl⟩, Peer.step_readOnly, Peer.Control.reader_lawful,
-      Peer.ended_quiet, ?_, ?_, ?_, Peer.heard_writes, ?_, ?_, ?_, ?_, ?_, ?_, ?_, Peer.told_writes,
-      ?_⟩
+    ⟨fun name ro => ⟨rfl, ?_, rfl, rfl, rfl⟩, Peer.step_readOnly,
+      ⟨Peer.Control.reader_lawful, Peer.Control.reader_view⟩, Peer.ended_quiet, ?_, ?_, ?_,
+      Peer.heard_writes, ?_, ?_, ?_, ?_, ?_, ?_, ?_, Peer.told_writes, ?_⟩
   · simp [Peer.start, Peer.asks, Peer.handshake]
   · intro s f closed
     cases ended : Peer.State.ended s

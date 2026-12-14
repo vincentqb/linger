@@ -168,7 +168,7 @@ done
 # `Serve.remote`'s relay frames it, and the client's messages as `Serve.remote`'s up and leave write
 # them, to a host that is fenced or not as its welcome says (`Serve.Remote.fenced`); a table's
 # bridge asks for the host's table as `Serve.remote`'s tabling writes it, relays its frames as
-# `Serve.Remote.tableRelay` reads them, each grid handed to the table first, and the table's keys
+# `Serve.remote`'s tableRelay reads them, each grid handed to the table first, and the table's keys
 # and size as `Serve.remote`'s noted writes them; and a bridge of `serve`'s attach or table opens,
 # writable unless read-only, on no host whose `serve` answers a control `done` once it wrote it,
 # writing it nothing past the handshake (`Serve.Remote.refusing`), writes each key and size as the
@@ -199,7 +199,7 @@ for tie in \
   'return [{] asked with heard := Linger[.]App[.]Serve[.]remote[.]heard last 0, wrote := last [}]' \
   'return [{] heard := Linger[.]App[.]Serve[.]remote[.]heard answered status, errors := errorLines [(]← talk[.]errors[)], wrote := answered [}]' \
   'bridgeWith transport terminal client host [[][]] "session/output" [(]fun message => pure [(]Linger[.]App[.]Serve[.]remote[.]relay [(][.]integer 2[)] message[)][)] [(]Linger[.]App[.]Serve[.]remote[.]up [(][.]integer 2[)] name command[)] readOnly asks' \
-  'bridgeWith transport terminal client host [[]Linger[.]App[.]Serve[.]remote[.]tabling name readOnly[]] "session/table/changed" [(]fun message => do let [(]grid, frames[)] := Serve[.]Remote[.]tableRelay [(][.]integer 2[)] [(]← held[.]get[)] message if let some grid := grid then held[.]set [(]some grid[)] grids grid return frames[)] [(]Linger[.]App[.]Serve[.]remote[.]noted [(][.]integer 2[)][)] readOnly asks'; do
+  'bridgeWith transport terminal client host [[]Linger[.]App[.]Serve[.]remote[.]tabling name readOnly[]] "session/table/changed" [(]fun message => do let [(]grid, frames[)] := Linger[.]App[.]Serve[.]remote[.]tableRelay [(][.]integer 2[)] [(]← held[.]get[)] message if let some grid := grid then held[.]set [(]some grid[)] grids grid return frames[)] [(]Linger[.]App[.]Serve[.]remote[.]noted [(][.]integer 2[)][)] readOnly asks'; do
   flat_has "$remote_code" "$tie" \
     || fail "a remote command bypassed its host's serve, its call or its bridge: $tie"
 done
