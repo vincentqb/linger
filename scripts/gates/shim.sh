@@ -113,3 +113,12 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
 [ -z "$ip_imports" ] || {
   printf '%s\n' "$ip_imports" >&2
   fail "a module but a check of world claims imports Lean's IP sockets: linger listens on no IP port"; }
+# A process that cannot make its signal pipe is stopped by each stop signal, as the daemon's report
+# then says, and reads how its program ended (`signalPipe`): the shim gives the five signals the
+# pipe carries their default actions back before it unblocks them, whatever the process inherited
+# or set, since a job a shell starts with `&`, as a fresh daemon is, ignores SIGINT and SIGQUIT,
+# `ignoreSighup` ignores SIGHUP, and an ignored SIGCHLD has the kernel reap the program unread. The
+# smoke tests make the pipe fail in an image that ignores four of them, read a program's exit there
+# and end the image with SIGHUP.
+flat_has "$shim_code" 'static lean_obj_res signal_pipe_failed[(]lean_obj_res err[)] [{] struct sigaction dfl; memset[(]&dfl, 0, sizeof dfl[)]; dfl[.]sa_handler = SIG_DFL; sigemptyset[(]&dfl[.]sa_mask[)]; for [(]size_t i = 0; i < sizeof piped_signals / sizeof piped_signals[[]0[]]; i[+][+][)] sigaction[(]piped_signals[[]i[]], &dfl, NULL[)]; mask_piped[(]SIG_UNBLOCK[)]; return err; [}]' \
+  || fail "a process that cannot make its signal pipe keeps a signal it ignored: the shim gives the five their default actions before it unblocks them no longer"

@@ -3888,6 +3888,54 @@ theorem signals_standard_rejects_program_statuses :
 theorem signals_standard_rejects_signal_statuses :
     ¬App.Signals.Standard (App.Cli.signalStatuses App.cli) Session.process Os.env := by sorry
 
+@[kills signals_standard]
+theorem signals_standard_rejects_deaf :
+    ¬App.Signals.Standard App.cli (Process.deaf Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_nohup :
+    ¬App.Signals.Standard App.cli (Process.nohup Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_child_stops :
+    ¬App.Signals.Standard App.cli (Process.childStops Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_program_first :
+    ¬App.Signals.Standard App.cli (Process.programFirst Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_signal_first :
+    ¬App.Signals.Standard App.cli (Process.signalFirst Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_last_stop :
+    ¬App.Signals.Standard App.cli (Process.lastStop Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_stop_leads :
+    ¬App.Signals.Standard App.cli (Process.stopLeads Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_stop_trails :
+    ¬App.Signals.Standard App.cli (Process.stopTrails Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_drops_stop :
+    ¬App.Signals.Standard App.cli (Process.dropsStop Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_always_fences :
+    ¬App.Signals.Standard App.cli (Process.alwaysFences Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_end_fences_only :
+    ¬App.Signals.Standard App.cli (Process.endFencesOnly Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_tells_nothing :
+    ¬App.Signals.Standard App.cli (Process.tellsNothing Session.process) Os.env := by sorry
+
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
     App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize

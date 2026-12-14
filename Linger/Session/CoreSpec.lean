@@ -3026,13 +3026,42 @@ nothing else. -/
 def listensOf (dir id : String) : List Os.Listen.Endpoint :=
   [.unix (dir ++ "/" ++ id ++ ".sock") true, .unix (dir ++ "/" ++ id ++ ".notify") false]
 
+/-- The signals that stop a daemon as the system stops linger at logout or shutdown, by number,
+the same on Linux and macOS: SIGHUP, SIGINT, SIGQUIT and SIGTERM. -/
+@[expose]
+def stopSignals : List UInt8 := [1, 2, 3, 15]
+
+/-- What a daemon makes of the bytes its signal pipe carried in one poll round, in the order they
+came, each stop signal as its number and each child's end as 0: the first stop signal, if any, and
+whether it came before every child's end, so that it ends the session even when the program also
+ended in the round. -/
+@[expose]
+def stopOf (bytes : List UInt8) : Option (UInt8 × Bool) :=
+  (bytes.find? stopSignals.contains).map fun signal =>
+    (signal, !(bytes.takeWhile (!stopSignals.contains ·)).contains 0)
+
+/-- What a daemon does at the end of a poll round with what it heard there, of the stop its signal
+pipe's bytes came to (`stopOf`) and the events of its program's end in the round, its last output
+and how it ended (`ended`): whether it first reads each open connection once more, for the fences
+the session answers before it ends, which it does when the round ends the session, by a stop or by
+the program's end; and the events it then gives the session, the stop signal ahead of the
+program's end when it came first and behind it otherwise. -/
+@[expose]
+def endOfRound (stop : Option (UInt8 × Bool)) (ended : List Event) : Bool × List Event :=
+  (!ended.isEmpty || stop.isSome,
+    match stop with
+    | some (signal, true) => .signal signal :: ended
+    | some (signal, false) => ended ++ [.signal signal]
+    | none => ended)
+
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
-its ending sends and how long it drains its connections, how long its poll waits and how it
-decides its off-loop writes; what a start of a name comes to, how a request's ticket decides
-whether its program runs and what the command that asked answers; the program,
-variables, reset, metadata and record fields a start gives and the status of a program that could
-not start; the descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether
-an upgrade proceeds; and what a session's daemon listens on. -/
+its ending sends and how long it drains its connections, how long its poll waits, what it makes of
+the signals its signal pipe carried and what it does at the end of a poll round, and how it decides
+its off-loop writes; what a start of a name comes to, how a request's ticket decides whether its
+program runs and what the command that asked answers; the program, variables, reset, metadata and
+record fields a start gives and the status of a program that could not start; the descriptors an
+upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds; and what a
+session's daemon listens on. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -3043,6 +3072,15 @@ structure Process where
   /-- How long a daemon's poll waits, in milliseconds, from the time now and the deadlines the
   daemon holds, `-1` for an event however long that takes. -/
   pollTimeout : Nat → List Nat → Int32
+  /-- What a daemon makes of the bytes its signal pipe carried in one poll round, in the order they
+  came, each stop signal as its number and each child's end as 0: the stop signal that stops it,
+  if any, and whether it came before every child's end. -/
+  stopOf : List UInt8 → Option (UInt8 × Bool)
+  /-- What a daemon does at the end of a poll round, of the stop its signal pipe's bytes came to
+  and the events of its program's end in the round: whether it first reads each open connection
+  once more, for the fences the session answers before it ends, and the events it then gives the
+  session. -/
+  endOfRound : Option (UInt8 × Bool) → List Event → Bool × List Event
   /-- What a daemon does with a write of one kind it asks for off its loop: whether the write
   waits, or which write starts now. -/
   ask : {R W : Type} → Offloop R W → W → Offloop R W × Option W

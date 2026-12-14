@@ -1176,6 +1176,94 @@ headline that every signal means what its standard says rejects it. -/
 @[expose]
 def alike (P : Process) : Process := { P with failureStatus := fun _ => 1 }
 
+/-- A wrong process: its daemon takes no byte its signal pipe carried for a stop, so that SIGTERM,
+as `kill` and a shutdown send it, leaves it running. The headline that every signal means what its
+standard says rejects it. -/
+@[expose]
+def deaf (P : Process) : Process := { P with stopOf := fun _ => none }
+
+/-- A wrong process: its daemon reads its signal pipe's bytes as `P`'s does, but for SIGHUP's,
+which it ignores, as a program `nohup` started does, so that the hangup a logout sends leaves it
+running. The headline that every signal means what its standard says rejects it. -/
+@[expose]
+def nohup (P : Process) : Process :=
+  { P with stopOf := fun bytes => P.stopOf (bytes.filter (· != 1)) }
+
+/-- A wrong process: its daemon takes a child's end, the 0 its signal pipe carries for SIGCHLD,
+for SIGTERM, so that a program's own end leaves its session saved to resume, as the system's stop
+does. The headline that every signal means what its standard says rejects it. -/
+@[expose]
+def childStops (P : Process) : Process :=
+  { P with stopOf := fun bytes => P.stopOf (bytes.map fun b => if b = 0 then 15 else b) }
+
+/-- A wrong process: its daemon takes each stop signal for one that came after every child's end
+of its round, so that a session whose program ended in the round the system stopped the daemon
+in, as a shutdown stops both, ends as its program did and is not saved to resume. The headline
+that every signal means what its standard says rejects it. -/
+@[expose]
+def programFirst (P : Process) : Process :=
+  { P with stopOf := fun bytes => (P.stopOf bytes).map fun stop => (stop.1, false) }
+
+/-- A wrong process: its daemon takes each stop signal for one that came before every child's end
+of its round, so that a program that had ended by itself when the stop came leaves its session
+saved to resume. The headline that every signal means what its standard says rejects it. -/
+@[expose]
+def signalFirst (P : Process) : Process :=
+  { P with stopOf := fun bytes => (P.stopOf bytes).map fun stop => (stop.1, true) }
+
+/-- A wrong process: its daemon takes the last stop signal its round heard where `P`'s takes the
+first, so that a session SIGTERM stopped, then SIGHUP reached in the same round, is told as SIGHUP
+stopped it. The headline that every signal means what its standard says rejects it. -/
+@[expose]
+def lastStop (P : Process) : Process :=
+  { P with
+    stopOf := fun bytes =>
+      (P.stopOf bytes).map fun stop =>
+        ((bytes.filter stopSignals.contains).getLast?.getD stop.1, stop.2) }
+
+/-- A wrong process: its daemon gives the session a round's stop signal ahead of the program's end
+even when the program ended first, so that a program that had ended by itself when the stop came
+leaves its session saved to resume. The headline that every signal means what its standard says
+rejects it. -/
+@[expose]
+def stopLeads (P : Process) : Process :=
+  { P with endOfRound := fun stop ended => P.endOfRound (stop.map fun s => (s.1, true)) ended }
+
+/-- A wrong process: its daemon gives the session a round's stop signal behind the program's end
+even when the stop came first, so that a session whose program the stop ended, as a shutdown stops
+both, ends as its program did and is not saved to resume. The headline that every signal means
+what its standard says rejects it. -/
+@[expose]
+def stopTrails (P : Process) : Process :=
+  { P with endOfRound := fun stop ended => P.endOfRound (stop.map fun s => (s.1, false)) ended }
+
+/-- A wrong process: its daemon reads each open connection's fences for a round's stop signal but
+never gives the session the signal, so that SIGTERM, as `kill` and a shutdown send it, leaves it
+running. The headline that every signal means what its standard says rejects it. -/
+@[expose]
+def dropsStop (P : Process) : Process :=
+  { P with endOfRound := fun stop ended => ((P.endOfRound stop ended).1, ended) }
+
+/-- A wrong process: its daemon reads each open connection once more, for the fences the session
+answers before it ends, at the end of every round, one that ends nothing too. The headline that
+every signal means what its standard says rejects it. -/
+@[expose]
+def alwaysFences (P : Process) : Process :=
+  { P with endOfRound := fun stop ended => (true, (P.endOfRound stop ended).2) }
+
+/-- A wrong process: its daemon reads each open connection once more for its fences only when its
+program ended in the round, so that the fences a client sent before a stop signal ended the session
+go unanswered. The headline that every signal means what its standard says rejects it. -/
+@[expose]
+def endFencesOnly (P : Process) : Process :=
+  { P with endOfRound := fun stop ended => (!ended.isEmpty, (P.endOfRound stop ended).2) }
+
+/-- A wrong process: its daemon ends no round, reading no fence and giving the session neither a
+stop signal nor its program's end, so that a session outlives its program and every stop. The
+headline that every signal means what its standard says rejects it. -/
+@[expose]
+def tellsNothing (P : Process) : Process := { P with endOfRound := fun _ _ => (false, []) }
+
 end Process
 
 namespace Machine

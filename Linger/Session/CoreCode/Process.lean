@@ -10,14 +10,15 @@ public section
 
 What the headlines state of a session's daemon apart from its state machine
 (`Linger.Session.Process`): the signals its ending sends, how long it drains its connections, how
-long its poll waits and how it decides its off-loop writes (`Linger.Session`); what a start of a
-name comes to, how a request's ticket and a save of its session decide whether its program runs
-and what the command that asked answers, and the program, variables, reset,
-metadata, record fields and failure status a start gives (`Start`); the descriptors an upgrade's
-exec keeps, whether a binary takes a handoff and whether an upgrade proceeds (`Handoff.kept`,
-`Upgrade`); what a session's daemon listens on (`listens`); and how long a daemon waits for its
-name's locks and for an upgrade's probes, and a command for a daemon's reply (`claimWaitMs`,
-`probeMs`, `replyMs`). -/
+long its poll waits, what it makes of the signals its signal pipe carried (`stopOf`), what it does
+at the end of a poll round (`endOfRound`) and how it decides its off-loop writes
+(`Linger.Session`); what a start of a name comes to, how a request's ticket and a save of its
+session decide whether its program runs and what the command that asked answers, and the program,
+variables, reset, metadata, record fields and failure status a start gives (`Start`); the
+descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
+proceeds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on (`listens`); and how long
+a daemon waits for its name's locks and for an upgrade's probes, and a command for a daemon's reply
+(`claimWaitMs`, `probeMs`, `replyMs`). -/
 
 namespace Linger.Session
 
@@ -31,6 +32,8 @@ def process : Process where
   ending := ending
   drainTimeoutMs := drainTimeoutMs
   pollTimeout := pollTimeout
+  stopOf := stopOf
+  endOfRound := endOfRound
   ask := Offloop.ask
   done := Offloop.done
   result := Start.result

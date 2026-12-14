@@ -1351,22 +1351,27 @@ def testDeepCwd : IO Unit := do
   check "getcwdOf reports a usable directory or nothing" usable
 
 /-- The signal pipe carries each signal it catches as one byte: 0 for a child's end, and a stop
-signal's own number, which then ends nothing. It installs this process's handlers for good, so it
-runs last. -/
+signal's own number, which then ends nothing: 1 for SIGHUP, 2 for SIGINT, 3 for SIGQUIT and 15 for
+SIGTERM. It installs this process's handlers for good, so it runs last. -/
 def testSignalPipe : IO Unit := do
   let (fd, _) ← signalPipe
   let child ← IO.Process.spawn { cmd := "true" }
   discard <| child.wait
-  kill (← getpid) 15
+  for sig in [1, 2, 3, 15] do
+    kill (← getpid) sig
+  let carried : List UInt8 := [0, 1, 2, 3, 15]
   let deadline := (← monotonicMs) + hangMs
   let mut heard : List UInt8 := []
-  while !(heard.contains 0 && heard.contains 15) && (← monotonicMs) < deadline do
+  while !(carried.all heard.contains) && (← monotonicMs) < deadline do
     let revs ← poll #[fd] #[POLLIN] 200
     if revs[0]! &&& POLLIN != 0 then
       if let some bytes← read fd 65536 then
         heard := heard ++ bytes.toList
   check "the signal pipe carries a child's end as 0 and SIGTERM as 15, which ends nothing"
-      (heard.contains 0 && heard.count 15 == 1 && heard.all (fun b => b == 0 || b == 15))
+      (heard.contains 0 && heard.count 15 == 1 && heard.all carried.contains)
+  check "the signal pipe carries SIGHUP as 1, which ends nothing" (heard.count 1 == 1)
+  check "the signal pipe carries SIGINT as 2, which ends nothing" (heard.count 2 == 1)
+  check "the signal pipe carries SIGQUIT as 3, which ends nothing" (heard.count 3 == 1)
 
 /-- The first image of a probe of the signal pipe's failures: this program again, run with `args`,
 as an upgrade's image is, by `execImage`, which blocks the stop signals for the exec. -/
@@ -1473,6 +1478,72 @@ def testPipeFails : IO Unit :=
     check "a signal pipe that cannot be made unblocks the stop signals, so a SIGTERM ends the image"
         (said == "failed" && status == 143)
 
+/-- The signals this process ignores, as Linux's `/proc` shows them, or nothing without it. -/
+def ignoredNow : IO (Option Nat) := do
+  if ← procfs then
+    return statusMask (← IO.FS.readFile "/proc/self/status") "SigIgn"
+  return none
+
+/-- What a reap of a child gave, as one word. -/
+def reapedWord : Reaped → String
+  | .running => "running"
+  | .unreapable => "unreapable"
+  | .exited code => s!"exited:{code}"
+  | .signaled signal => s!"signaled:{signal}"
+
+/-- The image `execProbe` became for `testPipeFailsIgnored`, from a shell that ignored SIGHUP,
+SIGINT, SIGQUIT and SIGCHLD and set a limit of descriptors: write to `out` whether making a signal
+pipe failed with every descriptor open, the signals this process ignored before and after, as
+`/proc` shows them, `-` where it does not, and what a reap of a program it then starts, which exits
+7, gives, and wait out the hang bound. -/
+def pipeFailedIgnoredProbe (out : String) : IO UInt32 := do
+  let before ← ignoredNow
+  let failed ← pipeFailsFull
+  let after ← ignoredNow
+  let reaped ← reapEnding "exit 7"
+  let shown (mask : Option Nat) := (mask.map toString).getD "-"
+  IO.FS.writeFile out
+      s!"{if failed then "failed" else "made"} {shown before} {shown after} {reapedWord reaped}"
+  let deadline := (← monotonicMs) + hangMs
+  while ← nap deadline 100 do
+    pure ()
+  return 0
+
+/-- A signal pipe that cannot be made gives the five signals it carries their default actions,
+which a process may have set aside, as a job a shell starts with `&` ignores SIGINT and SIGQUIT,
+`ignoreSighup` ignores SIGHUP and a process may inherit SIGCHLD ignored: here the shell that starts
+the probe ignores those four, as its image then does, so a program the image starts leaves its exit
+status, 7, for a reap to read, which an ignored SIGCHLD reaps unread, a SIGHUP ends the image at
+once, 128 + 1, and, where `/proc` shows it, the image ignored the four before the failure and none
+of the five after. -/
+def testPipeFailsIgnored : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let out := (dir / "made").toString
+    let probe ←
+      IO.Process.spawn
+          { cmd := "/bin/sh",
+            args :=
+              #["-c",
+                "trap '' HUP INT QUIT CHLD && ulimit -n 64 && " ++
+                  "exec \"$0\" --exec-probe --pipe-failed-ignored \"$1\"",
+                (← IO.appPath).toString, out],
+            stdin := .null, stdout := .null, stderr := .null }
+    let said ← probeSaid out
+    kill probe.pid 1
+    let status ← reap probe.pid
+    if status == -1 then
+      kill probe.pid 9
+      discard <| reap probe.pid
+    let words := said.splitOn " "
+    check "a signal pipe that cannot be made leaves a program's status to reap, and SIGHUP ends it"
+        (words.head? == some "failed" && words[3]? == some "exited:7" && status == 129)
+    if ← procfs then
+      let ignored := ((words.drop 1).take 2).map String.toNat?
+      check "a signal pipe that cannot be made leaves none of its signals ignored, of four ignored"
+          (match ignored with
+          | [some before, some after] => before &&& 0x10007 == 0x10007 && after &&& 0x14007 == 0
+          | _ => false)
+
 /-- An exec that fails returns: the process carries on as it was, and a descriptor it was asked to
 keep, which it unmarked for the exec, closes on exec again, so a program the process starts next
 does not inherit it. -/
@@ -1551,6 +1622,8 @@ public def main (args : List String) : IO UInt32 := do
     return ← adoptFailedProbe out sent
   if let ["--pipe-failed", out] := args then
     return ← pipeFailedProbe out
+  if let ["--pipe-failed-ignored", out] := args then
+    return ← pipeFailedIgnoredProbe out
   if let ["--detached-path-child", logPath] := args then
     return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
       else 0
@@ -1593,6 +1666,7 @@ public def main (args : List String) : IO UInt32 := do
   testExecFails
   testAdoptHolds
   testPipeFails
+  testPipeFailsIgnored
   testSignalPipe
   let n ← failed.get
   IO.println (if n == 0 then "ALL PASS" else s!"{n} FAILURES")

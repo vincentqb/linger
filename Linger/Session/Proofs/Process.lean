@@ -24,6 +24,14 @@ theorem process_drainTimeoutMs : process.drainTimeoutMs = drainTimeoutMs := rfl
 @[simp]
 theorem process_pollTimeout : process.pollTimeout = pollTimeout := rfl
 
+/-- linger's session process reads its signal pipe's bytes as `stopOf` does. -/
+@[simp]
+theorem process_stopOf : process.stopOf = stopOf := rfl
+
+/-- linger's session process ends a poll round as `endOfRound` does. -/
+@[simp]
+theorem process_endOfRound : process.endOfRound = endOfRound := rfl
+
 /-- linger's session process decides a write asked for off its loop as `Offloop.ask` does. -/
 @[simp]
 theorem process_ask {R W : Type} (o : Offloop R W) (w : W) : process.ask o w = Offloop.ask o w :=
@@ -107,5 +115,22 @@ theorem process_probeMs : process.probeMs = probeMs := rfl
 /-- linger's session process waits `replyMs` in silence for a daemon's reply. -/
 @[simp]
 theorem process_replyMs : process.replyMs = replyMs := rfl
+
+/-- A daemon's signal pipe stops it only when it carried one of `stopSignals`. -/
+theorem stopOf_none (bytes : List UInt8) : stopOf bytes = none ↔ ∀ b ∈ bytes, b ∉ stopSignals := by
+  simp [stopOf, List.find?_eq_none]
+
+/-- The first stop signal the pipe carried stops the daemon, and ends the session before a child's
+end that came after it… -/
+theorem stopOf_first (signal : UInt8) (rest : List UInt8) (stop : signal ∈ stopSignals) :
+    stopOf (signal :: rest) = some (signal, true) := by
+  simp only [stopSignals, List.mem_cons, List.not_mem_nil, or_false] at stop
+  rcases stop with rfl | rfl | rfl | rfl <;> rfl
+
+/-- …but after one that came before it. -/
+theorem stopOf_after (signal : UInt8) (rest : List UInt8) (stop : signal ∈ stopSignals) :
+    stopOf (0 :: signal :: rest) = some (signal, false) := by
+  simp only [stopSignals, List.mem_cons, List.not_mem_nil, or_false] at stop
+  rcases stop with rfl | rfl | rfl | rfl <;> rfl
 
 end Linger.Session

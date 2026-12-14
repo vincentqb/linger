@@ -49,18 +49,6 @@ milliseconds it then waits for them to end. SIGHUP first, as a terminal that han
 program can save its work, then SIGKILL to whatever outlives the grace. -/
 def ending : List Stop.Send := [⟨.group, 1, Stop.grace⟩, ⟨.group, 9, Stop.grace⟩]
 
-/-- The signals that stop a daemon as the system stops linger at logout or shutdown, by number,
-the same on Linux and macOS: SIGHUP, SIGINT, SIGQUIT and SIGTERM. -/
-def stopSignals : List UInt8 := [1, 2, 3, 15]
-
-/-- What a daemon makes of the bytes its signal pipe carried in one poll round, in the order they
-came, each stop signal as its number and each child's end as 0: the first stop signal, if any, and
-whether it came before every child's end, so that it ends the session even when the program also
-ended in the round. -/
-def stopOf (bytes : List UInt8) : Option (UInt8 × Bool) :=
-  (bytes.find? stopSignals.contains).map fun signal =>
-    (signal, !(bytes.takeWhile (!stopSignals.contains ·)).contains 0)
-
 /-- How long a daemon lets a connection finish the bytes it owes once it closes it, and every
 connection once the session has ended: the hang bound, for both, past which it takes a client that
 reads nothing as hung, since a loaded host slows a client's reads and never changes them. -/

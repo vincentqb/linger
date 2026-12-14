@@ -143,23 +143,6 @@ theorem told_mem {e : Ending} {m : Msg} (h : m ∈ e.told) :
     exact .inr (.inr ⟨_, rfl⟩)
   | dismissed => simp [Ending.told] at h
 
-/-- A daemon's signal pipe stops it only when it carried one of `stopSignals`. -/
-theorem stopOf_none (bytes : List UInt8) : stopOf bytes = none ↔ ∀ b ∈ bytes, b ∉ stopSignals := by
-  simp [stopOf, List.find?_eq_none]
-
-/-- The first stop signal the pipe carried stops the daemon, and ends the session before a child's
-end that came after it… -/
-theorem stopOf_first (signal : UInt8) (rest : List UInt8) (stop : signal ∈ stopSignals) :
-    stopOf (signal :: rest) = some (signal, true) := by
-  simp only [stopSignals, List.mem_cons, List.not_mem_nil, or_false] at stop
-  rcases stop with rfl | rfl | rfl | rfl <;> rfl
-
-/-- …but after one that came before it. -/
-theorem stopOf_after (signal : UInt8) (rest : List UInt8) (stop : signal ∈ stopSignals) :
-    stopOf (0 :: signal :: rest) = some (signal, false) := by
-  simp only [stopSignals, List.mem_cons, List.not_mem_nil, or_false] at stop
-  rcases stop with rfl | rfl | rfl | rfl <;> rfl
-
 /-- Wrong-direction messages are no request, and are dropped. -/
 theorem onMsg_wrong_direction (s : State) (c : Peer) (bs : List UInt8) :
     onMsg s c (.output bs) = (s, []) ∧

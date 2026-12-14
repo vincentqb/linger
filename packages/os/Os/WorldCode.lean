@@ -673,8 +673,10 @@ byte per signal, in the order they came, while it has room: 0 for a child's end,
 number; read it all before the next wait. Call it, or `adoptSignalPipe`, once per process, before
 starting the program: it installs the process's handlers for those five signals, so the four stop
 signals no longer end the process, and unblocks them. Both ends close on exec. When it fails, it
-unblocks them all the same, so a process left without handlers takes their default actions, a stop
-signal ending it. -/
+gives the five signals their default actions, which the process may have set aside, as a job a
+shell starts with `&` ignores SIGINT and SIGQUIT, `ignoreSighup` ignores SIGHUP and a process may
+inherit SIGCHLD ignored, which has its children reaped unread, and unblocks them all the same, so a
+process left without handlers is ended by any stop signal and reads how its program ended. -/
 def signalPipe : IO (UInt32 × UInt32) := do
   let packed ← Boundary.signalPipe 0xFFFFFFFF 0xFFFFFFFF
   return (packed.toUInt32, (packed >>> 32).toUInt32)

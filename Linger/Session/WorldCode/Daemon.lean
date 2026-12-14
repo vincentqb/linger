@@ -825,12 +825,13 @@ the round by hand does. A connection is read only while its framer holds nothing
 one release of its framer a round (`framing_exact`); while an upgrade waits for the framers, no
 connection is read and none is admitted (`upgradeAsked`). The program's end is asked after only
 when the signal pipe carried a byte, or every round without one, and a stop signal the pipe
-carried is the session's event, before the program's end when it came first
-(`Session.stopOf`). The round that raises the session's ending reads each open connection once
-more, at most 64 KiB, without waiting, since its socket is nonblocking, and gives the session,
-ahead of the ending's events, the fences its framer then holds ahead of any other message, which
-the session answers before it ends (`framing_exact`): a client that keeps writing gets one read
-more, and a fence behind input or any other request the session did not step goes unanswered. -/
+carried is the session's event, before the program's end when it came first, as the session's
+process reads the pipe and ends the round (`Session.process.stopOf`, `endOfRound`). The round that
+raises the session's ending reads each open connection once more, at most 64 KiB, without waiting,
+since its socket is nonblocking, and gives the session, ahead of the ending's events, the fences
+its framer then holds ahead of any other message, which the session answers before it ends
+(`framing_exact`): a client that keeps writing gets one read more, and a fence behind input or any
+other request the session did not step goes unanswered. -/
 def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Event) := do
   let now ← monotonicMs
   let rt ← expireConns rt now
@@ -1013,8 +1014,9 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- the ending answers each open connection's fences first: those its framer holds ahead of any
   -- other message once it took one more read, which does not wait, of what its socket holds; and a
   -- stop that came before every child's end ends the session even if the program ended too
-  let stop := Linger.Session.stopOf heard
-  if !ended.isEmpty || stop.isSome then
+  let stop := Linger.Session.process.stopOf heard
+  let (fenced, told) := Linger.Session.process.endOfRound stop ended
+  if fenced then
     for c in rt.conns do
       if !c.closing then
         let received ←
@@ -1026,13 +1028,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
           Session.framer.fences c.framer c.fd.toNat [(received.getD ByteArray.empty).toList]
         rt := rt.setConn { c with framer }
         events := events ++ fences
-  match stop with
-  | some (signal, true) =>
-    events := events ++ .signal signal :: ended
-  | some (signal, false) =>
-    events := events ++ ended ++ [.signal signal]
-  | none =>
-    events := events ++ ended
+  events := events ++ told
   return (rt, events)
 
 /-- Stop admitting work and drain accepted bytes, with a finite grace period.

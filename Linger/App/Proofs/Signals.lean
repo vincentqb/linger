@@ -6,14 +6,15 @@ import all Linger.Os.CoreCode.Answer
 import all Linger.Os.CoreCode.Env
 import all Linger.Os.Proofs.Answer
 import all Linger.Os.Proofs.Env
-import Linger.Session.CoreCode.Process
+import Linger.Session.Proofs.Process
 import all Linger.Session.CoreCode.Start
 
-/-! # Standard signals: what every exit status and variable means
+/-! # Standard signals: what every exit status, variable and stop signal means
 
-`signals_standard` states each exit status and each environment variable linger reads as its
-standard means it, once, as `Linger.App.Signals.Standard`. The headlines it took the place of are
-derived here of any parts that meet it, and it is proved of linger's own. -/
+`signals_standard` states each exit status and each environment variable linger reads, and each
+signal a daemon hears, as its standard means it, once, as `Linger.App.Signals.Standard`. The
+headlines it took the place of are derived here of any parts that meet it, and it is proved of
+linger's own. -/
 
 public section
 
@@ -100,9 +101,49 @@ the answer a status read back gives exits with that status, as `Os.Answer.code_o
 linger's own. -/
 theorem Standard.code_ofCode (h : Standard C P E) (status : UInt32) :
     C.code (C.ofCode status) = status := by
-  obtain ⟨codes, -, -, -, -, -, -, ofCode⟩ := h
+  obtain ⟨codes, -, -, -, -, -, -, ofCode, -⟩ := h
   rw [codes, ofCode]
   exact Os.Answer.standard_ofCode status
+
+/-- Of any parts that meet the standard, a daemon reads the bytes its signal pipe carried in a
+poll round as the spec does (`Session.stopOf`): SIGHUP, SIGINT, SIGQUIT and SIGTERM stop it, a
+child's end does not, and the first stop signal the round heard is the one that stops it, before
+the program's end when it came first. -/
+theorem Standard.stopOf_eq (h : Standard C P E) : P.stopOf = Session.stopOf := h.2.2.2.2.2.2.2.2.1
+
+/-- Of any parts that meet the standard, a daemon ends a poll round as the spec does
+(`Session.endOfRound`): when the round ends the session, it reads each open connection once more
+for the fences the session answers before it ends, and it gives the session the stop signal ahead
+of the program's end when it came first and behind it otherwise. -/
+theorem Standard.endOfRound_eq (h : Standard C P E) : P.endOfRound = Session.endOfRound :=
+  h.2.2.2.2.2.2.2.2.2
+
+/-- **A stop signal that came first ends the session ahead of the program's end**: of any parts
+that meet the standard, a round whose signal pipe carried a stop signal first reads each open
+connection's fences and gives the session that signal ahead of the events of the program's end. -/
+theorem Standard.round_first (h : Standard C P E) (signal : UInt8) (rest : List UInt8)
+    (stop : signal ∈ Session.stopSignals) (ended : List Session.Event) :
+    P.endOfRound (P.stopOf (signal :: rest)) ended = (true, .signal signal :: ended) := by
+  rw [h.stopOf_eq, h.endOfRound_eq, Session.stopOf_first signal rest stop]
+  simp [Session.endOfRound]
+
+/-- **…and behind it when a child's end came first**: of any parts that meet the standard, a round
+whose signal pipe carried a child's end, then a stop signal, reads each open connection's fences
+and gives the session the events of the program's end ahead of that signal. -/
+theorem Standard.round_after (h : Standard C P E) (signal : UInt8) (rest : List UInt8)
+    (stop : signal ∈ Session.stopSignals) (ended : List Session.Event) :
+    P.endOfRound (P.stopOf (0 :: signal :: rest)) ended = (true, ended ++ [.signal signal]) := by
+  rw [h.stopOf_eq, h.endOfRound_eq, Session.stopOf_after signal rest stop]
+  simp [Session.endOfRound]
+
+/-- **A round without a stop signal gives the session its program's end alone**: of any parts that
+meet the standard, a round whose signal pipe carried no stop signal gives the session the events of
+the program's end, and reads each open connection's fences only when the program ended. -/
+theorem Standard.round_none (h : Standard C P E) (bytes : List UInt8)
+    (quiet : ∀ b ∈ bytes, b ∉ Session.stopSignals) (ended : List Session.Event) :
+    P.endOfRound (P.stopOf bytes) ended = (!ended.isEmpty, ended) := by
+  rw [h.stopOf_eq, h.endOfRound_eq, (Session.stopOf_none bytes).mpr quiet]
+  simp [Session.endOfRound]
 
 end Linger.App.Signals
 
@@ -112,7 +153,7 @@ namespace Linger.App.Signals
 
 /-- linger's exit statuses and environment policy are the standard's. -/
 theorem standard_holds : Standard cli Session.process Os.env := by
-  refine ⟨?_, ?_, ?_, ?_, rfl, ?_, ?_, rfl⟩
+  refine ⟨?_, ?_, ?_, ?_, rfl, ?_, ?_, rfl, rfl, rfl⟩
   · rw [cli_code]
     funext answer
     cases answer <;> rfl

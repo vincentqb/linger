@@ -278,7 +278,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environment`, the three of what a
 # detached start leaves its program and the one of what `takeHanded` makes of nothing handed do
 # not run
-if [ -d /proc/self ]; then shim_want=120; else shim_want=115; fi
+if [ -d /proc/self ]; then shim_want=125; else shim_want=119; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 

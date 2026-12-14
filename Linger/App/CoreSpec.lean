@@ -1221,9 +1221,16 @@ each answer's code on the command line `C` (`Os.Answer.standard`), the status of
 could not start in the session's process `P` (`startStatus`), and in the environment policy `E`,
 NO_COLOR and TERM (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY
 (`Os.Env.detachPolicy`), and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a
-resume runs (`Os.Env.resumeOf`); and a status read back on `C`, when it is all linger has, gives
+resume runs (`Os.Env.resumeOf`); a status read back on `C`, when it is all linger has, gives
 linger's own answer whose standard status it is, and otherwise the program's
-(`Os.Answer.ofCode`). -/
+(`Os.Answer.ofCode`); and each signal a daemon's signal pipe carried in a poll round means what
+its standard says, as `P` reads the round's bytes: SIGHUP, SIGINT, SIGQUIT and SIGTERM, which the
+system stops linger with at logout or shutdown, stop the daemon, a child's end does not, and the
+first stop signal the round heard is the one that stops it, before the program's end when it came
+first (`Session.stopOf`); and `P` ends the round as the spec does: when the round ends the session,
+by a stop or by the program's end, the daemon reads each open connection once more for the fences
+the session answers before it ends, and it gives the session the stop signal ahead of the
+program's end when it came first and behind it otherwise (`Session.endOfRound`). -/
 @[expose, reducible]
 def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
@@ -1231,7 +1238,9 @@ def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
     E.withColor = Os.Env.colorOf ∧
     E.shellOf = Os.Env.shellPolicy ∧
     E.detachEnabled = Os.Env.detachPolicy ∧
-    E.remotesFile = Os.Env.remotesOf ∧ E.resumeDir = Os.Env.resumeOf ∧ C.ofCode = Os.Answer.ofCode
+    E.remotesFile = Os.Env.remotesOf ∧
+    E.resumeDir = Os.Env.resumeOf ∧
+    C.ofCode = Os.Answer.ofCode ∧ P.stopOf = Session.stopOf ∧ P.endOfRound = Session.endOfRound
 
 end Linger.App.Signals
 
