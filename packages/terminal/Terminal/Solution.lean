@@ -6,6 +6,7 @@ public import Terminal.CoreCode.Mediation
 public import Terminal.CoreCode.Title
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Wrong
+public import Terminal.CoreSpec.Controls
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
@@ -29,6 +30,8 @@ import all Terminal.Proofs.Marked
 import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Sent
 import all Terminal.Proofs.Repeat
+import all Terminal.Proofs.Controls
+import all Terminal.Proofs.Decode
 
 /-! The VT toolkit's headline theorems, proved of the toolkit: `lake comparator` checks that
 these are exactly the statements of `Challenge.lean`. -/
@@ -938,6 +941,582 @@ theorem late_marker_keeps_rejects_remarked :
       (h (Vt.Vt.init 1 1) [0x3E, 0x31, 0x3F] 0x68 (by decide +kernel)
         ⟨by decide, [0x3E, 0x31], 0x3F, [], rfl, by simp, by decide, by decide⟩
         ⟨by decide, by decide⟩)
+  exact absurd same (by decide +kernel)
+
+theorem feed_cancels (v : Vt.Vt) (pre : List UInt8) (k : UInt8) (between : v.atBoundary = true)
+    (unfinished : Vt.Unfinished pre) (escaped : pre.head? = some 0x1B)
+    (cancels : k = 0x18 ∨ k = 0x1A) : v.feed (pre ++ [k]) = v.feed [k] :=
+  Vt.Controls.feed_cancels v pre k between unfinished escaped cancels
+
+theorem feed_cancels_rejects_csi_kept :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (k : UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          pre.head? = some 0x1B →
+          (k = 0x18 ∨ k = 0x1A) →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0x18] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [k]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x18] [0x1B, 0x5B] Vt.Vt.feed v [k] := by
+  intro h
+  -- `ESC [` and CAN: CAN ends the control sequence, which a terminal that kept it would still be
+  -- in
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 2 1) [0x1B, 0x5B] 0x18 (by decide +kernel) (Or.inr (Or.inl ⟨[], rfl, by simp⟩))
+        rfl (Or.inl rfl))
+  exact absurd same (by decide +kernel)
+
+theorem feed_cancels_rejects_osc_kept :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (k : UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          pre.head? = some 0x1B →
+          (k = 0x18 ∨ k = 0x1A) →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x1A] [0x1B, 0x5D] Vt.Vt.feed v (pre ++ [k]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x1A] [0x1B, 0x5D] Vt.Vt.feed v [k] := by
+  intro h
+  -- `ESC ]` and SUB: SUB ends the OSC, which a terminal that kept it would still be in
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 2 1) [0x1B, 0x5D] 0x1A (by decide +kernel)
+        (Or.inr (Or.inr (Or.inl ⟨[], [], rfl, by simp, Or.inl rfl⟩))) rfl (Or.inr rfl))
+  exact absurd same (by decide +kernel)
+
+theorem feed_cancels_rejects_printed :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (k : UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          pre.head? = some 0x1B →
+          (k = 0x18 ∨ k = 0x1A) →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x18] [0x5B, 0x31] Vt.Vt.feed v (pre ++ [k]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x18] [0x5B, 0x31] Vt.Vt.feed v [k] := by
+  intro h
+  -- `ESC [ 1` and CAN: the sequence prints nothing, where a terminal that printed what followed
+  -- its ESC would move the cursor past `[1`
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h (Vt.Vt.init 3 1) [0x1B, 0x5B, 0x31] 0x18 (by decide +kernel)
+        (Or.inr (Or.inl ⟨[0x31], rfl, by decide⟩)) rfl (Or.inl rfl))
+  exact absurd same (by decide +kernel)
+
+theorem c1_ignored (v : Vt.Vt) (c : Char)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (c1 : 0x80 ≤ c.toNat ∧ c.toNat < 0xA0) :
+    v.feed (String.utf8EncodeChar c) = v.feed [0x7F] := Vt.Controls.c1_ignored v c hv between c1
+
+theorem c1_ignored_rejects_replaced :
+    ¬∀ (v : Vt.Vt) (c : Char),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xC2, 0x9B] [0xEF, 0xBF, 0xBD] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          0x80 ≤ c.toNat ∧ c.toNat < 0xA0 →
+          Vt.Ref.readsAs [0xC2, 0x9B] [0xEF, 0xBF, 0xBD] Vt.Vt.feed v (String.utf8EncodeChar c) =
+            Vt.Ref.readsAs [0xC2, 0x9B] [0xEF, 0xBF, 0xBD] Vt.Vt.feed v [0x7F] := by
+  intro h
+  -- U+009B, CSI's C1 form, which the terminal ignores, where one that replaced it would print
+  -- U+FFFD
+  have same := congrArg Vt.Vt.cursorPos (h _ '\u009B' (.init 3 1) (by decide +kernel) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem c1_ignored_rejects_executed :
+    ¬∀ (v : Vt.Vt) (c : Char),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xC2, 0x85] [0x1B, 0x45] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          0x80 ≤ c.toNat ∧ c.toNat < 0xA0 →
+          Vt.Ref.readsAs [0xC2, 0x85] [0x1B, 0x45] Vt.Vt.feed v (String.utf8EncodeChar c) =
+            Vt.Ref.readsAs [0xC2, 0x85] [0x1B, 0x45] Vt.Vt.feed v [0x7F] := by
+  intro h
+  -- U+0085, NEL's C1 form, which the terminal ignores, where one that executed it would move the
+  -- cursor to the next line
+  have same := congrArg Vt.Vt.cursorPos (h _ '\u0085' (.init 2 2) (by decide +kernel) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem c1_ignored_rejects_skipped :
+    ¬∀ (v : Vt.Vt) (c : Char),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xC2, 0x80] [] Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          0x80 ≤ c.toNat ∧ c.toNat < 0xA0 →
+          Vt.Ref.readsAs [0xC2, 0x80] [] Vt.Vt.feed v (String.utf8EncodeChar c) =
+            Vt.Ref.readsAs [0xC2, 0x80] [] Vt.Vt.feed v [0x7F] := by
+  intro h
+  -- `a`, then U+0080, which the terminal ignores as it ignores DEL, leaving REP no character,
+  -- where one that skipped it would still repeat the `a`
+  have same :=
+    congrArg Vt.Vt.repeats (h _ '\u0080' (.feed (.init 3 1) [0x61]) (by decide +kernel) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem high_folded (v : Vt.Vt) (pre : List UInt8) (b : UInt8) (between : v.atBoundary = true)
+    (opening : Vt.Ref.Opening pre) (high : 0xA0 ≤ b ∧ b < 0xFF) :
+    v.feed (pre ++ [b]) = v.feed (pre ++ [b - 0x80]) :=
+  Vt.Controls.high_folded v pre b between opening high
+
+theorem high_folded_rejects_csi_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0xA0 ≤ b ∧ b < 0xFF →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0xC2] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0xC2] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [b - 0x80]) := by
+  intro h
+  -- `ESC [` and C2, which the terminal reads as `B`, ending the sequence, which a terminal that
+  -- dropped C2 would still be in
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 2 2) [0x1B, 0x5B] 0xC2 (by decide +kernel) (Or.inr (Or.inl ⟨[], rfl, by simp⟩))
+        (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem high_folded_rejects_csi_cancelled :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0xA0 ≤ b ∧ b < 0xFF →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0xC2] [0x1B, 0x5B, 0x18] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0xC2] [0x1B, 0x5B, 0x18] Vt.Vt.feed v
+              (pre ++ [b - 0x80]) := by
+  intro h
+  -- `ESC [` and C2, which the terminal reads as `B`, CUD, moving the cursor down, where one that
+  -- read C2 as CAN would cancel the sequence
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h (Vt.Vt.init 2 2) [0x1B, 0x5B] 0xC2 (by decide +kernel) (Or.inr (Or.inl ⟨[], rfl, by simp⟩))
+        (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem high_folded_rejects_esc_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0xA0 ≤ b ∧ b < 0xFF →
+          Vt.Ref.readsAs [0x1B, 0xC2] [0x1B] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0x1B, 0xC2] [0x1B] Vt.Vt.feed v (pre ++ [b - 0x80]) := by
+  intro h
+  -- ESC and C2, which the terminal reads as `B`, ending the escape sequence, which a terminal
+  -- that dropped C2 would still be in
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 2 1) [0x1B] 0xC2 (by decide +kernel) (Or.inl ⟨[], rfl, by simp⟩) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem high_folded_rejects_inter_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0xA0 ≤ b ∧ b < 0xFF →
+          Vt.Ref.readsAs [0x1B, 0x28, 0xB0] [0x1B, 0x28] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0x1B, 0x28, 0xB0] [0x1B, 0x28] Vt.Vt.feed v (pre ++ [b - 0x80]) := by
+  intro h
+  -- `ESC (` and B0, which the terminal reads as `0`, designating DEC Special Graphics, where one
+  -- that dropped B0 would still be in the escape sequence
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 2 1) [0x1B, 0x28] 0xB0 (by decide +kernel) (Or.inl ⟨[0x28], rfl, by decide⟩)
+        (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem c1_inside (v : Vt.Vt) (pre : List UInt8) (c b : UInt8) (between : v.atBoundary = true)
+    (opening : Vt.Ref.Opening pre) (c1 : 0x80 ≤ c ∧ c < 0xA0) :
+    (0x21 ≤ b ∧ b ≤ 0x7F → v.feed (pre ++ [c, b]) = v.feed (pre ++ [b])) ∧
+      (¬(0x21 ≤ b ∧ b ≤ 0x7F) → v.feed (pre ++ [c, b]) = v.feed [b]) ∧
+      v.feed (pre ++ [0xFF]) = v.feed [0x7F] := Vt.Controls.c1_inside v pre c b between opening c1
+
+theorem c1_inside_rejects_aborted :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0x80 ≤ c ∧ c < 0xA0 →
+          (0x21 ≤ b ∧ b ≤ 0x7F →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v (pre ++ [b])) ∧
+            (¬(0x21 ≤ b ∧ b ≤ 0x7F) →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v [b]) ∧
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v (pre ++ [0xFF]) =
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v [0x7F] := by
+  intro h
+  -- `ESC [`, 9B and `m`: the sequence goes on past the C1 byte to SGR 0, where a terminal that
+  -- abandoned it at 9B would print the `m`
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      ((h (Vt.Vt.init 3 1) [0x1B, 0x5B] 0x9B 0x6D (by decide +kernel)
+            (Or.inr (Or.inl ⟨[], rfl, by simp⟩)) (by decide)).1
+        (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem c1_inside_rejects_resumed :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0x80 ≤ c ∧ c < 0xA0 →
+          (0x21 ≤ b ∧ b ≤ 0x7F →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v
+                  (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v
+                  (pre ++ [b])) ∧
+            (¬(0x21 ≤ b ∧ b ≤ 0x7F) →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v
+                  (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v [b]) ∧
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v
+                (pre ++ [0xFF]) =
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v [0x7F] := by
+  intro h
+  -- `ESC [`, 9B and a space: the space leaves the sequence and prints, where a terminal that went
+  -- on with the sequence would read it as an intermediate byte
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      ((h (Vt.Vt.init 3 1) [0x1B, 0x5B] 0x9B 0x20 (by decide +kernel)
+            (Or.inr (Or.inl ⟨[], rfl, by simp⟩)) (by decide)).2.1
+        (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem c1_inside_rejects_ff_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0x80 ≤ c ∧ c < 0xA0 →
+          (0x21 ≤ b ∧ b ≤ 0x7F →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [b])) ∧
+            (¬(0x21 ≤ b ∧ b ≤ 0x7F) →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v [b]) ∧
+            Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [0xFF]) =
+              Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v [0x7F] := by
+  intro h
+  -- `ESC [` and FF, which leaves the sequence, where a terminal that dropped FF would still be in
+  -- it
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 3 1) [0x1B, 0x5B] 0x80 0x41 (by decide +kernel)
+          (Or.inr (Or.inl ⟨[], rfl, by simp⟩)) (by decide)).2.2
+  exact absurd same (by decide +kernel)
+
+theorem escape_ends (v : Vt.Vt) (pre : List UInt8) (b : UInt8) (between : v.atBoundary = true)
+    (inside : Vt.OpenString pre) (escape : 0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C) :
+    v.feed (pre ++ [0x1B, b]) = v.feed [0x1B, b] :=
+  Vt.Controls.escape_ends v pre b between inside escape
+
+theorem escape_ends_rejects_absorbed :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.OpenString pre →
+          0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x37] [0x1B, 0x5D] Vt.Vt.feed v (pre ++ [0x1B, b]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x37] [0x1B, 0x5D] Vt.Vt.feed v [0x1B, b] := by
+  intro h
+  -- `ESC ]`, then `ESC 7`: the escape ends the OSC and saves the cursor, where a terminal that
+  -- absorbed it would still be in the OSC
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 2 1) [0x1B, 0x5D] 0x37 (by decide +kernel) (Or.inl ⟨[], rfl, by simp⟩)
+        (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem escape_ends_rejects_terminated :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.OpenString pre →
+          0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x37]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07, 0x1B, 0x37] Vt.Vt.feed v (pre ++ [0x1B, b]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x37]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07, 0x1B, 0x37] Vt.Vt.feed v [0x1B, b] := by
+  intro h
+  -- `OSC 2 ; x`, then `ESC 7`: the escape abandons the OSC, which sets no title, where a terminal
+  -- that took the escape for its end would set it
+  have same :=
+    congrArg Vt.Vt.windowTitle
+      (h (Vt.Vt.init 2 1) [0x1B, 0x5D, 0x32, 0x3B, 0x78] 0x37 (by decide +kernel)
+        (Or.inl ⟨[0x32, 0x3B, 0x78], rfl, by decide⟩) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem escape_ends_rejects_sos_rings :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.OpenString pre →
+          0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C →
+          Vt.Ref.readsAs [0x1B, 0x58, 0x07, 0x1B, 0x37] [0x07, 0x1B, 0x58, 0x1B, 0x37] Vt.Vt.feed v
+              (pre ++ [0x1B, b]) =
+            Vt.Ref.readsAs [0x1B, 0x58, 0x07, 0x1B, 0x37] [0x07, 0x1B, 0x58, 0x1B, 0x37] Vt.Vt.feed
+              v [0x1B, b] := by
+  intro h
+  -- `ESC X` and BEL, then `ESC 7`: BEL is data in SOS, which rings no bell, where a terminal that
+  -- rang it would
+  have same :=
+    congrArg (·.bell)
+      (h (Vt.Vt.init 2 1) [0x1B, 0x58, 0x07] 0x37 (by decide +kernel)
+        (Or.inr ⟨0x58, [0x07], rfl, Or.inr (Or.inl rfl), by decide⟩) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem controls_kept (v : Vt.Vt) (inters : List UInt8) (c f : UInt8)
+    (between : v.atBoundary = true) (intermediate : ∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F)
+    (control : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) (final : 0x30 ≤ f ∧ f ≤ 0x7E)
+    (ends : Vt.Ref.Ends inters f) :
+    v.feed (0x1B :: inters ++ [c, f]) = v.feed (c :: 0x1B :: inters ++ [f]) :=
+  Vt.Controls.controls_kept v inters c f between intermediate control final ends
+
+theorem controls_kept_rejects_dropped :
+    ¬∀ (v : Vt.Vt) (inters : List UInt8) (c f : UInt8),
+        v.atBoundary = true →
+          (∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F) →
+          c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A →
+          0x30 ≤ f ∧ f ≤ 0x7E →
+          Vt.Ref.Ends inters f →
+          Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v (0x1B :: inters ++ [c, f]) =
+            Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v
+              (c :: 0x1B :: inters ++ [f]) := by
+  intro h
+  -- `a`, then ESC, CR and `7`: the terminal executes the CR within the escape sequence, returning
+  -- the cursor, where one that dropped it would leave the cursor after the `a`
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h ((Vt.Vt.init 3 1).feed [0x61]) [] 0x0D 0x37 (by decide +kernel) (by simp) (by decide)
+        (by decide)
+        (Or.inr
+          (by
+            unfold Stream.Token.Ok; decide)))
+  exact absurd same (by decide +kernel)
+
+theorem controls_kept_rejects_aborted :
+    ¬∀ (v : Vt.Vt) (inters : List UInt8) (c f : UInt8),
+        v.atBoundary = true →
+          (∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F) →
+          c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A →
+          0x30 ≤ f ∧ f ≤ 0x7E →
+          Vt.Ref.Ends inters f →
+          Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v (0x1B :: inters ++ [c, f]) =
+            Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v
+              (c :: 0x1B :: inters ++ [f]) := by
+  intro h
+  -- ESC, CR and `7`: the terminal executes the CR and goes on to `ESC 7`, where one that
+  -- abandoned the escape sequence at CR would print the `7`
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h (Vt.Vt.init 3 1) [] 0x0D 0x37 (by decide +kernel) (by simp) (by decide) (by decide)
+        (Or.inr
+          (by
+            unfold Stream.Token.Ok; decide)))
+  exact absurd same (by decide +kernel)
+
+theorem string_controls (v : Vt.Vt) (pre data : List UInt8) (c : UInt8)
+    (between : v.atBoundary = true) :
+    (Vt.OpenString pre →
+        (c < 0x20 ∨ c = 0x7F) →
+        c ≠ 0x18 →
+        c ≠ 0x1A →
+        (Vt.OpenOsc pre → c ≠ 0x07) →
+        v.feed (pre ++ [0x1B, c, 0x5C]) = v.feed (c :: pre ++ [0x1B, 0x5C])) ∧
+      (Vt.OpenCommand pre →
+        (∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+        v.feed (pre ++ 0x07 :: data ++ [0x1B, 0x5C]) =
+          v.feed (0x07 :: pre ++ data ++ [0x1B, 0x5C])) :=
+  Vt.Controls.string_controls v pre data c between
+
+theorem string_controls_rejects_dropped :
+    ¬∀ (v : Vt.Vt) (pre data : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenString pre →
+              (c < 0x20 ∨ c = 0x7F) →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
+                  (pre ++ [0x1B, c, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
+                  (c :: pre ++ [0x1B, 0x5C])) ∧
+            (Vt.OpenCommand pre →
+              (∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+              Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
+                  (pre ++ 0x07 :: data ++ [0x1B, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
+                  (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
+  intro h
+  -- `a`, then `ESC _` and ESC, CR and `\`: the terminal executes the CR between the ESC and the
+  -- `\` of ST, returning the cursor, where one that dropped it would leave the cursor after the `a`
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      ((h ((Vt.Vt.init 3 1).feed [0x61]) [0x1B, 0x5F] [] 0x0D (by decide +kernel)).1
+        (Or.inr ⟨0x5F, [], rfl, Or.inr (Or.inr (Or.inr rfl)), by simp⟩) (Or.inl (by decide))
+        (by decide) (by decide) (fun _ => by decide))
+  exact absurd same (by decide +kernel)
+
+theorem string_controls_rejects_cancelled :
+    ¬∀ (v : Vt.Vt) (pre data : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenString pre →
+              (c < 0x20 ∨ c = 0x7F) →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C]
+                  [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
+                  (pre ++ [0x1B, c, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C]
+                  [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
+                  (c :: pre ++ [0x1B, 0x5C])) ∧
+            (Vt.OpenCommand pre →
+              (∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+              Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C]
+                  [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
+                  (pre ++ 0x07 :: data ++ [0x1B, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C]
+                  [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
+                  (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
+  intro h
+  -- `OSC 2 ; x`, then ESC, CR and `\`: the OSC ends at ST and sets the title, where a terminal
+  -- that read the ESC as CAN would cancel it
+  have same :=
+    congrArg Vt.Vt.windowTitle
+      ((h (Vt.Vt.init 3 1) [0x1B, 0x5D, 0x32, 0x3B, 0x78] [] 0x0D (by decide +kernel)).1
+        (Or.inl ⟨[0x32, 0x3B, 0x78], rfl, by decide⟩) (Or.inl (by decide)) (by decide) (by decide)
+        (fun _ => by decide))
+  exact absurd same (by decide +kernel)
+
+theorem string_controls_rejects_silent_bell :
+    ¬∀ (v : Vt.Vt) (pre data : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenString pre →
+              (c < 0x20 ∨ c = 0x7F) →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
+                  (pre ++ [0x1B, c, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
+                  (c :: pre ++ [0x1B, 0x5C])) ∧
+            (Vt.OpenCommand pre →
+              (∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+              Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
+                  (pre ++ 0x07 :: data ++ [0x1B, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
+                  (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
+  intro h
+  -- `ESC P`, BEL and ST: the BEL rings the bell, where a terminal that dropped it would ring none
+  have same :=
+    congrArg (·.bell)
+      ((h (Vt.Vt.init 2 1) [0x1B, 0x50] [] 0x0D (by decide +kernel)).2
+        ⟨0x50, [], rfl, Or.inl rfl, by simp⟩ (by simp))
+  exact absurd same (by decide +kernel)
+
+theorem osc_escape_bell (v : Vt.Vt) (pre : List UInt8) (between : v.atBoundary = true)
+    (inside : Vt.OpenOsc pre) : v.feed (pre ++ [0x1B, 0x07]) = v.feed (pre ++ [0x1B, 0x5C]) :=
+  Vt.Controls.osc_escape_bell v pre between inside
+
+theorem osc_escape_bell_rejects_open :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        v.atBoundary = true →
+          Vt.OpenOsc pre →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B] Vt.Vt.feed v (pre ++ [0x1B, 0x07]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B] Vt.Vt.feed v (pre ++ [0x1B, 0x5C]) := by
+  intro h
+  -- `OSC 2 ; x`, then ESC and BEL: BEL ends the OSC as ST would, where a terminal that left the
+  -- OSC open would still be in it
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 2 1) [0x1B, 0x5D, 0x32, 0x3B, 0x78] (by decide +kernel)
+        ⟨[0x32, 0x3B, 0x78], rfl, by decide⟩)
+  exact absurd same (by decide +kernel)
+
+theorem osc_escape_bell_rejects_rung :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        v.atBoundary = true →
+          Vt.OpenOsc pre →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x5C, 0x07] Vt.Vt.feed v (pre ++ [0x1B, 0x07]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x5C, 0x07] Vt.Vt.feed v
+              (pre ++ [0x1B, 0x5C]) := by
+  intro h
+  -- `OSC 2 ; x`, then ESC and BEL: BEL ends the OSC and rings no bell, where a terminal that read
+  -- it after ST would ring it
+  have same :=
+    congrArg (·.bell)
+      (h (Vt.Vt.init 2 1) [0x1B, 0x5D, 0x32, 0x3B, 0x78] (by decide +kernel)
+        ⟨[0x32, 0x3B, 0x78], rfl, by decide⟩)
+  exact absurd same (by decide +kernel)
+
+theorem feed_decodes (v : Vt.Vt) (bytes : List UInt8) (b : UInt8)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (high : ∀ x ∈ bytes, 0x80 ≤ x) (ascii : b < 0x80) :
+    v.feed (bytes ++ [b]) = v.feed ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) :=
+  Vt.Decode.feed_decodes v bytes b hv between high ascii
+
+theorem feed_decodes_rejects_overlong :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8) (b : UInt8),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xC1, 0x81, 0x41] [0x41, 0x41] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (∀ x ∈ bytes, 0x80 ≤ x) →
+          b < 0x80 →
+          Vt.Ref.readsAs [0xC1, 0x81, 0x41] [0x41, 0x41] Vt.Vt.feed v (bytes ++ [b]) =
+            Vt.Ref.readsAs [0xC1, 0x81, 0x41] [0x41, 0x41] Vt.Vt.feed v
+              ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  intro h
+  -- C1 81, an overlong `A`, then `A`: C1 begins no character, so each byte reads as U+FFFD, where
+  -- a terminal that decoded the overlong form would print a second `A`
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h _ [0xC1, 0x81] 0x41 (.init 4 1) (by decide +kernel) (by decide) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem feed_decodes_rejects_truncated_dropped :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8) (b : UInt8),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xE2, 0x82, 0x41] [0x41] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (∀ x ∈ bytes, 0x80 ≤ x) →
+          b < 0x80 →
+          Vt.Ref.readsAs [0xE2, 0x82, 0x41] [0x41] Vt.Vt.feed v (bytes ++ [b]) =
+            Vt.Ref.readsAs [0xE2, 0x82, 0x41] [0x41] Vt.Vt.feed v
+              ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  intro h
+  -- E2 82, the start of `€`, cut short by `A`: the two bytes read as one U+FFFD, where a terminal
+  -- that dropped them would print `A` alone
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h _ [0xE2, 0x82] 0x41 (.init 4 1) (by decide +kernel) (by decide) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem feed_decodes_rejects_continuations_merged :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8) (b : UInt8),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x80, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (∀ x ∈ bytes, 0x80 ≤ x) →
+          b < 0x80 →
+          Vt.Ref.readsAs [0x80, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v (bytes ++ [b]) =
+            Vt.Ref.readsAs [0x80, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v
+              ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  intro h
+  -- two continuation bytes alone, then `A`: each reads as a U+FFFD of its own, where a terminal
+  -- that merged them would print one
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h _ [0x80, 0x80] 0x41 (.init 4 1) (by decide +kernel) (by decide) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem feed_decodes_rejects_surrogate_merged :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8) (b : UInt8),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0xED, 0xA0, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (∀ x ∈ bytes, 0x80 ≤ x) →
+          b < 0x80 →
+          Vt.Ref.readsAs [0xED, 0xA0, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v
+              (bytes ++ [b]) =
+            Vt.Ref.readsAs [0xED, 0xA0, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v
+              ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  intro h
+  -- ED A0 80, a surrogate's UTF-8 form, then `A`: A0 cannot follow ED, so the three bytes read as
+  -- three U+FFFD, where a terminal that merged them would print one
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h _ [0xED, 0xA0, 0x80] 0x41 (.init 5 1) (by decide +kernel) (by decide) (by decide))
   exact absurd same (by decide +kernel)
 
 theorem repeatAtMost_eq_repeat (v : Vt.Vt) (cap count : Nat) (f : Vt.Vt → Vt.Vt) :
@@ -1974,6 +2553,311 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
     Vt.Ref.Screen.leaveAlt, hm2, Vt.Ref.Screen.cursor, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.1] at h
   exact absurd h (by decide +kernel)
 
+theorem vt_conforms_rejects_utf8_replaced :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '\u00E9')) [0xEF, 0xBF, 0xBD] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '\u00E9')) [0xEF, 0xBF, 0xBD]
+                      Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `é`, the character REP then repeats, where a terminal that read its bytes as U+FFFD would
+  -- repeat U+FFFD
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.print '\u00E9') (.init 2 1) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide +kernel)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hl : ∀ (s : Vt.Ref.Screen) (c : Char), (s.print c).last = some c := by
+    intro s c
+    unfold Vt.Ref.Screen.print
+    dsimp only
+    repeat' split
+    all_goals rfl
+  rw [show
+      Vt.Ref.Seq.apply (scr (Vt.Vt.init 2 1)) (.print '\u00E9') =
+        (scr (Vt.Vt.init 2 1)).print '\u00E9'
+      from rfl,
+    hl, (hR _).2.2.2.2.2.2.2.2.2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_sub_cancels :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0x18] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0x18] Vt.Vt.feed) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- SUB, which the terminal draws as `␦`, where one that read it as CAN would leave the cell blank
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    Vt.Conform.Same.cell_at
+      (hS _ .sub (.init 2 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        trivial)
+      (x := 0) (y := 0)
+      (by
+        rw [(hR _).2.1]; decide +kernel)
+      (by
+        rw [(hR _).1]; decide +kernel)
+  rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel),
+    show
+      (Vt.Ref.Seq.apply (scr (Vt.Vt.init 2 1)) .sub).cell 0 0 =
+        ((scr (Vt.Vt.init 2 1)).print '\u2426').cell 0 0
+      from rfl] at h
+  have hb :=
+    Vt.Conform.print_origin (scr (Vt.Vt.init 2 1)) '\u2426' (by decide +kernel)
+      (by
+        rw [(hR _).2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.1]; decide +kernel)
+  rw [← h] at hb
+  exact absurd hb (by decide +kernel)
+
+theorem vt_conforms_rejects_sub_replaced :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xEF, 0xBF, 0xBD, 0x7F] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xEF, 0xBF, 0xBD, 0x7F] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- SUB, which the terminal draws as `␦`, where one that printed U+FFFD for it would draw that
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    Vt.Conform.Same.cell_at
+      (hS _ .sub (.init 2 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        trivial)
+      (x := 0) (y := 0)
+      (by
+        rw [(hR _).2.1]; decide +kernel)
+      (by
+        rw [(hR _).1]; decide +kernel)
+  rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel),
+    show
+      (Vt.Ref.Seq.apply (scr (Vt.Vt.init 2 1)) .sub).cell 0 0 =
+        ((scr (Vt.Vt.init 2 1)).print '\u2426').cell 0 0
+      from rfl] at h
+  have hb :=
+    Vt.Conform.print_origin (scr (Vt.Vt.init 2 1)) '\u2426' (by decide +kernel)
+      (by
+        rw [(hR _).2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.1]; decide +kernel)
+  rw [← h] at hb
+  exact absurd hb (by decide +kernel)
+
+theorem vt_conforms_rejects_sub_repeated :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xE2, 0x90, 0xA6] Vt.Vt.feed) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xE2, 0x90, 0xA6] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- SUB, a control, after which REP repeats nothing, where a terminal that printed `␦` for it as a
+  -- character would repeat that
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ .sub (.init 2 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        trivial).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  rw [(hR _).2.2.2.2.2.2.2.2.2.2.2.1,
+    show (Vt.Ref.Seq.apply (scr (Vt.Vt.init 2 1)) .sub).last = none from rfl] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_format_dropped :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200D')) [0x7F] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200D')) [0x7F] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `a`, then ZWJ, which attaches to the `a`, where a terminal that read ZWJ as DEL would leave
+  -- the `a` bare
+  rintro ⟨scr, hR, hS⟩
+  have ha :
+    ∀ (s : Vt.Ref.Screen) (c : Char),
+      s.pending = false →
+        s.x = 1 →
+        s.y = 0 →
+        (s.cell 0 0).marks = [] → ((Vt.Ref.Seq.apply s (.format c)).cell 0 0).marks = [c] := by
+    intro s c hp hx hy hm
+    show ((s.attach c).cell 0 0).marks = [c]
+    unfold Vt.Ref.Screen.attach Vt.Ref.Screen.put
+    simp [hp, hx, hy, hm]
+  have hp :=
+    (hS _ (.print 'a') (.init 2 1) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  rw [show Vt.Ref.Seq.apply (scr (Vt.Vt.init 2 1)) (.print 'a') = (scr (Vt.Vt.init 2 1)).print 'a'
+      from rfl,
+    Vt.Conform.print_pending _ _
+      (by
+        rw [(hR _).2.2.2.1, (hR _).1]; decide +kernel)] at hp
+  have hm :=
+    ha _ '\u200D' hp
+      (by
+        rw [(hR _).2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.1]; decide +kernel)
+      (by
+        rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel)]
+        decide +kernel)
+  have h :=
+    Vt.Conform.Same.cell_at
+      (hS _ (.format '\u200D') (.feed (.init 2 1) (Vt.Ref.Seq.bytes (.print 'a')))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide +kernel))
+      (x := 0) (y := 0)
+      (by
+        rw [(hR _).2.1]; decide +kernel)
+      (by
+        rw [(hR _).1]; decide +kernel)
+  rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel)] at h
+  rw [← h] at hm
+  exact absurd hm (by decide +kernel)
+
+theorem vt_conforms_rejects_format_printed :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200E')) [0x20] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200E')) [0x20] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- U+200E, which takes no column, where a terminal that printed it as a space would move the
+  -- cursor
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.format '\u200E') (.init 2 1) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide +kernel)).2.2.2.1
+  have hx : ∀ (s : Vt.Ref.Screen) (c : Char), (Vt.Ref.Seq.apply s (.format c)).x = s.x := by
+    intro s c
+    show (s.attach c).x = s.x
+    unfold Vt.Ref.Screen.attach
+    dsimp only
+    repeat' split
+    all_goals rfl
+  rw [hx, (hR _).2.2.2.1, (hR _).2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_rep_ascii :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.asciiRep Vt.Vt.feed Vt.Vt.repeats) Vt.Vt.resize Vt.Vt.quiesce
+                Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.asciiRep Vt.Vt.feed Vt.Vt.repeats) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `é` printed with autowrap off, which REP repeats a column on, where a terminal that repeated
+  -- only ASCII would read REP as DEL and leave the cursor where it is
+  rintro ⟨scr, hR, hS⟩
+  have hp :
+    Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
+      (Vt.Ref.asciiRep Vt.Vt.feed Vt.Vt.repeats (Vt.Vt.init 4 1)
+        [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0xC3, 0xA9])
+      (.rep 1) := by
+    refine ⟨by decide +kernel, by decide +kernel, .inl fun c hc => ?_⟩
+    have he :
+      Vt.Vt.repeats
+          (Vt.Ref.asciiRep Vt.Vt.feed Vt.Vt.repeats (Vt.Vt.init 4 1)
+            [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0xC3, 0xA9]) =
+        some '\u00E9' := by
+      decide +kernel
+    rw [he] at hc
+    cases hc
+    exact ⟨by decide, by decide +kernel⟩
+  have h :=
+    (hS _ (.rep 1) (.feed (.init 4 1) [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0xC3, 0xA9])
+        (by decide +kernel) hp
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  rw [Vt.Conform.rep_x _ 1 (c := '\u00E9')
+      (by
+        rw [(hR _).2.2.2.2.2.2.2.2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.2.2.2.1]; decide +kernel)
+      (by
+        rw [(hR _).2.2.2.1, (hR _).1]; decide +kernel)
+      (by
+        rw [(hR _).1, (hR _).2.1]; decide +kernel)] at h
+  simp only [(hR _).2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
 theorem vt_keeps (v : Vt.Vt) (k : Vt.Ref.Kept) (between : v.atBoundary = true) (ok : k.Ok) :
     (∀ y, (v.feed k.bytes).getRow y = v.getRow y) ∧
       (v.feed k.bytes).cursorPos = v.cursorPos ∧
@@ -2511,6 +3395,47 @@ theorem stream_exact_rejects_unrepeated :
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
+theorem stream_exact_rejects_sub_passed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              ((Stream.subPassed Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- SUB, which the mediator releases as CAN and the `␦` the terminal draws for it, where one that
+  -- passed SUB on would leave each client to draw it as it may
+  have ok : ∀ t ∈ [Stream.Token.control 0x1A], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_unfolded :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- SGR with its final byte written as 0xED, which the mediator releases folded, as the terminal
+  -- reads it, where one that released it as it came would leave a client that does not fold it
+  -- to read another sequence
+  have ok : ∀ t ∈ [Stream.Token.raised (.csi none [] 0x6D) 2], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok Stream.Token.Raisable
+    unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
 theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
     Mediation.feed v s (a ++ b) =
       (Mediation.feed v s a).append
@@ -2527,6 +3452,150 @@ theorem feed_append_rejects_unscanned :
   -- a primary device attributes request split after its ESC, which a mediator that forgets
   -- where its scanner stood no longer answers
   have := congrArg Mediation.Result.replies (h (Vt.Vt.init 2 1) .ground [0x1B] [0x5B, 0x63])
+  exact absurd this (by decide +kernel)
+
+theorem cancel_released (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8)
+    (cancels : k = 0x18 ∨ k = 0x1A) :
+    (Mediation.feed v s [k]).vt = v.feed [k] ∧
+      (Mediation.feed v s [k]).scan = .ground ∧
+      (Mediation.feed v s [k]).visible =
+        s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+      (Mediation.feed v s [k]).replies = [] ∧
+      (Mediation.feed v s [k]).asks = false ∧
+      (Mediation.feed v s [k]).notice = none ∧
+      (Mediation.feed v s [k]).marks = [] ∧ (Mediation.feed v s [k]).progress = none :=
+  Vt.Controls.cancel_released v s k cancels
+
+theorem cancel_released_rejects_ignored :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).progress = none := by
+  intro h
+  -- CAN, which the mediator releases, where one that ignored it would keep it from every client
+  have := (h (Vt.Vt.init 2 1) .ground 0x18 (Or.inl rfl)).2.2.1
+  exact absurd this (by decide +kernel)
+
+theorem cancel_released_rejects_alone :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.cancelsAlone Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).progress = none := by
+  intro h
+  -- an ESC held, then CAN: the mediator releases the ESC before CAN, where one that released CAN
+  -- alone would keep the ESC from every client
+  have := (h (Vt.Vt.init 2 1) .esc 0x18 (Or.inl rfl)).2.2.1
+  exact absurd this (by decide +kernel)
+
+theorem cancel_released_rejects_answered :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).progress = none := by
+  intro h
+  -- `ESC [ 5` held, then CAN: the request is cancelled and goes unanswered, where a mediator that
+  -- read CAN as `n` would answer the status report
+  have := (h (Vt.Vt.init 2 1) (.csi [0x35, 0x5B, 0x1B]) 0x18 (Or.inl rfl)).2.2.2.1
+  exact absurd this (by decide +kernel)
+
+theorem cancel_released_rejects_notified :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).progress = none := by
+  intro h
+  -- `OSC 9 ; x` held, then CAN: the notification is cancelled, where a mediator that read CAN as
+  -- BEL would post it
+  have :=
+    (h (Vt.Vt.init 2 1) (.osc [0x78, 0x3B, 0x39, 0x5D, 0x1B] false) 0x18 (Or.inl rfl)).2.2.2.2.2.1
+  exact absurd this (by decide +kernel)
+
+theorem cancel_released_rejects_sub_passed :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.subPassed Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).progress = none := by
+  intro h
+  -- SUB, which the mediator releases as CAN and the `␦` the terminal draws for it, where one that
+  -- passed SUB on would leave each client to draw it as it may
+  have := (h (Vt.Vt.init 2 1) .ground 0x1A (Or.inr rfl)).2.2.1
+  exact absurd this (by decide +kernel)
+
+theorem escape_released (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8)
+    (escaped : Mediation.EscapedString s)
+    (escape : 0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C) :
+    Mediation.feed v s [b] =
+      Mediation.Result.append
+        { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed, replies := [] }
+        (Mediation.feed v .esc [b]) := Vt.Controls.escape_released v s b escaped escape
+
+theorem escape_released_rejects_uncancelled :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8),
+        Mediation.EscapedString s →
+          0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C →
+          (Stream.escapeUncancelled Mediation.feed) v s [b] =
+            Mediation.Result.append
+              { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed,
+                replies := [] }
+              ((Stream.escapeUncancelled Mediation.feed) v .esc [b]) := by
+  intro h
+  -- a passed OSC with its ESC held, then `7`: the mediator releases CAN, which ends the string for
+  -- a client in it, where one that released no CAN would leave the client in the string
+  have :=
+    congrArg Mediation.Result.visible
+      (h (Vt.Vt.init 2 1) (.oscPass true) 0x37 rfl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem escape_released_rejects_terminated :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8),
+        Mediation.EscapedString s →
+          0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C →
+          (Stream.readsAs [0x37] [0x5C] Mediation.feed) v s [b] =
+            Mediation.Result.append
+              { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed,
+                replies := [] }
+              ((Stream.readsAs [0x37] [0x5C] Mediation.feed) v .esc [b]) := by
+  intro h
+  -- a passed OSC with its ESC held, then `7`: the ESC abandons the string, which the mediator ends
+  -- with CAN, where one that read the `7` as the `\` of ST would end it as ST does
+  have :=
+    congrArg Mediation.Result.visible
+      (h (Vt.Vt.init 2 1) (.oscPass true) 0x37 rfl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
 theorem lines_exact (v : Vt.Vt) (bytes : List UInt8)
@@ -2707,6 +3776,40 @@ theorem selective_erase_applies : ∃ (v : Vt.Vt) (_ : List Nat) (_ : UInt8), v.
 theorem late_marker_keeps_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem feed_cancels_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem c1_ignored_applies :
+    ∃ (v : Vt.Vt) (_ : Char) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, 'a', .init 1 1, by decide +kernel⟩
+
+theorem high_folded_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem c1_inside_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, 0, by decide +kernel⟩
+
+theorem escape_ends_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem controls_kept_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, 0, by decide +kernel⟩
+
+theorem string_controls_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], [], 0, by decide +kernel⟩
+
+theorem osc_escape_bell_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem feed_decodes_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], 0, .init 1 1, by decide +kernel⟩
 
 theorem next_bounded_applies :
     ∃ (budget : Nat) (p : Replay.Plan) (q : Replay.Plan) (bytes : Render.Bytes),

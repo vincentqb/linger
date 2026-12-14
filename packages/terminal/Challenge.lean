@@ -1,6 +1,7 @@
 module
 
 public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Controls
 public import Terminal.CoreSpec.Wrong
 meta import SoftwareChallenge
 
@@ -785,6 +786,465 @@ theorem late_marker_keeps_rejects_remarked :
 theorem late_marker_keeps_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true := by sorry
 
+theorem feed_cancels (v : Vt.Vt) (pre : List UInt8) (k : UInt8) (between : v.atBoundary = true)
+    (unfinished : Vt.Unfinished pre) (escaped : pre.head? = some 0x1B)
+    (cancels : k = 0x18 ∨ k = 0x1A) : v.feed (pre ++ [k]) = v.feed [k] := by sorry
+
+@[kills feed_cancels]
+theorem feed_cancels_rejects_csi_kept :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (k : UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          pre.head? = some 0x1B →
+          (k = 0x18 ∨ k = 0x1A) →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0x18] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [k]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x18] [0x1B, 0x5B] Vt.Vt.feed v [k] := by
+  sorry
+
+@[kills feed_cancels]
+theorem feed_cancels_rejects_osc_kept :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (k : UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          pre.head? = some 0x1B →
+          (k = 0x18 ∨ k = 0x1A) →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x1A] [0x1B, 0x5D] Vt.Vt.feed v (pre ++ [k]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x1A] [0x1B, 0x5D] Vt.Vt.feed v [k] := by
+  sorry
+
+@[kills feed_cancels]
+theorem feed_cancels_rejects_printed :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (k : UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          pre.head? = some 0x1B →
+          (k = 0x18 ∨ k = 0x1A) →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x18] [0x5B, 0x31] Vt.Vt.feed v (pre ++ [k]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x18] [0x5B, 0x31] Vt.Vt.feed v [k] := by
+  sorry
+
+@[witness feed_cancels]
+theorem feed_cancels_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true := by
+  sorry
+
+theorem c1_ignored (v : Vt.Vt) (c : Char)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (c1 : 0x80 ≤ c.toNat ∧ c.toNat < 0xA0) :
+    v.feed (String.utf8EncodeChar c) = v.feed [0x7F] := by sorry
+
+@[kills c1_ignored]
+theorem c1_ignored_rejects_replaced :
+    ¬∀ (v : Vt.Vt) (c : Char),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xC2, 0x9B] [0xEF, 0xBF, 0xBD] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          0x80 ≤ c.toNat ∧ c.toNat < 0xA0 →
+          Vt.Ref.readsAs [0xC2, 0x9B] [0xEF, 0xBF, 0xBD] Vt.Vt.feed v (String.utf8EncodeChar c) =
+            Vt.Ref.readsAs [0xC2, 0x9B] [0xEF, 0xBF, 0xBD] Vt.Vt.feed v [0x7F] := by
+  sorry
+
+@[kills c1_ignored]
+theorem c1_ignored_rejects_executed :
+    ¬∀ (v : Vt.Vt) (c : Char),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xC2, 0x85] [0x1B, 0x45] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          0x80 ≤ c.toNat ∧ c.toNat < 0xA0 →
+          Vt.Ref.readsAs [0xC2, 0x85] [0x1B, 0x45] Vt.Vt.feed v (String.utf8EncodeChar c) =
+            Vt.Ref.readsAs [0xC2, 0x85] [0x1B, 0x45] Vt.Vt.feed v [0x7F] := by
+  sorry
+
+@[kills c1_ignored]
+theorem c1_ignored_rejects_skipped :
+    ¬∀ (v : Vt.Vt) (c : Char),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xC2, 0x80] [] Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          0x80 ≤ c.toNat ∧ c.toNat < 0xA0 →
+          Vt.Ref.readsAs [0xC2, 0x80] [] Vt.Vt.feed v (String.utf8EncodeChar c) =
+            Vt.Ref.readsAs [0xC2, 0x80] [] Vt.Vt.feed v [0x7F] := by
+  sorry
+
+@[witness c1_ignored]
+theorem c1_ignored_applies :
+    ∃ (v : Vt.Vt) (_ : Char) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := by
+  sorry
+
+theorem high_folded (v : Vt.Vt) (pre : List UInt8) (b : UInt8) (between : v.atBoundary = true)
+    (opening : Vt.Ref.Opening pre) (high : 0xA0 ≤ b ∧ b < 0xFF) :
+    v.feed (pre ++ [b]) = v.feed (pre ++ [b - 0x80]) := by sorry
+
+@[kills high_folded]
+theorem high_folded_rejects_csi_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0xA0 ≤ b ∧ b < 0xFF →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0xC2] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0xC2] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [b - 0x80]) := by
+  sorry
+
+@[kills high_folded]
+theorem high_folded_rejects_csi_cancelled :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0xA0 ≤ b ∧ b < 0xFF →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0xC2] [0x1B, 0x5B, 0x18] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0xC2] [0x1B, 0x5B, 0x18] Vt.Vt.feed v
+              (pre ++ [b - 0x80]) := by
+  sorry
+
+@[kills high_folded]
+theorem high_folded_rejects_esc_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0xA0 ≤ b ∧ b < 0xFF →
+          Vt.Ref.readsAs [0x1B, 0xC2] [0x1B] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0x1B, 0xC2] [0x1B] Vt.Vt.feed v (pre ++ [b - 0x80]) := by
+  sorry
+
+@[kills high_folded]
+theorem high_folded_rejects_inter_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0xA0 ≤ b ∧ b < 0xFF →
+          Vt.Ref.readsAs [0x1B, 0x28, 0xB0] [0x1B, 0x28] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0x1B, 0x28, 0xB0] [0x1B, 0x28] Vt.Vt.feed v (pre ++ [b - 0x80]) := by
+  sorry
+
+@[witness high_folded]
+theorem high_folded_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true := by
+  sorry
+
+theorem c1_inside (v : Vt.Vt) (pre : List UInt8) (c b : UInt8) (between : v.atBoundary = true)
+    (opening : Vt.Ref.Opening pre) (c1 : 0x80 ≤ c ∧ c < 0xA0) :
+    (0x21 ≤ b ∧ b ≤ 0x7F → v.feed (pre ++ [c, b]) = v.feed (pre ++ [b])) ∧
+      (¬(0x21 ≤ b ∧ b ≤ 0x7F) → v.feed (pre ++ [c, b]) = v.feed [b]) ∧
+      v.feed (pre ++ [0xFF]) = v.feed [0x7F] := by
+  sorry
+
+@[kills c1_inside]
+theorem c1_inside_rejects_aborted :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0x80 ≤ c ∧ c < 0xA0 →
+          (0x21 ≤ b ∧ b ≤ 0x7F →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v (pre ++ [b])) ∧
+            (¬(0x21 ≤ b ∧ b ≤ 0x7F) →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v [b]) ∧
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v (pre ++ [0xFF]) =
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x6D] [0x6D] Vt.Vt.feed v [0x7F] := by
+  sorry
+
+@[kills c1_inside]
+theorem c1_inside_rejects_resumed :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0x80 ≤ c ∧ c < 0xA0 →
+          (0x21 ≤ b ∧ b ≤ 0x7F →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v
+                  (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v
+                  (pre ++ [b])) ∧
+            (¬(0x21 ≤ b ∧ b ≤ 0x7F) →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v
+                  (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v [b]) ∧
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v
+                (pre ++ [0xFF]) =
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x9B, 0x20] [0x1B, 0x5B, 0x20] Vt.Vt.feed v [0x7F] := by
+  sorry
+
+@[kills c1_inside]
+theorem c1_inside_rejects_ff_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c b : UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          0x80 ≤ c ∧ c < 0xA0 →
+          (0x21 ≤ b ∧ b ≤ 0x7F →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [b])) ∧
+            (¬(0x21 ≤ b ∧ b ≤ 0x7F) →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [c, b]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v [b]) ∧
+            Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [0xFF]) =
+              Vt.Ref.readsAs [0x1B, 0x5B, 0xFF] [0x1B, 0x5B] Vt.Vt.feed v [0x7F] := by
+  sorry
+
+@[witness c1_inside]
+theorem c1_inside_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ : UInt8), v.atBoundary = true := by sorry
+
+theorem escape_ends (v : Vt.Vt) (pre : List UInt8) (b : UInt8) (between : v.atBoundary = true)
+    (inside : Vt.OpenString pre) (escape : 0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C) :
+    v.feed (pre ++ [0x1B, b]) = v.feed [0x1B, b] := by sorry
+
+@[kills escape_ends]
+theorem escape_ends_rejects_absorbed :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.OpenString pre →
+          0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x37] [0x1B, 0x5D] Vt.Vt.feed v (pre ++ [0x1B, b]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x37] [0x1B, 0x5D] Vt.Vt.feed v [0x1B, b] := by
+  sorry
+
+@[kills escape_ends]
+theorem escape_ends_rejects_terminated :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.OpenString pre →
+          0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x37]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07, 0x1B, 0x37] Vt.Vt.feed v (pre ++ [0x1B, b]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x37]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07, 0x1B, 0x37] Vt.Vt.feed v [0x1B, b] := by
+  sorry
+
+@[kills escape_ends]
+theorem escape_ends_rejects_sos_rings :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.OpenString pre →
+          0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C →
+          Vt.Ref.readsAs [0x1B, 0x58, 0x07, 0x1B, 0x37] [0x07, 0x1B, 0x58, 0x1B, 0x37] Vt.Vt.feed v
+              (pre ++ [0x1B, b]) =
+            Vt.Ref.readsAs [0x1B, 0x58, 0x07, 0x1B, 0x37] [0x07, 0x1B, 0x58, 0x1B, 0x37] Vt.Vt.feed
+              v [0x1B, b] := by
+  sorry
+
+@[witness escape_ends]
+theorem escape_ends_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true := by
+  sorry
+
+theorem controls_kept (v : Vt.Vt) (inters : List UInt8) (c f : UInt8)
+    (between : v.atBoundary = true) (intermediate : ∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F)
+    (control : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) (final : 0x30 ≤ f ∧ f ≤ 0x7E)
+    (ends : Vt.Ref.Ends inters f) :
+    v.feed (0x1B :: inters ++ [c, f]) = v.feed (c :: 0x1B :: inters ++ [f]) := by sorry
+
+@[kills controls_kept]
+theorem controls_kept_rejects_dropped :
+    ¬∀ (v : Vt.Vt) (inters : List UInt8) (c f : UInt8),
+        v.atBoundary = true →
+          (∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F) →
+          c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A →
+          0x30 ≤ f ∧ f ≤ 0x7E →
+          Vt.Ref.Ends inters f →
+          Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v (0x1B :: inters ++ [c, f]) =
+            Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v
+              (c :: 0x1B :: inters ++ [f]) := by
+  sorry
+
+@[kills controls_kept]
+theorem controls_kept_rejects_aborted :
+    ¬∀ (v : Vt.Vt) (inters : List UInt8) (c f : UInt8),
+        v.atBoundary = true →
+          (∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F) →
+          c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A →
+          0x30 ≤ f ∧ f ≤ 0x7E →
+          Vt.Ref.Ends inters f →
+          Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v (0x1B :: inters ++ [c, f]) =
+            Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v
+              (c :: 0x1B :: inters ++ [f]) := by
+  sorry
+
+@[witness controls_kept]
+theorem controls_kept_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ : UInt8), v.atBoundary = true := by sorry
+
+theorem string_controls (v : Vt.Vt) (pre data : List UInt8) (c : UInt8)
+    (between : v.atBoundary = true) :
+    (Vt.OpenString pre →
+        (c < 0x20 ∨ c = 0x7F) →
+        c ≠ 0x18 →
+        c ≠ 0x1A →
+        (Vt.OpenOsc pre → c ≠ 0x07) →
+        v.feed (pre ++ [0x1B, c, 0x5C]) = v.feed (c :: pre ++ [0x1B, 0x5C])) ∧
+      (Vt.OpenCommand pre →
+        (∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+        v.feed (pre ++ 0x07 :: data ++ [0x1B, 0x5C]) =
+          v.feed (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
+  sorry
+
+@[kills string_controls]
+theorem string_controls_rejects_dropped :
+    ¬∀ (v : Vt.Vt) (pre data : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenString pre →
+              (c < 0x20 ∨ c = 0x7F) →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
+                  (pre ++ [0x1B, c, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
+                  (c :: pre ++ [0x1B, 0x5C])) ∧
+            (Vt.OpenCommand pre →
+              (∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+              Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
+                  (pre ++ 0x07 :: data ++ [0x1B, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
+                  (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
+  sorry
+
+@[kills string_controls]
+theorem string_controls_rejects_cancelled :
+    ¬∀ (v : Vt.Vt) (pre data : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenString pre →
+              (c < 0x20 ∨ c = 0x7F) →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C]
+                  [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
+                  (pre ++ [0x1B, c, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C]
+                  [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
+                  (c :: pre ++ [0x1B, 0x5C])) ∧
+            (Vt.OpenCommand pre →
+              (∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+              Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C]
+                  [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
+                  (pre ++ 0x07 :: data ++ [0x1B, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x0D, 0x5C]
+                  [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
+                  (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
+  sorry
+
+@[kills string_controls]
+theorem string_controls_rejects_silent_bell :
+    ¬∀ (v : Vt.Vt) (pre data : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenString pre →
+              (c < 0x20 ∨ c = 0x7F) →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
+                  (pre ++ [0x1B, c, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
+                  (c :: pre ++ [0x1B, 0x5C])) ∧
+            (Vt.OpenCommand pre →
+              (∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+              Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
+                  (pre ++ 0x07 :: data ++ [0x1B, 0x5C]) =
+                Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
+                  (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
+  sorry
+
+@[witness string_controls]
+theorem string_controls_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : List UInt8) (_ : UInt8), v.atBoundary = true := by sorry
+
+theorem osc_escape_bell (v : Vt.Vt) (pre : List UInt8) (between : v.atBoundary = true)
+    (inside : Vt.OpenOsc pre) : v.feed (pre ++ [0x1B, 0x07]) = v.feed (pre ++ [0x1B, 0x5C]) := by
+  sorry
+
+@[kills osc_escape_bell]
+theorem osc_escape_bell_rejects_open :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        v.atBoundary = true →
+          Vt.OpenOsc pre →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B] Vt.Vt.feed v (pre ++ [0x1B, 0x07]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B] Vt.Vt.feed v (pre ++ [0x1B, 0x5C]) := by
+  sorry
+
+@[kills osc_escape_bell]
+theorem osc_escape_bell_rejects_rung :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        v.atBoundary = true →
+          Vt.OpenOsc pre →
+          Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x5C, 0x07] Vt.Vt.feed v (pre ++ [0x1B, 0x07]) =
+            Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
+              [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x5C, 0x07] Vt.Vt.feed v
+              (pre ++ [0x1B, 0x5C]) := by
+  sorry
+
+@[witness osc_escape_bell]
+theorem osc_escape_bell_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true := by sorry
+
+theorem feed_decodes (v : Vt.Vt) (bytes : List UInt8) (b : UInt8)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (high : ∀ x ∈ bytes, 0x80 ≤ x) (ascii : b < 0x80) :
+    v.feed (bytes ++ [b]) =
+      v.feed ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  sorry
+
+@[kills feed_decodes]
+theorem feed_decodes_rejects_overlong :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8) (b : UInt8),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xC1, 0x81, 0x41] [0x41, 0x41] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (∀ x ∈ bytes, 0x80 ≤ x) →
+          b < 0x80 →
+          Vt.Ref.readsAs [0xC1, 0x81, 0x41] [0x41, 0x41] Vt.Vt.feed v (bytes ++ [b]) =
+            Vt.Ref.readsAs [0xC1, 0x81, 0x41] [0x41, 0x41] Vt.Vt.feed v
+              ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  sorry
+
+@[kills feed_decodes]
+theorem feed_decodes_rejects_truncated_dropped :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8) (b : UInt8),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0xE2, 0x82, 0x41] [0x41] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (∀ x ∈ bytes, 0x80 ≤ x) →
+          b < 0x80 →
+          Vt.Ref.readsAs [0xE2, 0x82, 0x41] [0x41] Vt.Vt.feed v (bytes ++ [b]) =
+            Vt.Ref.readsAs [0xE2, 0x82, 0x41] [0x41] Vt.Vt.feed v
+              ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  sorry
+
+@[kills feed_decodes]
+theorem feed_decodes_rejects_continuations_merged :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8) (b : UInt8),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x80, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (∀ x ∈ bytes, 0x80 ≤ x) →
+          b < 0x80 →
+          Vt.Ref.readsAs [0x80, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v (bytes ++ [b]) =
+            Vt.Ref.readsAs [0x80, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v
+              ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  sorry
+
+@[kills feed_decodes]
+theorem feed_decodes_rejects_surrogate_merged :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8) (b : UInt8),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0xED, 0xA0, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (∀ x ∈ bytes, 0x80 ≤ x) →
+          b < 0x80 →
+          Vt.Ref.readsAs [0xED, 0xA0, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v
+              (bytes ++ [b]) =
+            Vt.Ref.readsAs [0xED, 0xA0, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v
+              ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
+  sorry
+
+@[witness feed_decodes]
+theorem feed_decodes_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := by
+  sorry
+
 theorem repeatAtMost_eq_repeat (v : Vt.Vt) (cap count : Nat) (f : Vt.Vt → Vt.Vt) :
     v.repeatAtMost cap count f = Nat.repeat f (min count cap) v := by sorry
 
@@ -1471,6 +1931,147 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
                 (Vt.Ref.Seq.apply (screen v) s) := by
   sorry
 
+@[kills vt_conforms]
+theorem vt_conforms_rejects_utf8_replaced :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '\u00E9')) [0xEF, 0xBF, 0xBD] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '\u00E9')) [0xEF, 0xBF, 0xBD]
+                      Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_sub_cancels :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0x18] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0x18] Vt.Vt.feed) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_sub_replaced :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xEF, 0xBF, 0xBD, 0x7F] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xEF, 0xBF, 0xBD, 0x7F] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_sub_repeated :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xE2, 0x90, 0xA6] Vt.Vt.feed) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xE2, 0x90, 0xA6] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_format_dropped :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200D')) [0x7F] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200D')) [0x7F] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_format_printed :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200E')) [0x20] Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200E')) [0x20] Vt.Vt.feed) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_rep_ascii :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.asciiRep Vt.Vt.feed Vt.Vt.repeats) Vt.Vt.resize Vt.Vt.quiesce
+                Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.asciiRep Vt.Vt.feed Vt.Vt.repeats) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
 theorem vt_keeps (v : Vt.Vt) (k : Vt.Ref.Kept) (between : v.atBoundary = true) (ok : k.Ok) :
     (∀ y, (v.feed k.bytes).getRow y = v.getRow y) ∧
       (v.feed k.bytes).cursorPos = v.cursorPos ∧
@@ -1900,6 +2501,35 @@ theorem stream_exact_rejects_unrepeated :
               ts.filterMap Stream.Token.mark := by
   sorry
 
+@[kills stream_exact]
+theorem stream_exact_rejects_sub_passed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              ((Stream.subPassed Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
+@[kills stream_exact]
+theorem stream_exact_rejects_unfolded :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+              ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
 theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
     Mediation.feed v s (a ++ b) =
       (Mediation.feed v s a).append
@@ -1913,6 +2543,126 @@ theorem feed_append_rejects_unscanned :
           ((Stream.unscanned Mediation.feed) v s a).append
             ((Stream.unscanned Mediation.feed) ((Stream.unscanned Mediation.feed) v s a).vt
               ((Stream.unscanned Mediation.feed) v s a).scan b) := by
+  sorry
+
+theorem cancel_released (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8)
+    (cancels : k = 0x18 ∨ k = 0x1A) :
+    (Mediation.feed v s [k]).vt = v.feed [k] ∧
+      (Mediation.feed v s [k]).scan = .ground ∧
+      (Mediation.feed v s [k]).visible =
+        s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+      (Mediation.feed v s [k]).replies = [] ∧
+      (Mediation.feed v s [k]).asks = false ∧
+      (Mediation.feed v s [k]).notice = none ∧
+      (Mediation.feed v s [k]).marks = [] ∧ (Mediation.feed v s [k]).progress = none := by
+  sorry
+
+@[kills cancel_released]
+theorem cancel_released_rejects_ignored :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).progress = none := by
+  sorry
+
+@[kills cancel_released]
+theorem cancel_released_rejects_alone :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.cancelsAlone Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).progress = none := by
+  sorry
+
+@[kills cancel_released]
+theorem cancel_released_rejects_answered :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).progress = none := by
+  sorry
+
+@[kills cancel_released]
+theorem cancel_released_rejects_notified :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).progress = none := by
+  sorry
+
+@[kills cancel_released]
+theorem cancel_released_rejects_sub_passed :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
+        (k = 0x18 ∨ k = 0x1A) →
+          ((Stream.subPassed Mediation.feed) v s [k]).vt = v.feed [k] ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).scan = .ground ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).visible =
+              s.held ++ [0x18] ++ (if k = 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).replies = [] ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).asks = false ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).notice = none ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).marks = [] ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).progress = none := by
+  sorry
+
+theorem escape_released (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8)
+    (escaped : Mediation.EscapedString s)
+    (escape : 0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C) :
+    Mediation.feed v s [b] =
+      Mediation.Result.append
+        { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed, replies := [] }
+        (Mediation.feed v .esc [b]) := by
+  sorry
+
+@[kills escape_released]
+theorem escape_released_rejects_uncancelled :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8),
+        Mediation.EscapedString s →
+          0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C →
+          (Stream.escapeUncancelled Mediation.feed) v s [b] =
+            Mediation.Result.append
+              { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed,
+                replies := [] }
+              ((Stream.escapeUncancelled Mediation.feed) v .esc [b]) := by
+  sorry
+
+@[kills escape_released]
+theorem escape_released_rejects_terminated :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8),
+        Mediation.EscapedString s →
+          0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C →
+          (Stream.readsAs [0x37] [0x5C] Mediation.feed) v s [b] =
+            Mediation.Result.append
+              { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed,
+                replies := [] }
+              ((Stream.readsAs [0x37] [0x5C] Mediation.feed) v .esc [b]) := by
   sorry
 
 theorem lines_exact (v : Vt.Vt) (bytes : List UInt8)

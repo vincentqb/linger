@@ -170,6 +170,15 @@ would: the screen blanks and the cursor goes home. -/
 @[expose]
 def resets {V : Type} (feed : V → List UInt8 → V) (v : V) : V := feed v (Seq.bytes .ris)
 
+/-- An emulator whose REP repeats no character from 0x80, as one that kept only ASCII for it
+would: after such a character, REP (`CSI 1 b`) is read as DEL. -/
+@[expose]
+def asciiRep {V : Type} (feed : V → List UInt8 → V) (repeats : V → Option Char) (v : V)
+    (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes (.rep 1) ∧ (repeats v).any (fun c => decide (0x80 ≤ c.toNat)) = true then
+    feed v [0x7F]
+  else feed v bytes
+
 end Ref
 
 /-! ### Wrong parts of a live terminal's history and shape -/
@@ -394,5 +403,42 @@ def unrepeated {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Medi
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with
     visible := if bytes.getLast? = some 0x62 then bytes else (feed v s bytes).visible }
+
+/-- A wrong mediator that reads the output `seq` as `alt`. -/
+@[expose]
+def readsAs {V : Type} (seq alt : Render.Bytes)
+    (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
+    (bytes : Render.Bytes) : Mediation.Result V :=
+  if bytes = seq then feed v s alt else feed v s bytes
+
+/-- A wrong mediator that releases CAN alone where it cancels: clients never see the bytes it
+held. -/
+@[expose]
+def cancelsAlone {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with visible := if bytes = [0x18] then [0x18] else (feed v s bytes).visible }
+
+/-- A wrong mediator that passes SUB on as it came, which a client may draw otherwise than as the
+`␦` the terminal draws for it. -/
+@[expose]
+def subPassed {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with visible := if bytes = [0x1A] then [0x1A] else (feed v s bytes).visible }
+
+/-- A wrong mediator that releases no CAN: where an escape abandons a string, a client in the
+string stays in it, which the terminal left. -/
+@[expose]
+def escapeUncancelled {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V)
+    (v : V) (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with visible := (feed v s bytes).visible.filter (· != 0x18) }
+
+/-- A wrong mediator that releases output holding a byte from A0 to FE as it came, which within a
+sequence a client that does not fold it (`Vt.fold`) reads otherwise than the terminal does. -/
+@[expose]
+def unfolded {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    visible :=
+      if bytes.any (fun b => 0xA0 ≤ b && b < 0xFF) then bytes else (feed v s bytes).visible }
 
 end Terminal.Stream
