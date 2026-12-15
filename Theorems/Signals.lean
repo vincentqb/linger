@@ -11,6 +11,7 @@ public import Linger.Selector.CoreSpec.Wrong
 public import Linger.Os.CoreCode.Env
 public import Linger.Os.CoreSpec.Wrong
 public import Os.WorldSpec
+public import Linger.Session.WorldSpec
 public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
@@ -445,5 +446,48 @@ theorem stop_heard_rejects_stop_trails :
         [.childExited (.exited 0)]).1 15 (by decide)
   simp [Process.stopTrails, Session.process, Session.stopOf, Session.endOfRound,
     Session.stopSignals] at round
+
+theorem end_heard (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool)
+    (piped : Os.Signal.Piped reads) (hung : Pty.Hangs hangs) :
+    App.Signals.EndHeard reads hangs Session.process :=
+  App.Signals.end_heard_holds reads hangs piped hung
+
+theorem end_heard_rejects_asks_on_signal :
+    ¬∀ (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool),
+        Os.Signal.Piped reads →
+          Pty.Hangs hangs →
+            App.Signals.EndHeard reads hangs (Process.asksOnSignal Session.process) := by
+  intro h
+  -- a child's end held across the exec, and no kind after it: the round that reads the end of the
+  -- terminal its program alone held asks after it, and the wrong daemon's does not
+  have round :=
+    ((h _ (fun _ => true) App.Signals.drained_piped rfl).2.2 [0] [] (by decide)).2 (by decide)
+      false false
+  simp [Process.asksOnSignal, Session.process] at round
+
+theorem end_heard_rejects_asks_on_close :
+    ¬∀ (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool),
+        Os.Signal.Piped reads →
+          Pty.Hangs hangs →
+            App.Signals.EndHeard reads hangs (Process.asksOnClose Session.process) := by
+  intro h
+  -- a child's end that came, of a program whose terminal another process still holds: the round
+  -- whose read holds it asks after it, and the wrong daemon's does not
+  obtain ⟨_, -, -, asked⟩ :=
+    ((h _ (fun _ => true) App.Signals.drained_piped rfl).2.2 [] [0] (by decide)).1
+      (Or.inl (by decide))
+  have round := asked false false
+  simp [Process.asksOnClose, Session.process] at round
+
+theorem end_heard_rejects_asks_unpiped :
+    ¬∀ (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool),
+        Os.Signal.Piped reads →
+          Pty.Hangs hangs →
+            App.Signals.EndHeard reads hangs (Process.asksUnpiped Session.process) := by
+  intro h
+  -- a daemon with no signal pipe, in a round that told it nothing: it asks after its program's
+  -- end all the same, and the wrong daemon does not
+  have round := (h _ (fun _ => true) App.Signals.drained_piped rfl).2.1 false false false
+  simp [Process.asksUnpiped, Session.process] at round
 
 end Linger

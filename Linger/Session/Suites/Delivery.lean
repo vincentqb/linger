@@ -800,6 +800,53 @@ def endingBound (dir : String) : IO Unit :=
         "delivery/ending-bound/one-more-read"
     expect rt.exiting "delivery/ending-bound/ended"
 
+/-- The round that reads the end of its program's terminal asks after the program's end, though
+the signal pipe carried nothing: a program that alone held a terminal of its own, a shell that
+exits at once, ends, unreaped, as one does whose SIGCHLD an upgrade's exec held, and a descriptor
+that never carries a byte, an idle listener, stands in the signal pipe's place, as the pipe such a
+SIGCHLD leaves does; the rounds driven by hand then read the terminal's end, and the round that
+reads it finds how the program ended (`Session.asksOf`). -/
+def terminalClose (dir : String) : IO Unit := do
+  let path := s!"{dir}/terminal-close.sock"
+  let listener ← unixListen path
+  let silent ← unixListen s!"{path}.signals"
+  try
+    setNonblock listener
+    setNonblock silent
+    let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "exit 0"]
+    try
+      discard <|
+          await "the program that alone held its terminal to end" do
+            return (← peekNohang pid) != .running
+      let mut rt : Rt Session.impl :=
+        { st := Session.State.boot (Vt.Vt.init 20 5) [] [], listenFd := listener, ptyFd := master,
+          childPid := pid, signals := some silent, owned := ← IO.mkRef [],
+          saveCkpt := fun _ => pure (), dropCkpt := pure () }
+      let mut closing : Option (List Event) := none
+      let deadline := (← IO.monoMsNow) + hangMs
+      while closing.isNone && (← IO.monoMsNow) < deadline do
+        let (next, events) ← pollRound rt (limitMs := some 100)
+        if rt.ptyOpen && !next.ptyOpen then
+          closing := some events
+        rt := next
+      let ended :=
+        (closing.getD []).any fun
+          | .childExited _ => true
+          | _ => false
+      IO.println
+          s!"delivery/terminal-close: the round that read the terminal's end \
+          {if ended then "found" else "did not ask after"} the program's end"
+      expect closing.isSome "delivery/terminal-close/read-the-end"
+      expect ended "delivery/terminal-close/asks"
+    finally
+      discard (reapNohang pid)
+      close master
+  finally
+    close listener
+    close silent
+    IO.FS.removeFile path
+    IO.FS.removeFile s!"{path}.signals"
+
 /-- What the daemon keeps of a session's end record and final screen in these checks: nothing. -/
 private def noRecord : RecordFile Session.impl :=
   { load := pure none, save := fun _ => pure (), restore := fun _ => pure (),
@@ -1046,8 +1093,8 @@ def run (only : Option String := none) : IO UInt32 := do
       ("closing-bound", closingBound), ("close-order", closeOrder), ("large-batch", largeBatch),
       ("failure-feedback", failureFeedback), ("unwritable", unwritable),
       ("ending-held", endingHeld), ("ending-socket", endingSocket), ("ending-input", endingInput),
-      ("ending-bound", endingBound), ("failed-round", failedRound), ("signal-after", signalAfter),
-      ("serve", serveTail)]
+      ("ending-bound", endingBound), ("terminal-close", terminalClose),
+      ("failed-round", failedRound), ("signal-after", signalAfter), ("serve", serveTail)]
   if let some name := only then
     if !(checks.any (·.1 == name)) then
       throw (IO.userError s!"unknown delivery check '{name}'")

@@ -310,6 +310,57 @@ public def checkPtyEcho : IO Unit := do
       finally
         stop pid master
 
+/-- Whether the master `master` reads its terminal's end, a read that gives none once it polls
+readable, any bytes its program left read first, by the time the monotonic clock reaches
+`deadline`, with one look after it. -/
+def readsEnd (master : UInt32) (deadline : Nat) : IO Bool := do
+  repeat
+    let late := (← monotonicMs) ≥ deadline
+    let revs ← poll #[master] #[POLLIN] (if late then 0 else 50)
+    if revs.getD 0 0 &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+      if (← read master 4096).isNone then
+        return true
+    if late then
+      return false
+  return false
+
+/-- Wait under the hang guard alone for the master `master` to read its terminal's end; once the
+guard has expired, the check fails with its note for the wait for `what` (`Os.Checks.hung`). -/
+def awaitEnd (master : UInt32) (what : String) : IO Unit := do
+  unless ← readsEnd master ((← monotonicMs) + Os.Checks.hangMs) do
+    throw (Os.Checks.hung what)
+
+/-- A terminal's master reads its end once no process holds the terminal: a shell that alone holds
+a terminal of its own exits, and the master then polls readable and reads none, under the hang
+guard. The same look at a terminal its program still holds, a shell that became `sleep`, sees no
+end over 300 ms, and once SIGKILL has ended the program, as the status it is reaped with says, the
+look sees the end: what it observes is the terminal's holder, not a wait that ran out. Of a
+terminal another process still holds, which the claim says nothing of, it tests nothing. -/
+@[tests Pty.Hangs]
+public def checkPtyHangs : IO Unit := do
+  let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "exit 0"]
+  try
+    awaitEnd master "the master of a terminal whose program, its one holder, ended to read its end"
+  finally
+    stop pid master
+  let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "printf ready; exec sleep 60"]
+  let reaped ← IO.mkRef false
+  try
+    unless ← shows master "ready" "the program that holds its terminal to say it runs" do
+      refute "the terminal of the program that holds it ended before the program said it runs"
+    if ← readsEnd master ((← monotonicMs) + 300) then
+      refute "the master of a terminal its program still holds read its end"
+    kill pid 9
+    awaitEnd master "the master of a terminal whose program SIGKILL ended to read its end"
+    let status ←
+      awaitSome (fun _ => "the program that held its terminal, killed, to be reaped")
+          (reapNohang pid) fun r => if r != .running then some r else none
+    reaped.set true
+    unless status == .signaled 9 do
+      refute "the program that held its terminal ended other than by the SIGKILL the check sent"
+  finally
+    stop pid master (← reaped.get)
+
 /-- A started program holds no more than its start asks for, whatever the process that starts it
 holds: that process ignores SIGHUP, as a daemon does, and the program, a shell, finds its terminal
 on descriptors 0, 1 and 2, no other descriptor from 3 to 64 open, and SIGHUP and SIGINT able to

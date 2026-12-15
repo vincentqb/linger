@@ -9,9 +9,10 @@ public section
 The world claims the session headlines take as hypotheses, each over the foreign behaviour it
 constrains, which it takes as a parameter, and each with the observation that would falsify it:
 what the file system keeps of what linger saves, what a program in raw mode reads, what a started
-program sees of its start, what a pty reports of its foreground and of its echo, how SIGKILL and
-poll(2) behave, that every process on the host reads one monotonic clock, that the effect executor
-answers every effect, and that the operating system grants a lock only when no process holds it.
+program sees of its start, what a pty reports of its foreground and of its echo, that a terminal's
+master reads its end once no process holds the terminal, how SIGKILL and poll(2) behave, that
+every process on the host reads one monotonic clock, that the effect executor answers every
+effect, and that the operating system grants a lock only when no process holds it.
 The takeover of a session whose daemon's build hands nothing over rests on more, which no headline
 takes, since the takeover's order is pure (`Session.Takeover.next`) and what it does is tested: that
 a connection names the process that listens and its user, that a pidfd refers to its process alone,
@@ -79,6 +80,16 @@ nothing. -/
 @[expose, reducible]
 def Pty.Echo (reported set : UInt32 → Option Bool) : Prop :=
   ∀ master echo, reported master = some echo → set master = some echo
+
+/-- A terminal's master reads its end once no process holds the terminal. `hangs held` says whether
+the master of a pseudo-terminal whose program ended polls readable and reads its end, which
+`Os.Shell.read` gives as `none`, with `held` whether another process still holds the terminal's
+slave open, as a background job its program left does: it does when none does, since the system
+hangs a terminal up once the last descriptor of its slave closes, so that a program that alone
+held its terminal closes it as it ends. A master that reads no end once the program that alone
+held its terminal ended falsifies it. Of a terminal another process still holds it says nothing. -/
+@[expose, reducible]
+def Pty.Hangs (hangs : Bool → Bool) : Prop := hangs false = true
 
 /-- The operating system runs what linger asks, and nothing else. A program that `start dir prog
 args envp reset` starts sees the words `prog` and then `args` and runs in `dir`; what it lists of

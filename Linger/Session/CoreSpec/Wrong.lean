@@ -1417,6 +1417,30 @@ stop that comes reject it. -/
 def childStops (P : Process) : Process :=
   { P with stopOf := fun bytes => P.stopOf (bytes.map fun b => if b = 0 then 15 else b) }
 
+/-- A wrong process: its daemon asks after its program's end only when its signal pipe polled
+readable, when it has no pipe or when the pidfd of a program it took over polled readable, as
+linger's did until the round its terminal closes asked too, so that a program that ended while an
+upgrade's exec held its SIGCHLD leaves its session running, though its end closed its terminal,
+until another signal comes. The headline that a daemon hears its program's end rejects it. -/
+@[expose]
+def asksOnSignal (P : Process) : Process :=
+  { P with asks := fun t => !t.piped || t.carried || t.taken }
+
+/-- A wrong process: its daemon asks after its program's end only in the round its terminal
+closes, so that a program whose terminal another process still holds, as a background job that
+kept it does, leaves its session running as it ends, though its SIGCHLD came. The headline that a
+daemon hears its program's end rejects it. -/
+@[expose]
+def asksOnClose (P : Process) : Process := { P with asks := fun t => t.closed }
+
+/-- A wrong process: its daemon asks after its program's end only when a round told it something,
+and not every round when it has no signal pipe, so that a daemon that could not make its pipe
+misses the end of a program whose terminal another process still holds. The headline that a
+daemon hears its program's end rejects it. -/
+@[expose]
+def asksUnpiped (P : Process) : Process :=
+  { P with asks := fun t => t.carried || t.closed || t.taken }
+
 /-- A wrong process: its daemon takes each stop signal for one that came after every child's end
 of its round, so that a session whose program ended in the round the system stopped the daemon
 in, as a shutdown stops both, ends as its program did and is not saved to resume. The headline

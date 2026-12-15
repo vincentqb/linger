@@ -494,9 +494,9 @@ def flushConn (c : Conn) : IO (Option Conn) := do
 /-- The same bookkeeping for the child's input queue, with the *other* reaction:
 a full pty and a gone child both stop the loop, because a dead child surfaces as `.childExited`
 when a poll round asks whether the program ended, which it does when the signal pipe carried a
-byte, or every round without a pipe, and there is nothing to disconnect. Sharing the
-loop would invite "fixing" that asymmetry, which would either drop the pty queue
-on a transient or leave a dead client's frames queued. -/
+byte, every round without a pipe, and in the round its terminal closes, and there is nothing to
+disconnect. Sharing the loop would invite "fixing" that asymmetry, which would either drop the pty
+queue on a transient or leave a dead client's frames queued. -/
 private def flushPty (rt : Rt M) : IO (Rt M) := do
   let mut wrote := 0
   let owed := Session.queue.owed rt.ptyIn
@@ -874,16 +874,18 @@ while a connection's framer holds a message it does not sleep. With none, it wai
 however long that takes, unless the caller bounds the wait with `limitMs`, as a suite that drives
 the round by hand does. A connection is read only while its framer holds nothing, and each gives
 one release of its framer a round (`framing_exact`); while an upgrade waits for the framers, no
-connection is read and none is admitted (`upgradeAsked`). The program's end is asked after only
-when the signal pipe carried a byte, or every round without one, or, of a program the daemon took
-over, which is not its child, when its pidfd polls readable, and a stop signal the pipe
-carried is the session's event, before the program's end when it came first, as the session's
-process reads the pipe and ends the round (`Session.process.stopOf`, `endOfRound`). The round that
-raises the session's ending reads each open connection once more, at most 64 KiB, without waiting,
-since its socket is nonblocking, and gives the session, ahead of the ending's events, the fences
-its framer then holds ahead of any other message, which the session answers before it ends
-(`framing_exact`): a client that keeps writing gets one read more, and a fence behind input or any
-other request the session did not step goes unanswered. -/
+connection is read and none is admitted (`upgradeAsked`). The program's end is asked after as
+the session's process decides (`Session.asksOf`): when the signal pipe carried a byte, every round
+without one, in the round that reads the end of the program's terminal, which a program that alone
+held it closes as it ends, and, of a program the daemon took over, which is not its child, when its
+pidfd polls readable; and a stop signal the pipe carried is the session's event, before the
+program's end when it came first, as the session's process reads the pipe and ends the round
+(`Session.process.stopOf`, `endOfRound`). The round that raises the session's ending reads each
+open connection once more, at most 64 KiB, without waiting, since its socket is nonblocking, and
+gives the session, ahead of the ending's events, the fences its framer then holds ahead of any
+other message, which the session answers before it ends (`framing_exact`): a client that keeps
+writing gets one read more, and a fence behind input or any other request the session did
+not step goes unanswered. -/
 def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Event) := do
   let now ← monotonicMs
   let rt ← expireConns rt now
@@ -961,14 +963,18 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   let ptyRev := revs[1]!
   if ptyRev &&& POLLOUT != 0 then
     rt ← flushPty rt
+  -- whether this round read the terminal's end, which the end of a program that alone held it
+  -- makes it read
+  let mut closed := false
   if rt.ptyOpen && ptyRev &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
     match ← read rt.ptyFd 65536 with
     | some bs =>
       if bs.size > 0 then
         events := events ++ [.ptyOut bs.toList]
     | none =>
-      -- the terminal closed; the session lasts until its program ends
+      -- the terminal closed; the session lasts until its program ends, which this round asks after
       rt := { rt with ptyOpen := false }
+      closed := true
   -- the program's notifications, each one datagram of at most `Notify.cap` bytes, of which the
   -- kernel discards the rest, at most `Notify.perRound` a round; the rest wait for the next round
   if revs[3]! &&& POLLIN != 0 then
@@ -1035,17 +1041,17 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- the program's end, whatever still holds its terminal, and the daemon's stop: the pipe
   -- carries each kind that came since the last read once, in the order the kinds came, a 0 for a
   -- child's end and a stop signal's number (`Os.Shell.signalRead`, `Os.Signal.Piped`). The end is
-  -- asked after when the pipe carried a byte, and every round with no pipe, and of a program the
-  -- daemon took over when its pidfd polled readable. The bytes are read first, so a signal after
-  -- this read wakes the next round.
+  -- asked after as the session's process decides of what the round told it (`Session.asksOf`):
+  -- every round with no pipe, and with one, when the pipe polled readable, when this round read
+  -- the terminal's end and, of a program the daemon took over, when its pidfd polled readable. The
+  -- bytes are read first, so a signal after this read wakes the next round.
   let mut heard : List UInt8 := []
-  let mut asked := !watchEnd
-  if watchEnd && revs[2]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-    asked := true
+  let carried := watchEnd && revs[2]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0
+  if carried then
     if let .ok bytes← (signalRead (rt.signals.getD closedFd)).toBaseIO then
       heard := bytes.toList
-  if watchTaken && revs[4]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-    asked := true
+  let taken := watchTaken && revs[4]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0
+  let asked := Linger.Session.process.asks { piped := rt.signals.isSome, carried, closed, taken }
   let mut ended : List Event := []
   if rt.ending.isNone && asked then
     match ← programEnd rt.program with

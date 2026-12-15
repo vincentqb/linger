@@ -4893,6 +4893,40 @@ theorem stop_heard_rejects_stop_trails :
 theorem stop_heard_applies :
     ∃ reads : List UInt8 → List UInt8 → List (List UInt8), Os.Signal.Piped reads := by sorry
 
+theorem end_heard (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool)
+    (piped : Os.Signal.Piped reads) (hung : Pty.Hangs hangs) :
+    App.Signals.EndHeard reads hangs Session.process := by sorry
+
+@[kills end_heard]
+theorem end_heard_rejects_asks_on_signal :
+    ¬∀ (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool),
+        Os.Signal.Piped reads →
+          Pty.Hangs hangs →
+          App.Signals.EndHeard reads hangs (Process.asksOnSignal Session.process) := by
+  sorry
+
+@[kills end_heard]
+theorem end_heard_rejects_asks_on_close :
+    ¬∀ (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool),
+        Os.Signal.Piped reads →
+          Pty.Hangs hangs →
+          App.Signals.EndHeard reads hangs (Process.asksOnClose Session.process) := by
+  sorry
+
+@[kills end_heard]
+theorem end_heard_rejects_asks_unpiped :
+    ¬∀ (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool),
+        Os.Signal.Piped reads →
+          Pty.Hangs hangs →
+          App.Signals.EndHeard reads hangs (Process.asksUnpiped Session.process) := by
+  sorry
+
+@[witness end_heard]
+theorem end_heard_applies :
+    ∃ (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool),
+      Os.Signal.Piped reads ∧ Pty.Hangs hangs := by
+  sorry
+
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
     App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize

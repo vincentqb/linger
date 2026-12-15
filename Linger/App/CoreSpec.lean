@@ -1550,6 +1550,39 @@ def StopHeard (reads : List UInt8 → List UInt8 → List (List UInt8)) (P : Ses
         ((∃ s ∈ came, s ∈ Session.stopSignals) ∨ (came ≠ [] ∧ ∃ s ∈ held, s ∈ Session.stopSignals) →
           ∃ r ∈ reads held came, ∃ s ∈ r, s ∈ Session.stopSignals)
 
+/-- **A daemon hears its program's end** (`end_heard`), given what the reads of a process's signal
+pipe hold (`reads`, `Os.Signal.Piped`), of the kinds of signal held for it across an upgrade's exec
+and of those that came after, whether a terminal's master reads its end once its program ended
+(`hangs`, `Linger.Session.Pty.Hangs`), and the session's process (`P`), which tells when a poll
+round asks after the program's end: `P` asks as the spec does (`Session.asksOf`); a daemon with no
+signal pipe asks every round; and of a program whose end, a child's end in the pipe as 0, was held
+across the exec or came after it, a round asks: one whose read holds the child's end, which some
+read does when it came, and when it was held, once any kind came after it; and, when it was held,
+the round that reads the end of the terminal of a program that alone held it, whatever came. Linux
+and XNU close an ending process's descriptors before it becomes waitable, so a master can read its
+end before the program's end can be asked after; but a child's end held across the exec is one the
+program had come to before the new image took the pipe over, which every round follows, so the
+round that reads the terminal's end finds it, and one that came after is in some read. The claims
+promise no round for a program whose terminal another process still holds, as a background job
+that kept it does, and whose child's end was held with no kind after it, as macOS gives a held
+kind only once another came: its daemon asks after its end once it takes another signal. Neither
+kernel is expected to reach it, for reasons no claim states: Linux delivers a held SIGCHLD as the
+new image adopts the pipe, and XNU revokes a session leader's terminal as it exits, so that its
+master reads its end whatever else holds it. -/
+@[expose, reducible]
+def EndHeard (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool)
+    (P : Session.Process) : Prop :=
+  (∀ t, P.asks t = Session.asksOf t) ∧
+    (∀ carried closed taken, P.asks { piped := false, carried, closed, taken } = true) ∧
+    ∀ held came,
+      (∀ b ∈ held ++ came, b ∈ Os.Signal.kinds) →
+        (0 ∈ came ∨ came ≠ [] ∧ 0 ∈ held →
+            ∃ r ∈ reads held came,
+              0 ∈ r ∧
+                ∀ closed taken, P.asks { piped := true, carried := true, closed, taken } = true) ∧
+          (0 ∈ held →
+            ∀ carried taken, P.asks { piped := true, carried, closed := hangs false, taken } = true)
+
 end Linger.App.Signals
 
 namespace Linger.App

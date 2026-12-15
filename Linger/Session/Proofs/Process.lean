@@ -29,6 +29,10 @@ theorem process_pollTimeout : process.pollTimeout = pollTimeout := rfl
 @[simp]
 theorem process_stopOf : process.stopOf = stopOf := rfl
 
+/-- linger's session process asks after its program's end in a poll round as `asksOf` decides. -/
+@[simp]
+theorem process_asks : process.asks = asksOf := rfl
+
 /-- linger's session process ends a poll round as `endOfRound` does. -/
 @[simp]
 theorem process_endOfRound : process.endOfRound = endOfRound := rfl

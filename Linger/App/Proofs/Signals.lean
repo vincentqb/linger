@@ -2,6 +2,7 @@ module
 
 public import Linger.App.CoreSpec
 import Os.WorldSpec
+import Linger.Session.WorldSpec
 import all Linger.App.Proofs.Cli
 import all Linger.Os.CoreCode.Answer
 import all Linger.Os.CoreCode.Env
@@ -17,7 +18,9 @@ signal a daemon hears, as its standard means it, once, as `Linger.App.Signals.St
 headlines it took the place of are derived here of any parts that meet it, and it is proved of
 linger's own. `stop_heard`, that a daemon hears each stop that comes, as
 `Linger.App.Signals.StopHeard`, is proved here of linger's own under the world claim of what its
-signal pipe's reads hold, which reads that drain the pipe at once meet. -/
+signal pipe's reads hold, which reads that drain the pipe at once meet, and so is `end_heard`, that
+a daemon hears its program's end, as `Linger.App.Signals.EndHeard`, under that claim and the one
+that a terminal's master reads its end once no process holds the terminal. -/
 
 public section
 
@@ -241,5 +244,22 @@ theorem stop_heard_holds (reads : List UInt8 → List UInt8 → List (List UInt8
       exact ⟨r, read, s, heard, stop⟩
     · obtain ⟨r, read, heard⟩ := heldRead nonempty s mem
       exact ⟨r, read, s, heard, stop⟩
+
+/-- linger's daemon hears its program's end: it asks after it in a poll round as the spec decides,
+so in every round when it has no signal pipe, in the round of a read that holds a child's end,
+which some read does when it came, and when it was held, once any kind came after it, and in the
+round that reads the end of the terminal of a program that alone held it, which the system hangs
+up. -/
+theorem end_heard_holds (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool)
+    (piped : Os.Signal.Piped reads) (hung : Linger.Session.Pty.Hangs hangs) :
+    EndHeard reads hangs Session.process := by
+  refine ⟨fun _ => rfl, fun _ _ _ => rfl, fun held came kinds => ⟨?_, fun _ _ _ => ?_⟩⟩
+  · obtain ⟨-, -, cameRead, heldRead⟩ := piped held came kinds
+    rintro (mem | ⟨nonempty, mem⟩)
+    · obtain ⟨r, read, heard⟩ := cameRead 0 mem
+      exact ⟨r, read, heard, fun _ _ => rfl⟩
+    · obtain ⟨r, read, heard⟩ := heldRead nonempty 0 mem
+      exact ⟨r, read, heard, fun _ _ => rfl⟩
+  · simp [Session.asksOf, hung]
 
 end Linger.App.Signals

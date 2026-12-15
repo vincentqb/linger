@@ -3925,18 +3925,41 @@ def endOfRound (stop : Option (UInt8 × Bool)) (ended : List Event) : Bool × Li
     | some (signal, false) => ended ++ [.signal signal]
     | none => ended)
 
+/-- What one poll round told a daemon of its program: whether the daemon has a signal pipe, to which
+a child's end writes (`piped`); whether the pipe polled readable in the round (`carried`); whether
+the round read the end of the program's terminal, which its master reads once no process holds the
+terminal (`closed`); and whether the pidfd of a program the daemon took over, which is not its
+child and whose end no signal tells, polled readable in the round (`taken`). -/
+structure Told where
+  /-- Whether the daemon has a signal pipe. -/
+  piped : Bool
+  /-- Whether the daemon's signal pipe polled readable in the round. -/
+  carried : Bool
+  /-- Whether the round read the end of the program's terminal. -/
+  closed : Bool
+  /-- Whether the pidfd of a program the daemon took over polled readable in the round. -/
+  taken : Bool
+
+/-- Whether a poll round asks after the program's end, of what the round told the daemon: every
+round of a daemon with no signal pipe, and of one with a pipe, a round in which the pipe polled
+readable, as a child's end makes it, the round that read the end of the program's terminal, as the
+end of a program that alone held its terminal makes it, and a round in which the pidfd of a program
+the daemon took over polled readable. -/
+@[expose]
+def asksOf (t : Told) : Bool := !t.piped || t.carried || t.closed || t.taken
+
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of
-the signals its signal pipe carried and what it does at the end of a poll round, and how it decides
-its off-loop writes; what a start of a name comes to, how a request's ticket decides whether its
-program runs and what the command that asked answers; the program, environment, reset, metadata
-and record fields a start gives and the status of a program that could not start; how a command
-hands its environment to the daemon it begins and how much of it the daemon reads, and how, and
-how long it waits for each part; the
-descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
-proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's answer
-it reads and holds; what a session's daemon listens on; and what a daemon that takes a session over
-from one that hands nothing over does next. -/
+the signals its signal pipe carried, when a poll round asks after its program's end and what it
+does at the end of a poll round, and how it decides its off-loop writes; what a start of a name
+comes to, how a request's ticket decides whether its program runs and what the command that asked
+answers; the program, environment, reset, metadata and record fields a start gives and the status
+of a program that could not start; how a command hands its environment to the daemon it begins and
+how much of it the daemon reads, and how, and how long it waits for each part; the descriptors an
+upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds, what a
+binary's probes print and how a daemon reads them, and how much of a probe's answer it reads and
+holds; what a session's daemon listens on; and what a daemon that takes a session over from one
+that hands nothing over does next. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -3951,6 +3974,8 @@ structure Process where
   came, each stop signal as its number and each child's end as 0: the stop signal that stops it,
   if any, and whether it came before every child's end. -/
   stopOf : List UInt8 → Option (UInt8 × Bool)
+  /-- Whether a daemon's poll round asks after its program's end, of what the round told it. -/
+  asks : Told → Bool
   /-- What a daemon does at the end of a poll round, of the stop its signal pipe's bytes came to
   and the events of its program's end in the round: whether it first reads each open connection
   once more, for the fences the session answers before it ends, and the events it then gives the

@@ -220,23 +220,30 @@ code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$
 # program's end when it came first, after the fences the ending answers, read once more from each
 # open connection, as above, and a stop is heard however many of a child's ends came before it;
 # the end record the session asks for (`Effect.record`) is the one the daemon writes as it gives
-# the name up. Linger.Session.Suites.Resume sends SIGTERM to a daemon and reads what it left.
+# the name up. Linger.Session.Suites.Resume sends SIGTERM to a daemon and reads what it left. A
+# round asks after the program's end as the process decides of what it told the daemon
+# (`Session.asksOf`, which `end_heard` holds the process to): whether it has a pipe, whether the
+# pipe polled readable, whether the round read the terminal's end and whether a taken-over
+# program's pidfd polled readable; Linger.Session.Suites.Delivery drives the round that reads a
+# terminal's end with a pipe that carries nothing.
 for tie in \
   'let signals ← match ← signalPipe[.]toBaseIO with' \
-  'if watchEnd && revs[[]2[]]! &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 then asked := true if let [.]ok bytes[[:space:]]*← [(]signalRead [(]rt[.]signals[.]getD closedFd[)][)][.]toBaseIO then heard := bytes[.]toList' \
+  'let carried := watchEnd && revs[[]2[]]! &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 if carried then if let [.]ok bytes[[:space:]]*← [(]signalRead [(]rt[.]signals[.]getD closedFd[)][)][.]toBaseIO then heard := bytes[.]toList' \
+  'let taken := watchTaken && revs[[]4[]]! &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 let asked := Linger[.]Session[.]process[.]asks [{] piped := rt[.]signals[.]isSome, carried, closed, taken [}] let mut ended : List Event := [[][]] if rt[.]ending[.]isNone && asked then' \
+  'rt := [{] rt with ptyOpen := false [}] closed := true' \
   'let stop := Linger[.]Session[.]process[.]stopOf heard let [(]fenced, told[)] := Linger[.]Session[.]process[.]endOfRound stop ended if fenced then for c in rt[.]conns do' \
   'events := events [+][+] fences events := events [+][+] told return [(]rt, events[)]' \
   '[|] [.]record r => do return [(][{] rt with final := some r [}], [(][)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a stop signal ends a daemon other than as the session's event, or its end record is not the session's: $tie"
 done
-# The program names the spec's reading of a round's bytes and its end of a round only in the
-# bundle, and no IO module makes a stop signal's event: a daemon gives its session a stop only as
-# `Linger.Session.process.endOfRound` does.
-[ -z "$(code_grep '(^|[^[:alnum:]_.])(stopOf|stopSignals|endOfRound)([^[:alnum:]_]|$)|Session[.](stopOf|stopSignals|endOfRound)([^[:alnum:]_]|$)' \
+# The program names the spec's reading of a round's bytes, its ask after the program's end and its
+# end of a round only in the bundle, and no IO module makes a stop signal's event: a daemon gives
+# its session a stop only as `Linger.Session.process.endOfRound` does.
+[ -z "$(code_grep '(^|[^[:alnum:]_.])(stopOf|stopSignals|endOfRound|asksOf)([^[:alnum:]_]|$)|Session[.](stopOf|stopSignals|endOfRound|asksOf)([^[:alnum:]_]|$)' \
       'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
       'Linger/*/WorldCode/*.lean' ':!Linger/Session/CoreCode/Process.lean')" ] \
-  || fail "the program reads a signal pipe's bytes or ends a poll round outside Linger.Session.process, whose stopOf and endOfRound signals_standard states"
+  || fail "the program reads a signal pipe's bytes, asks after its program's end or ends a poll round outside Linger.Session.process, whose stopOf, asks and endOfRound signals_standard and end_heard state"
 [ -z "$(code_grep '((^|[^[:alnum:]_])[.]|Event[.])signal [[:alnum:]_(]' \
       'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean')" ] \
   || fail "an IO module makes a stop signal's event, which only Linger.Session.process.endOfRound gives the session"
