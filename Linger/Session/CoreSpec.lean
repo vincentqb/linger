@@ -945,6 +945,51 @@ def Owned.notify (o : Owned) (datagram : List UInt8) : Owned :=
   { o with
     ready := o.ready || Notify.ready [datagram], status := (Notify.status [datagram]).or o.status }
 
+/-- A notification's text as UTF-8, as a window title is read: the longest of its bytes and the
+bytes less one, two or three at the end that is UTF-8, since the mediator's cap may cut a
+character short; `none` when none is. -/
+@[expose]
+def noticeText (bytes : List UInt8) : Option String :=
+  [0, 1, 2, 3].findSome? fun cut =>
+    String.fromUTF8? (ByteArray.mk (bytes.take (bytes.length - cut)).toArray)
+
+/-- A command line as text, as a window title is read: the longest of its bytes and the bytes
+less one, two or three at the end that is UTF-8, since a cap may cut a character short, followed
+by `…` when that is not the whole command line; `none` when no text of it reads. -/
+@[expose]
+def cmdlineText (cmdline : Terminal.Mediation.Cmdline) : Option String :=
+  match
+    [0, 1, 2, 3].findSome? fun cut =>
+      (String.fromUTF8?
+            (ByteArray.mk (cmdline.bytes.take (cmdline.bytes.length - cut)).toArray)).map
+        fun text => (text, cut == 0) with
+  | some (text, all) =>
+    if text.isEmpty then none else some (if cmdline.whole && all then text else text ++ "…")
+  | none => none
+
+/-- The keys a session's record gives its program's texts under, in its order: `title`,
+`notice`, `lastcmd` and `status_text` (`Owned.texts`). -/
+@[expose]
+def Owned.textKeys : List String := ["title", "notice", "lastcmd", "status_text"]
+
+/-- **The texts of what its program owns `o` that a session's record gives**, in its order and
+each only when it is not empty: `title`, its window's title as the terminal holds it; `notice`,
+its last notification's text, as UTF-8 (`noticeText`); `lastcmd`, the command line of the last
+command that finished, as text (`cmdlineText`); and `status_text`, the status text it last gave,
+as UTF-8. The record gives each text as it reads; the `info` text that carries the record scrubs
+every character of every field (`Info.text`), these texts' too (`fields_from_owners`,
+`drops_counted`). -/
+@[expose]
+def Owned.texts (o : Owned) : List (String × String) :=
+  (if o.title.isEmpty then [] else [("title", o.title)]) ++
+    (match o.notice.bind noticeText with
+    | some text => if text.isEmpty then [] else [("notice", text)]
+    | none => []) ++
+    ((o.commands.finished.bind fun f => cmdlineText f.cmdline).map (("lastcmd", ·))).toList ++
+    match o.status.bind noticeText with
+    | some text => if text.isEmpty then [] else [("status_text", text)]
+    | none => []
+
 /-- The time a session's events have told it: the latest time among their ticks, or 0 before
 any tick. A daemon's ticks read the monotonic clock as each poll round ends, so this is the time
 of the last tick, and an event after them happened no earlier. -/

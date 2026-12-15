@@ -11,7 +11,8 @@ Of the fields `info` reports, those the field table gives the program are the ti
 notification's text, the last command's ending and the foreground, each read from what the session
 keeps of its program (`Session.Owned`) alone; the boot metadata of a session holds none of them,
 and the record's fields, a description and an import's provenance, are linger's: past the metadata,
-`info` reports under the record's own keys those fields alone. -/
+`info` reports under the record's own keys those fields alone, and under the keys of the program's
+texts those texts as what the program owns gives them (`Session.Owned.texts`). -/
 
 namespace Linger.App.Fields
 
@@ -204,5 +205,93 @@ theorem infoFields_own (s : State) :
   have records := infoFields_records s
   rw [info, List.filter_append] at records
   exact List.append_cancel_left records
+
+/-- No key of the program's texts is one of the record's own fields. -/
+theorem recordField_textKey {key : String} (text : Owned.textKeys.contains key = true) :
+    recordField key = false := by
+  simp only [Owned.textKeys, List.contains_cons, List.contains_nil, Bool.or_false, Bool.or_eq_true,
+    beq_iff_eq] at text
+  rcases text with same | same | same | same <;> subst same <;> simp [recordField]
+
+/-- The entries `info` reports under the keys of the program's texts are the boot metadata's and
+then those texts as what the program owns gives them (`Owned.texts`). -/
+theorem infoFields_texts_filter (s : State) :
+    (infoFields s).filter (fun kv => Owned.textKeys.contains kv.1) =
+      s.metaKv.filter (fun kv => Owned.textKeys.contains kv.1) ++ (State.owned s).texts := by
+  have htitle (t : String) :
+    (titleFields t).filter (fun kv => Owned.textKeys.contains kv.1) = titleFields t := by
+    unfold titleFields
+    split <;> simp [Owned.textKeys]
+  have hnotice (n : Option (List UInt8)) :
+    (noticeFields n).filter (fun kv => Owned.textKeys.contains kv.1) = noticeFields n := by
+    unfold noticeFields
+    split
+    · split <;> simp [Owned.textKeys]
+    · rfl
+  have hfinished (f : Option Finished) :
+    (finishedFields f).filter (fun kv => Owned.textKeys.contains kv.1) =
+      ((f.bind fun f => cmdlineText f.cmdline).map (("lastcmd", ·))).toList := by
+    cases f with
+    | none => rfl
+    | some f =>
+      cases h1 : cmdlineText f.cmdline <;> cases h2 : f.status <;>
+        simp [finishedFields, h1, h2, Owned.textKeys]
+  have hpresent (o : Option Observation) (l : Option Nat) :
+    (presentFields o l).filter (fun kv => Owned.textKeys.contains kv.1) = [] := by
+    cases o with
+    | none => cases l <;> simp [presentFields]
+    | some o =>
+      cases l <;> cases hl : o.login <;> cases hf : o.foreground <;> cases he : o.echo <;>
+        simp [presentFields, hl, hf, he, Owned.textKeys]
+  have hnotified (ready : Bool) (status : Option (List UInt8)) :
+    (notifiedFields ready status).filter (fun kv => Owned.textKeys.contains kv.1) =
+      match status.bind noticeText with
+      | some text => if text.isEmpty then [] else [("status_text", text)]
+      | none => [] := by
+    unfold notifiedFields
+    cases h : status.bind noticeText with
+    | none => simp [Owned.textKeys]
+    | some text => by_cases e : text.isEmpty <;> simp [e, Owned.textKeys]
+  have hending (e : Ending) :
+    (endingFields e).filter (fun kv => Owned.textKeys.contains kv.1) = [] := by
+    cases e with
+    | program o => cases o <;> simp [endingFields, outcomeFields, Owned.textKeys]
+    | saved n => simp [endingFields, Owned.textKeys]
+    | dismissed => rfl
+  have hfields :
+    (s.fields.filter (recordField ·.1)).filter (fun kv => Owned.textKeys.contains kv.1) = [] := by
+    rw [List.filter_filter]
+    apply List.filter_eq_nil_iff.mpr
+    intro kv _
+    cases text : Owned.textKeys.contains kv.1
+    · simp
+    · simp [recordField_textKey text]
+  cases he : StateRec.ended s with
+  | none =>
+    simp only [infoFields, he, List.filter_append, htitle, hnotice, hfinished, hpresent, hnotified,
+      hfields, Owned.texts, List.append_assoc]
+    simp (config := { decide := true }) only [List.filter_cons, List.filter_nil, ite_false,
+      List.nil_append, List.append_nil]
+    rfl
+  | some
+    e =>
+    simp only [infoFields, he, List.filter_append, htitle, hnotice, hfinished, hpresent, hnotified,
+      hfields, hending, Owned.texts, List.append_assoc]
+    simp (config := { decide := true }) only [List.filter_cons, List.filter_nil, ite_false,
+      List.nil_append, List.append_nil]
+    rfl
+
+/-- **The record's texts are its program's**: after the boot metadata, the entries `info` reports
+under the keys of the program's texts are those texts as what its program owns gives them
+(`Owned.texts`), as they read. -/
+theorem infoFields_texts (s : State) :
+    ∃ rest,
+      infoFields s = s.metaKv ++ rest ∧
+        rest.filter (fun kv => Owned.textKeys.contains kv.1) = (State.owned s).texts := by
+  obtain ⟨rest, info⟩ := infoFields_metaKv s
+  refine ⟨_, info, ?_⟩
+  have texts := infoFields_texts_filter s
+  rw [info, List.filter_append] at texts
+  exact List.append_cancel_left texts
 
 end Linger.App.Fields

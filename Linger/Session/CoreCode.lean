@@ -378,32 +378,12 @@ gave a nonempty one. -/
 def titleFields (title : String) : List (String × String) :=
   if title.isEmpty then [] else [("title", title)]
 
-/-- A notification's text as UTF-8, as a window title is read: the longest of its bytes and the
-bytes less one, two or three at the end that is UTF-8, since the mediator's cap may cut a
-character short; `none` when none is. -/
-def noticeText (bytes : List UInt8) : Option String :=
-  [0, 1, 2, 3].findSome? fun cut =>
-    String.fromUTF8? (ByteArray.mk (bytes.take (bytes.length - cut)).toArray)
-
 /-- How `info` reports the program's last notification since the session was last looked at:
 `notice`, its text (`noticeText`), when it has one that is not empty. -/
 def noticeFields (notice : Option (List UInt8)) : List (String × String) :=
   match notice.bind noticeText with
   | some text => if text.isEmpty then [] else [("notice", text)]
   | none => []
-
-/-- A command line as text, as a window title is read: the longest of its bytes and the bytes
-less one, two or three at the end that is UTF-8, since a cap may cut a character short, followed
-by `…` when that is not the whole command line; `none` when no text of it reads. -/
-def cmdlineText (cmdline : Mediation.Cmdline) : Option String :=
-  match
-    [0, 1, 2, 3].findSome? fun cut =>
-      (String.fromUTF8?
-            (ByteArray.mk (cmdline.bytes.take (cmdline.bytes.length - cut)).toArray)).map
-        fun text => (text, cut == 0) with
-  | some (text, all) =>
-    if text.isEmpty then none else some (if cmdline.whole && all then text else text ++ "…")
-  | none => none
 
 /-- How `info` reports the ending of the shell's last command since the session was last looked
 at: `lastcmd`, its command line (`cmdlineText`), when one reads, and `lastexit`, the exit status

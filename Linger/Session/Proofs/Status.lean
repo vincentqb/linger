@@ -438,4 +438,12 @@ theorem outputNotifies_ready :
   have : Notify.ready [[0x52, 0x45, 0x41, 0x44, 0x59, 0x3D, 0x31]] = true := rfl
   rw [this, Bool.or_true]
 
+/-- A notification that sets the status text empty (`clearStatus`) leaves a session as it was
+but for that status: the state the kill of a status never reported answers `info` at. -/
+theorem step_clearStatus (s : State) :
+    (step s (.notified clearStatus)).1 = { s with status := some [] } := by
+  have r : Notify.ready [clearStatus] = false := by decide
+  have t : Notify.status [clearStatus] = some [] := by decide
+  simp only [step, r, t, Bool.or_false, Option.some_or]
+
 end Linger.Session

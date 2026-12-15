@@ -890,7 +890,7 @@ private theorem fields_from_owners_rejects_fields_first_parts :
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a boot with a description and a name lists the description first
   intro h
-  obtain ⟨rest, first⟩ :=
+  obtain ⟨rest, first, -⟩ :=
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1
         (.boot (Vt.Vt.init 1 1) [("description", "d")] [("name", "a")]) [] _
         (Session.reach_boot _ _ _ _ _ _ _)).1
@@ -953,6 +953,140 @@ private theorem fields_from_owners_rejects_no_owners_parts :
 theorem fields_from_owners_rejects_no_owners :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of (App.Cli.noOwners App.cli) Session.impl Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_no_owners_parts
+
+private theorem fields_from_owners_rejects_status_untold_parts :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.cli State.boot Handoff.load
+                    (Session.infoAt
+                      (fun (s : State) => (Session.step s (.notified Session.clearStatus)).1)
+                      Session.step)
+                    State.fieldList
+                    (fun (s : State) =>
+                      Session.infoFields (Session.step s (.notified Session.clearStatus)).1)
+                    State.metadata State.owned State.seen State.terminal State.scanner State.peers
+                    State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho
+                    setEcho received := by
+  -- a program that gives the status text `x` has its record give none
+  intro h
+  obtain ⟨⟨rest, info, texts⟩, -⟩ :=
+    (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] [])
+      [.notified (Notify.statusKey ++ [0x3D, 0x78])]
+      (Session.step (State.boot (Vt.Vt.init 1 1) [] [])
+          (.notified (Notify.statusKey ++ [0x3D, 0x78]))).1
+      rfl
+  generalize hs :
+    (Session.step (State.boot (Vt.Vt.init 1 1) [] [])
+        (.notified (Notify.statusKey ++ [0x3D, 0x78]))).1 = s at info texts
+  simp only [Session.step_clearStatus] at info
+  obtain ⟨rest', info', texts'⟩ := App.Fields.infoFields_texts { s with status := some [] }
+  have same : rest' = rest := by
+    rw [info'] at info
+    exact List.append_cancel_left info
+  subst same
+  have status : (State.owned s).status = some [0x78] := by
+    rw [← hs]
+    show
+      (Notify.status [Notify.statusKey ++ [0x3D, 0x78]]).or
+          (State.boot (Vt.Vt.init 1 1) [] []).status =
+        some [0x78]
+    rw [show Notify.status [Notify.statusKey ++ [0x3D, 0x78]] = some [0x78] by decide]
+    rfl
+  rw [texts', Session.Owned.texts, Session.Owned.texts] at texts
+  have cleared : (State.owned { s with status := some [] }).status = some [] := rfl
+  rw [cleared, status] at texts
+  have empty : (some ([] : List UInt8)).bind Session.noticeText = some "" := by decide
+  have x : (some ([0x78] : List UInt8)).bind Session.noticeText = some "x" := by decide
+  rw [empty, x] at texts
+  have := List.append_cancel_left texts
+  simp at this
+
+theorem fields_from_owners_rejects_status_untold :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.statusUntold Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_status_untold_parts
+
+/-- Of entries whose texts are scrubbed, those under the keys of the program's texts are the
+scrubbed entries of those under them. -/
+private theorem filter_scrubbed (l : List (String × String)) :
+    (l.map fun kv =>
+          if Session.Owned.textKeys.contains kv.1 then
+            (kv.1, String.ofList (kv.2.toList.map Terminal.Render.scrub))
+          else kv).filter
+        (fun kv => Session.Owned.textKeys.contains kv.1) =
+      (l.filter fun kv => Session.Owned.textKeys.contains kv.1).map fun kv =>
+        (kv.1, String.ofList (kv.2.toList.map Terminal.Render.scrub)) := by
+  induction l with
+  | nil => rfl
+  | cons kv l ih =>
+    by_cases text : Session.Owned.textKeys.contains kv.1 = true
+    · simp only [List.map_cons, text, ite_true, List.filter_cons, ih]
+    · simp only [Bool.not_eq_true] at text
+      simp only [List.map_cons, text, List.filter_cons, ite_false, ih, Bool.false_eq_true]
+
+private theorem fields_from_owners_rejects_texts_scrubbed_parts :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList
+                    (fun (s : State) =>
+                      State.metadata s ++
+                        ((Session.infoFields s).drop (State.metadata s).length).map fun kv =>
+                          if Session.Owned.textKeys.contains kv.1 then
+                            (kv.1, String.ofList (kv.2.toList.map Terminal.Render.scrub))
+                          else kv)
+                    State.metadata State.owned State.seen State.terminal State.scanner State.peers
+                    State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho
+                    setEcho received := by
+  -- a status text that holds a start-of-heading is given as U+FFFD, which the program never sent
+  intro h
+  obtain ⟨⟨rest, info, texts⟩, -⟩ :=
+    (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] [])
+      [.notified (Notify.statusKey ++ [0x3D, 0x01])]
+      (Session.step (State.boot (Vt.Vt.init 1 1) [] [])
+          (.notified (Notify.statusKey ++ [0x3D, 0x01]))).1
+      rfl
+  generalize hs :
+    (Session.step (State.boot (Vt.Vt.init 1 1) [] [])
+        (.notified (Notify.statusKey ++ [0x3D, 0x01]))).1 = s at info texts
+  obtain ⟨tail, info', texts'⟩ := App.Fields.infoFields_texts s
+  have same :
+      rest =
+        tail.map fun kv =>
+          if Session.Owned.textKeys.contains kv.1 then
+            (kv.1, String.ofList (kv.2.toList.map Terminal.Render.scrub))
+          else kv := by
+    simp only [State.metadata] at info
+    rw [info'] at info
+    simp only [List.drop_left] at info
+    exact (List.append_cancel_left info).symm
+  subst same
+  rw [filter_scrubbed, texts'] at texts
+  have status : (State.owned s).status = some [0x01] := by
+    rw [← hs]
+    show
+      (Notify.status [Notify.statusKey ++ [0x3D, 0x01]]).or
+          (State.boot (Vt.Vt.init 1 1) [] []).status =
+        some [0x01]
+    rw [show Notify.status [Notify.statusKey ++ [0x3D, 0x01]] = some [0x01] by decide]
+    rfl
+  rw [Session.Owned.texts, status] at texts
+  have soh : (some ([0x01] : List UInt8)).bind Session.noticeText = some "\x01" := by decide
+  rw [soh] at texts
+  simp only [List.map_append] at texts
+  have := (List.append_inj texts (by simp)).2
+  revert this
+  decide
+
+theorem fields_from_owners_rejects_texts_scrubbed :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.textsScrubbed Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_texts_scrubbed_parts
 
 theorem writers_only : WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount :=
   Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1)

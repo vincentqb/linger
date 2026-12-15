@@ -15,7 +15,7 @@ import Linger.Session.Proofs.Machine
 
 A session's own fields are the start's and no event changes them, its record begins with the
 metadata it holds, which a boot takes from the start and no event changes, and past it holds them
-under their keys, what its program owns changes only by the program's own signals and reads the
+under their keys and its program's texts as what its program owns gives them, what its program owns changes only by the program's own signals and reads the
 world the operating system reported, and the field table gives each key one owner
 (`App.FieldsFromOwners`); `fields_from_owners` takes the place of the headlines that stated each of
 them over every state, which are derived here at every state a machine that meets it reaches, those
@@ -45,7 +45,7 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
         fun master ob on read found => ?_, fun ev => ⟨step_fields_kept s ev, ?_⟩⟩,
       fun vt fields metadata evs sent fits heard => ?_,
       fun vt vt' fields fields' metadata evs evs' kept owned => ?_, fun _ _ _ => rfl, fun _ _ s _ =>
-      ⟨(Fields.infoFields_own s).imp fun _ own => own.1, step_metaKv s⟩, rfl⟩
+      ⟨Fields.infoFields_texts s, step_metaKv s⟩, rfl⟩
   · obtain ⟨rest, info, own⟩ :=
       Fields.infoFields_own (trace step (State.boot vt fields metadata) evs).1
     rw [Fields.trace_metaKv, boot_metaKv] at info

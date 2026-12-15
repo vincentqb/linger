@@ -736,6 +736,32 @@ theorem fields_from_owners_rejects_no_owners :
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_status_untold :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.statusUntold Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_texts_scrubbed :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.textsScrubbed Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
 theorem writers_only : WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount := by sorry
 
 @[kills writers_only]

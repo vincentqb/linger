@@ -444,6 +444,19 @@ def infoBare {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s
   | .msg id .info => ((step s (.msg id .info)).1, (step s (.msg id .info)).2.filter (!·.rendered))
   | ev => step s ev
 
+/-- `STATUS=`: a notification that sets its program's status text empty. -/
+@[expose]
+def clearStatus : List UInt8 := Notify.statusKey ++ [0x3D]
+
+/-- A wrong transition: `step`, which answers an `info` as it would at the state `f` gives, though
+it steps to the state it would. The headline that a session's fields come from their owners is
+shown to reject it. -/
+@[expose]
+def infoAt {S Plan : Type} (f : S → S) (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id .info => ((step s (.msg id .info)).1, (step (f s) (.msg id .info)).2)
+  | ev => step s ev
+
 /-- A wrong transition: `step`, which answers a capture of the history with nothing, as a daemon
 whose `capture --history` printed nothing would. The headline that clients see the screen is
 shown to reject it. -/
@@ -1731,6 +1744,31 @@ it. -/
 @[expose]
 def infoBare {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.infoBare M.step }
+
+/-- A wrong machine: `M`, whose record, `info` text and `info` answers are those of the state a
+notification that sets the status text empty (`Session.clearStatus`) leaves, though it steps to
+the state `M` would (`Session.infoAt`), as a daemon that never reported its program's status text
+would. The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def statusUntold {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := Session.infoAt (fun s => (M.step s (.notified Session.clearStatus)).1) M.step,
+    record := fun s => M.record (M.step s (.notified Session.clearStatus)).1,
+    infoText := fun s => M.infoText (M.step s (.notified Session.clearStatus)).1 }
+
+/-- A wrong machine: `M`, whose record gives each of its program's texts past its metadata
+(`Owned.textKeys`) with every character scrubbed as its `info` text shows it
+(`Terminal.Render.scrub`), as a daemon that scrubbed them as it read them would; its `info` text
+is `M`'s. The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def textsScrubbed {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    record := fun s =>
+      M.metadata s ++
+        ((M.record s).drop (M.metadata s).length).map fun kv =>
+          if Owned.textKeys.contains kv.1 then
+            (kv.1, String.ofList (kv.2.toList.map Terminal.Render.scrub))
+          else kv }
 
 /-- A wrong machine: `M`, which answers a capture of the history with nothing
 (`Session.historyBare`). The headline that clients see the screen rejects it. -/
