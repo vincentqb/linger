@@ -1770,7 +1770,11 @@ environment of the command that began it, as that command handed it (`handedEnvi
 for a daemon begun otherwise its own, as its exec gave it (`Os.Shell.environ`): its program starts
 with exactly the environment `Start.programEnv` makes of it, each entry byte for byte, whatever the
 shell that started the daemon changed of the daemon's own environment, and the daemon reads
-`handed`'s `SHELL` and `HOME`, as `Start.varsOf` reads them.
+`handed`'s `SHELL` and `HOME` as linger reads a variable that names a path (`Start.varOf`): SHELL
+when its session runs no program it was given, and HOME when a resumed one's directory is gone. One
+whose bytes are not UTF-8 starts nothing, and the daemon says why as for any start that fails
+before the session is visible, on the line that names it, answering `notDone`, and never reads it
+as unset or as another text.
 Loading under the locks prevents a second runtime namespace from reading or
 overwriting a checkpoint that another daemon is still using. The claim waits
 out an offline reader (`claimRetry`) but not a live owner. The name's end record says the
@@ -1800,7 +1804,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
     (handed : Option (List (List UInt8)) := none) : IO Unit := do
   closeInherited
   let entries := handed.getD ((← environ).toList.map (·.data.toList))
-  let command := Linger.Session.Start.varsOf entries
+  let pathVar (name : String) := (Linger.Session.process.varOf entries name).value name
   let deadline := (← monotonicMs) + Linger.Session.process.claimWaitMs
   let reported ← IO.mkRef false
   let retry := claimRetry name (← Paths.socketPath id) (← Paths.daemonLockPath id) deadline reported
@@ -1857,21 +1861,42 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           report s!"linger: session '{name}' did not start: {why}"
         return
       let saved := recovered.toOption.join
+      -- a session that does not start for a variable it reads says why as one whose checkpoint
+      -- does not decode does
+      let refuse (why : String) : IO Unit :=
+        match start with
+        | some req => req.tell (.failed Linger.Os.Answer.notDone.code.toUInt8 why.toUTF8.toList)
+        | none => report s!"linger: session '{name}' did not start: {why}"
       -- A new session runs in `cwd` or not at all. A resume runs in its saved directory, or in
-      -- $HOME when that is gone (`Env.resumeDir`), and then says so in the log and, through
+      -- $HOME when that is gone (`Env.resumeIn`), and then says so in the log and, through
       -- `Start.metadata`, in the info field saved_dir.
       let mut cwd := cwd
       if let some (_, dir, _) := saved then
-        match Linger.Os.Env.resumeDir (command.lookup "HOME") dir (← System.FilePath.isDir dir) with
-        | some run =>
-          cwd := run
-          if run != dir then
-            report s!"linger: session '{name}' resumes in {run}: its directory {dir} is gone"
-        | none =>
-          throw
-              (IO.userError
-                s!"session '{name}' cannot resume: its directory {dir} is gone, and HOME is unset")
+        -- HOME only where the resume would run in it
+        let present ← System.FilePath.isDir dir
+        let home : Except String (Option String) := if present then .ok none else pathVar "HOME"
+        match home with
+        | .error why =>
+          refuse why
+          return
+        | .ok home =>
+          match Linger.Os.Env.resumeIn name home dir present with
+          | .ok run =>
+            cwd := run
+            if run != dir then
+              report s!"linger: session '{name}' resumes in {run}: its directory {dir} is gone"
+          | .error why =>
+            throw (IO.userError why)
       let restore := saved.map (fun (vt, _, fields) => (vt, fields))
+      -- SHELL only where the session would run it, given no program
+      let mut shell : Option String := none
+      if argv.isEmpty then
+        match pathVar "SHELL" with
+        | .error why =>
+          refuse why
+          return
+        | .ok value =>
+          shell := value
       -- The socket lock excludes another cooperating listener, even if connect
       -- failed for a reason other than a stale socket. Only a holder deletes a lock file.
       try
@@ -1884,8 +1909,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       if let some req := start then
         unless Linger.Session.process.runs (← req.take) do
           return
-      let (prog, args) :=
-        Linger.Session.process.programOf (Linger.Os.Env.shellOf (command.lookup "SHELL")) argv
+      let (prog, args) := Linger.Session.process.programOf (Linger.Os.Env.shellOf shell) argv
       -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
       -- the syscall boundary; resizing the restored VT would reset its margins.
       let vt0 := M.bootVt (restore.map (·.1))

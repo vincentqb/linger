@@ -7,6 +7,8 @@ import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Record
 import Terminal.CoreCode.Mediation
 import Linger.Session.CoreCode.Process
+import Linger.Os.CoreCode.Answer
+import Linger.Os.CoreCode.Env
 public import Linger.Session.CoreSpec
 
 public section
@@ -263,6 +265,126 @@ private def filesOf (e : Env) (id : String) : IO (List String) := do
         if entry.fileName.startsWith pre then
           found := found ++ [s!"{dir}/{entry.fileName}"]
   return found
+
+/-- What a daemon begun as `__handed` and `words` did, handed `entries` on its descriptor 3 as a
+command hands its environment (`Start.handEnvironment`), its request's report at `report`, whose
+ticket this makes: the report, once the daemon wrote one within the hang bound, whether the daemon
+had ended, and what it said on standard error, at `said`, by then. It waits until the daemon has
+reported, has ended or listens at `socket`, and leaves a daemon that started its session running. -/
+private def handed (e : Env) (report said socket : String) (entries : List (List UInt8))
+    (words : Array String) : IO (Option (Option Linger.Session.Start.Report) × Bool × String) := do
+  IO.FS.writeFile s!"{report}.ticket" ""
+  let child ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "exec 3<&0 </dev/null 2>\"$1\"; shift; exec \"$0\" __handed \"$@\"", e.bin,
+                  said] ++
+                words,
+            env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
+  -- the daemon reads the environment to its end, so the writer's end goes with its last use here
+  let child ←
+    do
+      let (input, child) ← child.takeStdin
+      input.write (Linger.Session.process.handEnvironment entries)
+      input.flush
+      pure child
+  -- a report that the program runs is written at once, and any other once the daemon ends; a
+  -- daemon without a request writes none, and listens once its session runs
+  let ended ← IO.mkRef false
+  let told ←
+    await s!"the daemon of {words} to report, listen or end" do
+        if (← child.tryWait).isSome then
+          ended.set true
+        return (← ended.get) || (← System.FilePath.pathExists report) ||
+            (← System.FilePath.pathExists socket)
+  let found ←
+    if told && (← System.FilePath.pathExists report) then
+      pure (some (Linger.Session.Start.Report.decode (← IO.FS.readBinFile report).toList))
+    else
+      pure none
+  return (found, ← ended.get, ← IO.FS.readFile said)
+
+/-- A daemon reads SHELL and HOME of the entries its command handed it as linger reads a variable
+that names a path (`Start.varOf`): one whose bytes are not UTF-8 starts nothing, and the daemon
+tells the command that began it why, on the line that names it, answering 1, where reading it as
+unset would run `sh`, or resume nowhere. A resume reads SHELL, and HOME only when its saved
+directory is gone, and an attach's daemon reads SHELL to start a new session without a command.
+An attach that would start one refuses such a SHELL before it begins a daemon. -/
+private def handedPathChecks (e : Env) : IO Unit := do
+  let work := s!"{e.dir}/handed work"
+  IO.FS.createDirAll work
+  IO.FS.createDirAll s!"{e.dir}/logs"
+  let unreadable (name : String) : List UInt8 := (rawEntry name [0x2F, 0xFF]).toList
+  let path := "PATH=/usr/bin:/bin".toUTF8.data.toList
+  let shell := "SHELL=/bin/sh".toUTF8.data.toList
+  let refusal (name : String) : Linger.Session.Start.Report :=
+    .failed Linger.Os.Answer.notDone.code.toUInt8 (Linger.Os.Env.unreadableWhy name).toUTF8.toList
+  let save (name dir : String) : IO ByteArray := do
+    let bytes := Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 20 2, dir, []⟩
+    IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" bytes
+    return bytes
+  let kept (name : String) (bytes : ByteArray) : IO Bool := do
+    return (← e.info name "pid").isNone &&
+        (← IO.FS.readBinFile s!"{e.dir}/{name}.ckpt").toList == bytes.toList
+  try
+    let shellSaved ← save "hsh" work
+    let (shellTold, _, _) ←
+      handed e s!"{e.dir}/logs/hsh.start-check" s!"{e.dir}/hsh.err" s!"{e.dir}/hsh.sock"
+          [path, unreadable "SHELL"]
+          #["__resume", s!"{e.dir}/logs/hsh.start-check", "hsh", "hsh", work, "cli"]
+    expect (shellTold == some (some (refusal "SHELL")) && (← kept "hsh" shellSaved))
+        s!"a resume whose handed SHELL is not UTF-8 starts nothing and answers why, 1 \
+          ({repr shellTold})"
+    let homeSaved ← save "hhm" s!"{e.dir}/handed gone"
+    let (homeTold, _, _) ←
+      handed e s!"{e.dir}/logs/hhm.start-check" s!"{e.dir}/hhm.err" s!"{e.dir}/hhm.sock"
+          [path, shell, unreadable "HOME"]
+          #["__resume", s!"{e.dir}/logs/hhm.start-check", "hhm", "hhm", work, "cli"]
+    expect (homeTold == some (some (refusal "HOME")) && (← kept "hhm" homeSaved))
+        s!"a resume whose directory is gone and whose handed HOME is not UTF-8 starts nothing \
+          and answers why, 1 ({repr homeTold})"
+    let (_, attachEnded, attachSaid) ←
+      handed e s!"{e.dir}/logs/hat.start-check" s!"{e.dir}/hat.err" s!"{e.dir}/hat.sock"
+          [path, unreadable "SHELL"] #["__daemon", "hat", "hat", work, "cli"]
+    expect
+        (attachEnded && !(← System.FilePath.pathExists s!"{e.dir}/hat.sock") &&
+          attachSaid ==
+            s!"linger: session 'hat' did not start: {Linger.Os.Env.unreadableWhy "SHELL"}\n")
+        s!"an attach's daemon whose handed SHELL is not UTF-8 starts nothing and says why \
+          ({attachSaid.quote})"
+    let entries := (← e.ptyEnvWith #["SHELL"]).push (rawEntry "SHELL" [0x2F, 0xFF])
+    let (pid, fd) ←
+      launch (Os.Shell.spawnPty 80 24 work e.bin #["attach", "hnew"] (env := some entries))
+    let client : Client := { pid, fd }
+    let output ← IO.mkRef ByteArray.empty
+    let line := s!"linger: {Linger.Os.Env.unreadableWhy "SHELL"}"
+    -- an attach that started a session draws a frame of it, which ends the wait too
+    let _ ←
+      client.awaitText output
+          (fun seen => hasText seen line || hasBytes seen Terminal.Render.syncEnd) (what :=
+          "the attach to refuse its SHELL")
+    let shown := hasText (← output.get) line
+    let rc ←
+      if shown then
+        client.reap
+      else
+        pure (-1)
+    client.bye (sendDetach := !shown)
+    expect (shown && rc == 1 && (← filesOf e "hnew").isEmpty)
+        s!"an attach that would start a session refuses a SHELL that is not UTF-8 before it \
+          begins a daemon (rc={rc})"
+  finally
+    e.killAll #["hsh", "hhm", "hat", "hnew"]
+    -- what the checks left of their sessions, so that no later listing holds them
+    for name in ["hsh", "hhm", "hat"] do
+      for leftover in
+        [s!"{e.dir}/{name}.ckpt", s!"{e.dir}/{name}.err", s!"{e.dir}/logs/{name}.start-check"] do
+        try
+          IO.FS.removeFile leftover
+        catch _ =>
+          pure ()
 
 /-- `start` runs an exact argv in a new session, in the caller's directory and environment,
 each entry byte for byte, refuses a name a live or saved session holds, and leaves nothing behind
@@ -798,6 +920,7 @@ signals or open descriptors, and an ended session's end record holds how its pro
 def run : IO UInt32 :=
   Env.suite "agent" fun e => do
     startChecks e
+    handedPathChecks e
     cleanChecks e
     endedChecks e
     for mode in ["eof", "timeout", "refused", "malformed", "exited", "utf8", "record", "cap"] do

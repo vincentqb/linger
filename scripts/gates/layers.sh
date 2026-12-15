@@ -22,7 +22,7 @@ import_closure Linger/Import/WorldCode.lean 'public import Linger.Os.CoreSpec;pu
 import_closure Linger/Selector/WorldCode.lean \
   'public import Linger.Selector.CoreSpec;public import Linger.Os.CoreSpec;import Linger.Selector.CoreCode.Picker;import Os.WorldCode;import Terminal.CoreCode.Title;import Os.WorldCode.Command;import Linger.Display.CoreCode.Listing;import Std.Data.HashMap.Basic;import Linger.Display.CoreCode.Status;import Input.CoreCode;import Linger.Os.CoreCode.Env;'
 import_closure Linger/App/WorldCode/Main.lean \
-  'import Linger.App.WorldCode;import Linger.App.WorldCode.Serve;import Linger.App.CoreCode.Cli;import Linger.Selector.WorldCode;import Linger.Import.WorldCode;import Linger.Session.WorldCode.Names;import Os.WorldCode;'
+  'import Linger.App.WorldCode;import Linger.App.WorldCode.Serve;import Linger.App.CoreCode.Cli;import Linger.Selector.WorldCode;import Linger.Import.WorldCode;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Paths;import Os.WorldCode;'
 # `lean_lib Linger` builds the umbrella's closure, so this list is what `./lake build`
 # checks of the session library.
 import_closure Linger.lean "$(printf 'public import %s;' Linger.Session.CoreCode.Buf \

@@ -11,7 +11,8 @@ the session commands do, so the answers sit in the bottom layer, where
 every component that answers can name them; the statuses and the environment variables' meanings
 their standards give, and the answer a status read back gives, which `signals_standard` holds
 linger's parts to; and what an environment
-policy holds (`Env.Policy`), the variables' meanings and the modes of what linger keeps. The codes
+policy holds (`Env.Policy`), the variables' meanings, how linger reads one that names a path
+(`Env.pathPolicy`, `Env.xdgPolicy`), and the modes of what linger keeps. The codes
 linger gave before a status said which signal it stood for, and the wrong policies, which the
 kills put in place of linger's, are in `Linger.Os.CoreSpec.Wrong`. -/
 
@@ -124,6 +125,41 @@ NO_COLOR is unset or empty, since a NO_COLOR of any other value turns color off 
 def Env.colorOf (terminal : Bool) (noColor term : Option String) : Bool :=
   escapesOf terminal term && (noColor == none || noColor == some "")
 
+/-- What linger reads of a variable that names a path, LINGER_DIR, HOME, SHELL or an XDG base
+directory, of its bytes: that it is unset, the text they are, which is the path, or that they are
+no text, so that they name no path linger can open, a path being text as Lean's `System.FilePath`
+holds it. -/
+inductive Env.PathRead where
+  /-- The variable is unset, or names nothing its standard has linger read. -/
+  | unset
+  /-- The variable's bytes are UTF-8, this text. -/
+  | text (value : String)
+  /-- The variable's bytes are not UTF-8: linger refuses, naming it, and never reads it as unset or
+  as another text. -/
+  | unreadable
+  deriving Repr, DecidableEq
+
+/-- How linger reads a variable that names a path, LINGER_DIR, HOME or SHELL, of its bytes, `none`
+when it is unset: as unset, as the text they are when they are UTF-8, and otherwise as unreadable,
+which linger refuses, and never as unset or as another text, such as the one with U+FFFD in place
+of what is not UTF-8, which names another file. -/
+@[expose]
+def Env.pathPolicy : Option (List UInt8) → Env.PathRead
+  | none => .unset
+  | some bytes =>
+    match String.fromUTF8? bytes.toByteArray with
+    | some text => .text text
+    | none => .unreadable
+
+/-- How linger reads an XDG base directory variable, XDG_RUNTIME_DIR, XDG_STATE_HOME or
+XDG_DATA_HOME, of its bytes: as a variable that names a path (`pathPolicy`) when its value is an
+absolute path, one that begins with `/`, and otherwise, an empty value included, as unset, since
+the XDG Base Directory Specification has a relative path there ignored. A value is relative by its
+bytes, so a relative one that is not UTF-8 is ignored, not refused. -/
+@[expose]
+def Env.xdgPolicy (value : Option (List UInt8)) : Env.PathRead :=
+  if value.any (·.head? == some 47) then pathPolicy value else .unset
+
 /-- What the values of the environment linger reads mean, and the modes it gives what it keeps:
 `signals_standard` holds the meanings to their standards and `user_alone` states the modes. -/
 structure Env.Policy where
@@ -137,6 +173,10 @@ structure Env.Policy where
   /-- Where a resume runs, of HOME's value, the saved directory and whether that is still a
   directory. -/
   resumeDir : Option String → String → Bool → Option String
+  /-- How a variable that names a path reads, LINGER_DIR, HOME or SHELL, of its bytes. -/
+  pathOf : Option (List UInt8) → Env.PathRead
+  /-- How an XDG base directory variable reads, of its bytes. -/
+  xdgOf : Option (List UInt8) → Env.PathRead
   /-- Whether linger writes escape sequences where it writes, of whether that is a terminal and of
   TERM's value. -/
   escapes : Bool → Option String → Bool

@@ -1209,8 +1209,10 @@ structure Stranded where
   argv : Option (List String)
   /-- The session's ID. -/
   id : String
-  /-- Whether the command's environment sets `XDG_RUNTIME_DIR` empty and no `LINGER_DIR`, which an
-  older linger reads as the directory `/linger`. -/
+  /-- Whether an older linger reads the command's environment as another namespace than this one:
+  as one that sets `XDG_RUNTIME_DIR` empty and no `LINGER_DIR`, which an older linger reads as the
+  directory `/linger`, or a relative XDG base directory, which an older linger takes as a
+  directory where this one ignores it. -/
   misread : Bool
   /-- Whether the daemon's image is the command's own binary. -/
   self : Bool

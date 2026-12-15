@@ -10,8 +10,8 @@ A command hands the daemon it begins its environment's entries in the bytes
 evaluate the two on concrete entries, a value that holds `=`, an empty one, an entry with no `=`,
 one with nothing before it and one that is not UTF-8 among them, and on bytes no command writes,
 which read as none. They evaluate `Start.programEnv` too, the environment a session's program
-starts with, and `Start.varsOf`, the variables a daemon reads. `native_decide` is allowed here (it
-is banned only in `Theorems/`).
+starts with, and `Start.readVar`, how a daemon reads a variable that names a path. `native_decide`
+is allowed here (it is banned only in `Theorems/`).
 -/
 
 namespace Linger.Session.Start.Tests
@@ -58,12 +58,14 @@ example :
           "TERM_PROGRAM_VERSION=9".toUTF8.toList, "NOTIFY_SOCKET=/n".toUTF8.toList] := by
   native_decide
 
-/-- A daemon reads the variables of the entries that are UTF-8 and hold a `=`, in order, a name
-twice included. -/
+/-- A daemon reads a variable that names a path of the first entry that sets it, as `getenv` finds
+it, its value after the first `=`: as the text it is, an empty one included, as unset where no
+entry sets it, a bare name setting none, and as unreadable where its bytes are not UTF-8. -/
 example :
-    varsOf entries =
-      [("PATH", "/usr/bin:/bin"), ("EQ", "a=b=c"), ("EMPTY", ""), ("UTF", "é→✓"), ("", "1"),
-        ("PATH", "/x")] := by
+    [readVar entries "PATH", readVar entries "EQ", readVar entries "EMPTY", readVar entries "UTF",
+        readVar entries "BARE", readVar entries "A", readVar entries "HOME"] =
+      [.text "/usr/bin:/bin", .text "a=b=c", .text "", .text "é→✓", .unset, .unreadable,
+        .unset] := by
   native_decide
 
 end Linger.Session.Start.Tests

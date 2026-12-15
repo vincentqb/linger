@@ -149,10 +149,20 @@ flat_has "$daemon_code" 'for _ in List[.]range Linger[.]Session[.]Notify[.]perRo
 # A session runs exactly the program and words it was given (the process's `programOf`, the
 # `runs_what_was_asked` headline), and without a command Env.shellOf's program, which an unset or
 # empty SHELL makes sh (shellOf_absent): the SHELL of the command that began the daemon, which
-# that command handed it, as `serve`'s `handed`, and never the daemon's own.
-# Linger.Session.Suites.Agent creates sessions with both.
-flat_has "$daemon_code" 'let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]command[.]lookup "SHELL"[)][)] argv' \
-  || fail "a session's program bypasses Session.process.programOf or Env.shellOf"
+# that command handed it, as `serve`'s `handed`, and never the daemon's own, read only then and as
+# the process reads a variable that names a path (`Start.varOf`), so that one whose bytes are not
+# UTF-8 starts nothing, which the daemon says as it says why any start that fails before its
+# session is visible fails (`refuse`). Linger.Session.Suites.Agent creates sessions with both,
+# and begins daemons handed a SHELL and a HOME that are not UTF-8.
+for tie in \
+  'let refuse [(]why : String[)] : IO Unit := match start with [|] some req => req[.]tell [(][.]failed Linger[.]Os[.]Answer[.]notDone[.]code[.]toUInt8 why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]"' \
+  'let mut shell : Option String := none if argv[.]isEmpty then match pathVar "SHELL" with [|] [.]error why => refuse why return [|] [.]ok value => shell := value' \
+  'let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf [(]Linger[.]Os[.]Env[.]shellOf shell[)] argv'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a session's program bypasses Session.process.programOf, Env.shellOf or Start.varOf: $tie"
+done
+[ "$(code_count 'pathVar' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
+  || fail "a daemon reads a variable other than SHELL and HOME of what its command handed it, or reads one twice"
 # The program starts with exactly the environment the process makes of the entries of the command
 # that began its daemon, which that command handed the daemon, byte for byte, whatever the shell
 # that started the daemon changed of the daemon's own environment: each entry as it is but
@@ -277,9 +287,17 @@ code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[
   || fail "a wait with no deadline sleeps other than where start and resume wait on their daemon"
 # A resume runs in its saved directory, else in a nonempty HOME, else nowhere
 # (resumeDir_absent): the daemon reads the HOME of the command that began it, which that command
-# handed it, into Env.resumeDir, and the resume suite runs it with HOME unset and empty.
-flat_has "$daemon_code" 'match Linger[.]Os[.]Env[.]resumeDir [(]command[.]lookup "HOME"[)] dir [(]← System[.]FilePath[.]isDir dir[)] with' \
-  || fail "a resume chooses its directory outside Env.resumeDir"
+# handed it, into Env.resumeIn, which decides by Env.resumeDir and says why a resume cannot run,
+# only where the saved directory is gone, and as the process reads a variable that names a path
+# (`Start.varOf`), so that one whose bytes are not UTF-8 starts nothing; the resume suite runs it
+# with HOME unset, empty and not UTF-8. A command refuses what Env.resumeIn refuses before it
+# begins a daemon (scripts/gates/client.sh), and an adoption of a saved tmux pane before it writes
+# the pane's checkpoint (scripts/gates/resurrect.sh), and nothing else decides it.
+flat_has "$daemon_code" 'let present ← System[.]FilePath[.]isDir dir let home : Except String [(]Option String[)] := if present then [.]ok none else pathVar "HOME" match home with [|] [.]error why => refuse why return [|] [.]ok home => match Linger[.]Os[.]Env[.]resumeIn name home dir present with [|] [.]ok run => cwd := run' \
+  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Os/CoreCode/Env.lean)" 'def resumeIn [(]name : String[)] [(]home : Option String[)] [(]dir : String[)] [(]present : Bool[)] : Except String String := match resumeDir home dir present with [|] some run => [.]ok run [|] none =>' \
+  && [ "$(code_count 'Env[.]resumeIn' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 3 ] \
+  && [ "$(code_count 'Env[.]resumeDir' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 0 ] \
+  || fail "a resume chooses its directory outside Env.resumeIn, which decides it by Env.resumeDir, or reads HOME other than through Start.varOf"
 
 # Descriptor exhaustion must suspend admission without stopping existing work.
 # The live fixture exhausts real descriptors; gates pin the retry and fd cleanup.

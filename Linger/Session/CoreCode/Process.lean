@@ -17,13 +17,14 @@ round asks after its program's end (`asksOf`), what it does at the end of a poll
 comes to, how a request's ticket and a save of its session decide whether its program runs and
 what the command that asked answers, the program, environment, reset, metadata, record fields and
 failure status a start gives, and how a command hands its environment to the daemon it begins and
-how much of it, and how, the daemon reads (`Start`); the descriptors an upgrade's exec keeps,
-whether a binary takes a handoff and whether an upgrade proceeds, what a binary's probes print and
-how a daemon reads them, and how much of a probe's answer it reads and holds (`Handoff.kept`,
-`Upgrade`); what a session's daemon listens on (`listens`); how long a daemon waits for its name's
-locks, for an upgrade's probes and for each part of the environment a command hands it, and a
-command for a daemon's reply (`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`); and what a
-daemon that takes a session over from one that hands nothing over does next (`Takeover.next`). -/
+how much of it, and how, the daemon reads, and what it reads there of SHELL and HOME (`Start`); the
+descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
+proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's
+answer it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on
+(`listens`); how long a daemon waits for its name's locks, for an upgrade's probes and for each
+part of the environment a command hands it, and a command for a daemon's reply (`claimWaitMs`,
+`probeMs`, `handedWaitMs`, `replyMs`); and what a daemon that takes a session over from one that
+hands nothing over does next (`Takeover.next`). -/
 
 namespace Linger.Session
 
@@ -52,6 +53,7 @@ def process : Process where
   programEnv := Start.programEnv Terminal.Mediation.versionNumber
   handEnvironment := Start.handEnvironment
   takeEnvironment := Start.takeEnvironment
+  varOf := Start.readVar
   handedCap := Start.handedCap
   handedStep := Start.handedStep
   handedWaitMs := handedWaitMs

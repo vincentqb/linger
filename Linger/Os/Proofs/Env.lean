@@ -113,6 +113,29 @@ theorem env_escapes : env.escapes = escapes := rfl
 /-- The program's `withColor`, what NO_COLOR and TERM mean, is the policy's. -/
 theorem env_withColor : env.withColor = withColor := rfl
 
+/-- A variable that names a path reads as its bytes are: unset, the text they are, or unreadable
+when they are not UTF-8, which linger refuses (`Env.pathPolicy`). -/
+theorem pathOf_eq : pathOf = pathPolicy := by
+  funext value
+  cases value <;> rfl
+
+/-- An XDG base directory reads as a variable that names a path when it is absolute, and as unset
+when it is relative, an empty one and one that is not UTF-8 included (`Env.xdgPolicy`). -/
+theorem xdgOf_eq : xdgOf = xdgPolicy := by
+  funext value
+  cases value with
+  | none => rfl
+  | some bytes =>
+    by_cases absolute : bytes.head? = some 47 <;>
+      cases read : String.fromUTF8? bytes.toByteArray <;>
+      simp [xdgOf, env, xdgPolicy, pathPolicy, absolute, read]
+
+/-- The program's `pathOf`, how a variable that names a path reads, is the policy's. -/
+theorem env_pathOf : env.pathOf = pathOf := rfl
+
+/-- The program's `xdgOf`, how an XDG base directory reads, is the policy's. -/
+theorem env_xdgOf : env.xdgOf = xdgOf := rfl
+
 /-- The program's `dirMode`, its directories' mode, is the policy's. -/
 theorem env_dirMode : env.dirMode = dirMode := rfl
 

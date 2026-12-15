@@ -10,7 +10,10 @@ The runtime reads SHELL, LINGER_NO_DETACH_KEY, the chooser's LINGER_SESSION, the
 HOME and a resume's HOME once each, NO_COLOR and TERM once for each listing that may color, those
 of `ls` and the chooser's, and TERM once for an attach on this process's terminal, and passes the
 result here, so what an unset or empty value means is a pure decision with a theorem
-(`Linger/Os/Proofs/Env.lean`). The suites run the program with both. The modes linger gives the
+(`Linger/Os/Proofs/Env.lean`). The suites run the program with both. A variable that names a path,
+LINGER_DIR, HOME, SHELL or an XDG base directory, is read of its bytes first (`pathOf`, `xdgOf`):
+one that is not UTF-8 is refused, naming it (`unreadableWhy`), and never read as unset or as
+another text, and a relative XDG base directory is ignored. The modes linger gives the
 directories it keeps sessions in and the files it writes there are fixed here too, since no value
 of the environment changes them, the umask included (`user_alone`). Each of these is a field of
 one policy, `Linger.Os.env`, which `signals_standard` and `user_alone` state, and the runtime reads
@@ -20,8 +23,9 @@ it through the names below, each its field.
 namespace Linger.Os
 
 /-- linger's environment policy: what the values of SHELL, HOME, LINGER_NO_DETACH_KEY, NO_COLOR
-and TERM mean, unset and empty included, and the modes linger gives the directories it keeps
-sessions in and the files it writes there. The names of `Linger.Os.Env` give each field. -/
+and TERM mean, unset and empty included, how the bytes of a variable that names a path read, and
+the modes linger gives the directories it keeps sessions in and the files it writes there. The
+names of `Linger.Os.Env` give each field. -/
 def env : Env.Policy where
   shellOf
     | some shell => if shell.isEmpty then "sh" else shell
@@ -36,6 +40,20 @@ def env : Env.Policy where
       match home with
       | some dir => if dir.isEmpty then none else some dir
       | none => none
+  pathOf
+    | some bytes =>
+      match String.fromUTF8? bytes.toByteArray with
+      | some text => .text text
+      | none => .unreadable
+    | none => .unset
+  xdgOf
+    | some bytes =>
+      if bytes.head? == some 47 then
+        match String.fromUTF8? bytes.toByteArray with
+        | some text => .text text
+        | none => .unreadable
+      else .unset
+    | none => .unset
   escapes terminal term := terminal && term.getD "" != "dumb"
   withColor terminal noColor term := terminal && term.getD "" != "dumb" && (noColor.getD "").isEmpty
   dirMode := 0o700
@@ -61,6 +79,42 @@ def detachEnabled : Bool → Option String → Bool := env.detachEnabled
 An unset or empty HOME names none, so the resume refuses rather than run anywhere else
 (`env`'s `resumeDir`). -/
 def resumeDir : Option String → String → Bool → Option String := env.resumeDir
+
+/-- How a variable that names a path reads, LINGER_DIR, HOME or SHELL, of its bytes, `none` when
+it is unset: as unset, as the text they are when they are UTF-8, and otherwise as unreadable,
+which linger refuses, saying why (`unreadableWhy`), and never as unset or as another text, such as
+the one with U+FFFD that `IO.getEnv` reads, which names another file (`env`'s `pathOf`). -/
+def pathOf : Option (List UInt8) → Env.PathRead := env.pathOf
+
+/-- How an XDG base directory variable reads, XDG_RUNTIME_DIR, XDG_STATE_HOME or XDG_DATA_HOME, of
+its bytes: as `pathOf` reads an absolute path, one that begins with `/`, and as unset a relative
+one, an empty one included, which the XDG Base Directory Specification has ignored; a relative one
+that is not UTF-8 is ignored too (`env`'s `xdgOf`). -/
+def xdgOf : Option (List UInt8) → Env.PathRead := env.xdgOf
+
+/-- Why linger refuses a variable that names a path a run reads, `name`, whose bytes are not
+UTF-8: they name no path linger can open, since a path linger opens is text. -/
+def unreadableWhy (name : String) : String :=
+  s!"{name} is not UTF-8, so it names no path linger can open"
+
+/-- What a read of the variable `name`, which names a path, gives the policies that take its value:
+its text, or none when it is unset; and for one whose bytes are not UTF-8, why linger refuses it
+(`unreadableWhy`). -/
+def PathRead.value (name : String) : Env.PathRead → Except String (Option String)
+  | .unset => .ok none
+  | .text value => .ok (some value)
+  | .unreadable => .error (unreadableWhy name)
+
+/-- Where a resume of the session `name`, saved in the directory `dir`, runs (`resumeDir`), of
+HOME, `home`, and whether `dir` is a directory, `present`; or, where `dir` is gone and HOME is
+unset or empty, why it cannot resume, which its daemon says and an adoption of a saved tmux pane
+says before it writes the pane's checkpoint. -/
+def resumeIn (name : String) (home : Option String) (dir : String) (present : Bool) :
+    Except String String :=
+  match resumeDir home dir present with
+  | some run => .ok run
+  | none =>
+    .error s!"session '{name}' cannot resume: its directory {dir} is gone, and HOME is unset"
 
 /-- Whether linger writes escape sequences where it writes: exactly when it writes to a terminal
 and TERM does not name `dumb`, which takes none; an unset or empty TERM says nothing of the

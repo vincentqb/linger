@@ -1301,6 +1301,17 @@ def dropsUnreadable (P : Process) : Process :=
       P.programEnv id notify
         (command.filter fun entry => (String.fromUTF8? entry.toByteArray).isSome) }
 
+/-- A wrong process: a daemon reads a variable naming a path that is not UTF-8, of the entries its
+command handed it, as unset, as linger's did before, so that such a SHELL starts `sh`. The headline
+that every environment variable linger reads means what its standard says rejects it. -/
+@[expose]
+def readsUnreadableAsUnset (P : Process) : Process :=
+  { P with
+    varOf := fun entries name =>
+      match P.varOf entries name with
+      | .unreadable => .unset
+      | read => read }
+
 /-- A wrong process: a start leaves its program ignoring the signals the command ignored. The
 headline that a start runs what was asked rejects it. -/
 @[expose]

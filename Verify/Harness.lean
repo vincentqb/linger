@@ -539,7 +539,9 @@ structure Env where
   dir : String
 
 /-- Resolve the binary next to the build and make a private state dir under `socketRoot`,
-or at `LINGER_TEST_DIR` when that is set. -/
+or at `LINGER_TEST_DIR` when that is set, taken from this directory when it is relative: the
+XDG base directories a suite's nested linger falls back to are below it (`fallbackEnv`), and
+linger ignores a relative one, as the XDG Base Directory Specification says. -/
 def Env.make (slug : String) : IO Env := do
   let cwd ← IO.currentDir
   let bin := (cwd / ".lake" / "build" / "bin" / "linger").toString
@@ -547,7 +549,7 @@ def Env.make (slug : String) : IO Env := do
   let envDir ← IO.getEnv "LINGER_TEST_DIR"
   let dir : String :=
     match envDir with
-    | some d => d
+    | some d => if (System.FilePath.mk d).isAbsolute then d else (cwd / d).toString
     | none => (socketRoot / s!"linger-{slug}-{pid}").toString
   IO.FS.createDirAll (System.FilePath.mk dir)
   return { bin, dir }
@@ -960,6 +962,21 @@ def Env.cliEnv (e : Env) (extra : Array (String × Option String)) (args : Array
 
 /-- `Env.cliEnv` with no extra environment. -/
 def Env.cli (e : Env) (args : Array String) : IO (UInt32 × String × String) := e.cliEnv #[] args
+
+/-- `Env.cliEnv`, with each of `bytes`' variables then set to the bytes `printf` writes of its
+format, as `\377` writes the byte 0xFF, so that a variable may hold bytes that are not UTF-8,
+which no Lean string holds: a shell sets them and runs linger in its place. -/
+def Env.cliBytes (e : Env) (extra : Array (String × Option String))
+    (bytes : Array (String × String)) (args : Array String) : IO (UInt32 × String × String) :=
+  let sets :=
+    bytes.toList.map fun (name, format) => s!"{name}=\"$(printf '{format}')\"; export {name}; "
+  { e with bin := "/bin/sh" }.cliEnv extra
+    (#["-c", String.join sets ++ "exec \"$0\" \"$@\"", e.bin] ++ args)
+
+/-- The entry `name=value` of an environment whose value is `bytes`, which need not be UTF-8, as
+an exec takes it: no Lean string holds one that is not. -/
+def rawEntry (name : String) (bytes : List UInt8) : ByteArray :=
+  (name.toUTF8.data.toList ++ [61] ++ bytes).toByteArray
 
 /-- Type `words`, joined by spaces and ended with a newline, into session `name`'s shell under
 the extra environment `extra`: a saved session is resumed first, and when no session holds the

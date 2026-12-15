@@ -52,11 +52,12 @@ private def resolveRelative (origin : System.FilePath) (path : String) : IO Stri
       throw error
   return resolved.toString
 
-/-- The invocation's directory and the home directory a save's `~` stands for: `HOME`, resolved
-from the invocation's directory, or the account's when `HOME` is unset or empty. -/
-private def context : IO (System.FilePath × String) := do
+/-- The invocation's directory and the home directory a save's `~` stands for: `home`, the value
+of `HOME`, resolved from the invocation's directory, or the account's when `HOME` is unset or
+empty. -/
+private def context (home : Option String) : IO (System.FilePath × String) := do
   let origin ← IO.currentDir
-  match (← IO.getEnv "HOME").filter (!·.isEmpty) with
+  match home.filter (!·.isEmpty) with
   | some value =>
     return (origin, ← resolveRelative origin value)
   | none =>
@@ -110,46 +111,55 @@ private def configuredDirectory : IO (Option String) := do
 
 /-- Where the latest save is, as tmux-resurrect keeps it: `last` in tmux's effective
 `@resurrect-dir`, asked of a running server without evaluating configuration files, else in the
-legacy `~/.tmux/resurrect`, when that has one, else in `$XDG_DATA_HOME/tmux/resurrect`. -/
-private def savePath (origin : System.FilePath) (home : String) : IO System.FilePath := do
-  let path ←
+legacy `~/.tmux/resurrect`, when that has one, else in `$XDG_DATA_HOME/tmux/resurrect`, as
+`data` reads that variable (`Env.xdgOf`): an absolute one, else `~/.local/share`. Only there is it
+read, and one whose bytes are not UTF-8 gives why linger refuses it. -/
+private def savePath (origin : System.FilePath) (home : String) (data : Linger.Os.Env.PathRead) :
+    IO (Except String System.FilePath) := do
+  let path : Except String String ←
     if let some dir← configuredDirectory then
       let dir :=
         if dir == "~" then home
         else if dir.startsWith "~/" then home ++ (dir.drop 1).toString else dir
-      pure (System.FilePath.mk dir / "last").toString
+      pure (.ok (System.FilePath.mk dir / "last").toString)
     else
       let legacy := System.FilePath.mk s!"{home}/.tmux/resurrect/last"
       if ← legacy.pathExists then
-        pure legacy.toString
+        pure (.ok legacy.toString)
       else
-        let data := (← IO.getEnv "XDG_DATA_HOME").filter (!·.isEmpty)
-        pure
-            (System.FilePath.mk (data.getD s!"{home}/.local/share") /
-                "tmux/resurrect/last").toString
-  let path := System.FilePath.mk path
-  return if path.isAbsolute then path else origin / path
+        pure <|
+            (data.value "XDG_DATA_HOME").map fun data =>
+              (System.FilePath.mk (data.getD s!"{home}/.local/share") /
+                  "tmux/resurrect/last").toString
+  return path.map fun path =>
+      let path := System.FilePath.mk path
+      if path.isAbsolute then path else origin / path
 
 /-- A save as read: the physical path of its file and its panes. -/
 private structure Save where
   path : System.FilePath
   panes : List Pane
 
-/-- Read and validate the latest save, `none` when there is none. Relative saved directories are
-taken from the invocation's directory. -/
-private def readSave (origin : System.FilePath) (home : String) : IO (Option Save) := do
-  let save ← savePath origin home
-  let metadata ← save.metadata.toBaseIO
-  unless metadata.toOption.any (·.type == .file) do
-    return none
-  let path ← IO.FS.realPath save
-  let content ← IO.FS.readFile path
-  let panes ← IO.ofExcept (parseSave home content)
-  let panes :=
-    panes.map fun pane =>
-      if pane.dir.isEmpty || (System.FilePath.mk pane.dir).isAbsolute then pane
-      else { pane with dir := (origin / pane.dir).toString }
-  return some { path, panes := named (panes.map (preparePane content panes)) }
+/-- Read and validate the latest save, `none` when there is none, and why linger refuses an
+XDG_DATA_HOME it read whose bytes are not UTF-8 (`savePath`). Relative saved directories are taken
+from the invocation's directory. -/
+private def readSave (origin : System.FilePath) (home : String) (data : Linger.Os.Env.PathRead) :
+    IO (Except String (Option Save)) := do
+  match ← savePath origin home data with
+  | .error why =>
+    return .error why
+  | .ok save =>
+    let metadata ← save.metadata.toBaseIO
+    unless metadata.toOption.any (·.type == .file) do
+      return .ok none
+    let path ← IO.FS.realPath save
+    let content ← IO.FS.readFile path
+    let panes ← IO.ofExcept (parseSave home content)
+    let panes :=
+      panes.map fun pane =>
+        if pane.dir.isEmpty || (System.FilePath.mk pane.dir).isAbsolute then pane
+        else { pane with dir := (origin / pane.dir).toString }
+    return .ok (some { path, panes := named (panes.map (preparePane content panes)) })
 
 /-- A capture archive belongs only to the save reached by the adjacent `last`, as it stood when
 it was read: its physical path, modification time, size and members. -/
@@ -244,14 +254,20 @@ private def recordsOf (name : String) : IO Linger.Session.Records := do
 
 /-- The latest save's file and panes, `none` when there is no save, or when it cannot be read or
 does not parse, which this says on standard error: what linger does with its own sessions never
-depends on a foreign save. -/
+depends on a foreign save. A variable it reads for a path whose bytes are not UTF-8, HOME or
+XDG_DATA_HOME where it reads that, throws why, naming it, and is never read as unset or as another
+text (`Paths.pathVar`, `Paths.readPath`). -/
 private def latest : IO (Option (System.FilePath × List Pane)) := do
-  let read : IO (Option (System.FilePath × List Pane)) := do
-    let (origin, home) ← context
-    return (← readSave origin home).map fun save => (save.path, save.panes)
+  let home ← Paths.pathVar "HOME"
+  let data ← Paths.readPath Linger.Os.Env.xdgOf "XDG_DATA_HOME"
+  let read : IO (Except String (Option (System.FilePath × List Pane))) := do
+    let (origin, home) ← context home
+    return (← readSave origin home data).map (·.map fun save => (save.path, save.panes))
   match ← read.toBaseIO with
-  | .ok found =>
+  | .ok (.ok found) =>
     return found
+  | .ok (.error why) =>
+    throw (IO.userError why)
   | .error error =>
     IO.eprintln s!"linger: could not read the tmux-resurrect save: {diagnostic (toString error)}"
     return none
@@ -291,13 +307,23 @@ that name: write the pane's checkpoint, with its captured contents, holding the 
 another process may hold while it reads, until `deadline`, on the monotonic clock
 (`Paths.withSessionLockBy`), as `Resurrect.adopt` decides from the name's records there, and only
 where no file is (`Os.Shell.createFile`), so it never replaces a record. A name a record names
-reads no save. -/
-def adopt (name : String) (deadline : Nat) : IO Adopted := do
+reads no save. Right after it finds the pane, before it reads the archive or holds the locks, it
+refuses what the daemon of the session resumed from the checkpoint would refuse, in the order that
+daemon reads it and saying why as it does, so that the refusal writes nothing: where the pane's
+directory is gone, a HOME that is unset or empty (`Env.resumeIn`) or whose bytes are not UTF-8,
+and where the session runs its shell, `cmd` being empty, a SHELL whose bytes are not UTF-8
+(`Paths.pathVar`). -/
+def adopt (name : String) (cmd : List String) (deadline : Nat) : IO Adopted := do
   if (← recordsOf name).holds name then
     return .none
   let some found ← latest | return .none
   let (save, panes) := found
   let some pane := panes.find? (·.name == name) | return .none
+  let present ← System.FilePath.isDir pane.dir
+  unless present do
+    discard <| IO.ofExcept (Linger.Os.Env.resumeIn name (← Paths.pathVar "HOME") pane.dir present)
+  if cmd.isEmpty then
+    discard <| Paths.pathVar "SHELL"
   let contents ← capturedPane (← readArchive save) pane
   Paths.withSessionLockBy name deadline do
       match Linger.Import.impl.adopt (← recordsOf name) pane contents with
@@ -362,6 +388,14 @@ private def snapshot : IO (List (String × String)) := do
       unless !dir.isEmpty && (System.FilePath.mk dir).isAbsolute do
         throw (IO.userError s!"could not read working directory for session: {name}")
       return (name, (← IO.FS.realPath dir).toString)
+
+/-- Refuse, before a command that lists the latest tmux-resurrect save, as `serve` and the chooser
+do, writes or draws anything, a variable the import reads for a path whose bytes are not UTF-8,
+naming it: HOME, which it always reads, and an absolute XDG_DATA_HOME, which it reads where no
+other save is (`latest`). -/
+def readable : IO Unit := do
+  discard <| Paths.pathVar "HOME"
+  discard <| Paths.xdgVar "XDG_DATA_HOME"
 
 /-- `ls --resurrect`: the local sessions' names and directories, as `ls` lists them, as the text
 of a tmux-resurrect save, with one window and pane a session (`renderSave`), which the command

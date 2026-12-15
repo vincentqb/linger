@@ -2,6 +2,8 @@ module
 
 public import Linger.Session.CoreCode.Process
 public import Terminal.CoreCode.Mediation
+import all Linger.Session.CoreCode.Start
+import all Linger.Os.Proofs.Env
 
 /-! # linger's session process, field by field
 
@@ -32,6 +34,19 @@ theorem process_stopOf : process.stopOf = stopOf := rfl
 /-- linger's session process asks after its program's end in a poll round as `asksOf` decides. -/
 @[simp]
 theorem process_asks : process.asks = asksOf := rfl
+
+/-- linger's session process reads a variable that names a path, of the entries a command handed
+its daemon, as `Start.readVar` does. -/
+@[simp]
+theorem process_varOf : process.varOf = Start.readVar := rfl
+
+/-- linger's session process reads a variable that names a path, of the entries a command handed
+its daemon, as `Start.varOf` does: as linger's environment policy reads one
+(`Linger.Os.Env.pathOf`), of the value the entries give it. -/
+theorem process_varOf_eq : process.varOf = Start.varOf := by
+  funext entries name
+  show Linger.Os.Env.pathOf _ = Linger.Os.Env.pathPolicy _
+  rw [Linger.Os.Env.pathOf_eq]
 
 /-- linger's session process ends a poll round as `endOfRound` does. -/
 @[simp]

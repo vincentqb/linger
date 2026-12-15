@@ -61,10 +61,11 @@ private def helpFooter : String :=
 
 /-- The remotes file's hosts, each with its transport (`Remote.config`): none when
 `Env.remotesFile` names no file, as for an unset or empty HOME, or the file does not exist. A line
-with no one meaning refuses the whole file, before any command runs. -/
+with no one meaning refuses the whole file, before any command runs, and so does a HOME whose
+bytes are not UTF-8, which names no file linger can open (`Paths.pathVar`). -/
 private def remoteConfig : IO (List (String × Linger.Target.Remote.Transport)) := do
   let lines ←
-    match Linger.Os.Env.remotesFile (← IO.getEnv "HOME") with
+    match Linger.Os.Env.remotesFile (← Paths.pathVar "HOME") with
     | none =>
       pure []
     | some path =>

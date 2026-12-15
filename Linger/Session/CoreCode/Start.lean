@@ -1,6 +1,7 @@
 module
 
 public import Linger.Session.CoreSpec
+import Linger.Os.CoreCode.Env
 
 public section
 
@@ -82,16 +83,12 @@ def programOf (shell : String) : List String → String × Array String
   | [] => (shell, #[])
   | program :: words => (program, words.toArray)
 
-/-- The variables an environment's entries set that a daemon reads, `SHELL` and `HOME` among them,
-each name with its value, in the entries' order: each entry that is UTF-8 and holds a `=`, its name
-before the first and its value after, and nothing of any other, which a daemon reads as no
-variable. The program's environment holds every entry as it is (`programEnv`). -/
-def varsOf (entries : List (List UInt8)) : List (String × String) :=
-  entries.filterMap fun entry =>
-    (String.fromUTF8? entry.toByteArray).bind fun text =>
-      match text.splitOn "=" with
-      | name :: first :: more => some (name, "=".intercalate (first :: more))
-      | _ => none
+/-- What a daemon reads of a variable that names a path, SHELL or HOME, of the entries its command
+handed it: what linger's environment policy reads of such a variable (`Linger.Os.Env.pathOf`), of
+the value the entries give it as `getenv` finds it (`valueOf`), so that one whose bytes are not
+UTF-8 is refused, and never read as unset or as another text. -/
+def readVar (entries : List (List UInt8)) (name : String) : Os.Env.PathRead :=
+  Linger.Os.Env.pathOf (valueOf entries name)
 
 /-- What a session's program starts without, of the process state its daemon would pass on, and
 through the daemon the command that asked for the session: every signal goes back to its default

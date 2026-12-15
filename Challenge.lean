@@ -5030,6 +5030,19 @@ theorem signals_standard_rejects_end_fences_only :
 theorem signals_standard_rejects_tells_nothing :
     ¬App.Signals.Standard App.cli (Process.tellsNothing Session.process) Os.env := by sorry
 
+@[kills signals_standard]
+theorem signals_standard_rejects_lossy_path :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.lossyPath Os.env) := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_relative_xdg :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeXdg Os.env) := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_unreadable_unset :
+    ¬App.Signals.Standard App.cli (Process.readsUnreadableAsUnset Session.process) Os.env := by
+  sorry
+
 theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
     (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process := by sorry
 

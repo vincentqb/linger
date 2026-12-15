@@ -67,8 +67,33 @@ flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
-flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let command := Linger[.]Session[.]Start[.]varsOf entries let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
+flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let pathVar [(]name : String[)] := [(]Linger[.]Session[.]process[.]varOf entries name[)][.]value name let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
+# A variable that names a path, LINGER_DIR, HOME, SHELL or an XDG base directory, is read as
+# linger's environment policy reads its bytes (`Env.pathOf`, `Env.xdgOf`, the policies `Standard`
+# pins): of the entries this process's exec gave it (`Os.Shell.environ`), the first that sets it,
+# as `getenv` finds it (`Start.valueOf`). One whose bytes are not UTF-8 is refused, naming it, and
+# a relative XDG base directory is ignored, as the XDG Base Directory Specification says; none is
+# read through `IO.getEnv`, which reads such bytes as other text, with U+FFFD, but where
+# `olderDirs` stands for the builds that read them so. Linger.Session.Suites.Paths runs them
+# relative and not UTF-8, and the suites of the commands that read one run it not UTF-8.
+for tie in \
+  'def readPath [(]policy : Option [(]List UInt8[)] → Linger[.]Os[.]Env[.]PathRead[)] [(]name : String[)] : IO Linger[.]Os[.]Env[.]PathRead := do return policy [(]Linger[.]Session[.]Start[.]valueOf [(][(]← Os[.]Shell[.]environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] name[)]' \
+  'private def valueAs [(]policy : Option [(]List UInt8[)] → Linger[.]Os[.]Env[.]PathRead[)] [(]name : String[)] : IO [(]Option String[)] := do match [(]← readPath policy name[)][.]value name with [|] [.]ok value => return value [|] [.]error why => throw [(]IO[.]userError why[)]' \
+  'def pathVar [(]name : String[)] : IO [(]Option String[)] := valueAs Linger[.]Os[.]Env[.]pathOf name' \
+  'def xdgVar [(]name : String[)] : IO [(]Option String[)] := valueAs Linger[.]Os[.]Env[.]xdgOf name' \
+  'if let some d← pathVar "LINGER_DIR" then return d if let some d← xdgVar "XDG_RUNTIME_DIR" then return s!"[{]d[}]/linger"' \
+  'if let some d← xdgVar "XDG_STATE_HOME" then return s!"[{]d[}]/linger/[{]host[}]" if let some home← pathVar "HOME" then' \
+  'private def olderDirs [(]early : Bool[)] : IO Dirs := do if let some d← IO[.]getEnv "LINGER_DIR" then return [{] sockets := d, state := d [}] let uid ← Os[.]Shell[.]getuid let host := sanitize [(]← Os[.]Shell[.]gethostname[)] let runtime := [(]← IO[.]getEnv "XDG_RUNTIME_DIR"[)][.]filter fun d => early [|][|] !d[.]isEmpty let stateHome := [(]← IO[.]getEnv "XDG_STATE_HOME"[)][.]filter [(]!·[.]isEmpty[)] let home := [(]← IO[.]getEnv "HOME"[)][.]filter [(]!·[.]isEmpty[)]' \
+  'def misreadByOlder : IO Bool := do let now ← dirs return [(]← olderDirs true[)] != now [|][|] [(]← olderDirs false[)] != now'; do
+  flat_has "$paths_code" "$tie" \
+    || fail "a variable that names a path is read other than as Env.pathOf or Env.xdgOf reads its bytes: $tie"
+done
+path_vars='getEnv "(LINGER_DIR|HOME|SHELL|XDG_[A-Z_]+)"'
+[ "$(code_count "$path_vars" 'Linger/*.lean' ':!Linger/*/Suites/*' 'packages/*.lean')" -eq 4 ] \
+  && [ "$(code_count "$path_vars" Linger/Session/WorldCode/Paths.lean)" -eq 4 ] \
+  && [ "$(code_count 'olderDirs' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
+  || fail "a variable that names a path is read through IO.getEnv, which reads bytes that are not UTF-8 as other text, outside olderDirs"
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
 # `Linger.Os.Env.fileMode`, whatever the umask, and a session's daemon listens on the two Unix
@@ -498,7 +523,7 @@ for tie in \
   'if mode == [.]readOnly then match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode cmd [|] none => match ← visitOffline env s true with' \
   'Option ByteArray[)] ← try Paths[.]withSessionLock s[.]id do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, none[)] return [.]ok [(]steps, record, ← Resume[.]readCkpt s[.]id[)] catch err => if ← entered[.]get then throw err pure [(][.]error err[.]toString[)]' \
   '[|] none => match ← visitOffline env s true with [|] [.]error why => pure [(][.]error why[)]' \
-  'adoptPane env s[.]name match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]error why[)] => pure [(][.]error why[)]' \
+  'adoptPane env s[.]name cmd match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]error why[)] => pure [(][.]error why[)]' \
   'Paths[.]withSessionLockBy s[.]id [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] do if [(]← Resume[.]readCkpt s[.]id[)][.]map [(]·[.]data[)] == some shown[.]data then Resume[.]dropCkpt s[.]id'; do
   flat_has "$cli_code" "$tie" \
     || fail "offline reading or listing bypassed ownership: $tie"

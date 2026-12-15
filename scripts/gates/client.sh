@@ -35,7 +35,7 @@ done
 # and `serve` reaches them only through `Api.perform`, once a request.
 # Linger.Session.Suites.Agent attaches to create a session whose program cannot start and reads
 # that its daemon's log says why once and the attach that its daemon did not come up.
-flat_has "$cli_code" 'let mut spawned : Option UInt32 := none if Linger[.]App[.]client[.]starts [(]← began[.]get[)] then spawned := some [(]← spawnDaemon env s cwd cmd[)] began[.]set true' \
+flat_has "$cli_code" 'let mut spawned : Option UInt32 := none if Linger[.]App[.]client[.]starts [(]← began[.]get[)] then refuseBeforeStart s cmd spawned := some [(]← spawnDaemon env s cwd cmd[)] began[.]set true' \
   && flat_has "$cli_code" 'IO Found := do let mut heldSince : Option Nat := none let began ← IO[.]mkRef false repeat' \
   && flat_has "$cli_code" 'beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]]' \
   && [ "$(code_count 'spawnDaemon env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
@@ -88,13 +88,22 @@ for tie in \
     || fail "listing or prompt bypassed its shared policy: $tie"
 done
 # Environment policies decide unset and empty values for every input. The runtime
-# reads SHELL, LINGER_NO_DETACH_KEY and the chooser's LINGER_SESSION once each, and HOME once for remote hosts, into
-# their policies: SHELL as the command that began a session's daemon had it, which that command
-# handed the daemon, and never as the daemon's own environment has it. An unset or empty HOME configures no remote hosts
-# (remotesFile_eq_none_iff): a fallback such as world-writable `/tmp` would let another
-# account choose them, and a suite cannot create `/tmp/.config`. The remotes file's lines mean
-# what `Remote.config` reads them as, or refuse the whole file, and `remoteConfig` alone reads it.
-flat_has "$cli_code" 'match Linger[.]Os[.]Env[.]remotesFile [(]← IO[.]getEnv "HOME"[)] with [|] none => pure [[][]] [|] some path => if ← System[.]FilePath[.]pathExists path then pure [(][(]← IO[.]FS[.]readFile path[)][.]splitOn' \
+# reads LINGER_NO_DETACH_KEY and the chooser's LINGER_SESSION once each into their policies, and
+# HOME once for remote hosts as linger reads a variable that names a path (`Paths.pathVar`), which
+# refuses one whose bytes are not UTF-8. A daemon reads SHELL as the command that began it had it,
+# which that command handed it (`Start.varOf`), and never as its own environment has it, and that
+# command reads it as linger reads a variable that names a path before it begins the daemon, to
+# refuse one whose bytes are not UTF-8 first (`refuseBeforeStart`), with HOME where the daemon
+# would resume its session there (`resumesHome`), refusing there an unset or empty HOME as the
+# daemon would (`Env.resumeIn`), so that no daemon begins to refuse them; and so does an attach or
+# a resume of a saved tmux pane before it writes the pane's checkpoint, the pane's HOME where its
+# directory is gone and SHELL where its session would run its shell, given `[]` by a resume and the
+# attach's command by an attach (`adoptPane`, `Import.Shell.adopt`). An unset or empty HOME
+# configures no remote hosts (remotesFile_eq_none_iff): a fallback such as world-writable `/tmp`
+# would let another account choose them, and a suite cannot create `/tmp/.config`. The remotes
+# file's lines mean what `Remote.config` reads them as, or refuse the whole file, and
+# `remoteConfig` alone reads it.
+flat_has "$cli_code" 'match Linger[.]Os[.]Env[.]remotesFile [(]← Paths[.]pathVar "HOME"[)] with [|] none => pure [[][]] [|] some path => if ← System[.]FilePath[.]pathExists path then pure [(][(]← IO[.]FS[.]readFile path[)][.]splitOn' \
   || fail "remote configuration bypasses Env.remotesFile, which reads no file for an unset or empty HOME"
 flat_has "$cli_code" 'else pure [[][]] match Linger[.]Target[.]Remote[.]config lines with [|] [.]ok config => return config [|] [.]error e => throw [(]IO[.]userError e[)]' \
   || fail "remote configuration bypasses Remote.config, which reads each line of the remotes file as one meaning"
@@ -105,8 +114,19 @@ for var in LINGER_NO_DETACH_KEY LINGER_SESSION; do
     || fail "$var is read more than once or not at all; read it once, into its Env policy"
 done
 [ "$(code_count 'getEnv "SHELL"' 'Linger/*' 'packages/*')" -eq 0 ] \
-  && [ "$(code_count 'lookup "SHELL"' 'Linger/*' 'packages/*')" -eq 1 ] \
-  || fail "SHELL is read more than once, or from a daemon's own environment; read the command's once, into its Env policy"
+  && [ "$(code_count 'pathVar "SHELL"' Linger/Session/WorldCode/Daemon.lean)" -eq 1 ] \
+  && [ "$(code_count 'pathVar "SHELL"' Linger/Import/WorldCode.lean)" -eq 1 ] \
+  && [ "$(code_count 'pathVar "SHELL"' 'Linger/*' 'packages/*')" -eq 3 ] \
+  && flat_has "$cli_code" 'private def refuseBeforeStart [(]s : Names[.]Ref[)] [(]cmd : List String[)] : IO Unit := do if let some dir← resumesHome s then discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn s[.]name [(]← Paths[.]pathVar "HOME"[)] dir false[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL"' \
+  && flat_has "$cli_code" '[|] [.]resume => refuseBeforeStart s [[][]] let report ← Paths[.]startReportPath' \
+  && flat_has "$cli_code" 'private def adoptPane [(]env : Env[)] [(]name : String[)] [(]cmd : List String[)] : IO Unit := do if ← env[.]source[.]adopt name cmd [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] then' \
+  && flat_has "$cli_code" 'private def cmdResume [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := do adoptPane env s[.]name [[][]] let live ←' \
+  || fail "SHELL is read other than by a daemon, of what its command handed it, and by that command before it begins the daemon or adopts a saved pane for a session that runs its shell"
+# A command reads its session's checkpoint before it begins the daemon only to refuse first a HOME
+# its resume would read (`resumesHome`), and only a regular file: the daemon alone loads one that
+# is no regular file, such as the FIFOs with which Linger.Session.Suites.Resume holds a load.
+flat_has "$cli_code" 'let metadata ← [(]System[.]FilePath[.]metadata [(]← Paths[.]ckptPath s[.]id[)][)][.]toBaseIO unless metadata[.]toOption[.]any [(]·[.]type == [.]file[)] do return none' \
+  || fail "a command reads a checkpoint that is no regular file before it begins its daemon"
 # Linger paints its own listings exactly as Paint.of says of Env.escapes and Env.withColor
 # (escapes_iff, withColor_iff): `ls` and the chooser each read whether standard output is a
 # terminal, TERM and NO_COLOR once, into them, and an attach on this process's terminal reads TERM

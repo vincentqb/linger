@@ -1528,10 +1528,16 @@ linger's own answer whose standard status it is, and otherwise the program's
 its standard says, as `P` reads the round's bytes: SIGHUP, SIGINT, SIGQUIT and SIGTERM, which the
 system stops linger with at logout or shutdown, stop the daemon, a child's end does not, and the
 first stop signal the round heard is the one that stops it, before the program's end when it came
-first (`Session.stopOf`); and `P` ends the round as the spec does: when the round ends the session,
+first (`Session.stopOf`); `P` ends the round as the spec does: when the round ends the session,
 by a stop or by the program's end, the daemon reads each open connection once more for the fences
 the session answers before it ends, and it gives the session the stop signal ahead of the
-program's end when it came first and behind it otherwise (`Session.endOfRound`). -/
+program's end when it came first and behind it otherwise (`Session.endOfRound`); and a variable
+that names a path, LINGER_DIR, HOME or SHELL, reads in `E` as its bytes are, unset, its text or
+refused for bytes that are not UTF-8, never as unset or as another text (`Os.Env.pathPolicy`), an
+XDG base directory as one that names a path when it is absolute and as unset when it is relative,
+as the XDG Base Directory Specification has it (`Os.Env.xdgPolicy`), and SHELL and HOME read in
+`P`, of the entries a command handed its daemon, as one that names a path
+(`Session.Start.varOf`). -/
 @[expose, reducible]
 def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
@@ -1542,7 +1548,10 @@ def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
     E.detachEnabled = Os.Env.detachPolicy ∧
     E.remotesFile = Os.Env.remotesOf ∧
     E.resumeDir = Os.Env.resumeOf ∧
-    C.ofCode = Os.Answer.ofCode ∧ P.stopOf = Session.stopOf ∧ P.endOfRound = Session.endOfRound
+    C.ofCode = Os.Answer.ofCode ∧
+    P.stopOf = Session.stopOf ∧
+    P.endOfRound = Session.endOfRound ∧
+    E.pathOf = Os.Env.pathPolicy ∧ E.xdgOf = Os.Env.xdgPolicy ∧ P.varOf = Session.Start.varOf
 
 /-- **A daemon hears each stop that comes** (`stop_heard`), given what the reads of a process's
 signal pipe hold (`reads`, `Os.Signal.Piped`), of the kinds of signal held for it across an

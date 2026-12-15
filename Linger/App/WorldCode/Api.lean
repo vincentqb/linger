@@ -72,8 +72,11 @@ structure Source where
   /-- The listing row of the pane of a name no record names. -/
   row : String → IO (Option (List (String × String)))
   /-- Write the pane's checkpoint where no record is, holding the name, which another process may
-  hold until the deadline: whether a record named it by then. -/
-  adopt : String → Nat → IO Bool
+  hold until the deadline, for a session that runs the command, or its shell when that is empty,
+  refusing first what its daemon would refuse to resume it with, a HOME that is unset or empty
+  where the pane's directory is gone or a SHELL it would run whose bytes are not UTF-8: whether a
+  record named it by then. -/
+  adopt : String → List String → Nat → IO Bool
   /-- Write the end record a kill leaves for a pane no record names, holding the name, which
   another process may hold until the deadline: whether it did. -/
   dismiss : String → Nat → IO Bool
@@ -82,7 +85,7 @@ structure Source where
 
 /-- No source: no pane is listed, adopted or dismissed, and a save lists no session. -/
 def Source.none : Source :=
-  { rows := fun _ => pure [], row := fun _ => pure Option.none, adopt := fun _ _ => pure false,
+  { rows := fun _ => pure [], row := fun _ => pure Option.none, adopt := fun _ _ _ => pure false,
     dismiss := fun _ _ => pure false, save := pure "" }
 
 /-- The remote hosts a caller lets the API reach: the hosts of its remotes file, each with its
@@ -577,23 +580,66 @@ private def resumeStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wa
       say env s!"session '{s.name}': its daemon ended without saying whether it resumed (see {log})"
       return .unknown
 
-/-- Before an attach or a resume of `name` with no daemon: write the latest tmux-resurrect save's
-pane of that name as its checkpoint when no record names it (`Source.adopt`), holding the name,
-which another process may hold while it reads, for up to `Wait.heldNameMs`, so the command resumes
-it as a saved session; a name a record came to name meanwhile keeps it, and the command goes on
-with the session that is there, saying so. -/
-private def adoptPane (env : Env) (name : String) : IO Unit := do
-  if ← env.source.adopt name ((← monotonicMs) + Linger.App.client.heldNameMs) then
+/-- Before an attach or a resume of `name` with no daemon, whose session runs `cmd`, or its shell
+when `cmd` is empty: write the latest tmux-resurrect save's pane of that name as its checkpoint
+when no record names it (`Source.adopt`), refusing first what its daemon would refuse to resume it
+with, a HOME that is unset or empty where the pane's directory is gone or a SHELL it would run
+whose bytes are not UTF-8, so that the refusal writes nothing, holding the name, which another
+process may hold while it reads, for up to `Wait.heldNameMs`, so the command resumes it as a saved
+session; a name a record came to name meanwhile keeps it, and the command goes on with the session
+that is there, saying so. -/
+private def adoptPane (env : Env) (name : String) (cmd : List String) : IO Unit := do
+  if ← env.source.adopt name cmd ((← monotonicMs) + Linger.App.client.heldNameMs) then
     say env s!"session '{name}' exists; using it, not the saved tmux pane"
+
+/-- The saved directory of `s`'s session when the daemon a command begins for it would resume it in
+HOME, that directory being gone: its checkpoint, a regular file, decodes and its directory is no
+directory (`Env.resumeIn`); `none` otherwise. The command reads the checkpoint only to refuse
+first what such a resume would refuse for HOME (`refuseBeforeStart`), and recovers nothing from
+it: the daemon decodes it again holding the name, and alone loads a checkpoint that is no regular
+file, such as a FIFO, which a read here would wait on and drain. -/
+private def resumesHome (s : Names.Ref) : IO (Option String) := do
+  let metadata ← (System.FilePath.metadata (← Paths.ckptPath s.id)).toBaseIO
+  unless metadata.toOption.any (·.type == .file) do
+    return none
+  let file ←
+    try
+      Resume.readCkpt s.id
+    catch _ =>
+      pure none
+  match Linger.App.client.recover false file with
+  | .resume saved =>
+    if ← System.FilePath.isDir saved.cwd then
+      return none
+    return some saved.cwd
+  | _ =>
+    return none
+
+/-- Before a command begins a daemon for `s` whose session runs `cmd`: refuse what that daemon
+would refuse for a variable its session reads, on the line the daemon says it with, in the order
+the daemon reads them, so that no daemon begins, takes the name's locks and refuses: where a
+resume's saved directory is gone (`resumesHome`), a HOME in which it would run instead that is
+unset or empty (`Env.resumeIn`) or whose bytes are not UTF-8 (`Paths.pathVar`), and when `cmd` is
+empty, so that the session runs its shell, a SHELL whose bytes are not UTF-8. The daemon reads them
+of what the command hands it in the same way (`Start.varOf`), and refuses such a one too, as where
+the directory goes between the two. -/
+private def refuseBeforeStart (s : Names.Ref) (cmd : List String) : IO Unit := do
+  if let some dir← resumesHome s then
+    discard <| IO.ofExcept (Linger.Os.Env.resumeIn s.name (← Paths.pathVar "HOME") dir false)
+  if cmd.isEmpty then
+    discard <| Paths.pathVar "SHELL"
 
 /-- `resume`: run a saved session's program again, an ended session's included, in its saved
 directory and on its last screen, without attaching, and return once it runs. A live session is
 left as it is, a name no record names resumes the latest tmux-resurrect save's pane of that name
 (`adoptPane`), and any other name no session holds starts nothing (`Start.resumePlan`); the
-daemon decides again holding the name. A daemon that does not answer within `startWaitMs` starts
-nothing, and `resume` says so, `late`. -/
+daemon decides again holding the name. What the daemon would refuse to resume it with, a HOME
+that is unset or empty where its saved directory is gone, or a HOME or SHELL its session would
+read whose bytes are not UTF-8, is refused before the daemon begins (`refuseBeforeStart`), and
+before a pane's checkpoint is written (`adoptPane`). A daemon that does not answer within
+`startWaitMs` starts nothing, and `resume` says so, `late`. -/
 private def cmdResume (env : Env) (s : Names.Ref) : IO Found := do
-  adoptPane env s.name
+  adoptPane env s.name []
   let live ←
     match ← Client.connect s.id with
     | some fd =>
@@ -609,6 +655,7 @@ private def cmdResume (env : Env) (s : Names.Ref) : IO Found := do
   | .missing =>
     noSession env s.name
   | .resume =>
+    refuseBeforeStart s []
     let report ← Paths.startReportPath s.id s!"{← getpid}-{← IO.rand 0 0xFFFFFFFF}"
     let cwd := (← IO.Process.getCurrentDir).toString
     let log ← Paths.logPath s.id
@@ -640,7 +687,10 @@ answers on its socket (`claimRetry`), and one that waited for the name's locks t
 `claimWaitMs`, the hang bound (`patient`), gave up on a holder taken as hung. With no daemon
 answering once the daemon it began ended, or when it began none, a checkpoint that does not decode
 is answered with the refusal (`undecoded`); otherwise the command says that its daemon did not
-come up, which its log tells why. -/
+come up, which its log tells why. What the daemon would refuse its session for, a HOME that is
+unset or empty where a resume's directory is gone, or a HOME or SHELL it would read whose bytes are
+not UTF-8, is refused before it begins one, on the line the daemon says it with
+(`refuseBeforeStart`). -/
 private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String) (began : IO.Ref Bool) :
     IO (Except Answer UInt32) := do
   match ← Client.connect s.id with
@@ -652,6 +702,7 @@ private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String) (began
     let cwd := (← IO.Process.getCurrentDir).toString
     let mut spawned : Option UInt32 := none
     if Linger.App.client.starts (← began.get) then
+      refuseBeforeStart s cmd
       spawned := some (← spawnDaemon env s cwd cmd)
       began.set true
     let start ← monotonicMs
@@ -1452,7 +1503,8 @@ which either mode shows, then tells how it ended and discards once the viewer le
 been seen; read-only attachment views any other saved session, and writable attachment keeps the
 create/resume path for it, starting `cmd`. Either refuses a checkpoint that does not decode, which
 stays as it is (`Recovery.decide`). A writable attach to a name no record names resumes the latest
-tmux-resurrect save's pane of that name (`adoptPane`). A daemon that hangs up before it says what it
+tmux-resurrect save's pane of that name (`adoptPane`), refusing first what its daemon would
+refuse to resume it with. A daemon that hangs up before it says what it
 is, as an ending one hangs up on the connections it has not answered, or that closes the attach
 before it lets it in, as an ending one closes the connections it has not let attach, and a name
 another process holds while no daemon answers, as an offline reader holds it while it reads, is
@@ -1491,7 +1543,7 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
         | some fd =>
           attachSpoken env s fd mode cmd
         | none =>
-          adoptPane env s.name
+          adoptPane env s.name cmd
           match ← (visitOffline env s false).toBaseIO with
           | .ok (.error why) =>
             pure (.error why)

@@ -2,6 +2,7 @@ module
 
 import Linger.Import.Suites.Recipes
 import Linger.Os.CoreCode.Answer
+import Linger.Os.CoreCode.Env
 import Linger.Target.CoreCode.Name
 import Linger.Session.CoreCode.Checkpoint
 import all Linger.Import.WorldCode
@@ -565,6 +566,85 @@ private def adoptExclusive (f : Fixture) : IO Bool := do
   return killed == 0 && unchanged && rc == 0 && here && labels.isNone && goneRc == 127 &&
       !(← (System.FilePath.mk f.env.dir / "gone-w0-p0.ckpt").pathExists)
 
+/-- A resume of a saved pane refuses a SHELL its session would run, or a HOME the import reads,
+whose bytes are not UTF-8, on one line that names it, before it writes the pane's checkpoint, so
+the pane stays listed as saved and no file names it; a resume of a live session reads no SHELL,
+and an attach of a pane that gives a command adopts it and runs the command in its directory. -/
+private def adoptUnreadable (f : Fixture) : IO Bool := do
+  let dir := f.root / "unreadable cwd"
+  IO.FS.createDirAll dir
+  f.start "live-w0-p0" dir
+  f.writeSave
+      (paneLine "shell" "0" "0" dir.toString "" ++ paneLine "home" "0" "0" dir.toString "" ++
+        paneLine "cmd" "0" "0" dir.toString "" ++
+        paneLine "live" "0" "0" dir.toString "")
+  -- linger with `name` set to the bytes / and 0xFF, which no Lean string holds
+  let raw (name : String) (args : Array String) : IO (UInt32 × String × String) :=
+    { f with env := { f.env with bin := "/bin/sh" } }.cli
+      (#["-c", s!"{name}=\"$(printf '/\\377')\"; export {name}; exec \"$0\" \"$@\"", f.env.bin] ++
+        args)
+  let refused (name pane : String) : IO Bool := do
+    let (rc, _, err) ← raw name #["resume", pane]
+    let (_, listing, _) ← f.cli #["ls", "--porcelain"]
+    let written ← (System.FilePath.mk f.env.dir / s!"{pane}.ckpt").pathExists
+    f.holds
+        (rc == 1 && has err s!"linger: {Linger.Os.Env.unreadableWhy name}" &&
+          (sourceNames listing).contains pane &&
+          !written)
+        s!"the resume of {pane} with {name} not UTF-8 exited {rc}: {err.quote}, the \
+          save's panes listed {sourceNames listing}, its checkpoint written {written}"
+  let shell ← refused "SHELL" "shell-w0-p0"
+  let home ← refused "HOME" "home-w0-p0"
+  let (liveRc, _, liveErr) ← raw "SHELL" #["resume", "live-w0-p0"]
+  let live ← f.holds (liveRc == 0) s!"the resume of a live session exited {liveRc}: {liveErr.quote}"
+  let entries :=
+    (←
+          f.env.ptyEnvWith
+              (#[s!"HOME={f.root}/home", s!"XDG_DATA_HOME={f.root}/data", "SHELL"] ++
+                f.tmuxEnv.filterMap fun (k, v) => v.map (s!"{k}={·}"))).push
+      (rawEntry "SHELL" [0x2F, 0xFF])
+  let (pid, fd) ←
+    launch
+        (Os.Shell.spawnPty 80 24 "" f.env.bin #["attach", "cmd-w0-p0", "/bin/sh"] (env :=
+          some entries))
+  let client : Client := { pid, fd }
+  try
+    let shown ← client.awaitNeedle "Saved foreground command"
+    let here ← f.cwdIs "cmd-w0-p0" dir
+    client.detach
+    let _ ← client.reap
+    let attached ←
+      f.holds (shown && here)
+          s!"the attach with a command showed the pane {shown}, ran in its directory {here}"
+    return shell && home && live && attached
+  finally
+    client.bye (sendDetach := false)
+
+/-- A resume of a saved pane whose directory is gone refuses an unset or empty HOME, in which its
+session would run instead, on the line its daemon would say (`Env.resumeIn`), before it writes the
+pane's checkpoint, so the pane stays listed as saved and no file names it. -/
+private def adoptHomeless (f : Fixture) : IO Bool := do
+  let gone := f.root / "homeless gone"
+  f.writeSave (paneLine "homeless" "0" "0" gone.toString "")
+  let mut ok := true
+  for home in [none, some ""] do
+    let why :=
+      match Linger.Os.Env.resumeIn "homeless-w0-p0" home gone.toString false with
+      | .error why => why
+      | .ok run => s!"no refusal: it would run in {run}"
+    let (rc, _, err) ← f.cli #["resume", "homeless-w0-p0"] #[("HOME", home)]
+    let (_, listing, _) ← f.cli #["ls", "--porcelain"]
+    let written ← (System.FilePath.mk f.env.dir / "homeless-w0-p0.ckpt").pathExists
+    let held ←
+      f.holds
+          (rc == 1 && has err s!"linger: {why}" &&
+            (sourceNames listing).contains "homeless-w0-p0" &&
+            !written)
+          s!"the resume with HOME {repr home} exited {rc}: {err.quote}, the save's panes listed \
+            {sourceNames listing}, its checkpoint written {written}"
+    ok := ok && held
+  return ok
+
 /-- A kill of a saved pane writes an end record and nothing else, which says only that the pane
 was dismissed, so `wait` answers for it, as before the kill, that no session has the name, and no
 signal; the pane stays hidden, even once the save is written again; a kill of a name neither
@@ -613,7 +693,10 @@ private structure Discovery where
   directory : System.FilePath → String := fun _ => ""
   source : String := "data/tmux/resurrect/last"
   legacy : Bool := false
+  /-- XDG_DATA_HOME: a directory below the fixture's root, there as an absolute path unless
+  `relative`, which passes it as written, from the invocation's directory, the root. -/
   xdg : Option String := some "data"
+  relative : Bool := false
   rc : String := "0"
   missingTmux : Bool := false
 
@@ -629,7 +712,9 @@ private def discovery (f : Fixture) (config : Discovery) : IO Bool := do
   let some index := files.idxOf? config.source | return false
   let extra :=
     #[("LINGER_TMUX_DIRECTORY", some (config.directory f.root)), ("LINGER_TMUX_RC", some config.rc),
-        ("XDG_DATA_HOME", config.xdg)] ++
+        ("XDG_DATA_HOME",
+          config.xdg.map fun dir =>
+            if dir.isEmpty || config.relative then dir else (f.root / dir).toString)] ++
       if config.missingTmux then #[("PATH", some (f.root / "tmux-sockets").toString)] else #[]
   let (rc, out, err) ← f.cli #["ls", "--porcelain"] extra
   let (humanRc, human, humanErr) ← f.cli #["ls"] extra
@@ -1142,18 +1227,37 @@ private def exportStdout (f : Fixture) : IO Bool := do
       (← f.wrote "the export" (f.root / "home").toString e expected) &&
       (← f.holds temporary.isEmpty s!"the state directory holds {temporary}")
 
+/-- A relative HOME and LINGER_DIR are taken from the invocation's directory, by a resume and an
+export alike; and without LINGER_DIR, a relative XDG_STATE_HOME is ignored, as the XDG Base
+Directory Specification says, so the resumed session's state is where HOME's is. -/
 private def relativeEnvironment (f : Fixture) : IO Bool := do
   let origin := f.root / "invoke"
   IO.FS.createDirAll origin
   f.writeSave (paneLine "relative" "0" "0" "~" "")
-  let extra :=
-    #[("HOME", some "../home"), ("LINGER_DIR", some "../state"),
-      ("XDG_RUNTIME_DIR", some "../runtime"), ("XDG_STATE_HOME", some "../persistent")]
+  let extra := #[("HOME", some "../home"), ("LINGER_DIR", some "../state")]
   let (importCode, _, importErr) ← f.cli #["resume", "relative-w0-p0"] extra (some origin)
   let resumed ← f.holds (importCode == 0) s!"the resume exited {importCode}: {importErr.quote}"
   let e ← f.export extra (some origin)
-  return resumed && (← f.ran "the export" e) && (← f.cwdIs "relative-w0-p0" (f.root / "home")) &&
+  let shared :=
+    resumed && (← f.ran "the export" e) && (← f.cwdIs "relative-w0-p0" (f.root / "home")) &&
       (← f.wrote "the export" "" e [("relative-w0-p0", (f.root / "home").toString)])
+  -- the sockets go where the absolute XDG_RUNTIME_DIR names them, below the fixture
+  let xdg :=
+    #[("HOME", some "../home"), ("LINGER_DIR", none),
+      ("XDG_RUNTIME_DIR", some (f.root / "runtime").toString),
+      ("XDG_STATE_HOME", some "../persistent")]
+  let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+  try
+    let (code, _, err) ← f.cli #["resume", "relative-w0-p0"] xdg (some origin)
+    let homeState := f.root / "home/.local/state/linger" / host / "relative-w0-p0.ckpt"
+    return shared &&
+        (← f.holds (code == 0) s!"the resume without LINGER_DIR exited {code}: {err.quote}") &&
+        (← f.holds (← homeState.pathExists) s!"no checkpoint at {homeState}") &&
+        (←
+          f.holds (!(← (f.root / "persistent").pathExists))
+              "the relative XDG_STATE_HOME was read as a directory")
+  finally
+    discard <| f.cli #["kill", "relative-w0-p0"] xdg (some origin)
 
 private def fallbackHome (f : Fixture) (home : Option String) : IO Bool := do
   f.writeSave (paneLine "fallback" "0" "0" "~" "")
@@ -1577,6 +1681,10 @@ def runWith (binary : String) : IO UInt32 := do
         ("a pane takes its window's name, a duplicate the next natural-order suffix", windowNames),
         ("an attach of a saved pane resumes it as a fresh shell in its directory", attachPane),
         ("an attach or a resume never replaces a record of the pane's name", adoptExclusive),
+        ("a resume of a saved pane refuses a SHELL or HOME that is not UTF-8 before it writes",
+          adoptUnreadable),
+        ("a resume of a saved pane whose directory is gone refuses an unset or empty HOME first",
+          adoptHomeless),
         ("a kill of a saved pane leaves only an end record that says it was dismissed, and hides it for good",
           killDismisses),
         ("tmux is an unknown word, refused as any other", retiredSpellings),
@@ -1618,6 +1726,8 @@ def runWith (binary : String) : IO UInt32 := do
         { xdg := none, source := "home/.local/share/tmux/resurrect/last" }),
       ("default data directory with empty XDG",
         { xdg := some "", source := "home/.local/share/tmux/resurrect/last" }),
+      ("default data directory with a relative XDG, which it ignores",
+        { relative := true, source := "home/.local/share/tmux/resurrect/last" }),
       ("legacy after a failed tmux query",
         { directory := fun _ => "configured", rc := "1", legacy := true,
           source := "home/.tmux/resurrect/last" }),

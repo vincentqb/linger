@@ -18,8 +18,11 @@ Resolution order:
 * state: `$LINGER_DIR` > `$XDG_STATE_HOME/linger/<host>` >
   `$HOME/.local/state/linger/<host>` > `/tmp/linger-$UID/state/<host>`
 
-Empty XDG and HOME values fall through to the next fallback. `LINGER_DIR`
-is an explicit override even when empty. The last fallback is `/tmp`, not `$TMPDIR`:
+Empty XDG and HOME values fall through to the next fallback, and so does a relative XDG value,
+which the XDG Base Directory Specification says to ignore. `LINGER_DIR` is an explicit override
+even when empty. A variable read here whose bytes are not UTF-8 is refused, naming it, and never
+read as unset or as another text (`pathVar`, `xdgVar`): LINGER_DIR always, an absolute XDG value and
+HOME where the resolution reaches them. The last fallback is `/tmp`, not `$TMPDIR`:
 like tmux's `/tmp/tmux-$UID`, it is a short, stable location that every login context
 of the same user agrees on, and `LINGER_DIR` overrides it. A caller that names its namespace,
 as the Lean API's does, replaces all of this for the process (`withDirs`), and the daemons it
@@ -48,28 +51,58 @@ structure Dirs where
 private initialize named : IO.Ref (Option Dirs) ←
   IO.mkRef none
 
+/-- How linger reads the variable `name` of this process's environment, which names a path, as
+`policy` reads its bytes (`Env.pathOf`, `Env.xdgOf`): of the entries as this process's exec gave
+them (`Os.Shell.environ`), the value of the first that sets `name`, as `getenv` finds it
+(`Start.valueOf`). -/
+def readPath (policy : Option (List UInt8) → Linger.Os.Env.PathRead) (name : String) :
+    IO Linger.Os.Env.PathRead := do
+  return policy
+      (Linger.Session.Start.valueOf ((← Os.Shell.environ).toList.map (·.data.toList)) name)
+
+/-- The value of the variable `name`, which names a path, as `policy` reads it (`readPath`): its
+text, or none when it reads as unset; one whose bytes are not UTF-8 throws why, naming it
+(`Env.unreadableWhy`), so that linger refuses it and never reads it as unset or as another text. -/
+private def valueAs (policy : Option (List UInt8) → Linger.Os.Env.PathRead) (name : String) :
+    IO (Option String) := do
+  match (← readPath policy name).value name with
+  | .ok value =>
+    return value
+  | .error why =>
+    throw (IO.userError why)
+
+/-- A variable that names a path, LINGER_DIR, HOME or SHELL, as linger reads one (`Env.pathOf`,
+`valueAs`). -/
+def pathVar (name : String) : IO (Option String) := valueAs Linger.Os.Env.pathOf name
+
+/-- An XDG base directory variable, as linger reads one (`Env.xdgOf`, `valueAs`): a relative one,
+an empty one included, as unset. -/
+def xdgVar (name : String) : IO (Option String) := valueAs Linger.Os.Env.xdgOf name
+
 /-- Sockets and their name locks: the named namespace's, else `$LINGER_DIR` verbatim, else
-`$XDG_RUNTIME_DIR/linger` when that is nonempty, else `/tmp/linger-$UID`. -/
+`$XDG_RUNTIME_DIR/linger` when that is an absolute path, else `/tmp/linger-$UID`. A variable it
+reads whose bytes are not UTF-8 throws, naming it (`pathVar`, `xdgVar`). -/
 def socketDir : IO String := do
   if let some d← named.get then
     return d.sockets
-  if let some d← IO.getEnv "LINGER_DIR" then
+  if let some d← pathVar "LINGER_DIR" then
     return d
-  if let some d← IO.getEnv "XDG_RUNTIME_DIR" then
-    unless d.isEmpty do
-      return s!"{d}/linger"
+  if let some d← xdgVar "XDG_RUNTIME_DIR" then
+    return s!"{d}/linger"
   return s!"/tmp/linger-{← Os.Shell.getuid}"
 
 /-- The state directory the environment names, as `stateDir` reads it without a named
-namespace. -/
+namespace: `$LINGER_DIR` verbatim, else `$XDG_STATE_HOME/linger/<host>` when that is an absolute
+path, else `$HOME/.local/state/linger/<host>` when HOME is nonempty, else
+`/tmp/linger-$UID/state/<host>`. A variable it reads whose bytes are not UTF-8 throws, naming it
+(`pathVar`, `xdgVar`). -/
 private def stateOfEnvironment : IO String := do
-  if let some d← IO.getEnv "LINGER_DIR" then
+  if let some d← pathVar "LINGER_DIR" then
     return d
   let host := sanitize (← Os.Shell.gethostname)
-  if let some d← IO.getEnv "XDG_STATE_HOME" then
-    unless d.isEmpty do
-      return s!"{d}/linger/{host}"
-  if let some home← IO.getEnv "HOME" then
+  if let some d← xdgVar "XDG_STATE_HOME" then
+    return s!"{d}/linger/{host}"
+  if let some home← pathVar "HOME" then
     unless home.isEmpty do
       return s!"{home}/.local/state/linger/{host}"
   return s!"/tmp/linger-{← Os.Shell.getuid}/state/{host}"
@@ -90,24 +123,34 @@ def stateDir : IO String := do
 def dirs : IO Dirs := do
   return { sockets := ← socketDir, state := ← stateDir }
 
-/-- Whether a linger of a build before the one that read an empty `XDG_RUNTIME_DIR` as unset, run
-with this process's environment, would work in another namespace than this process: one whose
-sockets' directory such a build read from the environment as this one does, but an empty
-`XDG_RUNTIME_DIR` as the directory `/linger`, and whose state's as this one does, where no such
-build reads a named namespace (`withDirs`). -/
+/-- The namespace a linger of a build before this one works in, run with this process's
+environment: such a build read each variable as `IO.getEnv` does, one whose bytes are not UTF-8 as
+another text, with U+FFFD, and a relative XDG base directory as the directory it names from the
+invocation's, and one before the build that read an empty `XDG_RUNTIME_DIR` as unset, `early`, read
+that as the directory `/linger`. No such build reads a named namespace (`withDirs`). -/
+private def olderDirs (early : Bool) : IO Dirs := do
+  if let some d← IO.getEnv "LINGER_DIR" then
+    return { sockets := d, state := d }
+  let uid ← Os.Shell.getuid
+  let host := sanitize (← Os.Shell.gethostname)
+  let runtime := (← IO.getEnv "XDG_RUNTIME_DIR").filter fun d => early || !d.isEmpty
+  let stateHome := (← IO.getEnv "XDG_STATE_HOME").filter (!·.isEmpty)
+  let home := (← IO.getEnv "HOME").filter (!·.isEmpty)
+  let sockets := (runtime.map (s!"{·}/linger")).getD s!"/tmp/linger-{uid}"
+  let state :=
+    match stateHome, home with
+    | some d, _ => s!"{d}/linger/{host}"
+    | none, some home => s!"{home}/.local/state/linger/{host}"
+    | none, none => s!"/tmp/linger-{uid}/state/{host}"
+  return { sockets, state }
+
+/-- Whether a linger of a build before this one, run with this process's environment, would work
+in another namespace than this process (`olderDirs`): one of a build before the one that read an
+empty `XDG_RUNTIME_DIR` as unset, or of one after it, which read a relative XDG base directory as a
+directory and a variable whose bytes are not UTF-8 as another text. -/
 def misreadByOlder : IO Bool := do
-  let sockets ←
-    match ← IO.getEnv "LINGER_DIR" with
-    | some d =>
-      pure d
-    | none =>
-      match ← IO.getEnv "XDG_RUNTIME_DIR" with
-      | some d =>
-        pure s!"{d}/linger"
-      | none =>
-        pure s!"/tmp/linger-{← Os.Shell.getuid}"
-  let older : Dirs := { sockets, state := ← stateOfEnvironment }
-  return older != (← dirs)
+  let now ← dirs
+  return (← olderDirs true) != now || (← olderDirs false) != now
 
 /-- Run `action` in the namespace `d`, whatever the environment names, and then in the one named
 before. A process works in one namespace at a time. -/

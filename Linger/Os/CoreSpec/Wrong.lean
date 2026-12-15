@@ -73,6 +73,22 @@ it. -/
 def Env.goneResume (E : Env.Policy) : Env.Policy :=
   { E with resumeDir := fun _ saved _ => some saved }
 
+/-- A policy that reads a variable naming a path as `IO.getEnv` reads it, with U+FFFD in place of
+what is not UTF-8, so that a LINGER_DIR that is not UTF-8 names another directory, which linger
+then makes: `signals_standard` rejects it. -/
+@[expose]
+def Env.lossyPath (E : Env.Policy) : Env.Policy :=
+  { E with
+    pathOf := fun
+      | none => .unset
+      | some bytes => .text (String.fromUTF8Lossy bytes.toByteArray) }
+
+/-- A policy that reads an XDG base directory variable as any variable that names a path, so that
+a relative XDG_RUNTIME_DIR names a directory under wherever linger runs: `signals_standard` rejects
+it. -/
+@[expose]
+def Env.relativeXdg (E : Env.Policy) : Env.Policy := { E with xdgOf := E.pathOf }
+
 /-- A policy whose directories every account may read and enter, 0755: `user_alone` rejects
 it. -/
 @[expose]

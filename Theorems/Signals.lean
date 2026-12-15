@@ -65,6 +65,7 @@ import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
+import Linger.Session.Proofs.Process
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
@@ -326,7 +327,7 @@ theorem signals_standard_rejects_stop_leads :
   intro h
   -- a stop that came after the program exited ends the session as the program did
   have round :=
-    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 (some (15, false))) [.childExited (.exited 0)]
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.1 (some (15, false))) [.childExited (.exited 0)]
   simp [Process.stopLeads, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_stop_trails :
@@ -334,36 +335,64 @@ theorem signals_standard_rejects_stop_trails :
   intro h
   -- a stop that came before the program SIGTERM killed ended is told first
   have round :=
-    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 (some (15, true))) [.childExited (.signaled 15)]
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.1 (some (15, true))) [.childExited (.signaled 15)]
   simp [Process.stopTrails, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_drops_stop :
     ¬App.Signals.Standard App.cli (Process.dropsStop Session.process) Os.env := by
   intro h
   -- SIGTERM alone ends the session
-  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 (some (15, true))) []
+  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.1 (some (15, true))) []
   simp [Process.dropsStop, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_always_fences :
     ¬App.Signals.Standard App.cli (Process.alwaysFences Session.process) Os.env := by
   intro h
   -- a round that heard nothing reads no connection again
-  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 none) []
+  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.1 none) []
   simp [Process.alwaysFences, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_end_fences_only :
     ¬App.Signals.Standard App.cli (Process.endFencesOnly Session.process) Os.env := by
   intro h
   -- a stop reads each open connection's fences
-  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 (some (15, true))) []
+  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.1 (some (15, true))) []
   simp [Process.endFencesOnly, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_tells_nothing :
     ¬App.Signals.Standard App.cli (Process.tellsNothing Session.process) Os.env := by
   intro h
   -- the program's end is the session's event
-  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 none) [.childExited (.exited 0)]
+  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.1 none) [.childExited (.exited 0)]
   simp [Process.tellsNothing, Session.process, Session.endOfRound] at round
+
+theorem signals_standard_rejects_lossy_path :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.lossyPath Os.env) := by
+  intro h
+  -- a path whose bytes are not UTF-8, which the wrong read takes for the text of U+FFFD
+  have read := congrFun h.2.2.2.2.2.2.2.2.2.2.2.1 (some [255])
+  revert read
+  decide
+
+theorem signals_standard_rejects_relative_xdg :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeXdg Os.env) := by
+  intro h
+  -- a relative XDG base directory, which the wrong read takes for a path
+  have read := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 (some [97])
+  change Os.env.pathOf (some [97]) = _ at read
+  rw [Os.Env.env_pathOf, Os.Env.pathOf_eq] at read
+  revert read
+  decide
+
+theorem signals_standard_rejects_unreadable_unset :
+    ¬App.Signals.Standard App.cli (Process.readsUnreadableAsUnset Session.process) Os.env := by
+  intro h
+  -- a handed SHELL whose bytes are not UTF-8, which the wrong daemon reads as unset
+  have read :=
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2 [[83, 72, 69, 76, 76, 61, 255]]) "SHELL"
+  simp only [Process.readsUnreadableAsUnset, process_varOf_eq] at read
+  revert read
+  decide
 
 theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
     (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process :=

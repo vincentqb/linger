@@ -8,6 +8,7 @@ import Linger.App.CoreCode.Codec
 import Linger.App.WorldCode.Serve
 
 import Linger.Os.CoreCode.Answer
+import Linger.Os.CoreCode.Env
 import Linger.Selector.CoreCode.Picker
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Build
@@ -2383,6 +2384,16 @@ private def closedChecks (e : Env) : IO Unit := do
         reapOrKill server 1000
         reapOrKill reader 1000
 
+/-- `serve` reads HOME for the tmux-resurrect save its listings hold, and refuses at start one
+that is not UTF-8, which names no path linger can open, on one line that names it, having written
+nothing to its output: answering without the save would list less than there is. A shell sets the
+variable, since no Lean string holds its bytes. -/
+private def unreadableChecks (e : Env) : IO Unit := do
+  let (rc, out, err) ← e.cliBytes #[] #[("HOME", "/nonexistent/\\377")] #["serve"]
+  expect (rc == 1 && out.isEmpty && err == s!"linger: {Linger.Os.Env.unreadableWhy "HOME"}\n")
+      s!"serve refuses a HOME that is not UTF-8 at start, writing nothing to its output \
+        (rc={rc}: {err.trimAscii})"
+
 /-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
@@ -2412,6 +2423,7 @@ private def peerChecks (e : Env) : IO Unit := do
     owedChecks e
     endedChecks e
     closedChecks e
+    unreadableChecks e
     let rc ← p.close
     expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
   finally

@@ -132,7 +132,7 @@ theorem Standard.stopOf_eq (h : Standard C P E) : P.stopOf = Session.stopOf := h
 for the fences the session answers before it ends, and it gives the session the stop signal ahead
 of the program's end when it came first and behind it otherwise. -/
 theorem Standard.endOfRound_eq (h : Standard C P E) : P.endOfRound = Session.endOfRound :=
-  h.2.2.2.2.2.2.2.2.2.2
+  h.2.2.2.2.2.2.2.2.2.2.1
 
 /-- **A stop signal that came first ends the session ahead of the program's end**: of any parts
 that meet the standard, a round whose signal pipe carried a stop signal first reads each open
@@ -169,7 +169,9 @@ namespace Linger.App.Signals
 
 /-- linger's exit statuses and environment policy are the standard's. -/
 theorem standard_holds : Standard cli Session.process Os.env := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, rfl, rfl, rfl⟩
+  refine
+    ⟨?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, rfl, rfl, rfl, Os.Env.pathOf_eq, Os.Env.xdgOf_eq,
+      Session.process_varOf_eq⟩
   · rw [cli_code]
     funext answer
     cases answer <;> rfl

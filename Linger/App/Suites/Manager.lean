@@ -1,6 +1,7 @@
 module
 
 import Linger.Os.CoreCode.Answer
+import Linger.Os.CoreCode.Env
 import Linger.App.CoreCode.Commands
 import Linger.App.CoreCode.Cli
 import Linger.Selector.WorldCode
@@ -3130,6 +3131,25 @@ private def termChecks (e : Env) : IO Unit := do
               return attached && clean && detached
         finally
           withLaunchLock (owned.killAll #[name])
+  -- the chooser reads HOME for the tmux-resurrect save it lists: one that is not UTF-8 names no
+  -- path linger can open, and a shell sets it, since no Lean string holds its bytes
+  check e "home-unreadable"
+      "the chooser refuses a HOME that is not UTF-8 before it draws or lists, and says so" fun f =>
+      do
+      let absent := f.root / "absent"
+      let f :=
+        { f with
+          env := f.env.push ("LINGER_DIR", some absent.toString), manager := "/bin/sh",
+          managerArgs :=
+            #["-c", "HOME=\"$(printf '/\\377')\"; export HOME; exec \"$0\" \"$@\"", f.manager] }
+      withSession f #["attach"] fun s => do
+          -- a chooser that runs enters the alternate screen, which ends the wait too
+          let _ ← s.untilAny ["MANAGER-EXIT:", "\x1b"]
+          if hasText (← s.output.get) "\x1b" then
+            return false
+          return (← termiosRestored s 1) &&
+              (← s.printed s!"linger: {Linger.Os.Env.unreadableWhy "HOME"}\n") &&
+              !(← absent.pathExists)
 
 private def programChecks (e : Env) : IO Unit := do
   for (slug, key) in [("ctrl-c", "\x03"), ("escape", "\x1b")] do

@@ -2194,6 +2194,19 @@ and one that is not UTF-8 among them, and then each of the session's variables (
 def programEnv (version id notify : String) (command : List (List UInt8)) : List (List UInt8) :=
   command.filter (!replaced ·) ++ (sessionVars version id notify).map fun var => entryOf var.1 var.2
 
+/-- The value the entries `entries` give the variable `name`, as `getenv` finds it: the bytes after
+`NAME=` of the first entry that begins with them, and none when no entry does. -/
+@[expose]
+def valueOf (entries : List (List UInt8)) (name : String) : Option (List UInt8) :=
+  entries.findSome? (name.toUTF8.data.toList ++ [61]).isPrefixOf?
+
+/-- What a daemon reads of a variable that names a path, SHELL or HOME, of the entries its command
+handed it: what linger reads of such a variable (`Os.Env.pathPolicy`), of the value the entries give
+it (`valueOf`), so that a value that is not UTF-8 is never read as unset or as another text. -/
+@[expose]
+def varOf (entries : List (List UInt8)) (name : String) : Os.Env.PathRead :=
+  Os.Env.pathPolicy (valueOf entries name)
+
 /-- Whether an exec can hand on an environment's entries as they are: none holds a NUL, which ends
 an entry. -/
 @[expose, reducible]
@@ -4022,6 +4035,9 @@ structure Process where
   /-- The environment's entries a daemon reads in the bytes a command handed it, in order, `none`
   for bytes that hold none. -/
   takeEnvironment : ByteArray → Option (List (List UInt8))
+  /-- What a daemon reads of a variable that names a path, SHELL or HOME, of the entries its
+  command handed it and the variable's name. -/
+  varOf : List (List UInt8) → String → Os.Env.PathRead
   /-- The most bytes a daemon reads of the environment a command handed it. -/
   handedCap : Nat
   /-- What a daemon's reader of the environment a command handed it does after one wait for more
