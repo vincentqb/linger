@@ -71,6 +71,12 @@ def noSeparator (T : Targets) : Targets :=
     targetArgs := fun args =>
       args.head?.bind fun name => if name.startsWith "-" then none else some (name, args.tail) }
 
+/-- Targets whose reader of a command's words gives the words after its target in reverse order,
+so that `a x y` runs `y x`: `names_one_to_one` rejects them. -/
+@[expose]
+def reversedRest (T : Targets) : Targets :=
+  { T with targetArgs := fun args => (T.targetArgs args).map fun read => (read.1, read.2.reverse) }
+
 /-- Targets whose check takes every word as a key, the empty one and `..` included:
 `names_one_to_one` rejects them. -/
 @[expose]

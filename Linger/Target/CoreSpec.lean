@@ -109,6 +109,16 @@ first `@` is an accepted name, and whose part after it, when it has one, is not 
     ((target.splitOn "@").tail.isEmpty ||
       !(String.intercalate "@" (target.splitOn "@").tail).isEmpty)
 
+/-- A command's target among its words after its options, and the words after it: the word after
+`--` when they begin with it, so that a name that starts with `-` stays a name, and otherwise the
+first word, unless it starts with `-`, and none when there is no word; the `targetArgs` of linger's
+targets (`Linger.Target.impl`). -/
+@[expose] def operand (args : List String) : Option (String × List String) :=
+  match args with
+  | "--" :: name :: rest => some (name, rest)
+  | name :: rest => if name.startsWith "-" then none else some (name, rest)
+  | [] => none
+
 /-- How linger reaches a host: the command that runs linger there, as the words a command line
 holds before `linger`, and what it does is the transport's. -/
 structure Transport where

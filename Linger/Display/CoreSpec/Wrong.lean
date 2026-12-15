@@ -676,6 +676,12 @@ def Listings.anewTwice (L : Listings) : Listings :=
       L.announce since known current own ++
         (L.announce since known current own).filter fun name => known.any (·.1 == name) }
 
+/-- Wrong listings: `L`, but alerts that name the sessions in the reverse of the listing's order.
+The headline that an alert names the sessions in the listing's order is shown to reject them. -/
+@[expose]
+def Listings.alertsReversed (L : Listings) : Listings :=
+  { L with announce := fun since known current own => (L.announce since known current own).reverse }
+
 /-- Wrong listings: `L`, but rows as they arrived (`View.arrival`). The headline that a sort puts
 the rows that need attention first is shown to reject them. -/
 @[expose]

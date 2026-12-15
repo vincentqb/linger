@@ -47,6 +47,11 @@ theorem announce_nodup (since : Nat) (known : List (String × Nat))
     (current : List (String × Option Nat)) (own : String) (distinct : (current.map (·.1)).Nodup) :
     (announce since known current own).Nodup := (List.filter_sublist.map _).nodup distinct
 
+/-- A sample names the sessions it tells of in its own order. -/
+theorem announce_sublist (since : Nat) (known : List (String × Nat))
+    (current : List (String × Option Nat)) (own : String) :
+    (announce since known current own).Sublist (current.map (·.1)) := List.filter_sublist.map _
+
 /-- What a client knows after a sample is no longer than the sample. -/
 theorem known_length (before : List (String × Nat)) (current : List (String × Option Nat)) :
     (known before current).length ≤ current.length := List.length_filterMap_le _ _

@@ -554,12 +554,13 @@ Enter with the cursor on its create row, the row past those its query matches, a
 that is not listed, not empty, and a name a command takes (`Target.Name.Accepted`) before any `@`;
 Ctrl-D ends the visit on an empty query and otherwise leaves the state as it is; every other key but
 Enter and the cancel key keeps the visit going, as fzf's keys do; up and down move around the rows
-as a cycle; typing a character never makes the query match more rows; and each key does what fzf's
-and readline's keys do (`onKey`), over the rows the state shows (`rows`); the count of the rows
-left out is the sum of the counts it names, when it names any; and the chooser takes the terminal
-with the standard sequences that switch to the alternate screen, saving the cursor, hide the cursor
-and turn bracketed paste on (`takeover`), and gives it back with the standard sequences that turn
-every attribute and bracketed paste off, show the cursor and return to the main screen
+as a cycle; the count of the rows its query matches is how many listed targets the query finds
+(`matching`), and typing a character never makes the query match more rows; and each key does
+what fzf's and readline's keys do (`onKey`), over the rows the state shows (`rows`); the count of
+the rows left out is the sum of the counts it names, when it names any; and the chooser takes the
+terminal with the standard sequences that switch to the alternate screen, saving the cursor, hide
+the cursor and turn bracketed paste on (`takeover`), and gives it back with the standard sequences
+that turn every attribute and bracketed paste off, show the cursor and return to the main screen
 (`handback`); and each key a person presses requests the action a line editor and fzf bind it to
 (`Key.ofInput`). -/
 @[expose, reducible]
@@ -585,7 +586,8 @@ def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
                 press Sel.step s (List.replicate k .up) =
                   .stay
                     (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat })) ∧
-          (∀ c, Sel.matchCount { s with query := s.query.push c } ≤ Sel.matchCount s) ∧
+          (Sel.matchCount s = (matching s).length ∧
+            ∀ c, Sel.matchCount { s with query := s.query.push c } ≤ Sel.matchCount s) ∧
           ∀ key, Sel.step s key = onKey s key) ∧
     (∀ targets,
       (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1) ∧

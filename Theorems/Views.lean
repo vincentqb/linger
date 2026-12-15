@@ -849,12 +849,34 @@ private theorem views_stable_rejects_anew_twice_parts :
         (Display.Listings.anewTwice Display.listing) := by
   -- `a`, asking anew after an ask known, would be named twice
   intro h
-  have once := (h.2.2.2.2.2.2.1 0 [("a", 1)] [("a", some 2)] "" "a").2 (by decide)
+  have once := (h.2.2.2.2.2.2.1 0 [("a", 1)] [("a", some 2)] "" "a").2.1 (by decide)
   exact absurd once (by decide)
 
 theorem views_stable_rejects_anew_twice :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.anewTwice Display.listing) := views_stable_rejects_anew_twice_parts
+
+private theorem views_stable_rejects_alerts_reversed_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.alertsReversed Display.listing) := by
+  -- `a` and `b`, both asking since the client attached, would be told `b` first
+  intro h
+  have ordered := (h.2.2.2.2.2.2.1 0 [] [("a", some 1), ("b", some 1)] "" "a").2.2
+  exact absurd ordered (by decide)
+
+theorem views_stable_rejects_alerts_reversed :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.alertsReversed Display.listing) :=
+  views_stable_rejects_alerts_reversed_parts
 
 private theorem views_stable_rejects_drops_unknown_parts :
     ¬App.ViewsStable Selector.impl
@@ -1717,8 +1739,13 @@ theorem chooser_explicit_rejects_length :
     ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
   intro h
   exact
-    absurd ((h.1 true [] _ rfl).2.2.2.2.2.1 'a')
+    absurd ((h.1 true [] _ rfl).2.2.2.2.2.1.2 'a')
       (by simp [Selector.Machine.queryLength, Selector.Picker.opening])
+
+theorem chooser_explicit_rejects_cursor_count :
+    ¬Selector.Picker.Explicit (Selector.Machine.cursorCount Selector.impl) Display.listing :=
+  -- entered with one row, the cursor on it at 0, a count that is the cursor's place counts none
+  Selector.Picker.cursorCount_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_short :
     ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by

@@ -67,7 +67,8 @@ more rows. -/
 theorem Explicit.matchCount_push (h : Explicit Sel L)
     (reached : visit Sel.step Sel.enter Sel.relist (opening allowCreate) ops = .stay s)
     (typed : State) (c : Char) (push : typed = { s with query := s.query.push c }) :
-    Sel.matchCount typed ≤ Sel.matchCount s := push ▸ (h.1 allowCreate ops s reached).2.2.2.2.2.1 c
+    Sel.matchCount typed ≤ Sel.matchCount s :=
+  push ▸ (h.1 allowCreate ops s reached).2.2.2.2.2.1.2 c
 
 /-- Of any chooser that does only what one asks of it, at every state a visit reaches, each key
 does what fzf's and readline's keys do (`onKey`), over the rows the state shows (`rows`). -/
@@ -151,7 +152,7 @@ theorem explicit_holds : Explicit Linger.Selector.impl Linger.Display.listing :=
       obtain ⟨-, absent, nonempty, valid, -⟩ := step_create_valid s key target created
       obtain ⟨accept, row⟩ := step_create_row s key target created
       exact ⟨accept, row, absent, nonempty, valid⟩, step_deleteCharEof s, step_keeps_visit s,
-      fun n k rows row => moves_cycle s n k rows row, matchCount_push s, step_onKey s⟩,
+      fun n k rows row => moves_cycle s n k rows row, ⟨rfl, matchCount_push s⟩, step_onKey s⟩,
     Linger.Display.View.hidden_adds_up, enterAnsi_takeover, exitAnsi_handback, rfl⟩
 
 /-- Of the two rows `a` and `b`, the second selected, a clamped down stays there, where the cycle
@@ -241,5 +242,19 @@ theorem createsAny_not_explicit (L : Linger.Display.Listings) :
   have one : matchCount { candidates := ["a"], allowCreate := true } = 1 := by cbv
   have row := ((h.1 true _ _ entered).2.1 .accept "main" created).2.1
   exact absurd (row.trans one) (by decide)
+
+/-- A chooser whose count of the rows its query matches is where its cursor is does not do only
+what one asks of it: entered with the one row `a`, its cursor on `a`, at 0, it counts no row where
+the empty query finds `a`. -/
+theorem cursorCount_not_explicit (L : Linger.Display.Listings) :
+    ¬Explicit (Linger.Selector.Machine.cursorCount Linger.Selector.impl) L := by
+  intro h
+  have entered :
+    visit step enter relist (opening true) [.enter [] none ["a"] []] =
+      .stay { candidates := ["a"], allowCreate := true } :=
+    rfl
+  have counted := (h.1 true _ _ entered).2.2.2.2.2.1.1
+  revert counted
+  decide
 
 end Linger.Selector.Picker

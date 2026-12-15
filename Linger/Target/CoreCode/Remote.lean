@@ -15,7 +15,7 @@ first `@` (`parseTarget`), its name validated without rewriting and its host kep
 
 What linger reads and checks of names, targets and hosts is one bundle, linger's targets
 (`Linger.Target.impl`), which `names_one_to_one`, `one_request` and `listing_exact` state: its
-fields are three functions here, two of `Linger/Target/CoreCode/Name.lean` and five of the spec's
+fields are two functions here, three of `Linger/Target/CoreCode/Name.lean` and six of the spec's
 (`Linger.Target.CoreSpec`), each under a name of its own, and the program calls each by its field's
 name (`Name.check`, `Remote.argv`, `Remote.config`), which is that field. -/
 
@@ -29,14 +29,6 @@ def isTarget (target : String) : Bool :=
   let name := parts.headD ""
   !target.isEmpty && (Linger.Target.Name.exactName name).isSome && hostClean target &&
     (parts.tail.isEmpty || !(String.intercalate "@" parts.tail).isEmpty)
-
-/-- A command's target among its words after its options, after `--` when it starts with `-`, and
-the words after it: the `targetArgs` of linger's targets (`Linger.Target.impl`). -/
-def operand (args : List String) : Option (String × List String) :=
-  match args with
-  | "--" :: name :: rest => some (name, rest)
-  | name :: rest => if name.startsWith "-" then none else some (name, rest)
-  | [] => none
 
 /-! ## Transports
 
@@ -56,10 +48,10 @@ The bundle the headlines state, and each of its fields under the name the progra
 namespace Linger.Target
 
 /-- linger's targets: how it checks a key (`Name.exactKey`), accepts a name (`Name.exactName`)
-and a new session's (`Name.freshName`), reads a command's target (`Remote.operand`), runs a host's `serve`
-(`Remote.serveArgv`), makes untrusted text clean (`Remote.dropControls`), checks a list of hosts
-(`Remote.exactHosts`), tells a target (`Remote.isTarget`), reads the remotes file with that check
-and that cleaning (`Remote.configOf`), gives a host the transport the file gives it
+and a new session's (`Name.freshName`), reads a command's target (`Remote.operand`), runs a host's
+`serve` (`Remote.serveArgv`), makes untrusted text clean (`Remote.dropControls`), checks a list of
+hosts (`Remote.exactHosts`), tells a target (`Remote.isTarget`), reads the remotes file with that
+check and that cleaning (`Remote.configOf`), gives a host the transport the file gives it
 (`Remote.transportIn`) and splits a target it tells (`Remote.targetOf`). -/
 def impl : Targets where
   check := Name.exactKey

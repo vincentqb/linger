@@ -219,6 +219,15 @@ done
       'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
       'Linger/*/WorldCode/*.lean' | cut -d: -f1 | sort -u)" = 'Linger/App/CoreCode/RemoteClient.lean' ] \
   || fail "the program writes a host's serve outside Linger.App.Serve.remote, whose writers one_request states"
+# A command's target is read as `names_one_to_one` states of linger's targets: the program's code
+# names the spec's reader of a command's words, `Remote.operand`, only as the field of the bundle,
+# `Linger.Target.impl`, and every other module reads a command's target through that field
+# (`Remote.targetArgs`), as `Linger.App.cli`'s complaint does (`cli_one_meaning`).
+[ "$(code_grep '(^|[^[:alnum:]_])Remote[.]operand([^[:alnum:]_]|$)|([(]|:=|<[|]|[|]>|←)[[:space:]]*operand([^[:alnum:]_]|$)' \
+      'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')" \
+    = 'Linger/Target/CoreCode/Remote.lean: targetArgs := Remote.operand' ] \
+  || fail "the program reads a command's target outside Linger.Target.impl, whose targetArgs names_one_to_one states"
 # Reaching a host is the transport's (`Transport.Delivers`): the program names ssh only as the
 # transport of a host the remotes file gives no command (`Remote.ssh`), and runs no option of its;
 # it builds a transport only in the spec, ssh or a remotes line's command (`Remote.ssh`,

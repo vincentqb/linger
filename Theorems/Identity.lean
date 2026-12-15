@@ -302,6 +302,15 @@ theorem names_one_to_one_rejects_no_separator :
         ((Name.usable_iff _).mp (by decide))).1
   simp [Target.noSeparator] at read
 
+theorem names_one_to_one_rejects_reversed_rest :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Session.names (Target.reversedRest Target.impl) := by
+  intro h
+  -- `a x y` would give the command `y x` after its target `a`
+  have read := (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.1 ["a", "x", "y"]
+  simp [Target.reversedRest, Target.impl, Target.Remote.operand] at read
+
 theorem names_one_to_one_rejects_unspelled :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
@@ -329,7 +338,7 @@ theorem names_one_to_one_rejects_local_only :
   -- `work@dev` would be read as the session `work@dev` here, not `work` on `dev`
   exact
     Target.Remote.parseTarget_rejects_local_only
-      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2 "work@dev")
+      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2 "work@dev")
 
 theorem names_one_to_one_rejects_unchecked :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -339,7 +348,7 @@ theorem names_one_to_one_rejects_unchecked :
   -- the empty word, which is no target, would be split into one
   exact
     Target.Remote.parseTarget_rejects_unchecked
-      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2 "")
+      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2 "")
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl :=

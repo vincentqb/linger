@@ -206,7 +206,7 @@ theorem ViewsStable.compose_attention_last
 
 /-- **`announce_changes`, which `views_stable` replaced**: of any views that change only when
 their meaning does, an alert names each session other than one's own whose ask began after the
-client attached and after every ask of it the client knew of, once. -/
+client attached and after every ask of it the client knew of, in the listing's order, once. -/
 theorem ViewsStable.announce_changes
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) (since : Nat)
     (known : List (String × Nat)) (current : List (String × Option Nat)) (own name : String) :
@@ -215,7 +215,8 @@ theorem ViewsStable.announce_changes
           ∃ start,
             (name, some start) ∈ current ∧
               since < start ∧ ∀ before, (name, before) ∈ known → before < start) ∧
-      ((current.map (·.1)).Nodup → (L.announce since known current own).Nodup) :=
+      ((current.map (·.1)).Nodup → (L.announce since known current own).Nodup) ∧
+      (L.announce since known current own).Sublist (current.map (·.1)) :=
   h.2.2.2.2.2.2.1 since known current own name
 
 /-- **An ask dated before the client attached is never told**: of any views that change only when
@@ -349,7 +350,8 @@ theorem views_stable_holds :
     Selector.Picker.due_fetch_iff, Session.trace_ticks_seen, Display.Title.compose_attention_last,
     fun since known current own name =>
     ⟨Display.Alert.mem_announce since known current own name,
-      Display.Alert.announce_nodup since known current own⟩,
+      Display.Alert.announce_nodup since known current own,
+      Display.Alert.announce_sublist since known current own⟩,
     fun status rows => by
     obtain ⟨first, rest, split, front, back⟩ := Display.View.sort_attention_first status rows
     exact ⟨Display.View.sort_perm status rows, first, rest, split, front, back⟩,

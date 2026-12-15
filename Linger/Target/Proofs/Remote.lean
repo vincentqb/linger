@@ -197,7 +197,11 @@ theorem impl_parseTarget : impl.parseTarget = parseTarget := rfl
 
 /-! ## linger's targets are the spec's
 
-Each of the five fields of linger's targets that the spec defines is the spec's. -/
+Each of the six fields of linger's targets that the spec defines is the spec's. -/
+
+/-- **linger's targets read a command's target as the spec's `operand` does.** -/
+theorem targetArgs_spec (args : List String) : impl.targetArgs args = operand args := by
+  simp only [impl]
 
 /-- **linger's targets make text clean as the spec's `dropControls` does.** -/
 theorem scrub_spec (s : String) : impl.scrub s = dropControls s := by simp only [impl]

@@ -197,6 +197,12 @@ headline that typing a character never makes the query match more rows is shown 
 @[expose]
 def queryLength (Sel : Machine) : Machine := { Sel with matchCount := fun s => s.query.length }
 
+/-- A wrong chooser: `Sel`, but the count of the rows a query matches is where the cursor is, so
+that the cursor is always on the create row's place and the count never grows. The headline that
+the count is how many listed targets the query finds is shown to reject it. -/
+@[expose]
+def cursorCount (Sel : Machine) : Machine := { Sel with matchCount := fun s => s.cursor }
+
 /-- A wrong chooser: `Sel`, but a later listing takes the order it is given, whether it sorts again
 or not. The headline that a relisting keeps the order of the rows still listed is shown to reject
 it. -/

@@ -1056,8 +1056,10 @@ once the first places a file the second fails; a name is accepted exactly as its
 key, a usable name reads back from a command's target words and from its entry file, and clean text
 with spaces and symbols is a name; a name checks exactly as itself, when it is a key; a list of
 hosts checks exactly as itself, when no host repeats and each is clean; a target is valid exactly by
-the one target grammar (`Target.Remote.validOf`); and a target splits at its first `@` as
-`Target.Remote.targetOf` splits one of that grammar, its name exact and its host verbatim. -/
+the one target grammar (`Target.Remote.validOf`); a command's target is read from its words as
+`Target.Remote.operand` reads it, after `--` or not, with the words after it as they are; and a
+target splits at its first `@` as `Target.Remote.targetOf` splits one of that grammar, its name
+exact and its host verbatim. -/
 @[expose, reducible]
 def NamesOneToOne
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
@@ -1106,6 +1108,7 @@ def NamesOneToOne
       T.checkHosts hosts = .ok result ↔
         result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Target.Remote.hostClean x = true) ∧
     (∀ target, T.targetValid target = Target.Remote.validOf T.accept target) ∧
+    (∀ args, T.targetArgs args = Target.Remote.operand args) ∧
     ∀ target, T.parseTarget target = Target.Remote.targetOf T.targetValid target
 
 /-! ## Who owns a session -/
@@ -1764,17 +1767,18 @@ row for each row that changed; a listing queries remote hosts exactly when every
 a key, so before the first listing, or a refresh key came since the last one; ticks leave the status
 a session has seen alone, at every state; a title keeps its end for the attention summary; an alert
 names each session, other than one's own, whose ask began after the client attached and after every
-ask of it the client knew of, once when the listing names each session once; a sort keeps the rows,
-puts those that need attention first, keeps each row's place when no row's attention changed and
-every live row stays live, puts no ended row above a live one of its attention, and orders the rows
-by attention, then lifecycle, then as they were listed; names compare as a strict total order that
-reads numbers by value; a later listing shows each live target it found no answer for (`live`,
-`unknown`), which the snapshot shown before it listed, with that snapshot's row, so that a late
-daemon's row keeps what it last answered and its place in a sort, and every other row as it was
-listed; an alert's notification is one OSC 9 of the session's name and its notice, or `bell`, as a
-title shows text (`Display.noticeText`); a title is the session's name as a title shows it, then
-as much of the application's title as leaves room for the summary, then the summary
-(`Display.Title.composed`); and names compare as people read them (`Display.View.before`). -/
+ask of it the client knew of, in the listing's order, once when the listing names each session
+once; a sort keeps the rows, puts those that need attention first, keeps each row's place when no
+row's attention changed and every live row stays live, puts no ended row above a live one of its
+attention, and orders the rows by attention, then lifecycle, then as they were listed; names
+compare as a strict total order that reads numbers by value; a later listing shows each live
+target it found no answer for (`live`, `unknown`), which the snapshot shown before it listed, with
+that snapshot's row, so that a late daemon's row keeps what it last answered and its place in a
+sort, and every other row as it was listed; an alert's notification is one OSC 9 of the session's
+name and its notice, or `bell`, as a title shows text (`Display.noticeText`); a title is the
+session's name as a title shows it, then as much of the application's title as leaves room for the
+summary, then the summary (`Display.Title.composed`); and names compare as people read them
+(`Display.View.before`). -/
 @[expose, reducible]
 def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
@@ -1871,7 +1875,8 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
             ∃ start,
               (name, some start) ∈ current ∧
                 since < start ∧ ∀ before, (name, before) ∈ known → before < start) ∧
-        ((current.map (·.1)).Nodup → (L.announce since known current own).Nodup)) ∧
+        ((current.map (·.1)).Nodup → (L.announce since known current own).Nodup) ∧
+        (L.announce since known current own).Sublist (current.map (·.1))) ∧
     (∀ {α : Type} (status : α → Display.Status.Status) (rows : List α),
       (L.sort status rows).Perm rows ∧
         ∃ first rest,

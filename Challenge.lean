@@ -3259,6 +3259,13 @@ theorem names_one_to_one_rejects_no_separator :
   sorry
 
 @[kills names_one_to_one]
+theorem names_one_to_one_rejects_reversed_rest :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Session.names (Target.reversedRest Target.impl) := by
+  sorry
+
+@[kills names_one_to_one]
 theorem names_one_to_one_rejects_unspelled :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
@@ -4826,6 +4833,12 @@ theorem views_stable_rejects_anew_twice :
   sorry
 
 @[kills views_stable]
+theorem views_stable_rejects_alerts_reversed :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.alertsReversed Display.listing) := by
+  sorry
+
+@[kills views_stable]
 theorem views_stable_rejects_drops_unknown :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.dropsUnknown Display.listing) := by
@@ -5226,6 +5239,11 @@ theorem chooser_explicit_rejects_clamped :
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_length :
     ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_cursor_count :
+    ¬Selector.Picker.Explicit (Selector.Machine.cursorCount Selector.impl) Display.listing := by
   sorry
 
 @[kills chooser_explicit]
