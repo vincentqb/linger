@@ -18,6 +18,7 @@ public import Linger.Selector.CoreSpec.Ops
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreCode.Ops
 public import Terminal.CoreSpec
+public import Fuzzy.CoreCode
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
@@ -60,6 +61,7 @@ import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
+import all Fuzzy.CoreCode
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.History
@@ -1105,12 +1107,12 @@ theorem views_stable_rejects_suffixed :
         (Display.Listings.suffixed Display.listing) := views_stable_rejects_suffixed_parts
 
 theorem chooser_shows :
-    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing :=
-  Selector.Picker.shows_holds
+    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing
+      Fuzzy.align := Selector.Picker.shows_holds
 
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
-        Display.listing := by
+        Display.listing Fuzzy.align := by
   -- before the first listing, a terminal four columns wide and one row tall would stay blank
   -- where linger's frame shows `  L`, the start of `  Loading sessions…`
   intro h
@@ -1127,7 +1129,7 @@ theorem chooser_shows_rejects_blank :
 
 theorem chooser_shows_rejects_hidden_query :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.hidesQuery Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   -- with `a` typed, on a terminal eight columns wide and two rows tall, the query line would show
   -- `  › Fin`, the start of an empty query's placeholder, where linger's frame shows `  › a 0`
   intro h
@@ -1152,7 +1154,7 @@ theorem chooser_shows_rejects_hidden_query :
 
 theorem chooser_shows_rejects_fixed_cursor :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.fixedCursor Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   -- with the cursor on the second of two rows, on a terminal four columns wide and eight rows
   -- tall, that row would show `   `, as linger's frame does with the cursor on the first row,
   -- where linger's frame marks it `  ▸`
@@ -1178,7 +1180,7 @@ theorem chooser_shows_rejects_fixed_cursor :
 
 theorem chooser_shows_rejects_always_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   -- with `a` listed and color off, on a terminal eight columns wide and three rows tall, its row
   -- would show its state's glyph in yellow, as linger's frame does in color, where linger's frame
   -- shows it in the terminal's default color
@@ -1204,7 +1206,7 @@ theorem chooser_shows_rejects_always_colors :
 
 theorem chooser_shows_rejects_never_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   -- with `a` listed and color on, on a terminal eight columns wide and three rows tall, its row
   -- would show its state's glyph in the terminal's default color, as linger's frame does with
   -- color off, where linger's frame shows it in yellow
@@ -1230,7 +1232,7 @@ theorem chooser_shows_rejects_never_colors :
 
 theorem chooser_shows_rejects_faintless :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
-        Display.listing := by
+        Display.listing Fuzzy.align := by
   -- with an idle `a` listed and color off, on a terminal eight columns wide and three rows tall,
   -- its row would show its state's glyph in no faint, as linger's frame in the plain paint does,
   -- where linger's frame under NO_COLOR shows it faint
@@ -1258,7 +1260,7 @@ theorem chooser_shows_rejects_faintless :
 
 theorem chooser_shows_rejects_unreversed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   -- with `a` listed under the cursor, on a terminal eight columns wide and three rows tall, its
   -- row would show in the terminal's default pen, where linger's frame shows it in reverse video
   intro h
@@ -1271,6 +1273,44 @@ theorem chooser_shows_rejects_unreversed :
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
+  revert shown
+  decide +kernel
+
+theorem chooser_shows_rejects_ununderlined :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.ununderlined Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- with `a` typed and `a` and `ba` listed, on a terminal twelve columns wide and four rows tall,
+  -- the row of `a`, under the cursor, would show the `a` the query matches in reverse video alone,
+  -- where linger's frame also underlines it
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 12 4
+  have shown :=
+    h { candidates := ["a", "ba"], query := "a", allowCreate := false } {} (fun _ => default) true
+      .attributes false none (Vt.Vt.init 12 4)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      1 (by decide +kernel)
+  revert shown
+  decide +kernel
+
+theorem chooser_shows_rejects_underlines_all :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlinesAll Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- with `a` typed and `a` and `ba` listed, on a terminal twelve columns wide and four rows tall,
+  -- the query line would show `  › a` underlined, where linger's frame underlines only the
+  -- characters of a name the query matches
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 12 4
+  have shown :=
+    h { candidates := ["a", "ba"], query := "a", allowCreate := false } {} (fun _ => default) true
+      .attributes false none (Vt.Vt.init 12 4)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      0 (by decide +kernel)
   revert shown
   decide +kernel
 

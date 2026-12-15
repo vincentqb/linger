@@ -104,6 +104,25 @@ def unreverse : List UInt8 → List UInt8
   | byte :: rest => byte :: unreverse rest
   | [] => []
 
+/-- Bytes with the underline that follows a reset left out: `ESC [ 0 ; 4 m` written as the reset
+alone, `ESC [ 0 m`, and `ESC [ 0 ; 4 ;` as `ESC [ 0 ;`, the attributes after it kept. -/
+@[expose]
+def ununderline : List UInt8 → List UInt8
+  | 0x1B :: 0x5B :: 0x30 :: 0x3B :: 0x34 :: 0x6D :: rest =>
+    0x1B :: 0x5B :: 0x30 :: 0x6D :: ununderline rest
+  | 0x1B :: 0x5B :: 0x30 :: 0x3B :: 0x34 :: 0x3B :: rest =>
+    0x1B :: 0x5B :: 0x30 :: 0x3B :: ununderline rest
+  | byte :: rest => byte :: ununderline rest
+  | [] => []
+
+/-- Bytes with each reset, `ESC [ 0 m`, written as a reset to the underline, `ESC [ 0 ; 4 m`. -/
+@[expose]
+def underlineAll : List UInt8 → List UInt8
+  | 0x1B :: 0x5B :: 0x30 :: 0x6D :: rest =>
+    0x1B :: 0x5B :: 0x30 :: 0x3B :: 0x34 :: 0x6D :: underlineAll rest
+  | byte :: rest => byte :: underlineAll rest
+  | [] => []
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -483,6 +502,30 @@ def unreversed (Sel : Machine) : Machine :=
     frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
       (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
         Picker.unreverse }
+
+/-- A wrong chooser: `Sel`, but each frame and its rows leave out the underline that follows a
+reset (`Picker.ununderline`), so that the characters the query matches show as the rest of their
+row. The headline that each frame shows what the chooser's state says is shown to reject it. -/
+@[expose]
+def ununderlined (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Picker.ununderline (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows)
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        Picker.ununderline }
+
+/-- A wrong chooser: `Sel`, but each frame and its rows underline what follows each reset
+(`Picker.underlineAll`), so that characters the query does not match show underlined. The headline
+that each frame shows what the chooser's state says is shown to reject it. -/
+@[expose]
+def underlinesAll (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Picker.underlineAll (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows)
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        Picker.underlineAll }
 
 end Machine
 

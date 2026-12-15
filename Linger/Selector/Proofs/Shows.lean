@@ -4,6 +4,7 @@ public import Linger.Selector.CoreCode.Picker
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
 public import Terminal.CoreCode.Vt
+public import Fuzzy.CoreCode
 import all Linger.Selector.CoreCode.Picker
 import all Linger.Selector.Proofs.Picker
 import all Linger.Selector.Proofs.Frame
@@ -22,24 +23,19 @@ public section
 A frame's lines (`frameLines`) hold, piece by piece, the characters and styles of the lines of the
 spec's `lines`: the header's parts are `headerParts` over linger's statuses, a row's characters
 are its text in the listing's (`Display.Listings.rowText`), its first ones in its badges' styles
-as the frame's paint keeps them, the row under the cursor in reverse video, the chrome faint, and
-the window's summary counts as `Display.Listings.hidden` does, whatever the query's emphasis,
-which only underlines. Each line's row, its underline aside, is the spec's `lineRow` of those styled
-characters, and a frame written over a ready terminal leaves each row showing its line's row, as
-the repaint proofs show (`Linger.Selector.Proofs.Repaint`). -/
+as the frame's paint keeps them, the characters of its name the query matches underlined, as
+`Fuzzy.align` marks them and as `carried` carries a zero-width mark's to its base
+(`emphasizeCells`), the row under the cursor in reverse video, the chrome faint, and the window's
+summary counts as `Display.Listings.hidden` does. Each line's row is the spec's `lineRow` of those
+styled characters, and a frame written over a ready terminal leaves each row showing its line's
+row, as the repaint proofs show (`Linger.Selector.Proofs.Repaint`). -/
 
 namespace Linger.Selector.Picker
 
 /-- A frame line as the spec's styled characters: each of its pieces' characters, in order, with
-its piece's SGR parameters but the underline's (4), which marks the query's matches. -/
+its piece's SGR parameters. -/
 private def styled (line : List (String × List (List Nat))) : List (Char × List Nat) :=
-  line.flatMap fun run => run.1.toList.map fun c => (c, run.2.flatten.filter (· != 4))
-
-/-- A pen with its underline forgotten. -/
-private def unline (p : Terminal.Vt.Pen) : Terminal.Vt.Pen := { p with underline := false }
-
-/-- A cell with its underline forgotten. -/
-private def ununderlined (c : Terminal.Vt.Cell) : Terminal.Vt.Cell := { c with pen := unline c.pen }
+  line.flatMap fun run => run.1.toList.map fun c => (c, run.2.flatten)
 
 private theorem shownChar_frameChar (c : Char) : frameChar c = shownChar c := by
   unfold frameChar shownChar
@@ -51,62 +47,11 @@ private theorem shownChar_frameChar (c : Char) : frameChar c = shownChar c := by
       · exact absurd ((printable_iff_Printable c).mp taken) h
     simp [h, this]
 
-/-- Only the underline's parameter selects the underline. -/
-private theorem attributeOf_underline {n : Nat}
-    (h : attributeOf n = some Terminal.Vt.Ref.Sgr.underline) : n = 4 := by
-  unfold attributeOf at h
-  have found := List.find?_some h
-  have same : Terminal.Vt.Ref.Sgr.underline.params = [n] := beq_iff_eq.mp found
-  exact (List.cons.inj same).1.symm
-
-/-- The underline, forgotten, is as though it was never selected. -/
-private theorem unline_underline (p : Terminal.Vt.Pen) :
-    unline (Terminal.Vt.Ref.Sgr.apply p .underline) = unline p := rfl
-
-/-- Forgetting the underline commutes with every other attribute. -/
-private theorem unline_apply (p : Terminal.Vt.Pen) (a : Terminal.Vt.Ref.Sgr)
-    (ha : a ≠ Terminal.Vt.Ref.Sgr.underline) :
-    unline (Terminal.Vt.Ref.Sgr.apply p a) = Terminal.Vt.Ref.Sgr.apply (unline p) a := by
-  cases a <;>
-    first
-    | rfl
-    | exact absurd rfl ha
-
-/-- The pen a style puts in effect, its underline forgotten, is the one it puts in effect without
-the underline's parameter. -/
-private theorem penOf_unline (xs : List Nat) : unline (penOf xs) = penOf (xs.filter (· != 4)) := by
-  suffices h :
-    ∀ (xs : List Nat) (p : Terminal.Vt.Pen),
-      unline ((xs.filterMap attributeOf).foldl Terminal.Vt.Ref.Sgr.apply p) =
-        ((xs.filter (· != 4)).filterMap attributeOf).foldl Terminal.Vt.Ref.Sgr.apply (unline p)
-    by exact h xs {}
-  intro xs
-  induction xs with
-  | nil =>
-    intro p; rfl
-  | cons x rest ih =>
-    intro p
-    by_cases hx : x = 4
-    · subst hx
-      have four : attributeOf 4 = some Terminal.Vt.Ref.Sgr.underline := rfl
-      simp only [List.filterMap_cons, four, List.foldl_cons, List.filter_cons, bne_self_eq_false,
-        Bool.false_eq_true, ↓reduceIte]
-      rw [ih, unline_underline]
-    · have keep : (x != 4) = true := by simpa using hx
-      simp only [List.filter_cons, keep, ↓reduceIte, List.filterMap_cons]
-      cases ha : attributeOf x with
-      | none => exact ih p
-      | some a =>
-        simp only [List.foldl_cons]
-        rw [ih, unline_apply p a fun h => hx (attributeOf_underline (h ▸ ha))]
-
-/-- A frame line's styled cells, their underline forgotten, are the cells of its characters in
-their styles without the underline. -/
-private theorem styledCells_ununderlined (width : Nat) (pairs : List (Char × List Nat)) :
+/-- A frame line's styled cells are the cells of its characters in their styles. -/
+private theorem styledCells_eq (width : Nat) (pairs : List (Char × List Nat)) :
     ∀ (used : Nat) (cells : List Terminal.Vt.Cell),
-      (styledCells width used cells (pairs.map fun p => (p.1, penOf p.2))).map ununderlined =
-        lineCells Terminal.Vt.charWidth width used (cells.map ununderlined)
-          (pairs.map fun p => (p.1, p.2.filter (· != 4))) := by
+      styledCells width used cells (pairs.map fun p => (p.1, penOf p.2)) =
+        lineCells Terminal.Vt.charWidth width used cells pairs := by
   induction pairs with
   | nil =>
     intro used cells; rfl
@@ -114,72 +59,52 @@ private theorem styledCells_ununderlined (width : Nat) (pairs : List (Char × Li
     intro used cells
     obtain ⟨raw, xs⟩ := p
     simp only [styledCells, lineCells, List.map_cons, shownChar_frameChar]
-    split
-    · cases cells with
-      | nil =>
-        simp only [List.map_nil]
-        exact ih used []
-      | cons last before =>
-        simp only [List.map_cons]
-        split
-        · rename_i fits
-          have fits' :
-            ((ununderlined last).width == 1 && (ununderlined last).marks.length < 8) = true := fits
-          simp only [fits', ↓reduceIte]
-          rw [ih]
-          rfl
-        · rename_i fits
-          have fits' :
-            ¬((ununderlined last).width == 1 && (ununderlined last).marks.length < 8) = true := fits
-          simp only [fits', Bool.false_eq_true, ↓reduceIte]
-          exact ih used (last :: before)
-    · split
-      · rfl
-      · split
-        · rw [ih]
-          simp only [List.map_cons, ununderlined, penOf_unline]
-        · rw [ih]
-          simp only [List.map_cons, ununderlined, penOf_unline]
+    by_cases zero : (Terminal.Vt.charWidth (shownChar raw) == 0) = true
+    · simp only [zero, ↓reduceIte]
+      cases cells with
+      | nil => exact ih used []
+      | cons last
+        before =>
+        by_cases fits : (last.width == 1 && last.marks.length < 8) = true
+        · simp only [fits, ↓reduceIte]
+          exact ih used _
+        · simp only [fits, Bool.false_eq_true, ↓reduceIte]
+          exact ih used _
+    · simp only [zero, Bool.false_eq_true, ↓reduceIte]
+      by_cases over : used + Terminal.Vt.charWidth (shownChar raw) > width
+      · simp only [over, ↓reduceIte]
+      · simp only [over, ↓reduceIte]
+        by_cases wide : (Terminal.Vt.charWidth (shownChar raw) == 2) = true
+        · simp only [wide, ↓reduceIte]
+          exact ih _ _
+        · simp only [wide, Bool.false_eq_true, ↓reduceIte]
+          exact ih _ _
 
-/-- A frame line's row, its underline forgotten, is the row of its styled characters. -/
-private theorem styledRow_ununderlined (cols : Nat) (line : List (String × List (List Nat))) :
-    (styledRow cols line).map ununderlined = lineRow Terminal.Vt.charWidth cols (styled line) := by
+/-- A frame line's row is the row of its styled characters. -/
+private theorem styledRow_eq (cols : Nat) (line : List (String × List (List Nat))) :
+    styledRow cols line = lineRow Terminal.Vt.charWidth cols (styled line) := by
   have pens :
     (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2)) =
-      (line.flatMap fun run => run.1.toList.map fun char => (char, run.2.flatten)).map fun p =>
-        (p.1, penOf p.2) := by
-    simp [List.map_flatMap, List.map_map, Function.comp_def, stylePen]
-  have params :
-    styled line =
-      (line.flatMap fun run => run.1.toList.map fun char => (char, run.2.flatten)).map fun p =>
-        (p.1, p.2.filter (· != 4)) := by
-    simp [styled, List.map_flatMap, List.map_map, Function.comp_def]
-  have cells :=
-    styledCells_ununderlined (cols - 1)
-      (line.flatMap fun run => run.1.toList.map fun char => (char, run.2.flatten)) 0 []
-  simp only [List.map_nil] at cells
+      (styled line).map fun p => (p.1, penOf p.2) := by
+    simp [styled, List.map_flatMap, List.map_map, Function.comp_def, stylePen]
   unfold styledRow lineRow
-  rw [pens, params, ← cells]
-  simp only [List.map_toArray, List.map_append, List.map_reverse, List.map_replicate,
-    List.length_reverse, List.length_map]
-  rfl
+  rw [pens, styledCells_eq]
 
 private theorem styled_nil : styled [] = [] := rfl
 
 private theorem styled_cons (a : String) (style : List (List Nat))
     (rest : List (String × List (List Nat))) :
-    styled ((a, style) :: rest) =
-      inStyle (style.flatten.filter (· != 4)) a.toList ++ styled rest := by
+    styled ((a, style) :: rest) = inStyle style.flatten a.toList ++ styled rest := by
   simp [styled, inStyle]
 
-private theorem faint_params : ([[2]] : List (List Nat)).flatten.filter (· != 4) = [2] := rfl
+private theorem faint_params : ([[2]] : List (List Nat)).flatten = [2] := rfl
 
-private theorem plain_params : ([] : List (List Nat)).flatten.filter (· != 4) = [] := rfl
+private theorem plain_params : ([] : List (List Nat)).flatten = [] := rfl
 
 private theorem styled_chars (chars : List HighlightedChar)
     (style : HighlightedChar → List (List Nat)) :
     styled (chars.map fun char => (String.singleton char.char, style char)) =
-      chars.map fun char => (char.char, (style char).flatten.filter (· != 4)) := by
+      chars.map fun char => (char.char, (style char).flatten) := by
   induction chars with
   | nil => rfl
   | cons c rest ih =>
@@ -192,6 +117,18 @@ private theorem emphasize_charStyles (l : List HighlightedChar) :
   induction l with
   | nil => rfl
   | cons c rest ih => simp only [emphasizeCells, List.map_cons, ih]
+
+/-- The picker's emphasis is the spec's `carried` of each character's match: a matched zero-width
+mark underlines its base. -/
+private theorem emphasize_carried (l : List HighlightedChar) :
+    (emphasizeCells l).map (fun ch => (ch.char, ch.matched)) =
+      carried Terminal.Vt.charWidth (l.map fun ch => (ch.char, ch.matched)) := by
+  induction l with
+  | nil => rfl
+  | cons c rest ih =>
+    simp only [emphasizeCells, List.map_cons, carried, ← ih]
+    congr 2
+    cases emphasizeCells rest <;> rfl
 
 private theorem highlighted_charStyles (snapshot : Snapshot)
     (layout : Linger.Display.Listing.Layout) (query : String) (item : Item) :
@@ -208,66 +145,57 @@ private theorem highlighted_charStyles (snapshot : Snapshot)
       rfl
     _ = p.text.map fun c => (c, p.style) := by rw [List.zipIdx_map_fst]
 
-/-- A row's badge styles, as any paint keeps them, hold no underline. -/
-private theorem markStyle_plain (paint : Linger.Display.Listing.Paint)
-    (a : Linger.Display.Status.Attention) :
-    ((paint.keep (Linger.Display.Status.markStyle a)).getD []).filter (· != 4) =
-      (paint.keep (Linger.Display.Status.markStyle a)).getD [] := by
-  cases paint <;> cases a <;> rfl
-
-private theorem style_plain (paint : Linger.Display.Listing.Paint)
-    (st : Linger.Display.Status.State) :
-    ((paint.keep (some (Linger.Display.Status.style st))).getD []).filter (· != 4) =
-      (paint.keep (some (Linger.Display.Status.style st))).getD [] := by
-  cases paint <;> cases st <;> rfl
+/-- **The picker marks what the spec says the query matches**: each character of a row's text is
+marked where `itemMarked` says `Fuzzy.align` marks it, a character of a listed target's name from
+the fifth on and none of the creation row. -/
+private theorem highlighted_marked (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
+    (query : String) (item : Item) :
+    (highlightedPresentation snapshot layout query item).map (fun ch => (ch.char, ch.matched)) =
+      (itemText Linger.Display.listing Snapshot.row snapshot layout item).mapIdx fun i c =>
+        (c, itemMarked Fuzzy.align Snapshot.row snapshot query item i) := by
+  cases item with
+  | existing
+    target =>
+    obtain ⟨text, h⟩ := Linger.Display.Listing.rowPieces_eq layout (Snapshot.row snapshot target)
+    have shown :
+      itemText Linger.Display.listing Snapshot.row snapshot layout (.existing target) =
+        (Linger.Display.Listing.rowPieces layout (Snapshot.row snapshot target)).flatMap (·.text) :=
+      rfl
+    rw [shown]
+    simp only [highlightedPresentation, presentation, h, List.flatMap_cons, List.flatMap_nil,
+      List.append_nil, markPiece, List.zipIdx_cons, List.zipIdx_nil, List.map_cons, List.map_nil,
+      List.mapIdx_cons, List.map_map, Function.comp_def, List.cons_append, List.nil_append]
+    simp only [itemMarked, List.mapIdx_eq_zipIdx_map]
+    refine List.cons_eq_cons.mpr ⟨rfl, List.cons_eq_cons.mpr ⟨rfl, List.cons_eq_cons.mpr ⟨rfl, ?_⟩⟩⟩
+    refine List.map_congr_left fun ⟨c, i⟩ _ => ?_
+    simp only [List.getElem?_toArray, List.getD_eq_getElem?_getD]
+    congr 1
+  | create target =>
+    simp only [highlightedPresentation, presentation, itemText, itemMarked, List.flatMap_cons,
+      List.flatMap_nil, List.append_nil, markPiece, List.map_map, Function.comp_def,
+      List.mapIdx_eq_zipIdx_map]
 
 private theorem withStyles_nil (text : List Char) : withStyles [] text = inStyle [] text := by
   induction text with
   | nil => rfl
   | cons c rest ih => simp only [withStyles, ih, inStyle, List.map_cons]
 
-/-- **A window row holds the spec's styled characters**: the cursor's mark, or the blank in its
-place, then the row's text, each character in reverse video under the cursor and the first ones in
-the row's badges' styles as the frame's paint keeps them, whatever the query underlines. -/
-private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
-    (query : String) (paint : Linger.Display.Listing.Paint) (chosen : Bool) (item : Item) :
-    styled
-        ((if chosen then "  ▸ " else "    ", if chosen then [[7]] else []) ::
-          (emphasizeCells (highlightedPresentation snapshot layout query item)).map fun char =>
-            (String.singleton char.char,
-              (if chosen then [[7]] else []) ++ (paint.keep char.style).toList ++
-                if char.matched then [[4]] else [])) =
-      inStyle (if chosen then [7] else []) (if chosen then "  ▸ " else "    ").toList ++
-        (withStyles ((itemStyles Linger.Display.status Snapshot.row snapshot item).map paint.keep)
-              (itemText Linger.Display.listing Snapshot.row snapshot layout item)).map
-          fun p => (p.1, (if chosen then [7] else []) ++ p.2) := by
-  have selected :
-    ((if chosen then [[7]] else []) : List (List Nat)).flatten.filter (· != 4) =
-      if chosen then [7] else [] := by
-    cases chosen <;> rfl
-  have each :
-    ∀ char : HighlightedChar,
-      (((if chosen then [[7]] else []) ++ (paint.keep char.style).toList ++
-                if char.matched then [[4]] else []) :
-              List (List Nat)).flatten.filter
-          (· != 4) =
-        (if chosen then [7] else []) ++ ((paint.keep char.style).getD []).filter (· != 4) := by
-    intro char
-    cases chosen <;> cases paint.keep char.style <;> cases char.matched <;> simp
-  rw [styled_cons, selected, styled_chars]
-  congr 1
-  simp only [each]
+/-- **A row's characters in their badges' styles**: each character of a row's text with its
+piece's style as the frame's paint keeps it is the spec's `withStyles` of the row's badges. -/
+private theorem highlighted_styled (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
+    (query : String) (paint : Linger.Display.Listing.Paint) (item : Item) :
+    (highlightedPresentation snapshot layout query item).map
+        (fun ch => (ch.char, (paint.keep ch.style).getD [])) =
+      withStyles ((itemStyles Linger.Display.status Snapshot.row snapshot item).map paint.keep)
+        (itemText Linger.Display.listing Snapshot.row snapshot layout item) := by
   rw [show
-      (emphasizeCells (highlightedPresentation snapshot layout query item)).map
-          (fun char =>
-            (char.char,
-              (if chosen then [7] else []) ++ ((paint.keep char.style).getD []).filter (· != 4))) =
-        ((emphasizeCells (highlightedPresentation snapshot layout query item)).map fun ch =>
-              (ch.char, ch.style)).map
-          fun p => (p.1, (if chosen then [7] else []) ++ ((paint.keep p.2).getD []).filter (· != 4))
+      (highlightedPresentation snapshot layout query item).map
+          (fun ch => (ch.char, (paint.keep ch.style).getD [])) =
+        ((highlightedPresentation snapshot layout query item).map fun ch => (ch.char, ch.style)).map
+          fun p => (p.1, (paint.keep p.2).getD [])
       by
       rw [List.map_map]; rfl,
-    emphasize_charStyles, highlighted_charStyles]
+    highlighted_charStyles]
   cases item with
   | existing
     target =>
@@ -279,8 +207,7 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
     simp only [presentation, shown, h, List.flatMap_cons, List.flatMap_nil, List.map_cons,
       List.map_nil, List.append_nil, List.cons_append, List.nil_append, List.map_map]
     simp only [itemStyles, Linger.Display.Listing.badges, withStyles, withStyles_nil, inStyle,
-      markStyle_plain, style_plain, Linger.Display.Listing.Paint.keep_none, Option.getD_none,
-      List.map_cons, List.map_nil, List.map_map, List.filter_nil, List.append_nil,
+      Linger.Display.Listing.Paint.keep_none, Option.getD_none, List.map_cons, List.map_nil,
       Function.comp_def]
     rfl
   | create
@@ -288,6 +215,51 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
     simp only [presentation, itemText, itemStyles, List.flatMap_cons, List.flatMap_nil,
       List.append_nil, List.map_map]
     simp [withStyles_nil, inStyle, Function.comp_def, Linger.Display.Listing.Paint.keep_none]
+
+/-- **A window row holds the spec's styled characters**: the cursor's mark, or the blank in its
+place, then the row's text, each character in reverse video under the cursor, the first ones in
+the row's badges' styles as the frame's paint keeps them, and those of its name the query matches
+underlined, a matched zero-width mark underlining its base. -/
+private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
+    (query : String) (paint : Linger.Display.Listing.Paint) (chosen : Bool) (item : Item) :
+    styled
+        ((if chosen then "  ▸ " else "    ", if chosen then [[7]] else []) ::
+          (emphasizeCells (highlightedPresentation snapshot layout query item)).map fun char =>
+            (String.singleton char.char,
+              (if chosen then [[7]] else []) ++ (paint.keep char.style).toList ++
+                if char.matched then [[4]] else [])) =
+      inStyle (if chosen then [7] else []) (if chosen then "  ▸ " else "    ").toList ++
+        ((withStyles ((itemStyles Linger.Display.status Snapshot.row snapshot item).map paint.keep)
+                  (itemText Linger.Display.listing Snapshot.row snapshot layout item)).zip
+              (carried Terminal.Vt.charWidth
+                ((itemText Linger.Display.listing Snapshot.row snapshot layout item).mapIdx
+                  fun i c => (c, itemMarked Fuzzy.align Snapshot.row snapshot query item i)))).map
+          fun p => (p.1.1, (if chosen then [7] else []) ++ p.1.2 ++ if p.2.2 then [4] else []) := by
+  have selected :
+    ((if chosen then [[7]] else []) : List (List Nat)).flatten = if chosen then [7] else [] := by
+    cases chosen <;> rfl
+  rw [styled_cons, selected, styled_chars, ← highlighted_styled snapshot layout query paint item, ←
+    highlighted_marked, ← emphasize_carried]
+  congr 1
+  rw [show
+      (highlightedPresentation snapshot layout query item).map
+          (fun ch => (ch.char, (paint.keep ch.style).getD [])) =
+        (emphasizeCells (highlightedPresentation snapshot layout query item)).map
+          (fun ch => (ch.char, (paint.keep ch.style).getD []))
+      by
+      rw [show
+          (fun ch : HighlightedChar => (ch.char, (paint.keep ch.style).getD [])) =
+            (fun p => (p.1, (paint.keep p.2).getD [])) ∘ fun ch : HighlightedChar =>
+              (ch.char, ch.style)
+          from rfl,
+        ← List.map_map, ← List.map_map, emphasize_charStyles],
+    List.zip_map', List.map_map]
+  refine List.map_congr_left fun char _ => ?_
+  simp only [Function.comp_apply]
+  congr 1
+  generalize paint.keep char.style = kept
+  generalize char.matched = matched
+  cases chosen <;> cases kept <;> cases matched <;> simp
 
 private theorem laidOut_eq (snapshot : Snapshot) :
     snapshot.laidOut =
@@ -301,15 +273,15 @@ private theorem append_congr {α : Type} {a b c d : List α} (h₁ : a = c) (h�
     a ++ b = c ++ d := h₁ ▸ h₂ ▸ rfl
 
 /-- **A frame's lines hold the spec's styled lines**: the characters of each line of `frameLines`,
-each with its style but the query's underline, are that line of `lines`, over linger's statuses
-and listings. -/
+each with its style, are that line of `lines`, over linger's statuses and listings and
+`Fuzzy.align`. -/
 private theorem frameLines_styled (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
     (rows : Nat) :
     (frameLines state snapshot statusOf loaded paint savedTmux remoteAge rows).map styled =
-      lines Linger.Display.status Linger.Display.listing Snapshot.row Terminal.Vt.charWidth state
-        snapshot statusOf loaded paint savedTmux remoteAge rows := by
+      lines Linger.Display.status Linger.Display.listing Snapshot.row Terminal.Vt.charWidth
+        Fuzzy.align state snapshot statusOf loaded paint savedTmux remoteAge rows := by
   have count : matchCount state = (matching state).length := rfl
   have header :
     ∀ (labels : List String) (statuses : List Linger.Display.Status.Status),
@@ -347,9 +319,10 @@ private theorem picture_getElem (state : State) (snapshot : Snapshot)
 
 /-- **Each frame shows what the chooser's state says.** At every state, written over a live
 receiver at a control-sequence boundary, without insert or origin mode, with autowrap, a whole
-scroll region and ASCII character sets, linger's frame leaves each row of the terminal showing,
-its underline aside, the row of that line of the spec's `lines` (`lineRow`), each cell in the pen
-of its style, over linger's statuses and listings, or a blank row past the last line. -/
+scroll region and ASCII character sets, linger's frame leaves each row of the terminal showing the
+row of that line of the spec's `lines` (`lineRow`), each cell in the pen of its style, the
+characters the query matches as `Fuzzy.align` marks them underlined, over linger's statuses and
+listings, or a blank row past the last line. -/
 theorem shows_holds :
     Shows Linger.Selector.impl
       (fun v : Terminal.Vt.Vt =>
@@ -363,7 +336,7 @@ theorem shows_holds :
           (Terminal.Vt.stick v).bot = v.rowCount - 1 ∧
           (Terminal.Vt.stick v).g0 = false ∧ (Terminal.Vt.stick v).g1 = false)
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
-      Linger.Display.status Linger.Display.listing Terminal.Vt.charWidth := by
+      Linger.Display.status Linger.Display.listing Terminal.Vt.charWidth Fuzzy.align := by
   intro s snapshot statusOf loaded paint savedTmux remoteAge v
     ⟨hv, between, replacing, wraps, absolute, top, bottom, ascii0, ascii1⟩ y hy
   have good := Terminal.Vt.good_of_liveReachable hv
@@ -382,18 +355,17 @@ theorem shows_holds :
   obtain ⟨-, hshow⟩ := paint_full good hc htop hbot _ hlen hok
   have hy' : y < v.rows := hy
   show
-    ((v.feed
-                (frame s snapshot statusOf loaded paint savedTmux remoteAge v.colCount
-                  v.rowCount)).getRow
-            y).map
-        ununderlined =
+    (v.feed
+            (frame s snapshot statusOf loaded paint savedTmux remoteAge v.colCount
+              v.rowCount)).getRow
+        y =
       _
-  rw [frame_eq, hshow y hy', picture_getElem, styledRow_ununderlined]
+  rw [frame_eq, hshow y hy', picture_getElem, styledRow_eq]
   show
     _ =
       lineRow Terminal.Vt.charWidth v.colCount
-        ((lines Linger.Display.status Linger.Display.listing Snapshot.row Terminal.Vt.charWidth s
-              snapshot statusOf loaded paint savedTmux remoteAge v.rowCount).getD
+        ((lines Linger.Display.status Linger.Display.listing Snapshot.row Terminal.Vt.charWidth
+              Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount).getD
           y [])
   rw [← frameLines_styled s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount,
     List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]

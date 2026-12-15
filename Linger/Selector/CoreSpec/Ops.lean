@@ -30,10 +30,11 @@ def Ready {V : Type} (T : Terminal.Ops V) (v : V) : Prop :=
 /-- **Each frame shows what the chooser's state says** (`Shows`), on an emulator's operations `T`
 (`Terminal.Ops`): the chooser draws on the terminals `Ready T` admits, which `T` feeds and whose
 rows and size it gives, and `T` gives how wide a character is; of the chooser's parts `Sel`,
-statuses `S` and listings `L`. -/
+statuses `S`, listings `L` and the aligner `align`, which marks the characters of a target a query
+matches. -/
 @[expose, reducible]
 def Shows.on {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.Statuses)
-    (L : Linger.Display.Listings) : Prop :=
-  Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L T.charWidth
+    (L : Linger.Display.Listings) (align : String → String → Option Fuzzy.Alignment) : Prop :=
+  Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L T.charWidth align
 
 end Linger.Selector.Picker

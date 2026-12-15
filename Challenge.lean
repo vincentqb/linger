@@ -27,6 +27,7 @@ public import Terminal.CoreSpec
 public import Terminal.CoreCode.Title
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreCode.Ops
+public import Fuzzy.CoreCode
 public import Os.WorldSpec
 public import ExactJSON.Codec
 public import ExactJSON.Canonical
@@ -5223,48 +5224,62 @@ theorem views_stable_rejects_suffixed :
   sorry
 
 theorem chooser_shows :
-    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing := by sorry
+    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing
+      Fuzzy.align := by
+  sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
-        Display.listing := by
+        Display.listing Fuzzy.align := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_hidden_query :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.hidesQuery Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_fixed_cursor :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.fixedCursor Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_always_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_never_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_faintless :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
-        Display.listing := by
+        Display.listing Fuzzy.align := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_unreversed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
-        Display.status Display.listing := by
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_ununderlined :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.ununderlined Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_underlines_all :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlinesAll Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
   sorry
 
 theorem listing_exact :

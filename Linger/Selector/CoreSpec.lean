@@ -3,6 +3,7 @@ module
 public import Linger.Display.CoreSpec
 public import Linger.Target.CoreSpec
 public import Input.CoreSpec
+public import Fuzzy.CoreSpec
 
 public section
 
@@ -367,11 +368,40 @@ def itemStyles (S : Linger.Display.Statuses) (row : Snapshot → String → List
     Linger.Display.Listing.badges S.ofAttentionName S.ofName (row snapshot target)
   | .create _ => []
 
+/-- **Whether a query matches a row's character**, given an aligner and the fields of a listed
+target's row in a snapshot, of a query, a row and a character's place in the row's text: of a
+listed target's row, a character of its name, which its text holds from the fifth character on,
+after the badges and their blanks, where `align query target` marks the target's character in
+that place of the name; of the creation row, none. -/
+@[expose]
+def itemMarked (align : String → String → Option Fuzzy.Alignment)
+    (row : Snapshot → String → List (String × String)) (snapshot : Snapshot) (query : String) :
+    Item → Nat → Bool
+  | .existing target, i =>
+    4 ≤ i && i - 4 < (((row snapshot target).lookup "name").getD "").toList.length &&
+      (((align query target).map (·.marks)).getD []).getD (i - 4) false
+  | .create _, _ => false
+
+/-- **The underline a row's characters draw**, of how wide a character is and of each character
+with whether the query matches it: each character underlined where the query matches it, or where
+the character after it has no width and is underlined, since a mark of no width has no cell of its
+own and draws in its base's cell. It states what the picker draws (`emphasizeCells`): a matched
+zero-width mark underlines its base. -/
+@[expose]
+def carried (charWidth : Char → Nat) : List (Char × Bool) → List (Char × Bool)
+  | [] => []
+  | (c, matched) :: rest =>
+    (c,
+        matched ||
+          (carried charWidth rest).head?.any fun next => charWidth next.1 == 0 && next.2) ::
+      carried charWidth rest
+
 /-- **Each line of a frame**, each character with the SGR parameters of its style, on a terminal
 `rowCount` rows tall, at least one, given statuses, listings, the fields of a listed target's row
-in a snapshot and how wide a character is, of a state, the snapshot shown, each target's status,
-whether a listing has loaded, the paint of its rows' badges (`Display.Listing.Paint`), whether it
-shows a saved tmux session, and the age of the remote rows, if any. From seven rows: the header,
+in a snapshot, how wide a character is and an aligner, of a state, the snapshot shown, each
+target's status, whether a listing has loaded, the paint of its rows' badges
+(`Display.Listing.Paint`), whether it shows a saved tmux session, and the age of the remote rows,
+if any. From seven rows: the header,
 which says `linger` and the visit's labels (`tmux save`, or `read-only` when the visit offers no
 creation) and, once a listing has loaded, how many rows it holds, their attention summary
 (`headerParts`) and how old the remote rows are (`ageParts`), joined with ` · `; then a saved
@@ -386,13 +416,17 @@ a last line that counts the matching rows the window leaves out and names their 
 Enter does to the row under the cursor, after a blank line from six rows. At most one line for
 each row of the terminal. A saved session's lines, the query's count, what one may type, the
 loading and the no-match lines, the window's last line and the keys are faint (SGR 2), and the row
-under the cursor is in reverse video (SGR 7), whatever the paint; and each row's first characters
-are in the styles of its badges (`itemStyles`) as the paint keeps them
-(`Display.Listing.Paint.keep`), as `ls` paints them. -/
+under the cursor is in reverse video (SGR 7), whatever the paint; each row's first characters are
+in the styles of its badges (`itemStyles`) as the paint keeps them (`Display.Listing.Paint.keep`),
+as `ls` paints them; and each character of a row's name that the query matches, as the aligner
+marks it (`itemMarked`), is underlined (SGR 4, after its other parameters), and so is the base of
+a matched character of no width, which has no cell of its own (`carried`): what the picker draws
+(`emphasizeCells`), a matched zero-width mark underlining its base. -/
 @[expose]
 def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
-    (row : Snapshot → String → List (String × String)) (charWidth : Char → Nat) (state : State)
-    (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (row : Snapshot → String → List (String × String)) (charWidth : Char → Nat)
+    (align : String → String → Option Fuzzy.Alignment) (state : State) (snapshot : Snapshot)
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
     (rowCount : Nat) : List (List (Char × List Nat)) :=
   let height := max 1 rowCount
@@ -452,10 +486,14 @@ def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
         let window :=
           (((rows state).drop start).take shown).zipIdx start |>.map fun (item, index) =>
             let chosen : List Nat := if index == state.cursor then [7] else []
+            let text := itemText L row snapshot layout item
             inStyle chosen (if index == state.cursor then "  ▸ " else "    ").toList ++
-              (withStyles ((itemStyles S row snapshot item).map paint.keep)
-                    (itemText L row snapshot layout item)).map
-                fun (c, params) => (c, chosen ++ params)
+              ((withStyles ((itemStyles S row snapshot item).map paint.keep) text).zip
+                    (carried charWidth
+                      (text.mapIdx fun i c =>
+                        (c, itemMarked align row snapshot state.query item i)))).map
+                fun ((c, params), (_, underlined)) =>
+                (c, chosen ++ params ++ if underlined then [4] else [])
         let left :=
           ((rows state).take start ++ (rows state).drop (start + shown)).filterMap fun item =>
             match item with
@@ -659,30 +697,31 @@ def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
 paint a frame and give the fields of a listed target's row, the terminals it draws on (`ready`),
 how such a terminal takes bytes and shows a row and its size, statuses (`Display.Statuses`), whose
 summary a header gives and whose words a row's badges take their styles from, listings
-(`Display.Listings`), which give a row's text and cells and count the rows a window leaves out, and
-how wide a character is: at every state, written over a ready terminal, a frame leaves each of the
-terminal's rows showing the row of that line of `lines` (`lineRow`), each cell in the pen of its
-style, or a blank row past the last line, the underline of the query's matches aside: the header,
-the query and how many targets it finds, the rows around the cursor with the cursor's marked and in
-reverse video, what the window leaves out, and the keys, the chrome faint and each row's badges in
-their styles as the frame's paint keeps them. -/
+(`Display.Listings`), which give a row's text and cells and count the rows a window leaves out, how
+wide a character is and an aligner, which marks the characters of a target a query matches: at
+every state, written over a ready terminal, a frame leaves each of the terminal's rows showing the
+row of that line of `lines` (`lineRow`), each cell in the pen of its style, or a blank row past the
+last line: the header, the query and how many targets it finds, the rows around the cursor with the
+cursor's marked and in reverse video, what the window leaves out, and the keys, the chrome faint,
+each row's badges in their styles as the frame's paint keeps them and the characters of its name
+the query matches underlined. -/
 @[expose, reducible]
 def Shows {T : Type} (Sel : Machine) (ready : T → Prop) (feed : T → List UInt8 → T)
     (getRow : T → Nat → Terminal.Vt.Row) (colCount rowCount : T → Nat) (S : Linger.Display.Statuses)
-    (L : Linger.Display.Listings) (charWidth : Char → Nat) : Prop :=
+    (L : Linger.Display.Listings) (charWidth : Char → Nat)
+    (align : String → String → Option Fuzzy.Alignment) : Prop :=
   ∀ (s : State) (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
     (loaded : Bool) (paint : Linger.Display.Listing.Paint) (savedTmux : Bool)
     (remoteAge : Option Nat) (v : T),
     ready v →
       ∀ y < rowCount v,
-        (getRow
-                (feed v
-                  (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge (colCount v)
-                    (rowCount v)))
-                y).map
-            (fun c => { c with pen := { c.pen with underline := false } }) =
+        getRow
+            (feed v
+              (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge (colCount v)
+                (rowCount v)))
+            y =
           lineRow charWidth (colCount v)
-            ((lines S L Sel.row charWidth s snapshot statusOf loaded paint savedTmux remoteAge
+            ((lines S L Sel.row charWidth align s snapshot statusOf loaded paint savedTmux remoteAge
                   (rowCount v)).getD
               y [])
 
