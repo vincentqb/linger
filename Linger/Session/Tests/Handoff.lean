@@ -19,15 +19,18 @@ decodes to a session no daemon hands over: an ended one, one with two records un
 an attached connection ranked at or above the next attach or an unattached one read-only, and one
 past a bound every state keeps. `decode` takes each of them, and refuses a handoff whose record of a
 connection holds part of a frame or a failed decoder, which `load` refused before a state held no
-decoder. A handoff build 257's daemon wrote as it handed its session over to this build loads, and
-is written back in format 5, byte for byte but its header, a count of dropped input, none, after
-each connection's record, and the flag that said a connection's last read had a request answered,
-which this build writes 0, since every request is answered; one build 321's daemon wrote for a
-daemon of its own build loads, and is written back in format 5, byte for byte but its header and
-those counts.
+decoder. A daemon writes its scanner as ground, the one state it hands over; a handoff an older
+linger wrote with its scanner within a sequence loads with this scanner in the state that holds what
+that one held, and a sequence or a string that linger released as it came ends for clients with the
+CAN it owes them, at its end, at a cancel and when an escape abandons it. A handoff build 257's
+daemon wrote as it handed its session over to this build loads, and is written back in format 5,
+byte for byte but its header, a count of dropped input, none, after each connection's record, and
+the flag that said a connection's last read had a request answered, which this build writes 0, since
+every request is answered; one build 321's daemon wrote for a daemon of its own build loads, and is
+written back in format 5, byte for byte but its header and those counts.
 
-**Friend module**: the fixtures rig connections, fields and scanners directly, and decoders in the
-bytes of a handoff. -/
+**Friend module**: the fixtures rig connections, fields and scanners directly, and decoders and
+scanners in the bytes of a handoff. -/
 
 namespace Linger.Session.Tests.Handoff
 
@@ -287,17 +290,113 @@ example :
       true := by
   native_decide
 
-/-- A scanner past its cap is refused. -/
+/-- The handoff of `s` with the bytes `k` in place of its scanner's, kind 0, as an older linger
+wrote them for a scanner within a sequence. -/
+def withScan (s : State) (k : List UInt8) : List UInt8 :=
+  let n := (Handoff.header Handoff.version ++ Handoff.wTerminal s.vt).length
+  let e := Handoff.encode s world
+  e.take n ++ k ++ e.drop (n + (Handoff.wScan s.scan).length)
+
+/-- With kind 0 in its place, it is the handoff a daemon writes. -/
+example : withScan attached [0] = Handoff.encode attached world := by native_decide
+
+/-- A daemon writes its scanner as kind 0, ground, whatever state it holds, and hands over only a
+session whose scanner is at ground. -/
 example :
-    refused { attached with scan := .csi (List.replicate (Mediation.csiCap + 1) 0x30) } = true := by
+    (Handoff.wScan (.csi [0x5B, Mediation.ESC]) == [0] &&
+        (Handoff.save { attached with scan := .esc } world).isNone &&
+        (Handoff.save attached world).isSome) =
+      true := by
   native_decide
 
-/-- A passed string a handoff of format 6 holds, kind 9 and its held ESC, reads as one that is no
-SOS and owes no bell, as format 6 told none; format 7 writes it as kind 11, which reads back. -/
+/-- A control sequence past the scanner's cap, kind 2. -/
+def pastCap : List UInt8 := 2 :: Handoff.wBytes (List.replicate (Mediation.csiCap + 1) 0x30)
+
+/-- A scanner past its cap is refused, `decode` taking it. -/
 example :
-    (Handoff.rScan [9, 1, 0xAA] == some (.strPass false true false, [0xAA]) &&
-        Handoff.rScan (Handoff.wScan (.strPass true false true) ++ [0xAA]) ==
-          some (.strPass true false true, [0xAA])) =
+    ((Handoff.decode (withScan attached pastCap)).isSome &&
+        (Handoff.load (withScan attached pastCap)).isNone) =
+      true := by
+  native_decide
+
+/-- The scanner a session loads with from the bytes `k` in place of its scanner's, `none` when the
+new image refuses the handoff. -/
+def loadedScan (k : List UInt8) : Option Mediation.Scan :=
+  (Handoff.load (withScan attached k)).map (·.1.scan)
+
+/-- Each kind an older linger wrote for a scanner within a sequence loads as the state of this
+scanner that holds what that one held: an ESC (1), a control sequence (2), an OSC (4), a DCS's head
+after `ESC P` (6) and after its `+` (7), a request (8) and a C1 byte held within a sequence (12),
+as they were; and a control sequence (3), an OSC (5), a string, of format 6 (9), which told no SOS
+apart and owed no bell, or later (11), and an escape sequence's intermediate bytes (10), which an
+older linger released as they came, as one this scanner withholds the rest of, owing clients the
+CAN that ends it. -/
+example :
+    ([[1], 2 :: Handoff.wBytes [0x5B, Mediation.ESC], [3],
+              4 :: (Handoff.wBytes [0x31, 0x5D, Mediation.ESC] ++ Checkpoint.wBool false),
+              5 :: Checkpoint.wBool true, [6], [7, 0x2B],
+              8 :: 0x2B :: (Handoff.wBytes [0x41] ++ Checkpoint.wBool false),
+              9 :: Checkpoint.wBool true, [10],
+              11 :: (Checkpoint.wBool true ++ Checkpoint.wBool false ++ Checkpoint.wBool true),
+              [12, 3]].map
+          loadedScan ==
+        [some .esc, some (.csi [0x5B, Mediation.ESC]), some (.csiDrop true),
+          some (.osc [0x31, 0x5D, Mediation.ESC] false), some (.oscDrop true true),
+          some (.dcsHead [0x50, Mediation.ESC]), some (.dcsHead [0x2B, 0x50, Mediation.ESC]),
+          some (.dcs 0x2B [0x41] false), some (.strDrop false true true false),
+          some (.escDrop true), some (.strDrop true false true true), some (.c1 (.csiDrop true))]) =
+      true := by
+  native_decide
+
+/-- What clients are shown of the bytes `bs` after a session loads from the bytes `k` in place of
+its scanner's. -/
+def shownAfter (k bs : List UInt8) : Option (List UInt8) :=
+  (Handoff.load (withScan attached k)).map fun r => (Mediation.feed r.1.vt r.1.scan bs).visible
+
+/-- A string an older linger released as it came, of format 7 or later, kind 11: no SOS, its ESC
+held or not, and a BEL rung within it. -/
+def rangString (escSeen : Bool) : List UInt8 :=
+  11 :: (Checkpoint.wBool false ++ Checkpoint.wBool escSeen ++ Checkpoint.wBool true)
+
+/-- A control sequence, an OSC, a string and an escape sequence's intermediate bytes, which an
+older linger released as they came, end for clients with the CAN they are owed, once, at their
+end: a control sequence's final byte (3), an OSC's BEL or ST, its ESC held or not (5), a string's
+ST, then the bell rung within it (9, 11), and an escape sequence's final byte (10). -/
+example :
+    ([shownAfter [3] [0x6D], shownAfter (5 :: Checkpoint.wBool false) [0x07],
+          shownAfter (5 :: Checkpoint.wBool true) [0x5C],
+          shownAfter (5 :: Checkpoint.wBool false) [Mediation.ESC, 0x5C],
+          shownAfter (9 :: Checkpoint.wBool true) [0x5C],
+          shownAfter (rangString false) [Mediation.ESC, 0x5C], shownAfter [10] [0x42]] ==
+        [some [0x18], some [0x18], some [0x18], some [0x18], some [0x18], some [0x18, 0x07],
+          some [0x18]]) =
+      true := by
+  native_decide
+
+/-- They end for clients with that CAN, once, at a CAN, then the bell a string owes them. -/
+example :
+    ([shownAfter [3] [0x18], shownAfter (5 :: Checkpoint.wBool false) [0x18],
+          shownAfter (9 :: Checkpoint.wBool false) [0x18], shownAfter (rangString false) [0x18],
+          shownAfter [10] [0x18]] ==
+        [some [0x18], some [0x18], some [0x18], some [0x18, 0x07], some [0x18]]) =
+      true := by
+  native_decide
+
+/-- What clients are shown of `ESC 7` from ground: what follows the CAN when an ESC and `7`
+abandon a sequence clients are inside. -/
+def decsc : List UInt8 := (Mediation.feed (Vt.Vt.init 20 5) .ground [Mediation.ESC, 0x37]).visible
+
+/-- They end for clients with that CAN, once, where an escape abandons them, then the bell a string
+owes them: at the ESC that abandons a control sequence (3) or an escape sequence (10), and at the
+byte after the ESC that abandons an OSC (5) or a string (9, 11), which begins an escape clients are
+then shown as from ground. -/
+example :
+    ([shownAfter [3] [Mediation.ESC],
+          shownAfter (5 :: Checkpoint.wBool false) [Mediation.ESC, 0x37],
+          shownAfter (9 :: Checkpoint.wBool true) [0x37], shownAfter (rangString true) [0x37],
+          shownAfter [10] [Mediation.ESC]] ==
+        [some [0x18], some (0x18 :: decsc), some (0x18 :: decsc), some ([0x18, 0x07] ++ decsc),
+          some [0x18]]) =
       true := by
   native_decide
 

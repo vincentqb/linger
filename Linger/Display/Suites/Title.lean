@@ -33,10 +33,14 @@ private def editor : ByteArray := "\x1b]2;editor\x07".toUTF8
 /-- At the full title budget, Unicode makes byte-based clipping observable too. -/
 private def longEditor : String := String.ofList (List.replicate maxChars '😀')
 
-/-- A short OSC stays in the daemon's query buffer until completion. Exceed
-that public cap so the client actually receives an unfinished, ignored OSC. -/
+/-- The mediator holds an OSC until it can tell what it is, up to its cap. Exceed that public cap
+with a hyperlink, OSC 8, which clients are shown as it streams, so that the client actually
+receives an unfinished OSC. -/
 private def openOsc : ByteArray :=
-  ("\x1b]999;" ++ String.ofList (List.replicate (Terminal.Mediation.oscCap + 1) 'x')).toUTF8
+  ("\x1b]8;;" ++ String.ofList (List.replicate (Terminal.Mediation.oscCap + 1) 'x')).toUTF8
+
+/-- An unfinished DCS clients are shown as it streams: a sixel image's, `DCS q`. -/
+private def openDcs : ByteArray := "\x1bPqtitle-probe".toUTF8
 
 /-- A quiet window over which an attached client samples its title about three times. -/
 def idleWindowMs : Nat := 3000
@@ -62,7 +66,7 @@ def probe : IO UInt32 := do
           | 79 =>
             writeAll stdoutFd (ByteArray.mk #[0x07])
           | 100 =>
-            writeAll stdoutFd "\x1bPtitle-probe".toUTF8
+            writeAll stdoutFd openDcs
           | 68 =>
             writeAll stdoutFd "\x1b\\".toUTF8
           | 117 =>
@@ -249,6 +253,29 @@ private def splitCase (e : Env) (c : Client) (seen : IO.Ref Receiver)
           s!" (send status {closeCode}, pending title shown {completed}, title " ++
             s!"{after.vt.windowTitle.quote}; bytes since the start, {codes (since after start)})"
 
+/-- A partial UTF-8 character reaches no client: the mediator holds a character's bytes until its
+last, so the client stays at a boundary and its attention refresh goes ahead at once, and the last
+byte shows the whole character together. -/
+private def heldCharCase (e : Env) (c : Client) (seen : IO.Ref Receiver) (unread : Bool) :
+    IO Unit := do
+  let start := (← seen.get).bytes.size
+  let (openCode, _, _) ← e.cli #["send", "title-main", "u"]
+  let changed ← attention e unread
+  let refreshed ← awaitOutput c seen (titleIs (expectedTitle unread))
+  let held ← seen.get
+  let alone := hasBytes (since held start) [0xE2]
+  expect (openCode == 0 && changed && refreshed && held.vt.atBoundary && !alone) <|
+      "UTF-8: a partial character reaches no client, so the attention refresh goes ahead at once" ++
+        s!" (send status {openCode}, attention changed {changed}, title shown {refreshed}, lead \
+          shown {alone}; bytes since the start, {codes (since held start)})"
+  let (closeCode, _, _) ← e.cli #["send", "title-main", "U"]
+  let completed ← awaitOutput c seen fun s => hasBytes (since s start) [0xE2, 0x82, 0xAC]
+  let after ← seen.get
+  expect (closeCode == 0 && completed && after.vt.atBoundary) <|
+      "UTF-8: the character's last byte shows it whole" ++
+        s!" (send status {closeCode}, shown {completed}; bytes since the start, \
+          {codes (since after start)})"
+
 /-- Ask the probe program for a pong and wait for it in the output that follows. -/
 private def ping (c : Client) (seen : IO.Ref Receiver) : IO Bool := do
   let start := (← seen.get).bytes.size
@@ -358,8 +385,8 @@ def run (binary : Option String := none) : IO UInt32 :=
               (← e.attention "title-other") == .unread)
             "info and asynchronous title sampling leave the unread count intact"
         splitCase e c seen "OSC" "o" "O" openOsc (ByteArray.mk #[0x07]) false
-        splitCase e c seen "DCS" "d" "D" "\x1bPtitle-probe".toUTF8 "\x1b\\".toUTF8 true
-        splitCase e c seen "UTF-8" "u" "U" (ByteArray.mk #[0xE2]) (ByteArray.mk #[0x82, 0xAC]) false
+        splitCase e c seen "DCS" "d" "D" openDcs "\x1b\\".toUTF8 true
+        heldCharCase e c seen false
         let unread ← attention e true
         let prefixed ← awaitOutput c seen (titleIs (expectedTitle true))
         let repeatStart := (← seen.get).bytes.size
@@ -386,7 +413,7 @@ def run (binary : Option String := none) : IO UInt32 :=
         let (openCode, _, _) ← e.cli #["send", "title-main", "d"]
         let incomplete ←
           awaitOutput c seen fun s =>
-              !s.vt.atBoundary && hasText (since s detachStart) "\x1bPtitle-probe"
+              !s.vt.atBoundary && hasBytes (since s detachStart) openDcs.toList
         c.detach
         let cleared ← awaitOutput c seen (titleIs "")
         let exited ← c.awaitExit

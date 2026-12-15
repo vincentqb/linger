@@ -7,9 +7,9 @@ meta import Terminal.CoreCode.Mediation
 
 /-! # Terminal mediator behavior tests
 
-The theorem layer proves stream laws. These fixtures pin every row of the
-normative profile, every possible chunk split, cap overflow, incomplete-prefix
-flushes, and graphics passthrough with query-looking payload bytes.
+The theorem layer proves stream laws. These fixtures pin every row of the normative profile, what
+clients are shown of each class of token, every possible chunk split, cap overflow,
+incomplete-prefix flushes, and graphics passthrough with query-looking payload bytes.
 -/
 
 namespace Terminal.Mediation.Tests
@@ -24,22 +24,30 @@ def profileVt : Vt :=
   { Vt.init 80 24 with
     cursor := { x := 6, y := 8 }, top := 3, bot := 20, modes := { origin := true } }
 
+/-- The reply to the control sequence `request` from the terminal `v`, which no request the
+terminal owns changes. -/
+def csiAnswer (v : Vt) (request : Bytes) : Bytes := Stream.csiReply versionNumber (seen v) request
+
+/-- A control sequence the terminal owns, with the reply it gets from `v`. -/
+def owns (v : Vt) (request : Bytes) : OwnedCase := ⟨request, csiAnswer v request⟩
+
 def ownedCases (v : Vt) : List OwnedCase :=
-  [⟨[ESC, 0x5B, 0x63], da1Reply⟩, ⟨[ESC, 0x5B, 0x30, 0x63], da1Reply⟩,
-    ⟨[ESC, 0x5B, 0x3E, 0x63], da2Reply⟩, ⟨[ESC, 0x5B, 0x3E, 0x30, 0x63], da2Reply⟩,
-    ⟨[ESC, 0x5B, 0x35, 0x6E], statusReply false⟩, ⟨[ESC, 0x5B, 0x3F, 0x35, 0x6E], statusReply true⟩,
-    ⟨[ESC, 0x5B, 0x36, 0x6E], cprReply v false⟩, ⟨[ESC, 0x5B, 0x3F, 0x36, 0x6E], cprReply v true⟩,
-    ⟨[ESC, 0x5B, 0x3E, 0x71], versionReply⟩, ⟨[ESC, 0x5B, 0x3E, 0x30, 0x71], versionReply⟩,
-    ⟨[ESC, 0x5B, 0x31, 0x38, 0x74], textAreaReply v⟩,
-    ⟨[ESC, 0x5D, 0x31, 0x30, 0x3B, 0x3F, BEL], paletteReply 0x30 0x66⟩,
-    ⟨[ESC, 0x5D, 0x31, 0x30, 0x3B, 0x3F, ESC, STFinal], paletteReply 0x30 0x66⟩,
-    ⟨[ESC, 0x5D, 0x31, 0x31, 0x3B, 0x3F, BEL], paletteReply 0x31 0x30⟩,
-    ⟨[ESC, 0x5D, 0x31, 0x31, 0x3B, 0x3F, ESC, STFinal], paletteReply 0x31 0x30⟩,
-    ⟨[ESC, 0x5D, 0x31, 0x32, 0x3B, 0x3F, BEL], paletteReply 0x32 0x66⟩,
-    ⟨[ESC, 0x5D, 0x31, 0x32, 0x3B, 0x3F, ESC, STFinal], paletteReply 0x32 0x66⟩,
-    ⟨[ESC, 0x50, 0x2B, 0x71, 0x54, 0x4E, ESC, STFinal], xtgetcapReply [0x54, 0x4E]⟩,
-    ⟨[ESC, 0x50, 0x24, 0x71, 0x6D, ESC, STFinal], decrqssReply⟩, ⟨[ESC, 0x5B, 0x3F, 0x75], []⟩,
-    ⟨[ESC, 0x5B, 0x32, 0x30, 0x74], []⟩, ⟨[ESC, 0x5B, 0x32, 0x31, 0x74], []⟩,
+  [⟨[ESC, 0x5B, 0x63], da1Reply⟩, ⟨[ESC, 0x5B, 0x30, 0x63], da1Reply⟩, ⟨[ESC, 0x5A], da1Reply⟩,
+    owns v [ESC, 0x5B, 0x3E, 0x63], owns v [ESC, 0x5B, 0x3E, 0x30, 0x63],
+    owns v [ESC, 0x5B, 0x35, 0x6E], owns v [ESC, 0x5B, 0x3F, 0x35, 0x6E],
+    owns v [ESC, 0x5B, 0x36, 0x6E], owns v [ESC, 0x5B, 0x3F, 0x36, 0x6E],
+    owns v [ESC, 0x5B, 0x3E, 0x71], owns v [ESC, 0x5B, 0x3E, 0x30, 0x71],
+    owns v [ESC, 0x5B, 0x31, 0x38, 0x74],
+    ⟨[ESC, 0x5D, 0x31, 0x30, 0x3B, 0x3F, BEL], Stream.oscReply [0x31, 0x30, 0x3B, 0x3F]⟩,
+    ⟨[ESC, 0x5D, 0x31, 0x30, 0x3B, 0x3F, ESC, STFinal], Stream.oscReply [0x31, 0x30, 0x3B, 0x3F]⟩,
+    ⟨[ESC, 0x5D, 0x31, 0x31, 0x3B, 0x3F, BEL], Stream.oscReply [0x31, 0x31, 0x3B, 0x3F]⟩,
+    ⟨[ESC, 0x5D, 0x31, 0x31, 0x3B, 0x3F, ESC, STFinal], Stream.oscReply [0x31, 0x31, 0x3B, 0x3F]⟩,
+    ⟨[ESC, 0x5D, 0x31, 0x32, 0x3B, 0x3F, BEL], Stream.oscReply [0x31, 0x32, 0x3B, 0x3F]⟩,
+    ⟨[ESC, 0x5D, 0x31, 0x32, 0x3B, 0x3F, ESC, STFinal], Stream.oscReply [0x31, 0x32, 0x3B, 0x3F]⟩,
+    ⟨[ESC, 0x50, 0x2B, 0x71, 0x54, 0x4E, ESC, STFinal], Stream.dcsReply 0x2B [0x54, 0x4E]⟩,
+    ⟨[ESC, 0x50, 0x24, 0x71, 0x6D, ESC, STFinal], Stream.dcsReply 0x24 [0x6D]⟩,
+    ⟨[ESC, 0x5B, 0x3F, 0x75], []⟩, ⟨[ESC, 0x5B, 0x32, 0x30, 0x74], []⟩,
+    ⟨[ESC, 0x5B, 0x32, 0x31, 0x74], []⟩,
     ⟨[ESC, 0x5D, 0x35, 0x32, 0x3B, 0x63, 0x3B, 0x3F, ESC, STFinal], []⟩,
     ⟨[ESC, 0x5D, 0x35, 0x32, 0x3B, 0x3B, 0x3F, BEL], []⟩,
     ⟨[ESC, 0x5D, 0x35, 0x32, 0x3B, 0x70, 0x63, 0x3B, 0x3F, BEL], []⟩,
@@ -47,12 +55,48 @@ def ownedCases (v : Vt) : List OwnedCase :=
     ⟨[ESC, 0x5D, 0x34, 0x3B, 0x32, 0x35, 0x35, 0x3B, 0x3F, ESC, STFinal], []⟩,
     ⟨[ESC, 0x5D, 0x35, 0x3B, 0x30, 0x3B, 0x3F, BEL], []⟩,
     ⟨[ESC, 0x5D, 0x31, 0x33, 0x3B, 0x3F, BEL], []⟩,
-    ⟨[ESC, 0x5D, 0x31, 0x39, 0x3B, 0x3F, ESC, STFinal], []⟩]
+    ⟨[ESC, 0x5D, 0x31, 0x39, 0x3B, 0x3F, ESC, STFinal], []⟩, ⟨[ESC, 0x5B, 0x3D, 0x63], []⟩,
+    ⟨[ESC, 0x5B, 0x3F, 0x39, 0x39, 0x36, 0x6E], []⟩, ⟨[ESC, 0x5B, 0x3F, 0x34, 0x6D], []⟩,
+    ⟨[ESC, 0x5B, 0x31, 0x39, 0x74], []⟩, ⟨[ESC, 0x5B, 0x78], []⟩,
+    ⟨[ESC, 0x5D, 0x36, 0x30, BEL], []⟩]
+
+/-- The replies the owned requests get, as their bytes: DA1, which DECID gets too, DA2, DSR,
+CPR, from the scroll region's top under origin mode and one-based, XTVERSION, with the version
+`linger --version` and `TERM_PROGRAM_VERSION` report, the text area's size, the three dynamic
+colours linger answers, and XTGETTCAP and DECRQSS, which know no capability nor setting. -/
+example : da1Reply = [ESC, 0x5B, 0x3F, 0x31, 0x3B, 0x32, 0x63] := by native_decide
+
+example :
+    csiAnswer profileVt [ESC, 0x5B, 0x3E, 0x63] =
+        [ESC, 0x5B, 0x3E, 0x30, 0x3B, 0x30, 0x3B, 0x30, 0x63] ∧
+      csiAnswer profileVt [ESC, 0x5B, 0x35, 0x6E] = [ESC, 0x5B, 0x30, 0x6E] ∧
+      csiAnswer profileVt [ESC, 0x5B, 0x3F, 0x35, 0x6E] = [ESC, 0x5B, 0x3F, 0x30, 0x6E] := by
+  native_decide
+
+/-- CPR samples origin-relative row and one-based column at the query. -/
+example : csiAnswer profileVt [ESC, 0x5B, 0x36, 0x6E] = [ESC, 0x5B, 0x36, 0x3B, 0x37, 0x52] := by
+  native_decide
+
+example :
+    csiAnswer profileVt [ESC, 0x5B, 0x3F, 0x36, 0x6E] =
+      [ESC, 0x5B, 0x3F, 0x36, 0x3B, 0x37, 0x52] := by
+  native_decide
 
 /-- XTVERSION reports the same version as `linger --version` and `TERM_PROGRAM_VERSION`. -/
 example :
-    versionReply =
+    csiAnswer profileVt [ESC, 0x5B, 0x3E, 0x71] =
       [ESC, 0x50, 0x3E, 0x7C] ++ ("linger " ++ versionNumber).toUTF8.toList ++ [ESC, STFinal] := by
+  native_decide
+
+example :
+    csiAnswer profileVt [ESC, 0x5B, 0x31, 0x38, 0x74] =
+      [ESC, 0x5B, 0x38, 0x3B, 0x32, 0x34, 0x3B, 0x38, 0x30, 0x74] := by
+  native_decide
+
+example :
+    Stream.oscReply [0x31, 0x31, 0x3B, 0x3F] =
+        [ESC, 0x5D, 0x31, 0x31, 0x3B] ++ "rgb:0000/0000/0000".toUTF8.toList ++ [ESC, STFinal] ∧
+      Stream.dcsReply 0x24 [0x6D] = [ESC, 0x50, 0x30, 0x24, 0x72, ESC, STFinal] := by
   native_decide
 
 def ownedAtSplit (v : Vt) (c : OwnedCase) (i : Nat) : Bool :=
@@ -63,80 +107,19 @@ def ownedAtSplit (v : Vt) (c : OwnedCase) (i : Nat) : Bool :=
 def ownedAllSplits (v : Vt) (c : OwnedCase) : Bool :=
   (List.range (c.request.length + 1)).all (ownedAtSplit v c)
 
-/-- Every owned grammar row, with both accepted spellings/terminators, emits
-its exact reply (or no reply for kitty and for what only a client keeps: the titles, the
-clipboard and the colours past the three linger answers) and is absent from presentation
-output at every possible chunk boundary. -/
-example : (ownedCases profileVt).length = 30 := by native_decide
+/-- Every owned grammar row, with both accepted spellings/terminators, emits its exact reply (or no
+reply for kitty, for the requests a client's terminal would answer about itself and for what only
+a client keeps: the titles, the clipboard and the colours past the three linger answers) and is
+absent from presentation output at every possible chunk boundary. DECID (`ESC Z`) is answered as
+DA1. -/
+example : (ownedCases profileVt).length = 37 := by native_decide
 
 example : (ownedCases profileVt).all (ownedAllSplits profileVt) = true := by native_decide
 
-/-- CPR samples origin-relative row and one-based column at the query. -/
-example : cprReply profileVt false = [ESC, 0x5B, 0x36, 0x3B, 0x37, 0x52] := by native_decide
-
-example : cprReply profileVt true = [ESC, 0x5B, 0x3F, 0x36, 0x3B, 0x37, 0x52] := by native_decide
-
-def passthroughAtSplit (v : Vt) (seq : Bytes) (i : Nat) : Bool :=
-  let a := feed v .ground (seq.take i)
-  let b := feed a.vt a.scan (seq.drop i)
-  a.visible ++ b.visible == seq && a.replies ++ b.replies == [] && b.scan == .ground
-
-def passthroughAllSplits (v : Vt) (seq : Bytes) : Bool :=
-  (List.range (seq.length + 1)).all (passthroughAtSplit v seq)
-
-def unknownCsi : Bytes := [ESC, 0x5B, 0x39, 0x39, 0x7A]
-
-def unknownOsc : Bytes := [ESC, 0x5D, 0x32, 0x3B, 0x78, BEL]
-
-/-- A clipboard write, `52 ; c ; aGk=` with ST. -/
-def clipboardSet : Bytes :=
-  [ESC, 0x5D, 0x35, 0x32, 0x3B, 0x63, 0x3B, 0x61, 0x47, 0x6B, 0x3D, ESC, STFinal]
-
-/-- Requests that look like the owned queries but are not one of their spellings: data other
-than `?`, a palette set, a request of two pairs, an empty index and the title stack's push
-(`CSI 22 ; 0 t`). -/
-def unownedLookalikes : List Bytes :=
-  [[ESC, 0x5D, 0x35, 0x32, 0x3B, 0x63, 0x3B, 0x3F, 0x78, BEL],
-    [ESC, 0x5D, 0x34, 0x3B, 0x31, 0x3B, 0x72, 0x67, 0x62, 0x3A, 0x66, 0x2F, 0x30, 0x2F, 0x30, BEL],
-    [ESC, 0x5D, 0x34, 0x3B, 0x31, 0x3B, 0x3F, 0x3B, 0x32, 0x3B, 0x3F, BEL],
-    [ESC, 0x5D, 0x34, 0x3B, 0x3B, 0x3F, BEL], [ESC, 0x5B, 0x32, 0x32, 0x3B, 0x30, 0x74]]
-
-/-- A payload holding a C1 CSI and `c`, an 8-bit DA1 request, which a string keeps as data. -/
-def apcPayload : Bytes := List.replicate 300 0x41 ++ [0x9B, 0x63] ++ List.replicate 300 0x42
-
-def apc : Bytes := [ESC, 0x5F] ++ apcPayload ++ [ESC, STFinal]
-
-def sixelPayload : Bytes := List.replicate 3000 0x23 ++ [0x9B, 0x63] ++ List.replicate 3000 0x7E
-
-def sixel : Bytes := [ESC, 0x50, 0x71] ++ sixelPayload ++ [ESC, STFinal]
-
-def passthroughWhole (v : Vt) (seq : Bytes) : Bool :=
-  let r := feed v .ground seq
-  r.visible == seq && r.replies == [] && r.scan == .ground
-
-/-- Unknown ANSI and graphics protocols remain exact, including payloads
-larger than every candidate cap and bytes that look like an owned query. -/
-example : passthroughAllSplits profileVt unknownCsi = true := by native_decide
-
-example : passthroughAllSplits profileVt unknownOsc = true := by native_decide
-
-/-- A clipboard write and every look-alike pass through exactly, at every split. -/
-example : passthroughAllSplits profileVt clipboardSet = true := by native_decide
-
-example : unownedLookalikes.all (passthroughAllSplits profileVt) = true := by native_decide
-
-example : passthroughWhole profileVt apc = true := by native_decide
-
-example : passthroughWhole profileVt sixel = true := by native_decide
-
-/-- A candidate that crosses its cap is released once and remains unowned. -/
-def longCsi : Bytes := [ESC, 0x5B] ++ List.replicate csiCap 0x30 ++ [0x7A]
-
-def longOsc : Bytes := [ESC, 0x5D] ++ List.replicate oscCap 0x41 ++ [BEL]
-
-example : passthroughWhole profileVt longCsi = true := by native_decide
-
-example : passthroughWhole profileVt longOsc = true := by native_decide
+/-- DECID, the VT100's request for its attributes, is answered as DA1 is, at every split. -/
+example :
+    ownedAllSplits profileVt ⟨[ESC, 0x5A], [ESC, 0x5B, 0x3F, 0x31, 0x3B, 0x32, 0x63]⟩ = true := by
+  native_decide
 
 def finishAtPrefix (v : Vt) (c : OwnedCase) (i : Nat) : Bool :=
   let pref := c.request.take i
@@ -147,9 +130,282 @@ def finishAtPrefix (v : Vt) (c : OwnedCase) (i : Nat) : Bool :=
 def finishAllProperPrefixes (v : Vt) (c : OwnedCase) : Bool :=
   (List.range c.request.length).all (finishAtPrefix v c)
 
-/-- EOF at every incomplete owned-query prefix releases exactly the bytes that
-were withheld, emits no reply, and resets the scanner. -/
+/-- EOF at every incomplete owned-query prefix releases exactly the bytes that were withheld,
+emits no reply, and resets the scanner. -/
 example : (ownedCases profileVt).all (finishAllProperPrefixes profileVt) = true := by native_decide
+
+/-! ### What clients are shown of each class
+
+What clients see of a token and what the child is answered, split at every byte: a token the
+terminal reads as the model does, one no terminal draws anything for and one that departs from
+the model for a reason its verdict names are shown as written; one linger owns is answered and
+shown to no client; one the terminal reads as other bytes is shown those bytes; and one withheld
+is shown nothing but the controls within it the terminal executes and the bells that ring it. -/
+
+/-- What clients are shown of the chunk split at `i`, what the child is answered, and the scanner
+after it. -/
+def seenAtSplit (v : Vt) (seq : Bytes) (i : Nat) : Bytes × Bytes × Scan :=
+  let a := feed v .ground (seq.take i)
+  let b := feed a.vt a.scan (seq.drop i)
+  (a.visible ++ b.visible, a.replies ++ b.replies, b.scan)
+
+/-- Whether every split of the chunk shows, answers and leaves what `expected` says. -/
+def seenAllSplits (v : Vt) (seq : Bytes) (expected : Bytes × Bytes × Scan) : Bool :=
+  (List.range (seq.length + 1)).all fun i => seenAtSplit v seq i == expected
+
+def passthroughAllSplits (v : Vt) (seq : Bytes) : Bool := seenAllSplits v seq (seq, [], .ground)
+
+def withheldAllSplits (v : Vt) (seq : Bytes) : Bool := seenAllSplits v seq ([], [], .ground)
+
+def passthroughWhole (v : Vt) (seq : Bytes) : Bool :=
+  let r := feed v .ground seq
+  r.visible == seq && r.replies == [] && r.scan == .ground
+
+def withheldWhole (v : Vt) (seq : Bytes) : Bool :=
+  let r := feed v .ground seq
+  r.visible == [] && r.replies == [] && r.scan == .ground
+
+/-- `ESC ] payload` and its terminator, ST when `st`, else BEL. -/
+def osc (payload : String) (st : Bool) : Bytes :=
+  [ESC, 0x5D] ++ payload.toUTF8.toList ++ (if st then [ESC, STFinal] else [BEL])
+
+/-- `ESC [` and the text of a control sequence. -/
+def csiOf (body : String) : Bytes := [ESC, 0x5B] ++ body.toUTF8.toList
+
+/-- Read as the model reads them: a cursor motion, a title and a dynamic erase; no terminal draws
+anything for a shell's current directory; and a mode and a pen attribute depart from the model,
+for the reasons `Departure.modes` and `Departure.pen` name, as a clipboard write does below
+(`Departure.clipboard`). -/
+example :
+    passthroughAllSplits profileVt (csiOf "A") = true ∧
+      passthroughAllSplits profileVt (osc "2;x" false) = true ∧
+      passthroughAllSplits profileVt (csiOf "2J") = true ∧
+      passthroughAllSplits profileVt (osc "7;file://h/x" false) = true ∧
+      passthroughAllSplits profileVt (csiOf "?1h") = true ∧
+      passthroughAllSplits profileVt (csiOf "5m") = true := by
+  native_decide
+
+/-- A clipboard write, `52 ; c ; aGk=` with ST. -/
+def clipboardSet : Bytes :=
+  [ESC, 0x5D, 0x35, 0x32, 0x3B, 0x63, 0x3B, 0x61, 0x47, 0x6B, 0x3D, ESC, STFinal]
+
+example : passthroughAllSplits profileVt clipboardSet = true := by native_decide
+
+/-- A palette set passes as a departure; the requests that look like the owned queries but are
+not one of their spellings are withheld: data other than `?`, a request of two pairs, an empty
+index and the title stack's push (`CSI 22 ; 0 t`). -/
+example : passthroughAllSplits profileVt (osc "4;1;rgb:f/0/0" false) = true := by native_decide
+
+def unownedLookalikes : List Bytes :=
+  [osc "52;c;?x" false, osc "4;1;?;2;?" false, osc "4;;?" false, csiOf "22;0t"]
+
+example : unownedLookalikes.all (withheldAllSplits profileVt) = true := by native_decide
+
+/-- An unknown control sequence and an unknown OSC are withheld. -/
+example :
+    withheldAllSplits profileVt (csiOf "99z") = true ∧
+      withheldAllSplits profileVt (osc "1234;x" false) = true := by
+  native_decide
+
+/-- The key encodings a client's terminal would switch to and send the detach key in, which
+linger reads as 0x1C only: XTMODKEYS as fish 4 and vim 9 write it, kitty's push, set and pop, and
+xterm's `CSI > Ps n`. Each is withheld, written with a byte raised to 8 bits too, and a UTF-8 C1
+control, which the terminal ignores, is withheld before the text that follows it. -/
+example :
+    withheldAllSplits profileVt (csiOf ">4;1m") = true ∧
+      withheldAllSplits profileVt (csiOf ">4;2m") = true ∧
+      withheldAllSplits profileVt (csiOf ">1u") = true ∧
+      withheldAllSplits profileVt (csiOf "=1;1u") = true ∧
+      withheldAllSplits profileVt (csiOf "<u") = true ∧
+      withheldAllSplits profileVt (csiOf ">4n") = true := by
+  native_decide
+
+example :
+    withheldAllSplits profileVt [ESC, 0x5B, 0xBE, 0x34, 0x3B, 0x32, 0x6D] = true ∧
+      withheldAllSplits profileVt [ESC, 0xDB, 0x3E, 0x34, 0x3B, 0x32, 0x6D] = true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [0xC2, 0x9B, 0x3E, 0x34, 0x3B, 0x32, 0x6D]
+        ([0x3E, 0x34, 0x3B, 0x32, 0x6D], [], .ground) =
+      true := by
+  native_decide
+
+/-- The controls the terminal ignores are withheld, ENQ, which a client answers, and DEL among
+them, between the characters around them. -/
+example :
+    seenAllSplits profileVt [0x61, 0x05, 0x62] ([0x61, 0x62], [], .ground) = true ∧
+      seenAllSplits profileVt [0x61, 0x7F, 0x62] ([0x61, 0x62], [], .ground) = true := by
+  native_decide
+
+/-- An erase with a mode neither ECMA-48 nor xterm defines, which the terminal ignores, is
+withheld: ED 4, EL 3, DECSED 4 and DECSEL 3. -/
+example :
+    withheldAllSplits profileVt (csiOf "4J") = true ∧
+      withheldAllSplits profileVt (csiOf "3K") = true ∧
+      withheldAllSplits profileVt (csiOf "?4J") = true ∧
+      withheldAllSplits profileVt (csiOf "?3K") = true := by
+  native_decide
+
+/-- A PM is withheld, and still rings the bell, at once; SOS's content is data, and rings
+nothing. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5E, 0x61, BEL, 0x62, ESC, STFinal] ([BEL], [], .ground) = true ∧
+      withheldAllSplits profileVt [ESC, 0x58, 0x61, BEL, 0x62, ESC, STFinal] = true := by
+  native_decide
+
+/-- xterm's resource query, which linger answers with nothing, and an XTGETTCAP request longer
+than the scanner holds of one, which reaches no client and is not answered. -/
+example :
+    withheldAllSplits profileVt
+        ([ESC, 0x50, 0x2B, 0x51] ++ "616c6c6f77".toUTF8.toList ++ [ESC, STFinal]) =
+      true := by
+  native_decide
+
+example :
+    withheldWhole profileVt
+        ([ESC, 0x50, 0x2B, 0x71] ++ List.replicate dcsCap 0x34 ++ [ESC, STFinal]) =
+      true := by
+  native_decide
+
+/-- A payload holding a C1 CSI and `c`, an 8-bit DA1 request, which a string keeps as data. -/
+def apcPayload : Bytes := List.replicate 300 0x41 ++ [0x9B, 0x63] ++ List.replicate 300 0x42
+
+/-- A kitty graphics command, an APC whose data starts with `G`, passes, and its twin with other
+data is withheld. -/
+def kittyApc : Bytes := [ESC, 0x5F, 0x47] ++ apcPayload ++ [ESC, STFinal]
+
+def otherApc : Bytes := [ESC, 0x5F] ++ apcPayload ++ [ESC, STFinal]
+
+example : passthroughWhole profileVt kittyApc = true := by native_decide
+
+example : withheldWhole profileVt otherApc = true := by native_decide
+
+def sixelPayload : Bytes := List.replicate 3000 0x23 ++ [0x9B, 0x63] ++ List.replicate 3000 0x7E
+
+def sixel : Bytes := [ESC, 0x50, 0x71] ++ sixelPayload ++ [ESC, STFinal]
+
+/-- Graphics protocols remain exact, including payloads larger than every candidate cap and bytes
+that look like an owned query. -/
+example : passthroughWhole profileVt sixel = true := by native_decide
+
+/-- A sequence that crosses its cap: a hyperlink streams, and an OSC of no number and a control
+sequence are withheld. -/
+def longOsc : Bytes := osc ("8;;" ++ String.ofList (List.replicate oscCap 'a')) false
+
+def longUnknownOsc : Bytes := [ESC, 0x5D] ++ List.replicate oscCap 0x41 ++ [BEL]
+
+def longCsi : Bytes := [ESC, 0x5B] ++ List.replicate csiCap 0x30 ++ [0x7A]
+
+example : passthroughWhole profileVt longOsc = true := by native_decide
+
+example : withheldWhole profileVt longUnknownOsc = true := by native_decide
+
+example : withheldWhole profileVt longCsi = true := by native_decide
+
+/-! ### Rewrites
+
+A token the terminal reads as other bytes reaches clients as those bytes, at every split: an SGR
+keeps the attributes the model reads or a departure lists and drops the rest, a DECSET keeps the
+modes that pass, in order, and either writes nothing when none remain; a designation of a set the
+terminal reads as ASCII designates ASCII; a token written with a raised byte is lowered; a byte
+that begins no character is the U+FFFD the terminal draws for it; REP is the character it repeats
+and a REP of one fewer; and SUB is CAN and `␦`. -/
+
+example :
+    seenAllSplits profileVt (csiOf "1;10m") (csiOf "1m", [], .ground) = true ∧
+      withheldAllSplits profileVt (csiOf "10m") = true ∧
+      seenAllSplits profileVt (csiOf "?25;9001h") (csiOf "?25h", [], .ground) = true ∧
+      withheldAllSplits profileVt (csiOf "?9001h") = true ∧
+      seenAllSplits profileVt [ESC, 0x28, 0x41] ([ESC, 0x28, 0x42], [], .ground) = true ∧
+      seenAllSplits profileVt [ESC, 0x5B, 0xB1, 0x6D] (csiOf "1m", [], .ground) = true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [0x61, ESC, 0x5B, 0x33, 0x62]
+          ([0x61, 0x61] ++ csiOf "2b", [], .ground) =
+        true ∧
+      seenAllSplits profileVt [0x61, 0x1A] ([0x61, 0x18, 0xE2, 0x90, 0xA6], [], .ground) =
+        true := by
+  native_decide
+
+/-! ### Every spelling within the cap
+
+A control sequence written as its bytes, whether or not its numbers write it so, is held to its
+final byte within `csiCap` bytes and shown as its verdict has it: an empty parameter, a zero-led
+one and an intermediate byte as written, where the terminal reads them as a client does; an SGR
+with an empty or zero-led parameter or a sub-parameter rewritten to the SGR the terminal reads;
+and an intermediate byte the terminal reads nothing for withheld. The longest sequence the
+scanner holds is still read whole, and one byte more is withheld. -/
+
+example :
+    passthroughAllSplits profileVt (csiOf ";5H") = true ∧
+      passthroughAllSplits profileVt (csiOf "05A") = true ∧
+      passthroughAllSplits profileVt (csiOf "2 q") = true ∧
+      seenAllSplits profileVt (csiOf "01m") (csiOf "1m", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf ";1m") (csiOf "0;1m", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "38:5:1m") (csiOf "38;5;1m", [], .ground) = true ∧
+      withheldAllSplits profileVt (csiOf "1 z") = true := by
+  native_decide
+
+/-- The longest control sequence the scanner holds, `csiCap` bytes with its `ESC [`, then its final
+byte: 125 zeros then `1 m`, which the terminal reads as `CSI 1 m`. -/
+def longestCsi : Bytes := [ESC, 0x5B] ++ List.replicate (csiCap - 3) 0x30 ++ [0x31, 0x6D]
+
+example :
+    (longestCsi.length = csiCap + 1) ∧
+      seenAllSplits profileVt longestCsi (csiOf "1m", [], .ground) = true ∧
+      withheldWhole profileVt ([ESC, 0x5B, 0x30] ++ longestCsi.drop 2) = true := by
+  native_decide
+
+/-! ### Bytes that begin no character
+
+A byte that begins no UTF-8 character, `80` to `C1` or from `F5`, reaches clients as the U+FFFD
+linger's terminal draws for it, and a character cut short as the one U+FFFD the terminal draws for
+the bytes read of it, so that every client draws as many U+FFFD as the terminal, whatever its own
+decoder: `E2 82 41`, read per maximal subpart as Unicode §3.9 has it, is one U+FFFD and `A`, and
+read byte by byte two and `A`. -/
+
+/-- U+FFFD's UTF-8. -/
+def fffd : Bytes := [0xEF, 0xBF, 0xBD]
+
+/-- How many U+FFFD the bytes hold, as characters. -/
+def fffds : Bytes → Nat
+  | 0xEF :: 0xBF :: 0xBD :: rest => fffds rest + 1
+  | _ :: rest => fffds rest
+  | [] => 0
+
+/-- How many U+FFFD the terminal draws on its first row. -/
+def drawnFffds (v : Vt) : Nat := ((v.getRow 0).toList.filter (·.base == '\uFFFD')).length
+
+/-- At every split, the bytes are shown as the U+FFFD the terminal draws and as UTF-8 every
+decoder reads alike, and the terminal draws as many as clients are shown. -/
+def fffdsAtSplit (v : Vt) (seq : Bytes) (i : Nat) : Nat × Nat × Bool :=
+  let a := feed v .ground (seq.take i)
+  let b := feed a.vt a.scan (seq.drop i)
+  let shown := a.visible ++ b.visible
+  (fffds shown, drawnFffds b.vt, (String.fromUTF8? ⟨shown.toArray⟩).isSome)
+
+def fffdsAllSplits (v : Vt) (seq : Bytes) (n : Nat) : Bool :=
+  (List.range (seq.length + 1)).all fun i => fffdsAtSplit v seq i == (n, n, true)
+
+example :
+    seenAllSplits profileVt [0x61, 0x80, 0x62] ([0x61] ++ fffd ++ [0x62], [], .ground) = true ∧
+      seenAllSplits profileVt [0xFF] (fffd, [], .ground) = true ∧
+      seenAllSplits profileVt [0xC0, 0x41] (fffd ++ [0x41], [], .ground) = true := by
+  native_decide
+
+example :
+    seenAllSplits (Vt.init 8 1) [0xE2, 0x82, 0x41] (fffd ++ [0x41], [], .ground) = true ∧
+      fffdsAllSplits (Vt.init 8 1) [0xE2, 0x82, 0x41] 1 = true := by
+  native_decide
+
+/-- `F0 80 80` is three, as the terminal reads them: `F0` takes no `80`. A whole character passes as
+written. -/
+example :
+    fffdsAllSplits (Vt.init 8 1) [0xF0, 0x80, 0x80] 3 = true ∧
+      passthroughAllSplits profileVt [0xE2, 0x82, 0xAC] = true := by
+  native_decide
 
 /-! ### XTGETTCAP echo cannot inject a command
 
@@ -200,10 +456,6 @@ def heardAtSplit (v : Vt) (seq : Bytes) (i : Nat) : Bool × Option Bytes :=
 /-- Whether every split of the chunk hears `expected`. -/
 def heardAllSplits (v : Vt) (seq : Bytes) (expected : Bool × Option Bytes) : Bool :=
   (List.range (seq.length + 1)).all fun i => heardAtSplit v seq i == expected
-
-/-- `ESC ] payload` and its terminator, ST when `st`, else BEL. -/
-def osc (payload : String) (st : Bool) : Bytes :=
-  [ESC, 0x5D] ++ payload.toUTF8.toList ++ (if st then [ESC, STFinal] else [BEL])
 
 example : heardAllSplits profileVt [0x61, BEL, 0x62] (true, none) = true := by native_decide
 
@@ -520,18 +772,8 @@ followed by a byte from 20 to 7E but `\` abandons the string, which clients see 
 the escape sequence that byte begins, and a C0 control after it executes; a byte from A0 to FE
 inside a sequence is folded to the byte 0x80 below it, and a C1 byte is ignored before a byte from
 21 to 7F and otherwise drops the sequence; a BEL inside a passed DCS, PM or APC string reaches
-clients once the string ends, and one inside SOS, which is data, reaches none. -/
-
-/-- What clients see of the chunk split at `i`, what the child is answered, and the scanner
-after it. -/
-def seenAtSplit (v : Vt) (seq : Bytes) (i : Nat) : Bytes × Bytes × Scan :=
-  let a := feed v .ground (seq.take i)
-  let b := feed a.vt a.scan (seq.drop i)
-  (a.visible ++ b.visible, a.replies ++ b.replies, b.scan)
-
-/-- Whether every split of the chunk shows, answers and leaves what `expected` says. -/
-def seenAllSplits (v : Vt) (seq : Bytes) (expected : Bytes × Bytes × Scan) : Bool :=
-  (List.range (seq.length + 1)).all fun i => seenAtSplit v seq i == expected
+clients once the string ends, one inside a withheld string reaches them at once, and one inside
+SOS, which is data, reaches none. -/
 
 /-- `ESC [ 6 CAN` is no CPR: clients see it cancelled. -/
 example :
@@ -542,10 +784,6 @@ example :
 /-- SUB reaches clients as CAN and `␦`, in ground and in a held notification, which asks
 nothing. -/
 example :
-    seenAllSplits profileVt [0x61, 0x1A] ([0x61, 0x18, 0xE2, 0x90, 0xA6], [], .ground) = true := by
-  native_decide
-
-example :
     seenAllSplits profileVt [ESC, 0x5D, 0x39, 0x3B, 0x68, 0x1A]
         ([ESC, 0x5D, 0x39, 0x3B, 0x68, 0x18, 0xE2, 0x90, 0xA6], [], .ground) =
       true := by
@@ -554,11 +792,16 @@ example :
 example : heardAllSplits profileVt [ESC, 0x5D, 0x39, 0x3B, 0x68, 0x1A] (false, none) = true := by
   native_decide
 
-/-- CAN in a passed string, and after an intermediate byte as SUB. -/
+/-- CAN in a passed string, in a withheld one, which clients never entered, and after an
+intermediate byte as SUB. -/
 example :
-    seenAllSplits profileVt [ESC, 0x5F, 0x61, 0x18, 0x62]
-        ([ESC, 0x5F, 0x61, 0x18, 0x62], [], .ground) =
+    seenAllSplits profileVt [ESC, 0x5F, 0x47, 0x61, 0x18, 0x62]
+        ([ESC, 0x5F, 0x47, 0x61, 0x18, 0x62], [], .ground) =
       true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, 0x18, 0x62] ([0x18, 0x62], [], .ground) = true := by
   native_decide
 
 example :
@@ -581,7 +824,7 @@ example :
       true := by
   native_decide
 
-/-- `ESC BEL` ends an OSC as ST does: clients see ST, and a palette query is answered. -/
+/-- `ESC BEL` ends an OSC as ST does: clients see ST, and a colour query is answered. -/
 example :
     seenAllSplits profileVt [ESC, 0x5D, 0x32, 0x3B, 0x78, ESC, BEL]
         ([ESC, 0x5D, 0x32, 0x3B, 0x78, ESC, STFinal], [], .ground) =
@@ -590,22 +833,27 @@ example :
 
 example :
     seenAllSplits profileVt [ESC, 0x5D, 0x31, 0x30, 0x3B, 0x3F, ESC, BEL]
-        ([], paletteReply 0x30 0x66, .ground) =
+        ([], Stream.oscReply [0x31, 0x30, 0x3B, 0x3F], .ground) =
       true := by
   native_decide
 
 /-- A passed string's ESC followed by a C0 control: clients see the string cancelled, then the
-control, and the ESC still held, which `\` releases. -/
+control, and the `\` that ends the string for the terminal reaches none; in a withheld string they
+see the control only. -/
 example :
-    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x0D, STFinal]
-        ([ESC, 0x5F, 0x61, 0x18, 0x0D, ESC, STFinal], [], .ground) =
+    seenAllSplits profileVt [ESC, 0x5F, 0x47, 0x61, ESC, 0x0D, STFinal]
+        ([ESC, 0x5F, 0x47, 0x61, 0x18, 0x0D], [], .ground) =
       true := by
   native_decide
 
-/-- A passed string abandoned by `ESC [`: the CPR after it is answered. -/
 example :
-    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x5B, 0x36, 0x6E]
-        ([ESC, 0x5F, 0x61, 0x18], cprReply profileVt false, .ground) =
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x0D, STFinal] ([0x0D], [], .ground) = true := by
+  native_decide
+
+/-- A string abandoned by `ESC [`: the CPR after it is answered. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x47, 0x61, ESC, 0x5B, 0x36, 0x6E]
+        ([ESC, 0x5F, 0x47, 0x61, 0x18], csiAnswer profileVt [ESC, 0x5B, 0x36, 0x6E], .ground) =
       true := by
   native_decide
 
@@ -613,14 +861,15 @@ example :
 it reports the column the carriage return left. -/
 example :
     seenAllSplits profileVt [ESC, 0x0D, 0x5B, 0x36, 0x6E]
-        ([0x0D], cprReply (profileVt.feed [0x0D]) false, .ground) =
+        ([0x0D], csiAnswer (profileVt.feed [0x0D]) [ESC, 0x5B, 0x36, 0x6E], .ground) =
       true := by
   native_decide
 
 /-- Bytes from A0 to FE inside a sequence are folded: `ESC [ B6 EE` is a CPR, and clients see
 `ESC B7` as `ESC 7` and `ESC ( B0` as `ESC ( 0`. -/
 example :
-    seenAllSplits profileVt [ESC, 0x5B, 0xB6, 0xEE] ([], cprReply profileVt false, .ground) =
+    seenAllSplits profileVt [ESC, 0x5B, 0xB6, 0xEE]
+        ([], csiAnswer profileVt [ESC, 0x5B, 0x36, 0x6E], .ground) =
       true := by
   native_decide
 
@@ -632,7 +881,8 @@ example : seenAllSplits profileVt [ESC, 0x28, 0xB0] ([ESC, 0x28, 0x30], [], .gro
 /-- A C1 byte before a byte from 21 to 7F is ignored; before any other it drops the sequence,
 which clients see cancelled, as they do one FF drops. -/
 example :
-    seenAllSplits profileVt [ESC, 0x5B, 0x36, 0x9B, 0x6E] ([], cprReply profileVt false, .ground) =
+    seenAllSplits profileVt [ESC, 0x5B, 0x36, 0x9B, 0x6E]
+        ([], csiAnswer profileVt [ESC, 0x5B, 0x36, 0x6E], .ground) =
       true := by
   native_decide
 
@@ -654,29 +904,32 @@ example :
   native_decide
 
 example :
-    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x85, STFinal]
-        ([ESC, 0x5F, 0x61, ESC, STFinal], [], .ground) =
+    seenAllSplits profileVt [ESC, 0x5F, 0x47, 0x61, ESC, 0x85, STFinal]
+        ([ESC, 0x5F, 0x47, 0x61, ESC, STFinal], [], .ground) =
       true := by
   native_decide
 
 /-- A BEL inside a passed APC reaches clients once the string ends, after its ESC too; one
-inside SOS reaches none; one inside a held DCS reaches them at once. -/
+inside a withheld APC reaches them at once; one inside SOS reaches none; one inside a held DCS
+reaches them at once. -/
 example :
-    seenAllSplits profileVt [ESC, 0x5F, 0x61, BEL, 0x62, ESC, STFinal]
-        ([ESC, 0x5F, 0x61, 0x62, ESC, STFinal, BEL], [], .ground) =
+    seenAllSplits profileVt [ESC, 0x5F, 0x47, 0x61, BEL, 0x62, ESC, STFinal]
+        ([ESC, 0x5F, 0x47, 0x61, 0x62, ESC, STFinal, BEL], [], .ground) =
       true := by
   native_decide
 
 example :
-    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, BEL, STFinal]
-        ([ESC, 0x5F, 0x61, ESC, STFinal, BEL], [], .ground) =
+    seenAllSplits profileVt [ESC, 0x5F, 0x47, 0x61, ESC, BEL, STFinal]
+        ([ESC, 0x5F, 0x47, 0x61, ESC, STFinal, BEL], [], .ground) =
       true := by
   native_decide
 
 example :
-    seenAllSplits profileVt [ESC, 0x58, 0x61, BEL, 0x62, ESC, STFinal]
-        ([ESC, 0x58, 0x61, 0x62, ESC, STFinal], [], .ground) =
-      true := by
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, BEL, 0x62, ESC, STFinal] ([BEL], [], .ground) = true ∧
+      seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, BEL, STFinal] ([BEL], [], .ground) = true := by
+  native_decide
+
+example : withheldAllSplits profileVt [ESC, 0x58, 0x61, BEL, 0x62, ESC, STFinal] = true := by
   native_decide
 
 example :

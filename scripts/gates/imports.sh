@@ -171,9 +171,10 @@ done
 # intermediate VT or renderer lemma must not pull session policy into the target.
 module_imports packages/terminal/Terminal/Proofs/Vt.lean 'packages/terminal/Terminal/Proofs/Vt/*' packages/terminal/Terminal/Proofs/Mediation.lean packages/terminal/Terminal/Proofs/Title.lean \
   packages/terminal/Terminal/Proofs/Replay.lean packages/terminal/Terminal/Proofs/Render.lean 'packages/terminal/Terminal/Proofs/Render/*' \
+  packages/terminal/Terminal/Proofs/Conform/Parse.lean \
 | awk -F: "$IMPORT_AWK"'
   { mod = import_mod($3)
-    if (mod !~ /^(Terminal[.](CoreCode[.](Vt|Render|Mediation|Title|Replay)|CoreSpec)|Terminal[.]Proofs[.]((Vt|Render)([.][[:alnum:]_]+)*|Mediation|Title|Replay)|Init[.]Data[.]String[.]Legacy)$/) {
+    if (mod !~ /^(Terminal[.](CoreCode[.](Vt|Render|Mediation|Title|Replay)|CoreSpec([.]Classes)?)|Terminal[.]Proofs[.]((Vt|Render)([.][[:alnum:]_]+)*|Mediation|Title|Replay|Conform[.]Parse)|Init[.]Data[.]String[.]Legacy)$/) {
       print "  " $0; bad = 1
     }
   }

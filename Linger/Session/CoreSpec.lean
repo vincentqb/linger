@@ -1463,6 +1463,17 @@ def Origin.holds {V : Type} (p : V → Prop) : Origin V → Prop
   | .boot vt _ _ => p vt
   | .handed _ => True
 
+/-- Whether an origin starts the scanner of the program's output in step with the terminal,
+given how a handoff loads, whether a terminal's parser holds no partial sequence (`quiet`), and a
+state's terminal and scanner: a boot's terminal is quiet, and a handoff's bytes load, when they
+load, a quiet terminal with its scanner outside any sequence, as a daemon of this version saves
+one. -/
+@[expose]
+def Origin.InStep {V S W : Type} (load : List UInt8 → Option (S × W)) (quiet : V → Bool)
+    (terminal : S → V) (scanner : S → Terminal.Mediation.Scan) : Origin V → Prop
+  | .boot vt _ _ => quiet vt = true
+  | .handed bytes => ∀ r, load bytes = some r → quiet (terminal r.1) = true ∧ scanner r.1 = .ground
+
 /-- The effects a daemon asks for over the events `rest` after a trace `pre` from an origin,
 given how it boots, how it loads a handoff and its transition, in order: none from a handoff it
 refuses. -/

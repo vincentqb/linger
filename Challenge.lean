@@ -4330,6 +4330,15 @@ theorem upgrade_continues_rejects_resumed :
   sorry
 
 @[kills upgrade_continues]
+theorem upgrade_continues_rejects_never_saves :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet (Session.Machine.neverSaves Session.impl) Session.process App.client
+            exec := by
+  sorry
+
+@[kills upgrade_continues]
 theorem upgrade_continues_rejects_unconnected :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →

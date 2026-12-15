@@ -130,6 +130,21 @@ example :
                .record (.ended (.exited 0)), .dropCheckpoint, .exit]) = true := by
   native_decide
 
+/-- A program that ends within a UTF-8 character leaves it as the terminal's decoder does: no byte
+comes to cut it short, so the terminal draws nothing of it, and no client is shown anything of it,
+neither its bytes nor a U+FFFD, so that each client draws what the terminal draws. -/
+example :
+    (let s : State := { s0 with clients := [{ id := 7, attached := true }] }
+     let fed := step s (.ptyOut [0x61, 0xE2, 0x82])
+      let r := step fed.1 (.childExited (.exited 0))
+      fed.1.scan == .lead [0x82, 0xE2] && fed.1.vt.u8need == 1 && r.1.scan == .ground &&
+        Render.screenText r.1.vt == Render.screenText (step s (.ptyOut [0x61])).1.vt &&
+        r.2 ==
+          [.stopProgram, .finalScreen, .send 7 (.ended (.exited 0)), .send 7 (.exited 0), .close 7,
+            .record (.ended (.exited 0)), .dropCheckpoint, .exit]) =
+      true := by
+  native_decide
+
 /-- A watcher is told the same ending, and sees it as a typist does. A connection that only
 waits hears it but sees nothing, so the session is kept. -/
 example :

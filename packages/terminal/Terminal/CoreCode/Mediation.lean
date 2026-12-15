@@ -1,26 +1,33 @@
 module
 
 public import Terminal.CoreCode.Vt
+public import Terminal.CoreSpec.Classes
 import Terminal.CoreCode.Render
 -- `Vt`'s fields are `private` (the seal). Mediation
--- is a toolkit module and reads cursor/mode state to answer owned queries,
--- so it is a friend by construction, not an escape hatch.
+-- is a toolkit module and reads cursor, decoder and mode state to answer owned queries and to
+-- tell a byte that begins no character, so it is a friend by construction, not an escape hatch.
 import all Terminal.CoreCode.Vt
 
 public section
 
 /-! # Terminal.Mediation — terminal mediation
 
-`Vt` remains the screen model. This module adds the other half of owning a
-PTY: recognizing the small documented query profile, replying to the child,
-and withholding only those owned requests from presentation clients.
-Everything else is emitted byte-for-byte. Beside the scanner, it hears what
-the output tells of its program: a bell or a notification, and a shell's
-marks. Title updates are `Terminal.Title`.
+`Vt` is the screen model. This module adds the other half of owning a PTY: it answers the
+requests the terminal owns (`Stream.Token.owned`) and withholds them from presentation clients,
+and it shows clients every other token as its verdict has it (`Stream.Token.verdict`): as
+written, as what the terminal reads it as, or not at all, so that each client draws what the
+terminal draws. Beside the scanner, it hears what the output tells of its program: a bell or a
+notification, and a shell's marks. Title updates are `Terminal.Title`.
 
-Potential CSI/OSC/DCS requests are bounded. Once a sequence is known to be
-unowned, passthrough states emit each subsequent byte immediately, so kitty
-APC and sixel DCS payloads take constant scanner memory and linear time.
+The scanner holds a sequence until it can tell what it is, within bounds: an escape sequence
+until its final byte, a control sequence within `csiCap` bytes, an OSC within `oscCap`, a DCS's
+head within `csiCap` and an XTGETTCAP or DECRQSS request within `dcsCap`, an APC until its first
+byte, and a UTF-8 character until its last byte, released whole, or as the U+FFFD the terminal
+draws when a byte cuts it short, so that every client draws as many as the terminal, whatever its
+own decoder would draw for the bytes. A string
+clients are shown, an image or an OSC longer than `oscCap` that streams, then passes byte by
+byte, and one they are not shown passes nothing, so kitty APC and sixel DCS payloads take
+constant scanner memory and linear time.
 -/
 
 namespace Terminal.Mediation
@@ -33,175 +40,48 @@ abbrev BEL : UInt8 := 0x07
 /-- The final byte of the string terminator `ESC \`. -/
 abbrev STFinal : UInt8 := 0x5C
 
-/-! ## Exact profile replies -/
-
 /-- Primary device attributes reply: a VT100 with advanced video. -/
 def da1Reply : Bytes := [ESC, 0x5B, 0x3F, 0x31, 0x3B, 0x32, 0x63]
-
-/-- Secondary device attributes reply: `CSI > 0 ; 0 ; 0 c`. -/
-def da2Reply : Bytes := [ESC, 0x5B, 0x3E, 0x30, 0x3B, 0x30, 0x3B, 0x30, 0x63]
-
-/-- Device status reply: the terminal is OK (`CSI 0 n`, or `CSI ? 0 n` when private). -/
-private def statusReply (private_ : Bool) : Bytes :=
-  [ESC, 0x5B] ++ (if private_ then [0x3F] else []) ++ [0x30, 0x6E]
-
-/-- The 1-based row a cursor position report gives, relative to the region under DECOM. Origin
-mode and the region's top are read through the terminal's public surface. -/
-private def cprRow (v : Vt) : Nat :=
-  if v.getModes.origin then if v.cursor.y < (stick v).top then 1 else v.cursor.y - (stick v).top + 1
-  else v.cursor.y + 1
-
-/-- Cursor position report `CSI row ; column R`, with `?` when private. -/
-private def cprReply (v : Vt) (private_ : Bool) : Bytes :=
-  [ESC, 0x5B] ++ (if private_ then [0x3F] else []) ++ digits (cprRow v) ++ [0x3B] ++
-    digits (v.cursor.x + 1) ++
-    [0x52]
 
 /-- The version `linger --version`, `TERM_PROGRAM_VERSION` and XTVERSION report. -/
 def versionNumber : String := "0.1.0"
 
-/-- XTVERSION reply: `DCS > | linger 0.1.0 ST`; `Terminal.Tests.Mediation` ties these
-bytes to
-`versionNumber`. -/
-def versionReply : Bytes :=
-  [ESC, 0x50, 0x3E, 0x7C, 0x6C, 0x69, 0x6E, 0x67, 0x65, 0x72, 0x20, 0x30, 0x2E, 0x31, 0x2E, 0x30,
-    ESC, STFinal]
+/-- What a reply reads of the terminal `v` once the request it answers has been fed: its cursor,
+origin mode, the scroll region's top and its size (`Stream.seenOf`). -/
+def seen (v : Vt) : Stream.Seen :=
+  Stream.seenOf Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes stick v
 
-/-- Text-area size reply for `CSI 18 t`: `CSI 8 ; rows ; cols t`. -/
-private def textAreaReply (v : Vt) : Bytes :=
-  [ESC, 0x5B, 0x38, 0x3B] ++ digits v.rows ++ [0x3B] ++ digits v.cols ++ [0x74]
+/-! ## What clients are shown -/
 
-/-- Fixed virtual palette reply for OSC 10/11/12. `selector` is the final
-ASCII digit and `hex` is `f` for white or `0` for black. -/
-private def paletteReply (selector hex : UInt8) : Bytes :=
-  [ESC, 0x5D, 0x31, selector, 0x3B, 0x72, 0x67, 0x62, 0x3A] ++ List.replicate 4 hex ++ [0x2F] ++
-    List.replicate 4 hex ++
-    [0x2F] ++
-    List.replicate 4 hex ++
-    [ESC, STFinal]
+/-- What clients are shown of a whole token the scanner has read, `bytes` as the terminal reads
+them, every byte after ESC folded (`fold`), by its verdict `verdict`: the bytes when the verdict
+shows the token as written (`Stream.Verdict.written`), the verdict's own bytes when it rewrites
+the token, and nothing when it withholds it, when the terminal owns it or when it is REP, which
+`repRelease` shows. A token withheld reaches no client but for the controls within it that the
+terminal executes, which the scanner releases as it meets them (`ctlShown`), and the BELs that
+ring the terminal within a string, which it releases at once, or, when clients are inside the
+string, once the string ends (`Scan.owed`). -/
+def release (verdict : Stream.Verdict) (bytes : Bytes) : Bytes :=
+  match verdict with
+  | .rewrites bs => bs
+  | verdict => if verdict.written then bytes else []
 
-/-- The legal XTGETTCAP payload alphabet: hex digits and the `;` that
-separates capability names. Everything a well-formed request carries. -/
-private def capByte (b : UInt8) : Bool :=
-  (0x30 ≤ b && b ≤ 0x39) || (0x41 ≤ b && b ≤ 0x46) || (0x61 ≤ b && b ≤ 0x66) || b == 0x3B
+/-- What clients are shown of a C0 control or DEL `b` where the terminal executes or ignores it:
+what its verdict shows of it (`Stream.controlVerdict`), so that a control the terminal ignores,
+ENQ and DEL among them, reaches no client. -/
+def ctlShown (b : UInt8) : Bytes := release (Stream.controlVerdict b) [b]
 
-/-- XTGETTCAP is answered negatively for every capability, echoing the
-requested name so the child knows *which* is unsupported. The echo is
-**filtered to the legal alphabet**, because the reply is written into the
-child's own input (`Session.step .ptyOut → .writePty`), and a request is
-child-controlled output — a `cat` of a hostile file, an ssh stream, a log
-tail. A raw payload could carry a CR and a shell command; on a cooked-mode
-tty the CR commits a line, so echoing it verbatim would let untrusted output
-run a command (terminal-reply injection). A conforming request is hex, so the
-filter is the identity on it; a malformed one loses exactly the bytes that
-could terminate a line. `feed_replies_noNl` states the guarantee this
-buys: no reply linger ever writes to the child contains a line terminator. -/
-def xtgetcapReply (payload : Bytes) : Bytes :=
-  [ESC, 0x50, 0x30, 0x2B, 0x72] ++ payload.filter capByte ++ [ESC, STFinal]
-
-/-- DECRQSS reply: every setting request is answered as invalid. -/
-def decrqssReply : Bytes := [ESC, 0x50, 0x30, 0x24, 0x72, ESC, STFinal]
-
-/-- A complete request's classification: passed through, or owned with its reply. -/
-inductive Decision where
-  /-- Outside the profile: clients receive the sequence unchanged. -/
-  | unowned
-  /-- In the profile: the sequence is withheld from clients and `reply` goes to the child. -/
-  | owned (reply : Bytes)
-  deriving Repr, DecidableEq
-
-/-- Exact CSI rows from the normative profile. No prefix or parameter
-normalization is intentional: every unlisted spelling is passthrough. The title reports
-`CSI 20 t` and `CSI 21 t` are owned with no reply: a client's terminal would answer with the
-title it shows, which the program would read as typed. -/
-def classifyCsi (v : Vt) (seq : Bytes) : Decision :=
-  if seq == [ESC, 0x5B, 0x63] || seq == [ESC, 0x5B, 0x30, 0x63] then .owned da1Reply
-  else
-    if seq == [ESC, 0x5B, 0x3E, 0x63] || seq == [ESC, 0x5B, 0x3E, 0x30, 0x63] then .owned da2Reply
-    else
-      if seq == [ESC, 0x5B, 0x35, 0x6E] then .owned (statusReply false)
-      else
-        if seq == [ESC, 0x5B, 0x3F, 0x35, 0x6E] then .owned (statusReply true)
-        else
-          if seq == [ESC, 0x5B, 0x36, 0x6E] then .owned (cprReply v false)
-          else
-            if seq == [ESC, 0x5B, 0x3F, 0x36, 0x6E] then .owned (cprReply v true)
-            else
-              if seq == [ESC, 0x5B, 0x3E, 0x71] || seq == [ESC, 0x5B, 0x3E, 0x30, 0x71] then
-                .owned versionReply
-              else
-                if seq == [ESC, 0x5B, 0x31, 0x38, 0x74] then .owned (textAreaReply v)
-                else
-                  if
-                      seq == [ESC, 0x5B, 0x3F, 0x75] || seq == [ESC, 0x5B, 0x32, 0x30, 0x74] ||
-                        seq == [ESC, 0x5B, 0x32, 0x31, 0x74] then
-                    .owned []
-                  else .unowned
-
-/-- Whether bytes end a request: BEL, or ST. -/
-private def terminated (rest : Bytes) : Bool := rest == [BEL] || rest == [ESC, STFinal]
-
-/-- A selection, any bytes but `;`, then `; ?` and the terminator: what follows `52 ;` in a
-clipboard query. -/
-private def selectionQuery : Bytes → Bool
-  | [] => false
-  | b :: rest =>
-    if b == 0x3B then rest.head? == some 0x3F && terminated rest.tail else selectionQuery rest
-
-/-- Decimal digits, then `; ?` and the terminator. -/
-private def digitsQuery : Bytes → Bool
-  | [] => false
-  | b :: rest =>
-    if b == 0x3B then rest.head? == some 0x3F && terminated rest.tail
-    else 0x30 ≤ b && b ≤ 0x39 && digitsQuery rest
-
-/-- A decimal colour index, then `; ?` and the terminator: what follows `4 ;` or `5 ;` in a
-colour query. -/
-private def indexQuery : Bytes → Bool
-  | [] => false
-  | b :: rest => 0x30 ≤ b && b ≤ 0x39 && digitsQuery rest
-
-/-- The OSC queries no terminal answers to the program, by what follows their `ESC ]`: a
-client's terminal would answer them from what it keeps for its user, and linger's terminal keeps
-none of it. A clipboard query, `52 ; <selection> ; ?`, a palette or special colour query,
-`4 ; <index> ; ?` or `5 ; <index> ; ?`, and a query of a dynamic colour past the three linger
-answers, `13 ; ?` to `19 ; ?`, each ended by BEL or ST: one query per request, as xterm documents
-it. -/
-private def unansweredOsc : Bytes → Bool
-  | 0x35 :: 0x32 :: 0x3B :: rest => selectionQuery rest
-  | 0x34 :: 0x3B :: rest => indexQuery rest
-  | 0x35 :: 0x3B :: rest => indexQuery rest
-  | 0x31 :: d :: 0x3B :: 0x3F :: rest => 0x33 ≤ d && d ≤ 0x39 && terminated rest
-  | _ => false
-
-/-- Whether a complete request is an OSC query no terminal answers (`unansweredOsc`). -/
-private def unanswered : Bytes → Bool
-  | 0x1B :: 0x5D :: rest => unansweredOsc rest
-  | _ => false
-
-/-- Exact fixed-palette OSC rows, and the queries no terminal answers (`unansweredOsc`), owned
-with no reply: a program's query is answered by linger's terminal or by nobody, never by a
-client's, whose answer the program would read as typed input. Both BEL and ST terminate
-requests; replies always use ST. A clipboard write and every other OSC pass through, as does a
-request longer than `oscCap`, which the scanner releases before it ends. -/
-private def classifyOsc (seq : Bytes) : Decision :=
-  if
-      seq == [ESC, 0x5D, 0x31, 0x30, 0x3B, 0x3F, BEL] ||
-        seq == [ESC, 0x5D, 0x31, 0x30, 0x3B, 0x3F, ESC, STFinal] then
-    .owned (paletteReply 0x30 0x66)
-  else
-    if
-        seq == [ESC, 0x5D, 0x31, 0x31, 0x3B, 0x3F, BEL] ||
-          seq == [ESC, 0x5D, 0x31, 0x31, 0x3B, 0x3F, ESC, STFinal] then
-      .owned (paletteReply 0x31 0x30)
-    else
-      if
-          seq == [ESC, 0x5D, 0x31, 0x32, 0x3B, 0x3F, BEL] ||
-            seq == [ESC, 0x5D, 0x31, 0x32, 0x3B, 0x3F, ESC, STFinal] then
-        .owned (paletteReply 0x32 0x66)
-      else if unanswered seq then .owned [] else .unowned
+/-- Whether clients are shown an OSC longer than `oscCap` as it streams, by the payload the scanner
+held of it: a title, OSC 0 or OSC 2, whose text the terminal reads to its own cap, or an OSC whose
+verdict, read from what the scanner held, shows it as written. -/
+def oscStreams (p : Bytes) : Bool :=
+  Stream.oscNumber p == some 0 || Stream.oscNumber p == some 2 || (Stream.oscVerdict p).written
 
 /-! ## Bounded scanner -/
+
+/-- The payload of an OSC the scanner holds, from its reversed buffer: the bytes after `ESC ]`,
+without an ESC that may begin its terminator. -/
+def heldPayload (rev : Bytes) : Bytes := (rev.dropWhile (· == ESC)).reverse.drop 2
 
 /-- One scanner step: the next state, bytes released to clients and replies to the child. -/
 structure ScanStep where
@@ -213,14 +93,6 @@ structure ScanStep where
   replies : Bytes := []
   deriving Repr, DecidableEq
 
-/-- Complete one buffered candidate: owned requests disappear from visible
-output and produce their one prescribed reply stream; unowned candidates are
-released unchanged. -/
-private def complete (decision : Decision) (seq : Bytes) : ScanStep :=
-  match decision with
-  | .unowned => { scan := .ground, visible := seq }
-  | .owned reply => { scan := .ground, replies := reply }
-
 /-- CAN or SUB from `s`: back in ground, clients are shown what the scanner held, then CAN, which
 cancels the sequence a client is in, then, for SUB, `␦` (U+2426) as UTF-8, which the terminal
 draws for it, then the bell a string owed (`Scan.owed`). -/
@@ -228,178 +100,293 @@ private def Scan.cancel (s : Scan) (b : UInt8) : ScanStep :=
   { scan := .ground,
     visible := s.held ++ [0x18] ++ (if b == 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed }
 
-/-- After ESC, the byte after it, folded, neither CAN nor SUB nor from 0x80: a CSI, OSC or DCS
-that may be owned is held; a control or DEL is released at once, the ESC still held, as the
-terminal executes the control with the ESC pending; any other escape is released. -/
+/-- A byte in ground, `idle` when the terminal's decoder holds no character once it has met the
+byte (`Vt.abortUtf8`): ESC and a byte that leads a UTF-8 character, `C2` to `F4`, are held;
+printable ASCII is released, and a control or DEL as `ctlShown` gives it; a byte that begins no
+character, `80` to `C1` or from `F5`, for which the terminal draws U+FFFD, is rewritten to
+U+FFFD's UTF-8; and a byte that continues a character the terminal holds and the scanner does not,
+whose lead an older linger released, is released. -/
+private def groundStep (idle : Bool) (b : UInt8) : ScanStep :=
+  if b == ESC then { scan := .esc }
+  else
+    if b < 0x80 then
+      { scan := .ground, visible := if 0x20 ≤ b && b < 0x7F then [b] else ctlShown b }
+    else
+      if 0xC2 ≤ b && b < 0xF5 then { scan := .lead [b] }
+      else
+        if idle then { scan := .ground, visible := [0xEF, 0xBF, 0xBD] }
+        else { scan := .ground, visible := [b] }
+
+/-- After ESC, the byte after it, folded, neither CAN nor SUB nor from 0x80: a control sequence,
+an OSC, a DCS or an APC is held until the scanner can tell what it is; SOS and PM, which no client
+is shown, are withheld to their ST; ESC begins the escape afresh and DEL leaves it pending, neither
+shown; a control is released as `ctlShown` gives it, the ESC still held, as the terminal executes
+it with the ESC pending; an intermediate byte is held with the ESC; DECID (`ESC Z`) is answered as
+DA1; and any other final byte ends an escape sequence clients are shown as `Stream.escVerdict`
+has it. -/
 private def escStep (b : UInt8) : ScanStep :=
   if b == 0x5B then { scan := .csi [0x5B, ESC] }
   else
     if b == 0x5D then { scan := .osc [0x5D, ESC] false }
     else
-      if b == 0x50 then { scan := .dcsIntro }
+      if b == 0x50 then { scan := .dcsHead [0x50, ESC] }
       else
-        if b == 0x58 || b == 0x5E || b == 0x5F then
-          { scan := .strPass (b == 0x58) false false, visible := [ESC, b] }
+        if b == 0x5F then { scan := .apcIntro }
         else
-          if b == ESC then { scan := .esc, visible := [ESC] }
+          if b == 0x58 || b == 0x5E then { scan := .strDrop (b == 0x58) false false false }
           else
-            if b < 0x20 || b == 0x7F then { scan := .esc, visible := [b] }
+            if b == ESC || b == 0x7F then { scan := .esc }
             else
-              if b ≤ 0x2F then { scan := .inter, visible := [ESC, b] }
-              else { scan := .ground, visible := [ESC, b] }
+              if b < 0x20 then { scan := .esc, visible := ctlShown b }
+              else
+                if b ≤ 0x2F then { scan := .escInter b }
+                else
+                  if b == 0x5A then { scan := .ground, replies := da1Reply }
+                  else { scan := .ground, visible := release (Stream.escVerdict b) [ESC, b] }
+
+/-- A control sequence's final byte `f` after the bytes `rev` held, reversed, from `ESC [`, with
+`v` the terminal after it: a request the terminal owns (`Stream.csiOwned`) is answered as
+`Stream.csiReply` answers it and shown to no client, and any other sequence is shown as its verdict
+has it (`Stream.csiVerdict`). -/
+private def csiEnd (v : Vt) (rev : Bytes) (f : UInt8) : ScanStep :=
+  if Stream.csiOwned (rev.reverse.drop 2) f then
+    { scan := .ground, replies := Stream.csiReply versionNumber (seen v) (f :: rev).reverse }
+  else
+    { scan := .ground,
+      visible := release (Stream.csiVerdict (rev.reverse.drop 2) f) (f :: rev).reverse }
+
+/-- An OSC's end, `seq` as the terminal reads it with its payload `p`: a query the terminal owns
+(`Stream.oscQuery`, `Stream.oscAsks`) is answered as `Stream.oscReply` answers it and shown to no
+client, and any other OSC is shown as its verdict has it (`Stream.oscVerdict`). -/
+private def oscEnd (seq p : Bytes) : ScanStep :=
+  if Stream.oscQuery p || Stream.oscAsks p then { scan := .ground, replies := Stream.oscReply p }
+  else { scan := .ground, visible := release (Stream.oscVerdict p) seq }
+
+/-- A DCS's final byte `f` after its head, held reversed in `rev` from `ESC P`: an XTGETTCAP or
+DECRQSS request (`+ q`, `$ q`) is held for its payload, xterm's resource query (`+ Q`), which the
+terminal owns and answers with nothing, is withheld, an image clients are shown as written
+(`Stream.strVerdict`) streams, and any other DCS is withheld. -/
+private def dcsHeadEnd (rev : Bytes) (f : UInt8) : ScanStep :=
+  let head := rev.reverse.drop 2
+  if f == 0x71 && (head == [0x2B] || head == [0x24]) then { scan := .dcs (head.headD 0) [] false }
+  else
+    if f == 0x51 && head == [0x2B] then { scan := .strDrop false false false false }
+    else
+      if (Stream.strVerdict 0x50 (head ++ [f])).written then
+        { scan := .strPass false false, visible := (f :: rev).reverse }
+      else { scan := .strDrop false false false false }
 
 /-- One scanner step for a byte the state reads as it came, or folded within a sequence, neither
-CAN nor SUB, nor from 0x80 within a sequence. A string's ESC is held: `\\` releases it as ST,
-and BEL as ST too after an OSC's; a control after it reaches clients at once, after a CAN when
-clients are in the string, as the terminal executes it with the string pending; and any other
-byte abandons the string, which clients see cancelled before the escape that byte begins. A BEL
-within a held DCS reaches clients at once, one within a passed DCS, PM or APC once the string
-ends, and one within SOS, which is data, none. -/
-private def Scan.stepLow (s : Scan) (v : Vt) (b : UInt8) : ScanStep :=
+CAN nor SUB, nor from 0x80 within a sequence, from `u`, the terminal before it, to `v`, the terminal
+after it. A UTF-8 character's bytes are held until its last, which releases them, but for a C1
+control's, which the terminal ignores; a byte that does not continue it, as the terminal's decoder
+reads it (`Vt.fits`), cuts it short, and clients are shown the U+FFFD the terminal draws for it
+before the byte, read afresh in ground. A control or DEL the terminal executes or ignores where it
+meets it is released as `ctlShown` gives it, the sequence still held. A string's ESC is held: `\`
+ends the string, and BEL
+an OSC's too; a control after it reaches clients at once, after a CAN when clients are inside the
+string, which they then are not; and any other byte abandons the string, which clients see
+cancelled before the escape that byte begins. A sequence withheld to its end, `cancels` when
+clients are inside it, ends for them with a CAN, and a BEL within a string clients are shown is
+owed to them until the string ends. -/
+private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
   match s with
-  | .ground => if b == ESC then { scan := .esc } else { scan := .ground, visible := [b] }
-  | .esc => escStep b
-  | .inter =>
-    if b == ESC then { scan := .esc }
+  | .ground => groundStep (u.u8need == 0 || !u.fits b) b
+  | .lead rev =>
+    if u.u8need == 0 || !u.fits b then
+      let g := groundStep true b
+      { g with visible := [0xEF, 0xBF, 0xBD] ++ g.visible }
     else
-      if 0x30 ≤ b && b ≤ 0x7E then { scan := .ground, visible := [b] }
-      else { scan := .inter, visible := [b] }
-  | .csi rev =>
-    if b == ESC then { scan := .esc, visible := rev.reverse }
-    else
-      if 0x40 ≤ b && b ≤ 0x7E then
-        let seq := (b :: rev).reverse
-        complete (classifyCsi v seq) seq
+      if u.u8need == 1 then
+        { scan := .ground, visible := if u.prints b then (b :: rev).reverse else [] }
       else
-        if rev.length < csiCap then { scan := .csi (b :: rev) }
-        else { scan := .csiPass, visible := (b :: rev).reverse }
-  | .csiPass =>
-    if b == ESC then { scan := .esc }
+        if rev.length < 3 then { scan := .lead (b :: rev) }
+        else { scan := .ground, visible := (b :: rev).reverse }
+  | .esc => escStep b
+  | .escInter first =>
+    if 0x30 ≤ b && b ≤ 0x7E then
+      { scan := .ground, visible := release (Stream.escSeqVerdict [first] b) [ESC, first, b] }
     else
-      if 0x40 ≤ b && b ≤ 0x7E then { scan := .ground, visible := [b] }
-      else { scan := .csiPass, visible := [b] }
+      if 0x20 ≤ b && b ≤ 0x2F then { scan := .escDrop false }
+      else
+        if b == ESC then { scan := .esc }
+        else if b == 0x7F then { scan := s } else { scan := s, visible := ctlShown b }
+  | .escDrop cancels =>
+    if 0x30 ≤ b && b ≤ 0x7E then { scan := .ground, visible := if cancels then [0x18] else [] }
+    else
+      if b == ESC then { scan := .esc, visible := if cancels then [0x18] else [] }
+      else if b < 0x20 then { scan := s, visible := ctlShown b } else { scan := s }
+  | .csi rev =>
+    if 0x40 ≤ b && b ≤ 0x7E then csiEnd v rev b
+    else
+      if b == ESC then { scan := .esc }
+      else
+        if b < 0x20 then { scan := s, visible := ctlShown b }
+        else
+          if b == 0x7F then { scan := s }
+          else
+            if rev.length < csiCap then { scan := .csi (b :: rev) } else { scan := .csiDrop false }
+  | .csiDrop cancels =>
+    if 0x40 ≤ b && b ≤ 0x7E then { scan := .ground, visible := if cancels then [0x18] else [] }
+    else
+      if b == ESC then { scan := .esc, visible := if cancels then [0x18] else [] }
+      else if b < 0x20 then { scan := s, visible := ctlShown b } else { scan := s }
   | .osc rev escSeen =>
     if escSeen then
-      if b == STFinal || b == BEL then
-        let seq := rev.reverse ++ [STFinal]
-        complete (classifyOsc seq) seq
+      if b == STFinal || b == BEL then oscEnd (rev.reverse ++ [STFinal]) (heldPayload rev)
       else
         if b == ESC || b == 0x7F then { scan := s }
         else
-          if b < 0x20 then { scan := s, visible := [b] }
+          if b < 0x20 then { scan := s, visible := ctlShown b }
           else
             let e := escStep b
             { e with visible := rev.reverse.dropLast ++ [0x18] ++ e.visible }
     else
-      if b == BEL then
-        let seq := (b :: rev).reverse
-        complete (classifyOsc seq) seq
+      if b == BEL then oscEnd (b :: rev).reverse (rev.reverse.drop 2)
       else
-        if b == ESC then
-          if rev.length < oscCap then { scan := .osc (b :: rev) true }
-          else { scan := .oscPass true, visible := rev.reverse }
+        if rev.length < oscCap then { scan := .osc (b :: rev) (b == ESC) }
         else
-          if rev.length < oscCap then { scan := .osc (b :: rev) false }
-          else { scan := .oscPass false, visible := (b :: rev).reverse }
+          if oscStreams (rev.reverse.drop 2) then
+            if b == ESC then { scan := .oscPass true, visible := rev.reverse }
+            else { scan := .oscPass false, visible := (b :: rev).reverse }
+          else { scan := .oscDrop (b == ESC) false }
   | .oscPass escSeen =>
     if escSeen then
       if b == STFinal || b == BEL then { scan := .ground, visible := [ESC, STFinal] }
       else
         if b == ESC || b == 0x7F then { scan := s }
         else
-          if b < 0x20 then { scan := s, visible := [0x18, b] }
+          if b < 0x20 then { scan := .oscDrop true false, visible := 0x18 :: ctlShown b }
           else
             let e := escStep b
             { e with visible := 0x18 :: e.visible }
     else
-      if b == BEL then { scan := .ground, visible := [b] }
-      else
-        if b == ESC then { scan := .oscPass true } else { scan := .oscPass false, visible := [b] }
-  | .dcsIntro =>
-    if b == 0x2B || b == 0x24 then { scan := .dcsKind b }
-    else
-      if b == ESC then { scan := .strPass false true false, visible := [ESC, 0x50] }
-      else
-        if b == BEL then { scan := s, visible := [b] }
-        else { scan := .strPass false false false, visible := [ESC, 0x50, b] }
-  | .dcsKind kind =>
-    if b == 0x71 then { scan := .dcs kind [] false }
-    else
-      if b == ESC then { scan := .strPass false true false, visible := [ESC, 0x50, kind] }
-      else
-        if b == BEL then { scan := s, visible := [b] }
-        else { scan := .strPass false false false, visible := [ESC, 0x50, kind, b] }
-  | .dcs kind payloadRev escSeen =>
+      if b == BEL then { scan := .ground, visible := [BEL] }
+      else if b == ESC then { scan := .oscPass true } else { scan := s, visible := [b] }
+  | .oscDrop escSeen cancels =>
     if escSeen then
-      if b == STFinal then
-        let payload := payloadRev.reverse
-        let seq := s.held ++ [b]
-        if kind == 0x2B then complete (.owned (xtgetcapReply payload)) seq
-        else if kind == 0x24 then complete (.owned decrqssReply) seq else complete .unowned seq
+      if b == STFinal || b == BEL then
+        { scan := .ground, visible := if cancels then [0x18] else [] }
       else
         if b == ESC || b == 0x7F then { scan := s }
         else
-          if b < 0x20 then { scan := s, visible := [b] }
+          if b < 0x20 then
+            { scan := .oscDrop true false,
+              visible := (if cancels then [0x18] else []) ++ ctlShown b }
+          else
+            let e := escStep b
+            { e with visible := 0x18 :: e.visible }
+    else
+      if b == BEL then { scan := .ground, visible := if cancels then [0x18] else [] }
+      else if b == ESC then { scan := .oscDrop true cancels } else { scan := s }
+  | .dcsHead rev =>
+    if 0x40 ≤ b && b ≤ 0x7E then dcsHeadEnd rev b
+    else
+      if 0x20 ≤ b && b ≤ 0x3F then
+        if rev.length < csiCap then { scan := .dcsHead (b :: rev) }
+        else { scan := .strDrop false false false false }
+      else
+        if b == ESC then { scan := .strDrop false true false false }
+        else
+          if b == BEL then { scan := s, visible := [BEL] }
+          else { scan := .strDrop false false false false }
+  | .dcs kind payloadRev escSeen =>
+    if escSeen then
+      if b == STFinal then { scan := .ground, replies := Stream.dcsReply kind payloadRev.reverse }
+      else
+        if b == ESC || b == 0x7F then { scan := s }
+        else
+          if b < 0x20 then { scan := s, visible := ctlShown b }
           else
             let e := escStep b
             { e with visible := (Scan.dcs kind payloadRev false).held ++ [0x18] ++ e.visible }
     else
       if b == ESC then
         if payloadRev.length + 5 ≤ dcsCap then { scan := .dcs kind payloadRev true }
-        else { scan := .strPass false true false, visible := s.held }
+        else { scan := .strDrop false true false false }
       else
-        if b == BEL then { scan := s, visible := [b] }
+        if b == BEL then { scan := s, visible := [BEL] }
         else
           if payloadRev.length + 5 ≤ dcsCap then { scan := .dcs kind (b :: payloadRev) false }
-          else { scan := .strPass false false false, visible := s.held ++ [b] }
-  | .strPass sos escSeen rang =>
+          else { scan := .strDrop false false false false }
+  | .apcIntro =>
+    if b == 0x47 then { scan := .strPass false false, visible := [ESC, 0x5F, 0x47] }
+    else
+      if b == ESC then { scan := .strDrop false true false false }
+      else
+        if b == BEL then { scan := .strDrop false false false false, visible := [BEL] }
+        else { scan := .strDrop false false false false }
+  | .strPass escSeen rang =>
     if escSeen then
       if b == STFinal then { scan := .ground, visible := [ESC, STFinal] ++ s.owed }
       else
-        if b == BEL then { scan := .strPass sos true true }
+        if b == BEL then { scan := .strPass true true }
         else
           if b == ESC || b == 0x7F then { scan := s }
           else
-            if b < 0x20 then { scan := .strPass sos true false, visible := [0x18] ++ s.owed ++ [b] }
+            if b < 0x20 then
+              { scan := .strDrop false true false false, visible := [0x18] ++ s.owed ++ ctlShown b }
             else
               let e := escStep b
               { e with visible := [0x18] ++ s.owed ++ e.visible }
     else
-      if b == ESC then { scan := .strPass sos true rang }
+      if b == ESC then { scan := .strPass true rang }
+      else if b == BEL then { scan := .strPass false true } else { scan := s, visible := [b] }
+  | .strDrop sos escSeen cancels rang =>
+    if escSeen then
+      if b == STFinal then
+        { scan := .ground, visible := (if cancels then [0x18] else []) ++ s.owed }
       else
-        if b == BEL then { scan := .strPass sos false (rang || !sos) }
-        else { scan := s, visible := [b] }
+        if b == BEL then
+          if cancels then { scan := .strDrop sos true true true }
+          else { scan := s, visible := [BEL] }
+        else
+          if b == ESC || b == 0x7F then { scan := s }
+          else
+            if b < 0x20 then
+              { scan := .strDrop sos true false false,
+                visible := (if cancels then [0x18] else []) ++ s.owed ++ ctlShown b }
+            else
+              let e := escStep b
+              { e with visible := [0x18] ++ s.owed ++ e.visible }
+    else
+      if b == ESC then { scan := .strDrop sos true cancels rang }
+      else
+        if b == BEL && !sos then
+          if cancels then { scan := .strDrop sos false true true }
+          else { scan := s, visible := [BEL] }
+        else { scan := s }
   | .c1 inner => { scan := inner }
 
 /-- Whether the terminal folds the bytes from 0x80 that `s` meets (`fold`): after an ESC, alone,
 with intermediate bytes or within a string, and within a control sequence. -/
 private def Scan.folds : Scan → Bool
-  | .esc | .inter | .csi _ | .csiPass => true
-  | .osc _ escSeen | .oscPass escSeen | .dcs _ _ escSeen | .strPass _ escSeen _ => escSeen
+  | .esc | .escInter _ | .escDrop _ | .csi _ | .csiDrop _ => true
+  | .osc _ escSeen | .oscPass escSeen | .oscDrop escSeen _ | .dcs _ _ escSeen | .strPass escSeen _ |
+    .strDrop _ escSeen _ _ => escSeen
   | _ => false
 
-/-- One scanner step. `v` is the VT state after this byte, so a CPR samples the cursor at the
-query's exact stream position. CAN and SUB cancel (`Scan.cancel`). Within a sequence a byte from
-A0 to FE is read folded (`fold`) and released so, a C1 byte is held for the byte after it, and FF
-drops the sequence, which clients see cancelled, as the terminal reads them; a held C1 byte
-before a byte from 21 to 7F reaches no client, and before any other drops the sequence, which
-clients see cancelled, the byte then read in ground. -/
-private def Scan.step (s : Scan) (v : Vt) (b : UInt8) : ScanStep :=
+/-- One scanner step from `u`, the terminal before byte `b`, to `v`, the terminal after it. CAN
+and SUB cancel (`Scan.cancel`). Within a sequence a byte from A0 to FE is read folded (`fold`), a
+C1 byte is held for the byte after it, and FF drops the sequence, which clients see cancelled, as
+the terminal reads them; a held C1 byte before a byte from 21 to 7F reaches no client, and before
+any other drops the sequence, which clients see cancelled, the byte then read in ground. -/
+private def Scan.step (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
   if b == 0x18 || b == 0x1A then s.cancel b
   else
     match s with
     | .c1 inner =>
-      if 0x21 ≤ b && b ≤ 0x7F then inner.stepLow v b
+      if 0x21 ≤ b && b ≤ 0x7F then inner.stepLow u v b
       else
-        let g := Scan.ground.stepLow v b
+        let g := groundStep true b
         { g with visible := inner.held ++ [0x18] ++ inner.owed ++ g.visible }
     | s =>
       if s.folds then
         if 0x80 ≤ fold b then
           if b < 0xA0 then { scan := .c1 s }
           else { scan := .ground, visible := s.held ++ [0x18] ++ s.owed }
-        else s.stepLow v (fold b)
-      else s.stepLow v b
+        else s.stepLow u v (fold b)
+      else s.stepLow u v b
 
 /-- The state a held C1 byte leaves for `b`: the sequence it was in before a byte from 21 to 7F,
 else ground; any other state as it is. -/
@@ -427,25 +414,31 @@ def repRelease (u : Vt) (b : UInt8) : Option Bytes :=
   | _ => none
 
 /-- One scanner step from `u`, the terminal before byte `b`, to `v`, the terminal after it: a REP
-the terminal acts on is released as `repRelease` writes it, after the controls it held, which the
-terminal executed, and any other byte as `Scan.step` releases it. -/
+the terminal acts on within a control sequence the scanner holds is released as `repRelease`
+writes it, and any other byte as `Scan.step` releases it. -/
 private def Scan.advance (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
   match s.resumed b, repRelease u b with
-  | .csi rev, some out =>
-    { scan := .ground, visible := rev.reverse.filter (fun x => x < 0x20 && x != ESC) ++ out }
-  | _, _ => s.step v b
+  | .csi _, some out => { scan := .ground, visible := out }
+  | _, _ => s.step u v b
 
-/-- Flush an incomplete prefix exactly once and reset the scanner. The bytes
-have already reached `Vt`, so callers must only broadcast them. -/
-def finish (s : Scan) : Bytes × Scan := (s.held, .ground)
+/-- What clients are shown of what a scanner holds as the program's output ends: the bytes of a
+sequence it holds (`Scan.held`), and nothing of a UTF-8 character it holds, which the terminal's
+decoder holds too and draws nothing of, since no byte comes to cut it short. -/
+def Scan.atEnd : Scan → Bytes
+  | .lead _ => []
+  | s => s.held
+
+/-- Flush an incomplete prefix exactly once, as `Scan.atEnd` gives it, and reset the scanner. The
+bytes have already reached `Vt`, so callers must only broadcast them. -/
+def finish (s : Scan) : Bytes × Scan := (s.atEnd, .ground)
 
 /-! ## A program that asks for someone
 
 A program asks for its user as a terminal hears it: it rings the bell or posts a desktop
 notification. The bell is BEL as a control: in ground, after ESC or within a control sequence,
-where a terminal executes it, never the BEL that ends an OSC string, nor one within a DCS, SOS, PM
-or APC string. A notification is OSC 9, `ESC ] 9 ; text`, as iTerm2 and Ghostty post it, unless
-its payload is digits followed by `;`, a ConEmu sub-command such as `9;4;…` progress, or OSC 777,
+where a terminal executes it, never the BEL that ends an OSC string, nor one within SOS. A
+notification is OSC 9, `ESC ] 9 ; text`, as iTerm2 and Ghostty post it, unless its payload is
+digits followed by `;`, a ConEmu sub-command such as `9;4;…` progress, or OSC 777,
 `ESC ] 777 ; notify ; title ; body`, ended by BEL or ST. The mediator hears either as it scans the
 byte that completes it (`Scan.hears`), beside the scanner, whose decisions it leaves as they were:
 a notification still reaches every client unchanged, so the outer terminal can show its own. A
@@ -453,9 +446,9 @@ progress report, ConEmu's OSC `9;4` with a state from 0 to 4 (`progressOf`), is 
 as BEL or ST completes it, and reaches every client unchanged too, so a terminal such as Ghostty
 still shows the program's progress.
 
-A notification longer than `oscCap`, which the scanner releases unclassified, is heard as the
-scanner releases it, with the text the scanner held: every buffer input fills has a cap, and this
-one bounds the text kept, never whether a notification is heard. -/
+A notification longer than `oscCap`, which the scanner streams, is heard as the scanner reaches
+its cap, with the text the scanner held: every buffer input fills has a cap, and this one bounds
+the text kept, never whether a notification is heard. -/
 
 /-- What one byte of the program's output tells of it asking for someone. -/
 structure Heard where
@@ -469,25 +462,22 @@ structure Heard where
   progress : Option (Option Progress) := none
   deriving Repr, DecidableEq
 
-/-- The payload of an OSC the scanner holds, from its reversed buffer: the bytes after `ESC ]`,
-without an ESC that may begin its terminator. -/
-def heldPayload (rev : Bytes) : Bytes := (rev.dropWhile (· == ESC)).reverse.drop 2
-
 /-- What an OSC payload tells: a notification asks, with its text, a progress report sets or
 removes the progress, and any other payload tells nothing. -/
 def heardOsc (payload : Bytes) : Heard :=
   { asks := (noticeOf payload).isSome, notice := noticeOf payload, progress := progressOf payload }
 
-/-- What scanning `b` from `s` hears of the program asking for someone: a bell, a BEL outside
-every string, or the notification an OSC posts, as BEL or ST completes it, or, past `oscCap`, as
-the scanner releases it unclassified. -/
+/-- What scanning `b` from `s` hears of the program asking for someone: a bell, a BEL the terminal
+executes, outside every string, within a DCS, PM or APC string and after a string's ESC, or the
+notification an OSC posts, as BEL or ST completes it, or, past `oscCap`, as the scanner reaches
+its cap. -/
 def Scan.hears (s : Scan) (b : UInt8) : Heard :=
   if b == 0x18 || b == 0x1A then {}
   else
     match s with
-    | .ground | .esc | .inter | .csi _ | .csiPass | .dcsIntro | .dcsKind _ | .dcs .. =>
-      { asks := b == BEL }
-    | .strPass sos escSeen _ => { asks := b == BEL && (escSeen || !sos) }
+    | .ground | .lead _ | .esc | .escInter _ | .escDrop _ | .csi _ | .csiDrop _ | .dcsHead _ |
+      .dcs .. | .apcIntro | .strPass .. => { asks := b == BEL }
+    | .strDrop sos escSeen _ _ => { asks := b == BEL && (escSeen || !sos) }
     | .c1 inner => if 0x21 ≤ b && b ≤ 0x7F then inner.hears b else { asks := b == BEL }
     | .osc rev escSeen =>
       if escSeen then if fold b == BEL || fold b == STFinal then heardOsc (heldPayload rev) else {}
@@ -496,7 +486,7 @@ def Scan.hears (s : Scan) (b : UInt8) : Heard :=
         else
           if rev.length < oscCap then {}
           else heardOsc (heldPayload (if b == ESC then rev else b :: rev))
-    | .oscPass _ => {}
+    | .oscPass _ | .oscDrop _ _ => {}
 
 /-! ## A shell's marks
 
@@ -511,15 +501,14 @@ that completes it (`Scan.mark`), beside the scanner, whose decisions it leaves a
 mark still reaches every client unchanged. What a mark says is read as the terminal's spec reads
 it (`markOf`).
 
-A mark longer than `oscCap`, which the scanner releases unclassified, is heard as the scanner
-releases it, from the bytes it held: the cap bounds the command line kept, never whether a mark
-is heard, and a command line it cuts is not whole. A value that stops decoding gives the bytes
-read before it, not whole either, so a command line tells less than the shell said, never
-something else. -/
+A mark longer than `oscCap`, which the scanner streams, is heard as the scanner reaches its cap,
+from the bytes it held: the cap bounds the command line kept, never whether a mark is heard, and a
+command line it cuts is not whole. A value that stops decoding gives the bytes read before it, not
+whole either, so a command line tells less than the shell said, never something else. -/
 
 /-- The mark scanning `b` from `s` completes: the mark an OSC string is, as BEL or ST completes
-it, or, past `oscCap`, as the scanner releases it unclassified, from the bytes it held, which are
-then not the whole payload. -/
+it, or, past `oscCap`, as the scanner reaches its cap, from the bytes it held, which are then not
+the whole payload. -/
 def Scan.mark (s : Scan) (b : UInt8) : Option Mark :=
   if b == 0x18 || b == 0x1A then none
   else

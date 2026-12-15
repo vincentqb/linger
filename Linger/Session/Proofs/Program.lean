@@ -10,6 +10,7 @@ import all Terminal.CoreCode.Vt
 import Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Render.History
 import Terminal.Proofs.Render.Ends
+import all Terminal.Proofs.Lockstep
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
 
@@ -266,6 +267,65 @@ theorem screen_is_output_holds {W : Type} (load : List UInt8 → Option (State �
   cases reach State.boot load step o pre with
   | none => rfl
   | some s => exact congrArg some (step_mediated s ev)
+
+/-- A run of resizes keeps the terminal's parser and decoder, so the scanner stays abreast of it. -/
+theorem abreast_resized {sc : Mediation.Scan} :
+    ∀ (sizes : List (Nat × Nat)) {v : Vt.Vt},
+      Mediation.Abreast sc v →
+        Mediation.Abreast sc (sizes.foldl (fun v size => v.resize size.1 size.2) v)
+  | [], _, h => h
+  | size :: sizes, _, h => abreast_resized sizes (Mediation.Abreast.resize h size.1 size.2)
+
+/-- An event that does not end the session keeps the scanner abreast of the terminal: a chunk of
+output feeds both, and any other event resizes the terminal alone, which keeps its parser. -/
+theorem step_abreast {s : State} {ev : Event} (h : Mediation.Abreast s.scanner s.terminal)
+    (unended : (ev.ends true).isNone = true) :
+    Mediation.Abreast (step s ev).1.scanner (step s ev).1.terminal := by
+  have hm := step_mediated s ev
+  cases ev
+  case ptyOut chunk =>
+    simp only [Mediated.after, Prod.mk.injEq] at hm
+    rw [hm.1, hm.2]
+    exact Mediation.Abreast.feed h chunk
+  case childExited | stopped | signal => simp [Event.ends] at unended
+  all_goals
+    simp only [Mediated.after, Prod.mk.injEq] at hm
+    rw [hm.1, hm.2]
+    exact abreast_resized _ h
+
+/-- A trace no event of which ends the session keeps the scanner abreast of the terminal. -/
+theorem trace_abreast {s : State} (h : Mediation.Abreast s.scanner s.terminal) :
+    ∀ {pre : List Event},
+      Trace.unended pre = true →
+        Mediation.Abreast (trace step s pre).1.scanner (trace step s pre).1.terminal
+  | [], _ => h
+  | ev :: evs, unended => by
+    simp only [Trace.unended, List.all_cons, Bool.and_eq_true] at unended
+    exact trace_abreast (step_abreast h unended.1) unended.2
+
+/-- **The scanner is outside any sequence whenever the terminal is quiet and the session
+unended**, at every state a daemon reaches from an origin that starts its scanner in step with its
+terminal (`Origin.InStep`), however a handoff loads: each event keeps the scanner abreast of the
+terminal's parser (`Mediation.Abreast`), and a scanner abreast of a quiet terminal is at ground. -/
+theorem reach_scanner_ground {W : Type} {load : List UInt8 → Option (State × W)} {o : Origin Vt.Vt}
+    (ins : o.InStep load Vt.Vt.quiet State.terminal State.scanner) {pre : List Event} {s : State}
+    (reached : reach State.boot load step o pre = some s) (unended : Trace.unended pre = true)
+    (quiet : s.terminal.quiet = true) : s.scanner = .ground := by
+  unfold reach at reached
+  obtain ⟨s0, started, rfl⟩ := Option.map_eq_some_iff.mp reached
+  have h0 : Mediation.Abreast s0.scanner s0.terminal := by
+    cases o with
+    | boot vt fields metadata =>
+      simp only [Origin.start, Option.some.injEq] at started
+      subst started
+      exact Mediation.abreast_quiet ins
+    | handed bytes =>
+      simp only [Origin.start, Option.map_eq_some_iff] at started
+      obtain ⟨r, loaded, rfl⟩ := started
+      obtain ⟨q, g⟩ := ins r loaded
+      rw [g]
+      exact Mediation.abreast_quiet q
+  exact Mediation.ground_of_abreast (trace_abreast h0 unended) quiet
 
 /-- A transition that keeps the state at a chunk of output (`mutesScreen`) leaves the screen as
 it was, though a printable byte moves the cursor of a fresh screen. -/

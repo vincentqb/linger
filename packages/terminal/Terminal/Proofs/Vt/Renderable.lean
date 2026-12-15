@@ -1944,7 +1944,9 @@ theorem renderable_eraseChars {v : Vt} (h : Renderable v) (n : Nat) :
 theorem renderable_eraseLine {v : Vt} (h : Renderable v) (m : Nat) :
     Renderable (v.eraseLine m) := by
   unfold Vt.eraseLine
-  split <;> exact renderable_eraseRowSpan h _ _ _
+  split
+  iterate 3 exact renderable_eraseRowSpan h _ _ _
+  exact h
 
 theorem renderable_foldl {β : Type} {f : Vt → β → Vt}
     (hf : ∀ (u : Vt) (b : β), Renderable u → Renderable (f u b)) :
@@ -1959,9 +1961,10 @@ theorem renderable_eraseScreen {v : Vt} (h : Renderable v) (m : Nat) :
       (renderable_eraseLine h _)
   · exact renderable_foldl (fun u i hu => renderable_eraseRowSpan hu _ _ _) _ _
       (renderable_eraseLine h _)
+  · exact renderable_foldl (fun u i hu => renderable_eraseRowSpan hu _ _ _) _ _ h
   · -- ED 3 drops only the scrollback, which `Renderable` does not watch
     exact renderable_congr h rfl rfl rfl rfl
-  · exact renderable_foldl (fun u i hu => renderable_eraseRowSpan hu _ _ _) _ _ h
+  · exact h
 
 theorem renderable_deleteChars {v : Vt} (h : Renderable v) (n : Nat) :
     Renderable (v.deleteChars n) := by

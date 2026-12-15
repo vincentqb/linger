@@ -27,7 +27,9 @@ report detach, child exit, a saved session, daemon refusal, transport loss, or a
 ended it distinctly. SIGTERM, SIGHUP and SIGINT (`Os.Shell.handbackSignals`) end it as a detach
 does, handing the terminal back first, and it reports which of them came.
 
-Detach key: `ctrl-\` (0x1C); set `LINGER_NO_DETACH_KEY` to disable it for writable attach.
+Detach key: `ctrl-\`, as a terminal sends it by default (0x1C), with xterm's `modifyOtherKeys`
+(`CSI 27;5;92~`) or under the kitty keyboard protocol (`CSI 92;5u`, pressed or repeated); set
+`LINGER_NO_DETACH_KEY` to disable it for writable attach.
 -/
 
 namespace Linger.Session.Shell.Client
@@ -238,12 +240,28 @@ def oneShot (name : String) (m : Msg) (sink : ByteArray → IO Unit) (untilDone 
     finally
       close fd
 
-/-- Split stdin bytes at the detach key. Returns (bytes-to-send,
-detach?). Bytes after the key are dropped — we're leaving. -/
+/-- The forms a terminal sends the detach key, Ctrl-\, in: the byte 0x1C, as it sends it by
+default; `CSI 27 ; 5 ; 92 ~`, as xterm sends it with `modifyOtherKeys` at 2; and `CSI 92 ; 5 u`, as
+a terminal sends it under the kitty keyboard protocol, also with the event type of a press, `:1`,
+or a repeat, `:2`, and never with a release's, `:3`, which ends no keystroke. -/
+private def detachKeys : List (List UInt8) :=
+  [[0x1C], "\x1b[27;5;92~".toUTF8.toList, "\x1b[92;5u".toUTF8.toList, "\x1b[92;5:1u".toUTF8.toList,
+    "\x1b[92;5:2u".toUTF8.toList]
+
+/-- Where the first detach key in `l` begins, in any of its forms (`detachKeys`), counting from
+`i`. -/
+private def detachAt : List UInt8 → Nat → Option Nat
+  | [], _ => none
+  | l@(_ :: rest), i => if detachKeys.any (·.isPrefixOf l) then some i else detachAt rest (i + 1)
+
+/-- Split stdin bytes at the detach key, in any of its forms (`detachKeys`). Returns
+(bytes-to-send, detach?). Bytes after the key are dropped — we're leaving. A form split across two
+reads of stdin is not seen, and nothing promises it: a terminal writes a key's sequence in one
+write, and holding a prefix for the next read would delay the keys a person types. -/
 private def splitDetach (bs : ByteArray) (enabled : Bool) : ByteArray × Bool :=
   if !enabled then (bs, false)
   else
-    match bs.toList.findIdx? (· == 0x1C) with
+    match detachAt bs.toList 0 with
     | none => (bs, false)
     | some i => (ByteArray.mk (bs.toList.take i).toArray, true)
 

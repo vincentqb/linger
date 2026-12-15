@@ -25,15 +25,15 @@ travels as raw bytes in `<result>.reply`, written before it.
 
 WHAT IS DERIVED, AND WHAT CANNOT BE:
 
-* the query is `Render.csiPlain 0x63` and the expected reply is what
-  `Mediation.classifyCsi` ITSELF answers for it, not a copied byte literal. The
+* the query is `Render.csiPlain 0x63` and the expected reply is what the mediator
+  ITSELF answers for it (`Mediation.feed`), not a copied byte literal. The
   tie cannot go vacuous: a query that stopped being owned collapses the
   expectation to `[]`, which the probe's non-empty reply then fails;
 * the hostile XTGETTCAP request is built from the mediator's own framing, and its
-  expected answer is `Mediation.xtgetcapReply` over that request's payload — the
-  emitter performing its own filtering. The CR/LF check is deliberately NOT
-  derived: it is about the bytes that actually reached the child, which is exactly
-  the half `feed_replies_noNl` cannot see;
+  expected answer is what the mediator answers that request with (`Stream.dcsReply`
+  over its payload) — the emitter performing its own filtering. The CR/LF check is
+  deliberately NOT derived: it is about the bytes that actually reached the child,
+  which is exactly the half `feed_replies_noNl` cannot see;
 * the queries a client's terminal would answer from what it keeps for its user, the
   clipboard, title and colour queries, are literals, spelled as leanvim and other programs
   send them, beside a clipboard write: with two clients attached, neither receives a query
@@ -49,7 +49,7 @@ namespace Linger.Terminal.Suites.Mediation
 open Verify.Harness
 open Os.Shell
 open Terminal.Render (csiPlain escSeq)
-open Terminal.Mediation (STFinal classifyCsi xtgetcapReply)
+open Terminal.Mediation (STFinal)
 
 /-! ## The queries, and what the mediator itself says they answer -/
 
@@ -66,8 +66,8 @@ run a command, because on a cooked-mode tty the CR commits the line. -/
 def evilPayload : List UInt8 := "54\r;id>x\r".toUTF8.toList
 
 /-- …and the request around it, framed the way the mediator frames its own: DCS,
-the `+q` kind byte pair `Scan.dcsIntro`/`dcsKind` route into the buffered state,
-the payload, ST. -/
+the `+q` that takes the scanner from a DCS's head (`Scan.dcsHead`) to the request it
+holds (`Scan.dcs`), the payload, ST. -/
 def evilQuery : List UInt8 := escSeq 0x50 ++ [0x2B, 0x71] ++ evilPayload ++ escSeq STFinal
 
 /-- The queries a client's terminal would answer from what it keeps for its user, as programs
@@ -82,30 +82,28 @@ def keptQueries : List (List UInt8) :=
 def clipboardWrite : List UInt8 :=
   escSeq 0x5D ++ "52;c;bGluZ2VyLWNsaXA=".toUTF8.toList ++ escSeq STFinal
 
-/-- What the mediator decides to answer for an owned CSI request, read out of
-`classifyCsi` rather than copied from the test that used to spell it. The `Vt` is
-only the cursor sampler for CPR and the geometry for `CSI 18 t`; DA1's row does not
-look at it, so any well-formed one will do. -/
-def csiAnswer (q : List UInt8) : List UInt8 :=
-  match classifyCsi (Terminal.Vt.Vt.init 80 24) q with
-  | .owned reply => reply
-  | .unowned => []
+/-- What the mediator answers the program with for the request `q`, read out of the mediator
+itself (`Mediation.feed`) rather than copied from the test that used to spell it: nothing for a
+request it does not own. The `Vt` is only the cursor sampler for CPR and the geometry for
+`CSI 18 t`; DA1's row does not look at it, so any well-formed one will do. -/
+def mediatorAnswer (q : List UInt8) : List UInt8 :=
+  (Terminal.Mediation.feed (Terminal.Vt.Vt.init 80 24) .ground q).replies
 
-private def da1Expected : List UInt8 := csiAnswer da1Query
+private def da1Expected : List UInt8 := mediatorAnswer da1Query
 
 /-- The status report, `CSI 5 n`, which the probe sends after its query: the mediator answers it
 itself, after whatever it answers the query with, so its reply ends the probe's reading without
 a quiet interval, which load could stretch or cut. -/
 def sentinelQuery : List UInt8 := escSeq 0x5B ++ "5n".toUTF8.toList
 
-/-- What the mediator answers the sentinel with, read out of `classifyCsi` (`csiAnswer`). -/
-def sentinelReply : List UInt8 := csiAnswer sentinelQuery
+/-- What the mediator answers the sentinel with, read out of the mediator (`mediatorAnswer`). -/
+def sentinelReply : List UInt8 := mediatorAnswer sentinelQuery
 
-/-- The XTGETTCAP answer, from the emitter that does the filtering. Every
-capability is answered negatively with the requested name echoed back, filtered to
-the legal alphabet — so this value is `ESC P 0 + r 5 4 ; d ESC \`, and the dropped
-bytes are precisely the CRs. -/
-def evilExpected : List UInt8 := xtgetcapReply evilPayload
+/-- The XTGETTCAP answer, as the mediator answers the request (`mediatorAnswer`), from the
+emitter that does the filtering (`Stream.dcsReply`). Every capability is answered negatively with
+the requested name echoed back, filtered to the legal alphabet — so this value is
+`ESC P 0 + r 5 4 ; d ESC \`, and the dropped bytes are precisely the CRs. -/
+def evilExpected : List UInt8 := mediatorAnswer evilQuery
 
 /-- The first `$PATH` entry holding `name`. Existence rather than `X_OK` — the only
 caller is a "is fish installed at all" gate, and a non-executable file called
@@ -335,7 +333,7 @@ def run : IO UInt32 :=
     expect (!ir.isEmpty && !ir.contains 0x0D && !ir.contains 0x0A)
         "XTGETTCAP reply carries no CR/LF (no command injection)"
     -- non-vacuity: linger did answer the query, and with the exact filtered negative
-    -- reply `xtgetcapReply` prescribes for this payload — a prefix rather than
+    -- reply the mediator gives for this request — a prefix rather than
     -- equality, so a trailing byte from elsewhere in the stream does not decide it.
     expect (ir.take evilExpected.length == evilExpected)
         "XTGETTCAP still answered (filtered negative reply reached the child)"

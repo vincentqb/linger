@@ -17,18 +17,19 @@ from the handoff: the session's whole state and the descriptors and bytes the da
 (`World`), so the session goes on where the old image left it, carried rather than rebuilt. The
 terminal goes through the checkpoint codec, which keeps every field the emulator keeps but its
 partial parser state, so a daemon hands its session over only while its parser is quiet
-(`Vt.quiet`); every other field is written here, and the round trip is exact (`decode_encode`). A
-handoff begins with its format (`Handoff.header`): a binary decodes the formats it lists
-(`Handoff.formats`) and refuses any other (`decode_unknown`). A daemon writes one only through
-`save`, which refuses a session the handoff would lose part of: an ended one, one whose parser is
-partway through a sequence, or one that owes its program input. A state holds no part of a frame:
-each connection's framer holds it in front of the session, and the daemon starts no upgrade while
-one holds any, so the handoff writes each connection's decoder empty. The new image resumes only
-from a session a daemon hands over (`load`): one within the bounds every state keeps, unended, and
-holding its connections as a boot's trace holds them, none partway through a frame. A daemon hands
-its session only to a binary whose probe lists the format it writes and which, asked about the
-handoff written for it, answers that it takes it, its own `load` resuming a session from it
-(`Upgrade.takes`, `Upgrade.proceeds`). -/
+(`Vt.quiet`), and the mediator's scanner goes as ground (`wScan`), so it hands it over only while
+the scanner is outside any sequence too; every other field is written here, and the round trip is
+exact (`decode_encode`). A handoff begins with its format (`Handoff.header`): a binary decodes the
+formats it lists (`Handoff.formats`) and refuses any other (`decode_unknown`). A daemon writes one
+only through `save`, which refuses a session the handoff would lose part of: an ended one, one whose
+parser or scanner is partway through a sequence, or one that owes its program input. A state holds
+no part of a frame: each connection's framer holds it in front of the session, and the daemon starts
+no upgrade while one holds any, so the handoff writes each connection's decoder empty. The new image
+resumes only from a session a daemon hands over (`load`): one within the bounds every state keeps,
+unended, and holding its connections as a boot's trace holds them, none partway through a frame. A
+daemon hands its session only to a binary whose probe lists the format it writes and which, asked
+about the handoff written for it, answers that it takes it, its own `load` resuming a session from
+it (`Upgrade.takes`, `Upgrade.proceeds`). -/
 
 namespace Linger.Session.Handoff
 
@@ -144,49 +145,42 @@ def rClient (v : Nat) : R Peer := fun l => do
   else
     none
 
-/-- The mediator's scanner: its kind, then what it holds. Kind 9, a passed string with only its
-held ESC, is what format 6 wrote; format 7 and later write kind 11, which also says whether the
-string is an SOS and whether it owes a bell. -/
-def wScan : Mediation.Scan → List UInt8
-  | .ground => [0]
-  | .esc => [1]
-  | .csi rev => 2 :: wBytes rev
-  | .csiPass => [3]
-  | .osc rev escSeen => 4 :: (wBytes rev ++ wBool escSeen)
-  | .oscPass escSeen => 5 :: wBool escSeen
-  | .dcsIntro => [6]
-  | .dcsKind kind => [7, kind]
-  | .dcs kind payloadRev escSeen => 8 :: kind :: (wBytes payloadRev ++ wBool escSeen)
-  | .inter => [10]
-  | .strPass sos escSeen rang => 11 :: (wBool sos ++ wBool escSeen ++ wBool rang)
-  | .c1 inner => 12 :: wScan inner
+/-- The mediator's scanner, as kind 0, ground, the one state a daemon hands over (`save`). Older
+lingers wrote kinds 1 to 12, in formats 1 to 8, for a scanner within a sequence, which `rScan`
+reads. -/
+def wScan (_ : Mediation.Scan) : List UInt8 := [0]
 
-/-- Inverse of `wScan`. A passed string of format 6, which told no SOS apart and owed no bell, reads
-as one that is no SOS and owes no bell. -/
+/-- Inverse of `wScan`, which also reads the kinds older lingers wrote for a scanner within a
+sequence, each as the state of this scanner that holds what that one held: an ESC (1), a control
+sequence (2), an OSC (4), a DCS's head (6, 7) and a request (8), held as they were; and a sequence
+or a string an older linger released to clients as it came, a control sequence (3), an OSC (5), an
+escape sequence's intermediate bytes (10) and a DCS, SOS, PM or APC string (9, 11), as one this
+scanner withholds the rest of, owing clients the CAN that ends it (`Mediation.Scan.cancels`). A
+string of format 6 (9) told no SOS apart and owed no bell. -/
 def rScan : R Mediation.Scan := fun l =>
   match l with
   | 0 :: rest => some (.ground, rest)
   | 1 :: rest => some (.esc, rest)
   | 2 :: rest => (rBytes rest).map fun (rev, rest) => (.csi rev, rest)
-  | 3 :: rest => some (.csiPass, rest)
+  | 3 :: rest => some (.csiDrop true, rest)
   | 4 :: rest => do
     let (rev, rest) ← rBytes rest
     let (escSeen, rest) ← rBool rest
     some (.osc rev escSeen, rest)
-  | 5 :: rest => (rBool rest).map fun (escSeen, rest) => (.oscPass escSeen, rest)
-  | 6 :: rest => some (.dcsIntro, rest)
-  | 7 :: kind :: rest => some (.dcsKind kind, rest)
+  | 5 :: rest => (rBool rest).map fun (escSeen, rest) => (.oscDrop escSeen true, rest)
+  | 6 :: rest => some (.dcsHead [0x50, Mediation.ESC], rest)
+  | 7 :: kind :: rest => some (.dcsHead [kind, 0x50, Mediation.ESC], rest)
   | 8 :: kind :: rest => do
     let (payloadRev, rest) ← rBytes rest
     let (escSeen, rest) ← rBool rest
     some (.dcs kind payloadRev escSeen, rest)
-  | 9 :: rest => (rBool rest).map fun (escSeen, rest) => (.strPass false escSeen false, rest)
-  | 10 :: rest => some (.inter, rest)
+  | 9 :: rest => (rBool rest).map fun (escSeen, rest) => (.strDrop false escSeen true false, rest)
+  | 10 :: rest => some (.escDrop true, rest)
   | 11 :: rest => do
     let (sos, rest) ← rBool rest
     let (escSeen, rest) ← rBool rest
     let (rang, rest) ← rBool rest
-    some (.strPass sos escSeen rang, rest)
+    some (.strDrop sos escSeen true rang, rest)
   | 12 :: rest => (rScan rest).map fun (inner, rest) => (.c1 inner, rest)
   | _ => none
 
@@ -391,8 +385,10 @@ def decode (l : List UInt8) : Option (State × World) := do
 /-- Whether the scanner holds no more of a pending sequence than its cap, as every state keeps it
 (`Mediation.Scan.Bounded`, `scanFits_iff`). -/
 def scanFits : Mediation.Scan → Bool
+  | .lead rev => decide (rev.length ≤ 3)
   | .csi rev => decide (rev.length ≤ Mediation.csiCap)
   | .osc rev _ => decide (rev.length ≤ Mediation.oscCap)
+  | .dcsHead rev => decide (rev.length ≤ Mediation.csiCap)
   | .dcs kind payloadRev escSeen =>
     decide
       (([Mediation.ESC, 0x50, kind, 0x71] ++ payloadRev.reverse ++
@@ -432,14 +428,16 @@ def kept (w : World) : List Nat :=
   [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd) ++
     w.programFd.toList
 
-/-- The handoff a daemon writes of its session `s`, with what it kept for it (`w`), when the
-handoff loses nothing: the session unended, its terminal's parser quiet, since the terminal's
-codec forgets a partial sequence (`Vt.quiet`), and no input owed to its program; none when one of
-them fails, and the daemon keeps its image. A state holds no part of a frame: a connection's
-framer holds it, and the daemon starts no upgrade while one holds any. The new image loads it as
-the very state saved (`saveAt_load`), so it goes on as the old one would (`upgrade_continues`). -/
+/-- The handoff a daemon writes of its session `s`, with what it kept for it (`w`), when the handoff
+loses nothing: the session unended, its terminal's parser quiet, since the terminal's codec forgets
+a partial sequence (`Vt.quiet`), its scanner outside any sequence, since the handoff writes it as
+ground (`wScan`), and no input owed to its program; none when one of them fails, and the daemon
+keeps its image. A state holds no part of a frame: a connection's framer holds it, and the daemon
+starts no upgrade while one holds any. The new image loads it as the very state saved
+(`saveAt_load`), so it goes on as the old one would (`upgrade_continues`). -/
 def save (s : State) (w : World) : Option (List UInt8) :=
-  if s.vt.quiet && s.ended.isNone && w.ptyIn.isEmpty then some (encode s w) else none
+  if s.vt.quiet && s.scan == .ground && s.ended.isNone && w.ptyIn.isEmpty then some (encode s w)
+  else none
 
 end Linger.Session.Handoff
 

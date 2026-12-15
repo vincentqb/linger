@@ -441,4 +441,20 @@ def unfolded {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediat
     visible :=
       if bytes.any (fun b => 0xA0 ≤ b && b < 0xFF) then bytes else (feed v s bytes).visible }
 
+/-- A wrong mediator that releases all output as it came, so that a client acts on a sequence
+the terminal ignores, or reads one otherwise than the terminal does. -/
+@[expose]
+def transparent {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with visible := bytes }
+
+/-- A wrong mediator that releases nothing of output that begins with `pre`, so that a client
+misses what a sequence it should be shown sets. -/
+@[expose]
+def withholds {V : Type} (pre : Render.Bytes)
+    (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
+    (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    visible := if bytes.take pre.length = pre then [] else (feed v s bytes).visible }
+
 end Terminal.Stream

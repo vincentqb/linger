@@ -636,16 +636,19 @@ theorem eraseRowSpan {v : Vt} (y a b : Nat) (h : Good v) : Good (v.eraseRowSpan 
 
 theorem eraseLine {v : Vt} (m : Nat) (h : Good v) : Good (v.eraseLine m) := by
   unfold Vt.eraseLine
-  split <;> exact eraseRowSpan _ _ _ h
+  split
+  iterate 3 exact eraseRowSpan _ _ _ h
+  exact h
 
 theorem eraseScreen {v : Vt} (m : Nat) (h : Good v) : Good (v.eraseScreen m) := by
   unfold Vt.eraseScreen
   split
   · exact good_foldl (fun v' i hh => eraseRowSpan _ _ _ hh) _ (eraseLine _ h)
   · exact good_foldl (fun v' y hh => eraseRowSpan _ _ _ hh) _ (eraseLine _ h)
+  · exact good_foldl (fun v' y hh => eraseRowSpan _ _ _ hh) _ h
   · -- ED 3: drops only the scrollback; an empty ring is within any cap
     exact { h with sbLe := by simp [Ring.size] }
-  · exact good_foldl (fun v' y hh => eraseRowSpan _ _ _ hh) _ h
+  · exact h
 
 theorem insertLines {v : Vt} (n : Nat) (h : Good v) : Good (v.insertLines n) := by
   unfold Vt.insertLines
@@ -1525,9 +1528,9 @@ theorem frame_eraseScreen (v : Vt) (m : Nat) :
   · exact
       (frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
         (congrArg (fun (w : Vt) => { w with grid := (v.eraseScreen 1).grid }) (frame_eraseLine v 1))
+  · exact frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v
   · rfl
-  · simpa only [ite_eq_right (by assumption : m ≠ 3)] using
-      (frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v)
+  · simp only [ite_eq_right (by assumption : m ≠ 3)]
 
 theorem frame_reverseIndex (v : Vt) :
     v.reverseIndex =

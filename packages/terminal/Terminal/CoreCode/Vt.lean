@@ -979,14 +979,18 @@ private def Vt.eraseRowSpan (v : Vt) (y from_ to_ : Nat) : Vt :=
         ((List.range (to_ - from_)).foldl (fun (r : Row) i => r.setIfInBounds (from_ + i) blank)
             row).mend }
 
+/-- EL: erase right of the cursor (0), left of it (1) or all of the line (2), with the pen
+(ECMA-48 8.3.41); any other mode, which ECMA-48 does not define, erases nothing, as in xterm. -/
 private def Vt.eraseLine (v : Vt) (mode : Nat) : Vt :=
   match mode with
   | 0 => v.eraseRowSpan v.cursor.y v.cursor.x v.cols
   | 1 => v.eraseRowSpan v.cursor.y 0 (v.cursor.x + 1)
-  | _ => v.eraseRowSpan v.cursor.y 0 v.cols
+  | 2 => v.eraseRowSpan v.cursor.y 0 v.cols
+  | _ => v
 
 /-- ED: erase below the cursor (0), above it (1) or all of the screen (2), with the pen
-(ECMA-48 8.3.39); 3, xterm's Erase Saved Lines, erases the history and leaves the screen. -/
+(ECMA-48 8.3.39); 3, xterm's Erase Saved Lines, erases the history and leaves the screen; and any
+other mode, which neither defines, erases nothing, as in xterm. -/
 private def Vt.eraseScreen (v : Vt) (mode : Nat) : Vt :=
   match mode with
   | 0 =>
@@ -996,8 +1000,9 @@ private def Vt.eraseScreen (v : Vt) (mode : Nat) : Vt :=
   | 1 =>
     let v := v.eraseLine 1
     (List.range v.cursor.y).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v
+  | 2 => (List.range v.rows).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v
   | 3 => { v with sb := {} } -- the one request that erases history
-  | _ => (List.range v.rows).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v
+  | _ => v
 
 /-- IL: insert blank lines at the cursor row, within the region, and move the cursor to the line
 home position, column 0 (ECMA-48 8.3.67). Outside the region it does nothing. -/

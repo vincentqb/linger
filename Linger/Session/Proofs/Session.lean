@@ -2348,7 +2348,8 @@ theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
   · simp [run, State.terminal, step_ptyOut_vt]
   · simp only [State.scanner] at h
     simp [run, State.scanner, step_ptyOut_scan, Mediation.feed, h, Mediation.Scan.advance,
-      Mediation.Scan.resumed, Mediation.Scan.step, Mediation.Scan.folds, Mediation.Scan.stepLow]
+      Mediation.Scan.resumed, Mediation.Scan.step, Mediation.Scan.folds, Mediation.Scan.stepLow,
+      Mediation.groundStep, Mediation.ESC]
 
 /-! ## Read-only clients
 
@@ -3313,7 +3314,7 @@ theorem attached_output_witness :
     rfl
   rw [hscan]
   simp [Mediation.feed, Mediation.Scan.advance, Mediation.Scan.resumed, Mediation.Scan.step,
-    Mediation.Scan.folds, Mediation.Scan.stepLow, Mediation.ESC]
+    Mediation.Scan.folds, Mediation.Scan.stepLow, Mediation.groundStep, Mediation.ESC]
 
 /-! ## How a session's processes end -/
 

@@ -3938,7 +3938,7 @@ private theorem formats_round_trip_rejects_unversioned_parts :
     Handoff.reach_load_encode (o := .boot (Vt.Vt.init 1 1) [] []) (pre := []) (s := s)
       (fun _ _ _ e => by
         cases e; exact .init 1 1)
-      rfl rfl init_quiet Handoff.someWorld] at refused
+      rfl rfl init_quiet rfl Handoff.someWorld] at refused
   cases refused
 
 theorem formats_round_trip_rejects_unversioned :

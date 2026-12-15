@@ -105,6 +105,25 @@ theorem upgrade_continues_rejects_rebuilt :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet (Session.Machine.rebuilt Session.impl) Session.process App.client exec :=
   upgrade_continues_rejects_rebuilt_parts
 
+private theorem upgrade_continues_rejects_never_saves_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step (fun _ _ => none) State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick
+            (fun _ => .esc) Session.process App.client exec := by
+  intro h
+  -- a scanner that never leaves its ESC, which keeps a daemon from saving, at a fresh session
+  -- whose terminal is quiet
+  have ground :=
+    (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
+      (.boot (Vt.Vt.init 1 1) [] []) rfl [] (State.boot (Vt.Vt.init 1 1) [] []) rfl rfl rfl
+  cases ground
+
+theorem upgrade_continues_rejects_never_saves :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet (Session.Machine.neverSaves Session.impl) Session.process App.client exec :=
+  upgrade_continues_rejects_never_saves_parts
+
 /-- What a fresh 1 by 1 session saves after `pre`, when it saves anything: a handoff that loads
 back as the state the trace reached and the world it was given. -/
 private theorem saved_loads {pre : List Event} {w : Handoff.World}
@@ -135,7 +154,7 @@ private theorem upgrade_continues_rejects_lossy_parts :
   intro h
   -- the byte the old image owed connection 8 is not in the world the handoff loads back
   have kept :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1
         (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [] []
         { Handoff.someWorld with conns := [{ fd := 8, owed := [0x41], closeBy := none }] }).1
   obtain ⟨b, saved, loaded⟩ :=
@@ -176,7 +195,7 @@ private theorem upgrade_continues_rejects_closing_parts :
   -- the input connection 3 sends after asking for the upgrade reaches the program from the old
   -- image, and from the new one, which closed connection 3, nothing does
   have asked :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1
         (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [.connected 3] [.msg 3 (.input [0x41])]
         { Handoff.someWorld with asker := 3 }).2.1
   obtain ⟨b, saved, loaded⟩ :=
@@ -217,7 +236,7 @@ private theorem upgrade_continues_rejects_resumed_parts :
   intro h
   -- the new image of a session that holds connection 3 holds no connection
   have shown :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1
         (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [.connected 3] [] Handoff.someWorld).2.2
   obtain ⟨b, saved, loaded⟩ :=
     saved_loads (pre := [.connected 3]) (w := Handoff.someWorld) (by decide)
@@ -257,7 +276,7 @@ private theorem upgrade_continues_rejects_unconnected_parts :
   intro h
   -- an exec that keeps the socket and the pty, and closes a lock
   have kept :=
-    (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.1 0
+    (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1 0
       { listenFd := 3, ptyFd := 4, childPid := 1, signals := (5, 6), locks := [7], conns := [],
         ptyIn := [], login := false, asker := 0 }
   revert kept
@@ -277,7 +296,7 @@ private theorem upgrade_continues_rejects_unprobed_parts :
             App.client exec := by
   intro h
   obtain ⟨⟨_, none_some, _⟩, _⟩ :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.1 none none).1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.1 none none).1
       rfl
   cases none_some
 
@@ -296,7 +315,7 @@ private theorem upgrade_continues_rejects_unasked_parts :
   have formatsAlone : Upgrade.skipsTake Upgrade.proceeds (some [Handoff.version]) none = true :=
     (Upgrade.proceeds_iff (some [Handoff.version]) (some true)).2 ⟨⟨_, rfl, by simp⟩, rfl⟩
   obtain ⟨_, none_true⟩ :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.1
           (some [Handoff.version]) none).1
       formatsAlone
   cases none_true
@@ -313,7 +332,7 @@ private theorem upgrade_continues_rejects_credulous_parts :
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.takesAll Session.process) App.client exec := by
   intro h
-  have empty := (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1 []
+  have empty := (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.1 []
   simp [Process.takesAll, Upgrade.takesAll, Handoff.load_nil] at empty
 
 theorem upgrade_continues_rejects_credulous :
@@ -330,7 +349,7 @@ private theorem upgrade_continues_rejects_names_no_format_parts :
   -- a binary that prints no format, where linger's prints the formats it reads
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have printed := parts.2.2.2.2.2.2.2.2.1
+  have printed := parts.2.2.2.2.2.2.2.2.2.1
   simp only [Process.namesNoFormat, Upgrade.formatsText_eq] at printed
   exact absurd printed (by decide)
 
@@ -351,7 +370,7 @@ private theorem upgrade_continues_rejects_reads_no_format_parts :
   -- the line of the formats linger's binary reads, in which the wrong daemon reads none
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have read := congrFun parts.2.2.2.2.2.2.2.2.2.1 (Upgrade.formatsText ++ "\n").toUTF8
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.formatsText ++ "\n").toUTF8
   rw [Upgrade.readFormats_formatsText] at read
   simp [Process.readsNoFormat] at read
 
@@ -372,7 +391,7 @@ private theorem upgrade_continues_rejects_answers_nothing_parts :
   -- a binary that takes the handoff and prints nothing for it
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have said := congrFun parts.2.2.2.2.2.2.2.2.2.2.1 true
+  have said := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 true
   simp only [Process.answersNothing, Upgrade.takesLine] at said
   exact absurd said (by decide)
 
@@ -393,7 +412,7 @@ private theorem upgrade_continues_rejects_says_yes_parts :
   -- a binary whose load refuses the handoff, which the wrong binary says it takes
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have said := congrFun parts.2.2.2.2.2.2.2.2.2.2.1 false
+  have said := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 false
   simp only [Process.saysYes, Upgrade.takesLine] at said
   exact absurd said (by decide)
 
@@ -414,7 +433,7 @@ private theorem upgrade_continues_rejects_hears_nothing_parts :
   -- the yes of a binary that takes the handoff, in which the wrong daemon reads no answer
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine true).toUTF8
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine true).toUTF8
   rw [Upgrade.readTakes_takesLine] at read
   simp [Process.hearsNothing] at read
 
@@ -435,7 +454,7 @@ private theorem upgrade_continues_rejects_hears_yes_parts :
   -- the no of a binary whose load refuses the handoff, in which the wrong daemon reads a yes
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine false).toUTF8
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine false).toUTF8
   rw [Upgrade.readTakes_takesLine] at read
   simp [Process.hearsYes] at read
 
@@ -464,7 +483,7 @@ private theorem upgrade_continues_rejects_kept_parts :
   intro h
   -- a daemon of build 0 that hands its session over to this version is left running
   have kept :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
           (.attach .writable []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
           true).1.mpr
       ⟨rfl, by
@@ -486,7 +505,7 @@ private theorem upgrade_continues_rejects_equal_parts :
   intro h
   -- a daemon of the attaching binary's own build would be handed over to it
   have equal :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
           (.attach .writable []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 1)]
           true).1.mp
       (by
@@ -509,7 +528,7 @@ private theorem upgrade_continues_rejects_keeps_send_parts :
   intro h
   -- a send to a daemon of build 0 that hands its session over to this version would refuse it
   have kept :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
           (.deliver []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
           true).1.mpr
       ⟨rfl, by
@@ -531,7 +550,7 @@ private theorem upgrade_continues_rejects_hands_listing_parts :
   intro h
   -- a listing would hand an older daemon over
   have listed :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
           (.list .summary) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
           true).1.mp
       (by
@@ -554,7 +573,7 @@ private theorem upgrade_continues_rejects_unreaching_parts :
   -- reached as one of this linger's
   have reached :=
     congrFun
-      (congrFun (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
+      (congrFun (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.2.1
         1)
       []
   simp [App.Client.unreaching, App.Handover.Reach.of, App.Handover.Daemon.ofInfo,
@@ -576,7 +595,7 @@ private theorem upgrade_continues_rejects_mute_parts :
   have said :=
     congrFun
       (congrFun
-        (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.2.1 "a")
+        (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.2.2.1 "a")
       []
   simp [App.Client.mute, App.Handover.Refusal.says, App.Handover.Refusal.of] at said
   exact absurd said.1.1.1.1 (by decide)
@@ -595,7 +614,7 @@ private theorem upgrade_continues_rejects_trusting_pid_parts :
   -- a takeover first proves the daemon's user, where the wrong one first reads its state
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
   have wrong : (Process.trustsPid Session.process).takeover [] = .run .state := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -618,7 +637,7 @@ private theorem upgrade_continues_rejects_any_user_parts :
   -- a takeover first proves the daemon's user, which the wrong one never proves
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
   have wrong : (Process.anyUser Session.process).takeover [] = .run .listener := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -641,7 +660,7 @@ private theorem upgrade_continues_rejects_any_terminal_parts :
   -- after the user, the socket and the parent, a takeover proves the terminal
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true]
   have wrong :
       (Process.anyTerminal Session.process).takeover [true, true, true] =
         .run .state := rfl
@@ -666,7 +685,7 @@ private theorem upgrade_continues_rejects_taking_early_parts :
   -- once the daemon proved to be the session's, a takeover stops it before it takes anything
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true]
   have wrong :
       (Process.takesEarly Session.process).takeover [true, true, true, true, true] =
         .run .take := rfl
@@ -692,7 +711,7 @@ private theorem upgrade_continues_rejects_killing_first_parts :
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have step :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, true, true]
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, true, true]
   have wrong :
       (Process.killsFirst Session.process).takeover
           [true, true, true, true, true, true, true, true] =
@@ -718,7 +737,7 @@ private theorem upgrade_continues_rejects_leaving_stopped_parts :
   -- a takeover that failed after the stop continues the daemon it stopped
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, false]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, false]
   have wrong :
       (Process.leavesStopped Session.process).takeover [true, true, true, true, true, true, false] =
         .quit := rfl
@@ -743,7 +762,7 @@ private theorem upgrade_continues_rejects_continuing_others_parts :
   -- a takeover that failed before the stop leaves the daemon untouched
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [false]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [false]
   have wrong : (Process.continuesOthers Session.process).takeover [false] = .resume := rfl
   have right : Takeover.next [false] = .quit := rfl
   rw [wrong, right] at step
@@ -766,7 +785,7 @@ private theorem upgrade_continues_rejects_giving_up_parts :
   -- a takeover starts by proving the daemon's user, where the wrong one gives up
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
   have wrong : (Process.givesUp Session.process).takeover [] = .quit := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -790,7 +809,7 @@ private theorem upgrade_continues_rejects_stranding_parts :
   -- the session over
   intro h
   have taken :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
           (.attach .writable []) 1 [] true).2.1.mpr
       ⟨rfl, by decide⟩
   exact absurd taken (by decide)
@@ -812,7 +831,7 @@ private theorem upgrade_continues_rejects_takes_listing_parts :
   -- a listing would take the session over from a daemon that reports nothing
   intro h
   have listed :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
           (.list .summary) 1 [] true).2.1.mp
       (by decide)
   exact absurd listed.1 (by decide)
@@ -834,7 +853,7 @@ private theorem upgrade_continues_rejects_takes_handing_parts :
   -- a daemon of build 0 that hands its session over to this version is handed over, not taken
   intro h
   have handed :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
           (.attach .writable []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
           true).1.mpr
       ⟨rfl, by
@@ -862,7 +881,7 @@ private theorem upgrade_continues_rejects_running_any_words_parts :
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .older, verified := true, argv := some ["rename", "a", "b"], id := "a",
         misread := false, self := false, images := true }
   exact absurd ran (by decide)
@@ -885,7 +904,7 @@ private theorem upgrade_continues_rejects_running_itself_parts :
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .newer, verified := true, argv := some ["ls"], id := "a",
         misread := false, self := true, images := true }
   exact absurd ran (by decide)
@@ -908,7 +927,7 @@ private theorem upgrade_continues_rejects_running_unverified_parts :
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .newer, verified := false, argv := some ["ls"], id := "a",
         misread := false, self := false, images := true }
   exact absurd ran (by decide)
@@ -931,7 +950,7 @@ private theorem upgrade_continues_rejects_running_misread_parts :
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .older, verified := true, argv := some ["attach", "a"], id := "a",
         misread := true, self := false, images := true }
   exact absurd ran (by decide)
@@ -954,7 +973,7 @@ private theorem upgrade_continues_rejects_running_nothing_parts :
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .older, verified := true, argv := some ["attach", "a"], id := "a",
         misread := false, self := false, images := true }
   exact absurd ran (by decide)

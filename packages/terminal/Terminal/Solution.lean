@@ -32,6 +32,7 @@ import all Terminal.Proofs.Sent
 import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Decode
+import all Terminal.Proofs.Lockstep
 
 /-! The VT toolkit's headline theorems, proved of the toolkit: `lake comparator` checks that
 these are exactly the statements of `Challenge.lean`. -/
@@ -3139,7 +3140,7 @@ theorem title_source (v : Vt.Vt) (ts : List Stream.Token) (between : v.atBoundar
     (v.feed (ts.flatMap Stream.Token.bytes)).windowTitle =
         ts.foldl Stream.Token.retitle v.windowTitle ∧
       (v.feed (ts.flatMap Stream.Token.bytes)).atBoundary = true :=
-  Vt.Conform.title_stream between ts ok
+  Mediation.title_sent between ts ok
 
 theorem title_source_rejects_icon :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
@@ -3197,7 +3198,7 @@ theorem asks_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok
         v.feed (ts.flatMap Stream.Token.bytes) ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).asks = ts.any Stream.Token.asks ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).notice = Stream.notice ts :=
-  Mediation.heard_stream v ts ok
+  Mediation.heard_sent v ts ok
 
 theorem asks_exact_rejects_ending :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
@@ -3271,8 +3272,7 @@ theorem asks_exact_rejects_noticeless :
 theorem progress_source (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (p : Option Mediation.Progress) :
     ((Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).progress).getD p =
-      ts.foldl Stream.Token.reprogress p := by
-  rw [Mediation.progress_stream v ts ok, Mediation.reprogress_foldl]
+      ts.foldl Stream.Token.reprogress p := Mediation.progress_sent v ts ok p
 
 theorem progress_source_rejects_title :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
@@ -3292,7 +3292,7 @@ theorem progress_source_rejects_title :
   exact absurd this (by decide +kernel)
 
 theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
-    ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+    ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
         (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
           Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
@@ -3304,7 +3304,7 @@ theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.
 theorem stream_exact_rejects_silent :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
                 Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
@@ -3322,7 +3322,7 @@ theorem stream_exact_rejects_silent :
 theorem stream_exact_rejects_mute :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
                 Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
@@ -3340,7 +3340,7 @@ theorem stream_exact_rejects_mute :
 theorem stream_exact_rejects_unmarked :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
                 Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
@@ -3358,7 +3358,7 @@ theorem stream_exact_rejects_unmarked :
 theorem stream_exact_rejects_unversioned :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
                 Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
@@ -3376,7 +3376,7 @@ theorem stream_exact_rejects_unversioned :
 theorem stream_exact_rejects_unrepeated :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unrepeated Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
                 Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
@@ -3398,7 +3398,7 @@ theorem stream_exact_rejects_unrepeated :
 theorem stream_exact_rejects_sub_passed :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.subPassed Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
                 Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
@@ -3418,7 +3418,7 @@ theorem stream_exact_rejects_sub_passed :
 theorem stream_exact_rejects_unfolded :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →
-          ((v.atBoundary = true ∨ ∀ t ∈ ts, ∀ ps, t ≠ .csi none ps 0x62) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
                 Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
             ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
@@ -3434,6 +3434,67 @@ theorem stream_exact_rejects_unfolded :
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok Stream.Token.Raisable
     unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem passes_listed (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
+    (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) : t.passes = true :=
+  Mediation.passes_of_visible v between t ok shown
+
+theorem passes_listed_rejects_transparent :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.transparent Mediation.feed) v .ground t.bytes).visible = t.bytes →
+              t.passes = true := by
+  intro h
+  -- ENQ, which a client answers with its answerback and the mediator withholds, where one that
+  -- passes every byte on shows it as written
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.control 0x05)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem listed_passes (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
+    (listed : t.passes = true) : (Mediation.feed v .ground t.bytes).visible = t.bytes :=
+  Mediation.visible_of_passes v between t ok listed
+
+theorem listed_passes_rejects_silent :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.passes = true →
+              ((Stream.silent Mediation.feed) v .ground t.bytes).visible = t.bytes := by
+  intro h
+  -- a printed character, which passes and which a mediator that releases nothing keeps
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.text 'A')
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem listed_passes_rejects_clipboard :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.passes = true →
+              ((Stream.withholds [0x1B, 0x5D, 0x35, 0x32] Mediation.feed) v .ground
+                    t.bytes).visible =
+                t.bytes := by
+  intro h
+  -- a clipboard set, OSC 52 ; c ; YQ==, which passes and which a mediator that withholds OSC 52
+  -- keeps from its clients
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel)
+      (.osc [0x35, 0x32, 0x3B, 0x63, 0x3B, 0x59, 0x51, 0x3D, 0x3D] false)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
   exact absurd this (by decide +kernel)
 
 theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
@@ -3832,6 +3893,15 @@ theorem erase_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
 
 theorem title_source_applies : ∃ (v : Vt.Vt) (_ : List Stream.Token), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem passes_listed_applies :
+    ∃ (v : Vt.Vt) (_ : v.atBoundary = true) (t : Stream.Token) (_ : t.Ok),
+      (Mediation.feed v .ground t.bytes).visible = t.bytes :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel, .text 'A', by
+    unfold Stream.Token.Ok; decide, by decide +kernel⟩
+
+theorem listed_passes_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
 
 theorem del_forgets_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩

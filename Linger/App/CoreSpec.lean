@@ -1678,7 +1678,10 @@ before it speaks to it, whose `reach` tells how the command reaches the daemon, 
 what it says when it refuses one for its wire level and whose `runsImage` whether it runs the image
 of a daemon it can neither hand over nor take over, and how an exec treats the descriptors it
 keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing, the session
-unended, its terminal quiet and no input owed to its program; from a boot whose terminal a live
+unended, its terminal quiet, its scanner outside any sequence and no input owed to its program;
+from an origin whose scanner starts in step with its terminal (`Session.Origin.InStep`), its
+scanner is outside any sequence whenever its terminal is quiet and the session unended, so that
+the scanner never keeps such a daemon from saving; from a boot whose terminal a live
 session can hold, or from a handoff, the bytes it saves load back to the world it saved, and the
 new image then asks for the effects the old one would ask for on every later trace of events and
 shows after it what the old one would show; a binary takes a handoff exactly when its own load
@@ -1705,8 +1708,13 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
   (∀ (o : Session.Origin V) (pre : List Session.Event) (w : Session.Handoff.World),
       (Session.saveAt boot load step save o pre w).isSome =
         ((Session.reach boot load step o pre).any
-            (fun s => quiet (terminal s) && Session.Trace.unended pre) &&
+            (fun s => quiet (terminal s) && scanner s == .ground && Session.Trace.unended pre) &&
           w.ptyIn.isEmpty)) ∧
+    (∀ (o : Session.Origin V),
+      o.InStep load quiet terminal scanner →
+        ∀ (pre : List Session.Event) (s : S),
+          Session.reach boot load step o pre = some s →
+            Session.Trace.unended pre = true → quiet (terminal s) = true → scanner s = .ground) ∧
     (∀ (o : Session.Origin V),
       o.holds (Terminal.Vt.Live init feed resize quiesce decodable) →
         ∀ (pre rest : List Session.Event) (w : Session.Handoff.World),

@@ -1,0 +1,658 @@
+module
+
+public import Terminal.CoreSpec
+
+public section
+
+/-! # What clients are shown of each token
+
+A client is a terminal of its own, which draws what it is sent as its own parser reads it, and
+the mediator shows it the program's output so that it draws what linger's terminal draws, as
+`xterm-256color`, the entry linger advertises, has it, then the standard that defines a sequence,
+then xterm 414 where that standard is silent. Each token has a verdict (`Token.verdict`): the
+terminal answers it itself (`Token.owned`); it reaches clients as written when the terminal reads
+it as the model of `Terminal.Vt.Ref` does (`Token.reads`), when it is ED 3, when no terminal draws
+anything for it, or when it departs from the model for a reason a constructor of `Departure`
+names; it is rewritten to what the terminal reads it as when a client would read the written
+bytes otherwise; and it is withheld when none of these holds. Bodies are exposed: each definition
+here is its own specification. -/
+
+namespace Terminal.Stream
+
+/-- Why a token the model does not state as a client reads it reaches clients as written. -/
+inductive Departure where
+  /-- A mode, a cursor style or a mode's report the model does not state: the cursor keys' and
+  the keypad's modes, reverse video, origin mode, the cursor's blinking and shape, mouse reports
+  and their encodings, focus reports, xterm's saved modes (XTSAVE, XTRESTORE) and a mode's report
+  (DECRQM). -/
+  | modes
+  /-- The alternate screens, `?47`, `?1047` and `?1049`, which the model switches otherwise than
+  xterm does. -/
+  | screens
+  /-- An attribute of the pen the model does not state: blinking, strike-through, the bright
+  colours, the attributes' resets but underlining's and concealment's, an underline's style and
+  its colour. -/
+  | pen
+  /-- A scroll, a tab stop or the soft reset: SU, SD, CBT, TBC and HTS, which the model does not
+  state, and DECSTR, which also resets in a client what the terminal does not keep. -/
+  | unmodelled
+  /-- A character of no column but a format character, one of two columns, or insert mode, whose
+  drawing the model does not state. -/
+  | text
+  /-- Left and right margins, DECLRMM (`?69`) and DECSLRM, which the terminal does not keep:
+  clients confine their writing to them. -/
+  | margins
+  /-- A colour of the palette or a dynamic colour set or reset, which the terminal does not keep:
+  a client draws in its own colours. -/
+  | palette
+  /-- A hyperlink, OSC 8, which the terminal does not keep. -/
+  | hyperlink
+  /-- An image, a sixel or ReGIS one, a kitty graphics command or an iTerm2 file, or a query of a
+  client's cells' size or its graphics, which a client draws or answers live: linger keeps no
+  image, and a program asks only a client's terminal what size its images take. -/
+  | images
+  /-- The printer, MC 0, 4 and 5, which xterm drives only when it has a printer command. -/
+  | printer
+  /-- The eighth bit of a meta key, `?1034`, with which a client sends linger its input. -/
+  | metaBit
+  /-- A reset of 132-column mode or smooth scrolling, `?3 l` and `?4 l`, which `xterm-256color`'s
+  reset strings send: neither changes what a client draws unless it was set. -/
+  | columns
+  /-- A clipboard set, OSC 52, which the terminal does not keep: a client sets its own. -/
+  | clipboard
+  /-- The icon's name, OSC 1, which the terminal does not keep. -/
+  | iconName
+  deriving Repr, DecidableEq
+
+/-- What the mediator does with a token. -/
+inductive Verdict where
+  /-- Clients are shown it as written: the terminal reads it as it reads the model's sequences
+  `ss`, whose bytes may differ from it. -/
+  | reads (ss : List Vt.Ref.Seq)
+  /-- Clients are shown it as written: ED 3, which erases the history (`Vt.Ref.eraseSaved`). -/
+  | erasesSaved
+  /-- Clients are shown it as written: no terminal draws anything for it. -/
+  | inert
+  /-- Clients are shown it as written, though the model does not state it as a client reads it,
+  for the reason `why`. -/
+  | departs (why : Departure)
+  /-- Clients are shown `bytes` instead, what the terminal reads it as. -/
+  | rewrites (bytes : List UInt8)
+  /-- REP, which clients are shown as the character the terminal repeats (`visible`). -/
+  | repeated
+  /-- Clients are shown nothing of it. -/
+  | withheld
+  /-- The terminal answers it itself, and clients are shown nothing of it (`Token.owned`). -/
+  | owned
+
+/-- Whether a verdict shows a token as written. -/
+@[expose]
+def Verdict.written : Verdict → Bool
+  | .reads _ | .erasesSaved | .inert | .departs _ => true
+  | _ => false
+
+/-- A verdict as it stands for a token written with a byte raised: one that shows the token as
+written shows it lowered instead, `bytes`, and any other stands. -/
+@[expose]
+def Verdict.lowered (bytes : List UInt8) (v : Verdict) : Verdict :=
+  if v.written then .rewrites bytes else v
+
+/-! ## Controls and escape sequences -/
+
+/-- A C0 control's or DEL's verdict: the controls the terminal executes are read as the model
+reads them, VT and FF as LF; CAN, between tokens, is inert; SUB is rewritten to CAN, which cancels
+nothing between tokens, and `␦` (U+2426), which the terminal draws for SUB, so that a client draws
+`␦` whatever it would draw for SUB; and every other control, which the terminal ignores and a
+client may not, is withheld, ENQ, which a client answers with its answerback, among them, and
+DEL. -/
+@[expose]
+def controlVerdict : UInt8 → Verdict
+  | 0x07 => .reads [.bel]
+  | 0x08 => .reads [.bs]
+  | 0x09 => .reads [.ht]
+  | 0x0A | 0x0B | 0x0C => .reads [.lf]
+  | 0x0D => .reads [.cr]
+  | 0x0E => .reads [.shift true]
+  | 0x0F => .reads [.shift false]
+  | 0x18 => .inert
+  | 0x1A => .rewrites ([0x18] ++ String.utf8EncodeChar '␦')
+  | _ => .withheld
+
+/-- An escape sequence's verdict by its final byte: DECSC, DECRC, IND, NEL (as CR then LF), RI,
+RIS and HP's memory lock and unlock are read as the model reads them; the keypad's modes (`ESC =`,
+`ESC >`) and HTS depart from it; and every other, which the terminal ignores, is withheld: the
+single shifts, the locking shifts of G2 and G3, DECBI, DECFI, `ESC F` and `ESC k` among them. -/
+@[expose]
+def escVerdict : UInt8 → Verdict
+  | 0x37 => .reads [.decsc]
+  | 0x38 => .reads [.decrc]
+  | 0x44 => .reads [.ind]
+  | 0x45 => .reads [.cr, .lf]
+  | 0x4D => .reads [.ri]
+  | 0x63 => .reads [.ris]
+  | 0x6C => .reads [.memLock]
+  | 0x6D => .reads [.memUnlock]
+  | 0x3D | 0x3E => .departs .modes
+  | 0x48 => .departs .unmodelled
+  | _ => .withheld
+
+/-- An escape sequence's verdict by its intermediate bytes and final byte: a designation of G0 or
+G1 (`ESC (` or `ESC )`) as DEC Special Graphics (`0`) or ASCII (`B`) is read as the model reads
+it; one of any other 94-character set is rewritten to ASCII's, which the terminal reads it as; and
+every other is withheld: a designation of G2 or G3, of a 96-character set or of a set named by more
+than one byte, DECALN and the line sizes (`ESC #`), the 7- and 8-bit controls' announcements
+(`ESC SP`) and the coding systems (`ESC %`) among them. -/
+@[expose]
+def escSeqVerdict : List UInt8 → UInt8 → Verdict
+  | [0x28], 0x30 => .reads [.designate false true]
+  | [0x28], 0x42 => .reads [.designate false false]
+  | [0x28], _ => .rewrites [0x1B, 0x28, 0x42]
+  | [0x29], 0x30 => .reads [.designate true true]
+  | [0x29], 0x42 => .reads [.designate true false]
+  | [0x29], _ => .rewrites [0x1B, 0x29, 0x42]
+  | _, _ => .withheld
+
+/-- A character's verdict, from U+0080: a C1 control, which the terminal ignores and a client may
+execute, is withheld; a format character and a printable character of one column are read as the
+model reads them; and any other, of no column or of two, departs from it. -/
+@[expose]
+def charVerdict (c : Char) : Verdict :=
+  if c.toNat < 0xA0 then .withheld
+  else
+    if Vt.Ref.inRanges Vt.Ref.formatting c.toNat then .reads [.format c]
+    else if Vt.Ref.width c = 1 then .reads [.print c] else .departs .text
+
+/-! ## Control sequences -/
+
+/-- A DEC private mode's verdict when set (`on`) or reset: the model's own modes, the cursor
+(25), autowrap (7), bracketed paste (2004) and synchronized output (2026), are read as it reads
+them, and so is 1048, DECSC when set and DECRC when reset; a mode the model does not state as a
+client reads it departs from it for the reason `Departure` gives; and every other is none, which
+the terminal ignores: 132 columns (3) and smooth scrolling (4) when set, X10 mouse reports with
+xterm's highlight tracking (1001), win32 input (9001), theme reports (2031) and the other modes
+xterm reads, among them. -/
+@[expose]
+def decMode (on : Bool) : Nat → Option Verdict
+  | 25 => some (.reads [.set .cursor on])
+  | 7 => some (.reads [.set .wrap on])
+  | 2004 => some (.reads [.set .paste on])
+  | 2026 => some (.reads [.set .sync on])
+  | 1048 => some (.reads [if on then .decsc else .decrc])
+  | 47 | 1047 | 1049 => some (.departs .screens)
+  | 69 => some (.departs .margins)
+  | 1034 => some (.departs .metaBit)
+  | 3 | 4 => if on then none else some (.departs .columns)
+  | 80 | 1070 | 8452 => some (.departs .images)
+  | 1 | 5 | 6 | 9 | 12 | 66 | 1000 | 1002 | 1003 | 1004 | 1005 | 1006 | 1015 | 1016 =>
+    some (.departs .modes)
+  | _ => none
+
+/-- An ANSI mode's verdict when set or reset: insert mode (4) departs from the model, and every
+other is none, keyboard action (2), send/receive (12) and newline (20) among them. -/
+@[expose]
+def ansiMode : Nat → Option Verdict
+  | 4 => some (.departs .text)
+  | _ => none
+
+/-- The verdict of DECSET or DECRST when `priv`, else of SM or RM, with the modes `ns`, ending
+with `final`, `h` or `l`, which sets them when `on`: read as the model reads them when it reads
+each mode; as written when each is one it reads or departs from, for the first departure's
+reason; else rewritten to the modes kept, in order, or withheld when none is. -/
+@[expose]
+def modesVerdict (priv on : Bool) (ns : List Nat) (final : UInt8) : Verdict :=
+  let each := fun n => if priv then decMode on n else ansiMode n
+  let kept := ns.filter fun n => (each n).isSome
+  let why :=
+    ns.findSome? fun n =>
+      match each n with
+      | some (.departs d) => some d
+      | _ => none
+  if kept = [] then .withheld
+  else
+    if kept.length = ns.length then
+      match why with
+      | some d => .departs d
+      | none =>
+        .reads
+          (ns.flatMap fun n =>
+            match each n with
+            | some (.reads ss) => ss
+            | _ => [])
+    else .rewrites ([0x1B, 0x5B] ++ (if priv then [0x3F] else []) ++ Vt.Ref.params kept ++ [final])
+
+/-! ### SGR -/
+
+/-- An attribute of an SGR sequence, as the terminal reads it: one the model states, or one it
+does not, kept with its parameters as they were written. -/
+inductive SgrEntry where
+  /-- An attribute the model states. -/
+  | ref (a : Vt.Ref.Sgr)
+  /-- An attribute the model does not state, with its parameters as written, each with whether a
+  colon introduced it. -/
+  | departs (ps : List (Nat × Bool))
+
+/-- The attribute of the model an entry is, if it is one. -/
+@[expose]
+def SgrEntry.attr : SgrEntry → Option Vt.Ref.Sgr
+  | .ref a => some a
+  | .departs _ => none
+
+/-- An entry's parameters, as linger writes them, each with whether a colon introduces it. -/
+@[expose]
+def SgrEntry.params : SgrEntry → List (Nat × Bool)
+  | .ref a => a.params.map fun n => (n, false)
+  | .departs ps => ps
+
+/-- A single SGR code's entries, as the terminal reads it alone: the attributes the model states,
+0 to 4, 7, 8, 21, 24, 28, 30 to 37, 39, 40 to 47 and 49; those the terminal reads and the model
+does not, 5, 6, 9, 22, 23, 25, 27, 29, 90 to 97 and 100 to 107, and 59, the underline's default
+colour, which a client reads; and none for any other, which the terminal ignores, 10 to 20, 26,
+50 to 57 and 60 to 75 among them. -/
+@[expose]
+def sgrCode (n : Nat) : List SgrEntry :=
+  match n with
+  | 0 => [.ref .reset]
+  | 1 => [.ref .bold]
+  | 2 => [.ref .faint]
+  | 3 => [.ref .italic]
+  | 4 => [.ref .underline]
+  | 7 => [.ref .inverse]
+  | 8 => [.ref .conceal]
+  | 21 => [.ref .doubleUnderline]
+  | 24 => [.ref .notUnderlined]
+  | 28 => [.ref .reveal]
+  | 39 => [.ref .fgDefault]
+  | 49 => [.ref .bgDefault]
+  | _ =>
+    if h : 30 ≤ n ∧ n < 38 then [.ref (.fg8 ⟨n - 30, by omega⟩)]
+    else
+      if h : 40 ≤ n ∧ n < 48 then [.ref (.bg8 ⟨n - 40, by omega⟩)]
+      else
+        if
+            n = 5 ∨
+              n = 6 ∨
+              n = 9 ∨
+              n = 22 ∨
+              n = 23 ∨
+              n = 25 ∨ n = 27 ∨ n = 29 ∨ n = 59 ∨ (90 ≤ n ∧ n ≤ 97) ∨ (100 ≤ n ∧ n ≤ 107) then
+          [.departs [(n, false)]]
+        else []
+
+/-- An SGR sequence's parameters as the terminal reads them, attribute by attribute: a
+sub-parameter no code leads is skipped; 38 and 48 take a palette colour, `5;i`, or a direct one,
+`2;r;g;b` or `2::r:g:b` with its colour space, each value at most 255, skip `2` with fewer values,
+and with anything else end what the terminal reads of the sequence; 58, the underline's colour,
+takes its colour as a client reads it, and departs from the model, and is skipped with none; a
+code with sub-parameters is read as kitty's underline style when it is `4:k` with `k` at most 5,
+which departs from the model, and is skipped otherwise; and any other code is read alone
+(`sgrCode`). -/
+@[expose]
+def sgrEntries : List (Nat × Bool) → List SgrEntry
+  | [] => []
+  | (_, true) :: rest => sgrEntries rest
+  | (n, false) :: rest =>
+    if n = 38 ∨ n = 48 then
+      match rest with
+      | (5, _) :: (i, _) :: r =>
+        .ref
+            (if n = 38 then .fg256 (UInt8.ofNat (min i 255))
+            else .bg256 (UInt8.ofNat (min i 255))) ::
+          sgrEntries r
+      | (2, _) :: (_, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r |
+        (2, _) :: (r1, _) :: (g1, _) :: (b1, _) :: r =>
+        .ref
+            (if n = 38 then
+              .fgRgb (UInt8.ofNat (min r1 255)) (UInt8.ofNat (min g1 255))
+                (UInt8.ofNat (min b1 255))
+            else
+              .bgRgb (UInt8.ofNat (min r1 255)) (UInt8.ofNat (min g1 255))
+                (UInt8.ofNat (min b1 255))) ::
+          sgrEntries r
+      | (2, _) :: r => sgrEntries r
+      | _ => []
+    else
+      if n = 58 then
+        match rest with
+        | (5, s5) :: (i, si) :: r => .departs [(58, false), (5, s5), (i, si)] :: sgrEntries r
+        | (2, s2) :: (cs, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r =>
+          .departs [(58, false), (2, s2), (cs, true), (r1, true), (g1, true), (b1, true)] ::
+            sgrEntries r
+        | (2, s2) :: (r1, sr) :: (g1, sg) :: (b1, sb) :: r =>
+          .departs [(58, false), (2, s2), (r1, sr), (g1, sg), (b1, sb)] :: sgrEntries r
+        | r => sgrEntries r
+      else
+        (match rest with
+          | (k, true) :: _ =>
+            if n = 4 ∧ k ≤ 5 then [.departs ((4, false) :: rest.takeWhile fun p => p.2)] else []
+          | _ => sgrCode n) ++
+          sgrEntries rest
+
+/-- Parameters with their separators: each value in decimal, but the first after a colon when one
+introduces it and after a semicolon otherwise. -/
+@[expose]
+def subParams : List (Nat × Bool) → List UInt8
+  | [] => []
+  | (n, _) :: rest =>
+    Vt.Ref.dec n ++ rest.flatMap fun p => [if p.2 then 0x3A else 0x3B] ++ Vt.Ref.dec p.1
+
+/-- An SGR sequence's verdict, from the bytes between `CSI` and `m` and the parameters the
+terminal reads in them: with none it resets, as the model reads it; else, when the bytes are its
+entries' parameters as linger writes them (`sgrEntries`), it is read as the model reads it if the
+model states each entry, and departs from it otherwise; and when they are not, it is rewritten to
+what the terminal reads in it, its colours at most 255 and without what it ignores, or withheld
+when it reads nothing in it. -/
+@[expose]
+def sgrVerdict (body : List UInt8) (ps : List (Nat × Bool)) : Verdict :=
+  if ps = [] then .reads [.sgr []]
+  else
+    let es := sgrEntries ps
+    let written := subParams (es.flatMap SgrEntry.params)
+    if written = body ∧ es ≠ [] then
+      if es.all fun e => e.attr.isSome then .reads [.sgr (es.filterMap SgrEntry.attr)]
+      else .departs .pen
+    else if es = [] then .withheld else .rewrites ([0x1B, 0x5B] ++ written ++ [0x6D])
+
+/-! ### By final byte -/
+
+/-- The verdict of a control sequence with no private marker and no intermediate byte, from the
+bytes between `CSI` and its final byte, `f`, and the parameters the terminal reads in them, by
+`f`: the motions, erasures, insertions and deletions the model states, as it reads them, CNL and
+CPL as a vertical motion and CR, CHT as that many HT, HPA as CHA, HPR as CUF, VPR as CUD and HVP
+as CUP; ED and EL as the model reads them, but ED 3, which erases the history, and an ED of 3
+written otherwise, which is rewritten to ED 3; DECSTBM, SCOSC with no parameter and SCORC; SU, SD
+with at most one parameter, CBT and TBC, which depart from the model, and so does DECSLRM
+(`CSI Pl ; Pr s`); REP; SGR (`sgrVerdict`); SM and RM (`modesVerdict`); the printer's MC 0, 4 and 5
+and the image size queries (`CSI 14 t`, `CSI 16 t`), which depart from it; and every other
+withheld: an ED from 4 and an EL from 3, which ECMA-48 does not define and the terminal ignores,
+as xterm does, xterm's highlight tracking (SD with more parameters), the window
+operations, DECLL, CTC, ECMA-48's SD (`CSI Ps ^`), the HTML and SVG screen dumps (MC 10 and 11)
+and every request the terminal does not own, among them. -/
+@[expose]
+def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Verdict :=
+  let vs := ps.map fun p => p.1
+  let v0 := vs.getD 0 0
+  let v1 := vs.getD 1 0
+  match f with
+  | 0x40 => .reads [.ich v0]
+  | 0x41 => .reads [.cuu v0]
+  | 0x42 => .reads [.cud v0]
+  | 0x43 => .reads [.cuf v0]
+  | 0x44 => .reads [.cub v0]
+  | 0x45 => .reads [.cud v0, .cr]
+  | 0x46 => .reads [.cuu v0, .cr]
+  | 0x47 => .reads [.cha v0]
+  | 0x48 => .reads [.cup v0 v1]
+  | 0x49 => .reads (List.replicate (Vt.Ref.count v0) .ht)
+  | 0x4A =>
+    if h : v0 < 3 then .reads [.ed ⟨v0, h⟩]
+    else
+      if v0 = 3 then
+        if [0x1B, 0x5B] ++ body ++ [0x4A] = Vt.Ref.eraseSaved then .erasesSaved
+        else .rewrites Vt.Ref.eraseSaved
+      else .withheld
+  | 0x4B => if h : v0 < 3 then .reads [.el ⟨v0, h⟩] else .withheld
+  | 0x4C => .reads [.il v0]
+  | 0x4D => .reads [.dl v0]
+  | 0x50 => .reads [.dch v0]
+  | 0x53 | 0x5A | 0x67 => .departs .unmodelled
+  | 0x54 => if vs.length ≤ 1 then .departs .unmodelled else .withheld
+  | 0x58 => .reads [.ech v0]
+  | 0x60 => .reads [.cha v0]
+  | 0x61 => .reads [.cuf v0]
+  | 0x62 => .repeated
+  | 0x64 => .reads [.vpa v0]
+  | 0x65 => .reads [.cud v0]
+  | 0x66 => .reads [.cup v0 v1]
+  | 0x68 => modesVerdict false true vs 0x68
+  | 0x69 => if vs.length ≤ 1 ∧ (v0 = 0 ∨ v0 = 4 ∨ v0 = 5) then .departs .printer else .withheld
+  | 0x6C => modesVerdict false false vs 0x6C
+  | 0x6D => sgrVerdict body ps
+  | 0x72 => .reads [.decstbm v0 v1]
+  | 0x73 => if vs = [] then .reads [.scosc []] else .departs .margins
+  | 0x74 => if v0 = 14 ∨ v0 = 16 then .departs .images else .withheld
+  | 0x75 => .reads [.scorc vs]
+  | _ => .withheld
+
+/-- The verdict of a control sequence with the private marker `?`, no intermediate byte and the
+parameter values `vs`, by its final byte: DECSET and DECRST (`modesVerdict`); DECSED and DECSEL
+as ED and EL, which the terminal reads them as, an erasure of the history included, and withheld
+past their last values, which it ignores as it ignores ED's and EL's; xterm's saved
+modes (XTSAVE, XTRESTORE) and its graphics' attributes (XTSMGRAPHICS), which depart from the
+model; and every other withheld, DECST8C and DEC's media copy among them. -/
+@[expose]
+def decVerdict (vs : List Nat) (f : UInt8) : Verdict :=
+  let v0 := vs.getD 0 0
+  match f with
+  | 0x68 => modesVerdict true true vs 0x68
+  | 0x6C => modesVerdict true false vs 0x6C
+  | 0x4A =>
+    if h : v0 < 3 then .reads [.ed ⟨v0, h⟩]
+    else if v0 = 3 then .rewrites Vt.Ref.eraseSaved else .withheld
+  | 0x4B => if h : v0 < 3 then .reads [.el ⟨v0, h⟩] else .withheld
+  | 0x72 | 0x73 => .departs .modes
+  | 0x53 => .departs .images
+  | _ => .withheld
+
+/-- The verdict of a control sequence with the private marker `marker`, one intermediate byte and
+the final byte, by those bytes: DECSCUSR (`CSI Ps SP q`), DECRQM (`CSI Ps $ p`, `CSI ? Ps $ p`)
+and DECSTR (`CSI ! p`), which depart from the model; and every other withheld: the rectangle
+operations, the pen and colour stacks, the protection, the bell's volume and the locator's
+settings among them. -/
+@[expose]
+def interVerdict : Option UInt8 → UInt8 → UInt8 → Verdict
+  | none, 0x20, 0x71 => .departs .modes
+  | none, 0x24, 0x70 | some 0x3F, 0x24, 0x70 => .departs .modes
+  | none, 0x21, 0x70 => .departs .unmodelled
+  | _, _, _ => .withheld
+
+/-- The verdict of a control sequence the terminal does not own, from the bytes between `CSI` and
+its final byte, `f`, as the terminal reads them (`Csi.read`): withheld when no terminal acts on
+it; an SGR by `sgrVerdict`; any other by `plainVerdict` with no private marker and no
+intermediate byte, by `decVerdict` with the marker `?` and no intermediate byte, and by
+`interVerdict` with one intermediate byte, its sub-parameters read as parameters, as the terminal
+reads them, and rewritten to that reading, a semicolon for each colon, when its verdict so read
+shows it as written; and every other withheld, every sequence with `>`, `=` or `<` that is no
+request the terminal owns among them: xterm's key modifiers, kitty's keyboard flags, and the
+pointer's and the title's modes. -/
+@[expose]
+def csiVerdict (body : List UInt8) (f : UInt8) : Verdict :=
+  let c := Csi.read body
+  let flat : List (Nat × Bool) := c.params.map fun p => (p.1, false)
+  let read : Verdict :=
+    match c.marker, c.inters with
+    | none, [] => plainVerdict body flat f
+    | some 0x3F, [] => decVerdict c.values f
+    | m, [i] => interVerdict m i f
+    | _, _ => .withheld
+  if c.ignored then .withheld
+  else
+    if c.marker = none ∧ c.inters = [] ∧ f = 0x6D then sgrVerdict body c.params
+    else
+      if (c.params.any fun p => p.2) && read.written then
+        .rewrites ([0x1B, 0x5B] ++ c.marker.toList ++ Vt.Ref.params c.values ++ c.inters ++ [f])
+      else read
+
+/-! ## Strings -/
+
+/-- The verdict of a title's OSC, OSC 0 when `both`, which also names the icon, else OSC 2, by
+its payload `p`: its text, after `0;` or `2;`, or the empty title when the payload is its number
+alone, read as the model reads it when it is UTF-8, and withheld when it is not, which the
+terminal ignores. -/
+@[expose]
+def titleVerdict (both : Bool) (p : List UInt8) : Verdict :=
+  if p.length = 1 then .reads [.title both ""]
+  else
+    match String.fromUTF8? ⟨(p.drop 2).toArray⟩ with
+    | some t => .reads [.title both t]
+    | none => .withheld
+
+/-- The verdict of iTerm2's OSC 1337 by its key, the payload's bytes after `1337;` up to its first
+`=`: its marks, `SetMark`, `CurrentDir`, `RemoteHost`, `ShellIntegrationVersion` and
+`SetUserVar`, are inert; its files and its cell size query, `File`, `MultipartFile`, `FilePart`,
+`FileEnd` and `ReportCellSize`, depart from the model; and every other key is withheld. -/
+@[expose]
+def itermVerdict (key : List UInt8) : Verdict :=
+  if
+      key = "SetMark".toUTF8.data.toList ∨
+        key = "CurrentDir".toUTF8.data.toList ∨
+        key = "RemoteHost".toUTF8.data.toList ∨
+        key = "ShellIntegrationVersion".toUTF8.data.toList ∨
+        key = "SetUserVar".toUTF8.data.toList then
+    .inert
+  else
+    if
+        key = "File".toUTF8.data.toList ∨
+          key = "MultipartFile".toUTF8.data.toList ∨
+          key = "FilePart".toUTF8.data.toList ∨
+          key = "FileEnd".toUTF8.data.toList ∨ key = "ReportCellSize".toUTF8.data.toList then
+      .departs .images
+    else .withheld
+
+/-- An OSC's verdict by its payload, as its number reads (`oscNumber`): a title, OSC 0 or OSC 2,
+by `titleVerdict`; the icon's name, a hyperlink, a colour's set or reset and a clipboard's set
+depart from the model, but a colour's or a clipboard's payload holding a `?` that is no query the
+terminal owns, which a client would answer, is withheld; the working directory (OSC 7), a
+notification (OSC 9, 99 and 777) or a progress report (OSC 9;4) and the shell's marks (OSC 133,
+633 and 3008) are inert; iTerm2's OSC 1337 by `itermVerdict`; and every other is withheld: a font
+(OSC 50), a log file (OSC 46), the pointer's shape and colours, xterm's other settings and every
+unknown number among them. -/
+@[expose]
+def oscVerdict (p : List UInt8) : Verdict :=
+  match oscNumber p with
+  | none => .withheld
+  | some 0 => titleVerdict true p
+  | some 2 => titleVerdict false p
+  | some 1 => .departs .iconName
+  | some 8 => .departs .hyperlink
+  | some 52 => if p.contains 0x3F then .withheld else .departs .clipboard
+  | some 7 | some 9 | some 99 | some 133 | some 633 | some 777 | some 3008 => .inert
+  | some 1337 => itermVerdict ((p.drop 5).takeWhile fun b => b != 0x3D)
+  | some n =>
+    if n = 4 ∨ n = 5 ∨ (10 ≤ n ∧ n ≤ 19) then
+      if p.contains 0x3F then .withheld else .departs .palette
+    else if n = 104 ∨ n = 105 ∨ n = 106 ∨ (110 ≤ n ∧ n ≤ 119) then .departs .palette else .withheld
+
+/-- A DCS's head, the parameter bytes, `0` to `?`, then the intermediate bytes, ` ` to `/`, its
+data begins with, and its final byte, `@` to `~`, when that comes within `Mediation.csiCap` bytes
+of the `ESC P`. -/
+@[expose]
+def dcsHead (d : List UInt8) : Option (List UInt8 × List UInt8 × UInt8) :=
+  let ps := d.takeWhile fun b => 0x30 ≤ b && b ≤ 0x3F
+  let is := (d.drop ps.length).takeWhile fun b => 0x20 ≤ b && b ≤ 0x2F
+  match d.drop (ps.length + is.length) with
+  | f :: _ =>
+    if 0x40 ≤ f ∧ f ≤ 0x7E ∧ 2 + ps.length + is.length ≤ Mediation.csiCap then some (ps, is, f)
+    else none
+  | [] => none
+
+/-- A string's verdict, by its introducer and data: a sixel (`DCS Pn ; … q`) or ReGIS
+(`DCS Pn ; … p`) image, its parameters digits and `;`, and a kitty graphics command (`APC G …`)
+depart from the model; and every other is withheld: SOS, PM, any other APC and any other DCS,
+xterm's capability sets (XTSETTCAP), DEC's user keys (DECUDK), the synchronized update brackets
+(BSU and ESU), tmux's and screen's passthrough, which would carry what it holds past the mediator,
+and an XTGETTCAP or DECRQSS request longer than the terminal holds, among them. -/
+@[expose]
+def strVerdict (intro : UInt8) (d : List UInt8) : Verdict :=
+  if intro = 0x50 then
+    match dcsHead d with
+    | some (ps, [], f) =>
+      if (f = 0x71 ∨ f = 0x70) ∧ ps.all (fun b => (0x30 ≤ b && b ≤ 0x39) || b == 0x3B) then
+        .departs .images
+      else .withheld
+    | _ => .withheld
+  else if intro = 0x5F ∧ d.head? = some 0x47 then .departs .images else .withheld
+
+/-! ## Tokens -/
+
+/-- A token's verdict but whether the terminal owns it (`Token.verdict`). -/
+@[expose]
+def Token.unowned : Token → Verdict
+  | .text c => .reads [.print c]
+  | .control b => controlVerdict b
+  | .csi m ps f => csiVerdict (m.toList ++ Vt.Ref.params ps) f
+  | .osc p _ => oscVerdict p
+  | .str i d => strVerdict i d
+  | .esc f => escVerdict f
+  | .raised t _ => t.unowned.lowered t.bytes
+  | .seq ps is f => csiVerdict (ps ++ is) f
+  | .escSeq is f => escSeqVerdict is f
+  | .char c => charVerdict c
+  | .stray _ => .rewrites [0xEF, 0xBF, 0xBD]
+
+/-- What the mediator does with a token: it owns it (`Token.owned`), or, for a printable ASCII
+character, reads it as the model does; a control by `controlVerdict`; a control sequence, written
+by its numbers or by its bytes, by `csiVerdict`; an OSC by `oscVerdict`; a string by `strVerdict`;
+an escape sequence by `escVerdict` or `escSeqVerdict`; a character from U+0080 by `charVerdict`;
+a token written with a raised byte as it reads, shown lowered (`Verdict.lowered`), whether or not
+a client folds it; and a byte that begins no character, for which the terminal draws U+FFFD,
+rewritten to U+FFFD's UTF-8, so that a client draws U+FFFD whatever it would draw for the
+byte. -/
+@[expose]
+def Token.verdict (t : Token) : Verdict := if t.owned then .owned else t.unowned
+
+/-- The sequences of the model a token reads as, when the mediator shows it as written for that. -/
+@[expose]
+def Token.reads (t : Token) : Option (List Vt.Ref.Seq) :=
+  match t.verdict with
+  | .reads ss => some ss
+  | _ => none
+
+/-- Whether clients are shown a token as written: the terminal reads it as the model does, it is
+ED 3, no terminal draws anything for it, or it departs from the model for a reason `Departure`
+names. -/
+@[expose]
+def Token.passes (t : Token) : Bool := t.verdict.written
+
+/-- What clients are shown of a token but REP (`visible`): the token as written when it passes,
+what the terminal reads it as when it is rewritten, and nothing when it is withheld or owned. -/
+@[expose]
+def Token.shown (t : Token) : List UInt8 :=
+  match t.verdict with
+  | .rewrites b => b
+  | v => if v.written then t.bytes else []
+
+/-- The character REP repeats after a token, from `last`, the one before it: a printable ASCII
+character, and a character from U+0080 that takes a column or two; a character of no column but a
+format character leaves `last`; a byte that begins no character leaves U+FFFD, which the terminal
+draws for it; and any other token, a C1 control and a format character among them, leaves none. -/
+@[expose]
+def Token.leaves (last : Option Char) : Token → Option Char
+  | .text c => some c
+  | .char c =>
+    if c.toNat < 0xA0 then none
+    else
+      if Vt.Ref.width c = 0 then if Vt.Ref.inRanges Vt.Ref.formatting c.toNat then none else last
+      else some c
+  | .stray _ => some '�'
+  | _ => none
+
+/-- A token clients are shown the same of whatever state the terminal is in before it: any but
+REP, which repeats the terminal's character, a character from U+0080 and a byte that begins none,
+which the terminal may read as part of a character or a sequence it holds. -/
+@[expose]
+def Token.Standalone (t : Token) : Prop :=
+  (∀ ps, t ≠ .csi none ps 0x62) ∧ (∀ c, t ≠ .char c) ∧ ∀ b, t ≠ .stray b
+
+/-- What the clients see of a stream fed from `v`, a terminal that holds `last` for REP: each
+token as `Token.shown` gives it, but REP (`CSI n b`, unmarked), which they see as the character the
+terminal repeats, then a REP of one fewer, so that each draws what the terminal draws whatever
+character it holds itself: that character, at most as many times as the terminal has cells as the
+REP comes, and nothing when the terminal holds none. A token leaves the character the next REP
+repeats as `Token.leaves` says. -/
+@[expose]
+def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat) :
+    V → Option Char → List Token → List UInt8
+  | _, _, [] => []
+  | v, last, .csi none ps 0x62 :: ts =>
+    (match last with
+      | some c =>
+        String.utf8EncodeChar (Render.scrub c) ++
+          (if 2 ≤ min (Vt.Ref.count (ps.headD 0)) (colCount v * rowCount v) then
+            Vt.Ref.csi [min (Vt.Ref.count (ps.headD 0)) (colCount v * rowCount v) - 1] 0x62
+          else [])
+      | none => []) ++
+      visible feed colCount rowCount (feed v (Token.csi none ps 0x62).bytes) none ts
+  | v, last, t :: ts =>
+    t.shown ++ visible feed colCount rowCount (feed v t.bytes) (t.leaves last) ts
+
+end Terminal.Stream

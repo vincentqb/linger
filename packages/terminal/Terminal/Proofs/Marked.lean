@@ -447,8 +447,9 @@ theorem eraseScreen_pstate (v : Vt) (p : PState) (m : Nat) :
     exact span _ _ _
   · rw [eraseLine_pstate]
     exact span _ _ _
-  · rfl
   · exact span _ _ _
+  · rfl
+  · rfl
 
 theorem csiDispatch_ed (v : Vt) {s : CsiState} (h : (s.ignore || !s.takes 0x4A) = false) :
     v.csiDispatch s 0x4A = v.eraseScreen (s.arg 0 0) := by

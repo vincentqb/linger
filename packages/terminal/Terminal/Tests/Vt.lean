@@ -607,6 +607,17 @@ example :
       true := by
   native_decide
 
+/-- ED and EL with a mode neither ECMA-48 nor xterm defines erase nothing, as xterm 414's
+`do_erase_display` and `do_erase_line` have no case for one: ED 4, EL 3, DECSED 4 and DECSEL 3
+leave the screen as it was, where ED 2 and EL 2 erase it. -/
+example :
+    (let v := screen 5 2 "ab\r\ncd"
+     [feedStr v "\x1b[4J", feedStr v "\x1b[3K", feedStr v "\x1b[?4J", feedStr v "\x1b[?3K"].all
+         (fun w => rowStr w 0 == "ab" && rowStr w 1 == "cd") &&
+       rowStr (feedStr v "\x1b[2J") 0 == "" && rowStr (feedStr v "\x1b[2K") 1 == "") =
+      true := by
+  native_decide
+
 /-- **Why `Render.OffRow` carries an `sb` field, at the one height that shows it.** With a
 single row, a full-screen line feed pushes the evicted line to scrollback and rewrites row
 0 — and there is no *other* row. So `OffRow.cells`, which quantifies over rows other than

@@ -936,12 +936,15 @@ section Mediator
 
 open Terminal.Mediation
 
-/-- A string's ESC the scanner holds: within an OSC, passed or held, or a DCS, SOS, PM or APC
-string. -/
+/-- A string's ESC the scanner holds: within an OSC, held, passed or withheld, or a DCS, SOS, PM
+or APC string, held, passed or withheld. -/
 theorem escaped_cases {s : Mediation.Scan} (h : Mediation.EscapedString s) :
     (∃ rev, s = .osc rev true) ∨
       s = .oscPass true ∨
-      (∃ kind p, s = .dcs kind p true) ∨ ∃ sos rang, s = .strPass sos true rang := by
+      (∃ cancels, s = .oscDrop true cancels) ∨
+      (∃ kind p, s = .dcs kind p true) ∨
+      (∃ rang, s = .strPass true rang) ∨
+      ∃ sos cancels rang, s = .strDrop sos true cancels rang := by
   cases s with
   | osc rev e =>
     obtain rfl : e = true := h
@@ -949,19 +952,25 @@ theorem escaped_cases {s : Mediation.Scan} (h : Mediation.EscapedString s) :
   | oscPass e =>
     obtain rfl : e = true := h
     exact .inr (.inl rfl)
+  | oscDrop e c =>
+    obtain rfl : e = true := h
+    exact .inr (.inr (.inl ⟨c, rfl⟩))
   | dcs kind p e =>
     obtain rfl : e = true := h
-    exact .inr (.inr (.inl ⟨kind, p, rfl⟩))
-  | strPass sos e rang =>
+    exact .inr (.inr (.inr (.inl ⟨kind, p, rfl⟩)))
+  | strPass e rang =>
     obtain rfl : e = true := h
-    exact .inr (.inr (.inr ⟨sos, rang, rfl⟩))
+    exact .inr (.inr (.inr (.inr (.inl ⟨rang, rfl⟩))))
+  | strDrop sos e c rang =>
+    obtain rfl : e = true := h
+    exact .inr (.inr (.inr (.inr (.inr ⟨sos, c, rang, rfl⟩))))
   | _ => exact (h : False).elim
 
 /-- Where the scanner folds, a byte that neither cancels nor folds to 0x80 or above steps it as
 `Scan.stepLow` reads the byte folded. -/
-theorem step_of_folds (v : Vt) {s : Mediation.Scan} (hc : ∀ inner, s ≠ .c1 inner)
+theorem step_of_folds (u v : Vt) {s : Mediation.Scan} (hc : ∀ inner, s ≠ .c1 inner)
     (hs : s.folds = true) {b : UInt8} (hb : (b == 0x18 || b == 0x1A) = false)
-    (hh : ¬0x80 ≤ fold b) : s.step v b = s.stepLow v (fold b) := by
+    (hh : ¬0x80 ≤ fold b) : s.step u v b = s.stepLow u v (fold b) := by
   unfold Scan.step
   rw [hb, ite_eq_right Bool.false_ne_true]
   split
@@ -971,9 +980,9 @@ theorem step_of_folds (v : Vt) {s : Mediation.Scan} (hc : ∀ inner, s ≠ .c1 i
 /-- After a string's ESC, a byte from space to `~` but `\` abandons the string: clients see what
 the scanner held of it but the ESC, then CAN, then the bell the string owed, and then what the
 escape that byte begins releases. -/
-theorem string_escape_step (v : Vt) {s : Mediation.Scan} (hs : Mediation.EscapedString s)
+theorem string_escape_step (u v : Vt) {s : Mediation.Scan} (hs : Mediation.EscapedString s)
     {f : UInt8} (e1 : 0x20 ≤ f) (e2 : f ≤ 0x7E) (e3 : f ≠ 0x5C) :
-    s.stepLow v f =
+    s.stepLow u v f =
       { escStep f with visible := s.held.dropLast ++ [0x18] ++ s.owed ++ (escStep f).visible } := by
   have c4 : ¬((f == Mediation.STFinal) = true) := by
     rw [beq_iff_eq]
@@ -995,7 +1004,12 @@ theorem string_escape_step (v : Vt) {s : Mediation.Scan} (hs : Mediation.Escaped
   have c3 : ¬(f < 0x20) := by
     simp only [UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le, UInt8.reduceToNat] at e1 ⊢
     omega
-  rcases escaped_cases hs with ⟨rev, rfl⟩ | rfl | ⟨kind, p, rfl⟩ | ⟨sos, rang, rfl⟩
+  rcases escaped_cases hs with ⟨rev, rfl⟩ | rfl | ⟨cancels, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
+    ⟨sos, cancels, rang, rfl⟩
+  · unfold Scan.stepLow
+    dsimp only
+    rw [ite_eq_left rfl, ite_eq_right c1, ite_eq_right c2, ite_eq_right c3]
+    simp [Scan.held, Scan.owed]
   · unfold Scan.stepLow
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c1, ite_eq_right c2, ite_eq_right c3]
@@ -1008,6 +1022,10 @@ theorem string_escape_step (v : Vt) {s : Mediation.Scan} (hs : Mediation.Escaped
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c4, ite_eq_right c2, ite_eq_right c3]
     simp [Scan.held, Scan.owed, List.dropLast_cons_of_ne_nil]
+  · unfold Scan.stepLow
+    dsimp only
+    rw [ite_eq_left rfl, ite_eq_right c4, ite_eq_right c5, ite_eq_right c2, ite_eq_right c3]
+    simp [Scan.held, Scan.owed]
   · unfold Scan.stepLow
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c4, ite_eq_right c5, ite_eq_right c2, ite_eq_right c3]
@@ -1075,34 +1093,45 @@ theorem escape_released (v : Vt) (s : Mediation.Scan) (b : UInt8)
     have h' : 0x80 ≤ (fold b).toNat := UInt8.le_iff_toNat_le.mp h
     omega
   have hc1 : ∀ inner, s ≠ .c1 inner := by
-    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨kind, p, rfl⟩ | ⟨sos, rang, rfl⟩ <;>
+    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
+        ⟨sos, c, rang, rfl⟩ <;>
       exact fun _ e => nomatch e
   have hcsi : ∀ rev, s ≠ .csi rev := by
-    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨kind, p, rfl⟩ | ⟨sos, rang, rfl⟩ <;>
+    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
+        ⟨sos, c, rang, rfl⟩ <;>
       exact fun _ e => nomatch e
   have hfolds : s.folds = true := by
-    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨kind, p, rfl⟩ | ⟨sos, rang, rfl⟩ <;> rfl
+    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
+        ⟨sos, c, rang, rfl⟩ <;>
+      rfl
   have hadv :
     s.advance v (v.step b) b =
       { escStep (fold b) with
         visible := s.held.dropLast ++ [0x18] ++ s.owed ++ (escStep (fold b)).visible } := by
     rw [Mediation.advance_of_ne v (v.step b) b hcsi hc1,
-      step_of_folds (v.step b) hc1 hfolds hcan hh, string_escape_step (v.step b) escaped e1 e2 e3]
+      step_of_folds v (v.step b) hc1 hfolds hcan hh,
+      string_escape_step v (v.step b) escaped e1 e2 e3]
   have hadv' : Scan.esc.advance v (v.step b) b = escStep (fold b) := by
     rw [Mediation.advance_of_ne (s := .esc) v (v.step b) b (fun _ e => nomatch e)
         (fun _ e => nomatch e),
-      step_of_folds (s := .esc) (v.step b) (fun _ e => nomatch e) rfl hcan hh]
+      step_of_folds (s := .esc) v (v.step b) (fun _ e => nomatch e) rfl hcan hh]
     rfl
   have hhear : s.hears b = {} := by
-    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨kind, p, rfl⟩ | ⟨sos, rang, rfl⟩
+    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
+      ⟨sos, c, rang, rfl⟩
     · simp [Scan.hears, hcan, hfb, hfs]
     · simp [Scan.hears, hcan]
+    · simp [Scan.hears, hcan]
+    · simp [Scan.hears, hcan, hbel]
     · simp [Scan.hears, hcan, hbel]
     · simp [Scan.hears, hcan, hbel]
   have heh : Scan.esc.hears b = {} := by simp [Scan.hears, hcan, hbel]
   have hm : s.mark b = none := by
-    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨kind, p, rfl⟩ | ⟨sos, rang, rfl⟩
+    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
+      ⟨sos, c, rang, rfl⟩
     · simp [Scan.mark, hcan, hfb, hfs]
+    · simp [Scan.mark, hcan]
+    · simp [Scan.mark, hcan]
     · simp [Scan.mark, hcan]
     · simp [Scan.mark, hcan]
     · simp [Scan.mark, hcan]

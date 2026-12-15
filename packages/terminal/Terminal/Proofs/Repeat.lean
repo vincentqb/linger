@@ -216,8 +216,9 @@ theorem blind_eraseScreen (m : Nat) : Blind (·.eraseScreen m) := by
       ((blind_eraseLine 1).comp
           (Blind.foldl (f := fun v' y => v'.eraseRowSpan y 0 v'.cols) (fun _ _ => rfl) _))
         v
-  · rfl
   · exact Blind.foldl (f := fun v' y => v'.eraseRowSpan y 0 v'.cols) (fun _ _ => rfl) _ v
+  · rfl
+  · rfl
 
 theorem blind_insertLines (n : Nat) : Blind (·.insertLines n) := by
   intro v

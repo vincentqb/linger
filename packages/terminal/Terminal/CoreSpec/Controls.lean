@@ -127,11 +127,12 @@ end Terminal.Vt
 
 namespace Terminal.Mediation
 
-/-- A scanner state that holds a string's ESC, the next byte deciding whether it begins ST: an
-OSC's, held or passed, a held DCS's, or a passed DCS, SOS, PM or APC string's. -/
+/-- A scanner state after a string's ESC, the next byte deciding whether it begins ST: an OSC's,
+held, passed or withheld, a held DCS's, or a passed or withheld DCS, SOS, PM or APC string's. -/
 @[expose]
 def EscapedString : Scan → Prop
-  | .osc _ escSeen | .oscPass escSeen | .dcs _ _ escSeen | .strPass _ escSeen _ => escSeen = true
+  | .osc _ escSeen | .oscPass escSeen | .oscDrop escSeen _ | .dcs _ _ escSeen | .strPass escSeen _ |
+    .strDrop _ escSeen _ _ => escSeen = true
   | _ => False
 
 end Terminal.Mediation

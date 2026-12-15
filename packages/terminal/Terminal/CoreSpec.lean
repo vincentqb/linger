@@ -1336,71 +1336,110 @@ def oscCap : Nat := 256
 def dcsCap : Nat := 2048
 
 /-- The state of the scanner between the pty and the presentation clients. Candidate buffers
-are reversed, making byte-at-a-time accumulation O(1). Passthrough states retain no payload, but
-the ESC that may begin a string's ST. DCS only enters its buffered state after `+q` or `$q`;
-sixel (`DCS q`) therefore streams immediately. -/
+are reversed, making byte-at-a-time accumulation O(1). A sequence is held until the scanner can
+tell what it is: an escape sequence until its final byte, a control sequence within `csiCap`
+bytes, an OSC within `oscCap` bytes, a DCS's head within `csiCap` bytes and an XTGETTCAP or
+DECRQSS request within `dcsCap`, an APC until its first byte, and a UTF-8 character until its
+last byte, so that clients are shown it whole, or the U+FFFD the terminal draws for it when a byte
+cuts it short; it is then released, rewritten or withheld, and a string that passes streams its
+payload. Passthrough states retain no payload, but the ESC that may
+begin a string's ST. A state that withholds the rest of a sequence keeps whether clients are
+inside it (`cancels`), as they are when an older linger released its start: clients are then owed
+a CAN, released when the sequence ends, is cancelled or is abandoned. -/
 inductive Scan where
-  /-- Outside any sequence: every byte but ESC is released at once. -/
+  /-- Outside any sequence and character: every byte but ESC and a UTF-8 lead byte is released at
+  once, or withheld or rewritten when the terminal reads it otherwise than a client would. -/
   | ground
+  /-- A UTF-8 character's bytes so far, reversed, from its lead byte, `C2` to `F4`: held until the
+  byte that ends it or cuts it short, as the terminal's decoder reads them. -/
+  | lead (rev : Bytes)
   /-- After ESC, which is held until the next byte. -/
   | esc
-  /-- After ESC and intermediate bytes, released to clients, until the final byte. -/
-  | inter
-  /-- A CSI sequence that may be owned, held within `csiCap` bytes. -/
+  /-- After ESC and its first intermediate byte, `first`, held until the final byte. -/
+  | escInter (first : UInt8)
+  /-- An escape sequence withheld until its final byte; `cancels` marks that clients are inside
+  it, and are owed a CAN. -/
+  | escDrop (cancels : Bool)
+  /-- A control sequence, held within `csiCap` bytes. -/
   | csi (rev : Bytes)
-  /-- An unowned CSI sequence, released byte by byte until its final byte. -/
-  | csiPass
-  /-- An OSC sequence that may be owned, held within `oscCap` bytes; `escSeen` marks a
-  trailing ESC. -/
+  /-- A control sequence withheld until its final byte; `cancels` marks that clients are inside
+  it, and are owed a CAN. -/
+  | csiDrop (cancels : Bool)
+  /-- An OSC sequence, held within `oscCap` bytes; `escSeen` marks a trailing ESC. -/
   | osc (rev : Bytes) (escSeen : Bool)
-  /-- An unowned OSC sequence, released byte by byte until BEL or ST; `escSeen` marks an ESC
-  held, which may begin ST. -/
+  /-- An OSC longer than `oscCap` that clients are shown, released byte by byte until BEL or ST;
+  `escSeen` marks an ESC held, which may begin ST. -/
   | oscPass (escSeen : Bool)
-  /-- After `ESC P`, waiting for the `+` or `$` that may begin an owned request. -/
-  | dcsIntro
-  /-- After `ESC P` and `kind`, waiting for `q`. -/
-  | dcsKind (kind : UInt8)
+  /-- An OSC withheld until BEL or ST; `escSeen` marks an ESC, which may begin ST, and `cancels`
+  that clients are inside it, and are owed a CAN. -/
+  | oscDrop (escSeen : Bool) (cancels : Bool)
+  /-- A DCS's `ESC P` and its parameter and intermediate bytes, held within `csiCap` bytes until
+  its final byte. -/
+  | dcsHead (rev : Bytes)
   /-- An XTGETTCAP or DECRQSS request held within `dcsCap` bytes; `escSeen` marks an ESC
   held outside the payload, which may begin ST. -/
   | dcs (kind : UInt8) (payloadRev : Bytes) (escSeen : Bool)
-  /-- An unowned DCS, SOS, PM or APC string, released byte by byte until ST but for a BEL: `sos`
-  marks SOS, whose BEL is data and reaches no client, and `rang` a BEL of another string, which
-  clients are owed once the string ends; `escSeen` marks an ESC held, which may begin ST. -/
-  | strPass (sos : Bool) (escSeen : Bool) (rang : Bool)
+  /-- After `ESC _`, held until the APC's first byte. -/
+  | apcIntro
+  /-- A DCS or APC string that clients are shown, a sixel or ReGIS image or a kitty graphics
+  command, released byte by byte until ST but for a BEL: `rang` marks a BEL within it, which rang
+  the terminal and which clients are owed once the string ends; `escSeen` marks an ESC held,
+  which may begin ST. -/
+  | strPass (escSeen : Bool) (rang : Bool)
+  /-- A DCS, SOS, PM or APC string withheld until ST: `sos` marks SOS, whose BEL is data;
+  `escSeen` marks an ESC, which may begin ST; `cancels` marks that clients are inside the string,
+  and are owed a CAN; and `rang` that they are owed a BEL that rang the terminal within it. -/
+  | strDrop (sos : Bool) (escSeen : Bool) (cancels : Bool) (rang : Bool)
   /-- After a C1 byte within the sequence `inner`, which no client is shown, held for the byte
   after it. -/
   | c1 (inner : Scan)
   deriving Repr, DecidableEq, Inhabited
 
-/-- The bytes the scanner holds that no client has seen yet, in the order they came: an ESC, a
-candidate request, the start of a DCS, or the ESC that may begin a string's ST. -/
+/-- What clients are owed of the bytes the scanner holds, which no client has seen yet, should the
+sequence end with them: those bytes, in the order they came, an ESC, an escape sequence's first
+intermediate byte, a candidate request, the head of a DCS, the start of an APC, or the ESC that may
+begin the ST of a string clients are shown; and for a UTF-8 character cut short, the one U+FFFD the
+terminal draws for its bytes, as Unicode §3.9 has a decoder replace a maximal subpart
+(`Vt.Ref.decode`). -/
 @[expose]
 def Scan.held : Scan → Bytes
+  | .lead _ => [0xEF, 0xBF, 0xBD]
   | .esc => [ESC]
+  | .escInter first => [ESC, first]
   | .csi rev => rev.reverse
   | .osc rev _ => rev.reverse
   | .oscPass escSeen => if escSeen then [ESC] else []
-  | .dcsIntro => [ESC, 0x50]
-  | .dcsKind kind => [ESC, 0x50, kind]
+  | .dcsHead rev => rev.reverse
   | .dcs kind payloadRev escSeen =>
     [ESC, 0x50, kind, 0x71] ++ payloadRev.reverse ++ (if escSeen then [ESC] else [])
-  | .strPass _ escSeen _ => if escSeen then [ESC] else []
+  | .apcIntro => [ESC, 0x5F]
+  | .strPass escSeen _ => if escSeen then [ESC] else []
   | .c1 inner => inner.held
-  | .ground | .inter | .csiPass => []
+  | .ground | .escDrop _ | .csiDrop _ | .oscDrop _ _ | .strDrop _ _ _ _ => []
 
-/-- The bell the scanner owes clients: a BEL within a passed DCS, PM or APC string, which rang the
-terminal and reaches clients once the string ends. -/
+/-- The bell the scanner owes clients: a BEL within a DCS, PM or APC string that clients were
+inside, which rang the terminal and reaches clients once the string ends. -/
 @[expose]
 def Scan.owed : Scan → Bytes
-  | .strPass _ _ rang => if rang then [0x07] else []
+  | .strPass _ rang | .strDrop _ _ _ rang => if rang then [0x07] else []
   | .c1 inner => inner.owed
   | _ => []
+
+/-- Whether clients are inside a sequence the scanner withholds the rest of, and are owed the CAN
+that ends it. -/
+@[expose]
+def Scan.cancels : Scan → Bool
+  | .escDrop cancels | .csiDrop cancels | .oscDrop _ cancels | .strDrop _ _ cancels _ => cancels
+  | .c1 inner => inner.cancels
+  | _ => false
 
 /-- The scanner retains at most its caps: the memory bound a session state keeps. -/
 @[expose]
 def Scan.Bounded : Scan → Prop
+  | .lead rev => rev.length ≤ 3
   | .csi rev => rev.length ≤ csiCap
   | .osc rev _ => rev.length ≤ oscCap
+  | .dcsHead rev => rev.length ≤ csiCap
   | .dcs kind payloadRev escSeen =>
     ([ESC, 0x50, kind, 0x71] ++ payloadRev.reverse ++ (if escSeen then [ESC] else [])).length ≤
       dcsCap
@@ -1720,14 +1759,15 @@ end Terminal.Mediation
 namespace Terminal.Stream
 
 /-- A whole unit of terminal output, as ECMA-48 divides a stream and DEC's parser (vt100.net)
-reads it: a printable ASCII character, a C0 control other than ESC, a control sequence (`CSI`,
-with or without a private marker, `<`, `=`, `>` or `?`), an operating system command (`OSC`)
-ended by BEL or by ST, a DCS, SOS, PM or APC string ended by ST, an escape sequence with a final
-byte, or a control or escape sequence written with a byte raised to 8 bits. -/
+reads it: a printable ASCII character, a C0 control other than ESC or DEL, a control sequence
+(`CSI`, with or without a private marker, `<`, `=`, `>` or `?`), as its numbers write it or as its
+bytes do, an operating system command (`OSC`) ended by BEL or by ST, a DCS, SOS, PM or APC string ended by ST, an escape sequence with a final byte and
+intermediate bytes or none, a control or escape sequence written with a byte raised to 8 bits, a
+character from U+0080 in UTF-8, or a byte that begins no UTF-8 character. -/
 inductive Token where
   /-- A printable ASCII character. -/
   | text (c : Char)
-  /-- A C0 control other than ESC. -/
+  /-- A C0 control other than ESC, or DEL. -/
   | control (b : UInt8)
   /-- `CSI`, the private marker when there is one, parameters and a final byte. -/
   | csi (marker : Option UInt8) (params : List Nat) (final : UInt8)
@@ -1741,6 +1781,16 @@ inductive Token where
   writing 8 bits may write it: within a sequence a byte from A0 to FE reads as the byte 0x80 below
   it (`Vt.fold`), as xterm reads it and ECMA-48 §9 has it. -/
   | raised (t : Token) (i : Nat)
+  /-- `CSI`, parameter bytes, `0` to `?`, intermediate bytes, ` ` to `/`, and a final byte: a
+  control sequence as its bytes write it, whether `csi` writes it or not, as with an empty or
+  zero-led parameter, a sub-parameter (`:`) or an intermediate byte. -/
+  | seq (params inters : List UInt8) (final : UInt8)
+  /-- `ESC`, intermediate bytes and a final byte, as ECMA-35 writes a designation. -/
+  | escSeq (inters : List UInt8) (final : UInt8)
+  /-- A character from U+0080, in UTF-8. -/
+  | char (c : Char)
+  /-- A byte that begins no UTF-8 character, `80` to `C1` or `F5` to `FF`, between characters. -/
+  | stray (b : UInt8)
 
 /-- The bytes of a token. -/
 @[expose]
@@ -1752,25 +1802,34 @@ def Token.bytes : Token → List UInt8
   | .str i d => [0x1B, i] ++ d ++ [0x1B, 0x5C]
   | .esc f => [0x1B, f]
   | .raised t i => t.bytes.modify i (· + 0x80)
+  | .seq ps is f => [0x1B, 0x5B] ++ ps ++ is ++ [f]
+  | .escSeq is f => [0x1B] ++ is ++ [f]
+  | .char c => String.utf8EncodeChar c
+  | .stray b => [b]
 
 /-- A token a program may write with a byte raised (`Token.raised`): a control sequence but REP,
-or an escape sequence. -/
+or an escape sequence, whether its numbers or its bytes write it. -/
 @[expose]
 def Token.Raisable : Token → Prop
   | .csi m _ f => ¬(m = none ∧ f = 0x62)
-  | .esc _ => True
+  | .esc _ | .seq _ _ _ | .escSeq _ _ => True
   | _ => False
 
-/-- A token as a program writes one: a character is printable ASCII, a control is no ESC, a
-control sequence has a private marker, if any, from `<` to `?`, at most 16 parameters of at most
-65535 and a final byte from `@` to `~`, a string's data holds no BEL, ESC, CAN or SUB and an OSC's
-payload neither, and fits the 256 bytes the mediator holds of a possible request, `ESC ]` and an
-ending ESC included; an escape sequence's final byte is from `0` to `~` and begins no control
-sequence or string; and a raised token raises a byte after the ESC of a token it may raise. -/
+/-- A token as a program writes one: a character is printable ASCII, a control is a C0 control
+but ESC, or DEL, a control sequence has a private marker, if any, from `<` to `?`, at most 16
+parameters of at most 65535 and a final byte from `@` to `~`, a string's data holds no BEL, ESC,
+CAN or SUB and an OSC's payload neither, and fits the 256 bytes the mediator holds of a possible
+request, `ESC ]` and an ending ESC included; an escape sequence's final byte is from `0` to `~` and
+begins no control sequence or string; and a raised token raises a byte after the ESC of a token it
+may raise. A control sequence written by its bytes is no REP, ending with `b` only after an
+intermediate byte, and fits the 128 bytes the mediator holds of a sequence, its `ESC [` included
+but not its final byte; an escape sequence with intermediate bytes has one at least and a final
+byte from `0` to `~`; a character is one from U+0080; and a byte that begins no character is one
+from `80` to `C1` or from `F5`. -/
 @[expose]
 def Token.Ok : Token → Prop
   | .text c => 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
-  | .control b => b < 0x20 ∧ b ≠ 0x1B
+  | .control b => b < 0x20 ∧ b ≠ 0x1B ∨ b = 0x7F
   | .csi m ps f =>
     (∀ b ∈ m, 0x3C ≤ b ∧ b ≤ 0x3F) ∧ ps.length ≤ 16 ∧ (∀ n ∈ ps, n ≤ 65535) ∧ 0x40 ≤ f ∧ f ≤ 0x7E
   | .osc p _ =>
@@ -1779,6 +1838,13 @@ def Token.Ok : Token → Prop
     (i = 0x50 ∨ i = 0x58 ∨ i = 0x5E ∨ i = 0x5F) ∧ ∀ b ∈ d, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
   | .esc f => 0x30 ≤ f ∧ f ≤ 0x7E ∧ f ≠ 0x50 ∧ f ≠ 0x58 ∧ f ≠ 0x5B ∧ f ≠ 0x5D ∧ f ≠ 0x5E ∧ f ≠ 0x5F
   | .raised t i => t.Ok ∧ t.Raisable ∧ 1 ≤ i ∧ i < t.bytes.length
+  | .seq ps is f =>
+    (∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) ∧
+      (∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x2F) ∧
+      0x40 ≤ f ∧ f ≤ 0x7E ∧ (is = [] → f ≠ 0x62) ∧ 2 + ps.length + is.length ≤ Mediation.csiCap
+  | .escSeq is f => is ≠ [] ∧ (∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x2F) ∧ 0x30 ≤ f ∧ f ≤ 0x7E
+  | .char c => 0x80 ≤ c.toNat
+  | .stray b => 0x80 ≤ b ∧ b ≤ 0xC1 ∨ 0xF5 ≤ b
 
 /-- The window title after a token: OSC 0 and OSC 2 (xterm's `ctlseqs`) set it to their text when
 it is UTF-8, and `0` or `2` alone to the empty one; nothing else sets it, OSC 1, the icon name,
@@ -1974,32 +2040,190 @@ def dcsReply (kind : UInt8) (payload : List UInt8) : List UInt8 :=
   if kind = 0x2B then [0x1B, 0x50, 0x30, 0x2B, 0x72] ++ payload.filter capByte ++ [0x1B, 0x5C]
   else [0x1B, 0x50, 0x30, 0x24, 0x72, 0x1B, 0x5C]
 
+/-! ## A control sequence as the terminal collects it -/
+
+/-- What linger's terminal holds of a control sequence it collects, between `CSI` and the final
+byte: the private marker it read first, the parameters it closed, the one it is reading, whether a
+colon introduced that one and whether a digit was read since the last separator, the intermediate
+bytes it read, and whether the sequence is one it acts on nothing for. -/
+structure Csi.Collect where
+  /-- The private marker, `<`, `=`, `>` or `?`, read as the sequence's first byte. -/
+  marker : Option UInt8 := none
+  /-- The closed parameters, in order: each value, at most 65535, and whether a colon introduced
+  it, a sub-parameter. -/
+  params : List (Nat × Bool) := []
+  /-- The parameter being read, saturating at 65535. -/
+  cur : Nat := 0
+  /-- Whether a colon introduced the parameter being read. -/
+  curSub : Bool := false
+  /-- Whether a digit was read since the last separator. -/
+  haveCur : Bool := false
+  /-- The intermediate bytes, in order. -/
+  inters : List UInt8 := []
+  /-- Whether more than 16 parameters came, a private marker came after the first byte, or a
+  parameter byte came after an intermediate byte, as DEC's parser reads it: no terminal acts on
+  such a sequence. -/
+  ignored : Bool := false
+
+/-- The collector at a separator, `;` or, with `sub`, `:`: the parameter read so far is closed,
+an omitted one as 0, unless 16 are, when the sequence is one the terminal ignores. -/
+@[expose]
+def Csi.Collect.push (c : Csi.Collect) (sub : Bool) : Csi.Collect :=
+  if 16 ≤ c.params.length then
+    { c with
+      ignored := true, cur := 0, haveCur := false }
+  else
+    { c with
+      params := c.params ++ [(min c.cur 65535, c.curSub)], cur := 0, curSub := sub,
+      haveCur := false }
+
+/-- The collector after a byte of a control sequence before its final byte, as linger's terminal
+reads it: a digit adds to the parameter it reads, `;` and `:` close it, a private marker counts
+as the sequence's first byte only, an intermediate byte is kept, a parameter byte after one makes
+a sequence no terminal acts on, and a control or DEL, which the terminal executes or ignores
+without leaving the sequence, changes nothing. -/
+@[expose]
+def Csi.Collect.step (c : Csi.Collect) (b : UInt8) : Csi.Collect :=
+  let late := c.ignored || !c.inters.isEmpty
+  if 0x30 ≤ b ∧ b ≤ 0x39 then
+    { c with
+      cur := min (c.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true, ignored := late }
+  else
+    if b = 0x3B then { c.push false with ignored := late || (c.push false).ignored }
+    else
+      if b = 0x3A then { c.push true with ignored := late || (c.push true).ignored }
+      else
+        if 0x3C ≤ b ∧ b ≤ 0x3F then
+          if c.marker = none ∧ c.params = [] ∧ c.haveCur = false ∧ c.inters = [] then
+            { c with marker := some b }
+          else { c with ignored := true }
+        else if 0x20 ≤ b ∧ b ≤ 0x2F then { c with inters := c.inters ++ [b] } else c
+
+/-- The collector as the final byte closes it: the digits it read, or a trailing omitted
+parameter, closed as a separator closes them, unless 16 parameters are. -/
+@[expose]
+def Csi.Collect.close (c : Csi.Collect) : Csi.Collect :=
+  if c.haveCur then
+    if 16 ≤ c.params.length then { c with ignored := true }
+    else { c with params := c.params ++ [(min c.cur 65535, c.curSub)] }
+  else if c.params = [] then c else c.push false
+
+/-- A control sequence as linger's terminal reads it, from the bytes between `CSI` and the final
+byte: its private marker, its parameters, each with whether a colon introduced it, its
+intermediate bytes, and whether it is one no terminal acts on (`Csi.Collect`). -/
+structure Csi where
+  /-- The private marker, read as the sequence's first byte. -/
+  marker : Option UInt8
+  /-- The parameters, in order: each value and whether it is a sub-parameter. -/
+  params : List (Nat × Bool)
+  /-- The intermediate bytes, in order. -/
+  inters : List UInt8
+  /-- Whether no terminal acts on the sequence. -/
+  ignored : Bool
+
+/-- The control sequence the bytes between `CSI` and the final byte write, as linger's terminal
+collects them (`Csi.Collect.step`, `Csi.Collect.close`). -/
+@[expose]
+def Csi.read (body : List UInt8) : Csi :=
+  let c := (body.foldl Csi.Collect.step {}).close
+  { marker := c.marker, params := c.params, inters := c.inters, ignored := c.ignored }
+
+/-- A sequence's parameters' values, sub-parameters among them, as the terminal indexes them. -/
+@[expose]
+def Csi.values (c : Csi) : List Nat := c.params.map (·.1)
+
+/-- A sequence's parameter `i`, 0 when it has none, before the default the terminal reads for 0. -/
+@[expose]
+def Csi.value (c : Csi) (i : Nat) : Nat := c.values.getD i 0
+
+/-- Whether a control sequence, by what it reads as and its final byte, is a request a client's
+terminal would answer and linger's answers with nothing: tertiary device attributes, DA3
+(`CSI = c`, `CSI = 0 c`); a DEC device status report but the two linger answers, 996 among them,
+whose answer the colour OSC 11 gives already (`CSI ? Ps n`); xterm's key modifier queries,
+XTQMODKEYS (`CSI ? Pp m`) and XTQFMTKEYS (`CSI > Pp g`); xterm's window reports, the window's
+state (11), its position (13), the screen's size in pixels (15), its size in characters (19) and
+every spelling of the text area's size and the titles (18, 20, 21) but the ones `csiRequests`
+lists; DECREQTPARM (`CSI Ps x`); the presentation state, terminal state and preferred
+supplemental set reports, DECRQPSR (`CSI Ps $ w`), DECRQTSR (`CSI Ps $ u`) and DECRQUPSS
+(`CSI & u`); the locator's position, DECRQLP (`CSI Ps ' |`); a rectangle's checksum, DECRQCRA
+(`CSI … * y`); and xterm's reports of the pen, the colour stack and the title stack, XTREPORTSGR
+(`CSI … # |`), XTREPORTCOLORS (`CSI # R`) and XTTITLEPOS (`CSI # S`). -/
+@[expose]
+def Csi.asks (c : Csi) (final : UInt8) : Bool :=
+  !c.ignored &&
+    match c.marker, c.inters, final with
+    | some 0x3D, [], 0x63 => c.values == [] || c.values == [0]
+    | some 0x3F, [], 0x6E => true
+    | some 0x3F, [], 0x6D => true
+    | some 0x3E, [], 0x67 => true
+    | none, [], 0x74 => [11, 13, 15, 18, 19, 20, 21].contains (c.value 0)
+    | none, [], 0x78 => true
+    | none, [0x24], 0x77 => true
+    | none, [0x24], 0x75 => true
+    | none, [0x26], 0x75 => true
+    | none, [0x27], 0x7C => true
+    | none, [0x2A], 0x79 => true
+    | none, [0x23], 0x7C => true
+    | none, [0x23], 0x52 => true
+    | none, [0x23], 0x53 => true
+    | _, _, _ => false
+
+/-- Whether the terminal owns a control sequence, by the bytes between `CSI` and its final byte
+and that byte: one `csiRequests` lists, as it spells it, or a request it answers with nothing
+(`Csi.asks`), as it reads it. -/
+@[expose]
+def csiOwned (body : List UInt8) (final : UInt8) : Bool :=
+  csiRequests.contains ([0x1B, 0x5B] ++ body ++ [final]) || (Csi.read body).asks final
+
+/-- An OSC's number, the decimal digits its payload begins with, up to its first `;` or its end,
+written as a number is, with no leading zero. -/
+@[expose]
+def oscNumber (payload : List UInt8) : Option Nat :=
+  let ds := payload.takeWhile (· != 0x3B)
+  if ds = [] ∨ (ds.length ≠ 1 ∧ ds.head? = some 0x30) ∨ ds.any (fun b => b < 0x30 || 0x39 < b) then
+    none
+  else some (ds.foldl (fun n b => n * 10 + (b.toNat - 0x30)) 0)
+
+/-- Whether an OSC payload is a query a client's terminal would answer and linger's answers with
+nothing: xterm's queries of the features it allows and disallows, OSC 60, 61 and 62. -/
+@[expose]
+def oscAsks (payload : List UInt8) : Bool := [60, 61, 62].contains ((oscNumber payload).getD 0)
+
 /-- Whether the terminal owns a token, answering it itself and withholding it from every client: a
-control sequence of `csiRequests`, an OSC query (`oscQuery`), or an XTGETTCAP or DECRQSS
-request, `DCS + q` or `DCS $ q` and a payload, that fits what the terminal holds of one,
-`Mediation.dcsCap` bytes with its `ESC P`, kind, `q` and the ESC that begins its ST. A longer
-request reaches the clients unanswered. A token written with a raised byte is owned as it reads. -/
+control sequence it owns (`csiOwned`), whether its numbers or its bytes write it, an OSC query
+(`oscQuery`, `oscAsks`), an XTGETTCAP or DECRQSS request, `DCS + q` or `DCS $ q` and a payload,
+that fits what the terminal holds of one, `Mediation.dcsCap` bytes with its `ESC P`, kind, `q` and
+the ESC that begins its ST, xterm's resource query, XTGETXRES (`DCS + Q`), which it answers with
+nothing, and DECID (`ESC Z`), the VT100's request for its attributes. A longer request reaches
+no client either (`Stream.Token.verdict`), and is not answered. A token written with a raised byte
+is owned as it reads. -/
 @[expose]
 def Token.owned : Token → Bool
-  | .csi m ps f => csiRequests.contains (Token.csi m ps f).bytes
-  | .osc p _ => oscQuery p
+  | .csi m ps f => csiOwned (m.toList ++ Vt.Ref.params ps) f
+  | .seq ps is f => csiOwned (ps ++ is) f
+  | .osc p _ => oscQuery p || oscAsks p
   | .str 0x50 (k :: 0x71 :: payload) =>
     (k == 0x2B || k == 0x24) && decide (payload.length + 5 ≤ Mediation.dcsCap)
+  | .str 0x50 (0x2B :: 0x51 :: _) => true
+  | .esc 0x5A => true
   | .raised t _ => t.owned
   | _ => false
 
 /-- The reply the terminal writes to the program for a token, from the terminal's version and
-what it shows once the token has been fed: a control sequence's (`csiReply`), an OSC query's
-(`oscReply`) and a DCS request's the terminal owns (`dcsReply`), a raised token's as it reads, and
-nothing for any other token. -/
+what it shows once the token has been fed: a control sequence's (`csiReply`), whether its numbers
+or its bytes write it, an OSC query's (`oscReply`), a DCS request's the terminal owns
+(`dcsReply`), DECID's, which is DA1's, a raised token's as it reads, and nothing for any other
+token. -/
 @[expose]
 def Token.reply (version : String) (s : Seen) : Token → List UInt8
   | .csi m ps f => csiReply version s (Token.csi m ps f).bytes
+  | .seq ps is f => csiReply version s (Token.seq ps is f).bytes
   | .osc p _ => oscReply p
   | .str 0x50 (k :: 0x71 :: payload) =>
     if (k == 0x2B || k == 0x24) && decide (payload.length + 5 ≤ Mediation.dcsCap) then
       dcsReply k payload
     else []
+  | .esc 0x5A => csiReply version s [0x1B, 0x5B, 0x63]
   | .raised t _ => t.reply version s
   | _ => []
 
@@ -2020,39 +2244,5 @@ whole. -/
 def Token.mark : Token → Option Mediation.Mark
   | .osc p _ => Mediation.markOf p true
   | _ => none
-
-/-- What the clients see of a stream fed from `v`, a terminal that holds `last` for REP: each
-token as written, but a request the terminal owns, which they never see, REP (`CSI n b`,
-unmarked), SUB and a token written with a raised byte. They see a REP as the character the
-terminal repeats, then a REP of one fewer, so that each draws what the terminal draws whatever
-character it holds itself: that character, at most as many times as the terminal has cells as the
-REP comes, and nothing when the terminal holds none. They see SUB as CAN, which cancels nothing
-between tokens, and `␦`, which the terminal draws for SUB, so that each draws `␦` whatever it would
-draw for SUB itself; and a token written with a raised byte as the terminal reads it, its byte
-lowered, whether or not a client folds it. A character token is the one the next REP repeats, and
-any other token leaves none. -/
-@[expose]
-def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat) :
-    V → Option Char → List Token → List UInt8
-  | _, _, [] => []
-  | v, _, .text c :: ts =>
-    (Token.text c).bytes ++ visible feed colCount rowCount (feed v (Token.text c).bytes) (some c) ts
-  | v, last, .csi none ps 0x62 :: ts =>
-    (match last with
-      | some c =>
-        String.utf8EncodeChar (Render.scrub c) ++
-          (if 2 ≤ min (Vt.Ref.count (ps.headD 0)) (colCount v * rowCount v) then
-            Vt.Ref.csi [min (Vt.Ref.count (ps.headD 0)) (colCount v * rowCount v) - 1] 0x62
-          else [])
-      | none => []) ++
-      visible feed colCount rowCount (feed v (Token.csi none ps 0x62).bytes) none ts
-  | v, _, .control 0x1A :: ts =>
-    [0x18] ++ String.utf8EncodeChar '\u2426' ++
-      visible feed colCount rowCount (feed v (Token.control 0x1A).bytes) none ts
-  | v, _, .raised t i :: ts =>
-    (if t.owned then [] else t.bytes) ++
-      visible feed colCount rowCount (feed v (Token.raised t i).bytes) none ts
-  | v, _, t :: ts =>
-    (if t.owned then [] else t.bytes) ++ visible feed colCount rowCount (feed v t.bytes) none ts
 
 end Terminal.Stream

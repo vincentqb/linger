@@ -2187,6 +2187,14 @@ def resumesHanded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
     load := fun bytes =>
       (M.load bytes).map fun r => (M.boot (M.screen r.1) (M.own r.1) (M.metadata r.1), r.2) }
 
+/-- A wrong machine: `M`, whose scanner always holds an ESC and which saves no handoff, as one
+that waits for its scanner to leave a sequence would when the scanner never leaves one. The
+headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def neverSaves {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    save := fun _ _ => none, scan := fun _ => .esc }
+
 /-- A wrong machine: `M`, which loads a handoff of any format as one of this version's. The
 headline that every format linger writes reads back rejects it. -/
 @[expose]

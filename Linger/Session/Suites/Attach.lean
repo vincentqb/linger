@@ -1603,6 +1603,74 @@ private def noDetachChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     e.killAll #[name]
     nd.bye (sendDetach := false)
 
+/-- A program's requests that a terminal report keys as escape sequences reach no client: xterm's
+`modifyOtherKeys` at 2 (`CSI > 4 ; 2 m`) and the kitty keyboard protocol's push and set of its
+flags (`CSI > 1 u`, `CSI = 1 ; 1 u`), so that the client's terminal goes on sending Ctrl-\ as it
+did. What reached the harness is read up to a line the program prints after them. -/
+private def keyRequestChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  -- 10b. the requests are spelled for `printf` to interpret; the typed line holds no ESC, and
+  --      the line the program prints after them, kq-42, is not the line typed
+  let requests := ["\x1b[>4;2m", "\x1b[>1u", "\x1b[=1;1u"].map (·.toUTF8.toList)
+  let c ← e.spawn #["attach", "kq"] cols rows
+  let _ ← c.awaitFrame "the attach to kq to draw its first frame"
+  let acc ← IO.mkRef ByteArray.empty
+  c.type "printf '\\033[>4;2m\\033[>1u\\033[=1;1ukq-%d\\n' $((40+2))\r"
+  let shown ← c.awaitText acc (hasText · "kq-42") (what := "the client of kq to show kq-42")
+  let got ← acc.get
+  let reached := requests.filter (hasBytes got ·)
+  expect (shown && reached.isEmpty)
+      s!"a program's requests to report keys as escape sequences reach no client (reached: \
+        {reached})"
+  c.bye
+  e.killAll #["kq"]
+
+/-- The detach key detaches in each form a terminal sends Ctrl-\ in, which the harness sends
+unprompted, as a terminal does that reports keys so for another program, kitty with flags pushed
+earlier or tmux with extended keys: xterm's `modifyOtherKeys` form,
+`CSI 27 ; 5 ; 92 ~`, and the kitty keyboard protocol's, `CSI 92 ; 5 u`, pressed or repeated (`:1`,
+`:2`). Its release (`:3`) ends no keystroke and detaches nothing, and `LINGER_NO_DETACH_KEY`
+governs every form as it governs 0x1C. The session runs `cat` on a cooked terminal, so that each
+form, read as input, is a line's text that `^U` erases. -/
+private def detachFormChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  -- 10c. after each form the harness types `^U` and a marker line: a detach drops what follows
+  --      the key and ends the attach, while input reaches the session, whose capture then shows
+  --      the marker, so either event ends the wait, never a hang
+  let forms := ["\x1b[27;5;92~", "\x1b[92;5u", "\x1b[92;5:1u", "\x1b[92;5:2u"]
+  let (startRc, _, _) ← e.cli #["start", "dk", "cat"]
+  let shows (marker : String) : IO Bool := do
+    return has (← e.out #["capture", "--history", "dk"]) marker
+  let typeAt (c : Verify.Harness.Client) (keys marker : String) : IO (Bool × Bool) := do
+    let _ ← c.awaitFrame "the attach to dk to draw its first frame"
+    discard <| c.put (keys ++ "\x15" ++ marker ++ "\r").toUTF8 s!"the client to take {keys.quote}"
+    let _ ←
+      await s!"a capture of dk to show {marker}, or its attach to end" do
+          return (← shows marker) || (← hasEnded c.pid)
+    return (← shows marker, ← hasEnded c.pid)
+  let mut detached : List String := []
+  let mut index := 0
+  for form in forms do
+    index := index + 1
+    let c ← e.spawn #["attach", "dk"] cols rows
+    let (reached, ended) ← typeAt c form s!"dk-{index}"
+    if ended && !reached then
+      detached := form :: detached
+    c.bye (sendDetach := !ended)
+  let released ← e.spawn #["attach", "dk"] cols rows
+  let (releaseReached, releaseEnded) ← typeAt released "\x1b[92;5:3u" "dk-release"
+  released.bye (sendDetach := !releaseEnded)
+  let kept ← e.spawnEnv #["LINGER_NO_DETACH_KEY=1"] #["attach", "dk"] cols rows
+  let (keptReached, keptEnded) ← typeAt kept (String.join forms) "dk-kept"
+  e.killAll #["dk"]
+  kept.bye (sendDetach := false)
+  expect
+      (startRc == 0 && detached.length == forms.length && releaseReached && !releaseEnded &&
+        keptReached &&
+        !keptEnded)
+      s!"Ctrl-\\ as CSI 27;5;92~ and as CSI 92;5u, pressed or repeated, detaches, its release \
+        does not, and LINGER_NO_DETACH_KEY governs them (detached by \
+        {detached.reverse.map (·.quote)}, release reached {releaseReached} and ended \
+        {releaseEnded}, with the variable reached {keptReached} and ended {keptEnded})"
+
 /-- The scrollback reaches the client's own scrollback, in one burst under the output caps. -/
 private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- 11. the scrollback reaches the client's own scrollback. `restore` paints the
@@ -1791,6 +1859,8 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   handbackChecks e cols rows receiver
   rawCleanupChecks e cols rows
   noDetachChecks e cols rows
+  keyRequestChecks e cols rows
+  detachFormChecks e cols rows
   scrollbackChecks e cols rows
 
 /-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a
