@@ -2183,6 +2183,37 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
               has screen "  ▸ + Create B" &&
               (← restored s 130) &&
               (← f.visits) == listed
+  check e "frames-keep-rest"
+      "picker frames and updates leave the modes, cursor shape and title of the terminal it takes"
+      fun f => do
+      f.listing (namesListing ["Beta", "Bravo"])
+      withPrompt f.picker #[] fun s => do
+          unless ← s.typeQuery "B" "B" do
+            return false
+          let selection ← s.mark
+          s.text "\x1b[B"
+          unless ← s.selected "Bravo" selection do
+            return false
+          let start ← s.mark
+          s.text "\x0c"
+          let cleared ← s.untilOutput (hasBytes · fullFrame) start "the frame Ctrl-L paints"
+          s.text "\x03"
+          let clean ← restored s 130
+          let output ← s.output.get
+          let some stop := findText output "MANAGER-EXIT:" | return false
+          -- a terminal whose cursor a program made a steady bar (DECSCUSR 6) takes the visit, its
+          -- first frame, the updates of a query and a move and a frame that paints every row: one
+          -- that wrote a mode, a shape or a title would leave the terminal changed
+          let before :=
+            (Vt.init 80 12).feedBytes (ByteArray.mk (Terminal.Render.shapeAnsi 6).toArray)
+          let after := before.feedBytes (output.extract 0 stop)
+          IO.FS.writeFile (f.root / "rest-observation")
+              s!"cleared={cleared}\nclean={clean}\nshape={after.getModes.cursorShape}\n\
+                title={after.windowTitle}\nalt={(Terminal.Vt.stick after).alt}\n"
+          return cleared && clean && after.getModes == before.getModes &&
+              after.getModes.cursorShape == 6 &&
+              after.windowTitle == "" &&
+              !(Terminal.Vt.stick after).alt
   check e "ctrl-r-ignored"
       "picker Ctrl-R preserves query and highlight without repaint or a listing of its own" fun f =>
       do

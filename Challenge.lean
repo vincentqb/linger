@@ -5556,6 +5556,36 @@ theorem chooser_shows_rejects_underlines_all :
         Display.status Display.listing Fuzzy.align := by
   sorry
 
+@[kills chooser_shows]
+theorem chooser_shows_rejects_shaped :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.shaped Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_titled :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.titled Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_unpasted :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unpasted Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_cursor_shown :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cursorShown Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_rows_unpasted :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsUnpasted Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by

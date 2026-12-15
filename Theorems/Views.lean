@@ -80,6 +80,7 @@ public import Linger.Target.CoreCode.Remote
 public import Terminal.CoreCode.Render
 import all Linger.Selector.Proofs.Explicit
 import Linger.Selector.Proofs.Shows
+import Linger.Selector.Proofs.Confined
 import all Linger.App.Proofs.Listing
 import all Terminal.Proofs.Render.Ends
 import all Linger.Selector.CoreCode.Picker
@@ -1108,14 +1109,14 @@ theorem views_stable_rejects_suffixed :
 
 theorem chooser_shows :
     Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing
-      Fuzzy.align := Selector.Picker.shows_holds
+      Fuzzy.align := ⟨Selector.Picker.shows_holds, Selector.Picker.confined_holds⟩
 
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
         Display.listing Fuzzy.align := by
   -- before the first listing, a terminal four columns wide and one row tall would stay blank
   -- where linger's frame shows `  L`, the start of `  Loading sessions…`
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
@@ -1132,7 +1133,7 @@ theorem chooser_shows_rejects_hidden_query :
         Display.status Display.listing Fuzzy.align := by
   -- with `a` typed, on a terminal eight columns wide and two rows tall, the query line would show
   -- `  › Fin`, the start of an empty query's placeholder, where linger's frame shows `  › a 0`
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 2
@@ -1158,7 +1159,7 @@ theorem chooser_shows_rejects_fixed_cursor :
   -- with the cursor on the second of two rows, on a terminal four columns wide and eight rows
   -- tall, that row would show `   `, as linger's frame does with the cursor on the first row,
   -- where linger's frame marks it `  ▸`
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 8
@@ -1184,7 +1185,7 @@ theorem chooser_shows_rejects_always_colors :
   -- with `a` listed and color off, on a terminal eight columns wide and three rows tall, its row
   -- would show its state's glyph in yellow, as linger's frame does in color, where linger's frame
   -- shows it in the terminal's default color
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
@@ -1210,7 +1211,7 @@ theorem chooser_shows_rejects_never_colors :
   -- with `a` listed and color on, on a terminal eight columns wide and three rows tall, its row
   -- would show its state's glyph in the terminal's default color, as linger's frame does with
   -- color off, where linger's frame shows it in yellow
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
@@ -1236,7 +1237,7 @@ theorem chooser_shows_rejects_faintless :
   -- with an idle `a` listed and color off, on a terminal eight columns wide and three rows tall,
   -- its row would show its state's glyph in no faint, as linger's frame in the plain paint does,
   -- where linger's frame under NO_COLOR shows it faint
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
@@ -1263,7 +1264,7 @@ theorem chooser_shows_rejects_unreversed :
         Display.status Display.listing Fuzzy.align := by
   -- with `a` listed under the cursor, on a terminal eight columns wide and three rows tall, its
   -- row would show in the terminal's default pen, where linger's frame shows it in reverse video
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
@@ -1282,7 +1283,7 @@ theorem chooser_shows_rejects_ununderlined :
   -- with `a` typed and `a` and `ba` listed, on a terminal twelve columns wide and four rows tall,
   -- the row of `a`, under the cursor, would show the `a` the query matches in reverse video alone,
   -- where linger's frame also underlines it
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 12 4
@@ -1301,7 +1302,7 @@ theorem chooser_shows_rejects_underlines_all :
   -- with `a` typed and `a` and `ba` listed, on a terminal twelve columns wide and four rows tall,
   -- the query line would show `  › a` underlined, where linger's frame underlines only the
   -- characters of a name the query matches
-  intro h
+  rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 12 4
@@ -1312,6 +1313,100 @@ theorem chooser_shows_rejects_underlines_all :
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   revert shown
+  decide +kernel
+
+theorem chooser_shows_rejects_shaped :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.shaped Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall whose cursor a program made a steady block
+  -- (DECSCUSR 2), a frame would leave the terminal's default shape, where linger's keeps the block
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  have live := Vt.Live.feed init (Vt.Ref.Kept.shape 2).bytes
+  have kept :=
+    (h { candidates := [] } {} (fun _ => default) false .attributes false none
+        ((Vt.Vt.init 4 1).feed (Vt.Ref.Kept.shape 2).bytes)
+        ⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).1
+  have shape := congrArg (fun r => r.2.2.1.cursorShape) kept
+  revert shape
+  decide +kernel
+
+theorem chooser_shows_rejects_titled :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.titled Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  -- over an untitled terminal four columns wide and one row tall, a frame would title the window
+  -- `linger`, where linger's leaves it untitled
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  have kept :=
+    (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+        ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).1
+  have title := congrArg (fun r => r.2.2.2.2.1) kept
+  revert title
+  decide +kernel
+
+theorem chooser_shows_rejects_unpasted :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unpasted Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall with bracketed paste on, a frame would
+  -- turn it off, where linger's leaves it on
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  have live := Vt.Live.feed init (Vt.Ref.Seq.set .paste true).bytes
+  have kept :=
+    (h { candidates := [] } {} (fun _ => default) false .attributes false none
+        ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.set .paste true).bytes)
+        ⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).1
+  have paste := congrArg (fun r => r.2.2.1.bracketedPaste) kept
+  revert paste
+  decide +kernel
+
+theorem chooser_shows_rejects_cursor_shown :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cursorShown Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall with its cursor hidden, a frame would show
+  -- it, where linger's leaves it hidden
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  have live := Vt.Live.feed init (Vt.Ref.Seq.set .cursor false).bytes
+  have kept :=
+    (h { candidates := [] } {} (fun _ => default) false .attributes false none
+        ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.set .cursor false).bytes)
+        ⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).1
+  have shown := congrArg (fun r => r.2.2.1.cursorVisible) kept
+  revert shown
+  decide +kernel
+
+theorem chooser_shows_rejects_rows_unpasted :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsUnpasted Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall with bracketed paste on, an update that
+  -- paints every row would turn it off, where linger's leaves it on
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  have live := Vt.Live.feed init (Vt.Ref.Seq.set .paste true).bytes
+  have kept :=
+    (h { candidates := [] } {} (fun _ => default) false .attributes false none
+          ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.set .paste true).bytes)
+          ⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2
+      []
+  have paste := congrArg (fun r => r.2.2.1.bracketedPaste) kept
+  revert paste
   decide +kernel
 
 theorem render_table_head (members : List (String × ExactJSON.Value)) :

@@ -527,6 +527,59 @@ def underlinesAll (Sel : Machine) : Machine :=
       (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
         Picker.underlineAll }
 
+/-- A wrong chooser: `Sel`, but each frame first gives the cursor the terminal's default shape
+(DECSCUSR 0, `Terminal.Vt.Ref.Kept.shape`), so that a visit forgets the shape a program chose. The
+headline that each frame shows what the chooser's state says and keeps the rest of the terminal is
+shown to reject it. -/
+@[expose]
+def shaped (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Terminal.Vt.Ref.Kept.shape 0).bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each frame first names the window `linger` (OSC 2), so that a frame
+changes the window's title. The headline that each frame shows what the chooser's state says and
+keeps the rest of the terminal is shown to reject it. -/
+@[expose]
+def titled (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Terminal.Vt.Ref.Seq.title false "linger").bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each frame first turns bracketed paste off (DECRST 2004), which the
+chooser turns on as it takes the terminal, so that a paste after a frame reaches it as typed keys.
+The headline that each frame shows what the chooser's state says and keeps the rest of the
+terminal is shown to reject it. -/
+@[expose]
+def unpasted (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Terminal.Vt.Ref.Seq.set .paste false).bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each frame first shows the cursor (DECSET 25), which the chooser
+hides as it takes the terminal. The headline that each frame shows what the chooser's state says
+and keeps the rest of the terminal is shown to reject it. -/
+@[expose]
+def cursorShown (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Terminal.Vt.Ref.Seq.set .cursor true).bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each row of a frame ends by turning bracketed paste off (DECRST
+2004), so that a paste after an update reaches the chooser as typed keys. The headline that each
+frame shows what the chooser's state says and keeps the rest of the terminal is shown to reject
+it. -/
+@[expose]
+def rowsUnpasted (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        (· ++ (Terminal.Vt.Ref.Seq.set .paste false).bytes) }
+
 end Machine
 
 end Linger.Selector
