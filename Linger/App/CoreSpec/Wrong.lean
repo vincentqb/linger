@@ -3582,6 +3582,102 @@ def Remote.unshaken (messages : List Value) (_ : UInt32) : Remote.Heard :=
 @[expose]
 def RemoteClient.unshaken (R : RemoteClient) : RemoteClient := { R with heard := Remote.unshaken }
 
+/-- A wrong part: a message with its `method` left out, as a reader that never looks for one sees
+it, so that a request that holds a `result` reads as a response. -/
+@[expose]
+def Remote.methodless : Value → Value
+  | .table members => .table (members.filter fun member => member.1 != "method")
+  | message => message
+
+/-- A wrong remote client: one that reads what a host's `serve` wrote with each message's `method`
+left out (`Remote.methodless`). -/
+@[expose]
+def RemoteClient.methodless (R : RemoteClient) : RemoteClient :=
+  { R with heard := fun messages => R.heard (messages.map Remote.methodless) }
+
+/-- A wrong part: a message whose `jsonrpc` is `"2.0"`, whatever it was, as a reader that takes
+every message for JSON-RPC 2.0's sees it. -/
+@[expose]
+def Remote.stamped : Value → Value
+  | .table members =>
+    .table ((members.filter fun member => member.1 != "jsonrpc").push ("jsonrpc", .string "2.0"))
+  | message => message
+
+/-- A wrong remote client: one that reads what a host's `serve` wrote as JSON-RPC 2.0's, each
+message's `jsonrpc` taken as `"2.0"` (`Remote.stamped`). -/
+@[expose]
+def RemoteClient.stamped (R : RemoteClient) : RemoteClient :=
+  { R with heard := fun messages => R.heard (messages.map Remote.stamped) }
+
+/-- A wrong part: a message that holds a `result` with its `error` left out, as a reader that looks
+for a result first sees it. -/
+@[expose]
+def Remote.errorless : Value → Value
+  | .table members =>
+    if (members.toList.lookup "result").isSome then
+      .table (members.filter fun member => member.1 != "error")
+    else .table members
+  | message => message
+
+/-- A wrong remote client: one that reads a message that holds both a `result` and an `error` as
+its result (`Remote.errorless`). -/
+@[expose]
+def RemoteClient.errorless (R : RemoteClient) : RemoteClient :=
+  { R with heard := fun messages => R.heard (messages.map Remote.errorless) }
+
+/-- A wrong part: the messages with each response that is an error left out when a later response
+answers its request, as a reader that lets a later response override an error sees them. -/
+@[expose]
+def Remote.takesLater : List Value → List Value
+  | [] => []
+  | message :: rest =>
+    match response? message with
+    | some (id, .error _) =>
+      if rest.any fun later => (response? later).any fun read => read.1 == id then
+        Remote.takesLater rest
+      else message :: Remote.takesLater rest
+    | _ => message :: Remote.takesLater rest
+
+/-- A wrong remote client: one that takes a later response to a request over an error that
+answered it first (`Remote.takesLater`). -/
+@[expose]
+def RemoteClient.takesLater (R : RemoteClient) : RemoteClient :=
+  { R with heard := fun messages => R.heard (Remote.takesLater messages) }
+
+/-- A wrong part: the messages with each one whose error holds data that is no text left out, as a
+reader that takes an error's data for the text of why, as `serve` writes it since build 245, sees
+them. -/
+@[expose]
+def Remote.textData (messages : List Value) : List Value :=
+  messages.filter fun message =>
+    match (member? "error" message).bind (member? "data") with
+    | some (.string _) | none => true
+    | some _ => false
+
+/-- A wrong remote client: one that reads no error whose data is no text (`Remote.textData`). -/
+@[expose]
+def RemoteClient.textData (R : RemoteClient) : RemoteClient :=
+  { R with heard := fun messages => R.heard (Remote.textData messages) }
+
+/-- A wrong part: the messages with each welcome that lists no `session/table` among its methods
+left out, as a client that requires today's methods of every host sees them. -/
+@[expose]
+def Remote.dropsOldWelcome (messages : List Value) : List Value :=
+  messages.filter fun message =>
+    match ((member? "result" message).bind (member? "capabilities")).bind (member? "methods") with
+    | some (.array methods) =>
+      methods.any fun method =>
+        match method with
+        | .string "session/table" => true
+        | _ => false
+    | _ => true
+
+/-- A wrong remote client: one that takes no welcome of a host whose `serve` lists no
+`session/table` (`Remote.dropsOldWelcome`). -/
+@[expose]
+def RemoteClient.dropsOldWelcome (R : RemoteClient) : RemoteClient :=
+  { R with heard := fun messages => R.heard (Remote.dropsOldWelcome messages) }
+
 /-- A wrong remote client: one whose call of a `detach` asks the host to `kill` the session it
 names. -/
 @[expose]
@@ -3640,6 +3736,23 @@ def Remote.undecoded (_ : Id) (message : Value) : List Session.Wire.Msg :=
 character, its base64 undecoded (`Remote.undecoded`). -/
 @[expose]
 def RemoteClient.undecoded (R : RemoteClient) : RemoteClient := { R with relay := Remote.undecoded }
+
+/-- A wrong part: a message whose method is `session/output` with its `id` left out, as a reader
+that takes an update's method and params wherever they come sees it, so that a request reads as
+an update. -/
+@[expose]
+def Remote.outputRequest : Value → Value
+  | .table members =>
+    match members.toList.lookup "method" with
+    | some (.string "session/output") => .table (members.filter fun member => member.1 != "id")
+    | _ => .table members
+  | message => message
+
+/-- A wrong remote client: one that relays a request of `session/output`, which carries an id, as
+the update its params would be (`Remote.outputRequest`). -/
+@[expose]
+def RemoteClient.outputRequest (R : RemoteClient) : RemoteClient :=
+  { R with relay := fun id message => R.relay id (Remote.outputRequest message) }
 
 /-- A wrong remote client: one that reads a host that refused `serve`'s command line, as a linger
 without `serve` does, as one that said nothing. -/
@@ -4167,6 +4280,43 @@ def Peer.wholeParams {σ : Type} (step : σ → Peer.Event → σ × List Peer.E
     | _, _ => step s (.serve message)
   | ev => step s ev
 
+/-- A wrong part: a peer that, at an update of its table while it is open, also hands `serve` the
+table's `session/input` of Ctrl-C, by the id `"extra"`, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.asksAtUpdate {σ : Type} (ended : σ → Bool) (step : σ → Peer.Event → σ × List Peer.Effect)
+    (s : σ) (ev : Peer.Event) : σ × List Peer.Effect :=
+  if ev.occasion? = some .update ∧ ended s = false then
+    ((step s ev).1,
+      (step s ev).2 ++
+        [.ask
+            (request (.string "extra") "session/input"
+              (Keys.json { data := "Aw==", subscription := Peer.table }))])
+  else step s ev
+
+/-- A wrong part: a peer that, while its table is open, writes the pane a frame of the number of
+the last frame written alone for each message of `serve`'s of which `step` does nothing, and
+otherwise steps as `step` does. -/
+@[expose]
+def Peer.writesAtIgnored {σ : Type} (ended : σ → Bool) (version : σ → Nat)
+    (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) : Peer.Event → σ × List Peer.Effect
+  | .serve message =>
+    if (step s (.serve message)).2.isEmpty = true ∧ ended s = false then
+      ((step s (.serve message)).1,
+        [.write (notification "screen/changed" (.table #[("version", .integer (version s))]))])
+    else step s (.serve message)
+  | ev => step s ev
+
+/-- A wrong part: a peer that takes a request of `serve`'s, a message with a method and an id, for
+the notification of its method and params, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.framesRequests {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .serve message =>
+    match ExactJSON.RPC.request? message with
+    | some (some _, method, params) => step s (.serve (notification method params))
+    | _ => step s (.serve message)
+  | ev => step s ev
+
 /-- A wrong peer: one that writes a frame, of an empty grid, before the hello
 (`Peer.framesFirst`). -/
 @[expose]
@@ -4318,6 +4468,78 @@ def Peer.Machine.passesThrough (P : Peer.Machine) : Peer.Machine :=
 @[expose]
 def Peer.Machine.wholeParams (P : Peer.Machine) : Peer.Machine :=
   { P with step := Peer.wholeParams P.step }
+
+/-- A wrong peer: one that, at an update of its open table, also hands `serve` Ctrl-C
+(`Peer.asksAtUpdate`). -/
+@[expose]
+def Peer.Machine.asksAtUpdate (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.asksAtUpdate P.ended P.step }
+
+/-- A wrong peer: one whose table ends at each update of it, the last or not, and that otherwise
+steps as `P` does. -/
+@[expose]
+def Peer.Machine.endsAtUpdate (P : Peer.Machine) : Peer.Machine where
+  State := P.State × Bool
+  start name ro := (((P.start name ro).1, false), (P.start name ro).2)
+  readOnly s := P.readOnly s.1
+  version s := P.version s.1
+  ended s := P.ended s.1 || s.2
+  reader := P.reader
+  step s ev :=
+    if s.2 then (s, [])
+    else (((P.step s.1 ev).1, decide (ev.occasion? = some .update)), (P.step s.1 ev).2)
+
+/-- A wrong peer: one that, after an update of its table and until the pane's next line, does
+nothing with a message of `serve`'s that is neither an update of it nor an answer of its table's
+request, and that otherwise steps as `P` does. -/
+@[expose]
+def Peer.Machine.forgetsAtUpdate (P : Peer.Machine) : Peer.Machine where
+  State := P.State × Bool
+  start name ro := (((P.start name ro).1, false), (P.start name ro).2)
+  readOnly s := P.readOnly s.1
+  version s := P.version s.1
+  ended s := P.ended s.1
+  reader := P.reader
+  step s
+    | .pane read => (((P.step s.1 (.pane read)).1, false), (P.step s.1 (.pane read)).2)
+    | .serve message =>
+      if s.2 = true ∧ (Peer.Event.serve message).occasion? = none then (s, [])
+      else
+        (((P.step s.1 (.serve message)).1,
+            s.2 || decide ((Peer.Event.serve message).occasion? = some .update)),
+          (P.step s.1 (.serve message)).2)
+
+/-- A wrong peer: one that writes the pane a frame for each message of `serve`'s it otherwise does
+nothing with (`Peer.writesAtIgnored`). -/
+@[expose]
+def Peer.Machine.writesAtIgnored (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.writesAtIgnored P.ended P.version P.step }
+
+/-- A wrong peer: one whose table ends at a message of `serve`'s by its table's request's id that
+is no response (`response?`), and that otherwise steps as `P` does. -/
+@[expose]
+def Peer.Machine.endsAtMalformed (P : Peer.Machine) : Peer.Machine where
+  State := P.State × Bool
+  start name ro := (((P.start name ro).1, false), (P.start name ro).2)
+  readOnly s := P.readOnly s.1
+  version s := P.version s.1
+  ended s := P.ended s.1 || s.2
+  reader := P.reader
+  step s ev :=
+    if s.2 then (s, [])
+    else
+      (((P.step s.1 ev).1,
+          match ev with
+          | .serve message =>
+            decide (member? "id" message = some Peer.table.value) && (response? message).isNone
+          | .pane _ => false),
+        (P.step s.1 ev).2)
+
+/-- A wrong peer: one that takes a request of `serve`'s for a notification
+(`Peer.framesRequests`). -/
+@[expose]
+def Peer.Machine.framesRequests (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.framesRequests P.step }
 
 end Table
 

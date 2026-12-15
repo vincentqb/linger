@@ -43,6 +43,8 @@ import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Stream
 import all Linger.App.Proofs.Table
 import all Linger.App.Proofs.Hosts
+import Linger.App.Proofs.Older
+import Linger.App.Proofs.Readers
 import all Linger.App.Proofs.Screen
 import all Linger.App.Proofs.Wait
 import Linger.Display.Proofs.Clean
@@ -442,18 +444,18 @@ theorem one_request_rejects_unshaken :
   have answered :=
     (h.2.2.2.2.1 (.detach "x") "x" []
         [.table
-            #[("id", .integer 2),
+            #[("id", .integer 2), ("jsonrpc", .string "2.0"),
               ("result", .table #[("answer", .string "done"), ("code", .integer 0)])]]
         0 .done { records? := some [] } "far").2.1
   have shook :=
     (answered.mp
         (by
           simp [App.Serve.RemoteClient.unshaken, App.Serve.Remote.unshaken,
-            App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?,
-            List.lookup])).1
+            App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
+            ExactJSON.RPC.RequestId.of?, List.lookup])).1
   obtain ⟨welcome, found, -⟩ := shook
-  simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?,
-    List.lookup] at found
+  simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
+    ExactJSON.RPC.RequestId.of?, List.lookup] at found
 
 theorem one_request_rejects_remote_crossed :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -471,12 +473,13 @@ theorem one_request_rejects_remote_crossed :
 private theorem stale_hello :
     ∃ messages, App.Serve.Remote.Stale messages (App.Serve.Remote.fencedBuild - 1) :=
   ⟨[.table
-        #[("id", .integer 1),
+        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result",
             (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0"
                 (App.Serve.Remote.fencedBuild - 1)).json)]],
     App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" (App.Serve.Remote.fencedBuild - 1), by
-    simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?, List.lookup],
+    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
+      ExactJSON.RPC.RequestId.of?, List.lookup],
     List.mem_singleton.mpr rfl, rfl, by decide⟩
 
 theorem one_request_rejects_lenient :
@@ -507,10 +510,11 @@ theorem one_request_rejects_modeless :
 private theorem hello_before (build threshold : Nat) (before : build < threshold) :
     ∃ messages, App.Serve.Remote.Before messages build threshold :=
   ⟨[.table
-        #[("id", .integer 1),
+        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result", (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build).json)]],
     App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build, by
-    simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?, List.lookup],
+    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
+      ExactJSON.RPC.RequestId.of?, List.lookup],
     List.mem_singleton.mpr rfl, rfl, before⟩
 
 theorem one_request_rejects_trusting :
@@ -1239,6 +1243,126 @@ theorem one_request_rejects_cli_named :
   rw [App.Serve.named?_initialize _ _ (List.mem_singleton.mpr rfl)
       App.Serve.clientName_leanvim] at k
   simp at k
+
+/-- A remote client that reads what a host wrote, `messages`, as linger reads `read`, of a host
+that shook hands, does not read the refusal of a host that refused `serve` with a usage answer. -/
+private theorem misreads {R : App.Serve.RemoteClient} {messages read : List ExactJSON.Value}
+    {status : UInt32}
+    (h : App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl R Target.impl Display.status)
+    (usage : App.Serve.Remote.Usage messages status)
+    (heard : R.heard messages status = App.Serve.Remote.heard read status)
+    (shook : App.Serve.Remote.Shook read) : False := by
+  have refused := ((h.2.2.2.2.1 .serve "x" [] messages status .done {} "far").2.2.1).mpr usage
+  rw [heard] at refused
+  exact ((App.Serve.Remote.heard_refused read status).mp refused).1 shook
+
+theorem one_request_rejects_methodless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.methodless App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a reader that never looks for a method takes a request that holds a welcome for the answer
+  -- to `initialize`, of a host that refused `serve`
+  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  refine
+    misreads (messages :=
+      [.table
+          #[("id", .integer 1), ("jsonrpc", .string "2.0"), ("method", .string "initialize"),
+            ("result", welcome.json)]])
+      (read := [.table #[("id", .integer 1), ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
+      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
+  · rintro ⟨w, found, -⟩
+    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup] at found
+  · simp [App.Serve.RemoteClient.methodless, App.Serve.remote_heard, App.Serve.Remote.methodless]
+  · simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup,
+      ExactJSON.RPC.RequestId.of?]
+
+theorem one_request_rejects_stamped :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.stamped App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a reader that takes every message for JSON-RPC 2.0's takes a welcome with no `jsonrpc` for
+  -- the answer to `initialize`, of a host that refused `serve`
+  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  refine
+    misreads (messages := [.table #[("id", .integer 1), ("result", welcome.json)]]) (read :=
+      [.table #[("id", .integer 1), ("result", welcome.json), ("jsonrpc", .string "2.0")]])
+      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
+  · rintro ⟨w, found, -⟩
+    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup] at found
+  · simp [App.Serve.RemoteClient.stamped, App.Serve.remote_heard, App.Serve.Remote.stamped]
+  · simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup,
+      ExactJSON.RPC.RequestId.of?]
+
+theorem one_request_rejects_errorless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.errorless App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a reader that looks for a result first takes a message that holds both a welcome and an error
+  -- for the answer to `initialize`, of a host that refused `serve`
+  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  refine
+    misreads (messages :=
+      [.table
+          #[("error", (ExactJSON.RPC.invalidParams "x").value), ("id", .integer 1),
+            ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
+      (read := [.table #[("id", .integer 1), ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
+      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
+  · rintro ⟨w, found, -⟩
+    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup] at found
+  · simp [App.Serve.RemoteClient.errorless, App.Serve.remote_heard, App.Serve.Remote.errorless,
+      List.lookup]
+  · simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup,
+      ExactJSON.RPC.RequestId.of?]
+
+theorem one_request_rejects_takes_later :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.takesLater App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a reader that lets a later response override an error takes a welcome after `initialize`'s
+  -- error for its answer, of a host that refused `serve`
+  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  let refusal := ExactJSON.RPC.response (.integer 1) (.error (ExactJSON.RPC.invalidParams "x"))
+  let welcomed := ExactJSON.RPC.response (.integer 1) (.ok welcome.json)
+  have refused :
+    App.Serve.response? refusal = some (.integer 1, .error (ExactJSON.RPC.invalidParams "x")) :=
+    App.Serve.response?_response _ _
+  have answered : App.Serve.response? welcomed = some (.integer 1, .ok welcome.json) :=
+    App.Serve.response?_response _ _
+  have noResult : App.Serve.member? "result" refusal = none := by
+    simp [refusal, ExactJSON.RPC.response, App.Serve.member?, List.lookup]
+  have anError : (App.Serve.member? "error" refusal).isSome := by
+    simp [refusal, ExactJSON.RPC.response, App.Serve.member?, List.lookup]
+  have result : App.Serve.member? "result" welcomed = some welcome.json := by
+    simp [welcomed, ExactJSON.RPC.response, App.Serve.member?, List.lookup]
+  refine
+    misreads (messages := [refusal, welcomed]) (read := [welcomed]) (status := 0) h ⟨?_, .inr ?_⟩ ?_
+      ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
+  · rintro ⟨w, found, -⟩
+    simp [App.Serve.Remote.answerOf, refused, noResult] at found
+  · simp [App.Serve.Remote.answerOf, refused, anError]
+  · simp [App.Serve.RemoteClient.takesLater, App.Serve.remote_heard, App.Serve.Remote.takesLater,
+      refused, answered]
+  · simp [App.Serve.Remote.answerOf, answered, result]
+
+theorem older_hosts :
+    App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay
+      App.Serve.remote.tableRelay := App.Serve.Remote.older
+
+theorem older_hosts_rejects_text_data :
+    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.textData App.Serve.remote).heard
+        (App.Serve.RemoteClient.textData App.Serve.remote).relay
+        (App.Serve.RemoteClient.textData App.Serve.remote).tableRelay := by
+  -- a reader that reads no error whose data is no text drops 243's refusal of a call, and so reads
+  -- no answer
+  exact App.Serve.Remote.older_rejects_textData
+
+theorem older_hosts_rejects_drops_old_welcome :
+    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).heard
+        (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).relay
+        (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).tableRelay := by
+  -- a reader that requires today's methods of every host drops 243's welcome, and so reads its
+  -- listing as no handshake
+  exact App.Serve.Remote.older_rejects_dropsOldWelcome
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
@@ -2321,6 +2445,14 @@ theorem subscriptions_exact_rejects_undecoded :
         Session.impl := by
   intro h
   exact App.Serve.Remote.relays_rejects_undecoded h.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_output_request :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.outputRequest App.Serve.remote) App.Serve.peer
+        Session.impl := by
+  intro h
+  -- a request of `session/output`, which carries an id, would be relayed as an update
+  exact App.Serve.Remote.relays_rejects_outputRequest h.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_unmarked :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
@@ -3657,6 +3789,48 @@ theorem subscriptions_exact_rejects_kept_peer_update :
         (App.Serve.Table.Peer.Machine.keepsOn .update App.Serve.peer) Session.impl := by
   intro h
   exact App.Serve.Table.Peer.rejects_keptUpdate h.2.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_asks_at_update :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.asksAtUpdate App.Serve.peer)
+        Session.impl := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_asksAtUpdate h.2.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_ends_at_update :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.endsAtUpdate App.Serve.peer)
+        Session.impl := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_endsAtUpdate h.2.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_forgets_at_update :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote
+        (App.Serve.Table.Peer.Machine.forgetsAtUpdate App.Serve.peer) Session.impl := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_forgetsAtUpdate h.2.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_writes_at_ignored :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote
+        (App.Serve.Table.Peer.Machine.writesAtIgnored App.Serve.peer) Session.impl := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_writesAtIgnored h.2.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_ends_at_malformed :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote
+        (App.Serve.Table.Peer.Machine.endsAtMalformed App.Serve.peer) Session.impl := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_endsAtMalformed h.2.2.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_frames_requests :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote
+        (App.Serve.Table.Peer.Machine.framesRequests App.Serve.peer) Session.impl := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_framesRequests h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_detach_kept :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops

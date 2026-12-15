@@ -18,10 +18,12 @@ read-only peer refuses `ui/input` and `ui/resize` (`readOnlyRefused`); a writabl
 `serve` each as the table's `session/input` or `session/resize`, under an id of its own, and
 answers it by the pane's id once `serve` answered it: the number of the last frame written when
 `serve` took it, and `serve`'s error when it refused it; any other line of the pane's gets
-JSON-RPC 2.0's own error, a notification nothing. When the table's request is answered `done`,
-the table is open, and the pane's lines are read from then on; when it is answered with anything
-else, or the table's last update says how it ended, the peer holds how it ended (`Peer.Ended`),
-which its executor exits with, and does nothing more. -/
+JSON-RPC 2.0's own error, a notification nothing. It reads `serve`'s messages as JSON-RPC 2.0
+states a notification and a response (`notification?`, `response?`), and does nothing with any
+other. When the table's request is answered `done`, the table is open, and the pane's lines are
+read from then on; when it is answered with anything else, or the table's last update says how it
+ended, the peer holds how it ended (`Peer.Ended`), which its executor exits with, and does nothing
+more. -/
 
 namespace Linger.App.Serve.Table
 
@@ -119,62 +121,50 @@ take, a usage error. -/
 def Peer.refused : Peer.Ended :=
   { answer := answerName .usage, code := Os.Answer.usage.code.toNat, said := [] }
 
-/-- An error object as JSON-RPC writes it (`RPC.Error.value`), read back: its code, its message
-and its data, when it has one. -/
-def Peer.errorOf? (value : Value) : Option RPC.Error :=
-  match member? "code" value, member? "message" value with
-  | some (.integer code), some (.string message) =>
-    some { code, message, data? := member? "data" value }
-  | _, _ => none
-
 /-- **A frame of an update of the table**: its members but the subscription and `closed`, which are
 the update's, as serve-table 1's `screen/changed` params. -/
 def Peer.frame : Value → Value
   | .table members => .table (members.filter fun m => m.1 != "subscription" && m.1 != "closed")
   | other => other
 
-/-- What the peer does with `serve`'s answer of a control it handed it, by the id it gave it:
+/-- What the peer does with `serve`'s answer `r` of a control it handed it under the id `key`:
 answer the control by the pane's id, with the number of the last frame written when `serve` took
-it and with `serve`'s error when it refused it, and wait for it no more; an answer the peer cannot
-read, or of no control it waits for, it does nothing with. -/
-def Peer.answered (s : Peer.State) (message : Value) : Peer.State × List Peer.Effect :=
-  match (member? "id" message).bind RPC.RequestId.of? with
-  | some key =>
-    match s.asked.lookup key with
-    | some pane =>
-      match member? "result" message, (member? "error" message).bind Peer.errorOf? with
-      | some _, _ =>
-        ({ s with asked := s.asked.filter (·.1 != key) },
-          [.write (RPC.response pane (.ok (Peer.answer (Peer.State.version s))))])
-      | none, some e =>
-        ({ s with asked := s.asked.filter (·.1 != key) }, [.write (RPC.response pane (.error e))])
-      | none, none => (s, [])
-    | none => (s, [])
+it and with `serve`'s error when it refused it, and wait for it no more; an answer of no control it
+waits for it does nothing with. -/
+def Peer.answered (s : Peer.State) (key : Id) (r : Except RPC.Error Value) :
+    Peer.State × List Peer.Effect :=
+  match s.asked.lookup key with
+  | some pane =>
+    ({ s with asked := s.asked.filter (·.1 != key) },
+      [.write (RPC.response pane (r.map fun _ => Peer.answer (Peer.State.version s)))])
   | none => (s, [])
 
-/-- What the peer does with a message `serve`'s machine wrote: an update of its table it writes
-as its frame (`Peer.frame`), whose number it then holds, and whose `closed`, on the last, says how
-the table ended; the answer of the table's request opens the table when it is `done`, and else
-says how the table ended, a refusal a usage error; the answer of a control it handed `serve` it
-passes on to the pane (`Peer.answered`); and it writes nothing of any other message. -/
+/-- What the peer does with a message `serve`'s machine wrote, read as JSON-RPC 2.0 states a
+notification and a response (`notification?`, `response?`): an update of its table it writes as
+its frame (`Peer.frame`), whose number it then holds, and whose `closed`, on the last, says how the
+table ended; the answer of the table's request opens the table when it is `done`, and else says
+how the table ended, a refusal a usage error; the answer of a control it handed `serve` it passes
+on to the pane (`Peer.answered`); and it does nothing with any other message. -/
 def Peer.told (s : Peer.State) (message : Value) : Peer.State × List Peer.Effect :=
-  match member? "method" message, member? "params" message with
-  | some (.string "session/table/changed"), some params =>
-    if member? "subscription" params = some Peer.table.value then
+  match notification? message with
+  | some (method, params) =>
+    if method = "session/table/changed" ∧ member? "subscription" params = some Peer.table.value then
       ({ s with
           frames := ((Peer.integer? "version" params).map Int.toNat).getD s.frames
           ending := ((member? "closed" params).map Peer.endedOf).or s.ending },
         [.write (notification "screen/changed" (Peer.frame params))])
     else (s, [])
-  | _, _ =>
-    if member? "id" message = some Peer.table.value then
-      match member? "result" message, member? "error" message with
-      | some result, _ =>
-        if member? "answer" result = some (.string "done") then ({ s with opened := true }, [])
-        else ({ s with ending := s.ending.or (some (Peer.endedOf result)) }, [])
-      | none, some _ => ({ s with ending := s.ending.or (some Peer.refused) }, [])
-      | none, none => (s, [])
-    else Peer.answered s message
+  | none =>
+    match response? message with
+    | some (key, r) =>
+      if key = Peer.table then
+        match r with
+        | .ok result =>
+          if member? "answer" result = some (.string "done") then ({ s with opened := true }, [])
+          else ({ s with ending := s.ending.or (some (Peer.endedOf result)) }, [])
+        | .error _ => ({ s with ending := s.ending.or (some Peer.refused) }, [])
+      else Peer.answered s key r
+    | none => (s, [])
 
 /-- The error of a control of the pane's that does not read, why it does not, by JSON-RPC's rule
 (`RPC.call`): one the reader sees nothing of is no method of the protocol's, and any other has

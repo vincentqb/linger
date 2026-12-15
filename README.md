@@ -273,7 +273,10 @@ answered -32803, `no answer from the session's daemon`, when the attach ends: it
 or may not have reached the session. At most 64 controls await their daemon; one more gets -32803 at
 once, saying that nothing was typed. A `name@host` attach's controls go to its host's `serve`, and
 each is answered as the host answered it, or -32803, `no answer from linger serve on 'host'`, when
-the host's `serve` gives none; but a host's `serve` of a build before 398 answers keys `done`
+the host's `serve` gives none, or writes, while a control awaits it, a line that is neither a
+JSON-RPC 2.0 response nor a notification, or a response to another request than the oldest waiting
+control's or the attach's, which ends the attach or table as a lost connection does, `linger serve
+on the host answered out of turn`; but a host's `serve` of a build before 398 answers keys `done`
 whatever its session's daemon dropped, so a `session/input` it answered so is answered -32803,
 `HOST runs build N of linger, whose serve does not tell what its session's daemon drops, so these
 keys may or may not have reached the session; upgrade it`, and a `session/resize` as it answered.
@@ -448,9 +451,11 @@ it wrote them. `ls -r` calls
 does not answer within 3 s lists as `?`; a host whose linger does not speak `serve` is refused,
 `HOST runs a linger without serve; install a current linger there`, and lists as `?` with that
 `reason` in `ls -r --porcelain`; linger reads each line a host's `serve` writes as any JSON text, as
-`serve` reads a request, and refuses one whose welcome it does not read, as another build's, one
-from before `serverInfo` held `build` among them, `HOST runs another build of linger, whose serve's
-welcome this one does not read; run the same build on both`. A command on `name@host` gives the
+`serve` reads a request, and as a JSON-RPC 2.0 message, a request's answer the first response to it
+and an update a notification, and every host since build 242 writes it so; it refuses one whose
+welcome it does not read, as another build's, one from before `serverInfo` held `build` among
+them, `HOST runs another build of linger, whose serve's welcome this one does not read; run the
+same build on both`. A command on `name@host` gives the
 host's `serve` its starter's name as `clientInfo`, so a session it starts there records the same
 `started_by` a start here would: `cli`, or the name a client of this linger's `serve` gave. The
 chooser lists remote hosts when it opens and when you press Ctrl-L, which also redraws the screen,

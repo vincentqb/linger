@@ -25,17 +25,17 @@ the bundle. -/
 namespace Linger.App.Serve
 
 /-- **What linger takes of a line the host's `serve` wrote** for the table `id`, whose subscriber
-holds `grid`: an update of the table, `session/table/changed` naming it, is a frame, which it
-applies to the grid by serve-table 1's rule (`Table.Grid.apply`), giving the grid its subscriber
-then holds, and, when the update carries `closed`, the message that ends the attach as the host's
-table ended (`Remote.ending`); a frame serve-table 1 does not admit (`Table.Frame.read?`) ends it
-as a lost connection does (`Remote.unadmitted`); and any other line is relayed as an attach's
-(`Remote.relay`), the answer of the table's request, when it is no `done`, a refusal that says what
-the host said. -/
+holds `grid`: an update of the table, the notification `session/table/changed` naming it
+(`notification?`), is a frame, which it applies to the grid by serve-table 1's rule
+(`Table.Grid.apply`), giving the grid its subscriber then holds, and, when the update carries
+`closed`, the message that ends the attach as the host's table ended (`Remote.ending`); a frame
+serve-table 1 does not admit (`Table.Frame.read?`) ends it as a lost connection does
+(`Remote.unadmitted`); and any other line is relayed as an attach's (`Remote.relay`), the answer of
+the table's request, when it is no `done`, a refusal that says what the host said. -/
 private def Remote.tableRelay (id : Id) (grid : Option Table.Grid) (message : ExactJSON.Value) :
     Option Table.Grid × List Linger.Session.Wire.Msg :=
-  match member? "method" message, member? "params" message with
-  | some (.string "session/table/changed"), some params =>
+  match notification? message with
+  | some ("session/table/changed", params) =>
     if (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? = some id then
       match Table.Frame.read? params with
       | some frame =>
@@ -45,12 +45,12 @@ private def Remote.tableRelay (id : Id) (grid : Option Table.Grid) (message : Ex
           | none => [])
       | none => (none, [.err Remote.unadmitted])
     else (none, [])
-  | _, _ => (none, Remote.relay id message)
+  | _ => (none, Remote.relay id message)
 
-/-- What linger does as a remote host's client, the bundle `one_request` and `subscriptions_exact`
-state: each field is the function of its name, which the pure code calls by that name and the
-`WorldCode` modules through the bundle, each writer of the lines linger writes a host's `serve`
-with ExactJSON's `Value.render`, and those of keys with `Remote.keys`. -/
+/-- What linger does as a remote host's client, the bundle `one_request`, `older_hosts` and
+`subscriptions_exact` state: each field is the function of its name, which the pure code calls by
+that name and the `WorldCode` modules through the bundle, each writer of the lines linger writes a
+host's `serve` with ExactJSON's `Value.render`, and those of keys with `Remote.keys`. -/
 def remote : RemoteClient where
   call := Remote.call
   heard := Remote.heard

@@ -9,6 +9,7 @@ public import Linger.App.CoreSpec.Screen
 public import Linger.App.CoreSpec.Commands
 public import Linger.App.CoreSpec.Remote
 public import Linger.App.CoreSpec.Serve
+public import Linger.App.CoreSpec.Frozen
 public import ExactJSON.Value
 public import ExactJSON.Canonical
 public import ExactJSONRPC.Spec
@@ -21,10 +22,11 @@ What `linger serve` reads, writes and shows, for its own sessions and as a remot
 what a resume restores and what a crash costs a session, what a status declares, what an upgrade
 carries over, and what each listing and view shows, over the command line that
 `Linger.App.CoreSpec.Commands` states, the JSON and the lines to a host's `serve` that
-`Linger.App.CoreSpec.Remote` states, and `serve`'s methods, its connection's machine and what it
-shows of a screen, that `Linger.App.CoreSpec.Serve` states, which this module imports. It also
-states what every exit status and variable linger reads means, and that what linger writes to a
-terminal is clean text. -/
+`Linger.App.CoreSpec.Remote` states, `serve`'s methods, its connection's machine and what it
+shows of a screen, that `Linger.App.CoreSpec.Serve` states, and the lines older hosts' `serve`
+wrote, that `Linger.App.CoreSpec.Frozen` holds, which this module imports. It also states what
+every exit status and variable linger reads means, and that what linger writes to a terminal is
+clean text. -/
 
 namespace Linger.App.Serve
 
@@ -73,13 +75,12 @@ def Remote.asked (request : Api.Request) (name : String) (input : List UInt8) :
   | .wait _ => some (.wait [name], [])
   | .serve | .serveTable .. => none
 
-/-- The member `key` of the first message among `messages` whose `id` is the integer `n`, and that
-has one. -/
+/-- The member `key` of the first message among `messages` that is a response to the request whose
+id is the integer `n` (`response?`), and none when that response has no member `key`: JSON-RPC 2.0
+answers a request with one response, so a later response to the same id answers nothing. -/
 @[expose]
 def Remote.answerOf (messages : List Value) (n : Int) (key : String) : Option Value :=
-  (messages.find? fun message =>
-        (member? "id" message).bind ExactJSON.RPC.RequestId.of? == some (.integer n) &&
-          (member? key message).isSome).bind
+  (messages.find? fun message => (response? message).any fun read => read.1 == .integer n).bind
     (member? key)
 
 /-- **A host's `serve` shook hands**: it answered `initialize`, request 1, with its result, exactly
@@ -478,8 +479,9 @@ writes for the attach `id`, `relay`, and the params of the `session/input` linge
 `keys`: of a stream of updates, each with the bytes it carries (`Carries`), none but the last
 `closed`, the messages linger relays each fit a frame, and an attach client writes of them exactly
 those bytes, in order (`Wire.shown`); an update that carries `closed` is relayed with a message that
-ends the attach (`Wire.Msg.ends`) when it names the attach; and the keys an attach client types
-reach the host as one `session/input` that carries exactly them. -/
+ends the attach (`Wire.Msg.ends`) when it names the attach; a line that is neither a notification
+nor a response, as JSON-RPC 2.0 writes them (`notification?`, `response?`), relays nothing; and the
+keys an attach client types reach the host as one `session/input` that carries exactly them. -/
 @[expose]
 def Remote.Relays (relay : Id → Value → List Session.Wire.Msg) (keys : Id → List UInt8 → Value)
     (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8) : Prop :=
@@ -491,6 +493,7 @@ def Remote.Relays (relay : Id → Value → List Session.Wire.Msg) (keys : Id �
     (∀ params,
       member? "subscription" params = some id.value →
         (member? "closed" params).isSome → ∃ m ∈ relay id (Remote.output params), m.ends = true) ∧
+    (∀ message, notification? message = none → response? message = none → relay id message = []) ∧
     Carries id typed (keys id typed)
 
 /-- `the host sent a frame serve-table 1 does not admit`, in UTF-8: what ends a remote table whose
@@ -513,42 +516,60 @@ def Remote.tableEnd (relay : Id → Value → List Session.Wire.Msg) (id : Id) (
 
 /-- **A remote table shows exactly the frames its host's `serve` sends**, of what linger takes of a
 line a host's `serve` writes for the table `id`, `tableRelay`, whose subscriber holds `grid`, and
-what it relays of a line for an attach, `relay`: an update of the table, `session/table/changed`
-whose params name its subscription, holding a frame serve-table 1 admits (`Table.Admits`) written in
-them (`Table.Frame.WrittenIn`), gives the grid serve-table 1's rule makes of the frame and `grid`
-(`Table.Grid.apply`), which the subscriber then holds, and relays what ends the table as the update
-says (`Remote.tableEnd`); one whose params hold no frame serve-table 1 admits gives no grid and
-ends the table, with `Remote.unadmitted`; an update of another subscription gives nothing; and
-any other line gives no grid and is relayed as an attach's (`relay`), so that a refused answer of
-the table's request is a refusal that says what the host said. The four cases cover every line, so
-that of a given `relay` at most one `tableRelay` meets them at `id` (`Remote.Tables.unique`): they
-state what it takes of each line as an equation. -/
+what it relays of a line for an attach, `relay`: an update of the table, the notification
+`session/table/changed` (`notification?`) whose params name its subscription, holding a frame
+serve-table 1 admits (`Table.Admits`) written in them (`Table.Frame.WrittenIn`), gives the grid
+serve-table 1's rule makes of the frame and `grid` (`Table.Grid.apply`), which the subscriber then
+holds, and relays what ends the table as the update says (`Remote.tableEnd`); one whose params hold
+no frame serve-table 1 admits gives no grid and ends the table, with `Remote.unadmitted`; an update
+of another subscription gives nothing; and any other line gives no grid and is relayed as an
+attach's (`relay`), so that a refused answer of the table's request is a refusal that says what the
+host said. The four cases cover every line, so that of a given `relay` at most one `tableRelay`
+meets them at `id` (`Remote.Tables.unique`): they state what it takes of each line as an
+equation. -/
 @[expose]
 def Remote.Tables
     (tableRelay : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg)
     (relay : Id → Value → List Session.Wire.Msg) (id : Id) : Prop :=
   (∀ grid message params (f : Table.Frame),
-      member? "method" message = some (.string "session/table/changed") →
-        member? "params" message = some params →
+      notification? message = some ("session/table/changed", params) →
         member? "subscription" params = some id.value →
         Table.Admits f →
         f.WrittenIn params →
         tableRelay id grid message =
           (some (Table.Grid.apply grid f), Remote.tableEnd relay id params)) ∧
     (∀ grid message params,
-      member? "method" message = some (.string "session/table/changed") →
-        member? "params" message = some params →
+      notification? message = some ("session/table/changed", params) →
         member? "subscription" params = some id.value →
         (∀ f : Table.Frame, Table.Admits f → ¬f.WrittenIn params) →
         tableRelay id grid message = (none, [.err Remote.unadmitted])) ∧
     (∀ grid message params,
-      member? "method" message = some (.string "session/table/changed") →
-        member? "params" message = some params →
+      notification? message = some ("session/table/changed", params) →
         member? "subscription" params ≠ some id.value → tableRelay id grid message = (none, [])) ∧
     ∀ grid message,
-      member? "method" message ≠ some (.string "session/table/changed") ∨
-          member? "params" message = none →
+      (∀ params, notification? message ≠ some ("session/table/changed", params)) →
         tableRelay id grid message = (none, relay id message)
+
+/-- **linger reads what older hosts' `serve` wrote as what it is**, of how linger reads what a
+host's `serve` wrote and its command's exit status, `heard`, what it relays of a line a host's
+`serve` writes for an attach, `relay`, and what it takes of one for a table, `tableRelay`: of the
+`serve` of each older build (`Frozen.hosts`), 243, 245 and 257, its welcome and then its result of
+a listing are a listing of no record, which says nothing; its welcome and then its refusal of a
+call whose params it does not take are the usage answer, showing nothing; and its update of an
+attach shows the bytes it carries. 257's update of a table, the first build's, gives the grid of
+the frame it holds (`Table.Grid.apply`) and relays nothing. -/
+@[expose]
+def Remote.Older (heard : List Value → UInt32 → Remote.Heard)
+    (relay : Id → Value → List Session.Wire.Msg)
+    (tableRelay : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg) :
+    Prop :=
+  (∀ host ∈ Frozen.hosts,
+      heard [host.welcome, host.listed] 0 =
+          .answered .done { records? := some [], said? := some [], saidDropped? := some 0 } ∧
+        heard [host.welcome, host.refused] 0 = .answered .usage {} ∧
+        Session.Wire.shown (relay (.integer 2) host.output) = host.shown) ∧
+    tableRelay (.integer 2) none Frozen.changed257 =
+      (some (Table.Grid.apply none Frozen.frame257), [])
 
 /-! ## `serve`'s subscriptions are exact -/
 

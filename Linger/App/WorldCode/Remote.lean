@@ -89,8 +89,9 @@ private def readAll (talk : Command.Talk) : IO (List ExactJSON.Value) := do
         messages := messages.push message
   return messages.toList
 
-/-- The message a host's `serve` writes next that answers the request with the number `n`, the
-messages before it skipped; none once its output ends first. -/
+/-- The response a host's `serve` writes next to the request with the number `n`, as JSON-RPC 2.0
+writes one (`response?`), every other line before it skipped; none once its output ends first. A
+request gets one response, so the first is its answer, as `Remote.answerOf` reads it. -/
 private def answerTo (talk : Command.Talk) (n : Int) : IO (Option ExactJSON.Value) := do
   repeat
     match ← talk.line with
@@ -98,7 +99,7 @@ private def answerTo (talk : Command.Talk) (n : Int) : IO (Option ExactJSON.Valu
       return none
     | some line =>
       if let some message := readLine line then
-        if (member? "id" message).bind ExactJSON.RPC.RequestId.of? == some (.integer n) then
+        if (response? message).any fun read => read.1 == .integer n then
           return some message
   return none
 
@@ -209,20 +210,26 @@ private def tell (lock : Std.Mutex Unit) (ours : UInt32) (messages : List Linger
 
 /-- Relay what the host's `serve` writes for the attach `id` to the client's connection, over
 `ours`, as frames, those `down` gives of each line (`Serve.Remote.relay`,
-`Serve.remote.tableRelay`), keeping in `final` the host's answer of the attach, its request's and
-then the `closed` of its updates, `updates`, until the host's output ends; a stream that ends
-without ending the attach tells the client its connection was lost. For an attach or a table of
-`serve`, whose controls the step forwards to the host (`asks`), a response is the host's answer of
-a control's request only when its id is the oldest request's the bridge awaits (`awaited`), which
-it hands the step as `hear` takes it of whether the request carries keys (`Asks.replied`,
-`Serve.Remote.taken`): any other response, or a line that is no JSON, ends the bridge,
-telling the client the host answered out of turn (`astray`), as a lost connection ends it, and
-nothing more the host writes is taken, so that no answer is ever taken for a control it is not of;
-the client's attach ends, and every control the step awaits is answered that the host gave no
-answer (`Link.settle`). -/
+`Serve.remote.tableRelay`), keeping in `final` the host's answer of the attach, its request's
+response and then the `closed` of its updates, `updates`, until the host's output ends; a stream
+that ends without ending the attach tells the client its connection was lost. Each line is read as
+JSON-RPC 2.0 writes a message, a response or a notification (`response?`, `notification?`), and
+any other line is a fault of the host's. For an attach or a table of `serve`, whose controls the
+step forwards to the host (`asks`), a response is the host's answer of a control's request only
+when its id is the oldest request's the bridge awaits (`awaited`), which it hands the step as
+`hear` takes it of whether the request carries keys (`Asks.replied`, `Serve.Remote.taken`); a
+response to any other request but the attach's, a line that is no JSON, and a line that is neither
+a response nor a notification, such as a request, which carries an id, a malformed message, even
+one that names an awaited id, or a JSON array, end the bridge alike, telling the client the host
+answered out of turn (`astray`), as a lost connection ends it, rather than leave a control waiting
+on a host that broke the protocol, and nothing more the host writes is taken, so that no answer is
+ever taken for a control it is not of: the client's attach ends, and every control the step awaits
+is answered that the host gave no answer (`Link.settle`). A notification, of whatever method, is
+never out of turn: what it relays is `down`'s. Without the step's controls, a line that is no JSON
+or neither a response nor a notification is skipped, and relays nothing (`Remote.Relays`). -/
 private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (updates : String) (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
-    (final : IO.Ref (Option (String × ExactJSON.Value))) (asks : Option Asks)
+    (final : IO.Ref (Option (Except ExactJSON.RPC.Error ExactJSON.Value))) (asks : Option Asks)
     (awaited : IO.Ref (List (Nat × Bool)))
     (hear :
       Bool →
@@ -235,43 +242,45 @@ private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt
     let some line ← talk.line | break
     if strayed then
       continue
-    let some message := readLine line |
+    -- a line that is no message of JSON-RPC's: no JSON, or JSON that is neither a response nor a
+    -- notification
+    let read :=
+      (readLine line).bind fun message =>
+        if (response? message).isSome || (notification? message).isSome then some message else none
+    let some message := read |
       if asks.isSome then
         strayed := true
         unless ended do
           tell lock ours [.err astray.toUTF8.toList]
           ended := true
       continue
-    let answering := (member? "id" message).bind ExactJSON.RPC.RequestId.of?
+    let response := response? message
     if let some asks := asks then
-      if (member? "method" message).isNone && answering != some id then
-        -- the answer of the oldest request the bridge awaits, or one out of turn
-        let taken ←
-          awaited.modifyGet fun waiting =>
-              match waiting, answering, Serve.Remote.answer? message with
-              | (next, keys) :: rest, some (.integer n), some answer =>
-                if n = (next : Int) then (some (hear keys answer), rest) else (none, waiting)
-              | _, _, _ => (none, waiting)
-        match taken with
-        | some answer =>
-          asks.replied answer
-        | none =>
-          strayed := true
-          unless ended do
-            tell lock ours [.err astray.toUTF8.toList]
-            ended := true
-        continue
-    if answering == some id then
-      match member? "result" message, member? "error" message with
-      | some result, _ =>
-        final.set (some ("result", result))
-      | none, some error =>
-        final.set (some ("error", error))
-      | none, none =>
-        pure ()
-    if member? "method" message == some (.string updates) then
-      if let some closed := (member? "params" message).bind (member? "closed") then
-        final.set (some ("result", closed))
+      if let some (answering, answer) := response then
+        if answering != id then
+          -- the answer of the oldest request the bridge awaits, or one out of turn
+          let taken ←
+            awaited.modifyGet fun waiting =>
+                match waiting, answering with
+                | (next, keys) :: rest, .integer n =>
+                  if n = (next : Int) then (some (hear keys answer), rest) else (none, waiting)
+                | _, _ => (none, waiting)
+          match taken with
+          | some answer =>
+            asks.replied answer
+          | none =>
+            strayed := true
+            unless ended do
+              tell lock ours [.err astray.toUTF8.toList]
+              ended := true
+          continue
+    if let some (answering, answer) := response then
+      if answering == id then
+        final.set (some answer)
+    if let some (method, params) := notification? message then
+      if method == updates then
+        if let some closed := member? "closed" params then
+          final.set (some (.ok closed))
     let frames ← down message
     if !frames.isEmpty && !ended then
       tell lock ours frames
@@ -360,7 +369,7 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
       discard <| talk.say line
     let (ours, theirs) ← socketPair
     let id : Id := .integer 2
-    let final ← IO.mkRef (none : Option (String × ExactJSON.Value))
+    let final ← IO.mkRef (none : Option (Except ExactJSON.RPC.Error ExactJSON.Value))
     let lock ← Std.Mutex.new ()
     -- the ids of the forwarded requests whose answers the bridge awaits, the oldest first, each
     -- with whether it carries keys
@@ -386,7 +395,7 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
       let status ← talk.finish
       let answered :=
         match ← final.get with
-        | some (key, value) => [hello, .table #[("id", id.value), (key, value)]]
+        | some answer => [hello, ExactJSON.RPC.response id answer]
         | none => [hello]
       return { heard := Linger.App.Serve.remote.heard answered status,
                errors := errorLines (← talk.errors), wrote := answered }

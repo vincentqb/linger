@@ -2,6 +2,7 @@ module
 
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Json
+import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.Serve
 import Linger.Display.CoreCode.Listing
 meta import Lean.Compiler.IR.CompilerM
@@ -9,6 +10,7 @@ meta import Lean.Compiler.IR.EmitUtil
 meta import Lean.Elab.Command
 meta import Linger.App.CoreCode.Codec
 meta import Linger.App.CoreCode.Json
+meta import Linger.App.CoreCode.Peer
 meta import Linger.App.CoreCode.Serve
 meta import Linger.Display.CoreCode.Listing
 
@@ -34,7 +36,11 @@ one; a table's look, which draws anew only the rows its terminal changed and who
 `Table.render` draws whole; a table's colours, pens, cells, rows and grids compared with direct
 calls, each one exactly when its derived equality finds them one; and the compiled code of those
 calls, which makes and applies no closure, allocates no cell and changes no reference count, and
-through which a frame and its flush compare rows and grids, calling no derived equality. -/
+through which a frame and its flush compare rows and grids, calling no derived equality; and
+serve-table 1's peer, which reads `serve`'s messages as JSON-RPC 2.0 states a response and a
+notification: it answers the pane's control once `serve` answered the request it handed it, and
+does nothing with a message with no `jsonrpc`, an answer of its table's request whose error is no
+error object or a request of `serve`'s, though it is of `session/table/changed`. -/
 
 namespace Linger.App.Tests.Serve
 
@@ -862,6 +868,60 @@ def confirmed : String := replyLine 1 (.ok (result .done {}))
   ((droppedKeys Linger.Session.Peer.droppedCap Linger.Session.Peer.droppedCap).message.splitOn
         "cannot tell").length ==
     2
+
+/-! ## serve-table 1's peer -/
+
+/-- The lines serve-table 1's peer at `s` writes the pane when it hears this message of
+`serve`'s. -/
+def peerWrites (s : Table.Peer.State) (message : ExactJSON.Value) : List String :=
+  (Table.Peer.writes (Table.Peer.step s (.serve message)).2).map ExactJSON.Value.render
+
+/-- A writable peer of the session `x` as it starts. -/
+def peerStart : Table.Peer.State := (Table.Peer.start "x" false).1
+
+/-- The peer after the pane's `ui/input` of no text, by the id 1, which it handed `serve` under
+the id 2. -/
+def typed : Table.Peer.State :=
+  (Table.Peer.step peerStart
+      (.pane (.ok (request (.integer 1) "ui/input" (.table #[("bytes", .string "")]))))).1
+
+/-- The table's first update, of an empty grid. -/
+def firstUpdate : ExactJSON.Value :=
+  Table.update Table.Peer.table
+    { version := 1, rows := 0, cols := 0, changed := [],
+      cursor := { x := 0, y := 0, visible := true }, title := "" }
+    none
+
+#guard typed.asked == [(.integer 2, .integer 1)]
+
+-- `serve`'s answer of the request the peer handed it is the pane's answer, by the pane's id
+#guard
+  peerWrites typed (ExactJSON.RPC.response (.integer 2) (.ok .null)) ==
+    ["{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"version\":0}}"]
+
+-- a message with no `jsonrpc` is no response: the peer writes nothing and still waits
+#guard peerWrites typed (.table #[("id", .integer 2), ("result", .null)]) == []
+
+#guard (Table.Peer.step typed (.serve (.table #[("id", .integer 2), ("result", .null)]))).1 == typed
+
+-- an answer of the table's request whose error is no error object is no response: the table
+-- stays open, and the peer as it was
+#guard
+  [.table #[("error", .integer 5), ("id", .integer 1)],
+        .table #[("error", .integer 5), ("id", .integer 1), ("jsonrpc", .string "2.0")]].all
+    fun message => (Table.Peer.step peerStart (.serve message)).1 == peerStart
+
+-- a refusal of the table's request ends the table
+#guard
+  Table.Peer.State.ended
+    (Table.Peer.step peerStart
+        (.serve (ExactJSON.RPC.response Table.Peer.table (.error ExactJSON.RPC.invalidRequest)))).1
+
+-- an update of the table is written as its frame, and a request of `serve`'s of the same method
+-- and params is not
+#guard (peerWrites peerStart (notification "session/table/changed" firstUpdate)).length == 1
+
+#guard peerWrites peerStart (request (.integer 5) "session/table/changed" firstUpdate) == []
 
 -- compiled, a table's rows and grids are compared with calls only: each comparison, and each
 -- function it calls in turn, makes and applies no closure, allocates, reuses and frees no cell

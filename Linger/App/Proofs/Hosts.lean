@@ -16,6 +16,7 @@ import all Linger.App.Proofs.Stream
 import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Commands
+import Linger.App.Proofs.Readers
 import all Linger.Session.Proofs.Wire
 import all Linger.Session.CoreCode.Wire
 import all Linger.Target.CoreCode.Remote
@@ -522,6 +523,15 @@ theorem ending_ends (closed : Value) :
     simp only [Session.Wire.Msg.Fits, Session.Wire.maxPayload, Remote.endedText]
     decide
 
+/-- An update whose params name a subscription is a notification of `session/output`, its params
+those. -/
+theorem output_notification {update : Value} {value : Value}
+    (named : member? "subscription" update = some value) :
+    notification? (Remote.output update) = some ("session/output", update) := by
+  cases update with
+  | table members => exact notification?_table "session/output" members
+  | _ => simp [member?] at named
+
 /-- **What linger relays of an update that carries bytes**: their frames, then, when it carries
 `closed`, the message that ends the attach. -/
 theorem relay_output {id : Id} {bytes : List UInt8} {update : Value}
@@ -532,17 +542,15 @@ theorem relay_output {id : Id} {bytes : List UInt8} {update : Value}
         | some closed => [Remote.ending closed]
         | none => [] := by
   obtain ⟨named, text, data, decoded⟩ := carried
-  have method : member? "method" (Remote.output update) = some (.string "session/output") := rfl
-  have params : member? "params" (Remote.output update) = some update := rfl
-  simp only [Remote.relay, method, params, named, Option.bind_some, Id.of_value, ↓reduceIte, data,
-    decoded, Option.getD_some]
+  simp only [Remote.relay, output_notification named, named, Option.bind_some, Id.of_value,
+    ↓reduceIte, data, decoded, Option.getD_some]
   rfl
 
 /-- **A remote attach shows exactly the bytes the host's `session/attach` sends, and sends exactly
 the keys typed.** -/
 theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8) :
     Remote.Relays Remote.relay Remote.keys id stream typed := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · induction stream with
     | nil => simp [Session.Wire.shown]
     | cons first rest ih =>
@@ -587,11 +595,12 @@ theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : L
           simp
   · intro params named closed
     obtain ⟨value, found⟩ := Option.isSome_iff_exists.mp closed
-    have method : member? "method" (Remote.output params) = some (.string "session/output") := rfl
-    have given : member? "params" (Remote.output params) = some params := rfl
     refine ⟨Remote.ending value, ?_, (ending_ends value).1⟩
-    simp only [Remote.relay, method, given, named, Option.bind_some, Id.of_value, ↓reduceIte, found]
+    simp only [Remote.relay, output_notification named, named, Option.bind_some, Id.of_value,
+      ↓reduceIte, found]
     simp
+  · intro message unnotified unanswered
+    simp only [Remote.relay, unnotified, unanswered]
   · refine ⟨?_, Base64.encode typed, ?_, Base64.decode_encode typed⟩ <;>
       simp [Remote.keys, Keys.json, member?, List.lookup]
 
@@ -601,7 +610,7 @@ theorem Remote.relays_rejects_undecoded :
         Remote.Relays Remote.undecoded Remote.keys id stream typed := by
   intro h
   have carried : Carries (.integer 2) [0] (Remote.keys (.integer 2) [0]) :=
-    (Remote.relays (.integer 2) [] [0]).2.2
+    (Remote.relays (.integer 2) [] [0]).2.2.2
   have shown :=
     ((h (.integer 2) [(Remote.keys (.integer 2) [0], [0])] []).1
         (fun update member => by
@@ -609,6 +618,41 @@ theorem Remote.relays_rejects_undecoded :
         (by simp)).2
   simp [Remote.undecoded, Remote.keys, Keys.json, Remote.output, member?, List.lookup,
     Base64.encode, Base64.encodeTo, ExactJSON.RPC.RequestId.value, Session.Wire.shown] at shown
+
+/-- A relay that takes a request of `session/output`, which carries an id, for an update relays a
+line that is neither a notification nor a response. -/
+theorem Remote.relays_rejects_outputRequest :
+    ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
+        Remote.Relays (fun id message => Remote.relay id (Remote.outputRequest message)) Remote.keys
+          id stream typed := by
+  intro h
+  have carried : Carries (.integer 2) [97] (Remote.keys (.integer 2) [97]) :=
+    (Remote.relays (.integer 2) [] [97]).2.2.2
+  have relayed :
+    Remote.relay (.integer 2)
+        (Remote.outputRequest
+          (.table
+            #[("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+              ("params", Remote.keys (.integer 2) [97])])) =
+      [] :=
+    (h (.integer 2) [] []).2.2.1
+      (.table
+        #[("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+          ("params", Remote.keys (.integer 2) [97])])
+      (notification?_id (k := .integer 3)
+        (by simp [member?, List.lookup, ExactJSON.RPC.RequestId.value]))
+      (by simp [response?, member?, List.lookup])
+  have taken :
+    Remote.outputRequest
+        (.table
+          #[("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+            ("params", Remote.keys (.integer 2) [97])]) =
+      Remote.output (Remote.keys (.integer 2) [97]) := by
+    simp [Remote.outputRequest, Remote.output, List.lookup]
+  rw [taken, relay_output carried] at relayed
+  have shown := congrArg Session.Wire.shown relayed
+  rw [shown_outputFrames] at shown
+  simp [Session.Wire.shown] at shown
 
 /-- **The host an attach or a table reaches is the one the command line reaches**: of a target
 `parseTarget` takes, the host `targetHost` reads, which `serve` bridges an attach or a table to, is

@@ -1402,13 +1402,15 @@ def Remote.texts? : ExactJSON.Value → Option (List String)
   | _ => none
 
 /-- **What linger relays to its attach client of a line the host's `serve` wrote** for the attach
-`id`: an update of the attach's stream, `session/output` naming it, as the frames of the bytes it
-carries, then, when it carries `closed`, the message that ends the attach (`Remote.ending`); the
-answer of the attach's request, when it is no `done`, as a refusal that says what the host said;
-and nothing of any other line. -/
+`id`: an update of the attach's stream, the notification `session/output` naming it
+(`notification?`), as the frames of the bytes it carries, then, when it carries `closed`, the
+message that ends the attach (`Remote.ending`); the response to the attach's request (`response?`),
+when it is no `done`, as a refusal that says what the host said; and nothing of any other line, a
+notification of another method or subscription, a response to another request, or a line that is
+neither. -/
 def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wire.Msg :=
-  match member? "method" message, member? "params" message with
-  | some (.string "session/output"), some params =>
+  match notification? message with
+  | some ("session/output", params) =>
     if (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? = some id then
       let bytes :=
         match member? "data" params with
@@ -1419,10 +1421,11 @@ def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wir
         | some closed => [Remote.ending closed]
         | none => []
     else []
-  | _, _ =>
-    if (member? "id" message).bind ExactJSON.RPC.RequestId.of? = some id then
-      match member? "result" message with
-      | some result =>
+  | some _ => []
+  | none =>
+    match response? message with
+    | some (answered, .ok result) =>
+      if answered = id then
         if (member? "answer" result).bind Remote.text? = some "done" then []
         else
           let said := ((member? "said" result).bind Remote.texts?).getD []
@@ -1432,35 +1435,13 @@ def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wir
                       (if said.isEmpty then s!"the attach was refused: {answer}"
                       else String.intercalate "; " said)).take
                   1024).copy.toUTF8.toList]
-      | none =>
-        let error := member? "error" message
-        let why :=
-          ((error.bind (member? "data")).bind Remote.text?).or
-            ((error.bind (member? "message")).bind Remote.text?)
-        [.err
-            ((Linger.Target.Remote.scrub (why.getD "the attach was refused")).take
-                1024).copy.toUTF8.toList]
-    else []
-
-/-! ## A control forwarded to a host -/
-
-/-- The error object a host's response holds, as JSON-RPC writes one: its code, its message and,
-when it has them, its data; none for any other value. -/
-def Remote.error? (value : ExactJSON.Value) : Option ExactJSON.RPC.Error :=
-  match member? "code" value, member? "message" value with
-  | some (.integer code), some (.string message) =>
-    some { code, message, data? := member? "data" value }
-  | _, _ => none
-
-/-- **A host's answer of a request linger forwarded to it** (`Event.replied`), as its response
-holds it: the result, or the error; none for a response that holds both, neither, or an error
-JSON-RPC does not write. -/
-def Remote.answer? (message : ExactJSON.Value) :
-    Option (Except ExactJSON.RPC.Error ExactJSON.Value) :=
-  match member? "result" message, member? "error" message with
-  | some result, none => some (.ok result)
-  | none, some error => (Remote.error? error).map .error
-  | _, _ => none
+      else []
+    | some (answered, .error error) =>
+      if answered = id then
+        let why := (error.data?.bind Remote.text?).getD error.message
+        [.err ((Linger.Target.Remote.scrub why).take 1024).copy.toUTF8.toList]
+      else []
+    | none => []
 
 /-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc`, `subscriptions_exact`,
 `updates_in_turn` and `lines_bounded` state: its states are `State`, and each other field is the

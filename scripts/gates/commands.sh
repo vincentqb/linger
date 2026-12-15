@@ -180,10 +180,11 @@ done
 # and size as `Serve.remote`'s noted writes them; and a bridge of `serve`'s attach or table opens,
 # writable unless read-only, on no host whose `serve` answers a control `done` once it wrote it,
 # writing it nothing past the handshake (`Serve.Remote.refusing`), writes each key and size as the
-# step forwarded it, as `Serve.remote`'s forwarded writes it, and hands the step a response of the
+# step forwarded it, as `Serve.remote`'s forwarded writes it, hands the step a response of the
 # host's as an answer only when its id is that of the oldest request the bridge awaits, an answer of
 # keys as no confirmation when the host's welcome names a build whose `serve` answers keys `done`
-# whatever its session's daemon dropped (`Serve.Remote.taken`, `Serve.Remote.keysUncounted`); the
+# whatever its session's daemon dropped (`Serve.Remote.taken`, `Serve.Remote.keysUncounted`), and
+# ends at a line that is neither a response nor a notification (`response?`, `notification?`); the
 # bundle writes keys with the params its keys gives of them, the spec's (`Serve.Remote.keys`), and
 # each line with the spec's writers (`one_request`); and a command keeps what its host wrote
 # (`Asked.wrote`).
@@ -199,7 +200,9 @@ for tie in \
   'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray[)]' \
   'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] match asks, message with [|] some asks, [.]input _ [|] some asks, [.]resize [.][.] =>' \
   'if let some line := Linger[.]App[.]Serve[.]remote[.]forwarded id request next message then if request then awaited[.]modify [(]· [+][+] [[][(]next, message matches [.]input _[)][]][)] discard <[|] talk[.]say line next := next [+] 1 [|] _, _ => for line in up next message do discard <[|] talk[.]say line next := next [+] 1 discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]leave id next[)] talk[.]hangUp' \
-  'awaited[.]modifyGet fun waiting => match waiting, answering, Serve[.]Remote[.]answer[?] message with [|] [(]next, keys[)] :: rest, some [(][.]integer n[)], some answer => if n = [(]next : Int[)] then [(]some [(]hear keys answer[)], rest[)] else [(]none, waiting[)] [|] _, _, _ => [(]none, waiting[)] match taken with [|] some answer => asks[.]replied answer [|] none => strayed := true' \
+  'let read := [(]readLine line[)][.]bind fun message => if [(]response[?] message[)][.]isSome [|][|] [(]notification[?] message[)][.]isSome then some message else none let some message := read [|] if asks[.]isSome then strayed := true' \
+  'let response := response[?] message if let some asks := asks then if let some [(]answering, answer[)] := response then if answering != id then' \
+  'awaited[.]modifyGet fun waiting => match waiting, answering with [|] [(]next, keys[)] :: rest, [.]integer n => if n = [(]next : Int[)] then [(]some [(]hear keys answer[)], rest[)] else [(]none, waiting[)] [|] _, _ => [(]none, waiting[)] match taken with [|] some answer => asks[.]replied answer [|] none => strayed := true' \
   'for line in opening do discard <[|] talk[.]say line let [(]ours, theirs[)] ← socketPair' \
   'if asks[.]isSome then if let some build := Linger[.]App[.]Serve[.]remote[.]refusing readOnly [[]hello[]] then return [.]error [{] [(]← finish talk [[]hello[]][)] with stale := some build [}] for line in opening do' \
   'IO[.]asTask [(]relayUp talk lock ours id [(]up [(]Serve[.]Remote[.]fenced [[]hello[]][)][)] asks awaited[)]' \

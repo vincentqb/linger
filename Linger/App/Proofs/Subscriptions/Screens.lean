@@ -18,6 +18,7 @@ import all Linger.App.Proofs.Stream
 import all Linger.App.Proofs.Codec
 import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.Subscriptions
+import Linger.App.Proofs.Readers
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
 import all Linger.Display.CoreCode.Listing
@@ -351,7 +352,7 @@ theorem Remote.relays_rejects_unsplit :
   intro h
   obtain ⟨bytes, long⟩ : ∃ bytes : List UInt8, Session.Wire.maxPayload < bytes.length :=
     ⟨List.replicate (Session.Wire.maxPayload + 1) 0, by simp⟩
-  have carried := (Remote.relays (.integer 2) [] bytes).2.2
+  have carried := (Remote.relays (.integer 2) [] bytes).2.2.2
   have fits :=
     ((h (.integer 2) [(Remote.keys (.integer 2) bytes, bytes)] []).1
         (fun update member => by
@@ -379,7 +380,7 @@ theorem Remote.relays_rejects_unnamed :
     ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
         Remote.Relays Remote.relay (Remote.unnamed Remote.keys) id stream typed := by
   intro h
-  have := (h (.integer 2) [] []).2.2.1
+  have := (h (.integer 2) [] []).2.2.2.1
   simp [Remote.unnamed, Remote.keys, Keys.json, member?, List.lookup,
     ExactJSON.RPC.RequestId.value] at this
 
@@ -388,7 +389,7 @@ theorem Remote.relays_rejects_textKeys :
     ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
         Remote.Relays Remote.relay Remote.textKeys id stream typed := by
   intro h
-  obtain ⟨text, data, decoded⟩ := (h (.integer 2) [] [0x61]).2.2.2
+  obtain ⟨text, data, decoded⟩ := (h (.integer 2) [] [0x61]).2.2.2.2
   simp [Remote.textKeys, Keys.json, member?, List.lookup] at data
   subst data
   revert decoded
@@ -429,9 +430,9 @@ theorem Remote.tables_rejects_tableless :
         (.integer 2) := by
   intro h
   have wrong :=
-    h.1 none _ _ _ (Table.update_method (.integer 2) _ none)
-      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
-      Remote.blank (Table.update_writtenIn (.integer 2) _ none)
+    h.1 none _ _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.blank
+      (Table.update_writtenIn (.integer 2) _ none)
   simp [RemoteClient.tableless] at wrong
 
 /-- A remote client that applies each frame to no grid loses the row a grid of one cell holds,
@@ -442,13 +443,13 @@ theorem Remote.tables_rejects_freshGrids :
   intro h
   have wrong :=
     h.1 (some ⟨1, 1, [[⟨⟨.own, .own, 0⟩, [⟨1, ['a']⟩]⟩]], ⟨0, 0, false⟩, ""⟩) _ _ _
-      (Table.update_method (.integer 2) _ none) (Table.update_params (.integer 2) _ none)
+      (Table.update_notification (.integer 2) _ none)
       (Table.update_subscription (.integer 2) _ none) Remote.blank
       (Table.update_writtenIn (.integer 2) _ none)
   have right :=
-    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_method (.integer 2) _ none)
-      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
-      Remote.blank (Table.update_writtenIn (.integer 2) _ none)
+    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.blank
+      (Table.update_writtenIn (.integer 2) _ none)
   simp only [RemoteClient.freshGrids, remote_tableRelay, remote_relay, right] at wrong
   simp [Table.Grid.apply, Table.Grid.base] at wrong
 
@@ -459,9 +460,8 @@ theorem Remote.tables_rejects_uncappedFrames :
         (RemoteClient.uncappedFrames remote).relay (.integer 2) := by
   intro h
   have wrong :=
-    h.2.1 none _ _ (Table.update_method (.integer 2) _ none)
-      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
-      Remote.big_unadmitted
+    h.2.1 none _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.big_unadmitted
   have capped :
     Remote.withMember "params" (Remote.withMember "size" Remote.cappedSize)
         (Serve.notification "session/table/changed"
@@ -471,7 +471,7 @@ theorem Remote.tables_rejects_uncappedFrames :
     decide
   have right :=
     (Remote.tables (.integer 2)).1 none _ _ ⟨1, 1000, 0, [], ⟨0, 0, false⟩, ""⟩
-      (Table.update_method (.integer 2) _ none) (Table.update_params (.integer 2) _ none)
+      (Table.update_notification (.integer 2) _ none)
       (Table.update_subscription (.integer 2) _ none)
       (by
         unfold Table.Admits; simp)
@@ -486,13 +486,11 @@ theorem Remote.tables_rejects_quietFrames :
         (RemoteClient.quietFrames remote).relay (.integer 2) := by
   intro h
   have wrong :=
-    h.2.1 none _ _ (Table.update_method (.integer 2) _ none)
-      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
-      Remote.big_unadmitted
+    h.2.1 none _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.big_unadmitted
   have right :=
-    (Remote.tables (.integer 2)).2.1 none _ _ (Table.update_method (.integer 2) _ none)
-      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
-      Remote.big_unadmitted
+    (Remote.tables (.integer 2)).2.1 none _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.big_unadmitted
   simp only [RemoteClient.quietFrames, remote_tableRelay, Table.update_method, ↓reduceIte,
     right] at wrong
   simp at wrong
@@ -504,8 +502,7 @@ theorem Remote.tables_rejects_anyTable :
         (.integer 2) := by
   intro h
   have wrong :=
-    h.2.2.1 none _ _ (Table.update_method (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none)
-      (Table.update_params (.integer 3) _ none)
+    h.2.2.1 none _ _ (Table.update_notification (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none)
       (by
         rw [Table.update_subscription]; decide)
   have named :
@@ -517,9 +514,9 @@ theorem Remote.tables_rejects_anyTable :
         (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none) := by
     decide
   have right :=
-    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_method (.integer 2) _ none)
-      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
-      Remote.blank (Table.update_writtenIn (.integer 2) _ none)
+    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.blank
+      (Table.update_writtenIn (.integer 2) _ none)
   simp only [RemoteClient.anyTable, remote_tableRelay, named, right] at wrong
   simp at wrong
 
@@ -530,9 +527,9 @@ theorem Remote.tables_rejects_endlessTable :
         (RemoteClient.endlessTable remote).relay (.integer 2) := by
   intro h
   have wrong :=
-    h.1 none _ _ _ (Table.update_method (.integer 2) _ (some ⟨{}, "done", 0⟩))
-      (Table.update_params (.integer 2) _ _) (Table.update_subscription (.integer 2) _ _)
-      Remote.blank (Table.update_writtenIn (.integer 2) _ _)
+    h.1 none _ _ _ (Table.update_notification (.integer 2) _ (some ⟨{}, "done", 0⟩))
+      (Table.update_subscription (.integer 2) _ _) Remote.blank
+      (Table.update_writtenIn (.integer 2) _ _)
   have unclosed :
     Table.Peer.unclosed
         (Serve.notification "session/table/changed"
@@ -541,9 +538,9 @@ theorem Remote.tables_rejects_endlessTable :
         (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none) := by
     decide
   have right :=
-    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_method (.integer 2) _ none)
-      (Table.update_params (.integer 2) _ none) (Table.update_subscription (.integer 2) _ none)
-      Remote.blank (Table.update_writtenIn (.integer 2) _ none)
+    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.blank
+      (Table.update_writtenIn (.integer 2) _ none)
   simp only [RemoteClient.endlessTable, remote_tableRelay, remote_relay, unclosed, right,
     Remote.tableEnd_relay, Table.update_closed] at wrong
   simp at wrong
@@ -558,7 +555,8 @@ theorem Remote.tables_rejects_tableOnly :
     h.2.2.2 none
       (ExactJSON.RPC.response (.integer 2)
         (.ok (.table #[("answer", .string "refused"), ("code", .integer 5)])))
-      (.inl (by simp [ExactJSON.RPC.response, member?, List.lookup]))
+      (fun params given => by
+        rw [notification?_response] at given; cases given)
   have noMethod :
     member? "method"
         (ExactJSON.RPC.response (.integer 2)

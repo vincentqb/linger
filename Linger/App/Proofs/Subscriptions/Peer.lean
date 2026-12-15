@@ -5,6 +5,7 @@ public import Linger.App.CoreSpec.Wrong
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Peer
 import all Linger.App.Proofs.Serve
+import Linger.App.Proofs.Readers
 import all Linger.App.Proofs.Table
 
 /-! # Subscriptions are exact: what a peer gets wrong
@@ -388,11 +389,11 @@ theorem Peer.rejects_takesRefusals :
   rw [Peer.id_request, Peer.id_request] at same
   have named : k = .integer 2 := (Id.value_inj (Option.some.inj same)).symm
   subst named
-  have refused := answers (.error RPC.invalidRequest)
+  have refused := answers [] (.error RPC.invalidRequest) (fun _ no => by cases no) rfl
   obtain ⟨_, id, _, error⟩ := Peer.response_members (.integer 2) (.error RPC.invalidRequest)
   have other : ((RPC.RequestId.integer 2 : Id) = Peer.table) = False := eq_false (by decide)
-  simp only [Peer.takesRefusals, id, error, Option.bind_some, Id.of_value, other,
-    ↓reduceIte] at refused
+  simp only [Peer.run, List.foldl_nil, Peer.takesRefusals, id, error, Option.bind_some, Id.of_value,
+    other, ↓reduceIte] at refused
   rw [Peer.step_serve rfl,
     Peer.told_answer _ (.integer 2) (.integer 1) [] rfl (by decide) (.ok .null)] at refused
   simp [RPC.response, Except.map] at refused
@@ -448,10 +449,10 @@ theorem Peer.rejects_wholeParams :
         Peer.Control.reader (Peer.wholeParams Peer.step) := by
   intro h
   have framed :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).1
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).1
   simp only [Peer.wholeParams, Peer.method_notification, Peer.params_notification] at framed
   rw [Peer.step_serve Peer.fresh_live, Peer.told_update] at framed
-  simp [Peer.writes, notification, update, Frame.json, Frame.head, Frame.tail, optional] at framed
+  simp [notification, update, Frame.json, Frame.head, Frame.tail, optional] at framed
 
 /-- A peer that keeps its state at an update of its table is no projection: it does not hold the
 update's number. -/
@@ -460,8 +461,182 @@ theorem Peer.rejects_keptUpdate :
         Peer.Control.reader (Peer.keepsOn .update Peer.step) := by
   intro h
   have held :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).2
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).2
   simp [Peer.keepsOn, Peer.Event.occasion?, Peer.method_notification, Peer.start,
     Peer.State.version] at held
+
+/-! ## A wrong reading of `serve`'s messages -/
+
+/-- No peer awaits an answer before any event. -/
+theorem Peer.awaits_nil {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) (k : Id) :
+    ¬Peer.Awaits step s [] k := by
+  rintro ⟨a, ev, b, split, _, _⟩
+  simp at split
+
+/-- A peer that also hands `serve` Ctrl-C at an update of its open table is no projection: the
+update's effects are not its frame alone. -/
+theorem Peer.rejects_asksAtUpdate :
+    ¬Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
+        Peer.Control.reader (Peer.asksAtUpdate Peer.State.ended Peer.step) := by
+  intro h
+  have whole :=
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).1
+  simp only [Peer.asksAtUpdate, Peer.Event.occasion?, Peer.method_notification, ↓reduceIte,
+    Peer.fresh_live, and_self] at whole
+  rw [Peer.step_serve Peer.fresh_live, Peer.told_update] at whole
+  simp at whole
+
+/-- A peer whose table ends at each update of it is no projection: it ends at one that is no
+last. -/
+theorem Peer.rejects_endsAtUpdate :
+    ¬Peer.Projects (Peer.Machine.endsAtUpdate App.Serve.peer).start
+        (Peer.Machine.endsAtUpdate App.Serve.peer).readOnly
+        (Peer.Machine.endsAtUpdate App.Serve.peer).version
+        (Peer.Machine.endsAtUpdate App.Serve.peer).ended
+        (Peer.Machine.endsAtUpdate App.Serve.peer).reader
+        (Peer.Machine.endsAtUpdate App.Serve.peer).step := by
+  intro h
+  have open_ :=
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 ((Peer.start "x" false).1, false) Peer.firstFrame none
+          rfl).2.2
+      rfl
+  simp [Peer.Machine.endsAtUpdate, App.Serve.peer, Peer.Event.occasion?,
+    Peer.method_notification] at open_
+
+/-- A peer that, after an update of its table, does nothing with the answer of a control it handed
+`serve` is no projection: it does not answer the pane's `ui/input` whose keys `serve` took after
+an update. -/
+theorem Peer.rejects_forgetsAtUpdate :
+    ¬Peer.Projects (Peer.Machine.forgetsAtUpdate App.Serve.peer).start
+        (Peer.Machine.forgetsAtUpdate App.Serve.peer).readOnly
+        (Peer.Machine.forgetsAtUpdate App.Serve.peer).version
+        (Peer.Machine.forgetsAtUpdate App.Serve.peer).ended
+        (Peer.Machine.forgetsAtUpdate App.Serve.peer).reader
+        (Peer.Machine.forgetsAtUpdate App.Serve.peer).step := by
+  intro h
+  obtain ⟨_, k, _, asked, _, answers⟩ :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ((Peer.start "x" false).1, false) _ (.integer 1) "ui/input"
+      (.table #[("bytes", .string "")]) "" _ rfl rfl Peer.typed_line.1 Peer.typed_line.2 rfl
+  have pane :
+    (Peer.Machine.forgetsAtUpdate App.Serve.peer).step ((Peer.start "x" false).1, false)
+        (.pane (.ok (request (.integer 1) "ui/input" (.table #[("bytes", .string "")])))) =
+      (({ readsOnly := false, handed := 1, asked := [(.integer 2, .integer 1)] }, false),
+        [.ask (Peer.handing (.integer 2) (.«ui/input» ""))]) := by
+    simp only [Peer.Machine.forgetsAtUpdate, App.Serve.peer,
+      Peer.fresh_control Peer.typed_line.1 Peer.typed_line.2]
+  simp only [pane] at asked answers
+  simp only [Peer.asks, List.filterMap_cons, List.filterMap_nil, List.cons.injEq, and_true,
+    Peer.handing] at asked
+  have same := congrArg (member? "id") asked
+  rw [Peer.id_request, Peer.id_request] at same
+  have named : k = .integer 2 := (Id.value_inj (Option.some.inj same)).symm
+  subst named
+  have updated :
+    ¬Peer.Answers (notification "session/table/changed" (update Peer.table Peer.firstFrame none))
+        (.integer 2) := by
+    rintro ⟨r, read⟩
+    rw [response?_notification (Peer.notification?_update _ _ _)] at read
+    cases read
+  have stepped :
+    Peer.step
+        ({ readsOnly := false, handed := 1, asked := [(.integer 2, .integer 1)] } : Peer.State)
+        (.serve (notification "session/table/changed" (update Peer.table Peer.firstFrame none))) =
+      ({ readsOnly := false, frames := 1, handed := 1, asked := [(.integer 2, .integer 1)] },
+        [.write (notification "screen/changed" Peer.firstFrame.json)]) := by
+    rw [Peer.step_serve rfl, Peer.told_update]
+    rfl
+  have forgot :=
+    answers [.serve (notification "session/table/changed" (update Peer.table Peer.firstFrame none))]
+      (.ok .null)
+      (fun m mem => by
+        rw [List.mem_singleton] at mem
+        injection mem with mem
+        subst mem
+        exact updated)
+      (by
+        simp only [Peer.run, List.foldl_cons, List.foldl_nil, Peer.Machine.forgetsAtUpdate,
+          App.Serve.peer, stepped]
+        simp [Peer.State.ended])
+  have updates :
+    (Peer.Event.serve
+          (notification "session/table/changed"
+            (update Peer.table Peer.firstFrame none))).occasion? =
+      some .update := by
+    simp [Peer.Event.occasion?, Peer.method_notification]
+  have answers : (Peer.Event.serve (RPC.response (.integer 2) (.ok .null))).occasion? = none := by
+    simp [Peer.Event.occasion?, RPC.response, member?, List.lookup, Peer.table, RPC.RequestId.value]
+  simp only [Peer.run, List.foldl_cons, List.foldl_nil, Peer.Machine.forgetsAtUpdate,
+    App.Serve.peer, stepped, updates, answers] at forgot
+  simp at forgot
+
+/-- A peer that writes the pane a frame for a message of `serve`'s it otherwise does nothing with
+is no projection: it writes one for an answer of a request it never handed `serve`. -/
+theorem Peer.rejects_writesAtIgnored :
+    ¬Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
+        Peer.Control.reader
+        (Peer.writesAtIgnored Peer.State.ended Peer.State.version Peer.step) := by
+  intro h
+  have quiet :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "x" false [] (RPC.response (.integer 7) (.ok .null))
+      (fun ⟨_, note, _⟩ => by
+        rw [notification?_response] at note; cases note)
+      (fun k _ => Peer.awaits_nil _ _ k)
+  have told :
+    Peer.told (Peer.start "x" false).1 (RPC.response (.integer 7) (.ok .null)) =
+      ((Peer.start "x" false).1, []) := by
+    simp [Peer.told, notification?_response, response?_response, Peer.table, Peer.answered,
+      Peer.start]
+  simp only [Peer.run, List.foldl_nil, Peer.writesAtIgnored] at quiet
+  simp [Peer.step_serve Peer.fresh_live, told, Peer.fresh_live] at quiet
+
+/-- A peer whose table ends at a message of `serve`'s by its table's request's id that is no
+response is no projection: it ends at one whose `error` is no error object. -/
+theorem Peer.rejects_endsAtMalformed :
+    ¬Peer.Projects (Peer.Machine.endsAtMalformed App.Serve.peer).start
+        (Peer.Machine.endsAtMalformed App.Serve.peer).readOnly
+        (Peer.Machine.endsAtMalformed App.Serve.peer).version
+        (Peer.Machine.endsAtMalformed App.Serve.peer).ended
+        (Peer.Machine.endsAtMalformed App.Serve.peer).reader
+        (Peer.Machine.endsAtMalformed App.Serve.peer).step := by
+  intro h
+  have unread : response? (.table #[("error", .integer 5), ("id", .integer 1)]) = none := by
+    simp [response?, member?, List.lookup]
+  have told :
+    Peer.told (Peer.start "x" false).1 (.table #[("error", .integer 5), ("id", .integer 1)]) =
+      ((Peer.start "x" false).1, []) := by
+    simp [Peer.told, notification?, RPC.request?, List.lookup, unread]
+  obtain ⟨m, same, reads⟩ :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ((Peer.start "x" false).1, false)
+      (.serve (.table #[("error", .integer 5), ("id", .integer 1)])) rfl
+      (by
+        simp only [Peer.Machine.endsAtMalformed, App.Serve.peer, Bool.false_eq_true, ↓reduceIte,
+          Peer.step_serve Peer.fresh_live, told, unread]
+        simp [member?, List.lookup, Peer.table, RPC.RequestId.value])
+  injection same with same
+  subst same
+  rcases reads with ⟨_, note, _⟩ | ⟨_, read⟩
+  · simp [notification?, RPC.request?, List.lookup] at note
+  · rw [unread] at read
+    cases read
+
+/-- A peer that takes a request of `serve`'s for a notification is no projection: it writes a frame
+for a request of `session/table/changed`. -/
+theorem Peer.rejects_framesRequests :
+    ¬Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
+        Peer.Control.reader (Peer.framesRequests Peer.step) := by
+  intro h
+  have asked :
+    RPC.request?
+        (request (.integer 5) "session/table/changed" (update Peer.table Peer.firstFrame none)) =
+      some (some (.integer 5), "session/table/changed", update Peer.table Peer.firstFrame none) :=
+    request?_request _ _ _
+  have quiet :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "x" false []
+      (request (.integer 5) "session/table/changed" (update Peer.table Peer.firstFrame none))
+      (fun ⟨_, note, _⟩ => by simp [notification?, asked] at note)
+      (fun k _ => Peer.awaits_nil _ _ k)
+  simp only [Peer.run, List.foldl_nil, Peer.framesRequests, asked] at quiet
+  rw [Peer.step_serve Peer.fresh_live, Peer.told_update] at quiet
+  simp at quiet
 
 end Linger.App.Serve.Table

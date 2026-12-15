@@ -1,10 +1,11 @@
 module
 
-public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Serve
 import all Linger.App.CoreCode.RemoteClient
 import all Linger.App.Proofs.Serve
+import Linger.App.Proofs.Readers
 import all Linger.Session.CoreCode.Wire
 
 /-! # A remote table shows exactly the frames its host's `serve` sends
@@ -315,11 +316,11 @@ theorem update_method (id : Id) (f : Frame) (closed : Option Result) :
       some (.string "session/table/changed") := by
   simp [notification, member?, List.lookup]
 
-/-- An update of a table carries its params. -/
-theorem update_params (id : Id) (f : Frame) (closed : Option Result) :
-    member? "params" (notification "session/table/changed" (update id f closed)) =
-      some (update id f closed) := by
-  simp [notification, member?, List.lookup]
+/-- An update of a table is the notification `session/table/changed`, which carries its
+params. -/
+theorem update_notification (id : Id) (f : Frame) (closed : Option Result) :
+    notification? (notification "session/table/changed" (update id f closed)) =
+      some ("session/table/changed", update id f closed) := notification?_table _ _
 
 /-- An update's params name its subscription. -/
 theorem update_subscription (id : Id) (f : Frame) (closed : Option Result) :
@@ -368,21 +369,26 @@ theorem Remote.tableEnd_relay (id : Id) (params : Value) :
   unfold Remote.tableEnd
   cases member? "closed" params with
   | none => rfl
-  | some closed =>
+  | some
+    closed =>
+    have read :
+      notification? (Remote.output (.table #[("closed", closed), ("subscription", id.value)])) =
+        some ("session/output", .table #[("closed", closed), ("subscription", id.value)]) :=
+      notification?_table _ _
+    simp only [Remote.relay, read]
     cases id <;>
-      simp (config := { decide := true }) [Remote.relay, Remote.output, member?, List.lookup,
-        Remote.outputFrames, Linger.Session.Wire.inputChunks, ExactJSON.RPC.RequestId.of?,
-        ExactJSON.RPC.RequestId.value]
+      simp (config := { decide := true }) [member?, List.lookup, Remote.outputFrames,
+        Linger.Session.Wire.inputChunks, ExactJSON.RPC.RequestId.of?, ExactJSON.RPC.RequestId.value]
 
 /-- **A remote table shows exactly the frames its host's `serve` sends.** -/
 theorem Remote.tables (id : Id) : Remote.Tables Remote.tableRelay Remote.relay id := by
   refine ⟨?_, ?_, ?_, ?_⟩
-  · intro grid message params f method given named admits written
+  · intro grid message params f update named admits written
     have named' := (subscription_of params id).mpr named
-    simp only [Remote.tableRelay, method, given, named', ↓reduceIte,
+    simp only [Remote.tableRelay, update, named', ↓reduceIte,
       Table.Frame.read?_complete admits written, Remote.tableEnd_relay]
     rfl
-  · intro grid message params method given named none_written
+  · intro grid message params update named none_written
     have named' := (subscription_of params id).mpr named
     have unread : Table.Frame.read? params = none := by
       cases read : Table.Frame.read? params with
@@ -390,19 +396,16 @@ theorem Remote.tables (id : Id) : Remote.Tables Remote.tableRelay Remote.relay i
       | some f =>
         obtain ⟨admits, written⟩ := Table.Frame.read?_sound read
         exact absurd written (none_written f admits)
-    simp only [Remote.tableRelay, method, given, named', ↓reduceIte, unread]
-  · intro grid message params method given other
+    simp only [Remote.tableRelay, update, named', ↓reduceIte, unread]
+  · intro grid message params update other
     have other' : (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? ≠ some id :=
       fun same => other ((subscription_of params id).mp same)
-    simp only [Remote.tableRelay, method, given, other', ↓reduceIte]
+    simp only [Remote.tableRelay, update, other', ↓reduceIte]
   · intro grid message notUpdate
     unfold Remote.tableRelay
     split
-    · rename_i params method given
-      rcases notUpdate with notMethod | none
-      · exact absurd method notMethod
-      · rw [given] at none
-        cases none
+    · rename_i params update
+      exact absurd update (notUpdate params)
     · rfl
 
 /-- **Of a given relay, at most one table relay meets `Remote.Tables` at `id`**: its four cases
@@ -411,21 +414,20 @@ theorem Remote.Tables.unique {relay : Id → Value → List Session.Wire.Msg} {i
     {t t' : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg}
     (h : Remote.Tables t relay id) (h' : Remote.Tables t' relay id) : t id = t' id := by
   funext grid message
-  by_cases update : member? "method" message = some (.string "session/table/changed")
-  · cases given : member? "params" message with
-    | none => rw [h.2.2.2 grid message (.inr given), h'.2.2.2 grid message (.inr given)]
-    | some params =>
-      by_cases named : member? "subscription" params = some id.value
-      · by_cases framed : ∃ f : Table.Frame, Table.Admits f ∧ f.WrittenIn params
-        · obtain ⟨f, admits, written⟩ := framed
-          rw [h.1 grid message params f update given named admits written,
-            h'.1 grid message params f update given named admits written]
-        · have none_written : ∀ f : Table.Frame, Table.Admits f → ¬f.WrittenIn params :=
-            fun f admits written => framed ⟨f, admits, written⟩
-          rw [h.2.1 grid message params update given named none_written,
-            h'.2.1 grid message params update given named none_written]
-      · rw [h.2.2.1 grid message params update given named,
-          h'.2.2.1 grid message params update given named]
-  · rw [h.2.2.2 grid message (.inl update), h'.2.2.2 grid message (.inl update)]
+  by_cases update : ∃ params, notification? message = some ("session/table/changed", params)
+  · obtain ⟨params, given⟩ := update
+    by_cases named : member? "subscription" params = some id.value
+    · by_cases framed : ∃ f : Table.Frame, Table.Admits f ∧ f.WrittenIn params
+      · obtain ⟨f, admits, written⟩ := framed
+        rw [h.1 grid message params f given named admits written,
+          h'.1 grid message params f given named admits written]
+      · have none_written : ∀ f : Table.Frame, Table.Admits f → ¬f.WrittenIn params :=
+          fun f admits written => framed ⟨f, admits, written⟩
+        rw [h.2.1 grid message params given named none_written,
+          h'.2.1 grid message params given named none_written]
+    · rw [h.2.2.1 grid message params given named, h'.2.2.1 grid message params given named]
+  · have other : ∀ params, notification? message ≠ some ("session/table/changed", params) :=
+      fun params given => update ⟨params, given⟩
+    rw [h.2.2.2 grid message other, h'.2.2.2 grid message other]
 
 end Linger.App.Serve

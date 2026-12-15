@@ -2638,8 +2638,11 @@ text's UTF-8, or the table's `session/resize`, and answers it by its id once `se
 with the number of the last frame written when `serve` took it and with `serve`'s error when it
 refused it, so that a success answer means its control reached the session. A read-only peer
 refuses both (`readOnlyRefused`) and hands `serve` nothing. Any other line of the pane's gets
-JSON-RPC 2.0's own error, and a notification nothing: each line gets at most one answer. Once
-its table ended, the peer writes nothing more. -/
+JSON-RPC 2.0's own error, and a notification nothing: each line gets at most one answer. Of
+`serve`'s messages, the peer reads an update of its table, a notification, and an answer of a
+request it handed `serve`, a response, each as JSON-RPC 2.0 states it (`notification?`,
+`response?`), and does nothing with any other. Once its table ended, the peer writes nothing
+more. -/
 
 namespace Table
 
@@ -2734,6 +2737,35 @@ def Peer.refusal (reader : FromValue Peer.Control) (method : String) (params : V
 @[expose]
 def Peer.answer (version : Nat) : Value := .table #[("version", .integer version)]
 
+/-- **The state a peer reaches** from `s` by the events `evs`, in order, as `step` steps. -/
+@[expose]
+def Peer.run {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ)
+    (evs : List Peer.Event) : σ := evs.foldl (fun x ev => (step x ev).1) s
+
+/-- **An update of the peer's table**, a message of `serve`'s: a notification (`notification?`) of
+`session/table/changed` whose params name the table's subscription. -/
+@[expose]
+def Peer.Updates (m : Value) : Prop :=
+  ∃ params,
+    notification? m = some ("session/table/changed", params) ∧
+      member? "subscription" params = some Peer.table.value
+
+/-- **An answer of the request `k`**, a message of `serve`'s: a response by its id
+(`response?`), with a result or an error. -/
+@[expose]
+def Peer.Answers (m : Value) (k : Id) : Prop := ∃ r, response? m = some (k, r)
+
+/-- **A peer awaits an answer of `k`** after the events `evs` from `s`, as `step` steps: one of them
+handed `serve` a line by the id `k`, and no message of `serve`'s among those after it answered
+`k`. -/
+@[expose]
+def Peer.Awaits {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ)
+    (evs : List Peer.Event) (k : Id) : Prop :=
+  ∃ a ev b,
+    evs = a ++ ev :: b ∧
+      (∃ line ∈ Peer.asks (step (Peer.run step s a) ev).2, member? "id" line = some k.value) ∧
+      ∀ m, Peer.Event.serve m ∈ b → ¬Peer.Answers m k
+
 /-- **A table's projection is serve-table 1's peer**, of the peer whose start for a session's name,
 read-only or not, is `start`, whose states read as `readOnly`, `version` and `ended`, which reads
 the pane's controls as `reader` reads them and whose transition is `step`: its first effect writes
@@ -2750,9 +2782,15 @@ does not read the error `serve` gives such a call (`Peer.refusal`), by its id; a
 refuses each control, by its id, and does nothing else; a writable peer answers no control at once
 but hands `serve` the table's `session/input`, carrying exactly the bytes of the text's UTF-8, or
 the table's `session/resize` of the size, as `serve` reads a size, and answers the control by its
-id as `serve` answers that request, its error when `serve` refused it and else the number of the
-last frame written; what a message of `serve`'s writes is a frame or an answer; and before the end,
-each update of its table is written as its frame, whose number it then holds. -/
+id as `serve` answers that request, whatever came before that answer that answered the request
+not, while its table is open: its error when `serve` refused it and else the number of the last
+frame written; what a message of `serve`'s writes is a frame or an answer, and one that is neither
+an update of its table (`Peer.Updates`) nor an answer (`Peer.Answers`) of a request it awaits
+(`Peer.Awaits`) does nothing, a response (`response?`) and a notification (`notification?`) being
+read as JSON-RPC 2.0 states them; its table ends only with an update of it or an answer of its
+request, and a message by its request's id that is no answer of it changes nothing; and before the
+end, each update of its table is written as its frame alone, whose number it then holds, and leaves
+its table open unless it is the last. -/
 @[expose]
 def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effect) (readOnly : σ → Bool)
     (version : σ → Nat) (ended : σ → Bool) (reader : FromValue Peer.Control)
@@ -2811,9 +2849,13 @@ def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effec
             Peer.asks t.2 =
                 [request k "session/input" (Keys.json { data, subscription := Peer.table })] ∧
               Base64.decode data.toList = some text.toUTF8.toList ∧
-              ∀ r,
-                (step t.1 (.serve (ExactJSON.RPC.response k r))).2 =
-                  [.write (ExactJSON.RPC.response id (r.map fun _ => Peer.answer (version t.1)))]) ∧
+              ∀ evs r,
+                (∀ m, Peer.Event.serve m ∈ evs → ¬Peer.Answers m k) →
+                  ended (Peer.run step t.1 evs) = false →
+                  (step (Peer.run step t.1 evs) (.serve (ExactJSON.RPC.response k r))).2 =
+                    [.write
+                        (ExactJSON.RPC.response id
+                          (r.map fun _ => Peer.answer (version (Peer.run step t.1 evs))))]) ∧
     (∀ s v id method params cols rows t,
       ended s = false →
         readOnly s = false →
@@ -2825,23 +2867,42 @@ def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effec
             Peer.asks t.2 =
                 [request k "session/resize"
                     (Sized.json { cols, rows, subscription := Peer.table })] ∧
-              ∀ r,
-                (step t.1 (.serve (ExactJSON.RPC.response k r))).2 =
-                  [.write (ExactJSON.RPC.response id (r.map fun _ => Peer.answer (version t.1)))]) ∧
+              ∀ evs r,
+                (∀ m, Peer.Event.serve m ∈ evs → ¬Peer.Answers m k) →
+                  ended (Peer.run step t.1 evs) = false →
+                  (step (Peer.run step t.1 evs) (.serve (ExactJSON.RPC.response k r))).2 =
+                    [.write
+                        (ExactJSON.RPC.response id
+                          (r.map fun _ => Peer.answer (version (Peer.run step t.1 evs))))]) ∧
     (∀ s message,
       ∀ line ∈ Peer.writes (step s (.serve message)).2,
         (∃ params, line = notification "screen/changed" params) ∨
           ∃ id r, line = ExactJSON.RPC.response id r) ∧
+    (∀ name ro evs m,
+      ¬Peer.Updates m →
+        (∀ k, Peer.Answers m k → ¬Peer.Awaits step (start name ro).1 evs k) →
+        (step (Peer.run step (start name ro).1 evs) (.serve m)).2 = []) ∧
+    (∀ s ev,
+      ended s = false →
+        ended (step s ev).1 = true →
+        ∃ m, ev = .serve m ∧ (Peer.Updates m ∨ Peer.Answers m Peer.table)) ∧
+    (∀ s m,
+      member? "id" m = some Peer.table.value →
+        ¬Peer.Answers m Peer.table → step s (.serve m) = (s, [])) ∧
     ∀ s f closed,
       ended s = false →
-        Peer.writes
-              (step s
-                  (.serve (notification "session/table/changed" (update Peer.table f closed)))).2 =
-            [notification "screen/changed" f.json] ∧
+        (step s (.serve (notification "session/table/changed" (update Peer.table f closed)))).2 =
+            [.write (notification "screen/changed" f.json)] ∧
           version
               (step s
                   (.serve (notification "session/table/changed" (update Peer.table f closed)))).1 =
-            f.version
+            f.version ∧
+          (closed = none →
+            ended
+                (step s
+                    (.serve
+                      (notification "session/table/changed" (update Peer.table f closed)))).1 =
+              false)
 
 /-! ## serve-table 1's peer -/
 

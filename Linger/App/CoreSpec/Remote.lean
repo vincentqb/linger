@@ -10,10 +10,11 @@ public section
 /-! # What linger writes a host's `serve`
 
 The base64 `serve` carries bytes in, the JSON of a method's params, JSON-RPC's request and
-notification, and the lines linger writes a remote host's `serve` of them, each with the writer it
-is given: a call's handshake and the call, an attach's and a table's conversation, a control
-forwarded to the host and an attach's leaving. `Linger.App.CoreSpec`, which imports this module,
-states that linger's remote client writes them with ExactJSON's canonical text (`OneRequest`). -/
+notification, how linger reads a response and a notification of `serve`'s, and the lines linger
+writes a remote host's `serve` of them, each with the writer it is given: a call's handshake and
+the call, an attach's and a table's conversation, a control forwarded to the host and an attach's
+leaving. `Linger.App.CoreSpec`, which imports this module, states that linger's remote client
+writes them with ExactJSON's canonical text (`OneRequest`). -/
 
 namespace Linger.App.Serve
 
@@ -374,6 +375,43 @@ increasing key. -/
 @[expose]
 def notification (method : String) (params : Value) : Value :=
   .table #[("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)]
+
+/-! ## JSON-RPC's response and notification, read
+
+How linger reads a message of `serve`'s, its own machine's or a host's: as a response (§5) or a
+notification (§4.1) exactly when JSON-RPC 2.0 says it is one, and as neither otherwise. -/
+
+/-- **An error object, read** (JSON-RPC 2.0, §5.1): of an object whose `code` is an integer and
+whose `message` is a string, the error, with its `data` when it has one; none of any other
+value. -/
+@[expose]
+def errorObject? (v : Value) : Option ExactJSON.RPC.Error :=
+  match member? "code" v, member? "message" v with
+  | some (.integer code), some (.string message) =>
+    some { code, message, data? := member? "data" v }
+  | _, _ => none
+
+/-- **A response, read** (JSON-RPC 2.0, §5): of an object whose `jsonrpc` is `"2.0"`, which has no
+`method`, whose `id` is a request's id (`RPC.RequestId.of?`) and which holds exactly one of a
+`result` and an `error` that is an error object (`errorObject?`), its id and its result or its
+error; none of any other value. Its other members are left out, as `RPC.request?` leaves out a
+request's. -/
+@[expose]
+def response? (m : Value) : Option (Id × Except ExactJSON.RPC.Error Value) :=
+  match member? "jsonrpc" m, member? "method" m, (member? "id" m).bind ExactJSON.RPC.RequestId.of?,
+    member? "result" m, member? "error" m with
+  | some (.string "2.0"), none, some id, some r, none => some (id, .ok r)
+  | some (.string "2.0"), none, some id, none, some e =>
+    (errorObject? e).map fun e => (id, .error e)
+  | _, _, _, _, _ => none
+
+/-- **A notification, read** (JSON-RPC 2.0, §4.1): of a request object with no `id`
+(`RPC.request?`), its method and its params; none of any other value. -/
+@[expose]
+def notification? (m : Value) : Option (String × Value) :=
+  match ExactJSON.RPC.request? m with
+  | some (none, method, params) => some (method, params)
+  | _ => none
 
 /-! ## What linger writes a host's `serve`
 

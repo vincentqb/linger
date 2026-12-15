@@ -7,6 +7,7 @@ import all Linger.App.CoreCode.Serve
 import all Linger.App.CoreCode.Peer
 import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Stream
+import Linger.App.Proofs.Readers
 import Linger.App.Proofs.Params
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
@@ -2124,11 +2125,6 @@ theorem Peer.refusal_reader (method : String) (params : Value) :
   simp only
   cases Peer.Control.reader.fromValue? (.table #[(method, params)]) <;> rfl
 
-/-- An error object, as JSON-RPC writes it, reads back as the error. -/
-theorem Peer.errorOf?_value (e : RPC.Error) : Peer.errorOf? e.value = some e := by
-  obtain ⟨code, message, data?⟩ := e
-  cases data? <;> simp [Peer.errorOf?, RPC.Error.value, member?, List.lookup]
-
 /-- Once a peer's table ended, its step does nothing. -/
 theorem Peer.step_ended {s : Peer.State} (h : Peer.State.ended s = true) (ev : Peer.Event) :
     Peer.step s ev = (s, []) := by simp [Peer.step, h]
@@ -2175,28 +2171,33 @@ theorem Peer.heard_kept (s : Peer.State) (read : Except ReadError Value) :
     · exact Peer.control_kept _ _ _ _
 
 /-- The answer of a control the peer handed `serve` keeps it read-only or writable. -/
-theorem Peer.answered_readOnly (s : Peer.State) (message : Value) :
-    (Peer.answered s message).1.readsOnly = s.readsOnly := by
+theorem Peer.answered_readOnly (s : Peer.State) (key : Id) (r : Except RPC.Error Value) :
+    (Peer.answered s key r).1.readsOnly = s.readsOnly := by
   unfold Peer.answered
-  repeat' split
-  all_goals rfl
+  split <;> rfl
+
+/-- The answer of a control the peer handed `serve` keeps its table's ending. -/
+theorem Peer.answered_ending (s : Peer.State) (key : Id) (r : Except RPC.Error Value) :
+    (Peer.answered s key r).1.ending = s.ending := by
+  unfold Peer.answered
+  split <;> rfl
 
 /-- A message of `serve`'s keeps the peer read-only or writable. -/
 theorem Peer.told_readOnly (s : Peer.State) (message : Value) :
     (Peer.told s message).1.readsOnly = s.readsOnly := by
   unfold Peer.told
-  split
-  · split
-    · rfl
-    · rfl
-  · split
-    · split
-      · split
-        · rfl
-        · rfl
-      · rfl
-      · rfl
-    · exact Peer.answered_readOnly s message
+  repeat' split
+  all_goals
+    first
+    | rfl
+    | exact Peer.answered_readOnly _ _ _
+
+/-- A message of `serve`'s hands `serve` no control. -/
+theorem Peer.told_handed (s : Peer.State) (message : Value) :
+    (Peer.told s message).1.handed = s.handed := by
+  unfold Peer.told Peer.answered
+  repeat' split
+  all_goals rfl
 
 /-- A peer's step keeps it read-only or writable. -/
 theorem Peer.step_readOnly (s : Peer.State) (ev : Peer.Event) :
@@ -2247,6 +2248,11 @@ theorem Peer.update_closed (f : Frame) (closed : Option Result) :
     member? "closed" (update Peer.table f closed) = closed.map Result.json := by
   cases closed <;> simp [update, Frame.head, Frame.tail, member?, optional, List.lookup]
 
+/-- An update of the table reads as a notification of it. -/
+theorem Peer.notification?_update (method : String) (f : Frame) (closed : Option Result) :
+    notification? (notification method (update Peer.table f closed)) =
+      some (method, update Peer.table f closed) := notification?_table method _
+
 /-- What the peer does with an update of its table: it writes its frame, holds its number and, on
 the last, how the table ended. -/
 theorem Peer.told_update (s : Peer.State) (f : Frame) (closed : Option Result) :
@@ -2255,17 +2261,8 @@ theorem Peer.told_update (s : Peer.State) (f : Frame) (closed : Option Result) :
           frames := f.version
           ending := (closed.map fun c => Peer.endedOf c.json).or s.ending },
         [.write (notification "screen/changed" f.json)]) := by
-  have names := table_update_names Peer.table f closed
-  have method :
-    member? "method" (notification "session/table/changed" (update Peer.table f closed)) =
-      some (.string "session/table/changed") := by
-    simp [notification, member?, List.lookup]
-  have params :
-    member? "params" (notification "session/table/changed" (update Peer.table f closed)) =
-      some (update Peer.table f closed) := by
-    simp [notification, member?, List.lookup]
-  simp only [Peer.told, method, params, names, ↓reduceIte, Peer.update_version, Peer.frame_update,
-    Peer.update_closed, Option.map_map]
+  simp only [Peer.told, Peer.notification?_update, table_update_names, and_self, ↓reduceIte,
+    Peer.update_version, Peer.frame_update, Peer.update_closed, Option.map_map]
   rfl
 
 /-- What the peer does with an answer of its table's request. -/
@@ -2276,28 +2273,27 @@ theorem Peer.told_table (s : Peer.State) (r : Except RPC.Error Value) :
         if member? "answer" v = some (.string "done") then ({ s with opened := true }, [])
         else ({ s with ending := s.ending.or (some (Peer.endedOf v)) }, [])
       | .error _ => ({ s with ending := s.ending.or (some Peer.refused) }, []) := by
-  obtain ⟨method, id, result, error⟩ := Peer.response_members Peer.table r
-  cases r <;> simp_all [Peer.told]
+  simp only [Peer.told, notification?_response, response?_response, ↓reduceIte]
+  cases r <;> rfl
 
-/-- What the peer does with `serve`'s answer of a control it handed it under the id `key`, waiting
-for it for the pane's request `pane`: it answers the pane's request, with the number of the last
-frame written when `serve` took it and with `serve`'s error when it refused it. -/
+/-- What the peer does with `serve`'s answer of a control it waits for under the id `key`, for the
+pane's request `pane`: it answers the pane's request, with the number of the last frame written when
+`serve` took it and with `serve`'s error when it refused it. -/
+theorem Peer.told_waited (s : Peer.State) (key pane : Id) (asked : s.asked.lookup key = some pane)
+    (other : key ≠ Peer.table) (r : Except RPC.Error Value) :
+    (Peer.told s (RPC.response key r)).2 =
+      [.write (RPC.response pane (r.map fun _ => Peer.answer (Peer.State.version s)))] := by
+  simp only [Peer.told, notification?_response, response?_response, other, ↓reduceIte,
+    Peer.answered, asked]
+
+/-- What the peer does with `serve`'s answer of the control it handed it last, under the id `key`,
+for the pane's request `pane`. -/
 theorem Peer.told_answer (s : Peer.State) (key pane : Id) (rest : List (Id × Id))
     (asked : s.asked = (key, pane) :: rest) (other : key ≠ Peer.table)
     (r : Except RPC.Error Value) :
     (Peer.told s (RPC.response key r)).2 =
-      [.write (RPC.response pane (r.map fun _ => Peer.answer (Peer.State.version s)))] := by
-  obtain ⟨method, id, result, error⟩ := Peer.response_members key r
-  have notTable : (some key.value = some Peer.table.value) = False := by
-    simp only [Option.some.injEq, eq_iff_iff, iff_false]
-    exact fun same => other (Id.value_inj same)
-  cases r with
-  | ok v =>
-    simp only [Peer.told, method, id, notTable, ↓reduceIte, Peer.answered, Option.bind_some,
-      Id.of_value, asked, List.lookup, BEq.rfl, result, Except.map]
-  | error e =>
-    simp only [Peer.told, method, id, notTable, ↓reduceIte, Peer.answered, Option.bind_some,
-      Id.of_value, asked, List.lookup, BEq.rfl, result, error, Peer.errorOf?_value, Except.map]
+      [.write (RPC.response pane (r.map fun _ => Peer.answer (Peer.State.version s)))] :=
+  Peer.told_waited s key pane (by simp [asked]) other r
 
 /-- A line of the pane's gets at most one answer. -/
 theorem Peer.heard_writes (s : Peer.State) (read : Except ReadError Value) :
@@ -2336,6 +2332,360 @@ theorem Peer.told_writes (s : Peer.State) (message : Value) :
   · rw [Peer.step_ended ended] at member
     simp [Peer.writes] at member
 
+/-- The controls the peer waits for, but the one under the id `key`. -/
+theorem Peer.lookup_filter (key k : Id) :
+    ∀ l : List (Id × Id), (l.filter (·.1 != key)).lookup k = if k = key then none else l.lookup k
+  | [] => by simp
+  | (a, b) :: rest => by
+    have ih := Peer.lookup_filter key k rest
+    by_cases ha : a = key
+    · have drop : ((a, b) :: rest).filter (·.1 != key) = rest.filter (·.1 != key) := by simp [ha]
+      rw [drop, ih]
+      by_cases hk : k = key
+      · simp [hk]
+      · have other : (k == a) = false := by simp [ha, hk]
+        simp only [hk, ↓reduceIte, List.lookup, other]
+    · have keep : ((a, b) :: rest).filter (·.1 != key) = (a, b) :: rest.filter (·.1 != key) := by
+        simp [ha]
+      rw [keep]
+      by_cases hk : k = key
+      · subst hk
+        have other : (k == a) = false := by simpa using fun same => ha same.symm
+        simp only [↓reduceIte, List.lookup, other, ih]
+      · simp only [hk, ↓reduceIte, List.lookup, ih]
+
+/-- A message of `serve`'s that is no answer of `k` keeps the peer waiting for `k` as it was. -/
+theorem Peer.told_unanswered (s : Peer.State) (message : Value) (k : Id)
+    (unanswered : ¬Peer.Answers message k) :
+    (Peer.told s message).1.asked.lookup k = s.asked.lookup k := by
+  unfold Peer.told
+  split
+  · split <;> rfl
+  · split
+    · rename_i key r answers
+      split
+      · split
+        · split <;> rfl
+        · rfl
+      · unfold Peer.answered
+        split
+        · have other : k ≠ key := fun same => unanswered ⟨r, same ▸ answers⟩
+          simp only [Peer.lookup_filter, other, ↓reduceIte]
+        · rfl
+    · rfl
+
+/-- A message of `serve`'s that answers `k`, while the peer waits for no answer by its table's id,
+leaves it waiting for no answer of `k`. -/
+theorem Peer.told_answers (s : Peer.State) (message : Value) (k : Id)
+    (answers : Peer.Answers message k) (noTable : s.asked.lookup Peer.table = none) :
+    (Peer.told s message).1.asked.lookup k = none := by
+  obtain ⟨r, read⟩ := answers
+  unfold Peer.told
+  split
+  · rename_i method params note
+    rw [response?_notification note] at read
+    cases read
+  · rw [read]
+    simp only
+    split
+    · rename_i same
+      subst same
+      split
+      · split <;> exact noTable
+      · exact noTable
+    · unfold Peer.answered
+      split
+      · simp [Peer.lookup_filter]
+      · rename_i none'
+        exact none'
+
+/-- What the peer hears of the pane hands `serve` nothing, or one control under its next id. -/
+theorem Peer.heard_asked (s : Peer.State) (read : Except ReadError Value) :
+    ((Peer.heard s read).1.handed = s.handed ∧ (Peer.heard s read).1.asked = s.asked) ∨
+      ∃ id c,
+        (Peer.heard s read).1.handed = s.handed + 1 ∧
+          (Peer.heard s read).1.asked = (.integer (s.handed + 2), id) :: s.asked ∧
+          (Peer.heard s read).2 = [.ask (Peer.handing (.integer (s.handed + 2)) c)] := by
+  unfold Peer.heard
+  split
+  · exact .inl ⟨rfl, rfl⟩
+  · split
+    · exact .inl ⟨rfl, rfl⟩
+    · exact .inl ⟨rfl, rfl⟩
+    · rename_i id method params _
+      unfold Peer.control
+      split
+      · exact .inl ⟨rfl, rfl⟩
+      · rename_i c _
+        split
+        · exact .inl ⟨rfl, rfl⟩
+        · exact .inr ⟨id, c, rfl, rfl, rfl⟩
+
+/-- A control's request is by the id the peer gave it. -/
+theorem Peer.handing_id (key : Id) (c : Peer.Control) :
+    member? "id" (Peer.handing key c) = some key.value := by
+  cases c <;> simp [Peer.handing, request, member?, List.lookup]
+
+/-- No control the peer hands `serve` is by its table's id. -/
+theorem Peer.handed_not_table (n : Nat) : (.integer (n + 2) : Id) ≠ Peer.table := by
+  simp [Peer.table]
+  omega
+
+/-- No control the peer hands `serve` after it handed one under the id `s.handed + 2` is by that
+id. -/
+theorem Peer.handed_after (s : Peer.State) :
+    ∀ n, s.handed + 1 ≤ n → (.integer (n + 2) : Id) ≠ .integer (s.handed + 2) := by
+  intro n le same
+  injection same with same
+  omega
+
+/-- The state a peer reaches by events and then one more. -/
+theorem Peer.run_append {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ)
+    (evs : List Peer.Event) (ev : Peer.Event) :
+    Peer.run step s (evs ++ [ev]) = (step (Peer.run step s evs) ev).1 := by
+  simp [Peer.run, List.foldl_append]
+
+/-- A peer still awaits an answer of `k` after one more event that is no answer of it. -/
+theorem Peer.awaits_append {σ : Type} {step : σ → Peer.Event → σ × List Peer.Effect} {s : σ}
+    {evs : List Peer.Event} {k : Id} (awaits : Peer.Awaits step s evs k) (ev : Peer.Event)
+    (unanswered : ∀ m, ev = .serve m → ¬Peer.Answers m k) : Peer.Awaits step s (evs ++ [ev]) k := by
+  obtain ⟨a, ev', b, split, asked, rest⟩ := awaits
+  refine ⟨a, ev', b ++ [ev], by simp [split], asked, fun m mem => ?_⟩
+  rcases List.mem_append.mp mem with inB | inEv
+  · exact rest m inB
+  · exact unanswered m (List.mem_singleton.mp inEv).symm
+
+/-- **What the peer waits for**: after any events from a start that waits for nothing, it waits
+for no answer by its table's id, and, while its table is open, each control it waits for is one it
+awaits (`Peer.Awaits`). -/
+theorem Peer.awaited (s0 : Peer.State) (start : s0.asked = []) :
+    ∀ evs,
+      (Peer.run Peer.step s0 evs).asked.lookup Peer.table = none ∧
+        (Peer.State.ended (Peer.run Peer.step s0 evs) = false →
+          ∀ k pane,
+            (Peer.run Peer.step s0 evs).asked.lookup k = some pane →
+              Peer.Awaits Peer.step s0 evs k) := by
+  have one :
+    ∀ a ev,
+      ((Peer.run Peer.step s0 a).asked.lookup Peer.table = none ∧
+          (Peer.State.ended (Peer.run Peer.step s0 a) = false →
+            ∀ k pane,
+              (Peer.run Peer.step s0 a).asked.lookup k = some pane →
+                Peer.Awaits Peer.step s0 a k)) →
+        (Peer.run Peer.step s0 (a ++ [ev])).asked.lookup Peer.table = none ∧
+          (Peer.State.ended (Peer.run Peer.step s0 (a ++ [ev])) = false →
+            ∀ k pane,
+              (Peer.run Peer.step s0 (a ++ [ev])).asked.lookup k = some pane →
+                Peer.Awaits Peer.step s0 (a ++ [ev]) k) := by
+    intro a ev ⟨noTable, awaited⟩
+    rw [Peer.run_append]
+    cases ended : Peer.State.ended (Peer.run Peer.step s0 a)
+    · cases ev with
+      | pane read =>
+        rw [Peer.step_pane ended]
+        rcases Peer.heard_asked (Peer.run Peer.step s0 a) read with ⟨_, same⟩ |
+          ⟨id, c, _, asked, asks⟩
+        · rw [same]
+          refine ⟨noTable, fun live k pane waits => ?_⟩
+          exact Peer.awaits_append (awaited ended k pane waits) _ (fun _ no => by cases no)
+        · rw [asked]
+          refine ⟨?_, fun live k pane waits => ?_⟩
+          · simp only [List.lookup]
+            have := Peer.handed_not_table (Peer.run Peer.step s0 a).handed
+            split
+            · rename_i same
+              exact absurd (beq_iff_eq.mp same).symm this
+            · exact noTable
+          · simp only [List.lookup] at waits
+            split at waits
+            · rename_i same
+              have same : k = .integer ((Peer.run Peer.step s0 a).handed + 2) := beq_iff_eq.mp same
+              refine
+                ⟨a, .pane read, [], rfl,
+                  ⟨Peer.handing (.integer ((Peer.run Peer.step s0 a).handed + 2)) c, ?_, ?_⟩,
+                  fun _ no => by cases no⟩
+              · rw [Peer.step_pane ended, asks]
+                exact List.mem_singleton.mpr rfl
+              · rw [same]
+                exact Peer.handing_id _ c
+            · exact Peer.awaits_append (awaited ended k pane waits) _ (fun _ no => by cases no)
+      | serve m =>
+        rw [Peer.step_serve ended]
+        refine ⟨?_, fun live k pane waits => ?_⟩
+        · by_cases answers : Peer.Answers m Peer.table
+          · exact Peer.told_answers _ m _ answers noTable
+          · rw [Peer.told_unanswered _ m _ answers]
+            exact noTable
+        · by_cases answers : Peer.Answers m k
+          · rw [Peer.told_answers _ m _ answers noTable] at waits
+            cases waits
+          · rw [Peer.told_unanswered _ m _ answers] at waits
+            exact
+              Peer.awaits_append (awaited ended k pane waits) _
+                (fun m' same => by
+                  cases same; exact answers)
+    · rw [Peer.step_ended ended]
+      exact
+        ⟨noTable, fun live => by
+          rw [ended] at live; cases live⟩
+  have from_ :
+    ∀ evs a,
+      ((Peer.run Peer.step s0 a).asked.lookup Peer.table = none ∧
+          (Peer.State.ended (Peer.run Peer.step s0 a) = false →
+            ∀ k pane,
+              (Peer.run Peer.step s0 a).asked.lookup k = some pane →
+                Peer.Awaits Peer.step s0 a k)) →
+        (Peer.run Peer.step s0 (a ++ evs)).asked.lookup Peer.table = none ∧
+          (Peer.State.ended (Peer.run Peer.step s0 (a ++ evs)) = false →
+            ∀ k pane,
+              (Peer.run Peer.step s0 (a ++ evs)).asked.lookup k = some pane →
+                Peer.Awaits Peer.step s0 (a ++ evs) k) := by
+    intro evs
+    induction evs with
+    | nil =>
+      intro a h; simpa using h
+    | cons ev rest ih =>
+      intro a h
+      have := ih (a ++ [ev]) (one a ev h)
+      simpa using this
+  intro evs
+  have :=
+    from_ evs []
+      ⟨by simp [Peer.run, start], fun _ k pane waits => by simp [Peer.run, start] at waits⟩
+  simpa using this
+
+/-- What the peer does with a message of `serve`'s that is no update of its table and answers no
+control it waits for: nothing. -/
+theorem Peer.told_quiet (s : Peer.State) (m : Value) (notUpdate : ¬Peer.Updates m)
+    (unasked : ∀ k r, response? m = some (k, r) → s.asked.lookup k = none) :
+    (Peer.told s m).2 = [] := by
+  unfold Peer.told
+  split
+  · rename_i method params note
+    split
+    · rename_i upd
+      exact absurd ⟨params, by rw [note, upd.1], upd.2⟩ notUpdate
+    · rfl
+  · split
+    · rename_i key r answers
+      split
+      · split
+        · split <;> rfl
+        · rfl
+      · unfold Peer.answered
+        rw [unasked key r answers]
+    · rfl
+
+/-- The peer keeps waiting for a control's answer, by its id, over events that are no answer of
+it, while it hands no other control under that id. -/
+theorem Peer.keeps_waiting (k pane : Id) :
+    ∀ evs (st : Peer.State),
+      (∀ n, st.handed ≤ n → (.integer (n + 2) : Id) ≠ k) →
+        st.asked.lookup k = some pane →
+        (∀ m, Peer.Event.serve m ∈ evs → ¬Peer.Answers m k) →
+        (Peer.run Peer.step st evs).asked.lookup k = some pane
+  | [], _, _, waits, _ => waits
+  | ev :: rest, st, fresh, waits, unanswered => by
+    have after :
+      (∀ n, (Peer.step st ev).1.handed ≤ n → (.integer (n + 2) : Id) ≠ k) ∧
+        (Peer.step st ev).1.asked.lookup k = some pane := by
+      cases ended : Peer.State.ended st
+      · cases ev with
+        | pane read =>
+          rw [Peer.step_pane ended]
+          rcases Peer.heard_asked st read with ⟨handed, same⟩ | ⟨id, c, handed, asked, _⟩
+          · rw [handed, same]
+            exact ⟨fresh, waits⟩
+          · rw [handed, asked]
+            refine ⟨fun n le => fresh n (by omega), ?_⟩
+            have new := fresh st.handed (Nat.le_refl _)
+            simp only [List.lookup]
+            split
+            · rename_i same
+              exact absurd (beq_iff_eq.mp same).symm new
+            · exact waits
+        | serve
+          m =>
+          rw [Peer.step_serve ended, Peer.told_handed,
+            Peer.told_unanswered _ m _ (unanswered m (List.mem_cons_self ..))]
+          exact ⟨fresh, waits⟩
+      · rw [Peer.step_ended ended]
+        exact ⟨fresh, waits⟩
+    exact
+      Peer.keeps_waiting k pane rest _ after.1 after.2
+        (fun m mem => unanswered m (List.mem_cons_of_mem _ mem))
+
+/-- **What the peer does with a message of `serve`'s that is no update of its table and answers no
+request it awaits**: nothing. -/
+theorem Peer.quiet (name : String) (ro : Bool) (evs : List Peer.Event) (m : Value)
+    (notUpdate : ¬Peer.Updates m)
+    (unawaited : ∀ k, Peer.Answers m k → ¬Peer.Awaits Peer.step (Peer.start name ro).1 evs k) :
+    (Peer.step (Peer.run Peer.step (Peer.start name ro).1 evs) (.serve m)).2 = [] := by
+  have waits := Peer.awaited (Peer.start name ro).1 rfl evs
+  cases ended : Peer.State.ended (Peer.run Peer.step (Peer.start name ro).1 evs)
+  · rw [Peer.step_serve ended]
+    refine Peer.told_quiet _ m notUpdate fun k r answers => ?_
+    cases asked : (Peer.run Peer.step (Peer.start name ro).1 evs).asked.lookup k with
+    | none => rfl
+    | some pane => exact absurd (waits.2 ended k pane asked) (unawaited k ⟨r, answers⟩)
+  · rw [Peer.step_ended ended]
+
+/-- **The peer's table ends only with an update of it or an answer of its request.** -/
+theorem Peer.ends_only (s : Peer.State) (ev : Peer.Event) (live : Peer.State.ended s = false)
+    (ends : Peer.State.ended (Peer.step s ev).1 = true) :
+    ∃ m, ev = .serve m ∧ (Peer.Updates m ∨ Peer.Answers m Peer.table) := by
+  have open_ : s.ending.isSome = false := live
+  cases ev with
+  | pane read =>
+    rw [Peer.step_pane live] at ends
+    simp only [Peer.State.ended, (Peer.heard_kept s read).2, open_] at ends
+    cases ends
+  | serve m =>
+    refine ⟨m, rfl, ?_⟩
+    rw [Peer.step_serve live] at ends
+    revert ends
+    unfold Peer.told
+    split
+    · rename_i method params note
+      split
+      · rename_i upd
+        exact fun _ => .inl ⟨params, by rw [note, upd.1], upd.2⟩
+      · intro ends
+        simp only [Peer.State.ended, open_] at ends
+        cases ends
+    · split
+      · rename_i key r answers
+        split
+        · rename_i same
+          exact fun _ => .inr ⟨r, by rw [answers, same]⟩
+        · intro ends
+          simp only [Peer.State.ended, Peer.answered_ending, open_] at ends
+          cases ends
+      · intro ends
+        simp only [Peer.State.ended, open_] at ends
+        cases ends
+
+/-- **A message of `serve`'s by its table's request's id that is no answer of it changes
+nothing.** -/
+theorem Peer.byTable_quiet (s : Peer.State) (m : Value)
+    (byTable : member? "id" m = some Peer.table.value) (unanswered : ¬Peer.Answers m Peer.table) :
+    Peer.step s (.serve m) = (s, []) := by
+  cases ended : Peer.State.ended s
+  · rw [Peer.step_serve ended]
+    unfold Peer.told
+    rw [notification?_id byTable]
+    simp only
+    cases read : response? m with
+    | none => rfl
+    | some answer =>
+      obtain ⟨key, r⟩ := answer
+      have named := (response?_some read).2
+      rw [byTable] at named
+      simp only [Option.bind_some, Id.of_value, Option.some.injEq] at named
+      subst named
+      exact absurd ⟨r, read⟩ unanswered
+  · exact Peer.step_ended ended _
+
 /-- **A table's projection is serve-table 1's peer.** -/
 theorem Peer.projects :
     Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
@@ -2343,7 +2693,7 @@ theorem Peer.projects :
   refine
     ⟨fun name ro => ⟨rfl, ?_, rfl, rfl, rfl⟩, Peer.step_readOnly, Peer.Control.reader_reads,
       Peer.ended_quiet, ?_, ?_, ?_, Peer.heard_writes, ?_, ?_, ?_, ?_, ?_, ?_, ?_, Peer.told_writes,
-      ?_⟩
+      Peer.quiet, Peer.ends_only, Peer.byTable_quiet, ?_⟩
   · simp [Peer.start, Peer.asks, Peer.handshake]
   · intro s f closed
     cases ended : Peer.State.ended s
@@ -2397,19 +2747,12 @@ theorem Peer.projects :
     rw [live]
     refine
       ⟨rfl, .integer (s.handed + 2), Base64.encode text.toUTF8.toList, rfl, Base64.decode_encode _,
-        fun r => ?_⟩
-    have ended' :
-      Peer.State.ended
-          { s with
-            handed := s.handed + 1, asked := (.integer (s.handed + 2), id) :: s.asked } =
-        false :=
-      ended
-    rw [Peer.step_serve ended']
+        fun evs r unanswered open_ => ?_⟩
+    rw [Peer.step_serve open_]
     exact
-      Peer.told_answer _ _ id s.asked rfl
-        (by
-          simp [Peer.table]; omega)
-        r
+      Peer.told_waited _ _ id
+        (Peer.keeps_waiting _ id evs _ (Peer.handed_after s) (by simp [List.lookup]) unanswered)
+        (Peer.handed_not_table s.handed) r
   · intro s v id method params cols rows t ended writable asked read stepped
     have handed := Peer.control_read s id method params _ read
     rw [writable] at handed
@@ -2418,22 +2761,17 @@ theorem Peer.projects :
     simp only [Peer.heard, asked, handed] at live
     subst stepped
     rw [live]
-    refine ⟨rfl, .integer (s.handed + 2), rfl, fun r => ?_⟩
-    have ended' :
-      Peer.State.ended
-          { s with
-            handed := s.handed + 1, asked := (.integer (s.handed + 2), id) :: s.asked } =
-        false :=
-      ended
-    rw [Peer.step_serve ended']
+    refine ⟨rfl, .integer (s.handed + 2), rfl, fun evs r unanswered open_ => ?_⟩
+    rw [Peer.step_serve open_]
     exact
-      Peer.told_answer _ _ id s.asked rfl
-        (by
-          simp [Peer.table]; omega)
-        r
+      Peer.told_waited _ _ id
+        (Peer.keeps_waiting _ id evs _ (Peer.handed_after s) (by simp [List.lookup]) unanswered)
+        (Peer.handed_not_table s.handed) r
   · intro s f closed ended
-    rw [Peer.step_serve ended]
-    simp [Peer.told_update, Peer.writes, Peer.State.version]
+    rw [Peer.step_serve ended, Peer.told_update]
+    exact
+      ⟨rfl, rfl, fun unclosed => by
+        subst unclosed; exact ended⟩
 
 /-- A start that writes a frame before the hello is no projection. -/
 theorem Peer.rejects_framesFirst :

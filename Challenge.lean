@@ -1340,6 +1340,49 @@ theorem one_request_rejects_cli_named :
         App.Serve.remote Target.impl Display.status := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_methodless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.methodless App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_stamped :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.stamped App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_errorless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.errorless App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_takes_later :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.takesLater App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+theorem older_hosts :
+    App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay
+      App.Serve.remote.tableRelay := by
+  sorry
+
+@[kills older_hosts]
+theorem older_hosts_rejects_text_data :
+    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.textData App.Serve.remote).heard
+        (App.Serve.RemoteClient.textData App.Serve.remote).relay
+        (App.Serve.RemoteClient.textData App.Serve.remote).tableRelay := by
+  sorry
+
+@[kills older_hosts]
+theorem older_hosts_rejects_drops_old_welcome :
+    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).heard
+        (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).relay
+        (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).tableRelay := by
+  sorry
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := by
@@ -1695,6 +1738,13 @@ theorem subscriptions_exact_rejects_keep_all :
 theorem subscriptions_exact_rejects_undecoded :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen (App.Serve.RemoteClient.undecoded App.Serve.remote) App.Serve.peer
+        Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_output_request :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.outputRequest App.Serve.remote) App.Serve.peer
         Session.impl := by
   sorry
 
@@ -2900,6 +2950,48 @@ theorem subscriptions_exact_rejects_whole_params :
 theorem subscriptions_exact_rejects_kept_peer_update :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.keepsOn .update App.Serve.peer)
+        Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_asks_at_update :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.asksAtUpdate App.Serve.peer)
+        Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_ends_at_update :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.endsAtUpdate App.Serve.peer)
+        Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_forgets_at_update :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.forgetsAtUpdate App.Serve.peer)
+        Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_writes_at_ignored :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.writesAtIgnored App.Serve.peer)
+        Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_ends_at_malformed :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.endsAtMalformed App.Serve.peer)
+        Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_frames_requests :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.framesRequests App.Serve.peer)
         Session.impl := by
   sorry
 
