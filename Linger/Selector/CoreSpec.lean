@@ -370,30 +370,31 @@ def itemStyles (S : Linger.Display.Statuses) (row : Snapshot → String → List
 /-- **Each line of a frame**, each character with the SGR parameters of its style, on a terminal
 `rowCount` rows tall, at least one, given statuses, listings, the fields of a listed target's row
 in a snapshot and how wide a character is, of a state, the snapshot shown, each target's status,
-whether a listing has loaded, whether the frame colors, whether it shows a saved tmux session, and
-the age of the remote rows, if any. From seven rows: the header, which says `linger` and the
-visit's labels (`tmux save`, or `read-only` when the visit offers no creation) and, once a listing
-has loaded, how many rows it holds, their attention summary (`headerParts`) and how old the remote
-rows are (`ageParts`), joined with ` · `; then a saved session's source and when it was saved, as
-many as the rows allow; and a blank line. From two rows: the query line, `›` and the query with how
-many listed targets it finds (`matching`), or, while it is empty, what one may type to find; and
-from six rows a blank line. Then, before the first listing loads, that it is loading; with no row
-to choose (`rows`), that none matches; and otherwise a window of the rows that ends at the
-cursor's, the cursor's marked `▸`, each row's text (`itemText`) in the snapshot's layout, or in one
-its rows take (`Display.Listing.Layout.of`), with a last line that counts the matching rows the
-window leaves out and names their groups (`Display.Listings.hidden`) when it cannot show them all.
-From three rows: the keys, with what Enter does to the row under the cursor, after a blank line
-from six rows. At most one line for each row of the terminal. A saved session's lines, the query's
-count, what one may type, the loading and the no-match lines, the window's last line and the keys
-are faint (SGR 2), and the row under the cursor is in reverse video (SGR 7), whether the frame
-colors or not; and when it colors, each row's first characters are in the styles of its badges
-(`itemStyles`). -/
+whether a listing has loaded, the paint of its rows' badges (`Display.Listing.Paint`), whether it
+shows a saved tmux session, and the age of the remote rows, if any. From seven rows: the header,
+which says `linger` and the visit's labels (`tmux save`, or `read-only` when the visit offers no
+creation) and, once a listing has loaded, how many rows it holds, their attention summary
+(`headerParts`) and how old the remote rows are (`ageParts`), joined with ` · `; then a saved
+session's source and when it was saved, as many as the rows allow; and a blank line. From two
+rows: the query line, `›` and the query with how many listed targets it finds (`matching`), or,
+while it is empty, what one may type to find; and from six rows a blank line. Then, before the
+first listing loads, that it is loading; with no row to choose (`rows`), that none matches; and
+otherwise a window of the rows that ends at the cursor's, the cursor's marked `▸`, each row's text
+(`itemText`) in the snapshot's layout, or in one its rows take (`Display.Listing.Layout.of`), with
+a last line that counts the matching rows the window leaves out and names their groups
+(`Display.Listings.hidden`) when it cannot show them all. From three rows: the keys, with what
+Enter does to the row under the cursor, after a blank line from six rows. At most one line for
+each row of the terminal. A saved session's lines, the query's count, what one may type, the
+loading and the no-match lines, the window's last line and the keys are faint (SGR 2), and the row
+under the cursor is in reverse video (SGR 7), whatever the paint; and each row's first characters
+are in the styles of its badges (`itemStyles`) as the paint keeps them
+(`Display.Listing.Paint.keep`), as `ls` paints them. -/
 @[expose]
 def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
     (row : Snapshot → String → List (String × String)) (charWidth : Char → Nat) (state : State)
-    (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
-    (loaded withColor savedTmux : Bool) (remoteAge : Option Nat) (rowCount : Nat) :
-    List (List (Char × List Nat)) :=
+    (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (rowCount : Nat) : List (List (Char × List Nat)) :=
   let height := max 1 rowCount
   let layout :=
     snapshot.layout.getD
@@ -452,7 +453,7 @@ def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
           (((rows state).drop start).take shown).zipIdx start |>.map fun (item, index) =>
             let chosen : List Nat := if index == state.cursor then [7] else []
             inStyle chosen (if index == state.cursor then "  ▸ " else "    ").toList ++
-              (withStyles (if withColor then itemStyles S row snapshot item else [])
+              (withStyles ((itemStyles S row snapshot item).map paint.keep)
                     (itemText L row snapshot layout item)).map
                 fun (c, params) => (c, chosen ++ params)
         let left :=
@@ -571,18 +572,19 @@ structure Machine where
   /-- How many listed rows a state's query matches. -/
   matchCount : Picker.State → Nat
   /-- A frame's bytes, of a state, the snapshot shown, each target's status, whether a listing has
-  loaded, whether the frame colors, whether it shows a saved tmux session, the age of the remote
-  rows, if any, and the terminal's columns and rows. -/
+  loaded, the paint of its rows' badges, as a listing's (`Display.Listing.Paint`), whether it shows
+  a saved tmux session, the age of the remote rows, if any, and the terminal's columns and rows. -/
   frame :
     Picker.State →
       Picker.Snapshot →
-      (String → Display.Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List UInt8
+      (String → Display.Status.Status) →
+      Bool → Display.Listing.Paint → Bool → Option Nat → Nat → Nat → List UInt8
   /-- Each row of a frame as its own paint, of the same. -/
   frameRows :
     Picker.State →
       Picker.Snapshot →
       (String → Display.Status.Status) →
-      Bool → Bool → Bool → Option Nat → Nat → Nat → List (List UInt8)
+      Bool → Display.Listing.Paint → Bool → Option Nat → Nat → Nat → List (List UInt8)
   /-- What turns a terminal that shows the rows one frame paints into one that shows another's. -/
   update : List (List UInt8) → List (List UInt8) → List UInt8
   /-- Whether remote rows are due after an event, of whether they were due before it. -/
@@ -662,24 +664,25 @@ how wide a character is: at every state, written over a ready terminal, a frame 
 terminal's rows showing the row of that line of `lines` (`lineRow`), each cell in the pen of its
 style, or a blank row past the last line, the underline of the query's matches aside: the header,
 the query and how many targets it finds, the rows around the cursor with the cursor's marked and in
-reverse video, what the window leaves out, and the keys, the chrome faint and, when the frame
-colors, each row's badges in their styles. -/
+reverse video, what the window leaves out, and the keys, the chrome faint and each row's badges in
+their styles as the frame's paint keeps them. -/
 @[expose, reducible]
 def Shows {T : Type} (Sel : Machine) (ready : T → Prop) (feed : T → List UInt8 → T)
     (getRow : T → Nat → Terminal.Vt.Row) (colCount rowCount : T → Nat) (S : Linger.Display.Statuses)
     (L : Linger.Display.Listings) (charWidth : Char → Nat) : Prop :=
   ∀ (s : State) (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
-    (loaded withColor savedTmux : Bool) (remoteAge : Option Nat) (v : T),
+    (loaded : Bool) (paint : Linger.Display.Listing.Paint) (savedTmux : Bool)
+    (remoteAge : Option Nat) (v : T),
     ready v →
       ∀ y < rowCount v,
         (getRow
                 (feed v
-                  (Sel.frame s snapshot statusOf loaded withColor savedTmux remoteAge (colCount v)
+                  (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge (colCount v)
                     (rowCount v)))
                 y).map
             (fun c => { c with pen := { c.pen with underline := false } }) =
           lineRow charWidth (colCount v)
-            ((lines S L Sel.row charWidth s snapshot statusOf loaded withColor savedTmux remoteAge
+            ((lines S L Sel.row charWidth s snapshot statusOf loaded paint savedTmux remoteAge
                   (rowCount v)).getD
               y [])
 

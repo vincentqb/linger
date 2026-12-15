@@ -149,11 +149,10 @@ theorem clean_utf8s {cs : List Char} (h : ∀ c ∈ cs, Printable c) :
   rw [utf8s_printable h]
   exact clean_text fun c hc => .inl (h c hc)
 
-/-- `ls` prints clean bytes: each row's pieces are printable text, its badge in a status
-style followed by an SGR reset, and each row ends with a line feed. -/
-theorem terminalListing_clean (withColor : Bool) (width : Option Nat)
-    (rows : List (List (String × String))) :
-    Clean (Listing.terminalListing withColor width rows) := by
+/-- `ls` prints clean bytes, whatever its paint: each row's pieces are printable text, its badge
+in a status style followed by an SGR reset, and each row ends with a line feed. -/
+theorem terminalListing_clean (p : Listing.Paint) (width : Option Nat)
+    (rows : List (List (String × String))) : Clean (Listing.terminalListing p width rows) := by
   unfold Listing.terminalListing
   split
   · have empty : ∀ c ∈ "no sessions".toList, Printable c := by
@@ -162,6 +161,7 @@ theorem terminalListing_clean (withColor : Bool) (width : Option Nat)
     exact clean_append (clean_utf8s empty) (clean_piece (p := .lf) trivial)
   · refine clean_flatMap fun row _ => clean_append ?_ (clean_piece (p := .lf) trivial)
     split
+    · exact clean_utf8s fun c hc => Listing.rowText_printable _ _ row c hc
     · unfold Listing.renderPieces
       refine clean_flatMap fun piece hpiece => ?_
       have text : Clean (Terminal.Render.utf8s piece.text) :=
@@ -170,13 +170,12 @@ theorem terminalListing_clean (withColor : Bool) (width : Option Nat)
       split
       · exact clean_append (clean_append (clean_sgr _) text) (clean_sgr _)
       · exact text
-    · exact clean_utf8s fun c hc => Listing.rowText_printable _ _ row c hc
 
-/-! ## What `ls` prints, in color and without
+/-! ## What `ls` prints, in styles and without
 
-Without color `ls` prints each row's text on a line of its own, or `no sessions`; in color it
-prints those bytes with styles among them, so leaving out the styles (`unstyled`) gives back the
-plain listing. -/
+Plain, `ls` prints each row's text on a line of its own, or `no sessions`; in any paint it prints
+those bytes with styles among them, so leaving out the styles (`unstyled`) gives back the plain
+listing. -/
 
 /-- No bytes have no styles. -/
 theorem unstyled_nil : unstyled [] = [] := by rw [unstyled.eq_def]
@@ -261,28 +260,32 @@ theorem unstyled_utf8s (cs : List Char) (rest : List UInt8) :
       exact absurd this (by decide))
     rest
 
-/-- A row's pieces in color, without their styles, are its pieces without color. -/
-private theorem unstyled_renderPieces (pieces : List Listing.RowPiece) (rest : List UInt8) :
-    unstyled (Listing.renderPieces true pieces ++ rest) =
-      Listing.renderPieces false pieces ++ unstyled rest := by
+/-- A row's pieces in a paint, without their styles, are its plain pieces. -/
+private theorem unstyled_renderPieces (p : Listing.Paint) (pieces : List Listing.RowPiece)
+    (rest : List UInt8) :
+    unstyled (Listing.renderPieces p pieces ++ rest) =
+      Listing.renderPieces .plain pieces ++ unstyled rest := by
   induction pieces with
   | nil => rfl
-  | cons piece pieces ih =>
-    cases hs : piece.style with
+  | cons piece pieces
+    ih =>
+    have plain : Listing.Paint.keep .plain piece.style = none := rfl
+    cases hs : p.keep piece.style with
     | none =>
-      simp only [Listing.renderPieces, List.flatMap_cons, hs, List.append_assoc] at ih ⊢
+      simp only [Listing.renderPieces, List.flatMap_cons, hs, plain, List.append_assoc] at ih ⊢
       rw [unstyled_utf8s, ih]
     | some
       style =>
-      simp only [Listing.renderPieces, List.flatMap_cons, hs, List.append_assoc, Bool.false_eq_true,
-        ↓reduceIte] at ih ⊢
+      simp only [Listing.renderPieces, List.flatMap_cons, hs, plain, List.append_assoc] at ih ⊢
       rw [unstyled_sgr, unstyled_utf8s, unstyled_sgr, ih]
 
-/-- Rows in color, each on a line of its own, without their styles, are the rows without color. -/
-private theorem unstyled_rows (pieces : List (String × String) → List Listing.RowPiece)
-    (rows : List (List (String × String))) (rest : List UInt8) :
-    unstyled ((rows.flatMap fun r => Listing.renderPieces true (pieces r) ++ [0x0A]) ++ rest) =
-      (rows.flatMap fun r => Listing.renderPieces false (pieces r) ++ [0x0A]) ++ unstyled rest := by
+/-- Rows in a paint, each on a line of its own, without their styles, are the plain rows. -/
+private theorem unstyled_rows (p : Listing.Paint)
+    (pieces : List (String × String) → List Listing.RowPiece) (rows : List (List (String × String)))
+    (rest : List UInt8) :
+    unstyled ((rows.flatMap fun r => Listing.renderPieces p (pieces r) ++ [0x0A]) ++ rest) =
+      (rows.flatMap fun r => Listing.renderPieces .plain (pieces r) ++ [0x0A]) ++
+        unstyled rest := by
   induction rows with
   | nil => rfl
   | cons r rs
@@ -290,29 +293,46 @@ private theorem unstyled_rows (pieces : List (String × String) → List Listing
     simp only [List.flatMap_cons, List.append_assoc, List.cons_append, List.nil_append]
     rw [unstyled_renderPieces, unstyled_cons (b := 0x0A) (by decide), ih]
 
-/-- **A listing in color is the listing with styles among it**: leaving out its styles gives the
-listing without color. -/
-theorem terminalListing_unstyled (width : Option Nat) (rows : List (List (String × String))) :
-    unstyled (Listing.terminalListing true width rows) =
-      Listing.terminalListing false width rows := by
+/-- Whatever its paint, a listing renders each row's pieces, the plain listing their text. -/
+private theorem terminalListing_pieces (p : Listing.Paint) (width : Option Nat)
+    (rows : List (List (String × String))) :
+    Listing.terminalListing p width rows =
+      if rows.isEmpty then Terminal.Render.utf8s "no sessions".toList ++ [0x0A]
+      else
+        rows.flatMap fun r =>
+          Listing.renderPieces p
+              (Listing.rowPiecesIn width (Listing.layoutOf rows width.isSome) r) ++
+            [0x0A] := by
   unfold Listing.terminalListing
+  split
+  · rfl
+  · congr 1
+    funext r
+    split
+    · next plain =>
+        subst plain
+        rw [Listing.renderPieces_plain]
+        rfl
+    · rfl
+
+/-- **A listing in any paint is the plain listing with styles among it**: leaving out its styles
+gives the plain listing. -/
+theorem terminalListing_unstyled (p : Listing.Paint) (width : Option Nat)
+    (rows : List (List (String × String))) :
+    unstyled (Listing.terminalListing p width rows) =
+      Listing.terminalListing .plain width rows := by
+  rw [terminalListing_pieces p, terminalListing_pieces .plain]
   split
   · rw [← List.append_nil (Terminal.Render.utf8s _ ++ [0x0A]), List.append_assoc, unstyled_utf8s,
       List.singleton_append, unstyled_cons (b := 0x0A) (by decide), unstyled_nil]
-  · have := unstyled_rows (Listing.rowPiecesIn width (Listing.layoutOf rows width.isSome)) rows []
-    simp only [List.append_nil, unstyled_nil] at this
-    simp only [↓reduceIte, Bool.false_eq_true]
-    rw [this]
-    congr 1
-    funext r
-    rw [Listing.renderPieces_plain]
-    rfl
+  · have := unstyled_rows p (Listing.rowPiecesIn width (Listing.layoutOf rows width.isSome)) rows []
+    simpa only [List.append_nil, unstyled_nil] using this
 
-/-- **`ls` prints its rows**: a listing without color prints each row's text in the view's layout,
-within the terminal's width when it is known, on a line of its own, or `no sessions` when there is
-no row. -/
+/-- **`ls` prints its rows**: a plain listing prints each row's text in the view's layout, within
+the terminal's width when it is known, on a line of its own, or `no sessions` when there is no
+row. -/
 theorem terminalListing_printed (width : Option Nat) (rows : List (List (String × String))) :
-    Listing.terminalListing false width rows =
+    Listing.terminalListing .plain width rows =
       Listing.printed
         (Listing.rowText width
           (Listing.Layout.of Terminal.Vt.charWidth Listing.cells rows width.isSome))
@@ -329,11 +349,12 @@ theorem terminalListing_printed (width : Option Nat) (rows : List (List (String 
     rw [List.flatMap_append, utf8s_printable (Listing.rowText_printable _ _ r)]
     rfl
 
-/-! ## What `ls` prints in color
+/-! ## What `ls` prints in styles
 
-In color `ls` prints what `Listing.styled` prints of the rows' texts: each row's attention mark and
-state icon between the sequence that selects its style and the one that resets every attribute, as
-the terminal's specification writes a control sequence, and every other character as itself. -/
+In a paint `ls` prints what `Listing.styled` prints of the rows' texts: each row's attention mark
+and state icon between the sequence that selects its style as the paint keeps it and the one that
+resets every attribute, as the terminal's specification writes a control sequence, and every other
+character as itself. -/
 
 /-- Characters with no style are their UTF-8. -/
 theorem paint_nil (cs : List Char) : Listing.paint [] cs = cs.flatMap String.utf8EncodeChar := by
@@ -364,11 +385,12 @@ parameters and `m`, as the terminal's specification writes it. -/
 theorem sgr_csi (params : List Nat) : Listing.sgr params = Terminal.Vt.Ref.csi params 0x6D := by
   simp only [Listing.sgr, Terminal.Vt.Ref.csi, Terminal.Render.csiB, params_digits]
 
-/-- A row in color, on its line, is its text, with its line feed, in its badges' styles. -/
-private theorem renderPieces_badges (width : Option Nat) (layout : Listing.Layout)
-    (info : List (String × String)) :
-    Listing.renderPieces true (Listing.rowPiecesIn width layout info) ++ [0x0A] =
-      Listing.paint (Listing.badges Status.ofAttentionName Status.ofName info)
+/-- A row in a paint, on its line, is its text, with its line feed, in its badges' styles as the
+paint keeps them. -/
+private theorem renderPieces_badges (p : Listing.Paint) (width : Option Nat)
+    (layout : Listing.Layout) (info : List (String × String)) :
+    Listing.renderPieces p (Listing.rowPiecesIn width layout info) ++ [0x0A] =
+      Listing.paint ((Listing.badges Status.ofAttentionName Status.ofName info).map p.keep)
         (Listing.rowText width layout info ++ ['\n']) := by
   obtain ⟨text, h⟩ := Listing.rowPiecesIn_eq width layout info
   have pt : ∀ c ∈ text, Printable c := by
@@ -393,30 +415,34 @@ private theorem renderPieces_badges (width : Option Nat) (layout : Listing.Layou
   have nl : String.utf8EncodeChar '\n' = [0x0A] := by decide
   unfold Listing.rowText
   rw [h]
-  cases hm : Status.markStyle (Status.ofAttentionName ((info.lookup "attention").getD "")) <;>
-    simp [Listing.renderPieces, Listing.badges, Listing.paint, hm, sgr_csi, utf8s_printable pm,
-      utf8s_printable pi, utf8s_printable pb, utf8s_printable pt, paint_nil, nl]
+  cases hm :
+      p.keep (Status.markStyle (Status.ofAttentionName ((info.lookup "attention").getD ""))) <;>
+    cases hi : p.keep (some (Status.style (Status.ofName ((info.lookup "status").getD "")))) <;>
+    simp [Listing.renderPieces, Listing.badges, Listing.paint, hm, hi, Listing.Paint.keep_none,
+      sgr_csi, utf8s_printable pm, utf8s_printable pi, utf8s_printable pb, utf8s_printable pt,
+      paint_nil, nl]
 
-/-- **`ls` prints its rows in color**: a listing in color is what `Listing.styled` prints of each
-row's text in the view's layout, within the terminal's width when it is known, each row's
-attention mark and state icon in their styles. -/
-theorem terminalListing_styled (width : Option Nat) (rows : List (List (String × String))) :
-    Listing.terminalListing true width rows =
-      Listing.styled (Listing.badges Status.ofAttentionName Status.ofName)
+/-- **`ls` prints its rows in styles**: a listing in a paint is what `Listing.styled` prints of
+each row's text in the view's layout, within the terminal's width when it is known, each row's
+attention mark and state icon in their styles as the paint keeps them. -/
+theorem terminalListing_styled (p : Listing.Paint) (width : Option Nat)
+    (rows : List (List (String × String))) :
+    Listing.terminalListing p width rows =
+      Listing.styled
+        (fun row => (Listing.badges Status.ofAttentionName Status.ofName row).map p.keep)
         (Listing.rowText width
           (Listing.Layout.of Terminal.Vt.charWidth Listing.cells rows width.isSome))
         rows := by
-  rw [← Listing.layoutOf_eq]
-  unfold Listing.terminalListing Listing.styled
+  rw [terminalListing_pieces, ← Listing.layoutOf_eq]
+  unfold Listing.styled
   split
   · rw [utf8s_printable
         (by
           simp only [Printable]; decide)]
     decide
-  · simp only [↓reduceIte]
-    congr 1
+  · congr 1
     funext r
-    exact renderPieces_badges width _ r
+    exact renderPieces_badges p width _ r
 
 /-- A window title linger sets is clean: one OSC 2 whose payload is printable. -/
 theorem title_ansi_clean (title : String) : Clean (Terminal.Title.ansi title) := by

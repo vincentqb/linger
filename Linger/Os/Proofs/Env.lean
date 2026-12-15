@@ -55,13 +55,17 @@ theorem resumeDir_absent (saved : String) :
     resumeDir none saved false = none ∧ resumeDir (some "") saved false = none := by
   simp [resumeDir, env]
 
-/-- Linger colors its output exactly when it goes to a terminal, NO_COLOR is unset or empty and
-TERM names a terminal other than `dumb`. -/
+/-- Linger writes escape sequences exactly where it writes to a terminal and TERM does not name
+`dumb`, an unset or empty TERM included. -/
+theorem escapes_iff (terminal : Bool) (term : Option String) :
+    escapes terminal term = true ↔ terminal = true ∧ term ≠ some "dumb" := by
+  cases term <;> simp [escapes, env]
+
+/-- Linger colors its output exactly when it goes to a terminal, TERM does not name `dumb`, an
+unset or empty TERM included, and NO_COLOR is unset or empty. -/
 theorem withColor_iff (terminal : Bool) (noColor term : Option String) :
     withColor terminal noColor term = true ↔
-      terminal = true ∧
-        (noColor = none ∨ noColor = some "") ∧
-        ∃ name, term = some name ∧ name ≠ "" ∧ name ≠ "dumb" := by
+      terminal = true ∧ term ≠ some "dumb" ∧ (noColor = none ∨ noColor = some "") := by
   cases noColor <;> cases term <;> simp [withColor, env, String.isEmpty_iff, and_assoc]
 
 /-- A nonempty LINGER_SESSION names the session, unchanged. -/
@@ -102,6 +106,9 @@ theorem env_detachEnabled : env.detachEnabled = detachEnabled := rfl
 
 /-- The program's `resumeDir`, where a resume starts, is the policy's. -/
 theorem env_resumeDir : env.resumeDir = resumeDir := rfl
+
+/-- The program's `escapes`, what TERM means, is the policy's. -/
+theorem env_escapes : env.escapes = escapes := rfl
 
 /-- The program's `withColor`, what NO_COLOR and TERM mean, is the policy's. -/
 theorem env_withColor : env.withColor = withColor := rfl

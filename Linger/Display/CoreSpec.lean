@@ -478,7 +478,7 @@ def badges (ofAttention : String → Status.Attention) (ofState : String → Sta
   [Status.markStyle (ofAttention ((row.lookup "attention").getD "")), none,
     some (Status.style (ofState ((row.lookup "status").getD "")))]
 
-/-- **What a terminal listing prints in color**, of each row's styles and text: what `printed`
+/-- **What a terminal listing prints in styles**, of each row's styles and text: what `printed`
 prints, the text of each row on a line of its own or `no sessions` when there is no row, with each
 row's first characters in the styles `styles` gives the row (`paint`), so that with no style it is
 what `printed` prints. -/
@@ -488,6 +488,62 @@ def styled (styles : List (String × String) → List (Option (List Nat)))
     List UInt8 :=
   if rows.isEmpty then "no sessions\n".toList.flatMap String.utf8EncodeChar
   else rows.flatMap fun row => paint (styles row) (rowText row ++ ['\n'])
+
+/-- **A style's parameters without their colours**, read in order as a terminal reads the
+parameters of a select graphic rendition (`Terminal.Vt`'s reader): each colour they select left
+out, a foreground or a background of the eight colours, 30 to 37 and 40 to 47, or of the bright
+eight, 90 to 97 and 100 to 107, a default one, 39 and 49, a palette one, 38 or 48 followed by 5
+and its index, and a direct one, 38 or 48 followed by 2 and its red, green and blue; a 38 or 48
+followed by 2 and fewer than three values leaves out the two alone, since the terminal reads what
+follows as parameters of their own, and one followed by anything else leaves out the rest, which
+the terminal reads as nothing; and every other parameter kept. -/
+@[expose]
+def uncolored : List Nat → List Nat
+  | [] => []
+  | n :: rest =>
+    if n = 38 ∨ n = 48 then
+      match rest with
+      | 5 :: _ :: more => uncolored more
+      | 2 :: _ :: _ :: _ :: more => uncolored more
+      | 2 :: more => uncolored more
+      | _ => []
+    else
+      if (30 ≤ n ∧ n ≤ 49) ∨ (90 ≤ n ∧ n ≤ 97) ∨ (100 ≤ n ∧ n ≤ 107) then uncolored rest
+      else n :: uncolored rest
+
+/-- **How a listing paints its styles**, those of its rows' badges, which `ls` prints and the
+chooser shows: none at all, on an output that is no terminal or on a terminal that takes no
+escape sequences (`plain`); each without its colours, where NO_COLOR asks for none, as
+no-color.org says (`attributes`); or each whole (`colors`). One value rather than two `Bool`s,
+since a colour written without escape sequences means nothing. The chooser's own styles, its faint
+lines and the reverse video of the row under the cursor, are outside it: the chooser's frame takes
+a paint for its badges alone, and the chooser never draws a `plain` one, since it refuses a
+terminal that takes no escape sequences. -/
+inductive Paint where
+  /-- No style. -/
+  | plain
+  /-- Each style without its colours (`uncolored`). -/
+  | attributes
+  /-- Each style whole. -/
+  | colors
+  deriving DecidableEq, Repr
+
+/-- The paint of an output, of whether linger writes escape sequences to it and whether it colors
+what it writes there (`Os.Env.escapesOf`, `Os.Env.colorOf`): `plain` without escape sequences,
+`colors` with color, and `attributes` otherwise. -/
+@[expose]
+def Paint.of (escapes withColor : Bool) : Paint :=
+  if !escapes then .plain else if withColor then .colors else .attributes
+
+/-- **A style as a paint keeps it**: none in `plain`; in `attributes` its parameters without their
+colours (`uncolored`), or none when that leaves no parameter, since `CSI m` alone resets every
+attribute; and the whole style in `colors`. -/
+@[expose]
+def Paint.keep : Paint → Option (List Nat) → Option (List Nat)
+  | .plain, _ => none
+  | .attributes, style =>
+    style.bind fun params => if uncolored params = [] then none else some (uncolored params)
+  | .colors, style => style
 
 /-- The longest start of `cs` that fits `room` display columns, each character as wide as
 `charWidth` says: what a terminal shows of a line it cuts at its edge. -/
@@ -913,9 +969,8 @@ structure Listings : Type 1 where
   rowFields : String → List (String × String) → List (String × String)
   /-- The status a listing shows of a row. -/
   rowStatus : Listing.Row → Status.Status
-  /-- A terminal listing's bytes, of whether it colors, the terminal's width, if known, and its
-  rows. -/
-  terminalListing : Bool → Option Nat → List (List (String × String)) → List UInt8
+  /-- A terminal listing's bytes, of its paint, the terminal's width, if known, and its rows. -/
+  terminalListing : Listing.Paint → Option Nat → List (List (String × String)) → List UInt8
   /-- A row's text, within a width, if any, in a layout. -/
   rowText : Option Nat → Listing.Layout → List (String × String) → List Char
   /-- A row's columns in a layout. -/

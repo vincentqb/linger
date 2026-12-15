@@ -22,9 +22,9 @@ public section
 A frame's lines (`frameLines`) hold, piece by piece, the characters and styles of the lines of the
 spec's `lines`: the header's parts are `headerParts` over linger's statuses, a row's characters
 are its text in the listing's (`Display.Listings.rowText`), its first ones in its badges' styles
-when the frame colors, the row under the cursor in reverse video, the chrome faint, and the
-window's summary counts as `Display.Listings.hidden` does, whatever the query's emphasis, which
-only underlines. Each line's row, its underline aside, is the spec's `lineRow` of those styled
+as the frame's paint keeps them, the row under the cursor in reverse video, the chrome faint, and
+the window's summary counts as `Display.Listings.hidden` does, whatever the query's emphasis,
+which only underlines. Each line's row, its underline aside, is the spec's `lineRow` of those styled
 characters, and a frame written over a ready terminal leaves each row showing its line's row, as
 the repaint proofs show (`Linger.Selector.Proofs.Repaint`). -/
 
@@ -208,15 +208,18 @@ private theorem highlighted_charStyles (snapshot : Snapshot)
       rfl
     _ = p.text.map fun c => (c, p.style) := by rw [List.zipIdx_map_fst]
 
-/-- A row's badge styles hold no underline. -/
-private theorem markStyle_plain (a : Linger.Display.Status.Attention) :
-    ((Linger.Display.Status.markStyle a).getD []).filter (· != 4) =
-      (Linger.Display.Status.markStyle a).getD [] := by
-  cases a <;> rfl
+/-- A row's badge styles, as any paint keeps them, hold no underline. -/
+private theorem markStyle_plain (paint : Linger.Display.Listing.Paint)
+    (a : Linger.Display.Status.Attention) :
+    ((paint.keep (Linger.Display.Status.markStyle a)).getD []).filter (· != 4) =
+      (paint.keep (Linger.Display.Status.markStyle a)).getD [] := by
+  cases paint <;> cases a <;> rfl
 
-private theorem style_plain (st : Linger.Display.Status.State) :
-    (Linger.Display.Status.style st).filter (· != 4) = Linger.Display.Status.style st := by
-  cases st <;> rfl
+private theorem style_plain (paint : Linger.Display.Listing.Paint)
+    (st : Linger.Display.Status.State) :
+    ((paint.keep (some (Linger.Display.Status.style st))).getD []).filter (· != 4) =
+      (paint.keep (some (Linger.Display.Status.style st))).getD [] := by
+  cases paint <;> cases st <;> rfl
 
 private theorem withStyles_nil (text : List Char) : withStyles [] text = inStyle [] text := by
   induction text with
@@ -224,20 +227,18 @@ private theorem withStyles_nil (text : List Char) : withStyles [] text = inStyle
   | cons c rest ih => simp only [withStyles, ih, inStyle, List.map_cons]
 
 /-- **A window row holds the spec's styled characters**: the cursor's mark, or the blank in its
-place, then the row's text, each character in reverse video under the cursor and, when the frame
-colors, the first ones in the row's badges' styles, whatever the query underlines. -/
+place, then the row's text, each character in reverse video under the cursor and the first ones in
+the row's badges' styles as the frame's paint keeps them, whatever the query underlines. -/
 private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
-    (query : String) (withColor chosen : Bool) (item : Item) :
+    (query : String) (paint : Linger.Display.Listing.Paint) (chosen : Bool) (item : Item) :
     styled
         ((if chosen then "  ▸ " else "    ", if chosen then [[7]] else []) ::
           (emphasizeCells (highlightedPresentation snapshot layout query item)).map fun char =>
             (String.singleton char.char,
-              (if chosen then [[7]] else []) ++ (if withColor then char.style.toList else []) ++
+              (if chosen then [[7]] else []) ++ (paint.keep char.style).toList ++
                 if char.matched then [[4]] else [])) =
       inStyle (if chosen then [7] else []) (if chosen then "  ▸ " else "    ").toList ++
-        (withStyles
-              (if withColor then itemStyles Linger.Display.status Snapshot.row snapshot item
-              else [])
+        (withStyles ((itemStyles Linger.Display.status Snapshot.row snapshot item).map paint.keep)
               (itemText Linger.Display.listing Snapshot.row snapshot layout item)).map
           fun p => (p.1, (if chosen then [7] else []) ++ p.2) := by
   have selected :
@@ -246,14 +247,13 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
     cases chosen <;> rfl
   have each :
     ∀ char : HighlightedChar,
-      (((if chosen then [[7]] else []) ++ (if withColor then char.style.toList else []) ++
+      (((if chosen then [[7]] else []) ++ (paint.keep char.style).toList ++
                 if char.matched then [[4]] else []) :
               List (List Nat)).flatten.filter
           (· != 4) =
-        (if chosen then [7] else []) ++
-          if withColor then (char.style.getD []).filter (· != 4) else [] := by
+        (if chosen then [7] else []) ++ ((paint.keep char.style).getD []).filter (· != 4) := by
     intro char
-    cases chosen <;> cases withColor <;> cases char.style <;> cases char.matched <;> simp
+    cases chosen <;> cases paint.keep char.style <;> cases char.matched <;> simp
   rw [styled_cons, selected, styled_chars]
   congr 1
   simp only [each]
@@ -261,13 +261,10 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
       (emphasizeCells (highlightedPresentation snapshot layout query item)).map
           (fun char =>
             (char.char,
-              (if chosen then [7] else []) ++
-                if withColor then (char.style.getD []).filter (· != 4) else [])) =
+              (if chosen then [7] else []) ++ ((paint.keep char.style).getD []).filter (· != 4))) =
         ((emphasizeCells (highlightedPresentation snapshot layout query item)).map fun ch =>
               (ch.char, ch.style)).map
-          fun p =>
-          (p.1,
-            (if chosen then [7] else []) ++ if withColor then (p.2.getD []).filter (· != 4) else [])
+          fun p => (p.1, (if chosen then [7] else []) ++ ((paint.keep p.2).getD []).filter (· != 4))
       by
       rw [List.map_map]; rfl,
     emphasize_charStyles, highlighted_charStyles]
@@ -281,20 +278,16 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
       rfl
     simp only [presentation, shown, h, List.flatMap_cons, List.flatMap_nil, List.map_cons,
       List.map_nil, List.append_nil, List.cons_append, List.nil_append, List.map_map]
-    cases withColor with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, withStyles_nil, inStyle, List.map_cons,
-        List.map_map, List.append_nil, Function.comp_def]
-    | true =>
-      simp only [↓reduceIte, itemStyles, Linger.Display.Listing.badges, withStyles, withStyles_nil,
-        inStyle, markStyle_plain, style_plain, Option.getD_some, Option.getD_none, List.map_cons,
-        List.map_map, List.filter_nil, List.append_nil, Function.comp_def]
-      rfl
+    simp only [itemStyles, Linger.Display.Listing.badges, withStyles, withStyles_nil, inStyle,
+      markStyle_plain, style_plain, Linger.Display.Listing.Paint.keep_none, Option.getD_none,
+      List.map_cons, List.map_nil, List.map_map, List.filter_nil, List.append_nil,
+      Function.comp_def]
+    rfl
   | create
     target =>
     simp only [presentation, itemText, itemStyles, List.flatMap_cons, List.flatMap_nil,
       List.append_nil, List.map_map]
-    cases withColor <;> simp [withStyles_nil, inStyle, Function.comp_def]
+    simp [withStyles_nil, inStyle, Function.comp_def, Linger.Display.Listing.Paint.keep_none]
 
 private theorem laidOut_eq (snapshot : Snapshot) :
     snapshot.laidOut =
@@ -311,11 +304,12 @@ private theorem append_congr {α : Type} {a b c d : List α} (h₁ : a = c) (h�
 each with its style but the query's underline, are that line of `lines`, over linger's statuses
 and listings. -/
 private theorem frameLines_styled (state : State) (snapshot : Snapshot)
-    (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
-    (remoteAge : Option Nat) (rows : Nat) :
-    (frameLines state snapshot statusOf loaded withColor savedTmux remoteAge rows).map styled =
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (rows : Nat) :
+    (frameLines state snapshot statusOf loaded paint savedTmux remoteAge rows).map styled =
       lines Linger.Display.status Linger.Display.listing Snapshot.row Terminal.Vt.charWidth state
-        snapshot statusOf loaded withColor savedTmux remoteAge rows := by
+        snapshot statusOf loaded paint savedTmux remoteAge rows := by
   have count : matchCount state = (matching state).length := rfl
   have header :
     ∀ (labels : List String) (statuses : List Linger.Display.Status.Status),
@@ -336,14 +330,13 @@ private theorem frameLines_styled (state : State) (snapshot : Snapshot)
 
 /-- Row `y` of a frame's picture is the row of its line `y`, or a blank line's past the last. -/
 private theorem picture_getElem (state : State) (snapshot : Snapshot)
-    (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
-    (remoteAge : Option Nat) (cols rows y : Nat)
-    (hy :
-      y < (picture state snapshot statusOf loaded withColor savedTmux remoteAge cols rows).length) :
-    (picture state snapshot statusOf loaded withColor savedTmux remoteAge cols rows)[y] =
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows y : Nat)
+    (hy : y < (picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows).length) :
+    (picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows)[y] =
       styledRow cols
-        ((frameLines state snapshot statusOf loaded withColor savedTmux remoteAge rows).getD y
-          []) := by
+        ((frameLines state snapshot statusOf loaded paint savedTmux remoteAge rows).getD y []) := by
   simp only [picture, List.getElem_map]
   congr 1
   rw [List.getElem_append]
@@ -371,7 +364,7 @@ theorem shows_holds :
           (Terminal.Vt.stick v).g0 = false ∧ (Terminal.Vt.stick v).g1 = false)
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
       Linger.Display.status Linger.Display.listing Terminal.Vt.charWidth := by
-  intro s snapshot statusOf loaded withColor savedTmux remoteAge v
+  intro s snapshot statusOf loaded paint savedTmux remoteAge v
     ⟨hv, between, replacing, wraps, absolute, top, bottom, ascii0, ascii1⟩ y hy
   have good := Terminal.Vt.good_of_liveReachable hv
   have hc : Canon v.cols v.rows v := canon_of_live hv between replacing wraps absolute ascii0 ascii1
@@ -379,19 +372,18 @@ theorem shows_holds :
   have hbot : v.bot = v.rows - 1 := bottom
   have hR : 1 ≤ v.rows := good.rowsPos
   have hlen :
-    (picture s snapshot statusOf loaded withColor savedTmux remoteAge v.colCount
-          v.rowCount).length =
+    (picture s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount).length =
       v.rows := by
     rw [picture_length]
     show max 1 v.rows = v.rows
     omega
   have hok :=
-    picture_rowOk s snapshot statusOf loaded withColor savedTmux remoteAge v.colCount v.rowCount
+    picture_rowOk s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount
   obtain ⟨-, hshow⟩ := paint_full good hc htop hbot _ hlen hok
   have hy' : y < v.rows := hy
   show
     ((v.feed
-                (frame s snapshot statusOf loaded withColor savedTmux remoteAge v.colCount
+                (frame s snapshot statusOf loaded paint savedTmux remoteAge v.colCount
                   v.rowCount)).getRow
             y).map
         ununderlined =
@@ -401,10 +393,10 @@ theorem shows_holds :
     _ =
       lineRow Terminal.Vt.charWidth v.colCount
         ((lines Linger.Display.status Linger.Display.listing Snapshot.row Terminal.Vt.charWidth s
-              snapshot statusOf loaded withColor savedTmux remoteAge v.rowCount).getD
+              snapshot statusOf loaded paint savedTmux remoteAge v.rowCount).getD
           y [])
-  rw [← frameLines_styled s snapshot statusOf loaded withColor savedTmux remoteAge v.rowCount,
+  rw [← frameLines_styled s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount,
     List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
-  cases (frameLines s snapshot statusOf loaded withColor savedTmux remoteAge v.rowCount)[y]? <;> rfl
+  cases (frameLines s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount)[y]? <;> rfl
 
 end Linger.Selector.Picker

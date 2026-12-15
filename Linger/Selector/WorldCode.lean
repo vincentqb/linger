@@ -34,6 +34,13 @@ inductive Choice where
   as a cancellation does. -/
   | stopped (signal : UInt8)
 
+/-- What the chooser says as it refuses on a terminal that takes no escape sequences, which TERM
+names `dumb` (`choose`): the chooser draws its rows with them, and `linger ls` lists the sessions
+without any. -/
+def needsEscapes : String :=
+  "the chooser needs a terminal that takes escape sequences, and TERM=dumb names one that takes \
+    none (use `linger ls` to list sessions)"
+
 /-- Each listed target's status, read once per listing in one pass over its records: a record's
 `status` says its target's state and its `attention` its attention, as `Picker.Snapshot.row` reads
 them. A target without a state is unknown, and one without an attention has none. -/
@@ -76,11 +83,16 @@ ends on the cancellation's path, as `stopped` with that signal. -/
 def choose (executable : String) (list : Bool → Array String) (readOnly : Bool := false)
     (heard : IO (Option UInt8) := pure none) (left : List String := [])
     (focus : Option String := none) : IO Choice := do
-  unless (← stdinIsTty) && (← (← IO.getStdout).isTty) do
+  let terminal := (← stdinIsTty) && (← (← IO.getStdout).isTty)
+  unless terminal do
     throw (IO.userError "the picker needs terminal input and output")
+  let term ← IO.getEnv "TERM"
+  unless Linger.Os.Env.escapes terminal term do
+    throw (IO.userError needsEscapes)
   let pending ← IO.mkRef (none : Option Os.Shell.Command.Job)
-  let withColor :=
-    Linger.Os.Env.withColor (← (← IO.getStdout).isTty) (← IO.getEnv "NO_COLOR") (← IO.getEnv "TERM")
+  let paint :=
+    Linger.Display.Listing.Paint.of (Linger.Os.Env.escapes terminal term)
+      (Linger.Os.Env.withColor terminal (← IO.getEnv "NO_COLOR") term)
   let home ← accountHome
   let saved ← termRaw stdinFd
   try
@@ -115,18 +127,18 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
       let current ← winsizeGet stdoutFd
       if dirty || current != size then
         let rows :=
-          Linger.Selector.impl.frameRows state snapshot (statuses.getD · default) loaded withColor
-            false remoteAge current.1.toNat current.2.toNat
+          Linger.Selector.impl.frameRows state snapshot (statuses.getD · default) loaded paint false
+            remoteAge current.1.toNat current.2.toNat
         let frame :=
           match shown with
           | some before =>
             if current == size then Linger.Selector.impl.update before rows
             else
-              Linger.Selector.impl.frame state snapshot (statuses.getD · default) loaded withColor
-                false remoteAge current.1.toNat current.2.toNat
+              Linger.Selector.impl.frame state snapshot (statuses.getD · default) loaded paint false
+                remoteAge current.1.toNat current.2.toNat
           | none =>
-            Linger.Selector.impl.frame state snapshot (statuses.getD · default) loaded withColor
-              false remoteAge current.1.toNat current.2.toNat
+            Linger.Selector.impl.frame state snapshot (statuses.getD · default) loaded paint false
+              remoteAge current.1.toNat current.2.toNat
         if !frame.isEmpty then
           writeAll stdoutFd (ByteArray.mk frame.toArray)
         shown := some rows

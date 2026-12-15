@@ -162,23 +162,23 @@ it came from. -/
 theorem ListingExact.rowStatus_ofRow (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
     (row : Display.Listing.Row) : L.rowStatus row = S.ofRow row := h.2.2.2.2.2.2.2.2.2.2.2.1 row
 
-/-- Of any parts whose listings are exact, a terminal listing without color prints each row's text
-in the view's layout, on a line of its own, or `no sessions` when there is no row. -/
+/-- Of any parts whose listings are exact, a plain terminal listing prints each row's text in the
+view's layout, on a line of its own, or `no sessions` when there is no row. -/
 theorem ListingExact.terminalListing_printed
     (h : ListingExact L S textChar charWidth J encodeLines Sel T I) (width : Option Nat)
     (rows : List (List (String × String))) :
-    L.terminalListing false width rows =
+    L.terminalListing .plain width rows =
       Display.Listing.printed
         (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows :=
   (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).1
 
-/-- Of any parts whose listings are exact, a terminal listing in color, without its styles, is the
-listing without color. -/
+/-- Of any parts whose listings are exact, a terminal listing in any paint, without its styles, is
+the plain listing. -/
 theorem ListingExact.terminalListing_unstyled
-    (h : ListingExact L S textChar charWidth J encodeLines Sel T I) (width : Option Nat)
-    (rows : List (List (String × String))) :
-    Display.unstyled (L.terminalListing true width rows) = L.terminalListing false width rows :=
-  (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).2
+    (h : ListingExact L S textChar charWidth J encodeLines Sel T I) (paint : Display.Listing.Paint)
+    (width : Option Nat) (rows : List (List (String × String))) :
+    Display.unstyled (L.terminalListing paint width rows) = L.terminalListing .plain width rows :=
+  (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).2 paint
 
 end Linger.App
 
@@ -203,7 +203,8 @@ theorem listing_exact_holds :
         Import.Resurrect.dismiss_hides saved later pane panes kept
       exact ⟨sockets, checkpoints, rfl, rfl, endings, unlisted⟩, Display.Status.reachable,
       fun _ _ => rfl, Display.Listing.rowStatus_ofRow, fun width rows =>
-      ⟨Display.terminalListing_printed width rows, Display.terminalListing_unstyled width rows⟩,
+      ⟨Display.terminalListing_printed width rows, fun paint =>
+        Display.terminalListing_unstyled paint width rows⟩,
       fun _ => rfl, Display.Listing.rowText_within, Display.Listing.columns_cells, fun _ => rfl,
       fun _ _ => rfl, Display.Listing.rowText_columns, Display.terminalListing_styled⟩
 

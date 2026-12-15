@@ -34,6 +34,24 @@ color off and a `dumb` terminal takes escape sequences: `signals_standard` rejec
 def Env.colorByPresence (E : Env.Policy) : Env.Policy :=
   { E with withColor := fun terminal noColor _ => terminal && noColor.isNone }
 
+/-- A policy that writes escape sequences to every terminal, a `dumb` one included, so that the
+chooser and an attach draw with sequences that a terminal taking none shows as text:
+`signals_standard` rejects it. -/
+@[expose]
+def Env.alwaysEscapes (E : Env.Policy) : Env.Policy :=
+  { E with escapes := fun terminal _ => terminal }
+
+/-- A policy that reads an unset or empty TERM as it reads `dumb`, so that where TERM says nothing
+of the terminal, the chooser and an attach refuse and `ls` paints plain: `signals_standard`
+rejects it. -/
+@[expose]
+def Env.unsetDumb (E : Env.Policy) : Env.Policy :=
+  { E with
+    escapes := fun terminal term => terminal && term.any fun name => name != "" && name != "dumb"
+    withColor := fun terminal noColor term =>
+      terminal && (noColor == none || noColor == some "") &&
+        term.any fun name => name != "" && name != "dumb" }
+
 /-- A policy that starts `sh` whatever SHELL names: `signals_standard` rejects it. -/
 @[expose]
 def Env.fixedShell (E : Env.Policy) : Env.Policy := { E with shellOf := fun _ => "sh" }

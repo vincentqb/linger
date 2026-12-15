@@ -429,9 +429,9 @@ def Listings.widthBare (S : Statuses) (textChar : Char → Char) (L : Listings) 
   { L with
     rowText := fun width layout info =>
       if width.isSome then Listing.bare S textChar info else L.rowText width layout info
-    terminalListing := fun withColor width rows =>
+    terminalListing := fun paint width rows =>
       if width.isSome then Listing.printed (Listing.bare S textChar) rows
-      else L.terminalListing withColor width rows }
+      else L.terminalListing paint width rows }
 
 /-- Wrong listings: `L`, but a row's values joined in one column. The headline that a row's
 columns lay out its text is shown to reject them. -/
@@ -488,8 +488,8 @@ a terminal listing alike, while its caption and its program are `L`'s. -/
 @[expose]
 def Listings.without (keys : List String) (L : Listings) : Listings :=
   { L with
-    terminalListing := fun withColor width rows =>
-      L.terminalListing withColor width (rows.map (Listing.dropKeys keys))
+    terminalListing := fun paint width rows =>
+      L.terminalListing paint width (rows.map (Listing.dropKeys keys))
     rowText := fun width layout info => L.rowText width layout (Listing.dropKeys keys info)
     columns := fun layout info => L.columns layout (Listing.dropKeys keys info)
     cells := fun info => L.cells (Listing.dropKeys keys info) }
@@ -608,20 +608,30 @@ is shown to reject them. -/
 def Listings.silent (L : Listings) : Listings := { L with terminalListing := fun _ _ _ => [] }
 
 /-- Wrong listings: `L`, but a terminal listing that prints nothing when it colors, so that `ls`
-on a terminal shows no session. The headline that a colored listing is the plain one with styles
-is shown to reject them. -/
+on a terminal shows no session. The headline that a listing in styles is the plain one with styles
+among it is shown to reject them. -/
 @[expose]
 def Listings.silentInColor (L : Listings) : Listings :=
   { L with
-    terminalListing := fun withColor width rows =>
-      if withColor then [] else L.terminalListing false width rows }
+    terminalListing := fun paint width rows =>
+      if paint = .colors then [] else L.terminalListing paint width rows }
 
-/-- Wrong listings: `L`, but a terminal listing that prints the plain listing when it colors, so
-that `ls` on a terminal shows no status in its color. The headline that a colored listing styles
-each row's mark and icon is shown to reject them. -/
+/-- Wrong listings: `L`, but a terminal listing that prints the plain listing whatever its paint,
+so that `ls` on a terminal shows no status in its color. The headline that a listing styles each
+row's mark and icon as its paint keeps their styles is shown to reject them. -/
 @[expose]
 def Listings.plainInColor (L : Listings) : Listings :=
-  { L with terminalListing := fun _ width rows => L.terminalListing false width rows }
+  { L with terminalListing := fun _ width rows => L.terminalListing .plain width rows }
+
+/-- Wrong listings: `L`, but a terminal listing that paints its styles' attributes alone as it
+paints no style, so that `ls` under NO_COLOR leaves out the idle state's faint with the colours.
+The headline that a listing styles each row's mark and icon as its paint keeps their styles is
+shown to reject them. -/
+@[expose]
+def Listings.faintless (L : Listings) : Listings :=
+  { L with
+    terminalListing := fun paint =>
+      L.terminalListing (if paint = .attributes then .plain else paint) }
 
 /-- Wrong listings: `L`, but a notification that writes its notice as it came, with no OSC 9
 around it and nothing taken out of it, so that a notice can reset the terminal. The headline that

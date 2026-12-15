@@ -116,9 +116,10 @@ private theorem styledRow_rowOk (cols : Nat) (line : List (String × List (List 
     exact this
 
 private theorem picture_rowOk (state : State) (snapshot : Snapshot)
-    (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
-    (remoteAge : Option Nat) (cols rows : Nat) :
-    ∀ row ∈ picture state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    ∀ row ∈ picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
       RowOk cols row := by
   intro row hrow
   simp only [picture, List.mem_map] at hrow
@@ -142,12 +143,12 @@ private theorem joinCRLF_eq :
 
 /-- The frame is a repaint's paint of its picture. -/
 private theorem frame_eq (state : State) (snapshot : Snapshot)
-    (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
-    (remoteAge : Option Nat) (cols rows : Nat) :
-    frame state snapshot statusOf loaded withColor savedTmux remoteAge cols rows =
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows =
       gridAnsi
-        (picture state snapshot statusOf loaded withColor savedTmux remoteAge cols
-            rows).toArray := by
+        (picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows).toArray := by
   rw [gridAnsi_eq, frame, threadRows_eq, joinCRLF_eq]
   simp [csiPlain]
 
@@ -460,12 +461,13 @@ character sets: written over the paint of one frame, the update shows exactly th
 next; it leaves alone every row the two frames share, whatever that row holds; and it costs, for
 each row that differs, a cursor move and the row's paint. -/
 theorem repaints_changes (sa sb : State) (na nb : Snapshot)
-    (fa fb : String → Linger.Display.Status.Status) (la ca ta lb cb tb : Bool) (aa ab : Option Nat)
-    (v : Vt) (hv : Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v)
-    (between : v.atBoundary = true) (replacing : v.getModes.insert = false)
-    (wraps : v.getModes.wrap = true) (absolute : v.getModes.origin = false)
-    (top : (stick v).top = 0) (bottom : (stick v).bot = v.rowCount - 1)
-    (ascii0 : (stick v).g0 = false) (ascii1 : (stick v).g1 = false) :
+    (fa fb : String → Linger.Display.Status.Status) (la : Bool) (ca : Linger.Display.Listing.Paint)
+    (ta lb : Bool) (cb : Linger.Display.Listing.Paint) (tb : Bool) (aa ab : Option Nat) (v : Vt)
+    (hv : Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v) (between : v.atBoundary = true)
+    (replacing : v.getModes.insert = false) (wraps : v.getModes.wrap = true)
+    (absolute : v.getModes.origin = false) (top : (stick v).top = 0)
+    (bottom : (stick v).bot = v.rowCount - 1) (ascii0 : (stick v).g0 = false)
+    (ascii1 : (stick v).g1 = false) :
     (∀ y < v.rowCount,
         ((v.feed (frame sa na fa la ca ta aa v.colCount v.rowCount)).feed
                 (update (frameRows sa na fa la ca ta aa v.colCount v.rowCount)
@@ -499,15 +501,17 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
   have hR : 1 ≤ v.rows := good.rowsPos
   have hRle : v.rows ≤ 1000 := good.rowsLe
   have hlen :
-    ∀ (s : State) (n : Snapshot) (f : String → Linger.Display.Status.Status) (l c t : Bool)
-      (a : Option Nat), (picture s n f l c t a v.colCount v.rowCount).length = v.rows := by
+    ∀ (s : State) (n : Snapshot) (f : String → Linger.Display.Status.Status) (l : Bool)
+      (c : Linger.Display.Listing.Paint) (t : Bool) (a : Option Nat),
+      (picture s n f l c t a v.colCount v.rowCount).length = v.rows := by
     intro s n f l c t a
     rw [picture_length]
     show max 1 v.rows = v.rows
     omega
   have hok :
-    ∀ (s : State) (n : Snapshot) (f : String → Linger.Display.Status.Status) (l c t : Bool)
-      (a : Option Nat), ∀ g ∈ picture s n f l c t a v.colCount v.rowCount, RowOk v.cols g :=
+    ∀ (s : State) (n : Snapshot) (f : String → Linger.Display.Status.Status) (l : Bool)
+      (c : Linger.Display.Listing.Paint) (t : Bool) (a : Option Nat),
+      ∀ g ∈ picture s n f l c t a v.colCount v.rowCount, RowOk v.cols g :=
     fun s n f l c t a => picture_rowOk s n f l c t a v.colCount v.rowCount
   have hrowsA :
     frameRows sa na fa la ca ta aa v.colCount v.rowCount =

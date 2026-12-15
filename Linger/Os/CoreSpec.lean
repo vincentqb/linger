@@ -112,13 +112,17 @@ nonempty HOME, or nowhere. -/
 def Env.resumeOf (home : Option String) (saved : String) (savedIsDir : Bool) : Option String :=
   if savedIsDir then some saved else home.filter (· != "")
 
-/-- Whether linger colors what it writes: when it writes to a terminal, NO_COLOR is unset or empty,
-since a NO_COLOR of any other value turns color off (no-color.org), and TERM names a terminal
-other than `dumb`, which takes no escape sequences; an unset or empty TERM names none. -/
+/-- Whether linger writes escape sequences where it writes: when it writes to a terminal and TERM
+does not name `dumb`, the terminal that takes none, as its terminfo entry says; an unset or empty
+TERM says nothing of the terminal, so linger writes them as to any terminal. -/
+@[expose]
+def Env.escapesOf (terminal : Bool) (term : Option String) : Bool := terminal && term != some "dumb"
+
+/-- Whether linger colors what it writes: when it writes escape sequences there (`escapesOf`) and
+NO_COLOR is unset or empty, since a NO_COLOR of any other value turns color off (no-color.org). -/
 @[expose]
 def Env.colorOf (terminal : Bool) (noColor term : Option String) : Bool :=
-  terminal && (noColor == none || noColor == some "") &&
-    term.any fun name => name != "" && name != "dumb"
+  escapesOf terminal term && (noColor == none || noColor == some "")
 
 /-- What the values of the environment linger reads mean, and the modes it gives what it keeps:
 `signals_standard` holds the meanings to their standards and `user_alone` states the modes. -/
@@ -133,6 +137,9 @@ structure Env.Policy where
   /-- Where a resume runs, of HOME's value, the saved directory and whether that is still a
   directory. -/
   resumeDir : Option String → String → Bool → Option String
+  /-- Whether linger writes escape sequences where it writes, of whether that is a terminal and of
+  TERM's value. -/
+  escapes : Bool → Option String → Bool
   /-- Whether linger colors what it writes, of whether it writes to a terminal and of NO_COLOR's
   and TERM's values. -/
   withColor : Bool → Option String → Option String → Bool

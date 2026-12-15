@@ -575,15 +575,17 @@ does, uses these and never the user's. -/
 def Env.fallbackEnv (e : Env) : Array (String × String) :=
   #[("XDG_RUNTIME_DIR", s!"{e.dir}/xdg-run"), ("XDG_STATE_HOME", s!"{e.dir}/xdg-state")]
 
-/-- `extraEnv` for `spawnPty`: the state dir plus a predictable shell, the suite's own
-tmux-resurrect source (`sourceEnv`) and fallback directories (`fallbackEnv`). -/
+/-- `extraEnv` for `spawnPty`: the state dir plus a predictable shell and terminal, the suite's
+own tmux-resurrect source (`sourceEnv`) and fallback directories (`fallbackEnv`). The terminal is
+`xterm-256color` whatever TERM the verifier runs under, since a chooser and an attach refuse a
+`dumb` one; a check of TERM itself sets it, or removes it, after these. -/
 def Env.ptyEnv (e : Env) : Array String :=
-  #[s!"LINGER_DIR={e.dir}", "SHELL=/bin/sh"] ++
+  #[s!"LINGER_DIR={e.dir}", "SHELL=/bin/sh", "TERM=xterm-256color"] ++
     (e.sourceEnv ++ e.fallbackEnv).map fun (k, v) => s!"{k}={v}"
 
 /-- …and the same for `IO.Process.output`, which wants pairs. -/
 def Env.procEnv (e : Env) : Array (String × Option String) :=
-  #[("LINGER_DIR", some e.dir), ("SHELL", some "/bin/sh")] ++
+  #[("LINGER_DIR", some e.dir), ("SHELL", some "/bin/sh"), ("TERM", some "xterm-256color")] ++
     (e.sourceEnv ++ e.fallbackEnv).map fun (k, v) => (k, some v)
 
 /-- A live pty client: the child's pid and our end of its terminal. -/

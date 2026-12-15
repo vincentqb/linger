@@ -350,8 +350,8 @@ it. -/
 @[expose]
 def resetFrames (Sel : Machine) : Machine :=
   { Sel with
-    frame := fun s snapshot statusOf loaded withColor savedTmux remoteAge cols rows =>
-      [0x1B, 0x63] ++ Sel.frame s snapshot statusOf loaded withColor savedTmux remoteAge cols rows }
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      [0x1B, 0x63] ++ Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
 
 /-- A wrong chooser: `Sel`, but each update first resets the terminal (`ESC c`), then paints what
 `Sel` paints. The headline that an update to clean rows is clean is shown to reject it. -/
@@ -405,8 +405,8 @@ to reject it. -/
 @[expose]
 def erasesRows (Sel : Machine) : Machine :=
   { Sel with
-    frameRows := fun s snapshot statusOf loaded withColor savedTmux remoteAge cols rows =>
-      (Sel.frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows).map
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
         ([0x1B, 0x5B, 0x32, 0x4B] ++ ·) }
 
 /-- A wrong chooser: `Sel`, but it paints nothing, neither a frame nor any of its rows, so that it
@@ -443,20 +443,34 @@ state says is shown to reject it. -/
 def alwaysColors (Sel : Machine) : Machine :=
   { Sel with
     frame := fun s snapshot statusOf loaded _ savedTmux remoteAge cols rows =>
-      Sel.frame s snapshot statusOf loaded true savedTmux remoteAge cols rows
+      Sel.frame s snapshot statusOf loaded .colors savedTmux remoteAge cols rows
     frameRows := fun s snapshot statusOf loaded _ savedTmux remoteAge cols rows =>
-      Sel.frameRows s snapshot statusOf loaded true savedTmux remoteAge cols rows }
+      Sel.frameRows s snapshot statusOf loaded .colors savedTmux remoteAge cols rows }
 
 /-- A wrong chooser: `Sel`, but no frame and none of its rows is painted in color, whatever the
-caller says. The headline that each frame shows what the chooser's state says is shown to reject
-it. -/
+caller says, each badge's style painted without its colours as though NO_COLOR always asked for
+none. The headline that each frame shows what the chooser's state says is shown to reject it. -/
 @[expose]
 def neverColors (Sel : Machine) : Machine :=
   { Sel with
     frame := fun s snapshot statusOf loaded _ savedTmux remoteAge cols rows =>
-      Sel.frame s snapshot statusOf loaded false savedTmux remoteAge cols rows
+      Sel.frame s snapshot statusOf loaded .attributes savedTmux remoteAge cols rows
     frameRows := fun s snapshot statusOf loaded _ savedTmux remoteAge cols rows =>
-      Sel.frameRows s snapshot statusOf loaded false savedTmux remoteAge cols rows }
+      Sel.frameRows s snapshot statusOf loaded .attributes savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but where NO_COLOR asks for no colour each frame and its rows paint
+their badges in no style, as though the terminal took no escape sequences, so that the idle state's
+faint goes with the colours. The headline that each frame shows what the chooser's state says is
+shown to reject it. -/
+@[expose]
+def faintless (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Sel.frame s snapshot statusOf loaded (if paint = .attributes then .plain else paint) savedTmux
+        remoteAge cols rows
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Sel.frameRows s snapshot statusOf loaded (if paint = .attributes then .plain else paint)
+        savedTmux remoteAge cols rows }
 
 /-- A wrong chooser: `Sel`, but each frame and its rows write a reset where they reset to reverse
 video (`Picker.unreverse`), so that the row under the cursor shows as the others do. The headline
@@ -464,11 +478,10 @@ that each frame shows what the chooser's state says is shown to reject it. -/
 @[expose]
 def unreversed (Sel : Machine) : Machine :=
   { Sel with
-    frame := fun s snapshot statusOf loaded withColor savedTmux remoteAge cols rows =>
-      Picker.unreverse
-        (Sel.frame s snapshot statusOf loaded withColor savedTmux remoteAge cols rows)
-    frameRows := fun s snapshot statusOf loaded withColor savedTmux remoteAge cols rows =>
-      (Sel.frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows).map
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Picker.unreverse (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows)
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
         Picker.unreverse }
 
 end Machine

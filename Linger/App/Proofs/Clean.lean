@@ -103,16 +103,16 @@ theorem infoText_plain (s : Session.State) :
 the place of `rowText_clean`, `records_clean` and `infoText_text`: over every state of the chooser
 and of the session, where it now speaks of every state a chooser holds and a daemon runs. -/
 theorem writes_clean :
-    (∀ withColor width rows, Display.Clean (Display.Listing.terminalListing withColor width rows)) ∧
-      (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
+    (∀ paint width rows, Display.Clean (Display.Listing.terminalListing paint width rows)) ∧
+      (∀ state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
         Display.Clean
-          (Selector.Picker.frame state snapshot statusOf loaded withColor savedTmux remoteAge cols
+          (Selector.Picker.frame state snapshot statusOf loaded paint savedTmux remoteAge cols
             rows)) ∧
-      (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
+      (∀ state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
         ∀
           row ∈
-            Selector.Picker.frameRows state snapshot statusOf loaded withColor savedTmux remoteAge
-              cols rows,
+            Selector.Picker.frameRows state snapshot statusOf loaded paint savedTmux remoteAge cols
+              rows,
           Display.Clean row) ∧
       (∀ before after : List (List UInt8),
         (∀ row ∈ after, Display.Clean row) → Display.Clean (Selector.Picker.update before after)) ∧
@@ -152,9 +152,9 @@ theorem writes_clean_holds :
     ⟨Display.Listing.rowText_printable, listing, fun rows record key field listed held c member =>
       (Display.Listing.records_clean rows record key field listed held c member).1, notifications,
       fun _ _ s _ => infoText_plain s,
-      fun _ _ s _ snapshot statusOf loaded withColor savedTmux remoteAge cols rowCount =>
-      ⟨frames s snapshot statusOf loaded withColor savedTmux remoteAge cols rowCount,
-        rows s snapshot statusOf loaded withColor savedTmux remoteAge cols rowCount⟩,
+      fun _ _ s _ snapshot statusOf loaded paint savedTmux remoteAge cols rowCount =>
+      ⟨frames s snapshot statusOf loaded paint savedTmux remoteAge cols rowCount,
+        rows s snapshot statusOf loaded paint savedTmux remoteAge cols rowCount⟩,
       update, enterAnsi, exitAnsi, titles, titleUpdates, screens, histories, leave⟩
 
 end Linger.App

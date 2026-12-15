@@ -4677,6 +4677,14 @@ theorem signals_standard_rejects_presence :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.colorByPresence Os.env) := by sorry
 
 @[kills signals_standard]
+theorem signals_standard_rejects_always_escapes :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.alwaysEscapes Os.env) := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_unset_dumb :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.unsetDumb Os.env) := by sorry
+
+@[kills signals_standard]
 theorem signals_standard_rejects_fixed :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.fixedShell Os.env) := by sorry
 
@@ -5112,6 +5120,12 @@ theorem chooser_shows_rejects_never_colors :
   sorry
 
 @[kills chooser_shows]
+theorem chooser_shows_rejects_faintless :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
+        Display.listing := by
+  sorry
+
+@[kills chooser_shows]
 theorem chooser_shows_rejects_unreversed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
         Display.status Display.listing := by
@@ -5315,6 +5329,13 @@ theorem listing_exact_rejects_silent_in_color :
 @[kills listing_exact]
 theorem listing_exact_rejects_plain_in_color :
     ¬App.ListingExact (Display.Listings.plainInColor Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_faintless :
+    ¬App.ListingExact (Display.Listings.faintless Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   sorry

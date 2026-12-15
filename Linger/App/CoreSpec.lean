@@ -1472,7 +1472,8 @@ def startStatus : Session.Spawn.Failure → UInt8
 /-- Every exit status and every environment variable linger reads means what its standard says:
 each answer's code on the command line `C` (`Os.Answer.standard`), the status of a program that
 could not start in the session's process `P` (`startStatus`), and in the environment policy `E`,
-NO_COLOR and TERM (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY
+TERM, for whether linger writes escape sequences (`Os.Env.escapesOf`), NO_COLOR and TERM, for
+whether it colors (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY
 (`Os.Env.detachPolicy`), and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a
 resume runs (`Os.Env.resumeOf`); a status read back on `C`, when it is all linger has, gives
 linger's own answer whose standard status it is, and otherwise the program's
@@ -1489,6 +1490,7 @@ def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
     P.failureStatus = startStatus ∧
     E.withColor = Os.Env.colorOf ∧
+    E.escapes = Os.Env.escapesOf ∧
     E.shellOf = Os.Env.shellPolicy ∧
     E.detachEnabled = Os.Env.detachPolicy ∧
     E.remotesFile = Os.Env.remotesOf ∧
@@ -1523,7 +1525,7 @@ def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
     (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
     (leaveAnsi : List UInt8) : Prop :=
   (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Printable c) ∧
-    (∀ withColor width rows, Display.Clean (L.terminalListing withColor width rows)) ∧
+    (∀ paint width rows, Display.Clean (L.terminalListing paint width rows)) ∧
     (∀ rows record (key : String) (field : Display.Listing.Field),
       record ∈ J.records rows →
         record[key]? = some field → ∀ c ∈ key.toList ++ field.render.toList, Display.Printable c) ∧
@@ -1535,12 +1537,9 @@ def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
             ∀ c ∈ cs, c = '\t' ∨ c = '\n' ∨ Display.Printable c) ∧
     Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun s =>
-        ∀ snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-          Display.Clean
-              (Sel.frame s snapshot statusOf loaded withColor savedTmux remoteAge cols rows) ∧
-            ∀
-              row ∈
-                Sel.frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
+        ∀ snapshot statusOf loaded paint savedTmux remoteAge cols rows,
+          Display.Clean (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows) ∧
+            ∀ row ∈ Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows,
               Display.Clean row) ∧
     (∀ before after, (∀ row ∈ after, Display.Clean row) → Display.Clean (Sel.update before after)) ∧
     Display.Clean Sel.enterAnsi ∧
@@ -1683,23 +1682,25 @@ socket, so that a later listing that keeps that end does not show the pane; each
 is the status of some observation; a row's status is the one its statuses give it, by where it came
 from (`Display.Statuses.ofRow`); a terminal listing prints each row's text in the view's layout
 (`Display.Listing.Layout.of`), within the terminal's width when it is known, on a line of its own,
-or `no sessions` when there is no row (`Display.Listing.printed`), and, when it colors, those bytes
-with styles among them (`Display.unstyled`); a row's program is the one the specification gives
-(`Display.Listing.program`), its foreground program, unless the caption holds that program's
-command; a row's text within a width is its text, its four columns before its name and the name
-whole, and then what follows them cut to the room the width leaves (`Display.Listing.clip`); the
-columns after a row's name are its cells, each cut to its column's width and padded to it
-(`Display.Listing.padTo`), between two blanks, each character as a listing shows it, and nothing for
-a column of width zero; a row's cells are, each of its own fields (`Display.Listing.only`), its
-caption cell, of its caption (`Display.Listing.captionCell`), its program, its directory cell, of
-its caption (`Display.Listing.dirCell`), its age cell (`Display.Listing.ageCell`) and its watchers
-cell (`Display.Listing.watchCell`), each state and attention as its statuses read it; its name
-column is its name, padded to the column's width, each character as a listing shows it; a row's
-text without a width is its columns, the four before its name and the name as they are, then what
-follows them without its trailing blanks; and a terminal listing in color is the plain one with
-each row's attention mark in its attention's style and its state icon in its state's
-(`Display.Listing.badges`), each between the sequence that selects the style and the one that
-resets every attribute, and no other character styled (`Display.Listing.styled`). -/
+or `no sessions` when there is no row (`Display.Listing.printed`), when it is plain, and, in any
+paint, those bytes with styles among them (`Display.unstyled`); a row's program is the one the
+specification gives (`Display.Listing.program`), its foreground program, unless the caption holds
+that program's command; a row's text within a width is its text, its four columns before its name
+and the name whole, and then what follows them cut to the room the width leaves
+(`Display.Listing.clip`); the columns after a row's name are its cells, each cut to its column's
+width and padded to it (`Display.Listing.padTo`), between two blanks, each character as a listing
+shows it, and nothing for a column of width zero; a row's cells are, each of its own fields
+(`Display.Listing.only`), its caption cell, of its caption (`Display.Listing.captionCell`), its
+program, its directory cell, of its caption (`Display.Listing.dirCell`), its age cell
+(`Display.Listing.ageCell`) and its watchers cell (`Display.Listing.watchCell`), each state and
+attention as its statuses read it; its name column is its name, padded to the column's width, each
+character as a listing shows it; a row's text without a width is its columns, the four before its
+name and the name as they are, then what follows them without its trailing blanks; and a terminal
+listing in a paint is the plain one with each row's attention mark in its attention's style and
+its state icon in its state's (`Display.Listing.badges`), each as the paint keeps it
+(`Display.Listing.Paint.keep`), none when it is plain, without its colours when NO_COLOR asks for
+none and whole when it colors, each kept style between the sequence that selects it and the one
+that resets every attribute, and no other character styled (`Display.Listing.styled`). -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
     (charWidth : Char → Nat) (J : Serve.Json) (encodeLines : Array Serve.Record → String)
@@ -1764,10 +1765,12 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
           [S.icon (S.ofName ((info.lookup "status").getD "")), ' ']]) ∧
     (∀ row, L.rowStatus row = S.ofRow row) ∧
     (∀ width rows,
-      L.terminalListing false width rows =
+      L.terminalListing .plain width rows =
           Display.Listing.printed
             (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows ∧
-        Display.unstyled (L.terminalListing true width rows) = L.terminalListing false width rows) ∧
+        ∀ paint,
+          Display.unstyled (L.terminalListing paint width rows) =
+            L.terminalListing .plain width rows) ∧
     (∀ info : List (String × String), L.program info = Display.Listing.program info) ∧
     (∀ w layout (info : List (String × String)),
       L.rowText (some w) layout info =
@@ -1810,9 +1813,10 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
           (((L.columns layout info).flatten.drop
                   (4 + ((info.lookup "name").getD "").length)).reverse.dropWhile
               (· == ' ')).reverse) ∧
-    ∀ width rows,
-      L.terminalListing true width rows =
-        Display.Listing.styled (Display.Listing.badges S.ofAttentionName S.ofName)
+    ∀ paint width rows,
+      L.terminalListing paint width rows =
+        Display.Listing.styled
+          (fun row => (Display.Listing.badges S.ofAttentionName S.ofName row).map paint.keep)
           (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows
 
 /-! ## Views that change only when their meaning does -/
@@ -1893,8 +1897,9 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun sa =>
         Selector.Picker.Reached Sel.step Sel.enter Sel.relist fun sb =>
-          ∀ (na nb : Selector.Picker.Snapshot) (fa fb : String → Display.Status.Status)
-            (la ca ta lb cb tb : Bool) (aa ab : Option Nat) (v : T),
+          ∀ (na nb : Selector.Picker.Snapshot) (fa fb : String → Display.Status.Status) (la : Bool)
+            (ca : Display.Listing.Paint) (ta lb : Bool) (cb : Display.Listing.Paint) (tb : Bool)
+            (aa ab : Option Nat) (v : T),
             ready v →
               (∀ y < rowCount v,
                   getRow

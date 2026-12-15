@@ -20,14 +20,18 @@ public section
 
 namespace Linger.Os.Env
 
-/-- linger colors what it writes, by the standard, exactly when it writes to a terminal, NO_COLOR
-is unset or empty and TERM names a terminal other than `dumb`. -/
+/-- linger writes escape sequences, by the standard, exactly where it writes to a terminal and
+TERM does not name `dumb`, an unset or empty TERM included. -/
+theorem escapesOf_iff (terminal : Bool) (term : Option String) :
+    escapesOf terminal term = true ↔ terminal = true ∧ term ≠ some "dumb" := by
+  cases term <;> simp [escapesOf]
+
+/-- linger colors what it writes, by the standard, exactly when it writes to a terminal, TERM does
+not name `dumb`, an unset or empty TERM included, and NO_COLOR is unset or empty. -/
 theorem colorOf_iff (terminal : Bool) (noColor term : Option String) :
     colorOf terminal noColor term = true ↔
-      terminal = true ∧
-        (noColor = none ∨ noColor = some "") ∧
-        ∃ name, term = some name ∧ name ≠ "" ∧ name ≠ "dumb" := by
-  cases noColor <;> cases term <;> simp [colorOf, and_assoc]
+      terminal = true ∧ term ≠ some "dumb" ∧ (noColor = none ∨ noColor = some "") := by
+  cases noColor <;> cases term <;> simp [colorOf, escapesOf, and_assoc]
 
 end Linger.Os.Env
 
@@ -72,7 +76,7 @@ theorem Standard.env_defaults (h : Standard C P E) (home flag : Option String)
       E.resumeDir home saved true = some saved ∧
       E.resumeDir (some dir) saved false = some dir ∧
       E.resumeDir none saved false = none ∧ E.resumeDir (some "") saved false = none := by
-  obtain ⟨-, -, -, shellOf, detachEnabled, remotesFile, resumeDir, -⟩ := h
+  obtain ⟨-, -, -, -, shellOf, detachEnabled, remotesFile, resumeDir, -⟩ := h
   rw [shellOf, detachEnabled, remotesFile, resumeDir]
   refine ⟨⟨?_, rfl, ?_⟩, ?_, ⟨?_, ?_⟩, rfl, ?_, rfl, ?_⟩
   · simp [Os.Env.shellPolicy, Option.filter, named]
@@ -84,24 +88,30 @@ theorem Standard.env_defaults (h : Standard C P E) (home flag : Option String)
   · simp [Os.Env.resumeOf, Option.filter]
 
 /-- **`withColor_iff`, which `signals_standard` replaced**: of any parts that meet the standard,
-linger colors its output exactly when it goes to a terminal, NO_COLOR is unset or empty and TERM
-names a terminal other than `dumb`. -/
+linger colors its output exactly when it goes to a terminal, TERM does not name `dumb`, an unset
+or empty TERM included, and NO_COLOR is unset or empty. -/
 theorem Standard.withColor_iff (h : Standard C P E) (terminal : Bool)
     (noColor term : Option String) :
     E.withColor terminal noColor term = true ↔
-      terminal = true ∧
-        (noColor = none ∨ noColor = some "") ∧
-        ∃ name, term = some name ∧ name ≠ "" ∧ name ≠ "dumb" := by
+      terminal = true ∧ term ≠ some "dumb" ∧ (noColor = none ∨ noColor = some "") := by
   obtain ⟨-, -, withColor, -⟩ := h
   rw [withColor]
   exact Os.Env.colorOf_iff terminal noColor term
+
+/-- Of any parts that meet the standard, linger writes escape sequences exactly where it writes to
+a terminal and TERM does not name `dumb`, an unset or empty TERM included. -/
+theorem Standard.escapes_iff (h : Standard C P E) (terminal : Bool) (term : Option String) :
+    E.escapes terminal term = true ↔ terminal = true ∧ term ≠ some "dumb" := by
+  obtain ⟨-, -, -, escapes, -⟩ := h
+  rw [escapes]
+  exact Os.Env.escapesOf_iff terminal term
 
 /-- **A status read back gives an answer with that status**: of any parts that meet the standard,
 the answer a status read back gives exits with that status, as `Os.Answer.code_ofCode` states of
 linger's own. -/
 theorem Standard.code_ofCode (h : Standard C P E) (status : UInt32) :
     C.code (C.ofCode status) = status := by
-  obtain ⟨codes, -, -, -, -, -, -, ofCode, -⟩ := h
+  obtain ⟨codes, -, -, -, -, -, -, -, ofCode, -⟩ := h
   rw [codes, ofCode]
   exact Os.Answer.standard_ofCode status
 
@@ -109,14 +119,14 @@ theorem Standard.code_ofCode (h : Standard C P E) (status : UInt32) :
 poll round as the spec does (`Session.stopOf`): SIGHUP, SIGINT, SIGQUIT and SIGTERM stop it, a
 child's end does not, and the first stop signal the round heard is the one that stops it, before
 the program's end when it came first. -/
-theorem Standard.stopOf_eq (h : Standard C P E) : P.stopOf = Session.stopOf := h.2.2.2.2.2.2.2.2.1
+theorem Standard.stopOf_eq (h : Standard C P E) : P.stopOf = Session.stopOf := h.2.2.2.2.2.2.2.2.2.1
 
 /-- Of any parts that meet the standard, a daemon ends a poll round as the spec does
 (`Session.endOfRound`): when the round ends the session, it reads each open connection once more
 for the fences the session answers before it ends, and it gives the session the stop signal ahead
 of the program's end when it came first and behind it otherwise. -/
 theorem Standard.endOfRound_eq (h : Standard C P E) : P.endOfRound = Session.endOfRound :=
-  h.2.2.2.2.2.2.2.2.2
+  h.2.2.2.2.2.2.2.2.2.2
 
 /-- **A stop signal that came first ends the session ahead of the program's end**: of any parts
 that meet the standard, a round whose signal pipe carried a stop signal first reads each open
@@ -153,7 +163,7 @@ namespace Linger.App.Signals
 
 /-- linger's exit statuses and environment policy are the standard's. -/
 theorem standard_holds : Standard cli Session.process Os.env := by
-  refine ⟨?_, ?_, ?_, ?_, rfl, ?_, ?_, rfl, rfl, rfl⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, rfl, rfl, rfl⟩
   · rw [cli_code]
     funext answer
     cases answer <;> rfl
@@ -162,6 +172,9 @@ theorem standard_holds : Standard cli Session.process Os.env := by
   · funext terminal noColor term
     change Os.Env.withColor terminal noColor term = Os.Env.colorOf terminal noColor term
     rw [Bool.eq_iff_iff, Os.Env.withColor_iff, Os.Env.colorOf_iff]
+  · funext terminal term
+    change Os.Env.escapes terminal term = Os.Env.escapesOf terminal term
+    rw [Bool.eq_iff_iff, Os.Env.escapes_iff, Os.Env.escapesOf_iff]
   · funext shell
     cases shell with
     | none => rfl

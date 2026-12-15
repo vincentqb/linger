@@ -250,27 +250,30 @@ in decimal separated by `;`. -/
 def sgr (params : List Nat) : List UInt8 :=
   Terminal.Render.csiB ++ ((params.map Terminal.Render.digits).intersperse [0x3B]).flatten ++ [0x6D]
 
-/-- Render already-separated row pieces. Styling surrounds only the badge and
-resets immediately, so names and details retain the default foreground. -/
-private def renderPieces (withColor : Bool) (pieces : List RowPiece) : List UInt8 :=
+/-- Render already-separated row pieces, each piece's style as `paint` keeps it
+(`Paint.keep`). Styling surrounds only the badge and resets immediately, so names and details
+retain the default foreground. -/
+private def renderPieces (paint : Paint) (pieces : List RowPiece) : List UInt8 :=
   pieces.flatMap fun piece =>
     let text := utf8s piece.text
-    match piece.style with
-    | some style => if withColor then sgr style ++ text ++ sgr [0] else text
+    match paint.keep piece.style with
+    | some style => sgr style ++ text ++ sgr [0]
     | none => text
 
 /-- The whole human-readable listing, one LF-terminated row per session (or the
 empty-state line), with the same row pieces as the picker, each within `width` display columns
-when it is given. The columns are the set's (`layoutOf`), so each field starts at one column in
-every row; the columns' caps apply only within a width, so a listing written elsewhere than a
-terminal, or a saved catalog's, which `tmux ls` writes, cuts no value. Callers choose whether color is enabled with `Linger.Os.Env.withColor`. -/
-def terminalListing (withColor : Bool) (width : Option Nat) (rows : List (List (String × String))) :
+when it is given, its badges' styles as `paint` keeps them. The columns are the set's
+(`layoutOf`), so each field starts at one column in every row; the columns' caps apply only within
+a width, so a listing written elsewhere than a terminal, or a saved catalog's, which `tmux ls`
+writes, cuts no value. Callers choose the paint with `Paint.of`, of `Linger.Os.Env.escapes` and
+`Linger.Os.Env.withColor`. -/
+def terminalListing (paint : Paint) (width : Option Nat) (rows : List (List (String × String))) :
     List UInt8 :=
   if rows.isEmpty then utf8s "no sessions".toList ++ [0x0A]
   else
     rows.flatMap fun r =>
-      (if withColor then renderPieces true (rowPiecesIn width (layoutOf rows width.isSome) r)
-        else utf8s (rowText width (layoutOf rows width.isSome) r)) ++
+      (if paint = .plain then utf8s (rowText width (layoutOf rows width.isSome) r)
+        else renderPieces paint (rowPiecesIn width (layoutOf rows width.isSome) r)) ++
         [0x0A]
 
 /-! ## Records -/

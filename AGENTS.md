@@ -256,10 +256,10 @@ size: Lean erases proofs regardless of file placement.
   keystroke repaints only the rows it changed, a refresh does not reorder the chooser, printing or
   going quiet does not move a row, a steady redraw keeps one status, and an alert fires once per
   change into asking.
-- Read SHELL, HOME for remote hosts and for a resume, and LINGER_NO_DETACH_KEY once, and
-  NO_COLOR and TERM once for each of `ls` and the chooser, into the pure policies of
-  `Linger/Os/CoreCode/Env.lean`, which `scripts/gates.sh` ties to each read, and run every
-  variable the program reads unset and empty in a suite.
+- Read SHELL, HOME for remote hosts and for a resume, and LINGER_NO_DETACH_KEY once,
+  NO_COLOR and TERM once for each of `ls` and the chooser, and TERM once for an attach, into the
+  pure policies of `Linger/Os/CoreCode/Env.lean`, which `scripts/gates.sh` ties to each read, and
+  run every variable the program reads unset and empty in a suite.
 - Raw OS access belongs in the `os` package: `packages/os/Os/` and `packages/os/c/shim.c`.
   Every `@[extern]` declaration stays private in `packages/os/Os/WorldSpec.lean`, which declares
   nothing else but the world claims the waits, the exec, the names, the ending and the report of

@@ -688,19 +688,22 @@ theorem columns_aligned (layout : Layout) (info : List (String × String)) :
       simp only [look] at hname ⊢
       omega
 
-/-- Removing style produces exactly the bytes of the same plain row pieces. -/
+/-- No paint keeps a style that is not there. -/
+theorem Paint.keep_none (p : Paint) : p.keep none = none := by cases p <;> rfl
+
+/-- Painted plain, row pieces are exactly the bytes of their text. -/
 theorem renderPieces_plain (pieces : List RowPiece) :
-    Linger.Display.Listing.renderPieces false pieces =
+    Linger.Display.Listing.renderPieces .plain pieces =
       Terminal.Render.utf8s (pieces.flatMap (·.text)) := by
   induction pieces with
   | nil => rfl
   | cons piece pieces ih =>
-    cases hs : piece.style <;> simp_all [renderPieces, Terminal.Render.utf8s, List.flatMap_append]
+    simp_all [renderPieces, Paint.keep, Terminal.Render.utf8s, List.flatMap_append]
 
-/-- Uncoloured terminal output is exactly the plain rows: one row per session over the shared
-name column, within the width when one is given, each LF-terminated, or the empty-state line. -/
+/-- Plain terminal output is exactly the plain rows: one row per session over the shared name
+column, within the width when one is given, each LF-terminated, or the empty-state line. -/
 theorem terminalListing_plain (width : Option Nat) (rows : List (List (String × String))) :
-    Linger.Display.Listing.terminalListing false width rows =
+    Linger.Display.Listing.terminalListing .plain width rows =
       if rows.isEmpty then Terminal.Render.utf8s "no sessions".toList ++ [0x0A]
       else
         rows.flatMap
@@ -708,11 +711,11 @@ theorem terminalListing_plain (width : Option Nat) (rows : List (List (String ×
             Terminal.Render.utf8s (rowText width (layoutOf rows width.isSome) r) ++ [0x0A]) := by
   simp [terminalListing]
 
-/-- **Every byte of the whole uncoloured listing is printable content or a row-terminating
+/-- **Every byte of the whole plain listing is printable content or a row-terminating
 newline** — the only bytes are what the rows render and the `0x0A` separators. -/
 theorem terminalListing_plain_printable (width : Option Nat)
     (rows : List (List (String × String))) :
-    ∀ b ∈ terminalListing false width rows, (0x20 ≤ b ∧ b ≠ 0x7F) ∨ b = 0x0A := by
+    ∀ b ∈ terminalListing .plain width rows, (0x20 ≤ b ∧ b ≠ 0x7F) ∨ b = 0x0A := by
   intro b hb
   rw [terminalListing_plain] at hb
   by_cases hz : rows.isEmpty

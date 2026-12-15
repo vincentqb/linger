@@ -6,14 +6,15 @@ public section
 
 /-! # Linger.Os.Env — what an environment value means
 
-The runtime reads SHELL, LINGER_NO_DETACH_KEY, the chooser's LINGER_SESSION, the remotes
-file's HOME and a resume's HOME once each, and NO_COLOR and TERM once for each listing that may
-color, those of `ls` and the chooser's, and passes the result here, so what an unset or empty value means
-is a pure decision with a theorem (`Linger/Os/Proofs/Env.lean`). The suites run the program with
-both. The modes linger gives the directories it keeps sessions in and the files it writes there
-are fixed here too, since no value of the environment changes them, the umask included
-(`user_alone`). Each of these is a field of one policy, `Linger.Os.env`, which `signals_standard`
-and `user_alone` state, and the runtime reads it through the names below, each its field.
+The runtime reads SHELL, LINGER_NO_DETACH_KEY, the chooser's LINGER_SESSION, the remotes file's
+HOME and a resume's HOME once each, NO_COLOR and TERM once for each listing that may color, those
+of `ls` and the chooser's, and TERM once for an attach on this process's terminal, and passes the
+result here, so what an unset or empty value means is a pure decision with a theorem
+(`Linger/Os/Proofs/Env.lean`). The suites run the program with both. The modes linger gives the
+directories it keeps sessions in and the files it writes there are fixed here too, since no value
+of the environment changes them, the umask included (`user_alone`). Each of these is a field of
+one policy, `Linger.Os.env`, which `signals_standard` and `user_alone` state, and the runtime reads
+it through the names below, each its field.
 -/
 
 namespace Linger.Os
@@ -35,8 +36,8 @@ def env : Env.Policy where
       match home with
       | some dir => if dir.isEmpty then none else some dir
       | none => none
-  withColor terminal noColor term :=
-    terminal && (noColor.getD "").isEmpty && !["", "dumb"].contains (term.getD "")
+  escapes terminal term := terminal && term.getD "" != "dumb"
+  withColor terminal noColor term := terminal && term.getD "" != "dumb" && (noColor.getD "").isEmpty
   dirMode := 0o700
   fileMode := 0o600
 
@@ -61,10 +62,14 @@ An unset or empty HOME names none, so the resume refuses rather than run anywher
 (`env`'s `resumeDir`). -/
 def resumeDir : Option String → String → Bool → Option String := env.resumeDir
 
-/-- Whether linger colors what it writes: exactly when it goes to a terminal, NO_COLOR is unset
-or empty, since a NO_COLOR of any other value turns color off (no-color.org), and TERM names a
-terminal other than `dumb`, which takes no escape sequences. An unset or empty TERM names no
-terminal (`env`'s `withColor`). -/
+/-- Whether linger writes escape sequences where it writes: exactly when it writes to a terminal
+and TERM does not name `dumb`, which takes none; an unset or empty TERM says nothing of the
+terminal, so linger writes them as to any terminal (`env`'s `escapes`). -/
+def escapes : Bool → Option String → Bool := env.escapes
+
+/-- Whether linger colors what it writes: exactly when it writes escape sequences there
+(`escapes`) and NO_COLOR is unset or empty, since a NO_COLOR of any other value turns color off
+(no-color.org) (`env`'s `withColor`). -/
 def withColor : Bool → Option String → Option String → Bool := env.withColor
 
 /-- The session linger runs inside: `LINGER_SESSION`, which a session's start sets to its ID,

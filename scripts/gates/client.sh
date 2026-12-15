@@ -107,20 +107,43 @@ done
 [ "$(code_count 'getEnv "SHELL"' 'Linger/*' 'packages/*')" -eq 0 ] \
   && [ "$(code_count 'lookup "SHELL"' 'Linger/*' 'packages/*')" -eq 1 ] \
   || fail "SHELL is read more than once, or from a daemon's own environment; read the command's once, into its Env policy"
-# Linger colors its own listings exactly where Env.withColor allows it (withColor_iff): `ls` and
-# the chooser each read whether standard output is a terminal, NO_COLOR and TERM once, into it. A NO_COLOR of any nonempty value turns color off, as no-color.org says, and an
-# unset, empty or `dumb` TERM names no terminal that takes escape sequences.
-# Linger.App.Suites.Manager runs each with NO_COLOR unset, empty and set and with TERM unset,
-# empty and `dumb`, and `ls` redirected, listing a saved session and a saved tmux pane.
-color_read='let withColor := Linger[.]Os[.]Env[.]withColor [(]← [(]← IO[.]getStdout[)][.]isTty[)] [(]← IO[.]getEnv "NO_COLOR"[)] [(]← IO[.]getEnv "TERM"[)]'
-for code in "$cli_code" "$picker_code"; do
-  flat_has "$code" "$color_read" \
-    || fail "ls or the chooser colors its output outside Env.withColor: $color_read"
+# Linger paints its own listings exactly as Paint.of says of Env.escapes and Env.withColor
+# (escapes_iff, withColor_iff): `ls` and the chooser each read whether standard output is a
+# terminal, TERM and NO_COLOR once, into them, and an attach on this process's terminal reads TERM
+# once, beside its terminal check, into Env.escapes. A TERM of `dumb` names a terminal that takes
+# no escape sequences, so `ls` writes none and the chooser and an attach, which draw with them,
+# refuse it; an unset or empty TERM says nothing of the terminal, so each writes them. A NO_COLOR
+# of any nonempty value turns color off, as no-color.org says, and keeps the other attributes. The
+# chooser passes its frames the paint it read and names no paint of its own.
+# Linger.App.Suites.Manager runs `ls` and the chooser with NO_COLOR unset, empty and set and with
+# TERM unset, empty and `dumb`, `ls` also redirected and listing a saved session and a saved tmux
+# pane, and an attach with TERM unset, empty and `dumb`.
+paint_read='let paint := Linger[.]Display[.]Listing[.]Paint[.]of [(]Linger[.]Os[.]Env[.]escapes terminal term[)] [(]Linger[.]Os[.]Env[.]withColor terminal [(]← IO[.]getEnv "NO_COLOR"[)] term[)]'
+for tie in \
+  "let terminal ← [(]← IO[.]getStdout[)][.]isTty let term ← IO[.]getEnv \"TERM\" $paint_read" \
+  '[(]Linger[.]Display[.]listing[.]terminalListing paint width' \
+  'if interactive then unless Linger[.]Os[.]Env[.]escapes true [(]← IO[.]getEnv "TERM"[)] do throw [(]IO[.]userError attachNeedsEscapes[)]'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "ls or an attach reads TERM or NO_COLOR outside Paint.of, Env.escapes and Env.withColor: $tie"
 done
-for var in NO_COLOR TERM; do
-  [ "$(code_count "getEnv \"$var\"" 'Linger/*' 'packages/*')" -eq 2 ] \
-    || fail "$var is read other than once for each of ls and the chooser, into Env.withColor"
+for tie in \
+  'let terminal := [(]← stdinIsTty[)] && [(]← [(]← IO[.]getStdout[)][.]isTty[)] unless terminal do throw [(]IO[.]userError "the picker needs terminal input and output"[)] let term ← IO[.]getEnv "TERM" unless Linger[.]Os[.]Env[.]escapes terminal term do throw [(]IO[.]userError needsEscapes[)]' \
+  "$paint_read"; do
+  flat_has "$picker_code" "$tie" \
+    || fail "the chooser reads TERM or NO_COLOR outside Paint.of, Env.escapes and Env.withColor: $tie"
 done
+chooser_frames="$(printf '%s\n' "$picker_code" \
+  | grep -Eo 'impl[.]frame(Rows)? state snapshot [(]statuses[.]getD · default[)] loaded [^ ]+' || true)"
+[ "$(code_count 'Paint[.]of' 'Linger/Selector/WorldCode.lean')" -eq 1 ] \
+  && ! code_grep '(^|[^[:alnum:]_])(Paint)?[.](plain|attributes|colors)([^[:alnum:]_]|$)' \
+    'Linger/Selector/WorldCode.lean' \
+  && [ "$(printf '%s\n' "$chooser_frames" | grep -c ' loaded paint$')" -eq 3 ] \
+  && [ -z "$(printf '%s\n' "$chooser_frames" | grep -v ' loaded paint$')" ] \
+  || fail "the chooser paints a frame in a paint other than the one Paint.of gives of what it read"
+[ "$(code_count 'getEnv "TERM"' 'Linger/*' 'packages/*')" -eq 3 ] \
+  || fail "TERM is read other than once for each of ls, the chooser and an attach, into Env.escapes"
+[ "$(code_count 'getEnv "NO_COLOR"' 'Linger/*' 'packages/*')" -eq 2 ] \
+  || fail "NO_COLOR is read other than once for each of ls and the chooser, into Env.withColor"
 # Discovery keeps bounded ownership until completion. Remote signal handlers
 # are installed before spawning the transports' isolated groups, so cancelling the chooser
 # reaches those groups through its listing helper, and a signal that came before they stop, even

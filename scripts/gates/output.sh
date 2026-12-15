@@ -55,11 +55,14 @@ flat_has "$client_code" "$tie" \
 # The Lean API writes nothing to standard output or standard error (`Linger.App.Api`): what a
 # command says goes to its caller's `Env.say`, and what it shows is returned, which the command
 # line renders (`Linger.App.Shell`); and it reads no environment variable, so it finds its
-# sessions only where the caller's `Env.dirs` says. An attach asks only whether standard output
-# is a terminal. Linger.App.Suites.Api runs each operation but attach with both streams on pipes.
+# sessions only where the caller's `Env.dirs` says. An attach on this process's terminal asks only
+# whether its standard input and output are a terminal and whether TERM names one that takes escape
+# sequences (`Env.escapes`). Linger.App.Suites.Api runs each operation but attach with both streams
+# on pipes.
 api_streams="$(code_grep '(stdoutFd|stderrFd|IO[.]e?print|getStdout|getStderr|getEnv|IO[.]Process[.](spawn|output|run))' \
     Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
   | grep -v ':[[:space:]]*if interactive && [(]![(]← stdinIsTty[)] [|][|] ![(]← [(]← IO[.]getStdout[)][.]isTty[)][)] then$' \
+  | grep -v ':[[:space:]]*unless Linger[.]Os[.]Env[.]escapes true [(]← IO[.]getEnv "TERM"[)] do$' \
   || true)"
 [ -z "$api_streams" ] \
   || fail "the Lean API writes to a standard stream, runs a process of its own or reads the environment: $api_streams"

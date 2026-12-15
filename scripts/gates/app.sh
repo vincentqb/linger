@@ -24,19 +24,19 @@ done
 # Pure rendering and summary claims cannot see CLI/terminal IO. Pin the actual
 # consumers: `-r`, which takes no argument, lists the remotes file's hosts, which
 # `remoteConfig` validates in their order (client.sh), one shared row, palette-only badge styling,
-# and color only where Env.withColor allows it. A host that does not answer in time is one `?`
-# record, its `host` with the status no answer gives. Prompt sampling shares one reply deadline,
-# the client's `summaryMs`, which `patient` holds to the hang bound; a busy nonblocking connect
-# remains unknown and cannot authorize stale-socket removal. An attached client's sample shares
-# one window for its rows and its notices, and holds the attention of a live row whose daemon did
-# not answer within it as `Linger.Display.listing.held` says (`patient`).
+# and styles as Paint.of paints them, of Env.escapes and Env.withColor. A host that does not answer
+# in time is one `?` record, its `host` with the status no answer gives. Prompt sampling shares one
+# reply deadline, the client's `summaryMs`, which `patient` holds to the hang bound; a busy
+# nonblocking connect remains unknown and cannot authorize stale-socket removal. An attached
+# client's sample shares one window for its rows and its notices, and holds the attention of a live
+# row whose daemon did not answer within it as `Linger.Display.listing.held` says (`patient`).
 cli_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean)"
 for tie in \
   'if !remote then return some [[][]] match env[.]remote with [|] none => say env "no transport reaches a remote host: this caller runs none" return none [|] some remote => return some [(]← remote[.]config[)]' \
   'for [(][(]host, _[)], output[)] in remotes[.]zip remote[.]toList do match output with [|] none => rows := rows [+][+] [[][(]"host", host[)] :: Linger[.]Display[.]Listing[.]statusFields [(]Linger[.]Display[.]status[.]classify [{] known := false [}][)][]] [|] some [(][.]records records[)] => rows := rows [+][+] [(]Linger[.]App[.]Serve[.]remote[.]rows host records[)][.]map Linger[.]Display[.]Listing[.]Record[.]fields [|] some [.]refused => say env [(]remoteRefusal host[)]' \
   '[|] [[]"-r"[]], [[][]] => some [(][.]every false true[)] [|] [[]"-r", "--porcelain"[]], [[][]] => some [(][.]every true true[)]' \
   '[|] [.]every porcelain remote => do match ← resolveRemotes env remote with [|] some remotes => cmdList env porcelain remotes' \
-  'let withColor := Linger[.]Os[.]Env[.]withColor [(]← [(]← IO[.]getStdout[)][.]isTty[)] [(]← IO[.]getEnv "NO_COLOR"[)] [(]← IO[.]getEnv "TERM"[)] let named := rows[.]map fun info => [(]match info[.]lookup "name", info[.]lookup "host" with [|] none, some host => [(]"name", "@" [+][+] host[)] :: info [|] _, _ => info[)][.]filter fun kv => [(]Linger[.]App[.]cli[.]fields[.]map Linger[.]App[.]Fields[.]Field[.]key[)][.]contains kv[.]1 let ordered := Linger[.]Display[.]listing[.]sort Linger[.]Display[.]Listing[.]statusOf named let width ← humanWidth let home ← accountHome writeAll stdoutFd [(]ByteArray[.]mk [(]Linger[.]Display[.]listing[.]terminalListing withColor width [(]ordered[.]map [(]Linger[.]Display[.]Listing[.]atHome home[)][)][)][.]toArray[)]' \
+  'let paint := Linger[.]Display[.]Listing[.]Paint[.]of [(]Linger[.]Os[.]Env[.]escapes terminal term[)] [(]Linger[.]Os[.]Env[.]withColor terminal [(]← IO[.]getEnv "NO_COLOR"[)] term[)] let named := rows[.]map fun info => [(]match info[.]lookup "name", info[.]lookup "host" with [|] none, some host => [(]"name", "@" [+][+] host[)] :: info [|] _, _ => info[)][.]filter fun kv => [(]Linger[.]App[.]cli[.]fields[.]map Linger[.]App[.]Fields[.]Field[.]key[)][.]contains kv[.]1 let ordered := Linger[.]Display[.]listing[.]sort Linger[.]Display[.]Listing[.]statusOf named let width ← humanWidth let home ← accountHome writeAll stdoutFd [(]ByteArray[.]mk [(]Linger[.]Display[.]listing[.]terminalListing paint width [(]ordered[.]map [(]Linger[.]Display[.]Listing[.]atHome home[)][)][)][.]toArray[)]' \
   'def summaryText : IO String := do let rows ← localRows [(]some [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]summaryMs[)][)] [(]statusOnly := true[)] return Linger[.]Display[.]status[.]summary [(]rows[.]map fun info => [(]Linger[.]Display[.]Listing[.]statusOf info[)][.]attention[)]' \
   '[|] [.]summary => do return [{] found := [.]done, shown := [.]text [(]← summaryText[)] [}]' \
   'let stopAt := [(]← monotonicMs[)] [+] titleSampleMs let rows ← localRows [(]some stopAt[)] [(]statusOnly := true[)] let statuses := Linger[.]Display[.]listing[.]held Linger[.]Display[.]Listing[.]statusOf previous rows let starts := Linger[.]Display[.]Alert[.]starts rows let announced := Linger[.]Display[.]listing[.]announce since known starts own let told ← if announced[.]isEmpty then pure [[][]] else localRows [(]some stopAt[)] [(]only := some announced[)]' \

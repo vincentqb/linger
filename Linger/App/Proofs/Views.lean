@@ -141,8 +141,9 @@ theorem ViewsStable.picker_repaints_changes
     (reachedB :
       Selector.Picker.visit Sel.step Sel.enter Sel.relist (Selector.Picker.opening createB) opsB =
         .stay sb)
-    (na nb : Selector.Picker.Snapshot) (fa fb : String → Display.Status.Status)
-    (la ca ta lb cb tb : Bool) (aa ab : Option Nat) (v : T) (hv : ready v) :
+    (na nb : Selector.Picker.Snapshot) (fa fb : String → Display.Status.Status) (la : Bool)
+    (ca : Display.Listing.Paint) (ta lb : Bool) (cb : Display.Listing.Paint) (tb : Bool)
+    (aa ab : Option Nat) (v : T) (hv : ready v) :
     (∀ y < rowCount v,
         getRow
             (feed (feed v (Sel.frame sa na fa la ca ta aa (colCount v) (rowCount v)))

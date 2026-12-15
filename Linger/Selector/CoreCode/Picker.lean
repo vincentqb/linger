@@ -301,8 +301,9 @@ many rows it matches; the rows around the cursor; a line that sums up the matchi
 leaves out (`View.hidden`); and the keys. It never has more lines than the terminal
 (`frameLines_length`). -/
 def frameLines (state : State) (snapshot : Snapshot)
-    (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
-    (remoteAge : Option Nat) (rows : Nat) : List (List (String × List (List Nat))) :=
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (rows : Nat) : List (List (String × List (List Nat))) :=
   let height := max 1 rows
   let choices := items state.candidates state.query state.allowCreate state.descriptions
   let layout := snapshot.layout.getD (snapshot.laidOut)
@@ -363,8 +364,7 @@ def frameLines (state : State) (snapshot : Snapshot)
               (emphasizeCells (highlightedPresentation snapshot layout state.query item)).map
                 fun char =>
                 (String.singleton char.char,
-                  selection ++ (if withColor then char.style.toList else []) ++
-                    if char.matched then [[4]] else [])
+                  selection ++ (paint.keep char.style).toList ++ if char.matched then [[4]] else [])
         let left :=
           (choices.take start ++ choices.drop (start + shown)).filterMap fun item =>
             match item with
@@ -438,9 +438,10 @@ private def styledRow (cols : Nat) (line : List (String × List (List Nat))) : T
 /-- What a frame shows on a terminal `cols` wide and `rows` tall: the row of each line of
 `frameLines`, then blank rows, one row for each of the terminal's (at least one). -/
 private def picture (state : State) (snapshot : Snapshot)
-    (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
-    (remoteAge : Option Nat) (cols rows : Nat) : List Terminal.Vt.Row :=
-  let lines := frameLines state snapshot statusOf loaded withColor savedTmux remoteAge rows
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) : List Terminal.Vt.Row :=
+  let lines := frameLines state snapshot statusOf loaded paint savedTmux remoteAge rows
   (lines ++ List.replicate (max 1 rows - lines.length) []).map (styledRow cols)
 
 /-- Each row's paint, from the pen the row before it left in effect, as a full repaint
@@ -453,18 +454,20 @@ private def threadRows : List Terminal.Vt.Row → Terminal.Vt.Pen → List (List
 /-- Each row of a frame as its own paint: the pen reset, then every cell of the row, from the
 first column to the last, so a row painted over another leaves nothing of it. -/
 def frameRows (state : State) (snapshot : Snapshot)
-    (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
-    (remoteAge : Option Nat) (cols rows : Nat) : List (List UInt8) :=
-  (picture state snapshot statusOf loaded withColor savedTmux remoteAge cols rows).map fun row =>
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) : List (List UInt8) :=
+  (picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows).map fun row =>
     Terminal.Render.csiNum 0 0x6D ++ (Terminal.Render.rowAnsi row {}).1
 
 /-- The picker frame's terminal bytes, which paint every cell of the screen: reset the pen, home
 the cursor, then each row of the frame, separated by CR LF. Each line keeps the final column
 blank, so neither a full-width name nor a resize induces an automatic line wrap. -/
 def frame (state : State) (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
-    (loaded withColor savedTmux : Bool) (remoteAge : Option Nat) (cols rows : Nat) : List UInt8 :=
+    (loaded : Bool) (paint : Linger.Display.Listing.Paint) (savedTmux : Bool)
+    (remoteAge : Option Nat) (cols rows : Nat) : List UInt8 :=
   Terminal.Render.csiNum 0 0x6D ++ Terminal.Render.csiPlain 0x48 ++
-    ((threadRows (picture state snapshot statusOf loaded withColor savedTmux remoteAge cols rows)
+    ((threadRows (picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows)
             {}).intersperse
         Terminal.Render.crlfB).flatten
 

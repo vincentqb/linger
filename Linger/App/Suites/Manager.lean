@@ -3,8 +3,8 @@ module
 import Linger.Os.CoreCode.Answer
 import Linger.App.CoreCode.Commands
 import Linger.App.CoreCode.Cli
-import Linger.App.CoreSpec
 import Linger.Selector.WorldCode
+import Linger.App.WorldCode.Api
 import Linger.Selector.CoreCode.Picker
 import Linger.Import.WorldCode
 import Linger.Display.CoreCode.Listing
@@ -15,7 +15,6 @@ import Linger.Target.CoreCode.Remote
 import Linger.Target.CoreSpec
 import Terminal.CoreCode.Title
 import Terminal.CoreCode.Mediation
-import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
 import Linger.Import.CoreCode.Resurrect
 import Linger.Session.CoreCode.Checkpoint
@@ -1546,13 +1545,14 @@ private def Session.capture (s : Session) (name : String) (cols : Nat := 80) (ro
 
 private def statusChecks (e : Env) : IO Unit := do
   -- NO_COLOR and TERM as the picker reads them, and whether its badges have color: an empty
-  -- NO_COLOR asks for nothing, and an unset, empty or `dumb` TERM names no terminal that takes it
+  -- NO_COLOR asks for nothing, a set one for no color, which keeps the badges' other attributes,
+  -- and an unset or empty TERM says nothing of the terminal, so the chooser draws in color; on a
+  -- `dumb` one it refuses (`term-dumb-refuses`)
   let xterm := some "xterm-256color"
   for (slug, noColor, term, colored) in
     [("status-colors", none, xterm, true), ("status-no-color-empty", some "", xterm, true),
-      ("status-no-color-set", some "1", xterm, false),
-      ("status-term-dumb", none, some "dumb", false), ("status-term-unset", none, none, false),
-      ("status-term-empty", none, some "", false)] do
+      ("status-no-color-set", some "1", xterm, false), ("status-term-unset", none, none, true),
+      ("status-term-empty", none, some "", true)] do
     check e slug
         s!"picker shares listing rows and keeps match underline independent of selection and status ({slug})"
         fun f => do
@@ -1591,9 +1591,8 @@ private def statusChecks (e : Env) : IO Unit := do
                       (if index == 0 then "  ▸ " else "    ") ++ expected &&
                     badge.pen.fg == (if colored then color else .default) &&
                     badge.pen.dim ==
-                      (colored &&
-                        (status.state == .idle || status.state == .paused ||
-                          status.state == .resumable)) &&
+                      (status.state == .idle || status.state == .paused ||
+                        status.state == .resumable) &&
                     marked.pen.fg ==
                       (if colored && status.attention != .none then .idx 3 else .default) &&
                     (List.range (4 + expected.length)).all
@@ -3008,22 +3007,29 @@ private def Session.stdout (s : Session) (mode : String) : IO ByteArray := do
   let some stop := findText output "\r\r\nMANAGER-EXIT:" | return output
   return output.extract 0 stop
 
-/-- `ls` colors its listing exactly when it goes to a terminal, NO_COLOR is unset or empty and
-TERM names a terminal other than `dumb`, whether it lists a saved session or a saved tmux pane,
-whose badge has its status's style when the listing colors, and no byte of a plain listing is an
-escape. -/
+/-- `ls` paints its listing as `Display.Listing.Paint.of` says: plain when it goes to no terminal
+or TERM names `dumb`, which takes no escape sequences, in color when NO_COLOR is unset or empty,
+an unset or empty TERM saying nothing of the terminal, and with its styles' attributes alone when
+NO_COLOR is set, whether it lists a saved session or a saved tmux pane:
+the badge, the one character with a style, in its status's style as the paint keeps it
+(`Display.Listing.Paint.keep`), and no byte of a plain listing an escape. -/
 private def colorChecks (e : Env) : IO Unit := do
   let xterm := some "xterm-256color"
-  let cases : List (String × Option String × Option String × String × Bool) :=
-    [("colors", none, xterm, "both", true), ("no-color-empty", some "", xterm, "both", true),
-      ("no-color-set", some "1", xterm, "both", false),
-      ("term-dumb", none, some "dumb", "both", false), ("term-unset", none, none, "both", false),
-      ("term-empty", none, some "", "both", false),
-      ("redirected", none, xterm, "stdin-only", false)]
+  let cases :
+    List (String × Option String × Option String × String × Linger.Display.Listing.Paint) :=
+    [("colors", none, xterm, "both", .colors), ("no-color-empty", some "", xterm, "both", .colors),
+      ("no-color-set", some "1", xterm, "both", .attributes),
+      ("term-dumb", none, some "dumb", "both", .plain), ("term-unset", none, none, "both", .colors),
+      ("term-empty", none, some "", "both", .colors),
+      ("redirected", none, xterm, "stdin-only", .plain)]
   for verb in ["ls", "ls-pane"] do
-    for (slug, noColor, term, mode, colored) in cases do
-      check e s!"color-{verb}-{slug}"
-          s!"linger {verb} {if colored then "colors" else "does not color"} its listing ({slug})"
+    for (slug, noColor, term, mode, paint) in cases do
+      let painted :=
+        match paint with
+        | .plain => "plain"
+        | .attributes => "with its styles' attributes alone"
+        | .colors => "in color"
+      check e s!"color-{verb}-{slug}" s!"linger {verb} paints its listing {painted} ({slug})"
           fun f => do
           let state := f.root / "state"
           IO.FS.createDirAll state
@@ -3039,13 +3045,88 @@ private def colorChecks (e : Env) : IO Unit := do
               (fun s => do
                 let out ← s.stdout mode
                 let clean ← termiosRestored s 0
-                let badge := Linger.Display.Listing.sgr (Linger.Display.Status.style .resumable)
+                let style := paint.keep (some (Linger.Display.Status.style .resumable))
+                -- the badge's style selected and then reset, the listing's only two escapes
+                let styled :=
+                  match style with
+                  | some params =>
+                    hasBytes out (Linger.Display.Listing.sgr params) &&
+                      sequenceCount out [0x1B] == 2
+                  | none => !hasBytes out [0x1B]
                 IO.FS.writeBinFile (f.root / "listing.out") out
                 IO.FS.writeFile (f.root / "color-observation")
-                    s!"exit-clean={clean}\nbadge-styled={hasBytes out badge}\nescapes={hasBytes out [0x1B]}\n"
-                return clean && hasText out "saved" &&
-                    (if colored then hasBytes out badge else !hasBytes out [0x1B]))
+                    s!"exit-clean={clean}\nstyle={style}\nstyled={styled}\nescapes={sequenceCount out [0x1B]}\n"
+                return clean && hasText out "saved" && styled)
               mode
+
+/-- Start session `name` in `owned` running `/bin/sh`, from the fixture's environment. -/
+private def startShell (f : Fixture) (owned : Env) (name : String) : IO Unit := do
+  let child ←
+    withLaunchLock <|
+        IO.Process.spawn
+          { cmd := owned.bin, args := #["start", name, "/bin/sh"], env := f.env, stdin := .null,
+            stdout := .piped, stderr := .piped }
+  let rc ← awaitChild child s!"linger start {name} to end"
+  if rc != 0 then
+    throw (IO.userError s!"linger start {name} failed: {← child.stderr.readToEnd}")
+
+/-- The chooser and an attach draw with escape sequences, so they read TERM as the terminal they
+draw on: on a `dumb` one, which takes none, each refuses before it runs anything, writable or
+read-only, with one line on standard error naming the command that serves instead, and answers
+1, writing no escape sequence; an unset or empty TERM says nothing of the terminal, so an attach
+runs, as the chooser does in `statusChecks`. -/
+private def termChecks (e : Env) : IO Unit := do
+  check e "term-dumb-refuses"
+      "the chooser and an attach, writable or read-only, refuse on TERM=dumb and run nothing"
+      fun f => do
+      let refuses (f : Fixture) (args : Array String) (said : String) : IO Bool :=
+        withSession f args fun s => do
+          let clean ← termiosRestored s 1
+          let line ← s.printed s!"linger: {said}\n"
+          appendText (f.root / "refusal-observation")
+              s!"{repr args}: exit-clean={clean} line={line}\n"
+          return clean && line
+      f.colorEnv none (some "dumb")
+      -- the chooser refuses before it lists, which would read the namespace's directory
+      let absent := f.root / "absent"
+      let lone := { f with env := f.env.push ("LINGER_DIR", some absent.toString) }
+      let mut ok := true
+      for args in [#["attach"], #["attach", "--read-only"]] do
+        ok := ok && (← refuses lone args Linger.Selector.Shell.needsEscapes)
+      let unlisted := !(← absent.pathExists)
+      let owned : Env := { e with dir := (f.root / "state").toString }
+      let f := { f with env := f.env.push ("LINGER_DIR", some owned.dir) }
+      let name := "dumb-held"
+      try
+        startShell f owned name
+        for args in [#["attach", name], #["attach", "--read-only", name]] do
+          ok := ok && (← refuses f args Linger.App.Api.attachNeedsEscapes)
+        let unattached := (← withLaunchLock (owned.info name "clients")) == some "0"
+        appendText (f.root / "refusal-observation")
+            s!"namespace-unread={unlisted}\nno-client={unattached}\n"
+        return ok && unlisted && unattached
+      finally
+        withLaunchLock (owned.killAll #[name])
+  for (slug, term) in [("attach-term-unset", none), ("attach-term-empty", some "")] do
+    check e slug
+        s!"an attach runs with TERM {if term.isNone then "unset" else "empty"}, which says nothing of the terminal"
+        fun f => do
+        let owned : Env := { e with dir := (f.root / "state").toString }
+        let f := { f with env := f.env.push ("LINGER_DIR", some owned.dir) }
+        let name := "default-term"
+        try
+          startShell f owned name
+          f.colorEnv none term
+          withSession f #["attach", name] fun s => do
+              let attached ← clientsReach owned name "1"
+              s.client.detach
+              let clean ← termiosRestored s 0
+              let detached ← clientsReach owned name "0"
+              appendText (f.root / "attach-observation")
+                  s!"attached={attached}\nexit-clean={clean}\ndetached={detached}\n"
+              return attached && clean && detached
+        finally
+          withLaunchLock (owned.killAll #[name])
 
 private def programChecks (e : Env) : IO Unit := do
   for (slug, key) in [("ctrl-c", "\x03"), ("escape", "\x1b")] do
@@ -3157,7 +3238,8 @@ def run : IO UInt32 :=
         ("default", defaultChecks), ("refresh-failure", refreshFailureChecks),
         ("input", inputChecks), ("failure", failureChecks), ("status", statusChecks),
         ("saved", savedChecks), ("fuzzy", fuzzyChecks), ("color", colorChecks), ("real", realCheck),
-        ("display", displayChecks), ("program", programChecks), ("signal", signalChecks)]
+        ("display", displayChecks), ("program", programChecks), ("signal", signalChecks),
+        ("term", termChecks)]
     let notes ← IO.mkRef (#[] : Array String)
     let timed (name : String) (checks : Env → IO Unit) : IO (String × Nat) := do
       let start ← monotonicMs

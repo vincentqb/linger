@@ -358,7 +358,8 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
     let statusOf := fun (_ : String) =>
       ({ attention := .none, state := .idle } : Linger.Display.Status.Status)
     let lines (snapshot : Snapshot) (age : Option Nat) :=
-      (frameLines (init snapshot.candidates) snapshot statusOf true false false age 12).map lineText
+      (frameLines (init snapshot.candidates) snapshot statusOf true .attributes false age 12).map
+        lineText
     ageParts remote (some 12) == ["remote 12s"] && ageParts remote (some 75) == ["remote 1m"] &&
       ageParts remote none == [] &&
       ageParts localOnly (some 12) == [] &&
@@ -381,7 +382,7 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
     let statusOf := fun (_ : String) =>
       ({ attention := .none, state := .idle } : Linger.Display.Status.Status)
     let rows (age : Nat) :=
-      frameRows (init snapshot.candidates) snapshot statusOf true false false (some age) 80 12
+      frameRows (init snapshot.candidates) snapshot statusOf true .attributes false (some age) 80 12
     ((rows 3).zip (rows 4)).zipIdx.filterMap (fun ((a, b), y) => if a == b then none else some y) ==
       [0]
   | .error _ => false

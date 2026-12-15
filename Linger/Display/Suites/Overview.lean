@@ -17,8 +17,8 @@ separately checks bare help in every stream mode, explicit terminal selection an
 Selector acceptance chooses either an existing target or an explicit creation
 row (`Linger/Selector/Proofs/Picker.lean`).
 
-`cmdList` in `Linger.App.Shell` writes `terminalListing withColor width` of its rows straight to
-stdout, without color or width when stdout is not a terminal, so `terminalListing false none []`
+`cmdList` in `Linger.App.Shell` writes `terminalListing paint width` of its rows straight to
+stdout, plain and without width when stdout is not a terminal, so `terminalListing .plain none []`
 **is** the empty-state line and the suite cannot drift from its wording. A row shows the
 session's present: a description an older linger saved, until a rename ends it, the program in its
 terminal's foreground and that program's directory, and a shell at its prompt by its directory
@@ -235,7 +235,7 @@ def run : IO UInt32 :=
     expect (vrc == 0 && has vout s!"state:   /tmp/linger-{uid}/state/")
         "HOME-less state fallback is namespaced by uid"
     -- empty state: the explicit listing says so and exits 0 within the deadline
-    let emptyLine := terminalListing false none []
+    let emptyLine := terminalListing .plain none []
     match ← e.cliTimeout #["ls"] with
     | none =>
       expect false "linger ls exits (it hung — a picker?)"

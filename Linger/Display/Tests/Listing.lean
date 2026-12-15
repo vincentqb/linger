@@ -10,7 +10,7 @@ meta import Terminal.CoreCode.Vt
 
 /-! # Listing tests — the human row is safe and forgery-proof
 
-`Linger/Display/Proofs/Listing.lean` proves `humanRow` and `terminalListing false` carry no
+`Linger/Display/Proofs/Listing.lean` proves `humanRow` and `terminalListing .plain` carry no
 control byte for *any* `info`. These fixtures pin concrete hostile input — the shape a remote
 peer or a crafted checkpoint filename could produce. -/
 
@@ -36,25 +36,35 @@ example : (humanRow (layoutOf [hostile]) hostile).contains 0xEF = true := by nat
 
 /-- One line per row: a `cmd`/label/name with an embedded newline cannot forge a
 listing row. Two hostile rows → exactly two line terminators. -/
-example : (terminalListing false none [hostile, hostile]).count 0x0A = 2 := by native_decide
+example : (terminalListing .plain none [hostile, hostile]).count 0x0A = 2 := by native_decide
 
 /-- The empty state is its own single line. -/
-example : (terminalListing false none []).count 0x0A = 1 := by native_decide
+example : (terminalListing .plain none []).count 0x0A = 1 := by native_decide
 
 example :
-    terminalListing true none [[("name", "work"), ("status", "working"), ("cmd", "vim")]] =
+    terminalListing .colors none [[("name", "work"), ("status", "working"), ("cmd", "vim")]] =
       "  \x1b[36m⣷\x1b[0m work vim\n".toUTF8.toList := by
   native_decide
 
 example :
-    terminalListing true none
+    terminalListing .colors none
         [[("name", "saved"), ("status", "resumable"), ("state", "resumable")]] =
       "  \x1b[2;39m~\x1b[0m saved (resumable)\n".toUTF8.toList := by
   native_decide
 
+-- Under NO_COLOR a badge keeps its attributes and loses its colours: the faint stays, and a
+-- colour alone leaves no style.
 example :
-    (terminalListing true none [hostile]).count 0x1B = 2 ∧
-      (terminalListing true none [hostile]).count 0x0A = 1 := by
+    terminalListing .attributes none
+          [[("name", "saved"), ("status", "resumable"), ("state", "resumable")]] =
+        "  \x1b[2m~\x1b[0m saved (resumable)\n".toUTF8.toList ∧
+      terminalListing .attributes none [[("name", "work"), ("status", "working"), ("cmd", "vim")]] =
+        "  ⣷ work vim\n".toUTF8.toList := by
+  native_decide
+
+example :
+    (terminalListing .colors none [hostile]).count 0x1B = 2 ∧
+      (terminalListing .colors none [hostile]).count 0x0A = 1 := by
   native_decide
 
 example : (rowPieces {} hostile).map (·.style) = [none, none, some [2, 39], none] := by
@@ -136,13 +146,47 @@ example :
         "⚑ ⣷ w" ∧
       String.ofList (alone none [("name", "w"), ("attention", "unread"), ("status", "idle")]) =
         "∙ ⣀ w" ∧
-      terminalListing true none [[("name", "w"), ("attention", "asked"), ("status", "working")]] =
+      terminalListing .colors none
+          [[("name", "w"), ("attention", "asked"), ("status", "working")]] =
         "\x1b[33m⚑\x1b[0m \x1b[36m⣷\x1b[0m w\n".toUTF8.toList := by
   native_decide
 
 -- Each style's sequence keeps the bytes the listing always wrote.
 example :
     [[36], [2, 39], [0]].map sgr = ["\x1b[36m", "\x1b[2;39m", "\x1b[0m"].map (·.toUTF8.toList) := by
+  native_decide
+
+-- Without colour a paint keeps each attribute and leaves out each colour as a terminal reads the
+-- parameters: a palette or direct one with its arguments, a bright one and a default one, after a
+-- 38 followed by 2 alone the 38 and the 2, and after a 38 followed by neither 5 nor 2 every
+-- parameter, which the terminal reads as nothing; a style left with no parameter is none, since
+-- `CSI m` alone resets every attribute.
+example :
+    Paint.keep .attributes (some [1, 38, 5, 208, 4]) = some [1, 4] ∧
+      Paint.keep .attributes (some [38, 2, 1, 2, 3, 7]) = some [7] ∧
+      Paint.keep .attributes (some [91, 1]) = some [1] ∧
+      Paint.keep .attributes (some [2, 39]) = some [2] ∧
+      Paint.keep .attributes (some [36]) = none ∧
+      Paint.keep .attributes (some [38, 2, 1]) = some [1] ∧
+      Paint.keep .attributes (some [38, 7, 1]) = none ∧
+      Paint.keep .plain (some [1]) = none ∧
+      Paint.keep .colors (some [1, 38, 5, 208, 4]) = some [1, 38, 5, 208, 4] := by
+  decide
+
+/-- The pen of a character the terminal draws after the sequence of `params`, from its first pen:
+how a terminal reads a style. -/
+def penOf (params : List Nat) : Terminal.Vt.Pen :=
+  ((Terminal.Vt.Vt.init 2 1).feedBytes (ByteArray.mk (sgr params ++ [0x78]).toArray)).getCell 0
+      0 |>.pen
+
+-- A terminal draws a style without its colours as it draws the style with its colours put back.
+example :
+    [[1, 38, 5, 208, 4], [38, 2, 1, 2, 3, 7], [91, 1], [2, 39], [36], [38, 2, 1], [38, 7, 1],
+          [48, 5, 3, 31, 9], [0, 103, 22, 1], [38, 5], [7, 48, 2, 9, 9, 9, 3, 100]].all
+      fun params =>
+      penOf (uncolored params) ==
+        { penOf params with
+          fg := .default, bg := .default } := by
   native_decide
 
 open Linger.Display.Status in

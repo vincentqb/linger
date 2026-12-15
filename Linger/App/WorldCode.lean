@@ -95,15 +95,18 @@ private def printRows (porcelain : Bool) (rows : List (List (String × String)))
   if porcelain then
     IO.print (Linger.Display.listing.porcelain rows)
   else
-    -- The selector consumes these same row pieces. Only the status badge has
-    -- a palette style, and only where `Env.withColor` allows color. What asks for
-    -- someone comes first, as in the selector (`View.sort`). A terminal's rows fit its width, and
-    -- a directory under the account's home shows as `~`. A host that did not answer has no
-    -- session name, so its row shows `@host`. A row is built only of the fields whose kind and
-    -- owner the field table gives (`Fields.table`), every field a row reads among them.
-    let withColor :=
-      Linger.Os.Env.withColor (← (← IO.getStdout).isTty) (← IO.getEnv "NO_COLOR")
-        (← IO.getEnv "TERM")
+    -- The selector consumes these same row pieces. Only the status badge has a style, painted
+    -- as `Paint.of` says of `Env.escapes` and `Env.withColor`: none where no escape sequence may
+    -- go, its attributes alone under NO_COLOR, and whole in color. What asks for someone comes
+    -- first, as in the selector (`View.sort`). A terminal's rows fit its width, and a directory
+    -- under the account's home shows as `~`. A host that did not answer has no session name, so
+    -- its row shows `@host`. A row is built only of the fields whose kind and owner the field
+    -- table gives (`Fields.table`), every field a row reads among them.
+    let terminal ← (← IO.getStdout).isTty
+    let term ← IO.getEnv "TERM"
+    let paint :=
+      Linger.Display.Listing.Paint.of (Linger.Os.Env.escapes terminal term)
+        (Linger.Os.Env.withColor terminal (← IO.getEnv "NO_COLOR") term)
     let named :=
       rows.map fun info =>
         (match info.lookup "name", info.lookup "host" with
@@ -115,7 +118,7 @@ private def printRows (porcelain : Bool) (rows : List (List (String × String)))
     let home ← accountHome
     writeAll stdoutFd
         (ByteArray.mk
-          (Linger.Display.listing.terminalListing withColor width
+          (Linger.Display.listing.terminalListing paint width
               (ordered.map (Linger.Display.Listing.atHome home))).toArray)
 
 /-- Write what a request shows to standard output: a capture's bytes; a listing's records, a

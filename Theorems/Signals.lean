@@ -109,7 +109,7 @@ theorem writes_clean_rejects_escaped_row :
 
 theorem writes_clean_rejects_reset :
     ¬App.WritesClean.of (Display.Listings.resetting Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
-  Display.not_clean_reset (h.2.1 true none [])
+  Display.not_clean_reset (h.2.1 .colors none [])
 
 private theorem writes_clean_rejects_raw_parts :
     ¬App.WritesClean Display.listing (App.Serve.Json.raw App.Serve.json) State.boot Handoff.load
@@ -172,8 +172,8 @@ theorem writes_clean_rejects_reset_frames :
         Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
   -- a visit reaches the state it opens in, whose frame begins with `ESC c`
   Display.not_clean_reset_prefix _
-    (h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false false
-        false none 0 0).1
+    (h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false
+        .attributes false none 0 0).1
 
 theorem writes_clean_rejects_reset_updates :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
@@ -204,11 +204,12 @@ theorem writes_clean_rejects_erased_rows :
     List.exists_mem_of_ne_nil _
       (show
           Selector.impl.frameRows (Selector.Picker.opening false) {}
-              (fun _ => { attention := .none, state := .idle }) false false false none 0 0 ≠ [] by
+              (fun _ => { attention := .none, state := .idle }) false .attributes false none 0 0 ≠
+            [] by
         decide +kernel)
   Display.not_clean_erase_line_prefix _
-    ((h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false false
-        false none 0 0).2 _ (List.mem_map_of_mem mem))
+    ((h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false
+        .attributes false none 0 0).2 _ (List.mem_map_of_mem mem))
 
 theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env :=
   App.Signals.standard_holds
@@ -230,86 +231,100 @@ theorem signals_standard_rejects_presence :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.colorByPresence Os.env) := by
   intro h
   have colors := congrFun (congrFun (congrFun h.2.2.1 true) (some "")) (some "xterm")
-  simp [Os.Env.colorByPresence, Os.Env.colorOf] at colors
+  simp [Os.Env.colorByPresence, Os.Env.colorOf, Os.Env.escapesOf] at colors
+
+theorem signals_standard_rejects_always_escapes :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.alwaysEscapes Os.env) := by
+  -- a `dumb` terminal takes no escape sequence
+  intro h
+  have escapes := congrFun (congrFun h.2.2.2.1 true) (some "dumb")
+  simp [Os.Env.alwaysEscapes, Os.Env.escapesOf] at escapes
+
+theorem signals_standard_rejects_unset_dumb :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.unsetDumb Os.env) := by
+  -- with TERM unset, which says nothing of the terminal, linger writes escape sequences to it
+  intro h
+  have escapes := congrFun (congrFun h.2.2.2.1 true) none
+  simp [Os.Env.unsetDumb, Os.Env.escapesOf] at escapes
 
 theorem signals_standard_rejects_fixed :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.fixedShell Os.env) := by
   intro h
-  have shell := congrFun h.2.2.2.1 (some "bash")
+  have shell := congrFun h.2.2.2.2.1 (some "bash")
   simp [Os.Env.fixedShell, Os.Env.shellPolicy, Option.filter] at shell
 
 theorem signals_standard_rejects_never :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.neverDetaches Os.env) := by
   intro h
-  have never := congrFun (congrFun h.2.2.2.2.1 true) none
+  have never := congrFun (congrFun h.2.2.2.2.2.1 true) none
   simp [Os.Env.neverDetaches, Os.Env.detachPolicy] at never
 
 theorem signals_standard_rejects_shared :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.sharedRemotes Os.env) := by
   intro h
-  have shared := congrFun h.2.2.2.2.2.1 none
+  have shared := congrFun h.2.2.2.2.2.2.1 none
   simp [Os.Env.sharedRemotes, Os.Env.remotesOf] at shared
 
 theorem signals_standard_rejects_gone :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.goneResume Os.env) := by
   intro h
-  have gone := congrFun (congrFun (congrFun h.2.2.2.2.2.2.1 none) "") false
+  have gone := congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.1 none) "") false
   simp [Os.Env.goneResume, Os.Env.resumeOf] at gone
 
 theorem signals_standard_rejects_program_statuses :
     ¬App.Signals.Standard (App.Cli.programStatuses App.cli) Session.process Os.env := by
   intro h
   -- the status 1 reads back as linger's refused or failed, not as a program's
-  exact absurd (congrFun h.2.2.2.2.2.2.2.1 1) (by decide)
+  exact absurd (congrFun h.2.2.2.2.2.2.2.2.1 1) (by decide)
 
 theorem signals_standard_rejects_signal_statuses :
     ¬App.Signals.Standard (App.Cli.signalStatuses App.cli) Session.process Os.env := by
   intro h
   -- SIGKILL's status, 137, reads back as a program's, not as the signal, which `main` would raise
-  exact absurd (congrFun h.2.2.2.2.2.2.2.1 137) (by decide)
+  exact absurd (congrFun h.2.2.2.2.2.2.2.2.1 137) (by decide)
 
 theorem signals_standard_rejects_deaf :
     ¬App.Signals.Standard App.cli (Process.deaf Session.process) Os.env := by
   intro h
   -- SIGTERM stops a daemon
-  exact absurd (congrFun h.2.2.2.2.2.2.2.2.1 [15]) (by decide)
+  exact absurd (congrFun h.2.2.2.2.2.2.2.2.2.1 [15]) (by decide)
 
 theorem signals_standard_rejects_nohup :
     ¬App.Signals.Standard App.cli (Process.nohup Session.process) Os.env := by
   intro h
   -- SIGHUP stops a daemon
-  exact absurd (congrFun h.2.2.2.2.2.2.2.2.1 [1]) (by decide)
+  exact absurd (congrFun h.2.2.2.2.2.2.2.2.2.1 [1]) (by decide)
 
 theorem signals_standard_rejects_child_stops :
     ¬App.Signals.Standard App.cli (Process.childStops Session.process) Os.env := by
   intro h
   -- a child's end stops no daemon
-  exact absurd (congrFun h.2.2.2.2.2.2.2.2.1 [0]) (by decide)
+  exact absurd (congrFun h.2.2.2.2.2.2.2.2.2.1 [0]) (by decide)
 
 theorem signals_standard_rejects_program_first :
     ¬App.Signals.Standard App.cli (Process.programFirst Session.process) Os.env := by
   intro h
   -- SIGTERM alone came before every child's end of its round
-  exact absurd (congrFun h.2.2.2.2.2.2.2.2.1 [15]) (by decide)
+  exact absurd (congrFun h.2.2.2.2.2.2.2.2.2.1 [15]) (by decide)
 
 theorem signals_standard_rejects_signal_first :
     ¬App.Signals.Standard App.cli (Process.signalFirst Session.process) Os.env := by
   intro h
   -- SIGTERM came after a child's end
-  exact absurd (congrFun h.2.2.2.2.2.2.2.2.1 [0, 15]) (by decide)
+  exact absurd (congrFun h.2.2.2.2.2.2.2.2.2.1 [0, 15]) (by decide)
 
 theorem signals_standard_rejects_last_stop :
     ¬App.Signals.Standard App.cli (Process.lastStop Session.process) Os.env := by
   intro h
   -- SIGTERM, the first stop signal of the round, stops the daemon, not SIGHUP after it
-  exact absurd (congrFun h.2.2.2.2.2.2.2.2.1 [15, 1]) (by decide)
+  exact absurd (congrFun h.2.2.2.2.2.2.2.2.2.1 [15, 1]) (by decide)
 
 theorem signals_standard_rejects_stop_leads :
     ¬App.Signals.Standard App.cli (Process.stopLeads Session.process) Os.env := by
   intro h
   -- a stop that came after the program exited ends the session as the program did
   have round :=
-    congrFun (congrFun h.2.2.2.2.2.2.2.2.2 (some (15, false))) [.childExited (.exited 0)]
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 (some (15, false))) [.childExited (.exited 0)]
   simp [Process.stopLeads, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_stop_trails :
@@ -317,35 +332,35 @@ theorem signals_standard_rejects_stop_trails :
   intro h
   -- a stop that came before the program SIGTERM killed ended is told first
   have round :=
-    congrFun (congrFun h.2.2.2.2.2.2.2.2.2 (some (15, true))) [.childExited (.signaled 15)]
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 (some (15, true))) [.childExited (.signaled 15)]
   simp [Process.stopTrails, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_drops_stop :
     ¬App.Signals.Standard App.cli (Process.dropsStop Session.process) Os.env := by
   intro h
   -- SIGTERM alone ends the session
-  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2 (some (15, true))) []
+  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 (some (15, true))) []
   simp [Process.dropsStop, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_always_fences :
     ¬App.Signals.Standard App.cli (Process.alwaysFences Session.process) Os.env := by
   intro h
   -- a round that heard nothing reads no connection again
-  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2 none) []
+  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 none) []
   simp [Process.alwaysFences, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_end_fences_only :
     ¬App.Signals.Standard App.cli (Process.endFencesOnly Session.process) Os.env := by
   intro h
   -- a stop reads each open connection's fences
-  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2 (some (15, true))) []
+  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 (some (15, true))) []
   simp [Process.endFencesOnly, Session.process, Session.endOfRound] at round
 
 theorem signals_standard_rejects_tells_nothing :
     ¬App.Signals.Standard App.cli (Process.tellsNothing Session.process) Os.env := by
   intro h
   -- the program's end is the session's event
-  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2 none) [.childExited (.exited 0)]
+  have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 none) [.childExited (.exited 0)]
   simp [Process.tellsNothing, Session.process, Session.endOfRound] at round
 
 end Linger

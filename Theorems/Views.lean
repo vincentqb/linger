@@ -291,8 +291,8 @@ private theorem views_stable_rejects_full_parts :
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 1 1
   have bound :=
-    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false false
-        false false false false none none (Vt.Vt.init 1 1)
+    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false
+        .attributes false false .attributes false none none (Vt.Vt.init 1 1)
         ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
           decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
   have zero : ∀ n, (List.replicate n (0 : Nat)).sum = 0 := by
@@ -767,19 +767,19 @@ private theorem views_stable_rejects_self_update_parts :
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 2 1
   have brought :=
-    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false false
-          false true false false none none (Vt.Vt.init 2 1)
+    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false
+          .attributes false true .attributes false none none (Vt.Vt.init 2 1)
           ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
             decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).1
       0 (by decide +kernel)
   have loading :
-    Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false false false none
-        (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
+    Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false .attributes false
+        none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
       [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32] := by
     cbv
   have loaded :
-    Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) true false false none
-        (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
+    Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) true .attributes false
+        none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
       [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 55, 109, 32, 27, 91, 48, 109, 32] := by
     cbv
   have same :
@@ -816,15 +816,15 @@ private theorem views_stable_rejects_forgets_frame_parts :
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 2 1
   have kept :=
-    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) true false
-          false true false false none none (Vt.Vt.init 2 1)
+    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) true
+          .attributes false true .attributes false none none (Vt.Vt.init 2 1)
           ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
             decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
       0 (by decide +kernel) rfl
   have painted :
     Selector.impl.update []
-        (Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) true false
-          false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount) =
+        (Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) true
+          .attributes false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount) =
       [27, 91, 49, 59, 49, 72, 27, 91, 48, 109, 27, 91, 48, 59, 55, 109, 32, 27, 91, 48, 109,
         32] := by
     cbv
@@ -1118,7 +1118,7 @@ theorem chooser_shows_rejects_blank :
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
   have shown :=
-    h { candidates := [] } {} (fun _ => default) false false false none (Vt.Vt.init 4 1)
+    h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
@@ -1135,14 +1135,14 @@ theorem chooser_shows_rejects_hidden_query :
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 2
   have wrong :=
-    h { candidates := [], query := "a" } {} (fun _ => default) true false false none
+    h { candidates := [], query := "a" } {} (fun _ => default) true .attributes false none
       (Vt.Vt.init 8 2)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   have empty :=
-    Selector.Picker.shows_holds { candidates := [] } {} (fun _ => default) true false false none
-      (Vt.Vt.init 8 2)
+    Selector.Picker.shows_holds { candidates := [] } {} (fun _ => default) true .attributes false
+      none (Vt.Vt.init 8 2)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
@@ -1162,13 +1162,13 @@ theorem chooser_shows_rejects_fixed_cursor :
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 8
   have wrong :=
     h { candidates := ["a", "b"], cursor := 1, allowCreate := false } {} (fun _ => default) true
-      false false none (Vt.Vt.init 4 8)
+      .attributes false none (Vt.Vt.init 4 8)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       5 (by decide +kernel)
   have first :=
     Selector.Picker.shows_holds { candidates := ["a", "b"], allowCreate := false } {}
-      (fun _ => default) true false false none (Vt.Vt.init 4 8)
+      (fun _ => default) true .attributes false none (Vt.Vt.init 4 8)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       5 (by decide +kernel)
@@ -1187,14 +1187,14 @@ theorem chooser_shows_rejects_always_colors :
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
   have wrong :=
-    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true false false none
-      (Vt.Vt.init 8 3)
+    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true .attributes false
+      none (Vt.Vt.init 8 3)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have colored :=
     Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false } {} (fun _ => default)
-      true true false none (Vt.Vt.init 8 3)
+      true .colors false none (Vt.Vt.init 8 3)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
@@ -1213,14 +1213,42 @@ theorem chooser_shows_rejects_never_colors :
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
   have wrong :=
-    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true true false none
+    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true .colors false none
       (Vt.Vt.init 8 3)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have plain :=
     Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false } {} (fun _ => default)
-      true false false none (Vt.Vt.init 8 3)
+      true .attributes false none (Vt.Vt.init 8 3)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      1 (by decide +kernel)
+  have same := wrong.symm.trans plain
+  revert same
+  decide +kernel
+
+theorem chooser_shows_rejects_faintless :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
+        Display.listing := by
+  -- with an idle `a` listed and color off, on a terminal eight columns wide and three rows tall,
+  -- its row would show its state's glyph in no faint, as linger's frame in the plain paint does,
+  -- where linger's frame under NO_COLOR shows it faint
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
+  have wrong :=
+    h { candidates := ["a"], allowCreate := false }
+      { records := [[("name", "a"), ("status", "idle")]] } (fun _ => default) true .attributes false
+      none (Vt.Vt.init 8 3)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      1 (by decide +kernel)
+  have plain :=
+    Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false }
+      { records := [[("name", "a"), ("status", "idle")]] } (fun _ => default) true .plain false none
+      (Vt.Vt.init 8 3)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
@@ -1238,8 +1266,8 @@ theorem chooser_shows_rejects_unreversed :
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
   have shown :=
-    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true false false none
-      (Vt.Vt.init 8 3)
+    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true .attributes false
+      none (Vt.Vt.init 8 3)
       ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
@@ -1580,10 +1608,10 @@ theorem listing_exact_rejects_silent_in_color :
         Selector.impl Target.impl Import.impl := by
   -- with no row, `ls` in color prints `no sessions` too
   intro h
-  have styled := (h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).2
+  have styled := (h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).2 .colors
   rw [(h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).1] at styled
-  have empty : (Display.Listings.silentInColor Display.listing).terminalListing true none [] = [] :=
-    rfl
+  have empty :
+    (Display.Listings.silentInColor Display.listing).terminalListing .colors none [] = [] := rfl
   rw [empty, Display.unstyled_nil] at styled
   exact absurd styled (by decide +kernel)
 
@@ -1595,7 +1623,21 @@ theorem listing_exact_rejects_plain_in_color :
   intro h
   have styled :=
     congrArg (List.take 3)
-      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 none [[("name", "a"), ("status", "working")]])
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .colors none
+        [[("name", "a"), ("status", "working")]])
+  revert styled
+  decide +kernel
+
+theorem listing_exact_rejects_faintless :
+    ¬App.ListingExact (Display.Listings.faintless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- an idle row's icon, which a listing under NO_COLOR writes faint
+  intro h
+  have styled :=
+    congrArg (List.take 3)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .attributes none
+        [[("name", "a"), ("status", "idle")]])
   revert styled
   decide +kernel
 

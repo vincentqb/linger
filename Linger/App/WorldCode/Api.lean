@@ -1738,6 +1738,13 @@ private def remoteRequest (env : Env) (request : Request) (name host : String) :
       say env s!"no method of linger serve performs this on '{Linger.Target.Remote.scrub host}'"
       return { found := .invalid }
 
+/-- What an attach says as it refuses on a terminal that takes no escape sequences, which TERM
+names `dumb` (`withTarget`): an attach draws the session's screen with them, and `linger capture`
+and `linger send` read and write a session without any. -/
+def attachNeedsEscapes : String :=
+  "attach needs a terminal that takes escape sequences, and TERM=dumb names one that takes none \
+    (use `linger capture` to read a session's screen or `linger send` to type into it)"
+
 /-- **One target boundary for every session verb**: the operand as `Remote.parseTarget` reads it,
 a malformed one `invalid` (`invalidTarget`) without connecting; a local session's name goes to the
 verb's local action, and a remote one to its host's `serve`, which performs the request there as it
@@ -1754,6 +1761,9 @@ private def withTarget (env : Env) (request : Request) (target : String)
       throw
           (IO.userError
             "attach needs terminal input and output (use `start`, `resume` or `send` for scripting)")
+    if interactive then
+      unless Linger.Os.Env.escapes true (← IO.getEnv "TERM") do
+        throw (IO.userError attachNeedsEscapes)
     match parsed.host with
     | none =>
       localAction parsed.name

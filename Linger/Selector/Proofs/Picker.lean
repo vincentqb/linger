@@ -1107,9 +1107,10 @@ theorem stem_items (candidates : List String) (target : String) (depth : Nat) (a
 
 /-- **A frame never has more lines than the terminal.** -/
 theorem frameLines_length (state : State) (snapshot : Snapshot)
-    (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
-    (remoteAge : Option Nat) (rows : Nat) :
-    (frameLines state snapshot statusOf loaded withColor savedTmux remoteAge rows).length ≤
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (rows : Nat) :
+    (frameLines state snapshot statusOf loaded paint savedTmux remoteAge rows).length ≤
       max 1 rows := by
   unfold frameLines
   exact List.length_take_le _ _
