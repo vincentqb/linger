@@ -28,6 +28,13 @@ stops exactly as asked is shown to reject it. -/
 def termFirst (sends : List Send) : List Send :=
   sends.map fun send => if send.signal = 1 then { send with signal := 15 } else send
 
+/-- A wrong ending: SIGHUP to the program alone, by its pid, and then SIGKILL to the program's
+group, as a stop that hangs up only the process it started would send them: a job of the group
+that would save its work on SIGHUP never hears it, and SIGKILL ends it a grace later. The headline
+that a session stops exactly as asked is shown to reject it. -/
+@[expose]
+def hupProgram : List Send := [⟨.program, 1, grace⟩, ⟨.group, 9, grace⟩]
+
 end Linger.Session.Stop
 
 namespace Linger.Session.Wire
@@ -1361,6 +1368,12 @@ def pidOnly (P : Process) : Process := { P with ending := Stop.pidOnly }
 headline that a session stops exactly as asked rejects it. -/
 @[expose]
 def termFirst (P : Process) : Process := { P with ending := Stop.termFirst P.ending }
+
+/-- A wrong process: its ending hangs up the program alone and kills its group a grace later
+(`Stop.hupProgram`), so that a job of the program's group never hears the hangup. The headline
+that a session stops exactly as asked rejects it. -/
+@[expose]
+def hupProgram (P : Process) : Process := { P with ending := Stop.hupProgram }
 
 /-- A wrong process: `P`, whose daemon drains its connections longer as its session ends, by the
 hang bound, so that a client's patience for an ending that covered `P`'s drain and its program's

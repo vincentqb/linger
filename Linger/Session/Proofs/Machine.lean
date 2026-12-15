@@ -518,19 +518,19 @@ theorem kill_stops (h : StopsExactly.Everywhere boot load step client? terminal 
     simp [Event.kills, hc, Kill.reached, writable]
   exact ⟨Kill.only_eq (heeded kills), opened kills, fields o pre s reached _⟩
 
-/-- **`ending_clean`, of any machine that keeps the stop's discipline**: the stop's first signal
-is SIGHUP, and the sequence ends every process of the program's group, when SIGKILL ends a
-process within the grace and a signal to the group reaches each of its members. -/
+/-- **`ending_clean`, of any machine that keeps the stop's discipline**: the stop sequence is
+linger's ending (`Stop.ending`), and it ends every process of the program's group, when SIGKILL
+ends a process within the grace and a signal to the group reaches each of its members. -/
 theorem ending_clean (h : StopsExactly.Everywhere boot load step client? terminal ending)
     (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone) (member reaches : Nat → Nat → Bool)
     (group : Os.Signal.Group member reaches) (program : Nat) (alive : List Nat)
     (members : ∀ pid ∈ alive, member program pid = true) :
-    (ending.head?.map (·.signal)) = some 1 ∧
+    ending = Stop.ending ∧
       ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] := by
-  obtain ⟨-, -, -, -, -, -, first, clean⟩ :=
+  obtain ⟨-, -, -, -, -, -, sequence, clean⟩ :=
     h (.handed []) [] (.tick 0) 0 .info gone ends member reaches group program alive
       (List.all_eq_true.mpr members)
-  exact ⟨first, clean⟩
+  exact ⟨sequence, clean⟩
 
 end StopsExactly.Everywhere
 

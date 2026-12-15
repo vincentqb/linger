@@ -102,15 +102,16 @@ theorem wait_elsewhere (deadline heldSince : Option Nat) (now : Nat)
     | some due => simpa using early due rfl
   simp [decide, notDue]
 
-/-- **`wait`'s patience covers a daemon's ending**: its drain, and a second for each signal that
+/-- **`wait`'s patience covers a daemon's ending**: its drain, and the wait after each signal that
 stops its program. -/
 theorem held_covers_ending :
-    Linger.Session.drainTimeoutMs + (Linger.Session.ending.map (·.wait)).sum ≤ heldNameMs := by
+    Linger.Session.drainTimeoutMs + (Linger.Session.Stop.ending.map (·.wait)).sum ≤ heldNameMs := by
   decide
 
 /-- **`wait`'s patience is a daemon's whole ending**: its drain and the wait after each signal of
 its ending, no more. -/
 theorem heldNameMs_whole_ending :
-    heldNameMs = Linger.Session.drainTimeoutMs + (Linger.Session.ending.map (·.wait)).sum := rfl
+    heldNameMs = Linger.Session.drainTimeoutMs + (Linger.Session.Stop.ending.map (·.wait)).sum :=
+  rfl
 
 end Linger.App.Wait

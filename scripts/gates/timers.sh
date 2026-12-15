@@ -90,12 +90,12 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #   Session/WorldCode/Daemon: a write waiting on the disk says so after a second, looking every
 #     10 ms; the loop, until an event or a deadline; the final drain, at most drainTimeoutMs
 #     (10 s); stopping a program and the rest of its session, after each signal of
-#     `Session.ending`, every 50 ms for at most its wait, the grace (`Stop.grace`, 10 s); a held
-#     startup claim, while no daemon holds the name, every 10 ms for at most claimWaitMs (10 s);
-#     each probe of the binary an upgrade names, whether it reads the handoff's format and whether
-#     it takes the handoff, every 10 ms for at most probeMs (10 s) for its end and its output's,
-#     and the reap of one that has not answered, killed with its process group, as often and as
-#     long.
+#     `Session.Stop.ending`, every 50 ms for at most its wait, the grace (`Stop.grace`, 10 s); a
+#     held startup claim, while no daemon holds the name, every 10 ms for at most claimWaitMs
+#     (10 s); each probe of the binary an upgrade names, whether it reads the handoff's format and
+#     whether it takes the handoff, every 10 ms for at most probeMs (10 s) for its end and its
+#     output's, and the reap of one that has not answered, killed with its process group, as often
+#     and as long.
 #   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
 #     waits, at most the reply's cap and a frame more: replySilenceMs (10 s) for the one an attach
 #     asks for its daemon's protocol level, and replyMs (10 s) for one asked with no deadline; a

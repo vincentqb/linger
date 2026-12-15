@@ -59,7 +59,7 @@ holds the terminal, after which it asks without blocking whether the program end
 leaving it unreaped until the rest of its terminal session has ended (`programEnd`), and SIGHUP,
 SIGINT, SIGQUIT or SIGTERM, which it reports as the session's event
 (`Event.signal`); the terminal's end of file ends nothing by itself. Every ending ends the
-session's processes first, with each signal of `Session.ending` in turn, to the program's whole
+session's processes first, with each signal of `Session.Stop.ending` in turn, to the program's whole
 process group and the rest of its terminal session (`Effect.stopProgram`), before any client hears
 how the session ended or the end record says so: a kill stops the program so, and the session then
 ends as it does when its program ends by itself, whose ending ends so what of the group and the
@@ -592,10 +592,11 @@ private def within (ms step : Nat) (done : IO Bool) : IO Bool := do
       break
   done
 
-/-- Send one signal of `Session.ending`: to the program alone, through its pidfd when the daemon
-took it over, or to the program's process group at once (`Os.Shell.signalGroup`) and to every other
-process of its terminal session (`signalSession`), by the program's pid, only while that is still
-its own (`Program.unreaped`). A signal that cannot be sent is reported, and the stop goes on. -/
+/-- Send one signal of `Session.Stop.ending`: to the program alone, through its pidfd when the
+daemon took it over, or to the program's process group at once (`Os.Shell.signalGroup`) and to
+every other process of its terminal session (`signalSession`), by the program's pid, only while
+that is still its own (`Program.unreaped`). A signal that cannot be sent is reported, and the stop
+goes on. -/
 private def deliver (program : Program) (send : Linger.Session.Stop.Send) : IO Unit := do
   let pid := program.pid
   match send.target with
@@ -620,7 +621,7 @@ private def deliver (program : Program) (send : Linger.Session.Stop.Send) : IO U
         report s!"linger: signalling the program's terminal session failed: {err}"
 
 /-- End the program's process group and the rest of its terminal session, with each signal of
-`Session.ending` in turn, SIGHUP to them all and SIGKILL to whatever outlives the grace, until
+`Session.Stop.ending` in turn, SIGHUP to them all and SIGKILL to whatever outlives the grace, until
 `programEnded` holds and no other process of the session runs. Run while the daemon's child is
 unreaped, so its pid is still its group's and its session's id and no one else's. A program the
 daemon took over is reaped by its new parent once it ends, when its pid may become another

@@ -43,12 +43,6 @@ open Terminal.Replay (Plan)
 each replay step. -/
 def outputChunk : Nat := 65536
 
-/-- How a daemon ends its program, the program's whole process group and every other process of
-its terminal session: the signals it sends, in order, each to the group and with the
-milliseconds it then waits for them to end. SIGHUP first, as a terminal that hangs up sends, so a
-program can save its work, then SIGKILL to whatever outlives the grace. -/
-def ending : List Stop.Send := [⟨.group, 1, Stop.grace⟩, ⟨.group, 9, Stop.grace⟩]
-
 /-- How long a daemon lets a connection finish the bytes it owes once it closes it, and every
 connection once the session has ended: the hang bound, for both, past which it takes a client that
 reads nothing as hung, since a loaded host slows a client's reads and never changes them. -/

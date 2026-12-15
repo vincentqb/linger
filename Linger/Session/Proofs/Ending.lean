@@ -1494,16 +1494,15 @@ theorem reach_held {W : Type} {load : List UInt8 → Option (State × W)}
 
 /-! ## The stop -/
 
-/-- **A session's end leaves none of its processes**: the stop's first signal is SIGHUP, and the
-sequence ends every process of the program's group, when SIGKILL ends a process within the grace
-(`Signal.Ends`) and a signal to the group reaches each of its members (`Os.Signal.Group`). -/
+/-- **A session's end leaves none of its processes**: linger's ending (`Stop.ending`) ends every
+process of the program's group, when SIGKILL ends a process within the grace (`Signal.Ends`) and a
+signal to the group reaches each of its members (`Os.Signal.Group`). -/
 theorem ending_clean (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
     (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) (program : Nat)
     (alive : List Nat) (members : ∀ pid ∈ alive, member program pid = true) :
-    (ending.head?.map (·.signal)) = some 1 ∧
-      ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] := by
+    Stop.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] := by
   rw [ending_eq]
-  refine ⟨rfl, List.filter_eq_nil_iff.mpr fun pid mem => ?_⟩
+  refine List.filter_eq_nil_iff.mpr fun pid mem => ?_
   -- SIGKILL to the group reaches each process of it that SIGHUP left, which then ends
   have inGroup := members pid (List.mem_filter.mp mem).1
   simp [Stop.reach, group program pid inGroup, ends pid Stop.grace (Nat.le_refl _)]
@@ -1513,14 +1512,14 @@ handoff loads: at every state it reaches, only an ending or a writer's kill asks
 writer's kill message asks exactly the stop and the close of its connection, leaving the terminal as
 it was; only a tick, a connection's leaving and an ending save, and only an ending deletes the
 checkpoint; a connection's close asks at most a save and the report that the program lost focus, and
-leaves the terminal as it was; and its stop sequence sends SIGHUP first and ends every process of
-the program's group. -/
+leaves the terminal as it was; and its stop sequence is linger's ending (`Stop.ending`), which
+ends every process of the program's group. -/
 theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    StopsExactly.Everywhere State.boot load step State.client? State.terminal ending := by
+    StopsExactly.Everywhere State.boot load step State.client? State.terminal Stop.ending := by
   intro o pre ev id m gone ends member reaches group program alive members
   have clean :=
     ending_clean gone ends member reaches group program alive (List.all_eq_true.mp members)
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, clean.1, clean.2⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, rfl, clean⟩
   · cases reach State.boot load step o pre with
     | none => rfl
     | some s =>

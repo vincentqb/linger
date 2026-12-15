@@ -214,12 +214,12 @@ for tie in \
     || fail "a session's processes end other than by Session.process.ending: $tie"
 done
 # A kill reaches the same ending as a program's own end (`stops_exactly`,
-# `ending_protocol`): the stop runs `Session.ending` and answers how the program ended, which
+# `ending_protocol`): the stop runs `Session.Stop.ending` and answers how the program ended, which
 # the driver hands back to the session as `.stopped`, as the model's `Driver.feedback` says and
 # `daemon_performs_model` holds the driver to; every other ending asks for the stop first
 # (`step_ending_order`), and its answer goes unheard, since the ending stops the driver.
 flat_has "$daemon_code" '[|] [.]stopProgram => do let outcome ← stopProgram rt return [(][{] rt with ending := some outcome [}], outcome[)]' \
-  || fail "the daemon stops a program other than by Session.ending, or keeps how it ended from the session"
+  || fail "the daemon stops a program other than by Session.Stop.ending, or keeps how it ended from the session"
 code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$' 'Linger/Session/CoreSpec.lean' > /dev/null \
   || fail "the driver no longer hands a stopped program's end back to the session"
 # A stop signal to the daemon reaches the session as its event (`step_signal_saves`): the signal

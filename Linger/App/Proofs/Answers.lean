@@ -164,7 +164,7 @@ theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait
       (heard = .held →
         ∀ since,
           heldSince = some since →
-            now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
+            now < since + (Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum) →
             Wait.Next.told (Wait.decide Wait.heldNameMs deadline heldSince now heard) ≠
               some .failed) ∧
       (heard = .elsewhere →
@@ -191,8 +191,8 @@ stop sequence could be over: an ending daemon's drain and the wait after each si
 ending. -/
 theorem wait_decides (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
     Wait.decide Wait.heldNameMs deadline heldSince now heard =
-      Wait.decide (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) deadline heldSince
-        now heard := by
+      Wait.decide (Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum) deadline
+        heldSince now heard := by
   rw [Wait.heldNameMs_whole_ending]
 
 /-- linger's answers are true, on a file system that keeps every record whole. -/

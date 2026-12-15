@@ -3320,7 +3320,7 @@ theorem attached_output_witness :
 
 /-- A daemon ends its program's process group and the rest of its terminal session with SIGHUP,
 then SIGKILL at the grace, and waits the grace more for SIGKILL. -/
-theorem ending_eq : ending = [⟨.group, 1, Stop.grace⟩, ⟨.group, 9, Stop.grace⟩] := rfl
+theorem ending_eq : Stop.ending = [⟨.group, 1, Stop.grace⟩, ⟨.group, 9, Stop.grace⟩] := rfl
 
 /-! ## Work follows events -/
 

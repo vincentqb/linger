@@ -37,7 +37,7 @@ function of its name, `asks` the round's decision `asksOf`, `runs` the daemon's 
 the `WorldCode` modules through the bundle. -/
 @[expose]
 def process : Process where
-  ending := ending
+  ending := Stop.ending
   drainTimeoutMs := drainTimeoutMs
   pollTimeout := pollTimeout
   stopOf := stopOf

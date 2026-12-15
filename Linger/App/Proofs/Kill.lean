@@ -39,7 +39,8 @@ signals that stop its program have passed since it took the request, `kill` answ
 ended the session, or looks again. -/
 theorem kill_patient (taken now : Nat) (heard : Heard)
     (ending :
-      now < taken + (Linger.Session.drainTimeoutMs + (Linger.Session.ending.map (·.wait)).sum)) :
+      now <
+        taken + (Linger.Session.drainTimeoutMs + (Linger.Session.Stop.ending.map (·.wait)).sum)) :
     (decide taken now heard).told = some .done ∨ (decide taken now heard).told = none := by
   have covers := Wait.held_covers_ending
   have early : ¬taken + Wait.heldNameMs ≤ now := by omega

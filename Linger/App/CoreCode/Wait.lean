@@ -21,8 +21,9 @@ namespace Linger.App.Wait
 /-- How long `wait` keeps looking at a name another process holds while no daemon answers on
 it, from the look that first found it so, and every other command at a name it reads holding it:
 an ending daemon's drain (`Session.drainTimeoutMs`) and its program's stop, the wait after each
-signal of `Session.ending`, thirty seconds, which is more than the hang bound (`patient`), since an
-offline reader holds the name while it reads, which a loaded host slows and never changes. -/
-def heldNameMs : Nat := Linger.Session.drainTimeoutMs + (Linger.Session.ending.map (·.wait)).sum
+signal of `Session.Stop.ending`, thirty seconds, which is more than the hang bound (`patient`),
+since an offline reader holds the name while it reads, which a loaded host slows and never
+changes. -/
+def heldNameMs : Nat := Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum
 
 end Linger.App.Wait

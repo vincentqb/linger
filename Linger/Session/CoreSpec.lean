@@ -357,6 +357,15 @@ def survivors (reaches : Target → Nat → Bool) (gone : UInt32 → Nat → Nat
     (send : Send) : List Nat :=
   alive.filter fun pid => !(reaches send.target pid && gone send.signal send.wait pid)
 
+/-- How a daemon ends its program, the program's whole process group and every other process of
+its terminal session: the signals it sends, in order, each to the group and with the
+milliseconds it then waits for them to end. SIGHUP first, as a terminal that hangs up sends, so a
+program can save its work, then SIGKILL to whatever outlives the grace. `stops_exactly` holds a
+session's ending to it, so a change to its signals, their order, whom each reaches or how long the
+daemon then waits is a change of that claim. -/
+@[expose]
+def ending : List Send := [⟨.group, 1, grace⟩, ⟨.group, 9, grace⟩]
+
 end Linger.Session.Stop
 
 namespace Linger.Session.Wire
@@ -1657,10 +1666,12 @@ and only a tick, a connection's leaving and an ending a save, of which only an e
 checkpoint; a writer's kill (`Event.kills` at `.msg`) asks exactly the stop and the close of its
 connection (`Kill.only`), and leaves the terminal as it was; and a connection's close asks at most
 a save and the report that the program lost focus (`Effect.closeOnly`), and leaves the terminal as
-it was. The stop's first signal is SIGHUP, and the sequence leaves running no process of any list
-`alive` of members of the program's group. `stops_exactly` takes what this rests on of the host as
-hypotheses: that SIGKILL ends a process within the grace (`Signal.Ends gone`), and that a signal to
-a group reaches each of its members (`Os.Signal.Group member reaches`). -/
+it was. The stop sequence is linger's ending (`Stop.ending`), its signals, their order, whom each
+reaches and how long the daemon then waits: SIGHUP to the program's group, then SIGKILL to it,
+each followed by the grace; and it leaves running no process of any list `alive` of members of the
+program's group. `stops_exactly` takes what this rests on of the host as hypotheses: that SIGKILL
+ends a process within the grace (`Signal.Ends gone`), and that a signal to a group reaches each of
+its members (`Os.Signal.Group member reaches`). -/
 @[expose, reducible]
 def StopsExactly {V S W T Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1693,7 +1704,7 @@ def StopsExactly {V S W T Plan : Type}
           true ∧
         (reach boot load step o (pre ++ [.closed id])).map terminal =
           (reach boot load step o pre).map terminal ∧
-        (ending.head?.map (·.signal)) = some 1 ∧
+        ending = Stop.ending ∧
         ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = []
 
 /-! ## What reaches the screen and the program -/

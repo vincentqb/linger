@@ -3987,6 +3987,17 @@ theorem stops_exactly_rejects_term_first :
                 member reaches := by
   sorry
 
+@[kills stops_exactly]
+theorem stops_exactly_rejects_hup_program :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of Session.impl (Process.hupProgram Session.process) o pre ev id m gone
+                member reaches := by
+  sorry
+
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
     App.AnswersTrue.of Session.store Import.impl App.client Session.process Session.impl
       afterSave := by

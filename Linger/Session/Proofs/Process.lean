@@ -15,9 +15,9 @@ public section
 
 namespace Linger.Session
 
-/-- linger's session process ends a session with the signals of `ending`. -/
+/-- linger's session process ends a session with the signals of `Stop.ending`. -/
 @[simp]
-theorem process_ending : process.ending = ending := rfl
+theorem process_ending : process.ending = Stop.ending := rfl
 
 /-- linger's session process drains its connections for `drainTimeoutMs`. -/
 @[simp]

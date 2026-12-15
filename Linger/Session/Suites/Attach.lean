@@ -1235,15 +1235,26 @@ def stubbornKillRun (e : Env) : IO StubbornKill := do
   return { killed := trapped && killRc == 0 && has record "\"signal\":9", ms }
 
 /-- A kill returns once its session has ended, however the program treats SIGHUP: one that ignores
-it lasts until the SIGKILL its grace ends in. -/
+it lasts until the SIGKILL its grace ends in. The kill's SIGHUP reaches the program's whole group
+(`Stop.ending`): a job of the group that traps it hears it, and ends, before that SIGKILL. -/
 private def stubbornKillChecks (e : Env) : IO Unit := do
   let trapFile := s!"{e.dir}/w7.trapped"
-  let _ ← e.typeIn "w7" #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
+  let jobFile := s!"{e.dir}/w7.job"
+  let heardFile := s!"{e.dir}/w7.heard"
+  -- the job sets its trap before the program ignores SIGHUP, which it would otherwise inherit
+  let job := s!"(trap ': > {heardFile}; exit 0' HUP; : > {jobFile}; while :; do sleep 1; done) &"
+  let started := s!"while [ ! -e {jobFile} ]; do sleep 1; done"
+  let _ ←
+    e.typeIn "w7"
+        #[s!"exec sh -c \"{job} trap '' HUP; {started}; : > {trapFile}; while :; do sleep 1; done\""]
   let trapped ← awaitPath trapFile
   let (stubbornRc, _, _) ← e.cli #["kill", "w7"]
   let (_, stubbornInfo, _) ← e.cli #["ls", "--porcelain", "w7"]
   expect (trapped && stubbornRc == 0 && has stubbornInfo "\"signal\":9")
       "kill ends a program that ignores SIGHUP"
+  let heard ← System.FilePath.pathExists heardFile
+  expect (trapped && heard)
+      "a kill's SIGHUP reaches a job of the program's group, which hears it before the SIGKILL"
 
 /-- A session's end ends a job of its terminal session that ignores SIGHUP after its program exits
 by itself, at the grace that ends in SIGKILL. -/
