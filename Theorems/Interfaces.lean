@@ -4194,4 +4194,28 @@ theorem formats_round_trip_rejects_misreads_two :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
   fun h => Session.FormatsFrozen.rejects_misreadsTwo (h some (fun _ => rfl)).2
 
+theorem formats_round_trip_rejects_publishes_two :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.publishesTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => Session.FormatsFrozen.rejects_publishesTwo (h some (fun _ => rfl)).2
+
+theorem formats_round_trip_rejects_never_publishes :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.neverPublishes Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => Session.FormatsFrozen.rejects_neverPublishes (h some (fun _ => rfl)).2
+
+theorem formats_round_trip_rejects_publishes_working :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.publishesWorking Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => Session.FormatsFrozen.rejects_publishesWorking (h some (fun _ => rfl)).2
+
 end Linger

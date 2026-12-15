@@ -81,6 +81,20 @@ def entryName (file : String) : Option String :=
 /-- Whether `key` may key a session's files: a valid name, or a fresh ID. -/
 def validKey (key : String) : Bool := (Linger.Target.Name.check key).isSome || isFresh key
 
+/-- The bytes an entry's file holds of the ID `id`: its UTF-8, with no newline, as every linger
+that kept a names directory wrote them. -/
+def entryBytes (id : String) : List UInt8 := id.toUTF8.data.toList
+
+/-- The ID an entry's bytes hold: their text when it is UTF-8 and a valid key (`validKey`), else
+that text with ASCII whitespace trimmed from its ends when that is one, so that an entry a person
+wrote with a newline after its ID reads too, and `none` for any other bytes. -/
+def idOf (bytes : List UInt8) : Option String :=
+  (String.fromUTF8? (ByteArray.mk bytes.toArray)).bind fun text =>
+    if validKey text then some text
+    else
+      let trimmed := text.trimAscii.toString
+      if validKey trimmed then some trimmed else none
+
 /-- The ID `name` leads to: its entry's, else the name itself when it is a valid name and no entry
 leads to it; `none` when a rename gave the session whose ID is the name another name, or the name
 is not valid. -/
@@ -147,6 +161,8 @@ def names : Names.Directory where
   call := Names.call
   entryFile := Names.entryFile
   entryName := Names.entryName
+  entryBytes := Names.entryBytes
+  idOf := Names.idOf
   enters := Claim.enters
   release := Locks.release
   onLock := Claim.move

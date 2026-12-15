@@ -10,6 +10,7 @@ import all Linger.Session.CoreCode.Machine
 import all Linger.Session.CoreCode.Record
 import all Linger.Session.CoreCode.Wire
 import all Linger.Session.Proofs.Checkpoint
+import all Linger.Session.Proofs.Record
 import all Terminal.CoreCode.Vt
 import all Init.Data.Repr
 import all Init.Data.String.Defs
@@ -20,11 +21,13 @@ The headline `formats_round_trip` (`Challenge.lean`) states, beside its round tr
 version reads each frozen reference of `Linger.Session.Frozen` as the linger that wrote it held it
 (`FormatsFrozen`): a handoff of each format as what the session machine shows of the state it
 loads, a checkpoint of each format as the bytes its store saves of it, and an end record of each
-format as what a reader learns from it, and that the frames of the requests a linger sends an older
-daemon are as every linger frames them. Each reference is a closed term, so the kernel evaluates
-it: the decoders on byte arrays are first rewritten to their list mirrors (`loadBytes_eq`,
-`saveBytes_eq`), which reduce structurally, and the declarations they reach are imported whole,
-their bodies being otherwise hidden from the kernel. -/
+format as what a reader learns from it and what a summary reads from it of what its daemon saw,
+which every record this version writes publishes as it says (`writes_published`), and that the
+frames of the requests a linger sends an older daemon are as every linger frames them. Each
+reference is a closed term, so the kernel evaluates it: the decoders on byte arrays are first
+rewritten to their list mirrors (`loadBytes_eq`, `saveBytes_eq`), which reduce structurally, and
+the declarations they reach are imported whole, their bodies being otherwise hidden from the
+kernel. -/
 
 namespace Linger.Session.FormatsFrozen
 
@@ -222,10 +225,11 @@ theorem records_covered :
       ∃ r ∈ Record.references, r.format = v ∧ Record.headed v r.bytes = true := by
   decide +kernel
 
-/-- **Every end record reference reads as it says.** -/
+/-- **Every end record reference reads as it says**, and publishes what it says its daemon saw. -/
 theorem records_read :
-    ∀ r ∈ Record.references, store.readRecord (some r.bytes) = some r.answer := by
-  simp only [store_readRecord]
+    ∀ r ∈ Record.references,
+      store.readRecord (some r.bytes) = some r.answer ∧ store.published r.bytes = r.seen := by
+  simp only [store_readRecord, store_published]
   decide +kernel
 
 /-- **Every end record this version writes is headed as a format it reads.** -/
@@ -244,6 +248,17 @@ theorem writes_headed (record : Record) :
   | ended outcome => exact ⟨1, by decide, by simp [Record.encode, Record.headed, Record.header]⟩
   | saved signal => exact ⟨1, by decide, by simp [Record.encode, Record.headed, Record.header]⟩
   | dismissed => exact ⟨1, by decide, by decide⟩
+
+/-- **Every end record this version writes publishes what it says its daemon saw**: a running
+record what its daemon saw, and any other nothing. -/
+theorem writes_published (record : Record) :
+    store.published (store.writeRecord record) = Record.seenOf record := by
+  rw [store_published, store_writeRecord]
+  cases record with
+  | running seen => exact Record.published_running seen
+  | ended outcome => exact Record.published_ended outcome
+  | saved signal => exact Record.published_saved signal
+  | dismissed => simp only [Record.published, Record.decode_encode, Record.seenOf]
 
 /-! ## The wrong parts the frozen references reject -/
 
@@ -307,7 +322,29 @@ pane's. -/
 theorem rejects_misreadsTwo :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.misreadsTwo store))
         (Checkpoint.Store.misreadsTwo store) :=
-  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))) (by decide +kernel)
+  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))).1 (by decide +kernel)
+
+/-- **A store that reads end record format 2's byte by the bits of format 3** publishes the running
+record of format 2, which publishes nothing, as one whose command runs. -/
+theorem rejects_publishesTwo :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.publishesTwo store))
+        (Checkpoint.Store.publishesTwo store) :=
+  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))).2 (by decide +kernel)
+
+/-- **A store whose end records publish nothing** publishes nothing of the record of format 3,
+whose daemon saw nothing. -/
+theorem rejects_neverPublishes :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.neverPublishes store))
+        (Checkpoint.Store.neverPublishes store) :=
+  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 2 (by decide))).2 (by decide +kernel)
+
+/-- **A store that reads format 3's 1 as build 215 meant it** publishes the record build 215's
+encoder wrote, of a program that declared progress under way, as progress under way and no command
+running. -/
+theorem rejects_publishesWorking :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.publishesWorking store))
+        (Checkpoint.Store.publishesWorking store) :=
+  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 4 (by decide))).2 (by decide +kernel)
 
 end Linger.Session.FormatsFrozen
 
@@ -318,6 +355,7 @@ frames, handoffs, checkpoints and end records. -/
 theorem formats_frozen : FormatsFrozen wire (impl.loaded store) store :=
   ⟨FormatsFrozen.frames, FormatsFrozen.handoffs_covered, FormatsFrozen.handoffs_load,
     FormatsFrozen.checkpoints_covered, FormatsFrozen.checkpoints_load, FormatsFrozen.saves_headed,
-    FormatsFrozen.records_covered, FormatsFrozen.records_read, FormatsFrozen.writes_headed⟩
+    FormatsFrozen.records_covered, FormatsFrozen.records_read, FormatsFrozen.writes_headed,
+    FormatsFrozen.writes_published⟩
 
 end Linger.Session

@@ -83,7 +83,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   daemon runs its program and itself, its `Start`, its ending, its polls, its off-loop writes and
   its upgrade, one bundle, `Linger.Session.process` (`CoreCode/`);
   `WorldCode/` holds the daemon, the attach client, checkpoint files, state paths, keyed by ID,
-  and the names directory.
+  and the names directory. `CoreSpec/Frozen.lean` holds what older lingers wrote, byte for byte,
+  which `formats_round_trip` and `names_one_to_one` state read as each meant; a new format adds
+  its frozen reference there, from the build that writes it, and raises its kind's `version`.
 - `Linger/Selector/`: interactive selection: `Key` bindings of the `input` package's keys and
   the `Picker`, which ranks names with the `fuzzy` package, one bundle, `Linger.Selector.impl`, of
   the spec's `Machine` (`CoreCode/Picker.lean`); `WorldCode.lean` runs the picker on a terminal.

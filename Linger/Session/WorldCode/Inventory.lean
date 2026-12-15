@@ -253,7 +253,7 @@ private def publishedSeen (listed : Paths.Listed) (deadline : Nat) :
     IO (Option Linger.Session.Seen) := do
   let some seen :=
     (← (Record.loadListed listed).toBaseIO).toOption.bind
-      (·.bind Linger.Session.Record.published) | return none
+      (·.bind Linger.Session.store.published) | return none
   let free ←
     try
       listed.withLockBy deadline (pure true)

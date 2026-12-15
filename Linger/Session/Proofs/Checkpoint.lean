@@ -1725,4 +1725,8 @@ theorem store_writeRecord : store.writeRecord = Record.encode := rfl
 @[simp]
 theorem store_readRecord : store.readRecord = Record.answer := rfl
 
+/-- linger's store reads what an end record says its daemon saw as `Record.published` does. -/
+@[simp]
+theorem store_published : store.published = Record.published := rfl
+
 end Linger.Session

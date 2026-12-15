@@ -12,11 +12,12 @@ import Linger.Target.Proofs.Remote
 /-! # Names and sessions are one to one
 
 `names_one_to_one` states how a names directory leads names to sessions' IDs through the names
-table, how a start claims a name and a rename moves one, how an entry is placed and read back, how a name is checked
-and accepted, how a command's target is read and how hosts are checked, as
-`Linger.App.NamesOneToOne`. The headlines it took the place of are derived here of any parts that
-meet it, and it is proved of linger's own, where the operating system never replaces a name
-(`Os.Place.NoReplace`). -/
+table, how a start claims a name and a rename moves one, how an entry is placed and read back, its
+name from its file and its ID from its bytes, as every names directory an older linger left reads
+(`names_read_as_written`), how a name is checked and accepted, how a command's target is read and
+how hosts are checked, as `Linger.App.NamesOneToOne`. The headlines it took the place of are
+derived here of any parts that meet it, and it is proved of linger's own, where the operating
+system never replaces a name (`Os.Place.NoReplace`). -/
 
 public section
 
@@ -136,6 +137,16 @@ theorem plan_planOf (valid oldHeld older newHeld : Bool) :
 theorem targetValid_validOf (target : String) :
     Target.Remote.targetValid target = Target.Remote.validOf Target.Name.accept target := rfl
 
+/-- linger's names directory reads as every linger that kept one wrote it: every name a command
+takes reads back from its entry's file, every ID a session may have from its entry's bytes, and
+each names directory an older linger left as the table its sessions had. -/
+theorem names_read_as_written : NamesReadAsWritten Session.names := by
+  refine ⟨fun name accepted => ?_, fun id h => ?_, Session.Names.references_read⟩
+  · rw [Session.names_entryName, Session.names_entryFile]
+    exact Session.Names.entryName_entryFile_accepted name accepted
+  · rw [Session.names_idOf, Session.names_entryBytes]
+    exact Session.Names.idOf_entryBytes id h
+
 /-- linger's names and sessions are one to one, where the operating system never replaces a
 name. -/
 theorem names_one_to_one_holds
@@ -157,7 +168,7 @@ theorem names_one_to_one_holds
     (Target.Name.accept_eq_some_iff _ _).mpr
       ⟨rfl, .inl ((Target.Name.usable_iff _).mp (by decide))⟩,
     Target.Name.check_eq_some_iff, Target.Remote.checkHosts_ok_iff, targetValid_validOf,
-    Target.Remote.targetArgs_spec, Target.Remote.parseTarget_spec⟩
+    Target.Remote.targetArgs_spec, Target.Remote.parseTarget_spec, names_read_as_written⟩
 
 /-! ## For the kills -/
 

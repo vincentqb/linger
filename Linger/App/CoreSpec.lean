@@ -1038,11 +1038,24 @@ def StartsOnce {V : Type} (K : Client.Policy V) : Prop :=
 
 /-! ## Names and sessions -/
 
+/-- **The names directory reads as every linger that kept one wrote it**, of a names directory
+`N`: every name a session may have, a name a person gave or a key, reads back from the file its
+entry is in (`entryFile`, `entryName`); every ID a session may have, a fresh one or a key, reads
+back from the bytes its entry holds (`entryBytes`, `idOf`); and each names directory an older
+linger left reads, as `Session.Names.readOf` reads its files, as the table its sessions had
+(`Session.Names.references`). -/
+@[expose, reducible]
+def NamesReadAsWritten (N : Session.Names.Directory) : Prop :=
+  (∀ name, Target.Name.Accepted name → N.entryName (N.entryFile name) = some name) ∧
+    (∀ id, Session.Names.Fresh id ∨ Target.Name.Valid id → N.idOf (N.entryBytes id) = some id) ∧
+    ∀ r ∈ Session.Names.references, Session.Names.readOf N r.files = r.table
+
 /-- **Names and sessions are one to one** (`names_one_to_one`), given how the operating system
 places a name (`placed`, which the world claim `Os.Place.NoReplace` constrains), a names directory
 (`Session.Names.Directory`), which tells how a name leads to an ID through the names table
 (`resolve`) and an ID to its name (`nameOf`), how a start claims a name and a rename moves one,
-`rename`'s plan, the call that places an entry, and a name's entry file and the name it holds, and
+`rename`'s plan, the call that places an entry, a name's entry file and the name it holds, and the
+bytes an entry holds of its ID and the ID they hold, and
 linger's targets (`Target.Targets`): how a name is checked and accepted, the one target grammar, how
 a command's target is read from its words, how a list of hosts is checked and how a target
 splits: in a table linger
@@ -1057,9 +1070,10 @@ key, a usable name reads back from a command's target words and from its entry f
 with spaces and symbols is a name; a name checks exactly as itself, when it is a key; a list of
 hosts checks exactly as itself, when no host repeats and each is clean; a target is valid exactly by
 the one target grammar (`Target.Remote.validOf`); a command's target is read from its words as
-`Target.Remote.operand` reads it, after `--` or not, with the words after it as they are; and a
-target splits at its first `@` as `Target.Remote.targetOf` splits one of that grammar, its name
-exact and its host verbatim. -/
+`Target.Remote.operand` reads it, after `--` or not, with the words after it as they are; a target
+splits at its first `@` as `Target.Remote.targetOf` splits one of that grammar, its name exact and
+its host verbatim; and the names directory reads as every linger that kept one wrote it
+(`NamesReadAsWritten`). -/
 @[expose, reducible]
 def NamesOneToOne
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
@@ -1109,7 +1123,8 @@ def NamesOneToOne
         result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Target.Remote.hostClean x = true) ∧
     (∀ target, T.targetValid target = Target.Remote.validOf T.accept target) ∧
     (∀ args, T.targetArgs args = Target.Remote.operand args) ∧
-    ∀ target, T.parseTarget target = Target.Remote.targetOf T.targetValid target
+    (∀ target, T.parseTarget target = Target.Remote.targetOf T.targetValid target) ∧
+    NamesReadAsWritten N
 
 /-! ## Who owns a session -/
 

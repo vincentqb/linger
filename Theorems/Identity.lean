@@ -338,7 +338,7 @@ theorem names_one_to_one_rejects_local_only :
   -- `work@dev` would be read as the session `work@dev` here, not `work` on `dev`
   exact
     Target.Remote.parseTarget_rejects_local_only
-      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2 "work@dev")
+      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.1 "work@dev")
 
 theorem names_one_to_one_rejects_unchecked :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -348,7 +348,39 @@ theorem names_one_to_one_rejects_unchecked :
   -- the empty word, which is no target, would be split into one
   exact
     Target.Remote.parseTarget_rejects_unchecked
-      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2 "")
+      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.1 "")
+
+theorem names_one_to_one_rejects_dashless :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.dashless Session.names) Target.impl :=
+  -- build 243's entry of `-s243`, in a file whose name begins with `-`, would lead nowhere
+  fun h =>
+  Names.dashless_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+
+theorem names_one_to_one_rejects_prefixed :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.prefixed Session.names) Target.impl :=
+  -- build 189's entries, each in the file of a key, would lead nowhere
+  fun h =>
+  Names.prefixed_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+
+theorem names_one_to_one_rejects_fresh_only :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.freshOnly Session.names) Target.impl :=
+  -- build 189's entry of `q189`, which leads to the key `p189`, would lead nowhere
+  fun h =>
+  Names.freshOnly_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+
+theorem names_one_to_one_rejects_newlined :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.newlined Session.names) Target.impl :=
+  -- build 189's entries, whose bytes end in no newline, would lead nowhere
+  fun h =>
+  Names.newlined_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl :=

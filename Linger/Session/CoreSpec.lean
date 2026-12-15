@@ -628,8 +628,15 @@ def header (v : Nat) : List UInt8 := [0x4C, 0x4E, 0x47, 0x45, UInt8.ofNat v]
 @[expose]
 def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
 
-/-- **An end record an older linger wrote**, frozen: the format its header names, its bytes, and
-what a reader holding the name learns from them. -/
+/-- What an end record says its daemon saw: a running record's, and nothing of any other. -/
+@[expose]
+def seenOf : Record → Option Seen
+  | .running seen => seen
+  | _ => none
+
+/-- **An end record an older linger wrote**, frozen: the format its header names, its bytes, what
+a reader holding the name learns from them, and what a summary reads from them of what the
+session's daemon saw. -/
 structure Reference where
   /-- The format its header names. -/
   format : Nat
@@ -637,20 +644,39 @@ structure Reference where
   bytes : List UInt8
   /-- What a reader holding the name learns from them. -/
   answer : Ending
+  /-- What a summary reads from them of what the session's daemon saw, which it would otherwise
+  ask the daemon: `none` for a record that publishes nothing, so that the summary asks. -/
+  seen : Option Seen
 
 /-- **An end record of each format**, from the first to the newest this version writes, as a
-daemon of a linger that writes it wrote it, and what a reader holding the name learns from each:
-of format 1, the record of a program SIGHUP ended, as the daemon of linger build 161 wrote it at a
-kill; of formats 2, 3 and 4, the records of running sessions, as the daemons of linger builds 198,
-241 and 439 wrote them, the last of a session that rang the bell, whose ending a reader does not
-learn. -/
+daemon of a linger that writes it wrote it, or its encoder, compiled from its sources: what a
+reader holding the name learns from each, and what a summary reads from each of what the
+session's daemon saw. Of format 1, the record of a program SIGHUP ended, as the daemon of linger
+build 161 wrote it at a kill, which publishes nothing; of formats 2, 3 and 4, the records of
+running sessions, whose ending a reader does not learn, as the daemons of linger builds 198, 241
+and 439 wrote them: format 2's publishes nothing, so that a summary asks the daemon, as every
+reader since format 3 has; format 3's that its daemon saw nothing; and format 4's an ask, the bell
+the session rang, with the start its daemon gave it; and of format 3 again, the record of a
+running session whose program declared progress under way, as the encoder of linger build 215,
+compiled from its sources, wrote it of what its own machine saw: that build wrote 1 for a program
+working, as every later build writes it for a command running, so it publishes a command running
+and no progress, as a reader of every later build reads it. -/
 @[expose]
 def references : List Reference :=
-  [{ format := 1, bytes := [0x4C, 0x4E, 0x47, 0x45, 1, 1, 1, 1], answer := .program (.signaled 1) },
-    { format := 2, bytes := [0x4C, 0x4E, 0x47, 0x45, 2, 0, 1], answer := .program .unknown },
-    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 0], answer := .program .unknown },
+  [{ format := 1, bytes := [0x4C, 0x4E, 0x47, 0x45, 1, 1, 1, 1], answer := .program (.signaled 1),
+     seen := none },
+    { format := 2, bytes := [0x4C, 0x4E, 0x47, 0x45, 2, 0, 1], answer := .program .unknown,
+      seen := none },
+    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 0], answer := .program .unknown,
+      seen := some { progress := none, running := false, unseen := false, asks := false } },
     { format := 4, bytes := [0x4C, 0x4E, 0x47, 0x45, 4, 0, 4, 144, 154, 189, 242],
-      answer := .program .unknown }]
+      answer := .program .unknown,
+      seen :=
+        some
+          { progress := none, running := false, unseen := false, asks := true,
+            askedAt := some 2426060274 } },
+    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 1], answer := .program .unknown,
+      seen := some { progress := none, running := true, unseen := false, asks := false } }]
 
 end Linger.Session.Record
 
@@ -2420,8 +2446,9 @@ def importDescription (labels : List (String × String)) : List (String × Strin
   | none => []
 
 /-- **What linger keeps of a session on disk**, given the terminal type: how a checkpoint is
-written (`save`) and read (`load`), and how a name's end record is written (`writeRecord`) and the
-file at its path read (`readRecord`). -/
+written (`save`) and read (`load`), and how a name's end record is written (`writeRecord`), the
+file at its path read (`readRecord`), and what a summary reads from it of what the session's daemon
+saw (`published`). -/
 structure Store (V : Type) where
   /-- The bytes a checkpoint is saved as. -/
   save : Ckpt V → ByteArray
@@ -2432,6 +2459,10 @@ structure Store (V : Type) where
   /-- What a reader holding the name learns from the file at its end record's path: with no file,
   `none`. -/
   readRecord : Option (List UInt8) → Option Ending
+  /-- What a summary reads from an end record's bytes of what the session's daemon saw, which it
+  would otherwise ask the daemon: `none` for a record that publishes nothing, or bytes that are no
+  record, so that the summary asks. -/
+  published : List UInt8 → Option Seen
 
 /-- The format of the checkpoints this version writes. -/
 @[expose]
@@ -3138,9 +3169,10 @@ reference states; every format of a checkpoint, from the first to this version's
 checkpoint (`Checkpoint.references`), each loads as the checkpoint its reference saves as, and
 every checkpoint this version saves names this version's format; and every format of an end
 record, from the first to the newest this version writes, has a frozen record
-(`Record.references`), each reads as its reference answers, and every record this version writes
-names one of them. A format added later adds its reference and raises its kind's `version`, and
-changes nothing here. -/
+(`Record.references`), each reads as its reference answers and publishes what its reference says
+its daemon saw, every record this version writes names one of them, and each publishes what it
+says its daemon saw (`Record.seenOf`). A format added later adds its reference and raises its
+kind's `version`, and changes nothing here. -/
 @[expose, reducible]
 def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Option Handoff.Loaded)
     (store : Checkpoint.Store V) : Prop :=
@@ -3156,8 +3188,10 @@ def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Optio
     (∀ (c : Checkpoint.Ckpt V),
       Checkpoint.headed Checkpoint.version (store.save c).data.toList = true) ∧
     (∀ v ∈ Record.formats, ∃ r ∈ Record.references, r.format = v ∧ Record.headed v r.bytes = true) ∧
-    (∀ r ∈ Record.references, store.readRecord (some r.bytes) = some r.answer) ∧
-    ∀ (record : Record), ∃ v ∈ Record.formats, Record.headed v (store.writeRecord record) = true
+    (∀ r ∈ Record.references,
+      store.readRecord (some r.bytes) = some r.answer ∧ store.published r.bytes = r.seen) ∧
+    (∀ (record : Record), ∃ v ∈ Record.formats, Record.headed v (store.writeRecord record) = true) ∧
+    ∀ (record : Record), store.published (store.writeRecord record) = Record.seenOf record
 
 end Linger.Session
 
@@ -3667,6 +3701,10 @@ structure Directory where
   entryFile : String → String
   /-- The name an entry's file holds, if any. -/
   entryName : String → Option String
+  /-- The bytes an entry's file holds of the ID it leads to. -/
+  entryBytes : String → List UInt8
+  /-- The ID an entry's bytes hold, if any. -/
+  idOf : List UInt8 → Option String
   /-- Whether a process that holds a session's socket lock and its checkpoint lock may act as its
   owner. -/
   enters : Bool → Bool → Bool
@@ -3678,6 +3716,41 @@ structure Directory where
   /-- How long, in milliseconds, a rename waits for the names lock another rename holds before
   it refuses. -/
   lockWaitMs : Nat
+
+/-- **The names table a names directory reads as**, of a names directory `N`, from each file in
+it, its name and then its bytes, in the directory's order: each file whose name holds a name
+(`entryName`) and whose bytes an ID (`idOf`) leads that name to that ID, and every other file,
+such as the names lock or a temporary file, leads nowhere. -/
+@[expose]
+def readOf (N : Directory) (files : List (String × List UInt8)) : Table :=
+  files.filterMap fun file => (N.entryName file.1).bind fun name => (N.idOf file.2).map (name, ·)
+
+/-- **A names directory an older linger left**, frozen: each file in it, its name and then its
+bytes, as that linger's daemons wrote them, and the names table its sessions had. -/
+structure Reference where
+  /-- Each file in the directory, its name and then its bytes. -/
+  files : List (String × List UInt8)
+  /-- Each name the directory's sessions had and the ID it led to, in the order of their files. -/
+  table : Table
+
+/-- **The names directories older lingers left**, as the daemons of linger builds 189, the first
+that kept one, 198, the first that spelled a name that is no key in hexadecimal, 243 and 439 left
+them (`Frozen.names189` to `Frozen.names439Dash`), each with the table its sessions had: the name
+each session had and its ID, as its program was told it (`LINGER_SESSION`). -/
+@[expose]
+def references : List Reference :=
+  [{ files := Frozen.names189, table := [("p189", ".af4edbb00493577f"), ("q189", "p189")] },
+    { files := Frozen.names198,
+      table :=
+        [("p198", ".27953e0bf13d84cd"), ("q198", "p198"), ("r 198 ✓", ".b57c447749c3c76d")] },
+    { files := Frozen.names243,
+      table :=
+        [("p243", ".50baad41a794e823"), ("q243", "p243"), ("r 243 ✓", ".e77d04b6c97f9f42")] },
+    { files := Frozen.names243Dash, table := [("-s243", ".3ca06a45ec2e10f7"), ("t243", "-s243")] },
+    { files := Frozen.names439,
+      table :=
+        [("p439", ".b6e7f287e8cb47b0"), ("q439", "p439"), ("r 439 ✓", ".1ad258f6a13c0176")] },
+    { files := Frozen.names439Dash, table := [("-s439", ".6e4b85ddb17dbf0c"), ("t439", "-s439")] }]
 
 end Linger.Session.Names
 

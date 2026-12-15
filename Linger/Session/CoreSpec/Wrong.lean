@@ -745,6 +745,37 @@ def misreadsTwo {V : Type} (S : Store V) : Store V :=
     readRecord := fun file =>
       if Record.headed 2 (file.getD []) then some .dismissed else S.readRecord file }
 
+/-- A wrong store: `S`, but an end record of format 2 publishes what its byte says read by the bits
+of format 3, as a reader that took format 2's byte, which said whether output was recent and
+whether any arrived unseen, for format 3's would. The headline that every format reads as it meant
+then is shown to reject it. -/
+@[expose]
+def publishesTwo {V : Type} (S : Store V) : Store V :=
+  { S with
+    published := fun bytes =>
+      match bytes with
+      | [0x4C, 0x4E, 0x47, 0x45, 2, 0, flags] => S.published [0x4C, 0x4E, 0x47, 0x45, 3, 0, flags]
+      | _ => S.published bytes }
+
+/-- A wrong store: `S`, but no end record publishes what its daemon saw, so that a summary asks
+every daemon, as a reader from before end records published would. The headline that every
+format reads as it meant then is shown to reject it. -/
+@[expose]
+def neverPublishes {V : Type} (S : Store V) : Store V := { S with published := fun _ => none }
+
+/-- A wrong store: `S`, but the 1 in the byte of an end record of format 3 publishes progress
+under way, as linger build 215 meant it, and no command running, as every later build means it.
+The headline that every format reads as it meant then is shown to reject it. -/
+@[expose]
+def publishesWorking {V : Type} (S : Store V) : Store V :=
+  { S with
+    published := fun bytes =>
+      (S.published bytes).map fun seen =>
+        if Record.headed 3 bytes && seen.running then
+          { seen with
+            running := false, progress := some .indeterminate }
+        else seen }
+
 end Store
 
 end Linger.Session.Checkpoint
@@ -1042,6 +1073,48 @@ def neverEnters (N : Directory) : Directory := { N with enters := fun _ _ => fal
 headline that a release keeps only the locks a record still holds is shown to reject it. -/
 @[expose]
 def keepsLocks (N : Directory) : Directory := { N with release := fun records _ => records }
+
+/-- A wrong directory: `N`, but a file whose name begins with `-` holds no entry, as a reader that
+took every such word for an option would, so that a key that begins with `-`, which a client of
+`serve` may give, reads back from no entry file. The headline that the names directory reads as
+every linger wrote it is shown to reject it. -/
+@[expose]
+def dashless (N : Directory) : Directory :=
+  { N with
+    entryName := fun file => if file.toList.head? = some '-' then none else N.entryName file }
+
+/-- A wrong directory: `N`, but every entry is in the file of `=` and the file `N` puts it in, and
+only a file that begins with `=` holds one, so that every name reads back from the file this
+directory puts its entry in, and an entry an older linger wrote in the file of a key, as every
+linger has, holds none. The headline that each names directory an older linger left reads as the
+table its sessions had is shown to reject it. -/
+@[expose]
+def prefixed (N : Directory) : Directory :=
+  { N with
+    entryFile := fun name => "=" ++ N.entryFile name
+    entryName := fun file =>
+      match file.toList with
+      | '=' :: rest => N.entryName (String.ofList rest)
+      | _ => none }
+
+/-- A wrong directory: `N`, but an entry's bytes hold an ID only when it is a fresh one, so that the
+entry of a session whose ID is the key it was started under, which a rename gave another name,
+leads nowhere. The headline that the names directory reads as every linger wrote it is shown to
+reject it. -/
+@[expose]
+def freshOnly (N : Directory) : Directory :=
+  { N with idOf := fun bytes => (N.idOf bytes).filter fun id => id.toList.head? = some '.' }
+
+/-- A wrong directory: `N`, but an entry's bytes end in a newline, as a line of text does, and hold
+an ID only when they do, so that every ID reads back from the bytes this directory writes, and an
+entry an older linger wrote, with no newline, as every linger has, leads nowhere. The headline that
+each names directory an older linger left reads as the table its sessions had is shown to reject
+it. -/
+@[expose]
+def newlined (N : Directory) : Directory :=
+  { N with
+    entryBytes := fun id => N.entryBytes id ++ [10]
+    idOf := fun bytes => if bytes.getLast? = some 10 then N.idOf bytes.dropLast else none }
 
 end Directory
 

@@ -137,6 +137,21 @@ flat_has "$names_code" 'private def place [(]op : Linger[.]Session[.]Names[.]Op[
   || fail "a session's name is placed other than through Linger.Session.names.call, which never replaces one"
 [ "$(code_count 'Os[.]Shell[.](linkNew|renameNew)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
   || fail "a link or a rename that may not replace is made outside Names.place"
+# The names directory reads as `names_one_to_one` states it (`NamesReadAsWritten`): its files as
+# `Session.Names.readOf` reads them through the names directory `Linger.Session.names`, each
+# entry's file by its `entryName` and its bytes by its `idOf`, both where `load` reads the table
+# and where a release asks whether an entry leads to an ID; and an entry is written with its
+# `entryBytes`.
+for tie in \
+  'if [(]Linger[.]Session[.]names[.]entryName entry[.]fileName[)][.]isSome then if let [.]ok bytes← [(]IO[.]FS[.]readBinFile entry[.]path[)][.]toBaseIO then files := files [+][+] [[][(]entry[.]fileName, bytes[.]data[.]toList[)][]] return Linger[.]Session[.]Names[.]readOf Linger[.]Session[.]names files' \
+  'private def entryLeadsTo [(]id : String[)] : IO Bool := do return [(]← namesTable[)][.]any [(]·[.]2 == id[)]'; do
+  flat_has "$paths_code" "$tie" \
+    || fail "the names directory is read other than as Session.Names.readOf reads it through Linger.Session.names (names_one_to_one): $tie"
+done
+flat_has "$names_code" 'def load : IO Table := Paths[.]namesTable' \
+  || fail "the names table is loaded other than by Paths.namesTable, which reads it as Session.Names.readOf does (names_one_to_one)"
+flat_has "$names_code" 'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode tmp [(]ByteArray[.]mk [(]Linger[.]Session[.]names[.]entryBytes id[)][.]toArray[)]' \
+  || fail "a names entry is written other than with Linger.Session.names.entryBytes (names_one_to_one)"
 flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]load let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none' \
   || fail "rename reads the names other than holding the names lock"
 flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with' \
@@ -145,7 +160,7 @@ flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld 
 # `one_owner` state, `Linger.Session.names`, as the ties above pin, and none by the name the bundle
 # is built of: the `Names.resolve`, `Names.nameOf` and `Names.claim` it calls bare are its own IO
 # (`Linger.Session.Shell.Names`), which reads the directory on disk.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release|Names[.]lockWaitMs))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|entryBytes|idOf|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release|Names[.]lockWaitMs))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the names directory by its name: call it through Linger.Session.names, the directory the headlines state"
 # A rename waits for the names lock another rename holds for the directory's `lockWaitMs`, which
 # `patient` holds to the hang bound, and then refuses.
@@ -421,6 +436,14 @@ done
 # `readRecord`.
 flat_has "$cli_code" 'return [.]recorded [(]Linger[.]Session[.]store[.]readRecord [(]← IO[.]ofExcept loaded[)][)]' \
   || fail "a command reads a name's end record otherwise than through the store's readRecord (answers_true)"
+# A summary reads what a daemon published in its name's end record as `formats_round_trip` states
+# it, through the store's `published`, and no runtime shell reads it by the decoder the store is
+# built of.
+inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
+flat_has "$inventory_code" '[(]·[.]bind Linger[.]Session[.]store[.]published[)]' \
+  || fail "a summary reads what a daemon published otherwise than through the store's published (formats_round_trip)"
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.])?Record[.]published([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell reads what a daemon published by Record.published: read it through Linger.Session.store, the store the headlines state"
 os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
 flat_has "$os_shell_code" 'def replaceFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" writeFile mode tmp bytes let _ ← fsyncPath tmp IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]' \
   || fail "Os.Shell.replaceFile no longer gives its temporary file its mode before a byte goes in and flushes it before its rename and the directory after it"

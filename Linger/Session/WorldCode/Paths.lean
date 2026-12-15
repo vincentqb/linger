@@ -311,19 +311,25 @@ private def withLockRetrying {α : Type} (path : String) (retry : IO Bool) (acti
   finally
     Os.Shell.close fd
 
-/-- Whether an entry of the names directory, `names/` in `stateDir`, leads to `id`: a file there
-that holds it, as `Linger.Session.Shell.Names` writes each entry. A file that cannot be read
-leads nowhere. -/
-private def entryLeadsTo (id : String) : IO Bool := do
+/-- The names table the names directory, `names/` in `stateDir`, holds now, as
+`Session.Names.readOf` reads its files through the names directory `names_one_to_one` states
+(`Linger.Session.names`): each file whose name holds a name (`entryName`), with its bytes, which
+hold its ID (`idOf`). A file removed or unreadable while this reads is left out. -/
+def namesTable : IO Linger.Session.Names.Table := do
   let dir := (← stateDir) ++ "/names"
   if !(← System.FilePath.isDir dir) then
-    return false
+    return []
+  let mut files := []
   for entry in ← System.FilePath.readDir dir do
-    if !entry.fileName.startsWith "." then
-      if let .ok text← (IO.FS.readFile entry.path).toBaseIO then
-        if text.trimAscii.toString == id then
-          return true
-  return false
+    if (Linger.Session.names.entryName entry.fileName).isSome then
+      if let .ok bytes← (IO.FS.readBinFile entry.path).toBaseIO then
+        files := files ++ [(entry.fileName, bytes.data.toList)]
+  return Linger.Session.Names.readOf Linger.Session.names files
+
+/-- Whether an entry of the names directory leads to `id`, as the names table it holds now reads
+(`namesTable`). -/
+private def entryLeadsTo (id : String) : IO Bool := do
+  return (← namesTable).any (·.2 == id)
 
 /-- Whether the lock files of an ID go as a process that holds them lets them go: whether no
 socket, checkpoint or end record has it, at the paths `socket`, `checkpoint` and `ending`, and no

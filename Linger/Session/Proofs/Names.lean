@@ -5,6 +5,9 @@ public import Os.WorldSpec
 public import Linger.Target.CoreCode.Remote
 import all Linger.Session.CoreCode.Names
 import Linger.Target.Proofs.Name
+import all Linger.Target.CoreCode.Name
+import all Linger.Target.CoreCode.Remote
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Target.CoreSpec
 
 public section
@@ -137,8 +140,9 @@ theorem decodeWord_encodeWord (word : String) : decodeWord (encodeWord word) = s
   simp only [String.fromUTF8?, String.toUTF8_eq_toByteArray, word.isValidUTF8, dite_true]
   rfl
 
-/-- **A name's entry holds the name**: the entry file `entryFile` gives a name reads back as it. -/
-theorem entryName_entryFile (name : String) (usable : Linger.Target.Name.Usable name) :
+/-- **A name's entry holds the name**, for every name a command takes: the entry file `entryFile`
+gives a name that is clean text or a key an older linger kept reads back as it. -/
+theorem entryName_entryFile_accepted (name : String) (accepted : Linger.Target.Name.Accepted name) :
     entryName (entryFile name) = some name := by
   unfold entryFile
   cases hk : (Linger.Target.Name.check name).isSome
@@ -150,10 +154,46 @@ theorem entryName_entryFile (name : String) (usable : Linger.Target.Name.Usable 
       (decodeWord (String.ofList (encodeWord name).toList)).bind Linger.Target.Name.accept =
         some name
     rw [String.ofList_toList, decodeWord_encodeWord]
-    exact (Linger.Target.Name.accept_eq_some_iff name name).mpr ⟨rfl, .inl usable⟩
+    exact (Linger.Target.Name.accept_eq_some_iff name name).mpr ⟨rfl, accepted⟩
   · simp only [↓reduceIte]
     unfold entryName
     simp [hk]
+
+/-- **A name's entry holds the name**: the entry file `entryFile` gives a name reads back as it. -/
+theorem entryName_entryFile (name : String) (usable : Linger.Target.Name.Usable name) :
+    entryName (entryFile name) = some name := entryName_entryFile_accepted name (.inl usable)
+
+/-! ## An entry's bytes -/
+
+/-- A fresh ID is one by `isFresh`. -/
+theorem isFresh_of_fresh {id : String} (fresh : Fresh id) : isFresh id = true := by
+  obtain ⟨digits, spelled, nonempty, hex⟩ := fresh
+  unfold isFresh
+  rw [spelled]
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true]
+  exact ⟨nonempty, hex⟩
+
+/-- Every ID a session may have, a fresh one or a key, may key its files (`validKey`). -/
+theorem validKey_of {id : String} (h : Fresh id ∨ Linger.Target.Name.Valid id) :
+    validKey id = true := by
+  unfold validKey
+  rcases h with fresh | valid
+  · simp [isFresh_of_fresh fresh]
+  · simp [(Linger.Target.Name.check_isSome_iff id).mpr valid]
+
+/-- A text's UTF-8 reads back as the text. -/
+theorem fromUTF8?_toUTF8 (text : String) : String.fromUTF8? text.toUTF8 = some text := by
+  simp only [String.fromUTF8?, String.toUTF8_eq_toByteArray, text.isValidUTF8, dite_true]
+  rfl
+
+/-- **An entry's bytes hold its ID**: the bytes `entryBytes` gives every ID a session may have, a
+fresh one or a key, read back as it. -/
+theorem idOf_entryBytes (id : String) (h : Fresh id ∨ Linger.Target.Name.Valid id) :
+    idOf (entryBytes id) = some id := by
+  unfold idOf entryBytes
+  simp only [Array.toArray_toList]
+  rw [show String.fromUTF8? (ByteArray.mk id.toUTF8.data) = some id from fromUTF8?_toUTF8 id]
+  simp [validKey_of h]
 
 /-- With no entries, as in the old layout, every valid name leads to itself. -/
 theorem resolve_nil (a : String) : resolve [] a = Linger.Target.Name.check a := by
@@ -543,6 +583,14 @@ theorem names_entryFile : names.entryFile = Names.entryFile := rfl
 @[simp]
 theorem names_entryName : names.entryName = Names.entryName := rfl
 
+/-- linger's names directory writes an entry's bytes as `Names.entryBytes` does. -/
+@[simp]
+theorem names_entryBytes : names.entryBytes = Names.entryBytes := rfl
+
+/-- linger's names directory reads an ID from an entry's bytes as `Names.idOf` does. -/
+@[simp]
+theorem names_idOf : names.idOf = Names.idOf := rfl
+
 /-- linger's names directory lets a process act as a session's owner as `Claim.enters` does. -/
 @[simp]
 theorem names_enters : names.enters = Claim.enters := rfl
@@ -560,3 +608,43 @@ theorem names_lockWaitMs : names.lockWaitMs = Names.lockWaitMs := rfl
 theorem names_onLock : names.onLock = Claim.move := rfl
 
 end Linger.Session
+
+/-! ## The names directories older lingers left
+
+Each reference is a closed term, so the kernel evaluates how linger's names directory reads it
+(`references_read`), and how each wrong directory misreads one. -/
+
+namespace Linger.Session.Names
+
+/-- The names directory reference at `i` is one. -/
+theorem reference_mem (i : Nat) (h : i < references.length) : references[i] ∈ references :=
+  List.getElem_mem h
+
+/-- **Each names directory an older linger left reads as the table its sessions had.** -/
+theorem references_read : ∀ r ∈ references, readOf names r.files = r.table := by decide +kernel
+
+/-- **A directory that takes a file whose name begins with `-` for no entry** reads build 243's
+entry of `-s243`, a key its `serve` took, as none. -/
+theorem dashless_misreads
+    (h : ∀ r ∈ references, readOf (Directory.dashless names) r.files = r.table) : False :=
+  absurd (h _ (reference_mem 3 (by decide))) (by decide +kernel)
+
+/-- **A directory that keeps every entry in a file that begins with `=`** reads build 189's
+entries, each in the file of a key, as none. -/
+theorem prefixed_misreads
+    (h : ∀ r ∈ references, readOf (Directory.prefixed names) r.files = r.table) : False :=
+  absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
+
+/-- **A directory whose entries lead to fresh IDs alone** reads build 189's entry of `q189`, which
+leads to the key `p189`, as none. -/
+theorem freshOnly_misreads
+    (h : ∀ r ∈ references, readOf (Directory.freshOnly names) r.files = r.table) : False :=
+  absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
+
+/-- **A directory whose entries' bytes end in a newline** reads build 189's entries, whose bytes
+end in none, as none. -/
+theorem newlined_misreads
+    (h : ∀ r ∈ references, readOf (Directory.newlined names) r.files = r.table) : False :=
+  absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
+
+end Linger.Session.Names

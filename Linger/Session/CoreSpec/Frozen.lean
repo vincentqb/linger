@@ -15,7 +15,10 @@ daemon of its build wrote each, but the handoff of format 2 and the checkpoints 
 which the build's own encoder, compiled from its sources, wrote of a terminal its own emulator
 reached; and of what each build's own decoder read, its own encoder wrote what this version's store
 saves, under the header of format 6, with the bytes format 6 adds to formats 1 and 2 at the values
-they load as. -/
+they load as. And the names directories older lingers left, each file's name and its bytes, as the
+daemons of the build that kept each wrote them: of build 189, the first that kept one, compiled
+from its sources, and of builds 198, 243 and 439, with a key that begins with `-` as the last two
+took one through `serve`. -/
 
 namespace Linger.Session.Frozen
 
@@ -865,5 +868,60 @@ def checkpoint6 : List UInt8 :=
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 4, 116, 52, 53, 53, 0, 0, 0, 0, 10, 47, 117, 115, 114, 47, 108, 111, 99, 97, 108,
     1, 10, 115, 116, 97, 114, 116, 101, 100, 95, 98, 121, 3, 99, 108, 105]
+
+/-- The names directory the daemons of linger build 189, compiled from its sources, left of two
+sessions started as `p189`, each file's name and then its bytes: the entry of the second, which
+leads to the fresh ID its start gave it, since a rename had named the first, whose ID is that key,
+`q189`; the entry of the first, which leads `q189` to its ID; and the names lock, which holds no
+entry. -/
+@[expose]
+def names189 : List (String × List UInt8) :=
+  [("p189", [46, 97, 102, 52, 101, 100, 98, 98, 48, 48, 52, 57, 51, 53, 55, 55, 102]),
+    ("q189", [112, 49, 56, 57]), (".lock", [])]
+
+/-- The names directory the daemons of linger build 198 left, each file's name and then its bytes:
+as build 189's, but for the names lock, and the entry of the session started as `r 198 ✓`, a name
+that is no key, in the file of the name spelled in hexadecimal, which leads to the fresh ID its
+start gave it. -/
+@[expose]
+def names198 : List (String × List UInt8) :=
+  [("p198", [46, 50, 55, 57, 53, 51, 101, 48, 98, 102, 49, 51, 100, 56, 52, 99, 100]),
+    ("q198", [112, 49, 57, 56]),
+    ("=x722031393820e29c93", [46, 98, 53, 55, 99, 52, 52, 55, 55, 52, 57, 99, 51, 99, 55, 54, 100])]
+
+/-- The names directory the daemons of linger build 243 left, each file's name and then its bytes,
+of sessions started as build 198's were. -/
+@[expose]
+def names243 : List (String × List UInt8) :=
+  [("p243", [46, 53, 48, 98, 97, 97, 100, 52, 49, 97, 55, 57, 52, 101, 56, 50, 51]),
+    ("q243", [112, 50, 52, 51]),
+    ("=x722032343320e29c93",
+      [46, 101, 55, 55, 100, 48, 52, 98, 54, 99, 57, 55, 102, 57, 102, 52, 50])]
+
+/-- The names directory the daemons of linger build 243 left of two sessions started as `-s243`, a
+key that begins with `-`, which its command line takes for an option and its `serve` for a name,
+each file's name and then its bytes: the entry of the second, in a file whose name begins with
+`-`, which leads to the fresh ID its start gave it, since a rename had named the first, whose ID
+is that key, `t243`; and the entry of the first, which leads `t243` to its ID. -/
+@[expose]
+def names243Dash : List (String × List UInt8) :=
+  [("-s243", [46, 51, 99, 97, 48, 54, 97, 52, 53, 101, 99, 50, 101, 49, 48, 102, 55]),
+    ("t243", [45, 115, 50, 52, 51])]
+
+/-- The names directory the daemons of linger build 439 left, each file's name and then its bytes,
+of sessions started as build 198's were. -/
+@[expose]
+def names439 : List (String × List UInt8) :=
+  [("p439", [46, 98, 54, 101, 55, 102, 50, 56, 55, 101, 56, 99, 98, 52, 55, 98, 48]),
+    ("q439", [112, 52, 51, 57]),
+    ("=x722034333920e29c93",
+      [46, 49, 97, 100, 50, 53, 56, 102, 54, 97, 49, 51, 99, 48, 49, 55, 54])]
+
+/-- The names directory the daemons of linger build 439 left of a key that begins with `-`, given
+through its `serve` as build 243's was, each file's name and then its bytes. -/
+@[expose]
+def names439Dash : List (String × List UInt8) :=
+  [("-s439", [46, 54, 101, 52, 98, 56, 53, 100, 100, 98, 49, 55, 100, 98, 102, 48, 99]),
+    ("t439", [45, 115, 52, 51, 57])]
 
 end Linger.Session.Frozen

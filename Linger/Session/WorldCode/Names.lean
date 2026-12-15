@@ -53,25 +53,10 @@ private def entryPath (name : String) : IO String := do
   Paths.checkSpelling path
   return path
 
-/-- The names table the directory holds now: each file that holds a name (`Names.entryName`), as
-the directory spells it, and a valid ID (`Names.validKey`). A file removed while this reads is
-left out. -/
-def load : IO Table := do
-  let dir ← namesDir
-  if !(← System.FilePath.isDir dir) then
-    return []
-  let mut table := []
-  for entry in ← System.FilePath.readDir dir do
-    if let some name := Linger.Session.names.entryName entry.fileName then
-      let id ←
-        try
-          pure (some (← IO.FS.readFile entry.path).trimAscii.toString)
-        catch _ =>
-          pure none
-      if let some id := id then
-        if Linger.Session.Names.validKey id then
-          table := table ++ [(name, id)]
-  return table
+/-- The names table the directory holds now, as `Session.Names.readOf` reads its files
+(`Paths.namesTable`): each file that holds a name (`entryName`), as the directory spells it, and
+an ID (`idOf`). A file removed while this reads is left out. -/
+def load : IO Table := Paths.namesTable
 
 /-- The ID `name` leads to now (`Names.resolve`). -/
 def resolve (name : String) : IO (Option String) := do
@@ -128,12 +113,14 @@ where hex2 (b : UInt8) : String :=
     let digit (n : Nat) : Char := if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
     String.ofList [digit (b.toNat / 16), digit (b.toNat % 16)]
 
-/-- Place an entry for `name` leading to `id`, linking a temporary file that holds the ID onto the
-name (`Names.call .create`): `false` when the name already has an entry, which stays as it is. -/
+/-- Place an entry for `name` leading to `id`, linking a temporary file that holds the ID's bytes
+(`entryBytes`) onto the name (`Names.call .create`): `false` when the name already has an entry,
+which stays as it is. -/
 def create (name id : String) : IO Bool := do
   let path ← entryPath name
   let tmp := s!"{← namesDir}/.new-{← Os.Shell.getpid}-{(← IO.monoNanosNow)}"
-  Os.Shell.writeFile Linger.Os.Env.fileMode tmp id.toUTF8
+  Os.Shell.writeFile Linger.Os.Env.fileMode tmp
+      (ByteArray.mk (Linger.Session.names.entryBytes id).toArray)
   try
     place .create tmp path
   finally

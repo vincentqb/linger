@@ -1022,12 +1022,14 @@ namespace Linger.Session
 
 /-- **linger's store**, what it keeps of a session on disk: a checkpoint saved by
 `Checkpoint.saveBytes` and loaded by `Checkpoint.loadBytes`, and a name's end record written by
-`Record.encode` and read by `Record.answer`. -/
+`Record.encode`, read by `Record.answer`, and read for what its daemon saw by
+`Record.published`. -/
 @[expose]
 public def store : Checkpoint.Store Terminal.Vt.Vt where
   save := Checkpoint.saveBytes
   load := Checkpoint.loadBytes
   writeRecord := Record.encode
   readRecord := Record.answer
+  published := Record.published
 
 end Linger.Session
