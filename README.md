@@ -240,8 +240,10 @@ changed, the latest when the client reads late, never a backlog. `session/histor
 `session/history/changed` with the `lines` that scrolled off the top of the screen since its last
 update, in the same form, and how many it `dropped` before them, at most 1000 between two
 updates. Each update names its subscription, the id of the request that opened it, and the last,
-when the session ends, carries `closed` with the answer its ending gives; `sessions/unsubscribe`
-closes either. A connection holds at most 16 watches, attaches and tables, each under an id no other
+when the session ends, carries `closed`, the result of the watch's request: the answer its ending
+gives, how the session ended as `ending`, and what the request said as `said`; a watch whose session
+ends before its first look answers its request with that result. `sessions/unsubscribe` closes
+either. A connection holds at most 16 watches, attaches and tables, each under an id no other
 subscription holds: one past them, or under such an id, gets the answer `notDone` and changes
 nothing. Updates go first come, first served: one that comes due waits behind at most one update of
 each other subscription, however much their sessions print and however slowly the client reads.
@@ -279,19 +281,21 @@ A read-only attach refuses both with -32001, `read-only: input refused`, and its
 nothing of them; an attach is read-only from then on once its connection to the daemon is gone,
 as when the session ends, once its daemon hung up on it, which `serve` sees before it steps the
 client's next line, or once a write on it failed. When the session ends, the last update carries
-`closed` with the answer its ending gives. Every session `linger attach` reaches, `session/attach`
-reaches as it does: a saved session is resumed and streams; an ended one whose ending nobody saw
-streams the repaint of the screen its program left, then `closed` with how its program ended,
-and its checkpoint is discarded, its ending kept for `wait` and `ls` and its final screen for
-`capture`; a
-read-only attach of a saved one shows its screen until the client detaches, and keeps it saved;
-and a `name@host` session streams from its host's `session/attach`. A writable attach or table of a
-`name@host` session whose host's `serve` is of a build before 335, which answers a control once it
-wrote it, is refused, `HOST runs build N of linger, whose serve answers a key before its session's
-daemon takes it; upgrade it, or attach read-only`; a read-only one opens as before. A client that
-stops reading is cut off as an attach client is: `serve` stops reading the daemon while 64 KiB wait
-for the client, the daemon closes the connection once it owes the client its cap, the attach refuses
-the client's keys and size with -32001 from then on, and the last update carries `closed`.
+`closed`, the result of the attach: the answer its ending gives, how the session ended as `ending`,
+and what the attach said as `said`, as of the daemon's last message when that ended it, before the
+line that says how the session ended, which `ending` gives. Every session `linger attach` reaches,
+`session/attach` reaches as it does: a saved session is resumed and streams; an ended one whose
+ending nobody saw streams the repaint of the screen its program left, then `closed` with how its
+program ended, and its checkpoint is discarded, its ending kept for `wait` and `ls` and its final
+screen for `capture`; a read-only attach of a saved one shows its screen until the client detaches,
+and keeps it saved; and a `name@host` session streams from its host's `session/attach`. A writable
+attach or table of a `name@host` session whose host's `serve` is of a build before 335, which
+answers a control once it wrote it, is refused, `HOST runs build N of linger, whose serve answers
+a key before its session's daemon takes it; upgrade it, or attach read-only`; a read-only one opens
+as before. A client that stops reading is cut off as an attach client is: `serve` stops reading the
+daemon while 64 KiB wait for the client, the daemon closes the connection once it owes the client
+its cap, the attach refuses the client's keys and size with -32001 from then on, and the last
+update carries `closed`.
 
 A client that draws a grid follows a session's terminal as serve-table 1's table, the protocol
 whose text is `protocol/serve-table-1.txt`. `session/table` (`name`, optional `readOnly`) attaches

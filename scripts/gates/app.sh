@@ -121,18 +121,19 @@ done
 # renderer `capture` uses (`subscriptions_exact`), and a watch attaches, read-only, only over the
 # connection `Api.watch` opened, once its daemon said in an info answer on it that it speaks this
 # version's protocol (`Wire.admits`), as every attach does; an attach's stream is what the step
-# decodes of each read of its connection (`subscriptions_exact`), which attaches, with no size of
-# its own, first on the connection `reachOn` admitted, and a saved screen an attach shows, an ended
-# session's or a read-only attach's of a saved one, is its stream's first read, the screen's
-# repaint as `Serve.screen`'s paint frames it (`subscriptions_exact`).
+# decodes of each read of its connection, each handed with what its request said by then, which a
+# read that ends the attach shows in its `closed` (`subscriptions_exact`), which attaches, with no
+# size of its own, first on the connection `reachOn` admitted, and a saved screen an attach shows,
+# an ended session's or a read-only attach's of a saved one, is its stream's first read, the
+# screen's repaint as `Serve.screen`'s paint frames it (`subscriptions_exact`).
 for tie in \
   'discard <[|] stepShared wake [(][.]watched id [(]Linger[.]App[.]Serve[.]screen[.]render mirror[)] left[)]' \
   'Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach [.]readOnly [(]UInt32[.]ofNat cols[)] [(]UInt32[.]ofNat rows[)][)]' \
   'let some [(]fd, fields[)] ← watched[.]connect [|] return [.]refused' \
   'reroom wake [(]·[.]queue [[][]] [[][(]fd, [[][.]attach mode 0 0[]][)][]][)]' \
-  'discard <[|] stepShared wake [(][.]read id bytes[.]toList[)]' \
+  'discard <[|] stepShared wake [(][.]read id bytes[.]toList [(]← said[.]get[)][)]' \
   'let shown := Linger[.]App[.]Serve[.]screen[.]paint [(]← repaintOf vt[)]' \
-  'discard <[|] stepShared wake [(][.]read id shown[)]' \
+  'discard <[|] stepShared wake [(][.]read id shown [(]← said[.]get[)][)]' \
   'let [(]fed, kept[)] := feedLeaving mirror live left'; do
   flat_has "$serve_code" "$tie" \
     || fail "a watch looks or attaches otherwise than through its renderer and its checked connection: $tie"
@@ -163,7 +164,7 @@ for tie in \
   'discard <[|] stepShared wake [(][.]tabled id grid[)]' \
   'discard <[|] stepShared wake [(][.]parted id last[)]' \
   '[|] [.]table => followTable env conn wake id number kinds request' \
-  '[{] attach := fun _ fd mode mirror => tableOn conn wake id number gate fd mode mirror view := fun _ vt hold => tableShow conn wake id number vt hold grids := some fun grid => gate[.]atomically do if [(]← get[)][.]1 then tableLook conn wake id number grid else set [(]false, some grid[)] [}]' \
+  '[{] attach := fun _ fd mode mirror => tableOn conn wake id number gate said fd mode mirror view := fun _ vt hold => tableShow conn wake id number vt hold grids := some fun grid => gate[.]atomically do if [(]← get[)][.]1 then tableLook conn wake id number grid else set [(]false, some grid[)] [}]' \
   'let [(]state, started[)] := Linger[.]App[.]Serve[.]peer[.]start target readOnly' \
   'let tell [(]effects : List Table[.]Peer[.]Effect[)] : Std[.]AtomicT Table[.]Peer[.]State IO Unit := do for line in Table[.]Peer[.]writes effects do if ![(]← lost[.]get[)] then try emit line catch _ => lost[.]set true wakeLoop' \
   'peer[.]atomically [(]tell started[)] let m ← Machine[.]start fun out => do' \
@@ -195,10 +196,10 @@ done
 # (`Shared.mirrors`), which `serve` waits for before it exits.
 for tie in \
   'let onAttached : IO Unit := gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id number grid let onLetIn : IO Unit := do' \
-  'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id number fd mode onAttached onLetIn' \
+  'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id number said fd mode onAttached onLetIn' \
   'let mut heard := false let mut letIn := false repeat' \
   'if let some outcome := endingIn messages then return outcome if !letIn && !messages[.]isEmpty then letIn := true onLetIn return [.]detached finally' \
-  'attach := fun _ fd mode _ => converseOn conn wake id number fd mode [(]pure [(][)][)] [(]pure [(][)][)]'; do
+  'attach := fun _ fd mode _ => converseOn conn wake id number said fd mode [(]pure [(][)][)] [(]pure [(][)][)]'; do
   flat_has "$serve_code" "$tie" \
     || fail "a table's mirror starts other than once its daemon let the table in, once for each table: $tie"
 done
@@ -242,8 +243,8 @@ for tie in \
   'conn[.]atomically do if ← holds id number then askWatcher id dirty := false' \
   'watchers := s[.]watchers[.]filter fun [(]entry : Id × UInt32 × Bool[)] => entry[.]1 != id [|][|] entry[.]2[.]1 != fd [}][)] close fd' \
   'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]watched id' \
-  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]read id bytes[.]toList[)]' \
-  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]read id shown[)]' \
+  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]read id bytes[.]toList [(]← said[.]get[)][)]' \
+  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]read id shown [(]← said[.]get[)][)]' \
   'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]tabled id grid[)]' \
   'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]parted id last[)]' \
   'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]replied id answer[)]' \
@@ -306,7 +307,7 @@ for tie in \
   'try for message in messages do Linger[.]Session[.]Shell[.]Client[.]sendMsg fd message catch _ => conn[.]atomically do reroom wake [(]·[.]lost fd[)] if [(]← get[)][.]attached[.]contains [(]id, fd[)] then discard <[|] stepShared wake [(][.]parted id none[)] wake[.]notifyAll' \
   'private def Room[.]lost [(]r : Room[)] [(]fd : UInt32[)] : Room := [{] r with relays := r[.]relays[.]filter [(]·[.]1 != fd[)] [}]' \
   'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]parted id none[)] modify fun s => [{] s with attached := s[.]attached[.]filter [(]· != [(]id, fd[)][)] [}] wake[.]notifyAll discard <[|] IO[.]wait relaying close fd' \
-  'discard <[|] stepShared wake [(][.]read id shown[)] discard <[|] stepShared wake [(][.]parted id none[)]' \
+  'discard <[|] stepShared wake [(][.]read id shown [(]← said[.]get[)][)] discard <[|] stepShared wake [(][.]parted id none[)]' \
   'private def awaits [(]s : State[)] : Bool := s[.]watches[.]any fun [(]_, w[)] => w[.]link[?][.]any [(]!·[.]settle[.]isEmpty[)]' \
   'private def asking [(]s : State[)] : Bool := s[.]watches[.]any fun [(]_, w[)] => [(]Follow[.]of[?] w[)][.]isSome' \
   'private def Follow[.]of[?] : Watch Session[.]wire[.]D → Option Follow [|] [.]asked history => some [(][.]watch history[)] [|] [.]attaching [.][.] => some [.]attach [|] [.]tabling [.][.] => some [.]table [|] _ => none' \
@@ -319,7 +320,7 @@ for tie in \
     || fail "a control's answer can say what did not happen: $tie"
 done
 [ "$(code_count 'stepShared (m[.])?wake [(][.]parted' Linger/App/WorldCode/Serve.lean)" -eq 6 ] \
-  && [ "$(code_count 'converseOn conn wake id number fd mode' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  && [ "$(code_count 'converseOn conn wake id number said fd mode' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   && [ "$(code_count 'Client[.]sendMsg fd' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
   && [ "$(code_count 'stepShared m[.]wake [.]ended' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])(ended|drained) :=' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \

@@ -243,7 +243,7 @@ def fullFar (host : String) : Far :=
 of a host's session, its host has yet to answer every one (`fullFar`). -/
 theorem reach_streamFull (host : String) (named : targetHost "a@h" = some host) :
     reach State.init step
-        (cleanHandshake ++ [farAttachLine, .read (.integer 2) []] ++
+        (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}] ++
           List.replicate 64 (sizing (.integer 3) (.integer 2) 1 1)) =
       streamAwaiting host (fullFar host).awaiting := by
   rw [reach_append, reach_farStream host named]
@@ -373,12 +373,13 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {windowTitle : V → String} {textChar : Char → Char} {rowText : Vt.Row → List UInt8} {C : Cli}
   {Sc : Screener V} {R : RemoteClient} {colCount : V → Nat} {utf8s : List Char → List UInt8}
   {trim : List Char → List Char} {P : Table.Peer.Machine}
+  {fields : Linger.Session.Ending → List (String × String)}
 
 /-- **An open table's keys that keep the state it had** leave its link awaiting nothing, where it
 should await its daemon's confirmation of them. -/
 theorem SubscriptionsExact.rejects_keepsOn_input_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .input .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .input .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.keepsOn, impl] at held
@@ -398,10 +399,10 @@ theorem SubscriptionsExact.rejects_keepsOn_input_table :
 refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_input_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .input .stream impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .input .stream impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   obtain ⟨host, named⟩ := targetHost_ah
-  have held := h.2.2.1 (cleanHandshake ++ [farAttachLine, .read (.integer 2) []])
+  have held := h.2.2.1 (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}])
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .input .stream State.watching step) (g :=
       step) _ (mutesOn_state .input .stream State.watching step) _,
@@ -422,7 +423,8 @@ theorem SubscriptionsExact.rejects_mutesOn_input_stream :
 /-- **Keys of an attach not opened yet that send nothing** are not refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_input_attaching :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .input .attaching impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .input .attaching impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.mutesOn, impl] at held
@@ -440,7 +442,7 @@ theorem SubscriptionsExact.rejects_mutesOn_input_attaching :
 should await its daemon's confirmation of it. -/
 theorem SubscriptionsExact.rejects_keepsOn_resize_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .resize .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .resize .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.keepsOn, impl] at held
@@ -460,7 +462,7 @@ theorem SubscriptionsExact.rejects_keepsOn_resize_table :
 refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_resize_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .resize .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .resize .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
     h.2.2.1
@@ -484,10 +486,11 @@ theorem SubscriptionsExact.rejects_mutesOn_resize_table :
 awaiting nothing, where it should await its host's answer. -/
 theorem SubscriptionsExact.rejects_keepsOn_resize_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .resize .stream impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .resize .stream impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   obtain ⟨host, named⟩ := targetHost_ah
-  have held := h.2.2.1 (cleanHandshake ++ [farAttachLine, .read (.integer 2) []])
+  have held := h.2.2.1 (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .resize .stream State.watching step) (g :=
       step) _ (Event.isOn .resize) (keepsOn_off .resize .stream State.watching step) _ rfl,
@@ -504,12 +507,13 @@ theorem SubscriptionsExact.rejects_keepsOn_resize_stream :
 nothing** is not refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_resize_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .resize .stream impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .resize .stream impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   obtain ⟨host, named⟩ := targetHost_ah
   have held :=
     h.2.2.1
-      (cleanHandshake ++ [farAttachLine, .read (.integer 2) []] ++
+      (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}] ++
         List.replicate 64 (sizing (.integer 3) (.integer 2) 1 1))
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .resize .stream State.watching step) (g :=
@@ -529,9 +533,9 @@ refusal. -/
 theorem SubscriptionsExact.rejects_answersOn_resize_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersOn .resize .stream impl json.result) json C Sc R colCount utf8s trim
-        P := by
+        P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []])
+  have held := h.2.2.1 (cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) [] {}])
   simp only [Machine.answersOn, impl] at held
   rw [reach_states (f :=
       answersOn (D := Session.wire.D) .resize .stream State.watching json.result step) (g := step) _
@@ -548,7 +552,8 @@ theorem SubscriptionsExact.rejects_answersOn_resize_stream :
 /-- **A size of an attach not opened yet that sends nothing** is not refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_resize_attaching :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .resize .attaching impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .resize .attaching impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.mutesOn, impl] at held
@@ -566,7 +571,8 @@ theorem SubscriptionsExact.rejects_mutesOn_resize_attaching :
 refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_resize_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .resize .tabling impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .resize .tabling impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.mutesOn, impl] at held
@@ -582,11 +588,13 @@ theorem SubscriptionsExact.rejects_mutesOn_resize_tabling :
 /-- **An attach's parting that sends nothing** answers no control its link awaits. -/
 theorem SubscriptionsExact.rejects_mutesOn_parting_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .parting .stream impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .parting .stream impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held :=
     h.2.2.1
-      (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1])
+      (cleanHandshake ++
+        [attachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .parting .stream State.watching step) (g :=
       step) _ (mutesOn_state .parting .stream State.watching step) _,
@@ -601,9 +609,9 @@ theorem SubscriptionsExact.rejects_mutesOn_parting_stream :
 /-- **A parting taken for its watch's end** drops the attach, which should stay, read-only. -/
 theorem SubscriptionsExact.rejects_partedEnds :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.partedEnds impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.partedEnds impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
   simp only [Machine.partedEnds, impl] at held
   rw [reach_avoiding (f := partedEnds step) (g := step) _ (Event.isOn .parting)
       (partedEnds_off step) _ rfl,
@@ -619,11 +627,13 @@ theorem SubscriptionsExact.rejects_partedEnds :
 daemon will not confirm. -/
 theorem SubscriptionsExact.rejects_keepsOn_parting_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .parting .stream impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .parting .stream impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held :=
     h.2.2.1
-      (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1])
+      (cleanHandshake ++
+        [attachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .parting .stream State.watching step) (g :=
       step) _ (Event.isOn .parting) (keepsOn_off .parting .stream State.watching step) _ rfl,
@@ -640,13 +650,13 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_stream :
 awaiting what its host answered. -/
 theorem SubscriptionsExact.rejects_keepsOn_reply_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .reply .stream impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .reply .stream impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   obtain ⟨host, named⟩ := targetHost_ah
   have held :=
     h.2.2.1
       (cleanHandshake ++
-        [farAttachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1])
+        [farAttachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .reply .stream State.watching step) (g :=
       step) _ (Event.isOn .reply) (keepsOn_off .reply .stream State.watching step) _ rfl,
@@ -664,9 +674,9 @@ answer, where it should write nothing. -/
 theorem SubscriptionsExact.rejects_answersOn_reply_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersOn .reply .stream impl json.result) json C Sc R colCount utf8s trim
-        P := by
+        P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
   simp only [Machine.answersOn, impl] at held
   rw [reach_states (f :=
       answersOn (D := Session.wire.D) .reply .stream State.watching json.result step) (g := step) _
@@ -682,7 +692,7 @@ theorem SubscriptionsExact.rejects_answersOn_reply_stream :
 where its target names one. -/
 theorem SubscriptionsExact.rejects_hostless_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.hostless .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.hostless .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   obtain ⟨host, named⟩ := targetHost_ah
   have held := h.2.2.1 cleanHandshake
@@ -709,7 +719,7 @@ theorem SubscriptionsExact.rejects_hostless_table :
 no host, where its target names one. -/
 theorem SubscriptionsExact.rejects_hostless_attach :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.hostless .attach impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.hostless .attach impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   obtain ⟨host, named⟩ := targetHost_ah
   have held := h.2.2.1 cleanHandshake
@@ -735,7 +745,7 @@ theorem SubscriptionsExact.rejects_hostless_attach :
 /-- **A detach that ends nothing** keeps an attach asked for and not answered yet. -/
 theorem SubscriptionsExact.rejects_detachKept :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.detachKept impl json.reader) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.detachKept impl json.reader) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.detachKept, impl, json_reader] at held
@@ -752,9 +762,9 @@ theorem SubscriptionsExact.rejects_detachKept :
 notification of a writable attach to no session. -/
 theorem SubscriptionsExact.rejects_unnoted :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.unnoted impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.unnoted impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
   simp only [Machine.unnoted, impl] at held
   rw [reach_states (f := unnoted step) (g := step) _ (fun _ ev => by cases ev <;> rfl) _,
     reach_stream] at held
@@ -767,7 +777,7 @@ theorem SubscriptionsExact.rejects_unnoted :
 answered yet unanswered when it ends it. -/
 theorem SubscriptionsExact.rejects_unsubscribedUnanswered :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.unsubscribedUnanswered impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.unsubscribedUnanswered impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.unsubscribedUnanswered, impl] at held
@@ -783,7 +793,7 @@ theorem SubscriptionsExact.rejects_unsubscribedUnanswered :
 its daemon unanswered when it ends the table. -/
 theorem SubscriptionsExact.rejects_unsubscribedUnsettled :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.unsubscribedUnsettled impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.unsubscribedUnsettled impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
     h.2.2.1
@@ -802,7 +812,8 @@ theorem SubscriptionsExact.rejects_unsubscribedUnsettled :
 /-- **An unsubscribe that ends nothing** keeps an attach asked for and not answered yet. -/
 theorem SubscriptionsExact.rejects_unsubscribeKept :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.unsubscribeKept impl json.reader) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.unsubscribeKept impl json.reader) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.unsubscribeKept, impl, json_reader] at held

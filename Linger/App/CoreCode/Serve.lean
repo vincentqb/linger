@@ -822,15 +822,22 @@ def endingRecord : Api.Found → Option Record
   | .ended ending => (Linger.Display.Listing.records [Linger.Session.endingFields ending]).head?
   | _ => none
 
-/-- How a watch ended, its last update's `closed`: the answer the command line exits with for what
-the watch found, its name and its code, and how a session it found ended. -/
-def closedResult (found : Api.Found) : Result :=
-  answered (Api.answer found) { ending? := endingRecord found }
-
 /-- What a result shows of a log of what a request said: its last lines, as clean text, and how
 many before them it dropped. -/
 def saidShows (said : Log String) : Shows :=
   { said? := some (said.tail.map Linger.Display.Listing.clean), saidDropped? := some said.dropped }
+
+/-- What a call's result shows of what its request found and said: what it said (`saidShows`) and
+how a session it found ended (`endingRecord`). -/
+def foundShows (found : Api.Found) (said : Log String) : Shows :=
+  { saidShows said with ending? := endingRecord found }
+
+/-- How a watch ended, which a watch not answered yet answers its request with and an open one
+gives as its last update's `closed`: the answer the command line exits with for what the watch
+found, its name and its code, and what a call's result shows of what it found and its request said
+(`foundShows`). -/
+def closedResult (found : Api.Found) (said : Log String) : Result :=
+  answered (Api.answer found) (foundShows found said)
 
 /-- What a connection does with a watch's look: the first one answers the watch's request, a
 screen's with the screen and a history's with nothing, and holds what it found, and a later one
@@ -898,17 +905,17 @@ decode (`Wire.Decoder.feed`) add the bytes an attach client writes of them (`Wir
 waits, queue the attach's turn (`State.queueTurn`) and answer the controls they confirm
 (`Link.heard`); when one of them ends the attach it answers every other control its link awaits
 that its daemon did not confirm or its host did not answer (`Link.settle`), sends what waits as the
-stream's last update, with `closed` and what the attach found, and holds the attach no more, and
-when the framing breaks, where an attach client writes nothing of the read and loses the
-connection, it answers every control its link awaits so and sends what waited so, `closed` with
-`refused`. -/
+stream's last update, with `closed`, what the attach found and what its request said as of the
+read, `said`, and holds the attach no more, and when the framing breaks, where an attach client
+writes nothing of the read and loses the connection, it answers every control its link awaits so
+and sends what waited so, `closed` with `refused` and `said`. -/
 def streamed (s : State) (id : Id) (readOnly : Bool) (link : Link) (dec : Session.Wire.Decoder)
-    (pending bytes : List UInt8) : State × List Effect :=
+    (pending bytes : List UInt8) (said : Log String) : State × List Effect :=
   let decoded := dec.feed bytes
   if decoded.1.errored then
     (s.dropWatch id,
       link.settle ++
-        [.notify "session/output" (Output.update id pending (some (closedResult .refused)))])
+        [.notify "session/output" (Output.update id pending (some (closedResult .refused said)))])
   else
     let waiting := pending ++ Session.Wire.shown decoded.2
     let heard := link.heard (result .done {}) id decoded.2
@@ -916,7 +923,7 @@ def streamed (s : State) (id : Id) (readOnly : Bool) (link : Link) (dec : Sessio
       (s.dropWatch id,
         heard.2 ++ heard.1.settle ++
           [.notify "session/output"
-              (Output.update id waiting (some (closedResult (stopFound decoded.2))))])
+              (Output.update id waiting (some (closedResult (stopFound decoded.2) said)))])
     else
       ((s.setWatch id (.stream readOnly decoded.1 waiting heard.1)).queueTurn (.watch id), heard.2)
 
@@ -926,19 +933,21 @@ def paint (screen : List UInt8) : List UInt8 :=
   ((Linger.Session.Wire.inputChunks screen).map Linger.Session.Wire.Msg.output).flatMap
     Linger.Session.Wire.encode
 
-/-- What a connection does with a read of an attach's or a table's connection: an attach's first
-answers its request `done` and opens its link, which awaits nothing yet, to its host's session when
-its session is a host's, and each is `streamed`; a table's feeds its decoder, and, once the table is
-open, answers the controls its messages confirm (`Link.heard`), or, when the framing breaks, every
-control its link awaits that its daemon did not confirm or its host did not answer
-(`Link.settle`), its link awaiting nothing more. -/
-def readAttach (s : State) (id : Id) (bytes : List UInt8) : State × List Effect :=
+/-- What a connection does with a read of an attach's or a table's connection, the attach's request
+having said `said` as of the read: an attach's first answers its request `done` and opens its link,
+which awaits nothing yet, to its host's session when its session is a host's, and each is
+`streamed`; a table's feeds its decoder, and, once the table is open, answers the controls its
+messages confirm (`Link.heard`), or, when the framing breaks, every control its link awaits that its
+daemon did not confirm or its host did not answer (`Link.settle`), its link awaiting nothing
+more. -/
+def readAttach (s : State) (id : Id) (bytes : List UInt8) (said : Log String) :
+    State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.attaching readOnly host) =>
-    ((streamed s id readOnly (Link.fresh host) {} [] bytes).1,
-      .answer id (result .done {}) :: (streamed s id readOnly (Link.fresh host) {} [] bytes).2)
+    ((streamed s id readOnly (Link.fresh host) {} [] bytes said).1,
+      .answer id (result .done {}) :: (streamed s id readOnly (Link.fresh host) {} [] bytes said).2)
   | .ready _, some (.stream readOnly dec pending link) =>
-    streamed s id readOnly link dec pending bytes
+    streamed s id readOnly link dec pending bytes said
   | .ready _, some (.tabling readOnly host dec) =>
     (s.setWatch id (.tabling readOnly host (dec.feed bytes).1), [])
   | .ready _, some (.table readOnly version told latest dec link) =>
@@ -1017,37 +1026,32 @@ def parted (s : State) (id : Id) (last : Option Table.Grid) : State × List Effe
     (s.setWatch id (.stream true dec pending link.drained), link.settle)
   | _, _ => (s, [])
 
-/-- How a table ended, its last update's `closed`: what it found, as any watch's says
-(`closedResult`), and what it said, as a request's result says it (`saidShows`). -/
-def tableClosed (found : Api.Found) (said : Log String) : Result :=
-  answered (Api.answer found) { saidShows said with ending? := endingRecord found }
-
 /-- What a connection does when a watch ends: one not answered yet is answered with what it found
-and what it said; an open one answers every control its link awaits that its daemon did not
-confirm or its host did not answer (`Link.settle`) and sends its last update, `closed` with what it
-found, a table's its
-next frame and what it said too; and it holds the watch no more. -/
+and what its request said, as a call's result shows them (`foundShows`); an open one answers every
+control its link awaits that its daemon did not confirm or its host did not answer (`Link.settle`)
+and sends its last update, a table's its next frame, with `closed`, what it found and what its
+request said (`closedResult`); and it holds the watch no more. -/
 def unwatched (s : State) (id : Id) (found : Api.Found) (said : Log String) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.asked _) | .ready _, some (.attaching ..) | .ready _, some (.tabling ..) =>
-    (s.dropWatch id, [.answer id (result found (saidShows said))])
+    (s.dropWatch id, [.answer id (result found (foundShows found said))])
   | .ready _, some (.table _ version told latest _ link) =>
     (s.dropWatch id,
       link.settle ++
         [.notify "session/table/changed"
             (Table.update id (Table.changes (version + 1) told latest)
-              (some (tableClosed found said)))])
+              (some (closedResult found said)))])
   | .ready _, some (.stream _ _ pending link) =>
     (s.dropWatch id,
       link.settle ++
-        [.notify "session/output" (Output.update id pending (some (closedResult found)))])
+        [.notify "session/output" (Output.update id pending (some (closedResult found said)))])
   | .ready _, some (.screen told latest) =>
     (s.dropWatch id,
       [.notify "session/screen/changed"
-          (Screen.changed id (Screen.changes told latest) (some (closedResult found)))])
+          (Screen.changed id (Screen.changes told latest) (some (closedResult found said)))])
   | .ready _, some (.history pending) =>
     (s.dropWatch id,
-      [.notify "session/history/changed" (Log.changed id pending (some (closedResult found)))])
+      [.notify "session/history/changed" (Log.changed id pending (some (closedResult found said)))])
   | _, _ => (s, [])
 
 /-- What a connection does with a host's answer of the oldest request forwarded on the bridge of
@@ -1122,7 +1126,7 @@ def step (s : State) : Event → State × List Effect
   | .tabled id grid => tabled s id grid
   | .flush id => flushed s id
   | .unwatched id found said => unwatched s id found said
-  | .read id bytes => readAttach s id bytes
+  | .read id bytes said => readAttach s id bytes said
   | .parted id last => parted s id last
   | .replied id answer => replied s id answer
 

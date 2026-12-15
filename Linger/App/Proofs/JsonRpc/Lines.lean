@@ -153,7 +153,7 @@ attach open, keys a batch may not hold. -/
 theorem IsJsonRpc.rejects_controlsDone :
     ¬IsJsonRpc json ExactJSON.Value.read (Machine.controlsDone impl json) Mediation.versionNumber
         cli :=
-  IsJsonRpc.rejects_response (cleanHandshake ++ [attachLine, .read (.integer 2) []])
+  IsJsonRpc.rejects_response (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
     ({ stage := .ready protocolVersion, clientName := "leanvim",
        watches := [(.integer 2, .stream false {} [] (.near {}))], queue := [.watch (.integer 2)] } :
       StateRec)

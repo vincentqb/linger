@@ -224,7 +224,7 @@ its link takes** holds an attach that awaits more than `awaitCap` once its first
 theorem OneRequest.rejects_overdue : ¬OneRequest json C (Machine.overdue impl) R T S := by
   intro h
   have bounded :=
-    (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])).2.1
+    (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])).2.1
   simp only [Machine.overdue, impl] at bounded
   rw [reach_stream] at bounded
   have over := (bounded (.integer 2) _ _ rfl rfl).1

@@ -167,7 +167,7 @@ abbrev streamTyped : State :=
     queue := [.watch (.integer 2)] }
 
 /-- The handshake, then a writable attach 2, open. -/
-abbrev attachRun : List Event := cleanHandshake ++ [attachLine, .read (.integer 2) []]
+abbrev attachRun : List Event := cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]
 
 /-- `session/input` of the key `a`, for the attach 2, as a notification. -/
 def typedNote : Event :=
@@ -219,7 +219,7 @@ theorem unsubscribes_typed :
     (step
           (reach State.init step
             (cleanHandshake ++
-              [attachLine, .read (.integer 2) [],
+              [attachLine, .read (.integer 2) [] {},
                 typing (.integer 3) (.integer 2) (Base64.encode [97])]))
           (unsubscribeLine (.integer 2))).2 =
       [.reply (.integer 3) (.error unconfirmed),
@@ -265,12 +265,13 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {windowTitle : V → String} {textChar : Char → Char} {rowText : Vt.Row → List UInt8} {C : Cli}
   {Sc : Screener V} {R : RemoteClient} {colCount : V → Nat} {utf8s : List Char → List UInt8}
   {trim : List Char → List Char} {P : Table.Peer.Machine}
+  {fields : Linger.Session.Ending → List (String × String)}
 
 /-- **A connection that relays again, at a line, the keys it relays for no control** writes to
 the attach twice at one event. -/
 theorem SubscriptionsExact.rejects_relaysTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.relaysTwice impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.relaysTwice impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching (twice relayedAlone step)
@@ -290,7 +291,8 @@ theorem SubscriptionsExact.rejects_relaysTwice :
 the screen it ends twice. -/
 theorem SubscriptionsExact.rejects_answersUnsubscribeTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.answersUnsubscribeTwice impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.answersUnsubscribeTwice impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching (twice answeredUnsubscribing step)
@@ -314,13 +316,13 @@ theorem SubscriptionsExact.rejects_answersUnsubscribeTwice :
 attach it ends awaits twice, where the one watch the line names awaits them once. -/
 theorem SubscriptionsExact.rejects_settlesTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.settlesTwice impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.settlesTwice impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching (twice repliedUnsubscribing step)
       (reach State.init (twice repliedUnsubscribing step)
         (cleanHandshake ++
-          [attachLine, .read (.integer 2) [],
+          [attachLine, .read (.integer 2) [] {},
             typing (.integer 3) (.integer 2) (Base64.encode [97])]))
       (unsubscribeLine (.integer 2)) :=
     (h.2.2.2.2.1.2.2.2.2 _ (unsubscribeLine (.integer 2))).2.2
@@ -330,7 +332,7 @@ theorem SubscriptionsExact.rejects_settlesTwice :
     (twice repliedUnsubscribing step
           (reach State.init step
             (cleanHandshake ++
-              [attachLine, .read (.integer 2) [],
+              [attachLine, .read (.integer 2) [] {},
                 typing (.integer 3) (.integer 2) (Base64.encode [97])]))
           (unsubscribeLine (.integer 2))).2 =
       [.reply (.integer 3) (.error unconfirmed),
@@ -349,7 +351,7 @@ theorem SubscriptionsExact.rejects_settlesTwice :
 the screen's request twice. -/
 theorem SubscriptionsExact.rejects_endsAskedTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.endsAskedTwice impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.endsAskedTwice impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching
@@ -363,15 +365,15 @@ theorem SubscriptionsExact.rejects_endsAskedTwice :
   have once :
     (step (reach State.init step (cleanHandshake ++ [screenLine]))
           (.unwatched (.integer 2) .done {})).2 =
-      [.answer (.integer 2) (result .done (saidShows {}))] := by
+      [.answer (.integer 2) (result .done (foundShows .done {}))] := by
     rw [reach_screen]
     rfl
   have effects :
     (twice (answeredAsked State.watching) step
           (reach State.init step (cleanHandshake ++ [screenLine]))
           (.unwatched (.integer 2) .done {})).2 =
-      [.answer (.integer 2) (result .done (saidShows {})),
-        .answer (.integer 2) (result .done (saidShows {}))] := by
+      [.answer (.integer 2) (result .done (foundShows .done {})),
+        .answer (.integer 2) (result .done (foundShows .done {}))] := by
     rw [twice_snd _ _ _ once, reach_screen]
     rfl
   rw [effects] at nodup
@@ -381,7 +383,7 @@ theorem SubscriptionsExact.rejects_endsAskedTwice :
 screen's last update twice. -/
 theorem SubscriptionsExact.rejects_closesTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.closesTwice impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.closesTwice impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching (twice (closedOpen State.watching) step)
@@ -398,7 +400,7 @@ theorem SubscriptionsExact.rejects_closesTwice :
           (.unwatched (.integer 2) .done {})).2 =
       [.notify "session/screen/changed"
           (Screen.changed (.integer 2) (Screen.changes blankScreen blankScreen)
-            (some (closedResult .done)))] := by
+            (some (closedResult .done {})))] := by
     rw [reach_shown]
     rfl
   have effects :
@@ -408,10 +410,10 @@ theorem SubscriptionsExact.rejects_closesTwice :
           (.unwatched (.integer 2) .done {})).2 =
       [.notify "session/screen/changed"
           (Screen.changed (.integer 2) (Screen.changes blankScreen blankScreen)
-            (some (closedResult .done))),
+            (some (closedResult .done {}))),
         .notify "session/screen/changed"
           (Screen.changed (.integer 2) (Screen.changes blankScreen blankScreen)
-            (some (closedResult .done)))] := by
+            (some (closedResult .done {})))] := by
     rw [twice_snd _ _ _ once, reach_shown]
     rfl
   rw [effects] at nodup
@@ -421,7 +423,7 @@ theorem SubscriptionsExact.rejects_closesTwice :
 line asks for. -/
 theorem SubscriptionsExact.rejects_subscribesTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.subscribesTwice impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.subscribesTwice impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching (twice subscribedAgain step)
@@ -445,7 +447,7 @@ theorem SubscriptionsExact.rejects_subscribesTwice :
 the one request the batch asks for of it. -/
 theorem SubscriptionsExact.rejects_sendsTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.sendsTwice impl json.reader) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.sendsTwice impl json.reader) json C Sc R colCount utf8s trim P fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching
@@ -470,7 +472,7 @@ theorem SubscriptionsExact.rejects_sendsTwice :
 the kill of `a`, does not ask for. -/
 theorem SubscriptionsExact.rejects_performsAs :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.performsAs impl (.kill "b")) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.performsAs impl (.kill "b")) json C Sc R colCount utf8s trim P fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching (performsAs (.kill "b") step)

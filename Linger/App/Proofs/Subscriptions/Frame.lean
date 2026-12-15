@@ -159,12 +159,13 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {windowTitle : V → String} {textChar : Char → Char} {rowText : Vt.Row → List UInt8} {C : Cli}
   {Sc : Screener V} {R : RemoteClient} {colCount : V → Nat} {utf8s : List Char → List UInt8}
   {trim : List Char → List Char} {P : Table.Peer.Machine}
+  {fields : Linger.Session.Ending → List (String × String)}
 
 /-- **A connection that reads as subscribed under 0 until it is ready** holds a subscription in its
 first state, where it should hold none. -/
 theorem SubscriptionsExact.rejects_subscribedAtStart :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.subscribedAtStart impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.subscribedAtStart impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   exact Option.some_ne_none _ h.2.2.2.2.1.1
 
@@ -172,7 +173,7 @@ theorem SubscriptionsExact.rejects_subscribedAtStart :
 first state, where it should hold none. -/
 theorem SubscriptionsExact.rejects_watchedAtStart :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.watchedAtStart impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.watchedAtStart impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   exact Option.some_ne_none _ (h.2.2.2.2.1.2.2.2.1 (.integer 0))
 
@@ -180,7 +181,7 @@ theorem SubscriptionsExact.rejects_watchedAtStart :
 in its first state, where it should have told nothing. -/
 theorem SubscriptionsExact.rejects_toldAtStart :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.toldAtStart impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.toldAtStart impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   exact Option.some_ne_none _ h.2.2.2.2.1.2.1
 
@@ -188,7 +189,7 @@ theorem SubscriptionsExact.rejects_toldAtStart :
 latest records in its first state, where it should hold none. -/
 theorem SubscriptionsExact.rejects_latestAtStart :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.latestAtStart impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.latestAtStart impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   exact Option.some_ne_none _ h.2.2.2.2.1.2.2.1
 
@@ -197,7 +198,7 @@ has told records once a line opens a subscription, before its listing has come, 
 have told nothing. -/
 theorem SubscriptionsExact.rejects_toldOnOpen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.toldOnOpen impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.toldOnOpen impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :
     TableKept json.reader State.phase State.subscription State.told State.latest
@@ -213,7 +214,7 @@ theorem SubscriptionsExact.rejects_toldOnOpen :
 ends a screen's watch at an answer, an event that names no watch. -/
 theorem SubscriptionsExact.rejects_dropsWatchOnAnswer :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.dropsWatchOnAnswer impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.dropsWatchOnAnswer impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :
     WatchesKept json.reader State.watching (dropsOnAnswer step)
@@ -231,7 +232,7 @@ state linger's connection reaches, is one the event owns**, if that connection m
 theorem SubscriptionsExact.untold_owns {extra : State → Event → List Effect}
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (impl.withUntold extra) json C Sc R colCount utf8s trim P)
+        rowText (impl.withUntold extra) json C Sc R colCount utf8s trim P fields)
     (evs : List Event) (ev : Event) :
     ∀ e ∈ (addsUntold State.phase State.told extra step (reach State.init step evs) ev).2,
       ev.Owns json.reader (State.told (reach State.init step evs))
@@ -249,7 +250,7 @@ theorem SubscriptionsExact.untold_owns {extra : State → Event → List Effect}
 its subscriber anything** writes `sessions/changed` before it told records, which no event owns. -/
 theorem SubscriptionsExact.rejects_writesUntold :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.writesUntold impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.writesUntold impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned := h.untold_owns (cleanHandshake ++ [subscribeLine]) .writable
   rw [reach_subscribed] at owned
@@ -260,7 +261,7 @@ subscriber anything** writes `sessions/changed` at a listing, which only the wri
 owns. -/
 theorem SubscriptionsExact.rejects_samplesLoud :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.samplesLoud impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.samplesLoud impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned := h.untold_owns (cleanHandshake ++ [subscribeLine]) (.sampled [])
   rw [reach_subscribed] at owned
@@ -270,12 +271,12 @@ theorem SubscriptionsExact.rejects_samplesLoud :
 event that is no request's answer, no line and no watch's. -/
 theorem SubscriptionsExact.rejects_answersFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.answersFree impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.answersFree impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned := h.untold_owns cleanHandshake .writable
   rw [reach_cleanHandshake] at owned
   rcases owned _ (List.mem_singleton_self _) with ⟨_, _, answered⟩ | ⟨_, line, -⟩ |
-    ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
+    ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, _, read, -⟩ | ⟨_, parted, -⟩
   · cases answered
   · cases line
   · cases looked
@@ -288,7 +289,7 @@ theorem SubscriptionsExact.rejects_answersFree :
 that is no line. -/
 theorem SubscriptionsExact.rejects_performsFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.performsFree impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.performsFree impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned := h.untold_owns cleanHandshake .writable
   rw [reach_cleanHandshake] at owned
@@ -299,12 +300,12 @@ theorem SubscriptionsExact.rejects_performsFree :
 notifies the watch at an event that is not its flush or its end, and no read of an attach. -/
 theorem SubscriptionsExact.rejects_screensFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.screensFree impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.screensFree impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned :=
     h.untold_owns (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}]) .writable
   rw [reach_shown] at owned
-  obtain ⟨_, -, ⟨flushed | ⟨_, _, ended⟩, -⟩ | ⟨⟨_, read⟩, -⟩⟩ :=
+  obtain ⟨_, -, ⟨flushed | ⟨_, _, ended⟩, -⟩ | ⟨⟨_, _, read⟩, -⟩⟩ :=
     (owned _ (List.mem_singleton_self _)).2 (by decide)
   · cases flushed
   · cases ended
@@ -314,7 +315,7 @@ theorem SubscriptionsExact.rejects_screensFree :
 event that is no line and no request's answer. -/
 theorem SubscriptionsExact.rejects_respondsFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.respondsFree impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.respondsFree impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned := h.untold_owns cleanHandshake .writable
   rw [reach_cleanHandshake] at owned
@@ -326,16 +327,17 @@ theorem SubscriptionsExact.rejects_respondsFree :
 answers a control at an event that is not the watch's. -/
 theorem SubscriptionsExact.rejects_repliesFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.repliesFree impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.repliesFree impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned :=
     h.untold_owns
       (cleanHandshake ++
-        [attachLine, .read (.integer 2) [], typing (.integer 3) (.integer 2) (Base64.encode [97])])
+        [attachLine, .read (.integer 2) [] {},
+          typing (.integer 3) (.integer 2) (Base64.encode [97])])
       .writable
   rw [reach_nearTyped] at owned
   rcases owned _ (List.mem_singleton_self _) with
-    ⟨_, _, _, -, -, -, ⟨_, heard, -⟩ | ⟨_, read⟩ | ⟨_, parted⟩ | ⟨_, _, ended⟩ | ⟨_, replied⟩⟩
+    ⟨_, _, _, -, -, -, ⟨_, heard, -⟩ | ⟨_, _, read⟩ | ⟨_, parted⟩ | ⟨_, _, ended⟩ | ⟨_, replied⟩⟩
   · cases heard
   · cases read
   · cases parted
@@ -346,11 +348,11 @@ theorem SubscriptionsExact.rejects_repliesFree :
 that is no control of the attach and no read of its connection. -/
 theorem SubscriptionsExact.rejects_relaysFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.relaysFree impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.relaysFree impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have owned := h.untold_owns (cleanHandshake ++ [attachLine, .read (.integer 2) []]) .writable
+  have owned := h.untold_owns (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) .writable
   rw [reach_stream] at owned
-  rcases owned _ (List.mem_singleton_self _) with ⟨_, heard, -⟩ | ⟨_, read⟩
+  rcases owned _ (List.mem_singleton_self _) with ⟨_, heard, -⟩ | ⟨_, _, read⟩
   · cases heard
   · cases read
 
@@ -359,7 +361,7 @@ connection reaches, is one the event owns**, if that connection meets the frame.
 theorem SubscriptionsExact.addsAt_owns {extra : State → Event → List Effect}
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (impl.addsAt extra) json C Sc R colCount utf8s trim P)
+        rowText (impl.addsAt extra) json C Sc R colCount utf8s trim P fields)
     (evs : List Event) (ev : Event) :
     ∀ e ∈ (addsAt extra step (reach State.init step evs) ev).2,
       ev.Owns json.reader (State.told (reach State.init step evs))
@@ -376,7 +378,7 @@ theorem SubscriptionsExact.addsAt_owns {extra : State → Event → List Effect}
 is no longer asked for, when only a watch not answered yet takes an answer there. -/
 theorem SubscriptionsExact.rejects_answersEnd :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.answersEnd impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.answersEnd impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned :=
     h.addsAt_owns (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
@@ -392,7 +394,7 @@ theorem SubscriptionsExact.rejects_answersEnd :
   have owns := owned _ (List.mem_append_right _ written)
   rw [reach_shown] at owns
   rcases owns with ⟨_, _, answered⟩ | ⟨_, line, -⟩ | ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ |
-    ⟨-, w, held, unanswered⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
+    ⟨-, w, held, unanswered⟩ | ⟨_, _, read, -⟩ | ⟨_, parted, -⟩
   · cases answered
   · cases line
   · cases looked
@@ -407,7 +409,7 @@ theorem SubscriptionsExact.rejects_answersEnd :
 that answers only a screen or a history asked for. -/
 theorem SubscriptionsExact.rejects_answersLook :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.answersLook impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.answersLook impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned :=
     h.addsAt_owns (cleanHandshake ++ [attachLine]) (.watched (.integer 2) blankScreen {})
@@ -421,7 +423,7 @@ theorem SubscriptionsExact.rejects_answersLook :
   have owns := owned _ (List.mem_append_right _ written)
   rw [reach_attach] at owns
   rcases owns with ⟨_, _, answered⟩ | ⟨_, line, -⟩ | ⟨_, _, -, _, held⟩ | ⟨_, tabled, -⟩ |
-    ⟨⟨_, _, ended⟩, -⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
+    ⟨⟨_, _, ended⟩, -⟩ | ⟨_, _, read, -⟩ | ⟨_, parted, -⟩
   · cases answered
   · cases line
   · simp [State.watching] at held
@@ -434,23 +436,23 @@ theorem SubscriptionsExact.rejects_answersLook :
 which notifies only an attach. -/
 theorem SubscriptionsExact.rejects_notifiesRead :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.notifiesRead impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.notifiesRead impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned :=
     h.addsAt_owns (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
-      (.read (.integer 2) [])
+      (.read (.integer 2) [] {})
   have written :
     Effect.notify "session/history/changed"
         (Log.update (.integer 2) (Log.append historyCap {} {})) ∈
       notifiesRead State.phase State.watching
         (reach State.init step
           (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}]))
-        (.read (.integer 2) []) := by
+        (.read (.integer 2) [] {}) := by
     rw [reach_historyShown]
     exact List.mem_singleton_self _
   have owns := owned _ (List.mem_append_right _ written)
   rw [reach_historyShown] at owns
-  obtain ⟨id, names, ⟨heard, -⟩ | ⟨⟨_, read⟩, w, held, attach⟩⟩ := owns.2 (by decide)
+  obtain ⟨id, names, ⟨heard, -⟩ | ⟨⟨_, _, read⟩, w, held, attach⟩⟩ := owns.2 (by decide)
   · rcases heard with flushed | ⟨_, _, ended⟩
     · cases flushed
     · cases ended
@@ -463,7 +465,8 @@ theorem SubscriptionsExact.rejects_notifiesRead :
 line that detaches, which answers only an attach or a table. -/
 theorem SubscriptionsExact.rejects_answersDetach :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.answersDetach impl json.reader) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.answersDetach impl json.reader) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   obtain ⟨line, read⟩ := detaching_line (.integer 3) (.integer 2)
   have owned := h.addsAt_owns (cleanHandshake ++ [screenLine]) (detaching (.integer 3) (.integer 2))
@@ -481,7 +484,7 @@ theorem SubscriptionsExact.rejects_answersDetach :
   rw [read] at calls
   rcases owns with ⟨_, _, answered⟩ |
     ⟨_, heard, ⟨within, -⟩ | ⟨-, ⟨_, _, held⟩ | ⟨_, _, _, held⟩⟩⟩ | ⟨_, _, looked, -⟩ |
-    ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, bytes, -⟩ | ⟨_, parted, -⟩
+    ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, _, bytes, -⟩ | ⟨_, parted, -⟩
   · cases answered
   · cases heard
     change Method.«sessions/unsubscribe» _ ∈ Calls Method.reader _ at within

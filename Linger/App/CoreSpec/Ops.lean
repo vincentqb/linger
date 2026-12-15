@@ -21,14 +21,16 @@ namespace Linger.App.Serve
 (`Terminal.Ops`), whose live terminals are those its fresh screens, feeds, resizes, forgetting of
 partial parser state and decoder's door reach (`Terminal.Vt.Live`) and whose fields give the other
 terminal parameters of the same names, and of the connection `M`, its JSON `J`, the command line
-`C`, what `serve` shows of a terminal `Sc`, linger as a remote host's client `R` and serve-table
-1's peer `P`. -/
+`C`, what `serve` shows of a terminal `Sc`, linger as a remote host's client `R`, serve-table 1's
+peer `P` and the session machine `S`, whose ending's fields (`Session.Machine.endingFields`) a
+watch's end shows. -/
 @[expose, reducible]
-def SubscriptionsExact.of {V : Type} {W : Session.Wire.Codec} (T : Terminal.Ops V) (M : Machine W)
-    (J : Json) (C : Cli) (Sc : Screener V) (R : RemoteClient) (P : Table.Peer.Machine) : Prop :=
+def SubscriptionsExact.of {V Q : Type} {W : Session.Wire.Codec} (T : Terminal.Ops V) (M : Machine W)
+    (J : Json) (C : Cli) (Sc : Screener V) (R : RemoteClient) (P : Table.Peer.Machine)
+    (S : Session.Machine V Q) : Prop :=
   SubscriptionsExact (Terminal.Vt.Live T.init T.feed T.resize T.quiesce T.Decodable) T.screenText
     T.rowCount T.getRow T.cursorPos T.getModes T.windowTitle T.textChar T.rowText M J C Sc R
-    T.colCount T.utf8s T.trim P
+    T.colCount T.utf8s T.trim P S.endingFields
 
 end Linger.App.Serve
 

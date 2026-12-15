@@ -937,6 +937,44 @@ def Result.json (r : Result) : Value :=
     ([("answer", Value.string r.answer), ("code", Value.integer r.code)] ++
         r.toShows.members).toArray
 
+/-- **What a result shows of what a request said** as it went: its last lines, each character as
+`clean` makes it, and how many before them it dropped. -/
+@[expose]
+def Said.shows (clean : Char → Char) (said : Log String) : Shows :=
+  { said? := some (said.tail.map (·.map clean)), saidDropped? := some said.dropped }
+
+/-- **The record of how a session ended that a request found**, when it found that it ended: the
+one `records` gives of the ending's fields (`fields`), as `ls` gives it; none for anything else it
+found. -/
+@[expose]
+def endRecord (records : List (List (String × String)) → List Record)
+    (fields : Session.Ending → List (String × String)) : Api.Found → Option Record
+  | .ended ending => (records [fields ending]).head?
+  | _ => none
+
+/-- **What a call's result shows of what its request found and said**: what it said
+(`Said.shows`) and how a session it found ended (`endRecord`). -/
+@[expose]
+def callShows (clean : Char → Char) (records : List (List (String × String)) → List Record)
+    (fields : Session.Ending → List (String × String)) (found : Api.Found) (said : Log String) :
+    Shows := { Said.shows clean said with ending? := endRecord records fields found }
+
+/-- **The result of what a request found**, where `answerOf` gives the answer of what it found and
+`code` an answer's code: that answer, by name and code, and what it shows. -/
+@[expose]
+def Result.of (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (found : Api.Found)
+    (shows : Shows) : Result :=
+  { toShows := shows, answer := answerName (answerOf found), code := (code (answerOf found)).toNat }
+
+/-- **How a watch ended**, which a watch not answered yet answers its request with and an open one
+gives as its last update's `closed`: what it found and what its request said, as a call's result
+shows them (`callShows`). -/
+@[expose]
+def endResult (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (clean : Char → Char)
+    (records : List (List (String × String)) → List Record)
+    (fields : Session.Ending → List (String × String)) (found : Api.Found) (said : Log String) :
+    Result := Result.of answerOf code found (callShows clean records fields found said)
+
 /-- **What the result of `session/screen` shows of a screen**: its `rows`, each line under its
 number, top first, its `cursor` and its `title`. -/
 @[expose]
@@ -1311,12 +1349,13 @@ inductive Event where
   /-- The writer wrote everything it took, and takes the update of the watch with this id. -/
   | flush (id : Id)
   /-- The watch with this id ended: its session ended, its connection was lost, or it never
-  opened, as `found` says, with what it said, which answers the request that asked for it when it
-  never opened. -/
+  opened, as `found` says, with what its request said, which the watch's end shows with what it
+  found. -/
   | unwatched (id : Id) (found : Api.Found) (said : Log String)
   /-- The bytes one read took from the connection of the attach with this id: what its daemon
-  sent, as an attach client reads them. -/
-  | read (id : Id) (bytes : List UInt8)
+  sent, as an attach client reads them, with what the attach's request had said as of the read,
+  which the attach's end shows when the read ends it. -/
+  | read (id : Id) (bytes : List UInt8) (said : Log String)
   /-- The connection the attach or the table with this id converses over ended, or it never had
   one, a saved screen shown instead, so nothing reaches its session any more; a table's carries
   the last grid its session's program left (`Table.render`), when there is one. -/
@@ -1892,25 +1931,29 @@ def oneTarget : String := "the params name either a session or a subscription"
 
 /-- **A screen's table is exact**, of the connection whose states read as `watching`, whose
 transition is `step`, whose results are `result` and whose updates are `changes`, at `s` for the
-watch `id`, where `answerOf` gives the answer of what a watch found and `code` an answer's code: a
-screen's first look answers its request with the whole screen, which its subscriber then holds; a
-later look sends nothing and replaces the latest screen, keeping what the subscriber was told; a
-free writer sends exactly the changes, when the latest screen differs from what the subscriber was
-told, and has then told it; when the watch ends, having found `found`, one not answered yet answers
-its request with what it found, and an open one sends one last update, the changes from what the
-subscriber was told to the latest screen with `closed`, whose answer and code are those of what it
-found, and the connection holds it no more; and the changes from `told` to `latest` are exact
-(`Screen.Exact`). -/
+watch `id`, where `answerOf` gives the answer of what a watch found, `code` an answer's code,
+`clean` a character of what a request said as a result shows it, `records` the records of rows and
+`fields` an ending's fields: a screen's first look answers its request with the whole screen, which
+its subscriber then holds; a later look sends nothing and replaces the latest screen, keeping what
+the subscriber was told; a free writer sends exactly the changes, when the latest screen differs
+from what the subscriber was told, and has then told it; when the watch ends, having found `found`
+and its request having said `said`, one not answered yet answers its request with them, as a call's
+result shows them (`callShows`), and an open one sends one last update, the changes from what the
+subscriber was told to the latest screen with `closed`, how the watch ended (`endResult`), and the
+connection holds it no more; and the changes from `told` to `latest` are exact (`Screen.Exact`). -/
 @[expose]
 def ScreenTable {σ D : Type} (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
-    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32)
-    (changes : Screen → Screen → Screen.Update) (s : σ) (id : Id) (told latest screen : Screen)
-    (left : Log Line) (found : Api.Found) (said : Log String) : Prop :=
+    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (clean : Char → Char)
+    (records : List (List (String × String)) → List Record)
+    (fields : Session.Ending → List (String × String)) (changes : Screen → Screen → Screen.Update)
+    (s : σ) (id : Id) (told latest screen : Screen) (left : Log Line) (found : Api.Found)
+    (said : Log String) : Prop :=
   (watching s id = some (.asked false) →
       (step s (.watched id screen left)).2 = [.answer id (result .done screen.shows)] ∧
         watching (step s (.watched id screen left)).1 id = some (.screen screen screen) ∧
-        (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
+        (step s (.unwatched id found said)).2 =
+          [.answer id (result found (callShows clean records fields found said))] ∧
         watching (step s (.unwatched id found said)).1 id = none) ∧
     (watching s id = some (.screen told latest) →
       (step s (.watched id screen left)).2 = [] ∧
@@ -1919,37 +1962,39 @@ def ScreenTable {σ D : Type} (watching : σ → Id → Option (Watch D))
           (if told = latest then []
           else [.notify "session/screen/changed" (Screen.update id (changes told latest))]) ∧
         watching (step s (.flush id)).1 id = some (.screen latest latest) ∧
-        (∃ closed : Result,
-          (step s (.unwatched id found said)).2 =
-              [.notify "session/screen/changed"
-                  (Screen.update id (changes told latest) (some closed))] ∧
-            closed.answer = answerName (answerOf found) ∧
-            closed.code = (code (answerOf found)).toNat) ∧
+        (step s (.unwatched id found said)).2 =
+          [.notify "session/screen/changed"
+              (Screen.update id (changes told latest)
+                (some (endResult answerOf code clean records fields found said)))] ∧
         watching (step s (.unwatched id found said)).1 id = none) ∧
     Screen.Exact told latest (changes told latest)
 
 /-- **A history's log counts what it drops**, of the connection whose states read as `watching`,
 whose transition is `step` and whose results are `result`, at `s` for the watch `id`, where
-`answerOf` gives the answer of what a watch found and `code` an answer's code: a history's first
-look answers its request, and it and each later look, which sends nothing, leave a log whose reading
-masks what the log read before, then what the look's log of the lines that left reads
-(`Log.Masks`), so every line dropped on the way is a counted gap; a free writer sends the log when
-it holds a line or a drop, and then holds none; and when the watch ends, having found `found`, one
-not answered yet answers its request with what it found, and an open one sends one last update, the
-log it holds with `closed`, whose answer and code are those of what it found, and the connection
-holds it no more. -/
+`answerOf` gives the answer of what a watch found, `code` an answer's code, `clean` a character of
+what a request said as a result shows it, `records` the records of rows and `fields` an ending's
+fields: a history's first look answers its request, and it and each later look, which sends
+nothing, leave a log whose reading masks what the log read before, then what the look's log of the
+lines that left reads (`Log.Masks`), so every line dropped on the way is a counted gap; a free
+writer sends the log when it holds a line or a drop, and then holds none; and when the watch ends,
+having found `found` and its request having said `said`, one not answered yet answers its request
+with them, as a call's result shows them (`callShows`), and an open one sends one last update, the
+log it holds with `closed`, how the watch ended (`endResult`), and the connection holds it no
+more. -/
 @[expose]
 def HistoryLog {σ D : Type} (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
-    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (s : σ) (id : Id)
-    (pending : Log Line) (screen : Screen) (left : Log Line) (found : Api.Found)
-    (said : Log String) : Prop :=
+    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (clean : Char → Char)
+    (records : List (List (String × String)) → List Record)
+    (fields : Session.Ending → List (String × String)) (s : σ) (id : Id) (pending : Log Line)
+    (screen : Screen) (left : Log Line) (found : Api.Found) (said : Log String) : Prop :=
   (watching s id = some (.asked true) →
       (step s (.watched id screen left)).2 = [.answer id (result .done {})] ∧
         (∃ kept,
           watching (step s (.watched id screen left)).1 id = some (.history kept) ∧
             Log.Masks kept.reads left.reads) ∧
-        (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
+        (step s (.unwatched id found said)).2 =
+          [.answer id (result found (callShows clean records fields found said))] ∧
         watching (step s (.unwatched id found said)).1 id = none) ∧
     (watching s id = some (.history pending) →
       (step s (.watched id screen left)).2 = [] ∧
@@ -1960,11 +2005,10 @@ def HistoryLog {σ D : Type} (watching : σ → Id → Option (Watch D))
           (if pending.tail = [] ∧ pending.dropped = 0 then []
           else [.notify "session/history/changed" (Log.update id pending)]) ∧
         watching (step s (.flush id)).1 id = some (.history {}) ∧
-        (∃ closed : Result,
-          (step s (.unwatched id found said)).2 =
-              [.notify "session/history/changed" (Log.update id pending (some closed))] ∧
-            closed.answer = answerName (answerOf found) ∧
-            closed.code = (code (answerOf found)).toNat) ∧
+        (step s (.unwatched id found said)).2 =
+          [.notify "session/history/changed"
+              (Log.update id pending
+                (some (endResult answerOf code clean records fields found said)))] ∧
         watching (step s (.unwatched id found said)).1 id = none)
 
 /-! ## A session's screen as serve-table 1's frames
@@ -2056,9 +2100,10 @@ parting, the table is read-only from then on, and the last grid the session's pr
 the parting carries it, is its latest look, which answers the request of one not yet opened, so
 that its end is a frame of that grid, and every control its link awaits is answered so; a table
 opens with a link that awaits nothing, to the host its target names, if any; when the table ends,
-one not yet opened answers its request with what it found, and an open one answers every control
-its link awaits so, then sends the next frame as its last update, whose `closed` gives the answer
-and the code of what it found, and the connection holds it no more; and the frame
+one not yet opened answers its request with what it found and what its request said, as a call's
+result shows them (`callShows`), and an open one answers every control its link awaits so, then
+sends the next frame as its last update, whose `closed` says how the table ended (`endResult`), and
+the connection holds it no more; and the frame
 `changes` gives is numbered as asked and exact from what the subscriber holds to the latest grid
 (`Table.Exact`), each grid with as many rows as it says, so that a subscriber that applies every
 frame it was sent by serve-table 1's rule (`Table.Grid.apply`), from no grid, holds the latest grid
@@ -2066,7 +2111,9 @@ sent. -/
 @[expose]
 def TableFollows {σ D : Type} (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
-    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32)
+    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (clean : Char → Char)
+    (records : List (List (String × String)) → List Record)
+    (fields : Session.Ending → List (String × String))
     (changes : Nat → Option Table.Grid → Table.Grid → Table.Frame)
     (feed : D → List UInt8 → D × List Session.Wire.Msg) (start : D) (failed : D → Bool) (s : σ) :
     Prop :=
@@ -2082,27 +2129,29 @@ def TableFollows {σ D : Type} (watching : σ → Id → Option (Watch D))
         (step s (.tabled id grid)).2 = [.answer id (result .done {})] ∧
           watching (step s (.tabled id grid)).1 id =
             some (.table readOnly 0 none grid dec (Link.fresh host)) ∧
-          (step s (.read id bytes)).2 = [] ∧
-          watching (step s (.read id bytes)).1 id =
+          (step s (.read id bytes said)).2 = [] ∧
+          watching (step s (.read id bytes said)).1 id =
             some (.tabling readOnly host (feed dec bytes).1) ∧
           (step s (.parted id (some grid))).2 = [.answer id (result .done {})] ∧
           watching (step s (.parted id (some grid))).1 id =
             some (.table true 0 none grid dec (Link.fresh host)) ∧
           (step s (.parted id none)).2 = [] ∧
           watching (step s (.parted id none)).1 id = some (.tabling true host dec) ∧
-          (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
+          (step s (.unwatched id found said)).2 =
+            [.answer id (result found (callShows clean records fields found said))] ∧
           watching (step s (.unwatched id found said)).1 id = none) ∧
       (watching s id = some (.table readOnly version told latest dec link) →
         (step s (.tabled id grid)).2 = [] ∧
           watching (step s (.tabled id grid)).1 id =
             some (.table readOnly version told grid dec link) ∧
           (if failed (feed dec bytes).1 then
-            (step s (.read id bytes)).2 = link.settle ∧
-              watching (step s (.read id bytes)).1 id =
+            (step s (.read id bytes said)).2 = link.settle ∧
+              watching (step s (.read id bytes said)).1 id =
                 some (.table readOnly version told latest (feed dec bytes).1 link.drained)
           else
-            (step s (.read id bytes)).2 = (link.heard (result .done {}) id (feed dec bytes).2).2 ∧
-              watching (step s (.read id bytes)).1 id =
+            (step s (.read id bytes said)).2 =
+                (link.heard (result .done {}) id (feed dec bytes).2).2 ∧
+              watching (step s (.read id bytes said)).1 id =
                 some
                   (.table readOnly version told latest (feed dec bytes).1
                     (link.heard (result .done {}) id (feed dec bytes).2).1)) ∧
@@ -2120,13 +2169,11 @@ def TableFollows {σ D : Type} (watching : σ → Id → Option (Watch D))
           watching (step s (.flush id)).1 id =
             (if told = some latest then some (.table readOnly version told latest dec link)
             else some (.table readOnly (version + 1) (some latest) latest dec link)) ∧
-          (∃ closed : Result,
-            (step s (.unwatched id found said)).2 =
-                link.settle ++
-                  [.notify "session/table/changed"
-                      (Table.update id (changes (version + 1) told latest) (some closed))] ∧
-              closed.answer = answerName (answerOf found) ∧
-              closed.code = (code (answerOf found)).toNat) ∧
+          (step s (.unwatched id found said)).2 =
+            link.settle ++
+              [.notify "session/table/changed"
+                  (Table.update id (changes (version + 1) told latest)
+                    (some (endResult answerOf code clean records fields found said)))] ∧
           watching (step s (.unwatched id found said)).1 id = none) ∧
       (changes (version + 1) told latest).version = version + 1 ∧
       (latest.lines.length = latest.rows →
@@ -2463,27 +2510,41 @@ def Carries (id : Id) (bytes : List UInt8) (params : Value) : Prop :=
   member? "subscription" params = some id.value ∧
     ∃ text, member? "data" params = some (.string text) ∧ Base64.decode text.toList = some bytes
 
+/-- **What an attach found when the first of `messages` that ends it did** (`Wire.Msg.ends`), as an
+attach client reads it: how the session's program ended, the status of an older daemon's report,
+that a signal saved the session, or, for a refusal or none, `refused`. -/
+@[expose]
+def Stop.found (messages : List Session.Wire.Msg) : Api.Found :=
+  match messages.find? Session.Wire.Msg.ends with
+  | some (.ended outcome) => .ended (.program outcome)
+  | some (.exited status) => .status status
+  | some (.saved signal) => .ended (.saved signal)
+  | _ => .refused
+
 /-- **What one read of an attach's connection does**, for the attach `id`, read-only or not, whose
 connection's frames `dec` has read so far, whose subscriber `pending` waits for and whose link is
 `link`, when it took `bytes`, of which `feed` decodes messages as an attach client decodes them,
-`done` the result of `done`: when the framing breaks (`failed`), where an attach client writes
-nothing of the read and loses its connection, it answers every control its link awaits that its
-daemon did not confirm it or that its host gave no answer (`Link.settle`), then sends one last
-update, which carries what waited and `closed`, and holds the attach no more; otherwise it answers
-the controls the messages confirm, as its link says (`Link.heard`), and, when one of them ends the
+`done` the result of `done` and `closedOf` how the attach ended, of what it found: when the framing
+breaks (`failed`), where an attach client writes nothing of the read and loses its connection, it
+answers every control its link awaits that its daemon did not confirm it or that its host gave no
+answer (`Link.settle`), then sends one last update, which carries what waited and `closed`, how the
+attach ended having found `refused`, and holds the attach no more; otherwise it answers the
+controls the messages confirm, as its link says (`Link.heard`), and, when one of them ends the
 attach (`Wire.Msg.ends`), every other so, then sends one last update, which carries what waited and
-the bytes an attach client writes of the messages (`Wire.shown`), and `closed`, and holds the
-attach no more, and else holds it open, read-only as it was, its decoder past them, those bytes
-waiting after what waited, and its link as they leave it. -/
+the bytes an attach client writes of the messages (`Wire.shown`), and `closed`, how the attach
+ended having found what the first that ends it says (`Stop.found`), and holds the attach no more,
+and else holds it open, read-only as it was, its decoder past them, those bytes waiting after what
+waited, and its link as they leave it. -/
 @[expose]
 def Streamed {D : Type} (readOnly : Bool) (link : Link)
-    (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool) (done : Value) (id : Id)
-    (dec : D) (pending bytes : List UInt8) (sent : List Effect) (after : Option (Watch D)) : Prop :=
+    (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool) (done : Value)
+    (closedOf : Api.Found → Result) (id : Id) (dec : D) (pending bytes : List UInt8)
+    (sent : List Effect) (after : Option (Watch D)) : Prop :=
   if failed (feed dec bytes).1 then
     after = none ∧
       ∃ params,
         sent = link.settle ++ [.notify "session/output" params] ∧
-          Carries id pending params ∧ (member? "closed" params).isSome
+          Carries id pending params ∧ member? "closed" params = some (closedOf .refused).json
   else
     if (feed dec bytes).2.any Session.Wire.Msg.ends then
       after = none ∧
@@ -2493,7 +2554,7 @@ def Streamed {D : Type} (readOnly : Bool) (link : Link)
                 (link.heard done id (feed dec bytes).2).1.settle ++
                 [.notify "session/output" params] ∧
             Carries id (pending ++ Session.Wire.shown (feed dec bytes).2) params ∧
-            (member? "closed" params).isSome
+            member? "closed" params = some (closedOf (Stop.found (feed dec bytes).2)).json
     else
       sent = (link.heard done id (feed dec bytes).2).2 ∧
         after =
@@ -2504,56 +2565,65 @@ def Streamed {D : Type} (readOnly : Bool) (link : Link)
 /-- **An attach's stream is exact, for every session an attach reaches**, of the connection whose
 states read as `watching`, whose transition is `step` and whose results are `result`, at `s` for
 the attach `id`, where `feed` decodes what a daemon sends as an attach client decodes it, `paint`
-frames a screen an attach shows, `answerOf` gives the answer of what an attach found and `code` an
-answer's code. A live session's reads are its daemon's, a saved one's those of the daemon that
-resumes it, as `attach` resumes it (`Recovery.visit`), and a remote one's the frames its host's
-stream is relayed as (`Remote.Relays`); an ended one shows its final screen as one read, and then
-ends, having found how its program ended. The first read of the attach's connection answers its
-request, and every read is `Streamed`, so its subscriber gets the bytes an attach client writes of
-what the daemon sent, the repaint and the output after it, in order, every one and nothing else,
-and its controls the answers their daemon's confirmations give; an attach opens with a link that
-awaits nothing, to the host its target names, if any; a shown screen's read answers
-the request and leaves exactly the screen's bytes waiting; a free writer sends what waits, as one
-update without `closed`, when anything waits, and then nothing waits; and when the attach ends,
-having found `found`, one not yet opened answers its request with what it found, and an open one
-answers every control its link awaits that its daemon did not confirm it or that its host gave no
-answer (`Link.settle`), then sends one last update, which carries what waits and `closed`, whose
-answer and code are those of what it found, and the connection holds it no more. An attach's
-decoder starts as `start`, and `failed` says that its connection's framing broke. -/
+frames a screen an attach shows, `answerOf` gives the answer of what an attach found, `code` an
+answer's code, `clean` a character of what a request said as a result shows it, `records` the
+records of rows and `fields` an ending's fields. A live session's reads are its daemon's, a saved
+one's those of the daemon that resumes it, as `attach` resumes it (`Recovery.visit`), and a remote
+one's the frames its host's stream is relayed as (`Remote.Relays`); an ended one shows its final
+screen as one read, and then ends, having found how its program ended. The first read of the
+attach's connection answers its request, and every read is `Streamed`, so its subscriber gets the
+bytes an attach client writes of what the daemon sent, the repaint and the output after it, in
+order, every one and nothing else, and its controls the answers their daemon's confirmations give;
+a read that ends the attach closes it as it ended (`endResult`) with what its request had said as
+of the read, `said`, which holds none of the line an attach client says of how the session ended,
+since the read comes first, but `ending` tells that in its place; an attach opens with a link that
+awaits nothing, to the host its target names, if any; a shown screen's read answers the request and
+leaves exactly the screen's bytes waiting; a free writer sends what waits, as one update without
+`closed`, when anything waits, and then nothing waits; and when the attach ends, having found
+`found` and its request having said `said`, one not yet opened answers its request with them, as a
+call's result shows them (`callShows`), and an open one answers every control its link awaits that
+its daemon did not confirm it or that its host gave no answer (`Link.settle`), then sends one last
+update, which carries what waits and `closed`, how the attach ended (`endResult`), and the
+connection holds it no more. An attach's decoder starts as `start`, and `failed` says that its
+connection's framing broke. -/
 @[expose]
 def AttachStream {σ D : Type} (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
-    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (paint : List UInt8 → List UInt8)
+    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (clean : Char → Char)
+    (records : List (List (String × String)) → List Record)
+    (fields : Session.Ending → List (String × String)) (paint : List UInt8 → List UInt8)
     (feed : D → List UInt8 → D × List Session.Wire.Msg) (start : D) (failed : D → Bool) (s : σ)
     (id : Id) (dec : D) (pending bytes screen : List UInt8) (found : Api.Found)
     (said : Log String) : Prop :=
   ∀ readOnly host link,
     (watching s id = some (.attaching readOnly host) →
         (∃ rest,
-            (step s (.read id bytes)).2 = .answer id (result .done {}) :: rest ∧
-              Streamed readOnly (Link.fresh host) feed failed (result .done {}) id start [] bytes
-                rest (watching (step s (.read id bytes)).1 id)) ∧
-          (step s (.read id (paint screen))).2 = [.answer id (result .done {})] ∧
-          watching (step s (.read id (paint screen))).1 id =
+            (step s (.read id bytes said)).2 = .answer id (result .done {}) :: rest ∧
+              Streamed readOnly (Link.fresh host) feed failed (result .done {})
+                (fun f => endResult answerOf code clean records fields f said) id start [] bytes
+                rest (watching (step s (.read id bytes said)).1 id)) ∧
+          (step s (.read id (paint screen) said)).2 = [.answer id (result .done {})] ∧
+          watching (step s (.read id (paint screen) said)).1 id =
             some (.stream readOnly start screen (Link.fresh host)) ∧
-          (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
+          (step s (.unwatched id found said)).2 =
+            [.answer id (result found (callShows clean records fields found said))] ∧
           watching (step s (.unwatched id found said)).1 id = none) ∧
       (watching s id = some (.stream readOnly dec pending link) →
-        Streamed readOnly link feed failed (result .done {}) id dec pending bytes
-            (step s (.read id bytes)).2 (watching (step s (.read id bytes)).1 id) ∧
+        Streamed readOnly link feed failed (result .done {})
+            (fun f => endResult answerOf code clean records fields f said) id dec pending bytes
+            (step s (.read id bytes said)).2 (watching (step s (.read id bytes said)).1 id) ∧
           (pending = [] → (step s (.flush id)).2 = []) ∧
           (pending ≠ [] →
             ∃ params,
               (step s (.flush id)).2 = [.notify "session/output" params] ∧
                 Carries id pending params ∧ member? "closed" params = none) ∧
           watching (step s (.flush id)).1 id = some (.stream readOnly dec [] link) ∧
-          (∃ (params : Value) (closed : Result),
+          (∃ params : Value,
             (step s (.unwatched id found said)).2 =
                 link.settle ++ [.notify "session/output" params] ∧
               Carries id pending params ∧
-              member? "closed" params = some closed.json ∧
-              closed.answer = answerName (answerOf found) ∧
-              closed.code = (code (answerOf found)).toNat) ∧
+              member? "closed" params =
+                some (endResult answerOf code clean records fields found said).json) ∧
           watching (step s (.unwatched id found said)).1 id = none)
 
 /-! ## serve-table 1 on standard input and output
@@ -2903,7 +2973,7 @@ def Event.Names (reader : FromValue Method) (id : Id) : Event → Prop
             ExactJSON.RPC.request? v = some (some id, "session/attach", params) ∨
             ExactJSON.RPC.request? v = some (some id, "session/table", params))) ∨
       ∃ m ∈ Calls reader heard, m.ends? = some id ∨ m.control? = some id
-  | .watched key _ _ | .tabled key _ | .flush key | .unwatched key _ _ | .read key _ |
+  | .watched key _ _ | .tabled key _ | .flush key | .unwatched key _ _ | .read key _ _ |
     .parted key _ | .replied key _ => key = id
   | .ended | .answered .. | .opened .. | .sampled _ | .writable => False
 
@@ -2941,8 +3011,8 @@ def Event.Owns {D : Type} (reader : FromValue Method) (told latest : Option (Lis
         ev = .tabled id grid ∧
           ∃ readOnly host decoder, watching id = some (.tabling readOnly host decoder)) ∨
       ((∃ found said, ev = .unwatched id found said) ∧ ∃ w, watching id = some w ∧ w.Unanswered) ∨
-      (∃ bytes,
-        ev = .read id bytes ∧ ∃ readOnly host, watching id = some (.attaching readOnly host)) ∨
+      (∃ bytes said,
+        ev = .read id bytes said ∧ ∃ readOnly host, watching id = some (.attaching readOnly host)) ∨
       ∃ last,
         ev = .parted id last ∧
           ∃ readOnly host decoder, watching id = some (.tabling readOnly host decoder)
@@ -2953,21 +3023,21 @@ def Event.Owns {D : Type} (reader : FromValue Method) (told latest : Option (Lis
           member? "subscription" params = some id.value ∧
             (((ev = .flush id ∨ ∃ found said, ev = .unwatched id found said) ∧
                 ∃ w, watching id = some w ∧ w.Open) ∨
-              (∃ bytes, ev = .read id bytes) ∧ ∃ w, watching id = some w ∧ w.Attach))
+              (∃ bytes said, ev = .read id bytes said) ∧ ∃ w, watching id = some w ∧ w.Attach))
   | .perform (.call _) .. => ∃ read, ev = .received read
   | .perform (.stream id) .. =>
     ∃ v method params,
       ev = .received (.ok v) ∧ ExactJSON.RPC.request? v = some (some id, method, params)
   | .relay id .. | .forward id .. =>
     (∃ read, ev = .received read ∧ ∃ m ∈ Calls reader read, m.control? = some id) ∨
-      ∃ bytes, ev = .read id bytes
+      ∃ bytes said, ev = .read id bytes said
   | .reply n _ =>
     ∃ id w link,
       watching id = some w ∧
         w.link? = some link ∧
         n ∈ link.awaits ∧
         ((∃ read, ev = .received read ∧ ∃ m ∈ Calls reader read, m.ends? = some id) ∨
-          (∃ bytes, ev = .read id bytes) ∨
+          (∃ bytes said, ev = .read id bytes said) ∨
           (∃ last, ev = .parted id last) ∨
           (∃ found said, ev = .unwatched id found said) ∨ ∃ answer, ev = .replied id answer)
 

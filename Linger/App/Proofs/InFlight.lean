@@ -421,8 +421,8 @@ theorem other_kept (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receive
     simp only [step]
     rw [h]
     exact ⟨rfl, rfl, rfl, rfl⟩
-  | read id bytes =>
-    obtain ⟨ws, qs, h⟩ := readAttach_eq s id bytes
+  | read id bytes said =>
+    obtain ⟨ws, qs, h⟩ := readAttach_eq s id bytes said
     simp only [step]
     rw [h]
     exact ⟨rfl, rfl, rfl, rfl⟩

@@ -872,12 +872,12 @@ theorem unwatched_counted (s : State) (id : Id) (found : Api.Found) (said : Log 
 /-- What a read of an attach's connection writes: its stream's update, after the answers of the
 controls its link awaited, oldest first, and an `info` relayed to it, each once. -/
 theorem streamed_counts (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
-    ((streamed s id readOnly link dec pending bytes).2.filterMap Effect.subject?).Nodup ∧
-      (∀ x ∈ (streamed s id readOnly link dec pending bytes).2.filterMap Effect.subject?,
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
+    ((streamed s id readOnly link dec pending bytes said).2.filterMap Effect.subject?).Nodup ∧
+      (∀ x ∈ (streamed s id readOnly link dec pending bytes said).2.filterMap Effect.subject?,
         ∀ k, x ≠ .answer k) ∧
-      performed (streamed s id readOnly link dec pending bytes).2 = [] ∧
-      (replies (streamed s id readOnly link dec pending bytes).2).Sublist link.awaits := by
+      performed (streamed s id readOnly link dec pending bytes said).2 = [] ∧
+      (replies (streamed s id readOnly link dec pending bytes said).2).Sublist link.awaits := by
   simp only [streamed]
   split
   · refine ⟨?_, ?_, ?_, ?_⟩
@@ -933,17 +933,17 @@ theorem streamed_counts (s : State) (id : Id) (readOnly : Bool) (link : Link)
         exact List.sublist_append_left _ _
 
 /-- A read of an attach's or a table's connection, counted. -/
-theorem read_counted (s : State) (id : Id) (bytes : List UInt8) :
-    EffectsCounted Method.reader Call.request? State.watching step s (.read id bytes) := by
+theorem read_counted (s : State) (id : Id) (bytes : List UInt8) (said : Log String) :
+    EffectsCounted Method.reader Call.request? State.watching step s (.read id bytes said) := by
   have facts :
-      ((readAttach s id bytes).2.filterMap Effect.subject?).Nodup ∧
-        performed (readAttach s id bytes).2 = [] ∧
-        (replies (readAttach s id bytes).2).Sublist (awaitsAt s id) := by
+      ((readAttach s id bytes said).2.filterMap Effect.subject?).Nodup ∧
+        performed (readAttach s id bytes said).2 = [] ∧
+        (replies (readAttach s id bytes said).2).Sublist (awaitsAt s id) := by
     unfold readAttach
     split
     · rename_i readOnly host _ hw
       obtain ⟨nodup, unanswered, quiet, bound⟩ :=
-        streamed_counts s id readOnly (Link.fresh host) {} [] bytes
+        streamed_counts s id readOnly (Link.fresh host) {} [] bytes said
       rw [fresh_awaits] at bound
       refine ⟨?_, ?_, ?_⟩
       · rw [subjects_answer_cons]
@@ -953,7 +953,7 @@ theorem read_counted (s : State) (id : Id) (bytes : List UInt8) :
       · rw [replies_answer_cons, List.eq_nil_of_sublist_nil bound]
         exact List.nil_sublist _
     · rename_i readOnly dec pending link _ hw
-      obtain ⟨nodup, -, quiet, bound⟩ := streamed_counts s id readOnly link dec pending bytes
+      obtain ⟨nodup, -, quiet, bound⟩ := streamed_counts s id readOnly link dec pending bytes said
       refine ⟨nodup, quiet, ?_⟩
       rw [awaitsAt_link hw rfl]
       exact bound
@@ -1031,7 +1031,7 @@ theorem count_step (s : State) (ev : Event) :
   | tabled id grid => exact tabled_counted s id grid
   | flush id => exact flush_counted s id
   | unwatched id found said => exact unwatched_counted s id found said
-  | read id bytes => exact read_counted s id bytes
+  | read id bytes said => exact read_counted s id bytes said
   | parted id last => exact parted_counted s id last
   | replied id answer => exact replied_counted s id answer
 

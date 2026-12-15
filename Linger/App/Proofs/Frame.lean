@@ -642,8 +642,9 @@ theorem unwatched_other (s : State) (id : Id) (found : Api.Found) (said : Log St
 
 /-- A read of an attach's connection holds every other watch as it was. -/
 theorem streamed_other (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) {key : Id} (other : key ≠ id) :
-    (streamed s id readOnly link dec pending bytes).1.watching key = s.watching key := by
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) {key : Id}
+    (other : key ≠ id) :
+    (streamed s id readOnly link dec pending bytes said).1.watching key = s.watching key := by
   simp only [streamed]
   split
   · simp only [dropWatch_watching, other, ↓reduceIte]
@@ -651,12 +652,12 @@ theorem streamed_other (s : State) (id : Id) (readOnly : Bool) (link : Link)
       simp only [dropWatch_watching, queueTurn_watching, setWatch_watching, other, ↓reduceIte]
 
 /-- A read of an attach's or a table's connection holds every other watch as it was. -/
-theorem readAttach_other (s : State) (id : Id) (bytes : List UInt8) {key : Id} (other : key ≠ id) :
-    (readAttach s id bytes).1.watching key = s.watching key := by
+theorem readAttach_other (s : State) (id : Id) (bytes : List UInt8) (said : Log String) {key : Id}
+    (other : key ≠ id) : (readAttach s id bytes said).1.watching key = s.watching key := by
   unfold readAttach
   split
-  · exact streamed_other s id _ _ {} [] bytes other
-  · exact streamed_other s id _ _ _ _ bytes other
+  · exact streamed_other s id _ _ {} [] bytes said other
+  · exact streamed_other s id _ _ _ _ bytes said other
   · simp only [setWatch_watching, other, ↓reduceIte]
   · split <;> simp only [setWatch_watching, other, ↓reduceIte]
   · rfl
@@ -694,17 +695,17 @@ theorem owns_notify_open {D : Type} {told latest : Option (List Record)}
 connection, is owned. -/
 theorem owns_notify_attach {D : Type} {told latest : Option (List Record)}
     {watching : Id → Option (Watch D)} {method : String} {params : Value} {id : Id}
-    {bytes : List UInt8} {w : Watch D} (other : method ≠ "sessions/changed")
+    {bytes : List UInt8} {said : Log String} {w : Watch D} (other : method ≠ "sessions/changed")
     (names : member? "subscription" params = some id.value) (held : watching id = some w)
     (attach : w.Attach) :
-    Event.Owns Method.reader told latest watching (.read id bytes) (.notify method params) :=
-  ⟨fun same => absurd same other, fun _ => ⟨id, names, .inr ⟨⟨bytes, rfl⟩, w, held, attach⟩⟩⟩
+    Event.Owns Method.reader told latest watching (.read id bytes said) (.notify method params) :=
+  ⟨fun same => absurd same other, fun _ => ⟨id, names, .inr ⟨⟨bytes, said, rfl⟩, w, held, attach⟩⟩⟩
 
 /-- What a read of an attach's connection writes: the stream's updates, each naming the attach,
 the answers of controls its link awaited, and an `info` relayed to the attach. -/
 theorem streamed_owns (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
-    ∀ e ∈ (streamed s id readOnly link dec pending bytes).2,
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
+    ∀ e ∈ (streamed s id readOnly link dec pending bytes said).2,
       (∃ params,
           e = .notify "session/output" params ∧ member? "subscription" params = some id.value) ∨
         (∃ n answer, e = .reply n answer ∧ n ∈ link.awaits) ∨ e = .relay id none [.info] := by
@@ -929,44 +930,44 @@ theorem unwatched_frame (s : State) (id : Id) (found : Api.Found) (said : Log St
 /-- A read of an attach's or a table's connection, framed: it keeps every other watch and writes
 the answer to an attach's request, its stream's updates, which name it, the answers of the controls
 its link awaits and an `info` relayed to it. -/
-theorem read_frame (s : State) (id : Id) (bytes : List UInt8) :
-    WatchesKept Method.reader State.watching step s (.read id bytes) ∧
+theorem read_frame (s : State) (id : Id) (bytes : List UInt8) (said : Log String) :
+    WatchesKept Method.reader State.watching step s (.read id bytes said) ∧
       EffectsNamed Method.reader State.told State.latest State.watching step s
-        (.read id bytes) := by
+        (.read id bytes said) := by
   unfold WatchesKept EffectsNamed
   refine ⟨fun key => ?_, fun e held => ?_⟩
   · by_cases same : id = key
     · exact .inr same
-    · exact .inl (readAttach_other s id bytes (Ne.symm same))
-  · change e ∈ (readAttach s id bytes).2 at held
+    · exact .inl (readAttach_other s id bytes said (Ne.symm same))
+  · change e ∈ (readAttach s id bytes said).2 at held
     have relayed :
-      Event.Owns Method.reader (State.told s) (State.latest s) s.watching (.read id bytes)
+      Event.Owns Method.reader (State.told s) (State.latest s) s.watching (.read id bytes said)
         (.relay id none [.info]) :=
-      .inr ⟨bytes, rfl⟩
+      .inr ⟨bytes, said, rfl⟩
     unfold readAttach at held
     split at held
     · rename_i readOnly host _ hw
       rcases List.mem_cons.mp held with rfl | sent
-      · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨bytes, rfl, _, _, hw⟩)))))
-      · rcases streamed_owns s id readOnly _ {} [] bytes e sent with ⟨params, rfl, names⟩ |
+      · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨bytes, said, rfl, _, _, hw⟩)))))
+      · rcases streamed_owns s id readOnly _ {} [] bytes said e sent with ⟨params, rfl, names⟩ |
           ⟨n, answer, rfl, within⟩ | rfl
         · exact owns_notify_attach (by decide) names hw trivial
         · rw [fresh_awaits] at within
           cases within
         · exact relayed
     · rename_i readOnly dec pending link _ hw
-      rcases streamed_owns s id readOnly link dec pending bytes e held with ⟨params, rfl, names⟩ |
-        ⟨n, answer, rfl, within⟩ | rfl
+      rcases streamed_owns s id readOnly link dec pending bytes said e held with
+        ⟨params, rfl, names⟩ | ⟨n, answer, rfl, within⟩ | rfl
       · exact owns_notify_attach (by decide) names hw trivial
-      · exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, rfl⟩)⟩
+      · exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, said, rfl⟩)⟩
       · exact relayed
     · cases held
     · rename_i readOnly version told latest dec link _ hw
       split at held
       · obtain ⟨n, answer, rfl, within⟩ := settle_awaits link e held
-        exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, rfl⟩)⟩
+        exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, said, rfl⟩)⟩
       · rcases heard_awaits _ _ _ link e held with ⟨n, answer, rfl, within⟩ | rfl
-        · exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, rfl⟩)⟩
+        · exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, said, rfl⟩)⟩
         · exact relayed
     · cases held
 
@@ -1036,7 +1037,7 @@ theorem frame_step (s : State) (ev : Event) :
   | tabled id grid => exact tabled_frame s id grid
   | flush id => exact flush_frame s id
   | unwatched id found said => exact unwatched_frame s id found said
-  | read id bytes => exact read_frame s id bytes
+  | read id bytes said => exact read_frame s id bytes said
   | parted id last => exact parted_frame s id last
   | replied id answer => exact replied_frame s id answer
 

@@ -578,17 +578,18 @@ theorem table_created (s : State) (version : String) (ready : s.phase = .ready v
 
 /-- **A table follows its screen exactly, in numbered frames**, at a ready connection. -/
 theorem table_follows_spec (s : State) (version : String) (ready : s.phase = .ready version) :
-    TableFollows State.watching step result Api.answer Os.Answer.code Table.changes
-      Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
+    TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
+      records Linger.Session.endingFields Table.changes Session.Wire.Decoder.feed {}
+      Session.Wire.Decoder.errored s := by
   intro id readOnly sent told latest grid found said host dec link bytes tabling
   refine
     ⟨fun w fresh opened => table_created s version ready id tabling w fresh opened, fun asked => ?_,
       fun holds => ?_, rfl, fun rowsOf toldRows =>
       Table.changes_exact (sent + 1) told latest rowsOf toldRows⟩
-  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨saidShows said, ?_⟩, ?_⟩ <;>
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
       simp [step, tabled, readAttach, parted, unwatched, ready, asked, setWatch_watching,
-        dropWatch_watching]
-  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨tableClosed found said, ?_, rfl, rfl⟩, ?_⟩
+        dropWatch_watching, foundShows_eq]
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · simp [step, tabled, ready, holds]
     · simp [step, tabled, ready, holds, setWatch_watching]
     · by_cases broken : (dec.feed bytes).1.errored <;>
@@ -601,13 +602,14 @@ theorem table_follows_spec (s : State) (version : String) (ready : s.phase = .re
         simp [step, flushed, ready, holds, same, Table.Grid.held_eq]
     · by_cases same : told = some latest <;>
         simp [step, flushed, ready, holds, same, Table.Grid.held_eq, setWatch_watching]
-    · simp [step, unwatched, ready, holds]
+    · simp [step, unwatched, ready, holds, closedResult_eq]
     · simp [step, unwatched, ready, holds, dropWatch_watching]
 
 /-- A frame that carries every row carries one the subscriber holds already, at any state. -/
 theorem table_follows_rejects_everyRow (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.everyRow
-        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
+        records Linger.Session.endingFields Table.everyRow Session.Wire.Decoder.feed {}
+        Session.Wire.Decoder.errored s := by
   intro h
   let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
@@ -620,8 +622,9 @@ theorem table_follows_rejects_everyRow (s : State) :
 /-- A frame that carries only the first row that changed leaves the second as the subscriber held
 it, at any state. -/
 theorem table_follows_rejects_firstRow (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.firstRow
-        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
+        records Linger.Session.endingFields Table.firstRow Session.Wire.Decoder.feed {}
+        Session.Wire.Decoder.errored s := by
   intro h
   let span : Table.Span := { pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }
   let g : Table.Grid :=
@@ -635,8 +638,9 @@ theorem table_follows_rejects_firstRow (s : State) :
 /-- A frame of another size that keeps the grid's rows leaves a row of the new size blank, at any
 state. -/
 theorem table_follows_rejects_keepsRows (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.keepsRows
-        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
+        records Linger.Session.endingFields Table.keepsRows Session.Wire.Decoder.feed {}
+        Session.Wire.Decoder.errored s := by
   intro h
   let span : Table.Span := { pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }
   let t : Table.Grid :=
@@ -656,7 +660,8 @@ theorem table_follows_rejects_gridless (s : State) (version : String)
     (ready : s.phase = .ready version) (id : Id) (readOnly : Bool) (host : Option String)
     (dec : Session.Wire.Decoder) (tabling : s.watching id = some (.tabling readOnly host dec)) :
     ¬TableFollows State.watching (Table.gridless step) result Api.answer Os.Answer.code
-        Table.changes Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
+        Terminal.Render.textChar records Linger.Session.endingFields Table.changes
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
   intro h
   let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
   have answered :=
@@ -1932,8 +1937,8 @@ theorem Watch.far_link {w : Watch Session.Wire.Decoder} {far : Far} (bridged : w
 read-only one awaiting nothing, its own included. -/
 theorem Awaits.streamed {s : State} (awaits : Awaits s) (id : Id) (readOnly : Bool) (link : Link)
     (bound : link.Within) (quiet : readOnly = true → link.settle = []) (dec : Session.Wire.Decoder)
-    (pending bytes : List UInt8) :
-    Awaits (Serve.streamed s id readOnly link dec pending bytes).1 := by
+    (pending bytes : List UInt8) (said : Log String) :
+    Awaits (Serve.streamed s id readOnly link dec pending bytes said).1 := by
   simp only [Serve.streamed]
   split
   · exact Awaits.drop rfl id awaits
@@ -2007,14 +2012,14 @@ theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve
       first
       | exact Awaits.drop rfl id awaits
       | exact awaits
-  | read id bytes =>
-    show Awaits (Serve.readAttach s id bytes).1
+  | read id bytes said =>
+    show Awaits (Serve.readAttach s id bytes said).1
     unfold Serve.readAttach
     split
-    · exact awaits.streamed id _ _ (fresh _) (fun _ => Link.fresh_settle _) _ _ _
+    · exact awaits.streamed id _ _ (fresh _) (fun _ => Link.fresh_settle _) _ _ _ _
     · rename_i held
       obtain ⟨bound, quiet⟩ := Watch.Within.of (awaits id _ held) rfl rfl
-      exact awaits.streamed id _ _ bound quiet _ _ _
+      exact awaits.streamed id _ _ bound quiet _ _ _ _
     · exact Awaits.set (Watch.Within.unlinked rfl) awaits
     · rename_i held
       obtain ⟨bound, quiet⟩ := Watch.Within.of (awaits id _ held) rfl rfl

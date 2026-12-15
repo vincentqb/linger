@@ -277,12 +277,12 @@ private def stepShared (wake : Std.Condvar) (ev : Event) :
       | .perform asker _ request bytes client => some (asker, request, bytes, client)
       | _ => none
 
-/-- What a result shows of what a request shows, of how a session it found ended (`endingRecord`)
-and of what it said (`said`): a capture's bytes in base64, `data`; a listing's records, `records`,
+/-- What a result shows of what a request shows, and of what it found and said, as a call's result
+shows them (`foundShows`): a capture's bytes in base64, `data`; a listing's records, `records`,
 each a session's record, its keys and text clean text; any other text; how the session ended,
 `ending`; and the last lines it said, `said`, and how many before them it dropped. -/
 private def shows (shown : Api.Shown) (found : Api.Found) (said : Log String) : Shows :=
-  let base : Shows := { saidShows said with ending? := endingRecord found }
+  let base : Shows := foundShows found said
   match shown with
   | .nothing => base
   | .bytes bytes => { base with data? := some (Base64.encode bytes.toList) }
@@ -659,14 +659,15 @@ ends it, as it ends an attach client (`endingIn`), or when the daemon closes the
 is lost, or `unanswered` when it sent nothing first, as an ending daemon closes the connections it
 has not let attach. The first read answers an attach's request. `onAttached` runs once the
 connection is registered, its attach queued, and `onLetIn` once the daemon let the attach in, at the
-first read that brings a message that does not end the attach, its repaint. The connection is the
-attach's or the table's while the follow numbered `number` holds it (`holds`): it is registered only
-then, and a read, as its parting, is handed the step only then, so that a connection a closed attach
-or table still holds open tells nothing to a later one with the same id; one that holds it no more
-lets the connection go. -/
+first read that brings a message that does not end the attach, its repaint. Each read is handed the
+step with what the request said by then, kept in `said` (`Event.read`), which a read that ends the
+attach shows in its `closed`. The connection is the attach's or the table's while the follow
+numbered `number` holds it (`holds`): it is registered only then, and a read, as its parting, is
+handed the step only then, so that a connection a closed attach or table still holds open tells
+nothing to a later one with the same id; one that holds it no more lets the connection go. -/
 private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit) (onLetIn : IO Unit) :
-    IO Linger.Session.Shell.Client.Outcome := do
+    (said : IO.Ref (Log String)) (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit)
+    (onLetIn : IO Unit) : IO Linger.Session.Shell.Client.Outcome := do
   -- what converses writable from now on relays on the connection registered here, after the
   -- attach, and it is there before anything that follows the attach starts
   let held ←
@@ -706,7 +707,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
       heard := true
       conn.atomically do
           if ← holds id number then
-            discard <| stepShared wake (.read id bytes.toList)
+            discard <| stepShared wake (.read id bytes.toList (← said.get))
       wake.notifyAll
       let (next, messages) := Linger.Session.wire.feed dec bytes.toList
       dec := next
@@ -745,16 +746,18 @@ private def repaintOf (vt : Terminal.Vt.Vt) : IO (List UInt8) := do
 
 /-- Show a saved session's screen to the attach `id`'s subscriber as the attach's stream, its
 first read (`Event.read`) the screen's repaint (`repaintOf`) as output frames (`paint`), as its
-daemon would send them, which answers the attach's request; with `hold`, keep it shown until the
-step holds the attach no more, its subscriber having let it go or input having ended; all of it
-while the follow numbered `number` holds the attach (`holds`). -/
+daemon would send them, with what the request said by then, kept in `said`, which answers the
+attach's request; with `hold`, keep it shown until the step holds the attach no more, its
+subscriber having let it go or input having ended; all of it while the follow numbered `number`
+holds the attach (`holds`). -/
 private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (vt : Terminal.Vt.Vt) (hold : Bool) : IO Linger.Session.Shell.Client.Outcome := do
+    (said : IO.Ref (Log String)) (vt : Terminal.Vt.Vt) (hold : Bool) :
+    IO Linger.Session.Shell.Client.Outcome := do
   let shown := Linger.App.Serve.screen.paint (← repaintOf vt)
   -- nothing its subscriber sends reaches a saved screen: the attach parts as it is shown
   conn.atomically do
       if ← holds id number then
-        discard <| stepShared wake (.read id shown)
+        discard <| stepShared wake (.read id shown (← said.get))
         discard <| stepShared wake (.parted id none)
   wake.notifyAll
   if hold then
@@ -762,15 +765,15 @@ private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (num
   return .detached
 
 /-- Follow an attach or a table of the session its request names, as the follow numbered `number`,
-as `attach` attaches to it (`Api.perform`), on the terminal `tty`, with what it says kept for its
-result, then end the follow (`unfollow`). A bridge to a host's session speaks for the step
+as `attach` attaches to it (`Api.perform`), on the terminal `tty`, with what it says kept in `said`
+for its result, then end the follow (`unfollow`). A bridge to a host's session speaks for the step
 (`Api.Tty.asks`): it reads the kinds of what the step forwards on it, `kinds`, and hands the step
 the host's answers (`Event.replied`) while the follow holds the attach or the table, so that no
 answer of a bridge that is ending is taken for a control of a later attach or table with the same
 id. -/
 private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
-    (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) (tty : Api.Tty) : IO Unit :=
-  do
+    (number : Nat) (kinds : IO.Ref (List Bool)) (said : IO.Ref (Log String)) (request : Api.Request)
+    (tty : Api.Tty) : IO Unit := do
   let asks : Linger.App.Remote.Asks :=
     { kinds
       replied := fun answer => do
@@ -778,7 +781,6 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
             if ← holds id number then
               discard <| stepShared wake (.replied id answer)
         wake.notifyAll }
-  let said ← IO.mkRef ({} : Log String)
   let env :=
     { env with
       say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text),
@@ -792,12 +794,14 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
 
 /-- Follow an attach, `session/attach`, of the session its request names, as `attach` attaches to
 it (`Api.perform`), on a terminal that is the attach's subscriber (`Api.Tty`, `converseOn`), with
-what it says kept for its result, then tell the step how it ended (`Event.unwatched`). -/
+what it says kept for its result and for each read of its stream, then tell the step how it ended
+(`Event.unwatched`). -/
 private def followAttach (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
-    (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) : IO Unit :=
-  followWith env conn wake id number kinds request
-    { attach := fun _ fd mode _ => converseOn conn wake id number fd mode (pure ()) (pure ())
-      view := fun _ vt hold => showOn conn wake id number vt hold }
+    (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) : IO Unit := do
+  let said ← IO.mkRef ({} : Log String)
+  followWith env conn wake id number kinds said request
+      { attach := fun _ fd mode _ => converseOn conn wake id number said fd mode (pure ()) (pure ())
+        view := fun _ vt hold => showOn conn wake id number said vt hold }
 
 /-- Hand the step a table's look, the grid its subscriber is to hold, while the follow numbered
 `number` holds the table (`holds`). -/
@@ -838,8 +842,9 @@ screen (`Watched.final`), when it ended by itself, so the table's last frame is 
 table not answered yet answered by it, before the table hears how the session ended; a kill leaves
 none, and the mirror's last look stays. -/
 private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (gate : Std.Mutex (Bool × Option Table.Grid)) (fd : UInt32) (mode : Linger.Session.Mode)
-    (mirror : Option Api.Watched) : IO Linger.Session.Shell.Client.Outcome := do
+    (gate : Std.Mutex (Bool × Option Table.Grid)) (said : IO.Ref (Log String)) (fd : UInt32)
+    (mode : Linger.Session.Mode) (mirror : Option Api.Watched) :
+    IO Linger.Session.Shell.Client.Outcome := do
   let mirrored ← IO.mkRef (none : Option (Task (Except IO.Error Unit)))
   -- a host's grids wait for the connection the table's keys and size go on, since the first of
   -- them opens the table, and a local session's mirror for its daemon to let the table in: a
@@ -869,7 +874,7 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
           conn.atomically (modify fun s => { s with mirrors := s.mirrors - 1 })
           wake.notifyAll
       mirrored.set (some (← IO.asTask looks .dedicated))
-  let outcome ← converseOn conn wake id number fd mode onAttached onLetIn
+  let outcome ← converseOn conn wake id number said fd mode onAttached onLetIn
   -- the daemon sends its last output to every client before it closes their connections: the
   -- mirror's last look comes first, then the screen the program left
   if let .ended _ := outcome then
@@ -900,8 +905,9 @@ private def followTable (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Co
     (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) : IO Unit := do
   -- whether the table's connection is registered, and the latest grid a host gave before it was
   let gate ← Std.Mutex.new (false, (none : Option Table.Grid))
-  followWith env conn wake id number kinds request
-      { attach := fun _ fd mode mirror => tableOn conn wake id number gate fd mode mirror
+  let said ← IO.mkRef ({} : Log String)
+  followWith env conn wake id number kinds said request
+      { attach := fun _ fd mode mirror => tableOn conn wake id number gate said fd mode mirror
         view := fun _ vt hold => tableShow conn wake id number vt hold
         grids :=
           some fun grid =>

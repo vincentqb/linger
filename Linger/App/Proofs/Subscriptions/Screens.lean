@@ -54,6 +54,7 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {windowTitle : V → String} {textChar : Char → Char} {rowText : Vt.Row → List UInt8} {J : Json}
   {C : Cli} {Sc : Screener V} {R : RemoteClient} {colCount : V → Nat}
   {utf8s : List Char → List UInt8} {trim : List Char → List Char} {P : Table.Peer.Machine}
+  {fields : Linger.Session.Ending → List (String × String)}
 
 /-- Of any parts whose subscriptions are exact with linger's connection, every update a screen's
 table sends is exact, from any screen to any other, as it is at the state a clean handshake
@@ -61,7 +62,7 @@ reaches. -/
 theorem SubscriptionsExact.changes_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText impl J C Sc R colCount utf8s trim P)
+        rowText impl J C Sc R colCount utf8s trim P fields)
     (told latest : Screen) : Screen.Exact told latest (Sc.changes told latest) :=
   (h.screen_table_exact cleanHandshake protocolVersion (.integer 1) told latest latest {} .done {}
       ready_cleanHandshake).2.2
@@ -71,9 +72,10 @@ at the state a clean handshake reaches. -/
 theorem SubscriptionsExact.follows_ready
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText impl J C Sc R colCount utf8s trim P) :
-    TableFollows State.watching step J.result C.answer C.code Sc.frames Session.Wire.Decoder.feed {}
-      Session.Wire.Decoder.errored (reach State.init step cleanHandshake) :=
+        rowText impl J C Sc R colCount utf8s trim P fields) :
+    TableFollows State.watching step J.result C.answer C.code textChar J.records fields Sc.frames
+      Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored
+      (reach State.init step cleanHandshake) :=
   h.table_follows cleanHandshake protocolVersion ready_cleanHandshake
 
 end
@@ -233,9 +235,9 @@ theorem Table.rejects_bareBlanks :
 
 /-- Frames numbered one less than asked are not numbered as asked, at any state. -/
 theorem table_follows_rejects_zeroBased (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code
-        (Table.zeroBased Table.changes) Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored
-        s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
+        records Linger.Session.endingFields (Table.zeroBased Table.changes)
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
   intro h
   have :=
     (h (.integer 1) false 0 none
@@ -247,9 +249,9 @@ theorem table_follows_rejects_zeroBased (s : State) :
 /-- Frames with no window title bring a pane from no grid to one with none, where the latest is
 titled `x`, at any state. -/
 theorem table_follows_rejects_untitled (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code
-        (Table.untitled Table.changes) Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored
-        s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
+        records Linger.Session.endingFields (Table.untitled Table.changes) Session.Wire.Decoder.feed
+        {} Session.Wire.Decoder.errored s := by
   intro h
   have exact :=
     (h (.integer 1) false 0 none
@@ -263,9 +265,9 @@ theorem table_follows_rejects_untitled (s : State) :
 /-- Frames that carry each row they replace twice name a row twice, from no grid to one of one row,
 at any state. -/
 theorem table_follows_rejects_rowsTwice (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code
-        (Table.rowsTwice Table.changes) Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored
-        s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
+        records Linger.Session.endingFields (Table.rowsTwice Table.changes)
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
   intro h
   have exact :=
     (h (.integer 1) false 0 none

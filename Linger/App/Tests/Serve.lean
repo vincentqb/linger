@@ -431,7 +431,7 @@ def resized (n : Nat) : Confirming := { asker := .integer n, keys := false }
 
 /-- What a connection at `s` does when the attach 1's connection reads `msgs`. -/
 def reading (s : State) (msgs : List Session.Wire.Msg) : State × List Effect :=
-  step s (.read (.integer 1) (msgs.flatMap Session.Wire.encode))
+  step s (.read (.integer 1) (msgs.flatMap Session.Wire.encode) {})
 
 /-- The lines a connection at `s` writes when the attach 1's connection reads `msgs`. -/
 def heard (s : State) (msgs : List Session.Wire.Msg) : List String :=

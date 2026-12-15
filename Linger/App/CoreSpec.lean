@@ -561,8 +561,11 @@ connection `M` (`Machine W`), which starts in `M.init`, whose states read as `M.
 `M.subscription`, the records it last told its subscriber, `M.told`, the latest records, `M.latest`,
 and `M.watching`, whose transition is `M.step` and whose results are what `serve` gives as JSON,
 `J.result` (`Serve.Json`), where the command line `C` gives the answer of what a watch found and
-an answer's code, `Sc.paint` frames a screen an attach shows, `W` decodes what a daemon sends as
-an attach client decodes it and `Sc.changes` gives a screen's updates; of the logs `Sc.push` keeps;
+an answer's code, a watch's end shows what its request said, each character as `textChar` makes it,
+and how a session it found ended, the record `J.records` gives of the ending's fields, `fields`,
+as a call's result shows them (`callShows`), `Sc.paint` frames a screen an attach shows, `W`
+decodes what a daemon sends as an attach client decodes it and `Sc.changes` gives a screen's
+updates; of the logs `Sc.push` keeps;
 of what linger, as a remote host's client, `R` (`RemoteClient`), relays of a host's attach
 (`R.relay`), takes of a host's table (`R.tableRelay`) and the params it writes for keys (`R.keys`);
 of a table's grids, which `Sc.grid` gives
@@ -613,8 +616,8 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
     (cursorPos : V → Nat × Nat) (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String)
     (textChar : Char → Char) (rowText : Terminal.Vt.Row → List UInt8) (M : Machine W) (J : Json)
     (C : Cli) (Sc : Screener V) (R : RemoteClient) (colCount : V → Nat)
-    (utf8s : List Char → List UInt8) (trim : List Char → List Char) (P : Table.Peer.Machine) :
-    Prop :=
+    (utf8s : List Char → List UInt8) (trim : List Char → List Char) (P : Table.Peer.Machine)
+    (fields : Session.Ending → List (String × String)) : Prop :=
   (∀ (v : V) (row : Terminal.Vt.Row),
       live v →
         ((Sc.render v).lines.map fun line => line.text ++ [0x0A]).flatten = screenText v ∧
@@ -632,16 +635,16 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
         ∀ version,
           M.phase s = .ready version →
             (∀ id pending screen left found said,
-                HistoryLog M.watching M.step J.result C.answer C.code s id pending screen left found
-                  said) ∧
+                HistoryLog M.watching M.step J.result C.answer C.code textChar J.records fields s id
+                  pending screen left found said) ∧
               (∀ id dec pending bytes screen found said,
-                AttachStream M.watching M.step J.result C.answer C.code Sc.paint W.feed W.start
-                  W.failed s id dec pending bytes screen found said) ∧
+                AttachStream M.watching M.step J.result C.answer C.code textChar J.records fields
+                  Sc.paint W.feed W.start W.failed s id dec pending bytes screen found said) ∧
               (∀ id was now screen left found said,
-                ScreenTable M.watching M.step J.result C.answer C.code Sc.changes s id was now
-                  screen left found said) ∧
-              TableFollows M.watching M.step J.result C.answer C.code Sc.frames W.feed W.start
-                W.failed s ∧
+                ScreenTable M.watching M.step J.result C.answer C.code textChar J.records fields
+                  Sc.changes s id was now screen left found said) ∧
+              TableFollows M.watching M.step J.result C.answer C.code textChar J.records fields
+                Sc.frames W.feed W.start W.failed s ∧
               ControlsReach M.watching M.step J.result s ∧
               (∀ id rows,
                 M.subscription s = some id →

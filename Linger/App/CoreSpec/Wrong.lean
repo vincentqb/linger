@@ -1166,13 +1166,13 @@ def written {σ : Type} (result : Api.Found → Shows → Value) (step : σ → 
 @[expose]
 def early {σ D : Type} (watching : σ → Id → Option (Watch D)) (done : Value)
     (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
+  | .read id bytes said =>
     match (watching s id).bind Watch.near? with
     | some near =>
-      ((step s (.read id bytes)).1,
+      ((step s (.read id bytes said)).1,
         near.fenced.map (fun control => .reply control.asker (.ok done)) ++
-          (step s (.read id bytes)).2)
-    | none => step s (.read id bytes)
+          (step s (.read id bytes said)).2)
+    | none => step s (.read id bytes said)
   | ev => step s ev
 
 /-- A wrong part: a step, of states read as `watching`, that answers `done` each control an `info`
@@ -1181,14 +1181,14 @@ in flight covers that a read of its connection answers, whatever its daemon told
 @[expose]
 def dropsConfirmed {σ D : Type} (watching : σ → Id → Option (Watch D)) (done : Value)
     (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
+  | .read id bytes said =>
     match (watching s id).bind Watch.near? with
     | some near =>
-      ((step s (.read id bytes)).1,
-        (step s (.read id bytes)).2.map fun
+      ((step s (.read id bytes said)).1,
+        (step s (.read id bytes said)).2.map fun
           | .reply n answer => .reply n (if n ∈ near.fenced.map (·.asker) then .ok done else answer)
           | e => e)
-    | none => step s (.read id bytes)
+    | none => step s (.read id bytes said)
   | ev => step s ev
 
 /-- A wrong part: a step, of states read as `watching`, that answers each control of no keys an
@@ -1199,12 +1199,12 @@ otherwise steps as `step` does. -/
 @[expose]
 def keylessDropped {σ D : Type} (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
+  | .read id bytes said =>
     match (watching s id).bind Watch.near?,
-      (watching (step s (.read id bytes)).1 id).bind Watch.near? with
+      (watching (step s (.read id bytes said)).1 id).bind Watch.near? with
     | some near, some after =>
-      ((step s (.read id bytes)).1,
-        (step s (.read id bytes)).2.map fun
+      ((step s (.read id bytes said)).1,
+        (step s (.read id bytes said)).2.map fun
           | .reply n answer =>
             .reply n
               (if
@@ -1213,7 +1213,7 @@ def keylessDropped {σ D : Type} (watching : σ → Id → Option (Watch D))
                 .error (droppedKeys near.answered after.answered)
               else answer)
           | e => e)
-    | _, _ => step s (.read id bytes)
+    | _, _ => step s (.read id bytes said)
   | ev => step s ev
 
 /-- A wrong part: a step that takes each answer of a host as `done`, its results `result`, whatever
@@ -1238,10 +1238,10 @@ the daemon's repaint, and otherwise steps as `step` does. -/
 @[expose]
 def unpainted {σ D : Type} (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
+  | .read id bytes said =>
     match watching s id with
-    | some (.attaching _ _) => step s (.read id [])
-    | _ => step s (.read id bytes)
+    | some (.attaching _ _) => step s (.read id [] said)
+    | _ => step s (.read id bytes said)
   | ev => step s ev
 
 /-- A wrong part: a connection that takes an `initialize` request once its handshake has begun as
@@ -1622,7 +1622,7 @@ is one only as a control (`Watch.Occasion.control?`). -/
 def Event.occasion? : Event → Option (Watch.Occasion × Id)
   | .watched id _ _ | .tabled id _ => some (.look, id)
   | .flush id => some (.flush, id)
-  | .read id _ => some (.read, id)
+  | .read id _ _ => some (.read, id)
   | .unwatched id _ _ => some (.ending, id)
   | .parted id _ => some (.parting, id)
   | .replied id _ => some (.reply, id)
@@ -1754,20 +1754,20 @@ connection that breaks its framing as a read of no bytes, and otherwise steps as
 def framingIgnored {σ D : Type} (watching : σ → Id → Option (Watch D))
     (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool)
     (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
+  | .read id bytes said =>
     match watching s id with
     | some (.stream _ dec _ _) =>
-      if failed (feed dec bytes).1 then step s (.read id []) else step s (.read id bytes)
-    | _ => step s (.read id bytes)
+      if failed (feed dec bytes).1 then step s (.read id [] said) else step s (.read id bytes said)
+    | _ => step s (.read id bytes said)
   | ev => step s ev
 
 /-- A wrong part: a step that sends no notification of a read of an attach's or a table's
 connection, a last update among them, and otherwise steps as `step` does. -/
 @[expose]
 def silentReads {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
-    ((step s (.read id bytes)).1,
-      (step s (.read id bytes)).2.filter fun
+  | .read id bytes said =>
+    ((step s (.read id bytes said)).1,
+      (step s (.read id bytes said)).2.filter fun
         | .notify .. => false
         | _ => true)
   | ev => step s ev
@@ -1777,13 +1777,13 @@ connection, a last update among them, before the answers to the controls the rea
 otherwise steps as `step` does. -/
 @[expose]
 def notifiesFirst {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
-    ((step s (.read id bytes)).1,
-      (step s (.read id bytes)).2.filter
+  | .read id bytes said =>
+    ((step s (.read id bytes said)).1,
+      (step s (.read id bytes said)).2.filter
           (fun
             | .notify .. => true
             | _ => false) ++
-        (step s (.read id bytes)).2.filter fun
+        (step s (.read id bytes said)).2.filter fun
           | .notify .. => false
           | _ => true)
   | ev => step s ev
@@ -1793,10 +1793,10 @@ connection while bytes wait for its subscriber, and otherwise steps as `step` do
 @[expose]
 def lossy {σ D : Type} (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect)
     (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
+  | .read id bytes said =>
     match watching s id with
     | some (.stream _ _ (_ :: _) _) => (s, [])
-    | _ => step s (.read id bytes)
+    | _ => step s (.read id bytes said)
   | ev => step s ev
 
 /-- A wrong part: a connection, of states read as `watching`, whose free writer sends an open
@@ -1817,6 +1817,44 @@ otherwise steps as `step` does. -/
 @[expose]
 def holdsUpdates {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
   | .flush _ => (s, [])
+  | ev => step s ev
+
+/-- A wrong part: a step that ends each watch as though its request had said nothing, and otherwise
+steps as `step` does. -/
+@[expose]
+def unsaid {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .unwatched id found _ => step s (.unwatched id found {})
+  | ev => step s ev
+
+/-- A wrong part: a step that ends each watch whose session ended as though it had heard the answer
+of that ending (`Api.Found.heard`), which leaves out how the session ended, and otherwise steps as
+`step` does. -/
+@[expose]
+def unrecorded {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .unwatched id (.ended ending) said => step s (.unwatched id (.heard ending.answer) said)
+  | ev => step s ev
+
+/-- A value with the member `key` of an object as `f` makes it, and any other value as it is. -/
+@[expose]
+def Remote.withMember (key : String) (f : Value → Value) : Value → Value
+  | .table members =>
+    .table (members.toList.map fun m => if m.1 = key then (m.1, f m.2) else m).toArray
+  | v => v
+
+/-- A wrong part: a step whose stream updates at a read of an attach's connection, a last one among
+them, say that the attach ended as `refusal` says, whatever it found, and otherwise steps as `step`
+does. -/
+@[expose]
+def endsRefused {σ : Type} (refusal : Value) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .read id bytes said =>
+    ((step s (.read id bytes said)).1,
+      (step s (.read id bytes said)).2.map fun
+        | .notify method params =>
+          .notify method
+            (if method = "session/output" then Remote.withMember "closed" (fun _ => refusal) params
+            else params)
+        | e => e)
   | ev => step s ev
 
 /-- A wrong part: a connection, of states read as `watching`, whose free writer sends a screen's
@@ -1864,12 +1902,12 @@ otherwise steps as `step` does. -/
 def breakUnsettled {σ D : Type} (watching : σ → Id → Option (Watch D))
     (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool)
     (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
+  | .read id bytes said =>
     match watching s id with
     | some (.table _ _ _ _ dec _) =>
-      if failed (feed dec bytes).1 then ((step s (.read id bytes)).1, [])
-      else step s (.read id bytes)
-    | _ => step s (.read id bytes)
+      if failed (feed dec bytes).1 then ((step s (.read id bytes said)).1, [])
+      else step s (.read id bytes said)
+    | _ => step s (.read id bytes said)
   | ev => step s ev
 
 /-- A wrong part: a connection, of states read as `watching`, whose tables decode their connections
@@ -1879,11 +1917,11 @@ breaks its framing as a read of no bytes, and otherwise steps as `step` does. -/
 def tableFramingIgnored {σ D : Type} (watching : σ → Id → Option (Watch D))
     (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool)
     (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
+  | .read id bytes said =>
     match watching s id with
     | some (.table _ _ _ _ dec _) =>
-      if failed (feed dec bytes).1 then step s (.read id []) else step s (.read id bytes)
-    | _ => step s (.read id bytes)
+      if failed (feed dec bytes).1 then step s (.read id [] said) else step s (.read id bytes said)
+    | _ => step s (.read id bytes said)
   | ev => step s ev
 
 /-- A wrong part: a connection, of states read as `watching`, that takes the parting of an open
@@ -2230,7 +2268,7 @@ the lines that wait, at a read, in a ready connection. -/
 @[expose]
 def notifiesRead {σ D : Type} (phase : σ → Phase) (watching : σ → Id → Option (Watch D)) (s : σ) :
     Event → List Effect
-  | .read id _ =>
+  | .read id _ _ =>
     match phase s, watching s id with
     | .ready _, some (.history pending) =>
       [.notify "session/history/changed" (Log.update id pending)]
@@ -2954,6 +2992,22 @@ def Machine.emptyOutput (M : Machine W) : Machine W :=
 @[expose]
 def Machine.holdsUpdates (M : Machine W) : Machine W :=
   { M with step := Serve.holdsUpdates M.step }
+
+/-- A wrong connection: one that ends each watch as though its request had said nothing
+(`unsaid`). -/
+@[expose]
+def Machine.unsaid (M : Machine W) : Machine W := { M with step := Serve.unsaid M.step }
+
+/-- A wrong connection: one that ends each watch whose session ended without how it ended
+(`unrecorded`). -/
+@[expose]
+def Machine.unrecorded (M : Machine W) : Machine W := { M with step := Serve.unrecorded M.step }
+
+/-- A wrong connection: one whose stream updates at a read say that the attach ended as `refusal`
+says (`endsRefused`). -/
+@[expose]
+def Machine.endsRefused (refusal : Value) (M : Machine W) : Machine W :=
+  { M with step := Serve.endsRefused refusal M.step }
 
 /-- A wrong connection: one that sends a screen's subscriber an update of no change
 (`chattyScreen`). -/
@@ -4266,13 +4320,6 @@ def Peer.Machine.wholeParams (P : Peer.Machine) : Peer.Machine :=
   { P with step := Peer.wholeParams P.step }
 
 end Table
-
-/-- A value with the member `key` of an object as `f` makes it, and any other value as it is. -/
-@[expose]
-def Remote.withMember (key : String) (f : Value → Value) : Value → Value
-  | .table members =>
-    .table (members.toList.map fun m => if m.1 = key then (m.1, f m.2) else m).toArray
-  | v => v
 
 /-- A frame's size as a wrong relay reads it: at most 1000 rows and at most 1000 columns. -/
 @[expose]

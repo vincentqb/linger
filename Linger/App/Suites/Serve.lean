@@ -203,6 +203,15 @@ def namesOf (message : Option Json) : List String :=
   | some (.arr listed) => listed.filterMap (textAt? · ["name"])
   | _ => []
 
+/-- The lines an update's `closed` says its request said. -/
+def closedSaid (params : Json) : List String :=
+  match at? params ["closed", "said"] with
+  | some (.arr lines) =>
+    lines.filterMap fun
+      | .str line => some line
+      | _ => none
+  | _ => []
+
 /-- The params of a request for the session `name`, with `more` members. -/
 def named (name : String) (more : List (String × Json) := []) : Json :=
   .obj (("name", .str name) :: more)
@@ -1260,15 +1269,18 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
         return (← p.outputs 93).any fun params =>
             textAt? params ["closed", "answer"] == some "program" &&
               textAt? params ["closed", "code"] == some "7"
+  let saidOver :=
+    ((← p.outputs 93).filter fun params => (at? params ["closed"]).isSome).flatMap closedSaid
   let discarded ←
     await s!"{e.dir}/over.ckpt to go" (return !(← System.FilePath.pathExists s!"{e.dir}/over.ckpt"))
   let (_, record, _) ← e.cli #["ls", "--porcelain", "over"]
   expect
       (startRc == 0 && waitRc == 7 && kept && answerOf opened == some ("done", "0") && final &&
         closed &&
+        saidOver.any (has · "session 'over' ended") &&
         discarded &&
         has record "\"exit\":7")
-      s!"session/attach of an ended session shows its final screen, closes with how it ended and discards it ({answerOf opened})"
+      s!"session/attach of an ended session shows its final screen, closes with how it ended and what its request said, and discards it ({answerOf opened}, {saidOver})"
   saved "glimpsed" "GLIMPSED-MARK"
   p.say (request 94 "session/attach" (named "glimpsed" [("readOnly", .bool true)]))
   let viewing ← p.answer 94
@@ -1301,6 +1313,42 @@ private def Peer.ready (e : Env) (name : String) : IO Peer := do
   let q ← Peer.start e
   q.greet name
   return q
+
+/-- An attach of a resumed session whose directory is gone closes, once its program exits, with how
+it ended and what its request said by then, that the session resumed in HOME since its directory is
+gone: an attach that a read ends closes with what its request had said as of the read. In a
+directory of its own (`Env.apart`), with a `serve` of its own whose HOME is there. -/
+private def movedChecks (e : Env) : IO Unit := do
+  let e ← e.apart "moved"
+  let home := s!"{e.dir}/home"
+  IO.FS.createDirAll home
+  let gone := s!"{e.dir}/gone"
+  IO.FS.writeBinFile s!"{e.dir}/moved.ckpt"
+      (Linger.Session.Checkpoint.saveBytes
+        ⟨(Terminal.Vt.Vt.init 40 5).feed "MOVED-MARK".toUTF8.toList, gone, []⟩)
+  let q ← Peer.start e (extra := #[("HOME", some home)])
+  try
+    q.greet "moved-suite"
+    q.say (request 2 "session/attach" (named "moved"))
+    let resumed ← q.answer 2
+    let shown ← await "stream 2 to show MOVED-MARK" (return hasText (← q.stream 2) "MOVED-MARK")
+    q.say
+        (request 3 "session/input"
+          (onAttach 2 [("data", .str (Base64.encode "exit 3\r".toUTF8.toList))]))
+    let closed ←
+      await "the output of attach 2 to close with program 3" do
+          return (← q.outputs 2).any fun params =>
+              textAt? params ["closed", "answer"] == some "program" &&
+                textAt? params ["closed", "code"] == some "3"
+    let said :=
+      ((← q.outputs 2).filter fun params => (at? params ["closed"]).isSome).flatMap closedSaid
+    expect
+        (answerOf resumed == some ("done", "0") && shown && closed &&
+          said.any fun line => has line s!"resumed in {home}" && has line s!"{gone} is gone")
+        s!"an attach of a resumed session whose directory is gone that its program's exit ends closes with what its request said, that it resumed in HOME ({answerOf resumed}, {shown}, {closed}, {said})"
+  finally
+    e.killAll #["moved"]
+    reapOrKill q.child 1000
 
 /-- Who started a session, its record's `started_by`: the name the client of `serve` gave, for its
 `session/start` and for a `session/attach` that starts one, and `cli` for the command line. An
@@ -2351,6 +2399,7 @@ private def peerChecks (e : Env) : IO Unit := do
     historyLog p
     attachStream e p
     everySession e p
+    movedChecks e
     starters e p
     resubscribe e p
     previousChecks e p

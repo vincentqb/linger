@@ -201,12 +201,13 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {windowTitle : V → String} {textChar : Char → Char} {rowText : Vt.Row → List UInt8} {C : Cli}
   {Sc : Screener V} {R : RemoteClient} {colCount : V → Nat} {utf8s : List Char → List UInt8}
   {trim : List Char → List Char} {P : Table.Peer.Machine}
+  {fields : Linger.Session.Ending → List (String × String)}
 
 /-- **`session/table` taken for `session/attach`** attaches to the session, where it should ask
 for its table. -/
 theorem SubscriptionsExact.rejects_tableAsAttach :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.tableAsAttach impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.tableAsAttach impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 cleanHandshake
   simp only [Machine.tableAsAttach, impl] at held
@@ -239,7 +240,7 @@ theorem SubscriptionsExact.rejects_tableAsAttach :
 request. -/
 theorem SubscriptionsExact.rejects_lookSends_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.lookSends .tabling impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.lookSends .tabling impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.lookSends, impl] at held
@@ -257,7 +258,7 @@ theorem SubscriptionsExact.rejects_lookSends_tabling :
 of the grid it was not sent. -/
 theorem SubscriptionsExact.rejects_lookFlushes_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.lookFlushes .tabling impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.lookFlushes .tabling impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.lookFlushes, impl] at held
@@ -277,7 +278,7 @@ should send nothing. -/
 theorem SubscriptionsExact.rejects_answersOn_read_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersOn .read .tabling impl json.result) json C Sc R colCount utf8s trim
-        P := by
+        P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.answersOn, impl] at held
@@ -295,7 +296,7 @@ theorem SubscriptionsExact.rejects_answersOn_read_tabling :
 it read. -/
 theorem SubscriptionsExact.rejects_keepsOn_read_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .read .tabling impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .read .tabling impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.keepsOn, impl] at held
@@ -311,7 +312,7 @@ theorem SubscriptionsExact.rejects_keepsOn_read_tabling :
 /-- **A parting that carries a grid taken as a look at it** leaves the table writable. -/
 theorem SubscriptionsExact.rejects_partedLook :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.partedLook impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.partedLook impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.partedLook, impl] at held
@@ -329,7 +330,7 @@ should send nothing. -/
 theorem SubscriptionsExact.rejects_answersOn_parting_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersOn .parting .tabling impl json.result) json C Sc R colCount utf8s
-        trim P := by
+        trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.answersOn, impl] at held
@@ -347,7 +348,8 @@ theorem SubscriptionsExact.rejects_answersOn_parting_tabling :
 writable. -/
 theorem SubscriptionsExact.rejects_keepsOn_parting_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .parting .tabling impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .parting .tabling impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.keepsOn, impl] at held
@@ -364,14 +366,15 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_tabling :
 answer its own. -/
 theorem SubscriptionsExact.rejects_mutesOn_ending_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .ending .tabling impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .ending .tabling impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .tabling State.watching step) (g :=
       step) _ (mutesOn_state .ending .tabling State.watching step) _,
     reach_tabling] at held
-  obtain ⟨shows, sent⟩ :=
+  have sent :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
             {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.2.2.2.2.2.2.2.1
@@ -380,7 +383,8 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_tabling :
 /-- **The end of a table not yet opened that keeps the state it had** keeps the table. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .ending .tabling impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .ending .tabling impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.keepsOn, impl] at held
@@ -397,7 +401,7 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_tabling :
 send nothing. -/
 theorem SubscriptionsExact.rejects_lookSends_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.lookSends .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.lookSends .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.lookSends, impl] at held
@@ -414,7 +418,7 @@ theorem SubscriptionsExact.rejects_lookSends_table :
 /-- **An open table's later look that keeps the state it had** keeps the grid it found before. -/
 theorem SubscriptionsExact.rejects_keepsOn_look_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .look .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .look .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.keepsOn, impl] at held
@@ -439,7 +443,7 @@ theorem SubscriptionsExact.rejects_keepsOn_look_table :
 link awaited unanswered. -/
 theorem SubscriptionsExact.rejects_breakUnsettled :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.breakUnsettled impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.breakUnsettled impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
     h.2.2.1
@@ -463,7 +467,7 @@ theorem SubscriptionsExact.rejects_breakUnsettled :
 that did not break. -/
 theorem SubscriptionsExact.rejects_tableFramingIgnored :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.tableFramingIgnored impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.tableFramingIgnored impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.tableFramingIgnored, impl] at held
@@ -483,7 +487,7 @@ theorem SubscriptionsExact.rejects_tableFramingIgnored :
 /-- **An open table's read that sends nothing** answers no control its daemon confirmed. -/
 theorem SubscriptionsExact.rejects_mutesOn_read_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .read .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .read .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
     h.2.2.1
@@ -505,7 +509,7 @@ theorem SubscriptionsExact.rejects_mutesOn_read_table :
 confirmed. -/
 theorem SubscriptionsExact.rejects_keepsOn_read_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .read .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .read .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
     h.2.2.1
@@ -526,7 +530,8 @@ theorem SubscriptionsExact.rejects_keepsOn_read_table :
 /-- **An open table's parting that sends nothing** answers no control its link awaits. -/
 theorem SubscriptionsExact.rejects_mutesOn_parting_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .parting .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .parting .table impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held :=
     h.2.2.1
@@ -545,7 +550,8 @@ theorem SubscriptionsExact.rejects_mutesOn_parting_table :
 /-- **An open table's parting that keeps the state it had** leaves the table writable. -/
 theorem SubscriptionsExact.rejects_keepsOn_parting_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .parting .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .parting .table impl) json C Sc R colCount utf8s trim P
+        fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.keepsOn, impl] at held
@@ -562,7 +568,7 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_table :
 on that grid, where it should end it on the latest. -/
 theorem SubscriptionsExact.rejects_partedToTold :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.partedToTold impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.partedToTold impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
     h.2.2.1
@@ -584,7 +590,7 @@ theorem SubscriptionsExact.rejects_partedToTold :
 not hold. -/
 theorem SubscriptionsExact.rejects_mutesOn_flush_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .flush .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .flush .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.mutesOn, impl] at held
@@ -601,7 +607,7 @@ theorem SubscriptionsExact.rejects_mutesOn_flush_table :
 after its frame. -/
 theorem SubscriptionsExact.rejects_keepsOn_flush_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .flush .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .flush .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.keepsOn, impl] at held
@@ -617,14 +623,14 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_table :
 /-- **An open table's end that sends nothing** sends no last update. -/
 theorem SubscriptionsExact.rejects_mutesOn_ending_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.mutesOn .ending .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.mutesOn .ending .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .table State.watching step) (g :=
       step) _ (mutesOn_state .ending .table State.watching step) _,
     reach_tabled] at held
-  obtain ⟨closed, sent, -⟩ :=
+  have sent :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
             {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.2.2.2.2.2.2.1
@@ -633,7 +639,7 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_table :
 /-- **An open table's end that keeps the state it had** keeps the table. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsOn .ending .table impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.keepsOn .ending .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
   simp only [Machine.keepsOn, impl] at held

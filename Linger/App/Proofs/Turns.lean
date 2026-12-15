@@ -95,8 +95,8 @@ theorem Queue.unwatched {s : State} (q : Queue s) (id : Id) (found : Api.Found)
 attach. -/
 theorem Queue.streamed {s : State} (q : Queue s) {id : Id} {w : Watch Session.Wire.Decoder}
     (ready : ∃ v, s.stage = .ready v) (held : s.watching id = some w) (readOnly : Bool)
-    (link : Link) (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
-    Queue (Serve.streamed s id readOnly link dec pending bytes).1 := by
+    (link : Link) (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
+    Queue (Serve.streamed s id readOnly link dec pending bytes said).1 := by
   unfold Serve.streamed
   dsimp only
   split
@@ -106,14 +106,14 @@ theorem Queue.streamed {s : State} (q : Queue s) {id : Id} {w : Watch Session.Wi
     · exact q.look ready held (by trivial)
 
 /-- Turns kept are kept by a read of an attach's or a table's connection. -/
-theorem Queue.readAttach {s : State} (q : Queue s) (id : Id) (bytes : List UInt8) :
-    Queue (Serve.readAttach s id bytes).1 := by
+theorem Queue.readAttach {s : State} (q : Queue s) (id : Id) (bytes : List UInt8)
+    (said : Log String) : Queue (Serve.readAttach s id bytes said).1 := by
   unfold Serve.readAttach
   split
   · rename_i ph held
-    exact q.streamed ⟨_, ph⟩ held _ _ _ _ _
+    exact q.streamed ⟨_, ph⟩ held _ _ _ _ _ _
   · rename_i ph held
-    exact q.streamed ⟨_, ph⟩ held _ _ _ _ _
+    exact q.streamed ⟨_, ph⟩ held _ _ _ _ _ _
   · rename_i _ held
     exact
       q.set held
@@ -215,7 +215,7 @@ theorem Queue.step {s : State} (q : Queue s) (ev : Event) : Queue (Serve.step s 
   | tabled id grid => exact q.tabled id grid
   | flush id => exact q.flushed id
   | unwatched id found said => exact q.unwatched id found said
-  | read id bytes => exact q.readAttach id bytes
+  | read id bytes said => exact q.readAttach id bytes said
   | parted id last => exact q.parted id last
   | replied id answer => exact q.replied id answer
 
@@ -327,8 +327,8 @@ theorem Grows.enqueue (ts : List Turn) (t : Turn) : Grows ts (enqueue ts t) := b
 
 /-- A read of an attach's connection grows the turns. -/
 theorem grows_streamed (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
-    Grows s.queue (Serve.streamed s id readOnly link dec pending bytes).1.queue := by
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
+    Grows s.queue (Serve.streamed s id readOnly link dec pending bytes said).1.queue := by
   unfold Serve.streamed
   dsimp only
   split
@@ -382,12 +382,12 @@ theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
       first
       | exact Grows.sublist List.filter_sublist
       | exact Grows.refl _
-  | read id bytes =>
-    show Grows s.queue (Serve.readAttach s id bytes).1.queue
+  | read id bytes said =>
+    show Grows s.queue (Serve.readAttach s id bytes said).1.queue
     unfold Serve.readAttach
     split
-    · exact grows_streamed _ _ _ _ _ _ _
-    · exact grows_streamed _ _ _ _ _ _ _
+    · exact grows_streamed _ _ _ _ _ _ _ _
+    · exact grows_streamed _ _ _ _ _ _ _ _
     · exact Grows.refl _
     · split <;> exact Grows.refl _
     · exact Grows.refl _

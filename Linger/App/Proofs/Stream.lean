@@ -8,6 +8,7 @@ import all Linger.App.CoreCode.Serve
 import all Linger.App.Proofs.Serve
 import all Linger.Session.Proofs.Wire
 import all Linger.Session.CoreCode.Wire
+import all Linger.Display.CoreCode.Listing
 
 /-! # A session's terminal as bytes: the stream carries exactly what an attach client writes
 
@@ -18,8 +19,9 @@ or the framing breaks, the stream's last update carries what waited and `closed`
 sends what waits, as one update whose `data` decodes to it, and then nothing waits. A screen an
 attach shows, an ended session's or a read-only attach's of a saved one, is read as its output
 frames (`paint`), which leave exactly its bytes waiting; and when the attach ends, one not yet
-opened answers its request with what it found, and an open one's last update carries what waits
-and `closed`, with the answer and code of what it found. -/
+opened answers its request with what it found and what its request said, as a call's result shows
+them, and an open one's last update carries what waits and `closed`, how the attach ended, as the
+spec says (`endResult`). -/
 
 namespace Linger.App.Serve
 
@@ -146,27 +148,67 @@ theorem Output.update_closing (id : Id) (bytes : List UInt8) (closed : Result) :
   rw [Output.update_eq]
   simp [Output.json, member?, optional, List.lookup]
 
-/-- The stream's last update carries `closed`. -/
-theorem Output.update_closed (id : Id) (bytes : List UInt8) (found : Api.Found) :
-    (member? "closed" (Output.update id bytes (some (closedResult found)))).isSome := by
-  simp [Output.update_closing]
+/-! ## How a watch ends -/
 
-/-- **A read of an attach's connection is `Streamed`**, for an attach the connection holds. -/
+/-- What `serve`'s code shows of what a request found and said (`foundShows`) is what a call's
+result shows of it as the spec says (`callShows`), of text clean as `Render.textChar` makes it,
+`serve`'s records of rows and an ending's fields (`Session.endingFields`). -/
+theorem foundShows_eq (found : Api.Found) (said : Log String) :
+    foundShows found said =
+      callShows Terminal.Render.textChar records Linger.Session.endingFields found said := by
+  cases found <;> rfl
+
+/-- How `serve`'s code ends a watch (`closedResult`) is how the spec says it ends (`endResult`). -/
+theorem closedResult_eq (found : Api.Found) (said : Log String) :
+    closedResult found said =
+      endResult Api.answer Os.Answer.code Terminal.Render.textChar records
+        Linger.Session.endingFields found said := by
+  rw [closedResult, foundShows_eq]
+  rfl
+
+/-- `serve`'s records of one row are one record, so that a session's ending shows a record of its
+fields. -/
+theorem records_one (row : List (String × String)) : ∃ record, records [row] = [record] := ⟨_, rfl⟩
+
+/-- **A stream's last update whose `closed` is made `v` says that the attach ended as `v` says.** -/
+theorem Output.update_withClosed (v : ExactJSON.Value) (id : Id) (bytes : List UInt8)
+    (closed : Result) :
+    member? "closed"
+        (Remote.withMember "closed" (fun _ => v) (Output.update id bytes (some closed))) =
+      some v := by
+  rw [Output.update_eq]
+  simp [Output.json, Remote.withMember, member?, optional, List.lookup]
+
+/-- What an attach found when a read's messages end it, in `serve`'s code (`stopFound`), is what
+the spec says it found (`Stop.found`). -/
+theorem stopFound_eq (messages : List Session.Wire.Msg) :
+    stopFound messages = Stop.found messages := rfl
+
+/-- **A read of an attach's connection is `Streamed`**, for an attach the connection holds, its
+request having said `said` as of the read. -/
 theorem streamed_spec (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (held : (s.watching id).isSome) :
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String)
+    (held : (s.watching id).isSome) :
     Streamed readOnly link Session.Wire.Decoder.feed Session.Wire.Decoder.errored (result .done {})
-      id dec pending bytes (streamed s id readOnly link dec pending bytes).2
-      ((streamed s id readOnly link dec pending bytes).1.watching id) := by
+      (fun f =>
+        endResult Api.answer Os.Answer.code Terminal.Render.textChar records
+          Linger.Session.endingFields f said)
+      id dec pending bytes (streamed s id readOnly link dec pending bytes said).2
+      ((streamed s id readOnly link dec pending bytes said).1.watching id) := by
   unfold Streamed
   split
   · rename_i broken
     simp only [streamed, broken, ↓reduceIte, dropWatch_watching]
-    exact ⟨by simp, _, rfl, Output.update_carries id _ _, Output.update_closed id _ _⟩
+    exact
+      ⟨by simp, _, rfl, Output.update_carries id _ _, by
+        rw [Output.update_closing, closedResult_eq]⟩
   · rename_i whole
     split
     · rename_i ends
       simp only [streamed, whole, ends, Bool.false_eq_true, ↓reduceIte, dropWatch_watching]
-      exact ⟨by simp, _, rfl, Output.update_carries id _ _, Output.update_closed id _ _⟩
+      exact
+        ⟨by simp, _, rfl, Output.update_carries id _ _, by
+          rw [Output.update_closing, closedResult_eq, stopFound_eq]⟩
     · rename_i going
       simp only [streamed, whole, going, Bool.false_eq_true, ↓reduceIte, queueTurn_watching,
         setWatch_watching]
@@ -187,20 +229,20 @@ theorem flush_stream (s : State) (version : String) (id : Id) (readOnly : Bool)
 /-- **The first read of an attach answers its request `done`**, and is streamed as every read
 is. -/
 theorem read_attaching (s : State) (version : String) (id : Id) (readOnly : Bool)
-    (host : Option String) (bytes : List UInt8) (ready : s.phase = .ready version)
-    (asked : s.watching id = some (.attaching readOnly host)) :
-    step s (.read id bytes) =
-      ((streamed s id readOnly (Link.fresh host) {} [] bytes).1,
+    (host : Option String) (bytes : List UInt8) (said : Log String)
+    (ready : s.phase = .ready version) (asked : s.watching id = some (.attaching readOnly host)) :
+    step s (.read id bytes said) =
+      ((streamed s id readOnly (Link.fresh host) {} [] bytes said).1,
         .answer id (result .done {}) ::
-          (streamed s id readOnly (Link.fresh host) {} [] bytes).2) := by
+          (streamed s id readOnly (Link.fresh host) {} [] bytes said).2) := by
   simp [step, readAttach, ready, asked]
 
 /-- A later read of an attach is streamed. -/
 theorem read_stream (s : State) (version : String) (id : Id) (readOnly : Bool)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (link : Link)
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) (link : Link)
     (ready : s.phase = .ready version)
     (holds : s.watching id = some (.stream readOnly dec pending link)) :
-    step s (.read id bytes) = streamed s id readOnly link dec pending bytes := by
+    step s (.read id bytes said) = streamed s id readOnly link dec pending bytes said := by
   simp [step, readAttach, ready, holds]
 
 /-! ## A shown screen -/
@@ -243,77 +285,70 @@ theorem feed_paint (screen : List UInt8) :
 /-- **A shown screen's read answers the attach's request `done`**, and leaves exactly the
 screen's bytes waiting for its subscriber. -/
 theorem read_paint (s : State) (version : String) (id : Id) (readOnly : Bool) (host : Option String)
-    (screen : List UInt8) (ready : s.phase = .ready version)
+    (screen : List UInt8) (said : Log String) (ready : s.phase = .ready version)
     (asked : s.watching id = some (.attaching readOnly host)) :
-    (step s (.read id (paint screen))).2 = [.answer id (result .done {})] ∧
-      (step s (.read id (paint screen))).1.watching id =
+    (step s (.read id (paint screen) said)).2 = [.answer id (result .done {})] ∧
+      (step s (.read id (paint screen) said)).1.watching id =
         some (.stream readOnly {} screen (Link.fresh host)) := by
   have shown := shown_outputFrames screen []
   simp only [Session.Wire.shown, List.append_nil] at shown
-  rw [read_attaching s version id readOnly host (paint screen) ready asked]
+  rw [read_attaching s version id readOnly host (paint screen) said ready asked]
   simp [streamed, feed_paint, outputFrames_ends, shown, setWatch_watching, asked, Link.fresh_heard]
 
 /-! ## The attach's end -/
 
 /-- **An attach that ends before it opened answers its request** with what it found and what it
-said, and is held no more. -/
+said, as a call's result shows them, and is held no more. -/
 theorem unwatched_attaching (s : State) (version : String) (id : Id) (readOnly : Bool)
     (host : Option String) (found : Api.Found) (said : Log String)
     (ready : s.phase = .ready version) (asked : s.watching id = some (.attaching readOnly host)) :
-    (step s (.unwatched id found said)).2 = [.answer id (result found (saidShows said))] ∧
+    (step s (.unwatched id found said)).2 = [.answer id (result found (foundShows found said))] ∧
       (step s (.unwatched id found said)).1.watching id = none := by
   refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, asked, dropWatch_watching]
 
 /-- **An open attach that ends answers every control its link awaits that its daemon did not
 confirm or its host did not answer, then sends its last update**, what waits and `closed` with
-what it found, and is held no more. -/
+what it found and what its request said, and is held no more. -/
 theorem unwatched_stream (s : State) (version : String) (id : Id) (readOnly : Bool)
     (dec : Session.Wire.Decoder) (pending : List UInt8) (link : Link) (found : Api.Found)
     (said : Log String) (ready : s.phase = .ready version)
     (holds : s.watching id = some (.stream readOnly dec pending link)) :
     (step s (.unwatched id found said)).2 =
         link.settle ++
-          [.notify "session/output" (Output.update id pending (some (closedResult found)))] ∧
+          [.notify "session/output" (Output.update id pending (some (closedResult found said)))] ∧
       (step s (.unwatched id found said)).1.watching id = none := by
   refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, holds, dropWatch_watching]
-
-/-- The last update's `closed` is a result whose answer is that of what the attach found, and its
-code. -/
-theorem update_closed_members (id : Id) (bytes : List UInt8) (found : Api.Found) :
-    ∃ closed : Result,
-      member? "closed" (Output.update id bytes (some (closedResult found))) = some closed.json ∧
-        closed.answer = answerName (Api.answer found) ∧
-        closed.code = (Os.Answer.code (Api.answer found)).toNat :=
-  ⟨closedResult found, Output.update_closing id bytes _, rfl, rfl⟩
 
 /-- **An attach's stream is exact, for every session an attach reaches**: every read is
 `Streamed`, the first answering the attach's request; a shown screen's read leaves exactly the
 screen waiting; a free writer sends what waits, as one update without `closed`; and the attach's
-end answers a request not yet answered with what it found, or sends the last update, which carries
-what waits and `closed` with the answer and code of what it found. -/
+end answers a request not yet answered with what it found and what its request said, or sends the
+last update, which carries what waits and `closed`, how the attach ended (`endResult`). -/
 theorem attach_stream (s : State) (version : String) (id : Id) (dec : Session.Wire.Decoder)
     (pending bytes screen : List UInt8) (found : Api.Found) (said : Log String)
     (ready : s.phase = .ready version) :
-    AttachStream State.watching step result Api.answer Os.Answer.code paint
-      Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s id dec pending bytes screen found
-      said := by
+    AttachStream State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
+      records Linger.Session.endingFields paint Session.Wire.Decoder.feed {}
+      Session.Wire.Decoder.errored s id dec pending bytes screen found said := by
   intro readOnly host link
   refine ⟨fun asked => ?_, fun holds => ?_⟩
   · obtain ⟨answered, dropped⟩ :=
       unwatched_attaching s version id readOnly host found said ready asked
-    obtain ⟨painted, shown⟩ := read_paint s version id readOnly host screen ready asked
-    rw [read_attaching s version id readOnly host bytes ready asked]
+    obtain ⟨painted, shown⟩ := read_paint s version id readOnly host screen said ready asked
+    rw [read_attaching s version id readOnly host bytes said ready asked]
+    rw [foundShows_eq] at answered
     exact
-      ⟨⟨_, rfl, streamed_spec s id readOnly _ {} [] bytes (by simp [asked])⟩, painted, shown,
-        ⟨_, answered⟩, dropped⟩
+      ⟨⟨_, rfl, streamed_spec s id readOnly _ {} [] bytes said (by simp [asked])⟩, painted, shown,
+        answered, dropped⟩
   · obtain ⟨last, dropped⟩ :=
       unwatched_stream s version id readOnly dec pending link found said ready holds
-    obtain ⟨closed, closedIs, answerIs, codeIs⟩ := update_closed_members id pending found
-    rw [read_stream s version id readOnly dec pending bytes link ready holds]
+    rw [read_stream s version id readOnly dec pending bytes said link ready holds]
     obtain ⟨sent, after⟩ := flush_stream s version id readOnly dec pending link ready holds
     refine
-      ⟨streamed_spec s id readOnly link dec pending bytes (by simp [holds]), ?_, ?_, after,
-        ⟨_, closed, last, Output.update_carries id pending _, closedIs, answerIs, codeIs⟩, dropped⟩
+      ⟨streamed_spec s id readOnly link dec pending bytes said (by simp [holds]), ?_, ?_, after,
+        ⟨_, last, Output.update_carries id pending _, by
+          rw [Output.update_closing, closedResult_eq]⟩,
+        dropped⟩
     · intro empty
       simp [sent, empty]
     · intro waiting
@@ -329,8 +364,8 @@ theorem attach_stream_rejects_early (r : Api.Found → Shows → ExactJSON.Value
     (near : Near) (held : s.watching key = some (.stream false {} [] (.near near)))
     (fenced : near.fenced ≠ []) :
     ¬AttachStream State.watching (early State.watching (r .done {}) step) r Api.answer
-        Os.Answer.code paint Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s key {} []
-        [] [] .done {} := by
+        Os.Answer.code Terminal.Render.textChar records Linger.Session.endingFields paint
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s key {} [] [] [] .done {} := by
   intro h
   have quiet : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
@@ -359,12 +394,13 @@ theorem attach_stream_rejects_drops_confirmed (s : State) (version : String) (ke
       s.watching key =
         some (.stream false {} [] (.near { fenced := [{ asker := n, keys := true }] }))) :
     ¬AttachStream State.watching (dropsConfirmed State.watching (result .done {}) step) result
-        Api.answer Os.Answer.code paint Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s
-        key {} [] (Session.Wire.encode (.dropped 1) ++ Session.Wire.encode .done) [] .done {} := by
+        Api.answer Os.Answer.code Terminal.Render.textChar records Linger.Session.endingFields paint
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s key {} []
+        (Session.Wire.encode (.dropped 1) ++ Session.Wire.encode .done) [] .done {} := by
   intro h
   have sent := ((h false none (.near { fenced := [{ asker := n, keys := true }] })).2 held).1
   simp only [dropsConfirmed, held, Option.bind, Watch.near?] at sent
-  rw [read_stream s version key false {} [] _ _ ready held] at sent
+  rw [read_stream s version key false {} [] _ _ _ ready held] at sent
   simp [Streamed, streamed, feed_dropped_done, Link.heard, Near.tells, Near.answer,
     Session.Peer.droppedCap, Session.Wire.Msg.ends] at sent
 
@@ -381,12 +417,13 @@ theorem attach_stream_rejects_keyless_dropped (s : State) (version : String) (ke
       s.watching key =
         some (.stream false {} [] (.near { fenced := [{ asker := n, keys := false }] }))) :
     ¬AttachStream State.watching (keylessDropped State.watching step) result Api.answer
-        Os.Answer.code paint Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s key {} []
+        Os.Answer.code Terminal.Render.textChar records Linger.Session.endingFields paint
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s key {} []
         (Session.Wire.encode (.dropped 1) ++ Session.Wire.encode .done) [] .done {} := by
   intro h
   have sent := ((h false none (.near { fenced := [{ asker := n, keys := false }] })).2 held).1
   simp only [keylessDropped] at sent
-  rw [read_stream s version key false {} [] _ _ ready held] at sent
+  rw [read_stream s version key false {} [] _ _ _ ready held] at sent
   simp [Streamed, streamed, feed_dropped_done, Link.heard, Near.tells, Near.answer,
     Session.Peer.droppedCap, Session.Wire.Msg.ends, setWatch_watching, held, Watch.near?] at sent
 
