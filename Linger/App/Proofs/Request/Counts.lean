@@ -9,6 +9,7 @@ import all Linger.App.Proofs.Json
 import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Watches
+import all Linger.App.Proofs.Table
 
 /-! # A call names one request and gets one answer: what a connection holds and opens
 
@@ -45,11 +46,6 @@ theorem reach_rewrites {σ : Type} (alt : σ → Event → Option (List Effect))
     (step : σ → Event → σ × List Effect) (init : σ) (evs : List Event) :
     reach init (rewrites alt step) evs = reach init step evs :=
   reach_states init (fun _ _ => rfl) evs
-
-/-- A notification `serve` writes is a request object with no id, with its method and params. -/
-theorem notification_request? (method : String) (ms : Array (String × Value)) :
-    ExactJSON.RPC.request? (notification method (.table ms)) = some (none, method, .table ms) := by
-  simp [ExactJSON.RPC.request?, notification, List.lookup, ExactJSON.RPC.params?, ExactJSON.RPC.id?]
 
 /-- **The request alone on a line, of what `J` reads**, as `OneRequest` names it: its id, its
 call, and its call's request and input. -/

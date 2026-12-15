@@ -619,7 +619,8 @@ theorem one_request_rejects_reinitialized :
   rw [App.Serve.handshake_line _ _ _ _ _ _ (App.Serve.request?_initialize _ _)
       (App.Serve.read_initialize _) rfl] at k
   have fresh : App.Serve.State.init.stage = .fresh := rfl
-  simp [App.Serve.greet, fresh, clean, spoken, App.Serve.State.client, App.Serve.State.phase] at k
+  simp [App.Serve.greet, fresh, clean, spoken, App.Serve.State.client, App.Serve.State.phase,
+    App.Serve.Initialize.named?] at k
 
 theorem one_request_rejects_miscoded :
     ¬App.Serve.OneRequest App.Serve.json App.cli
@@ -1212,6 +1213,32 @@ theorem one_request_rejects_whyless :
       (congrFun h.1 (.send { data := "!", name := "x" }))
   revert refused
   decide
+
+theorem one_request_rejects_cli_named :
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.cliNamed App.Serve.impl)
+        App.Serve.remote Target.impl Display.status := by
+  intro h
+  -- a fresh connection whose client names itself `leanvim` would hold `cli` as its client
+  have k :
+    "cli" =
+      (App.Serve.Initialize.named? App.Serve.Method.reader .fresh
+            (.received
+              (.ok
+                (App.Serve.request (.integer 1) "initialize"
+                  ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+                     protocolVersion := App.Serve.protocolVersion } :
+                      App.Serve.Initialize).json)))).getD
+        "cli" :=
+    (h.2.2.2.1 []
+        (.received
+          (.ok
+            (App.Serve.request (.integer 1) "initialize"
+              ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+                 protocolVersion := App.Serve.protocolVersion } :
+                  App.Serve.Initialize).json)))).2.1
+  rw [App.Serve.named?_initialize _ _ (List.mem_singleton.mpr rfl)
+      App.Serve.clientName_leanvim] at k
+  simp at k
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
@@ -2077,6 +2104,19 @@ theorem serve_is_jsonrpc_rejects_unpipelined :
         (App.Serve.Machine.unpipelined App.Serve.impl) Terminal.Mediation.versionNumber App.cli :=
   App.Serve.IsJsonRpc.rejects_unpipelined
 
+theorem serve_is_jsonrpc_rejects_frozen :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.frozen App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a connection that never leaves its first state negotiates no version
+  have k :=
+    (h.2.2.2.2.2.2.1 [] (.integer 1)
+        { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+          protocolVersion := App.Serve.protocolVersion }
+        App.Serve.init_phase (List.mem_singleton.mpr rfl) App.Serve.clientName_leanvim).2
+  simp [App.Serve.Machine.frozen, App.Serve.frozen, App.Serve.impl, App.Serve.reach,
+    App.Serve.init_phase] at k
+
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
       App.Serve.screen App.Serve.remote App.Serve.peer := App.Serve.subscriptions_exact_holds
@@ -2104,8 +2144,9 @@ theorem subscriptions_exact_rejects_uncounted :
       (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_history] at held
   let screen : App.Serve.Screen := { lines := [], cursor := ⟨0, 0, true⟩, title := "" }
-  obtain ⟨-, kept, holds, masks⟩ :=
-    ((held App.Serve.protocolVersion rfl).1 (.integer 2) {} screen { tail := [], dropped := 1 }).1
+  obtain ⟨-, ⟨kept, holds, masks⟩, -⟩ :=
+    ((held App.Serve.protocolVersion rfl).1 (.integer 2) {} screen { tail := [], dropped := 1 }
+          .done {}).1
       rfl
   simp [App.Serve.uncounted, App.Serve.step, App.Serve.watched, App.Serve.State.phase,
     App.Serve.State.watching, App.Serve.State.setWatch, App.Serve.Log.append] at holds
@@ -2200,7 +2241,7 @@ theorem subscriptions_exact_rejects_every_line :
   let line : App.Serve.Line := { text := [], spans := [] }
   let screen : App.Serve.Screen := { lines := [line], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) screen screen screen {}).2.2
+    ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) screen screen screen {} .done {}).2.2
   have :=
     (exact.2.2.2.1 0 line).mp
       (by simp [App.Serve.Screener.everyLine, App.Serve.Screen.everyLine, screen])
@@ -2218,7 +2259,8 @@ theorem subscriptions_exact_rejects_first_change :
   let after : App.Serve.Line := { text := [0x41], spans := [] }
   let told : App.Serve.Screen := { lines := [before, before], cursor := ⟨0, 0, true⟩, title := "" }
   let latest : App.Serve.Screen := { lines := [after, after], cursor := ⟨0, 0, true⟩, title := "" }
-  have exact := ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) told latest latest {}).2.2
+  have exact :=
+    ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) told latest latest {} .done {}).2.2
   have := exact.1 1
   simp [App.Serve.Screener.firstChange, App.Serve.Screen.View.line, App.Serve.Screen.firstChange,
     told, latest, before, after, List.lookup] at this
@@ -3578,6 +3620,75 @@ theorem subscriptions_exact_rejects_latestless :
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
   intro h
   exact App.Serve.SubscriptionsExact.rejects_latestless h
+
+theorem subscriptions_exact_rejects_unnoted :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.unnoted App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_unnoted h
+
+theorem subscriptions_exact_rejects_muted_asked_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.mutesOn .ending .asked App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_mutesOn_ending_asked h
+
+theorem subscriptions_exact_rejects_kept_asked_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.keepsOn .ending .asked App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_keepsOn_ending_asked h
+
+theorem subscriptions_exact_rejects_muted_screen_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.mutesOn .ending .screen App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_mutesOn_ending_screen h
+
+theorem subscriptions_exact_rejects_kept_screen_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.keepsOn .ending .screen App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_keepsOn_ending_screen h
+
+theorem subscriptions_exact_rejects_muted_history_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.mutesOn .ending .history App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_mutesOn_ending_history h
+
+theorem subscriptions_exact_rejects_kept_history_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.keepsOn .ending .history App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_keepsOn_ending_history h
+
+theorem subscriptions_exact_rejects_unsubscribed_unanswered :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.unsubscribedUnanswered App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_unsubscribedUnanswered h
+
+theorem subscriptions_exact_rejects_unsubscribed_unsettled :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.unsubscribedUnsettled App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_unsubscribedUnsettled h
+
+theorem subscriptions_exact_rejects_unsubscribe_kept :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.unsubscribeKept App.Serve.impl App.Serve.json.reader) App.Serve.json
+        App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_unsubscribeKept h
 
 theorem updates_in_turn : App.Serve.UpdatesInTurn App.Serve.impl := App.Serve.updates_in_turn_holds
 

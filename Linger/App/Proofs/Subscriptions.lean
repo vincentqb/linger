@@ -76,9 +76,10 @@ theorem SubscriptionsExact.history_log_exact
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText M J C Sc R colCount utf8s trim P)
     (evs : List Event) (version : String) (id : Id) (pending left : Log Line) (screen : Screen)
+    (found : Api.Found) (said : Log String)
     (ready : M.phase (reach M.init M.step evs) = .ready version) :
-    HistoryLog M.watching M.step J.result (reach M.init M.step evs) id pending screen left :=
-  (h.2.2.1 evs version ready).1 id pending screen left
+    HistoryLog M.watching M.step J.result C.answer C.code (reach M.init M.step evs) id pending
+      screen left found said := (h.2.2.1 evs version ready).1 id pending screen left found said
 
 /-- **`serve_attach_exact`, which `subscriptions_exact` replaced**: of any parts whose
 subscriptions are exact, at every state a connection holds once ready, an attach's stream is
@@ -102,9 +103,11 @@ theorem SubscriptionsExact.screen_table_exact
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText M J C Sc R colCount utf8s trim P)
     (evs : List Event) (version : String) (id : Id) (was now screen : Screen) (left : Log Line)
+    (found : Api.Found) (said : Log String)
     (ready : M.phase (reach M.init M.step evs) = .ready version) :
-    ScreenTable M.watching M.step J.result Sc.changes (reach M.init M.step evs) id was now screen
-      left := (h.2.2.1 evs version ready).2.2.1 id was now screen left
+    ScreenTable M.watching M.step J.result C.answer C.code Sc.changes (reach M.init M.step evs) id
+      was now screen left found said :=
+  (h.2.2.1 evs version ready).2.2.1 id was now screen left found said
 
 /-- **`changed_exactly`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
 are exact, at every state a connection holds once ready with its subscription open, a free writer
@@ -196,30 +199,75 @@ open ExactJSON (Value)
 
 /-! ## linger's subscriptions -/
 
+/-- **A watch asked for and not answered yet that ends answers its request** with what it found
+and what it said, and is held no more. -/
+theorem unwatched_asked (s : State) (version : String) (id : Id) (history : Bool)
+    (found : Api.Found) (said : Log String) (ready : s.phase = .ready version)
+    (asked : s.watching id = some (.asked history)) :
+    (step s (.unwatched id found said)).2 = [.answer id (result found (saidShows said))] ∧
+      (step s (.unwatched id found said)).1.watching id = none := by
+  refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, asked, dropWatch_watching]
+
+/-- **An open screen that ends sends its last update**, the changes from what its subscriber was
+told to the latest screen with `closed` with what it found, and is held no more. -/
+theorem unwatched_screen (s : State) (version : String) (id : Id) (told latest : Screen)
+    (found : Api.Found) (said : Log String) (ready : s.phase = .ready version)
+    (holds : s.watching id = some (.screen told latest)) :
+    (step s (.unwatched id found said)).2 =
+        [.notify "session/screen/changed"
+            (Screen.update id (Screen.changes told latest) (some (closedResult found)))] ∧
+      (step s (.unwatched id found said)).1.watching id = none := by
+  refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, holds, dropWatch_watching, Screen.changed_eq]
+
+/-- **An open history that ends sends its last update**, the log it holds with `closed` with what
+it found, and is held no more. -/
+theorem unwatched_history (s : State) (version : String) (id : Id) (pending : Log Line)
+    (found : Api.Found) (said : Log String) (ready : s.phase = .ready version)
+    (holds : s.watching id = some (.history pending)) :
+    (step s (.unwatched id found said)).2 =
+        [.notify "session/history/changed" (Log.update id pending (some (closedResult found)))] ∧
+      (step s (.unwatched id found said)).1.watching id = none := by
+  refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, holds, dropWatch_watching, Log.changed_eq]
+
 /-- **A history's log counts what it drops**, at every ready state. -/
 theorem history_log (s : State) (version : String) (id : Id) (pending left : Log Line)
-    (screen : Screen) (ready : s.phase = .ready version) :
-    HistoryLog State.watching step result s id pending screen left :=
+    (screen : Screen) (found : Api.Found) (said : Log String) (ready : s.phase = .ready version) :
+    HistoryLog State.watching step result Api.answer Os.Answer.code s id pending screen left found
+      said :=
   ⟨fun asked =>
-    ⟨(watched_history_opens s version id screen left ready asked).1, _,
-      (watched_history_opens s version id screen left ready asked).2, by
-      simpa [Log.reads] using Log.append_masks historyCap {} left⟩,
+    ⟨(watched_history_opens s version id screen left ready asked).1,
+      ⟨_, (watched_history_opens s version id screen left ready asked).2, by
+        simpa [Log.reads] using Log.append_masks historyCap {} left⟩,
+      ⟨_, (unwatched_asked s version id true found said ready asked).1⟩,
+      (unwatched_asked s version id true found said ready asked).2⟩,
     fun holds =>
     ⟨(watched_history s version id pending screen left ready holds).1,
       ⟨_, (watched_history s version id pending screen left ready holds).2,
         Log.append_masks _ pending left⟩,
       (flush_history s version id pending ready holds).1,
-      (flush_history s version id pending ready holds).2⟩⟩
+      (flush_history s version id pending ready holds).2,
+      ⟨closedResult found, (unwatched_history s version id pending found said ready holds).1, rfl,
+        rfl⟩,
+      (unwatched_history s version id pending found said ready holds).2⟩⟩
 
 /-- **A screen's table is exact**, at every ready state. -/
 theorem screen_table (s : State) (version : String) (id : Id) (was now screen : Screen)
-    (left : Log Line) (ready : s.phase = .ready version) :
-    ScreenTable State.watching step result Screen.changes s id was now screen left :=
-  ⟨fun asked => watched_screen_opens s version id screen left ready asked, fun holds =>
+    (left : Log Line) (found : Api.Found) (said : Log String) (ready : s.phase = .ready version) :
+    ScreenTable State.watching step result Api.answer Os.Answer.code Screen.changes s id was now
+      screen left found said :=
+  ⟨fun asked =>
+    ⟨(watched_screen_opens s version id screen left ready asked).1,
+      (watched_screen_opens s version id screen left ready asked).2,
+      ⟨_, (unwatched_asked s version id false found said ready asked).1⟩,
+      (unwatched_asked s version id false found said ready asked).2⟩,
+    fun holds =>
     ⟨(watched_screen s version id was now screen left ready holds).1,
       (watched_screen s version id was now screen left ready holds).2,
       (flush_screen s version id was now ready holds).1,
-      (flush_screen s version id was now ready holds).2⟩,
+      (flush_screen s version id was now ready holds).2,
+      ⟨closedResult found, (unwatched_screen s version id was now found said ready holds).1, rfl,
+        rfl⟩,
+      (unwatched_screen s version id was now found said ready holds).2⟩,
     changes_exact was now⟩
 
 /-- **A subscription's sessions table brings its subscriber to the latest records**, at every
@@ -287,10 +335,12 @@ theorem subscriptions_exact_holds :
       ⟨Screen.render_capture v hv, Screen.render_lines v, Line.of_text row, Line.of_spans row,
         Line.of_compact row, Screen.render_cursor v, Screen.render_title v⟩,
       Table.one_renderer, fun _ version ready =>
-      ⟨fun id pending screen left => history_log _ version id pending left screen ready,
+      ⟨fun id pending screen left found said =>
+        history_log _ version id pending left screen found said ready,
         fun id dec pending bytes screen found said =>
         attach_stream _ version id dec pending bytes screen found said ready,
-        fun id was now screen left => screen_table _ version id was now screen left ready,
+        fun id was now screen left found said =>
+        screen_table _ version id was now screen left found said ready,
         table_follows_spec _ version ready, controls_reach_spec _ version ready,
         fun id rows subscribed => step_opened _ version id rows ready subscribed,
         fun id was now subscribed toldWas latestNow =>

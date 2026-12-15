@@ -974,12 +974,13 @@ def ScreenChanged.json (u : ScreenChanged) : Value :=
 
 /-- **The params of `session/screen/changed`**: the subscription it updates, the id of the request
 that opened it, the `rows` that changed, each under its number, the numbers of the lines that
-went, `removed`, and the `cursor` and the `title` when they changed. -/
+went, `removed`, the `cursor` and the `title` when they changed, and, on its last update, how the
+watch ended, `closed`. -/
 @[expose]
-def Screen.update (id : Id) (u : Screen.Update) : Value :=
+def Screen.update (id : Id) (u : Screen.Update) (closed : Option Result := none) : Value :=
   ScreenChanged.json
-    { cursor? := u.cursor, removed := u.removed, rows := u.lines.map fun (y, line) => line.row y,
-      subscription := id, title? := u.title }
+    { closed? := closed, cursor? := u.cursor, removed := u.removed,
+      rows := u.lines.map fun (y, line) => line.row y, subscription := id, title? := u.title }
 
 /-- The params of `session/history/changed`: how the watch ended, on its last update, how many
 lines it dropped before those it carries, the lines that left the screen, oldest first, and the
@@ -1003,12 +1004,13 @@ def HistoryChanged.json (u : HistoryChanged) : Value :=
           ("subscription", u.subscription.value)]).toArray
 
 /-- **The params of `session/history/changed`**: the subscription it updates, the id of the request
-that opened it, the `lines` that left the screen since the last update, oldest first, and how many
-before them it `dropped`. -/
+that opened it, the `lines` that left the screen since the last update, oldest first, how many
+before them it `dropped`, and, on its last update, how the watch ended, `closed`. -/
 @[expose]
-def Log.update (id : Id) (log : Log Line) : Value :=
+def Log.update (id : Id) (log : Log Line) (closed : Option Result := none) : Value :=
   HistoryChanged.json
-    { dropped := log.dropped, lines := log.tail.map Line.scrolled, subscription := id }
+    { closed? := closed, dropped := log.dropped, lines := log.tail.map Line.scrolled,
+      subscription := id }
 
 /-- The params of `session/output`: how the attach ended, on its last update, the bytes it carries
 in base64, and the subscription it updates, by the id of the request that opened the attach. -/
@@ -1863,6 +1865,22 @@ def Method.greets : Method → Bool
   | .initialize .. | .initialized => true
   | _ => false
 
+/-- **The name an `initialize` gives the connection's client**, of the calls `reader` reads, at a
+connection in the phase `phase`: the name of its client's info, when the event is a line that holds
+it alone, a request with its id, at a fresh connection, in a version `serve` speaks (`versions`),
+and the name is clean text (`ClientName`); none of any other event. -/
+@[expose]
+def Initialize.named? (reader : FromValue Method) (phase : Phase) : Event → Option String
+  | .received (.ok v) =>
+    match phase, ExactJSON.RPC.request? v with
+    | .fresh, some (some _, method, params) =>
+      match reader.fromValue? (.table #[(method, params)]) with
+      | .ok (.initialize _ clientInfo version) =>
+        if version ∈ versions ∧ ClientName clientInfo.name then some clientInfo.name else none
+      | _ => none
+    | _, _ => none
+  | _ => none
+
 /-- Why `session/detach` or `session/resize` naming both a session and a subscription, or neither,
 is refused. -/
 @[expose]
@@ -1870,43 +1888,65 @@ def oneTarget : String := "the params name either a session or a subscription"
 
 /-- **A screen's table is exact**, of the connection whose states read as `watching`, whose
 transition is `step`, whose results are `result` and whose updates are `changes`, at `s` for the
-watch `id`: a screen's first look answers its request with the whole screen, which its subscriber
-then holds; a later look sends nothing and replaces the latest screen, keeping what the subscriber
-was told; a free writer sends exactly the changes, when the latest screen differs from what the
-subscriber was told, and has then told it; and the changes from `told` to `latest` are exact
+watch `id`, where `answerOf` gives the answer of what a watch found and `code` an answer's code: a
+screen's first look answers its request with the whole screen, which its subscriber then holds; a
+later look sends nothing and replaces the latest screen, keeping what the subscriber was told; a
+free writer sends exactly the changes, when the latest screen differs from what the subscriber was
+told, and has then told it; when the watch ends, having found `found`, one not answered yet answers
+its request with what it found, and an open one sends one last update, the changes from what the
+subscriber was told to the latest screen with `closed`, whose answer and code are those of what it
+found, and the connection holds it no more; and the changes from `told` to `latest` are exact
 (`Screen.Exact`). -/
 @[expose]
 def ScreenTable {σ D : Type} (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
+    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32)
     (changes : Screen → Screen → Screen.Update) (s : σ) (id : Id) (told latest screen : Screen)
-    (left : Log Line) : Prop :=
+    (left : Log Line) (found : Api.Found) (said : Log String) : Prop :=
   (watching s id = some (.asked false) →
       (step s (.watched id screen left)).2 = [.answer id (result .done screen.shows)] ∧
-        watching (step s (.watched id screen left)).1 id = some (.screen screen screen)) ∧
+        watching (step s (.watched id screen left)).1 id = some (.screen screen screen) ∧
+        (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
+        watching (step s (.unwatched id found said)).1 id = none) ∧
     (watching s id = some (.screen told latest) →
       (step s (.watched id screen left)).2 = [] ∧
         watching (step s (.watched id screen left)).1 id = some (.screen told screen) ∧
         (step s (.flush id)).2 =
           (if told = latest then []
           else [.notify "session/screen/changed" (Screen.update id (changes told latest))]) ∧
-        watching (step s (.flush id)).1 id = some (.screen latest latest)) ∧
+        watching (step s (.flush id)).1 id = some (.screen latest latest) ∧
+        (∃ closed : Result,
+          (step s (.unwatched id found said)).2 =
+              [.notify "session/screen/changed"
+                  (Screen.update id (changes told latest) (some closed))] ∧
+            closed.answer = answerName (answerOf found) ∧
+            closed.code = (code (answerOf found)).toNat) ∧
+        watching (step s (.unwatched id found said)).1 id = none) ∧
     Screen.Exact told latest (changes told latest)
 
 /-- **A history's log counts what it drops**, of the connection whose states read as `watching`,
-whose transition is `step` and whose results are `result`, at `s` for the watch `id`: a history's
-first look answers its request, and it and each later look, which sends nothing, leave a log whose
-reading masks what the log read before, then what the look's log of the lines that left reads
-(`Log.Masks`), so every line dropped on the way is a counted gap; and a free writer sends the log
-when it holds a line or a drop, and then holds none. -/
+whose transition is `step` and whose results are `result`, at `s` for the watch `id`, where
+`answerOf` gives the answer of what a watch found and `code` an answer's code: a history's first
+look answers its request, and it and each later look, which sends nothing, leave a log whose reading
+masks what the log read before, then what the look's log of the lines that left reads
+(`Log.Masks`), so every line dropped on the way is a counted gap; a free writer sends the log when
+it holds a line or a drop, and then holds none; and when the watch ends, having found `found`, one
+not answered yet answers its request with what it found, and an open one sends one last update, the
+log it holds with `closed`, whose answer and code are those of what it found, and the connection
+holds it no more. -/
 @[expose]
 def HistoryLog {σ D : Type} (watching : σ → Id → Option (Watch D))
-    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value) (s : σ) (id : Id)
-    (pending : Log Line) (screen : Screen) (left : Log Line) : Prop :=
+    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
+    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (s : σ) (id : Id)
+    (pending : Log Line) (screen : Screen) (left : Log Line) (found : Api.Found)
+    (said : Log String) : Prop :=
   (watching s id = some (.asked true) →
       (step s (.watched id screen left)).2 = [.answer id (result .done {})] ∧
-        ∃ kept,
+        (∃ kept,
           watching (step s (.watched id screen left)).1 id = some (.history kept) ∧
             Log.Masks kept.reads left.reads) ∧
+        (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
+        watching (step s (.unwatched id found said)).1 id = none) ∧
     (watching s id = some (.history pending) →
       (step s (.watched id screen left)).2 = [] ∧
         (∃ kept,
@@ -1915,7 +1955,13 @@ def HistoryLog {σ D : Type} (watching : σ → Id → Option (Watch D))
         (step s (.flush id)).2 =
           (if pending.tail = [] ∧ pending.dropped = 0 then []
           else [.notify "session/history/changed" (Log.update id pending)]) ∧
-        watching (step s (.flush id)).1 id = some (.history {}))
+        watching (step s (.flush id)).1 id = some (.history {}) ∧
+        (∃ closed : Result,
+          (step s (.unwatched id found said)).2 =
+              [.notify "session/history/changed" (Log.update id pending (some closed))] ∧
+            closed.answer = answerName (answerOf found) ∧
+            closed.code = (code (answerOf found)).toNat) ∧
+        watching (step s (.unwatched id found said)).1 id = none)
 
 /-! ## A session's screen as serve-table 1's frames
 
@@ -2101,6 +2147,24 @@ line. -/
 def detaching (n key : Id) : Event :=
   .received (.ok (request n "session/detach" (Subscription.json { subscription := key })))
 
+/-- `session/input` of the keys `data` encodes in base64, for the attach or the table `key` names,
+as a notification, alone on its line. -/
+@[expose]
+def typingNote (key : Id) (data : String) : Event :=
+  .received (.ok (notification "session/input" (Keys.json { data, subscription := key })))
+
+/-- `session/resize` of the attach or the table `key` names to `cols` columns and `rows` rows, as a
+notification, alone on its line. -/
+@[expose]
+def sizingNote (key : Id) (cols rows : Nat) : Event :=
+  .received (.ok (notification "session/resize" (Sized.json { cols, rows, subscription := key })))
+
+/-- `sessions/unsubscribe` of the watch or the subscription `key` names, as the request `n`, alone
+on its line. -/
+@[expose]
+def unsubscribingFrom (n key : Id) : Event :=
+  .received (.ok (request n "sessions/unsubscribe" (Subscription.json { subscription := key })))
+
 /-- A size `session/resize` takes, one the emulator keeps as it is: from 1 to 1000 columns and
 rows, as serve-table 1 bounds a screen's. -/
 @[expose]
@@ -2218,13 +2282,21 @@ answers (`Far.hear`): `done` only when it answered `done` to every one, and else
 answered; a read-only one refuses them (`readOnlyRefused`), and one that does not converse, not
 answered yet or none, refuses them as naming no subscription (`noSuchSubscription`), each handing
 its connection nothing; a size past 1 to 1000 is refused as no size `serve` takes (`sizeRange`);
-once the connection it converses over parted, it converses read-only, so nothing is answered `done`
-that cannot reach its session, and every control its link awaits is answered that its daemon did not
+the same keys and size as notifications of their own (`typingNote`, `sizingNote`), which get no
+response, are handed so too, each as it is, awaiting nothing and changing nothing, and any other
+such notification, of a key that names no watch, of a watch that does not converse writable, of
+data that is no base64 or of a size past 1 to 1000, changes nothing and writes nothing; once the
+connection it converses over parted, it converses read-only, so nothing is answered `done` that
+cannot reach its session, and every control its link awaits is answered that its daemon did not
 confirm it or that its host gave no answer (`Link.settle`), its link awaiting nothing more;
 `session/detach` (`detaching`) of an attach or a table open ends it, every control its link awaits
 answered so, then the detach `done`, and of one asked for and not answered yet ends it too, its
-request answered `done`, then the detach, so that the connection holds no watch under its key; an
-answer of a host for a watch with no bridge writes nothing; and `session/table` or `session/attach`
+request answered `done`, then the detach, so that the connection holds no watch under its key;
+`sessions/unsubscribe` (`unsubscribingFrom`) of a watch ends it too, so that the connection holds no
+watch under its key: of an attach or a table open, every control its link awaits answered so, then
+the unsubscribe `done`; of a watch asked for and not answered yet, its request answered `done`, then
+the unsubscribe; and of a screen or a history open, the unsubscribe `done` alone; an answer of a
+host for a watch with no bridge writes nothing; and `session/table` or `session/attach`
 of a target that names a host opens a watch of that host's session, and one of a target that names
 none a watch of a session of this host (`targetHost`). -/
 @[expose]
@@ -2277,6 +2349,38 @@ def ControlsReach {σ D : Type} (watching : σ → Id → Option (Watch D))
       (¬Sizable cols rows →
         (step s (sizing n key cols rows)).2 =
           [.respond (ExactJSON.RPC.response n (.error (ExactJSON.RPC.invalidParams sizeRange)))]) ∧
+      (∀ w near,
+        watching s key = some w →
+          w.converses = some false →
+          w.near? = some near →
+          (Base64.decode data.toList = some bytes →
+              ∃ chunks : List (List UInt8),
+                chunks.flatten = bytes ∧
+                  step s (typingNote key data) =
+                    (s, [.relay key none (chunks.map Session.Wire.Msg.input)])) ∧
+            (Sizable cols rows →
+              step s (sizingNote key cols rows) =
+                (s, [.relay key none [.resize cols.toUInt32 rows.toUInt32]]))) ∧
+      (∀ w far,
+        watching s key = some w →
+          w.converses = some false →
+          w.far? = some far →
+          (Base64.decode data.toList = some bytes →
+              ∃ chunks : List (List UInt8),
+                chunks.flatten = bytes ∧
+                  step s (typingNote key data) =
+                    (s, [.forward key none (chunks.map Session.Wire.Msg.input)])) ∧
+            (Sizable cols rows →
+              step s (sizingNote key cols rows) =
+                (s, [.forward key none [.resize cols.toUInt32 rows.toUInt32]]))) ∧
+      (watching s key = none →
+        step s (typingNote key data) = (s, []) ∧ step s (sizingNote key cols rows) = (s, [])) ∧
+      (∀ w,
+        watching s key = some w →
+          w.converses ≠ some false →
+          step s (typingNote key data) = (s, []) ∧ step s (sizingNote key cols rows) = (s, [])) ∧
+      (Base64.decode data.toList = none → step s (typingNote key data) = (s, [])) ∧
+      (¬Sizable cols rows → step s (sizingNote key cols rows) = (s, [])) ∧
       (∀ w link,
         watching s key = some w →
           w.link? = some link →
@@ -2297,6 +2401,27 @@ def ControlsReach {σ D : Type} (watching : σ → Id → Option (Watch D))
               [.answer key (result .done {}),
                 .respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
             watching (step s (detaching n key)).1 key = none) ∧
+      (∀ w link,
+        watching s key = some w →
+          w.link? = some link →
+          (step s (unsubscribingFrom n key)).2 =
+              link.settle ++ [.respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+            watching (step s (unsubscribingFrom n key)).1 key = none) ∧
+      (∀ w,
+        watching s key = some w →
+          ((∃ history, w = .asked history) ∨
+            (∃ readOnly host, w = .attaching readOnly host) ∨
+            ∃ readOnly host decoder, w = .tabling readOnly host decoder) →
+          (step s (unsubscribingFrom n key)).2 =
+              [.answer key (result .done {}),
+                .respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+            watching (step s (unsubscribingFrom n key)).1 key = none) ∧
+      (∀ w,
+        watching s key = some w →
+          ((∃ told latest, w = .screen told latest) ∨ ∃ pending, w = .history pending) →
+          (step s (unsubscribingFrom n key)).2 =
+              [.respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+            watching (step s (unsubscribingFrom n key)).1 key = none) ∧
       (∀ w far,
         watching s key = some w →
           w.far? = some far →

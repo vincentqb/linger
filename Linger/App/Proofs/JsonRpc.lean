@@ -113,13 +113,24 @@ theorem IsJsonRpc.version_one_source (meaning : CliOneMeaning C T versionNumber)
         [.respond
             (ExactJSON.RPC.response id
               (.ok (welcome asked.protocolVersion versionNumber C.build)))] :=
-  ⟨meaning.versionLine_eq, h.2.2.2.2.2.2.1 evs id asked fresh spoken named⟩
+  ⟨meaning.versionLine_eq, (h.2.2.2.2.2.2.1 evs id asked fresh spoken named).1⟩
 
 end Linger.App.Serve
 
 end
 
 namespace Linger.App.Serve
+
+/-- **`initialize` in a fresh connection, in a version `serve` speaks and with a clean name,
+negotiates that version.** -/
+theorem initialize_negotiates (s : State) (id : Id) (asked : Initialize) (fresh : s.phase = .fresh)
+    (spoken : asked.protocolVersion ∈ versions) (named : ClientName asked.clientInfo.name) :
+    (step s (.received (.ok (request id "initialize" asked.json)))).1.phase =
+      .negotiated asked.protocolVersion := by
+  rw [handshake_line s _ _ _ _ _ (request?_initialize id asked) (read_initialize asked) rfl]
+  have clean : cleanName asked.clientInfo.name = true := (cleanName_iff _).mpr named
+  simp only [greet, fresh, clean, spoken, ↓reduceIte]
+  rfl
 
 /-- linger's `serve` speaks JSON-RPC 2.0. -/
 theorem is_jsonrpc_holds :
@@ -132,7 +143,9 @@ theorem is_jsonrpc_holds :
         (responds_amid _ (waiting_reached evs) read results order amid asks forwards answering
               untouched).trans
           (responds_line _ read results order asks forwards answering).2⟩,
-      fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _, fun _ =>
-      step_initialized _, fun _ => step_answered_stream _⟩
+      fun evs => negotiated _ (awaits_bounded evs), fun _ id asked fresh spoken named =>
+      ⟨step_initialize _ id asked fresh spoken named,
+        initialize_negotiates _ id asked fresh spoken named⟩,
+      fun _ => step_initialized _, fun _ => step_answered_stream _⟩
 
 end Linger.App.Serve

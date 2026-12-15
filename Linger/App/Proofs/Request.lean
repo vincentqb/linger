@@ -61,24 +61,18 @@ theorem OneRequest.serve_renders_api (h : OneRequest J C M R T S) (c : Call) (re
 
 /-- **`serve_performs_as_client`, which `one_request` replaced**: of any parts that name one
 request, at every state a connection holds, it performs each request as its client, whose name
-only an `initialize` in a fresh connection that takes its clean name changes, and an `initialize`
-with a name that is not clean is refused with invalid params and changes nothing. -/
+becomes the one an `initialize` it takes gives (`Initialize.named?`) and stays the same at every
+other event, and an `initialize` with a name that is not clean is refused with invalid params and
+changes nothing. -/
 theorem OneRequest.serve_performs_as_client (h : OneRequest J C M R T S) (evs : List Event)
     (ev : Event) :
     (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
         (who : String),
         Effect.perform asker method request input who ∈ (M.step (reach M.init M.step evs) ev).2 →
           who = M.client (reach M.init M.step evs)) ∧
-      (M.client (M.step (reach M.init M.step evs) ev).1 = M.client (reach M.init M.step evs) ∨
-        ∃ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams) (clientInfo :
-          Info) (version : String),
-          M.phase (reach M.init M.step evs) = .fresh ∧
-            ev = .received (.ok v) ∧
-            ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-            J.reader.fromValue? (.table #[("initialize", params)]) =
-              .ok (.initialize capabilities clientInfo version) ∧
-            ClientName clientInfo.name ∧
-            M.client (M.step (reach M.init M.step evs) ev).1 = clientInfo.name) ∧
+      M.client (M.step (reach M.init M.step evs) ev).1 =
+        (Initialize.named? J.reader (M.phase (reach M.init M.step evs)) ev).getD
+          (M.client (reach M.init M.step evs)) ∧
       ∀ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams) (clientInfo : Info)
         (version : String),
         M.phase (reach M.init M.step evs) = .fresh →
@@ -354,6 +348,87 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
     exact
       line_now s v id c.method params m asked read notGreet version ready .refused {} (rc.trans hp)
 
+/-- What `Initialize.named?` gives some name of: a line that holds a request alone, in a fresh
+connection, that `reader` reads as `initialize` in a version `serve` speaks with a clean name, that
+name. -/
+theorem named?_some {reader : ExactJSON.FromValue Method} {phase : Phase} {ev : Event}
+    {name : String} (h : Initialize.named? reader phase ev = some name) :
+    ∃ v id method params capabilities clientInfo version,
+      ev = .received (.ok v) ∧
+        phase = .fresh ∧
+        ExactJSON.RPC.request? v = some (some id, method, params) ∧
+        reader.fromValue? (.table #[(method, params)]) =
+          .ok (.initialize capabilities clientInfo version) ∧
+        version ∈ versions ∧ ClientName clientInfo.name ∧ clientInfo.name = name := by
+  cases ev with
+  | received read =>
+    cases read with
+    | error e => simp [Initialize.named?] at h
+    | ok v =>
+      cases phase with
+      | fresh =>
+        cases hr : ExactJSON.RPC.request? v with
+        | none => simp [Initialize.named?, hr] at h
+        | some r =>
+          obtain ⟨id?, method, params⟩ := r
+          cases id? with
+          | none => simp [Initialize.named?, hr] at h
+          | some id =>
+            cases hm : reader.fromValue? (.table #[(method, params)]) with
+            | error e => simp [Initialize.named?, hr, hm] at h
+            | ok m =>
+              cases m with
+              | «initialize» capabilities clientInfo
+                version =>
+                simp only [Initialize.named?, hr, hm] at h
+                by_cases c : version ∈ versions ∧ ClientName clientInfo.name
+                · rw [ite_eq_left c] at h
+                  exact
+                    ⟨v, id, method, params, capabilities, clientInfo, version, rfl, rfl, hr, hm,
+                      c.1, c.2, Option.some.inj h⟩
+                · rw [ite_eq_right c] at h
+                  cases h
+              | _ => simp [Initialize.named?, hr, hm] at h
+      | negotiated _ => simp [Initialize.named?] at h
+      | ready _ => simp [Initialize.named?] at h
+  | _ => simp [Initialize.named?] at h
+
+/-- **`initialize` alone on its line names a fresh connection's client** when it asks for a version
+`serve` speaks with a clean name (`Initialize.named?`). -/
+theorem named?_initialize (id : Id) (asked : Initialize) (spoken : asked.protocolVersion ∈ versions)
+    (named : ClientName asked.clientInfo.name) :
+    Initialize.named? Method.reader .fresh (.received (.ok (request id "initialize" asked.json))) =
+      some asked.clientInfo.name := by
+  simp only [Initialize.named?, request?_initialize, read_initialize, spoken, named, and_self,
+    ↓reduceIte]
+
+/-- **A connection's client is the name an `initialize` it takes gives** (`Initialize.named?`), and
+stays the same at every other event. -/
+theorem client_named (s : State) (ev : Event) :
+    (step s ev).1.client = (Initialize.named? Method.reader s.phase ev).getD s.client := by
+  cases h : Initialize.named? Method.reader s.phase ev with
+  | some
+    name =>
+    obtain
+      ⟨v, id, method, params, capabilities, clientInfo, version, rfl, fresh, asked, read, spoken,
+        clean, rfl⟩ :=
+      named?_some h
+    rw [handshake_line s v (some id) method params _ asked read rfl]
+    have clean' : cleanName clientInfo.name = true := (cleanName_iff _).mpr clean
+    simp only [Option.getD_some, greet, fresh, clean', spoken, ↓reduceIte]
+    rfl
+  | none =>
+    rcases client_after s ev with same |
+      ⟨v, id, params, capabilities, clientInfo, version, fresh, rfl, asked, read, clean, -⟩
+    · exact same
+    · have unspoken : version ∉ versions := by
+        intro spoken
+        simp only [Initialize.named?, fresh, asked, read, spoken, clean, and_self, ↓reduceIte] at h
+        cases h
+      rw [handshake_line s v (some id) "initialize" params _ asked read rfl]
+      have clean' : cleanName clientInfo.name = true := (cleanName_iff _).mpr clean
+      simp only [Option.getD_none, greet, fresh, clean', unspoken, ↓reduceIte]
+
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds :
     OneRequest json cli impl remote Linger.Target.impl Linger.Display.status := by
@@ -365,7 +440,7 @@ theorem one_request_holds :
     remote_up, remote_noted, remote_forwarded, remote_leave, remote_tabling, remote_keys, written]
   exact
     ⟨Call.request?_eq, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
-      ⟨performs_client _ ev, client_after _ ev,
+      ⟨performs_client _ ev, client_named _ ev,
         fun v id params capabilities clientInfo version fresh happened asked read dirty => by
         subst happened
         exact step_unclean _ v id params capabilities clientInfo version fresh asked read dirty⟩,

@@ -271,6 +271,11 @@ of at most `clientNameBytes` bytes. -/
 def ClientName (name : String) : Prop :=
   name.toUTF8.size ≤ clientNameBytes ∧ ∀ c ∈ name.toList, Display.Printable c
 
+/-- Whether a name is one a client may give is decided: its size, and each of its characters. -/
+instance ClientName.decidable (name : String) : Decidable (ClientName name) :=
+  inferInstanceAs
+    (Decidable (name.toUTF8.size ≤ clientNameBytes ∧ ∀ c ∈ name.toList, Display.Printable c))
+
 /-- Why `initialize` refuses a client's name that is no `ClientName`. -/
 @[expose]
 def unclean : String :=

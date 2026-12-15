@@ -1036,6 +1036,19 @@ def asCli {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev :
       | .perform asker method request input _ => .perform asker method request input "cli"
       | e => e)
 
+/-- A wrong part: a connection that performs a line's requests as the command line, `cli`, as
+`asCli` does, and otherwise steps as `step` does. -/
+@[expose]
+def linesAsCli {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received read => asCli step s (.received read)
+  | ev => step s ev
+
+/-- A wrong part: a connection that writes what `step` writes but never leaves its state, so that
+its handshake never negotiates a version. -/
+@[expose]
+def frozen {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    σ × List Effect := (s, (step s ev).2)
+
 /-- A wrong part: a connection that sends an update each time the writer is free, whether or not
 a subscription is open or anything changed, and otherwise steps as `step` does. -/
 @[expose]
@@ -1448,6 +1461,64 @@ def detachKept {σ D : Type} (reader : FromValue Method) (watching : σ → Id �
     | _ => step s (.received (.ok v))
   | ev => step s ev
 
+/-- A wrong part: a connection whose states read as `watching` that ends no watch on an
+unsubscribe: a request alone on its line that `reader` reads as `sessions/unsubscribe` of a watch it
+holds writes what `step` writes of it but keeps the state, so that the watch stays, and otherwise it
+steps as `step` does. -/
+@[expose]
+def unsubscribeKept {σ D : Type} (reader : FromValue Method) (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some _, method, params) =>
+      match reader.fromValue? (.table #[(method, params)]) with
+      | .ok (.«sessions/unsubscribe» key) =>
+        if (watching s key).isSome then (s, (step s (.received (.ok v))).2)
+        else step s (.received (.ok v))
+      | _ => step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- Whether a line is a request object of `session/detach`. -/
+@[expose]
+def detaches : Except ExactJSON.ReadError Value → Bool
+  | .ok v => (ExactJSON.RPC.request? v).any fun r => r.2.1 == "session/detach"
+  | .error _ => false
+
+/-- Whether an effect is no answer to a subscription's request. -/
+@[expose]
+def Effect.notAnswer : Effect → Bool
+  | .answer .. => false
+  | _ => true
+
+/-- Whether an effect is no answer to a control a watch's link awaits. -/
+@[expose]
+def Effect.notReply : Effect → Bool
+  | .reply .. => false
+  | _ => true
+
+/-- A wrong part: a connection that answers no subscription's request at a line but a detach, so
+that an unsubscribe of a watch asked for and not answered yet leaves its request unanswered, and
+otherwise steps as `step` does. -/
+@[expose]
+def unsubscribedUnanswered {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .received read =>
+    ((step s (.received read)).1,
+      (step s (.received read)).2.filter fun e => e.notAnswer || detaches read)
+  | ev => step s ev
+
+/-- A wrong part: a connection that answers no control a watch's link awaits at a line but a detach,
+so that an unsubscribe of an attach or a table open leaves the controls its link awaits unanswered,
+and otherwise steps as `step` does. -/
+@[expose]
+def unsubscribedUnsettled {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .received read =>
+    ((step s (.received read)).1,
+      (step s (.received read)).2.filter fun e => e.notReply || detaches read)
+  | ev => step s ev
+
 /-- A wrong part: a connection that never answers a subscription's request: the reply of a request
 performed for a subscription writes nothing and keeps the state, and otherwise it steps as `step`
 does. -/
@@ -1461,6 +1532,20 @@ writes nothing and keeps the state, and otherwise it steps as `step` does. -/
 @[expose]
 def unopened {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
   | .opened _ _ => (s, [])
+  | ev => step s ev
+
+/-- Whether an effect is no relay and no forward that awaits no confirmation. -/
+@[expose]
+def Effect.prompted : Effect → Bool
+  | .relay _ none _ | .forward _ none _ => false
+  | _ => true
+
+/-- A wrong part: a connection that relays and forwards nothing that awaits no confirmation, so
+that a notification of keys or a size reaches no session, and otherwise steps as `step` does. -/
+@[expose]
+def unnoted {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received read =>
+    ((step s (.received read)).1, (step s (.received read)).2.filter Effect.prompted)
   | ev => step s ev
 
 /-! ## Wrong watches
@@ -2462,6 +2547,17 @@ def Machine.eager (M : Machine W) : Machine W := { M with step := Serve.eager M.
 @[expose]
 def Machine.asCli (M : Machine W) : Machine W := { M with step := Serve.asCli M.step }
 
+/-- A wrong connection: one whose client is the command line, `cli`, whatever name its client
+gave, and that performs a line's requests as it (`linesAsCli`). -/
+@[expose]
+def Machine.cliNamed (M : Machine W) : Machine W :=
+  { M with
+    client := fun _ => "cli", step := Serve.linesAsCli M.step }
+
+/-- A wrong connection: one that never leaves its first state (`frozen`). -/
+@[expose]
+def Machine.frozen (M : Machine W) : Machine W := { M with step := Serve.frozen M.step }
+
 /-- A wrong connection: one that sends an update each time the writer is free (`chatty`). -/
 @[expose]
 def Machine.chatty (M : Machine W) : Machine W := { M with step := Serve.chatty M.step }
@@ -2731,6 +2827,24 @@ nothing (`detachKept`). -/
 def Machine.detachKept (M : Machine W) (reader : FromValue Method) : Machine W :=
   { M with step := Serve.detachKept reader M.watching M.step }
 
+/-- A wrong connection: one whose unsubscribe of a watch it holds, of a call read by `reader`, ends
+nothing (`unsubscribeKept`). -/
+@[expose]
+def Machine.unsubscribeKept (M : Machine W) (reader : FromValue Method) : Machine W :=
+  { M with step := Serve.unsubscribeKept reader M.watching M.step }
+
+/-- A wrong connection: one that answers no subscription's request at a line but a detach
+(`unsubscribedUnanswered`). -/
+@[expose]
+def Machine.unsubscribedUnanswered (M : Machine W) : Machine W :=
+  { M with step := Serve.unsubscribedUnanswered M.step }
+
+/-- A wrong connection: one that answers no control a link awaits at a line but a detach
+(`unsubscribedUnsettled`). -/
+@[expose]
+def Machine.unsubscribedUnsettled (M : Machine W) : Machine W :=
+  { M with step := Serve.unsubscribedUnsettled M.step }
+
 /-- A wrong connection: one that never answers a subscription's request (`unanswered`). -/
 @[expose]
 def Machine.unanswered (M : Machine W) : Machine W := { M with step := Serve.unanswered M.step }
@@ -2738,6 +2852,11 @@ def Machine.unanswered (M : Machine W) : Machine W := { M with step := Serve.una
 /-- A wrong connection: one whose sessions table never opens (`unopened`). -/
 @[expose]
 def Machine.unopened (M : Machine W) : Machine W := { M with step := Serve.unopened M.step }
+
+/-- A wrong connection: one that relays and forwards nothing that awaits no confirmation
+(`unnoted`). -/
+@[expose]
+def Machine.unnoted (M : Machine W) : Machine W := { M with step := Serve.unnoted M.step }
 
 /-- A wrong connection: one that steps as `M` does, but whose states read as having told their
 subscriber no records. -/

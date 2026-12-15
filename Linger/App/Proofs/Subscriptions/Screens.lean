@@ -63,7 +63,7 @@ theorem SubscriptionsExact.changes_exact
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText impl J C Sc R colCount utf8s trim P)
     (told latest : Screen) : Screen.Exact told latest (Sc.changes told latest) :=
-  (h.screen_table_exact cleanHandshake protocolVersion (.integer 1) told latest latest {}
+  (h.screen_table_exact cleanHandshake protocolVersion (.integer 1) told latest latest {} .done {}
       ready_cleanHandshake).2.2
 
 /-- Of any parts whose subscriptions are exact with linger's connection, a table follows its screen

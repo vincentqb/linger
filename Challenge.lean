@@ -1333,6 +1333,12 @@ theorem one_request_rejects_whyless :
         App.Serve.remote Target.impl Display.status := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_cli_named :
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.cliNamed App.Serve.impl)
+        App.Serve.remote Target.impl Display.status := by
+  sorry
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := by
@@ -1598,6 +1604,12 @@ theorem serve_is_jsonrpc_rejects_unpipelined :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.unpipelined App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_frozen :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.frozen App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 theorem subscriptions_exact :
@@ -2848,6 +2860,75 @@ theorem subscriptions_exact_rejects_toldless :
 theorem subscriptions_exact_rejects_latestless :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.latestless App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_unnoted :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.unnoted App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_muted_asked_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.mutesOn .ending .asked App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_kept_asked_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.keepsOn .ending .asked App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_muted_screen_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.mutesOn .ending .screen App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_kept_screen_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.keepsOn .ending .screen App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_muted_history_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.mutesOn .ending .history App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_kept_history_end :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.keepsOn .ending .history App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_unsubscribed_unanswered :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.unsubscribedUnanswered App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_unsubscribed_unsettled :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.unsubscribedUnsettled App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_unsubscribe_kept :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.unsubscribeKept App.Serve.impl App.Serve.json.reader) App.Serve.json
+        App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
   sorry
 
 theorem updates_in_turn : App.Serve.UpdatesInTurn App.Serve.impl := by sorry

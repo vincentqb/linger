@@ -322,8 +322,9 @@ with its input, exactly when it carries that input, and otherwise refused as dat
 (`notBase64`) or as words its command line does not take (`notTaken`), and its method names the
 request's operation; a result says the answer's name and code and what the request shows
 (`Result.json`); at every state a connection holds (`Reached`), it performs each request as
-its client, whose name only an `initialize` in a fresh connection that takes its clean name changes,
-and an `initialize` with a name that is not clean is refused with invalid params and changes
+its client, whose name becomes what an `initialize` it takes gives (`Initialize.named?`), a request
+in a fresh connection in a version it speaks with a clean name, and stays the same at every other
+event, and an `initialize` with a name that is not clean is refused with invalid params and changes
 nothing; a remote call is exact (`Remote.Exact`) and a host's rows are what its `sessions/list`
 returns, each the host's row of its record (`Remote.Rows`); a writable attach or table is refused on
 exactly a host whose `serve` is of a build before `Remote.fencedBuild`, naming that build
@@ -369,15 +370,8 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
           (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
               (who : String),
               Effect.perform asker method request input who ∈ (M.step s ev).2 → who = M.client s) ∧
-            (M.client (M.step s ev).1 = M.client s ∨
-              ∃ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams) (clientInfo
-                : Info) (version : String),
-                M.phase s = .fresh ∧
-                  ev = .received (.ok v) ∧
-                  ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-                  J.reader.fromValue? (.table #[("initialize", params)]) =
-                    .ok (.initialize capabilities clientInfo version) ∧
-                  ClientName clientInfo.name ∧ M.client (M.step s ev).1 = clientInfo.name) ∧
+            M.client (M.step s ev).1 =
+              (Initialize.named? J.reader (M.phase s) ev).getD (M.client s) ∧
             ∀ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams)
               (clientInfo : Info) (version : String),
               M.phase s = .fresh →
@@ -566,7 +560,7 @@ clean, with the lines its `line` gives of rows as `capture` prints them (`rowTex
 connection `M` (`Machine W`), which starts in `M.init`, whose states read as `M.phase`,
 `M.subscription`, the records it last told its subscriber, `M.told`, the latest records, `M.latest`,
 and `M.watching`, whose transition is `M.step` and whose results are what `serve` gives as JSON,
-`J.result` (`Serve.Json`), where the command line `C` gives the answer of what an attach found and
+`J.result` (`Serve.Json`), where the command line `C` gives the answer of what a watch found and
 an answer's code, `Sc.paint` frames a screen an attach shows, `W` decodes what a daemon sends as
 an attach client decodes it and `Sc.changes` gives a screen's updates; of the logs `Sc.push` keeps;
 of what linger, as a remote host's client, `R` (`RemoteClient`), relays of a host's attach
@@ -637,13 +631,15 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
       (fun s =>
         ∀ version,
           M.phase s = .ready version →
-            (∀ id pending screen left,
-                HistoryLog M.watching M.step J.result s id pending screen left) ∧
+            (∀ id pending screen left found said,
+                HistoryLog M.watching M.step J.result C.answer C.code s id pending screen left found
+                  said) ∧
               (∀ id dec pending bytes screen found said,
                 AttachStream M.watching M.step J.result C.answer C.code Sc.paint W.feed W.start
                   W.failed s id dec pending bytes screen found said) ∧
-              (∀ id was now screen left,
-                ScreenTable M.watching M.step J.result Sc.changes s id was now screen left) ∧
+              (∀ id was now screen left found said,
+                ScreenTable M.watching M.step J.result C.answer C.code Sc.changes s id was now
+                  screen left found said) ∧
               TableFollows M.watching M.step J.result C.answer C.code Sc.frames W.feed W.start
                 W.failed s ∧
               ControlsReach M.watching M.step J.result s ∧

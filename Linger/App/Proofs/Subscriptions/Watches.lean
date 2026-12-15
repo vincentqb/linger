@@ -87,6 +87,14 @@ theorem keepsOn_off {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
       simp [other]
   · rfl
 
+/-- `mutesOn` steps every state as the step it wraps does. -/
+theorem mutesOn_state {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : (mutesOn o k watching step s ev).1 = (step s ev).1 := by
+  unfold mutesOn
+  repeat' split
+  all_goals rfl
+
 /-- `lookSends` steps every state as the step it wraps does. -/
 theorem lookSends_state {σ D : Type} (k : Watch.Kind) (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
@@ -407,7 +415,7 @@ theorem SubscriptionsExact.rejects_historyShown :
   rw [reach_heard (f := historyShown (D := Session.wire.D) State.watching json.result step) (g :=
       step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     reach_history] at held
-  have leaf := (((held protocolVersion rfl).1 (.integer 2) {} blankScreen {}).1 rfl).1
+  have leaf := (((held protocolVersion rfl).1 (.integer 2) {} blankScreen {} .done {}).1 rfl).1
   simp [historyShown, State.watching] at leaf
   exact result_shows_ne .done blankScreen leaf
 
@@ -424,7 +432,7 @@ theorem SubscriptionsExact.rejects_lookSends_history :
     reach_looked] at held
   have leaf :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} {}) blankScreen
-            { tail := [blankLine] }).2
+            { tail := [blankLine] } .done {}).2
         rfl).1
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
     flushed, State.phase, State.setWatch, State.queueTurn, Log.append, Log.push, historyCap] at leaf
@@ -450,7 +458,7 @@ theorem SubscriptionsExact.rejects_keepsOn_look_history :
   rw [same, reach_looked] at held
   obtain ⟨kept, holds, masks⟩ :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} {}) blankScreen
-            { tail := [blankLine] }).2
+            { tail := [blankLine] } .done {}).2
         rfl).2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at holds
   subst holds
@@ -470,7 +478,7 @@ theorem SubscriptionsExact.rejects_dropsUnsent :
     reach_looked] at held
   have leaf :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} { dropped := 1 })
-            blankScreen {}).2
+            blankScreen {} .done {}).2
         rfl).2.2.1
   simp [dropsUnsent, State.watching, Log.append, historyCap] at leaf
 
@@ -488,8 +496,8 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_history :
     reach_looked] at held
   have leaf :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} { tail := [blankLine] })
-            blankScreen {}).2
-        rfl).2.2.2
+            blankScreen {} .done {}).2
+        rfl).2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire, Log.append, Log.push,
     historyCap] at leaf
 
@@ -522,6 +530,105 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_attaching :
   have leaf :=
     (((held protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {} false none (.near {})).1
         rfl).2.2.2.2
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+
+/-- **An asked-for screen's end that sends nothing** answers its request with nothing, where it
+should answer it with what the watch found. -/
+theorem SubscriptionsExact.rejects_mutesOn_ending_asked :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.mutesOn .ending .asked impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [screenLine])
+  simp only [Machine.mutesOn, impl] at held
+  rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .asked State.watching step) (g :=
+      step) _ (mutesOn_state .ending .asked State.watching step) _,
+    reach_screen] at held
+  obtain ⟨shows, sent⟩ :=
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
+            {}).1
+        rfl).2.2.1
+  simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at sent
+
+/-- **An asked-for screen's end that keeps the state it had** keeps the watch. -/
+theorem SubscriptionsExact.rejects_keepsOn_ending_asked :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.keepsOn .ending .asked impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [screenLine])
+  simp only [Machine.keepsOn, impl] at held
+  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .asked State.watching step) (g :=
+      step) _ (Event.isOn .ending) (keepsOn_off .ending .asked State.watching step) _ rfl,
+    reach_screen] at held
+  have leaf :=
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
+            {}).1
+        rfl).2.2.2
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+
+/-- **An open screen's end that sends nothing** sends no last update, where it should send one
+that says what the watch found. -/
+theorem SubscriptionsExact.rejects_mutesOn_ending_screen :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.mutesOn .ending .screen impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
+  simp only [Machine.mutesOn, impl] at held
+  rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .screen State.watching step) (g :=
+      step) _ (mutesOn_state .ending .screen State.watching step) _,
+    reach_shown] at held
+  obtain ⟨closed, sent, -⟩ :=
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
+            {}).2.1
+        rfl).2.2.2.2.1
+  simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at sent
+
+/-- **An open screen's end that keeps the state it had** keeps the watch. -/
+theorem SubscriptionsExact.rejects_keepsOn_ending_screen :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.keepsOn .ending .screen impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
+  simp only [Machine.keepsOn, impl] at held
+  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .screen State.watching step) (g :=
+      step) _ (Event.isOn .ending) (keepsOn_off .ending .screen State.watching step) _ rfl,
+    reach_shown] at held
+  have leaf :=
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
+            {}).2.1
+        rfl).2.2.2.2.2
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+
+/-- **An open history's end that sends nothing** sends no last update, where it should send one
+that says what the watch found. -/
+theorem SubscriptionsExact.rejects_mutesOn_ending_history :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.mutesOn .ending .history impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
+  simp only [Machine.mutesOn, impl] at held
+  rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .history State.watching step) (g :=
+      step) _ (mutesOn_state .ending .history State.watching step) _,
+    reach_looked] at held
+  obtain ⟨closed, sent, -⟩ :=
+    (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} {}) blankScreen {} .done
+            {}).2
+        rfl).2.2.2.2.1
+  simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at sent
+
+/-- **An open history's end that keeps the state it had** keeps the watch. -/
+theorem SubscriptionsExact.rejects_keepsOn_ending_history :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.keepsOn .ending .history impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
+  simp only [Machine.keepsOn, impl] at held
+  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .history State.watching step) (g :=
+      step) _ (Event.isOn .ending) (keepsOn_off .ending .history State.watching step) _ rfl,
+    reach_looked] at held
+  have leaf :=
+    (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} {}) blankScreen {} .done
+            {}).2
+        rfl).2.2.2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
 /-- **A read that breaks the framing taken as a read of nothing** keeps the attach open. -/
@@ -736,7 +843,9 @@ theorem SubscriptionsExact.rejects_screenUnshown :
       step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     reach_screen] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {}).1 rfl).1
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
+            {}).1
+        rfl).1
   simp [screenUnshown, State.watching] at leaf
   exact result_shows_ne .done blankScreen leaf.symm
 
@@ -752,7 +861,9 @@ theorem SubscriptionsExact.rejects_keepsOn_look_asked :
       step) _ (Event.isOn .look) (keepsOn_off .look .asked State.watching step) _ rfl,
     reach_screen] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {}).1 rfl).2
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
+            {}).1
+        rfl).2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
 /-- **A screen's later look that sends its changes at once** sends something, where it should
@@ -767,7 +878,8 @@ theorem SubscriptionsExact.rejects_lookSends_screen :
       (lookSends_state .screen State.watching step) _,
     reach_shown] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen movedScreen {}).2.1
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen movedScreen {} .done
+            {}).2.1
         rfl).1
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
     flushed, State.phase, State.setWatch, State.queueTurn, blankScreen, movedScreen] at leaf
@@ -792,7 +904,8 @@ theorem SubscriptionsExact.rejects_lookFlushes_screen :
         simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, Session.wire])
   rw [same, reach_shown] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen movedScreen {}).2.1
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen movedScreen {} .done
+            {}).2.1
         rfl).2.1
   simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
     flushed, State.phase, State.setWatch, State.queueTurn, State.dropTurn, blankScreen,
@@ -810,7 +923,8 @@ theorem SubscriptionsExact.rejects_chattyScreen :
       (chattyScreen_state State.watching step) _,
     reach_shown] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {}).2.1
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
+            {}).2.1
         rfl).2.2.1
   simp [chattyScreen, State.watching] at leaf
 
@@ -829,8 +943,9 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_screen :
       step) _ (Event.isOn .flush) (keepsOn_off .flush .screen State.watching step) _ rfl,
     reach_relooked] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen movedScreen blankScreen {}).2.1
-        rfl).2.2.2
+    (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen movedScreen blankScreen {} .done
+            {}).2.1
+        rfl).2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire, blankScreen,
     movedScreen] at leaf
 

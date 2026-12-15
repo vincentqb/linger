@@ -16,11 +16,6 @@ namespace Linger.App.Serve
 
 open ExactJSON (Value)
 
-/-- Whether a name is one a client may give is decided: its size, and each of its characters. -/
-instance ClientName.decidable (name : String) : Decidable (ClientName name) :=
-  inferInstanceAs
-    (Decidable (name.toUTF8.size ≤ clientNameBytes ∧ ∀ c ∈ name.toList, Display.Printable c))
-
 /-- Whether `session/resize` takes a size is decided. -/
 instance Sizable.decidable (cols rows : Nat) : Decidable (Sizable cols rows) :=
   inferInstanceAs (Decidable (1 ≤ cols ∧ cols ≤ 1000 ∧ 1 ≤ rows ∧ rows ≤ 1000))
@@ -262,10 +257,10 @@ performed under the k-th ticket, whatever other events come between the line and
 long as none answers one of its tickets (`Responses.amid`); it negotiates before it acts and
 notifies only subscriptions open (`Negotiated`); before its handshake, `initialize`, a request of
 its own with a version it speaks and a clean client name, gets the welcome that names that version,
-linger's version and this build; once it negotiated a version, `initialized`, a notification of its
-own that its reader reads, makes it ready in that version; and once it is ready, the reply of a
-subscription's listing it waits on (`Machine.listings`) answers the request that opened it, with its
-results (`J.result`), and nothing else. -/
+linger's version and this build, and negotiates that version; once it negotiated a version,
+`initialized`, a notification of its own that its reader reads, makes it ready in that version; and
+once it is ready, the reply of a subscription's listing it waits on (`Machine.listings`) answers the
+request that opened it, with its results (`J.result`), and nothing else. -/
 @[expose, reducible]
 def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
     (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (M : Machine W)
@@ -313,9 +308,11 @@ def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
             asked.protocolVersion ∈ versions →
             ClientName asked.clientInfo.name →
             (M.step s (.received (.ok (request id "initialize" asked.json)))).2 =
-              [.respond
-                  (ExactJSON.RPC.response id
-                    (.ok (welcome asked.protocolVersion versionNumber C.build)))]) ∧
+                [.respond
+                    (ExactJSON.RPC.response id
+                      (.ok (welcome asked.protocolVersion versionNumber C.build)))] ∧
+              M.phase (M.step s (.received (.ok (request id "initialize" asked.json)))).1 =
+                .negotiated asked.protocolVersion) ∧
     Reached M.init M.step
       (fun s =>
         ∀ (version : String) (v : Value) (params : Value),

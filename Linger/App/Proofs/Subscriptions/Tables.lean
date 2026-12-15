@@ -56,14 +56,6 @@ theorem tableAsAttach_handshake :
     rfl
   · simp only [tableAsAttach, request?_initialized]
 
-/-- `mutesOn` steps every state as the step it wraps does. -/
-theorem mutesOn_state {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
-    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ)
-    (ev : Event) : (mutesOn o k watching step s ev).1 = (step s ev).1 := by
-  unfold mutesOn
-  repeat' split
-  all_goals rfl
-
 /-- `answersOn` steps every state as the step it wraps does. -/
 theorem answersOn_state {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
     (watching : σ → Id → Option (Watch D)) (result : Api.Found → Shows → Value)

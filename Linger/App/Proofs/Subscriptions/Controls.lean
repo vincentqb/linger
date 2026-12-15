@@ -309,6 +309,61 @@ theorem detachKept_held {σ D : Type} (watching : σ → Id → Option (Watch D)
   simp only [detaching, detachKept, (detaching_line n key).1, (detaching_line n key).2, held,
     ↓reduceIte]
 
+/-! ## An unsubscribe that ends nothing -/
+
+/-- `unsubscribeKept` steps a request alone of a call that is no `sessions/unsubscribe` as the step
+it wraps does. -/
+theorem unsubscribeKept_asked {σ D : Type} (reader : ExactJSON.FromValue Method)
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
+    (id : Id) (method : String) (params : Value) (m : Method)
+    (asked : ExactJSON.RPC.request? v = some (some id, method, params))
+    (read : reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (other : ∀ key, m ≠ .«sessions/unsubscribe» key) :
+    unsubscribeKept reader watching step s (.received (.ok v)) = step s (.received (.ok v)) := by
+  simp only [unsubscribeKept, asked, read]
+  cases m with
+  | «sessions/unsubscribe» key => exact absurd rfl (other key)
+  | _ => rfl
+
+/-- `unsubscribeKept` steps a notification as the step it wraps does. -/
+theorem unsubscribeKept_notified {σ D : Type} (reader : ExactJSON.FromValue Method)
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
+    (method : String) (params : Value)
+    (asked : ExactJSON.RPC.request? v = some (none, method, params)) :
+    unsubscribeKept reader watching step s (.received (.ok v)) = step s (.received (.ok v)) := by
+  simp only [unsubscribeKept, asked]
+
+/-- **`unsubscribeKept` reaches over a clean handshake and `session/attach` the state the step it
+wraps reaches.** -/
+theorem unsubscribeKept_attach :
+    reach State.init (unsubscribeKept (D := Session.wire.D) Method.reader State.watching step)
+        (cleanHandshake ++ [attachLine]) =
+      reach State.init step (cleanHandshake ++ [attachLine]) := by
+  have read :
+    Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a")])]) =
+      .ok (.«session/attach» none "a" none) :=
+    Method.reader_json (.«session/attach» none "a" none)
+  refine reach_along _ _ fun s ev mem => ?_
+  simp only [cleanHandshake, attachLine, List.cons_append, List.nil_append, List.mem_cons,
+    List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl
+  · exact
+      congrArg Prod.fst
+        (unsubscribeKept_asked _ _ _ s _ _ _ _ _ (request?_initialize _ _) (read_initialize _)
+          fun _ e => by cases e)
+  · exact congrArg Prod.fst (unsubscribeKept_notified _ _ _ s _ _ _ request?_initialized)
+  · exact
+      congrArg Prod.fst
+        (unsubscribeKept_asked _ _ _ s _ _ _ _ _ (request?_request _ _ _) read fun _ e => by
+          cases e)
+
+/-- **`unsubscribeKept` keeps the state on `sessions/unsubscribe` of a watch held.** -/
+theorem unsubscribeKept_held {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) (n key : Id) (held : (watching s key).isSome) :
+    (unsubscribeKept Method.reader watching step s (unsubscribingFrom n key)).1 = s := by
+  simp only [unsubscribingFrom, unsubscribeKept, (unsubscribing_line n key).1,
+    (unsubscribing_line n key).2, held, ↓reduceIte]
+
 /-! ## The kills -/
 
 section
@@ -538,7 +593,7 @@ theorem SubscriptionsExact.rejects_mutesOn_parting_stream :
     reach_nearSized] at held
   have settled :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.1
+            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.1
         (.stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := false }] }))
         (.near { fenced := [{ asker := .integer 3, keys := false }] }) rfl rfl).1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Link.settle, Session.wire] at settled
@@ -555,7 +610,7 @@ theorem SubscriptionsExact.rejects_partedEnds :
     reach_stream] at held
   have readOnly :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.1
+            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.1
         (.stream false {} [] (.near {})) (.near {}) rfl rfl).2.1
   simp [partedEnds, step, unwatched, State.phase, State.watching, State.dropWatch,
     Session.wire] at readOnly
@@ -575,7 +630,7 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_stream :
     reach_nearSized] at held
   have drained :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.1
+            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.1
         (.stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := false }] }))
         (.near { fenced := [{ asker := .integer 3, keys := false }] }) rfl rfl).2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Watch.link?, Link.drained,
@@ -598,7 +653,7 @@ theorem SubscriptionsExact.rejects_keepsOn_reply_stream :
     reach_farSized host named] at held
   have heard :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.1
+            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         (.stream false {} [] (.far { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))
         { host, awaiting := [{ asker := .integer 3, owed := 1 }] } rfl rfl).2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Watch.withLink, Far.hear,
@@ -619,7 +674,7 @@ theorem SubscriptionsExact.rejects_answersOn_reply_stream :
     reach_stream] at held
   have quiet :=
     ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩
-          ⟨none, "", none⟩).2.2.2.2.2.2.2.1
+          ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       rfl
   simp [answersOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at quiet
 
@@ -643,7 +698,7 @@ theorem SubscriptionsExact.rejects_hostless_table :
     exact tabled
   have hosted :=
     ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 2) "" [] 1 1 (.ok .null)
-          ⟨"a@h", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.1
+          ⟨"a@h", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       (.tabling false none {}) rfl
       (by
         rw [hostless_tabling, opened]
@@ -670,7 +725,7 @@ theorem SubscriptionsExact.rejects_hostless_attach :
     exact attached
   have hosted :=
     ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 2) "" [] 1 1 (.ok .null) ⟨"", none⟩
-          ⟨none, "a@h", none⟩).2.2.2.2.2.2.2.2.2
+          ⟨none, "a@h", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       (.attaching false none) rfl
       (by
         rw [hostless_attaching, opened]
@@ -687,9 +742,76 @@ theorem SubscriptionsExact.rejects_detachKept :
   rw [detachKept_attach, reach_attach] at held
   have ended :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.1
+            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.1
         (.attaching false none) rfl (.inl ⟨false, none, rfl⟩)).2
   rw [detachKept_held (D := Session.wire.D) State.watching step] at ended
+  · simp [State.watching] at ended
+  · rfl
+
+/-- **A connection that relays nothing awaiting no confirmation** hands a size sent as a
+notification of a writable attach to no session. -/
+theorem SubscriptionsExact.rejects_unnoted :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.unnoted impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
+  simp only [Machine.unnoted, impl] at held
+  rw [reach_states (f := unnoted step) (g := step) _ (fun _ ev => by cases ev <;> rfl) _,
+    reach_stream] at held
+  exact
+    controls_reach_rejects_unnoted _ protocolVersion rfl (.integer 2)
+      (.stream false {} [] (.near {})) {} (by simp [State.watching]) rfl rfl
+      (held protocolVersion rfl).2.2.2.2.1
+
+/-- **An unsubscribe that answers no subscription's request** leaves an attach asked for and not
+answered yet unanswered when it ends it. -/
+theorem SubscriptionsExact.rejects_unsubscribedUnanswered :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.unsubscribedUnanswered impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine])
+  simp only [Machine.unsubscribedUnanswered, impl] at held
+  rw [reach_states (f := unsubscribedUnanswered step) (g := step) _
+      (fun _ ev => by cases ev <;> rfl) _,
+    reach_attach] at held
+  exact
+    controls_reach_rejects_unsubscribedUnanswered _ protocolVersion rfl (.integer 2)
+      (.attaching false none) (by simp [State.watching]) (.inr (.inl ⟨false, none, rfl⟩))
+      (held protocolVersion rfl).2.2.2.2.1
+
+/-- **An unsubscribe that answers no control a link awaits** leaves a size an open table handed
+its daemon unanswered when it ends the table. -/
+theorem SubscriptionsExact.rejects_unsubscribedUnsettled :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.unsubscribedUnsettled impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held :=
+    h.2.2.1
+      (cleanHandshake ++
+        [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1])
+  simp only [Machine.unsubscribedUnsettled, impl] at held
+  rw [reach_states (f := unsubscribedUnsettled step) (g := step) _ (fun _ ev => by cases ev <;> rfl)
+      _,
+    reach_fenced] at held
+  exact
+    controls_reach_rejects_unsubscribedUnsettled _ protocolVersion rfl (.integer 2)
+      (.table false 0 none blankGrid {}
+        (.near { fenced := [{ asker := .integer 3, keys := false }] }))
+      (by simp [State.watching]) rfl (held protocolVersion rfl).2.2.2.2.1
+
+/-- **An unsubscribe that ends nothing** keeps an attach asked for and not answered yet. -/
+theorem SubscriptionsExact.rejects_unsubscribeKept :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.unsubscribeKept impl json.reader) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine])
+  simp only [Machine.unsubscribeKept, impl, json_reader] at held
+  rw [unsubscribeKept_attach, reach_attach] at held
+  have ended :=
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
+            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        (.attaching false none) rfl (.inr (.inl ⟨false, none, rfl⟩))).2
+  rw [unsubscribeKept_held (D := Session.wire.D) State.watching step] at ended
   · simp [State.watching] at ended
   · rfl
 

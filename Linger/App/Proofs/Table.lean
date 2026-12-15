@@ -1328,6 +1328,304 @@ theorem attach_host (s : State) (version : String) (ready : s.phase = .ready ver
   · rw [fresh] at opened
     cases opened
 
+/-! ## Notifications of a conversation, and an unsubscribe -/
+
+/-- A notification `serve` writes is a request object with no id, with its method and params. -/
+theorem notification_request? (method : String) (ms : Array (String × Value)) :
+    ExactJSON.RPC.request? (notification method (.table ms)) = some (none, method, .table ms) := by
+  simp [ExactJSON.RPC.request?, notification, List.lookup, ExactJSON.RPC.params?, ExactJSON.RPC.id?]
+
+/-- `session/input` as a notification, as `typingNote` writes it, is read as its call. -/
+theorem typingNote_line (key : Id) (data : String) :
+    ExactJSON.RPC.request?
+          (notification "session/input" (Keys.json { data, subscription := key })) =
+        some (none, "session/input", Keys.json { data, subscription := key }) ∧
+      Method.reader.fromValue?
+          (.table #[("session/input", Keys.json { data, subscription := key })]) =
+        .ok (.«session/input» data key) :=
+  ⟨notification_request? "session/input" _, Method.reader_json (.«session/input» data key)⟩
+
+/-- `session/resize` of a subscription as a notification, as `sizingNote` writes it, is read as its
+call. -/
+theorem sizingNote_line (key : Id) (cols rows : Nat) :
+    ExactJSON.RPC.request?
+          (notification "session/resize" (Sized.json { cols, rows, subscription := key })) =
+        some (none, "session/resize", Sized.json { cols, rows, subscription := key }) ∧
+      Method.reader.fromValue?
+          (.table #[("session/resize", Sized.json { cols, rows, subscription := key })]) =
+        .ok (.«session/resize» cols none rows (some key)) :=
+  ⟨notification_request? "session/resize" _,
+    Method.reader_json (.«session/resize» cols none rows (some key))⟩
+
+/-- A ready connection's line that holds one notification alone, of a call `Method.reader` reads
+and that is no handshake's, whose call its handling answers at once: what the handling does, and
+no response. -/
+theorem step_noted_call (s : State) (v : ExactJSON.Value) (method : String)
+    (params : ExactJSON.Value) (m : Method)
+    (asked : ExactJSON.RPC.request? v = some (none, method, params))
+    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (greets : m.greets = false) (after : State) (effects : List Effect)
+    (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
+    (handled :
+      handleCall (some none) (s.nextTicket + maxAsks) s m = (after, effects, .now answer)) :
+    step s (.received (.ok v)) = (after, effects) := by
+  have hs : single (.ok v) = some none := single_request asked
+  have hc : Calls Method.reader (.ok v) = [m] := by rw [Calls_request Method.reader asked, read]
+  show received s (.ok v) = _
+  simp only [received, hs, hc, greets, Bool.false_eq_true, ↓reduceIte, handleLine, handleCalls,
+    handled, List.append_nil]
+  cases answer <;>
+    simp [Slot.streams, Slot.waits, Slot.answer?, respondIn_notification Method.reader asked]
+
+/-- What a ready connection does with `session/input` of the subscription `key` as a notification:
+what its conversation does, and no response. -/
+theorem step_typingNote (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
+    (data : String) (after : State) (effects : List Effect)
+    (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
+    (conversed :
+      converse s (some none) key false (keyFrames data) = (after, effects, .now answer)) :
+    step s (typingNote key data) = (after, effects) :=
+  step_noted_call s _ _ _ _ (typingNote_line key data).1 (typingNote_line key data).2 rfl after
+    effects answer
+    (by
+      rw [handleCall_input _ _ s version ready]; exact conversed)
+
+/-- What a ready connection does with `session/resize` of the subscription `key` as a notification:
+what its conversation does, and no response. -/
+theorem step_sizingNote (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
+    (cols rows : Nat) (after : State) (effects : List Effect)
+    (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
+    (conversed :
+      converse s (some none) key false (sizeFrames cols rows) = (after, effects, .now answer)) :
+    step s (sizingNote key cols rows) = (after, effects) :=
+  step_noted_call s _ _ _ _ (sizingNote_line key cols rows).1 (sizingNote_line key cols rows).2 rfl
+    after effects answer
+    (by
+      rw [handleCall_resize _ _ s version ready]; exact conversed)
+
+/-- **Keys and a size as notifications of an attach or a table that converses writable with its
+session's daemon on this host** go on its connection as they are, awaiting nothing and changing
+nothing. -/
+theorem noted_local (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
+    (data : String) (bytes : List UInt8) (cols rows : Nat) (w : Watch Session.Wire.Decoder)
+    (near : Near) (held : s.watching key = some w) (writable : w.converses = some false)
+    (local_ : w.near? = some near) :
+    (Base64.decode data.toList = some bytes →
+        ∃ chunks : List (List UInt8),
+          chunks.flatten = bytes ∧
+            step s (typingNote key data) =
+              (s, [.relay key none (chunks.map Session.Wire.Msg.input)])) ∧
+      (Sizable cols rows →
+        step s (sizingNote key cols rows) =
+          (s, [.relay key none [.resize cols.toUInt32 rows.toUInt32]])) := by
+  refine ⟨fun decoded => ?_, fun sizable => ?_⟩
+  · obtain ⟨chunks, frames, flat, -⟩ := Session.Wire.inputFrames_exact bytes
+    refine ⟨chunks, flat, ?_⟩
+    rw [← frames]
+    exact
+      step_typingNote s version ready key data s _ (.ok (.done, {}))
+        (by
+          rw [keyFrames_decoded decoded, converse_local s _ key _ w near held writable local_]
+          rfl)
+  · exact
+      step_sizingNote s version ready key cols rows s _ (.ok (.done, {}))
+        (by
+          rw [sizeFrames_sizable sizable, converse_local s _ key _ w near held writable local_]
+          rfl)
+
+/-- **Keys and a size as notifications of an attach or a table that converses writable over a
+bridge to a host** are forwarded as they are, awaiting nothing and changing nothing. -/
+theorem noted_far (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
+    (data : String) (bytes : List UInt8) (cols rows : Nat) (w : Watch Session.Wire.Decoder)
+    (far : Far) (held : s.watching key = some w) (writable : w.converses = some false)
+    (bridged : w.far? = some far) :
+    (Base64.decode data.toList = some bytes →
+        ∃ chunks : List (List UInt8),
+          chunks.flatten = bytes ∧
+            step s (typingNote key data) =
+              (s, [.forward key none (chunks.map Session.Wire.Msg.input)])) ∧
+      (Sizable cols rows →
+        step s (sizingNote key cols rows) =
+          (s, [.forward key none [.resize cols.toUInt32 rows.toUInt32]])) := by
+  refine ⟨fun decoded => ?_, fun sizable => ?_⟩
+  · obtain ⟨chunks, frames, flat, -⟩ := Session.Wire.inputFrames_exact bytes
+    refine ⟨chunks, flat, ?_⟩
+    rw [← frames]
+    exact
+      step_typingNote s version ready key data s _ (.ok (.done, {}))
+        (by
+          rw [keyFrames_decoded decoded, converse_far s _ key _ w far held writable bridged]
+          rfl)
+  · exact
+      step_sizingNote s version ready key cols rows s _ (.ok (.done, {}))
+        (by
+          rw [sizeFrames_sizable sizable, converse_far s _ key _ w far held writable bridged]
+          rfl)
+
+/-- **A conversation's control that hands nothing over**: one of what does not converse writable,
+or whose params are not taken, is answered at once and changes nothing. -/
+theorem converse_still (s : State) (ctx : Option (Option Id)) (key : Id)
+    (messages : Except String (List Session.Wire.Msg))
+    (still : (s.watching key).bind Watch.converses ≠ some false ∨ ∃ why, messages = .error why) :
+    ∃ answer, converse s ctx key false messages = (s, [], .now answer) := by
+  rcases still with idle | ⟨why, rfl⟩
+  · cases messages with
+    | error why => exact ⟨_, rfl⟩
+    | ok messages =>
+      cases h : (s.watching key).bind Watch.converses with
+      | none => exact ⟨_, converse_unconversed s ctx key messages h⟩
+      | some readOnly =>
+        cases readOnly with
+        | true => exact ⟨_, converse_readOnly s ctx key messages h⟩
+        | false => exact absurd h idle
+  · exact ⟨_, rfl⟩
+
+/-- **Keys and a size as notifications of what does not converse writable** change nothing and
+write nothing. -/
+theorem noted_still (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
+    (data : String) (cols rows : Nat) (still : (s.watching key).bind Watch.converses ≠ some false) :
+    step s (typingNote key data) = (s, []) ∧ step s (sizingNote key cols rows) = (s, []) := by
+  obtain ⟨a, typed⟩ := converse_still s (some none) key (keyFrames data) (.inl still)
+  obtain ⟨b, sized⟩ := converse_still s (some none) key (sizeFrames cols rows) (.inl still)
+  exact
+    ⟨step_typingNote s version ready key data s [] a typed,
+      step_sizingNote s version ready key cols rows s [] b sized⟩
+
+/-- **Keys as a notification whose data is no base64** change nothing and write nothing. -/
+theorem typingNote_undecoded (s : State) (version : String) (ready : s.phase = .ready version)
+    (key : Id) (data : String) (undecoded : Base64.decode data.toList = none) :
+    step s (typingNote key data) = (s, []) := by
+  have refused : keyFrames data = .error notBase64 := by simp [keyFrames, undecoded]
+  obtain ⟨a, typed⟩ := converse_still s (some none) key (keyFrames data) (.inr ⟨_, refused⟩)
+  exact step_typingNote s version ready key data s [] a typed
+
+/-- **A size as a notification past 1 to 1000** changes nothing and writes nothing. -/
+theorem sizingNote_unsizable (s : State) (version : String) (ready : s.phase = .ready version)
+    (key : Id) (cols rows : Nat) (unsizable : ¬Sizable cols rows) :
+    step s (sizingNote key cols rows) = (s, []) := by
+  obtain ⟨a, sized⟩ :=
+    converse_still s (some none) key (sizeFrames cols rows)
+      (.inr ⟨_, sizeFrames_unsizable unsizable⟩)
+  exact step_sizingNote s version ready key cols rows s [] a sized
+
+/-- `sessions/unsubscribe`'s request, as `unsubscribingFrom` writes it, is read as its call. -/
+theorem unsubscribing_line (n key : Id) :
+    ExactJSON.RPC.request?
+          (request n "sessions/unsubscribe" (Subscription.json { subscription := key })) =
+        some (some n, "sessions/unsubscribe", Subscription.json { subscription := key }) ∧
+      Method.reader.fromValue?
+          (.table #[("sessions/unsubscribe", Subscription.json { subscription := key })]) =
+        .ok (.«sessions/unsubscribe» key) :=
+  ⟨request?_request n "sessions/unsubscribe" _, Method.reader_json (.«sessions/unsubscribe» key)⟩
+
+/-- A ready connection handles `sessions/unsubscribe` as `unsubscribe` does. -/
+theorem handleCall_unsubscribe (ctx : Option (Option Id)) (limit : Nat) (s : State)
+    (version : String) (ready : s.phase = .ready version) (key : Id) :
+    handleCall ctx limit s (.«sessions/unsubscribe» key) = unsubscribe s key := by
+  simp only [handleCall, ready, readyCall]
+
+/-- An unsubscribe of a watch the connection holds is answered `done` at once. -/
+theorem unsubscribe_slot (s : State) (key : Id) (w : Watch Session.Wire.Decoder)
+    (held : s.watching key = some w) : (unsubscribe s key).2.2 = .now (.ok (.done, {})) := by
+  have named : s.subscription = some key ∨ (s.watching key).isSome :=
+    .inr
+      (by
+        rw [held]; rfl)
+  unfold unsubscribe
+  rw [ite_eq_left named]
+
+/-- **An unsubscribe ends what it names**: the connection holds no watch under its key. -/
+theorem unsubscribe_drops (s : State) (key : Id) : (unsubscribe s key).1.watching key = none := by
+  unfold unsubscribe
+  split
+  · rw [dropWatch_watching]
+    simp
+  · rename_i unnamed
+    simp only [not_or] at unnamed
+    simpa using unnamed.2
+
+/-- What a ready connection does with `sessions/unsubscribe` of a watch it holds: what
+`unsubscribe` does, then its answer `done`. -/
+theorem step_unsubscribing (s : State) (version : String) (ready : s.phase = .ready version)
+    (n key : Id) (w : Watch Session.Wire.Decoder) (held : s.watching key = some w) :
+    step s (unsubscribingFrom n key) =
+      ((unsubscribe s key).1,
+        (unsubscribe s key).2.1 ++ [.respond (ExactJSON.RPC.response n (.ok (result .done {})))]) :=
+  step_answered_call s _ n _ _ _ (unsubscribing_line n key).1 (unsubscribing_line n key).2 rfl _ _
+    (.ok (.done, {}))
+    (by rw [handleCall_unsubscribe _ _ s version ready, ← unsubscribe_slot s key w held])
+
+/-- **`sessions/unsubscribe` of an attach or a table open** ends it, every control its link awaits
+answered so, then the unsubscribe `done`. -/
+theorem unsubscribe_open (s : State) (version : String) (ready : s.phase = .ready version)
+    (n key : Id) (w : Watch Session.Wire.Decoder) (link : Link) (held : s.watching key = some w)
+    (linked : w.link? = some link) :
+    (step s (unsubscribingFrom n key)).2 =
+        link.settle ++ [.respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+      (step s (unsubscribingFrom n key)).1.watching key = none := by
+  have named : s.subscription = some key ∨ (s.watching key).isSome :=
+    .inr
+      (by
+        rw [held]; rfl)
+  have wrote : (unsubscribe s key).2.1 = link.settle := by
+    unfold unsubscribe
+    rw [ite_eq_left named, held]
+    cases w with
+    | stream readOnly _ _
+      l =>
+      simp only [Watch.link?, Option.some.injEq] at linked
+      subst linked
+      rfl
+    | table readOnly _ _ _ _
+      l =>
+      simp only [Watch.link?, Option.some.injEq] at linked
+      subst linked
+      rfl
+    | _ => simp [Watch.link?] at linked
+  rw [step_unsubscribing s version ready n key w held, wrote]
+  exact ⟨rfl, unsubscribe_drops s key⟩
+
+/-- **`sessions/unsubscribe` of a watch asked for and not answered yet** ends it, its request
+answered `done`, then the unsubscribe `done`. -/
+theorem unsubscribe_asked (s : State) (version : String) (ready : s.phase = .ready version)
+    (n key : Id) (w : Watch Session.Wire.Decoder) (held : s.watching key = some w)
+    (pending :
+      (∃ history, w = .asked history) ∨
+        (∃ readOnly host, w = .attaching readOnly host) ∨
+        ∃ readOnly host decoder, w = .tabling readOnly host decoder) :
+    (step s (unsubscribingFrom n key)).2 =
+        [.answer key (result .done {}),
+          .respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+      (step s (unsubscribingFrom n key)).1.watching key = none := by
+  have named : s.subscription = some key ∨ (s.watching key).isSome :=
+    .inr
+      (by
+        rw [held]; rfl)
+  have wrote : (unsubscribe s key).2.1 = [.answer key (result .done {})] := by
+    unfold unsubscribe
+    rw [ite_eq_left named, held]
+    rcases pending with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
+  rw [step_unsubscribing s version ready n key w held, wrote]
+  exact ⟨rfl, unsubscribe_drops s key⟩
+
+/-- **`sessions/unsubscribe` of a screen or a history open** ends it, and is answered `done`. -/
+theorem unsubscribe_shown (s : State) (version : String) (ready : s.phase = .ready version)
+    (n key : Id) (w : Watch Session.Wire.Decoder) (held : s.watching key = some w)
+    (shown : (∃ told latest, w = .screen told latest) ∨ ∃ pending, w = .history pending) :
+    (step s (unsubscribingFrom n key)).2 =
+        [.respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+      (step s (unsubscribingFrom n key)).1.watching key = none := by
+  have named : s.subscription = some key ∨ (s.watching key).isSome :=
+    .inr
+      (by
+        rw [held]; rfl)
+  have wrote : (unsubscribe s key).2.1 = [] := by
+    unfold unsubscribe
+    rw [ite_eq_left named, held]
+    rcases shown with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> rfl
+  rw [step_unsubscribing s version ready n key w held, wrote]
+  exact ⟨rfl, unsubscribe_drops s key⟩
+
 /-- **A control's answer means what happened**, at a ready connection. -/
 theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .ready version) :
     ControlsReach State.watching step result s := by
@@ -1339,8 +1637,20 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
       fun sizable =>
       ⟨fun w near held writable local_ => ?_, fun w far held writable bridged => ?_,
         fun readsOnly => ?_, fun unconversed => ?_⟩,
-      fun unsizable => ?_, parted_converses s version ready key, detach_open s version ready n key,
-      detach_asked s version ready n key, fun w far held bridged =>
+      fun unsizable => ?_, noted_local s version ready key data bytes cols rows,
+      noted_far s version ready key data bytes cols rows, fun unheld =>
+      noted_still s version ready key data cols rows
+        (by
+          rw [unheld]; simp),
+      fun w held unwritable =>
+      noted_still s version ready key data cols rows
+        (by
+          rw [held]; exact unwritable),
+      typingNote_undecoded s version ready key data,
+      sizingNote_unsizable s version ready key cols rows, parted_converses s version ready key,
+      detach_open s version ready n key, detach_asked s version ready n key,
+      unsubscribe_open s version ready n key, unsubscribe_asked s version ready n key,
+      unsubscribe_shown s version ready n key, fun w far held bridged =>
       replied_far s version ready key answer w far held bridged, replied_near s key answer,
       fun w fresh opened => table_host s version ready n tabling w fresh opened,
       fun w fresh opened => attach_host s version ready n attaching w fresh opened⟩
@@ -1438,6 +1748,81 @@ theorem controls_reach_rejects_unrelayed (s : State) (key : Id) (w : Watch Sessi
     exact List.mem_singleton_self _
   simp [unrelayed, List.mem_filter] at handed
 
+/-- A step that relays nothing awaiting no confirmation hands a size sent as a notification to no
+session, at any state that holds an attach or a table that converses writable with its session's
+daemon on this host. -/
+theorem controls_reach_rejects_unnoted (s : State) (version : String)
+    (ready : s.phase = .ready version) (key : Id) (w : Watch Session.Wire.Decoder) (near : Near)
+    (held : s.watching key = some w) (writable : w.converses = some false)
+    (local_ : w.near? = some near) : ¬ControlsReach State.watching (unnoted step) result s := by
+  intro h
+  have sizable : Sizable 1 1 := by
+    unfold Sizable; decide
+  have sized :=
+    ((h key (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.1 w near held
+          writable local_).2
+      sizable
+  have muted :
+    unnoted step s (sizingNote key 1 1) =
+      ((step s (sizingNote key 1 1)).1, (step s (sizingNote key 1 1)).2.filter Effect.prompted) :=
+    rfl
+  rw [muted,
+    (noted_local s version ready key "" [] 1 1 w near held writable local_).2 sizable] at sized
+  simp [Effect.prompted] at sized
+
+/-- A step that answers no subscription's request at a line but a detach leaves unanswered the
+request of a watch asked for and not answered yet that an unsubscribe ends, at any state that holds
+one. -/
+theorem controls_reach_rejects_unsubscribedUnanswered (s : State) (version : String)
+    (ready : s.phase = .ready version) (key : Id) (w : Watch Session.Wire.Decoder)
+    (held : s.watching key = some w)
+    (pending :
+      (∃ history, w = .asked history) ∨
+        (∃ readOnly host, w = .attaching readOnly host) ∨
+        ∃ readOnly host decoder, w = .tabling readOnly host decoder) :
+    ¬ControlsReach State.watching (unsubscribedUnanswered step) result s := by
+  intro h
+  have ended :=
+    ((h key (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩
+            ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        w held pending).1
+  have muted :
+    (unsubscribedUnanswered step s (unsubscribingFrom (.integer 3) key)).2 =
+      (step s (unsubscribingFrom (.integer 3) key)).2.filter fun e =>
+        e.notAnswer ||
+          detaches
+            (.ok
+              (request (.integer 3) "sessions/unsubscribe"
+                (Subscription.json { subscription := key }))) :=
+    rfl
+  rw [muted, (unsubscribe_asked s version ready (.integer 3) key w held pending).1] at ended
+  simp [Effect.notAnswer, detaches, (unsubscribing_line (.integer 3) key).1] at ended
+
+/-- A step that answers no control a link awaits at a line but a detach leaves unanswered a size an
+open attach or table hands its daemon when an unsubscribe ends it, at any state that holds one
+whose link awaits its daemon's confirmation of a size. -/
+theorem controls_reach_rejects_unsubscribedUnsettled (s : State) (version : String)
+    (ready : s.phase = .ready version) (key : Id) (w : Watch Session.Wire.Decoder)
+    (held : s.watching key = some w)
+    (linked : w.link? = some (.near { fenced := [{ asker := .integer 3, keys := false }] })) :
+    ¬ControlsReach State.watching (unsubscribedUnsettled step) result s := by
+  intro h
+  have ended :=
+    ((h key (.integer 4) "" [] 1 1 (.ok .null) ⟨"", none⟩
+            ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.1
+        w _ held linked).1
+  have muted :
+    (unsubscribedUnsettled step s (unsubscribingFrom (.integer 4) key)).2 =
+      (step s (unsubscribingFrom (.integer 4) key)).2.filter fun e =>
+        e.notReply ||
+          detaches
+            (.ok
+              (request (.integer 4) "sessions/unsubscribe"
+                (Subscription.json { subscription := key }))) :=
+    rfl
+  rw [muted, (unsubscribe_open s version ready (.integer 4) key w _ held linked).1] at ended
+  simp [Link.settle, Effect.notReply, detaches, (unsubscribing_line (.integer 4) key).1] at ended
+
 /-- A step that hands a read-only attach's or table's keys to its connection types into its
 session though it refuses them, at any state that holds one under the key `2`. -/
 theorem controls_reach_rejects_typesAlways (s : State)
@@ -1513,11 +1898,12 @@ theorem controls_reach_rejects_agreeable (r : Api.Found → Shows → Value) (s 
     ¬ControlsReach State.watching (agreeable r step) r s := by
   intro h
   have done :=
-    ((h key (.integer 3) "" [] 1 1 (.ok (r .done {})) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.1 w
-        far held bridged).1
+    ((h key (.integer 3) "" [] 1 1 (.ok (r .done {})) ⟨"", none⟩
+            ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        w far held bridged).1
   have failed :=
     ((h key (.integer 3) "" [] 1 1 (.error readOnlyRefused) ⟨"", none⟩
-            ⟨none, "", none⟩).2.2.2.2.2.2.1
+            ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         w far held bridged).1
   have same := done.symm.trans failed
   simp [Far.hear, one, Far.fault, Far.answer] at same
