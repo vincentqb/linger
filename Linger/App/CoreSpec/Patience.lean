@@ -6,13 +6,14 @@ public section
 
 /-! # Linger.App.Patience — how long linger's commands wait for a daemon
 
-A command that waits for a daemon gives it at least the hang bound, `Os.hangMs`, before it gives
-up on it, since a loaded host slows a daemon's answer and never changes it (`patient`):
-`ls --summary` asks the daemons it counts all together and waits for them `summaryMs`; `start`
-waits for its daemon's report `startWaitMs`, and for the socket of a daemon it spawned at most
-`socketWaitCapMs`; and a command that hands its daemon over, before it speaks the session's wire to
-it, waits in silence for the daemon's answer `upgradeWaitMs`, as long as one that begins a daemon to
-take its session over waits for that daemon to serve it or give up. -/
+A command that waits for a daemon waits as long as this module states, never less than the hang
+bound, `Os.hangMs`, before it gives up on it, since a loaded host slows a daemon's answer and never
+changes it, and `patient` holds linger's client to each of these waits: `ls --summary` asks the
+daemons it counts all together and waits for them `summaryMs`; `start` waits for its daemon's
+report `startWaitMs`, and for the socket of a daemon it spawned at most `socketWaitCapMs`; and a
+command that hands its daemon over, before it speaks the session's wire to it, waits in silence for
+the daemon's answer `upgradeWaitMs`, as long as one that begins a daemon to take its session over
+waits for that daemon to serve it or give up. -/
 
 namespace Linger.App.Patience
 

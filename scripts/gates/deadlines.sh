@@ -3,19 +3,21 @@
 # failed, hung or is not there lasts no less than the hang bound (`Os.hangMs`, 10 s). Each
 # duration the program defines, a definition or a field whose name ends in `Ms`, on one line, is
 # one of these: the hang bound itself, or a number of milliseconds no smaller; the pure code's
-# definition of a field the headline `patient` holds to the hang bound (`App.Patient`), or a value
-# taken from such a field; a sample window, after which what has not answered shows as `?`, a
-# provisional view the next one replaces, never a verdict: a listing's, listingMs (2 s), an
-# attached title's, titleSampleMs (1 s), and a remote listing's, remoteQueryTimeoutMs (3 s); or a
-# cadence, which says only how often linger looks and decides nothing: serve's sampler's next
-# listing, sampleMs (1 s), a daemon's next try at a connection it could not accept, acceptRetryMs
-# (1 s), its look whether a checkpoint's save ended, saveCheckMs (50 ms), and its look for the end
-# of a program whose terminal closed, reapWaitMs (10 ms, doubling up to a second).
+# definition of a field the headline `patient` holds to the hang bound or to the wait linger states
+# (`App.Patient`), or a value taken from such a field; a sample window, after which what has not
+# answered shows as `?`, a provisional view the next one replaces, never a verdict: a listing's,
+# listingMs (2 s), an attached title's, titleSampleMs (1 s), and a remote listing's,
+# remoteQueryTimeoutMs (3 s); or a cadence, which says only how often linger looks and decides
+# nothing: serve's sampler's next listing, sampleMs (1 s), a daemon's next try at a connection it
+# could not accept, acceptRetryMs (1 s), its look whether a checkpoint's save ended, saveCheckMs
+# (50 ms), and its look for the end of a program whose terminal closed, reapWaitMs (10 ms, doubling
+# up to a second).
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
 dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
-  | grep -o 'Os[.]hangMs ≤ [A-Z][.][[:alnum:]]*' | sed 's/^.*[.]//' | sort -u)"
-[ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound"
+  | grep -oE 'Os[.]hangMs ≤ [A-Z][.][[:alnum:]]*|[A-Z][.][[:alnum:]]*Ms = ' \
+  | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
+[ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs'
 dl_cadences='sampleMs acceptRetryMs saveCheckMs reapWaitMs'
 dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \

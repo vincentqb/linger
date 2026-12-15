@@ -532,6 +532,34 @@ no verdict rests on a wait shorter than the hang bound rejects it. -/
 def Client.looksBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with heldNameMs := 1000 }
 
+/-- A wrong client: `K`, but `ls --summary` waits an hour for the daemons it asks, so that a
+summary that asks a hung daemon prints an hour later. The headline that each wait is the one linger
+states rejects it. -/
+@[expose]
+def Client.summarizesForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with summaryMs := 3600000 }
+
+/-- A wrong client: `K`, but `start` waits an hour for its daemon's report, so that a start whose
+daemon hung says so an hour later. The headline that each wait is the one linger states rejects
+it. -/
+@[expose]
+def Client.startsForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with startWaitMs := 3600000 }
+
+/-- A wrong client: `K`, but a command waits up to an hour for the socket of a daemon it spawned,
+while that daemon lives, so that a command whose daemon hung before it listened says so an hour
+later. The headline that each wait is the one linger states rejects it. -/
+@[expose]
+def Client.listensForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with socketWaitCapMs := 3600000 }
+
+/-- A wrong client: `K`, but a command that hands its daemon over waits an hour for the daemon's
+answer, so that a command whose daemon hung in the upgrade says so an hour later. The headline that
+each wait is the one linger states rejects it. -/
+@[expose]
+def Client.upgradesForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with upgradeWaitMs := 3600000 }
+
 end Linger.App
 
 namespace Linger.App.Serve

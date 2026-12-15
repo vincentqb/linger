@@ -95,9 +95,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
 - `Linger/App/`: the command line and the Lean API: the `Entry` route, and the typed requests
   `CoreCode/Api.lean` parses and plans, with the command table, a record's fields, each answer's
   code and the build, one bundle, `Linger.App.cli`, of the spec's `Cli` (`CoreCode/Cli.lean`);
-  what the commands decide as a daemon answers them and how long they wait for one
-  (`CoreCode/Patience.lean`), one bundle, `Linger.App.client`, of the spec's `Client.Policy`
-  (`CoreCode/Client.lean`); `WorldCode/Api.lean`, the Lean API, performs
+  what the commands decide as a daemon answers them and how long they wait for one, the waits the
+  spec states (`CoreSpec/Patience.lean`), one bundle, `Linger.App.client`, of the spec's
+  `Client.Policy` (`CoreCode/Client.lean`); `WorldCode/Api.lean`, the Lean API, performs
   the requests and writes to no standard stream, a remote session's through its host's `serve`
   (`WorldCode/Remote.lean`), as that host's client, one bundle, `Linger.App.Serve.remote`, of the
   spec's `Serve.RemoteClient` (`CoreCode/RemoteClient.lean`), and `WorldCode.lean`, the command

@@ -978,6 +978,12 @@ verdict rests on a wait shorter than the hang bound rejects it. -/
 @[expose]
 def locksBriefly (N : Directory) : Directory := { N with lockWaitMs := 1000 }
 
+/-- A wrong directory: `N`, but a rename waits an hour for the names lock another rename holds
+before it refuses, so that a rename behind a hung one says so an hour later. The headline that
+each wait is the one linger states rejects it. -/
+@[expose]
+def locksForAnHour (N : Directory) : Directory := { N with lockWaitMs := 3600000 }
+
 /-- A wrong directory: `N`, but a process takes a lock a daemon holds for one an offline reader
 holds, and so waits for it until its deadline, as a wait that cannot tell a holder that lets the
 lock go from one that holds it for its life does. The headline that no wait waits for a daemon
@@ -1233,6 +1239,30 @@ headline that no verdict rests on a wait shorter than the hang bound rejects it.
 @[expose]
 def stopsBriefly (P : Process) : Process :=
   { P with ending := P.ending.map fun send => { send with wait := 1000 } }
+
+/-- A wrong process: a starting daemon waits an hour for its name's locks before it gives up its
+start, so that a start whose locks a hung process holds says so an hour later. The headline that
+each wait is the one linger states rejects it. -/
+@[expose]
+def claimsForAnHour (P : Process) : Process := { P with claimWaitMs := 3600000 }
+
+/-- A wrong process: a daemon waits an hour for each probe of the binary an upgrade names, so that
+an upgrade to a binary that hangs is refused an hour later. The headline that each wait is the one
+linger states rejects it. -/
+@[expose]
+def probesForAnHour (P : Process) : Process := { P with probeMs := 3600000 }
+
+/-- A wrong process: a command waits an hour in silence for a daemon's reply before it takes the
+daemon as hung, so that a command to a hung daemon says so an hour later. The headline that each
+wait is the one linger states rejects it. -/
+@[expose]
+def repliesForAnHour (P : Process) : Process := { P with replyMs := 3600000 }
+
+/-- A wrong process: a daemon waits an hour for each part of the environment a command hands it,
+so that a daemon whose command stopped as it handed it gives up an hour later. The headline that
+each wait is the one linger states rejects it. -/
+@[expose]
+def handedForAnHour (P : Process) : Process := { P with handedWaitMs := 3600000 }
 
 /-- A wrong process: its daemon listens on what `P`'s lists, and TCP port 8080 besides
 (`Session.listensTcp`). The headline that linger listens on no IP port rejects it. -/

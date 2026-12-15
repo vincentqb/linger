@@ -3810,6 +3810,12 @@ end Linger.Session.Names.Rename
 
 namespace Linger.Session.Names
 
+/-- How long a rename waits for the names lock another rename holds before it refuses: the hang
+bound, past which it takes the holder as hung. `patient` holds a names directory's `lockWaitMs`
+to it. -/
+@[expose]
+def lockWaitMs : Nat := Os.hangMs
+
 /-- **What a names directory is made of**: which ID a name leads to and which name an ID shows as,
 what a start's claim of a name and a rename leave of the table, what a rename does, how each
 operation places a name on disk, the file a name's entry is in and the name a file holds, whether a
@@ -4027,6 +4033,29 @@ end of a program that alone held its terminal makes it, and a round in which the
 the daemon took over polled readable. -/
 @[expose]
 def asksOf (t : Told) : Bool := !t.piped || t.carried || t.closed || t.taken
+
+/-- How long a starting daemon waits for its name's locks, which an offline reader holds only
+while it loads and prints a checkpoint: the hang bound, past which it takes the holder as hung and
+gives up its start. `patient` holds a process's `claimWaitMs` to it. -/
+@[expose]
+def claimWaitMs : Nat := Os.hangMs
+
+/-- How long a daemon waits for each probe of the binary an upgrade names to answer, and then for
+one it killed to end: the hang bound. `patient` holds a process's `probeMs` to it. -/
+@[expose]
+def probeMs : Nat := Os.hangMs
+
+/-- How long a command waits in silence for a daemon's reply, its `info` answer or a request's,
+before it takes the daemon as hung: the hang bound. A daemon that renders a long history on a
+loaded host is silent while it works. `patient` holds a process's `replyMs` to it. -/
+@[expose]
+def replyMs : Nat := Os.hangMs
+
+/-- How long a daemon waits for each part of the environment the command that begins it hands it:
+the hang bound, past which it takes the command as stopped, as one SIGSTOP stopped is, and starts
+nothing. `patient` holds a process's `handedWaitMs` to it. -/
+@[expose]
+def handedWaitMs : Nat := Os.hangMs
 
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of

@@ -5,7 +5,7 @@ public import Terminal.CoreCode.Vt
 import Linger.App.CoreCode.Capture
 import Linger.App.CoreCode.Handover
 import Linger.App.CoreCode.Kill
-import Linger.App.CoreCode.Patience
+import Linger.App.CoreSpec.Patience
 import Linger.App.CoreCode.Recovery
 import Linger.App.CoreCode.Send
 import Linger.App.CoreCode.Wait

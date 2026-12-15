@@ -8,8 +8,9 @@ public section
 
 One pane of a tmux-resurrect save, as an import reads it, what an import writes of a pane: the
 fields that record it, the terminal input its capture becomes, at most `captureLimit` of its
-bytes, and the notice of its saved command, and linger's import of a save, one bundle
-(`Importer`) of what it lists, writes and leaves of a save's panes. -/
+bytes, and the notice of its saved command, how long an import waits for the daemons it asks and
+for each command it runs, and linger's import of a save, one bundle (`Importer`) of what it lists,
+writes and leaves of a save's panes. -/
 
 namespace Linger.Import.Resurrect
 
@@ -83,6 +84,19 @@ def paneLabels (pane : Pane) (contents : Option String) : List (String × String
     ("tmux.command", pane.details.command), ("tmux.saved-command", pane.details.savedCommand),
     ("tmux.window-title", pane.details.windowTitle),
     ("tmux.capture", if contents.isSome then "saved" else "none")]
+
+/-- How long `ls --resurrect` waits for each live session's daemon to say where its program runs,
+all of them at once: the hang bound, past which it takes a silent daemon as hung and refuses the
+export, which would otherwise give that session's start directory. `patient` holds an import's
+`exportMs` to it. -/
+@[expose]
+def exportMs : Nat := Os.hangMs
+
+/-- How long each command the import runs may take, the query of a running tmux server and each
+read of a pane's capture archive: the hang bound, past which the import retires the command and
+says that it timed out. `patient` holds an import's `commandMs` to it. -/
+@[expose]
+def commandMs : Nat := Os.hangMs
 
 end Linger.Import.Resurrect
 

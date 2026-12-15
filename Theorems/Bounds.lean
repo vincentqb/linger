@@ -600,4 +600,92 @@ theorem patient_rejects_unheld :
   exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
     [[("name", "a"), ("state", "live")]]) (by decide)
 
+theorem patient_rejects_hour_claim :
+    ¬App.Patient (Process.claimsForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a starting daemon that waits an hour for its name's locks
+  obtain ⟨hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_probe :
+    ¬App.Patient (Process.probesForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a daemon that waits an hour for each probe of an upgrade's binary
+  obtain ⟨-, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_handed :
+    ¬App.Patient (Process.handedForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a daemon that waits an hour for each part of its environment
+  obtain ⟨-, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_reply :
+    ¬App.Patient (Process.repliesForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a command that waits an hour in silence for a daemon's reply
+  obtain ⟨-, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_lock :
+    ¬App.Patient Session.process (Names.Directory.locksForAnHour Session.names) App.client
+        Import.impl Display.listing := by
+  intro h
+  -- a rename that waits an hour for the names lock
+  obtain ⟨-, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_summary :
+    ¬App.Patient Session.process Session.names (App.Client.summarizesForAnHour App.client)
+        Import.impl Display.listing := by
+  intro h
+  -- a summary that waits an hour for the daemons it asks
+  obtain ⟨-, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_start :
+    ¬App.Patient Session.process Session.names (App.Client.startsForAnHour App.client) Import.impl
+        Display.listing := by
+  intro h
+  -- a start that waits an hour for its daemon's report
+  obtain ⟨-, -, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_socket :
+    ¬App.Patient Session.process Session.names (App.Client.listensForAnHour App.client) Import.impl
+        Display.listing := by
+  intro h
+  -- a command that waits up to an hour for a spawned daemon's socket
+  obtain ⟨-, -, -, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_upgrade :
+    ¬App.Patient Session.process Session.names (App.Client.upgradesForAnHour App.client)
+        Import.impl Display.listing := by
+  intro h
+  -- a command that waits an hour for the answer of the daemon it hands over
+  obtain ⟨-, -, -, -, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_export :
+    ¬App.Patient Session.process Session.names App.client
+        (Import.Importer.exportsForAnHour Import.impl) Display.listing := by
+  intro h
+  -- an export that waits an hour for a live daemon
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
+theorem patient_rejects_hour_command :
+    ¬App.Patient Session.process Session.names App.client
+        (Import.Importer.commandsForAnHour Import.impl) Display.listing := by
+  intro h
+  -- an import that lets a command run an hour
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
 end Linger

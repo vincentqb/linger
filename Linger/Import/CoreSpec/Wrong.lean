@@ -89,6 +89,18 @@ headline that no verdict rests on a wait shorter than the hang bound rejects it.
 @[expose]
 def Importer.commandsBriefly (I : Importer V) : Importer V := { I with commandMs := 1000 }
 
+/-- A wrong import: one whose export waits an hour for a live session's daemon, so that an export
+that asks a hung daemon refuses an hour later. The headline that each wait is the one linger states
+rejects it. -/
+@[expose]
+def Importer.exportsForAnHour (I : Importer V) : Importer V := { I with exportMs := 3600000 }
+
+/-- A wrong import: one that lets a command it runs take an hour before it says the command timed
+out, so that an import whose tmux query hangs says so an hour later. The headline that each wait is
+the one linger states rejects it. -/
+@[expose]
+def Importer.commandsForAnHour (I : Importer V) : Importer V := { I with commandMs := 3600000 }
+
 /-- A wrong import: one that gives every pane the checkpoint of `screen`, in no directory and with
 no field. -/
 @[expose]

@@ -137,11 +137,6 @@ def Rename.plan (valid oldHeld older newHeld : Bool) : Rename.Plan :=
     if !oldHeld then .refuse .missing
     else if newHeld then .refuse .taken else if older then .refuse .older else .move
 
-/-- How long a rename waits for the names lock another rename holds before it refuses: the hang
-bound, past which it takes the holder as hung. -/
-@[expose]
-def lockWaitMs : Nat := Os.hangMs
-
 end Linger.Session.Names
 
 namespace Linger.Session

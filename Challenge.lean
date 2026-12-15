@@ -4496,6 +4496,72 @@ theorem patient_rejects_unheld :
         (Display.Listings.unheld Display.listing) := by
   sorry
 
+@[kills patient]
+theorem patient_rejects_hour_claim :
+    ¬App.Patient (Process.claimsForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_probe :
+    ¬App.Patient (Process.probesForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_handed :
+    ¬App.Patient (Process.handedForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_reply :
+    ¬App.Patient (Process.repliesForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_lock :
+    ¬App.Patient Session.process (Names.Directory.locksForAnHour Session.names) App.client
+        Import.impl Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_summary :
+    ¬App.Patient Session.process Session.names (App.Client.summarizesForAnHour App.client)
+        Import.impl Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_start :
+    ¬App.Patient Session.process Session.names (App.Client.startsForAnHour App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_socket :
+    ¬App.Patient Session.process Session.names (App.Client.listensForAnHour App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_upgrade :
+    ¬App.Patient Session.process Session.names (App.Client.upgradesForAnHour App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_export :
+    ¬App.Patient Session.process Session.names App.client
+        (Import.Importer.exportsForAnHour Import.impl) Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_command :
+    ¬App.Patient Session.process Session.names App.client
+        (Import.Importer.commandsForAnHour Import.impl) Display.listing := by
+  sorry
+
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
     App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
