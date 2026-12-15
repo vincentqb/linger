@@ -396,25 +396,9 @@ def frameLines (state : State) (snapshot : Snapshot)
 /-- A character as a frame shows it: itself when a terminal prints it, `?` otherwise. -/
 private def frameChar (raw : Char) : Char := if Input.printable raw then raw else '?'
 
-/-- A style as the pen it selects, applying its SGR parameters to the default pen as a terminal
-does: a reset, bold, faint, underline, reverse and the eight foreground colours, the default
-foreground, and nothing for any other parameter, which the picker does not use. -/
-private def styleAttr (pen : Terminal.Vt.Pen) (n : Nat) : Terminal.Vt.Pen :=
-  if n == 0 then {}
-  else
-    if n == 1 then { pen with bold := true }
-    else
-      if n == 2 then { pen with dim := true }
-      else
-        if n == 4 then { pen with underline := true }
-        else
-          if n == 7 then { pen with reverse := true }
-          else
-            if 30 ≤ n && n ≤ 37 then { pen with fg := .idx (UInt8.ofNat (n - 30)) }
-            else if n == 39 then { pen with fg := .default } else pen
-
-/-- The pen a style puts in effect after a reset. -/
-private def stylePen (style : List (List Nat)) : Terminal.Vt.Pen := style.flatten.foldl styleAttr {}
+/-- The pen a style puts in effect after a reset: its SGR parameters, in order, as the spec's
+`penOf` applies them, as a terminal does. -/
+private def stylePen (style : List (List Nat)) : Terminal.Vt.Pen := penOf style.flatten
 
 /-- The cells of a frame line's characters, each in its pen, that fit `width` columns after
 `used` of them are taken, added to `cells`, which holds the cells so far, last first. Each

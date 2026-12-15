@@ -5018,6 +5018,24 @@ theorem chooser_shows_rejects_fixed_cursor :
         Display.status Display.listing := by
   sorry
 
+@[kills chooser_shows]
+theorem chooser_shows_rejects_always_colors :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
+        Display.status Display.listing := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_never_colors :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
+        Display.status Display.listing := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_unreversed :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
+        Display.status Display.listing := by
+  sorry
+
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by

@@ -95,6 +95,15 @@ def ctrlDCancels (keyOf : Input.Key → Option Key) : Input.Key → Option Key
   | .control 4 => some .cancel
   | key => keyOf key
 
+/-- Bytes with each reset to reverse video, `ESC [ 0 ; 7 m`, written as the reset alone,
+`ESC [ 0 m`. -/
+@[expose]
+def unreverse : List UInt8 → List UInt8
+  | 0x1B :: 0x5B :: 0x30 :: 0x3B :: 0x37 :: 0x6D :: rest =>
+    0x1B :: 0x5B :: 0x30 :: 0x6D :: unreverse rest
+  | byte :: rest => byte :: unreverse rest
+  | [] => []
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -426,6 +435,41 @@ def fixedCursor (Sel : Machine) : Machine :=
   { Sel with
     frame := fun s => Sel.frame { s with cursor := 0 }
     frameRows := fun s => Sel.frameRows { s with cursor := 0 } }
+
+/-- A wrong chooser: `Sel`, but each frame and its rows are painted in color whatever the caller
+says, as though NO_COLOR never turned it off. The headline that each frame shows what the chooser's
+state says is shown to reject it. -/
+@[expose]
+def alwaysColors (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded _ savedTmux remoteAge cols rows =>
+      Sel.frame s snapshot statusOf loaded true savedTmux remoteAge cols rows
+    frameRows := fun s snapshot statusOf loaded _ savedTmux remoteAge cols rows =>
+      Sel.frameRows s snapshot statusOf loaded true savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but no frame and none of its rows is painted in color, whatever the
+caller says. The headline that each frame shows what the chooser's state says is shown to reject
+it. -/
+@[expose]
+def neverColors (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded _ savedTmux remoteAge cols rows =>
+      Sel.frame s snapshot statusOf loaded false savedTmux remoteAge cols rows
+    frameRows := fun s snapshot statusOf loaded _ savedTmux remoteAge cols rows =>
+      Sel.frameRows s snapshot statusOf loaded false savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each frame and its rows write a reset where they reset to reverse
+video (`Picker.unreverse`), so that the row under the cursor shows as the others do. The headline
+that each frame shows what the chooser's state says is shown to reject it. -/
+@[expose]
+def unreversed (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded withColor savedTmux remoteAge cols rows =>
+      Picker.unreverse
+        (Sel.frame s snapshot statusOf loaded withColor savedTmux remoteAge cols rows)
+    frameRows := fun s snapshot statusOf loaded withColor savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows).map
+        Picker.unreverse }
 
 end Machine
 

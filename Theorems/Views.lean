@@ -1176,6 +1176,76 @@ theorem chooser_shows_rejects_fixed_cursor :
   revert same
   decide +kernel
 
+theorem chooser_shows_rejects_always_colors :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
+        Display.status Display.listing := by
+  -- with `a` listed and color off, on a terminal eight columns wide and three rows tall, its row
+  -- would show its state's glyph in yellow, as linger's frame does in color, where linger's frame
+  -- shows it in the terminal's default color
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
+  have wrong :=
+    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true false false none
+      (Vt.Vt.init 8 3)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      1 (by decide +kernel)
+  have colored :=
+    Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false } {} (fun _ => default)
+      true true false none (Vt.Vt.init 8 3)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      1 (by decide +kernel)
+  have same := wrong.symm.trans colored
+  revert same
+  decide +kernel
+
+theorem chooser_shows_rejects_never_colors :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
+        Display.status Display.listing := by
+  -- with `a` listed and color on, on a terminal eight columns wide and three rows tall, its row
+  -- would show its state's glyph in the terminal's default color, as linger's frame does with
+  -- color off, where linger's frame shows it in yellow
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
+  have wrong :=
+    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true true false none
+      (Vt.Vt.init 8 3)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      1 (by decide +kernel)
+  have plain :=
+    Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false } {} (fun _ => default)
+      true false false none (Vt.Vt.init 8 3)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      1 (by decide +kernel)
+  have same := wrong.symm.trans plain
+  revert same
+  decide +kernel
+
+theorem chooser_shows_rejects_unreversed :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
+        Display.status Display.listing := by
+  -- with `a` listed under the cursor, on a terminal eight columns wide and three rows tall, its
+  -- row would show in the terminal's default pen, where linger's frame shows it in reverse video
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 3
+  have shown :=
+    h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true false false none
+      (Vt.Vt.init 8 3)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      1 (by decide +kernel)
+  revert shown
+  decide +kernel
+
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
   rw [show members.toArray = (⟨members⟩ : Array (String × ExactJSON.Value)) from rfl,

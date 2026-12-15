@@ -343,35 +343,64 @@ def itemText (L : Linger.Display.Listings) (row : Snapshot → String → List (
   | .existing target => L.rowText none layout (row snapshot target)
   | .create target => s!"+ Create {target}".toList
 
-/-- **The text of each line of a frame** on a terminal `rowCount` rows tall, at least one, given
-statuses, listings, the fields of a listed target's row in a snapshot and how wide a character is,
-of a state, the snapshot shown, each target's status, whether a listing has loaded, whether the
-frame shows a saved tmux session, and the age of the remote rows, if any. From seven rows: the
-header, which says `linger` and the visit's labels (`tmux save`, or `read-only` when the visit
-offers no creation) and, once a listing has loaded, how many rows it holds, their attention
-summary (`headerParts`) and how old the remote rows are (`ageParts`), joined with ` · `; then a
-saved session's source and when it was saved, as many as the rows allow; and a blank line. From
-two rows: the query line, `›` and the query with how many listed targets it finds (`matching`),
-or, while it is empty, what one may type to find; and from six rows a blank line. Then, before the
-first listing loads, that it is loading; with no row to choose (`rows`), that none matches; and
-otherwise a window of the rows that ends at the cursor's, the cursor's marked `▸`, each row's text
-(`itemText`) in the snapshot's layout, or in one its rows take (`Display.Listing.Layout.of`), with
-a last line that counts the matching rows the window leaves out and names their groups
-(`Display.Listings.hidden`) when it cannot show them all. From three rows: the keys, with what
-Enter does to the row under the cursor, after a blank line from six rows. At most one line for
-each row of the terminal. -/
+/-- A text's characters, each in the style the SGR parameters `params` select. -/
+@[expose]
+def inStyle (params : List Nat) (text : List Char) : List (Char × List Nat) :=
+  text.map fun c => (c, params)
+
+/-- A row's characters in the styles of its first characters, in order, as `Display.Listing.paint`
+paints a listing's row: each character in the style its place gives, if any, and the rest in none.
+-/
+@[expose]
+def withStyles : List (Option (List Nat)) → List Char → List (Char × List Nat)
+  | _, [] => []
+  | style :: styles, c :: cs => (c, style.getD []) :: withStyles styles cs
+  | [], c :: cs => (c, []) :: withStyles [] cs
+
+/-- The styles of a row's first characters, given statuses and the fields of a listed target's row
+in a snapshot: a listed target's badges in their styles, as `ls` prints them
+(`Display.Listing.badges`), and none for the creation row. -/
+@[expose]
+def itemStyles (S : Linger.Display.Statuses) (row : Snapshot → String → List (String × String))
+    (snapshot : Snapshot) : Item → List (Option (List Nat))
+  | .existing target =>
+    Linger.Display.Listing.badges S.ofAttentionName S.ofName (row snapshot target)
+  | .create _ => []
+
+/-- **Each line of a frame**, each character with the SGR parameters of its style, on a terminal
+`rowCount` rows tall, at least one, given statuses, listings, the fields of a listed target's row
+in a snapshot and how wide a character is, of a state, the snapshot shown, each target's status,
+whether a listing has loaded, whether the frame colors, whether it shows a saved tmux session, and
+the age of the remote rows, if any. From seven rows: the header, which says `linger` and the
+visit's labels (`tmux save`, or `read-only` when the visit offers no creation) and, once a listing
+has loaded, how many rows it holds, their attention summary (`headerParts`) and how old the remote
+rows are (`ageParts`), joined with ` · `; then a saved session's source and when it was saved, as
+many as the rows allow; and a blank line. From two rows: the query line, `›` and the query with how
+many listed targets it finds (`matching`), or, while it is empty, what one may type to find; and
+from six rows a blank line. Then, before the first listing loads, that it is loading; with no row
+to choose (`rows`), that none matches; and otherwise a window of the rows that ends at the
+cursor's, the cursor's marked `▸`, each row's text (`itemText`) in the snapshot's layout, or in one
+its rows take (`Display.Listing.Layout.of`), with a last line that counts the matching rows the
+window leaves out and names their groups (`Display.Listings.hidden`) when it cannot show them all.
+From three rows: the keys, with what Enter does to the row under the cursor, after a blank line
+from six rows. At most one line for each row of the terminal. A saved session's lines, the query's
+count, what one may type, the loading and the no-match lines, the window's last line and the keys
+are faint (SGR 2), and the row under the cursor is in reverse video (SGR 7), whether the frame
+colors or not; and when it colors, each row's first characters are in the styles of its badges
+(`itemStyles`). -/
 @[expose]
 def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
     (row : Snapshot → String → List (String × String)) (charWidth : Char → Nat) (state : State)
     (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
-    (loaded savedTmux : Bool) (remoteAge : Option Nat) (rowCount : Nat) : List (List Char) :=
+    (loaded withColor savedTmux : Bool) (remoteAge : Option Nat) (rowCount : Nat) :
+    List (List (Char × List Nat)) :=
   let height := max 1 rowCount
   let layout :=
     snapshot.layout.getD
       (Linger.Display.Listing.Layout.of charWidth L.cells (snapshot.candidates.map (row snapshot))
         true)
   let labels := if savedTmux then ["tmux save"] else if state.allowCreate then [] else ["read-only"]
-  let title : List (List Char) :=
+  let title : List (List (Char × List Nat)) :=
     if height ≥ 7 then
       let header :=
         "  " ++
@@ -390,35 +419,42 @@ def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
                   | _ => none).take
             (height - 7)
         else []
-      [header.toList] ++ metadata.map String.toList ++ [[]]
+      [inStyle [] header.toList] ++ metadata.map (fun text => inStyle [2] text.toList) ++ [[]]
     else []
-  let query : List (List Char) :=
+  let query : List (List (Char × List Nat)) :=
     if height > 1 then
       let placeholder :=
         if savedTmux then "Find a saved pane"
         else if state.allowCreate then "Find or create a session" else "Find a session"
       let line :=
-        if state.query.isEmpty then "  › ".toList ++ placeholder.toList
-        else "  › ".toList ++ state.query.toList ++ s!" {(matching state).length}".toList
+        if state.query.isEmpty then inStyle [] "  › ".toList ++ inStyle [2] placeholder.toList
+        else
+          inStyle [] ("  › ".toList ++ state.query.toList) ++
+            inStyle [2] s!" {(matching state).length}".toList
       [line] ++ if height ≥ 6 then [[]] else []
     else []
   let footerRows := if height ≥ 6 then 2 else if height > 2 then 1 else 0
   let slots := max 1 (height - (title.length + query.length) - footerRows)
-  let body : List (List Char) :=
-    if !loaded then [(if savedTmux then "  Loading saved panes…" else "  Loading sessions…").toList]
+  let body : List (List (Char × List Nat)) :=
+    if !loaded then
+      [inStyle [2] (if savedTmux then "  Loading saved panes…" else "  Loading sessions…").toList]
     else
       if (rows state).isEmpty then
-        [(if savedTmux then "  No matching saved panes"
-            else
-              if state.allowCreate then "  No valid target" else "  No matching sessions").toList]
+        [inStyle [2]
+            (if savedTmux then "  No matching saved panes"
+              else
+                if state.allowCreate then "  No valid target" else "  No matching sessions").toList]
       else
         let summarize := slots ≥ 2 && (rows state).length > slots
         let shown := if summarize then slots - 1 else slots
         let start := state.cursor + 1 - shown
         let window :=
           (((rows state).drop start).take shown).zipIdx start |>.map fun (item, index) =>
-            (if index == state.cursor then "  ▸ " else "    ").toList ++
-              itemText L row snapshot layout item
+            let chosen : List Nat := if index == state.cursor then [7] else []
+            inStyle chosen (if index == state.cursor then "  ▸ " else "    ").toList ++
+              (withStyles (if withColor then itemStyles S row snapshot item else [])
+                    (itemText L row snapshot layout item)).map
+                fun (c, params) => (c, chosen ++ params)
         let left :=
           ((rows state).take start ++ (rows state).drop (start + shown)).filterMap fun item =>
             match item with
@@ -429,8 +465,8 @@ def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
           s!"    … {count} more" ++
             if named.isEmpty then ""
             else ": " ++ String.intercalate " · " (named.map fun (key, n) => s!"{key} {n}")
-        window ++ if summarize && !left.isEmpty then [summary.toList] else []
-  let footer : List (List Char) :=
+        window ++ if summarize && !left.isEmpty then [inStyle [2] summary.toList] else []
+  let footer : List (List (Char × List Nat)) :=
     if height > 2 then
       let action :=
         if !loaded then "  Type to search"
@@ -441,8 +477,9 @@ def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
             else if state.allowCreate then "  ↵ attach" else "  ↵ view"
           | some (.create _) => "  ↵ create"
           | none => if state.allowCreate then "  Type a valid name" else "  Type to search"
-      (if height ≥ 6 then [[]] else []) ++
-        [s!"{action}  ·  ↑↓ move  ·  {if savedTmux then "" else "^L refresh  ·  "}esc / ^C quit".toList]
+      let keys :=
+        s!"{action}  ·  ↑↓ move  ·  {if savedTmux then "" else "^L refresh  ·  "}esc / ^C quit"
+      (if height ≥ 6 then [[]] else []) ++ [inStyle [2] keys.toList]
     else []
   (title ++ query ++ body ++ footer).take height
 
@@ -451,16 +488,35 @@ def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
 @[expose]
 def shownChar (c : Char) : Char := if Linger.Display.Printable c then c else '?'
 
-/-- **The cells a line's characters take** within `width` columns, after `used` of them, added to
-`cells`, the cells so far, last first: each character as a frame shows it (`shownChar`), as wide
-as `charWidth` says; a character of no width joins the cell before it when that cell is narrow and
-holds fewer than eight marks, and is dropped otherwise; a wide one takes a cell and the blank
-shadow cell after it; and the first character that does not fit ends the line. -/
+/-- The attribute an SGR parameter selects alone, if any: the one ECMA-48 numbers so
+(`Terminal.Vt.Ref.Sgr.params`), of every attribute but a palette color and a direct one, which
+take three parameters and five. -/
+@[expose]
+def attributeOf (n : Nat) : Option Terminal.Vt.Ref.Sgr :=
+  ([.reset, .bold, .faint, .italic, .underline, .inverse, .conceal, .doubleUnderline,
+          .notUnderlined, .reveal, .fg8 0, .fg8 1, .fg8 2, .fg8 3, .fg8 4, .fg8 5, .fg8 6, .fg8 7,
+          .bg8 0, .bg8 1, .bg8 2, .bg8 3, .bg8 4, .bg8 5, .bg8 6, .bg8 7, .fgDefault, .bgDefault] :
+        List Terminal.Vt.Ref.Sgr).find?
+    fun a => a.params == [n]
+
+/-- **The pen a style puts in effect** after a reset, of its SGR parameters in order: the attribute
+each selects (`attributeOf`) applied as a terminal applies it (`Terminal.Vt.Ref.Sgr.apply`), and a
+parameter that selects none ignored. -/
+@[expose]
+def penOf (params : List Nat) : Terminal.Vt.Pen :=
+  (params.filterMap attributeOf).foldl Terminal.Vt.Ref.Sgr.apply {}
+
+/-- **The cells a line's characters take**, each in the pen of its style (`penOf`), within `width`
+columns, after `used` of them, added to `cells`, the cells so far, last first: each character as a
+frame shows it (`shownChar`), as wide as `charWidth` says; a character of no width joins the cell
+before it when that cell is narrow and holds fewer than eight marks, and is dropped otherwise; a
+wide one takes a cell and the blank shadow cell after it, both in its pen; and the first character
+that does not fit ends the line. -/
 @[expose]
 def lineCells (charWidth : Char → Nat) (width : Nat) :
-    Nat → List Terminal.Vt.Cell → List Char → List Terminal.Vt.Cell
+    Nat → List Terminal.Vt.Cell → List (Char × List Nat) → List Terminal.Vt.Cell
   | _, cells, [] => cells
-  | used, cells, raw :: rest =>
+  | used, cells, (raw, params) :: rest =>
     if charWidth (shownChar raw) == 0 then
       match cells with
       | last :: before =>
@@ -474,16 +530,19 @@ def lineCells (charWidth : Char → Nat) (width : Nat) :
       else
         if charWidth (shownChar raw) == 2 then
           lineCells charWidth width (used + 2)
-            ({ base := ' ', marks := [], width := 0 } ::
-              { base := shownChar raw, width := 2 } :: cells)
+            ({ base := ' ', marks := [], width := 0, pen := penOf params } ::
+              { base := shownChar raw, width := 2, pen := penOf params } :: cells)
             rest
-        else lineCells charWidth width (used + 1) ({ base := shownChar raw } :: cells) rest
+        else
+          lineCells charWidth width (used + 1)
+            ({ base := shownChar raw, pen := penOf params } :: cells) rest
 
-/-- **The row a line shows** on a terminal `cols` wide, its pens aside: the cells of its
-characters within `cols - 1` columns (`lineCells`), so that the last column stays blank, then
-blank cells to the width. -/
+/-- **The row a line shows** on a terminal `cols` wide: the cells of its characters within
+`cols - 1` columns (`lineCells`), so that the last column stays blank, then blank cells in the
+default pen to the width. -/
 @[expose]
-def lineRow (charWidth : Char → Nat) (cols : Nat) (line : List Char) : Terminal.Vt.Row :=
+def lineRow (charWidth : Char → Nat) (cols : Nat) (line : List (Char × List Nat)) :
+    Terminal.Vt.Row :=
   let cells := (lineCells charWidth (cols - 1) 0 [] line).reverse
   (cells ++ List.replicate (cols - cells.length) ({} : Terminal.Vt.Cell)).toArray
 
@@ -597,12 +656,14 @@ def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
 /-- **Each frame shows what the chooser's state says**, given its parts (`Selector.Machine`), which
 paint a frame and give the fields of a listed target's row, the terminals it draws on (`ready`),
 how such a terminal takes bytes and shows a row and its size, statuses (`Display.Statuses`), whose
-summary a header gives, listings (`Display.Listings`), which give a row's text and cells and count
-the rows a window leaves out, and how wide a character is: at every state, written over a ready
-terminal, a frame leaves each of the terminal's rows showing, its pens aside, the row of that line
-of `lines` (`lineRow`), or a blank row past the last line: the header, the query and how many
-targets it finds, the rows around the cursor with the cursor's marked, what the window leaves out,
-and the keys. -/
+summary a header gives and whose words a row's badges take their styles from, listings
+(`Display.Listings`), which give a row's text and cells and count the rows a window leaves out, and
+how wide a character is: at every state, written over a ready terminal, a frame leaves each of the
+terminal's rows showing the row of that line of `lines` (`lineRow`), each cell in the pen of its
+style, or a blank row past the last line, the underline of the query's matches aside: the header,
+the query and how many targets it finds, the rows around the cursor with the cursor's marked and in
+reverse video, what the window leaves out, and the keys, the chrome faint and, when the frame
+colors, each row's badges in their styles. -/
 @[expose, reducible]
 def Shows {T : Type} (Sel : Machine) (ready : T → Prop) (feed : T → List UInt8 → T)
     (getRow : T → Nat → Terminal.Vt.Row) (colCount rowCount : T → Nat) (S : Linger.Display.Statuses)
@@ -616,9 +677,9 @@ def Shows {T : Type} (Sel : Machine) (ready : T → Prop) (feed : T → List UIn
                   (Sel.frame s snapshot statusOf loaded withColor savedTmux remoteAge (colCount v)
                     (rowCount v)))
                 y).map
-            (fun c => { c with pen := {} }) =
+            (fun c => { c with pen := { c.pen with underline := false } }) =
           lineRow charWidth (colCount v)
-            ((lines S L Sel.row charWidth s snapshot statusOf loaded savedTmux remoteAge
+            ((lines S L Sel.row charWidth s snapshot statusOf loaded withColor savedTmux remoteAge
                   (rowCount v)).getD
               y [])
 
