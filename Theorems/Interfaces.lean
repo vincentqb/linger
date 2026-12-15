@@ -4695,4 +4695,28 @@ theorem formats_round_trip_rejects_hoarding :
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
   fun h => formats_round_trip_rejects_hoarding_parts fun a k => (h a k).1
 
+theorem formats_round_trip_rejects_reads_idle_two :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.readsIdleTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => Session.FormatsFrozen.rejects_readsIdleTwo (h some (fun _ => rfl)).2
+
+theorem formats_round_trip_rejects_pads_saved :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.padsSaved Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => Session.FormatsFrozen.rejects_padsSaved (h some (fun _ => rfl)).2
+
+theorem formats_round_trip_rejects_asks_idle_two :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.asksIdleTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => Session.FormatsFrozen.rejects_asksIdleTwo (h some (fun _ => rfl)).2
+
 end Linger

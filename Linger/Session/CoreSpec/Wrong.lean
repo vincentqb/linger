@@ -808,6 +808,45 @@ def publishesWorking {V : Type} (S : Store V) : Store V :=
             running := false, progress := some .indeterminate }
         else seen }
 
+/-- A wrong store: `S`, but the end record of format 2 whose byte is 0, which said that no output
+was recent and none arrived unseen, publishes an ask, as a reader that took a quiet session for one
+waiting on its user would. The headline that every format reads as it meant then is shown to
+reject it. -/
+@[expose]
+def asksIdleTwo {V : Type} (S : Store V) : Store V :=
+  { S with
+    published := fun bytes =>
+      if bytes = [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0] then
+        some { progress := none, running := false, unseen := false, asks := true }
+      else S.published bytes }
+
+/-- A wrong store: `S`, but the end record of format 2 whose byte is 0 reads as a dismissed pane's,
+as a reader that took a quiet session's record for the one a kill leaves would. The headline that
+every format reads as it meant then is shown to reject it. -/
+@[expose]
+def readsIdleTwo {V : Type} (S : Store V) : Store V :=
+  { S with
+    readRecord := fun file =>
+      if file = some [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0] then some .dismissed else S.readRecord file }
+
+/-- A wrong store: `S`, but a saved session's end record has a byte more, a 0, which its own reader
+drops, as a format that added a byte without raising its version would, so that a linger of any
+other build reads the record as none and answers that the session's ending is unknown. The headline
+that every format reads as it meant then is shown to reject it. -/
+@[expose]
+def padsSaved {V : Type} (S : Store V) : Store V :=
+  { S with
+    writeRecord := fun record =>
+      match record with
+      | .saved signal => S.writeRecord (.saved signal) ++ [0]
+      | record => S.writeRecord record
+    readRecord := fun file =>
+      S.readRecord
+        (file.map fun b =>
+          if b.length = 8 ∧ b.take 6 = [0x4C, 0x4E, 0x47, 0x45, 1, 2] ∧ b.getLast? = some 0 then
+            b.dropLast
+          else b) }
+
 end Store
 
 end Linger.Session.Checkpoint
@@ -1161,6 +1200,13 @@ def newlined (N : Directory) : Directory :=
   { N with
     entryBytes := fun id => N.entryBytes id ++ [10]
     idOf := fun bytes => if bytes.getLast? = some 10 then N.idOf bytes.dropLast else none }
+
+/-- A wrong directory: `N`, but an entry's bytes hold an ID only when they are its UTF-8 exactly,
+so that an entry a person wrote with `echo`, which ends the ID with a newline, leads nowhere. The
+headline that the names directory reads as every linger wrote it is shown to reject it. -/
+@[expose]
+def untrimmed (N : Directory) : Directory :=
+  { N with idOf := fun bytes => (N.idOf bytes).filter fun id => id.toUTF8.data.toList == bytes }
 
 end Directory
 

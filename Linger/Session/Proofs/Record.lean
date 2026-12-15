@@ -1,5 +1,6 @@
 module
 
+public import Linger.Session.CoreSpec
 import all Linger.Session.CoreCode.Record
 import all Linger.Session.CoreCode.Wire
 import Linger.Session.WorldSpec

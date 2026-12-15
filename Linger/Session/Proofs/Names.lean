@@ -179,7 +179,7 @@ theorem validKey_of {id : String} (h : Fresh id ∨ Linger.Target.Name.Valid id)
   unfold validKey
   rcases h with fresh | valid
   · simp [isFresh_of_fresh fresh]
-  · simp [(Linger.Target.Name.check_isSome_iff id).mpr valid]
+  · simp [valid]
 
 /-- A text's UTF-8 reads back as the text. -/
 theorem fromUTF8?_toUTF8 (text : String) : String.fromUTF8? text.toUTF8 = some text := by
@@ -646,5 +646,10 @@ end in none, as none. -/
 theorem newlined_misreads
     (h : ∀ r ∈ references, readOf (Directory.newlined names) r.files = r.table) : False :=
   absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
+
+/-- **A directory that reads an entry's bytes untrimmed** reads none in the entry `echo p1` writes,
+`p1` and a newline, where `idOf` reads `p1`. -/
+theorem untrimmed_misreads (h : ∀ bytes, (Directory.untrimmed names).idOf bytes = idOf bytes) :
+    False := absurd (h [0x70, 0x31, 0x0A]) (by decide +kernel)
 
 end Linger.Session.Names

@@ -260,6 +260,20 @@ theorem writes_published (record : Record) :
   | saved signal => exact Record.published_saved signal
   | dismissed => simp only [Record.published, Record.decode_encode, Record.seenOf]
 
+/-- **linger's store reads every file at a name's end record as `Record.answer` answers it.** -/
+theorem reads_answered (file : Option (List UInt8)) :
+    store.readRecord file = Record.answer file := by rw [store_readRecord]
+
+/-- **linger's store publishes, of any bytes, what the record `Record.decode` reads in them says
+its daemon saw**, and nothing of bytes that hold none. -/
+theorem publishes_decoded (bytes : List UInt8) :
+    store.published bytes = (Record.decode bytes).bind Record.seenOf := by
+  rw [store_published]
+  unfold Record.published
+  cases Record.decode bytes with
+  | none => rfl
+  | some record => cases record <;> rfl
+
 /-! ## The wrong parts the frozen references reject -/
 
 /-- The handoff reference at `i` is one. -/
@@ -346,16 +360,41 @@ theorem rejects_publishesWorking :
         (Checkpoint.Store.publishesWorking store) :=
   fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 4 (by decide))).2 (by decide +kernel)
 
+/-- **A store that reads format 2's quiet record as a dismissed pane's** answers it so, where
+`Record.answer`, which reads no record of format 2, answers that the ending is unknown. -/
+theorem rejects_readsIdleTwo :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.readsIdleTwo store))
+        (Checkpoint.Store.readsIdleTwo store) :=
+  fun h =>
+  absurd (h.2.2.2.2.2.2.2.2.2.2.1 (some [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0])) (by decide +kernel)
+
+/-- **A store that pads a saved session's record by a byte** answers the padded bytes as the
+saved session's, where `Record.answer`, which reads no record in them, answers that the ending is
+unknown. -/
+theorem rejects_padsSaved :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.padsSaved store))
+        (Checkpoint.Store.padsSaved store) :=
+  fun h =>
+  absurd (h.2.2.2.2.2.2.2.2.2.2.1 (some [0x4C, 0x4E, 0x47, 0x45, 1, 2, 15, 0])) (by decide +kernel)
+
+/-- **A store that publishes an ask of format 2's quiet record** publishes one where the record
+`Record.decode` reads in its bytes, none, publishes nothing. -/
+theorem rejects_asksIdleTwo :
+    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.asksIdleTwo store))
+        (Checkpoint.Store.asksIdleTwo store) :=
+  fun h => absurd (h.2.2.2.2.2.2.2.2.2.2.2 [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0]) (by decide +kernel)
+
 end Linger.Session.FormatsFrozen
 
 namespace Linger.Session
 
 /-- **linger reads every format an older linger wrote**, as `formats_round_trip` states: its
-frames, handoffs, checkpoints and end records. -/
+frames, handoffs, checkpoints and end records, and every end record's file and bytes as the spec
+reads them. -/
 theorem formats_frozen : FormatsFrozen wire (impl.loaded store) store :=
   ⟨FormatsFrozen.frames, FormatsFrozen.handoffs_covered, FormatsFrozen.handoffs_load,
     FormatsFrozen.checkpoints_covered, FormatsFrozen.checkpoints_load, FormatsFrozen.saves_headed,
     FormatsFrozen.records_covered, FormatsFrozen.records_read, FormatsFrozen.writes_headed,
-    FormatsFrozen.writes_published⟩
+    FormatsFrozen.writes_published, FormatsFrozen.reads_answered, FormatsFrozen.publishes_decoded⟩
 
 end Linger.Session

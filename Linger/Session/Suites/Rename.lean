@@ -16,7 +16,8 @@ with its program, terminal, clients and status as they were and every file where
 refusals change nothing; a rename and a start of one name at once leave one session with it; a
 session the old layout keyed by its name lists, is captured, attaches and is killed as before,
 and one whose daemon an older linger started is not renamed; `LINGER_SESSION` holds the ID,
-which the rename keeps, and a `wait` begun before a rename answers. -/
+which the rename keeps, and a `wait` begun before a rename answers; and an entry a person wrote
+with a newline after its ID leads to its session. -/
 
 namespace Linger.Session.Suites.Rename
 
@@ -258,6 +259,24 @@ private def layoutChecks (e : Env) : IO Unit := do
   expect (looked && wRc == 0 && waited == some 7)
       s!"a wait begun before a rename answers with the program's status ({waited})"
 
+/-- An entry a person wrote, a session's ID and the newline `echo` ends it with, leads to the
+session, which lists under the entry's name and no longer under its ID (`Names.idOf`). The check
+runs after the others, which made the names directory. -/
+private def handChecks (e : Env) : IO Unit := do
+  try
+    let (startRc, _, _) ← e.cli #["start", "hand-id", "/bin/cat"]
+    let pid ← e.info "hand-id" "pid"
+    IO.FS.writeFile s!"{e.dir}/names/hand" "hand-id\n"
+    let names ← listed e
+    let reached ← e.info "hand" "pid"
+    expect
+        (startRc == 0 && pid.isSome && reached == pid && names.contains "hand" &&
+          !names.contains "hand-id")
+        s!"an entry a person wrote with a newline after its ID leads to its session, which lists \
+          under the entry's name ({names} {reached} {pid})"
+  finally
+    e.killAll #["hand", "hand-id"]
+
 /-- A name is clean text, spaces and Unicode included: a session renamed to one is listed under
 it and reached by it, as one argument, by every command, here an attach and a kill; and a session
 started under one is too, its files keyed by a fresh ID. -/
@@ -355,6 +374,7 @@ def run : IO UInt32 :=
       refusalChecks e
       raceChecks e
       layoutChecks e
+      handChecks e
       textNameChecks e
       stoppedChecks e
     finally

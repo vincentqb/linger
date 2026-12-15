@@ -1122,13 +1122,15 @@ def StartsOnce {V : Type} (K : Client.Policy V) : Prop :=
 /-- **The names directory reads as every linger that kept one wrote it**, of a names directory
 `N`: every name a session may have, a name a person gave or a key, reads back from the file its
 entry is in (`entryFile`, `entryName`); every ID a session may have, a fresh one or a key, reads
-back from the bytes its entry holds (`entryBytes`, `idOf`); and each names directory an older
-linger left reads, as `Session.Names.readOf` reads its files, as the table its sessions had
-(`Session.Names.references`). -/
+back from the bytes its entry holds (`entryBytes`, `idOf`); any bytes hold the ID
+`Session.Names.idOf` reads in them, so that an entry a person wrote with a newline after its ID
+leads to it; and each names directory an older linger left reads, as `Session.Names.readOf` reads
+its files, as the table its sessions had (`Session.Names.references`). -/
 @[expose, reducible]
 def NamesReadAsWritten (N : Session.Names.Directory) : Prop :=
   (∀ name, Target.Name.Accepted name → N.entryName (N.entryFile name) = some name) ∧
     (∀ id, Session.Names.Fresh id ∨ Target.Name.Valid id → N.idOf (N.entryBytes id) = some id) ∧
+    (∀ bytes, N.idOf bytes = Session.Names.idOf bytes) ∧
     ∀ r ∈ Session.Names.references, Session.Names.readOf N r.files = r.table
 
 /-- **Names and sessions are one to one** (`names_one_to_one`), given how the operating system

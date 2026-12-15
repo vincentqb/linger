@@ -138,14 +138,16 @@ theorem targetValid_validOf (target : String) :
     Target.Remote.targetValid target = Target.Remote.validOf Target.Name.accept target := rfl
 
 /-- linger's names directory reads as every linger that kept one wrote it: every name a command
-takes reads back from its entry's file, every ID a session may have from its entry's bytes, and
-each names directory an older linger left as the table its sessions had. -/
+takes reads back from its entry's file, every ID a session may have from its entry's bytes, any
+bytes as `Session.Names.idOf` reads them, and each names directory an older linger left as the
+table its sessions had. -/
 theorem names_read_as_written : NamesReadAsWritten Session.names := by
-  refine ⟨fun name accepted => ?_, fun id h => ?_, Session.Names.references_read⟩
+  refine ⟨fun name accepted => ?_, fun id h => ?_, fun bytes => ?_, Session.Names.references_read⟩
   · rw [Session.names_entryName, Session.names_entryFile]
     exact Session.Names.entryName_entryFile_accepted name accepted
   · rw [Session.names_idOf, Session.names_entryBytes]
     exact Session.Names.idOf_entryBytes id h
+  · rw [Session.names_idOf]
 
 /-- linger's names and sessions are one to one, where the operating system never replaces a
 name. -/

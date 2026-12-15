@@ -356,7 +356,7 @@ theorem names_one_to_one_rejects_dashless :
           App.NamesOneToOne placed (Names.Directory.dashless Session.names) Target.impl :=
   -- build 243's entry of `-s243`, in a file whose name begins with `-`, would lead nowhere
   fun h =>
-  Names.dashless_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  Names.dashless_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 
 theorem names_one_to_one_rejects_prefixed :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -364,7 +364,7 @@ theorem names_one_to_one_rejects_prefixed :
           App.NamesOneToOne placed (Names.Directory.prefixed Session.names) Target.impl :=
   -- build 189's entries, each in the file of a key, would lead nowhere
   fun h =>
-  Names.prefixed_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  Names.prefixed_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 
 theorem names_one_to_one_rejects_fresh_only :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -372,7 +372,7 @@ theorem names_one_to_one_rejects_fresh_only :
           App.NamesOneToOne placed (Names.Directory.freshOnly Session.names) Target.impl :=
   -- build 189's entry of `q189`, which leads to the key `p189`, would lead nowhere
   fun h =>
-  Names.freshOnly_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  Names.freshOnly_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 
 theorem names_one_to_one_rejects_newlined :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -380,7 +380,15 @@ theorem names_one_to_one_rejects_newlined :
           App.NamesOneToOne placed (Names.Directory.newlined Session.names) Target.impl :=
   -- build 189's entries, whose bytes end in no newline, would lead nowhere
   fun h =>
-  Names.newlined_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  Names.newlined_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+
+theorem names_one_to_one_rejects_untrimmed :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.untrimmed Session.names) Target.impl :=
+  -- the entry `echo p1` writes, `p1` and a newline, would lead nowhere
+  fun h =>
+  Names.untrimmed_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl :=

@@ -85,21 +85,6 @@ def published (bytes : List UInt8) : Option Seen :=
   | some (.running seen) => seen
   | _ => none
 
-/-- What a reader holding the name learns from the name's end record file: with no file, that no
-session has taken the name (`none`); from an ended record, how its program ended; from a saved
-record, that a signal stopped its daemon, which saved the session, and no outcome of its
-program; from a dismissed record, that a kill dismissed a saved tmux pane and nothing ended; and
-from a running record, whose session gave the name up without saying how it ended,
-or from bytes that are no record, that its program's ending is unknown. -/
-def answer : Option (List UInt8) → Option Ending
-  | none => none
-  | some bytes =>
-    match decode bytes with
-    | some (.ended outcome) => some (.program outcome)
-    | some (.saved signal) => some (.saved signal)
-    | some .dismissed => some .dismissed
-    | _ => some (.program .unknown)
-
 /-- What a reader learns from the record file without holding the name: `answer`'s answer when
 there is no file or the record says how the session ended, which stays true until the next
 session replaces the record (`settled_answer`); `none` for a running record, or bytes that are

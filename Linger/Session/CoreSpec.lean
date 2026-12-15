@@ -2,6 +2,7 @@ module
 
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec.Frozen
+public import Linger.Target.CoreSpec
 public import Os.CoreSpec
 public import Terminal.CoreSpec
 
@@ -673,6 +674,22 @@ def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length
 def seenOf : Record → Option Seen
   | .running seen => seen
   | _ => none
+
+/-- What a reader holding the name learns from the name's end record file: with no file, that no
+session has taken the name (`none`); from an ended record, how its program ended; from a saved
+record, that a signal stopped its daemon, which saved the session, and no outcome of its
+program; from a dismissed record, that a kill dismissed a saved tmux pane and nothing ended; and
+from a running record, whose session gave the name up without saying how it ended,
+or from bytes that are no record, that its program's ending is unknown. -/
+@[expose]
+def answer : Option (List UInt8) → Option Ending
+  | none => none
+  | some bytes =>
+    match decode bytes with
+    | some (.ended outcome) => some (.program outcome)
+    | some (.saved signal) => some (.saved signal)
+    | some .dismissed => some .dismissed
+    | _ => some (.program .unknown)
 
 /-- **An end record an older linger wrote**, frozen: the format its header names, its bytes, what
 a reader holding the name learns from them, and what a summary reads from them of what the
@@ -3343,12 +3360,19 @@ those every linger that has them sends (`Wire.frozen`); every format of a handof
 to this version's, has a frozen handoff (`Handoff.references`), and each loads as what its
 reference states; every format of a checkpoint, from the first to this version's, has a frozen
 checkpoint (`Checkpoint.references`), each loads as the checkpoint its reference saves as, and
-every checkpoint this version saves names this version's format; and every format of an end
-record, from the first to the newest this version writes, has a frozen record
-(`Record.references`), each reads as its reference answers and publishes what its reference says
-its daemon saw, every record this version writes names one of them, and each publishes what it
-says its daemon saw (`Record.seenOf`). A format added later adds its reference and raises its
-kind's `version`, and changes nothing here. -/
+every checkpoint this version saves names this version's format; every format of an end record,
+from the first to the newest this version writes, has a frozen record (`Record.references`), each
+reads as its reference answers and publishes what its reference says its daemon saw, every record
+this version writes names one of them, and each publishes what it says its daemon saw
+(`Record.seenOf`); and every file at a name's end record reads as `Record.answer` answers it, and
+any bytes publish what the record `Record.decode` reads in them says its daemon saw, nothing of
+bytes that hold none, so that the bytes of a format no reference holds read as it meant too. A
+checkpoint's bytes are held to the references alone: this version's format is what its save and
+load agree on, as the round trip states (`FormatsRoundTrip`), and a later version's reference of it
+is taken from this version, so a save that differs from linger's away from the references changes
+no output. An end record's are held wherever they are read, since lingers of different builds read
+each other's records while their daemons run. A format added later adds its reference and raises
+its kind's `version`, and changes nothing here. -/
 @[expose, reducible]
 def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Option Handoff.Loaded)
     (store : Checkpoint.Store V) : Prop :=
@@ -3367,7 +3391,9 @@ def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Optio
     (∀ r ∈ Record.references,
       store.readRecord (some r.bytes) = some r.answer ∧ store.published r.bytes = r.seen) ∧
     (∀ (record : Record), ∃ v ∈ Record.formats, Record.headed v (store.writeRecord record) = true) ∧
-    ∀ (record : Record), store.published (store.writeRecord record) = Record.seenOf record
+    (∀ (record : Record), store.published (store.writeRecord record) = Record.seenOf record) ∧
+    (∀ (file : Option (List UInt8)), store.readRecord file = Record.answer file) ∧
+    ∀ (bytes : List UInt8), store.published bytes = (Record.decode bytes).bind Record.seenOf
 
 end Linger.Session
 
@@ -3784,6 +3810,36 @@ def hexDigit (c : Char) : Bool := ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c �
 @[expose]
 def Fresh (id : String) : Prop :=
   ∃ digits : List Char, id.toList = '.' :: digits ∧ digits ≠ [] ∧ ∀ c ∈ digits, hexDigit c = true
+
+/-- Whether `id` is a fresh ID (`Fresh`): a dot, then one or more lowercase hexadecimal digits. -/
+@[expose]
+def isFresh (id : String) : Bool :=
+  match id.toList with
+  | '.' :: digits => !digits.isEmpty && digits.all hexDigit
+  | _ => false
+
+/-- Whether `key` may key a session's files: a valid name (`Target.Name.Valid`), or a fresh ID
+(`isFresh`). -/
+@[expose]
+def validKey (key : String) : Bool := decide (Target.Name.Valid key) || isFresh key
+
+/-- The characters of `cs` without the spaces, tabs, carriage returns and line feeds at either end
+(`Char.isWhitespace`), as `String.trimAscii` leaves a text. -/
+@[expose]
+def trimmed (cs : List Char) : List Char :=
+  ((cs.dropWhile Char.isWhitespace).reverse.dropWhile Char.isWhitespace).reverse
+
+/-- **The ID an entry's bytes hold**: their text when it is UTF-8 and a valid key (`validKey`),
+else that text without the spaces, tabs, carriage returns and line feeds at its ends (`trimmed`)
+when that is one, so that an entry a person wrote with a newline after its ID reads too, and
+`none` for any other bytes. -/
+@[expose]
+def idOf (bytes : List UInt8) : Option String :=
+  (String.fromUTF8? (ByteArray.mk bytes.toArray)).bind fun text =>
+    if validKey text then some text
+    else
+      let bare := String.ofList (trimmed text.toList)
+      if validKey bare then some bare else none
 
 /-- A table the names directory can hold, and linger keeps: each name at most once, as a
 directory holds it, and each ID at most once. -/
