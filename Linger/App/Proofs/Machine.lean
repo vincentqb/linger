@@ -49,4 +49,12 @@ theorem impl_step : impl.step = step := rfl
 @[simp]
 theorem impl_turns : impl.turns = State.turns := rfl
 
+/-- The tickets the connection's lines wait on are those `State.lines` gives. -/
+@[simp]
+theorem impl_lines : impl.lines = State.lines := rfl
+
+/-- The listings the connection's subscriptions wait on are those `State.listings` gives. -/
+@[simp]
+theorem impl_listings : impl.listings = State.listings := rfl
+
 end Linger.App.Serve

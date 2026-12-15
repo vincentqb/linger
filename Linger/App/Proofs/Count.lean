@@ -732,11 +732,15 @@ theorem answered_counted (s : State) (asker : Asker) (found : Api.Found) (shows 
   | stream id =>
     refine counted_short ?_ fun e held => ?_
     · simp only [step]
-      split <;> simp
+      split
+      · split <;> simp
+      · simp
     · simp only [step] at held
       split at held
-      · rw [List.mem_singleton.mp held]
-        exact .inl ⟨_, _, rfl⟩
+      · split at held
+        · rw [List.mem_singleton.mp held]
+          exact .inl ⟨_, _, rfl⟩
+        · cases held
       · cases held
 
 /-- A listing's opening writes nothing. -/

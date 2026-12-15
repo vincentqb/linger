@@ -350,7 +350,8 @@ theorem reach_output :
 its listing not yet come. -/
 theorem reach_subscribed :
     reach State.init step (cleanHandshake ++ [subscribeLine]) =
-      ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2) } :
+      ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
+         listing := [.integer 2] } :
         StateRec) := by
   rw [reach_append, reach_cleanHandshake]
   have read :
@@ -368,7 +369,8 @@ theorem reach_sampled (records : List Record) :
     reach State.init step
         (cleanHandshake ++ [subscribeLine, .opened (.integer 2) [], .sampled records]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
-         toldRecords := some [], latestRecords := some records, queue := [.table] } :
+         listing := [.integer 2], toldRecords := some [], latestRecords := some records,
+         queue := [.table] } :
         StateRec) := by
   rw [show
       cleanHandshake ++ [subscribeLine, .opened (.integer 2) [], .sampled records] =
@@ -929,7 +931,8 @@ theorem SubscriptionsExact.rejects_openedEmpty :
     reach State.init (openedEmpty step)
         (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
-         toldRecords := some [], latestRecords := some [], queue := [.table] } :
+         listing := [.integer 2], toldRecords := some [], latestRecords := some [],
+         queue := [.table] } :
         StateRec) := by
     rw [show
         cleanHandshake ++ [subscribeLine, .opened (.integer 2) []] =
@@ -976,15 +979,16 @@ theorem SubscriptionsExact.rejects_forgetsOnAnswer :
   have toldAfter :
     State.told
         (forgetsOnAnswer State.subscription step
-            ({ stage := .ready protocolVersion, clientName := "leanvim",
-               open? := some (.integer 2) } :
+            ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
+               listing := [.integer 2] } :
               StateRec)
             (.answered (.call 0) .done {})).1 =
       some [] :=
     rfl
   have toldBefore :
     State.told
-        ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2) } :
+        ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
+           listing := [.integer 2] } :
           StateRec) =
       none :=
     rfl

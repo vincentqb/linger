@@ -1569,7 +1569,7 @@ theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve
   cases ev with
   | received read => exact received_awaits s read awaits
   | answered asker found shows =>
-    cases asker <;> simp only [Serve.step] <;> split <;> exact Awaits.of rfl awaits
+    cases asker <;> simp only [Serve.step] <;> split <;> (try split) <;> exact Awaits.of rfl awaits
   | opened id records =>
     simp only [Serve.step]
     split

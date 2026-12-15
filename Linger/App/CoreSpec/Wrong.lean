@@ -2975,6 +2975,8 @@ def Machine.flagged (M : Machine W) (emptyTold emptyLatest : Bool) : Machine W w
   watching s := M.watching s.1
   turns s := M.turns s.1
   client s := M.client s.1
+  lines s := M.lines s.1
+  listings s := M.listings s.1
   step s ev :=
     (((M.step s.1 ev).1, s.2 && decide (M.subscription (M.step s.1 ev).1 = M.subscription s.1)),
       (M.step s.1 ev).2)
@@ -3212,6 +3214,139 @@ def Machine.alwaysTable (M : Machine W) : Machine W :=
 @[expose]
 def Machine.ghost (id : Id) (M : Machine W) : Machine W :=
   { M with turns := fun s => M.turns s ++ [.watch id] }
+
+/-- A wrong connection: one that reads as waiting on no line, as an executor that counts no request
+in flight would. -/
+@[expose]
+def Machine.unlined (M : Machine W) : Machine W := { M with lines := fun _ => [] }
+
+/-- A wrong connection: one that reads each ticket its lines wait on twice. -/
+@[expose]
+def Machine.doubled (M : Machine W) : Machine W :=
+  { M with lines := fun s => (M.lines s).map fun line => line ++ line }
+
+/-- A wrong connection: one that answers a ticket and still waits on it, keeping its state at each
+answer of a request performed for a line's call. -/
+@[expose]
+def Machine.unerased (M : Machine W) : Machine W :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .answered (.call _) .. => (s, (M.step s ev).2)
+      | _ => M.step s ev }
+
+/-- A part of wrong parts, of a connection whose states read as the tickets its lines wait on,
+`lines`: an answer of a ticket no line waits on, answered with a response holding `null`. -/
+@[expose]
+def reanswerAt {σ : Type} (lines : σ → List (List Nat)) (s : σ) : Event → Option (List Effect)
+  | .answered (.call ticket) .. =>
+    if ticket ∈ (lines s).flatten then none else some [.respond .null]
+  | _ => none
+
+/-- A wrong connection: one that answers a ticket no line waits on, as one that kept a line it
+answered would answer it again (`reanswerAt`). -/
+@[expose]
+def Machine.reanswering (M : Machine W) : Machine W :=
+  { M with step := rewrites (reanswerAt M.lines) M.step }
+
+/-- A wrong connection: one that, once its writer was free, reads as waiting on no line, as an
+executor that clears its count of the requests in flight when it writes would. -/
+@[expose]
+def Machine.forgetful (M : Machine W) : Machine W where
+  State := M.State × Bool
+  init := (M.init, false)
+  phase s := M.phase s.1
+  subscription s := M.subscription s.1
+  told s := M.told s.1
+  latest s := M.latest s.1
+  watching s := M.watching s.1
+  turns s := M.turns s.1
+  client s := M.client s.1
+  lines s := if s.2 then [] else M.lines s.1
+  listings s := M.listings s.1
+  step s ev :=
+    (((M.step s.1 ev).1,
+        s.2 ||
+          match ev with
+          | .writable => true
+          | _ => false),
+      (M.step s.1 ev).2)
+
+/-- A wrong connection: one that answers a subscription's listing and still waits on it, keeping its
+state at each answer of `sessions/subscribe`'s request. -/
+@[expose]
+def Machine.relisting (M : Machine W) : Machine W :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .answered (.stream _) .. => (s, (M.step s ev).2)
+      | _ => M.step s ev }
+
+/-- A part of wrong parts, of a connection whose states read as the listings its subscriptions wait
+on, `listings`: an answer of a listing no subscription waits on, answered with `null`. -/
+@[expose]
+def unlistedAt {σ : Type} (listings : σ → List Id) (s : σ) : Event → Option (List Effect)
+  | .answered (.stream id) .. => if id ∈ listings s then none else some [.answer id .null]
+  | _ => none
+
+/-- A wrong connection: one that answers the listing of a subscription it does not wait on
+(`unlistedAt`), as one that answered every subscription's request whenever it came would. -/
+@[expose]
+def Machine.unlisted (M : Machine W) : Machine W :=
+  { M with step := rewrites (unlistedAt M.listings) M.step }
+
+/-- A wrong connection: one that holds the tickets of the requests its lines performed, a line adding
+its own and an answer keeping them, forgets them all at any other event, a turn of its writer's, a
+listing, a look or a read, and writes nothing at the answer of a ticket it forgot, as one that
+dropped a line waiting on a slow request once anything else happened would. -/
+@[expose]
+def Machine.forgetsAmid (M : Machine W) : Machine W where
+  State := M.State × List Nat
+  init := (M.init, [])
+  phase s := M.phase s.1
+  subscription s := M.subscription s.1
+  told s := M.told s.1
+  latest s := M.latest s.1
+  watching s := M.watching s.1
+  turns s := M.turns s.1
+  client s := M.client s.1
+  lines s := M.lines s.1
+  listings s := M.listings s.1
+  step s ev :=
+    (((M.step s.1 ev).1,
+        match ev with
+        | .received _ => s.2 ++ tickets (M.step s.1 ev).2
+        | .answered .. => s.2
+        | _ => []),
+      match ev with
+      | .answered (.call ticket) .. => if ticket ∈ s.2 then (M.step s.1 ev).2 else []
+      | _ => (M.step s.1 ev).2)
+
+/-- A wrong connection: one that holds the tickets of the requests its latest line performed alone,
+a line that performs requests forgetting every earlier line's, and writes nothing at the answer of a
+ticket it forgot, as one that answered only the last of the lines a client pipelined would. -/
+@[expose]
+def Machine.unpipelined (M : Machine W) : Machine W where
+  State := M.State × List Nat
+  init := (M.init, [])
+  phase s := M.phase s.1
+  subscription s := M.subscription s.1
+  told s := M.told s.1
+  latest s := M.latest s.1
+  watching s := M.watching s.1
+  turns s := M.turns s.1
+  client s := M.client s.1
+  lines s := M.lines s.1
+  listings s := M.listings s.1
+  step s ev :=
+    (((M.step s.1 ev).1,
+        match ev with
+        | .received _ =>
+          if tickets (M.step s.1 ev).2 = [] then s.2 else tickets (M.step s.1 ev).2
+        | _ => s.2),
+      match ev with
+      | .answered (.call ticket) .. => if ticket ∈ s.2 then (M.step s.1 ev).2 else []
+      | _ => (M.step s.1 ev).2)
 
 end
 

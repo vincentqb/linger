@@ -746,6 +746,64 @@ def Turn.Waits {W : Session.Wire.Codec} (M : Machine W) (t : Turn) : M.State →
       (ev.writer = true → ∃ first rest, M.turns s = first :: rest ∧ first ≠ t ∧ ev = first.event) ∧
       Turn.Waits M t (M.step s ev).1 evs
 
+/-! ## `serve`'s lines in flight -/
+
+/-- **The lines in flight are bounded, and each request is answered once**, of the connection `M`
+(`Machine W`), which starts in `M.init`, whose states read as the tickets its lines wait on,
+`M.lines`, and the listings its subscriptions wait on, `M.listings`, and whose transition is
+`M.step`: its first state waits on nothing; at every state it holds (`Reached`), each line waiting
+waits on a ticket, and on no ticket another line or itself waits on too; a line adds, the latest, a
+line that waits on the tickets of the requests it performs (`tickets`), when it performs any, and
+the listings of the subscriptions it opens (`subscribing`), after those it waited on; the answer of
+a ticket a line waits on takes the ticket from the lines, dropping the line that waits on no ticket
+any more, and keeps the listings, and the answer of any other ticket changes nothing and writes
+nothing; the answer of a listing it waits on takes it from the listings and keeps the lines, and the
+answer of any other listing changes nothing and writes nothing; and every other event keeps the
+lines and the listings. So in a run that hears each line while it waits on fewer than `maxInFlight`
+(`Roomy`), as `serve`'s executor reads its lines, it waits on fewer than `maxInFlight + maxAsks` at
+every state it reaches; and some such run hears, at a ready state, a line that performs a request. -/
+@[expose]
+def LinesBounded {W : Session.Wire.Codec} (M : Machine W) : Prop :=
+  M.lines M.init = [] ∧
+    M.listings M.init = [] ∧
+    Reached M.init M.step
+      (fun s =>
+        (∀ line ∈ M.lines s, line ≠ []) ∧
+          (M.lines s).flatten.Nodup ∧
+          (∀ read,
+            M.lines (M.step s (.received read)).1 =
+                (if tickets (M.step s (.received read)).2 = [] then []
+                  else [tickets (M.step s (.received read)).2]) ++
+                  M.lines s ∧
+              M.listings (M.step s (.received read)).1 =
+                M.listings s ++ subscribing (M.step s (.received read)).2) ∧
+          (∀ ticket found shows,
+            ticket ∈ (M.lines s).flatten →
+              M.lines (M.step s (.answered (.call ticket) found shows)).1 =
+                  ((M.lines s).map (·.erase ticket)).filter (· ≠ []) ∧
+                M.listings (M.step s (.answered (.call ticket) found shows)).1 = M.listings s) ∧
+          (∀ ticket found shows,
+            ticket ∉ (M.lines s).flatten →
+              M.step s (.answered (.call ticket) found shows) = (s, [])) ∧
+          (∀ id found shows,
+            id ∈ M.listings s →
+              M.listings (M.step s (.answered (.stream id) found shows)).1 =
+                  (M.listings s).erase id ∧
+                M.lines (M.step s (.answered (.stream id) found shows)).1 = M.lines s) ∧
+          (∀ id found shows,
+            id ∉ M.listings s → M.step s (.answered (.stream id) found shows) = (s, [])) ∧
+          ∀ ev,
+            (∀ read, ev ≠ .received read) →
+              (∀ asker found shows, ev ≠ .answered asker found shows) →
+              M.lines (M.step s ev).1 = M.lines s ∧ M.listings (M.step s ev).1 = M.listings s) ∧
+    (∀ evs,
+      Roomy M.init M.step M.lines M.listings evs →
+        awaiting M.lines M.listings (reach M.init M.step evs) < maxInFlight + maxAsks) ∧
+    ∃ evs read,
+      Roomy M.init M.step M.lines M.listings (evs ++ [.received read]) ∧
+        (∃ version, M.phase (reach M.init M.step evs) = .ready version) ∧
+        tickets (M.step (reach M.init M.step evs) (.received read)).2 ≠ []
+
 end Linger.App.Serve
 
 namespace Linger.App

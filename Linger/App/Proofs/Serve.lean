@@ -1038,11 +1038,6 @@ theorem Log.fold_push {α : Type} (cap : Nat) :
 
 /-! ## A call handled -/
 
-/-- The ticket of the request a slot waits for, when it waits for one. -/
-def Slot.ticket? : Slot → Option Nat
-  | .later t => some t
-  | _ => none
-
 /-- Whether a connection at `s` relays messages to what `id` names: an attach or a table open there
 and writable. -/
 def Relays (s : State) (id : Id) : Prop :=
@@ -1318,7 +1313,7 @@ theorem Queue.subscribed {s : State} (q : Queue s) (id : Id) :
     Queue
       { s with
         open? := some id, toldRecords := none, latestRecords := none,
-        queue := s.queue.filter (· != .table) } := by
+        queue := s.queue.filter (· != .table), listing := s.listing ++ [id] } := by
   refine
     ⟨List.filter_sublist.nodup q.nodup, fun h => absurd rfl (mem_dropped.mp h).2,
       fun key h => q.watch key (mem_dropped.mp h).1,
@@ -1543,7 +1538,7 @@ theorem Turned.subscribed (s : State) (id : Id) :
     Turned s
       { s with
         open? := some id, toldRecords := none, latestRecords := none,
-        queue := s.queue.filter (· != .table) } :=
+        queue := s.queue.filter (· != .table), listing := s.listing ++ [id] } :=
   ⟨List.filter_sublist, fun q => q.subscribed id⟩
 
 /-- A watch asked for, owing nothing yet, keeps the connection's turns. -/
@@ -1837,6 +1832,8 @@ structure Handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s s' : 
   client : s'.clientName = s.clientName
   /-- The lines that wait are those that waited. -/
   pending : s'.pending = s.pending
+  /-- The listings that wait are those that waited, then those the call performed. -/
+  listing : s'.listing = s.listing ++ subscribing effects
   /-- The requests performed for lines' calls are the one the slot waits for, if any. -/
   tickets : tickets effects = slot.ticket?.toList
   /-- The next ticket passes the slot's. -/
@@ -1885,6 +1882,7 @@ theorem Handled.idle {ctx : Option (Option Id)} {limit : Nat} {m : Method} {s : 
   stage := rfl
   client := rfl
   pending := rfl
+  listing := (List.append_nil _).symm
   tickets := rfl
   next := rfl
   ticket := fun _ h => by cases h
@@ -1915,6 +1913,26 @@ theorem tickets_linked (w : Watch Session.Wire.Decoder) :
   | none => rfl
   | some link => exact tickets_settle link
 
+/-- No listing is performed for the controls a link awaits, settled. -/
+theorem subscribing_settle (link : Link) : subscribing link.settle = [] := by
+  cases link <;> simp [Link.settle, Far.lost, subscribing]
+
+/-- No listing is performed for the controls a watch's link awaits, when it has one, settled. -/
+theorem subscribing_linked (w : Watch Session.Wire.Decoder) :
+    subscribing ((w.link?.map Link.settle).getD []) = [] := by
+  cases w.link? with
+  | none => rfl
+  | some link => exact subscribing_settle link
+
+theorem subscribing_append (a b : List Effect) :
+    subscribing (a ++ b) = subscribing a ++ subscribing b :=
+  List.filterMap_append
+
+/-- The listings that wait kept, by effects that perform none. -/
+theorem listing_kept {s s' : State} {effects : List Effect} (kept : s'.listing = s.listing)
+    (none : subscribing effects = []) : s'.listing = s.listing ++ subscribing effects := by
+  rw [none, List.append_nil, kept]
+
 /-- `sessions/unsubscribe`, handled. -/
 theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
     (key : Id) (called : m = .«sessions/unsubscribe» key)
@@ -1927,6 +1945,7 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
     · rw [ite_eq_left d]
       exact
         { stage := rfl, client := rfl, pending := rfl
+          listing := listing_kept rfl (by split <;> first | rfl | exact subscribing_linked _)
           tickets := by split <;> first | rfl | exact tickets_linked _
           next := rfl
           ticket := fun _ h => by cases h
@@ -1949,6 +1968,7 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
     · rw [ite_eq_right d]
       exact
         { stage := rfl, client := rfl, pending := rfl
+          listing := listing_kept rfl (by split <;> first | rfl | exact subscribing_linked _)
           tickets := by split <;> first | rfl | exact tickets_linked _
           next := rfl
           ticket := fun _ h => by cases h
@@ -1972,11 +1992,12 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
 /-- An attach or a table dropped, with what its drop writes, handled. -/
 theorem dropped_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State) (key : Id)
     (effects : List Effect) (quiet : ∀ e ∈ effects, Quiet ctx s e) (none : tickets effects = [])
-    (ready : ∃ version, s.stage = .ready version) :
+    (unlisted : subscribing effects = []) (ready : ∃ version, s.stage = .ready version) :
     Handled ctx limit m s (s.dropWatch key) effects (.now (.ok (.done, {}))) where
   stage := rfl
   client := rfl
   pending := rfl
+  listing := listing_kept rfl unlisted
   tickets := none
   next := rfl
   ticket := fun _ h => by cases h
@@ -1998,11 +2019,12 @@ theorem dropped_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
 /-- A control's messages written on the connection of an attach or a table the connection relays
 to or over its bridge, as a notification, which awaits nothing, handled. -/
 theorem told_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State) (e : Effect) (quiet : Quiet ctx s e) (none : tickets [e] = [])
-    (ready : ∃ version, s.stage = .ready version) :
+    (unlisted : subscribing [e] = []) (ready : ∃ version, s.stage = .ready version) :
     Handled ctx limit m s s [e] (.now (.ok (.done, {}))) where
   stage := rfl
   client := rfl
   pending := rfl
+  listing := listing_kept rfl unlisted
   tickets := none
   next := rfl
   ticket := fun _ h => by cases h
@@ -2044,7 +2066,8 @@ theorem fence_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s :
     · split
       · rename_i room
         exact
-          { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+          { stage := rfl, client := rfl, pending := rfl, listing := listing_kept rfl rfl
+            tickets := rfl, next := rfl
             ticket := fun _ h => by cases h
             quiet := by simpa [Quiet] using relays
             streams := fun _ => .inr ⟨key, n, _, .inl (List.mem_singleton_self _)⟩
@@ -2069,7 +2092,7 @@ theorem fence_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s :
                   fun c => by rw [writable] at c; cases c)
             unready := fun h => (ready_unready ready h).elim }
       · exact Handled.idle fun h => (ready_unready ready h).elim
-  · exact told_handled _ limit m s _ (by simpa [Quiet] using relays) rfl ready
+  · exact told_handled _ limit m s _ (by simpa [Quiet] using relays) rfl rfl ready
   · exact Handled.idle fun h => (ready_unready ready h).elim
 
 /-- A control forwarded over the bridge of a writable attach or table to its host, handled. -/
@@ -2088,7 +2111,8 @@ theorem forward_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
     · split
       · rename_i room
         exact
-          { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+          { stage := rfl, client := rfl, pending := rfl, listing := listing_kept rfl rfl
+            tickets := rfl, next := rfl
             ticket := fun _ h => by cases h
             quiet := by simpa [Quiet] using relays
             streams := fun _ => .inr ⟨key, n, messages, .inr (List.mem_singleton_self _)⟩
@@ -2113,7 +2137,7 @@ theorem forward_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
                   fun c => by rw [writable] at c; cases c)
             unready := fun h => (ready_unready ready h).elim }
       · exact Handled.idle fun h => (ready_unready ready h).elim
-  · exact told_handled _ limit m s _ (by simpa [Quiet] using relays) rfl ready
+  · exact told_handled _ limit m s _ (by simpa [Quiet] using relays) rfl rfl ready
   · exact Handled.idle fun h => (ready_unready ready h).elim
 
 /-- A request of an attach's conversation, handled. -/
@@ -2136,12 +2160,12 @@ theorem converse_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
       | attaching r h =>
         dsimp only
         split
-        · exact dropped_handled ctx limit m s key _ (by simp [Quiet]) rfl ready
+        · exact dropped_handled ctx limit m s key _ (by simp [Quiet]) rfl rfl ready
         · exact idle _
       | tabling r h d =>
         dsimp only
         split
-        · exact dropped_handled ctx limit m s key _ (by simp [Quiet]) rfl ready
+        · exact dropped_handled ctx limit m s key _ (by simp [Quiet]) rfl rfl ready
         · exact idle _
       | asked h => exact idle _
       | screen t l => exact idle _
@@ -2149,7 +2173,9 @@ theorem converse_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
       | stream r d p g =>
         dsimp only [Watch.converses, Watch.link?]
         split
-        · exact dropped_handled ctx limit m s key _ (Quiet.settle _) (tickets_settle _) ready
+        · exact
+            dropped_handled ctx limit m s key _ (Quiet.settle _) (tickets_settle _)
+              (subscribing_settle _) ready
         · split
           · exact idle _
           · rename_i writable
@@ -2161,7 +2187,9 @@ theorem converse_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
       | table r v t l d g =>
         dsimp only [Watch.converses, Watch.link?]
         split
-        · exact dropped_handled ctx limit m s key _ (Quiet.settle _) (tickets_settle _) ready
+        · exact
+            dropped_handled ctx limit m s key _ (Quiet.settle _) (tickets_settle _)
+              (subscribing_settle _) ready
         · split
           · exact idle _
           · rename_i writable
@@ -2187,7 +2215,9 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
       · rename_i subscribe
         split
         · exact
-            { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+            { stage := rfl, client := rfl, pending := rfl
+              listing := by simp [Serve.subscribing, subscribe]
+              tickets := rfl, next := rfl
               ticket := fun _ h => by cases h
               quiet := by simp [Quiet]
               streams := fun _ => .inl ⟨_, _, _, _, _, List.mem_singleton_self _⟩
@@ -2208,7 +2238,9 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
         split
         · rename_i room
           exact
-            { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+            { stage := rfl, client := rfl, pending := rfl
+              listing := listing_kept rfl (by simp [Serve.subscribing, other])
+              tickets := rfl, next := rfl
               ticket := fun _ h => by cases h
               quiet := by simp [Quiet]
               streams := fun _ => .inl ⟨_, _, _, _, _, List.mem_singleton_self _⟩
@@ -2249,7 +2281,8 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
   · split
     · rename_i below
       exact
-        { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+        { stage := rfl, client := rfl, pending := rfl, listing := listing_kept rfl rfl
+          tickets := rfl, next := rfl
           ticket := fun t h => by
             cases h
             exact ⟨rfl, below⟩
@@ -2360,7 +2393,7 @@ theorem performs_subscribe (s : State) (id : Id) (limit : Nat) (req : Api.Reques
     performs s (some (some id)) limit "sessions/subscribe" req bytes host =
       ({ s with
           open? := some id, toldRecords := none, latestRecords := none,
-          queue := s.queue.filter (· != .table) },
+          queue := s.queue.filter (· != .table), listing := s.listing ++ [id] },
         [.perform (.stream id) "sessions/subscribe" req bytes s.client], .stream) := by
   have opens : subscribes "sessions/subscribe" = true := rfl
   unfold performs
@@ -2409,6 +2442,8 @@ structure HandledAll (ctx : Option (Option Id)) (limit : Nat) (ms : List Method)
   client : s'.clientName = s.clientName
   /-- The lines that wait are those that waited. -/
   pending : s'.pending = s.pending
+  /-- The listings that wait are those that waited, then those the calls performed, in order. -/
+  listing : s'.listing = s.listing ++ subscribing effects
   /-- A slot for each call. -/
   length : slots.length = ms.length
   /-- The requests performed for the calls are those their slots wait for, in order. -/
@@ -2513,7 +2548,8 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
       HandledAll ctx limit ms s (handleCalls ctx limit s ms).1 (handleCalls ctx limit s ms).2.1
         (handleCalls ctx limit s ms).2.2
   | s, [] =>
-    { stage := rfl, client := rfl, pending := rfl, length := rfl, tickets := rfl
+    { stage := rfl, client := rfl, pending := rfl, listing := (List.append_nil _).symm
+      length := rfl, tickets := rfl
       range := by simp [handleCalls]
       grows := Nat.le_refl _
       bound := Nat.le_max_left _ _
@@ -2546,6 +2582,7 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
       { stage := rest.stage.trans first.stage
         client := rest.client.trans first.client
         pending := rest.pending.trans first.pending
+        listing := by rw [rest.listing, first.listing, subscribing_append, List.append_assoc]
         length := by simp [rest.length]
         tickets := by
           rw [tickets_append, first.tickets, rest.tickets]
@@ -3057,7 +3094,8 @@ theorem Keyed.replied {s : State} (keyed : Keyed s) (id : Id)
 theorem Keyed.step {s : State} (keyed : Keyed s) (ev : Event) : Keyed (Serve.step s ev).1 := by
   cases ev with
   | received read => exact received_keyed s read keyed
-  | answered asker found shows => cases asker <;> simp only [Serve.step] <;> split <;> exact keyed
+  | answered asker found shows =>
+    cases asker <;> simp only [Serve.step] <;> split <;> (try split) <;> exact keyed
   | opened id records =>
     simp only [Serve.step]
     split
@@ -3458,7 +3496,8 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
   cases ev with
   | received read => exact absurd rfl (notLine read)
   | answered asker found shows =>
-    cases asker <;> simp only [step] <;> split <;> exact ⟨rfl, rfl, rfl, fun _ h => h⟩
+    cases asker <;> simp only [step] <;> split <;> (try split) <;>
+      exact ⟨rfl, rfl, rfl, fun _ h => h⟩
   | opened id records =>
     simp only [step]
     split
@@ -3578,7 +3617,9 @@ theorem other_effects (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .rece
     | stream id =>
       simp only [step] at held
       split at held
-      · exact told_one held (.inl ⟨_, _, rfl⟩)
+      · split at held
+        · exact told_one held (.inl ⟨_, _, rfl⟩)
+        · cases held
       · cases held
   | opened id records =>
     simp only [step] at held
@@ -4014,7 +4055,7 @@ theorem notify_open (s : State) (ev : Event) :
     | stream id =>
       simp only [step] at held
       split at held
-      · simp at held
+      · split at held <;> simp at held
       · cases held
   | opened id records =>
     simp only [step] at held
@@ -4343,7 +4384,8 @@ theorem other_table (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
   cases ev with
   | received read => exact absurd rfl (notLine read)
   | answered asker found shows =>
-    cases asker <;> cases hp : s.phase <;> refine .inl ⟨?_, ?_, ?_⟩ <;> simp only [step, hp]
+    cases asker <;> cases hp : s.phase <;> refine .inl ⟨?_, ?_, ?_⟩ <;> simp only [step, hp] <;>
+      split <;> rfl
   | opened id rows =>
     cases hp : s.phase with
     | ready version =>
@@ -4766,12 +4808,13 @@ theorem step_initialized (s : State) (version : String) (v : Value) (params : Va
   simp only [greet, agreed]
   rfl
 
-/-- **A ready connection answers the request that opened a subscription** with the results of what
-the request it performed for it found and shows, and does nothing else. -/
+/-- **A ready connection answers the request that opened a subscription**, whose listing it waits
+on, with the results of what the request it performed for it found and shows, and does nothing
+else. -/
 theorem step_answered_stream (s : State) (version : String) (id : Id) (found : Api.Found)
-    (shows : Shows) (ready : s.phase = .ready version) :
+    (shows : Shows) (ready : s.phase = .ready version) (waited : id ∈ s.listing) :
     (step s (.answered (.stream id) found shows)).2 = [.answer id (result found shows)] := by
-  simp only [step, ready]
+  simp only [step, ready, waited, ↓reduceIte]
 
 /-- **`initialize` with a name that is no `ClientName` is refused** with invalid params and its
 reason, and changes nothing. -/

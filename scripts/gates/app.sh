@@ -300,12 +300,21 @@ done
 tie='private def reroom [(]wake : Std[.]Condvar[)] [(]change : Room → Room[)] : Std[.]AtomicT Shared IO Unit := do modify fun s => [{] s with room := change s[.]room [}] wake[.]notifyAll[[:space:]]+/--'
 flat_has "$serve_code" "$tie" \
   || fail "the room of serve's connection changes without waking what waits for some: $tie"
+# It reads a line only while the tickets its lines wait on and the listings its subscriptions wait
+# on are fewer than the spec's `maxInFlight` (`awaiting`, as `Roomy` says of the runs
+# `lines_bounded` bounds), read under the lock of the step that hears the line: the wait's
+# predicate and the step are one atomic section, and the executor has no cap of its own.
 for tie in \
   'private def Room[.]free [(]r : Room[)] : Bool := r[.]broken [|][|] r[.]inFlight [+] r[.]outbox[.]length [+] r[.]relays[.]length < maxInFlight' \
-  'm[.]conn[.]atomicallyOnce m[.]wake [(]return [(]← get[)][.]room[.]free[)]'; do
+  'private def Shared[.]free [(]s : Shared[)] : Bool := s[.]room[.]broken [|][|] s[.]room[.]free && awaiting Linger[.]App[.]Serve[.]impl[.]lines Linger[.]App[.]Serve[.]impl[.]listings s[.]state < maxInFlight' \
+  'm[.]conn[.]atomicallyOnce m[.]wake [(]return [(]← get[)][.]free[)] [(]do if [(]← get[)][.]room[.]broken then return [[][]] for [(]key, fd[)] in [(]← get[)][.]attached do'; do
   flat_has "$serve_code" "$tie" \
-    || fail "a line waits for other room than the requests performed and the messages and relays waiting below their cap: $tie"
+    || fail "a line waits for other room than the requests performed and the messages and relays waiting below their cap, and the tickets and listings its lines wait on below theirs, read with the step that hears it: $tie"
 done
+! code_grep '(^|[^[:alnum:]_.])def maxInFlight([^[:alnum:]_]|$)' Linger/App/WorldCode/Serve.lean >/dev/null \
+  && [ "$(code_count '[(]← get[)][.]free[)]' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  || fail "serve's executor caps what it waits on other than by the spec's maxInFlight, or waits for room elsewhere than before the step that hears a line"
+
 serve_with="$(printf '%s\n' "$serve_code" \
   | awk '{ n += gsub(/(^|[^[:alnum:]_.])modify fun s => [{] s with /, "&") } END { print n + 0 }')"
 [ "$(code_count '(^|[^[:alnum:]_.])room([.][[:alnum:]_]+)?[[:space:]]*:=' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \

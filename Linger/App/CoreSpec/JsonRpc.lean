@@ -244,27 +244,28 @@ def Line.answers (result : Api.Found → Shows → Value) (results : Nat → Api
 JSON, `J`, whose `reader` reads a method's call, whose `feed` reads the lines of its input from its
 `start`, whose `readLine` reads a line and whose `result` gives its results, JSON's reader of any
 spelling, nested at most a depth deep, its connection, `M` (`Machine`), its first state, how its
-states read as a phase, a subscription and watches, and its transition, linger's version and the
-command line `C`, whose build is this binary's: it reads methods as `Method.params` states them
-(`Params.Reads`): lawfully (`ExactJSON.LawfulValue`), seeing of a value what their params see, and
-refusing a call of a method `serve` answers, of valid params, saying why as `Params.callWhy` does;
-it reads a line's JSON text in any spelling, nested at most `Listing.depth` deep; it reads its
-input, in whatever chunks it comes (`Json.run`), as the lines of the stream they make
-(`Received.lines`): each up to its newline, a line of at most `lineCap` bytes as its bytes and a
-longer one as overlong, each once the chunk that ends it is read, and the bytes after the last
-newline as no line; and at every state it holds (`Reached`), a line that holds no call it reads gets
-the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that opens no
-subscription and relays no control to await its daemon's confirmation, nor forwards one to a host,
-performs exactly the requests its calls come to (`Line.slots`), in order, and gets, once they
-answered, one at a time in any order, the response JSON-RPC gives it with each call's answer at its
-own place (`Line.answers`), the k-th call that performs answered with the result of the request
-performed under the k-th ticket; it negotiates before it acts and notifies only
-subscriptions open (`Negotiated`); before its handshake, `initialize`, a request of its own
-with a version it speaks and a clean client name, gets the welcome that names that version,
+states read as a phase, a subscription, watches and the listings it waits on, and its transition,
+linger's version and the command line `C`, whose build is this binary's: it reads methods as
+`Method.params` states them (`Params.Reads`): lawfully (`ExactJSON.LawfulValue`), seeing of a value
+what their params see, and refusing a call of a method `serve` answers, of valid params, saying why
+as `Params.callWhy` does; it reads a line's JSON text in any spelling, nested at most
+`Listing.depth` deep; it reads its input, in whatever chunks it comes (`Json.run`), as the lines of
+the stream they make (`Received.lines`): each up to its newline, a line of at most `lineCap` bytes
+as its bytes and a longer one as overlong, each once the chunk that ends it is read, and the bytes
+after the last newline as no line; and at every state it holds (`Reached`), a line that holds no
+call it reads gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that
+opens no subscription and relays no control to await its daemon's confirmation, nor forwards one to
+a host, performs exactly the requests its calls come to (`Line.slots`), in order, and gets, once
+they answered, one at a time in any order, the response JSON-RPC gives it with each call's answer at
+its own place (`Line.answers`), the k-th call that performs answered with the result of the request
+performed under the k-th ticket, whatever other events come between the line and its answers, so
+long as none answers one of its tickets (`Responses.amid`); it negotiates before it acts and
+notifies only subscriptions open (`Negotiated`); before its handshake, `initialize`, a request of
+its own with a version it speaks and a clean client name, gets the welcome that names that version,
 linger's version and this build; once it negotiated a version, `initialized`, a notification of its
 own that its reader reads, makes it ready in that version; and once it is ready, the reply of a
-request performed for a subscription answers the request that opened it, with its results
-(`J.result`), and nothing else. -/
+subscription's listing it waits on (`Machine.listings`) answers the request that opened it, with its
+results (`J.result`), and nothing else. -/
 @[expose, reducible]
 def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
     (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (M : Machine W)
@@ -292,12 +293,17 @@ def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
                 Line.requests
                   (Line.slots J versionNumber C.build (M.phase s) (M.subscription s) (M.watching s)
                     read) ∧
-              Responses M.step s read results order =
-                (respondIn J.reader read
-                    (Line.answers J.result results
-                      (Line.slots J versionNumber C.build (M.phase s) (M.subscription s)
-                        (M.watching s) read)
-                      (tickets (M.step s (.received read)).2))).toList) ∧
+              ∀ amid : Nat → List Event,
+                (∀ ticket,
+                    ∀ ev ∈ amid ticket,
+                      ∀ t ∈ tickets (M.step s (.received read)).2,
+                        ∀ found shows, ev ≠ .answered (.call t) found shows) →
+                  Responses.amid M.step s read results order amid =
+                    (respondIn J.reader read
+                        (Line.answers J.result results
+                          (Line.slots J versionNumber C.build (M.phase s) (M.subscription s)
+                            (M.watching s) read)
+                          (tickets (M.step s (.received read)).2))).toList) ∧
     Reached M.init M.step
       (fun s => ∀ ev, Negotiated J.reader M.init M.phase M.subscription M.watching M.step s ev) ∧
     Reached M.init M.step
@@ -321,6 +327,7 @@ def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
       (fun s =>
         ∀ (version : String) (id : Id) (found : Api.Found) (shows : Shows),
           M.phase s = .ready version →
+            id ∈ M.listings s →
             (M.step s (.answered (.stream id) found shows)).2 = [.answer id (J.result found shows)])
 
 end Linger.App.Serve

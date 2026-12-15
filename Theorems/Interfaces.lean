@@ -33,6 +33,7 @@ import all Linger.App.Proofs.Subscriptions.Peer
 import all Linger.App.Proofs.Subscriptions.Frame
 import all Linger.App.Proofs.Subscriptions.Count
 import all Linger.App.Proofs.Turns
+import all Linger.App.Proofs.InFlight
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
@@ -1850,19 +1851,22 @@ theorem serve_is_jsonrpc_rejects_unanswered :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.unanswered App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- once leanvim shook hands, the reply of its subscription's request would answer nothing
+  -- once leanvim shook hands and subscribed, the reply of its subscription's request, which the
+  -- connection waits on, would answer nothing
   have reached :
     App.Serve.reach App.Serve.State.init (App.Serve.unanswered App.Serve.step)
-        App.Serve.cleanHandshake =
-      ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+        (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine]) =
+      ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
+         open? := some (.integer 2), listing := [.integer 2] } :
         App.Serve.StateRec) := by
-    rw [reach_agree _ _ fun s ev mem => ?_, App.Serve.reach_cleanHandshake]
-    simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl <;> rfl
-  have k := h.2.2.2.2.2.2.2.2 App.Serve.cleanHandshake
+    rw [reach_agree _ _ fun s ev mem => ?_, App.Serve.reach_subscribed]
+    simp only [List.mem_append, App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil,
+      or_false] at mem
+    rcases mem with (rfl | rfl) | rfl <;> rfl
+  have k := h.2.2.2.2.2.2.2.2 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine])
   simp only [App.Serve.Machine.unanswered, App.Serve.impl] at k
   rw [reached] at k
-  have k1 := k App.Serve.protocolVersion (.integer 2) .done {} rfl
+  have k1 := k App.Serve.protocolVersion (.integer 2) .done {} rfl (List.mem_singleton_self _)
   simp [App.Serve.unanswered] at k1
 
 theorem serve_is_jsonrpc_rejects_traded :
@@ -2062,6 +2066,16 @@ theorem serve_is_jsonrpc_rejects_vague :
   -- where the method's params say its key `name` is missing
   exact
     absurd (h.1.2.2 "session/kill" (.table #[]) "Invalid params" rfl (by decide) rfl) (by decide)
+
+theorem serve_is_jsonrpc_rejects_forgets_amid :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.forgetsAmid App.Serve.impl) Terminal.Mediation.versionNumber App.cli :=
+  App.Serve.IsJsonRpc.rejects_forgetsAmid
+
+theorem serve_is_jsonrpc_rejects_unpipelined :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.unpipelined App.Serve.impl) Terminal.Mediation.versionNumber App.cli :=
+  App.Serve.IsJsonRpc.rejects_unpipelined
 
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
@@ -3594,6 +3608,36 @@ theorem updates_in_turn_rejects_always_table :
 theorem updates_in_turn_rejects_ghost :
     ¬App.Serve.UpdatesInTurn (App.Serve.Machine.ghost (.integer 0) App.Serve.impl) :=
   App.Serve.UpdatesInTurn.rejects_ghost
+
+theorem lines_bounded : App.Serve.LinesBounded App.Serve.impl := App.Serve.lines_bounded_holds
+
+theorem lines_bounded_rejects_unlined :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.unlined App.Serve.impl) :=
+  App.Serve.LinesBounded.rejects_unlined
+
+theorem lines_bounded_rejects_doubled :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.doubled App.Serve.impl) :=
+  App.Serve.LinesBounded.rejects_doubled
+
+theorem lines_bounded_rejects_unerased :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.unerased App.Serve.impl) :=
+  App.Serve.LinesBounded.rejects_unerased
+
+theorem lines_bounded_rejects_reanswering :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.reanswering App.Serve.impl) :=
+  App.Serve.LinesBounded.rejects_reanswering
+
+theorem lines_bounded_rejects_forgetful :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.forgetful App.Serve.impl) :=
+  App.Serve.LinesBounded.rejects_forgetful
+
+theorem lines_bounded_rejects_relisting :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.relisting App.Serve.impl) :=
+  App.Serve.LinesBounded.rejects_relisting
+
+theorem lines_bounded_rejects_unlisted :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.unlisted App.Serve.impl) :=
+  App.Serve.LinesBounded.rejects_unlisted
 
 private theorem init_quiet : (Vt.Vt.init 1 1).quiesce = Vt.Vt.init 1 1 := Vt.quiesce_of_quiet rfl
 

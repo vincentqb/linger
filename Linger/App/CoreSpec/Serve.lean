@@ -1534,6 +1534,28 @@ first state `init`, given its transition `step`. -/
 def reach {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) (evs : List Event) : σ :=
   evs.foldl (fun s ev => (step s ev).1) init
 
+/-- **The responses a connection writes to a line amid other events**, of the connection whose
+transition is `step`, at `s`, reading the line as `read`, each request it performs for the line's
+calls answering with what `results` of its ticket found and shows, in the order `order` gives, the
+events `amid` gives a ticket heard (`reach`) before its answer: those of the step that reads the
+line, then those of the steps that hear each of the line's performs answer, one at a time, in that
+order, and none that the events amid write. With no events amid, they are its `Responses`. No
+event ends the connection: once its input ends, `serve` writes the response of every line it read,
+each once its requests answer, then exits, and only a failed or closed output ends it first. -/
+@[expose]
+def Responses.amid {σ : Type} (step : σ → Event → σ × List Effect) (s : σ)
+    (read : Except ExactJSON.ReadError Value) (results : Nat → Api.Found × Shows) (order : List Nat)
+    (amid : Nat → List Event) : List Value :=
+  (order.foldl
+      (fun (acc : σ × List Value) ticket =>
+        ((step (reach acc.1 step (amid ticket))
+              (.answered (.call ticket) (results ticket).1 (results ticket).2)).1,
+          acc.2 ++
+            responses
+              (step (reach acc.1 step (amid ticket))
+                  (.answered (.call ticket) (results ticket).1 (results ticket).2)).2))
+      ((step s (.received read)).1, responses (step s (.received read)).2)).2
+
 /-- **The states a connection holds**: `p` holds of every state it reaches from its first state
 `init` (`reach`), whatever it hears, given its transition `step`. `serve` starts in `init` and steps
 each event it hears in turn, so every state it holds is one of these. -/
@@ -1543,9 +1565,10 @@ def Reached {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) 
 
 /-- **`serve`'s connection, a machine**: its states, its first state, how a state reads as where its
 handshake stands, the subscription open, the records its subscriber was last told, the latest a
-listing found, the watches it holds, the updates its writer takes in turn and the name its client
-gave, and its transition. linger's is `Linger.App.Serve.impl`. An attach decodes its connection's
-frames with the codec `W`. -/
+listing found, the watches it holds, the updates its writer takes in turn, the name its client
+gave, the tickets its lines wait on and the listings its subscriptions wait on, and its
+transition. linger's is `Linger.App.Serve.impl`. An attach decodes its connection's frames with the
+codec `W`. -/
 structure Machine (W : Session.Wire.Codec) where
   /-- The connection's states (`State`). -/
   State : Type
@@ -1567,6 +1590,12 @@ structure Machine (W : Session.Wire.Codec) where
   /-- The name the client gave in `initialize`, as which the connection performs each request
   (`State.client`). -/
   client : State → String
+  /-- The lines that wait, the latest first, each as the tickets of the requests performed for its
+  calls that have not answered yet (`State.lines`). -/
+  lines : State → List (List Nat)
+  /-- The subscriptions whose listing, the request `sessions/subscribe` performed, has not answered
+  yet, by their id, the oldest first (`State.listings`). -/
+  listings : State → List Id
   /-- How a connection steps on an event (`step`). -/
   step : State → Event → State × List Effect
 
@@ -1756,6 +1785,36 @@ def Negotiated {σ D : Type} (reader : FromValue Method) (init : σ) (phase : σ
 /-- The most requests one line performs: a call past them is refused. -/
 @[expose]
 def maxAsks : Nat := 64
+
+/-- The most requests performed and not answered yet that a connection waits on when it reads a
+line: `serve`'s executor reads its next line only while the tickets its lines wait on and the
+listings its subscriptions wait on are fewer. -/
+@[expose]
+def maxInFlight : Nat := 64
+
+/-- **The listings effects perform**, in order: the id of each `sessions/subscribe` performed. -/
+@[expose]
+def subscribing (effects : List Effect) : List Id :=
+  effects.filterMap fun
+    | .perform (.stream id) method .. => if method = "sessions/subscribe" then some id else none
+    | _ => none
+
+/-- **What a connection waits on**, of the connection whose states read as the tickets its lines
+wait on, `lines`, and the listings its subscriptions wait on, `listings`, at `s`: how many tickets
+and listings. -/
+@[expose]
+def awaiting {σ : Type} (lines : σ → List (List Nat)) (listings : σ → List Id) (s : σ) : Nat :=
+  (lines s).flatten.length + (listings s).length
+
+/-- **A run with room**, of the connection whose first state is `init`, whose transition is `step`
+and whose states read as `lines` and `listings`: it hears each line of `evs` at a state that waits
+on fewer than `maxInFlight` (`awaiting`), as `serve`'s executor reads a line only then. -/
+@[expose]
+def Roomy {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) (lines : σ → List (List Nat))
+    (listings : σ → List Id) (evs : List Event) : Prop :=
+  ∀ (n : Nat) (read : Except ExactJSON.ReadError Value),
+    evs[n]? = some (.received read) →
+      awaiting lines listings (reach init step (evs.take n)) < maxInFlight
 
 /-- Why a call past the `maxAsks` requests its line performed is refused. -/
 @[expose]

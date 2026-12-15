@@ -60,7 +60,7 @@ theorem IsJsonRpc.rejects_response {W : Session.Wire.Codec} {J : Json}
   intro h
   have k := h.2.2.2.2.1 evs
   rw [reached] at k
-  obtain ⟨-, same⟩ :=
+  obtain ⟨-, amid⟩ :=
     k read (fun _ => (.done, {})) []
       (fun _ _ _ _ _ held => by
         rw [wrote] at held
@@ -74,7 +74,8 @@ theorem IsJsonRpc.rejects_response {W : Session.Wire.Codec} {J : Json}
       (by
         rw [wrote]
         exact List.Perm.refl _)
-  simp only [Responses, List.foldl_nil, wrote, responses, tickets, List.filterMap_cons,
+  have same := amid (fun _ => []) fun _ _ held => by cases held
+  simp only [Responses.amid, List.foldl_nil, wrote, responses, tickets, List.filterMap_cons,
     List.filterMap_nil] at same
   exact differs same
 

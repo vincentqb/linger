@@ -124,7 +124,7 @@ theorem reach_historyShown :
 /-- The state `reach_opened` names: the subscription 2, which told no records. -/
 def openedTwo : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
-     toldRecords := some [], latestRecords := some [] } :
+     listing := [.integer 2], toldRecords := some [], latestRecords := some [] } :
     StateRec)
 
 /-- **`sessions/subscribe` after a clean handshake opens the subscription 2 having told no records**

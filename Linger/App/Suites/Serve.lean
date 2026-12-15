@@ -1945,7 +1945,7 @@ private def roomChecks (e : Env) : IO Unit := do
   let mark (id : Nat) : String := request id "session/zoom" (.obj [])
   -- more than a connection holds unread: 8 KiB on macOS, about 208 KiB on Linux
   let big := String.ofList ((List.range 700000).map fun i => Char.ofNat (97 + i % 26))
-  let cap := Linger.App.Serve.Shell.maxInFlight
+  let cap := Linger.App.Serve.maxInFlight
   let keys := (List.range (2 * cap)).map fun i => s!"k{i}."
   let typed : IO String := do
     let record ← recordOf base
@@ -2175,6 +2175,42 @@ private def turnsChecks (e : Env) : IO Unit :=
       e.killAll #["busy", "quiet"]
       discard <| q.close
 
+/-- Once its input ends, `serve` writes the response of every line it read, each once its requests
+answer, then exits: two waits on a session that ends only once the suite types a line, input ending
+while both wait, each get the session's ending, program 4, and `serve` exits 0. -/
+private def owedChecks (e : Env) : IO Unit := do
+  let q ← Peer.ready e "owed-suite"
+  let answered (id : Nat) : IO Bool := do
+    return (← q.lines.get).any fun line =>
+        match Json.parse line with
+        | .ok message => textAt? message ["id"] == some (toString id)
+        | .error _ => false
+  try
+    q.say
+        (request 2 "session/start"
+          (.obj
+            [("name", .str "owed"), ("program", .str "/bin/sh"),
+              ("args", .arr [.str "-c", .str "read line; exit 4"])]))
+    let started ← q.answer 2
+    q.say (request 3 "session/wait" (named "owed"))
+    q.say (request 4 "session/wait" (named "owed"))
+    q.input.set none
+    -- the path: input ended while both waits were owed
+    let owed := !(← answered 3) && !(← answered 4)
+    let (sent, _, _) ← e.cli #["send", "owed", "go\n"]
+    let first ← q.answer 3
+    let second ← q.answer 4
+    let rc ← waitOrKill q.child hangMs
+    expect
+        (answerOf started == some ("done", "0") && owed && sent == 0 &&
+          answerOf first == some ("program", "4") &&
+          answerOf second == some ("program", "4") &&
+          rc == some 0)
+        s!"once its input ends, serve writes the response of every line it read, each once its requests answer, then exits 0 ({answerOf started}, {owed}, {sent}, {answerOf first}, {answerOf second}, {rc})"
+  finally
+    e.killAll #["owed"]
+    reapOrKill q.child 1000
+
 /-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
@@ -2200,6 +2236,7 @@ private def peerChecks (e : Env) : IO Unit := do
     roomChecks e
     dropChecks e p
     turnsChecks e
+    owedChecks e
     let rc ← p.close
     expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
   finally

@@ -581,7 +581,7 @@ def subscribeLine : Event :=
 sessions table**, having told its subscriber the records it found, none. -/
 theorem reach_opened :
     reach State.init step (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]) =
-      ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
+      ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2), listing := [.integer 2],
          toldRecords := some [], latestRecords := some [] } : StateRec) := by
   rw [show cleanHandshake ++ [subscribeLine, .opened (.integer 2) []] =
       (cleanHandshake ++ [subscribeLine]) ++ [.opened (.integer 2) []] from rfl,

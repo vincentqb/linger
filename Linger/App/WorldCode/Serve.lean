@@ -25,11 +25,13 @@ subscription is open a sampler lists the sessions `sampleMs` after its last list
 the step their records, which replace the latest it holds (`Event.sampled`), so a subscriber that
 reads slowly holds back nothing but the writer, and gets the latest records when it reads; nor
 does a watch whose session prints without end hold back another's update past its turn. At most
-`maxInFlight` requests are performed, or messages wait, at once: past them `serve` reads no more
-input until one has answered or been written. It waits only for input, its requests, its writer
-and, while a subscription is open, its sampler's deadline: once standard input ends, it waits for
-the requests it read, writes what waits and ends, finding `done`, or `refused` when its output was
-closed.
+`maxInFlight` requests are performed, or messages wait, at once, and it reads a line only while its
+lines wait on fewer than `maxInFlight` tickets and listings (`awaiting`), as a run with room does
+(`Roomy`): past them `serve` reads no more input until one has answered or been written. It waits
+only for input, its requests, its writer and, while a subscription is open, its sampler's deadline:
+once standard input ends, it writes the response of every line it read, each once its requests
+answer, then exits, finding `done`; only a failed or closed output ends it first, finding
+`refused`.
 
 A watch, an attach or a table a line opens is followed as the watch the step opened is
 (`Machine.watching`), the one its call opens (`Call.watch?`), never by its method's name. A watch of
@@ -89,10 +91,6 @@ namespace Linger.App.Serve.Shell
 
 open Os.Shell
 
-/-- At most this many requests are performed, and messages and relays wait to be written, at
-once. -/
-def maxInFlight : Nat := 64
-
 /-- How many lines of what a request says its result keeps, the last ones. -/
 def saidCap : Nat := 32
 
@@ -116,7 +114,7 @@ private structure Room where
   /-- Whether writing failed. -/
   broken : Bool := false
 
-/-- Whether there is room for another line: writing failed, after which a line is dropped, or the
+/-- Whether the room has space for another line: writing failed, after which a line is dropped, or the
 requests performed and the messages and relays waiting are fewer than `maxInFlight`. -/
 private def Room.free (r : Room) : Bool :=
   r.broken || r.inFlight + r.outbox.length + r.relays.length < maxInFlight
@@ -186,6 +184,15 @@ private structure Shared where
   followed : List (Id × Nat × IO.Ref (List Bool)) := []
   /-- How many watches, attaches and tables have been followed, the number of the next. -/
   follows : Nat := 0
+
+/-- Whether there is room for another line, at the connection's shared state `s`: writing failed,
+after which a line is dropped, or the room has space (`Room.free`) and the state's lines wait on
+fewer than `maxInFlight` tickets and listings (`awaiting`), read under the lock of the step that
+hears the line, as a run with room hears each line (`Roomy`). -/
+private def Shared.free (s : Shared) : Bool :=
+  s.room.broken ||
+    s.room.free &&
+      awaiting Linger.App.Serve.impl.lines Linger.App.Serve.impl.listings s.state < maxInFlight
 
 /-- Change the connection's room as `change` gives it, and wake every thread that waits on its
 condition, `wake`: the one way the room changes, so that a reader that waits for room
@@ -1036,14 +1043,15 @@ that a control the line sends it is refused as nothing reaches its session any m
 private def Machine.hear (env : Api.Env) (m : Machine)
     (read : Except ExactJSON.ReadError ExactJSON.Value) : IO Unit := do
   -- room for what the line asks: the requests performed, and the messages and relays waiting,
-  -- below their cap
+  -- below their cap, and the tickets and listings the lines wait on below theirs, read under the
+  -- lock of the step that hears the line; an attach whose daemon hung up on its connection, as one
+  -- does on a client that does not read, takes no more controls: it parts before the line is
+  -- stepped
   let performs ←
-    m.conn.atomicallyOnce m.wake (return (← get).room.free)
+    m.conn.atomicallyOnce m.wake (return (← get).free)
         (do
           if (← get).room.broken then
             return []
-          -- an attach whose daemon hung up on its connection, as one does on a client that does
-          -- not read, takes no more controls: it parts before the line is stepped
           for (key, fd) in (← get).attached do
             if ← hungUp fd then
               discard <| stepShared m.wake (.parted key none)
@@ -1126,8 +1134,9 @@ private def readLines (woken : Option UInt32) (stop : IO Bool)
   return false
 
 /-- **Serve one connection** on standard input and output until standard input ends, performing
-its requests in `env`'s namespace; `done` once the requests it read have answered and what waits
-is written, `refused` when its output was closed first. -/
+its requests in `env`'s namespace: once input ends, it writes the response of every line it read,
+each once its requests answer, then exits, `done`; only a failed or closed output ends it first,
+`refused`. -/
 def run (env : Api.Env) : IO Api.Found := do
   let m ← Machine.start emit
   discard <| readLines none m.broken (m.hear env)

@@ -165,7 +165,9 @@ null, which its response carries back as ExactJSON writes its value, `2.50` as `
 ignored, and so is a member of `params` its method does not define. A message without an `id` is a
 notification, which gets no response. A line may hold a batch, an array of messages, which gets one
 array of the responses to its members, in order, and none when they are all notifications. A line's
-response waits for each request it holds, and a line performs at most 64 requests.
+response waits for each request it holds, whatever other lines and updates come between, and a line
+performs at most 64 requests; `serve` reads a line only while fewer than 64 of the requests its
+lines performed and of its subscriptions' first listings are unanswered.
 
 Each error is JSON-RPC's object, its `code`, its `message` and, when it says why, its `data`, and
 changes nothing. A line that is no JSON text, such as
@@ -219,9 +221,10 @@ names its wire level `protocol`, which linger reads as `wire`: its record holds 
 `started_by`, the name its starter gave, written once when it started and never changed: an
 attach, a detach, an upgrade and a resume of its checkpoint keep it, and a session saved or ended
 lists by its end record, which holds none. A `name@host` session reaches its
-host's `serve`, as on the command line. Once its standard input ends, it answers the requests it
-read, and each control that awaits its daemon or its host as they answer it, or, 10 s after input
-ended, that no answer came, and exits.
+host's `serve`, as on the command line. Once its standard input ends, it writes the response of
+every line it read, each once its requests answer, and answers each control that awaits its daemon
+or its host as they answer it, or, 10 s after input ended, that no answer came, then exits; only a
+failed or closed output ends it first.
 
 A client with no terminal of its own follows a session's terminal as rows. `session/screen`
 (`name`) attaches to the session read-only, as `attach --read-only` does, and answers with its

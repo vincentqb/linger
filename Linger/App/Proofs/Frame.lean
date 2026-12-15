@@ -746,11 +746,15 @@ theorem answered_frame (s : State) (asker : Asker) (found : Api.Found) (shows : 
   | stream id =>
     refine ⟨fun key => .inl ?_, fun e held => ?_⟩
     · simp only [step]
-      split <;> rfl
+      split
+      · split <;> rfl
+      · rfl
     · simp only [step] at held
       split at held
-      · rw [List.mem_singleton.mp held]
-        exact .inl ⟨found, shows, rfl⟩
+      · split at held
+        · rw [List.mem_singleton.mp held]
+          exact .inl ⟨found, shows, rfl⟩
+        · cases held
       · cases held
 
 /-- A listing's opening, framed: it keeps every watch and writes nothing. -/

@@ -56,6 +56,11 @@ inductive Slot where
   /-- The subscription the request opens, which answers it. -/
   | stream
 
+/-- The ticket of the request a slot waits for, when it waits for one. -/
+def Slot.ticket? : Slot → Option Nat
+  | .later t => some t
+  | _ => none
+
 /-- A line whose response waits for the requests it performed: what it read as, and the slot of
 each of its calls, in order. -/
 structure Pending where
@@ -68,7 +73,8 @@ structure Pending where
 request that opened it, the records its subscriber was last told and the latest a listing found,
 the watches of sessions' terminals it holds, each under the id of the request that asked for
 it, the name its client gave in `initialize`, the lines whose responses wait for the requests they
-performed, and the ticket of the next such request. -/
+performed, the ticket of the next such request, and the subscriptions whose listing has not answered
+yet. -/
 structure StateRec where
   /-- Where the handshake stands. -/
   stage : Phase := .fresh
@@ -90,6 +96,9 @@ structure StateRec where
   pending : List Pending := []
   /-- The ticket of the next request performed for a line's call. -/
   nextTicket : Nat := 0
+  /-- The subscriptions whose listing, the request `sessions/subscribe` performed, has not answered
+  yet, by their id, the oldest first. -/
+  listing : List Id := []
 
 /-- A connection's state. -/
 abbrev State : Type := StateRec
@@ -120,6 +129,13 @@ def State.turns (s : State) : List Turn := s.queue
 (`Effect.perform`), which only an `initialize` that takes it sets: a connection performs nothing
 before it, and a later `initialize` is refused. -/
 def State.client (s : State) : String := s.clientName
+
+/-- The lines that wait, the latest first, each as the tickets of the requests performed for its
+calls that have not answered yet: what `serve`'s executor counts as in flight, with the listings. -/
+def State.lines (s : State) : List (List Nat) := s.pending.map (·.slots.filterMap Slot.ticket?)
+
+/-- The subscriptions whose listing has not answered yet, by their id, the oldest first. -/
+def State.listings (s : State) : List Id := s.listing
 
 /-- Whether a client's name is one `serve` takes (`ClientName`): at most `clientNameBytes` bytes in
 UTF-8, each character neither a C0 control, DEL nor a C1 control. -/
@@ -538,7 +554,7 @@ def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : Stri
         if s.subscription = none ∧ (s.watching id).isNone then
           ({ s with
               open? := some id, toldRecords := none, latestRecords := none,
-              queue := s.queue.filter (· != .table) },
+              queue := s.queue.filter (· != .table), listing := s.listing ++ [id] },
             [.perform (.stream id) method req bytes s.client], .stream)
         else (s, [], .now (.ok (.refused, {})))
       else
@@ -1050,15 +1066,15 @@ def replied (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error ExactJSON
   | _, _ => (s, [])
 
 /-- **What a connection does with an event.** Before it is ready it writes nothing but responses
-whose only results are `initialize`'s, and performs nothing, and it sends `sessions/changed` only
-to the open subscription (`serve_is_jsonrpc`); each line is answered as JSON-RPC answers it, once
-the requests it performed answered (`serve_is_jsonrpc`); a listing's records replace the latest it
-holds and send nothing, and each time the writer is free it sends the records that differ from
-those it last told the subscriber, and the keys that went, when any do (`subscriptions_exact`);
-a read of an attach's connection keeps what an attach client would write of it for the attach's
-subscriber (`subscriptions_exact`); a table's look replaces its latest grid, which the writer
-sends as the next frame when it is free (`table_follows`); and the writer takes the updates in
-their turn, first come, first served (`updates_in_turn`). -/
+whose only results are `initialize`'s, and performs nothing, and it sends `sessions/changed` only to
+the open subscription (`serve_is_jsonrpc`); each line is answered as JSON-RPC answers it, once the
+requests it performed answered, and each request once (`serve_is_jsonrpc`, `lines_bounded`); a
+listing's records replace the latest it holds and send nothing, and each time the writer is free it
+sends the records that differ from those it last told the subscriber, and the keys that went, when
+any do (`subscriptions_exact`); a read of an attach's connection keeps what an attach client would
+write of it for the attach's subscriber (`subscriptions_exact`); a table's look replaces its latest
+grid, which the writer sends as the next frame when it is free (`table_follows`); and the writer
+takes the updates in their turn, first come, first served (`updates_in_turn`). -/
 def step (s : State) : Event → State × List Effect
   | .received read => received s read
   | .answered (.call ticket) found shows =>
@@ -1069,7 +1085,10 @@ def step (s : State) : Event → State × List Effect
     | _ => (s, [])
   | .answered (.stream id) found shows =>
     match s.phase with
-    | .ready _ => (s, [.answer id (result found shows)])
+    | .ready _ =>
+      if id ∈ s.listing then
+        ({ s with listing := s.listing.erase id }, [.answer id (result found shows)])
+      else (s, [])
     | _ => (s, [])
   | .opened id records =>
     match s.phase with
@@ -1437,10 +1456,11 @@ def Remote.answer? (message : ExactJSON.Value) :
   | none, some error => (Remote.error? error).map .error
   | _, _ => none
 
-/-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc`, `subscriptions_exact` and
-`updates_in_turn` state: its states are `State`, and each other field is the function of its name,
-which the pure code calls by that name and the `WorldCode` modules through the bundle; exposed, as
-the peer is, so that a `WorldCode` module reads a state the bundle gives as a `State`. -/
+/-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc`, `subscriptions_exact`,
+`updates_in_turn` and `lines_bounded` state: its states are `State`, and each other field is the
+function of its name, which the pure code calls by that name and the `WorldCode` modules through the
+bundle; exposed, as the peer is, so that a `WorldCode` module reads a state the bundle gives as a
+`State`. -/
 @[expose]
 def impl : Machine Session.wire where
   State := State
@@ -1452,6 +1472,8 @@ def impl : Machine Session.wire where
   watching := State.watching
   turns := State.turns
   client := State.client
+  lines := State.lines
+  listings := State.listings
   step := step
 
 end Linger.App.Serve

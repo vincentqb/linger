@@ -1586,6 +1586,20 @@ theorem serve_is_jsonrpc_rejects_vague :
         ExactJSON.Value.read App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_forgets_amid :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.forgetsAmid App.Serve.impl) Terminal.Mediation.versionNumber
+        App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_unpipelined :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.unpipelined App.Serve.impl) Terminal.Mediation.versionNumber
+        App.cli := by
+  sorry
+
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
       App.Serve.screen App.Serve.remote App.Serve.peer := by
@@ -2865,6 +2879,36 @@ theorem updates_in_turn_rejects_always_table :
 @[kills updates_in_turn]
 theorem updates_in_turn_rejects_ghost :
     ¬App.Serve.UpdatesInTurn (App.Serve.Machine.ghost (.integer 0) App.Serve.impl) := by sorry
+
+theorem lines_bounded : App.Serve.LinesBounded App.Serve.impl := by sorry
+
+@[kills lines_bounded]
+theorem lines_bounded_rejects_unlined :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.unlined App.Serve.impl) := by sorry
+
+@[kills lines_bounded]
+theorem lines_bounded_rejects_doubled :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.doubled App.Serve.impl) := by sorry
+
+@[kills lines_bounded]
+theorem lines_bounded_rejects_unerased :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.unerased App.Serve.impl) := by sorry
+
+@[kills lines_bounded]
+theorem lines_bounded_rejects_reanswering :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.reanswering App.Serve.impl) := by sorry
+
+@[kills lines_bounded]
+theorem lines_bounded_rejects_forgetful :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.forgetful App.Serve.impl) := by sorry
+
+@[kills lines_bounded]
+theorem lines_bounded_rejects_relisting :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.relisting App.Serve.impl) := by sorry
+
+@[kills lines_bounded]
+theorem lines_bounded_rejects_unlisted :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.unlisted App.Serve.impl) := by sorry
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :

@@ -13,6 +13,7 @@ import all Linger.App.Proofs.Table
 import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
 import all Linger.App.Proofs.Line
+import all Linger.App.Proofs.InFlight
 import Linger.App.Proofs.Params
 
 /-! # `serve` speaks JSON-RPC 2.0
@@ -81,8 +82,8 @@ theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (
           answers ∧
         Responses M.step (reach M.init M.step evs) read results order =
           (respondIn J.reader read answers).toList := by
-  obtain ⟨asked, same⟩ := h.2.2.2.2.1 evs read results order asks forwards answering
-  refine ⟨_, ?_, ?_, same⟩
+  obtain ⟨asked, amid⟩ := h.2.2.2.2.1 evs read results order asks forwards answering
+  refine ⟨_, ?_, ?_, amid (fun _ => []) fun _ _ held => by cases held⟩
   · rw [Line.answers_length, Line.slots_length]
   · refine Line.answers_sublist _ _ _ _ ?_
     rw [← asked]
@@ -125,8 +126,13 @@ theorem is_jsonrpc_holds :
     IsJsonRpc json ExactJSON.Value.read impl Terminal.Mediation.versionNumber cli := by
   rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
-    ⟨Method.reader_reads, readLine_eq, json_lines, fun _ => refuses_unread _, fun _ =>
-      responds_line _, fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _,
-      fun _ => step_initialized _, fun _ => step_answered_stream _⟩
+    ⟨Method.reader_reads, readLine_eq, json_lines, fun _ => refuses_unread _,
+      fun evs read results order asks forwards answering =>
+      ⟨(responds_line _ read results order asks forwards answering).1, fun amid untouched =>
+        (responds_amid _ (waiting_reached evs) read results order amid asks forwards answering
+              untouched).trans
+          (responds_line _ read results order asks forwards answering).2⟩,
+      fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _, fun _ =>
+      step_initialized _, fun _ => step_answered_stream _⟩
 
 end Linger.App.Serve

@@ -186,7 +186,7 @@ theorem Queue.step {s : State} (q : Queue s) (ev : Event) : Queue (Serve.step s 
   cases ev with
   | received read => exact (received_turned s read).2 q
   | answered asker found shows =>
-    cases asker <;> simp only [Serve.step] <;> split <;>
+    cases asker <;> simp only [Serve.step] <;> split <;> (try split) <;>
       exact q.of rfl rfl (fun _ h => h) rfl rfl rfl
   | opened id records =>
     simp only [Serve.step]
@@ -341,7 +341,8 @@ theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
     Grows s.queue (step s ev).1.queue := by
   cases ev with
   | received read => exact Grows.sublist (received_turned s read).1
-  | answered asker found shows => cases asker <;> simp only [step] <;> split <;> exact Grows.refl _
+  | answered asker found shows =>
+    cases asker <;> simp only [step] <;> split <;> (try split) <;> exact Grows.refl _
   | opened id records =>
     simp only [step]
     split
@@ -661,7 +662,7 @@ def opened3Run : List Event :=
 theorem reach_opened3 :
     reach State.init step opened3Run =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
-         toldRecords := some [], latestRecords := some [],
+         listing := [.integer 2], toldRecords := some [], latestRecords := some [],
          watches := [(.integer 3, .asked false)] } :
         StateRec) := by
   rw [show
@@ -682,7 +683,7 @@ first look queued its turn. -/
 theorem reach_subscribed3 :
     reach State.init step subscribed3Run =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
-         toldRecords := some [], latestRecords := some [],
+         listing := [.integer 2], toldRecords := some [], latestRecords := some [],
          watches := [(.integer 3, .screen blankScreen blankScreen)],
          queue := [.watch (.integer 3)] } :
         StateRec) := by
