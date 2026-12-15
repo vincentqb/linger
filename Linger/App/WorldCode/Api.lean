@@ -197,12 +197,13 @@ private def say (env : Env) (text : String) : IO Unit := env.say { text }
 private def sayFresh (env : Env) (text : String) : IO Unit := env.say { text, fresh := true }
 
 /-- Begin a daemon detached, `Env.exe` with `args` in this namespace (`Paths.childArgs`), with its
-output appended to `log`, and hand it this process's environment, which it reads as its command's
-(`Start.handEnvironment`, `Daemon.handedEnvironment`): `__handed`, its first word, says it was
-handed one. Returns the daemon's pid once that program has started. -/
+output appended to `log`, and hand it this process's environment, each entry as its exec gave it
+(`Os.Shell.environ`), which it reads as its command's (`Start.handEnvironment`,
+`Daemon.handedEnvironment`): `__handed`, its first word, says it was handed one. Returns the
+daemon's pid once that program has started. -/
 private def beginDaemon (env : Env) (log : String) (args : List String) : IO UInt32 := do
   spawnDetached Linger.Os.Env.fileMode env.exe ("__handed" :: (← Paths.childArgs) ++ args).toArray
-      log (some (Linger.Session.process.handEnvironment (← environment).toList))
+      log (some (Linger.Session.process.handEnvironment ((← environ).toList.map (·.data.toList))))
 
 /-- Start `name`'s daemon detached, running `Env.exe` as `__daemon id name cwd client cmd...`, with
 its output appended to `Paths.logPath`, for the client `Env.client` (`beginDaemon`). Returns the
@@ -307,7 +308,7 @@ private def daemonRequest (report : String) : IO Daemon.Request := do
 /-- The daemon of the session `name`, with ID `id`, its program `cmd` run in `cwd`, as `__daemon`
 runs it for the client `client`, with the environment its command handed it, `handed`, if any. -/
 def serveDaemon (id name cwd client : String) (cmd : List String)
-    (handed : Option (List (String × String))) : IO Unit := do
+    (handed : Option (List (List UInt8))) : IO Unit := do
   Daemon.serve Session.impl id name cwd cmd (← Resume.saver Session.impl id) (Resume.dropCkpt id)
       (recoverFor { name, id }) (recordFile id) client (handed := handed)
 
@@ -346,7 +347,7 @@ private def serveRequest (report id : String) (serve : Daemon.Request → IO Uni
 /-- The daemon `start` began for the client `client`, with the environment its command handed it,
 `handed`, if any, which reports what it did as `serveRequest` says. -/
 def serveStart (report id name cwd client : String) (argv : List String)
-    (handed : Option (List (String × String))) : IO Unit := do
+    (handed : Option (List (List UInt8))) : IO Unit := do
   serveRequest report id fun req => do
       let saver ← Resume.saver Session.impl id
       Daemon.serve Session.impl id name cwd argv saver (Resume.dropCkpt id)
@@ -501,7 +502,7 @@ private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found
 /-- The daemon `resume` began for the client `client`, with the environment its command handed it,
 `handed`, if any: `serveStart`'s, running only a saved session's program again, which keeps the
 fields it saved. -/
-def serveResume (report id name cwd client : String) (handed : Option (List (String × String))) :
+def serveResume (report id name cwd client : String) (handed : Option (List (List UInt8))) :
     IO Unit := do
   serveRequest report id fun req => do
       let saver ← Resume.saver Session.impl id

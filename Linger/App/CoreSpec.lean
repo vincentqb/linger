@@ -1239,9 +1239,11 @@ reach the disk; a capture holds the name's locks only to read (`Capture.LocksToR
 poll waits until its earliest deadline (`Session.Poll.timeoutOf`); a pane's capture is at most
 `2 * I.captureLimit` bytes, a newline becoming two; the most of a pane's capture an import keeps is
 `Import.Resurrect.captureLimit`, 8 MiB; the most a daemon reads of the environment a command handed
-it is `Session.Start.handedCap`, 8 MiB; and a daemon reads a probe's answer a read of
-`Session.Upgrade.room` at a time and holds it as `Session.Upgrade.gather` does, never more of it
-than `Session.Upgrade.answerCap`, 4096 bytes. -/
+it is `Session.Start.handedCap`, 8 MiB, which it reads as `Session.Start.handedStep` does, a wait of
+`Q.handedWaitMs` for each part, holding no more than that and so making at most one wait more than
+that many bytes, whatever the command hands or withholds; and a daemon reads a probe's answer a
+read of `Session.Upgrade.room` at a time and holds it as `Session.Upgrade.gather` does, never more
+of it than `Session.Upgrade.answerCap`, 4096 bytes. -/
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
@@ -1256,37 +1258,57 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     (∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit) ∧
     I.captureLimit = Import.Resurrect.captureLimit ∧
     Q.handedCap = Session.Start.handedCap ∧
+    Q.handedStep = Session.Start.handedStep ∧
+    (∀ held seen bytes, Q.handedStep held seen = .holds bytes → bytes.size ≤ Q.handedCap) ∧
+    (∀ seen, Session.Start.Handed.polls Q.handedStep ByteArray.empty seen ≤ Q.handedCap + 1) ∧
     Q.answerCap = Session.Upgrade.answerCap ∧
     Q.room = Session.Upgrade.room ∧ Q.gather = Session.Upgrade.gather
+
+/-- **What a command hands its daemon fits in what the daemon reads** (`handed_fits`), given whether
+an exec of a program with given words and environment starts it (`starts`, `Os.Exec.Within`) and
+the session's process (`P`), which tells how a command hands its environment to the daemon it
+begins and the most of it the daemon reads: the handoff of an environment is its header, a NUL,
+and each entry and its NUL, and so exactly as long as they are; and the handoff of the environment
+of any program that runs, as a command lists its own, fits in what the daemon reads, since an exec
+takes at most `Os.Exec.argCap` bytes, 6 MiB, of words and environment together. -/
+@[expose, reducible]
+def HandedFits (starts : List (List UInt8) → List (List UInt8) → Bool) (P : Session.Process) :
+    Prop :=
+  (∀ entries,
+      (P.handEnvironment entries).size =
+        (Session.Start.handedHeader entries.length).toUTF8.size + 1 +
+          (entries.map (·.length + 1)).sum) ∧
+    ∀ argv entries, starts argv entries = true → (P.handEnvironment entries).size ≤ P.handedCap
 
 /-! ## What linger waits for -/
 
 /-- **No verdict linger gives rests on a wait shorter than the hang bound, and no wait waits for a
 daemon** (`patient`), given the session's process (`P`), which tells how long a starting daemon
-waits for its name's locks, a daemon for each probe of the binary an upgrade names, a command for
-a daemon's reply, a daemon for a connection it closes to take what it is owed, and an ending for
-the session's processes after each of its signals, the names directory (`N`), which tells how
-long a rename waits for the names lock another rename holds and what a process does about a
-session's lock it tried, from who holds it, linger's client (`K`), which tells how long
-`ls --summary` waits for the daemons it asks, `start` for its daemon's report and for the socket
-of a daemon it spawned, a command that hands its daemon over for the daemon's answer, and a
-command for a name another process holds, as an offline reader holds it while it reads, linger's
-import (`I`), which tells how long `ls --resurrect` waits for each live daemon and how long each
-command an import runs may take, and listings (`L`), which tell what an attached client's sample
-counts: each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is
-taken as hung, since a loaded host slows an answer and never changes it; a process that finds a
-session's lock held tries it again only while a process that lets it go holds it, as an offline
-reader does once it has read, until the deadline of the read that waits, and gives up at once on
-a lock a daemon holds, in whichever runtime directory, since a daemon holds its name for its life
-and no wait would end (`Claim.moveOf`); and a sample, whose window is shorter, is a provisional
-view: a live row whose daemon gave no answer within it, whose status is unknown, counts what the
-sample before counted for its name, so that a late daemon changes no count and is told no second
-time. -/
+waits for its name's locks, a daemon for each probe of the binary an upgrade names and for each
+part of the environment the command that begins it hands it, a command for a daemon's reply, a
+daemon for a connection it closes to take what it is owed, and an ending for the session's
+processes after each of its signals, the names directory (`N`), which tells how long a rename
+waits for the names lock another rename holds and what a process does about a session's lock it
+tried, from who holds it, linger's client (`K`), which tells how long `ls --summary` waits for the
+daemons it asks, `start` for its daemon's report and for the socket of a daemon it spawned, a
+command that hands its daemon over for the daemon's answer, and a command for a name another
+process holds, as an offline reader holds it while it reads, linger's import (`I`), which tells
+how long `ls --resurrect` waits for each live daemon and how long each command an import runs may
+take, and listings (`L`), which tell what an attached client's sample counts: each of those waits
+is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as hung, since a loaded
+host slows an answer and never changes it; a process that finds a session's lock held tries it
+again only while a process that lets it go holds it, as an offline reader does once it has read,
+until the deadline of the read that waits, and gives up at once on a lock a daemon holds, in
+whichever runtime directory, since a daemon holds its name for its life and no wait would end
+(`Claim.moveOf`); and a sample, whose window is shorter, is a provisional view: a live row whose
+daemon gave no answer within it, whose status is unknown, counts what the sample before counted
+for its name, so that a late daemon changes no count and is told no second time. -/
 @[expose, reducible]
 def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : Client.Policy V)
     (I : Import.Importer V) (L : Display.Listings) : Prop :=
   Os.hangMs ≤ P.claimWaitMs ∧
     Os.hangMs ≤ P.probeMs ∧
+    Os.hangMs ≤ P.handedWaitMs ∧
     Os.hangMs ≤ P.replyMs ∧
     Os.hangMs ≤ N.lockWaitMs ∧
     Os.hangMs ≤ K.summaryMs ∧
@@ -1496,6 +1518,37 @@ def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
     E.remotesFile = Os.Env.remotesOf ∧
     E.resumeDir = Os.Env.resumeOf ∧
     C.ofCode = Os.Answer.ofCode ∧ P.stopOf = Session.stopOf ∧ P.endOfRound = Session.endOfRound
+
+/-- **A daemon hears each stop that comes** (`stop_heard`), given what the reads of a process's
+signal pipe hold (`reads`, `Os.Signal.Piped`), of the kinds of signal held for it across an
+upgrade's exec and of those that came after, and the session's process (`P`), which tells what a
+daemon makes of a read and does at the end of its poll round: of each read, with the events of its
+program's end in the round, `ended`, a read that holds a stop signal ends the round with the first
+it holds, a kind that was held or came, reading each open connection once more for its fences, and
+gives the session that signal behind `ended` when the read holds a child's end before it, since a
+SIGCHLD the read shows before the stop puts what it ended before the stop, and ahead of `ended`
+otherwise; a read that holds no stop signal ends the round only when the program ended in it,
+giving the session `ended` alone; and a stop signal that came, or one that was held across the
+exec once any kind came after it, is in some read, so that the system's stop of a session, at
+logout or shutdown, ends it, an upgrade's included. -/
+@[expose, reducible]
+def StopHeard (reads : List UInt8 → List UInt8 → List (List UInt8)) (P : Session.Process) : Prop :=
+  ∀ held came,
+    (∀ b ∈ held ++ came, b ∈ Os.Signal.kinds) →
+      (∀ r ∈ reads held came,
+          ∀ ended : List Session.Event,
+            (∀ s,
+                r.find? Session.stopSignals.contains = some s →
+                  (s ∈ held ∨ s ∈ came) ∧
+                    P.endOfRound (P.stopOf r) ended =
+                      (true,
+                        if (r.takeWhile (!Session.stopSignals.contains ·)).contains 0 then
+                          ended ++ [.signal s]
+                        else .signal s :: ended)) ∧
+              (r.find? Session.stopSignals.contains = none →
+                P.endOfRound (P.stopOf r) ended = (!ended.isEmpty, ended))) ∧
+        ((∃ s ∈ came, s ∈ Session.stopSignals) ∨ (came ≠ [] ∧ ∃ s ∈ held, s ∈ Session.stopSignals) →
+          ∃ r ∈ reads held came, ∃ s ∈ r, s ∈ Session.stopSignals)
 
 end Linger.App.Signals
 

@@ -9,21 +9,28 @@ meta import SoftwareChallenge.Attributes -- shake: keep
 
 /-! # The checks of the OS boundary's world claims
 
-`Os.Wait.Lasts` says that a sleep lasts at least as long as it was asked to, `Os.Exec.Keeps`
-that an exec keeps the process, its children and the descriptors it does not close,
-`Os.Place.NoReplace` that a link or a rename that may not replace never replaces a name, and
-`Os.Lock.Tells` that `fstat` and `stat` tell the file a descriptor holds from the one a path
-names, `Os.Signal.Group` that a signal to a process group reaches every member, `Os.Dgram.Whole`
-that datagrams sent to a Unix socket's path arrive whole and in order, and `Os.Listen.Reports` that
-what `Os.Shell.listening` reports a process listens on is exactly what it holds. Each claim takes
-the behaviour it constrains as a parameter, which no Lean term computes, so its check, a test marked
-`@[tests claim]`, observes it: by sleeping and reading the monotonic clock around each sleep, by
-running a process that execs, by placing names in a directory of their own, eight at once onto
-one, by locking, deleting and creating lock files, by signalling a process group whose members note
-the signal, by sending datagrams to a socket of its own, and by holding sockets of every kind the
-claim names, and connections, and closing them. Only this module of the boundary's imports Lean's
-TCP and UDP sockets, which it binds to the loopback address alone. No program module imports this
-one; `Os.Checks.Main` runs its tests. -/
+`Os.Wait.Lasts` says that a sleep lasts at least as long as it was asked to, `Os.Exec.Keeps` that
+an exec keeps the process, its children and the descriptors it does not close, `Os.Exec.Within`
+that an exec takes at most `Os.Exec.argCap` bytes of words and environment, `Os.Env.Lists`
+that a program lists the environment its exec was given, byte for byte, `Os.Place.NoReplace`
+that a link or a rename that may not replace never replaces a name, and `Os.Lock.Tells` that
+`fstat` and `stat` tell the file a descriptor holds from the one a path names, `Os.Signal.Group`
+that a signal to a process group reaches every member, `Os.Signal.Piped` that the signal pipe
+tells each kind of signal that came, none twice in a read, `Os.Dgram.Whole` that datagrams
+sent to a Unix socket's path arrive whole and in order, and `Os.Listen.Reports` that what
+`Os.Shell.listening` reports a process listens on is exactly what it holds. Each claim takes
+the behaviour it constrains as a parameter, which no Lean term computes, so its check, a test
+marked `@[tests claim]`, observes it: by sleeping and reading the monotonic clock around each
+sleep, by running a process that execs, by starting a shell with more environment than an exec
+takes, by starting this driver with an environment no Lean string holds, which it lists back
+(`environHelper`), by placing names in a directory of their own, eight at once onto one, by
+locking, deleting and creating lock files, by signalling a process group whose members note the
+signal, by signalling this driver, which reads its signal pipe, and makes one and execs itself
+(`pipedHelper`, `pipedExec`, `pipedAdopted`), by sending datagrams to a socket of its own, and
+by holding sockets of every kind the claim names, and connections, and closing them. Only this
+module of the boundary's imports Lean's TCP and UDP sockets, which it binds to the loopback
+address alone. No program module imports this one; the package's test driver, `oschecks`,
+runs its tests, and the programs its checks start. -/
 
 namespace Os.Checks
 
@@ -177,7 +184,7 @@ public def checkSignalGroup : IO Unit := do
           s!"while [ ! -e {dir}/first.ready ] || [ ! -e {dir}/second.ready ]; do sleep 0.05; done; " ++
           s!"ps -o pgid= -p $! > {dir}/group.part && mv {dir}/group.part {dir}/group; " ++
           "while :; do sleep 0.05; done"
-      let (pid, master) ← Os.Shell.spawnPty 80 24 "" "/bin/sh" #["-c", script] #[]
+      let (pid, master) ← Os.Shell.spawnPty 80 24 "" "/bin/sh" #["-c", script]
       try
         await "the group's leader to start its jobs" (dir / "group").pathExists
         let pgid := (← IO.FS.readFile (dir / "group")).trimAscii.toString
@@ -316,5 +323,232 @@ public def checkListenReports : IO Unit := do
       finally
         for fd in ← fds.get do
           Os.Shell.close fd
+
+/-- End the program `pid` that `spawnPty` started and let its terminal go: kill it, wait under the
+hang guard alone for its reap, in a check's cleanup (`settle`), and close its master. -/
+def stopStarted (pid master : UInt32) : IO Unit := do
+  discard <| (Os.Shell.kill pid 9).toBaseIO
+  discard <|
+      settle s!"the started program {pid}, killed, to be reaped" do
+        return (← Os.Shell.reapNohang pid) != .running
+  Os.Shell.close master
+
+/-- Write `text` to the file `name` in `dir` whole, as a sibling renamed over it, so that a
+reader that finds the file finds all of it. -/
+def put (dir : System.FilePath) (name text : String) : IO Unit := do
+  IO.FS.writeFile (dir / (name ++ ".part")) text
+  IO.FS.rename (dir / (name ++ ".part")) (dir / name)
+
+/-- The text of the file `name` in `dir` once a process writes it whole there (`put`), waiting
+under the hang guard alone for `what`. -/
+def awaitText (dir : System.FilePath) (name what : String) : IO String := do
+  await what (dir / name).pathExists
+  IO.FS.readFile (dir / name)
+
+/-- What this driver does as the program `checkEnvLists` starts: write the environment it lists
+(`Os.Shell.environ`) to the file at `out`, each entry and then a NUL, whole. -/
+public def environHelper (out : String) : IO Unit := do
+  let listed := (← Os.Shell.environ).foldl (fun bytes entry => (bytes ++ entry).push 0) .empty
+  IO.FS.writeBinFile (out ++ ".part") listed
+  IO.FS.rename (out ++ ".part") out
+
+/-- A program lists the environment its exec was given, byte for byte: this driver, started in a
+new terminal with exactly the entries an environment holds, among them one that is not UTF-8, one
+with no `=`, one with nothing before its `=`, one whose value holds `=` and an empty one, lists
+them (`environHelper`), in order and byte for byte. -/
+@[tests Os.Env.Lists]
+public def checkEnvLists : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let out := (dir / "listed").toString
+      let entries : Array ByteArray :=
+        #["BAD=".toUTF8 ++ ⟨#[0xFF, 0xFE, 0x80, 0xC3]⟩, "NOEQUALS".toUTF8, "=value".toUTF8,
+          "KEY=a=b".toUTF8, ByteArray.empty, "LANG=C.UTF-8".toUTF8, "Z=last".toUTF8]
+      let (pid, master) ←
+        Os.Shell.spawnPty 80 24 "" (← IO.appPath).toString #["--environ", out] (env := some entries)
+      try
+        await "the started driver to write the environment it lists"
+            (System.FilePath.pathExists out)
+        let listed := (← IO.FS.readBinFile out).toList
+        let given := entries.toList.flatMap (·.toList ++ [0])
+        unless listed == given do
+          throw
+              (IO.userError
+                s!"a program started with the {given.length} bytes {given} of environment lists \
+                the {listed.length} bytes {listed}")
+      finally
+        stopStarted pid master
+
+/-- An exec takes at most `Os.Exec.argCap` bytes of words and environment: a shell asked to start
+with an environment of entries each shorter than the most an exec takes of one, Linux's 128 KiB,
+and together more than `Os.Exec.argCap` bytes, fails with E2BIG (`SpawnFailure.tooBig`) and
+starts nothing, and the same shell with one of those entries starts. -/
+@[tests Os.Exec.Within]
+public def checkExecWithin : IO Unit := do
+  let entry (i : Nat) : ByteArray := s!"V{i}=".toUTF8 ++ ⟨Array.replicate 120000 0x78⟩
+  let entries := (Array.range (Os.Exec.argCap / 120000 + 1)).map entry
+  let size := (entries.toList.map (·.size + 1)).sum
+  unless Os.Exec.argCap < size do
+    throw (IO.userError s!"the check's environment of {size} bytes fits an exec")
+  match ← Os.Shell.trySpawnPty 80 24 "" "/bin/sh" #["-c", "exit 0"] {} (env := some entries) with
+  | .error (.tooBig _) =>
+    pure ()
+  | .error failure =>
+    throw
+        (IO.userError
+          s!"an exec of {size} bytes of environment failed otherwise than with E2BIG: \
+          {reprStr failure}")
+  | .ok (pid, master) =>
+    stopStarted pid master
+    throw (IO.userError s!"an exec of {size} bytes of environment started its program")
+  match ← Os.Shell.trySpawnPty 80 24 "" "/bin/sh" #["-c", "exit 0"] {} (env := some #[entry 0]) with
+  | .ok (pid, master) =>
+    stopStarted pid master
+  | .error failure =>
+    throw
+        (IO.userError
+          s!"an exec of one entry of {(entry 0).size} bytes did not start: {reprStr failure}")
+
+/-- The number of SIGCHLD, which tells a process that a child ended and which the signal pipe tells
+as 0: 17 on Linux, 20 on macOS. -/
+def sigchld : UInt32 := if System.Platform.isOSX then 20 else 17
+
+/-- Read the signal pipe whose read end is `r`, at waits on it, until `done` holds and the reads
+have heard each of `kinds`, or the hang guard has expired, and then once more after a wait of
+200 ms, in which nothing more may come, which load can make miss a byte but never invent one:
+each read that held a byte, in order (`Os.Shell.signalRead`). -/
+def hearAll (r : UInt32) (kinds : List UInt8) (done : IO Bool := pure true) :
+    IO (List (List UInt8)) := do
+  let deadline := (← IO.monoMsNow) + hangMs
+  let mut reads : List (List UInt8) := []
+  repeat
+    let heard := reads.flatten
+    if (kinds.all heard.contains && (← done)) || deadline ≤ (← IO.monoMsNow) then
+      break
+    discard <| Os.Shell.poll #[r] #[Os.Shell.POLLIN] 100
+    let got := (← Os.Shell.signalRead r).toList
+    unless got.isEmpty do
+      reads := reads ++ [got]
+  discard <| Os.Shell.poll #[r] #[Os.Shell.POLLIN] 200
+  let got := (← Os.Shell.signalRead r).toList
+  return if got.isEmpty then reads else reads ++ [got]
+
+/-- The reads `reads`, one to a line, each as its bytes in decimal separated by spaces. -/
+def readsText (reads : List (List UInt8)) : String :=
+  "\n".intercalate (reads.map fun read => " ".intercalate (read.map toString))
+
+/-- The reads a file written by `readsText` tells. -/
+def readsOf (text : String) : List (List Nat) :=
+  ((text.splitOn "\n").filter (· ≠ "")).map fun line => (line.splitOn " ").filterMap String.toNat?
+
+/-- What `Os.Signal.Piped` says the reads `text` tells (`readsText`) may not hold, of a pipe whose
+kinds `held` were held at an adopt, `came` came after it, and at least one came: a read that holds
+a kind twice, a byte of a kind that neither was held nor came, or a kind that was held or came and
+that no read holds; `none` when they hold none of these. -/
+def pipedWrong (text : String) (held came : List UInt8) : Option String :=
+  let reads := readsOf text
+  let sent := (held ++ came).map (·.toNat)
+  if let some read := reads.find? fun read => read.any fun b => read.count b > 1 then
+    some s!"the read {read} holds a kind twice"
+  else
+    if let some b := reads.flatten.find? fun b => !sent.contains b then
+      some s!"a read holds {b}, which neither was held nor came"
+    else
+      if let some b := sent.find? fun b => !reads.flatten.contains b then some s!"no read holds {b}"
+      else none
+
+/-- What this driver does as the program `checkSignalPiped` starts first, in `dir`: it makes its
+signal pipe (`Os.Shell.signalPipe`) and says so; then waits, reading nothing, until told to, and
+reads what the signals the check sent meanwhile came to (`hearAll`), and says so; and then reads
+in a loop while the check sends a burst, until told the burst is over, and says what it read. -/
+public def pipedHelper (dir : System.FilePath) : IO Unit := do
+  let (r, _) ← Os.Shell.signalPipe
+  put dir "ready-a" (toString (← Os.Shell.getpid))
+  await "the check to send its first signals" (dir / "go-a").pathExists
+  put dir "heard-a" (readsText (← hearAll r Os.Signal.kinds))
+  put dir "ready-b" ""
+  put dir "heard-b" (readsText (← hearAll r Os.Signal.kinds (dir / "go-b").pathExists))
+
+/-- What this driver does as the program `checkSignalPiped` starts second, in `dir`: it makes its
+signal pipe, writes to it a SIGHUP twice and a SIGTERM, one byte for each, as a build whose
+handler wrote one byte for each signal left them unread, and execs this driver as
+`--piped-adopted`, keeping the pipe. -/
+public def pipedExec (dir : System.FilePath) : IO Unit := do
+  let (r, w) ← Os.Shell.signalPipe
+  Os.Shell.writeAll w ⟨#[1, 1, 15]⟩
+  Os.Shell.execImage (← IO.appPath).toString
+      #["--piped-adopted", dir.toString, toString r, toString w] #[r, w]
+
+/-- What this driver does as the image `pipedExec` execs, in `dir`, with the signal pipe whose ends
+are `r` and `w`: before it adopts the pipe, with the pipe's signals blocked in every thread as the
+exec left them, it says which process it is and waits until told to; then it adopts the pipe
+(`Os.Shell.adoptSignalPipe`) and says so, waits until told to, and reads what the pipe held and
+what the signals the check sent came to (`hearAll`), and says so. -/
+public def pipedAdopted (dir : System.FilePath) (r w : UInt32) : IO Unit := do
+  put dir "pre-adopt" (toString (← Os.Shell.getpid))
+  await "the check to send signals the exec holds" (dir / "go-c").pathExists
+  Os.Shell.adoptSignalPipe r w
+  put dir "adopted" ""
+  await "the check to send a signal after the adopt" (dir / "go-d").pathExists
+  put dir "heard-c" (readsText (← hearAll r [1, 2, 15]))
+
+/-- The signal pipe tells each kind of signal that came, none twice in a read: this driver,
+started in a new terminal, makes its pipe and reads nothing while the check sends each kind of
+signal, some twice or three times, a pause between each two, so that each signal's handler runs
+before the next comes; then reads in a loop while the check sends a burst of twenty of each kind;
+and each read holds no kind twice, and the reads of each run every kind sent and nothing else.
+Then the driver, started again, writes a SIGHUP twice and a SIGTERM to its pipe, as an older build
+left them, and execs itself, keeping the pipe; the new image, every thread of which blocks the
+pipe's signals, takes a SIGHUP, a SIGINT and a SIGTERM the check sends, which wait pending, adopts
+the pipe and unblocks them, and after one more SIGHUP the check sends reads each of the three, and
+no read holds one twice. SIGCHLD, a child's end, is sent by its number (`sigchld`). -/
+@[tests Os.Signal.Piped]
+public def checkSignalPiped : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let kinds := Os.Signal.kinds
+      let number (kind : UInt8) : UInt32 := if kind == 0 then sigchld else kind.toUInt32
+      let (pid, master) ←
+        Os.Shell.spawnPty 80 24 "" (← IO.appPath).toString #["--piped", dir.toString]
+      try
+        let ready ← awaitText dir "ready-a" "the driver to make its signal pipe"
+        unless ready == toString pid do
+          throw (IO.userError s!"the driver {pid} says it is {ready}")
+        let sent : List UInt8 := [1, 1, 2, 3, 15, 15, 15, 0, 0]
+        for kind in sent do
+          Os.Shell.kill pid (number kind)
+          IO.sleep 20
+        put dir "go-a" ""
+        let heard ← awaitText dir "heard-a" "the driver to read the signals sent while it waited"
+        if let some wrong := pipedWrong heard [] sent then
+          throw (IO.userError s!"of signals sent while the driver read nothing, {wrong}")
+        discard <| awaitText dir "ready-b" "the driver to read in a loop"
+        let burst := (List.range 20).flatMap fun _ => kinds
+        for kind in burst do
+          Os.Shell.kill pid (number kind)
+        put dir "go-b" ""
+        let heard ← awaitText dir "heard-b" "the driver to read a burst"
+        if let some wrong := pipedWrong heard [] burst then
+          throw (IO.userError s!"of a burst of twenty of each kind, {wrong}")
+      finally
+        stopStarted pid master
+      let (pid, master) ←
+        Os.Shell.spawnPty 80 24 "" (← IO.appPath).toString #["--piped-exec", dir.toString]
+      try
+        let ready ← awaitText dir "pre-adopt" "the driver's new image to start"
+        unless ready == toString pid do
+          throw (IO.userError s!"the driver {pid} says, after its exec, it is {ready}")
+        for kind in [1, 2, 15] do
+          Os.Shell.kill pid (number kind)
+        put dir "go-c" ""
+        discard <| awaitText dir "adopted" "the new image to adopt the pipe"
+        Os.Shell.kill pid 1
+        put dir "go-d" ""
+        let heard ← awaitText dir "heard-c" "the new image to read what the pipe and the exec held"
+        if let some wrong := pipedWrong heard [1, 1, 15, 1, 2, 15] [1] then
+          throw
+              (IO.userError
+                s!"of a SIGHUP twice and a SIGTERM left in the pipe, and a SIGHUP, a SIGINT and a \
+                SIGTERM held across the adopt, {wrong}")
+      finally
+        stopStarted pid master
 
 end Os.Checks

@@ -1033,15 +1033,16 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       rt := rt.setConn { current with framer }
       events := events ++ released
   -- the program's end, whatever still holds its terminal, and the daemon's stop: the pipe
-  -- carries them in the order they came, a 0 for a child's end and a stop signal's number. The
-  -- end is asked after when the pipe carried a byte, and every round with no pipe, and of a
-  -- program the daemon took over when its pidfd polled readable. The bytes are read first, so a
-  -- signal after this read wakes the next round.
+  -- carries each kind that came since the last read once, in the order the kinds came, a 0 for a
+  -- child's end and a stop signal's number (`Os.Shell.signalRead`, `Os.Signal.Piped`). The end is
+  -- asked after when the pipe carried a byte, and every round with no pipe, and of a program the
+  -- daemon took over when its pidfd polled readable. The bytes are read first, so a signal after
+  -- this read wakes the next round.
   let mut heard : List UInt8 := []
   let mut asked := !watchEnd
   if watchEnd && revs[2]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
     asked := true
-    if let .ok (some bytes)← (read (rt.signals.getD closedFd) 65536).toBaseIO then
+    if let .ok bytes← (signalRead (rt.signals.getD closedFd)).toBaseIO then
       heard := bytes.toList
   if watchTaken && revs[4]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
     asked := true
@@ -1471,11 +1472,13 @@ new session, or, when it may do neither, the status its command answers and why.
 abbrev Recovered : Type :=
   Except (UInt8 × String) (Option (Terminal.Vt.Vt × String × List (String × String)))
 
-/-- The spec's name for the operating system's report of a program that could not start. -/
+/-- The spec's name for the operating system's report of a program that could not start: one given
+more words and environment than an exec takes was found and could not be run. -/
 private def failureOf : SpawnFailure → Linger.Session.Spawn.Failure
   | .directory why => .directory why
   | .notFound why => .notFound why
   | .notRunnable why => .notRunnable why
+  | .tooBig why => .notRunnable why
 
 /-- What the operating system resets of a program's start, as linger's request says it. -/
 private def resetOf (reset : Linger.Session.Spawn.Reset) : SpawnReset :=
@@ -1725,14 +1728,32 @@ def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : 
     for fd in taken.locks do
       close fd
 
-/-- The environment of the command that began this daemon, which that command handed it on
-descriptor 3 (`Start.handEnvironment`, `Os.Shell.takeHanded`), as the word `__handed` before the
-daemon's own words says it did: each variable's name and value, in its order. Bytes that are no such
-environment throw, as bytes cut short by a command that ended before it had handed them all. -/
-def handedEnvironment : IO (List (String × String)) := do
-  match Linger.Session.process.takeEnvironment (← takeHanded Linger.Session.process.handedCap) with
-  | some vars =>
-    return vars
+/-- The environment's entries of the command that began this daemon, which that command handed it
+on descriptor 3 (`Start.handEnvironment`), as the word `__handed` before the daemon's own words says
+it did: each entry, byte for byte, in its order. The daemon reads them wait by wait, each at most
+`handedWaitMs` (`Os.Shell.awaitHanded`), as `Start.handedStep` steps, and then closes descriptor 3:
+it holds at most `handedCap` bytes, so it waits at most `handedCap + 1` times, and gives up at a
+wait that passes with nothing read, as a command stopped mid-handoff leaves it. Bytes that are no
+such environment throw, as bytes cut short by a command that ended before it had handed them all,
+and so does a read it gave up. -/
+def handedEnvironment : IO (List (List UInt8)) := do
+  let mut held := ByteArray.empty
+  let mut whole := none
+  repeat
+    match
+      Linger.Session.process.handedStep held
+        (← awaitHanded Linger.Session.process.handedWaitMs) with
+    | .holds bytes =>
+      held := bytes
+    | .ends bytes =>
+      whole := some bytes
+      break
+    | .refuses =>
+      break
+  close 3
+  match whole.bind Linger.Session.process.takeEnvironment with
+  | some entries =>
+    return entries
   | none =>
     throw (IO.userError "descriptor 3 holds no environment a command handed this daemon")
 
@@ -1740,9 +1761,10 @@ def handedEnvironment : IO (List (String × String)) := do
 final cleanup. First it closes each descriptor the command that started it left open across exec
 (`Os.Shell.closeInherited`), which an image an upgrade started does not (`adopt`). `handed` is the
 environment of the command that began it, as that command handed it (`handedEnvironment`), and
-for a daemon begun otherwise its own: its program reads each variable as `handed` has it,
-whatever the shell that started the daemon changed of the daemon's own environment
-(`Start.fromCommand`), and the daemon reads `handed`'s `SHELL` and `HOME`.
+for a daemon begun otherwise its own, as its exec gave it (`Os.Shell.environ`): its program starts
+with exactly the environment `Start.programEnv` makes of it, each entry byte for byte, whatever the
+shell that started the daemon changed of the daemon's own environment, and the daemon reads
+`handed`'s `SHELL` and `HOME`, as `Start.varsOf` reads them.
 Loading under the locks prevents a second runtime namespace from reading or
 overwriting a checkpoint that another daemon is still using. The claim waits
 out an offline reader (`claimRetry`) but not a live owner. The name's end record says the
@@ -1769,10 +1791,10 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
     (argv : List String) (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit)
     (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
     (start : Option Request := none) (resume : Bool := false)
-    (handed : Option (List (String × String)) := none) : IO Unit := do
+    (handed : Option (List (List UInt8)) := none) : IO Unit := do
   closeInherited
-  let own := (← environment).toList
-  let command := handed.getD own
+  let entries := handed.getD ((← environ).toList.map (·.data.toList))
+  let command := Linger.Session.Start.varsOf entries
   let deadline := (← monotonicMs) + Linger.Session.process.claimWaitMs
   let reported ← IO.mkRef false
   let retry := claimRetry name (← Paths.socketPath id) (← Paths.daemonLockPath id) deadline reported
@@ -1952,13 +1974,10 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           let spawned ←
             trySpawnPty (UInt32.ofNat (Terminal.Vt.clampDim vt0.colCount))
                 (UInt32.ofNat (Terminal.Vt.clampDim vt0.rowCount)) cwd prog args
-                ((Linger.Session.process.fromCommand own command ++
-                      Linger.Session.process.environment id notifyPath
-                        (command.map (·.1))).toArray.map
-                  fun
-                  | (key, some value) => s!"{key}={value}"
-                  | (key, none) => key)
                 (resetOf Linger.Session.process.reset)
+                (some
+                  ((Linger.Session.process.programEnv id notifyPath entries).toArray.map
+                    List.toByteArray))
           if let .error reported := spawned then
             let failure := failureOf reported
             let why := failureText failure prog cwd

@@ -15,7 +15,8 @@ check runs (`Os.Checks.run`), tells a task to stop, and wakes a wait with no bou
 what a claim says (`Os.Checks.watched`). A window in which something must not happen stays only
 where load can only make it miss. The os package's checks and linger's wait under this guard, and
 so do linger's suites and the shim's smoke tests, since the packages cannot import linger's
-verifier but it can import them (`Verify.Harness.hangMs`). No program module imports this one. -/
+verifier but it can import them (`Verify.Harness.hangMs`); they start a program with the
+environment of their own the same way (`envWith`). No program module imports this one. -/
 
 namespace Os.Checks
 
@@ -82,6 +83,21 @@ def watched {α : Type} (what : String) (wake : IO Unit) (wait : IO α) : IO α 
       returned.set true
   IO.ofExcept (← IO.wait watchdog)
   return value
+
+/-- This process's environment, each entry as its exec gave it (`Os.Shell.environ`), with `extra`
+over it, as a check, a suite or a smoke test gives a program it starts (`Os.Shell.spawnPty`'s
+`env`): each entry of `extra`, in its order, takes the place of every entry of its variable, its
+bytes before its first `=`, and follows the entries kept, unless it holds no `=`, which unsets the
+variable alone. -/
+def envWith (extra : Array String) : IO (Array ByteArray) := do
+  let nameOf (entry : List UInt8) : List UInt8 := entry.takeWhile (· != 61)
+  let mut entries := (← Os.Shell.environ).toList.map (·.data.toList)
+  for word in extra do
+    let entry := word.toUTF8.data.toList
+    entries := entries.filter (nameOf · != nameOf entry)
+    if entry.contains 61 then
+      entries := entries ++ [entry]
+  return (entries.map List.toByteArray).toArray
 
 /-- What a process that `run` ran to its end gave: its exit code and the bytes it wrote to its
 standard output and its standard error. -/

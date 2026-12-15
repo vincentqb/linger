@@ -153,29 +153,36 @@ flat_has "$daemon_code" 'for _ in List[.]range Linger[.]Session[.]Notify[.]perRo
 # Linger.Session.Suites.Agent creates sessions with both.
 flat_has "$daemon_code" 'let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]command[.]lookup "SHELL"[)][)] argv' \
   || fail "a session's program bypasses Session.process.programOf or Env.shellOf"
-# The program reads each variable as the command that began its daemon had it, which that command
-# handed the daemon, whatever the shell that started the daemon changed of the daemon's own
-# environment, which the daemon reads once for the start, as `Start.fromCommand` sets and unsets
-# them, and the session's variables as `Start.environment` sets them over the command's names, its
-# notification socket's path among them (`start_runs`, over
-# the world claim `Spawn.Runs`, which its check and the agent and resume suites test), and starts
-# without what `Start.reset` resets (`start_clean`, over the world claim `Spawn.Clean`, which its
-# check and the agent suite test); a program that cannot start reports `Start.failureStatus`
-# (`failureStatus_exact`); `info` reports the start as `Start.metadata` says
+# The program starts with exactly the environment the process makes of the entries of the command
+# that began its daemon, which that command handed the daemon, byte for byte, whatever the shell
+# that started the daemon changed of the daemon's own environment: each entry as it is but
+# linger's own and those of the session's variables, which follow, its notification socket's path
+# among them (`Start.programEnv`, `environment_exact`, over the world claim `Os.Env.Lists`, which
+# its check and the agent suite test), and no other entry, as `Os.Shell.trySpawnPty` hands its
+# `env` to the exec whole; it starts without what `Start.reset` resets (`start_clean`, over the
+# world claim `Spawn.Clean`, which its check and the agent suite test); a program that cannot
+# start reports `Start.failureStatus` (`failureStatus_exact`), one given more words and
+# environment than an exec takes among them; `info` reports the start as `Start.metadata` says
 # (`metadata_dirs`); and a session started new holds its starter's name as `Start.started` gives
 # it, a resumed one the fields it saved (`started_by_kept`). The daemon asks the operating system
-# with exactly these, each through the process, `Linger.Session.process`.
+# with exactly these, each through the process, `Linger.Session.process`, and starts no other
+# program on a terminal.
 for tie in \
-  'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(][(]Linger[.]Session[.]process[.]fromCommand own command [+][+] Linger[.]Session[.]process[.]environment id notifyPath [(]command[.]map [(]·[.]1[)][)][)][.]toArray[.]map fun [|] [(]key, some value[)] => s!"[{]key[}]=[{]value[}]" [|] [(]key, none[)] => key[)] [(]resetOf Linger[.]Session[.]process[.]reset[)]' \
+  'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(]resetOf Linger[.]Session[.]process[.]reset[)] [(]some [(][(]Linger[.]Session[.]process[.]programEnv id notifyPath entries[)][.]toArray[.]map List[.]toByteArray[)][)]' \
   'private def resetOf [(]reset : Linger[.]Session[.]Spawn[.]Reset[)] : SpawnReset := [{] dispositions := reset[.]dispositions, mask := reset[.]mask, descriptors := reset[.]descriptors [}]' \
   'req[.]tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
-  'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
+  'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why [|] [.]tooBig why => [.]notRunnable why' \
   'if let [.]error reported := spawned then let failure := failureOf reported' \
   'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let metadata [(]pid : String[)] := Linger[.]Session[.]process[.]metadata name pid [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)]' \
   'let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session starts outside the process's environment, reset, failureStatus, metadata or started: $tie"
 done
+[ "$(code_count '(^|[^[:alnum:]_.])(trySpawnPty|spawnPty)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_])programEnv([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean')" -eq 1 ] \
+  || fail "a program starts on a terminal other than as the daemon's one start does, or with an environment other than Linger.Session.process.programEnv's"
 # A session's end sends its program's process group, at once, and the rest of its terminal
 # session the signals of the process's `ending`, SIGHUP and then SIGKILL at the grace
 # (`stops_exactly`, over the world claims `Os.Signal.Group` and `Signal.Ends`, which their checks
@@ -206,15 +213,17 @@ flat_has "$daemon_code" '[|] [.]stopProgram => do let outcome ← stopProgram rt
 code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$' 'Linger/Session/CoreSpec.lean' > /dev/null \
   || fail "the driver no longer hands a stopped program's end back to the session"
 # A stop signal to the daemon reaches the session as its event (`step_signal_saves`): the signal
-# pipe carries it, and the daemon reads a round's bytes and ends the round as its process does,
-# which `signals_standard` holds to the spec's (`Session.stopOf`, `Session.endOfRound`): the first
-# stop signal a round heard is the session's event, before the program's end when it came first,
-# after the fences the ending answers, read once more from each open connection, as above; the end
-# record the session asks for (`Effect.record`) is the one the daemon writes as it gives the name
-# up. Linger.Session.Suites.Resume sends SIGTERM to a daemon and reads what it left.
+# pipe carries it, and the daemon reads a round's bytes, each kind once, as `Os.Shell.signalRead`
+# reads them (the world claim `Os.Signal.Piped`, which its check tests), and ends the round as its
+# process does, which `signals_standard` and `stop_heard` hold to the spec's (`Session.stopOf`,
+# `Session.endOfRound`): the first stop signal a round heard is the session's event, before the
+# program's end when it came first, after the fences the ending answers, read once more from each
+# open connection, as above, and a stop is heard however many of a child's ends came before it;
+# the end record the session asks for (`Effect.record`) is the one the daemon writes as it gives
+# the name up. Linger.Session.Suites.Resume sends SIGTERM to a daemon and reads what it left.
 for tie in \
   'let signals ← match ← signalPipe[.]toBaseIO with' \
-  'if watchEnd && revs[[]2[]]! &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 then asked := true if let [.]ok [(]some bytes[)][[:space:]]*← [(]read [(]rt[.]signals[.]getD closedFd[)] 65536[)][.]toBaseIO then heard := bytes[.]toList' \
+  'if watchEnd && revs[[]2[]]! &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 then asked := true if let [.]ok bytes[[:space:]]*← [(]signalRead [(]rt[.]signals[.]getD closedFd[)][)][.]toBaseIO then heard := bytes[.]toList' \
   'let stop := Linger[.]Session[.]process[.]stopOf heard let [(]fenced, told[)] := Linger[.]Session[.]process[.]endOfRound stop ended if fenced then for c in rt[.]conns do' \
   'events := events [+][+] fences events := events [+][+] told return [(]rt, events[)]' \
   '[|] [.]record r => do return [(][{] rt with final := some r [}], [(][)][)]'; do
@@ -231,6 +240,8 @@ done
 [ -z "$(code_grep '((^|[^[:alnum:]_])[.]|Event[.])signal [[:alnum:]_(]' \
       'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean')" ] \
   || fail "an IO module makes a stop signal's event, which only Linger.Session.process.endOfRound gives the session"
+[ "$(code_count '(^|[^[:alnum:]_.])signalRead([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
+  || fail "the program reads the signal pipe other than once a round, in the daemon's poll, as Os.Signal.Piped's reads"
 # A daemon's checkpoint saves and record writes start on a thread of their own, as
 # the process's `ask` decides (`bounded`): while one runs, a later one waits in place
 # of any that waited, so a slow disk holds up no answer and writes never queue.

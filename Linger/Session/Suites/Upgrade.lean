@@ -253,7 +253,8 @@ def copyAsBuild (src dst : String) (build : Nat) : IO Bool := do
 /-- `linger <args>` run as the binary at `bin` on a pty of 80 by 24, in the suite's state
 directory, as `Env.spawn` runs the built binary, under the launch lock (`launch`). -/
 def spawnAs (e : Env) (bin : String) (args : Array String) : IO Client := do
-  let (pid, fd) ← launch (spawnPty 80 24 "" bin args e.ptyEnv)
+  let env ← e.ptyEnvWith
+  let (pid, fd) ← launch (spawnPty 80 24 "" bin args (env := some env))
   return { pid, fd }
 
 /-- What a connection that asked many requests heard: its decoder, the `done` replies and the `info`

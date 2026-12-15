@@ -1,6 +1,7 @@
 module
 
 public import Linger.Session.CoreCode.Process
+public import Terminal.CoreCode.Mediation
 
 /-! # linger's session process, field by field
 
@@ -62,15 +63,11 @@ theorem process_begins : process.begins = Start.begins := rfl
 @[simp]
 theorem process_answer : process.answer = Start.answer := rfl
 
-/-- linger's session process sets and unsets its program's variables as `Start.environment`
-does. -/
+/-- linger's session process gives its program the environment `Start.programEnv` gives for this
+linger's version. -/
 @[simp]
-theorem process_environment : process.environment = Start.environment := rfl
-
-/-- linger's session process sets and unsets its program's variables for the command's environment
-as `Start.fromCommand` does. -/
-@[simp]
-theorem process_fromCommand : process.fromCommand = Start.fromCommand := rfl
+theorem process_programEnv :
+    process.programEnv = Start.programEnv Terminal.Mediation.versionNumber := rfl
 
 /-- linger's session process hands a command's environment to its daemon as
 `Start.handEnvironment` writes it. -/
@@ -86,6 +83,16 @@ theorem process_takeEnvironment : process.takeEnvironment = Start.takeEnvironmen
 daemon. -/
 @[simp]
 theorem process_handedCap : process.handedCap = Start.handedCap := rfl
+
+/-- linger's session process reads the environment handed to its daemon a wait at a time as
+`Start.handedStep` does. -/
+@[simp]
+theorem process_handedStep : process.handedStep = Start.handedStep := rfl
+
+/-- linger's session process waits `handedWaitMs` for each part of the environment handed to its
+daemon. -/
+@[simp]
+theorem process_handedWaitMs : process.handedWaitMs = handedWaitMs := rfl
 
 /-- linger's session process resets what `Start.reset` resets. -/
 @[simp]

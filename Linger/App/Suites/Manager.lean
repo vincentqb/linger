@@ -21,6 +21,7 @@ import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Build
 import Linger.Import.Suites.Recipes
 import Std.Sync.Mutex
+import Os.WorldCode.Checks.Guard
 
 public section
 
@@ -238,7 +239,8 @@ private def launch (root : System.FilePath) (manager mode : String) (args : List
           #["-c", s!"exec \"$@\" >{quote (root / "stdout").toString}", "--", manager] ++
             args.toArray)
       else (manager, args.toArray)
-  -- spawnPty accepts K=V entries; remove presence-sensitive flags at this boundary. The files
+  -- the probe's terminal is started with K=V entries (`Fixture.start`), each setting its variable;
+  -- remove presence-sensitive flags at this boundary. The files
   -- `no-color`, `term` and `linger-session` hold NO_COLOR, TERM and LINGER_SESSION, and a
   -- variable without its file is unset.
   let valueOf (file : String) : IO (Option String) := do
@@ -425,11 +427,12 @@ private structure Session where
 
 private def Fixture.start (f : Fixture) (args : Array String := #[]) (mode : String := "both")
     (cols : UInt32 := 80) (rows : UInt32 := 12) : IO Session := do
-  let env := f.env.map fun (key, value) => s!"{key}={value.getD ""}"
+  let env ← Os.Checks.envWith (f.env.map fun (key, value) => s!"{key}={value.getD ""}")
   let (pid, fd) ←
     withLaunchLock <|
         spawnPty cols rows (f.cwd.map (·.toString) |>.getD "") f.self
-          (#["--manager-probe", "launch", f.manager, mode] ++ f.managerArgs ++ args) env
+          (#["--manager-probe", "launch", f.manager, mode] ++ f.managerArgs ++ args) (env :=
+          some env)
   return { fixture := f, client := { pid, fd }, output := ← IO.mkRef ByteArray.empty }
 
 private def Session.mark (s : Session) : IO Nat := return (← s.output.get).size
@@ -2912,8 +2915,8 @@ private def savedChecks (e : Env) : IO Unit := do
 
 private def stoppedBy (f : Fixture) (args : Array String) (ready : String) (sig : UInt32) :
     IO (Bool × Bool × Option Reaped) := do
-  let env := f.env.map fun (key, value) => s!"{key}={value.getD ""}"
-  let (pid, fd) ← withLaunchLock <| spawnPty 80 12 "" f.manager args env
+  let env ← Os.Checks.envWith (f.env.map fun (key, value) => s!"{key}={value.getD ""}")
+  let (pid, fd) ← withLaunchLock <| spawnPty 80 12 "" f.manager args (env := some env)
   let c : Client := { pid, fd }
   try
     let shown ← IO.mkRef ByteArray.empty

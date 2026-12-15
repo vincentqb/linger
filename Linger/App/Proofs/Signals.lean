@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+import Os.WorldSpec
 import all Linger.App.Proofs.Cli
 import all Linger.Os.CoreCode.Answer
 import all Linger.Os.CoreCode.Env
@@ -14,7 +15,9 @@ import all Linger.Session.CoreCode.Start
 `signals_standard` states each exit status and each environment variable linger reads, and each
 signal a daemon hears, as its standard means it, once, as `Linger.App.Signals.Standard`. The
 headlines it took the place of are derived here of any parts that meet it, and it is proved of
-linger's own. -/
+linger's own. `stop_heard`, that a daemon hears each stop that comes, as
+`Linger.App.Signals.StopHeard`, is proved here of linger's own under the world claim of what its
+signal pipe's reads hold, which reads that drain the pipe at once meet. -/
 
 public section
 
@@ -193,5 +196,50 @@ theorem standard_holds : Standard cli Session.process Os.env := by
       | none => rfl
       | some home =>
         by_cases empty : home = "" <;> simp [Os.env, Os.Env.resumeOf, Option.filter, empty]
+
+/-- Reads that drain a signal pipe at once meet the world claim of what its reads hold: one read
+that holds each kind held or come once, in the order of `Os.Signal.kinds`. -/
+theorem drained_piped :
+    Os.Signal.Piped fun held came =>
+      [Os.Signal.kinds.filter fun b => decide (b ∈ held ∨ b ∈ came)] := by
+  intro held came kinds
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro r mem
+    simp only [List.mem_singleton] at mem
+    subst mem
+    exact List.Sublist.nodup List.filter_sublist (by decide)
+  · intro r mem b heard
+    simp only [List.mem_singleton] at mem
+    subst mem
+    simpa using (List.mem_filter.1 heard).2
+  · intro b arrived
+    exact
+      ⟨_, List.mem_singleton_self _,
+        List.mem_filter.2 ⟨kinds b (by simp [arrived]), by simp [arrived]⟩⟩
+  · intro _ b kept
+    exact
+      ⟨_, List.mem_singleton_self _, List.mem_filter.2 ⟨kinds b (by simp [kept]), by simp [kept]⟩⟩
+
+/-- linger's daemon hears each stop that comes: it reads what its signal pipe carried as the spec
+does, so that each read's first stop signal, which was held or came, ends the round, and each stop
+that came, or that was held across an exec once any kind came after it, is in some read. -/
+theorem stop_heard_holds (reads : List UInt8 → List UInt8 → List (List UInt8))
+    (piped : Os.Signal.Piped reads) : StopHeard reads Session.process := by
+  intro held came kinds
+  obtain ⟨-, within, cameRead, heldRead⟩ := piped held came kinds
+  refine
+    ⟨fun r read ended =>
+      ⟨fun s first => ⟨within r read s (List.mem_of_find?_eq_some first), ?_⟩, fun quiet => ?_⟩, ?_⟩
+  · rw [Session.process_stopOf, Session.process_endOfRound]
+    unfold Session.stopOf Session.endOfRound
+    rw [first]
+    cases (r.takeWhile (!Session.stopSignals.contains ·)).contains 0 <;> simp
+  · rw [Session.process_stopOf, Session.process_endOfRound]
+    simp [Session.stopOf, Session.endOfRound, quiet]
+  · rintro (⟨s, mem, stop⟩ | ⟨nonempty, s, mem, stop⟩)
+    · obtain ⟨r, read, heard⟩ := cameRead s mem
+      exact ⟨r, read, s, heard, stop⟩
+    · obtain ⟨r, read, heard⟩ := heldRead nonempty s mem
+      exact ⟨r, read, s, heard, stop⟩
 
 end Linger.App.Signals

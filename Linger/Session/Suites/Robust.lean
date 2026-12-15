@@ -1242,7 +1242,7 @@ private def mainChecks (e : Env) : IO Unit := do
   let acceptPath := s!"{e.dir}/accept-bound.sock"
   let lfd ← Os.Shell.unixListen acceptPath
   Os.Shell.setNonblock lfd
-  let (sleepPid, ptyFd) ← launch <| Os.Shell.spawnPty 80 24 "" "sleep" #["600"] #[]
+  let (sleepPid, ptyFd) ← launch <| Os.Shell.spawnPty 80 24 "" "sleep" #["600"]
   Os.Shell.setNonblock ptyFd
   let mut peers : Array UInt32 := #[]
   for _ in List.range (2 * maxClients) do

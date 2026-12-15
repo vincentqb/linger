@@ -15,7 +15,7 @@ public import Theorems.Witnesses -- shake: keep
 
 /-! # Proofs of the headline theorems and their kills
 
-`Challenge.lean` states these theorems in eleven parts, with the witnesses of the headlines whose
-hypotheses are about a hole, and each part's module proves its own, as `Theorems.Witnesses` proves
-the witnesses; `./lake comparator` checks that this module, with the parts it imports, proves
+`Challenge.lean` states these theorems in eleven parts, with the witnesses of the headlines that
+rest on a world claim, and each part's module proves its own, as `Theorems.Witnesses` proves the
+witnesses; `./lake comparator` checks that this module, with the parts it imports, proves
 exactly those statements. -/

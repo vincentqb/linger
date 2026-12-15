@@ -528,84 +528,142 @@ theorem one_owner_rejects_never_enters :
   have entered := (h _ App.freeGrant_exclusive).2.2.2.2.2.2 true true
   simp [Names.Directory.neverEnters, Session.Claim.entersOf] at entered
 
-theorem runs_what_was_asked : Start.RunsWhatWasAsked Mediation.versionNumber Session.process :=
+theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process :=
   Start.runs_what_was_asked_holds
 
-theorem runs_what_was_asked_rejects_passing :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.unsetsNone Session.process) := by
-  -- the command's `LINGER_DIR`, which an environment that unsets nothing leaves set
-  intro h
-  have passed := h.2.1 "x" "n" ["LINGER_DIR"] "LINGER_DIR"
-  simp [Process.unsetsNone, Start.envOf, Start.lingers, Start.environment, Start.session,
-    List.lookup] at passed
-
-theorem runs_what_was_asked_rejects_own :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.keepsOwn Session.process) := by
-  -- the `SHLVL` its daemon has and the command lacks, which a start that keeps its daemon's
-  -- environment leaves set
-  intro h
-  have kept := h.2.2.1 [("SHLVL", "0")] [] "SHLVL"
-  simp [Process.keepsOwn, List.lookup] at kept
-
 theorem runs_what_was_asked_rejects_inherited :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.inheritsIgnored Session.process) := by
+    ¬Start.RunsWhatWasAsked (Process.inheritsIgnored Session.process) := by
   -- a start that leaves ignored the signals the command ignored
   intro h
-  have reset := congrArg Spawn.Reset.dispositions h.2.2.2.1
+  have reset := congrArg Spawn.Reset.dispositions h.2.1
   simp [Process.inheritsIgnored, Start.cleanReset] at reset
 
 theorem runs_what_was_asked_rejects_silent :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.dirOnly Session.process) := by
+    ¬Start.RunsWhatWasAsked (Process.dirOnly Session.process) := by
   -- metadata that names the directory alone
   intro h
-  have said := congrArg List.length (h.2.2.2.2.1 "a" "1" "0" "sh" "/" none)
+  have said := congrArg List.length (h.2.2.1 "a" "1" "0" "sh" "/" none)
   simp [Process.dirOnly, Start.metadataOf] at said
 
 theorem runs_what_was_asked_rejects_through_shell :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.throughShell Session.process) := by
+    ¬Start.RunsWhatWasAsked (Process.throughShell Session.process) := by
   -- `ls`, which the wrong start runs as `sh -c ls`
   intro h
   have ran := h.1 "sh" ["ls"]
   simp [Process.throughShell] at ran
 
 theorem runs_what_was_asked_rejects_cli_only :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.cliOnly Session.process) := by
+    ¬Start.RunsWhatWasAsked (Process.cliOnly Session.process) := by
   -- a session an editor's request started, whose record the wrong start says the command line did
   intro h
-  have said := h.2.2.2.2.2.1 "editor"
+  have said := h.2.2.2.1 "editor"
   simp [Process.cliOnly] at said
 
 theorem runs_what_was_asked_rejects_hands_nothing :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.handsNothing Session.process) := by
-  -- an empty environment, which linger hands as its header and a NUL
+    ¬Start.RunsWhatWasAsked (Process.handsNothing Session.process) := by
+  -- an empty environment, which a daemon reads from no bytes as none
   intro h
-  have handed := congrArg ByteArray.size (congrFun h.2.2.2.2.2.2.1 [])
-  simp [Process.handsNothing, Start.handEnvironment] at handed
+  have read := h.2.2.2.2.2.2.1 [] (fun _ mem => nomatch mem)
+  simp only [Process.handsNothing, process_takeEnvironment, Start.takeEnvironment_empty] at read
+  cases read
 
 theorem runs_what_was_asked_rejects_refuses_handed :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.refusesHanded Session.process) := by
+    ¬Start.RunsWhatWasAsked (Process.refusesHanded Session.process) := by
   -- the handoff of an empty environment, which the wrong daemon refuses
   intro h
-  have read := congrFun h.2.2.2.2.2.2.2 "linger-env 1 0\x00".toUTF8
-  rw [Start.takeEnvironment_none] at read
+  have read := h.2.2.2.2.2.2.1 [] (fun _ mem => nomatch mem)
   simp [Process.refusesHanded] at read
 
 theorem runs_what_was_asked_rejects_empties_handed :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.emptiesHanded Session.process) := by
-  -- no bytes, which the wrong daemon reads as an environment of no variable
+    ¬Start.RunsWhatWasAsked (Process.emptiesHanded Session.process) := by
+  -- the handoff of `A=1`, which the wrong daemon reads as no variable
   intro h
-  have read := congrFun h.2.2.2.2.2.2.2 ByteArray.empty
-  rw [Start.takeEnvironment_empty] at read
+  have read := h.2.2.2.2.2.2.1 ["A=1".toUTF8.data.toList] (by decide)
   simp [Process.emptiesHanded] at read
 
 theorem runs_what_was_asked_rejects_headless :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.headless Session.process) := by
-  -- a handoff cut short of the variable its header counts, which the wrong daemon reads as none
+    ¬Start.RunsWhatWasAsked (Process.headless Session.process) := by
+  -- a lone NUL, which the wrong daemon reads as no variable, though linger hands none as its
+  -- header and a NUL
   intro h
-  have read := congrFun h.2.2.2.2.2.2.2 "linger-env 1 1\x00".toUTF8
-  rw [Start.takeEnvironment_cut] at read
-  dsimp only [Process.headless] at read
-  rw [Start.headless_cut] at read
-  simp at read
+  have handed := congrArg ByteArray.size (h.2.2.2.2.2.2.2 [0].toByteArray [] Start.headless_nul)
+  simp only [Process.headless, process_handEnvironment, Start.handEnvironment_size,
+    Start.header_size, List.size_toByteArray] at handed
+  simp at handed
+
+theorem environment_exact (listed : List (List UInt8) → List (List UInt8))
+    (lists : Os.Env.Lists listed) :
+    Start.EnvironmentExact Mediation.versionNumber listed Session.process :=
+  Start.environment_exact_holds listed lists
+
+theorem environment_exact_rejects_keeps_lingers :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.keepsLingers Session.process) := by
+  -- the command's `LINGER_DIR`, which the wrong start keeps beside the session's variables
+  intro h
+  have kept :=
+    congrArg List.length
+      (congrFun (congrFun (congrFun (h id fun _ _ => rfl).1 "") "")
+        ["LINGER_DIR=/x".toUTF8.data.toList])
+  simp only [Process.keepsLingers, process_programEnv, List.length_append,
+    Start.programEnv_length] at kept
+  revert kept
+  decide
+
+theorem environment_exact_rejects_keeps_term :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.keepsTerm Session.process) := by
+  -- the command's `TERM=dumb`, which the wrong start keeps beside the session's own
+  intro h
+  have kept :=
+    congrArg List.length
+      (congrFun (congrFun (congrFun (h id fun _ _ => rfl).1 "") "")
+        ["TERM=dumb".toUTF8.data.toList])
+  simp only [Process.keepsTerm, process_programEnv, List.length_append,
+    Start.programEnv_length] at kept
+  revert kept
+  decide
+
+theorem environment_exact_rejects_drops_malformed :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.dropsMalformed Session.process) := by
+  -- an entry with no `=`, which the wrong start drops
+  intro h
+  have kept :=
+    congrArg List.length
+      (congrFun (congrFun (congrFun (h id fun _ _ => rfl).1 "") "") ["BARE".toUTF8.data.toList])
+  simp only [Process.dropsMalformed, process_programEnv, Start.programEnv_length] at kept
+  revert kept
+  decide
+
+theorem environment_exact_rejects_drops_unreadable :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.dropsUnreadable Session.process) := by
+  -- an entry whose value is not UTF-8, which the wrong start drops
+  intro h
+  have kept :=
+    congrArg List.length
+      (congrFun (congrFun (congrFun (h id fun _ _ => rfl).1 "") "") [[65, 61, 255]])
+  simp only [Process.dropsUnreadable, process_programEnv, Start.programEnv_length] at kept
+  revert kept
+  decide
+
+theorem environment_exact_rejects_refuses_handed :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.refusesHanded Session.process) := by
+  -- an empty environment handed to a daemon, which the wrong daemon starts no program with
+  intro h
+  have read := (h id fun _ _ => rfl).2.2 "" "" [] (fun _ mem => nomatch mem) (by decide) (by decide)
+  simp [Process.refusesHanded] at read
 
 end Linger

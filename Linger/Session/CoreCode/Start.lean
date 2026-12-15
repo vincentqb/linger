@@ -1,7 +1,6 @@
 module
 
 public import Linger.Session.CoreSpec
-import Terminal.CoreCode.Mediation
 
 public section
 
@@ -83,32 +82,16 @@ def programOf (shell : String) : List String → String × Array String
   | [] => (shell, #[])
   | program :: words => (program, words.toArray)
 
-/-- The variables a session sets for its program: the session's ID (`Linger.Session.Names`),
-which no rename changes, the terminal linger is: an xterm of 256 colours that keeps and
-repaints 24-bit colour too, with linger's version, and `NOTIFY_SOCKET`, the path of the socket
-its daemon reads the program's `sd_notify` notifications from, as systemd sets it for a
-service. -/
-def session (id notify : String) : List (String × String) :=
-  [("LINGER_SESSION", id), ("TERM", "xterm-256color"), ("COLORTERM", "truecolor"),
-    ("TERM_PROGRAM", "linger"), ("TERM_PROGRAM_VERSION", Terminal.Mediation.versionNumber),
-    ("NOTIFY_SOCKET", notify)]
-
-/-- What a session's program reads unlike the command that asked for the session, whose
-environment's variables `names` names: none of linger's own variables (`lingers`), then the
-session's (`session`). -/
-def environment (id notify : String) (names : List String) : List (String × Option String) :=
-  (names.filter lingers).map (fun key => (key, none)) ++
-    (session id notify).map fun (key, value) => (key, some value)
-
-/-- What a session's program reads as the command that asked for the session had it, though its
-daemon runs with another environment, `own`, as the shell that started the daemon passed it on:
-each of `own`'s variables that the command's environment, `command`, lacks, unset, and each of
-`command`'s that `own` lacks or holds otherwise, set as `command` has it, the first pair of a name
-counting in each. -/
-def fromCommand (own command : List (String × String)) : List (String × Option String) :=
-  ((own.map (·.1)).filter fun key => (command.lookup key).isNone).map (fun key => (key, none)) ++
-    ((command.map (·.1)).filter fun key => own.lookup key != command.lookup key).map fun key =>
-      (key, command.lookup key)
+/-- The variables an environment's entries set that a daemon reads, `SHELL` and `HOME` among them,
+each name with its value, in the entries' order: each entry that is UTF-8 and holds a `=`, its name
+before the first and its value after, and nothing of any other, which a daemon reads as no
+variable. The program's environment holds every entry as it is (`programEnv`). -/
+def varsOf (entries : List (List UInt8)) : List (String × String) :=
+  entries.filterMap fun entry =>
+    (String.fromUTF8? entry.toByteArray).bind fun text =>
+      match text.splitOn "=" with
+      | name :: first :: more => some (name, "=".intercalate (first :: more))
+      | _ => none
 
 /-- What a session's program starts without, of the process state its daemon would pass on, and
 through the daemon the command that asked for the session: every signal goes back to its default

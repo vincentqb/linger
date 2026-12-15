@@ -1,115 +1,63 @@
 module
 
 public import Linger.Session.CoreSpec
-public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.WorldSpec
+import Linger.Session.CoreSpec.Wrong
+import Os.WorldSpec
 import Linger.Session.CoreCode.Process
 import all Linger.Session.CoreCode.Start
 import all Linger.Session.Proofs.Start
-import all Init.Data.String.Legacy
+import all Terminal.CoreCode.Mediation
 
-/-! # A start runs what was asked
+/-! # A start runs what was asked, with exactly the environment asked for
 
-`runs_what_was_asked` states what a start asks the operating system for, its program, words,
-variables and what it resets, and what the session's `info` and record name of the start, as
-`Linger.Session.Start.RunsWhatWasAsked`. The headlines it took the place of are derived here of
-any parts that meet it, what a started program sees under the world claims of how the operating
-system runs and starts a program, and it is proved of linger's own. -/
+`runs_what_was_asked` states what a start asks the operating system for, its program, words and
+what it resets, what the session's `info` and record name of the start, and how a command hands
+its environment to the daemon it begins and the daemon reads it, as
+`Linger.Session.Start.RunsWhatWasAsked`; `environment_exact` states the environment a session's
+program starts with, as `Linger.Session.Start.EnvironmentExact`. The headlines `runs_what_was_asked`
+took the place of are derived here of any parts that meet it, what a started program sees under the
+world claims of how the operating system runs and starts a program, and both are proved of linger's
+own. -/
 
 public section
 
 namespace Linger.Session.Start
 
-variable {version : String} {P : Process}
-
-/-- A name that no pair of a list names finds nothing there. -/
-theorem lookup_eq_none_of_not_mem {key : String} {l : List (String × String)}
-    (absent : key ∉ l.map (·.1)) : l.lookup key = none := by
-  induction l with
-  | nil => rfl
-  | cons pair rest ih =>
-    obtain ⟨k, v⟩ := pair
-    simp only [List.map_cons, List.mem_cons, not_or] at absent
-    simp [List.lookup, beq_eq_false_iff_ne.2 absent.1, ih absent.2]
+variable {P : Process}
 
 /-- **`start_runs`, which `runs_what_was_asked` replaced**: of any parts that run what was asked, a
-program the operating system starts as linger asks (`Spawn.Runs`), in a daemon whose environment
-is `own`, for a command whose environment is `command`, sees the command's words, or the shell
-alone, runs in the directory asked, reads the session's variables as the start sets them, none of
-linger's own, and every other as the command had it, whatever `own` holds. -/
-theorem RunsWhatWasAsked.start_runs (h : RunsWhatWasAsked version P)
-    (inherited : String → Option String)
+program the operating system starts as linger asks (`Spawn.Runs`) sees the command's words, or the
+shell alone, and runs in the directory asked, whatever environment it starts with, which is
+`environment_exact`'s. -/
+theorem RunsWhatWasAsked.start_runs (h : RunsWhatWasAsked P)
     (start :
-      String →
-        String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
-    (runs : Spawn.Runs inherited start) (own command : List (String × String))
-    (owned : ∀ key, inherited key = own.lookup key) (id notify dir shell : String)
-    (argv : List String) {program : Spawn.Started}
+      String → String → Array String → List (List UInt8) → Spawn.Reset → Option Spawn.Started)
+    (runs : Spawn.Runs start) (dir shell : String) (argv : List String) (envp : List (List UInt8))
+    {program : Spawn.Started}
     (ok :
-      start dir (P.programOf shell argv).1 (P.programOf shell argv).2
-          (P.fromCommand own command ++ P.environment id notify (command.map (·.1))) P.reset =
-        some program) :
-    program.argv = argv.headD shell :: argv.drop 1 ∧
-      program.dir = dir ∧
-      program.env "LINGER_SESSION" = some id ∧
-      program.env "TERM" = some "xterm-256color" ∧
-      program.env "COLORTERM" = some "truecolor" ∧
-      program.env "TERM_PROGRAM" = some "linger" ∧
-      program.env "TERM_PROGRAM_VERSION" = some version ∧
-      program.env "NOTIFY_SOCKET" = some notify ∧
-      ∀ key,
-        key ∉
-            ["LINGER_SESSION", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
-              "NOTIFY_SOCKET"] →
-          program.env key = if lingers key then none else command.lookup key := by
-  obtain ⟨hargv, hdir, henv⟩ := runs _ _ _ _ _ _ ok
+      start dir (P.programOf shell argv).1 (P.programOf shell argv).2 envp P.reset = some program) :
+    program.argv = argv.headD shell :: argv.drop 1 ∧ program.dir = dir := by
+  obtain ⟨hargv, hdir⟩ := runs _ _ _ _ _ _ ok
   rw [h.1] at hargv
-  -- the session's variables first, then the command's over the daemon's own
-  have reads :
-    ∀ key,
-      program.env key =
-        ((P.environment id notify (command.map (·.1))).reverse.lookup key).getD
-          (command.lookup key) := by
-    intro key
-    rw [henv, List.reverse_append, List.lookup_append, owned]
-    cases (P.environment id notify (command.map (·.1))).reverse.lookup key with
-    | some _ => rfl
-    | none => exact h.2.2.1 own command key
-  refine ⟨by simpa using hargv, hdir, ?_, ?_, ?_, ?_, ?_, ?_, fun key hkey => ?_⟩
-  all_goals rw [reads, h.2.1]
-  · simp [envOf]
-  · simp [envOf]
-  · simp [envOf]
-  · simp [envOf]
-  · simp [envOf]
-  · simp [envOf]
-  · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hkey
-    simp only [envOf, hkey.1, hkey.2.1, hkey.2.2.1, hkey.2.2.2.1, hkey.2.2.2.2.1, hkey.2.2.2.2.2,
-      ite_false]
-    by_cases own : lingers key = true
-    · by_cases listed : key ∈ command.map (·.1)
-      · simp [listed, own]
-      · simp [listed, own, lookup_eq_none_of_not_mem listed]
-    · simp [own]
+  exact ⟨by simpa using hargv, hdir⟩
 
 /-- **`start_clean`, which `runs_what_was_asked` replaced**: of any parts that run what was asked,
 a program the operating system starts as clean as linger asks (`Spawn.Clean`) ignores no signal,
-blocks none, and has only its terminal open, on descriptors 0, 1 and 2, whatever variables the
-start sets. -/
-theorem RunsWhatWasAsked.start_clean (h : RunsWhatWasAsked version P)
+blocks none, and has only its terminal open, on descriptors 0, 1 and 2, whatever environment it
+starts with. -/
+theorem RunsWhatWasAsked.start_clean (h : RunsWhatWasAsked P)
     (start :
-      String →
-        String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
-    (clean : Spawn.Clean start) (dir shell : String) (argv : List String)
-    (extra : List (String × Option String)) {program : Spawn.Started}
+      String → String → Array String → List (List UInt8) → Spawn.Reset → Option Spawn.Started)
+    (clean : Spawn.Clean start) (dir shell : String) (argv : List String) (envp : List (List UInt8))
+    {program : Spawn.Started}
     (ok :
-      start dir (P.programOf shell argv).1 (P.programOf shell argv).2 extra P.reset =
-        some program) :
+      start dir (P.programOf shell argv).1 (P.programOf shell argv).2 envp P.reset = some program) :
     (∀ sig, program.ignored sig = false) ∧
       (∀ sig, program.blocked sig = false) ∧
       ∀ fd, program.descriptor fd = if fd < 3 then some .terminal else none := by
   obtain ⟨terminal, ignored, blocked, closed⟩ := clean _ _ _ _ _ _ ok
-  rw [h.2.2.2.1] at ignored blocked closed
+  rw [h.2.1] at ignored blocked closed
   refine ⟨ignored rfl, blocked rfl, fun fd => ?_⟩
   by_cases low : fd < 3
   · rw [ite_eq_left low]
@@ -142,13 +90,13 @@ theorem metadataOf_dirs (name pid created cmd dir : String) (saved : Option Stri
 /-- **`metadata_dirs`, which `runs_what_was_asked` replaced**: of any parts that run what was
 asked, a start's `info` names the directory its program runs in, and a saved directory exactly
 when a resume runs it elsewhere. -/
-theorem RunsWhatWasAsked.metadata_dirs (h : RunsWhatWasAsked version P)
-    (name pid created cmd dir : String) (saved : Option String) :
+theorem RunsWhatWasAsked.metadata_dirs (h : RunsWhatWasAsked P) (name pid created cmd dir : String)
+    (saved : Option String) :
     ("start_dir", dir) ∈ P.metadata name pid created cmd dir saved ∧
       ∀ d,
         ("saved_dir", d) ∈ P.metadata name pid created cmd dir saved ↔
           saved = some d ∧ d ≠ dir := by
-  rw [h.2.2.2.2.1]
+  rw [h.2.2.1]
   exact metadataOf_dirs name pid created cmd dir saved
 
 end Linger.Session.Start
@@ -158,115 +106,6 @@ end
 namespace Linger.Session.Start
 
 /-! ## linger's start -/
-
-/-- The variables a session's program reads unlike the command that asked for it are `envOf`'s. -/
-theorem environment_envOf (id notify : String) (names : List String) (key : String) :
-    (environment id notify names).reverse.lookup key =
-      envOf Terminal.Mediation.versionNumber id notify names key := by
-  have unsets :
-    ∀ keys : List String,
-      List.lookup key (keys.map fun x => (x, (none : Option String))) =
-        if key ∈ keys then some none else none := by
-    intro keys
-    induction keys with
-    | nil => simp
-    | cons x xs ih =>
-      by_cases e : key = x
-      · subst e
-        simp
-      · simp [List.lookup, e, ih, beq_eq_false_iff_ne.2 e]
-  unfold environment
-  rw [List.reverse_append, List.lookup_append, ← List.map_reverse (l := names.filter lingers),
-    unsets]
-  unfold envOf
-  by_cases h1 : key = "LINGER_SESSION"
-  · subst h1; rfl
-  by_cases h2 : key = "TERM"
-  · subst h2; rfl
-  by_cases h5 : key = "COLORTERM"
-  · subst h5; rfl
-  by_cases h3 : key = "TERM_PROGRAM"
-  · subst h3; rfl
-  by_cases h4 : key = "TERM_PROGRAM_VERSION"
-  · subst h4; rfl
-  by_cases h6 : key = "NOTIFY_SOCKET"
-  · subst h6; rfl
-  have none_set :
-    List.lookup key ((session id notify).map fun (key, value) => (key, some value)).reverse =
-      none := by
-    simp [session, List.lookup, beq_eq_false_iff_ne.2 h1, beq_eq_false_iff_ne.2 h2,
-      beq_eq_false_iff_ne.2 h5, beq_eq_false_iff_ne.2 h3, beq_eq_false_iff_ne.2 h4,
-      beq_eq_false_iff_ne.2 h6]
-  rw [none_set]
-  simp only [h1, h2, h5, h3, h4, h6, ite_false, Option.none_or]
-  by_cases own : lingers key = true
-  · by_cases listed : key ∈ names
-    · simp [listed, own]
-    · simp [listed, own]
-  · simp [own]
-
-/-- A name finds something in a list exactly when a pair of it names it. -/
-theorem lookup_isSome_iff (key : String) (l : List (String × String)) :
-    (l.lookup key).isSome ↔ key ∈ l.map (·.1) := by
-  induction l with
-  | nil => simp
-  | cons pair rest ih =>
-    obtain ⟨k, v⟩ := pair
-    by_cases e : key = k
-    · subst e
-      simp [List.lookup]
-    · simp [List.lookup, beq_eq_false_iff_ne.2 e, e, ih]
-
-/-- Of names each paired with a value of its own, those of `keys` that `p` keeps, a name finds its
-value when `keys` holds it and `p` keeps it, and nothing otherwise, whichever pair counts. -/
-theorem lookup_keyed (key : String) (keys : List String) (p : String → Bool)
-    (value : String → Option String) :
-    (((keys.filter p).map fun k => (k, value k)).reverse.lookup key) =
-      if key ∈ keys ∧ p key = true then some (value key) else none := by
-  have keyedIn :
-    ∀ ks : List String,
-      ((ks.filter p).map fun k => (k, value k)).lookup key =
-        if key ∈ ks ∧ p key = true then some (value key) else none := by
-    intro ks
-    induction ks with
-    | nil => simp
-    | cons k rest ih =>
-      by_cases e : key = k
-      · subst e
-        by_cases kept : p key = true
-        · simp [kept]
-        · simp only [Bool.not_eq_true] at kept
-          simp [kept, ih]
-      · by_cases kept : p k = true
-        · simp [kept, List.lookup, beq_eq_false_iff_ne.2 e, e, ih]
-        · simp only [Bool.not_eq_true] at kept
-          simp [kept, e, ih]
-  rw [← List.map_reverse, ← List.filter_reverse, keyedIn]
-  simp only [List.mem_reverse]
-
-/-- The variables linger's start sets and unsets for the command's environment leave each as the
-command has it, the first pair of a name counting, whatever its daemon's environment holds. -/
-theorem fromCommand_lookup (own command : List (String × String)) (key : String) :
-    ((fromCommand own command).reverse.lookup key).getD (own.lookup key) = command.lookup key := by
-  unfold fromCommand
-  rw [List.reverse_append, List.lookup_append, lookup_keyed, lookup_keyed]
-  have inOwn := lookup_isSome_iff key own
-  have inCommand := lookup_isSome_iff key command
-  cases hc : command.lookup key with
-  | some v =>
-    have listed : key ∈ command.map (·.1) := inCommand.1 (by simp [hc])
-    by_cases same : own.lookup key = some v
-    · simp [listed, same]
-    · simp [listed, same]
-  | none =>
-    have unlisted : key ∉ command.map (·.1) := fun h => by simpa [hc] using inCommand.2 h
-    cases ho : own.lookup key with
-    | some w =>
-      have listed : key ∈ own.map (·.1) := inOwn.1 (by simp [ho])
-      simp [unlisted, listed]
-    | none =>
-      have unlistedOwn : key ∉ own.map (·.1) := fun h => by simpa [ho] using inOwn.2 h
-      simp [unlisted, unlistedOwn]
 
 /-- linger's start metadata is `metadataOf`'s. -/
 theorem metadata_metadataOf (name pid created cmd dir : String) (saved : Option String) :
@@ -279,54 +118,329 @@ theorem metadata_metadataOf (name pid created cmd dir : String) (saved : Option 
     · simp [same]
     · simp [same, Option.filter]
 
-/-! ## The wrong readers of a handed environment
+/-! ## The handoff's header
 
-What each wrong part a kill of `runs_what_was_asked` puts in place of linger's reader of the
-environment a command hands its daemon does where it differs from the spec: the handoff of no
-variable, `linger-env 1 0` and a NUL, which `handEnvironment` writes of an empty environment, and
-that handoff cut short of the variable its header counts, `linger-env 1 1` and a NUL. -/
+The header is `linger-env 1 ` and the count's decimal digits, each one byte from `0` to `9`, so
+that it holds no NUL and is as long as the count has digits and thirteen bytes more. -/
 
-theorem decoded (text : String) : String.fromUTF8? text.toByteArray = some text := by
-  simp only [String.fromUTF8?, text.isValidUTF8, dite_true]
+/-- A decimal digit is one byte, from `0` to `9`. -/
+theorem digit_bytes (c : Char) (digit : c.isDigit = true) :
+    String.utf8EncodeChar c = [c.val.toUInt8] ∧
+      48 ≤ c.val.toUInt8.toNat ∧ c.val.toUInt8.toNat ≤ 57 := by
+  simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at digit
+  obtain ⟨lo, hi⟩ := digit
+  have lo' : 48 ≤ c.val.toNat := UInt32.le_iff_toNat_le.1 lo
+  have hi' : c.val.toNat ≤ 57 := UInt32.le_iff_toNat_le.1 hi
+  have small : c.val.toUInt8.toNat = c.val.toNat := by
+    rw [UInt32.toNat_toUInt8]
+    omega
+  refine ⟨String.utf8EncodeChar_eq_singleton ?_, ?_, ?_⟩
+  · have le : c.val ≤ UInt32.ofNatLT 127 (by decide) :=
+      UInt32.le_iff_toNat_le.2
+        (by
+          rw [UInt32.toNat_ofNatLT]; omega)
+    unfold Char.utf8Size
+    simp only [le, ite_true]
+  · rw [small]
+    omega
+  · rw [small]
+    omega
+
+/-- A count's decimal digits, as UTF-8, are one byte each. -/
+theorem digits_bytes (n : Nat) :
+    (toString n).toUTF8.data.toList = (Nat.toDigits 10 n).map fun c => c.val.toUInt8 := by
+  rw [Nat.toString_eq_ofList_toDigits, String.toUTF8_eq_toByteArray, String.toByteArray_ofList,
+    List.utf8Encode, List.toList_data_toByteArray]
+  have digits := fun c (h : c ∈ Nat.toDigits 10 n) =>
+    (digit_bytes c (Nat.isDigit_of_mem_toDigits (by decide) (by decide) h)).1
+  generalize Nat.toDigits 10 n = l at digits
+  induction l with
+  | nil => rfl
+  | cons c rest
+    ih =>
+    rw [List.flatMap_cons, digits c (by simp), ih (fun d h => digits d (by simp [h]))]
+    rfl
+
+/-- The header of a handoff of `n` entries is `linger-env 1 ` and `n`'s decimal digits. -/
+theorem header_bytes (n : Nat) :
+    (handedHeader n).toUTF8.data.toList =
+      "linger-env 1 ".toUTF8.data.toList ++ (Nat.toDigits 10 n).map fun c => c.val.toUInt8 := by
+  have text : handedHeader n = "linger-env 1 " ++ toString n := by
+    simp only [handedHeader]
+    rfl
+  rw [text, String.toUTF8_eq_toByteArray, String.toByteArray_append, ByteArray.data_append,
+    Array.toList_append, ← String.toUTF8_eq_toByteArray, ← String.toUTF8_eq_toByteArray,
+    digits_bytes]
+
+/-- A handoff's header holds no NUL. -/
+theorem header_nul (n : Nat) : 0 ∉ (handedHeader n).toUTF8.data.toList := by
+  rw [header_bytes]
+  intro mem
+  rcases List.mem_append.1 mem with lit | dig
+  · revert lit
+    decide
+  · obtain ⟨c, hc, eq⟩ := List.mem_map.1 dig
+    have := (digit_bytes c (Nat.isDigit_of_mem_toDigits (by decide) (by decide) hc)).2.1
+    rw [eq] at this
+    simp at this
+
+/-- A handoff's header is thirteen bytes and its count's digits. -/
+theorem header_size (n : Nat) : (handedHeader n).toUTF8.size = 13 + (Nat.toDigits 10 n).length := by
+  rw [← ByteArray.size_data, ← Array.length_toList, header_bytes, List.length_append,
+    List.length_map]
   rfl
 
-theorem header_zero : handedHeader 0 = "linger-env 1 0" := by
-  rw [← String.toList_inj]
-  simp [handedHeader, Nat.repr_of_lt, toString]
+/-- A handoff's header is nonempty. -/
+theorem header_ne_nil (n : Nat) : (handedHeader n).toUTF8.data.toList ≠ [] := by
+  intro empty
+  have := header_size n
+  rw [← ByteArray.size_data, ← Array.length_toList, empty] at this
+  rw [List.length_nil] at this
+  omega
 
-theorem split_none : "linger-env 1 0\x00".splitOn "\x00" = ["linger-env 1 0", ""] := by
-  unfold String.splitOn
-  repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
+/-! ## How a daemon reads a handoff -/
 
-theorem split_cut : "linger-env 1 1\x00".splitOn "\x00" = ["linger-env 1 1", ""] := by
-  unfold String.splitOn
-  repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
+/-- Bytes with no NUL go on the part being read, and the NUL after them ends it. -/
+theorem nulEnded_ended (parts : List (List UInt8)) (part l rest : List UInt8) (clean : 0 ∉ l) :
+    nulEnded parts part (l ++ 0 :: rest) = nulEnded ((part.reverse ++ l) :: parts) [] rest := by
+  induction l generalizing part with
+  | nil => simp [nulEnded]
+  | cons b l ih =>
+    have nz : b ≠ 0 := fun h => clean (h ▸ List.mem_cons_self)
+    rw [List.cons_append, nulEnded]
+    simp only [nz, ↓reduceIte]
+    rw [ih (b :: part) (fun h => clean (List.mem_cons_of_mem _ h))]
+    simp
 
-theorem split_empty : "".splitOn "\x00" = [""] := by
-  unfold String.splitOn
-  repeat (rw [String.splitOnAux.eq_1]; simp +decide only)
+/-- Entries with no NUL, each followed by one, read back as themselves. -/
+theorem nulEnded_flat (parts : List (List UInt8)) (entries : List (List UInt8))
+    (clean : Handable entries) :
+    nulEnded parts [] (entries.flatMap (· ++ [0])) = some (parts.reverse ++ entries) := by
+  induction entries generalizing parts with
+  | nil => simp [nulEnded]
+  | cons e rest
+    ih =>
+    rw [List.flatMap_cons, List.append_assoc, List.singleton_append,
+      nulEnded_ended _ _ _ _ (clean e List.mem_cons_self),
+      ih _ (fun x hx => clean x (List.mem_cons_of_mem _ hx))]
+    simp
 
-/-- A daemon reads the handoff of no variable as an environment of none. -/
-theorem takeEnvironment_none : takeEnvironment "linger-env 1 0\x00".toUTF8 = some [] := by
-  simp [takeEnvironment, decoded, split_none, header_zero, guard]
+/-- What the parts a NUL ends read back as: the parts read before, then parts that, each followed
+by a NUL, are the bytes read, the part begun before them first. -/
+theorem nulEnded_some (parts : List (List UInt8)) (part l : List UInt8) (result : List (List UInt8))
+    (ok : nulEnded parts part l = some result) :
+    ∃ rest, result = parts.reverse ++ rest ∧ rest.flatMap (· ++ [0]) = part.reverse ++ l := by
+  induction l generalizing parts part with
+  | nil =>
+    unfold nulEnded at ok
+    split at ok
+    · rename_i empty
+      simp at ok empty
+      subst empty
+      exact ⟨[], by simp [ok], by simp⟩
+    · simp at ok
+  | cons b l ih =>
+    unfold nulEnded at ok
+    split at ok
+    · rename_i zero
+      obtain ⟨rest, eq, flat⟩ := ih _ _ ok
+      refine ⟨part.reverse :: rest, by simp [eq], ?_⟩
+      simp [List.flatMap_cons, flat, zero]
+    · obtain ⟨rest, eq, flat⟩ := ih _ _ ok
+      exact ⟨rest, eq, by simp [flat]⟩
 
-/-- A daemon refuses a handoff cut short of the variable its header counts. -/
-theorem takeEnvironment_cut : takeEnvironment "linger-env 1 1\x00".toUTF8 = none := by
-  simp [takeEnvironment, decoded, split_cut, header_zero, guard]
+/-- Bytes rebuilt from their list are the bytes. -/
+theorem toByteArray_toList (bytes : ByteArray) : bytes.data.toList.toByteArray = bytes :=
+  ByteArray.ext (by simp)
+
+/-- **A daemon reads back what a command handed**: of entries with no NUL, a daemon reads the
+handoff `handEnvironment` writes as those entries, each byte for byte. -/
+theorem takeEnvironment_handEnvironment (entries : List (List UInt8)) (clean : Handable entries) :
+    takeEnvironment (handEnvironment entries) = some entries := by
+  unfold takeEnvironment handEnvironment
+  rw [List.toList_data_toByteArray, nulEnded_ended _ _ _ _ (header_nul _), nulEnded_flat _ _ clean]
+  simp
+
+/-- **A daemon reads entries only from their handoff**: bytes a daemon reads entries from are the
+handoff of those entries, byte for byte. -/
+theorem handEnvironment_takeEnvironment (bytes : ByteArray) (entries : List (List UInt8))
+    (ok : takeEnvironment bytes = some entries) : handEnvironment entries = bytes := by
+  unfold takeEnvironment at ok
+  split at ok
+  · rename_i header rest found
+    split at ok
+    · rename_i named
+      simp at ok
+      subst ok
+      obtain ⟨parts, eq, flat⟩ := nulEnded_some _ _ _ _ found
+      simp at eq
+      subst eq
+      unfold handEnvironment
+      rw [← named, ← toByteArray_toList bytes]
+      congr 1
+      simpa [List.flatMap_cons] using flat
+    · simp at ok
+  · simp at ok
+
+/-- A handoff is its header, a NUL, and each entry and its NUL. -/
+theorem handEnvironment_size (entries : List (List UInt8)) :
+    (handEnvironment entries).size =
+      (handedHeader entries.length).toUTF8.size + 1 + (entries.map (·.length + 1)).sum := by
+  have flat :
+    ∀ es : List (List UInt8), (es.flatMap (· ++ [0])).length = (es.map (·.length + 1)).sum := by
+    intro es
+    induction es with
+    | nil => rfl
+    | cons e rest ih =>
+      simp [List.flatMap_cons, ih]; omega
+  rw [handEnvironment, List.size_toByteArray, List.length_append, List.length_cons, flat, ←
+    ByteArray.size_data, ← Array.length_toList]
+  omega
+
+/-- **What a command hands fits in what its daemon reads**: the handoff of the environment of a
+program an exec takes, with its words, fits in `handedCap`, since its count has at most seven
+digits, each entry taking a byte at least, and its header so at most twenty bytes. -/
+theorem handEnvironment_fits (argv entries : List (List UInt8))
+    (within : ((argv ++ entries).map (·.length + 1)).sum ≤ Os.Exec.argCap) :
+    (handEnvironment entries).size ≤ handedCap := by
+  have counted : ∀ es : List (List UInt8), es.length ≤ (es.map (·.length + 1)).sum := by
+    intro es
+    induction es with
+    | nil => simp
+    | cons e rest ih =>
+      simp; omega
+  rw [List.map_append, List.sum_append] at within
+  have entered := counted entries
+  have digits :=
+    (Nat.length_toDigits_le_iff (b := 10) (k := 7) (n := entries.length) (by decide) (by decide)).2
+      (by
+        simp only [Nat.reducePow, Os.Exec.argCap] at within ⊢; omega)
+  rw [handEnvironment_size, header_size]
+  simp only [Os.Exec.argCap, handedCap] at within ⊢
+  omega
+
+/-! ## How much of a handoff a daemon waits for -/
+
+/-- A part a daemon holds grows its handoff by a byte at least and keeps it within `handedCap`. -/
+theorem handedStep_holds {held bytes : ByteArray} {seen : Option ByteArray}
+    (step : handedStep held seen = .holds bytes) :
+    held.size < bytes.size ∧ bytes.size ≤ handedCap := by
+  cases seen with
+  | none => simp [handedStep] at step
+  | some chunk =>
+    by_cases empty : chunk.size = 0
+    · simp [handedStep, empty] at step
+    · by_cases fits : held.size + chunk.size ≤ handedCap
+      · simp only [handedStep, empty, fits, ↓reduceIte, Handed.holds.injEq] at step
+        subst step
+        rw [ByteArray.size_append]
+        omega
+      · simp [handedStep, empty, fits] at step
+
+/-- Of a handoff a daemon holds within `handedCap`, it waits at most once more than the bytes that
+fit beside it. -/
+theorem polls_le (held : ByteArray) (seen : List (Option ByteArray))
+    (fits : held.size ≤ handedCap) :
+    Handed.polls handedStep held seen + held.size ≤ handedCap + 1 := by
+  induction seen generalizing held with
+  | nil =>
+    simp only [Handed.polls]
+    omega
+  | cons s rest ih =>
+    unfold Handed.polls
+    split
+    · rename_i bytes step
+      have ⟨grew, capped⟩ := handedStep_holds step
+      have := ih bytes capped
+      omega
+    · omega
+
+/-- **A daemon waits for a handoff a bounded number of times**: at most once more than
+`handedCap`, whatever the command hands or withholds. -/
+theorem polls_capped (seen : List (Option ByteArray)) :
+    Handed.polls handedStep ByteArray.empty seen ≤ handedCap + 1 := by
+  have := polls_le ByteArray.empty seen (by simp [handedCap])
+  omega
+
+/-- Of a reader that holds what it has after a wait that read nothing, a command that hands it
+nothing holds it once for each wait. -/
+theorem polls_waiting (step : ByteArray → Option ByteArray → Handed)
+    (waits : ∀ held, step held none = .holds held) (held : ByteArray) (k : Nat) :
+    Handed.polls step held (List.replicate k none) = k := by
+  induction k with
+  | zero => rfl
+  | succ k ih => simp only [List.replicate_succ, Handed.polls, waits, ih]
+
+/-- The session's variables come after the command's entries it keeps: six of them. -/
+theorem programEnv_length (version id notify : String) (command : List (List UInt8)) :
+    (programEnv version id notify command).length = (command.filter (!replaced ·)).length + 6 := by
+  simp [programEnv, sessionVars]
 
 /-- A daemon refuses no bytes at all. -/
 theorem takeEnvironment_empty : takeEnvironment ByteArray.empty = none := by
-  have nothing : String.fromUTF8? ByteArray.empty = some "" := by decide
-  simp [takeEnvironment, nothing, split_empty, guard]
+  simp [takeEnvironment, nulEnded]
 
-/-- The reader that skips the header's count reads the handoff cut short as an environment of
-none. -/
-theorem headless_cut : headless "linger-env 1 1\x00".toUTF8 = some [] := by
-  simp [headless, decoded, split_cut, guard]
+/-- A daemon refuses a lone NUL, a header with no words. -/
+theorem takeEnvironment_nul : takeEnvironment [0].toByteArray = none := by
+  have read : nulEnded [] [] ([0].toByteArray).data.toList = some [[]] := by
+    rw [List.toList_data_toByteArray]
+    rfl
+  unfold takeEnvironment
+  rw [read]
+  show (if ([] : List UInt8) = (handedHeader 0).toUTF8.data.toList then some [] else none) = none
+  exact ite_eq_right_of_eq_false _ _ (eq_false (Ne.symm (header_ne_nil 0)))
+
+/-- The reader that skips the header reads a lone NUL as no entry. -/
+theorem headless_nul : headless [0].toByteArray = some [] := by
+  have read : nulEnded [] [] ([0].toByteArray).data.toList = some [[]] := by
+    rw [List.toList_data_toByteArray]
+    rfl
+  unfold headless
+  rw [read]
+  rfl
 
 /-- linger's start runs what was asked. -/
-theorem runs_what_was_asked_holds : RunsWhatWasAsked Terminal.Mediation.versionNumber process :=
-  ⟨programOf_exact, environment_envOf, fromCommand_lookup, rfl, metadata_metadataOf, fun _ => rfl,
-    rfl, rfl⟩
+theorem runs_what_was_asked_holds : RunsWhatWasAsked process :=
+  ⟨programOf_exact, rfl, metadata_metadataOf, fun _ => rfl, rfl, rfl,
+    takeEnvironment_handEnvironment, handEnvironment_takeEnvironment⟩
+
+/-! ## The environment a session's program starts with -/
+
+/-- The entries a session sets hold no NUL, of a session whose ID and socket hold none. -/
+theorem programEnv_handable (version id notify : String) (entries : List (List UInt8))
+    (clean : Handable entries) (cleanVersion : 0 ∉ version.toUTF8.data.toList)
+    (cleanId : 0 ∉ id.toUTF8.data.toList) (cleanNotify : 0 ∉ notify.toUTF8.data.toList) :
+    Handable (programEnv version id notify entries) := by
+  intro entry mem
+  rcases List.mem_append.1 mem with kept | set
+  · exact clean entry (List.mem_filter.1 kept).1
+  · obtain ⟨var, listed, rfl⟩ := List.mem_map.1 set
+    simp only [sessionVars, List.mem_cons, List.not_mem_nil, or_false] at listed
+    rcases listed with rfl | rfl | rfl | rfl | rfl | rfl
+    all_goals
+      simp only [entryOf, List.mem_append, List.mem_cons, not_or]
+      refine ⟨?_, by decide, ?_⟩
+    all_goals
+      first
+      | decide
+      | assumption
+
+/-- This linger's version holds no NUL. -/
+theorem version_clean : 0 ∉ Terminal.Mediation.versionNumber.toUTF8.data.toList := by decide
+
+/-- **A session's program starts with exactly the environment asked for**: linger's start gives
+it `programEnv`'s, which an exec passes on as it is and the program lists so (`Os.Env.Lists`),
+from a command's own environment and from one a command handed its daemon alike. -/
+theorem environment_exact_holds (listed : List (List UInt8) → List (List UInt8))
+    (lists : Os.Env.Lists listed) :
+    EnvironmentExact Terminal.Mediation.versionNumber listed process := by
+  refine
+    ⟨rfl, fun id notify entries clean cleanId cleanNotify => ?_,
+      fun id notify entries clean cleanId cleanNotify => ?_⟩
+  · exact lists _ (programEnv_handable _ _ _ _ clean version_clean cleanId cleanNotify)
+  · show (takeEnvironment (handEnvironment entries)).map _ = _
+    rw [takeEnvironment_handEnvironment _ clean, Option.map_some]
+    exact
+      congrArg some (lists _ (programEnv_handable _ _ _ _ clean version_clean cleanId cleanNotify))
 
 end Linger.Session.Start

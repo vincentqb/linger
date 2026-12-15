@@ -210,12 +210,6 @@ end Linger.Session
 
 namespace Linger.Session.Start
 
-/-- Whether a variable is linger's own: its name begins `LINGER_`. Linger reads its own from the
-command that runs it, and a session's program sees none of them but the session's
-`LINGER_SESSION`. -/
-@[expose]
-def lingers (key : String) : Bool := key.startsWith "LINGER_"
-
 /-- What `start` does with the name it is given. -/
 inductive Plan where
   /-- No session holds the name: take it. -/
@@ -2113,16 +2107,14 @@ inductive Spawn.Descriptor where
   | other
   deriving Repr, DecidableEq
 
-/-- What a program sees of its start: its words, the directory it runs in, each environment
-variable's value, `none` for a variable that is unset, and the signals and descriptors it starts
-with. -/
+/-- What a program sees of its start: its words, the directory it runs in, and the signals and
+descriptors it starts with. What it lists of its environment is the one its exec was given
+(`Os.Env.Lists`). -/
 structure Spawn.Started where
   /-- Its words, its program's name first. -/
   argv : List String
   /-- The directory it runs in. -/
   dir : String
-  /-- Each environment variable's value. -/
-  env : String → Option String
   /-- Whether it ignores each signal, by number. One it does not ignore has its default action,
   since no handler survives exec. -/
   ignored : Nat → Bool
@@ -2147,30 +2139,54 @@ inductive Result where
   | failed (why : Spawn.Failure)
   deriving Repr, DecidableEq
 
-/-! ### What a start asks for -/
+/-! ### What a start asks for
 
-/-- The variables a session's program reads unlike the command that asked for the session, by
-name, for a linger of version `version`, a session of ID `id` whose daemon reads its program's
-notifications at the socket `notify`, and a command whose environment's variables `names` names:
-the session's ID, the terminal linger is, an xterm of 256 colours that keeps and repaints 24-bit
-colour too, with linger's name and version, and the socket, each `some` of its value; each of
-linger's own variables of the command, `some none`, unset; and `none`, which leaves the program
-reading it as the command had it, for every other. -/
+An environment's entries are bytes, as an exec takes them and a program lists them: each entry
+holds no NUL, which ends it, and need not be UTF-8 or hold a `=`. -/
+
+/-- The name of an environment entry: its bytes before its first `=`, and all of them for an entry
+that holds none. -/
 @[expose]
-def envOf (version id notify : String) (names : List String) (key : String) :
-    Option (Option String) :=
-  if key = "LINGER_SESSION" then some (some id)
-  else
-    if key = "TERM" then some (some "xterm-256color")
-    else
-      if key = "COLORTERM" then some (some "truecolor")
-      else
-        if key = "TERM_PROGRAM" then some (some "linger")
-        else
-          if key = "TERM_PROGRAM_VERSION" then some (some version)
-          else
-            if key = "NOTIFY_SOCKET" then some (some notify)
-            else if lingers key && names.contains key then some none else none
+def nameOf (entry : List UInt8) : List UInt8 := entry.takeWhile (· != 61)
+
+/-- The entry that sets the variable `name` to `value`, as an exec takes it: `NAME=VALUE`, in
+UTF-8. -/
+@[expose]
+def entryOf (name value : String) : List UInt8 :=
+  name.toUTF8.data.toList ++ 61 :: value.toUTF8.data.toList
+
+/-- The variables a session sets for its program, for a linger of version `version` and a session
+of ID `id` whose daemon reads its program's notifications at the socket `notify`, each with its
+value: the session's ID, the terminal linger is, an xterm of 256 colours that keeps and repaints
+24-bit colour too, with linger's name and version, and the socket. -/
+@[expose]
+def sessionVars (version id notify : String) : List (String × String) :=
+  [("LINGER_SESSION", id), ("TERM", "xterm-256color"), ("COLORTERM", "truecolor"),
+    ("TERM_PROGRAM", "linger"), ("TERM_PROGRAM_VERSION", version), ("NOTIFY_SOCKET", notify)]
+
+/-- Whether a start leaves out an entry of the command's environment: one of linger's own, whose
+name begins `LINGER_`, which linger reads from the command that runs it and a session's program
+sees none of but the session's `LINGER_SESSION`, and one of a variable the session sets. -/
+@[expose]
+def replaced (entry : List UInt8) : Bool :=
+  "LINGER_".toUTF8.data.toList.isPrefixOf (nameOf entry) ||
+    ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "NOTIFY_SOCKET"].any fun name =>
+      name.toUTF8.data.toList == nameOf entry
+
+/-- The environment a session's program starts with, for a linger of version `version`, a session
+of ID `id` whose daemon reads its program's notifications at the socket `notify`, and a command
+whose environment's entries are `command`: each of the command's entries but those a start leaves
+out (`replaced`), in its order and byte for byte, an entry with no `=`, one with nothing before it
+and one that is not UTF-8 among them, and then each of the session's variables (`sessionVars`) as
+`NAME=VALUE`. -/
+@[expose]
+def programEnv (version id notify : String) (command : List (List UInt8)) : List (List UInt8) :=
+  command.filter (!replaced ·) ++ (sessionVars version id notify).map fun var => entryOf var.1 var.2
+
+/-- Whether an exec can hand on an environment's entries as they are: none holds a NUL, which ends
+an entry. -/
+@[expose, reducible]
+def Handable (entries : List (List UInt8)) : Prop := ∀ entry ∈ entries, 0 ∉ entry
 
 /-- What a clean start resets: every signal goes back to its default action, none stays blocked,
 and no descriptor stays open past the three of the program's terminal. -/
@@ -2189,7 +2205,7 @@ def metadataOf (name pid created cmd dir : String) (saved : Option String) :
 /-! ### How a command hands its environment to its daemon -/
 
 /-- The words that begin the bytes in which a command hands its environment to the daemon it
-begins (`handEnvironment`): the format's name and version, and how many variables follow. -/
+begins (`handEnvironment`): the format's name and version, and how many entries follow. -/
 @[expose]
 def handedHeader (count : Nat) : String := s!"linger-env 1 {count}"
 
@@ -2198,28 +2214,66 @@ words and environment together: at most 6 MiB on Linux and 1 MiB on macOS. -/
 @[expose]
 def handedCap : Nat := 8 * 1024 * 1024
 
-/-- The bytes in which a command hands its environment, `vars`, to the daemon it begins, which
-reads them on its descriptor 3: the header (`handedHeader`) and then each variable as
-`NAME=VALUE`, each followed by NUL. `takeEnvironment` reads them back. -/
+/-- The bytes in which a command hands its environment's entries, `entries`, to the daemon it
+begins, which reads them on its descriptor 3: the header (`handedHeader`) and then each entry, byte
+for byte, each followed by NUL. `takeEnvironment` reads them back. -/
 @[expose]
-def handEnvironment (vars : List (String × String)) : ByteArray :=
-  vars.foldl (fun bytes (key, value) => (bytes ++ s!"{key}={value}".toUTF8).push 0)
-    ((handedHeader vars.length).toUTF8.push 0)
+def handEnvironment (entries : List (List UInt8)) : ByteArray :=
+  ((handedHeader entries.length).toUTF8.data.toList ++ 0 :: entries.flatMap (· ++ [0])).toByteArray
 
-/-- The environment `handEnvironment` handed in `bytes`, its variables in order, `none` for bytes
-it did not write: UTF-8 that NUL ends, in parts that NUL separates, the first the header, which
-counts the others, and each other a name of at least one character, `=`, and its value. -/
+/-- The parts of `bytes` that a NUL ends, each without its NUL, after `parts`, which are in reverse
+order, and with `part`, reversed, before the first: `none` when bytes follow the last NUL. -/
 @[expose]
-def takeEnvironment (bytes : ByteArray) : Option (List (String × String)) := do
-  let header :: rest := (← String.fromUTF8? bytes).splitOn "\x00" | none
-  guard (rest.getLast? == some "")
-  let entries := rest.dropLast
-  guard (header == handedHeader entries.length)
-  entries.mapM fun entry =>
-      match entry.splitOn "=" with
-      | key :: first :: more =>
-        if key.isEmpty then none else some (key, "=".intercalate (first :: more))
-      | _ => none
+def nulEnded (parts : List (List UInt8)) (part : List UInt8) :
+    List UInt8 → Option (List (List UInt8))
+  | [] => if part.isEmpty then some parts.reverse else none
+  | b :: rest =>
+    if b = 0 then nulEnded (part.reverse :: parts) [] rest else nulEnded parts (b :: part) rest
+
+/-- The environment's entries `handEnvironment` handed in `bytes`, in order, `none` for bytes it did
+not write: parts that a NUL ends, the first the header, which counts the others, each of which is
+an entry, byte for byte. -/
+@[expose]
+def takeEnvironment (bytes : ByteArray) : Option (List (List UInt8)) :=
+  match nulEnded [] [] bytes.data.toList with
+  | some (header :: entries) =>
+    if header = (handedHeader entries.length).toUTF8.data.toList then some entries else none
+  | _ => none
+
+/-- What a daemon's reader of the environment a command handed it does after one wait for more of
+it (`Os.Shell.awaitHanded`). -/
+inductive Handed where
+  /-- It holds these bytes, and waits again. -/
+  | holds (bytes : ByteArray)
+  /-- The command has handed all it hands, these bytes. -/
+  | ends (bytes : ByteArray)
+  /-- It gives up: the command stopped handing bytes before it had handed them all, as one stopped
+  with SIGSTOP does, or handed more than a daemon reads. -/
+  | refuses
+
+/-- What a daemon's reader of the environment a command handed it does after one wait for more of
+it, from the bytes it holds and what the wait gave: `none` when the wait passed with nothing read,
+which it refuses; no bytes at the handoff's end, where it ends with what it holds; and otherwise a
+chunk, which it holds after what it held while that stays within `handedCap`, and refuses past
+it. -/
+@[expose]
+def handedStep (held : ByteArray) : Option ByteArray → Handed
+  | none => .refuses
+  | some chunk =>
+    if chunk.size = 0 then .ends held
+    else if held.size + chunk.size ≤ handedCap then .holds (held ++ chunk) else .refuses
+
+/-- How many waits a daemon's reader of the environment a command handed it makes, stepping by
+`step` from the bytes it holds, when the waits give `seen`, in order: one for each after which it
+holds bytes and waits again, and one for the wait it ends or gives up at, while the waits last. -/
+@[expose]
+def Handed.polls (step : ByteArray → Option ByteArray → Handed) (held : ByteArray) :
+    List (Option ByteArray) → Nat
+  | [] => 0
+  | seen :: rest =>
+    match step held seen with
+    | .holds bytes => Handed.polls step bytes rest + 1
+    | _ => 1
 
 /-! ### Who a start leaves owning a name -/
 
@@ -3875,9 +3929,10 @@ def endOfRound (stop : Option (UInt8 × Bool)) (ended : List Event) : Bool × Li
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of
 the signals its signal pipe carried and what it does at the end of a poll round, and how it decides
 its off-loop writes; what a start of a name comes to, how a request's ticket decides whether its
-program runs and what the command that asked answers; the program, variables, reset, metadata and
-record fields a start gives and the status of a program that could not start; how a command hands
-its environment to the daemon it begins and how much of it, and how, the daemon reads; the
+program runs and what the command that asked answers; the program, environment, reset, metadata
+and record fields a start gives and the status of a program that could not start; how a command
+hands its environment to the daemon it begins and how much of it the daemon reads, and how, and
+how long it waits for each part; the
 descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
 proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's answer
 it reads and holds; what a session's daemon listens on; and what a daemon that takes a session over
@@ -3922,22 +3977,24 @@ structure Process where
   /-- What the command that asked for a program answers once its request is decided, from whether
   the command took the ticket and whether the program runs. -/
   answer : Bool → Bool → Start.Answer
-  /-- The variables a start sets and unsets for its program, of the session's ID, the socket its
-  daemon reads the program's notifications at and the names of the variables of the command that
-  asked for the session: each name with its value, `none` for one it unsets. -/
-  environment : String → String → List String → List (String × Option String)
-  /-- The variables a start sets and unsets for its program so that it reads them as the command
-  that asked for the session had them, of its daemon's environment and the command's, each a
-  list of names with their values: each name with its value, `none` for one it unsets. -/
-  fromCommand : List (String × String) → List (String × String) → List (String × Option String)
-  /-- The bytes in which a command hands its environment, its variables' names and values, to the
-  daemon it begins. -/
-  handEnvironment : List (String × String) → ByteArray
-  /-- The environment a daemon reads in the bytes a command handed it, its variables' names and
-  values in order, `none` for bytes that hold none. -/
-  takeEnvironment : ByteArray → Option (List (String × String))
+  /-- The environment a start gives its program, each entry's bytes, of the session's ID, the
+  socket its daemon reads the program's notifications at and the entries of the environment of the
+  command that asked for the session. -/
+  programEnv : String → String → List (List UInt8) → List (List UInt8)
+  /-- The bytes in which a command hands its environment's entries to the daemon it begins. -/
+  handEnvironment : List (List UInt8) → ByteArray
+  /-- The environment's entries a daemon reads in the bytes a command handed it, in order, `none`
+  for bytes that hold none. -/
+  takeEnvironment : ByteArray → Option (List (List UInt8))
   /-- The most bytes a daemon reads of the environment a command handed it. -/
   handedCap : Nat
+  /-- What a daemon's reader of the environment a command handed it does after one wait for more
+  of it, from the bytes it holds and what the wait gave, `none` for a wait that passed with
+  nothing read. -/
+  handedStep : ByteArray → Option ByteArray → Start.Handed
+  /-- How long, in milliseconds, each wait of a daemon for more of the environment a command hands
+  it lasts, before it takes the command as stopped. -/
+  handedWaitMs : Nat
   /-- What a program's start resets of the process state it would otherwise inherit. -/
   reset : Spawn.Reset
   /-- The status `start` returns for a program that could not start, from why. -/
@@ -3994,30 +4051,54 @@ end Linger.Session
 
 namespace Linger.Session.Start
 
-/-- **A start runs what was asked** (`runs_what_was_asked`), given, of a linger of version
-`version`, the session's process (`Process`), which tells the program and words a start asks the
-operating system for, the variables it sets and unsets, what it resets, the metadata its `info`
-reports, the fields its record holds from its start, and how a command hands its environment to the
-daemon it begins and the daemon reads it: the program is the command's first word
-and its words the rest, verbatim and with no shell between, or without a command the shell, alone;
-the variables are `envOf`'s, the last pair of a name counting; of a daemon whose environment is
-`own`, those it sets and unsets for the command's environment, `command`, leave each variable as
-`command` has it, the first pair of a name counting, whatever `own` holds; the start resets as
-`cleanReset` does; the metadata is `metadataOf`'s; the record's fields name who started the
-session, and nothing else; and a command hands its environment to the daemon it begins as
-`handEnvironment` writes it, and the daemon reads it as `takeEnvironment` does. -/
+/-- **A start runs what was asked** (`runs_what_was_asked`), given the session's process
+(`Process`), which tells the program and words a start asks the operating system for, what it
+resets, the metadata its `info` reports, the fields its record holds from its start, and how a
+command hands its environment to the daemon it begins and the daemon reads it: the program is the
+command's first word and its words the rest, verbatim and with no shell between, or without a
+command the shell, alone; the start resets as `cleanReset` does; the metadata is `metadataOf`'s;
+the record's fields name who started the session, and nothing else; a command hands its
+environment to the daemon it begins as `handEnvironment` writes it, and the daemon reads it as
+`takeEnvironment` does; and so the daemon reads exactly the entries the command handed, each byte
+for byte, and nothing from bytes that are no handoff of them. -/
 @[expose, reducible]
-def RunsWhatWasAsked (version : String) (P : Process) : Prop :=
+def RunsWhatWasAsked (P : Process) : Prop :=
   (∀ shell argv, P.programOf shell argv = (argv.headD shell, (argv.drop 1).toArray)) ∧
-    (∀ id notify names key,
-      (P.environment id notify names).reverse.lookup key = envOf version id notify names key) ∧
-    (∀ own command key,
-      ((P.fromCommand own command).reverse.lookup key).getD (own.lookup key) = command.lookup key) ∧
     P.reset = cleanReset ∧
     (∀ name pid created cmd dir saved,
       P.metadata name pid created cmd dir saved = metadataOf name pid created cmd dir saved) ∧
     (∀ who, P.started who = [("started_by", who)]) ∧
-    P.handEnvironment = handEnvironment ∧ P.takeEnvironment = takeEnvironment
+    P.handEnvironment = handEnvironment ∧
+    P.takeEnvironment = takeEnvironment ∧
+    (∀ entries, Handable entries → P.takeEnvironment (P.handEnvironment entries) = some entries) ∧
+    ∀ bytes entries, P.takeEnvironment bytes = some entries → P.handEnvironment entries = bytes
+
+/-- **A session's program starts with exactly the environment asked for** (`environment_exact`),
+given, of a linger of version `version`, what a program lists of its environment from the entries
+its exec was given (`listed`, `Os.Env.Lists`) and the session's process (`Process`), which tells
+the environment a start gives its program and how a command hands its environment to the daemon
+it begins and the daemon reads it: a start gives its program each of the command's entries but
+linger's own and those of the variables the session sets, in order and byte for byte, and then the
+session's variables (`programEnv`); a program so started, for a command whose entries an exec takes
+as they are (`Handable`), of a session whose ID and socket hold no NUL, lists exactly that, an
+entry with no `=`, one with nothing before it and one that is not UTF-8 among them; and so does
+the program a daemon starts for a command that handed it its environment. -/
+@[expose, reducible]
+def EnvironmentExact (version : String) (listed : List (List UInt8) → List (List UInt8))
+    (P : Process) : Prop :=
+  P.programEnv = programEnv version ∧
+    (∀ id notify entries,
+      Handable entries →
+        0 ∉ id.toUTF8.data.toList →
+        0 ∉ notify.toUTF8.data.toList →
+        listed (P.programEnv id notify entries) = programEnv version id notify entries) ∧
+    ∀ id notify entries,
+      Handable entries →
+        0 ∉ id.toUTF8.data.toList →
+        0 ∉ notify.toUTF8.data.toList →
+        (P.takeEnvironment (P.handEnvironment entries)).map
+            (fun taken => listed (P.programEnv id notify taken)) =
+          some (programEnv version id notify entries)
 
 end Linger.Session.Start
 

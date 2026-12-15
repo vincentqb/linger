@@ -72,6 +72,12 @@ loaded host is silent while it works. -/
 @[expose]
 def replyMs : Nat := Os.hangMs
 
+/-- How long a daemon waits for each part of the environment the command that begins it hands it:
+the hang bound, past which it takes the command as stopped, as one SIGSTOP stopped is, and starts
+nothing. -/
+@[expose]
+def handedWaitMs : Nat := Os.hangMs
+
 /-- How long a daemon's poll sleeps, from the time now and the deadlines the daemon holds: until
 the earliest of them, at once for one already past, and for an event however long that takes,
 `-1`, when it holds none. A deadline beyond `Int32`'s range of milliseconds, about 24.8 days,

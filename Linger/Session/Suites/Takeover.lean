@@ -45,7 +45,7 @@ def ancientDaemon (socketPath readyPath socketLock stateLock mode : String) : IO
   unless locks.all (· ≥ 0) do
     return 2
   let (program, master) ←
-    spawnPty 80 24 "" "/bin/sh" #["-c", "while read l; do echo \"got-$l\"; done"] #[]
+    spawnPty 80 24 "" "/bin/sh" #["-c", "while read l; do echo \"got-$l\"; done"]
   setNonblock master
   let lfd ← unixListen socketPath
   setNonblock lfd

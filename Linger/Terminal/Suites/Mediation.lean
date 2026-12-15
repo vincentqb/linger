@@ -38,10 +38,10 @@ WHAT IS DERIVED, AND WHAT CANNOT BE:
   clipboard, title and colour queries, are literals, spelled as leanvim and other programs
   send them, beside a clipboard write: with two clients attached, neither receives a query
   nor does the program read a reply, and both receive the write;
-* the stable child profile's `TERM_PROGRAM_VERSION` is derived: `Start.environment`,
+* the stable child profile's `TERM_PROGRAM_VERSION` is derived: the process's `programEnv`,
   the environment `Daemon.serve` starts the program with, and this check both read
   `Mediation.versionNumber`. `TERM=xterm-256color`, `COLORTERM=truecolor` and
-  `TERM_PROGRAM=linger` are literals here, as the headline `runs_what_was_asked`
+  `TERM_PROGRAM=linger` are literals here, as the headline `environment_exact`
   (`Challenge.lean`, part 5) states them. -/
 
 namespace Linger.Terminal.Suites.Mediation
@@ -210,7 +210,7 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
   let trigger := (caseDir / "trigger").toString
   let finish := (caseDir / "finish").toString
   -- The DAEMON's environment, which the child inherits but for the variables
-  -- `Start.environment` sets. In `("TERM", inheritedTerm)`, `some v` sets it and `none`
+  -- `Start.programEnv` sets. In `("TERM", inheritedTerm)`, `some v` sets it and `none`
   -- REMOVES it, which is what case 0 needs; `COLORTERM` goes with it, as `24bit` or absent.
   let mut env :=
     e.procEnv ++

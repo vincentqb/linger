@@ -3551,53 +3551,87 @@ theorem one_owner_rejects_never_enters :
             Import.impl := by
   sorry
 
-theorem runs_what_was_asked : Start.RunsWhatWasAsked Mediation.versionNumber Session.process := by
-  sorry
-
-@[kills runs_what_was_asked]
-theorem runs_what_was_asked_rejects_passing :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.unsetsNone Session.process) := by sorry
-
-@[kills runs_what_was_asked]
-theorem runs_what_was_asked_rejects_own :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.keepsOwn Session.process) := by sorry
+theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_inherited :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.inheritsIgnored Session.process) := by
-  sorry
+    ¬Start.RunsWhatWasAsked (Process.inheritsIgnored Session.process) := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_silent :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.dirOnly Session.process) := by sorry
+    ¬Start.RunsWhatWasAsked (Process.dirOnly Session.process) := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_through_shell :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.throughShell Session.process) := by
-  sorry
+    ¬Start.RunsWhatWasAsked (Process.throughShell Session.process) := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_cli_only :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.cliOnly Session.process) := by sorry
+    ¬Start.RunsWhatWasAsked (Process.cliOnly Session.process) := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_hands_nothing :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.handsNothing Session.process) := by
-  sorry
+    ¬Start.RunsWhatWasAsked (Process.handsNothing Session.process) := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_refuses_handed :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.refusesHanded Session.process) := by
-  sorry
+    ¬Start.RunsWhatWasAsked (Process.refusesHanded Session.process) := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_empties_handed :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.emptiesHanded Session.process) := by
-  sorry
+    ¬Start.RunsWhatWasAsked (Process.emptiesHanded Session.process) := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_headless :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.headless Session.process) := by sorry
+    ¬Start.RunsWhatWasAsked (Process.headless Session.process) := by sorry
+
+theorem environment_exact (listed : List (List UInt8) → List (List UInt8))
+    (lists : Os.Env.Lists listed) :
+    Start.EnvironmentExact Mediation.versionNumber listed Session.process := by sorry
+
+@[kills environment_exact]
+theorem environment_exact_rejects_keeps_lingers :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.keepsLingers Session.process) := by
+  sorry
+
+@[kills environment_exact]
+theorem environment_exact_rejects_keeps_term :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.keepsTerm Session.process) := by
+  sorry
+
+@[kills environment_exact]
+theorem environment_exact_rejects_drops_malformed :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.dropsMalformed Session.process) := by
+  sorry
+
+@[kills environment_exact]
+theorem environment_exact_rejects_drops_unreadable :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.dropsUnreadable Session.process) := by
+  sorry
+
+@[kills environment_exact]
+theorem environment_exact_rejects_refuses_handed :
+    ¬∀ listed : List (List UInt8) → List (List UInt8),
+        Os.Env.Lists listed →
+          Start.EnvironmentExact Mediation.versionNumber listed
+            (Process.refusesHanded Session.process) := by
+  sorry
+
+@[witness environment_exact]
+theorem environment_exact_applies :
+    ∃ listed : List (List UInt8) → List (List UInt8), Os.Env.Lists listed := by sorry
 
 theorem ending_protocol : EndingProtocol.of Session.impl := by sorry
 
@@ -4101,6 +4135,49 @@ theorem bounded_rejects_gathers_all :
     ¬App.Bounded.of Session.impl (Process.gathersAll Session.process) App.client Import.impl := by
   sorry
 
+@[kills bounded]
+theorem bounded_rejects_waits_on_handed :
+    ¬App.Bounded.of Session.impl (Process.waitsOnHanded Session.process) App.client
+        Import.impl := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_takes_all_handed :
+    ¬App.Bounded.of Session.impl (Process.takesAllHanded Session.process) App.client
+        Import.impl := by
+  sorry
+
+theorem handed_fits (starts : List (List UInt8) → List (List UInt8) → Bool)
+    (within : Os.Exec.Within Os.Exec.argCap starts) : App.HandedFits starts Session.process := by
+  sorry
+
+@[kills handed_fits]
+theorem handed_fits_rejects_reads_no_handed :
+    ¬∀ starts : List (List UInt8) → List (List UInt8) → Bool,
+        Os.Exec.Within Os.Exec.argCap starts →
+          App.HandedFits starts (Process.readsNoHanded Session.process) := by
+  sorry
+
+@[kills handed_fits]
+theorem handed_fits_rejects_caps_at_args :
+    ¬∀ starts : List (List UInt8) → List (List UInt8) → Bool,
+        Os.Exec.Within Os.Exec.argCap starts →
+          App.HandedFits starts (Process.capsAtArgs Session.process) := by
+  sorry
+
+@[kills handed_fits]
+theorem handed_fits_rejects_hands_nothing :
+    ¬∀ starts : List (List UInt8) → List (List UInt8) → Bool,
+        Os.Exec.Within Os.Exec.argCap starts →
+          App.HandedFits starts (Process.handsNothing Session.process) := by
+  sorry
+
+@[witness handed_fits]
+theorem handed_fits_applies :
+    ∃ starts : List (List UInt8) → List (List UInt8) → Bool,
+      Os.Exec.Within Os.Exec.argCap starts := by
+  sorry
+
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by sorry
 
@@ -4113,6 +4190,12 @@ theorem patient_rejects_brief_claim :
 @[kills patient]
 theorem patient_rejects_brief_probe :
     ¬App.Patient (Process.probesBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_handed :
+    ¬App.Patient (Process.briefHanded Session.process) Session.names App.client Import.impl
         Display.listing := by
   sorry
 
@@ -4755,6 +4838,59 @@ theorem signals_standard_rejects_end_fences_only :
 @[kills signals_standard]
 theorem signals_standard_rejects_tells_nothing :
     ¬App.Signals.Standard App.cli (Process.tellsNothing Session.process) Os.env := by sorry
+
+theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
+    (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process := by sorry
+
+@[kills stop_heard]
+theorem stop_heard_rejects_deaf :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads → App.Signals.StopHeard reads (Process.deaf Session.process) := by
+  sorry
+
+@[kills stop_heard]
+theorem stop_heard_rejects_nohup :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads → App.Signals.StopHeard reads (Process.nohup Session.process) := by
+  sorry
+
+@[kills stop_heard]
+theorem stop_heard_rejects_child_stops :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.childStops Session.process) := by
+  sorry
+
+@[kills stop_heard]
+theorem stop_heard_rejects_drops_stop :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.dropsStop Session.process) := by
+  sorry
+
+@[kills stop_heard]
+theorem stop_heard_rejects_end_fences_only :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.endFencesOnly Session.process) := by
+  sorry
+
+@[kills stop_heard]
+theorem stop_heard_rejects_last_stop :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads → App.Signals.StopHeard reads (Process.lastStop Session.process) := by
+  sorry
+
+@[kills stop_heard]
+theorem stop_heard_rejects_stop_trails :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.stopTrails Session.process) := by
+  sorry
+
+@[witness stop_heard]
+theorem stop_heard_applies :
+    ∃ reads : List UInt8 → List UInt8 → List (List UInt8), Os.Signal.Piped reads := by sorry
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :

@@ -177,11 +177,11 @@ bare invocation help (`Entry.Route.of`).
 transports reach no terminal: the one `serve` may have is its client's, and `serve-table`'s its
 pane's. `main` routes interactive selection and tmux interchange elsewhere; `__daemon` and its kin
 run a session's daemon in this process, in the namespace a leading `__dirs` names, with the
-environment of the command that began it, `handed`, which that command handed it as a leading
-`__handed` says (`Daemon.handedEnvironment`), and its own otherwise. -/
+environment of the command that began it, `handed`, each entry byte for byte, which that command
+handed it as a leading `__handed` says (`Daemon.handedEnvironment`), and its own otherwise. -/
 def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Linger.App.Api.Found)
     (peer : Linger.App.Api.Env → String → Bool → IO Linger.App.Api.Found) (args : List String)
-    (handed : Option (List (String × String)) := none) : IO Answer := do
+    (handed : Option (List (List UInt8)) := none) : IO Answer := do
   match args with
   | "__handed" :: rest =>
     main source server peer rest (some (← Linger.Session.Shell.Daemon.handedEnvironment))

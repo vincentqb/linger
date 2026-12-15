@@ -6,6 +6,7 @@ import Linger.Session.WorldCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Record
 import Terminal.CoreCode.Mediation
+import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreSpec
 
 public section
@@ -78,17 +79,15 @@ def sendBytes (e : Env) (name : String) (payload : ByteArray) : IO (Option UInt3
       pure child
   waitOrKill sender hangMs
 
-/-- The program of `startChecks`' check of a program that is no shell: the environment it started
-with, each variable as `KEY=VALUE` followed by NUL, to `path`, Linux's `/proc/self/environ` as it
-is, and elsewhere each variable Lean's runtime lists. -/
+/-- The program of `startChecks`' checks of a program that is no shell: the environment it started
+with, each entry followed by NUL, to `path`, Linux's `/proc/self/environ` as it is, and elsewhere
+each entry as its exec gave it (`Os.Shell.environ`). -/
 def envProbe (path : String) : IO UInt32 := do
   let bytes ←
     if ← System.FilePath.pathExists "/proc/self/environ" then
       IO.FS.readBinFile "/proc/self/environ"
     else
-      pure <|
-          (← Os.Shell.environment).foldl
-            (fun acc (key, value) => (acc ++ s!"{key}={value}".toUTF8).push 0) ByteArray.empty
+      pure <| (← Os.Shell.environ).foldl (fun acc entry => (acc ++ entry).push 0) ByteArray.empty
   IO.FS.writeBinFile path bytes
   return 0
 
@@ -266,8 +265,9 @@ private def filesOf (e : Env) (id : String) : IO (List String) := do
   return found
 
 /-- `start` runs an exact argv in a new session, in the caller's directory and environment,
-refuses a name a live or saved session holds, and leaves nothing behind when the program cannot
-start: VERA's request N1. -/
+each entry byte for byte, refuses a name a live or saved session holds, and leaves nothing behind
+when the program cannot start: VERA's request N1. A daemon whose command stopped mid-handoff gives
+up after one wait for more. -/
 private def startChecks (e : Env) : IO Unit := do
   let work := s!"{e.dir}/start work"
   IO.FS.createDirAll work
@@ -342,6 +342,57 @@ private def startChecks (e : Env) : IO Unit := do
       s!"a program that is no shell sees exactly the caller's environment, without linger's own \
         variables and with the session's, whatever the shell that started its daemon passed on \
         ({probeSeen})"
+  -- each entry of the command's environment reaches the program byte for byte, one with no `=`,
+  -- one with nothing before its `=` and one that is not UTF-8 among them, which no Lean string
+  -- holds; a command started with exactly these, as a terminal starts a program
+  let oddFile := s!"{work}/odd.env"
+  let odd : List (List UInt8) :=
+    ["BARE".toUTF8.data.toList, "=value".toUTF8.data.toList, [0x4C, 0x3D, 0xFF, 0xFE]]
+  let oddEnv :=
+    (← e.ptyEnvWith #[s!"LINGER_TMUX_CALLS={work}/calls"]) ++ (odd.map List.toByteArray).toArray
+  let (oddPid, oddFd) ←
+    launch
+        (Os.Shell.spawnPty 80 24 work e.bin
+          #["start", "st3", (← IO.appPath).toString, "--env-probe", oddFile] (env := some oddEnv))
+  let oddStart : Client := { pid := oddPid, fd := oddFd }
+  let oddRc ← oddStart.awaitExit "the start of a command whose environment holds odd entries"
+  oddStart.bye (sendDetach := false)
+  let (oddWaitRc, _, _) ← e.cli #["wait", "st3"]
+  let oddSeen ←
+    try
+      pure (((← IO.FS.readBinFile oddFile).data.toList.splitOn 0).filter (!·.isEmpty))
+    catch _ =>
+      pure []
+  expect (oddRc == 0 && oddWaitRc == 0 && odd.all oddSeen.contains)
+      s!"a program sees each entry of its command's environment byte for byte, one with no =, \
+        one with nothing before it and one that is not UTF-8 among them ({oddSeen.length} \
+        entries, rc={oddRc})"
+  -- a command stopped mid-handoff, as SIGSTOP leaves one, holds its end of the daemon's descriptor
+  -- 3 open and writes no more: the daemon gives up after one wait for more, `handedWaitMs`, says
+  -- why and ends, and never waits on it for good
+  let stalledErr := s!"{work}/stalled.err"
+  let stalled ←
+    IO.Process.spawn
+        { cmd := "/bin/sh",
+          args :=
+            #["-c",
+              "exec 3<&0 </dev/null 2>\"$1\"; exec \"$0\" __handed __daemon stalled stalled / x",
+              e.bin, stalledErr],
+          env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
+  let (stalledIn, stalled) ← stalled.takeStdin
+  let began ← IO.monoMsNow
+  stalledIn.write ((Linger.Session.Start.handedHeader 1).toUTF8.push 0)
+  stalledIn.flush
+  let stalledRc ← awaitProcess stalled "a daemon whose command stopped mid-handoff to end"
+  let waited := (← IO.monoMsNow) - began
+  -- the writer's last use: its end stays open until the daemon has ended
+  stalledIn.flush
+  let said ← IO.FS.readFile stalledErr
+  expect
+      (stalledRc.isSome && stalledRc != some 0 && Linger.Session.process.handedWaitMs ≤ waited &&
+        has said "descriptor 3 holds no environment a command handed this daemon")
+      s!"a daemon whose command stopped mid-handoff gives up after its wait for more, says why \
+        and ends ({stalledRc}, {waited} ms: {said.trimAscii})"
   let (liveRc, liveErr) ← startIn e work #[] #["st1", "true"]
   expect (liveRc == 1 && has liveErr "is running" && (← e.info "st1" "pid") == pid)
       "start refuses a name a live session holds, and says so"
@@ -358,9 +409,9 @@ private def startChecks (e : Env) : IO Unit := do
   -- listing shows an ended session as saved only then: the listing the failed starts must leave
   -- as it is, is the one those daemons leave
   let settled ←
-    await "st0 and st2 to list as saved, their daemons gone" do
+    await "st0, st2 and st3 to list as saved, their daemons gone" do
         let records := listingRecords (← e.out #["ls", "--porcelain"])
-        return ["st0", "st2"].all fun name =>
+        return ["st0", "st2", "st3"].all fun name =>
             records.any fun r =>
               r.lookup "name" == some name && r.lookup "state" == some "resumable"
   let before ← listed e

@@ -63,10 +63,29 @@
 # /proc/<pid>/exe and run by fexecve(3), so that a command it cannot take runs that build on
 # the user's words (`Exe.Opens`). Lean core has no pidfd, no descriptor of another process and
 # no exec.
-SHIM_CAP=38
+# 40: the process's environment as its exec gave it, each entry's bytes as they are, so that a
+# session's program starts with its command's entries byte for byte, one with no `=` and one that
+# is not UTF-8 among them (`environment_exact`, `Os.Env.Lists`), which Lean core lists only as
+# names and values, of text, as U+FFFD where an entry is not UTF-8; and a read of the signal pipe
+# that clears, kind by kind, the flags its handlers set, so that the pipe holds at most one byte of
+# each kind however many signals came and a stop signal is heard among any number of a child's
+# ends (`stop_heard`, `Os.Signal.Piped`): a handler's flags are C's, which Lean core cannot touch.
+SHIM_CAP=40
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"
+# The shim sets a signal mask with sigprocmask(2) on two lines alone, and everywhere else with
+# pthread_sigmask(3), the calling thread's: a child after fork, which has one thread, clears its
+# mask before exec; and a process unblocks the signals its pipe carries once their handlers are in
+# place, which on XNU must reach the process's first thread, where a signal an exec kept waits,
+# and sigprocmask is process-wide there (`unblock_piped`, `Os.Signal.Piped`). POSIX leaves
+# sigprocmask unspecified in a process of many threads, so no other call may take its place.
+shim_masks="$(code_grep '(^|[^[:alnum:]_])sigprocmask[[:space:]]*[(]' packages/os/c/shim.c \
+  | awk -F: '$3 !~ /^[[:space:]]*([*]|[/][*])/' | cut -d: -f3-)"
+[ "$shim_masks" = '        sigprocmask(SIG_SETMASK, &none, NULL);
+    sigprocmask(SIG_UNBLOCK, &set, NULL);' ] || {
+  printf '%s\n' "$shim_masks" >&2
+  fail "the shim sets a signal mask with sigprocmask other than in a forked child before exec and in unblock_piped"; }
 # linger listens on no IP port (`Os.Listen.Reports`, the api suite): every socket the shim makes is a
 # Unix one, and it names no other address family and resolves no host name. Lean's own IP
 # sockets, its TCP, UDP and DNS, are for the checks of world claims alone, which hold sockets of
@@ -129,5 +148,5 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
 # `ignoreSighup` ignores SIGHUP, and an ignored SIGCHLD has the kernel reap the program unread. The
 # smoke tests make the pipe fail in an image that ignores four of them, read a program's exit there
 # and end the image with SIGHUP.
-flat_has "$shim_code" 'static lean_obj_res signal_pipe_failed[(]lean_obj_res err[)] [{] struct sigaction dfl; memset[(]&dfl, 0, sizeof dfl[)]; dfl[.]sa_handler = SIG_DFL; sigemptyset[(]&dfl[.]sa_mask[)]; for [(]size_t i = 0; i < sizeof piped_signals / sizeof piped_signals[[]0[]]; i[+][+][)] sigaction[(]piped_signals[[]i[]], &dfl, NULL[)]; mask_piped[(]SIG_UNBLOCK[)]; return err; [}]' \
+flat_has "$shim_code" 'static lean_obj_res signal_pipe_failed[(]lean_obj_res err[)] [{] struct sigaction dfl; memset[(]&dfl, 0, sizeof dfl[)]; dfl[.]sa_handler = SIG_DFL; sigemptyset[(]&dfl[.]sa_mask[)]; for [(]size_t i = 0; i < sizeof piped_signals / sizeof piped_signals[[]0[]]; i[+][+][)] sigaction[(]piped_signals[[]i[]], &dfl, NULL[)]; unblock_piped[(][)]; return err; [}]' \
   || fail "a process that cannot make its signal pipe keeps a signal it ignored: the shim gives the five their default actions before it unblocks them no longer"

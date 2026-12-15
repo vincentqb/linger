@@ -1529,10 +1529,12 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let _ ← e.typeIn "raw-cleanup" #["sleep", "600"]
   let text (path : String) : IO String := return (← readText path).trimAscii.toString
   let outTty := s!"{e.dir}/raw-cleanup.out-tty"
+  let env ← e.ptyEnvWith
   let (outPid, outFd) ←
     launch
         (Os.Shell.spawnPty cols rows "" "sh"
-          #["-c", s!"tty > {outTty}.tmp && mv {outTty}.tmp {outTty}; exec sleep 600"] e.ptyEnv)
+          #["-c", s!"tty > {outTty}.tmp && mv {outTty}.tmp {outTty}; exec sleep 600"] (env :=
+          some env))
   let _ ← await s!"{outTty} to name a terminal" (return (← text outTty).startsWith "/dev/")
   let rawTty := s!"{e.dir}/raw-cleanup.tty"
   let beforePath := s!"{e.dir}/raw-cleanup.before"
@@ -1543,7 +1545,8 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
        {e.bin} attach raw-cleanup >{← text outTty} 2>/dev/null; rc=$?; after=$(stty -g); \
        printf '%s\\n%s\\n%s\\n' \"$before\" \"$after\" \"$rc\" > {modesPath}.tmp && \
        mv {modesPath}.tmp {modesPath}"
-  let (rawPid, rawFd) ← launch (Os.Shell.spawnPty cols rows "" "sh" #["-c", cleanupScript] e.ptyEnv)
+  let (rawPid, rawFd) ←
+    launch (Os.Shell.spawnPty cols rows "" "sh" #["-c", cleanupScript] (env := some env))
   let rawProbe : Verify.Harness.Client := { pid := rawPid, fd := rawFd }
   -- attach registers before it enters raw mode, so wait for the mode itself. The tty
   -- path is written before `before`, and only a successful, nonempty read counts.

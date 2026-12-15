@@ -17,13 +17,18 @@ the C call never sees. `Linger.Os.Suites.Shim` and the live suites exercise thos
 The world claim `Wait.Lasts` says that a sleep lasts at least as long as it was asked to, which
 the bounded waits of `Os.Shell.nap` rest on, `Exec.Keeps` that an exec keeps the process, its
 children and the descriptors it does not close, which an upgrade of a session's daemon rests on,
-`Place.NoReplace` that a link or a rename that may not replace never replaces a name, which the
-names of sessions rest on, `Lock.Tells` that `fstat` and `stat` tell the file a descriptor
-holds from the one a path names, which a lock that its holder may delete rests on
-(`Os.Shell.flock`), `Signal.Group` that a signal to a process group reaches every member,
-which a session's ending rests on (`Os.Shell.signalGroup`), and `Listen.Reports` that what
-`Os.Shell.listening` reports a process listens on is exactly what it holds, which says that linger
-listens on no IP port. -/
+`Exec.Within` that an exec takes at most `Os.Exec.argCap` bytes of words and environment, which
+what a command hands its daemon rests on, `Env.Lists` that a program lists the environment its
+exec was given, byte for byte, which a session's program's environment rests on
+(`Os.Shell.environ`), `Place.NoReplace` that a link or a rename that may not replace never
+replaces a name, which the names of sessions rest on, `Lock.Tells` that `fstat` and `stat` tell
+the file a descriptor holds from the one a path names, which a lock that its holder may delete
+rests on (`Os.Shell.flock`), `Signal.Group` that a signal to a process group reaches every
+member, which a session's ending rests on (`Os.Shell.signalGroup`), `Signal.Piped` that the
+signal pipe's reads tell each kind of signal that came, none twice in a read, which a daemon's
+stop rests on (`Os.Shell.signalRead`), and `Listen.Reports` that what `Os.Shell.listening`
+reports a process listens on is exactly what it holds, which says that linger listens on no IP
+port. -/
 
 namespace Os.Boundary
 
@@ -48,8 +53,8 @@ private opaque poll (fds : @& Array UInt32) (events : @& Array UInt32) (timeoutM
 
 @[extern "linger_spawn_pty"]
 private opaque spawnPty (cols rows : UInt32) (cwd : @& String) (prog : @& String)
-    (args : @& Array String) (extraEnv : @& Array String) (dispositions mask descriptors : Bool) :
-    IO (Except (UInt8 × String) UInt64)
+    (args : @& Array String) (exact : Bool) (exactEnv : @& Array ByteArray)
+    (dispositions mask descriptors : Bool) : IO (Except (UInt8 × String) UInt64)
 
 @[extern "linger_winsize_get"]
 private opaque winsizeGet (fd : UInt32) : IO UInt64
@@ -99,6 +104,12 @@ private opaque waitpidNohang (pid : UInt32) (keep : Bool) (valid : 0 < pid ∧ p
 
 @[extern "linger_signal_pipe"]
 private opaque signalPipe (adoptRead adoptWrite : UInt32) : IO UInt64
+
+@[extern "linger_signal_read"]
+private opaque signalRead (fd : UInt32) : IO ByteArray
+
+@[extern "linger_environ"]
+private opaque environ : IO (Array ByteArray)
 
 @[extern "linger_exec_image"]
 private opaque execImage (prog : @& String) (args : @& Array String) (keep : @& Array UInt32) :
@@ -173,7 +184,35 @@ falsifies it. -/
 def Keeps (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
   ∀ pid children kept, exec pid children kept = (pid, children, kept)
 
+/-- An exec takes at most `cap` bytes of words and environment together: `starts argv envp` says
+whether an exec of a program with the words `argv`, its name first, and the environment `envp`, each
+word and entry its bytes and then a NUL, starts it. One whose words and environment take more than
+`cap` bytes fails with E2BIG and starts nothing, so a program that runs was given at most `cap`
+bytes of them, however many words and entries they are, each one shorter than the most an exec
+takes of one, Linux's 128 KiB. An exec of more than `cap` bytes that starts its program falsifies
+it, as does one that fails otherwise than with E2BIG. Of an exec of at most `cap` bytes it says
+nothing: Linux takes less with a smaller stack limit, and macOS takes 1 MiB. -/
+@[expose, reducible]
+def Within (cap : Nat) (starts : List (List UInt8) → List (List UInt8) → Bool) : Prop :=
+  ∀ argv envp, starts argv envp = true → ((argv ++ envp).map (·.length + 1)).sum ≤ cap
+
 end Os.Exec
+
+namespace Os.Env
+
+/-- An exec passes a program the environment it is given, entry for entry, and the program lists
+it as it was passed: `listed envp` is what a program that `Os.Shell.spawnPty` starts with exactly
+the entries `envp` lists of its own environment (`Os.Shell.environ`), each entry's bytes up to its
+NUL, in order. For entries that hold no NUL, as a C string cannot, that is `envp` itself, byte for
+byte: an entry with no `=`, one with nothing before its `=`, one whose value holds `=` and one that
+is not UTF-8 included. A listing that misses, adds, reorders or changes an entry falsifies it, as
+Lean's own listing (`Std.Internal.UV.System.osEnviron`) does, which turns bytes that are not UTF-8
+into U+FFFD. -/
+@[expose, reducible]
+def Lists (listed : List (List UInt8) → List (List UInt8)) : Prop :=
+  ∀ envp, (∀ e ∈ envp, 0 ∉ e) → listed envp = envp
+
+end Os.Env
 
 namespace Os.Place
 
@@ -226,6 +265,37 @@ that left the group, with `setsid` or `setpgid`, is no member. -/
 @[expose, reducible]
 def Group (member reaches : Nat → Nat → Bool) : Prop :=
   ∀ pgid pid, member pgid pid = true → reaches pgid pid = true
+
+/-- The signal pipe tells each kind of signal that came. `reads held came` is what the reads of a
+process's signal pipe (`Os.Shell.signalPipe`, `Os.Shell.signalRead`) hold, in order, each kind by
+its byte in `kinds`, over a run that has drained the pipe: of the kinds `held`, that came before an
+image an upgrade's exec started adopted the pipe (`Os.Shell.adoptSignalPipe`) and that the old
+image did not read, bytes in the pipe it handed over or signals the kernel holds pending, and of
+those that came after the adopt, `came`, with `held` empty for a process that adopted no pipe.
+Each read holds no kind twice, however many of it came, since a handler writes a kind's byte only
+while the pipe holds none and an adopt keeps one byte of each kind the pipe held. The reads
+together hold only kinds that were held or came, since only a handler and an adopt, which puts
+back bytes the pipe held, write to the pipe; every kind that came; and every held kind too, once
+any kind came after the adopt. That last is all macOS gives. The exec leaves every thread of the
+new image blocking the pipe's signals until the adopt unblocks them, and XNU adds a signal that
+every thread blocks to the `uu_siglist` of the process's first thread, which waits in the join of
+the thread Lean runs `main` on (`lean_run_main`) and runs no Lean code; the unblock, process-wide
+on XNU, where `sigprocmask` walks every thread, sets an AST on the caller alone and wakes no
+thread, so a held kind waits for the next signal the process takes, whose wake runs the first
+thread's handlers one after another, and a read between two of them may come before the held
+kind's byte, so the next signal's read need not hold it. Linux hands every held kind to the
+unblocking thread before the unblock returns. Completeness speaks of a drained run alone: a prefix
+whose last byte is still unread holds less. A read that holds a kind twice, or one that neither
+was held nor came, a kind that came and no read holds, or a held kind no read holds although a
+kind came after the adopt, falsifies it. -/
+@[expose, reducible]
+def Piped (reads : List UInt8 → List UInt8 → List (List UInt8)) : Prop :=
+  ∀ held came,
+    (∀ b ∈ held ++ came, b ∈ kinds) →
+      (∀ r ∈ reads held came, r.Nodup) ∧
+        (∀ r ∈ reads held came, ∀ b ∈ r, b ∈ held ∨ b ∈ came) ∧
+        (∀ b ∈ came, ∃ r ∈ reads held came, b ∈ r) ∧
+        (came ≠ [] → ∀ b ∈ held, ∃ r ∈ reads held came, b ∈ r)
 
 end Os.Signal
 

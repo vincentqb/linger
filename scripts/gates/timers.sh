@@ -70,11 +70,12 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     commandMs (10 s).
 #   packages/os, Os/WorldCode: `nap` and `pause`, the only sleeps; a full write's wait for its
 #     descriptor to take more (`writeAll`), with no deadline, on its reader, as a blocking
-#     write's; a daemon's read of the environment its command handed it on descriptor 3
-#     (`takeHanded`), with no deadline, on that command, which writes it all and then closes the
-#     pipe, as a blocking read's; a tool's end and then its outputs', every 5 ms for at most its
-#     patience (`Os.Tool.patienceMs`, 10 s), and the reap of one still running then, which it kills,
-#     every 5 ms for at most 1 s; on Linux, a process that stopped itself in its terminal's
+#     write's; a wait for more of the environment a command handed its daemon on descriptor 3
+#     (`awaitHanded`), for at most its caller's bound, which a daemon gives as `handedWaitMs`
+#     (`Os.hangMs`, 10 s), at most `handedCap + 1` times (`bounded`, `patient`); a tool's end and
+#     then its outputs', every 5 ms for at most its patience (`Os.Tool.patienceMs`, 10 s), and the
+#     reap of one still running then, which it kills, every 5 ms for at most 1 s; on Linux, a
+#     process that stopped itself in its terminal's
 #     background before it sets the terminal (`stopSelf`), every 10 ms with no deadline (`pause`)
 #     until it has been continued, which SIGCONT tells, or SIGTTOU no longer stops it: it looks
 #     only until the stop takes it and once it is continued; a pidfd's look whether its process
@@ -153,7 +154,7 @@ Linger/Session/WorldCode/Paths.lean: acquire (← daemonLockPath name) (Os.Shell
 Linger/Session/WorldCode/Paths.lean: Os.Shell.nap deadline 10
 Linger/Session/WorldCode/Takeover.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
-packages/os/Os/WorldCode.lean: let _ ← poll #[3] #[POLLIN] (-1)
+packages/os/Os/WorldCode.lean: let ready ← poll #[3] #[POLLIN] (Int32.ofNat (min 0x7FFFFFFF (deadline - now)))
 packages/os/Os/WorldCode.lean: def nap (deadline step : Nat) : IO Bool := do
 packages/os/Os/WorldCode.lean: IO.sleep ms.toUInt32
 packages/os/Os/WorldCode.lean: def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32

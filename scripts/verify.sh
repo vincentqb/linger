@@ -275,8 +275,8 @@ shim_out="$logs/shim.out"
   || { tail -25 "$shim_out"; fail "lingertest"; }
 tail -1 "$shim_out" | grep -q '^ALL PASS$' || fail "lingertest"
 shim_n="$(grep -c '^PASS ' "$shim_out")"
-# where there is no /proc, as on macOS, the check of `environment`, the three of what a
-# detached start leaves its program and the one of what `takeHanded` makes of nothing handed do
+# where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
+# start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
 if [ -d /proc/self ]; then shim_want=125; else shim_want=119; fi
 [ "$shim_n" -eq "$shim_want" ] \
@@ -356,7 +356,7 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:166 delivery:51 attach:112 agent:75:$agent_skips \
+  manager:166 delivery:51 attach:112 agent:77:$agent_skips \
   resume:46:$resume_skips watch:52 title:18:$title_skips graphics:9 robust:47:$robust_skips \
   interop:75:$interop_skips recipes:35 status:51 terminal:38 overview:32:$overview_skips \
   remote:82 shells:3 identity:41 \

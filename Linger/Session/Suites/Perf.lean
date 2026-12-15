@@ -75,9 +75,8 @@ def readFailBudgetMs : Nat := 20000
 def callCount : Nat := 200
 
 /-- What the calls of `Os.Shell` that Lean's runtime answers cost, in microseconds a call over
-`callCount` calls each: the user's id, which each call answers as `id -ru` prints it, the names of
-this process's environment, which it lists, and a link to a free name, which it places. Each label
-comes with whether every call answered so. -/
+`callCount` calls each: the user's id, which each call answers as `id -ru` prints it, and a link to
+a free name, which it places. Each label comes with whether every call answered so. -/
 def callsRun : IO (List (String × Bool × Nat)) := do
   let printed ← IO.Process.output { cmd := "id", args := #["-ru"] }
   let real := printed.stdout.trimAscii.toString.toNat?
@@ -90,7 +89,6 @@ def callsRun : IO (List (String × Bool × Nat)) := do
           answered := (← act i) && answered
         return (label, answered, ((← IO.monoNanosNow) - start) / 1000 / callCount)
       return [← time "getuid" fun _ => return some (← Os.Shell.getuid).toNat == real,
-          ← time "environment" fun _ => return !(← Os.Shell.environment).isEmpty,
           ←
             time "linkNew" fun i =>
                 Os.Shell.linkNew (dir / "file").toString (dir / s!"link{i}").toString]

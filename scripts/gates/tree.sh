@@ -48,7 +48,8 @@ layout_bad="$( { git ls-files -- 'Linger/*.lean' | awk -F/ '{ print $3 "\t" $0 }
 cite_absent='mmap_id_gridAnsi sb_csiDispatch_any load_legacy_save save_no_legacy'
 cite_foreign="lean_chmod lean_io_process_get_pid pid_t tty_do_resize close_range \
   native_decide lean_exe workflow_dispatch org_ foldl_append sd_notify status_text codec_extTreeMap \
-  render_no_control started_by derive_json tty_check_change kinfo_proc f_raw"
+  render_no_control started_by derive_json tty_check_change kinfo_proc f_raw lean_run_main \
+  uu_siglist"
 cite_scan() {                                # file:line:basename per backticked snake_case name
   git grep -noE '`[A-Za-z][A-Za-z0-9_.]*`' -- '*.lean' \
   | awk -F: '{ name = $3; gsub(/`/, "", name); base = name; sub(/.*[.]/, "", base)

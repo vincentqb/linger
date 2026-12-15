@@ -147,15 +147,17 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   matcher (namespace `Fuzzy`), `input`, the bounded terminal key decoder (`Input`), `terminal`,
   the VT toolkit (`Terminal`): the emulator `Vt`, `Render`, streaming `Replay`, child-facing
   `Mediation` and safe `Title` updates, and `os`, the operating system (`Os`): `WorldSpec.lean`
-  holds the foreign declarations and the world claims the bounded waits, an upgrade's exec, the
-  names of sessions, a session's ending and a report of what a process listens on rest on,
+  holds the foreign declarations and the world claims the bounded waits, an upgrade's exec, what
+  an exec takes and hands on, the names of sessions, a session's ending, the signals a daemon hears
+  and a report of what a process listens on rest on,
   `c/shim.c` the C they bind, `WorldCode.lean` the checked surface callers use,
   `CoreCode/Wait.lean` the bounded wait, `CoreCode/Tool.lean` how long a tool it runs may take,
   `CoreCode/Write.lean` what a full write does after each attempt, `CoreCode/Listen.lean` how a
   report reads the system's socket tables and `CoreCode/Lack.lean` what a host without `/proc`
   keeps from a daemon; its test
   driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims, which wait under the
-  hang guard of `WorldCode/Checks/Guard.lean`, as linger's checks, suites and smoke tests do. The
+  hang guard of `WorldCode/Checks/Guard.lean`, as linger's checks, suites and smoke tests do, and
+  start a program with an environment of their own as it gives one (`Os.Checks.envWith`). The
   challenge library trusts every module outside linger's package, and linger's headlines may name a
   package's parts, which its own headlines claim. Build one alone with `../../lake build` in its
   directory; it shares linger's `.lake/packages`.
@@ -262,8 +264,8 @@ size: Lean erases proofs regardless of file placement.
   run every variable the program reads unset and empty in a suite.
 - Raw OS access belongs in the `os` package: `packages/os/Os/` and `packages/os/c/shim.c`.
   Every `@[extern]` declaration stays private in `packages/os/Os/WorldSpec.lean`, which declares
-  nothing else but the world claims the waits, the exec, the names, the ending and the report of
-  what a process listens on rest on, and
+  nothing else but the world claims the waits, the exec, what an exec takes and hands on, the
+  names, the ending, the signals and the report of what a process listens on rest on, and
   `packages/os/Os/WorldCode.lean`, the one
   module that imports all of it, wraps each one in `Os.Shell`: it is the surface callers use.
   Keep the shim to syscalls and errno.

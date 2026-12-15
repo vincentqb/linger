@@ -10,6 +10,7 @@ public import Linger.Selector.CoreCode.Picker
 public import Linger.Selector.CoreSpec.Wrong
 public import Linger.Os.CoreCode.Env
 public import Linger.Os.CoreSpec.Wrong
+public import Os.WorldSpec
 public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
@@ -362,5 +363,87 @@ theorem signals_standard_rejects_tells_nothing :
   -- the program's end is the session's event
   have round := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 none) [.childExited (.exited 0)]
   simp [Process.tellsNothing, Session.process, Session.endOfRound] at round
+
+theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
+    (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process :=
+  App.Signals.stop_heard_holds reads piped
+
+theorem stop_heard_rejects_deaf :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.deaf Session.process) := by
+  intro h
+  -- SIGTERM, which came, and which the wrong daemon takes no stop of
+  have round :=
+    ((h _ App.Signals.drained_piped [] [15] (by decide)).1 [15] (by decide) []).1 15 (by decide)
+  simp [Process.deaf, Session.process, Session.endOfRound] at round
+
+theorem stop_heard_rejects_nohup :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.nohup Session.process) := by
+  intro h
+  -- SIGHUP, which came, and which the wrong daemon ignores
+  have round :=
+    ((h _ App.Signals.drained_piped [] [1] (by decide)).1 [1] (by decide) []).1 1 (by decide)
+  simp [Process.nohup, Session.process, Session.stopOf, Session.endOfRound] at round
+
+theorem stop_heard_rejects_child_stops :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.childStops Session.process) := by
+  intro h
+  -- a child's end alone, which the wrong daemon takes for SIGTERM
+  have round :=
+    ((h _ App.Signals.drained_piped [] [0] (by decide)).1 [0] (by decide) []).2 (by decide)
+  have ends := congrArg Prod.fst round
+  revert ends
+  decide
+
+theorem stop_heard_rejects_drops_stop :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.dropsStop Session.process) := by
+  intro h
+  -- SIGTERM, which came, and which the wrong daemon never gives the session
+  have round :=
+    ((h _ App.Signals.drained_piped [] [15] (by decide)).1 [15] (by decide) []).1 15 (by decide)
+  simp [Process.dropsStop, Session.process, Session.stopOf, Session.endOfRound] at round
+
+theorem stop_heard_rejects_end_fences_only :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.endFencesOnly Session.process) := by
+  intro h
+  -- SIGTERM, which came, for which the wrong daemon reads no connection's fences
+  have round :=
+    ((h _ App.Signals.drained_piped [] [15] (by decide)).1 [15] (by decide) []).1 15 (by decide)
+  have fences := congrArg Prod.fst round.2
+  revert fences
+  decide
+
+theorem stop_heard_rejects_last_stop :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.lastStop Session.process) := by
+  intro h
+  -- SIGHUP and SIGTERM, which came together, of which the wrong daemon takes the last
+  have round :=
+    ((h _ App.Signals.drained_piped [] [1, 15] (by decide)).1 [1, 15] (by decide) []).1 1
+      (by decide)
+  simp [Process.lastStop, Session.process, Session.stopOf, Session.endOfRound,
+    Session.stopSignals] at round
+
+theorem stop_heard_rejects_stop_trails :
+    ¬∀ reads : List UInt8 → List UInt8 → List (List UInt8),
+        Os.Signal.Piped reads →
+          App.Signals.StopHeard reads (Process.stopTrails Session.process) := by
+  intro h
+  -- SIGTERM, which came before the program's end, and which the wrong daemon gives behind it
+  have round :=
+    ((h _ App.Signals.drained_piped [] [15] (by decide)).1 [15] (by decide)
+        [.childExited (.exited 0)]).1 15 (by decide)
+  simp [Process.stopTrails, Session.process, Session.stopOf, Session.endOfRound,
+    Session.stopSignals] at round
 
 end Linger

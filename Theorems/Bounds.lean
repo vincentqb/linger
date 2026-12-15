@@ -2,6 +2,7 @@ module
 
 public import Linger.App.CoreCode.Client
 public import Linger.App.CoreSpec
+public import Os.WorldSpec
 public import Linger.App.CoreSpec.Wrong
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Import.CoreSpec.Wrong
@@ -56,6 +57,7 @@ import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
+import all Linger.Session.Proofs.Asked
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
@@ -86,7 +88,8 @@ theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.
   ⟨Session.bounds_holds Handoff.load fun _ _ _ loaded => (Handoff.load_valid loaded).1,
     Offloop.coalesces_holds, fun _ _ => Offloop.ask_askOf, by
     rw [App.client_phases, App.client_capture]; exact App.Capture.locks_to_read_holds,
-    Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded, rfl, rfl, rfl, rfl, rfl⟩
+    Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded, rfl, rfl, rfl,
+    fun _ _ _ step => (Start.handedStep_holds step).2, Start.polls_capped, rfl, rfl, rfl⟩
 
 private theorem bounded_rejects_crowded_parts :
     ¬App.Bounded State.boot Handoff.load Session.step
@@ -323,7 +326,7 @@ private theorem bounded_rejects_holds_no_answer_parts :
         State.nextTick (Process.holdsNoAnswer Session.process) App.client Import.impl := by
   intro h
   -- a daemon that holds no byte of a probe's answer
-  exact absurd h.2.2.2.2.2.2.2.2.1 (by decide)
+  exact absurd h.2.2.2.2.2.2.2.2.2.2.2.1 (by decide)
 
 theorem bounded_rejects_holds_no_answer :
     ¬App.Bounded.of Session.impl (Process.holdsNoAnswer Session.process) App.client Import.impl :=
@@ -334,7 +337,7 @@ private theorem bounded_rejects_reads_no_answer_parts :
         State.nextTick (Process.readsNoAnswer Session.process) App.client Import.impl := by
   intro h
   -- the first read of a probe's answer, which the wrong daemon asks no byte of
-  have first := congrFun h.2.2.2.2.2.2.2.2.2.1 ByteArray.empty
+  have first := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 ByteArray.empty
   exact absurd first (by decide)
 
 theorem bounded_rejects_reads_no_answer :
@@ -347,7 +350,7 @@ private theorem bounded_rejects_drops_answer_parts :
   intro h
   -- a probe's first byte, which the wrong daemon does not keep
   have kept := congrArg (Option.map ByteArray.size)
-    (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 ByteArray.empty) ⟨#[54]⟩)
+    (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2 ByteArray.empty) ⟨#[54]⟩)
   simp [Process.dropsAnswer, Upgrade.gather, Upgrade.answerCap, ByteArray.size] at kept
 
 theorem bounded_rejects_drops_answer :
@@ -359,19 +362,106 @@ private theorem bounded_rejects_gathers_all_parts :
         State.nextTick (Process.gathersAll Session.process) App.client Import.impl := by
   intro h
   -- a byte past a full answer, which the wrong daemon holds
-  have held := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 ⟨Array.replicate 4096 0⟩) ⟨#[0]⟩
+  have held := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2 ⟨Array.replicate 4096 0⟩) ⟨#[0]⟩
   simp [Process.gathersAll, Upgrade.gather, Upgrade.answerCap, ByteArray.size] at held
 
 theorem bounded_rejects_gathers_all :
     ¬App.Bounded.of Session.impl (Process.gathersAll Session.process) App.client Import.impl :=
   bounded_rejects_gathers_all_parts
 
+private theorem bounded_rejects_waits_on_handed_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.waitsOnHanded Session.process) App.client Import.impl := by
+  intro h
+  -- a command stopped before it handed a byte, which the wrong daemon waits on past the cap
+  have polls := h.2.2.2.2.2.2.2.2.2.2.1 (List.replicate (Start.handedCap + 2) none)
+  rw [Start.polls_waiting _ (fun _ => rfl)] at polls
+  change Start.handedCap + 2 ≤ Start.handedCap + 1 at polls
+  omega
+
+theorem bounded_rejects_waits_on_handed :
+    ¬App.Bounded.of Session.impl (Process.waitsOnHanded Session.process) App.client
+        Import.impl :=
+  bounded_rejects_waits_on_handed_parts
+
+private theorem bounded_rejects_takes_all_handed_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.takesAllHanded Session.process) App.client Import.impl := by
+  intro h
+  -- a part a byte longer than the cap, which the wrong daemon holds
+  let chunk : ByteArray := ⟨Array.replicate (Start.handedCap + 1) 0⟩
+  have long : chunk.size = Start.handedCap + 1 := Array.size_replicate
+  have step :
+      (Process.takesAllHanded Session.process).handedStep ByteArray.empty (some chunk) =
+        .holds (ByteArray.empty ++ chunk) := by
+    simp only [Process.takesAllHanded, Option.map_some, Option.getD_some, long,
+      Nat.add_one_ne_zero, ↓reduceIte]
+  have held := h.2.2.2.2.2.2.2.2.2.1 _ _ _ step
+  simp only [Process.takesAllHanded, process_handedCap, ByteArray.size_append, long] at held
+  omega
+
+theorem bounded_rejects_takes_all_handed :
+    ¬App.Bounded.of Session.impl (Process.takesAllHanded Session.process) App.client
+        Import.impl :=
+  bounded_rejects_takes_all_handed_parts
+
+theorem handed_fits (starts : List (List UInt8) → List (List UInt8) → Bool)
+    (within : Os.Exec.Within Os.Exec.argCap starts) : App.HandedFits starts Session.process :=
+  ⟨Start.handEnvironment_size, fun argv entries ok =>
+    Start.handEnvironment_fits argv entries (within argv entries ok)⟩
+
+theorem handed_fits_rejects_reads_no_handed :
+    ¬∀ starts : List (List UInt8) → List (List UInt8) → Bool,
+        Os.Exec.Within Os.Exec.argCap starts →
+          App.HandedFits starts (Process.readsNoHanded Session.process) := by
+  intro h
+  -- an exec of no word and no variable, whose handoff, its header and a NUL, the wrong daemon
+  -- reads none of
+  have fits :=
+    (h (fun argv entries => argv.isEmpty && entries.isEmpty) (by
+        intro argv entries ok
+        cases argv <;> cases entries <;> simp at ok ⊢)).2 [] [] rfl
+  change (Start.handEnvironment []).size ≤ 0 at fits
+  rw [Start.handEnvironment_size] at fits
+  omega
+
+theorem handed_fits_rejects_caps_at_args :
+    ¬∀ starts : List (List UInt8) → List (List UInt8) → Bool,
+        Os.Exec.Within Os.Exec.argCap starts →
+          App.HandedFits starts (Process.capsAtArgs Session.process) := by
+  intro h
+  -- a variable as long as an exec takes, whose handoff is longer by its header and a NUL
+  have fits :=
+    (h (fun argv entries => decide (((argv ++ entries).map (·.length + 1)).sum ≤ Os.Exec.argCap))
+        (fun _ _ ok => of_decide_eq_true ok)).2 [] [List.replicate (Os.Exec.argCap - 1) 65]
+      (by
+        rw [decide_eq_true_eq, List.nil_append, List.map_cons, List.map_nil, List.sum_cons,
+          List.sum_nil, List.length_replicate]
+        have : 0 < Os.Exec.argCap := by decide
+        omega)
+  simp only [Process.capsAtArgs, process_handEnvironment] at fits
+  rw [Start.handEnvironment_size, Start.header_size, List.length_singleton, List.map_cons,
+    List.map_nil, List.sum_cons, List.sum_nil, List.length_replicate] at fits
+  have : 0 < Os.Exec.argCap := by decide
+  omega
+
+theorem handed_fits_rejects_hands_nothing :
+    ¬∀ starts : List (List UInt8) → List (List UInt8) → Bool,
+        Os.Exec.Within Os.Exec.argCap starts →
+          App.HandedFits starts (Process.handsNothing Session.process) := by
+  intro h
+  -- an empty environment, whose handoff is its header and a NUL, of which the wrong command hands
+  -- no byte
+  have size := (h (fun _ _ => false) (fun _ _ ok => absurd ok Bool.false_ne_true)).1 []
+  change 0 = _ at size
+  omega
+
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by
   refine
-      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ => ?_, fun _ _ _ => ?_⟩ <;>
-    simp only [process_claimWaitMs, process_probeMs, process_replyMs, names_lockWaitMs,
-      App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
+      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ => ?_, fun _ _ _ => ?_⟩ <;>
+    simp only [process_claimWaitMs, process_probeMs, process_handedWaitMs, process_replyMs,
+      names_lockWaitMs, App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
       App.client_upgradeWaitMs, App.client_heldNameMs, Import.impl_exportMs,
       Import.impl_commandMs, process_drainTimeoutMs, process_ending, names_onLock,
       Claim.move_eq_moveOf, listing_held]
@@ -393,12 +483,20 @@ theorem patient_rejects_brief_probe :
   obtain ⟨-, brief, -⟩ := h
   exact absurd brief (by decide)
 
+theorem patient_rejects_brief_handed :
+    ¬App.Patient (Process.briefHanded Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a daemon that refuses a command a loaded host slowed between two parts of its environment
+  obtain ⟨-, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
 theorem patient_rejects_brief_reply :
     ¬App.Patient (Process.repliesBriefly Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
   -- a command that takes a daemon silent for two seconds as hung
-  obtain ⟨-, -, brief, -⟩ := h
+  obtain ⟨-, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_lock :
@@ -406,7 +504,7 @@ theorem patient_rejects_brief_lock :
         Display.listing := by
   intro h
   -- a rename that refuses once another has held the names lock a second
-  obtain ⟨-, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_summary :
@@ -414,7 +512,7 @@ theorem patient_rejects_brief_summary :
         Display.listing := by
   intro h
   -- a summary that counts nothing of a daemon a quarter of a second late
-  obtain ⟨-, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_start :
@@ -422,7 +520,7 @@ theorem patient_rejects_brief_start :
         Display.listing := by
   intro h
   -- a start that waits a second for its daemon's report
-  obtain ⟨-, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_socket :
@@ -430,7 +528,7 @@ theorem patient_rejects_brief_socket :
         Display.listing := by
   intro h
   -- a command that waits a second for a spawned daemon's socket
-  obtain ⟨-, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_upgrade :
@@ -438,7 +536,7 @@ theorem patient_rejects_brief_upgrade :
         Display.listing := by
   intro h
   -- an upgrade that waits a second for its daemon's answer
-  obtain ⟨-, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_look :
@@ -446,7 +544,7 @@ theorem patient_rejects_brief_look :
         Display.listing := by
   intro h
   -- a command that answers that a name is held once an offline reader has held it a second
-  obtain ⟨-, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_export :
@@ -454,7 +552,7 @@ theorem patient_rejects_brief_export :
         (Import.Importer.exportsBriefly Import.impl) Display.listing := by
   intro h
   -- an export that refuses a live daemon two seconds late
-  obtain ⟨-, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_command :
@@ -462,7 +560,7 @@ theorem patient_rejects_brief_command :
         (Import.Importer.commandsBriefly Import.impl) Display.listing := by
   intro h
   -- an import that says a command timed out after a second
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_drain :
@@ -470,7 +568,7 @@ theorem patient_rejects_brief_drain :
         Display.listing := by
   intro h
   -- a daemon that cuts a connection off once it has drained it for three seconds
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_stop :
@@ -478,7 +576,7 @@ theorem patient_rejects_brief_stop :
         Display.listing := by
   intro h
   -- an ending that gives the session's processes a second after each signal
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_waits_out_owner :
@@ -487,7 +585,7 @@ theorem patient_rejects_waits_out_owner :
   intro h
   -- a process that finds a daemon holding a session's lock would wait for it until its deadline,
   -- though the daemon holds it for its life
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
   exact absurd (moves (some .daemon) false) (by
     simp only [Names.Directory.waitsOutOwner, names_onLock, Option.map_some, Claim.move_eq_moveOf]
     decide)
@@ -498,7 +596,7 @@ theorem patient_rejects_unheld :
   intro h
   -- a live row whose daemon gave no answer, which the sample before counted as asking, would
   -- count nothing
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
   exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
     [[("name", "a"), ("state", "live")]]) (by decide)
 

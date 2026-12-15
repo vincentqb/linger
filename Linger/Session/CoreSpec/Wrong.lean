@@ -853,18 +853,12 @@ end Linger.Session
 
 namespace Linger.Session.Start
 
-/-- A wrong reader of a handed environment: `takeEnvironment` without its check of the header's
-count, so that bytes a command cut short read as the variables before the cut. The headline that a
-start runs what was asked is shown to reject it. -/
+/-- A wrong reader of a handed environment: `takeEnvironment` without its check of the header, so
+that bytes a command cut short read as the entries before the cut. The headline that a start runs
+what was asked is shown to reject it. -/
 @[expose]
-def headless (bytes : ByteArray) : Option (List (String × String)) := do
-  let _ :: rest := (← String.fromUTF8? bytes).splitOn "\x00" | none
-  guard (rest.getLast? == some "")
-  rest.dropLast.mapM fun entry =>
-      match entry.splitOn "=" with
-      | key :: first :: more =>
-        if key.isEmpty then none else some (key, "=".intercalate (first :: more))
-      | _ => none
+def headless (bytes : ByteArray) : Option (List (List UInt8)) :=
+  (nulEnded [] [] bytes.data.toList).bind fun parts => parts.tail?
 
 end Linger.Session.Start
 
@@ -1266,18 +1260,46 @@ happened. The headline that a session has at most one owner rejects it. -/
 @[expose]
 def claimsStarted (P : Process) : Process := { P with answer := fun _ _ => .started }
 
-/-- A wrong process: a start sets its program's variables as `P`'s does for a command with no
-variables, so that it unsets none of the command's own. The headline that a start runs what was
-asked rejects it. -/
+/-- A wrong process: a start gives its program the command's own `LINGER_` variables too, ahead of
+the environment `P`'s gives, so that a linger the program runs reads the command's `LINGER_DIR`
+and takes the command's session for its own. The headline that a session's program starts with
+exactly the environment asked for rejects it. -/
 @[expose]
-def unsetsNone (P : Process) : Process :=
-  { P with environment := fun id notify _ => P.environment id notify [] }
+def keepsLingers (P : Process) : Process :=
+  { P with
+    programEnv := fun id notify command =>
+      command.filter (fun entry => "LINGER_".toUTF8.data.toList.isPrefixOf (Start.nameOf entry)) ++
+        P.programEnv id notify command }
 
-/-- A wrong process: a start sets and unsets none of its program's variables for the command's
-environment, so that the program reads them as its daemon has them, as the shell that started the
-daemon passed them on. The headline that a start runs what was asked rejects it. -/
+/-- A wrong process: a start gives its program the command's `TERM` too, ahead of the environment
+`P`'s gives, so that the program reads the terminal the command ran in, which linger is not. The
+headline that a session's program starts with exactly the environment asked for rejects it. -/
 @[expose]
-def keepsOwn (P : Process) : Process := { P with fromCommand := fun _ _ => [] }
+def keepsTerm (P : Process) : Process :=
+  { P with
+    programEnv := fun id notify command =>
+      command.filter (fun entry => Start.nameOf entry == "TERM".toUTF8.data.toList) ++
+        P.programEnv id notify command }
+
+/-- A wrong process: a start leaves out each entry of the command's environment that holds no `=`,
+as a reader of names and values does, so that its program misses an entry the command had. The
+headline that a session's program starts with exactly the environment asked for rejects it. -/
+@[expose]
+def dropsMalformed (P : Process) : Process :=
+  { P with
+    programEnv := fun id notify command =>
+      P.programEnv id notify (command.filter fun entry => entry.contains 61) }
+
+/-- A wrong process: a start leaves out each entry of the command's environment that is not UTF-8,
+as a reader of text does, so that its program misses a path in another encoding the command had.
+The headline that a session's program starts with exactly the environment asked for rejects
+it. -/
+@[expose]
+def dropsUnreadable (P : Process) : Process :=
+  { P with
+    programEnv := fun id notify command =>
+      P.programEnv id notify
+        (command.filter fun entry => (String.fromUTF8? entry.toByteArray).isSome) }
 
 /-- A wrong process: a start leaves its program ignoring the signals the command ignored. The
 headline that a start runs what was asked rejects it. -/
@@ -1374,21 +1396,23 @@ headline that every signal means what its standard says rejects it. -/
 def alike (P : Process) : Process := { P with failureStatus := fun _ => 1 }
 
 /-- A wrong process: its daemon takes no byte its signal pipe carried for a stop, so that SIGTERM,
-as `kill` and a shutdown send it, leaves it running. The headline that every signal means what its
-standard says rejects it. -/
+as `kill` and a shutdown send it, leaves it running. The headlines that every signal means what its
+standard says and that a daemon hears each stop that comes reject it. -/
 @[expose]
 def deaf (P : Process) : Process := { P with stopOf := fun _ => none }
 
 /-- A wrong process: its daemon reads its signal pipe's bytes as `P`'s does, but for SIGHUP's,
 which it ignores, as a program `nohup` started does, so that the hangup a logout sends leaves it
-running. The headline that every signal means what its standard says rejects it. -/
+running. The headlines that every signal means what its standard says and that a daemon hears each
+stop that comes reject it. -/
 @[expose]
 def nohup (P : Process) : Process :=
   { P with stopOf := fun bytes => P.stopOf (bytes.filter (· != 1)) }
 
 /-- A wrong process: its daemon takes a child's end, the 0 its signal pipe carries for SIGCHLD,
 for SIGTERM, so that a program's own end leaves its session saved to resume, as the system's stop
-does. The headline that every signal means what its standard says rejects it. -/
+does. The headlines that every signal means what its standard says and that a daemon hears each
+stop that comes reject it. -/
 @[expose]
 def childStops (P : Process) : Process :=
   { P with stopOf := fun bytes => P.stopOf (bytes.map fun b => if b = 0 then 15 else b) }
@@ -1410,7 +1434,8 @@ def signalFirst (P : Process) : Process :=
 
 /-- A wrong process: its daemon takes the last stop signal its round heard where `P`'s takes the
 first, so that a session SIGTERM stopped, then SIGHUP reached in the same round, is told as SIGHUP
-stopped it. The headline that every signal means what its standard says rejects it. -/
+stopped it. The headlines that every signal means what its standard says and that a daemon hears
+each stop that comes reject it. -/
 @[expose]
 def lastStop (P : Process) : Process :=
   { P with
@@ -1428,15 +1453,16 @@ def stopLeads (P : Process) : Process :=
 
 /-- A wrong process: its daemon gives the session a round's stop signal behind the program's end
 even when the stop came first, so that a session whose program the stop ended, as a shutdown stops
-both, ends as its program did and is not saved to resume. The headline that every signal means
-what its standard says rejects it. -/
+both, ends as its program did and is not saved to resume. The headlines that every signal means
+what its standard says and that a daemon hears each stop that comes reject it. -/
 @[expose]
 def stopTrails (P : Process) : Process :=
   { P with endOfRound := fun stop ended => P.endOfRound (stop.map fun s => (s.1, false)) ended }
 
 /-- A wrong process: its daemon reads each open connection's fences for a round's stop signal but
 never gives the session the signal, so that SIGTERM, as `kill` and a shutdown send it, leaves it
-running. The headline that every signal means what its standard says rejects it. -/
+running. The headlines that every signal means what its standard says and that a daemon hears each
+stop that comes reject it. -/
 @[expose]
 def dropsStop (P : Process) : Process :=
   { P with endOfRound := fun stop ended => ((P.endOfRound stop ended).1, ended) }
@@ -1450,7 +1476,8 @@ def alwaysFences (P : Process) : Process :=
 
 /-- A wrong process: its daemon reads each open connection once more for its fences only when its
 program ended in the round, so that the fences a client sent before a stop signal ended the session
-go unanswered. The headline that every signal means what its standard says rejects it. -/
+go unanswered. The headlines that every signal means what its standard says and that a daemon hears
+each stop that comes reject it. -/
 @[expose]
 def endFencesOnly (P : Process) : Process :=
   { P with endOfRound := fun stop ended => (!ended.isEmpty, (P.endOfRound stop ended).2) }
@@ -1461,13 +1488,15 @@ headline that every signal means what its standard says rejects it. -/
 @[expose]
 def tellsNothing (P : Process) : Process := { P with endOfRound := fun _ _ => (false, []) }
 
-/-- A wrong process: a command hands the daemon it begins no byte of its environment. The headline
-that a start runs what was asked rejects it. -/
+/-- A wrong process: a command hands the daemon it begins no byte of its environment. The headlines
+that a start runs what was asked and that what a command hands its daemon fits in what the daemon
+reads reject it. -/
 @[expose]
 def handsNothing (P : Process) : Process := { P with handEnvironment := fun _ => ByteArray.empty }
 
 /-- A wrong process: its daemon reads no environment in the bytes a command handed it, so that no
-command begins one. The headline that a start runs what was asked rejects it. -/
+command begins one. The headlines that a start runs what was asked and that a session's program
+starts with exactly the environment asked for reject it. -/
 @[expose]
 def refusesHanded (P : Process) : Process := { P with takeEnvironment := fun _ => none }
 
@@ -1477,16 +1506,50 @@ was asked rejects it. -/
 @[expose]
 def emptiesHanded (P : Process) : Process := { P with takeEnvironment := fun _ => some [] }
 
-/-- A wrong process: its daemon reads the variables a command handed it whatever the header counts
-(`Start.headless`), so that bytes cut short read as the variables before the cut. The headline that
-a start runs what was asked rejects it. -/
+/-- A wrong process: its daemon reads the entries a command handed it whatever the header says
+(`Start.headless`), so that bytes cut short read as the entries before the cut. The headline that a
+start runs what was asked rejects it. -/
 @[expose]
 def headless (P : Process) : Process := { P with takeEnvironment := Start.headless }
 
-/-- A wrong process: its daemon reads no byte of the environment a command handed it. The headline
-of what linger bounds rejects it. -/
+/-- A wrong process: its daemon reads no byte of the environment a command handed it. The headlines
+of what linger bounds and that what a command hands its daemon fits in what the daemon reads reject
+it. -/
 @[expose]
 def readsNoHanded (P : Process) : Process := { P with handedCap := 0 }
+
+/-- A wrong process: its daemon reads no more of the environment a command handed it than an exec
+takes of words and environment together (`Os.Exec.argCap`), so that a command whose environment is
+all an exec takes hands more than its daemon reads, its header and NULs. The headline that what a
+command hands its daemon fits in what the daemon reads rejects it. -/
+@[expose]
+def capsAtArgs (P : Process) : Process := { P with handedCap := Os.Exec.argCap }
+
+/-- A wrong process: its daemon's reader of the environment a command hands it waits again after a
+wait that read nothing, so that a command stopped with SIGSTOP before it handed all of it holds its
+daemon's start for as long as it stays stopped. The headline of what linger bounds rejects it. -/
+@[expose]
+def waitsOnHanded (P : Process) : Process :=
+  { P with
+    handedStep := fun held seen =>
+      (seen.map fun chunk => P.handedStep held (some chunk)).getD (.holds held) }
+
+/-- A wrong process: its daemon's reader of the environment a command hands it holds every chunk it
+reads, past `handedCap` too, so that a command that hands it bytes without end has it hold them
+all. The headline of what linger bounds rejects it. -/
+@[expose]
+def takesAllHanded (P : Process) : Process :=
+  { P with
+    handedStep := fun held seen =>
+      (seen.map fun chunk =>
+            if chunk.size = 0 then Start.Handed.ends held else .holds (held ++ chunk)).getD
+        .refuses }
+
+/-- A wrong process: its daemon waits no time for each part of the environment a command hands it,
+so that it refuses a command a loaded host slowed. The headline that no verdict linger gives rests
+on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def briefHanded (P : Process) : Process := { P with handedWaitMs := 0 }
 
 /-- A wrong process: this binary prints no format when a daemon asks which it reads, so that no
 daemon upgrades to it. The headline that an upgrade carries the session over rejects it. -/

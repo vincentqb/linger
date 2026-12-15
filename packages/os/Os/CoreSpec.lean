@@ -5,12 +5,17 @@ public section
 /-! # What the OS boundary's headlines and world claims are stated in
 
 The hang bound, how a polling wait runs against the monotonic clock, what one write attempt
-reports and what a full write does after it, and what a process listens on. Bodies are exposed:
-each definition here is its own specification. The world claim the waits rest on, that a sleep
-lasts at least as long as it was asked to, is `Os.Wait.Lasts`, the one an upgrade's exec rests
-on, that it keeps the process, its children and the descriptors it does not close, is
-`Os.Exec.Keeps`, and the one a report of what a process listens on rests on, that it is exact, is
-`Os.Listen.Reports`, each beside the foreign declarations in `Os.WorldSpec`; the other claims
+reports and what a full write does after it, what a process listens on, the most an exec takes
+and the kinds of signal the signal pipe carries. Bodies are exposed: each definition here is its
+own specification. The world claim the waits rest on, that a sleep lasts at least as long as it
+was asked to, is `Os.Wait.Lasts`, the one an upgrade's exec rests on, that it keeps the process,
+its children and the descriptors it does not close, is `Os.Exec.Keeps`, the one what a command
+hands its daemon rests on, that an exec takes at most `Os.Exec.argCap` bytes, is `Os.Exec.Within`,
+the one a program's environment rests on, that it lists what its exec was given, is
+`Os.Env.Lists`, the one a daemon's stop rests on, that the signal pipe tells each kind that came
+once, is `Os.Signal.Piped`, and the one a report of what a process listens on rests on, that it
+is exact, is `Os.Listen.Reports`, each beside the foreign declarations in `Os.WorldSpec`; the
+other claims
 about a session's processes and descriptors are the session's, in `Linger.Session.WorldSpec`. The
 wrong decisions the kills put in place of a wait's, a full write's and a lock's are in
 `Os.CoreSpec.Wrong`. -/
@@ -113,3 +118,24 @@ def Endpoint.port : Endpoint → Option Nat
   | .tcp port | .udp port => some port
 
 end Os.Listen
+
+namespace Os.Exec
+
+/-- **The most an exec takes** of words and environment together, each word and entry its bytes
+and then a NUL: 6 MiB. Linux takes at most three quarters of its default stack limit of 8 MiB,
+which is 6 MiB, and less under a smaller limit, and macOS takes 1 MiB, so an exec of more fails
+with E2BIG on both (`Os.Exec.Within`). -/
+@[expose]
+def argCap : Nat := 6 * 1024 * 1024
+
+end Os.Exec
+
+namespace Os.Signal
+
+/-- **The kinds of signal the signal pipe carries**, each by the byte it tells it with: 0 for
+SIGCHLD, a child's end, and SIGHUP, SIGINT, SIGQUIT and SIGTERM, which the system stops a process
+with at logout or shutdown, by their numbers, the same on Linux and macOS (`Os.Signal.Piped`). -/
+@[expose]
+def kinds : List UInt8 := [0, 1, 2, 3, 15]
+
+end Os.Signal

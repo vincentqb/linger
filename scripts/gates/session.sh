@@ -67,7 +67,7 @@ flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
-flat_has "$daemon_code" 'IO Unit := do closeInherited let own := [(]← environment[)][.]toList let command := handed[.]getD own let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
+flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let command := Linger[.]Session[.]Start[.]varsOf entries let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
@@ -285,11 +285,14 @@ done
 [ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
   || fail "only the daemon's take-once, a failed begin and the command's wait take a request's ticket"
 # A command hands the daemon it begins its environment, `start`'s, `resume`'s and an attach's alike,
-# as the first word, `__handed`, says to it, and the daemon then reads that environment as its
-# command's (`Daemon.handedEnvironment`) and its own only when begun otherwise, as the suites begin
-# some: what its program reads rests on it (`start_runs`), and the agent suite checks it.
+# each entry as its exec gave it (`Os.Shell.environ`), as the first word, `__handed`, says to it,
+# and the daemon then reads that environment as its command's (`Daemon.handedEnvironment`), wait
+# by wait as the process steps, within `handedCap` bytes and `handedWaitMs` a wait (`bounded`,
+# `patient`), and its own only when begun otherwise, as the suites begin some: what its program
+# reads rests on it (`environment_exact`, `handed_fits`), and the agent suite checks it and a
+# command stopped mid-handoff.
 for tie in \
-  'spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(]"__handed" :: [(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log [(]some [(]Linger[.]Session[.]process[.]handEnvironment [(]← environment[)][.]toList[)][)]' \
+  'spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(]"__handed" :: [(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log [(]some [(]Linger[.]Session[.]process[.]handEnvironment [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)][)][)]' \
   'beginDaemon env [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
   '[|] "__handed" :: rest => main source server peer rest [(]some [(]← Linger[.]Session[.]Shell[.]Daemon[.]handedEnvironment[)][)]' \
   '[|] "__dirs" :: sockets :: state :: rest => Paths[.]withDirs [{] sockets, state [}] [(]main source server peer rest handed[)]' \
@@ -299,8 +302,9 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "a command begins a daemon without handing it its environment, or a daemon reads it unasked or drops it: $tie"
 done
-flat_has "$daemon_code" 'match Linger[.]Session[.]process[.]takeEnvironment [(]← takeHanded Linger[.]Session[.]process[.]handedCap[)] with' \
-  || fail "a daemon reads the environment handed to it other than as the process's takeEnvironment does, within its handedCap"
+flat_has "$daemon_code" 'def handedEnvironment : IO [(]List [(]List UInt8[)][)] := do let mut held := ByteArray[.]empty let mut whole := none repeat match Linger[.]Session[.]process[.]handedStep held [(]← awaitHanded Linger[.]Session[.]process[.]handedWaitMs[)] with [|] [.]holds bytes => held := bytes [|] [.]ends bytes => whole := some bytes break [|] [.]refuses => break close 3 match whole[.]bind Linger[.]Session[.]process[.]takeEnvironment with' \
+  && [ "$(code_count '(^|[^[:alnum:]_.])awaitHanded([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
+  || fail "a daemon reads the environment handed to it other than wait by wait as the process's handedStep steps, each wait its handedWaitMs, and as its takeEnvironment reads (bounded, patient)"
 [ "$(code_count 'spawnDetached' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'handedEnvironment' 'Linger/*.lean')" -eq 2 ] \
   && [ "$(code_count '[(]handed := handed[)]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
@@ -309,7 +313,7 @@ flat_has "$daemon_code" 'match Linger[.]Session[.]process[.]takeEnvironment [(]�
 # `Linger.Session.process`, as the ties above pin, and none by the name the bundle is built of: the
 # `Offloop.ask` the daemon defines is its own, which runs on a thread the write the process's `ask`
 # lets start.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|pollTimeout|Start[.](plan|result|programOf|proceeds|begins|answer|environment|fromCommand|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|handedWaitMs|pollTimeout|Start[.](plan|result|programOf|proceeds|begins|answer|programEnv|handedStep|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
 # The program names the spec's handoff of an environment, what a binary's probes print and how a
 # daemon reads it, and the bounds of both reads, only in the bundle, which `runs_what_was_asked`,
@@ -365,7 +369,7 @@ for tie in \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
   'let putBack : IO Unit := do try if restore[.]isNone then dropCkpt finally try record[.]restore previous finally putFinalBack record[.]restoreFinal none try record[.]save [(][.]running none[)] catch err => putFinalBack throw err let started ← IO[.]mkRef false' \
-  '[(]resetOf Linger[.]Session[.]process[.]reset[)] if let [.]error reported := spawned then let failure := failureOf reported'; do
+  '[(]resetOf Linger[.]Session[.]process[.]reset[)] [(]some [(][(]Linger[.]Session[.]process[.]programEnv id notifyPath entries[)][.]toArray[.]map List[.]toByteArray[)][)] if let [.]error reported := spawned then let failure := failureOf reported'; do
   flat_has "$daemon_code" "$tie" \
     || fail "daemon resource cleanup escaped its ownership lifetime: $tie"
 done

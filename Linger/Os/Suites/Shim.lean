@@ -77,21 +77,22 @@ def reap (pid : UInt32) : IO Int64 := do
   return status
 
 def testPtyEcho : IO Unit := do
-  let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "echo hi-from-pty"] #["ZT=1"]
+  let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "echo hi-from-pty"]
   let out ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   check "pty spawn+echo roundtrip" ((String.fromUTF8! out).contains "hi-from-pty")
   check "child reaped with status 0" ((← reap pid) == 0)
 
 def testPtyEnvAndInput : IO Unit := do
-  -- the shell must see the extra env, and input written to the master
+  -- the shell must see the environment it is given, and input written to the master
   -- must reach its stdin
-  let (pid, master) ← spawnPty 80 24 "/" "sh" #[] #["LINGERTEST=marker42"]
+  let (pid, master) ←
+    spawnPty 80 24 "/" "sh" #[] (env := some (← Os.Checks.envWith #["LINGERTEST=marker42"]))
   let _ ← write master "echo $LINGERTEST; pwd; exit\n".toUTF8 0
   let out ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   let txt := String.fromUTF8! out
-  check "extra env visible in child" (txt.contains "marker42")
+  check "the given environment visible in child" (txt.contains "marker42")
   check "cwd honored" (txt.contains "\n/\r")
   check "shell exited cleanly" ((← reap pid) == 0)
 
@@ -191,7 +192,7 @@ def testFullWriteAll : IO Unit := do
     IO.FS.removeDirAll dir
 
 def testWinsize : IO Unit := do
-  let (pid, master) ← spawnPty 121 43 "" "sh" #["-c", "stty size; exit"] #[]
+  let (pid, master) ← spawnPty 121 43 "" "sh" #["-c", "stty size; exit"]
   let out ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   let _ ← reap pid
@@ -203,7 +204,7 @@ nothing on a host without `/proc` (`Os.Lack.words`); a pty whose program ended h
 `cmdlineOf` rejects a selector. -/
 def testForeground : IO Unit := do
   let measured ← procfs
-  let (pid, master) ← spawnPty 80 24 "/" "sleep" #["30"] #[]
+  let (pid, master) ← spawnPty 80 24 "/" "sleep" #["30"]
   let deadline := (← monotonicMs) + hangMs
   let mut report ← foreground master
   while measured && (report.map (·.2.1)) != some ["sleep", "30"] && (← monotonicMs) < deadline do
@@ -229,7 +230,7 @@ def testWords : IO Unit := do
   let args := #["-c", "read line", "sh"] ++ (List.range 5).toArray.map (s!"{·}{long}")
   let joined := String.intercalate "\x00" ("/bin/sh" :: args.toList)
   let expected := (joined.take 4096).toString.splitOn "\x00"
-  let (pid, master) ← spawnPty 80 24 "/" "/bin/sh" args #[]
+  let (pid, master) ← spawnPty 80 24 "/" "/bin/sh" args
   let deadline := (← monotonicMs) + hangMs
   -- until its exec, the child runs with this process's words
   let mut seen ← cmdlineOf pid
@@ -293,14 +294,14 @@ def testProcessSelectors : IO Unit := do
   check "alive rejects out-of-range pid" (← throws (alive overflow))
   check "waitpidNohang rejects out-of-range pid" (← throws (waitpidNohang overflow))
   -- A live child of our own is still answered normally.
-  let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "exit 3"] #[]
+  let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "exit 3"]
   let _ ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   check "waitpidNohang reports a real child's status" ((← reap pid) == 3)
 
 /-- How a child ended, once `reapNohang` reaps it or the deadline passes. -/
 def reapEnding (script : String) : IO Reaped := do
-  let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", script] #[]
+  let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", script]
   let _ ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   let deadline := (← monotonicMs) + hangMs
@@ -318,7 +319,7 @@ def testReapEnding : IO Unit := do
 
 /-- A peek leaves an ended child waitable, so its zombie keeps its pid until a reap. -/
 def testPeekKeepsChild : IO Unit := do
-  let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "exit 5"] #[]
+  let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "exit 5"]
   let _ ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   let deadline := (← monotonicMs) + hangMs
@@ -351,7 +352,7 @@ def readJob (master : UInt32) : IO (Option UInt32) := do
 
 /-- `signalSession` reaches the other processes of a session, and nothing outside it. -/
 def testSignalSession : IO Unit := do
-  let (leader, master) ← spawnPty 80 24 "" "sh" #["-c", "sleep 60 & echo job=$!; wait"] #[]
+  let (leader, master) ← spawnPty 80 24 "" "sh" #["-c", "sleep 60 & echo job=$!; wait"]
   let outsider ← IO.Process.spawn { cmd := "sleep", args := #["60"] }
   try
     let job ← readJob master
@@ -437,7 +438,7 @@ byte by byte as it was typed, unechoed, and what the program writes reaches the 
 written; `termRestore` puts back the settings `termRaw` found, which `stty -g` printed before; and
 neither sets a descriptor other than standard input, or settings `stty -g` does not print. -/
 def testTermRaw : IO Unit := do
-  let (pid, master) ← spawnPty 80 24 "/" (← IO.appPath).toString #["--term-raw"] #[]
+  let (pid, master) ← spawnPty 80 24 "/" (← IO.appPath).toString #["--term-raw"]
   let deadline := (← monotonicMs) + hangMs
   let ready ← drainUntil master "RAW-READY" deadline
   let _ ← write master (ByteArray.mk rawTyped.toArray) 0
@@ -475,7 +476,7 @@ raw as `testTermRaw` sees one. -/
 def testTermBackground : IO Unit := do
   let script := "set -m; \"$0\" --term-raw & echo \"job=$!\"; read go; fg %1 > /dev/null"
   let app := (← IO.appPath).toString
-  let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app] #[]
+  let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app]
   let deadline := (← monotonicMs) + hangMs
   let job ← readJob master
   let mut state := ""
@@ -525,7 +526,7 @@ which the job and its `stty` inherit, on a pty. -/
 def testTermIgnored : IO Unit := do
   let script := "set -m; trap '' TTOU; \"$0\" --term-set & echo \"job=$!\"; wait"
   let app := (← IO.appPath).toString
-  let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app] #[]
+  let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app]
   -- the job may print before `readJob` has read its number, so one read takes both
   let out ← drainUntil master "PROBE-END" ((← monotonicMs) + hangMs)
   let text := (String.fromUTF8? out).getD ""
@@ -563,7 +564,7 @@ def testTermOrphaned : IO Unit :=
     let script :=
       "set -m; exec 3<&0; ( \"$0\" --term-orphan \"$1\" <&3 3<&- & echo \"job=$!\" ); read go"
     let app := (← IO.appPath).toString
-    let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app, trigger] #[]
+    let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app, trigger]
     let deadline := (← monotonicMs) + hangMs
     let job ← readJob master
     -- the subshell has ended once its shell has the terminal back
@@ -596,14 +597,25 @@ defence-in-depth against a future caller and no test can reach it today. -/
 def testZeroLengthRead : IO Unit := do
   check "read of 0 bytes is refused, not reported as EOF" (← throws (read stdinFd 0))
 
-/-- Child-side spawn failures must reach the parent. A missing program and an
-environment entry that names no variable are both setup failures the caller has to see; a bare
-name is no failure, since it unsets the variable. -/
+/-- Child-side spawn failures must reach the parent. A missing program and an environment larger
+than an exec takes are both failures the caller has to see, the second as the operating system
+reports it (`SpawnFailure.tooBig`): an entry of 2 MiB, more than Linux takes of one entry and macOS
+of all of them. -/
 def testSpawnFailures : IO Unit := do
   check "spawnPty reports a failed exec"
-      (← throws (spawnPty 80 24 "" "linger-no-such-program-42" #[] #[]))
-  check "spawnPty rejects an environment entry that names no variable"
-      (← throws (spawnPty 80 24 "" "sh" #["-c", "exit 0"] #["=value"]))
+      (← throws (spawnPty 80 24 "" "linger-no-such-program-42" #[]))
+  let big := "A=".toUTF8 ++ ⟨Array.replicate (2 * 1024 * 1024) 0x78⟩
+  let tooBig ←
+    match ← (trySpawnPty 80 24 "" "/bin/sh" #["-c", "exit 0"] {} (some #[big])).toBaseIO with
+    | .ok (.error (.tooBig _)) =>
+      pure true
+    | .ok (.ok (pid, master)) =>
+      Os.Shell.close master
+      discard <| reap pid
+      pure false
+    | _ =>
+      pure false
+  check "spawnPty reports an environment larger than an exec takes as too big" tooBig
   IO.FS.withTempDir fun dir => do
       check "spawnDetached reports a failed exec"
           (← throws (spawnDetached 0o600 "linger-no-such-program-42" #[] s!"{dir}/log"))
@@ -618,7 +630,7 @@ def testSpawnFailures : IO Unit := do
       chmod script 0o755
       let ran ←
         try
-          let (pid, master) ← spawnPty 80 24 "" script #[] #[]
+          let (pid, master) ← spawnPty 80 24 "" script #[]
           let out ← drain master ((← monotonicMs) + hangMs) .empty
           Os.Shell.close master
           let _ ← reap pid
@@ -628,10 +640,11 @@ def testSpawnFailures : IO Unit := do
       check "a shebang-less executable still runs (execvp's ENOEXEC fallback)" ran
 
 /-- Capture an exited child or its spawn error, cleaning up even when a check fails. -/
-def ptyResult (cwd prog : String) (args extraEnv : Array String := #[]) (cols : UInt32 := 80)
-    (rows : UInt32 := 24) : IO (Except String (String × Int64)) := do
+def ptyResult (cwd prog : String) (args : Array String := #[])
+    (env : Option (Array ByteArray) := none) (cols : UInt32 := 80) (rows : UInt32 := 24) :
+    IO (Except String (String × Int64)) := do
   try
-    let (pid, master) ← spawnPty cols rows cwd prog args extraEnv
+    let (pid, master) ← spawnPty cols rows cwd prog args (env := env)
     try
       let out ← drain master ((← monotonicMs) + hangMs) .empty
       let status ← reap pid
@@ -671,7 +684,8 @@ def testPtyPath : IO Unit :=
         (dir / "local-only", "local"), (first / "remote-only", "remote")] do
       IO.FS.writeFile path s!"#!/bin/sh\necho {text}\n"
       chmod path.toString 0o755
-    let run := fun prog path => ptyResult dir.toString prog #[] #[s!"PATH={path}"]
+    let run := fun (prog path : String) => do
+      ptyResult dir.toString prog #[] (some (← Os.Checks.envWith #[s!"PATH={path}"]))
     check "PATH order takes precedence over cwd"
         (resultIs (← run "pick" s!"{first}:{second}") "first")
     check "PATH excludes a command present only in cwd"
@@ -702,9 +716,13 @@ def testPtyPath : IO Unit :=
     chmod script.toString 0o755
     check "PATH shell fallback preserves arguments and environment"
         (resultIs
-          (← ptyResult dir.toString "plain" #["two words"] #[s!"PATH={first}", "LINGERTEST=child"])
+          (←
+            ptyResult dir.toString "plain" #["two words"]
+                (some (← Os.Checks.envWith #[s!"PATH={first}", "LINGERTEST=child"])))
           "path:two words:child")
-    let strict ← ptyResult s!"{dir}/gone" "/bin/sh" #["-c", "pwd"] #[s!"HOME={first}"]
+    let strict ←
+      ptyResult s!"{dir}/gone" "/bin/sh" #["-c", "pwd"]
+          (some (← Os.Checks.envWith #[s!"HOME={first}"]))
     check "a vanished cwd fails the start, whatever HOME is"
         (match strict with
         | .error why => why.startsWith "spawn_pty: chdir:"
@@ -944,48 +962,77 @@ opens nothing. -/
 def thirdOpen : IO Bool := return ((← poll #[3] #[POLLIN] 0)[0]! &&& POLLNVAL) == 0
 
 /-- The probe of `testDetachedHanded`, as the program `spawnDetached` starts, whose words say
-whether it was handed anything: what `takeHanded` makes of descriptor 3, with at most `cap` bytes,
-written to `out`. Handed something: `closed` or `open`, as descriptor 3 is once it returned or
-threw, then `some` and the bytes it read, or `threw`. Handed nothing, where Linux's `/proc` shows
-descriptor 3 closed or on the runtime's epoll, which a read refuses at once: `kept threw` when it
-threw and left descriptor 3 as it was, else `moved`, and `unsure` for anything else there. -/
-def handedProbe (out : String) (cap : Nat) (handed : Bool) : IO UInt32 := do
+whether it was handed anything: what `awaitHanded` gives of descriptor 3, wait by wait, each wait
+at most `ms`, written to `out`. Handed something: `closed` or `open`, as descriptor 3 is once the
+waits are done, then `some` and the bytes read up to the end, `none` and the bytes read before a
+wait that passed with nothing read, or `threw`. Handed nothing, where Linux's `/proc` shows
+descriptor 3 closed or on the runtime's epoll, which a read refuses at once: `kept` when a wait gave
+no bytes and left descriptor 3 as it was, else `moved`, and `unsure` for anything else there. -/
+def handedProbe (out : String) (ms : Nat) (handed : Bool) : IO UInt32 := do
   let result ←
     if handed then
       let taken ←
         try
-          pure ("some ".toUTF8 ++ (← takeHanded cap))
+          let mut held := ByteArray.empty
+          let mut ended := false
+          repeat
+            match ← awaitHanded ms with
+            | none =>
+              break
+            | some chunk =>
+              if chunk.isEmpty then
+                ended := true
+                break
+              held := held ++ chunk
+          pure ((if ended then "some " else "none ").toUTF8 ++ held)
         catch _ =>
           pure "threw".toUTF8
       pure ((if ← thirdOpen then "open " else "closed ").toUTF8 ++ taken)
     else
       let before ← readLink "/proc/self/fd/3"
       if before.isNone || before == some "anon_inode:[eventpoll]" then
-        let threw ← throws (takeHanded cap)
+        let gave ← (awaitHanded ms).toBaseIO
         let kept := (← readLink "/proc/self/fd/3") == before
-        pure (if threw && kept then "kept threw" else "moved").toUTF8
+        let empty :=
+          match gave with
+          | .ok (some _) => false
+          | _ => true
+        pure (if empty && kept then "kept" else "moved").toUTF8
       else
         pure s!"unsure {before}".toUTF8
   IO.FS.writeBinFile s!"{out}.part" result
   IO.FS.rename s!"{out}.part" out
   return 0
 
-/-- What a detached start hands its program on descriptor 3, as `takeHanded` reads it there: of
+/-- What a detached start hands its program on descriptor 3, as `awaitHanded` reads it there: of
 200 KiB that hold every byte, NUL and those UTF-8 never uses among them, more than a pipe holds at
-once, exactly those bytes, with descriptor 3 then closed; of more bytes than its cap, nothing, for
-it throws, with descriptor 3 closed too; and, where Linux's `/proc` shows it, of a start that
-hands nothing, nothing either, for it throws and leaves descriptor 3 as it was. -/
+once, exactly those bytes, up to their end, with descriptor 3 then still open, for `awaitHanded`
+closes nothing; of a writer that holds its end open once it has written, as a command stopped
+mid-handoff leaves it, the bytes it wrote and then a wait that passes with nothing read; and, where
+Linux's `/proc` shows it, of a start that hands nothing, no bytes, with descriptor 3 left as it
+was. -/
 def testDetachedHanded : IO Unit :=
   IO.FS.withTempDir fun dir => do
     let payload := ByteArray.mk ((List.range (200 * 1024)).map (·.toUInt8)).toArray
     let runs : List (String × Option ByteArray × Nat) :=
-      [("handed", some payload, 1024 * 1024), ("over", some payload, 1024)] ++
-        if ← procfs then [("nothing", none, 1024 * 1024)] else []
-    for (name, handed, cap) in runs do
+      [("handed", some payload, hangMs)] ++ if ← procfs then [("nothing", none, 100)] else []
+    for (name, handed, ms) in runs do
       discard <|
           spawnDetached 0o600 (← IO.appPath).toString
-            #["--handed-probe", (dir / name).toString, toString cap, toString handed.isSome] ""
+            #["--handed-probe", (dir / name).toString, toString ms, toString handed.isSome] ""
             handed
+    -- a writer that holds its end open: the probe's descriptor 3 is this process's pipe, which it
+    -- writes once and closes only once the probe has answered
+    let child ←
+      IO.Process.spawn
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "exec 3<&0 </dev/null; exec \"$0\" --handed-probe \"$1\" 200 true",
+                (← IO.appPath).toString, (dir / "held").toString],
+            stdin := .piped, stdout := .null, stderr := .null }
+    let (writer, child) ← child.takeStdin
+    writer.write "part".toUTF8
+    writer.flush
     let read (name : String) : IO ByteArray := do
       let path := dir / name
       let deadline := (← monotonicMs) + hangMs
@@ -997,16 +1044,20 @@ def testDetachedHanded : IO Unit :=
         pure ByteArray.empty
     check
         "spawnDetached hands its program exactly the bytes it is given on descriptor 3, which \
-        takeHanded reads to their end and closes"
-        ((← read "handed").data == ("closed some ".toUTF8 ++ payload).data)
-    check "takeHanded throws on more bytes than its cap, and closes descriptor 3"
-        ((← read "over").data == "closed threw".toUTF8.data)
+        awaitHanded reads to their end and leaves open"
+        ((← read "handed").data == ("open some ".toUTF8 ++ payload).data)
+    let held ← read "held"
+    -- the writer's last use: its end closes once the probe has answered
+    writer.flush
+    discard <| child.wait
+    check "awaitHanded gives what a writer that holds its end open wrote, then a wait that passes"
+        (held.data == "open none part".toUTF8.data)
     if ← procfs then
       let nothing ← read "nothing"
-      unless nothing.data == "kept threw".toUTF8.data do
-        IO.eprintln s!"takeHanded of nothing handed: {String.fromUTF8? nothing}"
-      check "takeHanded throws where nothing was handed, and leaves descriptor 3 as it was"
-          (nothing.data == "kept threw".toUTF8.data)
+      unless nothing.data == "kept".toUTF8.data do
+        IO.eprintln s!"awaitHanded of nothing handed: {String.fromUTF8? nothing}"
+      check "awaitHanded gives no bytes where nothing was handed, and leaves descriptor 3 as it was"
+          (nothing.data == "kept".toUTF8.data)
 
 /-- POSIX strings cannot contain NUL: truncating one can name a different
 resource or execute different arguments. Each fixture has a valid prefix so a
@@ -1016,19 +1067,20 @@ def testCStringInputs : IO Unit :=
     let nul := String.singleton (Char.ofNat 0)
     let suffix := nul ++ "suffix"
     for (kind, cwd, prog, args, env) in
-      #[("cwd", dir.toString ++ suffix, "/bin/sh", #["-c", "exit 0"], #[]),
-        ("program", "", "/bin/sh" ++ suffix, #["-c", "exit 0"], #[]),
-        ("argument", "", "/bin/sh", #["-c", "exit 0" ++ suffix], #[]),
-        ("environment", "", "/bin/sh", #["-c", "exit 0"], #["A=ok" ++ suffix])] do
+      #[("cwd", dir.toString ++ suffix, "/bin/sh", #["-c", "exit 0"], none),
+        ("program", "", "/bin/sh" ++ suffix, #["-c", "exit 0"], none),
+        ("argument", "", "/bin/sh", #["-c", "exit 0" ++ suffix], none),
+        ("environment", "", "/bin/sh", #["-c", "exit 0"], some #[("A=ok" ++ suffix).toUTF8])] do
       check s!"spawnPty rejects NUL in {kind}" (resultFailed (← ptyResult cwd prog args env))
-    check "spawnPty rejects an empty environment key"
-        (resultFailed (← ptyResult "" "/bin/sh" #["-c", "exit 0"] #["=value"]))
+    check "an entry with nothing before its = and one with no = survive exec as they are"
+        (resultIs (← ptyResult "" "/usr/bin/env" #[] (some #["=value".toUTF8, "BARE".toUTF8]))
+          "=value\r\nBARE")
     check "empty arguments, empty env values and UTF-8 survive exec"
         (resultIs
           (←
             ptyResult "" "/bin/sh"
                 #["-c", "printf '<%s><%s><%s>\\n' \"$1\" \"$2\" \"$EMPTY\"", "fixture", "", "héλ"]
-                #["EMPTY="])
+                (some (← Os.Checks.envWith #["EMPTY="])))
           "<><héλ><>")
     let socket := (dir / "socket").toString
     check "unixListen rejects a NUL path"
@@ -1269,34 +1321,27 @@ def testWriteOnce : IO Unit :=
     check "writeFile gives a FIFO's one reader every byte, through the descriptor it opens"
         (made.exitCode == 0 && finished && wrote && got == "whole")
 
-/-- What Lean's runtime answers where a binding did: `getuid` is the real user id, as `id -ru`
-prints it, and, where `/proc` holds this process's environment, `environment` is each of its
-entries that names a variable, the name before its first `=` and the value after it, in its
-order. -/
+/-- What Lean's runtime answers where a binding did, and what a binding answers: `getuid` is the
+real user id, as `id -ru` prints it, and, where `/proc` holds this process's environment,
+`environ` is each of its entries, byte for byte, in its order. -/
 def testRuntimeAnswers : IO Unit := do
   let printed ← IO.Process.output { cmd := "id", args := #["-ru"] }
   check "getuid is the real user id, as id -ru prints it"
       (printed.exitCode == 0 && printed.stdout.trimAscii.toString.toNat? == some (← getuid).toNat)
-  let environ : System.FilePath := "/proc/self/environ"
-  if ← environ.pathExists then
-    let entries := (String.fromUTF8? (← IO.FS.readBinFile environ)).map (·.splitOn "\x00")
-    let vars :=
-      entries.map fun entries =>
-        entries.filterMap fun entry =>
-          match entry.splitOn "=" with
-          | name :: first :: more =>
-            if name.isEmpty then none else some (name, "=".intercalate (first :: more))
-          | _ => none
-    check "environment is each variable of the environment, its name and value, in its order"
-        (vars == some (← environment).toList)
+  let listing : System.FilePath := "/proc/self/environ"
+  if ← listing.pathExists then
+    let parts := (← IO.FS.readBinFile listing).data.toList.splitOn 0
+    let entries := if parts.getLast? == some [] then parts.dropLast else parts
+    check "environ is each entry of the environment, byte for byte, in its order"
+        (entries == (← environ).toList.map (·.data.toList))
 
 /-- The public UInt32 dimensions must fit the kernel's unsigned-short fields
 without wrapping. Zero retains POSIX's unspecified-size meaning. -/
 def testWinsizeBounds : IO Unit := do
   for (label, cols, rows) in #[("columns", 65536, 24), ("rows", 80, 65536)] do
     check s!"spawnPty rejects overflowing {label}"
-        (resultFailed (← ptyResult "" "/bin/sh" #["-c", "exit 0"] #[] cols rows))
-  let (pid, master) ← spawnPty 80 24 "" "/bin/cat" #[] #[]
+        (resultFailed (← ptyResult "" "/bin/sh" #["-c", "exit 0"] none cols rows))
+  let (pid, master) ← spawnPty 80 24 "" "/bin/cat" #[]
   try
     for (label, cols, rows) in #[("columns", 65536, 24), ("rows", 80, 65536)] do
       winsizeSet master 80 24
@@ -1328,7 +1373,7 @@ def testDeepCwd : IO Unit := do
     try
       let deep :=
         s!"for i in $(seq 90); do mkdir -p {seg} && cd -P {seg} || exit 1; done; echo deep; cat"
-      let (pid, master) ← spawnPty 80 24 dir.toString "sh" #["-c", deep] #[]
+      let (pid, master) ← spawnPty 80 24 dir.toString "sh" #["-c", deep]
       -- the walk's end is its word: the `cat` after it never ends, so no end of file comes
       let out ← drainUntil master "deep" ((← monotonicMs) + hangMs)
       let walked := (String.fromUTF8! out).contains "deep"
@@ -1614,8 +1659,8 @@ public def main (args : List String) : IO UInt32 := do
     return ← termSetProbe
   if let ["--term-orphan", trigger] := args then
     return ← termOrphanProbe trigger
-  if let ["--handed-probe", out, cap, handed] := args then
-    return ← handedProbe out (cap.toNat?.getD 0) (handed == "true")
+  if let ["--handed-probe", out, ms, handed] := args then
+    return ← handedProbe out (ms.toNat?.getD 0) (handed == "true")
   if let "--exec-probe" :: rest := args then
     return ← execProbe rest
   if let ["--adopt-failed", out, sent] := args then

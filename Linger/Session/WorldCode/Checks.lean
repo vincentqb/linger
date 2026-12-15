@@ -163,7 +163,7 @@ public def checkPtyDelivers : IO Unit := do
       let file := (dir / "raw.input").toString
       let (pid, master) ←
         spawnPty 80 24 "" "/bin/sh"
-            #["-c", "stty raw -echo; printf ready; exec cat > \"$1\"", "sh", file] #[]
+            #["-c", "stty raw -echo; printf ready; exec cat > \"$1\"", "sh", file]
       try
         unless ← shows master "ready" "the program to say it set raw mode" do
           refute "the program's terminal ended before it set raw mode"
@@ -187,12 +187,12 @@ public def checkPtyDelivers : IO Unit := do
       finally
         stop pid master
 
-/-- Start `/bin/sh` in a new terminal, in `dir`, running `script` with `words` and the extra
-environment `extra`, as a session's program starts, and give the lines it leaves in `out` once
-it writes them there, waiting under the hang guard alone. -/
-def startedSees (dir out script : String) (words extra : Array String) (reset : SpawnReset := {}) :
-    IO (List String) := do
-  let (pid, master) ← spawnPty 80 24 dir "/bin/sh" (#["-c", script] ++ words) extra reset
+/-- Start `/bin/sh` in a new terminal, in `dir`, running `script` with `words` and exactly the
+environment `env`, as a session's program starts, and give the lines it leaves in `out` once it
+writes them there, waiting under the hang guard alone. -/
+def startedSees (dir out script : String) (words : Array String) (env : Array ByteArray)
+    (reset : SpawnReset := {}) : IO (List String) := do
+  let (pid, master) ← spawnPty 80 24 dir "/bin/sh" (#["-c", script] ++ words) reset (some env)
   try
     await "the started program to say what it sees" (System.FilePath.pathExists out)
     return (← IO.FS.readFile out).splitOn "\x00"
@@ -201,8 +201,9 @@ def startedSees (dir out script : String) (words extra : Array String) (reset : 
 
 /-- A started program sees the words, the directory and the environment its start asked for: a shell
 started in a new terminal, in a directory of its own, with words a shell would expand, split or
-quote, with variables that override what it inherits, the last setting of one winning, and one it
-inherits unset, writes what it sees to a file: its directory, its words and each variable. -/
+quote, and with exactly the environment its start gives and nothing of the check's own, where
+`HOME`, which it leaves out, is unset, writes what it sees to a file: its directory, its words and
+each variable. -/
 @[tests Spawn.Runs]
 public def checkSpawnRuns : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -211,13 +212,10 @@ public def checkSpawnRuns : IO Unit := do
       let script :=
         "printf '%s\\000' \"$(pwd -P)\" \"$0\" \"$@\" \"$LINGER_CHECK\" \"${HOME-unset}\" \"$PATH\" > \
         \"$LINGER_CHECK_OUT.part\" && mv \"$LINGER_CHECK_OUT.part\" \"$LINGER_CHECK_OUT\""
-      let extra :=
-        #["LINGER_CHECK=first", s!"LINGER_CHECK_OUT={out}", "LINGER_CHECK=last", s!"HOME={dir}",
-          "HOME"]
-      let seen ← startedSees dir.toString out script words extra
-      let wanted :=
-        [(← IO.FS.realPath dir).toString] ++ words.toList ++
-          ["last", "unset", (← IO.getEnv "PATH").getD "", ""]
+      let path := (← IO.getEnv "PATH").getD ""
+      let env := #["LINGER_CHECK=last", s!"LINGER_CHECK_OUT={out}", s!"PATH={path}"]
+      let seen ← startedSees dir.toString out script words (env.map String.toUTF8)
+      let wanted := [(← IO.FS.realPath dir).toString] ++ words.toList ++ ["last", "unset", path, ""]
       unless seen == wanted do
         refute s!"a started program saw {seen}, not {wanted}"
 
@@ -251,7 +249,7 @@ public def checkPtyForeground : IO Unit := do
       IO.FS.createDir (dir / "job")
       let script := "cd moved && pwd -P > \"$1.part\" && mv \"$1.part\" \"$1\" && exec sleep 60"
       let words := #["-c", script, "two words", out, "ü ✓"]
-      let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" words #[]
+      let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" words
       try
         await "the started shell to say where it is" (System.FilePath.pathExists out)
         let seen := ((← IO.FS.readFile out).splitOn "\n").headD ""
@@ -267,7 +265,7 @@ public def checkPtyForeground : IO Unit := do
           reported as {group} running {argv} in {cwd}"
       finally
         stop pid master
-      let (shell, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-i"] #[]
+      let (shell, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-i"]
       try
         writeAll master ("cd job && sleep 61\n".toUTF8)
         let job := (← IO.FS.realPath (dir / "job")).toString
@@ -302,7 +300,7 @@ public def checkPtyEcho : IO Unit := do
       let on := (dir / "on").toString
       let script :=
         "stty -echo && : > \"$1\" && read -r line && stty echo && : > \"$2\" && exec sleep 60"
-      let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-c", script, "sh", off, on] #[]
+      let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-c", script, "sh", off, on]
       try
         await "the started shell to turn echo off" (System.FilePath.pathExists off)
         echoes master false
@@ -331,7 +329,7 @@ public def checkSpawnClean : IO Unit := do
         /bin/sh -c 'trap \"exit 9\" INT; kill -s INT $$; exit 7'; int=$?; \
         printf '%s\\000' \"$tty\" \"$open\" \"$hup\" \"$int\" > \"$1.part\" && mv \"$1.part\" \"$1\"; \
         exec sleep 60"
-      let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-c", probe, "sh", out] #[]
+      let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-c", probe, "sh", out]
       try
         await "the started program to say what it holds" (System.FilePath.pathExists out)
         match (← IO.FS.readFile out).splitOn "\x00" with
@@ -383,7 +381,7 @@ SIGKILL reached it. -/
 @[tests Signal.Ends]
 public def checkSignalEnds : IO Unit := do
   let (pid, master) ←
-    spawnPty 80 24 "" "/bin/sh" #["-c", "trap '' TERM INT HUP; printf ready; exec sleep 60"] #[]
+    spawnPty 80 24 "" "/bin/sh" #["-c", "trap '' TERM INT HUP; printf ready; exec sleep 60"]
   let reaped ← IO.mkRef false
   try
     unless ← shows master "ready" "the program to say it started" do
@@ -510,7 +508,7 @@ public def checkDriverResponds : IO Unit := do
   IO.FS.withTempDir fun dir => do
       let path := (dir / "d.sock").toString
       let listen ← unixListen path
-      let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "exec sleep 60"] #[]
+      let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "exec sleep 60"]
       let reaped ← IO.mkRef false
       try
         let sent ← hungUp listen path
@@ -695,7 +693,7 @@ public def checkSignalGroup : IO Unit := do
           s!"while [ ! -e {dir}/first.ready ] || [ ! -e {dir}/second.ready ]; do sleep 0.05; done; " ++
           s!"ps -o pgid= -p $! > {dir}/group.part && mv {dir}/group.part {dir}/group; " ++
           "while :; do sleep 0.05; done"
-      let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", script] #[]
+      let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", script]
       try
         await "the program to start its jobs" (System.FilePath.pathExists (dir / "group"))
         let pgid := (← IO.FS.readFile (dir / "group")).trimAscii.toString
@@ -728,8 +726,7 @@ public def holder (dir : String) : IO Unit := do
   let listen ← unixListen s!"{dir}/h.sock"
   unless (← flock Linger.Os.Env.fileMode s!"{dir}/h.lock") ≥ 0 do
     refute s!"the holder could not take the lock of {dir}/h.lock"
-  let (program, master) ←
-    spawnPty 80 24 "" "/bin/sh" #["-c", "stty -echo; printf held; exec cat"] #[]
+  let (program, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "stty -echo; printf held; exec cat"]
   unless ← shows master "held" "the holder's program to start" do
     refute "the holder's program ended before it started"
   replaceFile Linger.Os.Env.fileMode s!"{dir}/ready" s!"{← getpid} {program}\n".toUTF8
@@ -1002,7 +999,7 @@ program's controlling terminal name one `/dev/pts/N`, the file its standard inpu
 public def checkPtyIndex : IO Unit := do
   if ← takesNoDaemon then
     return
-  let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "printf ready; exec sleep 60"] #[]
+  let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "printf ready; exec sleep 60"]
   try
     unless ← shows master "ready" "the program to say it started" do
       refute "the program's terminal ended before it started"

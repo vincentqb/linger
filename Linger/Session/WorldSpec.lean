@@ -81,26 +81,22 @@ def Pty.Echo (reported set : UInt32 → Option Bool) : Prop :=
   ∀ master echo, reported master = some echo → set master = some echo
 
 /-- The operating system runs what linger asks, and nothing else. A program that `start dir prog
-args extra reset` starts sees the words `prog` and then `args`, runs in `dir`, and reads each
-variable as the last pair of `extra` that names it says, its value or, for `none`, no such
-variable, or else as `inherited` has it: the environment its daemon runs with, which the shell
-that started the daemon passed on and may have changed from the command's that asked for the
-session. A program that cannot start is `none`. A started program that sees other words, another
-directory, another value or a variable `extra` unsets falsifies it. -/
+args envp reset` starts sees the words `prog` and then `args` and runs in `dir`; what it lists of
+its environment is the entries `envp`, each byte for byte, as an exec passes them on
+(`Os.Env.Lists`), with nothing of the environment the daemon that starts it runs with. A program
+that cannot start is `none`. A started program that sees other words or another directory
+falsifies it. -/
 @[expose, reducible]
-def Spawn.Runs (inherited : String → Option String)
+def Spawn.Runs
     (start :
-      String →
-        String →
-        Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started) :
+      String → String → Array String → List (List UInt8) → Spawn.Reset → Option Spawn.Started) :
     Prop :=
-  ∀ dir prog args extra reset started,
-    start dir prog args extra reset = some started →
-      started.argv = prog :: args.toList ∧
-        started.dir = dir ∧ ∀ key, started.env key = (extra.reverse.lookup key).getD (inherited key)
+  ∀ dir prog args envp reset started,
+    start dir prog args envp reset = some started →
+      started.argv = prog :: args.toList ∧ started.dir = dir
 
 /-- The operating system starts a program as clean as its start asks. A program that `start dir
-prog args extra reset` starts has its session's terminal on descriptors 0, 1 and 2, and with
+prog args envp reset` starts has its session's terminal on descriptors 0, 1 and 2, and with
 `reset.dispositions` ignores no signal, with `reset.mask` blocks none, and with
 `reset.descriptors` has no other descriptor open, whatever the command that asked for the session
 ignored, blocked or left open. A program so started that finds a signal ignored or blocked, a
@@ -109,12 +105,10 @@ descriptor from 3 up open, or another file than its terminal on 0, 1 or 2 falsif
 @[expose, reducible]
 def Spawn.Clean
     (start :
-      String →
-        String →
-        Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started) :
+      String → String → Array String → List (List UInt8) → Spawn.Reset → Option Spawn.Started) :
     Prop :=
-  ∀ dir prog args extra reset started,
-    start dir prog args extra reset = some started →
+  ∀ dir prog args envp reset started,
+    start dir prog args envp reset = some started →
       (∀ fd, fd < 3 → started.descriptor fd = some .terminal) ∧
         (reset.dispositions = true → ∀ sig, started.ignored sig = false) ∧
         (reset.mask = true → ∀ sig, started.blocked sig = false) ∧

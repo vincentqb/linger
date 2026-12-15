@@ -575,13 +575,20 @@ does, uses these and never the user's. -/
 def Env.fallbackEnv (e : Env) : Array (String × String) :=
   #[("XDG_RUNTIME_DIR", s!"{e.dir}/xdg-run"), ("XDG_STATE_HOME", s!"{e.dir}/xdg-state")]
 
-/-- `extraEnv` for `spawnPty`: the state dir plus a predictable shell and terminal, the suite's
-own tmux-resurrect source (`sourceEnv`) and fallback directories (`fallbackEnv`). The terminal is
+/-- What a suite sets over its own environment for a program it starts on a terminal
+(`Os.Checks.envWith`): the state dir plus a predictable shell and terminal, the suite's own
+tmux-resurrect source (`sourceEnv`) and fallback directories (`fallbackEnv`). The terminal is
 `xterm-256color` whatever TERM the verifier runs under, since a chooser and an attach refuse a
 `dumb` one; a check of TERM itself sets it, or removes it, after these. -/
 def Env.ptyEnv (e : Env) : Array String :=
   #[s!"LINGER_DIR={e.dir}", "SHELL=/bin/sh", "TERM=xterm-256color"] ++
     (e.sourceEnv ++ e.fallbackEnv).map fun (k, v) => s!"{k}={v}"
+
+/-- This process's environment, with `ptyEnv` and then `extra` over it, each `K=V` entry setting
+`K` and a bare `K` unsetting it, as `spawnEnv` starts a program on a terminal with exactly it
+(`Os.Checks.envWith`). -/
+def Env.ptyEnvWith (e : Env) (extra : Array String := #[]) : IO (Array ByteArray) :=
+  Os.Checks.envWith (e.ptyEnv ++ extra)
 
 /-- …and the same for `IO.Process.output`, which wants pairs. -/
 def Env.procEnv (e : Env) : Array (String × Option String) :=
@@ -593,15 +600,16 @@ structure Client where
   pid : UInt32
   fd : UInt32
 
-/-- Spawn `linger <args>` on a pty of exactly this size, with extra `K=V` entries
-on the child's environment.
+/-- Spawn `linger <args>` on a pty of exactly this size, with this process's environment and
+`ptyEnv` and then `extra` over it (`ptyEnvWith`).
 
 `spawnPty` sets the size before exec, so the client's startup `winsizeGet` reads it
 (`Linger.Session.Suites.Watch`'s subject); `extra` overrides `ptyEnv`. It spawns under the launch
 lock (`launch`). -/
 def Env.spawnEnv (e : Env) (extra : Array String) (args : Array String) (cols : UInt32 := 80)
     (rows : UInt32 := 24) : IO Client := do
-  let (pid, fd) ← launch (spawnPty cols rows "" e.bin args (e.ptyEnv ++ extra))
+  let env ← e.ptyEnvWith extra
+  let (pid, fd) ← launch (spawnPty cols rows "" e.bin args (env := some env))
   return { pid, fd }
 
 /-- `Env.spawnEnv` with no extra environment. -/
