@@ -60,7 +60,7 @@ theorem csi_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hne : codes 
     csi_param_run_frame (joinSemi codes) (v := { v with pstate := .csi {} }) rfl hu
       (paramBytes_joinSemi codes)
   obtain ⟨s', hs', hhave, hsub, hpriv, hinter, hign, hsize, hpush⟩ :=
-    csi_joinSemi_feed codes (v := { v with pstate := .csi {} }) rfl rfl rfl hne
+    csi_joinSemi_feed codes (v := { v with pstate := .csi {} }) rfl rfl rfl rfl hne
       (by simpa using hcap)
   have hid : s1 = s' := by
     rw [hframe] at hs'

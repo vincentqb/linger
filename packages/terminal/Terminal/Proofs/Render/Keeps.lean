@@ -148,15 +148,15 @@ theorem csi_param_run_inter : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate
       rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
       by_cases hd : (x ≥ 0x30 && x ≤ 0x39) = true
       · rw [ite_eq_left hd]
-        exact ⟨_, rfl, rfl⟩
+        exact ⟨_, rfl, CsiState.late_inter _⟩
       · rw [ite_eq_right hd]
         by_cases hsemi : (x == 0x3B) = true
         · rw [ite_eq_left hsemi]
-          exact ⟨_, rfl, inter_csiPush s false⟩
+          exact ⟨_, rfl, (CsiState.late_inter _).trans (inter_csiPush s false)⟩
         · rw [ite_eq_right hsemi]
           by_cases hcolon : (x == 0x3A) = true
           · rw [ite_eq_left hcolon]
-            exact ⟨_, rfl, inter_csiPush s true⟩
+            exact ⟨_, rfl, (CsiState.late_inter _).trans (inter_csiPush s true)⟩
           · -- 0x30…0x3B with none of the above is impossible
             grind
     obtain ⟨t, hxs, hti⟩ := hstep
@@ -563,25 +563,25 @@ the record equation carries both the value and singleton shape to the grid layer
 state equation preserves every receiver field, including parser metadata that
 later dispatches inspect. The number is clamped for every `Nat`, including zero. -/
 theorem csi_digits_feed_eq (n : Nat) {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
-    (hu : v.u8need = 0) (hcur : s.cur = 0) :
+    (hu : v.u8need = 0) (hi : s.inter = 0) (hcur : s.cur = 0) :
     v.feed (digits n) =
       { v with pstate := .csi { s with cur := min n 65535, haveCur := true } } := by
   obtain ⟨s', heq⟩ := csi_param_run_frame (digits n) hg hu (paramBytes_digits n)
   have hne : digits n ≠ [] := by
     unfold digits
     split <;> simp
-  have hp := csi_digits_feed (digits n) hg (digits_range n) hne
+  have hp := csi_digits_feed (digits n) hg hi (digits_range n) hne
   rw [heq] at hp
   simp only [hcur, accDigits_digits] at hp
   rw [heq, PState.csi.inj hp]
 
 /-- A digit run, as a record equation *and* with its accumulated value. -/
 theorem csi_digits_run_eq (n : Nat) {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
-    (hu : v.u8need = 0) (hcur : s.cur = 0) :
+    (hu : v.u8need = 0) (hi : s.inter = 0) (hcur : s.cur = 0) :
     ∃ s', v.feed (digits n) = { v with pstate := .csi s' }
       ∧ s'.cur = min n 65535 ∧ s'.haveCur = true ∧ s'.params = s.params
       ∧ s'.inter = s.inter ∧ s'.curSub = s.curSub := by
-  exact ⟨_, csi_digits_feed_eq n hg hu hcur, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨_, csi_digits_feed_eq n hg hu hi hcur, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- A decimal tail extends the collector by one clamped parameter, then dispatches.
 Its full state equation supports both preservation and state changes, retaining
@@ -596,7 +596,7 @@ theorem csi_digits_tail_eq (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
           { t with params := s.params.push (min n 65535, s.curSub) } final with
         pstate := .ground, last := none } := by
   dsimp only
-  rw [feed_append, csi_digits_feed_eq n hg hu hcur]
+  rw [feed_append, csi_digits_feed_eq n hg hu hi hcur]
   rw [show ∀ w : Vt, w.feed [final] = w.step final from fun _ => rfl]
   rw [csi_final_step_eq final
       (v := { v with pstate := .csi { s with cur := min n 65535, haveCur := true } })
@@ -642,10 +642,10 @@ theorem shape_feed_eq (k : Fin 7) {v : Vt} (hg : v.pstate = .ground) (hu : v.u8n
       simp [shapeAnsi, csiB],
     feed_append, keeps_csi_open hg hu, feed_append,
     csi_digits_feed_eq k.val (v := { v with pstate := .csi {} }) (s := ({} : CsiState)) rfl
-      (by simpa using hu) rfl,
+      (by simpa using hu) rfl rfl,
     space_q_feed_eq rfl (by simpa using hu)]
-  simp [Vt.csiInterEnd, CsiState.shape, CsiState.first, CsiState.withInter, CsiState.softResets,
-    hk, ← hg]
+  simp [Vt.csiInterEnd, CsiState.close, CsiState.shape, CsiState.first, CsiState.withInter,
+    CsiState.softResets, hk, ← hg]
 
 /-- DECSCUSR leaves alone every projection blind to the modes: it returns to ground, decodes
 nothing and writes only the cursor's shape. -/

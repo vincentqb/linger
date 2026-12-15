@@ -329,6 +329,15 @@ example :
         true := by
   native_decide
 
+/-- An SGR rewritten to what the terminal reads in it, `58;5;38;5;300`: the underline's colour,
+entry 38 of the palette, blink, and 300, which is no attribute, shown as `58;5;38;5`; and the
+terminal reads the two alike, 58 and its colour as one attribute. -/
+example :
+    seenAllSplits profileVt (csiOf "58;5;38;5;300m") (csiOf "58;5;38;5m", [], .ground) = true ∧
+      ((profileVt.feed (csiOf "58;5;38;5;300m")).pen == (profileVt.feed (csiOf "58;5;38;5m")).pen) =
+        true := by
+  native_decide
+
 /-! ### Every spelling within the cap
 
 A control sequence written as its bytes, whether or not its numbers write it so, is held to its
@@ -336,7 +345,8 @@ final byte within `csiCap` bytes and shown as its verdict has it: an empty param
 one and an intermediate byte as written, where the terminal reads them as a client does; an SGR
 with an empty or zero-led parameter or a sub-parameter rewritten to the SGR the terminal reads;
 and an intermediate byte the terminal reads nothing for withheld. The longest sequence the
-scanner holds is still read whole, and one byte more is withheld. -/
+scanner holds is still read whole, and one byte more is read from the terminal's collector
+(below). -/
 
 example :
     passthroughAllSplits profileVt (csiOf ";5H") = true ∧
@@ -355,7 +365,53 @@ def longestCsi : Bytes := [ESC, 0x5B] ++ List.replicate (csiCap - 3) 0x30 ++ [0x
 example :
     (longestCsi.length = csiCap + 1) ∧
       seenAllSplits profileVt longestCsi (csiOf "1m", [], .ground) = true ∧
-      withheldWhole profileVt ([ESC, 0x5B, 0x30] ++ longestCsi.drop 2) = true := by
+      seenAllSplits profileVt ([ESC, 0x5B, 0x30] ++ longestCsi.drop 2) (csiOf "1m", [], .ground) =
+        true := by
+  native_decide
+
+/-! ### Past the cap
+
+A control sequence longer than `csiCap` bytes, of which the scanner holds nothing, is read at its
+final byte from the terminal's collector, its parameters numbers within the terminal's caps, and
+shown as the terminal read it (`Stream.longVerdict`), however long its padding: an SGR 1 as
+`CSI 1 m`, DECSCUSR as `CSI 3 SP q` and a REP as the character it repeats, then a REP of one
+fewer; and withheld as its reading says: xterm's key modifiers (`CSI > 4 ; 2 m`), which padding
+does not get past, a sequence of 17 parameters and one with a parameter byte after an
+intermediate byte, which no terminal acts on, and a request the terminal owns, which it answers
+with nothing. A control within it reaches clients at once. -/
+
+/-- `n` zeros, the padding that lengthens a parameter. -/
+def zeros (n : Nat) : Bytes := List.replicate n 0x30
+
+/-- `ESC [`, the text `pre`, `n` zeros and the text `post`: a control sequence padded past the
+cap. -/
+def padded (pre : String) (n : Nat) (post : String) : Bytes :=
+  csiOf pre ++ zeros n ++ post.toUTF8.toList
+
+example :
+    seenAllSplits profileVt (padded "" 200 "1m") (csiOf "1m", [], .ground) = true ∧
+      seenAllSplits profileVt (padded "" 130 "3 q") (csiOf "3 q", [], .ground) = true ∧
+      seenAllSplits profileVt (padded "" 130 "1\x07;2H") ([BEL] ++ csiOf "1;2H", [], .ground) =
+        true := by
+  native_decide
+
+example : withheldAllSplits profileVt (padded ">" 200 "4;2m") = true := by native_decide
+
+example :
+    withheldAllSplits profileVt (padded "" 130 ";;;;;;;;;;;;;;;;!p") = true ∧
+      withheldAllSplits profileVt (padded "" 130 " 3q") = true ∧
+      withheldAllSplits profileVt (padded "?" 130 "6n") = true := by
+  native_decide
+
+/-- A REP past the cap, after `a`, which it repeats: `a` then a REP of four, and with its `b`
+raised to 8 bits, which the terminal reads folded, the same. -/
+example :
+    seenAllSplits profileVt ([0x61] ++ padded "" 130 "5b")
+          ([0x61, 0x61] ++ csiOf "4b", [], .ground) =
+        true ∧
+      seenAllSplits profileVt ([0x61] ++ (padded "" 130 "5b").dropLast ++ [0xE2])
+          ([0x61, 0x61] ++ csiOf "4b", [], .ground) =
+        true := by
   native_decide
 
 /-! ### Bytes that begin no character

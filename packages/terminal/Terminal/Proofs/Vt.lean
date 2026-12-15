@@ -345,6 +345,13 @@ theorem csiValuesOk_push {s : CsiState} (h : CsiValuesOk s) (sub : Bool) :
   · rw [csiPush_of_ge s sub (by omega)]
     exact ⟨by simp, h.paramsLe, fun _ => rfl⟩
 
+/-- A parameter byte after an intermediate byte keeps the values bounded: it sets only `ignore`. -/
+theorem csiValuesOk_late {s : CsiState} (h : CsiValuesOk s) : CsiValuesOk s.late := by
+  unfold CsiState.late
+  split
+  · exact ⟨h.curLe, h.paramsLe, h.emptyCur⟩
+  · exact h
+
 /-- Every CSI collector a parser state holds, pending or behind a held C1 byte, has bounded
 values. -/
 def PState.CsiOk : PState → Prop
@@ -457,6 +464,12 @@ theorem csiOk_stepCsi {v : Vt} {s : CsiState} (h : CsiOk v) (hs : CsiValuesOk s)
     | exact csiOk_set ⟨Nat.min_le_right _ _, hs.paramsLe, fun hc => Bool.noConfusion hc⟩
     | exact csiOk_set (csiValuesOk_push hs false)
     | exact csiOk_set (csiValuesOk_push hs true)
+    |
+      exact
+        csiOk_set
+          (csiValuesOk_late ⟨Nat.min_le_right _ _, hs.paramsLe, fun hc => Bool.noConfusion hc⟩)
+    | exact csiOk_set (csiValuesOk_late (csiValuesOk_push hs false))
+    | exact csiOk_set (csiValuesOk_late (csiValuesOk_push hs true))
     | ( refine csiOk_set ?_
         unfold CsiState.mark
         split <;> exact ⟨hs.curLe, hs.paramsLe, hs.emptyCur⟩)

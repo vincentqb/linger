@@ -182,12 +182,14 @@ theorem Grows.toList {v w : Vt} (h : v.sb.data.size ≤ sbCap) (hg : Grows v w) 
 /-- A sequence with an intermediate byte keeps the history: DECSTR resets no history. -/
 theorem sb_csiInterEnd (v : Vt) (s : CsiState) (b : UInt8) : (v.csiInterEnd s b).sb = v.sb := by
   unfold Vt.csiInterEnd Vt.softReset
+  dsimp only
   split <;> rfl
 
 /-- A sequence with an intermediate byte ends in ground. -/
 theorem ps_csiInterEnd (v : Vt) (s : CsiState) (b : UInt8) :
     (v.csiInterEnd s b).pstate = .ground := by
   unfold Vt.csiInterEnd Vt.softReset
+  dsimp only
   split <;> rfl
 
 /-- Whether a parser state waits for the byte after an ESC: an escape sequence's, or a string's,
@@ -480,6 +482,12 @@ theorem getD_push_zero (a : Array (Nat × Bool)) (x : Nat × Bool) :
   · left
     have hpos : 0 < a.size := Nat.pos_of_ne_zero ha
     simpa [Array.getD, hpos, Array.getElem_push_lt hpos] using h
+
+/-- A parameter byte after an intermediate byte asks for no mode 3 that the collector did not
+already hold. -/
+theorem dangerous_late {s : CsiState} (h : Dangerous s.late) : Dangerous s := by
+  unfold Dangerous at h ⊢
+  rwa [CsiState.late_params, CsiState.late_cur] at h
 
 /-- A private marker asks for no mode 3 that the collector did not already hold. -/
 theorem dangerous_mark {s : CsiState} {b : UInt8} (h : Dangerous (s.mark b)) : Dangerous s := by
@@ -975,6 +983,7 @@ theorem stepCsi_csi {w : Vt} {s s' : CsiState} (hp : w.pstate = .csi s) {b : UIn
     subst hs
     obtain ⟨hlt, hne, hne'⟩ := low (by omega) (by omega)
     refine ⟨Or.inl hlt, hne, hne', hc'.1, hc'.2, fun hd' => ?_⟩
+    replace hd' := Grows.dangerous_late hd'
     unfold Grows.Dangerous at hd' ⊢
     rcases hd' with hd' | hd'
     · exact Or.inl (Or.inl hd')
@@ -991,7 +1000,7 @@ theorem stepCsi_csi {w : Vt} {s s' : CsiState} (hp : w.pstate = .csi s) {b : UIn
     subst hsemi
     exact
       ⟨Or.inl (by decide), by decide, by decide, by decide, by decide, fun hd =>
-        Or.inl (Grows.dangerous_csiPush false hd)⟩
+        Or.inl (Grows.dangerous_csiPush false (Grows.dangerous_late hd))⟩
   split at h
   · rename_i hcolon
     have hs := Option.some.inj h
@@ -1000,7 +1009,7 @@ theorem stepCsi_csi {w : Vt} {s s' : CsiState} (hp : w.pstate = .csi s) {b : UIn
     subst hcolon
     exact
       ⟨Or.inl (by decide), by decide, by decide, by decide, by decide, fun hd =>
-        Or.inl (Grows.dangerous_csiPush true hd)⟩
+        Or.inl (Grows.dangerous_csiPush true (Grows.dangerous_late hd))⟩
   split at h
   · rename_i hpriv
     have hs := Option.some.inj h

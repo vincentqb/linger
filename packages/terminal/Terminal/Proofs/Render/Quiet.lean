@@ -60,13 +60,15 @@ theorem accDigits_digits (n : Nat) : accDigits 0 (digits n) = min n 65535 := by
 
 /-! ### …and the accumulator is what the parser actually runs -/
 
-/-- One digit byte steps the accumulator, keeping every other field. -/
-theorem csi_digit_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s) (h1 : 0x30 ≤ b)
-    (h2 : b ≤ 0x39) :
+/-- One digit byte steps the accumulator, keeping every other field but `ignore`, which it sets
+after an intermediate byte (`CsiState.late`), -/
+theorem csi_digit_step_late {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
+    (h1 : 0x30 ≤ b) (h2 : b ≤ 0x39) :
     (v.step b).pstate =
       .csi
-        { s with
-          cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true } := by
+        ({ s with
+              cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true } :
+            CsiState).late := by
   obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
   rw [Terminal.Vt.step_of_csi b hg]
   unfold Vt.stepCsi
@@ -77,26 +79,36 @@ theorem csi_digit_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
     exact ⟨h1, h2⟩
   rw [ite_eq_left hd]
 
-/-- A whole digit run drives the accumulator to `accDigits`. -/
+/-- …and every field before an intermediate byte. -/
+theorem csi_digit_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
+    (hi : s.inter = 0) (h1 : 0x30 ≤ b) (h2 : b ≤ 0x39) :
+    (v.step b).pstate =
+      .csi
+        { s with
+          cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true } := by
+  rw [csi_digit_step_late b hg h1 h2, CsiState.late_digit hi]
+
+/-- A whole digit run, before an intermediate byte, drives the accumulator to `accDigits`. -/
 theorem csi_digits_feed :
     ∀ (bs : Bytes) {v : Vt} {s : CsiState},
       v.pstate = .csi s →
+        s.inter = 0 →
         (∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x39) →
         bs ≠ [] →
         (v.feed bs).pstate =
           .csi
             { s with
               cur := accDigits s.cur bs, haveCur := true }
-  | [], _, _, _, _, hne => absurd rfl hne
-  | [x], v, s, hg, h, _ => by
+  | [], _, _, _, _, _, hne => absurd rfl hne
+  | [x], v, s, hg, hi, h, _ => by
     rw [show ([x] : Bytes) = x :: [] from rfl, feed_cons]
-    have hx := csi_digit_step x hg (h x (by simp)).1 (h x (by simp)).2
+    have hx := csi_digit_step x hg hi (h x (by simp)).1 (h x (by simp)).2
     show ((v.step x).feed []).pstate = _
     simpa [Vt.feed, accDigits] using hx
-  | x :: y :: rest, v, s, hg, h, _ => by
+  | x :: y :: rest, v, s, hg, hi, h, _ => by
     rw [feed_cons]
-    have hx := csi_digit_step x hg (h x (by simp)).1 (h x (by simp)).2
-    have hrest := csi_digits_feed (y :: rest) hx (fun b hb => h b (by simp [hb])) (by simp)
+    have hx := csi_digit_step x hg hi (h x (by simp)).1 (h x (by simp)).2
+    have hrest := csi_digits_feed (y :: rest) hx hi (fun b hb => h b (by simp [hb])) (by simp)
     rw [hrest]
     simp [accDigits]
 
@@ -105,7 +117,7 @@ theorem csi_digits_feed :
 `inter`/`ignore`/`priv` facts come along because `csi_digits_feed` returns
 a record *update*: a digit run touches nothing else. -/
 theorem csi_digits_value (n : Nat) {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
-    (hcur : s.cur = 0) :
+    (hi : s.inter = 0) (hcur : s.cur = 0) :
     ∃ s',
       (v.feed (digits n)).pstate = .csi s' ∧
         s'.cur = min n 65535 ∧
@@ -115,7 +127,8 @@ theorem csi_digits_value (n : Nat) {v : Vt} {s : CsiState} (hg : v.pstate = .csi
   have hne : digits n ≠ [] := by
     rw [digits]
     split <;> simp
-  refine ⟨_, csi_digits_feed (digits n) hg (digits_range n) hne, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine
+    ⟨_, csi_digits_feed (digits n) hg hi (digits_range n) hne, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
   show accDigits s.cur (digits n) = min n 65535
   rw [hcur]
   exact accDigits_digits n
@@ -127,11 +140,12 @@ theorem csi_digits_value (n : Nat) {v : Vt} {s : CsiState} (hg : v.pstate = .csi
 `sgrOf_feed` an SGR's codes through that walk.
 -/
 
-/-- `;` closes the current parameter and starts the next. -/
-theorem csi_semi_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) :
+/-- `;` closes the current parameter and starts the next, before an intermediate byte. -/
+theorem csi_semi_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) (hi : s.inter = 0) :
     (v.step 0x3B).pstate = .csi (csiPush s false) := by
   rw [Terminal.Vt.step_of_csi 0x3B hg]
-  rfl
+  show PState.csi (csiPush s false).late = _
+  rw [CsiState.late_push hi]
 
 /-! ### DECOM, reset on purpose
 
@@ -218,7 +232,7 @@ theorem frame_csi_digits_feed :
   | [], _, _, _, _ => rfl
   | x :: xs, v, s, hg, h => by
     rw [feed_cons]
-    have hx := csi_digit_step x hg (h x (by simp)).1 (h x (by simp)).2
+    have hx := csi_digit_step_late x hg (h x (by simp)).1 (h x (by simp)).2
     exact
       (frame_csi_digits_feed xs hx (fun b hb => h b (by simp [hb]))).trans
         (frame_csi_digit_step x hg (h x (by simp)).1 (h x (by simp)).2)
@@ -300,13 +314,13 @@ theorem csi_plain_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
   dsimp only
   rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
-  · rw [ite_eq_left hd]; exact ⟨_, rfl, rfl⟩
+  · rw [ite_eq_left hd]; exact ⟨_, rfl, CsiState.late_priv _⟩
   by_cases hsemi : (b == 0x3B) = true
   · rw [ite_eq_right (by simp [hd]), ite_eq_left hsemi]
-    exact ⟨_, rfl, Terminal.Vt.priv_csiPush _ _⟩
+    exact ⟨_, rfl, (CsiState.late_priv _).trans (Terminal.Vt.priv_csiPush _ _)⟩
   by_cases hcolon : (b == 0x3A) = true
   · rw [ite_eq_right (by simp [hd]), ite_eq_right (by simp [hsemi]), ite_eq_left hcolon]
-    exact ⟨_, rfl, Terminal.Vt.priv_csiPush _ _⟩
+    exact ⟨_, rfl, (CsiState.late_priv _).trans (Terminal.Vt.priv_csiPush _ _)⟩
   · -- 0x30…0x3B minus digits, `;` and `:` is empty
     exfalso
     have hb39 : ¬ (b.toNat ≤ 57) := by
@@ -434,7 +448,7 @@ theorem quiet_csiPriv (n : Nat) (final : UInt8) (hn : n ≠ 6)
     exact org_step_of_esc 0x5B he (by decide) (by rw [org_step_of_ground 0x1B hg]; exact ho)
   rw [show ∀ (w : Vt), w.feed (digits n ++ [final]) = (w.feed (digits n)).feed [final] from
     fun w => by simp [Vt.feed, List.foldl_append]]
-  obtain ⟨s', hs', hcur', hhave', hpar', -⟩ := csi_digits_value n hm rfl
+  obtain ⟨s', hs', hcur', hhave', hpar', -⟩ := csi_digits_value n hm rfl rfl
   -- the digit run writes only the accumulator, so `origin` is carried by the frame
   have hmodes : ((((v.step 0x1B).step 0x5B).step 0x3F).feed (digits n)).modes
       = (((v.step 0x1B).step 0x5B).step 0x3F).modes :=
@@ -556,7 +570,7 @@ theorem decom_off_any (v : Vt) (hg : v.pstate = .ground) :
       = (w.feed (digits 6)).feed [(0x6C : UInt8)] from
     fun w => by simp [Vt.feed, List.foldl_append]]
   obtain ⟨s', hs', hcur', hhave', hpar', hint', hign', -, hpriv'⟩ :=
-    csi_digits_value 6 hm rfl
+    csi_digits_value 6 hm rfl rfl
   rw [show ∀ (w : Vt), w.feed [(0x6C : UInt8)] = w.step 0x6C from fun _ => rfl]
   exact org_step_of_csi_decom_off hs' (by simp [hign']) (by simp [hpriv']) (by simp [hpar'])
     hhave' (by simp [hint']) (by rw [hcur']; decide)

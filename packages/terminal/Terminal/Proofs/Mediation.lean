@@ -33,6 +33,22 @@ theorem csiEnd_scan (v : Vt) (rev : Bytes) (f : UInt8) : (csiEnd v rev f).scan =
   unfold csiEnd
   split <;> rfl
 
+/-- …and so does the end of one longer than `csiCap` bytes, -/
+theorem csiLongEnd_scan (u : Vt) (f : UInt8) : (csiLongEnd u f).scan = .ground := by
+  unfold csiLongEnd
+  split
+  · dsimp only
+    split <;> rfl
+  · rfl
+
+/-- …and writes the child nothing, -/
+theorem csiLongEnd_replies (u : Vt) (f : UInt8) : (csiLongEnd u f).replies = [] := by
+  unfold csiLongEnd
+  split
+  · dsimp only
+    split <;> rfl
+  · rfl
+
 /-- …and so does an OSC's. -/
 theorem oscEnd_scan (seq p : Bytes) : (oscEnd seq p).scan = .ground := by
   unfold oscEnd
@@ -90,10 +106,11 @@ theorem advance_of_ne_rep (s : Scan) (u v : Vt) {b : UInt8} (hb : fold b ≠ 0x6
 
 /-- …and so it does outside a control sequence and a C1 byte held within a sequence. -/
 theorem advance_of_ne {s : Scan} (u v : Vt) (b : UInt8) (h : ∀ rev, s ≠ .csi rev)
-    (hc : ∀ inner, s ≠ .c1 inner) : s.advance u v b = s.step u v b := by
+    (hc : ∀ inner, s ≠ .c1 inner) (hl : s ≠ .csiLong) : s.advance u v b = s.step u v b := by
   cases s
   case csi rev => exact absurd rfl (h rev)
   case c1 inner => exact absurd rfl (hc inner)
+  case csiLong => exact absurd rfl hl
   all_goals rfl
 
 /-- Where the scanner releases no REP, it steps as `Scan.step` does. -/
@@ -136,6 +153,23 @@ theorem advance_scan (s : Scan) (u v : Vt) (b : UInt8) :
             · simp at hin
         · cases hres
       | _ => simp [Scan.resumed] at hres
+  · next out hres hrep =>
+      have hb := fold_eq_rep (repRelease_final hrep)
+      show Scan.ground = _
+      cases s with
+      | csiLong =>
+        rcases hb with rfl | rfl <;>
+          simp [Scan.step, Scan.folds, Scan.stepLow, fold, csiLongEnd_scan]
+      | c1 inner =>
+        simp only [Scan.resumed] at hres
+        split at hres
+        · next hin =>
+            subst hres
+            rcases hb with rfl | rfl
+            · simp [Scan.step, Scan.stepLow, csiLongEnd_scan]
+            · simp at hin
+        · cases hres
+      | _ => simp [Scan.resumed] at hres
   · rfl
 
 /-- A REP's release writes the child nothing, and any other byte what `Scan.step` writes. -/
@@ -143,6 +177,7 @@ theorem advance_replies (s : Scan) (u v : Vt) (b : UInt8) :
     (s.advance u v b).replies = [] ∨ (s.advance u v b).replies = (s.step u v b).replies := by
   unfold Scan.advance
   split
+  · exact .inl rfl
   · exact .inl rfl
   · exact .inr rfl
 
@@ -277,7 +312,7 @@ theorem dcsHeadEnd_replies (rev : Bytes) (f : UInt8) : (dcsHeadEnd rev f).replie
 theorem stepLow_reply_noNl (s : Scan) (u v : Vt) (b : UInt8) : NoNl (s.stepLow u v b).replies := by
   cases s <;> simp only [Scan.stepLow]
   all_goals repeat' split
-  all_goals try simp only [groundStep_replies, dcsHeadEnd_replies]
+  all_goals try simp only [groundStep_replies, dcsHeadEnd_replies, csiLongEnd_replies]
   all_goals
     first
     | exact NoNl.nil
@@ -459,6 +494,11 @@ theorem csiEnd_bounded (v : Vt) (rev : Bytes) (f : UInt8) : (csiEnd v rev f).sca
   rw [csiEnd_scan]
   trivial
 
+/-- …one longer than `csiCap` bytes, -/
+theorem csiLongEnd_bounded (u : Vt) (f : UInt8) : (csiLongEnd u f).scan.Bounded := by
+  rw [csiLongEnd_scan]
+  trivial
+
 /-- …an OSC's, -/
 theorem oscEnd_bounded (seq p : Bytes) : (oscEnd seq p).scan.Bounded := by
   rw [oscEnd_scan]
@@ -481,6 +521,7 @@ theorem Scan.Bounded.stepLow {s : Scan} {u v : Vt} {b : UInt8} (h : s.Bounded) :
     | exact escStep_bounded _
     | exact groundStep_bounded _ _
     | exact csiEnd_bounded _ _ _
+    | exact csiLongEnd_bounded _ _
     | exact oscEnd_bounded _ _
     | exact dcsHeadEnd_bounded _ _
     | trivial

@@ -1655,7 +1655,7 @@ theorem org_resume (v : Vt) (b : UInt8) : (v.resume b).modes.origin = v.modes.or
 sets at most the cursor's shape. DECSTR, `CSI ! p`, resets it. -/
 theorem org_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) (hr : final ≠ 0x70) :
     (v.csiInterEnd s final).modes.origin = v.modes.origin := by
-  have hs : s.softResets final = false := by
+  have hs : s.close.softResets final = false := by
     unfold CsiState.softResets
     simp [hr]
   unfold Vt.csiInterEnd

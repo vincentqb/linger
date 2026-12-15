@@ -755,6 +755,14 @@ theorem inv_push {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps
     show (s.params.push _).size = seps + 1
     rw [Array.size_push, h.2 hi]
 
+/-- A parameter byte after an intermediate byte only ignores the collector, -/
+theorem inv_late {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps s) :
+    CsiInv acts seps s.late := by
+  unfold CsiState.late
+  split
+  · exact ⟨fun _ => .inr (.inr rfl), fun hi => by cases hi⟩
+  · exact h
+
 /-- A private marker leaves the collector marked, or ignored, -/
 theorem inv_mark {acts : Bool} {seps : Nat} {s : CsiState} {b : UInt8} (h : CsiInv acts seps s)
     (hb : 60 ≤ b.toNat) : CsiInv false seps (s.mark b) := by
@@ -1353,9 +1361,10 @@ theorem csi_digit {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     (h1 : 0x30 ≤ (fold b).toNat) (h2 : (fold b).toNat ≤ 0x39) :
     RepTracks (.csi acts seps) (v.step b) := by
   refine
-    ⟨⟨{ s with
-          cur := min (s.cur * 10 + ((fold b).toNat - 0x30)) 65535, haveCur := true },
-        ?_, h⟩,
+    ⟨⟨({ s with
+              cur := min (s.cur * 10 + ((fold b).toNat - 0x30)) 65535, haveCur := true } :
+            CsiState).late,
+        ?_, inv_late h⟩,
       uz_step_off (fun e => nomatch hg.symm.trans e) (fun _ e => nomatch hg.symm.trans e) hu⟩
   rw [step_of_csi_quiet b hg hu]
   show (v.stepCsi s b).pstate = _
@@ -1373,11 +1382,11 @@ theorem csi_sep {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
   rw [step_fold ⟨hu, .inr (.inr (.inr ⟨s, hg⟩))⟩ b]
   rcases hb with hb | hb
   · rw [eq_of_toNat 0x3A hb]
-    refine ⟨⟨csiPush s true, ?_, inv_push h true⟩, uz_step_off hn hc hu⟩
+    refine ⟨⟨(csiPush s true).late, ?_, inv_late (inv_push h true)⟩, uz_step_off hn hc hu⟩
     rw [step_of_csi_quiet _ hg hu]
     rfl
   · rw [eq_of_toNat 0x3B hb]
-    refine ⟨⟨csiPush s false, ?_, inv_push h false⟩, uz_step_off hn hc hu⟩
+    refine ⟨⟨(csiPush s false).late, ?_, inv_late (inv_push h false)⟩, uz_step_off hn hc hu⟩
     rw [step_of_csi_quiet _ hg hu]
     rfl
 

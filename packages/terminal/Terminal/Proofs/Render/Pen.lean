@@ -629,17 +629,17 @@ theorem csi_param_run_frame :
 
 /-- One `<digits>;` group: the number closes into the array and the
 accumulator is clear for the next. -/
-theorem csi_group_step {v : Vt} {s : CsiState} (n : Nat) (hg : v.pstate = .csi s) (hcur : s.cur = 0)
-    (hsize : s.params.size < 16) :
+theorem csi_group_step {v : Vt} {s : CsiState} (n : Nat) (hg : v.pstate = .csi s) (hi : s.inter = 0)
+    (hcur : s.cur = 0) (hsize : s.params.size < 16) :
     (v.feed (digits n ++ [0x3B])).pstate =
       .csi
         { s with
           params := s.params.push (min n 65535, s.curSub), cur := 0, curSub := false,
           haveCur := false } := by
   rw [feed_append]
-  obtain ⟨s1, hs1, hcur1, hhave1, hpar1, hint1, hign1, hsub1, hpv1⟩ := csi_digits_value n hg hcur
+  obtain ⟨s1, hs1, hcur1, hhave1, hpar1, hint1, hign1, hsub1, hpv1⟩ := csi_digits_value n hg hi hcur
   rw [show ∀ (w : Vt), w.feed [(0x3B : UInt8)] = w.step 0x3B from fun _ => rfl]
-  rw [csi_semi_step hs1]
+  rw [csi_semi_step hs1 (hint1.trans hi)]
   rw [csiPush_of_lt s1 false
       (by
         rw [hpar1]; exact hsize)]
@@ -652,6 +652,7 @@ exactly those numbers as the parameter array. -/
 theorem csi_joinSemi_feed :
     ∀ (codes : List Nat) {v : Vt} {s : CsiState},
       v.pstate = .csi s →
+        s.inter = 0 →
         s.cur = 0 →
         s.curSub = false →
         codes ≠ [] →
@@ -666,21 +667,22 @@ theorem csi_joinSemi_feed :
             s'.params.size < 16 ∧
             (s'.params.push (min s'.cur 65535, s'.curSub)).toList =
               s.params.toList ++ codes.map (fun n => (min n 65535, false))
-  | [], _, _, _, _, _, hne, _ => absurd rfl hne
-  | [n], v, s, hg, hcur, hsub, _, hcap => by
-    obtain ⟨s1, hs1, hcur1, hhave1, hpar1, hint1, hign1, hsub1, hpv1⟩ := csi_digits_value n hg hcur
+  | [], _, _, _, _, _, _, hne, _ => absurd rfl hne
+  | [n], v, s, hg, hi, hcur, hsub, _, hcap => by
+    obtain ⟨s1, hs1, hcur1, hhave1, hpar1, hint1, hign1, hsub1, hpv1⟩ :=
+      csi_digits_value n hg hi hcur
     refine ⟨s1, hs1, hhave1, by rw [hsub1, hsub], hpv1, hint1, hign1, ?_, ?_⟩
     · rw [hpar1]; simp at hcap; omega
     · rw [hcur1, hpar1, hsub1, hsub, show min (min n 65535) 65535 = min n 65535 from by omega]
       simp
-  | n :: m :: ns, v, s, hg, hcur, hsub, _, hcap => by
+  | n :: m :: ns, v, s, hg, hi, hcur, hsub, _, hcap => by
     rw [show joinSemi (n :: m :: ns) = (digits n ++ [0x3B]) ++ joinSemi (m :: ns) from by
         simp [joinSemi, List.append_assoc]]
     rw [feed_append]
     have hsz : s.params.size < 16 := by
       simp at hcap; omega
     obtain ⟨s', hs', h1, h2, h3, h4, h5, h6, h7⟩ :=
-      csi_joinSemi_feed (m :: ns) (csi_group_step n hg hcur hsz) rfl rfl (by simp)
+      csi_joinSemi_feed (m :: ns) (csi_group_step n hg hi hcur hsz) hi rfl rfl (by simp)
         (by
           simp only [Array.size_push]; simp at hcap ⊢; omega)
     refine ⟨s', hs', h1, h2, by rw [h3], by rw [h4], by rw [h5], h6, ?_⟩
@@ -702,7 +704,7 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
     csi_param_run_frame (joinSemi codes) (v := { v with pstate := .csi {} }) rfl hu
       (paramBytes_joinSemi codes)
   obtain ⟨s', hs', hhave, hsub, hpriv, hinter, hign, hsize, hpush⟩ :=
-    csi_joinSemi_feed codes (v := { v with pstate := .csi {} }) rfl rfl rfl hne
+    csi_joinSemi_feed codes (v := { v with pstate := .csi {} }) rfl rfl rfl rfl hne
       (by simpa using hcap)
   -- the two views agree, so the run's result is a record we can compute with
   have hid : s1 = s' := by

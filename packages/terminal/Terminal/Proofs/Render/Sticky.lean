@@ -457,7 +457,8 @@ theorem stick_csi_semi_open (a : Nat) (halt : a < 65535) {g : Vt}
         (g.feed (digits a ++ [0x3B])).u8need = 0 ∧
         stick (g.feed (digits a ++ [0x3B])) = stick g := by
   obtain ⟨sa, hfA, -⟩ := csi_param_run_inter (digits a) hg hgu (paramBytes_digits a)
-  obtain ⟨sa', hpsA, hcurA, hhaveA, hparA, hintA, hignA, hsubA, hprivA⟩ := csi_digits_value a hg rfl
+  obtain ⟨sa', hpsA, hcurA, hhaveA, hparA, hintA, hignA, hsubA, hprivA⟩ :=
+    csi_digits_value a hg rfl rfl
   have hsA : sa = sa' :=
     PState.csi.inj ((by rw [hfA] : (g.feed (digits a)).pstate = .csi sa).symm.trans hpsA)
   have hfeed : g.feed (digits a ++ [0x3B]) = { g with pstate := .csi (csiPush sa false) } := by
@@ -466,8 +467,11 @@ theorem stick_csi_semi_open (a : Nat) (halt : a < 65535) {g : Vt}
       hfA, step_of_csi_quiet 0x3B (v := { g with pstate := .csi sa }) rfl (by rw [hgu])]
     have e :
       Vt.stepCsi { g with pstate := .csi sa } sa 0x3B =
-        { g with pstate := .csi (csiPush sa false) } :=
-      rfl
+        { g with pstate := .csi (csiPush sa false) } := by
+      show { g with pstate := .csi (csiPush sa false).late } = _
+      rw [CsiState.late_push
+          (by
+            rw [hsA]; exact hintA)]
     rw [e]
     exact settle_of_ps _ (by simp)
   have hpush :
@@ -1337,7 +1341,8 @@ theorem cup_feed_eq (row col : Nat) (hr : 0 < row) (hc : 0 < col) (hrcap : row �
     csi_param_run_frame (joinSemi [row, col]) (v := { v with pstate := .csi {} }) rfl hu
       (paramBytes_joinSemi _)
   obtain ⟨t, ht, hh, hs, hp, hi, hn, hz, hv⟩ :=
-    csi_joinSemi_feed [row, col] (v := { v with pstate := .csi {} }) rfl rfl rfl (by simp) (by simp)
+    csi_joinSemi_feed [row, col] (v := { v with pstate := .csi {} }) rfl rfl rfl rfl (by simp)
+      (by simp)
   have he : s = t := by
     rw [hf] at ht
     exact PState.csi.inj ht

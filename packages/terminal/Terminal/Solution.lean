@@ -3436,6 +3436,48 @@ theorem stream_exact_rejects_unfolded :
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
+theorem stream_exact_rejects_capped :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- SGR 1 padded with zeros past what the scanner holds, which the mediator shows as `CSI 1 m`,
+  -- what the terminal reads, where one that dropped such a sequence would show clients nothing
+  have ok : ∀ t ∈ [Stream.Token.seq (List.replicate 130 0x30 ++ [0x31]) [] 0x6D], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_respelled :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.respelled Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.respelled Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.respelled Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- xterm's setting of its key modifiers, `CSI > 4 ; 2 m`, padded with zeros past what the
+  -- scanner holds, which the mediator withholds, where one that showed such a sequence written
+  -- short, as the terminal reads it, would let it reach every client
+  have ok :
+    ∀ t ∈ [Stream.Token.seq ([0x3E] ++ List.replicate 130 0x30 ++ [0x34, 0x3B, 0x32]) [] 0x6D],
+      t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
 theorem passes_listed (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) : t.passes = true :=
   Mediation.passes_of_visible v between t ok shown

@@ -20,11 +20,12 @@ terminal draws. Beside the scanner, it hears what the output tells of its progra
 notification, and a shell's marks. Title updates are `Terminal.Title`.
 
 The scanner holds a sequence until it can tell what it is, within bounds: an escape sequence
-until its final byte, a control sequence within `csiCap` bytes, an OSC within `oscCap`, a DCS's
-head within `csiCap` and an XTGETTCAP or DECRQSS request within `dcsCap`, an APC until its first
-byte, and a UTF-8 character until its last byte, released whole, or as the U+FFFD the terminal
-draws when a byte cuts it short, so that every client draws as many as the terminal, whatever its
-own decoder would draw for the bytes. A string
+until its final byte, a control sequence within `csiCap` bytes, and past them nothing, the
+terminal's own collector, whose parameters are numbers within its caps, telling at the final byte
+what it read, an OSC within `oscCap`, a DCS's head within `csiCap` and an XTGETTCAP or DECRQSS
+request within `dcsCap`, an APC until its first byte, and a UTF-8 character until its last byte,
+released whole, or as the U+FFFD the terminal draws when a byte cuts it short, so that every
+client draws as many as the terminal, whatever its own decoder would draw for the bytes. A string
 clients are shown, an image or an OSC longer than `oscCap` that streams, then passes byte by
 byte, and one they are not shown passes nothing, so kitty APC and sixel DCS payloads take
 constant scanner memory and linear time.
@@ -155,6 +156,26 @@ private def csiEnd (v : Vt) (rev : Bytes) (f : UInt8) : ScanStep :=
     { scan := .ground,
       visible := release (Stream.csiVerdict (rev.reverse.drop 2) f) (f :: rev).reverse }
 
+/-- What the terminal read in a control sequence with at most one intermediate byte, from its
+collector `c` once closed (`CsiState.close`), as `Stream.Csi.read` states it: the private marker,
+the parameters, the intermediate byte and whether it acts on nothing for it. -/
+def reading (c : CsiState) : Stream.Csi :=
+  { marker := if c.priv == 0 then none else some c.priv, params := c.params.toList,
+    inters := if c.inter == 0 then [] else [c.inter], ignored := c.ignore }
+
+/-- A control sequence longer than `csiCap` bytes, of which the scanner holds nothing, ends with
+`f`, from `u`, the terminal before it, whose collector tells what it read: a request the terminal
+owns (`Stream.Csi.asks`), which it answers with nothing, and a sequence with more than one
+intermediate byte, which no terminal acts on, reach no client, and any other is shown as
+`Stream.longVerdict` has it, which needs none of its bytes. -/
+private def csiLongEnd (u : Vt) (f : UInt8) : ScanStep :=
+  match (u.resume f).pstate with
+  | .csi s =>
+    let c := s.close
+    if c.inter == 0xFF || (reading c).asks f then { scan := .ground }
+    else { scan := .ground, visible := release (Stream.longVerdict (reading c) f) [] }
+  | _ => { scan := .ground }
+
 /-- An OSC's end, `seq` as the terminal reads it with its payload `p`: a query the terminal owns
 (`Stream.oscQuery`, `Stream.oscAsks`) is answered as `Stream.oscReply` answers it and shown to no
 client, and any other OSC is shown as its verdict has it (`Stream.oscVerdict`). -/
@@ -188,7 +209,8 @@ an OSC's too; a control after it reaches clients at once, after a CAN when clien
 string, which they then are not; and any other byte abandons the string, which clients see
 cancelled before the escape that byte begins. A sequence withheld to its end, `cancels` when
 clients are inside it, ends for them with a CAN, and a BEL within a string clients are shown is
-owed to them until the string ends. -/
+owed to them until the string ends. A control sequence that outgrows `csiCap` bytes is followed to
+its final byte holding nothing (`csiLongEnd`). -/
 private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
   match s with
   | .ground => groundStep (u.u8need == 0 || !u.fits b) b
@@ -224,8 +246,12 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
         if b < 0x20 then { scan := s, visible := ctlShown b }
         else
           if b == 0x7F then { scan := s }
-          else
-            if rev.length < csiCap then { scan := .csi (b :: rev) } else { scan := .csiDrop false }
+          else if rev.length < csiCap then { scan := .csi (b :: rev) } else { scan := .csiLong }
+  | .csiLong =>
+    if 0x40 ≤ b && b ≤ 0x7E then csiLongEnd u b
+    else
+      if b == ESC then { scan := .esc }
+      else if b < 0x20 then { scan := s, visible := ctlShown b } else { scan := s }
   | .csiDrop cancels =>
     if 0x40 ≤ b && b ≤ 0x7E then { scan := .ground, visible := if cancels then [0x18] else [] }
     else
@@ -361,7 +387,7 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
 /-- Whether the terminal folds the bytes from 0x80 that `s` meets (`fold`): after an ESC, alone,
 with intermediate bytes or within a string, and within a control sequence. -/
 private def Scan.folds : Scan → Bool
-  | .esc | .escInter _ | .escDrop _ | .csi _ | .csiDrop _ => true
+  | .esc | .escInter _ | .escDrop _ | .csi _ | .csiLong | .csiDrop _ => true
   | .osc _ escSeen | .oscPass escSeen | .oscDrop escSeen _ | .dcs _ _ escSeen | .strPass escSeen _ |
     .strDrop _ escSeen _ _ => escSeen
   | _ => false
@@ -414,11 +440,11 @@ def repRelease (u : Vt) (b : UInt8) : Option Bytes :=
   | _ => none
 
 /-- One scanner step from `u`, the terminal before byte `b`, to `v`, the terminal after it: a REP
-the terminal acts on within a control sequence the scanner holds is released as `repRelease`
-writes it, and any other byte as `Scan.step` releases it. -/
+the terminal acts on within a control sequence the scanner holds or follows past `csiCap` is
+released as `repRelease` writes it, and any other byte as `Scan.step` releases it. -/
 private def Scan.advance (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
   match s.resumed b, repRelease u b with
-  | .csi _, some out => { scan := .ground, visible := out }
+  | .csi _, some out | .csiLong, some out => { scan := .ground, visible := out }
   | _, _ => s.step u v b
 
 /-- What clients are shown of what a scanner holds as the program's output ends: the bytes of a
@@ -475,8 +501,8 @@ def Scan.hears (s : Scan) (b : UInt8) : Heard :=
   if b == 0x18 || b == 0x1A then {}
   else
     match s with
-    | .ground | .lead _ | .esc | .escInter _ | .escDrop _ | .csi _ | .csiDrop _ | .dcsHead _ |
-      .dcs .. | .apcIntro | .strPass .. => { asks := b == BEL }
+    | .ground | .lead _ | .esc | .escInter _ | .escDrop _ | .csi _ | .csiLong | .csiDrop _ |
+      .dcsHead _ | .dcs .. | .apcIntro | .strPass .. => { asks := b == BEL }
     | .strDrop sos escSeen _ _ => { asks := b == BEL && (escSeen || !sos) }
     | .c1 inner => if 0x21 ≤ b && b ≤ 0x7F then inner.hears b else { asks := b == BEL }
     | .osc rev escSeen =>

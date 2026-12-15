@@ -393,6 +393,60 @@ theorem CsiState.mark_cur (s : CsiState) (b : UInt8) : (s.mark b).cur = s.cur :=
 /-- A marker that begins a sequence is its private marker. -/
 theorem CsiState.mark_fresh (b : UInt8) : ({} : CsiState).mark b = { priv := b } := rfl
 
+/-- A parameter byte after an intermediate byte leaves the parameters as they were, -/
+theorem CsiState.late_params (s : CsiState) : s.late.params = s.params := by
+  unfold CsiState.late; split <;> rfl
+
+/-- …the private marker, -/
+theorem CsiState.late_priv (s : CsiState) : s.late.priv = s.priv := by
+  unfold CsiState.late; split <;> rfl
+
+/-- …the intermediate byte, -/
+theorem CsiState.late_inter (s : CsiState) : s.late.inter = s.inter := by
+  unfold CsiState.late; split <;> rfl
+
+/-- …the parameter being read, -/
+theorem CsiState.late_cur (s : CsiState) : s.late.cur = s.cur := by
+  unfold CsiState.late; split <;> rfl
+
+/-- …whether a colon introduced it, -/
+theorem CsiState.late_curSub (s : CsiState) : s.late.curSub = s.curSub := by
+  unfold CsiState.late; split <;> rfl
+
+/-- …and whether a digit was read since the last separator. -/
+theorem CsiState.late_haveCur (s : CsiState) : s.late.haveCur = s.haveCur := by
+  unfold CsiState.late; split <;> rfl
+
+/-- It leaves a sequence with no effect only after an intermediate byte. -/
+theorem CsiState.late_ignore (s : CsiState) : s.late.ignore = (s.ignore || s.inter != 0) := by
+  unfold CsiState.late
+  split
+  · next h => simp [h]
+  · next h => simp_all
+
+/-- A parameter byte before any intermediate byte leaves the collector as it was: -/
+theorem CsiState.late_of_inter {s : CsiState} (h : s.inter = 0) : s.late = s := by
+  unfold CsiState.late; simp [h]
+
+/-- …a digit only adds to the parameter being read, -/
+theorem CsiState.late_digit {s : CsiState} (h : s.inter = 0) (c : Nat) :
+    ({ s with
+            cur := c, haveCur := true } :
+          CsiState).late =
+      { s with
+        cur := c, haveCur := true } :=
+  CsiState.late_of_inter (s :=
+    { s with
+      cur := c, haveCur := true })
+    h
+
+/-- …and a separator only closes it. -/
+theorem CsiState.late_push {s : CsiState} (h : s.inter = 0) (sub : Bool) :
+    (csiPush s sub).late = csiPush s sub :=
+  CsiState.late_of_inter (s := csiPush s sub)
+    (by
+      unfold csiPush; split <;> exact h)
+
 /-- An unmarked collector that is not ignored passes the dispatch's gate, whatever its final
 byte. -/
 theorem CsiState.gate_unmarked {s : CsiState} (hi : s.ignore = false) (hp : s.priv = 0)
@@ -479,7 +533,7 @@ theorem csiInterEnd {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
     Good
       { v with
         pstate := .ground,
-        modes := { v.modes with cursorShape := s.shape final v.modes.cursorShape } } :=
+        modes := { v.modes with cursorShape := s.close.shape final v.modes.cursorShape } } :=
     { h with capped := trivial }
   unfold Vt.csiInterEnd
   dsimp only
@@ -1157,6 +1211,8 @@ theorem stepCsi {v : Vt} (s : CsiState) (b : UInt8) (hs : s.params.size ≤ 16) 
         | exact csiInterEnd _ _ h
     | exact set_pstate_csi (s.withInter _) hs h
     | exact set_pstate_csi (s.mark _) (by rw [CsiState.mark_params]; exact hs) h
+    | exact set_pstate_csi _ (by rw [CsiState.late_params]; exact hs) h
+    | exact set_pstate_csi _ (by rw [CsiState.late_params]; exact csiPush_le s _ hs) h
     | exact cancel _ h
     | exact high _ _ hs h
 

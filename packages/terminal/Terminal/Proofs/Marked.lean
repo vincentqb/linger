@@ -39,48 +39,6 @@ def bodyStep (s : CsiState) (b : UInt8) : CsiState :=
 `0` to `?`. -/
 def Body (bs : Bytes) : Prop := ∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x3F
 
-/-- A body byte moves only the collector, through `bodyStep`. -/
-theorem step_body {v : Vt} {s : CsiState} {b : UInt8} (hg : v.pstate = .csi s) (hu : v.u8need = 0)
-    (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) : v.step b = { v with pstate := .csi (bodyStep s b) } := by
-  have h : v.stepCsi s b = { v with pstate := .csi (bodyStep s b) } := by
-    unfold Vt.stepCsi bodyStep
-    rw [fold_of_lt (by grind)]
-    dsimp only
-    rw [ite_eq_right (by grind), ite_eq_right (by grind)]
-    by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
-    · rw [ite_eq_left hd, ite_eq_left hd]
-    · rw [ite_eq_right hd, ite_eq_right hd]
-      by_cases hsemi : (b == 0x3B) = true
-      · rw [ite_eq_left hsemi, ite_eq_left hsemi]
-      · rw [ite_eq_right hsemi, ite_eq_right hsemi]
-        by_cases hcolon : (b == 0x3A) = true
-        · rw [ite_eq_left hcolon, ite_eq_left hcolon]
-        · rw [ite_eq_right hcolon, ite_eq_right hcolon]
-          have hm : (b ≥ 0x3C && b ≤ 0x3F) = true := by grind
-          rw [ite_eq_left hm]
-  rw [step_of_csi_quiet b hg hu, h, settle_of_ps _ (by simp)]
-
-/-- A run of body bytes moves only the collector, to the fold of `bodyStep`. -/
-theorem feed_body :
-    ∀ (bs : Bytes) {v : Vt} {s : CsiState},
-      v.pstate = .csi s →
-        v.u8need = 0 → Body bs → v.feed bs = { v with pstate := .csi (bs.foldl bodyStep s) }
-  | [], v, s, hg, _, _ => by rw [feed_nil, List.foldl_nil, ← hg]
-  | x :: xs, v, s, hg, hu, hb => by
-    have h :=
-      feed_body xs (v := { v with pstate := .csi (bodyStep s x) }) (s := bodyStep s x) rfl hu
-        (fun b hm => hb b (by simp [hm]))
-    rw [feed_cons, step_body hg hu (hb x (by simp)).1 (hb x (by simp)).2, h, List.foldl_cons]
-
-/-- A property of collectors that each byte of a run keeps holds after the run. -/
-theorem foldl_inv (P : CsiState → Prop) (Q : UInt8 → Prop)
-    (hP : ∀ (s : CsiState) (b : UInt8), Q b → P s → P (bodyStep s b)) :
-    ∀ (bs : Bytes) (s : CsiState), (∀ b ∈ bs, Q b) → P s → P (bs.foldl bodyStep s)
-  | [], _, _, hs => hs
-  | b :: bs, s, hq, hs =>
-    foldl_inv P Q hP bs (bodyStep s b) (fun x hx => hq x (by simp [hx]))
-      (hP s b (hq b (by simp)) hs)
-
 theorem bodyStep_inter (s : CsiState) (b : UInt8) : (bodyStep s b).inter = s.inter := by
   unfold bodyStep
   split
@@ -91,6 +49,51 @@ theorem bodyStep_inter (s : CsiState) (b : UInt8) : (bodyStep s b).inter = s.int
       · exact inter_csiPush s true
       · unfold CsiState.mark
         split <;> rfl
+
+/-- A body byte, before an intermediate byte, moves only the collector, through `bodyStep`. -/
+theorem step_body {v : Vt} {s : CsiState} {b : UInt8} (hg : v.pstate = .csi s) (hu : v.u8need = 0)
+    (hi : s.inter = 0) (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) :
+    v.step b = { v with pstate := .csi (bodyStep s b) } := by
+  have h : v.stepCsi s b = { v with pstate := .csi (bodyStep s b) } := by
+    unfold Vt.stepCsi bodyStep
+    rw [fold_of_lt (by grind)]
+    dsimp only
+    rw [ite_eq_right (by grind), ite_eq_right (by grind)]
+    by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
+    · rw [ite_eq_left hd, ite_eq_left hd, CsiState.late_digit hi]
+    · rw [ite_eq_right hd, ite_eq_right hd]
+      by_cases hsemi : (b == 0x3B) = true
+      · rw [ite_eq_left hsemi, ite_eq_left hsemi, CsiState.late_push hi]
+      · rw [ite_eq_right hsemi, ite_eq_right hsemi]
+        by_cases hcolon : (b == 0x3A) = true
+        · rw [ite_eq_left hcolon, ite_eq_left hcolon, CsiState.late_push hi]
+        · rw [ite_eq_right hcolon, ite_eq_right hcolon]
+          have hm : (b ≥ 0x3C && b ≤ 0x3F) = true := by grind
+          rw [ite_eq_left hm]
+  rw [step_of_csi_quiet b hg hu, h, settle_of_ps _ (by simp)]
+
+/-- A run of body bytes, before an intermediate byte, moves only the collector, to the fold of
+`bodyStep`. -/
+theorem feed_body :
+    ∀ (bs : Bytes) {v : Vt} {s : CsiState},
+      v.pstate = .csi s →
+        v.u8need = 0 →
+        s.inter = 0 → Body bs → v.feed bs = { v with pstate := .csi (bs.foldl bodyStep s) }
+  | [], v, s, hg, _, _, _ => by rw [feed_nil, List.foldl_nil, ← hg]
+  | x :: xs, v, s, hg, hu, hi, hb => by
+    have h :=
+      feed_body xs (v := { v with pstate := .csi (bodyStep s x) }) (s := bodyStep s x) rfl hu
+        ((bodyStep_inter s x).trans hi) (fun b hm => hb b (by simp [hm]))
+    rw [feed_cons, step_body hg hu hi (hb x (by simp)).1 (hb x (by simp)).2, h, List.foldl_cons]
+
+/-- A property of collectors that each byte of a run keeps holds after the run. -/
+theorem foldl_inv (P : CsiState → Prop) (Q : UInt8 → Prop)
+    (hP : ∀ (s : CsiState) (b : UInt8), Q b → P s → P (bodyStep s b)) :
+    ∀ (bs : Bytes) (s : CsiState), (∀ b ∈ bs, Q b) → P s → P (bs.foldl bodyStep s)
+  | [], _, _, hs => hs
+  | b :: bs, s, hq, hs =>
+    foldl_inv P Q hP bs (bodyStep s b) (fun x hx => hq x (by simp [hx]))
+      (hP s b (hq b (by simp)) hs)
 
 theorem foldl_inter (bs : Bytes) (s : CsiState) : (bs.foldl bodyStep s).inter = s.inter :=
   foldl_inv (fun t => t.inter = s.inter) (fun _ => True)
@@ -120,7 +123,7 @@ theorem feed_csi_body {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {bo
           (closed (body.foldl bodyStep {})) final with
         pstate := .ground, last := none } := by
   rw [feed_append, feed_append, keeps_csi_open hg hu,
-    feed_body body (v := { v with pstate := .csi {} }) (s := {}) rfl hu hb,
+    feed_body body (v := { v with pstate := .csi {} }) (s := {}) rfl hu rfl hb,
     show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl]
   have hi := foldl_inter body {}
   generalize body.foldl bodyStep {} = S at hi ⊢

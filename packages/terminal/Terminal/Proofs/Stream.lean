@@ -138,7 +138,7 @@ theorem csi_marker_codes_feed {v : Vt} {mk : UInt8} (hm1 : 0x3C ≤ mk) (hm2 : m
         (paramBytes_joinSemi (c :: cs))
     obtain ⟨s', hs', hhave, hsub, hpriv, hinter, hign, hsize, hpush⟩ :=
       csi_joinSemi_feed (c :: cs) (v := { v with pstate := .csi ({ priv := mk } : CsiState) }) rfl
-        rfl rfl (by simp) (by simpa using hcap)
+        rfl rfl rfl (by simp) (by simpa using hcap)
     have hid : s1 = s' := by
       rw [hframe] at hs'
       exact PState.csi.inj hs'

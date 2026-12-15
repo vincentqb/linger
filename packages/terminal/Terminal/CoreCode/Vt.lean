@@ -259,8 +259,8 @@ structure CsiState where
   /-- The intermediate byte, 0 for none and 0xFF for more than one. Of the sequences with one,
   only DECSCUSR (`CSI Ps SP q`) has an effect. -/
   inter : UInt8 := 0
-  /-- More than 16 parameters arrived, or a private marker came after the sequence's first byte;
-  the sequence has no effect. -/
+  /-- More than 16 parameters arrived, a private marker came after the sequence's first byte, or a
+  parameter byte after an intermediate byte; the sequence has no effect. -/
   ignore : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
@@ -1129,31 +1129,37 @@ private def Vt.sgrSub (p : Pen) (n k : Nat) : Pen :=
   else p
 
 /-- Apply an SGR parameter list; an empty one resets. `38`/`48` take `5;n` or `2;r;g;b`, either
-separator, or `2:id:r:g:b` with the colour-space id ignored; a code with sub-parameters goes to
-`sgrSub` with the first, and the rest are skipped, so that no sub-parameter reads as a code of its
-own; other codes go to `sgrAttr`. -/
+separator, or `2:id:r:g:b` with the colour-space id ignored; `58`, the underline's colour, which
+linger does not keep, takes its colour as they do and changes nothing, and with none is skipped
+alone, so that no value of its colour reads as a code of its own; a code with sub-parameters goes
+to `sgrSub` with the first, and the rest are skipped, so that no sub-parameter reads as a code of
+its own; other codes go to `sgrAttr`. -/
 private def Vt.applySgr (v : Vt) (params : List (Nat × Bool)) : Vt :=
   -- (value, isSubParam)
   let rec go (p : Pen) : List (Nat × Bool) → Pen
     | [] => p
     | (_, true) :: rest => go p rest
     | (n, false) :: rest =>
-      -- extended color: consume its argument chain
-      if n == 38 || n == 48 then
-        let isFg := n == 38
+      -- extended color: consume its argument chain; 58's colour, the underline's, sets nothing
+      if n == 38 || n == 48 || n == 58 then
+        let set := fun (c : Color) =>
+          if n == 38 then { p with fg := c } else if n == 48 then { p with bg := c } else p
         match rest with
-        | (5, _) :: (idx, _) :: r =>
-          let c := color256 idx
-          go (if isFg then { p with fg := c } else { p with bg := c }) r
+        | (5, _) :: (idx, _) :: r => go (set (color256 idx)) r
         -- truecolour; four colon sub-arguments lead with a colour-space id, which is skipped
         | (2, _) :: (_, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r |
           (2, _) :: (r1, _) :: (g1, _) :: (b1, _) :: r =>
           let c :=
             Color.rgb (UInt8.ofNat (min r1 255)) (UInt8.ofNat (min g1 255))
               (UInt8.ofNat (min b1 255))
-          go (if isFg then { p with fg := c } else { p with bg := c }) r
-        | (2, _) :: r => go p r
-        | _ => p
+          go (set c) r
+        -- with no colour, 58 is skipped alone
+        | r =>
+          if n == 58 then go p r
+          else
+            match r with
+            | (2, _) :: r' => go p r'
+            | _ => p
       else
         go
           (match rest with
@@ -1561,6 +1567,11 @@ which no sequence with an effect has. -/
 private def CsiState.withInter (s : CsiState) (b : UInt8) : CsiState :=
   { s with inter := if s.inter == 0 then b else 0xFF }
 
+/-- The collector after a parameter byte, a digit, `;` or `:`: one with no effect (`ignore`) when
+the byte came after an intermediate byte, as DEC's parser and xterm's read it. -/
+private def CsiState.late (s : CsiState) : CsiState :=
+  if s.inter != 0 then { s with ignore := true } else s
+
 /-- DECSTR, the soft reset (`CSI ! p`), as DEC STD 070 resets the terminal: the cursor shown,
 insert, origin, cursor-key and keypad modes off and the cursor's shape the default, the pen SGR
 0's, the whole screen the region, the saved cursor DEC's home with nothing saved, and the
@@ -1580,18 +1591,21 @@ no private marker. -/
 private def CsiState.softResets (s : CsiState) (final : UInt8) : Bool :=
   final == 0x70 && s.inter == 0x21 && s.priv == 0 && !s.ignore
 
-/-- A sequence with an intermediate byte ends with `final`, back in ground: DECSCUSR sets the
-cursor's shape (`CsiState.shape`), DECSTR resets the terminal softly (`Vt.softReset`), and no
-other such sequence has an effect. -/
+/-- A sequence with an intermediate byte ends with `final`, back in ground, its collector closed as
+`csiFinish` closes it (`CsiState.close`), so that one with more than 16 parameters has no effect:
+DECSCUSR sets the cursor's shape (`CsiState.shape`), DECSTR resets the terminal softly
+(`Vt.softReset`), and no other such sequence has an effect. -/
 private def Vt.csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
+  let s := s.close
   let w : Vt :=
     { v with
       pstate := .ground,
       modes := { v.modes with cursorShape := s.shape final v.modes.cursorShape } }
   if s.softResets final then w.softReset else w
 
-/-- Inside CSI, reading each byte folded (`fold`): CAN and SUB cancel it, and a C1 byte or FF
-meets `Vt.high`. -/
+/-- Inside CSI, reading each byte folded (`fold`): CAN and SUB cancel it, a C1 byte or FF
+meets `Vt.high`, and a parameter byte after an intermediate byte leaves the sequence with no effect
+(`CsiState.late`). -/
 private def Vt.stepCsi (v : Vt) (s : CsiState) (b : UInt8) : Vt :=
   let b := fold b
   if b == 0x18 || b == 0x1A then v.cancel b
@@ -1603,11 +1617,11 @@ private def Vt.stepCsi (v : Vt) (s : CsiState) (b : UInt8) : Vt :=
           pstate :=
             .csi
               { s with
-                cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true } }
+                  cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true }.late }
       else
-        if b == 0x3B then { v with pstate := .csi (csiPush s false) }
+        if b == 0x3B then { v with pstate := .csi (csiPush s false).late }
         else
-          if b == 0x3A then { v with pstate := .csi (csiPush s true) }
+          if b == 0x3A then { v with pstate := .csi (csiPush s true).late }
           else
             if b ≥ 0x3C && b ≤ 0x3F then { v with pstate := .csi (s.mark b) }
             else

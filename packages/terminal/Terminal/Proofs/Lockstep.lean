@@ -47,7 +47,7 @@ abbrev PsIn : Scan → PState → Prop
   | .ground, p | .lead _, p => p = .ground
   | .esc, p => p = .esc
   | .escInter _, p | .escDrop _, p => ∃ i, p = .escInter i
-  | .csi _, p | .csiDrop _, p => ∃ s, p = .csi s
+  | .csi _, p | .csiLong, p | .csiDrop _, p => ∃ s, p = .csi s
   | .osc _ e, p | .oscPass e, p | .oscDrop e _, p => ∃ acc, p = .osc acc e
   | .dcsHead _, p | .apcIntro, p => p = .str false false
   | .dcs _ _ e, p | .strPass e _, p => p = .str false e
@@ -137,6 +137,7 @@ theorem folding_of {s : Scan} {v : Vt} (hs : s.folds = true) (h : Abreast s v) :
   | escInter _
   | escDrop _ => exact .inr ⟨hp, hn⟩
   | csi _
+  | csiLong
   | csiDrop _ => exact .inl ⟨hn, .inr (.inr (.inr hp))⟩
   | osc _ e
   | oscPass e
@@ -576,6 +577,18 @@ theorem Abreast.low {s : Scan} {u x y : Vt} {c : UInt8} (h : Abreast s u) (hn : 
     · exact ⟨hstay (by u8) (by u8), hz⟩
     split
     · exact ⟨hstay (by u8) (by u8), hz⟩
+    split
+    · exact ⟨hstay (by u8) (by u8), hz⟩
+    · exact ⟨hstay (by u8) (by u8), hz⟩
+  | csiLong =>
+    obtain ⟨⟨t, hg⟩, hu⟩ := h
+    obtain ⟨hz, hfin, hesc, hstay⟩ := csi_next hg hu (hf rfl) hk
+    simp only [Scan.stepLow]
+    split
+    · rw [csiLongEnd_scan]
+      exact hfin (by u8)
+    split
+    · exact ⟨hesc (by u8), hz⟩
     split
     · exact ⟨hstay (by u8) (by u8), hz⟩
     · exact ⟨hstay (by u8) (by u8), hz⟩

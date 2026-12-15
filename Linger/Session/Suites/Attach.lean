@@ -1615,23 +1615,34 @@ private def noDetachChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     nd.bye (sendDetach := false)
 
 /-- A program's requests that a terminal report keys as escape sequences reach no client: xterm's
-`modifyOtherKeys` at 2 (`CSI > 4 ; 2 m`) and the kitty keyboard protocol's push and set of its
-flags (`CSI > 1 u`, `CSI = 1 ; 1 u`), so that the client's terminal goes on sending Ctrl-\ as it
-did. What reached the harness is read up to a line the program prints after them. -/
+`modifyOtherKeys` at 2 (`CSI > 4 ; 2 m`), written short or padded past the 128 bytes the mediator
+holds of a control sequence, and the kitty keyboard protocol's push and set of its flags
+(`CSI > 1 u`, `CSI = 1 ; 1 u`), so that the client's terminal goes on sending Ctrl-\ as it did;
+while a sequence the terminal acts on, padded so, reaches clients in its short spelling: bold,
+SGR 1, as `CSI 1 m`. What reached the harness is read up to a line the program prints after
+them. -/
 private def keyRequestChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- 10b. the requests are spelled for `printf` to interpret; the typed line holds no ESC, and
-  --      the line the program prints after them, kq-42, is not the line typed
-  let requests := ["\x1b[>4;2m", "\x1b[>1u", "\x1b[=1;1u"].map (·.toUTF8.toList)
+  --      the lines the program prints after them, kq-42 and kq-51, are not the line typed; `z`
+  --      holds the padding, 200 zeros, which the terminal reads as a parameter's leading zeros
+  let pad := String.ofList (List.replicate 200 '0')
+  let requests :=
+    ["\x1b[>4;2m", "\x1b[>1u", "\x1b[=1;1u", s!"\x1b[>{pad}4;2m"].map (·.toUTF8.toList)
   let c ← e.spawn #["attach", "kq"] cols rows
   let _ ← c.awaitFrame "the attach to kq to draw its first frame"
   let acc ← IO.mkRef ByteArray.empty
-  c.type "printf '\\033[>4;2m\\033[>1u\\033[=1;1ukq-%d\\n' $((40+2))\r"
-  let shown ← c.awaitText acc (hasText · "kq-42") (what := "the client of kq to show kq-42")
+  c.type
+      ("z=$(printf %0200d 0); printf '\\033[>4;2m\\033[>1u\\033[=1;1u\\033[>%s4;2mkq-%d\\n" ++
+        "\\033[%s1mkq-%d\\033[m\\n' \"$z\" $((40+2)) \"$z\" $((50+1))\r")
+  let shown ← c.awaitText acc (hasText · "kq-51") (what := "the client of kq to show kq-51")
   let got ← acc.get
   let reached := requests.filter (hasBytes got ·)
-  expect (shown && reached.isEmpty)
-      s!"a program's requests to report keys as escape sequences reach no client (reached: \
-        {reached})"
+  expect (shown && hasText got "kq-42" && reached.isEmpty)
+      s!"a program's requests to report keys as escape sequences, padded or not, reach no client \
+        (reached: {reached})"
+  expect (shown && hasText got "\x1b[1mkq-51")
+      "a sequence the terminal acts on, padded past what the mediator holds of one, reaches \
+        clients in its short spelling"
   c.bye
   e.killAll #["kq"]
 

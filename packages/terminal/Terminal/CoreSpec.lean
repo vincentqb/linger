@@ -1338,14 +1338,15 @@ def dcsCap : Nat := 2048
 /-- The state of the scanner between the pty and the presentation clients. Candidate buffers
 are reversed, making byte-at-a-time accumulation O(1). A sequence is held until the scanner can
 tell what it is: an escape sequence until its final byte, a control sequence within `csiCap`
-bytes, an OSC within `oscCap` bytes, a DCS's head within `csiCap` bytes and an XTGETTCAP or
-DECRQSS request within `dcsCap`, an APC until its first byte, and a UTF-8 character until its
-last byte, so that clients are shown it whole, or the U+FFFD the terminal draws for it when a byte
-cuts it short; it is then released, rewritten or withheld, and a string that passes streams its
-payload. Passthrough states retain no payload, but the ESC that may
-begin a string's ST. A state that withholds the rest of a sequence keeps whether clients are
-inside it (`cancels`), as they are when an older linger released its start: clients are then owed
-a CAN, released when the sequence ends, is cancelled or is abandoned. -/
+bytes, and past them followed, as the terminal collects it, to its final byte, an OSC within
+`oscCap` bytes, a DCS's head within `csiCap` bytes and an XTGETTCAP or DECRQSS request within
+`dcsCap`, an APC until its first byte, and a UTF-8 character until its last byte, so that clients
+are shown it whole, or the U+FFFD the terminal draws for it when a byte cuts it short; it is then
+released, rewritten or withheld, and a string that passes streams its payload. Passthrough states
+retain no payload, but the ESC that may begin a string's ST. A state that withholds the rest of a
+sequence keeps whether clients are inside it (`cancels`), as they are when an older linger released
+its start: clients are then owed a CAN, released when the sequence ends, is cancelled or is
+abandoned. -/
 inductive Scan where
   /-- Outside any sequence and character: every byte but ESC and a UTF-8 lead byte is released at
   once, or withheld or rewritten when the terminal reads it otherwise than a client would. -/
@@ -1365,6 +1366,10 @@ inductive Scan where
   /-- A control sequence withheld until its final byte; `cancels` marks that clients are inside
   it, and are owed a CAN. -/
   | csiDrop (cancels : Bool)
+  /-- A control sequence longer than `csiCap` bytes, of which the scanner holds nothing and
+  clients have seen nothing: the terminal collects it, its parameters as numbers, and at its
+  final byte clients are shown what `Stream.longVerdict` shows of what the terminal read. -/
+  | csiLong
   /-- An OSC sequence, held within `oscCap` bytes; `escSeen` marks a trailing ESC. -/
   | osc (rev : Bytes) (escSeen : Bool)
   /-- An OSC longer than `oscCap` that clients are shown, released byte by byte until BEL or ST;
@@ -1415,7 +1420,7 @@ def Scan.held : Scan → Bytes
   | .apcIntro => [ESC, 0x5F]
   | .strPass escSeen _ => if escSeen then [ESC] else []
   | .c1 inner => inner.held
-  | .ground | .escDrop _ | .csiDrop _ | .oscDrop _ _ | .strDrop _ _ _ _ => []
+  | .ground | .escDrop _ | .csiDrop _ | .csiLong | .oscDrop _ _ | .strDrop _ _ _ _ => []
 
 /-- The bell the scanner owes clients: a BEL within a DCS, PM or APC string that clients were
 inside, which rang the terminal and reaches clients once the string ends. -/
@@ -1807,12 +1812,11 @@ def Token.bytes : Token → List UInt8
   | .char c => String.utf8EncodeChar c
   | .stray b => [b]
 
-/-- A token a program may write with a byte raised (`Token.raised`): a control sequence but REP,
-or an escape sequence, whether its numbers or its bytes write it. -/
+/-- A token a program may write with a byte raised (`Token.raised`): a control sequence, whether
+its numbers or its bytes write it, REP among them, or an escape sequence. -/
 @[expose]
 def Token.Raisable : Token → Prop
-  | .csi m _ f => ¬(m = none ∧ f = 0x62)
-  | .esc _ | .seq _ _ _ | .escSeq _ _ => True
+  | .csi _ _ _ | .seq _ _ _ | .esc _ | .escSeq _ _ => True
   | _ => False
 
 /-- A token as a program writes one: a character is printable ASCII, a control is a C0 control
@@ -1821,11 +1825,11 @@ parameters of at most 65535 and a final byte from `@` to `~`, a string's data ho
 CAN or SUB and an OSC's payload neither, and fits the 256 bytes the mediator holds of a possible
 request, `ESC ]` and an ending ESC included; an escape sequence's final byte is from `0` to `~` and
 begins no control sequence or string; and a raised token raises a byte after the ESC of a token it
-may raise. A control sequence written by its bytes is no REP, ending with `b` only after an
-intermediate byte, and fits the 128 bytes the mediator holds of a sequence, its `ESC [` included
-but not its final byte; an escape sequence with intermediate bytes has one at least and a final
-byte from `0` to `~`; a character is one from U+0080; and a byte that begins no character is one
-from `80` to `C1` or from `F5`. -/
+may raise. A control sequence written by its bytes, of any length, has parameter bytes, `0` to
+`?`, then, from an intermediate byte, ` ` to `/`, bytes from ` ` to `?`, parameter bytes after an
+intermediate one among them, then a final byte from `@` to `~`; an escape sequence with
+intermediate bytes has one at least and a final byte from `0` to `~`; a character is one from
+U+0080; and a byte that begins no character is one from `80` to `C1` or from `F5`. -/
 @[expose]
 def Token.Ok : Token → Prop
   | .text c => 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
@@ -1840,8 +1844,7 @@ def Token.Ok : Token → Prop
   | .raised t i => t.Ok ∧ t.Raisable ∧ 1 ≤ i ∧ i < t.bytes.length
   | .seq ps is f =>
     (∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) ∧
-      (∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x2F) ∧
-      0x40 ≤ f ∧ f ≤ 0x7E ∧ (is = [] → f ≠ 0x62) ∧ 2 + ps.length + is.length ≤ Mediation.csiCap
+      (∀ b ∈ is.take 1, 0x20 ≤ b ∧ b ≤ 0x2F) ∧ (∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x3F) ∧ 0x40 ≤ f ∧ f ≤ 0x7E
   | .escSeq is f => is ≠ [] ∧ (∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x2F) ∧ 0x30 ≤ f ∧ f ≤ 0x7E
   | .char c => 0x80 ≤ c.toNat
   | .stray b => 0x80 ≤ b ∧ b ≤ 0xC1 ∨ 0xF5 ≤ b

@@ -14,8 +14,9 @@ terminal answers it itself (`Token.owned`); it reaches clients as written when t
 it as the model of `Terminal.Vt.Ref` does (`Token.reads`), when it is ED 3, when no terminal draws
 anything for it, or when it departs from the model for a reason a constructor of `Departure`
 names; it is rewritten to what the terminal reads it as when a client would read the written
-bytes otherwise; and it is withheld when none of these holds. Bodies are exposed: each definition
-here is its own specification. -/
+bytes otherwise, or when the scanner holds too little of it to show it as written; and it is
+withheld when none of these holds. Bodies are exposed: each definition here is its own
+specification. -/
 
 namespace Terminal.Stream
 
@@ -472,6 +473,24 @@ def csiVerdict (body : List UInt8) (f : UInt8) : Verdict :=
         .rewrites ([0x1B, 0x5B] ++ c.marker.toList ++ Vt.Ref.params c.values ++ c.inters ++ [f])
       else read
 
+/-- What linger writes for what the terminal reads in a control sequence, `c`, between `CSI` and
+the final byte: the private marker, the parameters, each in decimal, a sub-parameter after a colon
+and any other after a semicolon (`subParams`), and the intermediate bytes. -/
+@[expose]
+def Csi.spelling (c : Csi) : List UInt8 := c.marker.toList ++ subParams c.params ++ c.inters
+
+/-- The verdict of a control sequence longer than the scanner holds of one, `Mediation.csiCap`
+bytes with its `ESC [` but not its final byte, from what the terminal reads in it, `c`, and its
+final byte `f`: withheld when no terminal acts on it; and otherwise the verdict of what linger
+writes for that reading (`Csi.spelling`), but rewritten to it where that verdict shows it as
+written, since the scanner holds too little of the sequence to show it so. -/
+@[expose]
+def longVerdict (c : Csi) (f : UInt8) : Verdict :=
+  if c.ignored then .withheld
+  else
+    if (csiVerdict c.spelling f).written then .rewrites ([0x1B, 0x5B] ++ c.spelling ++ [f])
+    else csiVerdict c.spelling f
+
 /-! ## Strings -/
 
 /-- The verdict of a title's OSC, OSC 0 when `both`, which also names the icon, else OSC 2, by
@@ -574,15 +593,18 @@ def Token.unowned : Token → Verdict
   | .str i d => strVerdict i d
   | .esc f => escVerdict f
   | .raised t _ => t.unowned.lowered t.bytes
-  | .seq ps is f => csiVerdict (ps ++ is) f
+  | .seq ps is f =>
+    if 2 + ps.length + is.length ≤ Mediation.csiCap then csiVerdict (ps ++ is) f
+    else longVerdict (Csi.read (ps ++ is)) f
   | .escSeq is f => escSeqVerdict is f
   | .char c => charVerdict c
   | .stray _ => .rewrites [0xEF, 0xBF, 0xBD]
 
 /-- What the mediator does with a token: it owns it (`Token.owned`), or, for a printable ASCII
 character, reads it as the model does; a control by `controlVerdict`; a control sequence, written
-by its numbers or by its bytes, by `csiVerdict`; an OSC by `oscVerdict`; a string by `strVerdict`;
-an escape sequence by `escVerdict` or `escSeqVerdict`; a character from U+0080 by `charVerdict`;
+by its numbers or by its bytes, by `csiVerdict`, and one longer than the scanner holds of one by
+`longVerdict`; an OSC by `oscVerdict`; a string by `strVerdict`; an escape sequence by
+`escVerdict` or `escSeqVerdict`; a character from U+0080 by `charVerdict`;
 a token written with a raised byte as it reads, shown lowered (`Verdict.lowered`), whether or not
 a client folds it; and a byte that begins no character, for which the terminal draws U+FFFD,
 rewritten to U+FFFD's UTF-8, so that a client draws U+FFFD whatever it would draw for the
@@ -627,32 +649,42 @@ def Token.leaves (last : Option Char) : Token → Option Char
   | _ => none
 
 /-- A token clients are shown the same of whatever state the terminal is in before it: any but
-REP, which repeats the terminal's character, a character from U+0080 and a byte that begins none,
-which the terminal may read as part of a character or a sequence it holds. -/
+REP (`Verdict.repeated`), however it is written, which repeats the terminal's character, a
+character from U+0080 and a byte that begins none, which the terminal may read as part of a
+character or a sequence it holds. -/
 @[expose]
 def Token.Standalone (t : Token) : Prop :=
-  (∀ ps, t ≠ .csi none ps 0x62) ∧ (∀ c, t ≠ .char c) ∧ ∀ b, t ≠ .stray b
+  t.verdict ≠ .repeated ∧ (∀ c, t ≠ .char c) ∧ ∀ b, t ≠ .stray b
+
+/-- How many times REP repeats its character, as the terminal reads its first parameter, whether
+its numbers or its bytes write it, and with a byte raised as without, which the terminal reads
+folded: that parameter, or 1 when it is 0 or omitted. -/
+@[expose]
+def Token.repCount : Token → Nat
+  | .csi _ ps _ => Vt.Ref.count (ps.headD 0)
+  | .seq ps is _ => Vt.Ref.count ((Csi.read (ps ++ is)).value 0)
+  | .raised t _ => t.repCount
+  | _ => 1
 
 /-- What the clients see of a stream fed from `v`, a terminal that holds `last` for REP: each
-token as `Token.shown` gives it, but REP (`CSI n b`, unmarked), which they see as the character the
-terminal repeats, then a REP of one fewer, so that each draws what the terminal draws whatever
-character it holds itself: that character, at most as many times as the terminal has cells as the
-REP comes, and nothing when the terminal holds none. A token leaves the character the next REP
-repeats as `Token.leaves` says. -/
+token as `Token.shown` gives it, but REP (`Verdict.repeated`), however it is written, which they
+see as the character the terminal repeats, then a REP of one fewer, so that each draws what the
+terminal draws whatever character it holds itself: that character, at most as many times as the
+terminal has cells as the REP comes (`Token.repCount`), and nothing when the terminal holds none.
+A token leaves the character the next REP repeats as `Token.leaves` says. -/
 @[expose]
 def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat) :
     V → Option Char → List Token → List UInt8
   | _, _, [] => []
-  | v, last, .csi none ps 0x62 :: ts =>
-    (match last with
-      | some c =>
-        String.utf8EncodeChar (Render.scrub c) ++
-          (if 2 ≤ min (Vt.Ref.count (ps.headD 0)) (colCount v * rowCount v) then
-            Vt.Ref.csi [min (Vt.Ref.count (ps.headD 0)) (colCount v * rowCount v) - 1] 0x62
-          else [])
-      | none => []) ++
-      visible feed colCount rowCount (feed v (Token.csi none ps 0x62).bytes) none ts
   | v, last, t :: ts =>
-    t.shown ++ visible feed colCount rowCount (feed v t.bytes) (t.leaves last) ts
+    (match t.verdict, last with
+      | .repeated, some c =>
+        String.utf8EncodeChar (Render.scrub c) ++
+          (if 2 ≤ min t.repCount (colCount v * rowCount v) then
+            Vt.Ref.csi [min t.repCount (colCount v * rowCount v) - 1] 0x62
+          else [])
+      | .repeated, none => []
+      | _, _ => t.shown) ++
+      visible feed colCount rowCount (feed v t.bytes) (t.leaves last) ts
 
 end Terminal.Stream

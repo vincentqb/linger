@@ -1,6 +1,7 @@
 module
 
 public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Classes
 
 public section
 
@@ -8,8 +9,9 @@ public section
 
 The wrong emulators, resizes, fits, readings of a terminal's size and cursor, bound on its history,
 rendering, handbacks, titles, repaint steps and mediators the kills put in place of the toolkit's,
-over `Terminal.CoreSpec`. `Challenge.lean` imports this module for its kills. Bodies are exposed:
-each definition here is its own specification. -/
+over `Terminal.CoreSpec` and what clients are shown of each token (`Terminal.CoreSpec.Classes`).
+`Challenge.lean` imports this module for its kills. Bodies are exposed: each definition here is its
+own specification. -/
 
 namespace Terminal.Vt
 
@@ -447,6 +449,30 @@ the terminal ignores, or reads one otherwise than the terminal does. -/
 def transparent {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with visible := bytes }
+
+/-- A wrong mediator that shows clients nothing of a control sequence longer than the scanner holds
+of one, `Mediation.csiCap` bytes with its `ESC [` but not its final byte, as a scanner that drops
+the rest of such a sequence does: a client misses what the terminal reads in it. -/
+@[expose]
+def capped {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    visible :=
+      if bytes.take 2 = [0x1B, 0x5B] ∧ Mediation.csiCap + 1 < bytes.length then []
+      else (feed v s bytes).visible }
+
+/-- A wrong mediator that shows clients a control sequence longer than the scanner holds of one,
+`Mediation.csiCap` bytes with its `ESC [` but not its final byte, as the terminal reads it, written
+short (`Csi.spelling`), whatever that reading is: padding then gets past it a sequence the
+terminal withholds, a setting of xterm's key modifiers (`CSI > 4 ; 2 m`) among them. -/
+@[expose]
+def respelled {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    visible :=
+      if bytes.take 2 = [0x1B, 0x5B] ∧ Mediation.csiCap + 1 < bytes.length then
+        [0x1B, 0x5B] ++ (Csi.read (bytes.drop 2).dropLast).spelling ++ bytes.getLast?.toList
+      else (feed v s bytes).visible }
 
 /-- A wrong mediator that releases nothing of output that begins with `pre`, so that a client
 misses what a sequence it should be shown sets. -/

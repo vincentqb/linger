@@ -177,6 +177,28 @@ example :
       true := by
   native_decide
 
+/-- A sequence with an intermediate byte overflows as one without does: with a seventeenth field,
+omitted or not, DECSTR resets nothing and DECSCUSR sets no shape, where with sixteen they act. -/
+example :
+    (let v := screen 10 2 "\x1b[1m\x1b[2 q"
+     (feedStr v "\x1b[;;;;;;;;;;;;;;;;!p").pen == v.pen &&
+       (feedStr v "\x1b[;;;;;;;;;;;;;;;!p").pen == ({} : Pen) &&
+       (feedStr v "\x1b[;;;;;;;;;;;;;;;;5 q").modes.cursorShape == 2 &&
+       (feedStr v "\x1b[5;;;;;;;;;;;;;;;; q").modes.cursorShape == 2 &&
+       (feedStr v "\x1b[5;;;;;;;;;;;;;;; q").modes.cursorShape == 5) =
+      true := by
+  native_decide
+
+/-- A parameter byte after an intermediate byte, a digit, `;` or `:`, leaves a sequence with no
+effect, as DEC's parser and xterm read it: DECSCUSR sets no shape and DECSTR resets nothing. -/
+example :
+    (let v := screen 10 2 "\x1b[1m\x1b[2 q"
+     (feedStr v "\x1b[ 3q").modes.cursorShape == 2 && (feedStr v "\x1b[ ;q").modes.cursorShape == 2 &&
+       (feedStr v "\x1b[!5p").pen == v.pen && (feedStr v "\x1b[!;p").pen == v.pen &&
+       (feedStr v "\x1b[!:p").pen == v.pen && (feedStr v "\x1b[3 q").modes.cursorShape == 3) =
+      true := by
+  native_decide
+
 /-- Numeric saturation is observable while collecting, before the final-byte
 dispatch discards the parser state. A separator clears the accumulated digits. -/
 example :
@@ -193,6 +215,18 @@ example :
 example :
           (let v := screen 10 2 "\x1b[38;5;196mX\x1b[48:2::10:20:30mY"
            (v.getCell 0 0).pen.fg == .idx 196 && (v.getCell 1 0).pen.bg == .rgb 10 20 30) =
+      true := by
+  native_decide
+
+/-- 58, the underline's colour, is read with its colour as one attribute, as the terminals that
+define it read it, and changes nothing linger draws: `58;5;9` sets neither blink nor strike, and a
+direct colour's values set no attribute either; 58 with no colour is skipped alone. -/
+example :
+    (let v := screen 10 2 "\x1b[1m"
+     (feedStr v "\x1b[58;5;9m").pen == v.pen && (feedStr v "\x1b[58:5:9m").pen == v.pen &&
+       (feedStr v "\x1b[58;2;1;2;3m").pen == v.pen && (feedStr v "\x1b[58:2::1:2:3m").pen == v.pen &&
+       (feedStr v "\x1b[58;5;9;3m").pen == { v.pen with italic := true } &&
+       (feedStr v "\x1b[58;3m").pen == { v.pen with italic := true }) =
       true := by
   native_decide
 

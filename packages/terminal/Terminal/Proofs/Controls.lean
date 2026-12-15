@@ -1100,6 +1100,10 @@ theorem escape_released (v : Vt) (s : Mediation.Scan) (b : UInt8)
     rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
         ⟨sos, c, rang, rfl⟩ <;>
       exact fun _ e => nomatch e
+  have hlong : s ≠ .csiLong := by
+    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
+        ⟨sos, c, rang, rfl⟩ <;>
+      exact fun e => nomatch e
   have hfolds : s.folds = true := by
     rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
         ⟨sos, c, rang, rfl⟩ <;>
@@ -1108,12 +1112,12 @@ theorem escape_released (v : Vt) (s : Mediation.Scan) (b : UInt8)
     s.advance v (v.step b) b =
       { escStep (fold b) with
         visible := s.held.dropLast ++ [0x18] ++ s.owed ++ (escStep (fold b)).visible } := by
-    rw [Mediation.advance_of_ne v (v.step b) b hcsi hc1,
+    rw [Mediation.advance_of_ne v (v.step b) b hcsi hc1 hlong,
       step_of_folds v (v.step b) hc1 hfolds hcan hh,
       string_escape_step v (v.step b) escaped e1 e2 e3]
   have hadv' : Scan.esc.advance v (v.step b) b = escStep (fold b) := by
     rw [Mediation.advance_of_ne (s := .esc) v (v.step b) b (fun _ e => nomatch e)
-        (fun _ e => nomatch e),
+        (fun _ e => nomatch e) (fun e => nomatch e),
       step_of_folds (s := .esc) v (v.step b) (fun _ e => nomatch e) rfl hcan hh]
     rfl
   have hhear : s.hears b = {} := by
