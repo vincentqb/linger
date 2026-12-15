@@ -1608,6 +1608,12 @@ theorem serve_is_jsonrpc_rejects_unpipelined :
   sorry
 
 @[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_exits_at_end :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.exitsAtEnd App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_frozen :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.frozen App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
@@ -2983,6 +2989,10 @@ theorem lines_bounded_rejects_reanswering :
 @[kills lines_bounded]
 theorem lines_bounded_rejects_forgetful :
     ¬App.Serve.LinesBounded (App.Serve.Machine.forgetful App.Serve.impl) := by sorry
+
+@[kills lines_bounded]
+theorem lines_bounded_rejects_forgetful_at_end :
+    ¬App.Serve.LinesBounded (App.Serve.Machine.forgetfulAtEnd App.Serve.impl) := by sorry
 
 @[kills lines_bounded]
 theorem lines_bounded_rejects_relisting :

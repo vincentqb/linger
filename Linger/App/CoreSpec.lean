@@ -754,10 +754,11 @@ the listings of the subscriptions it opens (`subscribing`), after those it waite
 a ticket a line waits on takes the ticket from the lines, dropping the line that waits on no ticket
 any more, and keeps the listings, and the answer of any other ticket changes nothing and writes
 nothing; the answer of a listing it waits on takes it from the listings and keeps the lines, and the
-answer of any other listing changes nothing and writes nothing; and every other event keeps the
-lines and the listings. So in a run that hears each line while it waits on fewer than `maxInFlight`
-(`Roomy`), as `serve`'s executor reads its lines, it waits on fewer than `maxInFlight + maxAsks` at
-every state it reaches; and some such run hears, at a ready state, a line that performs a request. -/
+answer of any other listing changes nothing and writes nothing; and every other event, its input's
+end among them (`Event.ended`), keeps the lines and the listings. So in a run that hears each line
+while it waits on fewer than `maxInFlight` (`Roomy`), as `serve`'s executor reads its lines, it
+waits on fewer than `maxInFlight + maxAsks` at every state it reaches; and some such run hears, at a
+ready state, a line that performs a request. -/
 @[expose]
 def LinesBounded {W : Session.Wire.Codec} (M : Machine W) : Prop :=
   M.lines M.init = [] ∧

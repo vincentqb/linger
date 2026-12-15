@@ -707,6 +707,13 @@ theorem subjects_responds :
     rw [rest]
     rfl
 
+/-- The input's end writes nothing. -/
+theorem ended_counted (s : State) :
+    EffectsCounted Method.reader Call.request? State.watching step s .ended :=
+  counted_short (by simp [step]) fun e held => by
+    simp only [step] at held
+    cases held
+
 /-- A request's answer, counted: at most one response, or the answer to a subscription's request. -/
 theorem answered_counted (s : State) (asker : Asker) (found : Api.Found) (shows : Shows) :
     EffectsCounted Method.reader Call.request? State.watching step s
@@ -1015,6 +1022,7 @@ theorem count_step (s : State) (ev : Event) :
     EffectsCounted Method.reader Call.request? State.watching step s ev := by
   cases ev with
   | received read => exact line_counted s read
+  | ended => exact ended_counted s
   | answered asker found shows => exact answered_counted s asker found shows
   | opened id rows => exact opened_counted s id rows
   | sampled rows => exact sampled_counted s rows

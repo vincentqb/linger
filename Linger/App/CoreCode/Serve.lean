@@ -1068,15 +1068,17 @@ def replied (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error ExactJSON
 /-- **What a connection does with an event.** Before it is ready it writes nothing but responses
 whose only results are `initialize`'s, and performs nothing, and it sends `sessions/changed` only to
 the open subscription (`serve_is_jsonrpc`); each line is answered as JSON-RPC answers it, once the
-requests it performed answered, and each request once (`serve_is_jsonrpc`, `lines_bounded`); a
-listing's records replace the latest it holds and send nothing, and each time the writer is free it
-sends the records that differ from those it last told the subscriber, and the keys that went, when
-any do (`subscriptions_exact`); a read of an attach's connection keeps what an attach client would
-write of it for the attach's subscriber (`subscriptions_exact`); a table's look replaces its latest
-grid, which the writer sends as the next frame when it is free (`table_follows`); and the writer
-takes the updates in their turn, first come, first served (`updates_in_turn`). -/
+requests it performed answered, and each request once (`serve_is_jsonrpc`, `lines_bounded`), the
+input's end changing nothing and writing nothing; a listing's records replace the latest it holds
+and send nothing, and each time the writer is free it sends the records that differ from those it
+last told the subscriber, and the keys that went, when any do (`subscriptions_exact`); a read of an
+attach's connection keeps what an attach client would write of it for the attach's subscriber
+(`subscriptions_exact`); a table's look replaces its latest grid, which the writer sends as the next
+frame when it is free (`table_follows`); and the writer takes the updates in their turn, first come,
+first served (`updates_in_turn`). -/
 def step (s : State) : Event → State × List Effect
   | .received read => received s read
+  | .ended => (s, [])
   | .answered (.call ticket) found shows =>
     match s.phase with
     | .ready _ =>

@@ -24,14 +24,14 @@ first come, first served, the subscriber's or a watch's (`Machine.turns`, `Turn.
 subscription is open a sampler lists the sessions `sampleMs` after its last listing ended and hands
 the step their records, which replace the latest it holds (`Event.sampled`), so a subscriber that
 reads slowly holds back nothing but the writer, and gets the latest records when it reads; nor
-does a watch whose session prints without end hold back another's update past its turn. At most
-`maxInFlight` requests are performed, or messages wait, at once, and it reads a line only while its
-lines wait on fewer than `maxInFlight` tickets and listings (`awaiting`), as a run with room does
-(`Roomy`): past them `serve` reads no more input until one has answered or been written. It waits
-only for input, its requests, its writer and, while a subscription is open, its sampler's deadline:
-once standard input ends, it writes the response of every line it read, each once its requests
-answer, then exits, finding `done`; only a failed or closed output ends it first, finding
-`refused`.
+does a watch whose session prints without end hold back another's update past its turn. It reads a
+line only while the tickets and the listings its lines wait on (`awaiting`) and the messages and
+relays waiting are fewer than `maxInFlight` together, so that each line it hears has room, as in a
+run with room (`Roomy`): past them `serve` reads no more input until one has answered or been
+written. It waits only for input, its requests, its writer and, while a subscription is open, its
+sampler's deadline: once standard input ends (`Event.ended`), it ends its watches and writes the
+response of every line it read, each once its requests answer, and the end of every watch, then
+exits, finding `done`; only a failed or closed output ends it first, finding `refused`.
 
 A watch, an attach or a table a line opens is followed as the watch the step opened is
 (`Machine.watching`), the one its call opens (`Call.watch?`), never by its method's name. A watch of
@@ -97,16 +97,14 @@ def saidCap : Nat := 32
 /-- How long after a subscription's listing ends the next one starts: the chooser's cadence. -/
 def sampleMs : Nat := 1000
 
-/-- What decides whether there is room for another line (`Room.free`): the messages waiting to be
-written, in order, how many requests are being performed, the messages the steps relayed to an
-attach or a table, or forwarded on its bridge, which wait for its relayer (`relayer`), and whether
-writing failed. It changes only as one of its transitions below gives it, and only through
-`reroom`, which wakes every thread that waits on the connection. -/
+/-- What decides, with the tickets and the listings the lines wait on, whether there is room for
+another line (`Shared.free`): the messages waiting to be written, in order, the messages the steps
+relayed to an attach or a table, or forwarded on its bridge, which wait for its relayer
+(`relayer`), and whether writing failed. It changes only as one of its transitions below gives it,
+and only through `reroom`, which wakes every thread that waits on the connection. -/
 private structure Room where
   /-- The messages waiting to be written, in order. -/
   outbox : List ExactJSON.Value := []
-  /-- How many requests are being performed. -/
-  inFlight : Nat := 0
   /-- The messages the steps relayed to an attach or a table, or forwarded on its bridge, by the
   connection they go on, in the order the steps gave them, which its relayer writes
   (`relayer`). -/
@@ -114,23 +112,12 @@ private structure Room where
   /-- Whether writing failed. -/
   broken : Bool := false
 
-/-- Whether the room has space for another line: writing failed, after which a line is dropped, or the
-requests performed and the messages and relays waiting are fewer than `maxInFlight`. -/
-private def Room.free (r : Room) : Bool :=
-  r.broken || r.inFlight + r.outbox.length + r.relays.length < maxInFlight
-
 /-- The room once a step queued the messages `sent` to be written and the relays `relayed`, each
 after what waits. -/
 private def Room.queue (r : Room) (sent : List ExactJSON.Value)
     (relayed : List (UInt32 × List Linger.Session.Wire.Msg)) : Room :=
   { r with
     outbox := r.outbox ++ sent, relays := r.relays ++ relayed }
-
-/-- The room once `n` more requests are being performed. -/
-private def Room.perform (r : Room) (n : Nat) : Room := { r with inFlight := r.inFlight + n }
-
-/-- The room once a request being performed has answered. -/
-private def Room.answered (r : Room) : Room := { r with inFlight := r.inFlight - 1 }
 
 /-- The room once the writer took the first message waiting, to write it. -/
 private def Room.written (r : Room) : Room := { r with outbox := r.outbox.drop 1 }
@@ -156,7 +143,7 @@ private def Room.lost (r : Room) (fd : UInt32) : Room :=
 private def Room.failed (r : Room) : Room := { r with broken := true }
 
 /-- What a connection's threads share: its state, what decides whether there is room for another
-line (`Room`), whether a sampler runs, and whether input ended. -/
+line (`Room`), whether a sampler runs, and how far its ending stands. -/
 private structure Shared where
   /-- The connection's state. -/
   state : State := Linger.App.Serve.impl.init
@@ -165,8 +152,12 @@ private structure Shared where
   room : Room := {}
   /-- Whether a sampler runs. -/
   sampling : Bool := false
-  /-- Whether standard input ended. -/
+  /-- Whether the connection is ending: standard input ended and every line it read was answered
+  (`Machine.finish`), so its watches end and its writer takes no turn. -/
   ended : Bool := false
+  /-- Whether the connection drained once it was ending: it holds no watch, no follow runs and no
+  message waits, so its writer stops. -/
+  drained : Bool := false
   /-- Whether `Client.replySilenceMs` passed since input ended with controls awaiting answers. -/
   silent : Bool := false
   /-- The connections the watches attach over, by the watch's id, while its follow holds it
@@ -175,8 +166,11 @@ private structure Shared where
   /-- The connections the attaches and the tables converse over, by their id, while their follows
   hold them (`holds`), on which the step's relays are written. -/
   attached : List (Id × UInt32) := []
-  /-- How many watches and attaches are followed. -/
+  /-- How many watches, attaches and tables are followed, each counted from the step that opened
+  it (`Machine.hear`) to the end of its follow, which tells the step how it ended (`unfollow`). -/
   following : Nat := 0
+  /-- How many tables' mirrors look (`tableOn`). -/
+  mirrors : Nat := 0
   /-- The watches, the attaches and the tables followed, by their id, each from the step that
   opened it to the step that closed it: the number of its follow, and, for a bridge to a host,
   whether each message the step forwarded on it and the bridge has not yet written is a request
@@ -186,17 +180,21 @@ private structure Shared where
   follows : Nat := 0
 
 /-- Whether there is room for another line, at the connection's shared state `s`: writing failed,
-after which a line is dropped, or the room has space (`Room.free`) and the state's lines wait on
-fewer than `maxInFlight` tickets and listings (`awaiting`), read under the lock of the step that
-hears the line, as a run with room hears each line (`Roomy`). -/
+after which a line is dropped, or the tickets and the listings the state's lines wait on
+(`awaiting`) and the messages and relays waiting are fewer than `maxInFlight` together, read under
+the lock of the step that hears the line, so that a run hears each line with room (`Roomy`). A
+watch's, an attach's or a table's request takes no room while its follow answers it: the state
+holds at most `maxWatches` of them. -/
 private def Shared.free (s : Shared) : Bool :=
   s.room.broken ||
-    s.room.free &&
-      awaiting Linger.App.Serve.impl.lines Linger.App.Serve.impl.listings s.state < maxInFlight
+    awaiting Linger.App.Serve.impl.lines Linger.App.Serve.impl.listings s.state +
+        s.room.outbox.length +
+        s.room.relays.length <
+      maxInFlight
 
 /-- Change the connection's room as `change` gives it, and wake every thread that waits on its
 condition, `wake`: the one way the room changes, so that a reader that waits for room
-(`Room.free`) hears each change that makes some, as a relayer's that took what waited, which no
+(`Shared.free`) hears each change that makes some, as a relayer's that took what waited, which no
 other wake need follow, its daemon sending nothing back and no request answering. -/
 private def reroom (wake : Std.Condvar) (change : Room → Room) : Std.AtomicT Shared IO Unit := do
   modify fun s => { s with room := change s.room }
@@ -293,7 +291,9 @@ private def shows (shown : Api.Shown) (found : Api.Found) (said : Log String) : 
 
 /-- The writer: write what waits, in order, each message through `emit`, and, when nothing else
 waits, the update whose turn is first (`Machine.turns`), taken at its event (`Turn.event`), until
-input has ended and nothing waits, or writing fails. -/
+the connection drained once it was ending (`Machine.finish`) and nothing waits, or writing fails.
+Once the connection is ending it takes no turn: each watch's end, which it writes, carries what the
+watch's turn would have. -/
 private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared)
     (wake : Std.Condvar) : IO Unit := do
   let mut writing := true
@@ -302,8 +302,9 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
       conn.atomicallyOnce wake
           (do
             let s ← get
-            return !s.room.outbox.isEmpty || !(Linger.App.Serve.impl.turns s.state).isEmpty ||
-                s.ended ||
+            return !s.room.outbox.isEmpty ||
+                !s.ended && !(Linger.App.Serve.impl.turns s.state).isEmpty ||
+                s.drained ||
                 s.room.broken)
           (do
             let s ← get
@@ -324,7 +325,7 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
                 return none)
     match next with
     | none =>
-      if ← conn.atomically (return (← get).ended || (← get).room.broken) then
+      if ← conn.atomically (return (← get).drained || (← get).room.broken) then
         writing := false
     | some out =>
       try
@@ -405,26 +406,18 @@ private def holds (id : Id) (number : Nat) : Std.AtomicT Shared IO Bool := do
       some number
 
 /-- Whether the watch under `id` is closed for the follow numbered `number`: the follow holds it no
-more (`holds`), or input ended or writing failed. -/
+more (`holds`), or the connection is ending (`Shared.ended`) or writing failed. -/
 private def watchClosed (id : Id) (number : Nat) : Std.AtomicT Shared IO Bool := do
   let s ← get
   return !(← holds id number) || s.ended || s.room.broken
 
 /-- Hand the step a watch's look, the screen the mirror renders and the lines that left it, while
-the follow numbered `number` holds the watch (`holds`), and, when the look answers the watch's
-request, count that request answered. -/
+the follow numbered `number` holds the watch (`holds`). -/
 private def look (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (opened : IO.Ref Bool) (mirror : Terminal.Vt.Vt) (left : Log Line) : IO Unit := do
+    (mirror : Terminal.Vt.Vt) (left : Log Line) : IO Unit := do
   conn.atomically do
       if ← holds id number then
-        let asked :=
-          match Linger.App.Serve.impl.watching (← get).state id with
-          | some (.asked _) => true
-          | _ => false
         discard <| stepShared wake (.watched id (Linger.App.Serve.screen.render mirror) left)
-        if asked then
-          reroom wake (·.answered)
-          opened.set true
   wake.notifyAll
 
 /-- Follow a session over the connection `fd`, whose `info` answer gave `fields`: attach read-only
@@ -572,15 +565,25 @@ private def follow (conn : Std.Mutex Shared) (id : Id) (number : Nat) (history :
       return found
   return .refused
 
+/-- End the follow numbered `number` of the watch, the attach or the table `id`, which found `found`
+and said `said`: while the follow holds it (`holds`), tell the step how it ended
+(`Event.unwatched`), and count the follow over, which `hear` counted at the step that opened it
+(`Shared.following`). It steps the state and queues what the step writes, which the writer writes,
+and throws nothing, so every follow that starts ends here. -/
+private def unfollow (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
+    (found : Api.Found) (said : Log String) : IO Unit := do
+  conn.atomically do
+      if ← holds id number then
+        discard <| stepShared wake (.unwatched id found said)
+      modify fun s => { s with following := s.following - 1 }
+  wake.notifyAll
+
 /-- Follow a watch of a screen, or of a history when `history`, of the session its request names,
 as the follow numbered `number`, as `attach --read-only` connects to it (`Api.watch`), with what it
-says kept for its result, then, while the follow holds the watch (`holds`), tell the step how it
-ended (`Event.unwatched`). -/
+says kept for its result, then end the follow (`unfollow`). -/
 private def followWatch (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (number : Nat) (history : Bool) (request : Api.Request) : IO Unit := do
-  conn.atomically (modify fun s => { s with following := s.following + 1 })
   let said ← IO.mkRef ({} : Log String)
-  let opened ← IO.mkRef false
   let env :=
     { env with say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text) }
   let target :=
@@ -589,17 +592,10 @@ private def followWatch (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Co
     | _ => ""
   let found ←
     try
-      Api.watch env target (follow conn id number history (look conn wake id number opened))
+      Api.watch env target (follow conn id number history (look conn wake id number))
     catch _ =>
       pure .unknown
-  let wasOpened ← opened.get
-  conn.atomically do
-      if ← holds id number then
-        discard <| stepShared wake (.unwatched id found (← said.get))
-      unless wasOpened do
-        reroom wake (·.answered)
-      modify fun s => { s with following := s.following - 1 }
-  wake.notifyAll
+  unfollow conn wake id number found (← said.get)
 
 /-- How many bytes may wait for an attach's subscriber before `serve` reads the attach's connection
 no further (`State.holdsBack`): one read's worth, so that a subscriber that does not read holds back
@@ -661,16 +657,16 @@ step relays, a control's followed by an `info` when none is in flight (`Near.fen
 when the step holds it no more, the attach's end or its subscriber's having closed it, when a read
 ends it, as it ends an attach client (`endingIn`), or when the daemon closes the connection, which
 is lost, or `unanswered` when it sent nothing first, as an ending daemon closes the connections it
-has not let attach. The first read answers an attach's request, which then counts as answered.
-`onAttached` runs once the connection is registered, its attach queued, and `onLetIn` once the
-daemon let the attach in, at the first read that brings a message that does not end the attach, its
-repaint. The connection is the attach's or the table's while the follow numbered `number` holds it
-(`holds`): it is registered only then, and a read, as its parting, is handed the step only then, so
-that a connection a closed attach or table still holds open tells nothing to a later one with the
-same id; one that holds it no more lets the connection go. -/
+has not let attach. The first read answers an attach's request. `onAttached` runs once the
+connection is registered, its attach queued, and `onLetIn` once the daemon let the attach in, at the
+first read that brings a message that does not end the attach, its repaint. The connection is the
+attach's or the table's while the follow numbered `number` holds it (`holds`): it is registered only
+then, and a read, as its parting, is handed the step only then, so that a connection a closed attach
+or table still holds open tells nothing to a later one with the same id; one that holds it no more
+lets the connection go. -/
 private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (opened : IO.Ref Bool) (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit)
-    (onLetIn : IO Unit) : IO Linger.Session.Shell.Client.Outcome := do
+    (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit) (onLetIn : IO Unit) :
+    IO Linger.Session.Shell.Client.Outcome := do
   -- what converses writable from now on relays on the connection registered here, after the
   -- attach, and it is there before anything that follows the attach starts
   let held ←
@@ -710,14 +706,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
       heard := true
       conn.atomically do
           if ← holds id number then
-            let asked :=
-              match Linger.App.Serve.impl.watching (← get).state id with
-              | some (.attaching ..) => true
-              | _ => false
             discard <| stepShared wake (.read id bytes.toList)
-            if asked then
-              reroom wake (·.answered)
-              opened.set true
       wake.notifyAll
       let (next, messages) := Linger.Session.wire.feed dec bytes.toList
       dec := next
@@ -760,38 +749,28 @@ daemon would send them, which answers the attach's request; with `hold`, keep it
 step holds the attach no more, its subscriber having let it go or input having ended; all of it
 while the follow numbered `number` holds the attach (`holds`). -/
 private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (opened : IO.Ref Bool) (vt : Terminal.Vt.Vt) (hold : Bool) :
-    IO Linger.Session.Shell.Client.Outcome := do
+    (vt : Terminal.Vt.Vt) (hold : Bool) : IO Linger.Session.Shell.Client.Outcome := do
   let shown := Linger.App.Serve.screen.paint (← repaintOf vt)
   -- nothing its subscriber sends reaches a saved screen: the attach parts as it is shown
   conn.atomically do
       if ← holds id number then
-        let asked :=
-          match Linger.App.Serve.impl.watching (← get).state id with
-          | some (.attaching ..) => true
-          | _ => false
         discard <| stepShared wake (.read id shown)
         discard <| stepShared wake (.parted id none)
-        if asked then
-          reroom wake (·.answered)
-          opened.set true
   wake.notifyAll
   if hold then
     conn.atomicallyOnce wake (watchClosed id number) (pure ())
   return .detached
 
 /-- Follow an attach or a table of the session its request names, as the follow numbered `number`,
-as `attach` attaches to it (`Api.perform`), on the terminal `tty` gives of whether the request was
-answered, with what it says kept for its result, then, while the follow holds it (`holds`), tell
-the step how it ended (`Event.unwatched`). A bridge to a host's session speaks for the step
+as `attach` attaches to it (`Api.perform`), on the terminal `tty`, with what it says kept for its
+result, then end the follow (`unfollow`). A bridge to a host's session speaks for the step
 (`Api.Tty.asks`): it reads the kinds of what the step forwards on it, `kinds`, and hands the step
 the host's answers (`Event.replied`) while the follow holds the attach or the table, so that no
 answer of a bridge that is ending is taken for a control of a later attach or table with the same
 id. -/
 private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
-    (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request)
-    (tty : IO.Ref Bool → Api.Tty) : IO Unit := do
-  conn.atomically (modify fun s => { s with following := s.following + 1 })
+    (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) (tty : Api.Tty) : IO Unit :=
+  do
   let asks : Linger.App.Remote.Asks :=
     { kinds
       replied := fun answer => do
@@ -800,71 +779,43 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
               discard <| stepShared wake (.replied id answer)
         wake.notifyAll }
   let said ← IO.mkRef ({} : Log String)
-  let opened ← IO.mkRef false
   let env :=
     { env with
       say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text),
-      tty := some { tty opened with asks := some asks } }
+      tty := some { tty with asks := some asks } }
   let found ←
     try
       (·.found) <$> Api.perform env request
     catch _ =>
       pure .unknown
-  let wasOpened ← opened.get
-  conn.atomically do
-      if ← holds id number then
-        discard <| stepShared wake (.unwatched id found (← said.get))
-      unless wasOpened do
-        reroom wake (·.answered)
-      modify fun s => { s with following := s.following - 1 }
-  wake.notifyAll
+  unfollow conn wake id number found (← said.get)
 
 /-- Follow an attach, `session/attach`, of the session its request names, as `attach` attaches to
 it (`Api.perform`), on a terminal that is the attach's subscriber (`Api.Tty`, `converseOn`), with
 what it says kept for its result, then tell the step how it ended (`Event.unwatched`). -/
 private def followAttach (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) : IO Unit :=
-  followWith env conn wake id number kinds request fun opened =>
-    { attach := fun _ fd mode _ => converseOn conn wake id number opened fd mode (pure ()) (pure ())
-      view := fun _ vt hold => showOn conn wake id number opened vt hold }
+  followWith env conn wake id number kinds request
+    { attach := fun _ fd mode _ => converseOn conn wake id number fd mode (pure ()) (pure ())
+      view := fun _ vt hold => showOn conn wake id number vt hold }
 
 /-- Hand the step a table's look, the grid its subscriber is to hold, while the follow numbered
-`number` holds the table (`holds`), and, when the look answers the table's request, count that
-request answered. -/
+`number` holds the table (`holds`). -/
 private def tableLook (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (opened : IO.Ref Bool) (grid : Table.Grid) : IO Unit := do
+    (grid : Table.Grid) : IO Unit := do
   conn.atomically do
       if ← holds id number then
-        let asked :=
-          match Linger.App.Serve.impl.watching (← get).state id with
-          | some (.tabling ..) => true
-          | _ => false
         discard <| stepShared wake (.tabled id grid)
-        if asked then
-          reroom wake (·.answered)
-          opened.set true
   wake.notifyAll
 
 /-- Hand the step a table's parting, with the grid its session left, when there is one
 (`Event.parted`), while the follow numbered `number` holds the table (`holds`): the table converses
-read-only from then on, and, when the grid is its first look, which answers the table's request,
-count that request answered. -/
+read-only from then on, and the grid, when it is its first look, answers the table's request. -/
 private def tablePart (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (opened : IO.Ref Bool) (last : Option Table.Grid) : IO Unit := do
+    (last : Option Table.Grid) : IO Unit := do
   conn.atomically do
       if ← holds id number then
-        let asked :=
-          match Linger.App.Serve.impl.watching (← get).state id with
-          | some (.tabling ..) => true
-          | _ => false
         discard <| stepShared wake (.parted id last)
-        let answered :=
-          match Linger.App.Serve.impl.watching (← get).state id with
-          | some (.table ..) => true
-          | _ => false
-        if asked && answered then
-          reroom wake (·.answered)
-          opened.set true
   wake.notifyAll
 
 /-- Converse with a session's daemon over `fd` as the table `id`, as an attach does (`converseOn`),
@@ -887,9 +838,8 @@ screen (`Watched.final`), when it ended by itself, so the table's last frame is 
 table not answered yet answered by it, before the table hears how the session ended; a kill leaves
 none, and the mirror's last look stays. -/
 private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (opened : IO.Ref Bool) (gate : Std.Mutex (Bool × Option Table.Grid)) (fd : UInt32)
-    (mode : Linger.Session.Mode) (mirror : Option Api.Watched) :
-    IO Linger.Session.Shell.Client.Outcome := do
+    (gate : Std.Mutex (Bool × Option Table.Grid)) (fd : UInt32) (mode : Linger.Session.Mode)
+    (mirror : Option Api.Watched) : IO Linger.Session.Shell.Client.Outcome := do
   let mirrored ← IO.mkRef (none : Option (Task (Except IO.Error Unit)))
   -- a host's grids wait for the connection the table's keys and size go on, since the first of
   -- them opens the table, and a local session's mirror for its daemon to let the table in: a
@@ -899,10 +849,10 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
       let (_, held) ← get
       set (true, (none : Option Table.Grid))
       if let some grid := held then
-        tableLook conn wake id number opened grid
+        tableLook conn wake id number grid
   let onLetIn : IO Unit := do
     if let some watched := mirror then
-      conn.atomically (modify fun s => { s with following := s.following + 1 })
+      conn.atomically (modify fun s => { s with mirrors := s.mirrors + 1 })
       let looks : IO Unit := do
         let drawn ← IO.mkRef ([] : Table.Drawn)
         try
@@ -913,20 +863,20 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
                     drawn.modifyGet fun kept =>
                         let (next, grid) := Table.look kept vt
                         (grid, next)
-                  tableLook conn wake id number opened grid)
+                  tableLook conn wake id number grid)
                 watched
         finally
-          conn.atomically (modify fun s => { s with following := s.following - 1 })
+          conn.atomically (modify fun s => { s with mirrors := s.mirrors - 1 })
           wake.notifyAll
       mirrored.set (some (← IO.asTask looks .dedicated))
-  let outcome ← converseOn conn wake id number opened fd mode onAttached onLetIn
+  let outcome ← converseOn conn wake id number fd mode onAttached onLetIn
   -- the daemon sends its last output to every client before it closes their connections: the
   -- mirror's last look comes first, then the screen the program left
   if let .ended _ := outcome then
     if let some watched := mirror then
       if let some task← mirrored.get then
         discard <| IO.wait task
-      tablePart conn wake id number opened ((← watched.final).map Linger.App.Serve.screen.grid)
+      tablePart conn wake id number ((← watched.final).map Linger.App.Serve.screen.grid)
   return outcome
 
 /-- Show a saved session's screen to the table `id`'s subscriber as the table's parting, with the
@@ -935,9 +885,8 @@ request, read-only, since nothing its subscriber sends reaches a saved screen; w
 shown until the step holds the table no more, its subscriber having let it go or input having
 ended. -/
 private def tableShow (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (opened : IO.Ref Bool) (vt : Terminal.Vt.Vt) (hold : Bool) :
-    IO Linger.Session.Shell.Client.Outcome := do
-  tablePart conn wake id number opened (some (Linger.App.Serve.screen.grid vt))
+    (vt : Terminal.Vt.Vt) (hold : Bool) : IO Linger.Session.Shell.Client.Outcome := do
+  tablePart conn wake id number (some (Linger.App.Serve.screen.grid vt))
   if hold then
     conn.atomicallyOnce wake (watchClosed id number) (pure ())
   return .detached
@@ -951,44 +900,59 @@ private def followTable (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Co
     (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) : IO Unit := do
   -- whether the table's connection is registered, and the latest grid a host gave before it was
   let gate ← Std.Mutex.new (false, (none : Option Table.Grid))
-  followWith env conn wake id number kinds request fun opened =>
-      { attach := fun _ fd mode mirror => tableOn conn wake id number opened gate fd mode mirror
-        view := fun _ vt hold => tableShow conn wake id number opened vt hold
+  followWith env conn wake id number kinds request
+      { attach := fun _ fd mode mirror => tableOn conn wake id number gate fd mode mirror
+        view := fun _ vt hold => tableShow conn wake id number vt hold
         grids :=
           some fun grid =>
             gate.atomically do
               if (← get).1 then
-                tableLook conn wake id number opened grid
+                tableLook conn wake id number grid
               else
                 set (false, some grid) }
+
+/-- What follows a request in place of its performance, which the follow answers: a watch of a
+screen, or of a history when `history` (`followWatch`), an attach (`followAttach`) or a table
+(`followTable`). -/
+private inductive Follow where
+  /-- A watch of a screen, or of a history. -/
+  | watch (history : Bool)
+  /-- An attach. -/
+  | attach
+  /-- A table. -/
+  | table
+
+/-- What follows the request of a watch the step opened while it has not answered it
+(`Watch.Unanswered`): a screen's or a history's watch, an attach or a table; nothing follows that of
+any other watch. -/
+private def Follow.of? : Watch Session.wire.D → Option Follow
+  | .asked history => some (.watch history)
+  | .attaching .. => some .attach
+  | .tabling .. => some .table
+  | _ => none
 
 /-- Perform a request as the command line does but as the client `client`, whose name a session it
 starts records as its starter (`Api.Env.client`), with `bytes` for its standard input and what it
 says kept for its result, and hand the step its result, for what `asker` names: the answer it found,
 what it shows, how a session it found ended, and what it said. A watch's and an attach's requests,
-and a table's, are followed instead, under the number the step that opened the watch gave its
-follow, as the watch it opened is (`followed`: the follow's number, the kinds of what it forwards
-and the watch, `Shared.followed`, `Machine.watching`), their subscriptions answering them. A
-`sessions/subscribe`'s listing is the table its subscriber first holds, and starts the sampler when
-none runs. -/
+and a table's, are followed instead, as the watch the step opened is (`followed`: its id, the
+number the step that opened it gave its follow, the kinds of what it forwards and what follows it,
+`Shared.followed`, `Follow.of?`), their subscriptions answering them, and each follow ends counted
+over (`unfollow`). A `sessions/subscribe`'s listing is the table its subscriber first holds, and
+starts the sampler when none runs. -/
 private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (asker : Asker)
     (request : Api.Request) (bytes : List UInt8) (client : String)
-    (followed : Option (Nat × IO.Ref (List Bool) × Watch Session.wire.D)) : IO Unit := do
+    (followed : Option (Id × Nat × IO.Ref (List Bool) × Follow)) : IO Unit := do
   let env := { env with client }
-  if let .stream id := asker then
-    if let some (number, kinds, watch) := followed then
-      match watch with
-      | .asked history =>
-        followWatch env conn wake id number history request
-        return
-      | .attaching .. =>
-        followAttach env conn wake id number kinds request
-        return
-      | .tabling .. =>
-        followTable env conn wake id number kinds request
-        return
-      | _ =>
-        pure ()
+  if let some (id, number, kinds, follow) := followed then
+    match follow with
+    | .watch history =>
+      followWatch env conn wake id number history request
+    | .attach =>
+      followAttach env conn wake id number kinds request
+    | .table =>
+      followTable env conn wake id number kinds request
+    return
   let said ← IO.mkRef ({} : Log String)
   let env :=
     { env with
@@ -998,7 +962,6 @@ private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar
   let members := shows reply.shown reply.found (← said.get)
   let start ←
     conn.atomically do
-        reroom wake (·.answered)
         discard <| stepShared wake (.answered asker reply.found members)
         if let .stream id := asker then
           if let .rows _ rows := reply.shown then
@@ -1036,17 +999,19 @@ private def hungUp (fd : UInt32) : IO Bool := do
   return (revents[0]?.getD 0) &&& (POLLHUP ||| POLLERR) != 0
 
 /-- Hand the machine a line, read as `read`, once there is room for what it asks: perform each
-request it performs on a thread of its own, in `env`'s namespace; the keys and sizes it relays wait
-for the relayers of the connections their attaches keep open for them (`relayer`). An attach or a
-table whose connection its daemon hung up on parts before the line is stepped (`Event.parted`), so
-that a control the line sends it is refused as nothing reaches its session any more. -/
+request it performs on a thread of its own, in `env`'s namespace, a watch, an attach or a table it
+opened followed, and counted as followed from the step that hears the line (`Shared.following`):
+from that step to the threads' start nothing can throw, which `BaseIO` holds, so each follow
+counted starts, and ends counted over (`unfollow`). The keys and sizes it relays wait for the
+relayers of the connections their attaches keep open for them (`relayer`). An attach or a table
+whose connection its daemon hung up on parts before the line is stepped (`Event.parted`), so that a
+control the line sends it is refused as nothing reaches its session any more. -/
 private def Machine.hear (env : Api.Env) (m : Machine)
     (read : Except ExactJSON.ReadError ExactJSON.Value) : IO Unit := do
-  -- room for what the line asks: the requests performed, and the messages and relays waiting,
-  -- below their cap, and the tickets and listings the lines wait on below theirs, read under the
-  -- lock of the step that hears the line; an attach whose daemon hung up on its connection, as one
-  -- does on a client that does not read, takes no more controls: it parts before the line is
-  -- stepped
+  -- room for what the line asks: the tickets and the listings the lines wait on, and the messages
+  -- and relays waiting, below their cap together, read under the lock of the step that hears the
+  -- line; an attach whose daemon hung up on its connection, as one does on a client that does not
+  -- read, takes no more controls: it parts before the line is stepped
   let performs ←
     m.conn.atomicallyOnce m.wake (return (← get).free)
         (do
@@ -1056,21 +1021,30 @@ private def Machine.hear (env : Api.Env) (m : Machine)
             if ← hungUp fd then
               discard <| stepShared m.wake (.parted key none)
           let performs ← stepShared m.wake (.received read)
-          reroom m.wake (·.perform performs.length)
-          -- a watch, an attach or a table the line opened is followed under the number the step
-          -- gave its follow, as the watch it opened is
+          -- a watch, an attach or a table the line opened, which the step has not answered, is
+          -- followed under the number the step gave its follow, as the watch it opened is, and
+          -- counted as followed from this step to its follow's end (`unfollow`)
           let s ← get
-          return performs.map fun (asker, request, bytes, client) =>
+          let performs :=
+            performs.map fun (asker, request, bytes, client) =>
               (asker, request, bytes, client,
                 match asker with
                 | .stream id =>
-                  match s.followed.lookup id, Linger.App.Serve.impl.watching s.state id with
-                  | some (number, kinds), some watch => some (number, kinds, watch)
+                  match s.followed.lookup id,
+                    (Linger.App.Serve.impl.watching s.state id).bind Follow.of? with
+                  | some (number, kinds), some follow => some (id, number, kinds, follow)
                   | _, _ => none
-                | .call _ => none))
-  m.wake.notifyAll
-  for (asker, request, bytes, client, follow) in performs do
-    discard <| IO.asTask (answer env m.conn m.wake asker request bytes client follow) .dedicated
+                | .call _ => none)
+          modify fun s =>
+              { s with
+                following :=
+                  s.following + performs.countP fun (_, _, _, _, follow) => follow.isSome }
+          return performs)
+  let spawn : BaseIO Unit := do
+    m.wake.notifyAll
+    for (asker, request, bytes, client, follow) in performs do
+      discard <| IO.asTask (answer env m.conn m.wake asker request bytes client follow) .dedicated
+  spawn
 
 /-- Whether the machine's writing failed. -/
 private def Machine.broken (m : Machine) : IO Bool := m.conn.atomically (return (← get).room.broken)
@@ -1079,13 +1053,22 @@ private def Machine.broken (m : Machine) : IO Bool := m.conn.atomically (return 
 answer to one (`Link.settle`). -/
 private def awaits (s : State) : Bool := s.watches.any fun (_, w) => w.link?.any (!·.settle.isEmpty)
 
-/-- End the machine's input once the requests it read have answered and every control that awaits
-its daemon's confirmation or its host's answer is answered, or `Client.replySilenceMs` after input
-ended, when each attach and table that still awaits one parts, which answers it that none came
-(`Link.settle`); then wake each watch, attach and table to let its connections go, and wait for the
-writer to write what waits and for every one of them to end: `done`, or `refused` when its output
-was closed first. -/
+/-- Whether a watch, an attach or a table the connection holds waits for the answer of its request,
+which its follow gives (`Follow.of?`, `Watch.Unanswered`). -/
+private def asking (s : State) : Bool := s.watches.any fun (_, w) => (Follow.of? w).isSome
+
+/-- End the machine once its input ended, which the step hears first (`Event.ended`). Once every
+line it read was answered, its lines waiting on no ticket and no listing (`awaiting`), every watch,
+attach and table it holds answered (`asking`) and every control that awaits its daemon's
+confirmation or its host's answer answered, or `Client.replySilenceMs` after input ended, when each
+attach and table that still awaits one parts, which answers it that none came (`Link.settle`), it
+is ending: it wakes each watch, attach and table to let its connections go, and each follow tells
+the step how it ended, which writes its end (`unfollow`). Once it holds no watch, no follow runs
+and no message waits, it has drained, and the writer, which wrote every message, stops; then it
+waits for the sampler, the follows and the tables' mirrors: `done`, or `refused` when its output
+failed or closed first, which ends the waits for the answers and for the drain. -/
 private def Machine.finish (m : Machine) : IO Api.Found := do
+  discard <| m.conn.atomically (stepShared m.wake .ended)
   if ← m.conn.atomically (return awaits (← get).state) then
     let silence := Linger.Session.Shell.Client.replySilenceMs.toNatClampNeg
     let deadline := (← monotonicMs) + silence
@@ -1099,7 +1082,10 @@ private def Machine.finish (m : Machine) : IO Api.Found := do
   m.conn.atomicallyOnce m.wake
       (do
         let s ← get
-        return s.room.inFlight == 0 && (!awaits s.state || s.silent) || s.room.broken)
+        return awaiting Linger.App.Serve.impl.lines Linger.App.Serve.impl.listings s.state == 0 &&
+              !asking s.state &&
+              (!awaits s.state || s.silent) ||
+            s.room.broken)
       (do
         for (key, w) in (← get).state.watches do
           if w.link?.any (!·.settle.isEmpty) then
@@ -1109,8 +1095,18 @@ private def Machine.finish (m : Machine) : IO Api.Found := do
         for key in (s.watchers.map (·.1) ++ s.attached.map (·.1)).eraseDups do
           wakeWatch m.wake key)
   m.wake.notifyAll
+  -- once every watch ended, its end queued, and every follow is over, the connection drained: the
+  -- writer writes what waits and stops, as it does once writing failed
+  m.conn.atomicallyOnce m.wake
+      (do
+        let s ← get
+        return s.state.watches.isEmpty && s.following == 0 && s.room.outbox.isEmpty ||
+            s.room.broken)
+      (modify fun s => { s with drained := true })
+  m.wake.notifyAll
   discard <| IO.wait m.writing
-  m.conn.atomicallyOnce m.wake (return !(← get).sampling && (← get).following == 0) (pure ())
+  m.conn.atomicallyOnce m.wake
+      (return !(← get).sampling && (← get).following == 0 && (← get).mirrors == 0) (pure ())
   return if (← m.conn.atomically get).room.broken then .refused else .done
 
 /-- Read standard input a line at a time, handing each line, as read, to `hear`, until it ends,
@@ -1134,9 +1130,9 @@ private def readLines (woken : Option UInt32) (stop : IO Bool)
   return false
 
 /-- **Serve one connection** on standard input and output until standard input ends, performing
-its requests in `env`'s namespace: once input ends, it writes the response of every line it read,
-each once its requests answer, then exits, `done`; only a failed or closed output ends it first,
-`refused`. -/
+its requests in `env`'s namespace: once input ends, it ends its watches and writes the response of
+every line it read, each once its requests answer, and the end of every watch, then exits, `done`;
+only a failed or closed output ends it first, `refused`. -/
 def run (env : Api.Env) : IO Api.Found := do
   let m ← Machine.start emit
   discard <| readLines none m.broken (m.hear env)

@@ -3391,6 +3391,52 @@ def Machine.forgetful (M : Machine W) : Machine W where
           | _ => false),
       (M.step s.1 ev).2)
 
+/-- A wrong connection: one that, once its input ended, reads as waiting on no line, as an executor
+that clears its count of the requests in flight at its input's end, and exits, would. -/
+@[expose]
+def Machine.forgetfulAtEnd (M : Machine W) : Machine W where
+  State := M.State × Bool
+  init := (M.init, false)
+  phase s := M.phase s.1
+  subscription s := M.subscription s.1
+  told s := M.told s.1
+  latest s := M.latest s.1
+  watching s := M.watching s.1
+  turns s := M.turns s.1
+  client s := M.client s.1
+  lines s := if s.2 then [] else M.lines s.1
+  listings s := M.listings s.1
+  step s ev :=
+    (((M.step s.1 ev).1,
+        s.2 ||
+          match ev with
+          | .ended => true
+          | _ => false),
+      (M.step s.1 ev).2)
+
+/-- A wrong connection: one that writes nothing once its input ended, as one that exits at its
+input's end, before the requests its lines performed answer, would. -/
+@[expose]
+def Machine.exitsAtEnd (M : Machine W) : Machine W where
+  State := M.State × Bool
+  init := (M.init, false)
+  phase s := M.phase s.1
+  subscription s := M.subscription s.1
+  told s := M.told s.1
+  latest s := M.latest s.1
+  watching s := M.watching s.1
+  turns s := M.turns s.1
+  client s := M.client s.1
+  lines s := M.lines s.1
+  listings s := M.listings s.1
+  step s ev :=
+    (((M.step s.1 ev).1,
+        s.2 ||
+          match ev with
+          | .ended => true
+          | _ => false),
+      if s.2 then [] else (M.step s.1 ev).2)
+
 /-- A wrong connection: one that answers a subscription's listing and still waits on it, keeping its
 state at each answer of `sessions/subscribe`'s request. -/
 @[expose]

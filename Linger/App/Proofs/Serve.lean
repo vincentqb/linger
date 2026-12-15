@@ -3189,6 +3189,7 @@ theorem Keyed.replied {s : State} (keyed : Keyed s) (id : Id)
 theorem Keyed.step {s : State} (keyed : Keyed s) (ev : Event) : Keyed (Serve.step s ev).1 := by
   cases ev with
   | received read => exact received_keyed s read keyed
+  | ended => exact keyed
   | answered asker found shows =>
     cases asker <;> simp only [Serve.step] <;> split <;> (try split) <;> exact keyed
   | opened id records =>
@@ -3602,6 +3603,7 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
       ∀ id, ((step s ev).1.watching id).isSome → (s.watching id).isSome := by
   cases ev with
   | received read => exact absurd rfl (notLine read)
+  | ended => exact ⟨rfl, rfl, rfl, fun _ h => h⟩
   | answered asker found shows =>
     cases asker <;> simp only [step] <;> split <;> (try split) <;>
       exact ⟨rfl, rfl, rfl, fun _ h => h⟩
@@ -3718,6 +3720,9 @@ theorem other_effects (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .rece
   intro e held
   cases ev with
   | received read => exact absurd rfl (notLine read)
+  | ended =>
+    simp only [step] at held
+    cases held
   | answered asker found shows =>
     cases asker with
     | call t => exact absurd rfl (notCall t found shows)
@@ -3788,6 +3793,7 @@ theorem others_unready (s : State) (ev : Event) (unready : ∀ version, s.phase 
     (notLine : ∀ read, ev ≠ .received read) : (step s ev).2 = [] := by
   cases ev with
   | received read => exact absurd rfl (notLine read)
+  | ended => rfl
   | answered asker found shows => cases asker <;> simp only [step]
   | opened id records => simp only [step]
   | sampled records => simp only [step]
@@ -4189,6 +4195,9 @@ theorem notify_open (s : State) (ev : Event) :
       · rcases List.mem_append.mp held with inEffects | inResponse
         · exact (Quiet.not_notify (facts.quiet _ inEffects)).elim
         · simp at inResponse
+  | ended =>
+    simp only [step] at held
+    cases held
   | answered asker found shows =>
     cases asker with
     | call t =>
@@ -4537,6 +4546,7 @@ theorem other_table (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
             s.toldRecords.isSome ∧ s.latestRecords.isSome ∧ ev = .writable) := by
   cases ev with
   | received read => exact absurd rfl (notLine read)
+  | ended => exact .inl ⟨rfl, rfl, rfl⟩
   | answered asker found shows =>
     cases asker <;> cases hp : s.phase <;> refine .inl ⟨?_, ?_, ?_⟩ <;> simp only [step, hp] <;>
       split <;>

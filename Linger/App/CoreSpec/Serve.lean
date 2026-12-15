@@ -1286,6 +1286,8 @@ inductive Event where
   /-- A line from the client, as `serve` read it: the JSON value its text holds, or why it holds
   none. -/
   | received (read : Except ExactJSON.ReadError Value)
+  /-- The client's input ended: the connection hears no line after it. -/
+  | ended
   /-- A request performed for what `asker` names answered: what it found, and what it shows, which
   its result tells (`result`). -/
   | answered (asker : Asker) (found : Api.Found) (shows : Shows)
@@ -1541,9 +1543,11 @@ transition is `step`, at `s`, reading the line as `read`, each request it perfor
 calls answering with what `results` of its ticket found and shows, in the order `order` gives, the
 events `amid` gives a ticket heard (`reach`) before its answer: those of the step that reads the
 line, then those of the steps that hear each of the line's performs answer, one at a time, in that
-order, and none that the events amid write. With no events amid, they are its `Responses`. No
-event ends the connection: once its input ends, `serve` writes the response of every line it read,
-each once its requests answer, then exits, and only a failed or closed output ends it first. -/
+order, and none that the events amid write. With no events amid, they are its `Responses`. The
+input's end (`Event.ended`) may come amid as any other event does: once its input ends, `serve` ends
+its watches and writes the response of every line it read, each once its requests answer, and the
+end of every watch, then exits, and only a failed or closed output, which is no event, ends it
+first. -/
 @[expose]
 def Responses.amid {σ : Type} (step : σ → Event → σ × List Effect) (s : σ)
     (read : Except ExactJSON.ReadError Value) (results : Nat → Api.Found × Shows) (order : List Nat)
@@ -2887,8 +2891,8 @@ def Link.Bounded : Link → Prop
 watch a request of its own asks for under its id, `session/screen`, `session/history`,
 `session/attach` or `session/table`, and the one each of its calls ends (`Method.ends?`) or is a
 control of (`Method.control?`); a watch's look, flush, end, read, parting and host's answer name
-that watch; a request's answer, a listing's opening, a later listing and the writer's being free
-name none. -/
+that watch; the input's end, a request's answer, a listing's opening, a later listing and the
+writer's being free name none. -/
 @[expose]
 def Event.Names (reader : FromValue Method) (id : Id) : Event → Prop
   | .received heard =>
@@ -2901,7 +2905,7 @@ def Event.Names (reader : FromValue Method) (id : Id) : Event → Prop
       ∃ m ∈ Calls reader heard, m.ends? = some id ∨ m.control? = some id
   | .watched key _ _ | .tabled key _ | .flush key | .unwatched key _ _ | .read key _ |
     .parted key _ | .replied key _ => key = id
-  | .answered .. | .opened .. | .sampled _ | .writable => False
+  | .ended | .answered .. | .opened .. | .sampled _ | .writable => False
 
 /-- **The effects an event owns**, of a connection whose calls `reader` reads, which told its
 subscriber `told`, holds `latest` as the latest records and holds `watching`, hearing `ev`: a

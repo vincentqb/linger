@@ -67,7 +67,7 @@ for tie in \
   flat_has "$serve_code" "$tie" \
     || fail "serve's executor starts or steps its connection other than through Serve.impl: $tie"
 done
-[ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 11 ] \
+[ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 5 ] \
   || fail "serve's executor reads its connection's watches or subscription other than through Serve.impl"
 # serve's executor follows a watch, an attach or a table as the watch the step opened is
 # (`Machine.watching`), the watch `one_request` states the call opens (`Call.watch?`), and never by
@@ -79,10 +79,13 @@ done
   && [ "$(code_count 'IO[.]asTask [(]answer ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   || fail "serve's executor follows a watch by its method's name, or answers a request other than once"
 # serve's writer wakes when its connection has a turn and takes the first, at its event, as the turns
-# `updates_in_turn` states, and reads the turns nowhere else.
+# `updates_in_turn` states, and reads the turns nowhere else; once the connection is ending it takes
+# no turn, and it stops only once the connection drained (`Machine.finish`) or writing failed, so
+# that it writes the end of every watch, which the follows queue as the connection ends.
 for tie in \
-  'return [!]s[.]room[.]outbox[.]isEmpty [|][|] [!][(]Linger[.]App[.]Serve[.]impl[.]turns s[.]state[)][.]isEmpty [|][|] s[.]ended [|][|] s[.]room[.]broken[)]' \
-  'match [(]Linger[.]App[.]Serve[.]impl[.]turns s[.]state[)][.]head[?][.]map Turn[.]event with [|] some ev =>'; do
+  'return [!]s[.]room[.]outbox[.]isEmpty [|][|] [!]s[.]ended && [!][(]Linger[.]App[.]Serve[.]impl[.]turns s[.]state[)][.]isEmpty [|][|] s[.]drained [|][|] s[.]room[.]broken[)]' \
+  'match [(]Linger[.]App[.]Serve[.]impl[.]turns s[.]state[)][.]head[?][.]map Turn[.]event with [|] some ev => if s[.]ended [|][|] s[.]room[.]broken then return none else' \
+  '[|] none => if ← conn[.]atomically [(]return [(]← get[)][.]drained [|][|] [(]← get[)][.]room[.]broken[)] then writing := false'; do
   flat_has "$serve_code" "$tie" \
     || fail "serve's writer takes an update other than the first in its turn: $tie"
 done
@@ -154,13 +157,13 @@ tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[
 flat_has "$cli_code" "$tie" \
   || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
 for tie in \
-  'let onLetIn : IO Unit := do if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do let drawn ← IO[.]mkRef [(][[][]] : Table[.]Drawn[)] try discard <[|] follow conn id number false [(]fun vt _ => do let grid ← drawn[.]modifyGet fun kept => let [(]next, grid[)] := Table[.]look kept vt [(]grid, next[)] tableLook conn wake id number opened grid[)] watched' \
-  'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task tablePart conn wake id number opened [(][(]← watched[.]final[)][.]map Linger[.]App[.]Serve[.]screen[.]grid[)] return outcome' \
-  'tablePart conn wake id number opened [(]some [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] if hold then' \
+  'let onLetIn : IO Unit := do if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with mirrors := s[.]mirrors [+] 1 [}][)] let looks : IO Unit := do let drawn ← IO[.]mkRef [(][[][]] : Table[.]Drawn[)] try discard <[|] follow conn id number false [(]fun vt _ => do let grid ← drawn[.]modifyGet fun kept => let [(]next, grid[)] := Table[.]look kept vt [(]grid, next[)] tableLook conn wake id number grid[)] watched finally conn[.]atomically [(]modify fun s => [{] s with mirrors := s[.]mirrors - 1 [}][)] wake[.]notifyAll mirrored[.]set' \
+  'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task tablePart conn wake id number [(][(]← watched[.]final[)][.]map Linger[.]App[.]Serve[.]screen[.]grid[)] return outcome' \
+  'tablePart conn wake id number [(]some [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] if hold then' \
   'discard <[|] stepShared wake [(][.]tabled id grid[)]' \
   'discard <[|] stepShared wake [(][.]parted id last[)]' \
-  '[|] [.]tabling [.][.] => followTable env conn wake id number kinds request return' \
-  '[{] attach := fun _ fd mode mirror => tableOn conn wake id number opened gate fd mode mirror view := fun _ vt hold => tableShow conn wake id number opened vt hold grids := some fun grid => gate[.]atomically do if [(]← get[)][.]1 then tableLook conn wake id number opened grid else set [(]false, some grid[)] [}]' \
+  '[|] [.]table => followTable env conn wake id number kinds request' \
+  '[{] attach := fun _ fd mode mirror => tableOn conn wake id number gate fd mode mirror view := fun _ vt hold => tableShow conn wake id number vt hold grids := some fun grid => gate[.]atomically do if [(]← get[)][.]1 then tableLook conn wake id number grid else set [(]false, some grid[)] [}]' \
   'let [(]state, started[)] := Linger[.]App[.]Serve[.]peer[.]start target readOnly' \
   'let tell [(]effects : List Table[.]Peer[.]Effect[)] : Std[.]AtomicT Table[.]Peer[.]State IO Unit := do for line in Table[.]Peer[.]writes effects do if ![(]← lost[.]get[)] then try emit line catch _ => lost[.]set true wakeLoop' \
   'peer[.]atomically [(]tell started[)] let m ← Machine[.]start fun out => do' \
@@ -174,8 +177,8 @@ for tie in \
   flat_has "$serve_code" "$tie" \
     || fail "a table looks other than through the one renderer, or serve-table writes other than its peer's step gives: $tie"
 done
-[ "$(code_count 'tableLook conn wake id number opened' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
-  && [ "$(code_count 'tablePart conn wake id number opened' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+[ "$(code_count 'tableLook conn wake id number ' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
+  && [ "$(code_count 'tablePart conn wake id number ' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   && [ "$(code_count 'stepShared wake [(][.]tabled' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])emit line' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count '[(]fun vt _ =>' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
@@ -188,20 +191,22 @@ done
 # the name no more (`Api.cmdAttach`; client.sh pins `heard`). So no watch of the table's sees the
 # session before the table does: a session that ends first was seen by none, so its daemon keeps
 # the checkpoint the table looks at again, and a detach closes the table's connection with its
-# mirror's (the table suite's held checks).
+# mirror's (the table suite's held checks). A mirror is counted from that hook to its looks' end
+# (`Shared.mirrors`), which `serve` waits for before it exits.
 for tie in \
-  'let onAttached : IO Unit := gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id number opened grid let onLetIn : IO Unit := do' \
-  'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id number opened fd mode onAttached onLetIn' \
+  'let onAttached : IO Unit := gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id number grid let onLetIn : IO Unit := do' \
+  'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id number fd mode onAttached onLetIn' \
   'let mut heard := false let mut letIn := false repeat' \
   'if let some outcome := endingIn messages then return outcome if !letIn && !messages[.]isEmpty then letIn := true onLetIn return [.]detached finally' \
-  'attach := fun _ fd mode _ => converseOn conn wake id number opened fd mode [(]pure [(][)][)] [(]pure [(][)][)]'; do
+  'attach := fun _ fd mode _ => converseOn conn wake id number fd mode [(]pure [(][)][)] [(]pure [(][)][)]'; do
   flat_has "$serve_code" "$tie" \
     || fail "a table's mirror starts other than once its daemon let the table in, once for each table: $tie"
 done
 [ "$(code_count 'IO[.]asTask looks' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])onLetIn([^[:alnum:]_]|$)' Linger/App/WorldCode/Serve.lean)" -eq 4 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])letIn :=' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
-  || fail "a table's mirror starts other than from the hook its connection runs once its daemon let the table in"
+  && [ "$(code_count '(^|[^[:alnum:]_.])mirrors :=' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  || fail "a table's mirror starts other than from the hook its connection runs once its daemon let the table in, or is counted other than from that hook to its looks' end"
 # serve-table's loop wakes on a pair of its own, which a writer the table started may still wake
 # once the table has ended by an error, its machine's writer running on: every wake and the close
 # take the waker's lock, a wake writes only while the pair is open, and the table closes the pair
@@ -230,26 +235,43 @@ for tie in \
   'private def holds [(]id : Id[)] [(]number : Nat[)] : Std[.]AtomicT Shared IO Bool := do return [(][(]← get[)][.]followed[.]lookup id[)][.]map [(]fun [(]entry : Nat × IO[.]Ref [(]List Bool[)][)] => entry[.]1[)] == some number' \
   'private def watchClosed [(]id : Id[)] [(]number : Nat[)] : Std[.]AtomicT Shared IO Bool := do let s ← get return ![(]← holds id number[)] [|][|] s[.]ended [|][|] s[.]room[.]broken' \
   'for [(]key, _[)] in shared[.]state[.]watches do if [(]Linger[.]App[.]Serve[.]impl[.]watching state key[)][.]isNone then wakeWatch wake key modify fun s => [{] s with followed := s[.]followed[.]filter fun [(]entry : Id × Nat × IO[.]Ref [(]List Bool[)][)] => entry[.]1 != key watchers := s[.]watchers[.]filter fun [(]entry : Id × UInt32 × Bool[)] => entry[.]1 != key attached := s[.]attached[.]filter fun [(]entry : Id × UInt32[)] => entry[.]1 != key [}] for [(]key, _[)] in state[.]watches do if [(]Linger[.]App[.]Serve[.]impl[.]watching shared[.]state key[)][.]isNone then let kinds ← IO[.]mkRef [(][[][]] : List Bool[)] modify fun s => [{] s with followed := s[.]followed [+][+] [[][(]key, s[.]follows, kinds[)][]], follows := s[.]follows [+] 1 [}] return' \
-  'let s ← get return performs[.]map fun [(]asker, request, bytes, client[)] => [(]asker, request, bytes, client, match asker with [|] [.]stream id => match s[.]followed[.]lookup id, Linger[.]App[.]Serve[.]impl[.]watching s[.]state id with [|] some [(]number, kinds[)], some watch => some [(]number, kinds, watch[)] [|] _, _ => none [|] [.]call _ => none[)][)]' \
-  'if let [.]stream id := asker then if let some [(]number, kinds, watch[)] := followed then match watch with [|] [.]asked history => followWatch env conn wake id number history request return [|] [.]attaching [.][.] => followAttach env conn wake id number kinds request return [|] [.]tabling [.][.] => followTable env conn wake id number kinds request return [|] _ => pure [(][)]' \
-  'IO[.]asTask [(]answer env m[.]conn m[.]wake asker request bytes client follow[)] [.]dedicated' \
+  'let s ← get let performs := performs[.]map fun [(]asker, request, bytes, client[)] => [(]asker, request, bytes, client, match asker with [|] [.]stream id => match s[.]followed[.]lookup id, [(]Linger[.]App[.]Serve[.]impl[.]watching s[.]state id[)][.]bind Follow[.]of[?] with [|] some [(]number, kinds[)], some follow => some [(]id, number, kinds, follow[)] [|] _, _ => none [|] [.]call _ => none[)]' \
+  'if let some [(]id, number, kinds, follow[)] := followed then match follow with [|] [.]watch history => followWatch env conn wake id number history request [|] [.]attach => followAttach env conn wake id number kinds request [|] [.]table => followTable env conn wake id number kinds request return' \
   'let held ← conn[.]atomically do let held ← holds id number if held then modify fun s => [{] s with watchers := s[.]watchers[.]filter [(]·[.]1 != id[)] [+][+] [[][(]id, fd, false[)][]] [}] return held unless held do return [.]closed' \
   'if entry[.]1 = id ∧ entry[.]2[.]1 = fd then [(]id, fd, false[)] else entry [}] watchClosed id number' \
   'conn[.]atomically do if ← holds id number then askWatcher id dirty := false' \
   'watchers := s[.]watchers[.]filter fun [(]entry : Id × UInt32 × Bool[)] => entry[.]1 != id [|][|] entry[.]2[.]1 != fd [}][)] close fd' \
-  'conn[.]atomically do if ← holds id number then let asked := match Linger[.]App[.]Serve[.]impl[.]watching [(]← get[)][.]state id with [|] some [(][.]asked _[)] => true [|] _ => false discard <[|] stepShared wake [(][.]watched id' \
-  'conn[.]atomically do if ← holds id number then let asked := match Linger[.]App[.]Serve[.]impl[.]watching [(]← get[)][.]state id with [|] some [(][.]attaching [.][.][)] => true [|] _ => false discard <[|] stepShared wake [(][.]read id bytes[.]toList[)]' \
-  'conn[.]atomically do if ← holds id number then let asked := match Linger[.]App[.]Serve[.]impl[.]watching [(]← get[)][.]state id with [|] some [(][.]attaching [.][.][)] => true [|] _ => false discard <[|] stepShared wake [(][.]read id shown[)]' \
-  'conn[.]atomically do if ← holds id number then let asked := match Linger[.]App[.]Serve[.]impl[.]watching [(]← get[)][.]state id with [|] some [(][.]tabling [.][.][)] => true [|] _ => false discard <[|] stepShared wake [(][.]tabled id grid[)]' \
-  'conn[.]atomically do if ← holds id number then let asked := match Linger[.]App[.]Serve[.]impl[.]watching [(]← get[)][.]state id with [|] some [(][.]tabling [.][.][)] => true [|] _ => false discard <[|] stepShared wake [(][.]parted id last[)]' \
+  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]watched id' \
+  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]read id bytes[.]toList[)]' \
+  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]read id shown[)]' \
+  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]tabled id grid[)]' \
+  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]parted id last[)]' \
   'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]replied id answer[)]' \
-  '[(]look conn wake id number opened[)][)] catch _ => pure [.]unknown let wasOpened ← opened[.]get conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]unwatched id found [(]← said[.]get[)][)]' \
-  '[(]·[.]found[)] <[$]> Api[.]perform env request catch _ => pure [.]unknown let wasOpened ← opened[.]get conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]unwatched id found [(]← said[.]get[)][)]'; do
+  'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]unwatched id found said[)]'; do
   flat_has "$serve_code" "$tie" \
     || fail "an ending follow, or a connection it still holds open, can reach a later subscription under its id: $tie"
 done
-[ "$(code_count 'stepShared wake [(][.](watched|unwatched|read|tabled|replied) ' Linger/App/WorldCode/Serve.lean)" -eq 7 ] \
+[ "$(code_count 'stepShared wake [(][.](watched|unwatched|read|tabled|replied) ' Linger/App/WorldCode/Serve.lean)" -eq 6 ] \
   || fail "a follow's look, read, host's answer or ending reaches the step other than while it holds its watch"
+# Every follow `serve` counts ends counted over, so that it can tell when its connection drained
+# (`Machine.finish`): the step that opens a watch, an attach or a table, in `hear`'s atomic block,
+# counts its follow (`Shared.following`), and nothing that can throw stands between that block and
+# the threads it starts (`spawn`, `BaseIO`); each follow catches whatever its performance throws
+# and then ends in `unfollow`, which, in one atomic block, tells the step how it ended while it
+# holds the watch and counts it over. That block steps the state and queues what the step writes,
+# and writes nothing on the output, so that a failed output cannot keep it from the count.
+for tie in \
+  'modify fun s => [{] s with following := s[.]following [+] performs[.]countP fun [(]_, _, _, _, follow[)] => follow[.]isSome [}] return performs[)] let spawn : BaseIO Unit := do m[.]wake[.]notifyAll for [(]asker, request, bytes, client, follow[)] in performs do discard <[|] IO[.]asTask [(]answer env m[.]conn m[.]wake asker request bytes client follow[)] [.]dedicated spawn[[:space:]]+/--' \
+  'private def unfollow [(]conn : Std[.]Mutex Shared[)] [(]wake : Std[.]Condvar[)] [(]id : Id[)] [(]number : Nat[)] [(]found : Api[.]Found[)] [(]said : Log String[)] : IO Unit := do conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]unwatched id found said[)] modify fun s => [{] s with following := s[.]following - 1 [}] wake[.]notifyAll' \
+  'let found ← try Api[.]watch env target [(]follow conn id number history [(]look conn wake id number[)][)] catch _ => pure [.]unknown unfollow conn wake id number found [(]← said[.]get[)]' \
+  'let found ← try [(]·[.]found[)] <[$]> Api[.]perform env request catch _ => pure [.]unknown unfollow conn wake id number found [(]← said[.]get[)]'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "a follow serve counts can end other than counted over: $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_.])following :=' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])unfollow ' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
+  && [ "$(code_count 'stepShared wake [(][.]unwatched ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  || fail "serve counts a follow other than at the step that opens it, or counts it over other than as it tells the step how it ended"
 # A control's answer means what happened (`controls_reach`, `Fenced`): an attach or a table
 # registers the connection its keys and size go on, its attach queued there first, before anything
 # that follows it starts, so a control the step relays finds it and goes after the attach; one
@@ -261,9 +283,15 @@ done
 # (`Event.parted`); one whose daemon hung up on its connection, as a daemon does on a client that
 # does not read, parts before the next line is stepped, and one whose relay fails to be written
 # parts then, so a control that cannot reach its session is refused and one that awaits its daemon
-# is answered that it did not confirm it (`Link.settle`); and input ends once no control awaits its
-# daemon or its host, or `replySilenceMs` after it ended, when each attach or table that still
-# awaits parts.
+# is answered that it did not confirm it (`Link.settle`). Once its input ended, which the step hears
+# first (`Event.ended`), the connection ends once its lines wait on no ticket and no listing
+# (`awaiting`), no watch, attach or table it holds waits for the answer of its request (`asking`,
+# what `Follow.of?` follows, exactly the watches `Watch.Unanswered` holds of: `asked`, `attaching`
+# and `tabling`), and no control awaits its daemon or its host, or `replySilenceMs` after input
+# ended, when each attach or table that still awaits parts; or once writing failed. Then each
+# follow ends, and the connection drains (`Shared.drained`) once it holds no watch, no follow runs
+# and nothing waits to be written, or once writing failed, which no write past it can make good, so
+# that its writer, which stops only then, writes the end of every watch.
 for tie in \
   'private def hungUp [(]fd : UInt32[)] : IO Bool := do let revents ← poll #[[]fd[]] #[[]POLLIN[]] 0 return [(]revents[[]0[]][?][.]getD 0[)] &&& [(]POLLHUP [|][|][|] POLLERR[)] != 0' \
   'for [(]key, fd[)] in [(]← get[)][.]attached do if ← hungUp fd then discard <[|] stepShared m[.]wake [(][.]parted key none[)] let performs ← stepShared m[.]wake [(][.]received read[)]' \
@@ -280,36 +308,45 @@ for tie in \
   'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]parted id none[)] modify fun s => [{] s with attached := s[.]attached[.]filter [(]· != [(]id, fd[)][)] [}] wake[.]notifyAll discard <[|] IO[.]wait relaying close fd' \
   'discard <[|] stepShared wake [(][.]read id shown[)] discard <[|] stepShared wake [(][.]parted id none[)]' \
   'private def awaits [(]s : State[)] : Bool := s[.]watches[.]any fun [(]_, w[)] => w[.]link[?][.]any [(]!·[.]settle[.]isEmpty[)]' \
+  'private def asking [(]s : State[)] : Bool := s[.]watches[.]any fun [(]_, w[)] => [(]Follow[.]of[?] w[)][.]isSome' \
+  'private def Follow[.]of[?] : Watch Session[.]wire[.]D → Option Follow [|] [.]asked history => some [(][.]watch history[)] [|] [.]attaching [.][.] => some [.]attach [|] [.]tabling [.][.] => some [.]table [|] _ => none' \
+  'private def Machine[.]finish [(]m : Machine[)] : IO Api[.]Found := do discard <[|] m[.]conn[.]atomically [(]stepShared m[.]wake [.]ended[)]' \
   'discard <[|] nap deadline silence m[.]conn[.]atomically [(]modify fun s => [{] s with silent := true [}][)]' \
-  'return s[.]room[.]inFlight == 0 && [(]!awaits s[.]state [|][|] s[.]silent[)] [|][|] s[.]room[.]broken[)] [(]do for [(]key, w[)] in [(]← get[)][.]state[.]watches do if w[.]link[?][.]any [(]!·[.]settle[.]isEmpty[)] then discard <[|] stepShared m[.]wake [(][.]parted key none[)]'; do
+  'm[.]conn[.]atomicallyOnce m[.]wake [(]do let s ← get return awaiting Linger[.]App[.]Serve[.]impl[.]lines Linger[.]App[.]Serve[.]impl[.]listings s[.]state == 0 && [!]asking s[.]state && [(][!]awaits s[.]state [|][|] s[.]silent[)] [|][|] s[.]room[.]broken[)] [(]do for [(]key, w[)] in [(]← get[)][.]state[.]watches do if w[.]link[?][.]any [(]!·[.]settle[.]isEmpty[)] then discard <[|] stepShared m[.]wake [(][.]parted key none[)]' \
+  'modify fun s => [{] s with ended := true [}] let s ← get for key in [(]s[.]watchers[.]map [(]·[.]1[)] [+][+] s[.]attached[.]map [(]·[.]1[)][)][.]eraseDups do wakeWatch m[.]wake key[)]' \
+  'm[.]conn[.]atomicallyOnce m[.]wake [(]do let s ← get return s[.]state[.]watches[.]isEmpty && s[.]following == 0 && s[.]room[.]outbox[.]isEmpty [|][|] s[.]room[.]broken[)] [(]modify fun s => [{] s with drained := true [}][)] m[.]wake[.]notifyAll discard <[|] IO[.]wait m[.]writing m[.]conn[.]atomicallyOnce m[.]wake [(]return [!][(]← get[)][.]sampling && [(]← get[)][.]following == 0 && [(]← get[)][.]mirrors == 0[)] [(]pure [(][)][)]'; do
   flat_has "$serve_code" "$tie" \
     || fail "a control's answer can say what did not happen: $tie"
 done
 [ "$(code_count 'stepShared (m[.])?wake [(][.]parted' Linger/App/WorldCode/Serve.lean)" -eq 6 ] \
-  && [ "$(code_count 'converseOn conn wake id number opened fd mode' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  && [ "$(code_count 'converseOn conn wake id number fd mode' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   && [ "$(code_count 'Client[.]sendMsg fd' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
-  || fail "an attach or a table parts other than as its connection ends, its saved screen is shown, its daemon hung up on it, a relay on it fails or input ended, or its connection is written other than by its relayer"
-# A line waits for room (`Room.free`: the requests performed and the messages and relays waiting
-# fewer than `maxInFlight`, or writing failed) and hears each change that makes some: the room
-# changes only through `reroom`, which wakes every thread that waits on the connection, so a relayer
-# that takes what waited wakes a reader that waits, though the daemon sends nothing back and no
-# request answers. The room is written in `reroom` alone, each change one of its transitions
-# (`Room`), and nothing writes the shared state whole: each `modify` changes the fields it names, and
-# each `set` sets another mutex's state, a table's gate's, serve-table's peer's or its waker's, as
-# ties above pin.
+  && [ "$(code_count 'stepShared m[.]wake [.]ended' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])(ended|drained) :=' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  && ! code_grep '(^|[^[:alnum:]_])inFlight([^[:alnum:]_]|$)' Linger/App/WorldCode/Serve.lean >/dev/null \
+  || fail "an attach or a table parts other than as its connection ends, its saved screen is shown, its daemon hung up on it, a relay on it fails or input ended, its connection is written other than by its relayer, or serve ends other than once its input ended as the step hears it"
+# A line waits for room (`Shared.free`: the tickets and the listings its lines wait on and the
+# messages and relays waiting fewer than `maxInFlight` together, or writing failed) and hears each
+# change that makes some: the room changes only through `reroom`, which wakes every thread that
+# waits on the connection, so a relayer that takes what waited wakes a reader that waits, though the
+# daemon sends nothing back and no request answers. The room is written in `reroom` alone, each
+# change one of its transitions (`Room`), and nothing writes the shared state whole: each `modify`
+# changes the fields it names, and each `set` sets another mutex's state, a table's gate's,
+# serve-table's peer's or its waker's, as ties above pin.
 tie='private def reroom [(]wake : Std[.]Condvar[)] [(]change : Room → Room[)] : Std[.]AtomicT Shared IO Unit := do modify fun s => [{] s with room := change s[.]room [}] wake[.]notifyAll[[:space:]]+/--'
 flat_has "$serve_code" "$tie" \
   || fail "the room of serve's connection changes without waking what waits for some: $tie"
-# It reads a line only while the tickets its lines wait on and the listings its subscriptions wait
-# on are fewer than the spec's `maxInFlight` (`awaiting`, as `Roomy` says of the runs
-# `lines_bounded` bounds), read under the lock of the step that hears the line: the wait's
-# predicate and the step are one atomic section, and the executor has no cap of its own.
+# It reads a line only while the tickets its lines wait on, the listings its subscriptions wait on
+# and the messages and relays waiting are fewer than the spec's `maxInFlight` together, so that the
+# first two alone are (`awaiting`, as `Roomy` says of the runs `lines_bounded` bounds), read under
+# the lock of the step that hears the line: the wait's predicate and the step are one atomic
+# section, and the executor has no cap of its own. A watch's, an attach's or a table's request,
+# which its follow answers, takes no room: the state holds at most `maxWatches` of them.
 for tie in \
-  'private def Room[.]free [(]r : Room[)] : Bool := r[.]broken [|][|] r[.]inFlight [+] r[.]outbox[.]length [+] r[.]relays[.]length < maxInFlight' \
-  'private def Shared[.]free [(]s : Shared[)] : Bool := s[.]room[.]broken [|][|] s[.]room[.]free && awaiting Linger[.]App[.]Serve[.]impl[.]lines Linger[.]App[.]Serve[.]impl[.]listings s[.]state < maxInFlight' \
+  'private def Shared[.]free [(]s : Shared[)] : Bool := s[.]room[.]broken [|][|] awaiting Linger[.]App[.]Serve[.]impl[.]lines Linger[.]App[.]Serve[.]impl[.]listings s[.]state [+] s[.]room[.]outbox[.]length [+] s[.]room[.]relays[.]length < maxInFlight' \
   'm[.]conn[.]atomicallyOnce m[.]wake [(]return [(]← get[)][.]free[)] [(]do if [(]← get[)][.]room[.]broken then return [[][]] for [(]key, fd[)] in [(]← get[)][.]attached do'; do
   flat_has "$serve_code" "$tie" \
-    || fail "a line waits for other room than the requests performed and the messages and relays waiting below their cap, and the tickets and listings its lines wait on below theirs, read with the step that hears it: $tie"
+    || fail "a line waits for other room than the tickets and listings its lines wait on and the messages and relays waiting below their cap together, read with the step that hears it: $tie"
 done
 ! code_grep '(^|[^[:alnum:]_.])def maxInFlight([^[:alnum:]_]|$)' Linger/App/WorldCode/Serve.lean >/dev/null \
   && [ "$(code_count '[(]← get[)][.]free[)]' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \

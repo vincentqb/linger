@@ -390,6 +390,7 @@ theorem other_kept (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receive
       (step s ev).1.nextTicket = s.nextTicket ∧ (step s ev).1.stage = s.stage := by
   cases ev with
   | received read => exact absurd rfl (notLine read)
+  | ended => exact ⟨rfl, rfl, rfl, rfl⟩
   | answered asker found shows => exact absurd rfl (notAnswer asker found shows)
   | opened id records =>
     simp only [step]
@@ -1238,6 +1239,33 @@ theorem LinesBounded.rejects_forgetful : ¬LinesBounded (Machine.forgetful impl)
   rw [lines, lines, reach_killed] at kept
   simp [State.lines, Slot.ticket?] at kept
 
+/-- **A connection that forgets its lines once its input ended does not bound its lines as
+`LinesBounded` says**: after `leanvim`'s handshake and a kill, the input's end leaves it reading as
+waiting on no line. -/
+theorem LinesBounded.rejects_forgetfulAtEnd : ¬LinesBounded (Machine.forgetfulAtEnd impl) := by
+  intro h
+  have same :
+    reach (Machine.forgetfulAtEnd impl).init (Machine.forgetfulAtEnd impl).step
+        (cleanHandshake ++ [killLine]) =
+      (reach State.init step (cleanHandshake ++ [killLine]), false) :=
+    rfl
+  have lines :
+    ∀ s : State × Bool,
+      (Machine.forgetfulAtEnd impl).lines s = if s.2 then [] else State.lines s.1 :=
+    fun _ => rfl
+  have ended :
+    ∀ s : State,
+      (Machine.forgetfulAtEnd impl).step (s, false) .ended =
+        (((step s .ended).1, true), (step s .ended).2) :=
+    fun _ => rfl
+  have kept :=
+    ((h.2.2.1 (cleanHandshake ++ [killLine])).2.2.2.2.2.2.2 .ended (fun _ h => by cases h)
+        (fun _ _ _ h => by cases h)).1
+  rw [same] at kept
+  erw [ended] at kept
+  rw [lines, lines, reach_killed] at kept
+  simp [State.lines, Slot.ticket?] at kept
+
 /-- **A connection that keeps waiting on an answered listing does not bound its lines as
 `LinesBounded` says**: after `leanvim`'s handshake and `sessions/subscribe`, the listing's answer
 leaves it waiting on the listing. -/
@@ -1509,6 +1537,73 @@ theorem IsJsonRpc.rejects_unpipelined :
   simp only [first, second, zero, answered, List.nil_append, reduceCtorEq, ↓reduceIte,
     List.mem_singleton] at answers pipelined
   have both := pipelined.trans answers.symm
+  simp [responses] at both
+
+/-- **A connection that writes nothing once its input ended does not speak JSON-RPC as `IsJsonRpc`
+says**: after `leanvim`'s handshake, a kill answered after the input's end gets no response, though
+answered at once it gets one. -/
+theorem IsJsonRpc.rejects_exitsAtEnd :
+    ¬IsJsonRpc json ExactJSON.Value.read (Machine.exitsAtEnd impl) Terminal.Mediation.versionNumber
+        cli := by
+  intro h
+  have line := h.2.2.2.2.1 cleanHandshake (.ok killValue) (fun _ => (.done, {})) [0]
+  have same :
+    reach (Machine.exitsAtEnd impl).init (Machine.exitsAtEnd impl).step cleanHandshake =
+      (reach State.init step cleanHandshake, false) :=
+    rfl
+  rw [same] at line
+  obtain ⟨e, he, ht, hr, calls⟩ :=
+    kill_step (reach State.init step cleanHandshake)
+      (by
+        rw [reach_cleanHandshake]; rfl)
+  obtain ⟨out, answered⟩ := kill_answered
+  have performs :
+    ∀ x,
+      x ∈ (step (reach State.init step cleanHandshake) killLine).2 →
+        ∃ t method request input client, x = .perform (.call t) method request input client := by
+    rw [he]
+    exact calls
+  have noStream :
+    ∀ (id : Id) (method : String) (request : Api.Request) (input : List UInt8) (client : String),
+      Effect.perform (.stream id) method request input client ∉
+        (step (reach State.init step cleanHandshake) killLine).2 := by
+    intro id method request input client held
+    obtain ⟨_, _, _, _, _, same⟩ := performs _ held
+    cases same
+  have noRelay :
+    ∀ (key asker : Id) (messages : List Session.Wire.Msg),
+      Effect.relay key (some asker) messages ∉
+          (step (reach State.init step cleanHandshake) killLine).2 ∧
+        Effect.forward key (some asker) messages ∉
+          (step (reach State.init step cleanHandshake) killLine).2 := by
+    intro key asker messages
+    refine ⟨fun held => ?_, fun held => ?_⟩ <;> obtain ⟨_, _, _, _, _, same⟩ := performs _ held <;>
+      cases same
+  have perm : [0].Perm (tickets (step (reach State.init step cleanHandshake) killLine).2) := by
+    rw [he, ht, reach_cleanHandshake]
+  obtain ⟨-, amid⟩ := line noStream noRelay perm
+  have zero : responses (step (reach State.init step cleanHandshake) killLine).2 = [] := by
+    rw [he]
+    exact hr
+  have writes :=
+    amid (fun _ => [.ended]) fun _ ev held t _ found shows same => by
+      rw [List.mem_singleton] at held
+      subst held
+      cases same
+  have answers := amid (fun _ => []) fun _ ev held => by cases held
+  change
+    responses (step (reach State.init step cleanHandshake) killLine).2 ++
+        responses ([] : List Effect) =
+      _ at writes
+  change
+    responses (step (reach State.init step cleanHandshake) killLine).2 ++
+        responses
+          (step (step (reach State.init step cleanHandshake) killLine).1
+              (.answered (.call 0) .done {})).2 =
+      _ at answers
+  simp only [zero, answered, List.nil_append] at answers
+  simp only [zero, List.nil_append] at writes
+  have both := writes.trans answers.symm
   simp [responses] at both
 
 end Linger.App.Serve

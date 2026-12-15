@@ -3,6 +3,7 @@ module
 public import Verify.Harness
 public import Linger.App.CoreSpec
 
+import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Codec
 import Linger.App.WorldCode.Serve
 
@@ -70,7 +71,9 @@ connection holds one subscription to the sessions table at a time, never under a
 one is open, another `sessions/subscribe` is answered `notDone` and changes nothing. A client
 that reads slowly, while the session of the older of two screen watches prints without end, gets
 the younger watch's update once it is due within the writer's next turns. Once its standard input
-ends, `serve` exits 0. -/
+ends, `serve` ends its watches and writes the response of every line it read, an attach's that
+waited on its stopped daemon among them, and the end of every watch, then exits 0, or 1 when its
+output closed first. -/
 
 namespace Linger.App.Suites.Serve
 
@@ -93,15 +96,11 @@ structure Peer where
   /-- What its reader does before it reads each line: nothing, unless a check slows it down. -/
   pace : IO.Ref (IO Unit)
 
-/-- Start `linger serve`, or the command `args` name, in the suite's namespace with the variables
-`extra` sets, reading what it writes on a thread of its own, at the pace a check sets. -/
-def Peer.start (e : Env) (args : Array String := #["serve"])
-    (extra : Array (String × Option String) := #[]) : IO Peer := do
-  let child0 ←
-    IO.Process.spawn
-        { cmd := e.bin, args, env := e.procEnv ++ extra, stdin := .piped, stdout := .piped,
-          stderr := .piped }
-  let (handle, child) ← child0.takeStdin
+/-- The peer that `handle` writes to and whose lines `child` gives: the child itself, or the reader
+of what it writes elsewhere; what it writes is read on a thread of its own, at the pace a check
+sets. -/
+def Peer.of (child : IO.Process.Child { stdin := .null, stdout := .piped, stderr := .piped })
+    (handle : IO.FS.Handle) : IO Peer := do
   let input ← IO.mkRef (some handle)
   let lines ← IO.mkRef (#[] : Array String)
   let ended ← IO.mkRef false
@@ -122,6 +121,17 @@ def Peer.start (e : Env) (args : Array String := #["serve"])
           ended.set true)
         Task.Priority.dedicated
   return { child, input, lines, ended, pace }
+
+/-- Start `linger serve`, or the command `args` name, in the suite's namespace with the variables
+`extra` sets, reading what it writes on a thread of its own, at the pace a check sets. -/
+def Peer.start (e : Env) (args : Array String := #["serve"])
+    (extra : Array (String × Option String) := #[]) : IO Peer := do
+  let child0 ←
+    IO.Process.spawn
+        { cmd := e.bin, args, env := e.procEnv ++ extra, stdin := .piped, stdout := .piped,
+          stderr := .piped }
+  let (handle, child) ← child0.takeStdin
+  Peer.of child handle
 
 /-- Write one line to the peer. -/
 def Peer.say (p : Peer) (line : String) : IO Unit := do
@@ -1276,9 +1286,8 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
         unstarted)
       s!"a read-only session/attach of a saved session shows its screen until the subscriber detaches, and keeps it saved ({answerOf viewing})"
 
-/-- A second client of `serve` that has shaken hands, giving the client's name `name`. -/
-private def Peer.ready (e : Env) (name : String) : IO Peer := do
-  let q ← Peer.start e
+/-- Shake hands with the peer, giving the client's name `name`. -/
+private def Peer.greet (q : Peer) (name : String) : IO Unit := do
   q.say
       (request 1 "initialize"
         (.obj
@@ -1286,6 +1295,11 @@ private def Peer.ready (e : Env) (name : String) : IO Peer := do
             ("capabilities", .obj [])]))
   let _ ← q.answer 1
   q.say (notification "initialized")
+
+/-- A second client of `serve` that has shaken hands, giving the client's name `name`. -/
+private def Peer.ready (e : Env) (name : String) : IO Peer := do
+  let q ← Peer.start e
+  q.greet name
   return q
 
 /-- Who started a session, its record's `started_by`: the name the client of `serve` gave, for its
@@ -2211,6 +2225,116 @@ private def owedChecks (e : Env) : IO Unit := do
     e.killAll #["owed"]
     reapOrKill q.child 1000
 
+/-- Once its input ends, `serve` ends its watches and writes the response of every line it read and
+the end of every watch, then exits. In the check, input ends while an attach waits on its stopped
+daemon for its answer, and while a screen and a history are open on another session. Once the
+daemon resumes, the attach is answered `done`; the attach, the screen and the history each send
+their last update, with `closed`; and `serve` exits 0. -/
+private def endedChecks (e : Env) : IO Unit := do
+  let q ← Peer.ready e "ended-suite"
+  let watched := "ended-watched"
+  let asked := "ended-asked"
+  let daemon ← IO.mkRef (none : Option UInt32)
+  let message? (id : Nat) : IO (Option Json) := do
+    return (← q.lines.get).findSome? fun line =>
+        (Json.parse line).toOption.filter fun message =>
+          textAt? message ["id"] == some (toString id)
+  let closedOf (method : String) (id : Nat) : IO Bool := do
+    return (← q.notes method).any fun note =>
+        textAt? note ["params", "subscription"] == some (toString id) &&
+          (at? note ["params", "closed"]).isSome
+  try
+    let (startedWatched, _, _) ←
+      e.cli #["start", watched, "/bin/sh", "-c", "printf ENDED-WATCHED; read line"]
+    let (startedAsked, _, _) ← e.cli #["start", asked, "/bin/sh", "-c", "read line"]
+    q.say (request 2 "session/screen" (named watched))
+    q.say (request 3 "session/history" (named watched))
+    let screen ← q.answer 2
+    let history ← q.answer 3
+    daemon.set (← e.daemonPid asked)
+    if let some pid← daemon.get then
+      signalByName pid "STOP"
+    let halted ←
+      match ← daemon.get with
+      | some pid =>
+        await s!"the daemon of {asked} to stop" (stopped pid)
+      | none =>
+        pure false
+    q.say (request 4 "session/attach" (named asked))
+    q.input.set none
+    -- the path: input ended, and `serve` runs on, while the attach waits on its daemon, which
+    -- cannot answer it stopped
+    discard <| Os.Shell.nap ((← Os.Shell.monotonicMs) + 1000) 1000
+    let owed := (← message? 4).isNone && (← q.child.tryWait).isNone
+    if let some pid← daemon.get then
+      signalByName pid "CONT"
+    let rc ← waitOrKill q.child hangMs
+    let _ ← await "the output of serve to end" q.ended.get
+    let attached ← message? 4
+    let attachClosed ← closedOf "session/output" 4
+    let screenClosed ← closedOf "session/screen/changed" 2
+    let historyClosed ← closedOf "session/history/changed" 3
+    expect
+        (startedWatched == 0 && startedAsked == 0 && answerOf screen == some ("done", "0") &&
+          answerOf history == some ("done", "0") &&
+          halted &&
+          owed &&
+          answerOf attached == some ("done", "0") &&
+          attachClosed &&
+          screenClosed &&
+          historyClosed &&
+          rc == some 0)
+        s!"once its input ends, serve answers an attach that waited on its daemon, sends the last update of the attach, a screen and a history, each with closed, then exits 0 ({answerOf screen}, {answerOf history}, {halted}, {owed}, {answerOf attached}, {attachClosed}, {screenClosed}, {historyClosed}, {rc})"
+  finally
+    if let some pid← daemon.get then
+      signalByName pid "CONT"
+    e.killAll #[watched, asked]
+    reapOrKill q.child 1000
+
+/-- Once its input ends after its output closed, `serve` exits all the same, finding `refused`, as
+once writing failed. In the check, `serve` writes to a fifo, which `cat` reads for the check; a
+screen and a history are open on a session when `cat` goes, and then the input ends, so that the
+first of the two last updates fails to be written and the other waits for a writer that stopped;
+`serve` exits with the code of `refused`. -/
+private def closedChecks (e : Env) : IO Unit := do
+  let watched := "closed-watched"
+  IO.FS.withTempDir fun dir => do
+      let fifo := (dir / "output").toString
+      let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+      let server0 ←
+        IO.Process.spawn
+            { cmd := "/bin/sh", args := #["-c", "exec \"$0\" serve > \"$1\"", e.bin, fifo],
+              env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
+      let (handle, server) ← server0.takeStdin
+      let reader ←
+        IO.Process.spawn
+            { cmd := "cat", args := #[fifo], stdin := .null, stdout := .piped, stderr := .piped }
+      let q ← Peer.of reader handle
+      try
+        q.greet "closed-suite"
+        let (started, _, _) ←
+          e.cli #["start", watched, "/bin/sh", "-c", "printf CLOSED-WATCHED; read line"]
+        q.say (request 2 "session/screen" (named watched))
+        q.say (request 3 "session/history" (named watched))
+        let screen ← q.answer 2
+        let history ← q.answer 3
+        -- the path: the reader of serve's output went before its input ended
+        reader.kill
+        let gone := (← waitOrKill reader hangMs).isSome
+        q.input.set none
+        let rc ← waitOrKill server hangMs
+        let refused := Linger.App.cli.code (Linger.App.cli.answer .refused)
+        expect
+            (made.exitCode == 0 && started == 0 && answerOf screen == some ("done", "0") &&
+              answerOf history == some ("done", "0") &&
+              gone &&
+              rc == some refused)
+            s!"once its input ends after its output closed, with a screen and a history open, serve exits {refused}, the code of refused ({made.exitCode}, {started}, {answerOf screen}, {answerOf history}, {gone}, {rc})"
+      finally
+        e.killAll #[watched]
+        reapOrKill server 1000
+        reapOrKill reader 1000
+
 /-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
@@ -2237,6 +2361,8 @@ private def peerChecks (e : Env) : IO Unit := do
     dropChecks e p
     turnsChecks e
     owedChecks e
+    endedChecks e
+    closedChecks e
     let rc ← p.close
     expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
   finally

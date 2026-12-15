@@ -1954,6 +1954,7 @@ theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve
     Link.Within.idle (Link.drained_settle link)
   cases ev with
   | received read => exact received_awaits s read awaits
+  | ended => exact awaits
   | answered asker found shows =>
     cases asker <;> simp only [Serve.step] <;> split <;> (try split) <;> exact Awaits.of rfl awaits
   | opened id records =>

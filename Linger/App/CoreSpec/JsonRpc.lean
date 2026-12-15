@@ -253,14 +253,15 @@ opens no subscription and relays no control to await its daemon's confirmation, 
 a host, performs exactly the requests its calls come to (`Line.slots`), in order, and gets, once
 they answered, one at a time in any order, the response JSON-RPC gives it with each call's answer at
 its own place (`Line.answers`), the k-th call that performs answered with the result of the request
-performed under the k-th ticket, whatever other events come between the line and its answers, so
-long as none answers one of its tickets (`Responses.amid`); it negotiates before it acts and
-notifies only subscriptions open (`Negotiated`); before its handshake, `initialize`, a request of
-its own with a version it speaks and a clean client name, gets the welcome that names that version,
-linger's version and this build, and negotiates that version; once it negotiated a version,
-`initialized`, a notification of its own that its reader reads, makes it ready in that version; and
-once it is ready, the reply of a subscription's listing it waits on (`Machine.listings`) answers the
-request that opened it, with its results (`J.result`), and nothing else. -/
+performed under the k-th ticket, whatever other events come between the line and its answers, its
+input's end among them (`Event.ended`), so long as none answers one of its tickets
+(`Responses.amid`); it negotiates before it acts and notifies only subscriptions open
+(`Negotiated`); before its handshake, `initialize`, a request of its own with a version it speaks
+and a clean client name, gets the welcome that names that version, linger's version and this build,
+and negotiates that version; once it negotiated a version, `initialized`, a notification of its own
+that its reader reads, makes it ready in that version; and once it is ready, the reply of a
+subscription's listing it waits on (`Machine.listings`) answers the request that opened it, with its
+results (`J.result`), and nothing else. -/
 @[expose, reducible]
 def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
     (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (M : Machine W)

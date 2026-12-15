@@ -729,6 +729,15 @@ theorem streamed_owns (s : State) (id : Id) (readOnly : Bool) (link : Link)
       · exact .inr (.inl replied)
       · exact .inr (.inr relayed)
 
+/-- The input's end, framed: it keeps every watch and writes nothing. -/
+theorem ended_frame (s : State) :
+    WatchesKept Method.reader State.watching step s .ended ∧
+      EffectsNamed Method.reader State.told State.latest State.watching step s .ended := by
+  unfold WatchesKept EffectsNamed
+  refine ⟨fun _ => .inl rfl, fun e held => ?_⟩
+  simp only [step] at held
+  cases held
+
 /-- A request's answer, framed: it keeps every watch and writes responses, or the answer to a
 subscription's request. -/
 theorem answered_frame (s : State) (asker : Asker) (found : Api.Found) (shows : Shows) :
@@ -1018,6 +1027,7 @@ theorem frame_step (s : State) (ev : Event) :
       EffectsNamed Method.reader State.told State.latest State.watching step s ev := by
   cases ev with
   | received read => exact line_frame s read
+  | ended => exact ended_frame s
   | answered asker found shows => exact answered_frame s asker found shows
   | opened id rows => exact opened_frame s id rows
   | sampled rows => exact sampled_frame s rows
