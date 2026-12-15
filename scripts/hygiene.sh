@@ -74,6 +74,8 @@ END {
   }
   exit bad
 }'
+# A package's challenge: `Challenge.lean` in a directory directly under `packages/`.
+package_challenge='^packages/[^/]+/Challenge[.]lean$'
 
 while IFS= read -r -d '' entry; do
   metadata="${entry%%$'\t'*}"
@@ -93,9 +95,16 @@ while IFS= read -r -d '' entry; do
     continue
   fi
 
+  # A challenge holds every kill of its headlines, so it cannot be split: linger's and each
+  # package's, `packages/<package>/Challenge.lean`, may reach 512 KiB, which still catches a paste,
+  # and every other file 256 KiB.
+  limit=256
+  if [[ "$file" == Challenge.lean || "$file" =~ $package_challenge ]]; then
+    limit=512
+  fi
   bytes="$(wc -c < "./$file")"
-  if [[ "$bytes" -gt $((256 * 1024)) ]]; then
-    fail "file exceeds 256 KiB"
+  if [[ "$bytes" -gt $((limit * 1024)) ]]; then
+    fail "file exceeds $limit KiB"
     continue
   fi
   # read succeeds only on a NUL byte. Binary files retain the size check but

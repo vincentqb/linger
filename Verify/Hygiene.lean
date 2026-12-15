@@ -72,6 +72,8 @@ def run : IO UInt32 := do
   let root ← command (← IO.currentDir) "git" #["rev-parse", "--show-toplevel"]
   let script := s!"{root.trimAscii}/scripts/hygiene.sh"
   let atLimit := String.ofList (List.replicate (256 * 1024 - 1) 'x') ++ "\n"
+  let atChallengeLimit := String.ofList (List.replicate (512 * 1024 - 1) 'x') ++ "\n"
+  let packageChallenge := String.ofList (List.replicate (300 * 1024 - 1) 'x') ++ "\n"
   for (path, content, executable, diagnostic, label) in
     [("empty.txt", "", false, "", "hygiene accepts an empty file"),
       ("newline.txt", "\n", false, "", "hygiene accepts a single newline"),
@@ -131,6 +133,20 @@ def run : IO UInt32 := do
         "hygiene applies the size limit to former work logs"),
       ("nested/SCRATCHPAD.md", "x" ++ atLimit, false, "256 KiB",
         "hygiene applies the size limit to nested work logs"),
+      ("Challenge.lean", atChallengeLimit, false, "",
+        "hygiene accepts linger's challenge at exactly 512 KiB"),
+      ("Challenge.lean", "x" ++ atChallengeLimit, false, "512 KiB",
+        "hygiene rejects linger's challenge one byte over 512 KiB"),
+      ("packages/x/Challenge.lean", packageChallenge, false, "",
+        "hygiene accepts a package's challenge over 256 KiB"),
+      ("nested/Challenge.lean", "x" ++ atLimit, false, "256 KiB",
+        "hygiene limits a challenge in any other directory to 256 KiB"),
+      ("packages/x/y/Challenge.lean", "x" ++ atLimit, false, "256 KiB",
+        "hygiene limits a challenge nested in a package to 256 KiB"),
+      ("MyChallenge.lean", "x" ++ atLimit, false, "256 KiB",
+        "hygiene limits a file whose name only ends as a challenge's to 256 KiB"),
+      ("Challenge.lean.bak", "x" ++ atLimit, false, "256 KiB",
+        "hygiene limits a file whose name only begins as a challenge's to 256 KiB"),
       ("SCRATCHPAD.md", "bad \n", false, "trailing whitespace",
         "hygiene checks whitespace in former work logs"),
       ("Challenge.lean",
