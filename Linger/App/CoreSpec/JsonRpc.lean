@@ -247,7 +247,10 @@ as `Params.callWhy` does; it reads a line's JSON text in any spelling, nested at
 `Listing.depth` deep; it reads its input, in whatever chunks it comes (`Json.run`), as the lines of
 the stream they make (`Received.lines`): each up to its newline, a line of at most `lineCap` bytes
 as its bytes and a longer one as overlong, each once the chunk that ends it is read, and the bytes
-after the last newline as no line; and at every state it holds (`Reached`), a line that holds no
+after the last newline as no line, and what it then holds is what it holds once it read, from its
+`start`, only what it holds of the stream (`Received.held`): the bytes of the line the stream leaves
+unended, at most a byte more than `lineCap`: nothing of a line a newline ended, and of a longer
+line no more than tells it is longer; and at every state it holds (`Reached`), a line that holds no
 call it reads gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that
 opens no subscription and relays no control to await its daemon's confirmation, nor forwards one to
 a host, performs exactly the requests its calls come to (`Line.slots`), in order, and gets, once
@@ -268,7 +271,9 @@ def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
     (versionNumber : String) (C : Cli) : Prop :=
   Params.Reads Method.json J.reader Method.params ∧
     J.readLine = valueRead Linger.Display.Listing.depth ∧
-    (∀ chunks : List (List UInt8), (J.run J.start chunks).2 = Received.lines chunks.flatten) ∧
+    (∀ chunks : List (List UInt8),
+      (J.run J.start chunks).2 = Received.lines chunks.flatten ∧
+        (J.run J.start chunks).1 = (J.feed J.start (Received.held chunks.flatten)).1) ∧
     Reached M.init M.step
       (fun s =>
         ∀ read,

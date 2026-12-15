@@ -88,6 +88,18 @@ def renumbersInfo (W : Codec) : Codec :=
     encode := fun m => (W.encode m).map swapSix
     feed := fun d chunk => W.feed d (chunk.map swapSix) }
 
+/-- A wrong codec: `W`, whose decoder keeps beside `W`'s every byte its chunks brought since they
+last ended between frames, the whole frames among them, as a decoder that drops a frame's bytes
+only once a chunk ends with the frame would. The headline that every format linger writes reads
+back rejects it. -/
+@[expose]
+def hoarding (W : Codec) : Codec :=
+  { W with
+    D := W.D × List UInt8, start := (W.start, []), failed := fun d => W.failed d.1,
+    feed := fun d chunk =>
+      (((W.feed d.1 chunk).1, if held (d.2 ++ chunk) = [] then [] else d.2 ++ chunk),
+        (W.feed d.1 chunk).2) }
+
 end Codec
 
 end Linger.Session.Wire
@@ -866,6 +878,20 @@ framing holds when the session ends does. The headline that the session hears a 
 messages as its bytes carry them is shown to reject it. -/
 @[expose]
 def deaf (P : Framing) : Framing := { P with fences := fun f _ _ => (f, []) }
+
+/-- A wrong framing: `P`, which keeps beside `P`'s framing every byte its connection sent, the
+frames whose events it gave among them, as a framing that keeps a connection's bytes until it
+closes would. The headline that the session hears a connection's messages as its bytes carry them
+is shown to reject it. -/
+@[expose]
+def hoarding (P : Framing) : Framing :=
+  { P with
+    F := P.F × List UInt8, start := (P.start, []),
+    take := fun f chunk => (P.take f.1 chunk, f.2 ++ chunk),
+    release := fun f id => (((P.release f.1 id).1, f.2), (P.release f.1 id).2),
+    pending := fun f id => P.pending f.1 id, holds := fun f => P.holds f.1,
+    fences := fun f id reads =>
+      (((P.fences f.1 id reads).1, f.2 ++ reads.headD []), (P.fences f.1 id reads).2) }
 
 end Framing
 

@@ -696,6 +696,173 @@ theorem toList_inj {a b : ByteArray} (same : a.toList = b.toList) : a = b := by
 theorem text_inj {a b : String} (same : a.toUTF8.toList = b.toUTF8.toList) : a = b :=
   String.toByteArray_inj.mp (by simpa using toList_inj same)
 
+/-! ## What a decoder holds
+
+A decoder that read a stream is the one that read only the bytes after the stream's whole frames
+(`held`), and past its first `n` frames reads what it reads of the stream, those frames aside
+(`feed_after`). -/
+
+/-- A header's four length bytes read as the length it announces. -/
+theorem readU32_announced (l0 l1 l2 l3 : UInt8) :
+    (readU32 [l0, l1, l2, l3]).toNat = announced l0 l1 l2 l3 := by
+  have h0 := l0.toNat_lt
+  have h1 := l1.toNat_lt
+  have h2 := l2.toNat_lt
+  have h3 := l3.toNat_lt
+  simp only [readU32, announced, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some,
+    UInt32.toNat_ofNat']
+  omega
+
+/-- A stream shorter than a header holds no whole frame. -/
+theorem frames_short (xs : List UInt8)
+    (hno : ∀ t l0 l1 l2 l3 rest, xs = t :: l0 :: l1 :: l2 :: l3 :: rest → False) :
+    frames xs = ([], xs) := by
+  rcases xs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, tail⟩⟩⟩⟩⟩
+  case cons.cons.cons.cons.cons => exact (hno a b c d e tail rfl).elim
+  all_goals simp [frames]
+
+/-- The whole frames of a stream that begins with a header, one step. -/
+theorem frames_cons5 (t l0 l1 l2 l3 : UInt8) (rest : List UInt8) :
+    frames (t :: l0 :: l1 :: l2 :: l3 :: rest) =
+      if maxPayload < announced l0 l1 l2 l3 then ([], [t, l0, l1, l2, l3])
+      else
+        if rest.length < announced l0 l1 l2 l3 then ([], t :: l0 :: l1 :: l2 :: l3 :: rest)
+        else
+          ((t :: l0 :: l1 :: l2 :: l3 :: rest.take (announced l0 l1 l2 l3)) ::
+              (frames (rest.drop (announced l0 l1 l2 l3))).1,
+            (frames (rest.drop (announced l0 l1 l2 l3))).2) := by
+  rw [frames.eq_def]
+
+/-- The frame of a message that fits is the first whole frame of a stream it begins. -/
+theorem frames_encode (m : Msg) (hm : m.WF) (rest : List UInt8) :
+    frames (encode m ++ rest) = (encode m :: (frames rest).1, (frames rest).2) := by
+  have hp : m.payload.length ≤ maxPayload := hm.1
+  have hlt : m.payload.length < 4294967296 := by
+    have he : maxPayload = 262144 := by rfl
+    omega
+  obtain ⟨b0, b1, b2, b3, hw⟩ :
+    ∃ b0 b1 b2 b3, writeU32 (UInt32.ofNat m.payload.length) = [b0, b1, b2, b3] := ⟨_, _, _, _, rfl⟩
+  have hb : announced b0 b1 b2 b3 = m.payload.length := by
+    rw [← readU32_announced, ← hw, readU32_writeU32, UInt32.toNat_ofNat']
+    omega
+  have he : encode m = m.tag :: b0 :: b1 :: b2 :: b3 :: m.payload := by simp [encode, hw]
+  rw [he]
+  simp only [List.cons_append]
+  rw [frames_cons5, hb, ite_eq_right (by omega),
+    ite_eq_right
+      (by
+        simp only [List.length_append]; omega)]
+  simp only [List.take_left, List.drop_left]
+
+/-- What the decoder reads of a stream that begins with a header, one step. -/
+theorem takeFrames_cons5 (t l0 l1 l2 l3 : UInt8) (rest : List UInt8) :
+    takeFrames (t :: l0 :: l1 :: l2 :: l3 :: rest) =
+      if maxPayload < announced l0 l1 l2 l3 then ([], true, [])
+      else
+        if rest.length < announced l0 l1 l2 l3 then (t :: l0 :: l1 :: l2 :: l3 :: rest, false, [])
+        else
+          ((takeFrames (rest.drop (announced l0 l1 l2 l3))).1,
+            (takeFrames (rest.drop (announced l0 l1 l2 l3))).2.1,
+            decodeMsg t (rest.take (announced l0 l1 l2 l3)) ::
+              (takeFrames (rest.drop (announced l0 l1 l2 l3))).2.2) := by
+  rw [takeFrames.eq_def]
+  dsimp only
+  rw [readU32_announced]
+  by_cases over : maxPayload < announced l0 l1 l2 l3
+  · rw [ite_eq_left over, ite_eq_left over]
+  · rw [ite_eq_right over, ite_eq_right over]
+    by_cases short : rest.length < announced l0 l1 l2 l3
+    · rw [ite_eq_left short,
+        ite_eq_left
+          (by
+            rw [List.length_take]; omega)]
+    · rw [ite_eq_right short,
+        ite_eq_right
+          (by
+            rw [List.length_take]; omega)]
+
+/-- Past a stream's first `n` whole frames, the decoder reads what it reads of the stream, those
+frames' messages aside, and it reads a message of each whole frame. -/
+theorem takeFrames_after (bytes : List UInt8) :
+    ∀ n,
+      takeFrames (after n bytes) =
+          ((takeFrames bytes).1, (takeFrames bytes).2.1, (takeFrames bytes).2.2.drop n) ∧
+        (takeFrames bytes).2.2.length = (frames bytes).1.length := by
+  fun_induction frames bytes with
+  | case1 t l0 l1 l2 l3 rest over =>
+    intro n
+    have head : takeFrames [t, l0, l1, l2, l3] = ([], true, []) := by
+      rw [takeFrames_cons5, ite_eq_left over]
+    simp only [after, frames_cons5, ite_eq_left over, List.drop_nil, List.flatten_nil,
+      List.nil_append, head, takeFrames_cons5, List.length_nil, and_self]
+  | case2 t l0 l1 l2 l3 rest fits short =>
+    intro n
+    simp only [after, frames_cons5, ite_eq_right fits, ite_eq_left short, List.drop_nil,
+      List.flatten_nil, List.nil_append, takeFrames_cons5, List.length_nil, and_self]
+  | case3 t l0 l1 l2 l3 rest fits long ih =>
+    intro n
+    have hp : (rest.take (announced l0 l1 l2 l3)).length = announced l0 l1 l2 l3 := by
+      rw [List.length_take]; omega
+    have hb : (readU32 [l0, l1, l2, l3]).toNat = (rest.take (announced l0 l1 l2 l3)).length := by
+      rw [readU32_announced, hp]
+    have hle : (rest.take (announced l0 l1 l2 l3)).length ≤ maxPayload := by omega
+    obtain ⟨-, count⟩ := ih 0
+    rw [takeFrames_cons5, ite_eq_right fits, ite_eq_right long]
+    cases n with
+    | zero =>
+      have e :
+        after 0 (t :: l0 :: l1 :: l2 :: l3 :: rest) =
+          t ::
+            l0 ::
+            l1 ::
+            l2 ::
+            l3 ::
+            (rest.take (announced l0 l1 l2 l3) ++ after 0 (rest.drop (announced l0 l1 l2 l3))) := by
+        simp only [after, frames_cons5, ite_eq_right fits, ite_eq_right long, List.drop_zero,
+          List.flatten_cons, List.cons_append, List.append_assoc]
+      rw [e, takeFrames_header t l0 l1 l2 l3 _ _ hb hle, (ih 0).1]
+      simp [count]
+    | succ
+      n =>
+      have e :
+        after (n + 1) (t :: l0 :: l1 :: l2 :: l3 :: rest) =
+          after n (rest.drop (announced l0 l1 l2 l3)) := by
+        simp only [after, frames_cons5, ite_eq_right fits, ite_eq_right long, List.drop_succ_cons]
+      rw [e, (ih n).1]
+      simp [count]
+  | case4 xs hno =>
+    intro n
+    have short := (takeFrames_short xs hno).1
+    simp [after, frames_short xs hno, short]
+
+/-- After a stream's whole frames, the decoder holds what it holds of the bytes after them. -/
+theorem takeFrames_held (bytes : List UInt8) :
+    (takeFrames (held bytes)).1 = (takeFrames bytes).1 ∧
+      (takeFrames (held bytes)).2.1 = (takeFrames bytes).2.1 := by
+  have h := (takeFrames_after bytes (frames bytes).1.length).1
+  have e : after (frames bytes).1.length bytes = held bytes := by simp [after, held]
+  rw [e] at h
+  rw [h]
+  exact ⟨rfl, rfl⟩
+
+/-- A new decoder reads past a stream's first `n` whole frames what it reads of the stream, those
+frames' messages aside. -/
+theorem feed_after (n : Nat) (bytes : List UInt8) :
+    Decoder.feed {} (after n bytes) =
+      ((Decoder.feed {} bytes).1, (Decoder.feed {} bytes).2.drop n) := by
+  have h := (takeFrames_after bytes n).1
+  simp only [Decoder.feed, Bool.false_eq_true, ↓reduceIte, List.nil_append]
+  rw [h]
+
+/-- A new decoder reads a message of each of a stream's whole frames. -/
+theorem feed_count (bytes : List UInt8) :
+    (Decoder.feed {} bytes).2.length = (frames bytes).1.length := by
+  have h := (takeFrames_after bytes 0).2
+  simp only [Decoder.feed, Bool.false_eq_true, ↓reduceIte, List.nil_append]
+  rcases hb : takeFrames bytes with ⟨b, e, ms⟩
+  rw [hb] at h
+  exact h
+
 end Linger.Session.Wire
 
 namespace Linger.Session
@@ -735,6 +902,24 @@ theorem wire_admits : wire.admits = Wire.admits := rfl
 /-- linger's codec reads an `info` answer's fields as `Wire.named` does. -/
 @[simp]
 theorem wire_named : wire.named = Wire.named := rfl
+
+/-- **linger's decoder holds only what it must**: whatever chunks it read, it is the decoder that
+read only the bytes after their whole frames (`Wire.held`). -/
+theorem wire_held (chunks : List (List UInt8)) :
+    (Wire.feedAll wire.feed wire.start chunks).1 =
+      (wire.feed wire.start (Wire.held chunks.flatten)).1 := by
+  show
+    (Wire.feedAll Wire.Decoder.feed {} chunks).1 =
+      (Wire.Decoder.feed {} (Wire.held chunks.flatten)).1
+  rw [Wire.feedAll_feed, Wire.Decoder.feedAll_flatten _ _ (by simp)]
+  obtain ⟨buf, err⟩ := Wire.takeFrames_held chunks.flatten
+  simp only [Wire.Decoder.feed, Bool.false_eq_true, ↓reduceIte, List.nil_append]
+  rcases hb : Wire.takeFrames chunks.flatten with ⟨b, e, ms⟩
+  rcases hh : Wire.takeFrames (Wire.held chunks.flatten) with ⟨b', e', ms'⟩
+  rw [hb, hh] at buf
+  rw [hb, hh] at err
+  simp only at buf err
+  rw [buf, err]
 
 /-! ## A connection's framer
 
@@ -926,6 +1111,252 @@ theorem Framer.run_stream (id : Nat) (ops : List (Option (List UInt8))) :
   simp only [List.map_nil, List.nil_append, Bool.not_false, Bool.and_true] at h
   exact h
 
+/-! ## What a framer keeps
+
+A framer that read a stream and released `n` events is the one a new framer is once it read the
+stream and released them: its decoder is the one that read the stream, it holds the messages
+after the first `n`, and it told the stream's failure once the releases gave more events than the
+stream's messages (`Framer.Read`). So a run leaves the framer a new one leaves that read only the
+bytes past the frames whose events the releases gave (`Framer.run_after`). -/
+
+/-- A new framer's decoder reads nothing of no bytes. -/
+theorem Wire.Decoder.feed_start_nil :
+    Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
+  simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
+
+/-- A framer is one that read the stream `B` and released `n` events: its decoder is a new one
+that read `B`, it holds the messages that decoder read after the first `n`, it told the stream's
+failure exactly when the releases gave more events than those messages, at most one more, and
+only once that decoder failed. -/
+structure Framer.Read (f : Framer) (B : List UInt8) (n : Nat) : Prop where
+  /-- Its decoder is a new one that read `B`. -/
+  decoder : f.decoder = (Wire.Decoder.feed {} B).1
+  /-- It holds the messages read after the first `n`. -/
+  held : f.held = (Wire.Decoder.feed {} B).2.drop n
+  /-- It told the failure exactly when the releases gave more events than messages. -/
+  told : f.told = decide ((Wire.Decoder.feed {} B).2.length < n)
+  /-- The releases gave at most one event more than the messages. -/
+  le : n ≤ (Wire.Decoder.feed {} B).2.length + 1
+  /-- They gave one more only once the decoder failed. -/
+  errs : (Wire.Decoder.feed {} B).2.length < n → (Wire.Decoder.feed {} B).1.errored = true
+
+/-- A new framer read nothing and released nothing. -/
+theorem Framer.Read.start : Framer.Read {} [] 0 where
+  decoder := by rw [Wire.Decoder.feed_start_nil]
+  held := by
+    rw [Wire.Decoder.feed_start_nil]; rfl
+  told := by
+    rw [Wire.Decoder.feed_start_nil]; rfl
+  le := by
+    rw [Wire.Decoder.feed_start_nil]; simp
+  errs := by
+    rw [Wire.Decoder.feed_start_nil]; simp
+
+/-- A framer that read `B` reads on through a read's bytes as one that read them after `B`. -/
+theorem Framer.Read.take {f : Framer} {B : List UInt8} {n : Nat} (h : Framer.Read f B n)
+    (chunk : List UInt8) : Framer.Read (f.take chunk) (B ++ chunk) n := by
+  have split := Wire.Decoder.feed_append {} B chunk
+  have dec : (f.take chunk).decoder = (Wire.Decoder.feed f.decoder chunk).1 := rfl
+  have hel : (f.take chunk).held = f.held ++ (Wire.Decoder.feed f.decoder chunk).2 := rfl
+  have tol : (f.take chunk).told = f.told := rfl
+  rw [h.decoder] at dec hel
+  by_cases past : (Wire.Decoder.feed {} B).2.length < n
+  · have stuck :
+      Wire.Decoder.feed (Wire.Decoder.feed {} B).1 chunk = ((Wire.Decoder.feed {} B).1, []) :=
+      Wire.Decoder.feed_errored _ _ (h.errs past)
+    rw [stuck] at split dec hel
+    exact
+      { decoder := by rw [dec, split]
+        held := by
+          rw [hel, split, h.held]; simp
+        told := by
+          rw [tol, h.told, split]; simp
+        le := by
+          have := h.le; rw [split]; simp; omega
+        errs := fun _ => by
+          rw [split]; simpa using h.errs past }
+  · have le' : n ≤ (Wire.Decoder.feed {} B).2.length := by omega
+    exact
+      { decoder := by rw [dec, split]
+        held := by rw [hel, split, h.held, List.drop_append_of_le_length le']
+        told := by
+          rw [tol, h.told, split]
+          simp only [List.length_append, decide_eq_decide]
+          omega
+        le := by
+          rw [split]; simp only [List.length_append]; omega
+        errs := fun over => by
+          rw [split] at over; simp only [List.length_append] at over; omega }
+
+/-- A framer that read `B` and released `n` events, released once more, released `n` and the
+events that release gave. -/
+theorem Framer.Read.release {f : Framer} {B : List UInt8} {n : Nat} (h : Framer.Read f B n)
+    (id : Nat) : Framer.Read (f.release id).1 B (n + (f.release id).2.length) := by
+  have hsplit := Framer.held_split f
+  have hlen : f.held.length = (Wire.Decoder.feed {} B).2.length - n := by
+    rw [h.held, List.length_drop]
+  unfold Framer.release
+  split
+  · next m rest hd =>
+      rw [hd] at hsplit
+      have nonempty : f.held ≠ [] := by
+        rw [← hsplit]; simp
+      have short : n < (Wire.Decoder.feed {} B).2.length := by
+        rcases Nat.lt_or_ge n (Wire.Decoder.feed {} B).2.length with lt | ge
+        · exact lt
+        · exact
+            absurd
+              (by
+                rw [h.held]; exact List.drop_eq_nil_of_le ge)
+              nonempty
+      have count := congrArg List.length hsplit
+      simp only [List.length_append, List.length_cons] at count
+      exact
+        { decoder := h.decoder
+          held := by
+            show rest = _
+            have drop : f.held.drop ((f.held.takeWhile (·.isInput)).length + 1) = rest := by
+              conv =>
+                lhs; arg 2; rw [← hsplit]
+              simp
+            simp only [List.length_map, List.length_append, List.length_cons, List.length_nil]
+            rw [← List.drop_drop, ← h.held, drop]
+          told := by
+            show f.told = _
+            rw [h.told]
+            simp only [List.length_map, List.length_append, List.length_cons, List.length_nil,
+              decide_eq_decide]
+            omega
+          le := by
+            simp only [List.length_map, List.length_append, List.length_cons, List.length_nil]
+            omega
+          errs := fun over => by
+            simp only [List.length_map, List.length_append, List.length_cons,
+              List.length_nil] at over
+            omega }
+  · next hd =>
+      split
+      · next fails =>
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at fails
+          have le' : n ≤ (Wire.Decoder.feed {} B).2.length := by
+            have := h.told
+            rw [fails.2] at this
+            simp only [false_eq_decide_iff, Nat.not_lt] at this
+            exact this
+          exact
+            { decoder := h.decoder
+              held := by
+                show [] = _
+                simp only [List.length_append, List.length_map, List.length_cons, List.length_nil]
+                rw [List.drop_eq_nil_of_le]
+                omega
+              told := by
+                show true = _
+                simp only [List.length_append, List.length_map, List.length_cons, List.length_nil]
+                simp only [true_eq_decide_iff]
+                omega
+              le := by
+                simp only [List.length_append, List.length_map, List.length_cons, List.length_nil]
+                omega
+              errs := fun _ => by
+                rw [← h.decoder]; exact fails.1 }
+      · next quiet =>
+          by_cases told : f.told = true
+          · have past : (Wire.Decoder.feed {} B).2.length < n := by
+              have := h.told
+              rw [told] at this
+              simpa using this
+            have empty : f.held = [] := by
+              rw [h.held]; exact List.drop_eq_nil_of_le (by omega)
+            exact
+              { decoder := h.decoder
+                held := by
+                  show [] = _
+                  simp only [List.length_map, empty, List.length_nil, Nat.add_zero]
+                  rw [← empty, h.held]
+                told := by
+                  show f.told = _
+                  simp only [List.length_map, empty, List.length_nil, Nat.add_zero]
+                  exact h.told
+                le := by
+                  simp only [List.length_map, empty, List.length_nil, Nat.add_zero]; exact h.le
+                errs := by
+                  simp only [List.length_map, empty, List.length_nil, Nat.add_zero]
+                  exact h.errs }
+          · have told' : f.told = false := by simpa using told
+            have le' : n ≤ (Wire.Decoder.feed {} B).2.length := by
+              have := h.told
+              rw [told'] at this
+              simp only [false_eq_decide_iff, Nat.not_lt] at this
+              exact this
+            exact
+              { decoder := h.decoder
+                held := by
+                  show [] = _
+                  simp only [List.length_map]
+                  rw [List.drop_eq_nil_of_le]
+                  omega
+                told := by
+                  show f.told = _
+                  rw [told']
+                  simp only [List.length_map, false_eq_decide_iff, Nat.not_lt]
+                  omega
+                le := by
+                  simp only [List.length_map]; omega
+                errs := fun over => by
+                  simp only [List.length_map] at over; omega }
+
+/-- A run from a framer that read `B` and released `n` events leaves one that read `B` and the
+run's reads, and released `n` and the run's events. -/
+theorem Framer.Read.run (id : Nat) (ops : List (Option (List UInt8))) :
+    ∀ (f : Framer) (B : List UInt8) (n : Nat),
+      Framer.Read f B n →
+        Framer.Read (Framer.run id f ops).1 (B ++ (ops.filterMap (·)).flatten)
+          (n + (Framer.run id f ops).2.length) := by
+  induction ops with
+  | nil =>
+    intro f B n h; simpa [Framer.run] using h
+  | cons op ops ih =>
+    intro f B n h
+    cases op with
+    | some chunk =>
+      have := ih (f.take chunk) (B ++ chunk) n (h.take chunk)
+      simpa [Framer.run, List.append_assoc] using this
+    | none =>
+      have := ih (f.release id).1 B (n + (f.release id).2.length) (h.release id)
+      simpa [Framer.run, Nat.add_assoc] using this
+
+/-- **A framer keeps nothing of a frame whose event it gave**: a run of a new framer leaves the
+framer a new one leaves that read only the bytes past the frames whose events the run's releases
+gave (`Wire.after`), then released `.malformed` when they gave it. -/
+theorem Framer.run_after (id : Nat) (ops : List (Option (List UInt8))) :
+    (Framer.run id {} ops).1 =
+      (Framer.run id {}
+          (some (Wire.after (Framer.run id {} ops).2.length (ops.filterMap (·)).flatten) ::
+            if
+                (Wire.frames (ops.filterMap (·)).flatten).1.length <
+                  (Framer.run id {} ops).2.length then
+              [none]
+            else [])).1 := by
+  have c := Framer.Read.run id ops {} [] 0 Framer.Read.start
+  simp only [List.nil_append, Nat.zero_add] at c
+  generalize (ops.filterMap (·)).flatten = B at c ⊢
+  generalize (Framer.run id {} ops).1 = f at c ⊢
+  generalize (Framer.run id {} ops).2.length = n at c ⊢
+  rw [← Wire.feed_count]
+  have fed := Wire.feed_after n B
+  obtain ⟨decoder, held, told⟩ := f
+  obtain ⟨hd, hh, ht, -, he⟩ := c
+  simp only at hd hh ht he
+  subst hd hh ht
+  by_cases past : (Wire.Decoder.feed {} B).2.length < n
+  · rw [ite_eq_left past]
+    have empty : (Wire.Decoder.feed {} B).2.drop n = [] := List.drop_eq_nil_of_le (by omega)
+    simp only [Framer.run, Framer.take, wire_feed, fed, List.nil_append, empty, Framer.release,
+      List.dropWhile_nil, he past, Bool.not_false, Bool.and_self, ↓reduceIte, decide_eq_true past]
+  · rw [ite_eq_right past]
+    simp only [Framer.run, Framer.take, wire_feed, fed, List.nil_append, decide_eq_false past]
+
 /-- A run from `f` that reads only while the framer holds nothing, each read at most `n` bytes, as
 the daemon reads a connection, at most 65,536 bytes a read. -/
 def Framer.Paced (id n : Nat) : Framer → List (Option (List UInt8)) → Prop
@@ -1112,13 +1543,14 @@ theorem framer_paced (id n : Nat) (f : framer.F) (ops : List (Option (List UInt8
     | none => exact ih _
 
 /-- **The session hears a connection's messages as its bytes carry them, a request a round**, of
-linger's framing and codec: the framer's releases are the decoded stream (`Framer.run_stream`),
-each input and at most one other event (`Framer.release_shape`), the first events it holds
-(`Framer.release_pending`), one while it holds one (`Framer.holds_iff`, `Framer.release_ne_nil`),
-and a paced run leaves it at most one read's messages (`Framer.paced_held_le`) and `.malformed`
-once; the session's ending releases exactly the fences ahead of every other event it holds after
-one more read (`Framer.fences_takeWhile`, `Framer.fences_pending`), at most one read's answers more
-(`Framer.paced_fences_le`). -/
+linger's framing and codec: the framer's releases are the decoded stream (`Framer.run_stream`) and
+leave the framer that read only the bytes past the frames whose events they gave
+(`Framer.run_after`), each input and at most one other event (`Framer.release_shape`), the first
+events it holds (`Framer.release_pending`), one while it holds one (`Framer.holds_iff`,
+`Framer.release_ne_nil`), and a paced run leaves it at most one read's messages
+(`Framer.paced_held_le`) and `.malformed` once; the session's ending releases exactly the fences
+ahead of every other event it holds after one more read (`Framer.fences_takeWhile`,
+`Framer.fences_pending`), at most one read's answers more (`Framer.paced_fences_le`). -/
 theorem framing_exact_holds : FramingExact framer wire := by
   refine
     ⟨fun id ops => ?_, fun f id => Framer.release_shape f id, fun f id =>
@@ -1126,8 +1558,8 @@ theorem framing_exact_holds : FramingExact framer wire := by
       Framer.release_ne_nil f id h, fun id n ops paced => ?_, fun f id reads =>
       Framer.fences_takeWhile f id reads, fun f id reads => Framer.fences_pending f id reads,
       fun id n ops reads paced hread => ?_⟩
-  · rw [framer_run]
-    exact Framer.run_stream id ops
+  · simp only [framer_run]
+    exact ⟨Framer.run_stream id ops, Framer.run_after id ops⟩
   · rw [framer_paced] at paced
     rw [framer_run]
     have held := Framer.paced_held_le id n ops paced
@@ -1182,13 +1614,8 @@ theorem framing_exact_rejects_unread_holds : ¬FramingExact (Framing.unread fram
     Wire.Decoder.feed {} (Wire.encode .info) = ({ buf := [], errored := false }, [.info]) := by
     simpa [Wire.decode] using
       Wire.decode_encode_stream [.info] (by simp [Wire.fits_wf .info trivial])
-  have := h.1 0 [some (Wire.encode .info)]
+  have := (h.1 0 [some (Wire.encode .info)]).1
   simp [Framing.run, Framing.unread, Framer.pending, hd] at this
-
-/-- A new framer's decoder reads nothing of no bytes. -/
-theorem Wire.Decoder.feed_start_nil :
-    Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
-  simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
 
 /-- A framing whose ending takes every read the socket would give answers, of a new framer whose
 socket would give an empty read and then two reads of one `info` request each, both, past the bound
@@ -1221,5 +1648,22 @@ theorem framing_exact_rejects_deaf_holds : ¬FramingExact (Framing.deaf framer) 
       Wire.decode_encode_stream [.info] (by simp [Wire.fits_wf .info trivial])
   have := h.2.2.2.2.2.2.2.1 ({} : Framer) 0 [Wire.encode .info]
   simp [Framing.deaf, Framer.take, Framer.pending, hd1] at this
+
+/-- A framing that keeps every byte its connection sent keeps, once it released the `info` request
+of a read of that request's frame alone, the frame's bytes, which a new framing that read only the
+bytes past that frame does not hold. -/
+theorem framing_exact_rejects_hoarding_holds : ¬FramingExact (Framing.hoarding framer) wire := by
+  intro h
+  have hd :
+    Wire.Decoder.feed {} (Wire.encode .info) = ({ buf := [], errored := false }, [.info]) := by
+    simpa [Wire.decode] using
+      Wire.decode_encode_stream [.info] (by simp [Wire.fits_wf .info trivial])
+  have whole : Wire.frames (Wire.encode .info) = ([Wire.encode .info], []) := by
+    simpa [Wire.frames_short [] (by simp)] using
+      Wire.frames_encode .info (Wire.fits_wf .info trivial) []
+  have := congrArg Prod.snd (h.1 0 [some (Wire.encode .info), none]).2
+  simp [Framing.run, Framing.hoarding, Framer.take, Framer.release, Wire.Msg.isInput, hd, whole,
+    Wire.after] at this
+  simp [Wire.encode] at this
 
 end Linger.Session

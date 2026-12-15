@@ -278,6 +278,10 @@ theorem framing_exact_rejects_hasty :
 theorem framing_exact_rejects_deaf :
     ¬Session.FramingExact (Session.Framing.deaf Session.framer) Session.wire := by sorry
 
+@[kills framing_exact]
+theorem framing_exact_rejects_hoarding :
+    ¬Session.FramingExact (Session.Framing.hoarding Session.framer) Session.wire := by sorry
+
 theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
     (echo : Pty.Echo reportedEcho setEcho) (received : Nat → List (List UInt8) → List (List UInt8))
@@ -1629,6 +1633,12 @@ theorem serve_is_jsonrpc_rejects_cap_short :
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_stuck_over :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.stuckOver App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_hoarding :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.hoarding App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
@@ -3492,6 +3502,15 @@ theorem formats_round_trip_rejects_publishes_working :
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.publishesWorking Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_hoarding :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.hoarding Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            afterSave := by
   sorry
 
 theorem names_one_to_one

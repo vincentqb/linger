@@ -1036,6 +1036,14 @@ def Json.stuckOver (J : Json) : Json :=
     L := Bool × List UInt8, start := (false, []),
     feed := fun held bytes => Received.cutStuck held.1 held.2 bytes }
 
+/-- A wrong JSON: one that reads the lines `serve` reads but holds every byte of the line it is
+reading, however long, where `serve` holds of a longer line than `lineCap` no more than tells it is
+longer. -/
+@[expose]
+def Json.hoarding (J : Json) : Json :=
+  { J with
+    L := List UInt8, start := [], feed := Received.cut Received.ofLine }
+
 /-- A wrong JSON: one that refuses a call it does not perform with no reason. -/
 @[expose]
 def Json.whyless (J : Json) : Json :=

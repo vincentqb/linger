@@ -1106,6 +1106,20 @@ the last newline end no line. -/
 @[expose]
 def Received.lines (bytes : List UInt8) : List Received := Received.linesAfter [] bytes
 
+/-- What a reader holds of the line bytes leave unended after `held`, the bytes of a line they
+continue: the bytes after their last newline, after `held` when they hold none, at most a byte
+more than `lineCap`, as many as tell a line of at most `lineCap` bytes from a longer one. -/
+@[expose]
+def Received.heldAfter : List UInt8 → List UInt8 → List UInt8
+  | held, [] => held.take (lineCap + 1)
+  | held, b :: bytes =>
+    if b = 10 then Received.heldAfter [] bytes else Received.heldAfter (held ++ [b]) bytes
+
+/-- **What a reader holds of a stream**: the bytes of the line it leaves unended, at most a byte
+more than `lineCap`, and nothing of a line a newline ended. -/
+@[expose]
+def Received.held (bytes : List UInt8) : List UInt8 := Received.heldAfter [] bytes
+
 /-- What a line `serve` read reads as, with `readLine` reading a line's JSON text: a line longer
 than `lineCap` reads as no JSON, ending where it passed `lineCap`. -/
 @[expose]

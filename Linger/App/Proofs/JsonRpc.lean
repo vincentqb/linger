@@ -137,8 +137,8 @@ theorem is_jsonrpc_holds :
     IsJsonRpc json ExactJSON.Value.read impl Terminal.Mediation.versionNumber cli := by
   rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
-    ⟨Method.reader_reads, readLine_eq, json_lines, fun _ => refuses_unread _,
-      fun evs read results order asks forwards answering =>
+    ⟨Method.reader_reads, readLine_eq, fun chunks => ⟨json_lines chunks, json_held chunks⟩, fun _ =>
+      refuses_unread _, fun evs read results order asks forwards answering =>
       ⟨(responds_line _ read results order asks forwards answering).1, fun amid untouched =>
         (responds_amid _ (waiting_reached evs) read results order amid asks forwards answering
               untouched).trans

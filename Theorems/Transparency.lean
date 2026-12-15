@@ -241,4 +241,8 @@ theorem framing_exact_rejects_deaf :
     ¬Session.FramingExact (Session.Framing.deaf Session.framer) Session.wire :=
   Session.framing_exact_rejects_deaf_holds
 
+theorem framing_exact_rejects_hoarding :
+    ¬Session.FramingExact (Session.Framing.hoarding Session.framer) Session.wire :=
+  Session.framing_exact_rejects_hoarding_holds
+
 end Linger

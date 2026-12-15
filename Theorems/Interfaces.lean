@@ -2093,7 +2093,7 @@ theorem serve_is_jsonrpc_rejects_unlined :
         Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a newline ends an empty line, which a reader of no line never reads
-  have lines : ([] : List App.Serve.Received) = [.text []] := h.2.2.1 [[10]]
+  have lines : ([] : List App.Serve.Received) = [.text []] := (h.2.2.1 [[10]]).1
   simp at lines
 
 theorem serve_is_jsonrpc_rejects_hasty :
@@ -2102,7 +2102,7 @@ theorem serve_is_jsonrpc_rejects_hasty :
   intro h
   -- `1` and then a newline, in two chunks, are one line, not three
   have lines : [App.Serve.Received.text [0x31], .text [], .text []] = [.text [0x31]] :=
-    h.2.2.1 [[0x31], [10]]
+    (h.2.2.1 [[0x31], [10]]).1
   simp at lines
 
 theorem serve_is_jsonrpc_rejects_forgetful :
@@ -2110,7 +2110,7 @@ theorem serve_is_jsonrpc_rejects_forgetful :
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- `1` and then a newline, in two chunks, are the line `1`, not an empty one
-  have lines : [App.Serve.Received.text []] = [.text [0x31]] := h.2.2.1 [[0x31], [10]]
+  have lines : [App.Serve.Received.text []] = [.text [0x31]] := (h.2.2.1 [[0x31], [10]]).1
   simp at lines
 
 theorem serve_is_jsonrpc_rejects_with_newline :
@@ -2118,7 +2118,7 @@ theorem serve_is_jsonrpc_rejects_with_newline :
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a newline ends an empty line, not a line of the newline
-  have lines : [App.Serve.Received.text [10]] = [.text []] := h.2.2.1 [[10]]
+  have lines : [App.Serve.Received.text [10]] = [.text []] := (h.2.2.1 [[10]]).1
   simp at lines
 
 theorem serve_is_jsonrpc_rejects_uncapped :
@@ -2126,7 +2126,7 @@ theorem serve_is_jsonrpc_rejects_uncapped :
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a line of a byte more than `lineCap` is overlong, not its bytes
-  have lines := h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]
+  have lines := (h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]).1
   simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
     List.append_nil] at lines
   rw [linesAfter_replicate (by decide), List.nil_append] at lines
@@ -2141,7 +2141,7 @@ theorem serve_is_jsonrpc_rejects_cap_short :
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a line of `lineCap` bytes is its bytes, not overlong
-  have lines := h.2.2.1 [List.replicate App.Serve.lineCap 32 ++ [10]]
+  have lines := (h.2.2.1 [List.replicate App.Serve.lineCap 32 ++ [10]]).1
   simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
     List.append_nil] at lines
   rw [linesAfter_replicate (by decide), List.nil_append] at lines
@@ -2155,7 +2155,7 @@ theorem serve_is_jsonrpc_rejects_stuck_over :
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- after an overlong line, an empty line is empty, not overlong
-  have lines := h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10, 10]]
+  have lines := (h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10, 10]]).1
   simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
     List.append_nil] at lines
   rw [linesAfter_replicate (by decide), List.nil_append] at lines
@@ -2167,6 +2167,44 @@ theorem serve_is_jsonrpc_rejects_stuck_over :
   rw [cutStuck_replicate _ (by decide), List.nil_append] at lines
   simp [App.Serve.Received.cutStuck, App.Serve.Received.linesAfter,
     App.Serve.Received.ofLine] at lines
+
+/-- Spaces end no line of `Received.cut`, which holds them after what it held. -/
+private theorem cut_spaces (n : Nat) (held : List UInt8) :
+    (App.Serve.Received.cut App.Serve.Received.ofLine held (List.replicate n 32)).1 =
+      held ++ List.replicate n 32 := by
+  have spaces := cut_replicate App.Serve.Received.ofLine (b := 32) (by decide) [] n held
+  rw [List.append_nil] at spaces
+  rw [spaces]
+  rfl
+
+/-- The hoarding reader holds, after one chunk, what `Received.cut` holds of it. -/
+private theorem hoarding_run_one (bytes : List UInt8) :
+    ((App.Serve.Json.hoarding App.Serve.json).run (App.Serve.Json.hoarding App.Serve.json).start
+          [bytes]).1 =
+      (App.Serve.Received.cut App.Serve.Received.ofLine [] bytes).1 := rfl
+
+/-- The hoarding reader holds, after bytes, what `Received.cut` holds of them. -/
+private theorem hoarding_feed (bytes : List UInt8) :
+    ((App.Serve.Json.hoarding App.Serve.json).feed (App.Serve.Json.hoarding App.Serve.json).start
+          bytes).1 =
+      (App.Serve.Received.cut App.Serve.Received.ofLine [] bytes).1 := rfl
+
+theorem serve_is_jsonrpc_rejects_hoarding :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.hoarding App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- of an unended line two bytes longer than `lineCap`, a reader holds a byte more than `lineCap`,
+  -- where a hoarding one holds all its bytes
+  have same := congrArg List.length (h.2.2.1 [List.replicate (App.Serve.lineCap + 2) 32]).2
+  have kept :
+    App.Serve.Received.held [List.replicate (App.Serve.lineCap + 2) (32 : UInt8)].flatten =
+      List.replicate (App.Serve.lineCap + 1) 32 := by
+    rw [List.flatten_cons, List.flatten_nil, List.append_nil, App.Serve.Received.held,
+      App.Serve.heldAfter_free (by simp), List.nil_append, List.take_replicate]
+    congr 1
+  rw [hoarding_run_one, hoarding_feed, kept, cut_spaces, cut_spaces, List.nil_append,
+    List.nil_append, List.length_replicate, List.length_replicate] at same
+  omega
 
 theorem serve_is_jsonrpc_rejects_exact_calls :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.exactCalls App.Serve.json) ExactJSON.Value.read
@@ -4022,10 +4060,11 @@ theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
     Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed
       Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
-  ⟨⟨fun ms fits chunks cut =>
-      ⟨(Wire.feedAll_feed _ _).trans
-          (Wire.decode_encode_chunked ms (fun m hm => Wire.fits_wf m (fits m hm)) chunks cut),
-        rfl⟩,
+  ⟨⟨⟨fun ms fits chunks cut =>
+        ⟨(Wire.feedAll_feed _ _).trans
+            (Wire.decode_encode_chunked ms (fun m hm => Wire.fits_wf m (fits m hm)) chunks cut),
+          rfl⟩,
+        Session.wire_held⟩,
       Wire.inputFrames_exact, Wire.admits_iff, Wire.named_reads, fun _ _ s _ =>
       ⟨(Session.infoFields_wire s).1, Handoff.save_headed s⟩, Handoff.load_unknown,
       Checkpoint.loadBytes_saveBytes_fit, fun _ _ loaded =>
@@ -4048,7 +4087,7 @@ private theorem formats_round_trip_rejects_silence_parts :
   intro h
   -- a file system that keeps every record whole, as the claim says, and a message sent as nothing
   have read :=
-    (h some (fun _ => rfl)).1 [.done] (by simp [Wire.Msg.Fits]) [] (by simp [Wire.Codec.silent])
+    (h some (fun _ => rfl)).1.1 [.done] (by simp [Wire.Msg.Fits]) [] (by simp [Wire.Codec.silent])
   exact absurd (congrArg Prod.snd read.1) (by simp [Wire.feedAll])
 
 theorem formats_round_trip_rejects_silence :
@@ -4136,7 +4175,7 @@ private theorem formats_round_trip_rejects_broken_parts :
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
   intro h
   -- no message, cut into no chunk: the decoder of a connection that brought nothing has failed
-  have fresh := ((h some (fun _ => rfl)).1 [] (by simp) [] rfl).2
+  have fresh := ((h some (fun _ => rfl)).1.1 [] (by simp) [] rfl).2
   simp [Wire.Codec.broken] at fresh
 
 theorem formats_round_trip_rejects_broken :
@@ -4632,5 +4671,28 @@ theorem formats_round_trip_rejects_publishes_working :
             (Checkpoint.Store.publishesWorking Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
   fun h => Session.FormatsFrozen.rejects_publishesWorking (h some (fun _ => rfl)).2
+
+private theorem formats_round_trip_rejects_hoarding_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip (Wire.Codec.hoarding Session.wire) State.boot Handoff.load
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+  intro h
+  -- one chunk of an `info` frame and the first byte of the next: a decoder holds that byte, and
+  -- the hoarding one the whole chunk
+  have five : Wire.held [5] = [5] := by rw [Wire.held, Wire.frames_short [5] (by simp)]
+  have one : Wire.held [6, 0, 0, 0, 0, 5] = [5] := by
+    rw [Wire.held, Wire.frames_cons5]
+    simp [Wire.announced, Wire.frames_short [5] (by simp)]
+  have kept := (h some (fun _ => rfl)).1.2 [[6, 0, 0, 0, 0, 5]]
+  simp [Wire.feedAll, Wire.Codec.hoarding, one, five] at kept
+
+theorem formats_round_trip_rejects_hoarding :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.hoarding Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => formats_round_trip_rejects_hoarding_parts fun a k => (h a k).1
 
 end Linger

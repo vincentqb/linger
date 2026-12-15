@@ -491,6 +491,43 @@ def feedAll {D : Type} (feed : D → List UInt8 → D × List Msg) (d : D) :
     let rest := feedAll feed r.1 cs
     (rest.1, r.2 ++ rest.2)
 
+/-- The length a frame's header announces of its payload, from its four length bytes, the least
+significant first. -/
+@[expose]
+def announced (l0 l1 l2 l3 : UInt8) : Nat :=
+  l0.toNat + 256 * (l1.toNat + 256 * (l2.toNat + 256 * l3.toNat))
+
+/-- **The whole frames of a stream, and the bytes after them**: each frame in turn, a tag, the
+payload's length in four bytes (`announced`) and the payload, while a frame's header announces at
+most `maxPayload` bytes and the stream holds them all; then the header of a frame that announces
+more, all of the stream a decoder needs to fail, or else the bytes of a frame the stream does not
+hold whole. -/
+@[expose]
+def frames (bytes : List UInt8) : List (List UInt8) × List UInt8 :=
+  match bytes with
+  | t :: l0 :: l1 :: l2 :: l3 :: rest =>
+    if maxPayload < announced l0 l1 l2 l3 then ([], [t, l0, l1, l2, l3])
+    else
+      if rest.length < announced l0 l1 l2 l3 then ([], bytes)
+      else
+        ((t :: l0 :: l1 :: l2 :: l3 :: rest.take (announced l0 l1 l2 l3)) ::
+            (frames (rest.drop (announced l0 l1 l2 l3))).1,
+          (frames (rest.drop (announced l0 l1 l2 l3))).2)
+  | _ => ([], bytes)
+termination_by bytes.length
+decreasing_by all_goals simp only [List.length_drop, List.length_cons]; omega
+
+/-- **What a decoder holds of a stream**: the bytes after the stream's whole frames (`frames`), of
+a frame the stream does not hold whole, or the header that fails it. -/
+@[expose]
+def held (bytes : List UInt8) : List UInt8 := (frames bytes).2
+
+/-- What a stream holds past its first `n` whole frames: the frames after them, then what a
+decoder holds of it (`held`). -/
+@[expose]
+def after (n : Nat) (bytes : List UInt8) : List UInt8 :=
+  ((frames bytes).1.drop n).flatten ++ (frames bytes).2
+
 /-- Whether a message from its daemon ends an attach: how the session's program ended, the status
 of that ending, that a signal stopped the daemon, which saved the session, or a refusal. -/
 @[expose]
@@ -3220,7 +3257,9 @@ steps, and the fields its `info` answer lists (`infoFields`); how a state's hand
 (`fit`), and the states its decoder's door admits (`decodable`), and how a name's end record is
 written and read, where `afterSave` is what a reader finds once linger saved one. Messages that fit
 their frames read back exactly, however the stream is cut into chunks, from a decoder that read
-nothing (`start`), which has not failed (`failed`), and leave it as it started; typed bytes go as
+nothing (`start`), which has not failed (`failed`), and leave it as it started; a decoder that read
+any chunks is the one that read only what a decoder holds of their bytes (`Wire.held`), so that it
+keeps nothing of a frame it read; typed bytes go as
 `input` messages that fit, carrying them exactly and in order; an attach admits exactly this
 version's protocol; an older daemon's fields read under this version's names, its `protocol` as
 `wire` and every other field as it was; at every state a daemon runs, its `info` answer lists the
@@ -3240,12 +3279,15 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce fit : V → V) (decodable : V → Prop)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  (∀ (ms : List Wire.Msg),
-      (∀ m ∈ ms, m.Fits) →
-        ∀ (chunks : List (List UInt8)),
-          chunks.flatten = ms.flatMap codec.encode →
-            Wire.feedAll codec.feed codec.start chunks = (codec.start, ms) ∧
-              codec.failed codec.start = false) ∧
+  ((∀ (ms : List Wire.Msg),
+        (∀ m ∈ ms, m.Fits) →
+          ∀ (chunks : List (List UInt8)),
+            chunks.flatten = ms.flatMap codec.encode →
+              Wire.feedAll codec.feed codec.start chunks = (codec.start, ms) ∧
+                codec.failed codec.start = false) ∧
+      ∀ (chunks : List (List UInt8)),
+        (Wire.feedAll codec.feed codec.start chunks).1 =
+          (codec.feed codec.start (Wire.held chunks.flatten)).1) ∧
     (∀ (bytes : List UInt8),
       ∃ chunks : List (List UInt8),
         codec.inputFrames bytes = chunks.map Wire.Msg.input ∧
@@ -3399,34 +3441,46 @@ reads and releases of a new framing, what the releases gave, then what the frami
 the messages the codec reads from every byte the reads took, in order, each a `msg` from the
 connection, then `malformed` when those bytes do not decode, so that no message is lost, comes
 twice or comes ahead of one before it, and the bytes alone decide it, however the system splits
-them into reads; a release gives input and at most one other event, so that a round steps at most
-one request of a connection, after all the input before it; what a release gives, then what the
-framing it leaves holds, is what the framing held; a framing says that it holds an event exactly
-when it holds one, and a release gives one while it does, so that the daemon, which reads nothing
-from a connection while its framing holds an event and does not wait in its poll, steps every one;
-over any run that reads only while the framing holds nothing, each read at most `perRead` bytes,
-five times the events the framing holds is at most `perRead + 9`: a read completes at most a fifth
-of its bytes in messages, rounded up, since 5 bytes, a header with no payload, is the smallest
-frame and the first a read completes may begin in the bytes the framing held before it, and
-`malformed` comes once; at the session's ending, the framing takes the first of the reads its
-connection's socket would give, and no other, so that a client that keeps writing does not keep
-the ending reading, and releases exactly the fences it then holds ahead of any other event: the
-connection's `info` requests before its first event of another kind, so that the session answers
-every fence ahead of that event and none behind it, neither behind input the session did not
-step, which its program, ended, would never read, nor behind a resize or any other request it did
-not step; what it releases, then what the framing it leaves holds, is what it held after that
-read; and over any
+them into reads; the framing such a run leaves is the one a new framing leaves that read only the
+bytes past the frames whose events the releases gave (`Wire.after`), then released `malformed`
+when they gave it, so that it keeps nothing of a frame whose event it gave; a release gives input
+and at most one other event, so that a round steps at most one request of a connection, after all
+the input before it; what a release gives, then what the framing it leaves holds, is what the
+framing held; a framing says that it holds an event exactly when it holds one, and a release gives
+one while it does, so that the daemon, which reads nothing from a connection while its framing
+holds an event and does not wait in its poll, steps every one; over any run that reads only while
+the framing holds nothing, each read at most `perRead` bytes, five times the events the framing
+holds is at most `perRead + 9`: a read completes at most a fifth of its bytes in messages, rounded
+up, since 5 bytes, a header with no payload, is the smallest frame and the first a read completes
+may begin in the bytes the framing held before it, and `malformed` comes once; at the session's
+ending, the framing takes the first of the reads its connection's socket would give, and no other,
+so that a client that keeps writing does not keep the ending reading, and releases exactly the
+fences it then holds ahead of any other event: the connection's `info` requests before its first
+event of another kind, so that the session answers every fence ahead of that event and none behind
+it, neither behind input the session did not step, which its program, ended, would never read, nor
+behind a resize or any other request it did not step; what it releases, then what the framing it
+leaves holds, is what it held after that read; and over any
 paced run, then the ending with a first read of at most `perRead` bytes, five times the fences the
 ending releases is at most `2 * perRead + 8`, a fifth of the bytes of what the framing held and
 of the one more read, each rounded up. -/
 @[expose, reducible]
 def FramingExact (P : Framing) (codec : Wire.Codec) : Prop :=
   (∀ (id : Nat) (ops : List (Option (List UInt8))),
-      (P.run id P.start ops).2 ++ P.pending (P.run id P.start ops).1 id =
-        (codec.feed codec.start (ops.filterMap fun op => op).flatten).2.map (Event.msg id) ++
-          if codec.failed (codec.feed codec.start (ops.filterMap fun op => op).flatten).1 then
-            [Event.malformed id]
-          else []) ∧
+      ((P.run id P.start ops).2 ++ P.pending (P.run id P.start ops).1 id =
+          (codec.feed codec.start (ops.filterMap fun op => op).flatten).2.map (Event.msg id) ++
+            if codec.failed (codec.feed codec.start (ops.filterMap fun op => op).flatten).1 then
+              [Event.malformed id]
+            else []) ∧
+        (P.run id P.start ops).1 =
+          (P.run id P.start
+              (some
+                  (Wire.after (P.run id P.start ops).2.length
+                    (ops.filterMap fun op => op).flatten) ::
+                if
+                    (Wire.frames (ops.filterMap fun op => op).flatten).1.length <
+                      (P.run id P.start ops).2.length then
+                  [none]
+                else [])).1) ∧
     (∀ (f : P.F) (id : Nat),
       ∃ typed : List (List UInt8),
         ∃ last : Option Event,
