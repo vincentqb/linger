@@ -5,6 +5,7 @@ import Linger.Session.CoreCode.Checkpoint
 import Terminal.CoreCode.Render
 import Linger.Session.WorldCode.Daemon
 import Linger.Os.CoreCode.Env
+import Linger.App.CoreCode.Client
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 public import Linger.Session.CoreSpec
 
@@ -158,7 +159,8 @@ HOME unset or empty, a resume and an attach refuse it before a daemon begins, ex
 its daemon would say (`Env.resumeIn`), and leave the saved session as it was, a resume writing
 nothing, no lock of the name included. A HOME or SHELL that is not UTF-8, which a resume reads for
 a path, refuses it on one line that names the variable, leaving the saved session as it was, and a
-HOME it does not read changes nothing (`Env.pathOf`). -/
+HOME it does not read changes nothing (`Env.pathOf`). A resume whose program cannot be found says
+so as `start` does, and returns 127 as `env` does, keeping the saved session as it was. -/
 private def directoryChecks (e : Env) : IO Unit := do
   let home := s!"{e.dir}/home"
   let kept := s!"{e.dir}/kept"
@@ -209,7 +211,7 @@ private def directoryChecks (e : Env) : IO Unit := do
     let (rc, _, err) ← e.cliEnv #[("HOME", value)] #["resume", name]
     wrote := wrote ++ (← filesOf name).filter (!before.contains ·)
     answers := answers ++ [rc]
-    refused := refused && rc == 1 && has err s!"linger: {why}" && (← intact)
+    refused := refused && rc == 1 && err == s!"linger: {why}\n" && (← intact)
     -- an attach holds the name while it reads the session's end record, and leaves its locks
     let client ← e.spawnEnv #[(value.map (s!"HOME={·}")).getD "HOME"] #["attach", name]
     let (shown, ended) ←
@@ -236,7 +238,7 @@ private def directoryChecks (e : Env) : IO Unit := do
     return (← e.info name "pid").isNone && (← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt")
   save "rh" gone
   let (homeRc, _, homeErr) ← e.cliBytes #[] #[("HOME", "/\\377")] #["resume", "rh"]
-  expect (homeRc == 1 && has homeErr (line "HOME") && (← unchanged "rh"))
+  expect (homeRc == 1 && homeErr == s!"{line "HOME"}\n" && (← unchanged "rh"))
       s!"a resume whose directory is gone refuses a HOME that is not UTF-8, and says so \
         (rc={homeRc}: {homeErr.trimAscii})"
   save "rp" kept
@@ -249,8 +251,21 @@ private def directoryChecks (e : Env) : IO Unit := do
   expect (shellRc == 1 && has shellErr (line "SHELL") && (← unchanged "rs"))
       s!"a resume refuses a SHELL that is not UTF-8, and says so (rc={shellRc}: \
         {shellErr.trimAscii})"
-  e.killAll #["rk", "rm", "rh", "rp", "rs"]
-  for name in ["rh", "rs"] do
+  -- a resume whose program cannot start says why as start says it, with the status `env`
+  -- reports, and keeps the saved session as it was
+  save "rx" kept
+  let missingSaved ← IO.FS.readBinFile s!"{e.dir}/rx.ckpt"
+  let missing := s!"{e.dir}/no-such-shell-rx"
+  let (missingRc, _, missingErr) ← e.cliEnv #[("SHELL", some missing)] #["resume", "rx"]
+  expect
+      (missingRc == 127 &&
+        missingErr == s!"linger: session 'rx' did not resume: {missing}: not found\n" &&
+        (← unchanged "rx") &&
+        (← IO.FS.readBinFile s!"{e.dir}/rx.ckpt").toList == missingSaved.toList)
+      s!"a resume whose program cannot be found says so, returns 127 and keeps the saved session \
+        (rc={missingRc}: {missingErr.trimAscii})"
+  e.killAll #["rk", "rm", "rh", "rp", "rs", "rx"]
+  for name in ["rh", "rs", "rx"] do
     try
       IO.FS.removeFile s!"{e.dir}/{name}.ckpt"
     catch _ =>
@@ -263,6 +278,104 @@ private def lockFree (path : String) : IO Bool := do
     return false
   Os.Shell.close fd.toUInt64.toUInt32
   return true
+
+/-- The files of the name `name` beside its checkpoint, among the locks and among the logs, but its
+log. -/
+private def nameFiles (e : Env) (name : String) : IO (List String) := do
+  let mut found := []
+  for dir in [e.dir, s!"{e.dir}/.locks", s!"{e.dir}/logs"] do
+    if ← System.FilePath.isDir dir then
+      for entry in ← System.FilePath.readDir dir do
+        if entry.fileName.startsWith s!"{name}." && entry.fileName != s!"{name}.log" then
+          found := found ++ [s!"{dir}/{entry.fileName}"]
+  return found
+
+/-- The files of the name `name`'s locks, which a process that held the name leaves while a record
+names it. -/
+private def lockFiles (e : Env) (name : String) : List String :=
+  [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"]
+
+/-- What `command` gave over a checkpoint of `name` that is a FIFO, which a feeder fills with the
+bytes of the file `source` once a reader opens it, as the daemon the command begins does: whether
+the feeder wrote them whole, the files of the name the command wrote (`nameFiles`), and whether
+its daemon let the name go and never listened. The FIFO and the name's locks go after. -/
+private def overFifo {α : Type} (e : Env) (source name : String) (command : IO α) :
+    IO (α × Bool × List String × Bool) := do
+  let fifo := s!"{e.dir}/{name}.ckpt"
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  let before ← nameFiles e name
+  let feed ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "sh", args := #["-c", s!"cat '{source}' > '{fifo}'"], stdin := .null,
+            stdout := .null, stderr := .null }
+  let ended ← IO.mkRef (none : Option UInt32)
+  let ran ←
+    try
+      command
+    finally
+      ended.set (← waitOrKill feed hangMs)
+  let wrote := (← nameFiles e name).filter (!before.contains ·)
+  -- the lock's probe makes its file, so it comes once the files are listed
+  let settled ← await s!"the lock of {name} to be free" (lockFree s!"{e.dir}/{name}.lock")
+  let listened := (← e.dirNames ".sock").contains s!"{name}.sock"
+  IO.FS.removeFile fifo
+  for lock in lockFiles e name do
+    try
+      IO.FS.removeFile lock
+    catch _ =>
+      pure ()
+  return (ran, made.exitCode == 0 && (← ended.get) == some 0, wrote, settled && !listened)
+
+/-- A resume and an attach whose saved directory is gone refuse HOME as their daemon reads it, on
+the line a refusal before a daemon begins says, exiting 1: HOME unset, and one that is not UTF-8.
+The command reads no checkpoint that is no regular file (`resumesHome`), and a FIFO holds this
+one, which only the daemon loads (`overFifo`). That daemon took the name's locks before it read
+HOME, so their files stay, as a daemon leaves them while a record names the name, and they are all
+it wrote. -/
+private def handedHomeChecks (e : Env) : IO Unit := do
+  let gone := s!"{e.dir}/gone"
+  let source := s!"{e.dir}/handed-home.src"
+  IO.FS.writeBinFile source
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, gone, []⟩)
+  let locks := lockFiles e
+  let unsetWhy (name : String) :=
+    match Linger.Os.Env.resumeIn name none gone false with
+    | .error why => why
+    | .ok run => s!"no refusal: it would run in {run}"
+  let ((unsetRc, _, unsetErr), unsetFed, unsetWrote, unsetLeft) ←
+    overFifo e source "fu" (e.cliEnv #[("HOME", none)] #["resume", "fu"])
+  expect
+      (unsetRc == 1 && unsetErr == s!"linger: {unsetWhy "fu"}\n" && unsetFed && unsetLeft &&
+        unsetWrote.all (locks "fu").contains)
+      s!"a resume whose daemon finds HOME unset where its saved directory is gone refuses on the \
+        line a refusal before a daemon begins says, exits 1 and writes only the name's locks \
+        (rc={unsetRc}: {unsetErr.trimAscii}, fed={unsetFed}, wrote {unsetWrote})"
+  let ((bytesRc, _, bytesErr), bytesFed, bytesWrote, bytesLeft) ←
+    overFifo e source "fh" (e.cliBytes #[] #[("HOME", "/\\377")] #["resume", "fh"])
+  expect
+      (bytesRc == 1 && bytesErr == s!"linger: {Linger.Os.Env.unreadableWhy "HOME"}\n" && bytesFed &&
+        bytesLeft &&
+        bytesWrote.all (locks "fh").contains)
+      s!"a resume whose daemon finds a HOME that is not UTF-8 where its saved directory is gone \
+        refuses on the line a refusal before a daemon begins says, exits 1 and writes only the \
+        name's locks (rc={bytesRc}: {bytesErr.trimAscii}, fed={bytesFed}, wrote {bytesWrote})"
+  let ((attachText, attachEnded), attachFed, attachWrote, attachLeft) ←
+    overFifo e source "fa" do
+        let client ← e.spawnEnv #["HOME"] #["attach", "fa"]
+        try
+          let shown ← drainToEnd client.fd "the attach of fa to end its output"
+          pure ((String.fromUTF8? shown).getD "", ← client.awaitEnding "the attach of fa to end")
+        finally
+          client.bye (sendDetach := false)
+  expect
+      (has attachText s!"linger: {unsetWhy "fa"}" && attachEnded == some (.exited 1) && attachFed &&
+        attachLeft &&
+        attachWrote.all (locks "fa").contains)
+      s!"an attach whose daemon finds HOME unset where its saved directory is gone refuses on the \
+        line a refusal before a daemon begins says, exits 1 and writes only the name's locks \
+        ({repr attachEnded}, fed={attachFed}, wrote {attachWrote}: {attachText.quote})"
+  IO.FS.removeFile source
 
 /-- A request's answer is true (`start_answer_true`): a daemon whose request's ticket is gone, as
 when the command that asked took it, starts nothing and reports nothing. -/
@@ -325,6 +438,59 @@ private def lateChecks (e : Env) : IO Unit := do
         and its daemon starts nothing once it could ({resumed.map (·.1)}, {waitedMs} ms, \
         settled={settled}, left {left.map (·.fileName)})"
 
+/-- An attach held past its cap answers as `start` does (`start_answer_true`): an attach whose
+daemon cannot load the name's checkpoint within `socketWaitCapMs` answers 124, on `start`'s line,
+that nothing starts, and the daemon starts nothing once it has loaded it, so that no session
+appears later: a FIFO holds the load until the attach has answered. It runs in a directory of its
+own, beside the rest (`together`). -/
+private def attachLateChecks (e : Env) : IO Unit := do
+  let a ← e.apart "attach-late"
+  let fifo := s!"{a.dir}/lata.ckpt"
+  let source := s!"{a.dir}/lata.src"
+  IO.FS.writeBinFile source
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  let cap := Linger.App.client.socketWaitCapMs
+  let line :=
+    s!"linger: session 'lata' did not start: its daemon did not answer within {cap / 1000} s, \
+      so it starts nothing (see "
+  let begun ← Os.Shell.monotonicMs
+  let fed ← IO.mkRef (none : Option UInt32)
+  let (told, ended, waitedMs) ←
+    try
+      let client ← a.spawn #["attach", "lata"]
+      try
+        -- the attach's cap, then only a hang
+        let shown ← drainToEnd client.fd "the attach of lata to end its output" (cap + hangMs)
+        let waitedMs := (← Os.Shell.monotonicMs) - begun
+        pure
+            ((String.fromUTF8? shown).getD "", ← client.awaitEnding "the attach of lata to end",
+              waitedMs)
+      finally
+        client.bye (sendDetach := false)
+    finally
+      let feed ←
+        launch <|
+            IO.Process.spawn
+              { cmd := "sh", args := #["-c", s!"cat '{source}' > '{fifo}'"], stdin := .null,
+                stdout := .null, stderr := .null }
+      fed.set (← waitOrKill feed hangMs)
+  let settled ← await "the lock of lata to be free" (lockFree s!"{a.dir}/lata.lock")
+  IO.FS.removeFile fifo
+  let sockets ← a.dirNames ".sock"
+  let left :=
+    (← System.FilePath.readDir s!"{a.dir}/logs").toList.filter (·.fileName.startsWith "lata.start-")
+  a.endSessions
+  expect
+      (made.exitCode == 0 && has told line && ended == some (.exited 124) && waitedMs ≥ cap &&
+        (← fed.get) == some 0 &&
+        settled &&
+        !sockets.contains "lata.sock" &&
+        left.isEmpty)
+      s!"an attach whose daemon does not answer within {cap / 1000} s answers 124, on start's \
+        line, that nothing starts, and its daemon starts nothing once it could ({repr ended}, \
+        {waitedMs} ms, settled={settled}, left {left.map (·.fileName)}: {told.quote})"
+
 /-- A checkpoint whose bytes do not decode is never taken for no checkpoint: `resume` and
 `attach` refuse it, say why, start nothing and leave the file as it is, `start` refuses the name,
 saying that the checkpoint is damaged and kept and that `linger kill` discards it, and `kill`
@@ -363,14 +529,15 @@ private def damagedChecks (e : Env) : IO Unit := do
     expect (rc == 1 && has err "does not decode" && (← untouched))
         s!"resume refuses {what}, says why, starts nothing and keeps it (rc={rc}, {err})"
     -- nothing resumes such a checkpoint, so `start` says that it is damaged and kept, and how to
-    -- discard it, never that an attach resumes it
+    -- discard it, never that an attach resumes it, on the line `resume` refuses it with
     let (startRc, _, startErr) ← e.cli #["start", name, "/bin/sh"]
     expect
         (startRc == 1 && has startErr "is damaged" && has startErr s!"linger kill {name}" &&
           !has startErr "attach" &&
+          startErr == err &&
           (← untouched))
-        s!"start refuses {what}, says it is damaged and kept and that kill discards it \
-          (rc={startRc}, {startErr})"
+        s!"start refuses {what}, says it is damaged and kept and that kill discards it, as \
+          resume says it (rc={startRc}, {startErr})"
     let client ← e.spawn #["attach", name]
     let said ← IO.mkRef ByteArray.empty
     let told ← client.awaitText said (hasText · "does not decode")
@@ -404,8 +571,8 @@ private def savedDescription (path : String) : IO (Option String) := do
 
 /-- What an attach of a session whose checkpoint cannot be read showed (`readFailRun`). -/
 structure ReadFail where
-  /-- A resume said why at once, the attach gave up saying so, its daemon logged the failure,
-  and nothing listens for the session. -/
+  /-- A resume said why at once, and the attach the same, both answering 125, linger's own
+  failure, its daemon logged the failure, and nothing listens for the session. -/
   held : Bool
   /-- What the resume and the attach exited with, for a label. -/
   seen : String
@@ -413,10 +580,9 @@ structure ReadFail where
   ms : Nat
 
 /-- Resume, and then attach, a session whose checkpoint exists but cannot be read, which is not
-taken for no checkpoint: the resume says why at once, and the attach's daemon exits, so the client
-gives up once that daemon has gone, long before its wait's 30 s cap. The client says the same
-either way, so only when it gives up tells them apart, a claim about time that the perf suite
-reports. -/
+taken for no checkpoint: the resume says why at once, and the attach's daemon reports why and
+exits, so the client says it once that daemon has reported, long before its wait's 30 s cap, a
+claim about time that the perf suite reports. -/
 def readFailRun (e : Env) (cols rows : UInt32) : IO ReadFail := do
   let readPath := s!"{e.dir}/read-fail.ckpt"
   IO.FS.createDirAll readPath
@@ -424,8 +590,10 @@ def readFailRun (e : Env) (cols rows : UInt32) : IO ReadFail := do
   let readStart ← Os.Shell.monotonicMs
   let reader ← e.spawn #["attach", "read-fail"] cols rows
   let readOut ← IO.mkRef ByteArray.empty
+  -- the line both say, but for the error's own text
+  let readLine := "linger: session 'read-fail' did not resume: checkpoint read failed: "
   let gaveUp ←
-    reader.awaitText readOut (hasText · "see ") (what := "the attach of read-fail to give up")
+    reader.awaitText readOut (hasText · readLine) (what := "the attach of read-fail to say why")
   let ms := (← Os.Shell.monotonicMs) - readStart
   let readRc ← reader.awaitExit "the attach of read-fail to exit"
   reader.bye (sendDetach := false)
@@ -434,8 +602,8 @@ def readFailRun (e : Env) (cols rows : UInt32) : IO ReadFail := do
   e.killAll #["read-fail"]
   IO.FS.removeDirAll readPath
   let held :=
-    readResume.any (fun (rc, _, err) => rc == 125 && has err "checkpoint read failed") && gaveUp &&
-      readRc == 1 &&
+    readResume.any (fun (rc, _, err) => rc == 125 && err.startsWith readLine) && gaveUp &&
+      readRc == 125 &&
       has readLog "checkpoint read failed" &&
       !readSockets.contains "read-fail.sock"
   return { held, seen := s!"{readResume.map (·.1)}, {readRc}", ms }
@@ -634,6 +802,7 @@ late resume's (`lateChecks`). -/
 private def mainChecks (e : Env) : IO Unit := do
   signalChecks e
   directoryChecks e
+  handedHomeChecks e
   answerChecks e
   checkpointRetry
   scaleChecks e
@@ -978,10 +1147,11 @@ private def silentChecks (e : Env) : IO Unit := do
         resume runs it again ({Linger.Display.Status.name state}, rc={resumedRc})"
   s.endSessions
 
-/-- The resume suite: checkpoint, crash and restore, and where a resume runs. The late resume,
-which waits out the command's 30 s, and the silent session's save run beside the rest
-(`together`). -/
+/-- The resume suite: checkpoint, crash and restore, and where a resume runs. The late resume and
+the late attach, which wait out their commands' 30 s, and the silent session's save run beside the
+rest (`together`). -/
 def run : IO UInt32 :=
-  Env.suite "resume" fun e => together [lateChecks e, silentChecks e, mainChecks e]
+  Env.suite "resume" fun e =>
+    together [lateChecks e, attachLateChecks e, silentChecks e, mainChecks e]
 
 end Linger.Session.Suites.Resume

@@ -67,7 +67,7 @@ flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
-flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let pathVar [(]name : String[)] := [(]Linger[.]Session[.]process[.]varOf entries name[)][.]value name let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
+flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let pathVar [(]name : String[)] := [(]Linger[.]Session[.]process[.]varOf entries name[)][.]value name let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup let tell [(]r : Start[.]Report[)] : IO Unit := [(]start[.]getD asks[)][.]tell r let didNot [(]resumes : Bool[)] [(]why : String[)] : String := s!"session .[{]name[}]. did not [{]if resumes then "resume" else "start"[}]: [{]why[}]" unless [(]← Names[.]resolve name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # A variable that names a path, LINGER_DIR, HOME, SHELL or an XDG base directory, is read as
 # linger's environment policy reads its bytes (`Env.pathOf`, `Env.xdgOf`, the policies `Standard`
@@ -203,7 +203,7 @@ flat_has "$names_code" 'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] L
 for tie in \
   'if let some req := start then let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath id[)] if resume then match Start[.]resumePlan live saved with' \
   '[|] [.]resume => pure [(][)] else if let [.]held plan := Linger[.]Session[.]process[.]result live saved none then req[.]tell [(]if plan == [.]saved then [.]saved else [.]running[)] return if live then throw' \
-  'let recovered ← if start[.]isSome && !resume then pure [(][.]ok none[)] else recover !resume if let [.]error [(]status, why[)] := recovered then match start with [|] some req => req[.]tell [(][.]failed status why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]" return let saved := recovered[.]toOption[.]join'; do
+  'let recovered ← if start[.]isSome && !resume then pure [(][.]ok none[)] else recover !resume if let [.]error [(]status, why[)] := recovered then tell [(]if status == Linger[.]Os[.]Answer[.]notFound[.]code[.]toUInt8 then [.]missing why[.]toUTF8[.]toList else [.]failed status why[.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]why[}]" return let saved := recovered[.]toOption[.]join'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a start took a name outside Session.process.result, or a resume started anything but a saved session: $tie"
 done
@@ -212,12 +212,12 @@ flat_has "$cli_code" 'let saved ← System[.]FilePath[.]pathExists [(]← Paths[
 [ "$(code_count '(process|Start)[.](plan|result)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean' ':!Linger/Session/CoreCode/Process.lean')" -eq 2 ] \
   || fail "a start is decided outside the command's and the daemon's Session.process.result"
 for tie in \
-  'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do match Linger[.]App[.]client[.]recover create [(]← Resume[.]readCkpt s[.]id[)] with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer =>' \
+  'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do match Linger[.]App[.]client[.]recover create [(]← Resume[.]readCkpt s[.]id[)] with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer => return [.]error [(][(]Linger[.]App[.]cli[.]code answer[)][.]toUInt8, ← refusalText s answer[)]' \
   'match Linger[.]App[.]client[.]recover true file with [|] [.]refuse answer => return some answer'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command started from a checkpoint other than as Linger.App.client.recover says: $tie"
 done
-[ "$(code_count '[(]recoverFor [{] name, id [}][)]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
+[ "$(code_count 'recoverFor [{] name, id [}]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
   || fail "every daemon a command begins, for attach, start and resume, recovers through recoverFor"
 ! code_grep '(^|[^[:alnum:]_])(loadBytes|store[.]load)([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/Session/WorldCode/Resume.lean \
   || fail "a command decodes a checkpoint itself: ask Linger.App.client.recover, which never takes bytes that do not decode for no checkpoint"
@@ -260,26 +260,26 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "a binary answers whether it takes a handoff other than by its own load: $tie"
 done
-# A request's answer is true (`start_answer_true`). The command makes the request's ticket before
-# it begins the daemon. The daemon takes it once, before its first report and at the commit point,
-# before its session's first save and its socket's listen, and starts nothing when the command
-# took it (the process's `runs`); it reports only holding it. The command takes it once its bounded
-# wait has run out, and then answers that nothing starts; otherwise it waits for the daemon's
-# report, and says the program runs only by the process's `answer`. Linger.Session.Suites.Resume
-# checks both sides.
+# A request's answer is true (`start_answer_true`), `start`'s, `resume`'s and an attach's alike.
+# The command makes the request's ticket before it begins the daemon. The daemon takes it once,
+# before its first report and at the commit point, before its session's first save and its
+# socket's listen, and starts nothing when the command took it (the process's `runs`); it reports
+# only holding it. The command takes it once its bounded wait has run out, and then answers that
+# nothing starts; otherwise it waits for the daemon's report, and says the program runs only by the
+# process's `answer`. Linger.Session.Suites.Resume checks both sides, of a resume and an attach.
 for tie in \
-  'if let some req := start then unless Linger[.]Session[.]process[.]runs [(]← req[.]take[)] do return let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf'; do
+  'unless Linger[.]Session[.]process[.]runs [(]← [(]start[.]getD asks[)][.]take[)] do return let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon reached its commit point without taking its request's ticket: $tie"
 done
-[ "$(code_count 'req[.]take|process[.]runs|unixListen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
+[ "$(code_count '[.]take[)]|process[.]runs|unixListen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
   || fail "a daemon takes its request's ticket and listens only at its one commit point"
 # A session is saved before anything tells that it runs (`start_saved`). Past the commit point
 # and the record that says its program runs, the daemon saves a new session's boot through its
 # checkpoint hook, and the process's `begins` decides from whether that save is on disk, a resumed
 # session's loaded checkpoint counting as one, before the socket listens, the daemon lock is taken
-# and the program starts; a session no save holds starts nothing, and `start` hears linger's own
-# failure, and one a save holds goes on to start its program (`start_runs`). The daemon tells
+# and the program starts; a session no save holds starts nothing, and its command hears linger's
+# own failure, and one a save holds goes on to start its program (`start_runs`). The daemon tells
 # `start` that its program runs only once it started, and a session that does not start puts back
 # what its start changed (`putBack`), its first save among them, once its daemon stops listening, as
 # the cleanup ties below pin. Linger.Session.Suites.Agent checks a start and an attach whose first
@@ -287,43 +287,66 @@ done
 # before its program starts, and Linger.App.Suites.Manager that a session the chooser creates is
 # saved before its shell starts.
 for tie in \
-  'let firstSave : Except IO[.]Error Unit ← if restore[.]isSome then pure [(][.]ok [(][)][)] else [(]saveCkpt [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][.]toBaseIO unless Linger[.]Session[.]process[.]begins firstSave[.]isOk do let why := match firstSave with [|] [.]error err => s!"its first checkpoint could not be saved: [{]err[}]" [|] [.]ok [(][)] => "no save holds it" match start with [|] some req => req[.]tell [(][.]failed Linger[.]Os[.]Answer[.]failed[.]code[.]toUInt8 why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]" return let listenFd ← unixListen sockPath' \
-  'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true if let some req := start then req[.]tell [.]started let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]'; do
+  'let firstSave : Except IO[.]Error Unit ← if restore[.]isSome then pure [(][.]ok [(][)][)] else [(]saveCkpt [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][.]toBaseIO unless Linger[.]Session[.]process[.]begins firstSave[.]isOk do let why := match firstSave with [|] [.]error err => s!"its first checkpoint could not be saved: [{]err[}]" [|] [.]ok [(][)] => "no save holds it" tell [(][.]failed Linger[.]Os[.]Answer[.]failed[.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" return let listenFd ← unixListen sockPath' \
+  'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true tell [.]started let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session starts before a save holds it, or its daemon says it runs before it does: $tie"
 done
 [ "$(code_count 'process[.]begins' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   && [ "$(code_count 'tell [.]started' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   || fail "a session's program starts other than as the process's begins decides, or a daemon says it runs elsewhere"
+# The daemon writes its report whole, to a temporary sibling it renames onto the report
+# (`writeReport`), and before it ends; the command looks for it as soon as it is there
+# (`awaitReport`), so it never reads half of one, and an attach looks first for a daemon that
+# answers on the name's socket. Once the daemon ended, the command looks at each once more, and
+# then takes the ticket, which a daemon that ended before its commit point left. An attach waits so
+# for the daemon it began, within `socketWaitCapMs` (`connectUpsert`).
 for tie in \
+  'private def writeReport [(]path : String[)] [(]report : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode s!"[{]path[}][.]tmp" [(]ByteArray[.]mk report[.]encode[.]toArray[)] IO[.]FS[.]rename s!"[{]path[}][.]tmp" path' \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
   'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
   'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try beginDaemon env log args catch err => discard <[|] takeTicket report throw err' \
-  'if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
+  'repeat if let some fd← answers then return [.]answered fd if let some told← takeReport report then return [.]told told if ![(]← alive pid[)] then if let some fd← answers then return [.]answered fd if let some told← takeReport report then return [.]told told return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
+  'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd' \
   'match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let pid ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] startStatus env s log [(]← awaitReport pid report[)]' \
   'let pid ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] resumeStatus env s log [(]← awaitReport pid report[)]'; do
   flat_has "$cli_code" "$tie" \
-    || fail "start or resume answered without its request's ticket: $tie"
+    || fail "start, resume or an attach answered without its request's ticket, or read half a report: $tie"
 done
 [ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
   || fail "only the daemon's take-once, a failed begin and the command's wait take a request's ticket"
+# The daemon an attach begins reports why it started nothing where the attach named, once `serve`
+# has returned or thrown, having let go of the name, its socket, its notify socket and its locks,
+# holding the request's ticket (`daemonRequest`), and reports no session it started, which the
+# attach finds listening, nor one another daemon answers for, whose ticket it takes so that none is
+# left (`serveDaemon`). The daemons of `start`, `resume` and an attach write a failure they throw
+# to their log, once, before they report it, so that the log says why when the command answers, and
+# then answer `notDone` (`serveRequest`); Linger.Session.Suites.Agent reads an attach's log once it
+# answered.
+for tie in \
+  'let tells [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do told[.]set true unless r matches [.]started do held[.]set [(]some r[)]' \
+  'match ← Client[.]connect id with [|] some fd => close fd discard <[|] req[.]take [|] none => let verb := if ← resumes[.]get then "resume" else "start" tells [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r' \
+  'match ← Client[.]connect id with [|] some fd => close fd tell [.]running [|] none => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a daemon reports other than once it let go of the name and logged why, or an attach's reports a session it started or one another daemon answers for, or leaves its ticket: $tie"
+done
+[ "$(code_count 'Daemon[.]report s!"linger: [{]err[}]"' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  || fail "a daemon of a command's request logs a failure it throws other than once, before it reports"
 # A command hands the daemon it begins its environment, `start`'s, `resume`'s and an attach's alike,
 # each entry as its exec gave it (`Os.Shell.environ`), as the first word, `__handed`, says to it,
 # and the daemon then reads that environment as its command's (`Daemon.handedEnvironment`), wait
 # by wait as the process steps, within `handedCap` bytes and `handedWaitMs` a wait (`bounded`,
 # `patient`), and its own only when begun otherwise, as the suites begin some: what its program
 # reads rests on it (`environment_exact`, `handed_fits`), and the agent suite checks it and a
-# command stopped mid-handoff.
+# command stopped mid-handoff. Each of the three routes answers as its daemon does.
 for tie in \
   'spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(]"__handed" :: [(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log [(]some [(]Linger[.]Session[.]process[.]handEnvironment [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)][)][)]' \
-  'beginDaemon env [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
+  'beginRequest env report [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
   '[|] "__handed" :: rest => main source server peer rest [(]some [(]← Linger[.]Session[.]Shell[.]Daemon[.]handedEnvironment[)][)]' \
   '[|] "__dirs" :: sockets :: state :: rest => Paths[.]withDirs [{] sockets, state [}] [(]main source server peer rest handed[)]' \
-  'Linger[.]App[.]Api[.]serveDaemon id name cwd client cmd handed return [.]done' \
-  'Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed return [.]done' \
-  'Linger[.]App[.]Api[.]serveResume report id name cwd client handed return [.]done'; do
+  '[|] "__daemon" :: report :: id :: name :: cwd :: client :: cmd => Linger[.]App[.]Api[.]serveDaemon report id name cwd client cmd handed [|] "__start" :: report :: id :: name :: cwd :: client :: argv => Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed [|] [[]"__resume", report, id, name, cwd, client[]] => Linger[.]App[.]Api[.]serveResume report id name cwd client handed [|] [[]"__upgraded", id, path, pid[]] =>'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command begins a daemon without handing it its environment, or a daemon reads it unasked or drops it: $tie"
 done

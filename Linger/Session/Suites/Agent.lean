@@ -253,9 +253,10 @@ private def startIn (e : Env) (cwd : String) (extra : Array (String × Option St
 private def listed (e : Env) : IO (List String) := do
   return (listingRecords (← e.out #["ls", "--porcelain"])).filterMap (·.lookup "name")
 
-/-- The files the session with ID `id` has: in the suite's directory and among its persistent
-locks, each `<id>.<suffix>`, its socket, notify socket, locks, checkpoint, record and final screen,
-and in its logs the request files of a start, `<id>.start-<nonce>`, but not its log. -/
+/-- The files the session with ID `id` has: in the suite's directory and among its persistent locks,
+each `<id>.<suffix>`, its socket, notify socket, locks, checkpoint, record and final screen, and in
+its logs the files of the request of a command that began its daemon, each `<id>.start-<nonce>` or
+one of its siblings, its ticket and the report's temporary file, but not its log. -/
 private def filesOf (e : Env) (id : String) : IO (List String) := do
   let mut found := []
   for (dir, pre) in
@@ -270,7 +271,8 @@ private def filesOf (e : Env) (id : String) : IO (List String) := do
 command hands its environment (`Start.handEnvironment`), its request's report at `report`, whose
 ticket this makes: the report, once the daemon wrote one within the hang bound, whether the daemon
 had ended, and what it said on standard error, at `said`, by then. It waits until the daemon has
-reported, has ended or listens at `socket`, and leaves a daemon that started its session running. -/
+reported, has ended or listens at `socket`, then, after a report that it started nothing, until it
+has ended, and leaves a daemon that started its session running. -/
 private def handed (e : Env) (report said socket : String) (entries : List (List UInt8))
     (words : Array String) : IO (Option (Option Linger.Session.Start.Report) × Bool × String) := do
   IO.FS.writeFile s!"{report}.ticket" ""
@@ -290,8 +292,8 @@ private def handed (e : Env) (report said socket : String) (entries : List (List
       input.write (Linger.Session.process.handEnvironment entries)
       input.flush
       pure child
-  -- a report that the program runs is written at once, and any other once the daemon ends; a
-  -- daemon without a request writes none, and listens once its session runs
+  -- a report that the program runs is written at once, and any other once the daemon ends; an
+  -- attach's daemon writes none of a session it started, which listens once it runs
   let ended ← IO.mkRef false
   let told ←
     await s!"the daemon of {words} to report, listen or end" do
@@ -304,14 +306,22 @@ private def handed (e : Env) (report said socket : String) (entries : List (List
       pure (some (Linger.Session.Start.Report.decode (← IO.FS.readBinFile report).toList))
     else
       pure none
+  -- a daemon writes a report that it started nothing once it has let go of the name, and ends
+  if found.any (!· matches some .started) && !(← ended.get) then
+    let _ ←
+      await s!"the daemon of {words} to end after its report" do
+          if (← child.tryWait).isSome then
+            ended.set true
+          return ← ended.get
   return (found, ← ended.get, ← IO.FS.readFile said)
 
 /-- A daemon reads SHELL and HOME of the entries its command handed it as linger reads a variable
 that names a path (`Start.varOf`): one whose bytes are not UTF-8 starts nothing, and the daemon
 tells the command that began it why, on the line that names it, answering 1, where reading it as
 unset would run `sh`, or resume nowhere. A resume reads SHELL, and HOME only when its saved
-directory is gone, and an attach's daemon reads SHELL to start a new session without a command.
-An attach that would start one refuses such a SHELL before it begins a daemon. -/
+directory is gone, and an attach's daemon reads SHELL to start a new session without a command,
+and says in its log that the session did not start, and why. An attach that would start one
+refuses such a SHELL before it begins a daemon. -/
 private def handedPathChecks (e : Env) : IO Unit := do
   let work := s!"{e.dir}/handed work"
   IO.FS.createDirAll work
@@ -345,15 +355,17 @@ private def handedPathChecks (e : Env) : IO Unit := do
     expect (homeTold == some (some (refusal "HOME")) && (← kept "hhm" homeSaved))
         s!"a resume whose directory is gone and whose handed HOME is not UTF-8 starts nothing \
           and answers why, 1 ({repr homeTold})"
-    let (_, attachEnded, attachSaid) ←
+    let (attachTold, attachEnded, attachSaid) ←
       handed e s!"{e.dir}/logs/hat.start-check" s!"{e.dir}/hat.err" s!"{e.dir}/hat.sock"
-          [path, unreadable "SHELL"] #["__daemon", "hat", "hat", work, "cli"]
+          [path, unreadable "SHELL"]
+          #["__daemon", s!"{e.dir}/logs/hat.start-check", "hat", "hat", work, "cli"]
     expect
-        (attachEnded && !(← System.FilePath.pathExists s!"{e.dir}/hat.sock") &&
+        (attachTold == some (some (refusal "SHELL")) && attachEnded &&
+          !(← System.FilePath.pathExists s!"{e.dir}/hat.sock") &&
           attachSaid ==
             s!"linger: session 'hat' did not start: {Linger.Os.Env.unreadableWhy "SHELL"}\n")
-        s!"an attach's daemon whose handed SHELL is not UTF-8 starts nothing and says why \
-          ({attachSaid.quote})"
+        s!"an attach's daemon whose handed SHELL is not UTF-8 starts nothing, tells the attach \
+          why, 1, and says why in its log ({repr attachTold}, {attachSaid.quote})"
     let entries := (← e.ptyEnvWith #["SHELL"]).push (rawEntry "SHELL" [0x2F, 0xFF])
     let (pid, fd) ←
       launch (Os.Shell.spawnPty 80 24 work e.bin #["attach", "hnew"] (env := some entries))
@@ -380,7 +392,8 @@ private def handedPathChecks (e : Env) : IO Unit := do
     -- what the checks left of their sessions, so that no later listing holds them
     for name in ["hsh", "hhm", "hat"] do
       for leftover in
-        [s!"{e.dir}/{name}.ckpt", s!"{e.dir}/{name}.err", s!"{e.dir}/logs/{name}.start-check"] do
+        [s!"{e.dir}/{name}.ckpt", s!"{e.dir}/{name}.err", s!"{e.dir}/logs/{name}.start-check",
+          s!"{e.dir}/logs/{name}.start-check.ticket"] do
         try
           IO.FS.removeFile leftover
         catch _ =>
@@ -498,8 +511,9 @@ private def startChecks (e : Env) : IO Unit := do
         { cmd := "/bin/sh",
           args :=
             #["-c",
-              "exec 3<&0 </dev/null 2>\"$1\"; exec \"$0\" __handed __daemon stalled stalled / x",
-              e.bin, stalledErr],
+              "exec 3<&0 </dev/null 2>\"$1\"; exec \"$0\" __handed __daemon \"$2\" stalled \
+                stalled / x",
+              e.bin, stalledErr, s!"{work}/stalled.report"],
           env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
   let (stalledIn, stalled) ← stalled.takeStdin
   let began ← IO.monoMsNow
@@ -571,13 +585,17 @@ private def startChecks (e : Env) : IO Unit := do
       s!"a start whose first save fails returns 125, says so, never runs its program and leaves \
         nothing behind once it answers ({unsavedRc}, {unsavedLeft}, ran={unsavedRan}: \
         {unsavedErr.trimAscii})"
-  -- …and an attach that would create such a session creates none
+  -- …and an attach that would create such a session creates none, and says why on start's line,
+  -- returning 125, as its daemon reports it
   let attachTmp := s!"{e.dir}/atu.ckpt.tmp"
   IO.FS.createDirAll attachTmp
   let client ← e.spawn #["attach", "atu"]
   let (attachTold, attachEnded) ←
     try
-      let told ← client.awaitNeedle "did not come up"
+      let told ←
+        client.awaitNeedle
+            "linger: session 'atu' did not start: its first checkpoint could not be \
+          saved: "
       if told then
         pure (told, ← client.awaitEnding s!"the attach that would create atu to end")
       else
@@ -590,22 +608,24 @@ private def startChecks (e : Env) : IO Unit := do
     e.killAll #["atu"]
   IO.FS.removeDirAll attachTmp
   expect
-      (attachTold && attachEnded == some (.exited 1) &&
+      (attachTold && attachEnded == some (.exited 125) &&
         has attachLog "its first checkpoint could not be saved" &&
         attachLeft == [attachTmp])
-      s!"an attach that would create a session whose first save fails says that its daemon did \
-        not come up, which says why in its log, and leaves nothing behind \
+      s!"an attach that would create a session whose first save fails says why as start does, \
+        returns 125, as its daemon says in its log, and leaves nothing behind \
         ({repr attachEnded}, {attachLeft})"
   -- …and one that would create a session whose program cannot start, its shell a file that does
   -- not exist: the daemon says why once in its log, with one `linger: `, as linger says anything,
-  -- and the attach that its daemon did not come up; its socket listens before the program starts,
-  -- so the attach may reach it first and be hung up on, and then looks at the name again, which
-  -- begins no other daemon (`starts_once`)
+  -- before it reports, so that its log says it by the time the attach answers, and the attach
+  -- the same line, returning 127 as `env` does; its socket listens before the program starts, so
+  -- the attach may reach it first and be hung up on, and then looks at the name again, which
+  -- begins no other daemon (`starts_once`), and reads its daemon's report
   let missingShell := s!"{e.dir}/no-such-shell-42"
+  let shellLine := s!"linger: session 'atx' did not start: {missingShell}: not found"
   let shellClient ← e.spawnEnv #[s!"SHELL={missingShell}"] #["attach", "atx"]
   let (shellTold, shellEnded) ←
     try
-      let told ← shellClient.awaitNeedle "did not come up"
+      let told ← shellClient.awaitNeedle shellLine
       if told then
         pure (told, ← shellClient.awaitEnding "the attach that would create atx to end")
       else
@@ -617,14 +637,12 @@ private def startChecks (e : Env) : IO Unit := do
   if shellEnded.isNone then
     e.killAll #["atx"]
   expect
-      (shellTold && shellEnded == some (.exited 1) && shellSaid.length == 1 &&
-        shellSaid.all
-          (fun line =>
-            line.startsWith s!"linger: session 'atx' did not start: " && has line missingShell) &&
+      (shellTold && shellEnded == some (.exited 127) && shellSaid == [shellLine] &&
         shellLeft.isEmpty)
-      s!"an attach that would create a session whose program cannot start says that its daemon did \
-        not come up and ends, its daemon's log saying why once, as linger says anything, and \
-        leaves nothing behind ({shellTold}, {repr shellEnded}, {shellSaid}, {shellLeft})"
+      s!"an attach that would create a session whose program cannot start says why on its \
+        daemon's line and returns 127, its daemon's log saying it once by then, as linger says \
+        anything, and leaves nothing behind ({shellTold}, {repr shellEnded}, {shellSaid}, \
+        {shellLeft})"
   -- a directory the daemon cannot enter: the command runs in it, and takes its search
   -- permission away first
   let locked := s!"{e.dir}/start locked"

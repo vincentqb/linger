@@ -295,8 +295,8 @@ def daemonLockPath (name : String) : IO String := do
 def logPath (name : String) : IO String := do
   namedPath ((← stateDir) ++ "/logs") name ".log"
 
-/-- Where the daemon a `start` began tells it what it did, `logs/<name>.start-<nonce>` in
-`stateDir`: a name each `start` makes its own with `nonce`. -/
+/-- Where the daemon a command began, for `start`, `resume` or `attach`, tells it what it did,
+`logs/<name>.start-<nonce>` in `stateDir`: a name each command makes its own with `nonce`. -/
 def startReportPath (name nonce : String) : IO String := do
   namedPath ((← stateDir) ++ "/logs") name s!".start-{nonce}"
 

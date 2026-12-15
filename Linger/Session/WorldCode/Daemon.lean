@@ -1129,7 +1129,9 @@ def drainConns (rt : Rt M) : IO (Rt M) := do
 /-- The line a starting daemon logs the first time it finds a lock held: it waits for its locks
 up to the process's `claimWaitMs`, the hang bound (`patient`), since an offline reader holds both
 only while it loads and prints a checkpoint, which a loaded host slows. `connectUpsert` waits for
-the socket while this daemon lives, for at most `socketWaitCapMs`. -/
+this daemon's socket or report at most `socketWaitCapMs` before it takes the request's ticket,
+which this daemon takes at its commit point, once it holds its locks and has read its checkpoint,
+or as it first reports. -/
 def claimWaitLine (name : String) : String :=
   s!"linger: session '{name}' is busy; waiting up to {Linger.Session.process.claimWaitMs} ms for \
     its locks"
@@ -1462,9 +1464,9 @@ def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (R
       discard <| reapNohang rt.childPid
     close rt.ptyFd
 
-/-- The request of the command that began this daemon, as `start` and `resume` do: the command
-waits a bounded time for the answer, and when that wait runs out it races this daemon for the
-request's ticket. -/
+/-- The request of the command that began this daemon, as `start`, `resume` and an attach do: the
+command waits a bounded time for the answer, and when that wait runs out it races this daemon for
+the request's ticket; when this daemon took it first, the command waits on while it lives. -/
 structure Request where
   /-- Take the ticket, once: `true` when this daemon holds it, `false` when the command took it
   first and so answered that nothing starts. -/
@@ -1475,7 +1477,7 @@ structure Request where
 
 /-- What a daemon may start from, as its command decided from the name's checkpoint
 (`Linger.App.Recovery.decide`): the saved terminal, directory and record fields to resume, `none` for a
-new session, or, when it may do neither, the status its command answers and why. -/
+new session, or, when it may do neither, the status its command answers and the line it says. -/
 abbrev Recovered : Type :=
   Except (UInt8 × String) (Option (Terminal.Vt.Vt × String × List (String × String)))
 
@@ -1767,41 +1769,48 @@ def handedEnvironment : IO (List (List UInt8)) := do
 /-- Run a session of the machine `M`, holding both ownership locks from before recovery through
 final cleanup. First it closes each descriptor the command that started it left open across exec
 (`Os.Shell.closeInherited`), which an image an upgrade started does not (`adopt`). `handed` is the
-environment of the command that began it, as that command handed it (`handedEnvironment`), and
-for a daemon begun otherwise its own, as its exec gave it (`Os.Shell.environ`): its program starts
-with exactly the environment `Start.programEnv` makes of it, each entry byte for byte, whatever the
-shell that started the daemon changed of the daemon's own environment, and the daemon reads
-`handed`'s `SHELL` and `HOME` as linger reads a variable that names a path (`Start.varOf`): SHELL
-when its session runs no program it was given, and HOME when a resumed one's directory is gone. One
-whose bytes are not UTF-8 starts nothing, and the daemon says why as for any start that fails
-before the session is visible, on the line that names it, answering `notDone`, and never reads it
-as unset or as another text.
-Loading under the locks prevents a second runtime namespace from reading or
-overwriting a checkpoint that another daemon is still using. The claim waits
-out an offline reader (`claimRetry`) but not a live owner. The name's end record says the
-program runs before it starts and how it ended before the locks are released. A session is saved
-before anything tells that it runs (`Process.begins`): a new one by its first save, of its boot,
-on disk before the daemon listens and its program starts, and a resumed one by the checkpoint it
-loaded; one whose first save fails starts nothing, which `start` hears as linger's own failure. A
-session that does not start, for that or because its program cannot, leaves no checkpoint of its
-own and the record and final screen as they were.
+environment of the command that began it, as that command handed it (`handedEnvironment`), and for a
+daemon begun otherwise its own, as its exec gave it (`Os.Shell.environ`): its program starts with
+exactly the environment `Start.programEnv` makes of it, each entry byte for byte, whatever the shell
+that started the daemon changed of the daemon's own environment, and the daemon reads `handed`'s
+`SHELL` and `HOME` as linger reads a variable that names a path (`Start.varOf`): SHELL when its
+session runs no program it was given, and HOME when a resumed one's directory is gone. One whose
+bytes are not UTF-8, or a HOME unset or empty where the session would run in it (`Env.resumeIn`),
+starts nothing, and the daemon tells why on the line the command that began it says before it begins
+a daemon, answering `notDone`, and never reads it as unset or as another text. Loading under the
+locks prevents a second runtime namespace from reading or overwriting a checkpoint that another
+daemon is still using. The claim waits out an offline reader (`claimRetry`) but not a live owner.
+The name's end record says the program runs before it starts and how it ended before the locks are
+released. A session is saved before anything tells that it runs (`Process.begins`): a new one by its
+first save, of its boot, on disk before the daemon listens and its program starts, and a resumed one
+by the checkpoint it loaded; one whose first save fails starts nothing, which its command hears as
+linger's own failure. A session that does not start, for that or because its program cannot, leaves
+no checkpoint of its own and the record and final screen as they were. The daemon tells the command
+that began it what it did, through its request, `start` or, for an attach, `asks`: that its program
+runs, `started`; for `start`, that a live or saved session holds the name, `running` or `saved`, and
+for `resume`, that a live one does, `running`; that no session holds the name, `missing`; or else
+that nothing started, `failed`, with the status that command answers. `missing` and `failed` carry
+the whole line the command says, which names the session and says that it did not start, or, a saved
+one, resume, and why, but for a refusal it would say before it began a daemon, which is that
+refusal's line, and for a refusal of `recover`, which is the line `recover` gives.
 
-Without `start`, as `attach` asks, the daemon resumes the saved session, or starts a new one
-when none is saved: `recover true` says which, and a checkpoint that does not decode starts
-nothing and stays as it is. A session it starts new holds the name of `client`, the client whose
-request began the daemon, as its starter (`Start.started`); a resumed one keeps the fields it
-saved. With `start`, it takes the name only when no live or saved session holds it, never
-resumes one, decided before the program's start by the result of one that goes, since a session
-that holds the name keeps it whatever the start would do (`Start.result`), runs the program in
-`cwd` or not at all, and tells `start` what it did. With `resume` as well, it runs only a saved
-session's program again, an ended one included, as `recover false` decides, and starts nothing
-for a live session, a name no session holds (`Start.resumePlan`) or a checkpoint that does not
-decode. Either way it takes the request's ticket before the session is visible, and starts
-nothing when the command took it first (`Start.proceeds`). -/
+Without `start`, as `attach` asks, the daemon resumes the saved session, or starts a new one when
+none is saved: `recover true` says which, and a checkpoint that does not decode starts nothing and
+stays as it is; it tells the attach what it did through `asks`. A session it starts new holds the
+name of `client`, the client whose request began the daemon, as its starter (`Start.started`); a
+resumed one keeps the fields it saved. With `start`, it takes the name only when no live or saved
+session holds it, never resumes one, decided before the program's start by the result of one that
+goes, since a session that holds the name keeps it whatever the start would do (`Start.result`),
+runs the program in `cwd` or not at all, and tells `start` what it did. With `resume` as well, it
+runs only a saved session's program again, an ended one included, as `recover false` decides, and
+starts nothing for a live session, a name no session holds (`Start.resumePlan`) or a checkpoint that
+does not decode. Whichever command began it, it takes that command's ticket before the session is
+visible, and starts nothing when the command took it first (`Start.proceeds`). -/
 def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : String)
     (argv : List String) (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit)
     (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
     (start : Option Request := none) (resume : Bool := false)
+    (asks : Request := { take := pure true, tell := fun _ => pure () })
     (handed : Option (List (List UInt8)) := none) : IO Unit := do
   closeInherited
   let entries := handed.getD ((← environ).toList.map (·.data.toList))
@@ -1811,16 +1820,17 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
   let retry := claimRetry name (← Paths.socketPath id) (← Paths.daemonLockPath id) deadline reported
   Paths.withSessionLockHeld id retry fun locks => do
       ignoreSighup
+      let tell (r : Start.Report) : IO Unit := (start.getD asks).tell r
+      let didNot (resumes : Bool) (why : String) : String :=
+        s!"session '{name}' did not {if resumes then "resume" else "start"}: {why}"
       unless (← Names.resolve name) == some id do
         -- holding the ID, the name must still lead to it: a rename onto the name since the
         -- command resolved it gave the name to another session, which this one never takes
         let why := s!"the name '{name}' now leads to another session"
-        match start with
-        | some req =>
-          req.tell (.failed Linger.Os.Answer.notDone.code.toUInt8 why.toUTF8.toList)
-          return
-        | none =>
+        tell (.failed Linger.Os.Answer.notDone.code.toUInt8 (didNot resume why).toUTF8.toList)
+        if start.isNone then
           throw (IO.userError why)
+        return
       let sockPath ← Paths.socketPath id
       let r ← unixConnect sockPath
       let live := r ≥ 0
@@ -1834,9 +1844,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
             req.tell .running
             return
           | .missing =>
-            req.tell
-                (.failed Linger.Os.Answer.notFound.code.toUInt8
-                  s!"no session '{name}'".toUTF8.toList)
+            req.tell (.missing s!"no session '{name}'".toUTF8.toList)
             return
           | .resume =>
             pure ()
@@ -1848,26 +1856,29 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         throw (IO.userError s!"session '{name}' already running")
       -- a start loads no checkpoint; anything else resumes the saved session or, when a new one
       -- may start, starts one when none is saved, and starts nothing over a checkpoint that does
-      -- not decode, which stays as it is
+      -- not decode, which stays as it is; a refusal's `why` is the line its command says: no
+      -- session's, which names the name, or the refusal of a checkpoint that does not decode
       let recovered ←
         if start.isSome && !resume then
           pure (.ok none)
         else
           recover !resume
       if let .error (status, why) := recovered then
-        match start with
-        | some req =>
-          req.tell (.failed status why.toUTF8.toList)
-        | none =>
-          report s!"linger: session '{name}' did not start: {why}"
+        tell
+            (if status == Linger.Os.Answer.notFound.code.toUInt8 then .missing why.toUTF8.toList
+            else .failed status why.toUTF8.toList)
+        if start.isNone then
+          report s!"linger: {why}"
         return
       let saved := recovered.toOption.join
-      -- a session that does not start for a variable it reads says why as one whose checkpoint
-      -- does not decode does
-      let refuse (why : String) : IO Unit :=
-        match start with
-        | some req => req.tell (.failed Linger.Os.Answer.notDone.code.toUInt8 why.toUTF8.toList)
-        | none => report s!"linger: session '{name}' did not start: {why}"
+      let resumes := saved.isSome
+      -- a session that does not start for a variable it reads says why as its command says it
+      -- before it begins a daemon, answering `notDone`, and an attach's daemon says `logged` in its
+      -- log, a line that names the session
+      let refuse (why logged : String) : IO Unit := do
+        tell (.failed Linger.Os.Answer.notDone.code.toUInt8 why.toUTF8.toList)
+        if start.isNone then
+          report s!"linger: {logged}"
       -- A new session runs in `cwd` or not at all. A resume runs in its saved directory, or in
       -- $HOME when that is gone (`Env.resumeIn`), and then says so in the log and, through
       -- `Start.metadata`, in the info field saved_dir.
@@ -1878,7 +1889,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         let home : Except String (Option String) := if present then .ok none else pathVar "HOME"
         match home with
         | .error why =>
-          refuse why
+          refuse why (didNot resumes why)
           return
         | .ok home =>
           match Linger.Os.Env.resumeIn name home dir present with
@@ -1887,14 +1898,15 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
             if run != dir then
               report s!"linger: session '{name}' resumes in {run}: its directory {dir} is gone"
           | .error why =>
-            throw (IO.userError why)
+            refuse why why
+            return
       let restore := saved.map (fun (vt, _, fields) => (vt, fields))
       -- SHELL only where the session would run it, given no program
       let mut shell : Option String := none
       if argv.isEmpty then
         match pathVar "SHELL" with
         | .error why =>
-          refuse why
+          refuse why (didNot resumes why)
           return
         | .ok value =>
           shell := value
@@ -1904,12 +1916,12 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         IO.FS.removeFile sockPath
       catch _ =>
         pure ()
-      -- The commit point, before the session is visible: the daemon takes the request's ticket,
-      -- and when the command that asked took it first, having stopped waiting, this daemon starts
-      -- nothing and tells nothing, as that command answered.
-      if let some req := start then
-        unless Linger.Session.process.runs (← req.take) do
-          return
+      -- The commit point, before the session is visible: the daemon takes the ticket of the
+      -- request that began it, `start`'s, `resume`'s or an attach's, and when the command that
+      -- asked took it first, having stopped waiting, this daemon starts nothing and tells
+      -- nothing, as that command answered.
+      unless Linger.Session.process.runs (← (start.getD asks).take) do
+        return
       let (prog, args) := Linger.Session.process.programOf (Linger.Os.Env.shellOf shell) argv
       -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
       -- the syscall boundary; resizing the restored VT would reset its margins.
@@ -1976,11 +1988,9 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
             match firstSave with
             | .error err => s!"its first checkpoint could not be saved: {err}"
             | .ok () => "no save holds it"
-          match start with
-          | some req =>
-            req.tell (.failed Linger.Os.Answer.failed.code.toUInt8 why.toUTF8.toList)
-          | none =>
-            report s!"linger: session '{name}' did not start: {why}"
+          tell (.failed Linger.Os.Answer.failed.code.toUInt8 (didNot resumes why).toUTF8.toList)
+          if start.isNone then
+            report s!"linger: {didNot resumes why}"
           return
         let listenFd ← unixListen sockPath
         let daemonLock ← Paths.takeDaemonLock id
@@ -2011,18 +2021,16 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
                     List.toByteArray))
           if let .error reported := spawned then
             let failure := failureOf reported
-            let why := failureText failure prog cwd
-            match start with
-            | some req =>
-              req.tell (.failed (Linger.Session.process.failureStatus failure) why.toUTF8.toList)
-            | none =>
-              -- the daemon's `main` writes it to the log after `linger: `, as it does every error
-              throw (IO.userError s!"session '{name}' did not start: {why}")
+            let why := didNot resumes (failureText failure prog cwd)
+            tell (.failed (Linger.Session.process.failureStatus failure) why.toUTF8.toList)
+            if start.isNone then
+              -- `serveDaemon` writes it to the log after `linger: `, as `main` writes every error,
+              -- before it reports
+              throw (IO.userError why)
             return
           let .ok (pid, ptyFd) := spawned | return
           started.set true
-          if let some req := start then
-            req.tell .started
+          tell .started
           let st := M.boot vt0 fields (metadata (toString pid))
           -- The cleanup reads the runtime as each round left it, the program's ending included,
           -- whatever fails after that round.

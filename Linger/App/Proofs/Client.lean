@@ -82,11 +82,13 @@ theorem client_sendSays : client.sendSays = Send.says := rfl
 @[simp]
 theorem client_summaryMs : client.summaryMs = Patience.summaryMs := rfl
 
-/-- linger's `start` waits for its daemon's report `Patience.startWaitMs`. -/
+/-- linger's `start` and `resume` wait for their daemon's report at most `Patience.startWaitMs`
+before they take the request's ticket. -/
 @[simp]
 theorem client_startWaitMs : client.startWaitMs = Patience.startWaitMs := rfl
 
-/-- linger's commands wait for a spawned daemon's socket at most `Patience.socketWaitCapMs`. -/
+/-- linger's attach waits for the socket or the report of a daemon it spawned at most
+`Patience.socketWaitCapMs` before it takes the request's ticket. -/
 @[simp]
 theorem client_socketWaitCapMs : client.socketWaitCapMs = Patience.socketWaitCapMs := rfl
 

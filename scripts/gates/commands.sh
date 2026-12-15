@@ -119,21 +119,26 @@ done
 # (`cli_one_meaning`), and a status read back, of a daemon's report of a program that did not
 # start or of a listing that failed, gives the answer `signals_standard` states: each fold of
 # `cmdListNamed` takes the worse through the command line's bundle (`Linger.App.cli.worse`), each
-# read of `startStatus` and `resumeStatus` reads through it (`Linger.App.cli.ofCode`), the selector
-# reads a failed listing's status with the reader `main` hands it, the bundle's, as roles.sh holds
-# `main`, and the program names the spec's `Api.Found.worse` and `Os.Answer.ofCode` only in the
-# bundle.
+# read of a daemon's report, by `startStatus`, which an attach's `connectUpsert` reads its own
+# through, and `resumeStatus`, reads through it (`failedFound`, `Linger.App.cli.ofCode`) and says
+# the line the daemon reported (`toldLine`), the selector reads a failed listing's status with the
+# reader `main` hands it, the bundle's, as roles.sh holds `main`, and the program names the spec's
+# `Api.Found.worse` and `Os.Answer.ofCode` only in the bundle.
 for tie in \
   'found := Linger[.]App[.]cli[.]worse found remote[.]found else match rows[.]find[?] [(]·[.]lookup "name" == some target[.]name[)] with' \
   '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]recorded [(]some ending[)][)] =>' \
   '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]held why[)] =>' \
   'found := Linger[.]App[.]cli[.]worse found [.]refused return [{] found, shown := [.]rows porcelain shown [}]' \
-  'did not start: [{]Client[.]replyText "no reason" why[}]" return if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notDone then [.]refused else [.]unstarted status' \
-  '[|] [.]notStarted, [.]told [(]some [(][.]failed status why[)][)] => if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notFound then noSession env s[.]name else do' \
-  'did not resume: [{]Client[.]replyText "no reason" why[}]" return if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notDone then [.]refused else [.]unstarted status'; do
+  'private def toldLine [(]env : Env[)] [(]line : List UInt8[)] [(]fallback : String[)] [(]found : Found[)] : IO Found := do say env [(]Client[.]replyText fallback line[)] return found' \
+  'private def failedFound [(]status : UInt8[)] : Found := if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notDone then [.]refused else [.]unstarted status' \
+  '[|] [.]notStarted, [.]told [(]some [(][.]failed status line[)][)] => toldLine env line s!"session .[{]s[.]name[}]. did not start: no reason" [(]failedFound status[)]' \
+  '[|] [.]notStarted, [.]told [(]some [(][.]missing line[)][)] => toldLine env line s!"no session .[{]s[.]name[}]." [.]missing [|] [.]notStarted, [.]told [(]some [(][.]failed status line[)][)] => toldLine env line s!"session .[{]s[.]name[}]. did not resume: no reason" [(]failedFound status[)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command's findings or a status read back bypass Linger.App.cli's worse and ofCode, which cli_one_meaning and signals_standard state: $tie"
 done
+[ "$(code_count 'failedFound status' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count 'ofCode status' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  || fail "a status a daemon reported is read other than through failedFound, the command line's ofCode"
 for tie in \
   'def run [(]executable : String[)] [(]nameOf : Lookup[)] [(]ofCode : UInt32 → Linger[.]Os[.]Answer[)] [(]list : Bool → Array String[)] [(]attach : String → Bool → Array String[)] [(]readOnly : Bool := false[)] : IO Linger[.]Os[.]Answer :=' \
   'if !stderr[.]isEmpty then IO[.]eprint stderr return ofCode status'; do

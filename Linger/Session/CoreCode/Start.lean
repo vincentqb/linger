@@ -49,7 +49,7 @@ starts only a saved session, never a new one, and a live session comes first. -/
 def resumePlan (live saved : Bool) : Resumption :=
   if live then .running else if saved then .resume else .missing
 
-/-- What a daemon started for `start` tells the command that started it. -/
+/-- What a daemon a command began, for `start`, `resume` or `attach`, tells that command. -/
 inductive Report where
   /-- The program runs in the new session. -/
   | started
@@ -57,9 +57,12 @@ inductive Report where
   | running
   /-- A saved session holds the name, so nothing started. -/
   | saved
-  /-- The program could not start: `status` is what a shell or `env` reports for that, and
-  `why` says why. -/
+  /-- Nothing started: `status` is what the command answers, a refusal, linger's own failure or
+  what a shell or `env` reports for a program that could not start, and `why` is the whole line
+  the command says. -/
   | failed (status : UInt8) (why : List UInt8)
+  /-- No session holds the name, so nothing started: `why` is the whole line the command says. -/
+  | missing (why : List UInt8)
   deriving Repr, DecidableEq
 
 /-- The report's bytes; `decode` reads them back (`decode_encode`). -/
@@ -68,6 +71,7 @@ def Report.encode : Report → List UInt8
   | .running => [1]
   | .saved => [2]
   | .failed status why => 3 :: status :: why
+  | .missing why => 4 :: why
 
 /-- The report these bytes hold, or `none` for bytes no report has. -/
 def Report.decode : List UInt8 → Option Report
@@ -75,6 +79,7 @@ def Report.decode : List UInt8 → Option Report
   | [1] => some .running
   | [2] => some .saved
   | 3 :: status :: why => some (.failed status why)
+  | 4 :: why => some (.missing why)
   | _ => none
 
 /-- The program a daemon starts, and its arguments: a command's first word and the rest of its

@@ -507,14 +507,15 @@ on a wait shorter than the hang bound rejects it. -/
 def Client.summarizesBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with summaryMs := 250 }
 
-/-- A wrong client: `K`, but `start` waits a second for its daemon's report. The headline that no
-verdict rests on a wait shorter than the hang bound rejects it. -/
+/-- A wrong client: `K`, but `start` and `resume` wait a second for their daemon's report. The
+headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
 @[expose]
 def Client.startsBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with startWaitMs := 1000 }
 
-/-- A wrong client: `K`, but a command waits at most a second for the socket of a daemon it
-spawned. The headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
+/-- A wrong client: `K`, but an attach waits at most a second for the socket or the report of a
+daemon it spawned. The headline that no verdict rests on a wait shorter than the hang bound rejects
+it. -/
 @[expose]
 def Client.listensBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with socketWaitCapMs := 1000 }
@@ -539,16 +540,16 @@ states rejects it. -/
 def Client.summarizesForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with summaryMs := 3600000 }
 
-/-- A wrong client: `K`, but `start` waits an hour for its daemon's report, so that a start whose
-daemon hung says so an hour later. The headline that each wait is the one linger states rejects
-it. -/
+/-- A wrong client: `K`, but `start` and `resume` wait an hour for their daemon's report, so that
+one whose daemon hung before it took the request says so an hour later. The headline that each wait
+is the one linger states rejects it. -/
 @[expose]
 def Client.startsForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with startWaitMs := 3600000 }
 
-/-- A wrong client: `K`, but a command waits up to an hour for the socket of a daemon it spawned,
-while that daemon lives, so that a command whose daemon hung before it listened says so an hour
-later. The headline that each wait is the one linger states rejects it. -/
+/-- A wrong client: `K`, but an attach waits up to an hour for the socket or the report of a daemon
+it spawned, so that one whose daemon hung before it took the request says so an hour later. The
+headline that each wait is the one linger states rejects it. -/
 @[expose]
 def Client.listensForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with socketWaitCapMs := 3600000 }

@@ -9,11 +9,13 @@ public section
 A command that waits for a daemon waits as long as this module states, never less than the hang
 bound, `Os.hangMs`, before it gives up on it, since a loaded host slows a daemon's answer and never
 changes it, and `patient` holds linger's client to each of these waits: `ls --summary` asks the
-daemons it counts all together and waits for them `summaryMs`; `start` waits for its daemon's
-report `startWaitMs`, and for the socket of a daemon it spawned at most `socketWaitCapMs`; and a
-command that hands its daemon over, before it speaks the session's wire to it, waits in silence for
-the daemon's answer `upgradeWaitMs`, as long as one that begins a daemon to take its session over
-waits for that daemon to serve it or give up. -/
+daemons it counts all together and waits for them `summaryMs`; `start` and `resume` wait for their
+daemon's report at most `startWaitMs`, and an attach for the socket or the report of a daemon it
+spawned at most `socketWaitCapMs`, and past either a command waits on only while a daemon that took
+its request lives, until that daemon reports or ends; and a command that hands its daemon over,
+before it speaks the session's wire to it, waits in silence for the daemon's answer
+`upgradeWaitMs`, as long as one that begins a daemon to take its session over waits for that daemon
+to serve it or give up. -/
 
 namespace Linger.App.Patience
 
@@ -23,13 +25,15 @@ show for a daemon that did not answer. -/
 @[expose]
 def summaryMs : Nat := Os.hangMs
 
-/-- How long `start` waits for its daemon's report: thirty seconds, since the daemon reports once
-its program has started, which a loaded host slows. -/
+/-- The longest `start` and `resume` wait for their daemon's report: thirty seconds, since the
+daemon reports once its program has started, which a loaded host slows. Past it, the command waits
+on only while a daemon that took its request lives, until that daemon reports or ends. -/
 @[expose]
 def startWaitMs : Nat := 30000
 
-/-- The longest a command waits for the socket of a daemon it spawned, while that daemon lives:
-thirty seconds. -/
+/-- The longest an attach waits for the socket or the report of a daemon it spawned: thirty
+seconds. Past it, the attach waits on only while a daemon that took its request lives, until that
+daemon reports, answers on the socket or ends. -/
 @[expose]
 def socketWaitCapMs : Nat := 30000
 

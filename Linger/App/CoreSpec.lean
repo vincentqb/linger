@@ -1319,25 +1319,25 @@ command for a daemon's reply, a daemon for a connection it closes to take what i
 ending for the session's processes after each of its signals, the names directory (`N`), which
 tells how long a rename waits for the names lock another rename holds and what a process does about
 a session's lock it tried, from who holds it, linger's client (`K`), which tells how long
-`ls --summary` waits for the daemons it asks, `start` for its daemon's report and for the socket of
-a daemon it spawned, a command that hands its daemon over for the daemon's answer, and a command
-for a name another process holds, as an offline reader holds it while it reads, linger's import
-(`I`), which tells how long `ls --resurrect` waits for each live daemon and how long each command
-an import runs may take, and listings (`L`), which tell what an attached client's sample counts:
-each of those waits but a daemon's for a connection it closes, an ending's and a command's for a
-name another process holds is the one linger states, `Session.claimWaitMs`, `Session.probeMs`,
-`Session.handedWaitMs`, `Session.replyMs`, `Session.Names.lockWaitMs`, `Patience.summaryMs`,
-`Patience.startWaitMs`, `Patience.socketWaitCapMs`, `Patience.upgradeWaitMs`,
-`Import.Resurrect.exportMs` and `Import.Resurrect.commandMs`, so that linger takes a silent peer as
-hung when it says it does, and each of those waits is at least the hang bound, `Os.hangMs`, past
-which a silent peer is taken as hung, since a loaded host slows an answer and never changes it; a
-process that finds a session's lock held tries it again only while a process that lets it go holds
-it, as an offline reader does once it has read, until the deadline of the read that waits, and
-gives up at once on a lock a daemon holds, in whichever runtime directory, since a daemon holds its
-name for its life and no wait would end (`Claim.moveOf`); and a sample, whose window is shorter, is
-a provisional view: a live row whose daemon gave no answer within it, whose status is unknown,
-counts what the sample before counted for its name, so that a late daemon changes no count and is
-told no second time. -/
+`ls --summary` waits for the daemons it asks, `start` and `resume` for their daemon's report, an
+attach for the socket or the report of a daemon it spawned, a command that hands its daemon over for
+the daemon's answer, and a command for a name another process holds, as an offline reader holds it
+while it reads, linger's import (`I`), which tells how long `ls --resurrect` waits for each live
+daemon and how long each command an import runs may take, and listings (`L`), which tell what an
+attached client's sample counts: each of those waits but a daemon's for a connection it closes, an
+ending's and a command's for a name another process holds is the one linger states,
+`Session.claimWaitMs`, `Session.probeMs`, `Session.handedWaitMs`, `Session.replyMs`,
+`Session.Names.lockWaitMs`, `Patience.summaryMs`, `Patience.startWaitMs`,
+`Patience.socketWaitCapMs`, `Patience.upgradeWaitMs`, `Import.Resurrect.exportMs` and
+`Import.Resurrect.commandMs`, so that linger takes a silent peer as hung when it says it does, and
+each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as
+hung, since a loaded host slows an answer and never changes it; a process that finds a session's
+lock held tries it again only while a process that lets it go holds it, as an offline reader does
+once it has read, until the deadline of the read that waits, and gives up at once on a lock a daemon
+holds, in whichever runtime directory, since a daemon holds its name for its life and no wait would
+end (`Claim.moveOf`); and a sample, whose window is shorter, is a provisional view: a live row whose
+daemon gave no answer within it, whose status is unknown, counts what the sample before counted for
+its name, so that a late daemon changes no count and is told no second time. -/
 @[expose, reducible]
 def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : Client.Policy V)
     (I : Import.Importer V) (L : Display.Listings) : Prop :=

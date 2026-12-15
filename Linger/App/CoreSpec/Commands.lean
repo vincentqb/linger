@@ -1319,11 +1319,14 @@ structure Client.Policy (V : Type) where
   /-- How long, in milliseconds, `ls --summary` waits for the daemons it asks, all of them
   together, before it counts what they answered (`Patience.summaryMs`). -/
   summaryMs : Nat
-  /-- How long, in milliseconds, `start` waits for its daemon's report before it says the daemon
-  did not report (`Patience.startWaitMs`). -/
+  /-- The longest, in milliseconds, `start` and `resume` wait for their daemon's report before they
+  say the daemon did not answer, which then starts nothing; past it, they wait on only while a
+  daemon that took their request lives, until it reports or ends (`Patience.startWaitMs`). -/
   startWaitMs : Nat
-  /-- The longest, in milliseconds, a command waits for the socket of a daemon it spawned while
-  that daemon lives (`Patience.socketWaitCapMs`). -/
+  /-- The longest, in milliseconds, an attach waits for the socket or the report of a daemon it
+  spawned before it says the daemon did not answer, which then starts nothing; past it, it waits on
+  only while a daemon that took its request lives, until that daemon reports, answers on the socket
+  or ends (`Patience.socketWaitCapMs`). -/
   socketWaitCapMs : Nat
   /-- How long, in milliseconds, a command that hands its daemon over waits in silence for the
   daemon's answer, which comes once the daemon's image is replaced, and one that begins a daemon to

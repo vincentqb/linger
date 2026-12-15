@@ -162,6 +162,8 @@ def admissionPressure (e : Env) : IO Unit := do
   let marker := s!"{pressure.dir}/alive"
   -- how many descriptors the daemon may hold
   let limit := 24
+  -- the request's ticket, which the daemon takes before its session starts, as an attach makes it
+  IO.FS.writeFile s!"{pressure.dir}/pressure.report.ticket" ""
   let server ←
     launch <|
         IO.Process.spawn
@@ -169,8 +171,8 @@ def admissionPressure (e : Env) : IO Unit := do
             args :=
               #["-c",
                 s!"ulimit -n {limit} || exit; pressure_log=$1; shift; exec \"$@\" 2>\"$pressure_log\"",
-                "sh", logPath, e.bin, "__daemon", "pressure", "pressure", pressure.dir, "cli",
-                "/bin/sh"],
+                "sh", logPath, e.bin, "__daemon", s!"{pressure.dir}/pressure.report", "pressure",
+                "pressure", pressure.dir, "cli", "/bin/sh"],
             env := pressure.procEnv, stdin := .null, stdout := .null, stderr := .null }
   let owned ← IO.mkRef (#[] : Array UInt32)
   let child ← IO.mkRef (none : Option UInt32)

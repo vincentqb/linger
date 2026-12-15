@@ -58,6 +58,7 @@ theorem resumePlan_missing_iff (live saved : Bool) :
 theorem decode_encode (r : Report) : Report.decode r.encode = some r := by
   cases r with
   | failed status why => rfl
+  | missing why => rfl
   | _ => rfl
 
 /-- A session runs exactly the program and words it was given, and without a command its shell,

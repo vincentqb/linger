@@ -151,12 +151,13 @@ flat_has "$daemon_code" 'for _ in List[.]range Linger[.]Session[.]Notify[.]perRo
 # empty SHELL makes sh (shellOf_absent): the SHELL of the command that began the daemon, which
 # that command handed it, as `serve`'s `handed`, and never the daemon's own, read only then and as
 # the process reads a variable that names a path (`Start.varOf`), so that one whose bytes are not
-# UTF-8 starts nothing, which the daemon says as it says why any start that fails before its
-# session is visible fails (`refuse`). Linger.Session.Suites.Agent creates sessions with both,
-# and begins daemons handed a SHELL and a HOME that are not UTF-8.
+# UTF-8 starts nothing, which the daemon tells its command on the line that command says before it
+# begins a daemon, and an attach's daemon says in its log on a line that names the session
+# (`refuse`). Linger.Session.Suites.Agent creates sessions with both, and begins daemons handed a
+# SHELL and a HOME that are not UTF-8.
 for tie in \
-  'let refuse [(]why : String[)] : IO Unit := match start with [|] some req => req[.]tell [(][.]failed Linger[.]Os[.]Answer[.]notDone[.]code[.]toUInt8 why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]"' \
-  'let mut shell : Option String := none if argv[.]isEmpty then match pathVar "SHELL" with [|] [.]error why => refuse why return [|] [.]ok value => shell := value' \
+  'let refuse [(]why logged : String[)] : IO Unit := do tell [(][.]failed Linger[.]Os[.]Answer[.]notDone[.]code[.]toUInt8 why[.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]logged[}]"' \
+  'let mut shell : Option String := none if argv[.]isEmpty then match pathVar "SHELL" with [|] [.]error why => refuse why [(]didNot resumes why[)] return [|] [.]ok value => shell := value' \
   'let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf [(]Linger[.]Os[.]Env[.]shellOf shell[)] argv'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's program bypasses Session.process.programOf, Env.shellOf or Start.varOf: $tie"
@@ -180,7 +181,7 @@ done
 for tie in \
   'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(]resetOf Linger[.]Session[.]process[.]reset[)] [(]some [(][(]Linger[.]Session[.]process[.]programEnv id notifyPath entries[)][.]toArray[.]map List[.]toByteArray[)][)]' \
   'private def resetOf [(]reset : Linger[.]Session[.]Spawn[.]Reset[)] : SpawnReset := [{] dispositions := reset[.]dispositions, mask := reset[.]mask, descriptors := reset[.]descriptors [}]' \
-  'req[.]tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
+  'tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why [|] [.]tooBig why => [.]notRunnable why' \
   'if let [.]error reported := spawned then let failure := failureOf reported' \
   'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let metadata [(]pid : String[)] := Linger[.]Session[.]process[.]metadata name pid [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)]' \
@@ -267,11 +268,11 @@ flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[
 # Every wait sleeps through `Os.Shell.nap`, as `Os.Wait.next` decides (`wait_ends`, over the world
 # claim `Wait.Lasts`, which its check tests): at least 1 ms and at most its step, never past its
 # deadline, and `false` once that has passed, when the wait reports what it missed. The one wait
-# of linger's modules with no deadline that sleeps, `start` or `resume` waiting on a daemon that
-# took the request's ticket, sleeps through `Os.Shell.pause`, as the os package's does, a process
-# waiting to be continued once it stopped itself in its terminal's background (`stopSelf`). No
-# timer task stands in for a deadline. The program is every module but proofs, tests, suites and
-# checks, which run apart from it.
+# of linger's modules with no deadline that sleeps, `start`, `resume` or an attach waiting on a
+# daemon that took the request's ticket (`awaitReport`), sleeps through `Os.Shell.pause`, as the
+# os package's does, a process waiting to be continued once it stopped itself in its terminal's
+# background (`stopSelf`). No timer task stands in for a deadline. The program is every module but
+# proofs, tests, suites and checks, which run apart from it.
 sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.lean' 'packages/*.lean' \
   | grep -v -e '^Linger/[^/]*/Proofs/' -e '^Linger/[^/]*/Tests/' -e '^Linger/[^/]*/Suites/' \
       -e '^packages/[^/]*/[^/]*/Proofs/' -e '^packages/[^/]*/[^/]*/Tests/' -e '^packages/[^/]*/[^/]*/Suites/' \
@@ -284,7 +285,7 @@ code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[
   || fail "Os.Shell.nap sleeps other than as Os.Wait.next decides"
 [ "$(code_count '(^|[^A-Za-z0-9_.])pause [0-9]' 'Linger/*.lean')" -eq 1 ] \
   && code_grep '^[[:space:]]+pause 10$' Linger/App/WorldCode/Api.lean >/dev/null \
-  || fail "a wait with no deadline sleeps other than where start and resume wait on their daemon"
+  || fail "a wait with no deadline sleeps other than where a command waits on a daemon it began"
 # A resume runs in its saved directory, else in a nonempty HOME, else nowhere
 # (resumeDir_absent): the daemon reads the HOME of the command that began it, which that command
 # handed it, into Env.resumeIn, which decides by Env.resumeDir and says why a resume cannot run,
@@ -293,7 +294,7 @@ code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[
 # with HOME unset, empty and not UTF-8. A command refuses what Env.resumeIn refuses before it
 # begins a daemon (scripts/gates/client.sh), and an adoption of a saved tmux pane before it writes
 # the pane's checkpoint (scripts/gates/resurrect.sh), and nothing else decides it.
-flat_has "$daemon_code" 'let present ← System[.]FilePath[.]isDir dir let home : Except String [(]Option String[)] := if present then [.]ok none else pathVar "HOME" match home with [|] [.]error why => refuse why return [|] [.]ok home => match Linger[.]Os[.]Env[.]resumeIn name home dir present with [|] [.]ok run => cwd := run' \
+flat_has "$daemon_code" 'let present ← System[.]FilePath[.]isDir dir let home : Except String [(]Option String[)] := if present then [.]ok none else pathVar "HOME" match home with [|] [.]error why => refuse why [(]didNot resumes why[)] return [|] [.]ok home => match Linger[.]Os[.]Env[.]resumeIn name home dir present with [|] [.]ok run => cwd := run if run != dir then report s!"linger: session .[{]name[}]. resumes in [{]run[}]: its directory [{]dir[}] is gone" [|] [.]error why => refuse why why return' \
   && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Os/CoreCode/Env.lean)" 'def resumeIn [(]name : String[)] [(]home : Option String[)] [(]dir : String[)] [(]present : Bool[)] : Except String String := match resumeDir home dir present with [|] some run => [.]ok run [|] none =>' \
   && [ "$(code_count 'Env[.]resumeIn' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 3 ] \
   && [ "$(code_count 'Env[.]resumeDir' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 0 ] \

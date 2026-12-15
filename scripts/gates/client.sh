@@ -28,20 +28,30 @@ done
 # session's daemon only in its upsert, as the client decides of whether it began one at an earlier
 # look, which it then records, and the record is the attach's own, fresh for each command; so an
 # attach whose daemon hung up before it said what it is, as one whose program cannot start does,
-# answers from what that daemon left. `start` and `resume` begin theirs once each, through
-# `beginRequest`, and answer from its report; `beginDaemon` has no caller but that, the upsert's
-# `spawnDaemon` and a takeover's (`takeOver`), which begins a daemon that takes over the session an
-# older linger's daemon runs and starts none, as `Handover.plan` decides of that daemon's answer,
-# and `serve` reaches them only through `Api.perform`, once a request.
-# Linger.Session.Suites.Agent attaches to create a session whose program cannot start and reads
-# that its daemon's log says why once and the attach that its daemon did not come up.
-flat_has "$cli_code" 'let mut spawned : Option UInt32 := none if Linger[.]App[.]client[.]starts [(]← began[.]get[)] then refuseBeforeStart s cmd spawned := some [(]← spawnDaemon env s cwd cmd[)] began[.]set true' \
-  && flat_has "$cli_code" 'IO Found := do let mut heldSince : Option Nat := none let began ← IO[.]mkRef false repeat' \
+# answers from what that daemon left. `start` and `resume` begin theirs once each, and the upsert's
+# `spawnDaemon` its own, through `beginRequest`, which makes the request's ticket first;
+# `beginDaemon` has no caller but that and a takeover's (`takeOver`), which begins a daemon that
+# takes over the session an older linger's daemon runs and starts none, as `Handover.plan` decides
+# of that daemon's answer, and `serve` reaches them only through `Api.perform`, once a request.
+# The record holds the daemon's pid and where it reports (`serveDaemon`), and at each look the
+# attach waits for that daemon as `start` waits for its own (`awaitReport`), within
+# `socketWaitCapMs`, looking first for a daemon that answers on the name's socket: it says what the
+# daemon reported and finds of it what `start` finds of its own (`startStatus`), but of a name no
+# session holds, which it finds as `resume` does (`toldLine`), and of a daemon that ended without
+# saying, which left a checkpoint that does not decode as it is (`undecoded`).
+# Linger.Session.Suites.Agent attaches to create a session whose program cannot start, and one
+# whose first save fails, and reads that its daemon's log says why once and that the attach says
+# it as `start` does, with `start`'s answer, and Linger.Session.Suites.Resume one whose daemon does
+# not answer within the cap, which answers as `start` does then.
+flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]isSome then refuseBeforeStart s cmd let report ← Paths[.]startReportPath s[.]id s!"[{]← getpid[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}]" began[.]set [(]some [(]← spawnDaemon env s report cwd cmd, report[)][)]' \
+  && flat_has "$cli_code" 'IO Found := do let mut heldSince : Option Nat := none let began ← IO[.]mkRef [(]none : Option [(]UInt32 × String[)][)] repeat' \
+  && flat_has "$cli_code" 'let some [(]pid, report[)] ← began[.]get [|] throw [(]IO[.]userError s!"daemon for .[{]s[.]name[}]. did not come up [(]see [{]log[}][)]"[)]' \
+  && flat_has "$cli_code" 'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd [|] [.]told [(]some [(][.]missing line[)][)] => return [.]error [(]← toldLine env line s!"no session .[{]s[.]name[}]." [.]missing[)] [|] waited => if waited matches [.]took false [|] [.]silent then if let some answer← undecoded s[.]id then return [.]error [(]← refused env s answer[)] return [.]error [(]← startStatus env s log waited socketWaitCapMs[)]' \
   && flat_has "$cli_code" 'beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]]' \
   && [ "$(code_count 'spawnDaemon env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'connectUpsert env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
-  && [ "$(code_count 'beginRequest env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
-  && [ "$(code_count 'beginDaemon env' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
+  && [ "$(code_count 'beginRequest env' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
+  && [ "$(code_count 'beginDaemon env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   || fail "a command begins a daemon other than once at most: an attach as Linger.App.client.starts decides (starts_once), start and resume once each"
 # An attach whose daemon closes the connection before it sent anything was never let in, for the
 # attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`).

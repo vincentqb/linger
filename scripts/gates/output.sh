@@ -111,8 +111,9 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Cl
   && code_grep '[(]silenceMs := upgradeWaitMs[)]' Linger/App/WorldCode/Api.lean >/dev/null \
   || fail "only wait and a handover may choose a one-shot request's silence budget"
 # Each of those waits is one `patient` holds to the hang bound: the silence budget is the
-# process's `replyMs`, and `start`'s wait for its daemon's report, a command's for the socket of a
-# daemon it spawned and a handover's for its daemon's answer are linger's client's.
+# process's `replyMs`, and the wait of `start` and `resume` for their daemon's report, an attach's
+# for the socket or the report of a daemon it spawned and a handover's for its daemon's answer are
+# linger's client's.
 flat_has "$client_code" 'def replySilenceMs : Int32 := Int32[.]ofNat Linger[.]Session[.]process[.]replyMs' \
   || fail "the reply silence budget is not the process's replyMs, which patient states"
 for tie in \

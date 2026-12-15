@@ -179,7 +179,9 @@ transports reach no terminal: the one `serve` may have is its client's, and `ser
 pane's. `main` routes interactive selection and tmux interchange elsewhere; `__daemon` and its kin
 run a session's daemon in this process, in the namespace a leading `__dirs` names, with the
 environment of the command that began it, `handed`, each entry byte for byte, which that command
-handed it as a leading `__handed` says (`Daemon.handedEnvironment`), and its own otherwise. -/
+handed it as a leading `__handed` says (`Daemon.handedEnvironment`), and its own otherwise, and
+answer what that daemon answers, `notDone` for a failure it threw, which it wrote to its log
+before it reported (`Api.serveDaemon`). -/
 def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Linger.App.Api.Found)
     (peer : Linger.App.Api.Env → String → Bool → IO Linger.App.Api.Found) (args : List String)
     (handed : Option (List (List UInt8)) := none) : IO Answer := do
@@ -188,15 +190,12 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     main source server peer rest (some (← Linger.Session.Shell.Daemon.handedEnvironment))
   | "__dirs" :: sockets :: state :: rest =>
     Paths.withDirs { sockets, state } (main source server peer rest handed)
-  | "__daemon" :: id :: name :: cwd :: client :: cmd =>
-    Linger.App.Api.serveDaemon id name cwd client cmd handed
-    return .done
+  | "__daemon" :: report :: id :: name :: cwd :: client :: cmd =>
+    Linger.App.Api.serveDaemon report id name cwd client cmd handed
   | "__start" :: report :: id :: name :: cwd :: client :: argv =>
     Linger.App.Api.serveStart report id name cwd client argv handed
-    return .done
   | ["__resume", report, id, name, cwd, client] =>
     Linger.App.Api.serveResume report id name cwd client handed
-    return .done
   | ["__upgraded", id, path, pid] =>
     -- an older image names the session's ID too: a name, which was every session's ID
     match pid.toNat? with

@@ -28,13 +28,13 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 # (`wait_ends`); the one sleep with no deadline is `pause`, named below. The checks of the world
 # claims, and the hang guard they wait under (`Os.WorldCode.Checks.Guard`), are no part of the
 # program: they run apart from it, and its modules never import them.
-#   App/WorldCode/Api: a started daemon's report, every 10 ms for at most startWaitMs (30 s), then, once
-#     the daemon took the request's ticket, every 10 ms while it lives (`pause`); what a daemon
-#     that takes an older one's session over tells, every 10 ms for at most upgradeWaitMs (60 s)
-#     while it lives (`awaitMarks`), and its end once it is killed past that, as `Pidfd.endsBy`
-#     waits, for at most the hang bound (`Os.hangMs`, 10 s); a spawned
-#     daemon's socket, every 30 ms while that daemon lives, up to socketWaitCapMs (30 s), and
-#     once more after; remote listings, every 5 ms for at most
+#   App/WorldCode/Api: a started daemon's report, and for an attach the name's socket too, every
+#     10 ms for at most startWaitMs (30 s), socketWaitCapMs (30 s) for an attach's, then, once
+#     the daemon took the request's ticket, every 10 ms while it lives (`pause`), and once more
+#     once it ended; what a daemon that takes an older one's session over tells, every 10 ms for
+#     at most upgradeWaitMs (60 s) while it lives (`awaitMarks`), and its end once it is killed
+#     past that, as `Pidfd.endsBy` waits, for at most the hang bound (`Os.hangMs`, 10 s); remote
+#     listings, every 5 ms for at most
 #     remoteQueryTimeoutMs (3 s); an attach, and `serve-table`'s, looks at a name whose daemon
 #     hung up before it said what it is, or that another process holds with no daemon
 #     answering, every 20 ms for at most heldNameMs (30 s) from the first such look, and
@@ -118,7 +118,6 @@ timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
 expected_timers='Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: pause 10
-Linger/App/WorldCode/Api.lean: unless ← nap (start + socketWaitCapMs) 30 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
