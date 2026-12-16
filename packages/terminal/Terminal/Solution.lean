@@ -34,6 +34,7 @@ import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Decode
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
+import all Terminal.Proofs.Hidden
 
 /-! The VT toolkit's headline theorems, proved of the toolkit: `lake comparator` checks that
 these are exactly the statements of `Challenge.lean`. -/
@@ -3645,6 +3646,186 @@ theorem vt_repeats_rejects_last_count :
           ((Mediation.csi_verdict_rep ok).2 ⟨rfl, rfl⟩)).2
   exact absurd this (by decide +kernel)
 
+theorem vt_rewrites (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (t : Stream.Token) (bytes : List UInt8) (ok : t.Ok)
+    (rewrites : t.verdict = .rewrites bytes) :
+    (v.feed bytes).feed [0x7F] = (v.feed t.bytes).feed [0x7F] :=
+  Vt.Hidden.rewrites_feed hv between t bytes ok rewrites
+
+theorem vt_rewrites_rejects_uk_graphics :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed) v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed) v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- `ESC ( A`, the United Kingdom set, which linger rewrites as `ESC ( B`, ASCII, read as
+  -- `ESC ( 0`, DEC's line drawing: a `q` then prints as a line instead of as itself
+  have ok : (Stream.Token.escSeq [0x28] 0x41).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => (w.feed [0x71]).getRow 0)
+      (h _ (.init 2 1) (by decide +kernel) (.escSeq [0x28] 0x41) [0x1B, 0x28, 0x42] ok rfl)
+  exact absurd this (by decide +kernel)
+
+theorem vt_rewrites_rejects_sub_ignored :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) ((Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) v t.bytes) [0x7F] := by
+  intro h
+  -- SUB, which linger rewrites as CAN then `␦`, read as nothing: the terminal then shows no `␦`
+  have ok : (Stream.Token.control 0x1A).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.init 2 1) (by decide +kernel) (.control 0x1A) ([0x18] ++ String.utf8EncodeChar '␦') ok
+        rfl)
+  exact absurd this (by decide +kernel)
+
+theorem vt_rewrites_rejects_padding_dropped :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) [] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                    Vt.Vt.feed)
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                      Vt.Vt.feed)
+                    v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                    Vt.Vt.feed)
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                      Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- CUF 1 written with 126 leading zeros, longer than linger passes as written, which it rewrites
+  -- as `CSI 1 C`, read as nothing: an `A` then lands in the first column instead of the second.
+  -- The rewriting spells its count with `Vt.Ref.dec`, which recurses on a measure, so the kernel
+  -- computes the verdict.
+  have ok : (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).Ok := by
+    unfold Stream.Token.Ok; decide +kernel
+  have hv :
+    (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict =
+      .rewrites [0x1B, 0x5B, 0x31, 0x43] := by
+    have key :
+      (match (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict with
+        | .rewrites b => b == [0x1B, 0x5B, 0x31, 0x43]
+        | _ => false) =
+        true := by
+      decide +kernel
+    revert key
+    generalize (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict = x
+    cases x <;> simp
+  have :=
+    congrArg (fun w : Vt.Vt => (w.feed [0x41]).getRow 0)
+      (h _ (.init 2 1) (by decide +kernel) (.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43)
+        [0x1B, 0x5B, 0x31, 0x43] ok hv)
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
+    (hidden : t.verdict = .withheld ∨ t.verdict = .owned) :
+    (v.feed t.bytes).feed [0x7F] = v.feed [0x7F] := Vt.Hidden.ignores_feed hv between t ok hidden
+
+theorem vt_ignores_rejects_erase_past :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨ t.verdict = .owned →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
+                  [0x7F] := by
+  intro h
+  -- ED 4, past ED's last kind, which the terminal ignores, read as ED 2: from a terminal that
+  -- holds `A`, which ED 2 erases
+  have ok : (Stream.Token.seq [0x34] [] 0x4A).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.seq [0x34] [] 0x4A) ok (.inl rfl))
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores_rejects_seventeen_parameters :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+              [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨ t.verdict = .owned →
+              (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+                    [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+                      [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+                    [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+                  v [0x7F] := by
+  intro h
+  -- DECSTR with seventeen parameters, one more than the terminal keeps, so that it ignores the
+  -- sequence, read as DECSTR: from a terminal whose pen is bold, which DECSTR resets
+  have ok : (Stream.Token.seq (List.replicate 16 0x3B) [0x21] 0x70).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getPen)
+      (h _ (.feed (.init 2 1) [0x1B, 0x5B, 0x31, 0x6D]) (by decide +kernel)
+        (.seq (List.replicate 16 0x3B) [0x21] 0x70) ok (.inl rfl))
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores_rejects_decid_reset :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨ t.verdict = .owned →
+              (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v t.bytes) [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v [0x7F] := by
+  intro h
+  -- DECID, which linger answers, read as RIS: from a terminal that holds `A`, which RIS erases
+  have ok : (Stream.Token.esc 0x5A).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.esc 0x5A) ok (.inr rfl))
+  exact absurd this (by decide +kernel)
+
 theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
     Mediation.feed v s (a ++ b) =
       (Mediation.feed v s a).append
@@ -4057,6 +4238,14 @@ theorem vt_reads_applies :
 
 theorem vt_repeats_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem vt_rewrites_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩
+
+theorem vt_ignores_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩
 
 theorem del_forgets_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩
