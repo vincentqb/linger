@@ -167,19 +167,60 @@ done
 # `Env.ownerLacks` says what its owner may not do in it: three lines.
 [ "$(code_count '(^|[^[:alnum:]_])0o[0-7]' Linger/Os/CoreSpec.lean)" -eq 3 ] \
   || fail "Linger/Os/CoreSpec.lean spells a mode other than the bits Env.dirPolicy and Env.ownerLacks judge a named directory by (user_alone)"
-[ "$(code_count '(^|[^[:alnum:]_])(unixListen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+[ "$(code_count '(^|[^[:alnum:]_])(listenThen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
   || fail "the program binds a socket other than the two of a session's daemon, which Session.listens lists (user_alone)"
 [ "$(code_count '(^|[^[:alnum:]_])bindNotify([^[:alnum:]_]|$)' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
   || fail "a session's daemon binds its notifications' socket other than at the path Paths.notifyPath gives (user_alone)"
 for tie in \
   'let sockPath ← Paths[.]socketPath id let r ← unixConnect sockPath' \
-  'let listenFd ← unixListen sockPath let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine name[)] let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
-  'let listenFd := UInt32[.]ofNat w[.]listenFd let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
+  'let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do' \
+  'let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine name[)] let notifyPath ← Paths[.]notifyPath id return [(]daemonLock, notifyPath, ← bindNotify notifyPath[)] try setNonblock listenFd' \
+  'let listenFd := UInt32[.]ofNat w[.]listenFd let [(]notifyPath, notifyFd, latest[)] ← holdThen listenFd do let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
   'try return some [(]← dgramBind path[)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's daemon listens on a socket other than the two Session.listens lists (user_alone): $tie"
 done
+# A listener is held only through the os package's bracket, `Os.Shell.holdThen`, which closes it
+# when what runs between taking it and serving it throws: left open, a daemon's listener would take
+# the connection by which the command that began the daemon asks whether a live daemon holds the
+# name, so that `start` would say the session runs and answer 1 where it did not start. Only
+# `Os.Shell.listenThen` listens, holding what it made through `holdThen`, and a listener a daemon
+# was handed (`w.listenFd`) or took over (`taken.listenFd`) goes into `holdThen` before anything
+# else is done with it; the `try` that follows each setup closes it once the daemon serves. The
+# shim's smoke tests check that a throwing setup leaves no listener.
+os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
+for tie in \
+  'def holdThen [{]α : Type[}] [(]fd : UInt32[)] [(]setup : IO α[)] : IO α := do try setup catch err => close fd throw err' \
+  'def listenThen [{]α : Type[}] [(]path : String[)] [(]setup : IO α[)] : IO [(]UInt32 × α[)] := do let fd ← unixListen path return [(]fd, ← holdThen fd setup[)]'; do
+  flat_has "$os_shell_code" "$tie" \
+    || fail "Os.Shell.holdThen no longer closes the listener it holds when its setup throws, or listenThen holds its listener other than through it: $tie"
+done
+listen_got="$(code_grep '(^|[^[:alnum:]_])unixListen([^[:alnum:]_]|$)' 'Linger/*.lean' 'packages/*.lean' \
+    ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
+    ':!packages/*/WorldCode/Checks.lean' | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"
+listen_want="$(printf '%s\n' \
+  'packages/os/Os/WorldCode.lean: def unixListen (path : String) : IO UInt32 := do' \
+  'packages/os/Os/WorldCode.lean: checkCString "unixListen path" path' \
+  'packages/os/Os/WorldCode.lean: Boundary.unixListen path' \
+  'packages/os/Os/WorldCode.lean: let fd ← unixListen path' \
+  'packages/os/Os/WorldSpec.lean: private opaque unixListen (path : @& String) : IO UInt32')"
+[ "$listen_got" = "$listen_want" ] || {
+  printf '  lines that name unixListen:\n%s\n' "$(printf '%s\n' "$listen_got" | sed 's/^/    /')" >&2
+  fail "the program listens other than through Os.Shell.listenThen, which closes the listener when what runs before the daemon serves it throws"; }
+for tie in \
+  'let latest ← IO[.]mkRef [(]← pump rt [(]cut [+][+] answered[)][)] return [(]notifyPath, notifyFd, latest[)] try run id w[.]login record latest finally' \
+  '[(]record : RecordFile M[)] : IO Unit := do let [(]sockPath, daemonLock[)] ← holdThen taken[.]listenFd do let sockPath ← Paths[.]socketPath id let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine [(]← Names[.]said id[)][)] return [(]sockPath, daemonLock[)] try setNonblock taken[.]listenFd'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a listener a daemon was handed or took over is held other than through Os.Shell.holdThen until the try that closes it once it serves: $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_])holdThen([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_])holdThen([^[:alnum:]_]|$)' 'packages/*.lean' \
+    ':!packages/*/WorldCode/Checks.lean')" -eq 2 ] \
+  && [ "$(code_count 'w[.]listenFd' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+    ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
+  || fail "Os.Shell.holdThen holds a listener other than listenThen's, the one an upgraded image was handed (adopt) and the one a daemon took over (serveTaken), or a handed listener is read elsewhere"
 ! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' \
     ':!Linger/Session/CoreSpec.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
@@ -304,7 +345,7 @@ for tie in \
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon reached its commit point without taking its request's ticket: $tie"
 done
-[ "$(code_count '[.]take[)]|process[.]runs|unixListen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
+[ "$(code_count '[.]take[)]|process[.]runs|listenThen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
   || fail "a daemon takes its request's ticket and listens only at its one commit point"
 # A session is saved before anything tells that it runs (`start_saved`). Past the commit point
 # and the record that says its program runs, the daemon saves a new session's boot through its
@@ -319,7 +360,7 @@ done
 # before its program starts, and Linger.App.Suites.Manager that a session the chooser creates is
 # saved before its shell starts.
 for tie in \
-  'let firstSave : Except IO[.]Error Unit ← if restore[.]isSome then pure [(][.]ok [(][)][)] else [(]saveCkpt [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][.]toBaseIO unless Linger[.]Session[.]process[.]begins firstSave[.]isOk do let why := match firstSave with [|] [.]error err => s!"its first checkpoint could not be saved: [{]err[}]" [|] [.]ok [(][)] => "no save holds it" tell [(][.]failed Linger[.]Os[.]Answer[.]failed[.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" return let listenFd ← unixListen sockPath' \
+  'let firstSave : Except IO[.]Error Unit ← if restore[.]isSome then pure [(][.]ok [(][)][)] else [(]saveCkpt [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][.]toBaseIO unless Linger[.]Session[.]process[.]begins firstSave[.]isOk do let why := match firstSave with [|] [.]error err => s!"its first checkpoint could not be saved: [{]err[}]" [|] [.]ok [(][)] => "no save holds it" tell [(][.]failed Linger[.]Os[.]Answer[.]failed[.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" return let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do' \
   'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true tell [.]started let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session starts before a save holds it, or its daemon says it runs before it does: $tie"
@@ -531,7 +572,6 @@ flat_has "$inventory_code" '[(]·[.]bind Linger[.]Session[.]store[.]published[)]
   || fail "a summary reads what a daemon published otherwise than through the store's published (formats_round_trip)"
 ! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.])?Record[.]published([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell reads what a daemon published by Record.published: read it through Linger.Session.store, the store the headlines state"
-os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
 flat_has "$os_shell_code" 'def replaceFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" writeFile mode tmp bytes let _ ← fsyncPath tmp IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]' \
   || fail "Os.Shell.replaceFile no longer gives its temporary file its mode before a byte goes in and flushes it before its rename and the directory after it"
 # Each writer of the os package gives what it makes exactly the mode it is passed (`user_alone`):

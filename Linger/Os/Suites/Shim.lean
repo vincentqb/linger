@@ -135,6 +135,51 @@ def testUnixSocket : IO Unit := do
   finally
     IO.FS.removeDirAll dir
 
+/-- Whether `result` is the failure the setups of `testListenThen` throw. -/
+def setupFailed {α : Type} (result : Except IO.Error α) : Bool :=
+  match result with
+  | .error err => toString err == "setup failed"
+  | .ok _ => false
+
+/-- `listenThen` runs its setup holding the listener it takes and gives back the listener, still
+listening, and what the setup returned; when the setup throws, it closes the listener and throws
+what the setup threw, so that a connect to the path, where the socket stays, is refused, as
+`holdThen` does with a listener its caller took, as a daemon is handed one or takes one over. -/
+def testListenThen : IO Unit := do
+  let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-listen-{← getpid}")
+  try
+    let kept := s!"{dir}/kept.sock"
+    let (lfd, given) ← listenThen kept (pure 7)
+    let cfd ← unixConnect kept
+    check "listenThen gives back its listener, still listening, and what its setup returned"
+        (given == 7 && cfd ≥ 0)
+    if cfd ≥ 0 then
+      Os.Shell.close cfd.toUInt64.toUInt32
+    Os.Shell.close lfd
+    let ran ← IO.mkRef false
+    let setup : IO Unit := do
+      ran.set true
+      throw (IO.userError "setup failed")
+    let thrown := s!"{dir}/thrown.sock"
+    let said ← (listenThen thrown setup).toBaseIO
+    check "listenThen throws what its setup threw, once the setup ran"
+        ((← ran.get) && setupFailed said)
+    let after ← unixConnect thrown
+    check "listenThen closes its listener when its setup throws: a connect to the socket is refused"
+        ((← System.FilePath.pathExists thrown) && after < 0)
+    if after ≥ 0 then
+      Os.Shell.close after.toUInt64.toUInt32
+    let handed := s!"{dir}/handed.sock"
+    let hfd ← unixListen handed
+    let held ← (holdThen hfd setup).toBaseIO
+    let later ← unixConnect handed
+    check "holdThen closes the listener it holds when its setup throws, and throws what it threw"
+        (setupFailed held && (← System.FilePath.pathExists handed) && later < 0)
+    if later ≥ 0 then
+      Os.Shell.close later.toUInt64.toUInt32
+  finally
+    IO.FS.removeDirAll dir
+
 /-- A write to a nonblocking descriptor that takes no more reports it full, a value of its own:
 not as bytes written, nor as a reader that is gone, which `writeAll` would give up on. -/
 def testFullWrite : IO Unit := do
@@ -1814,6 +1859,7 @@ def allChecks : IO UInt32 := do
   testPtyEcho
   testPtyEnvAndInput
   testUnixSocket
+  testListenThen
   testFullWrite
   testFullWriteAll
   testWinsize

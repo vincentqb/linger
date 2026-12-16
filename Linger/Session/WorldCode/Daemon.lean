@@ -1554,6 +1554,8 @@ signal pipe, the locks and every connection, open at the numbers the handoff nam
 (`Handoff.load`), with what the old image still owed the program and each connection. The
 handoff is read and removed, and the connection that asked hears `done`. A connection whose debt
 no longer fits `outbufCap`, as one whose repaint was under way can, is cut, as a slow client is.
+Once the handoff loads, a failure before the daemon serves the listener closes it
+(`Os.Shell.holdThen`).
 
 A handoff this image does not load, one that does not decode, which a probe that named its format
 makes unlikely but cannot exclude, or one that decodes to a session no daemon hands over, leaves
@@ -1602,57 +1604,61 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
   catch err =>
     report s!"linger: removing an earlier session's final screen failed: {err}"
   let listenFd := UInt32.ofNat w.listenFd
-  let notifyPath ← Paths.notifyPath id
-  let notifyFd ← bindNotify notifyPath
-  let sigRead := UInt32.ofNat w.signals.1
-  let sigWrite := UInt32.ofNat w.signals.2
-  -- the handed pipe, or, when its ends cannot be taken over, a pipe of this image's own, whose
-  -- handlers hear the signals the exec held, which the failed adoption left blocked, and whose
-  -- first byte, a 0, has the loop ask at once whether the program ended: a child's end that the
-  -- replaced image's handlers wrote to the handed pipe is lost with it, as is one that a program
-  -- the upgrade ran between the two images heard, as a shell does
-  let signals ←
-    try
-      adoptSignalPipe sigRead sigWrite
-      pure (some (sigRead, sigWrite))
-    catch err =>
-      match ← signalPipe.toBaseIO with
-      | .ok (pipeRead, pipeWrite) =>
-        report
-            s!"linger: the signal pipe the image this one replaced handed over could not be taken \
-              over, so this image hears signals on a pipe of its own: {err}"
-        discard <| (write pipeWrite (ByteArray.mk #[0]) 0).toBaseIO
-        pure (some (pipeRead, pipeWrite))
-      | .error made =>
-        report
-            s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
-              daemon at once: {err}; {made}"
-        pure none
-  let mut conns : List Conn := []
-  let mut cut : List Event := []
-  for c in w.conns do
-    let (out, over) :=
-      Session.queue.enqueue outbufCap Session.queue.empty (ByteArray.mk c.owed.toArray)
-    if over then
-      close (UInt32.ofNat c.fd)
-      if c.closeBy.isNone then
-        cut := cut ++ [.closed c.fd]
-    else
-      conns := conns ++ [{ fd := UInt32.ofNat c.fd, out, closeBy := c.closeBy }]
-  -- the handed locks hold the name, so its daemon lock is this image's to keep, or, from an image
-  -- that held none, to take
-  let (locks, daemonLock) ← handedLocks id (w.locks.map UInt32.ofNat)
-  let rt : Rt M :=
-    { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid,
-      programFd :=
-        w.programFd.map fun fd => { pid := UInt32.ofNat w.childPid, fd := UInt32.ofNat fd },
-      conns,
-      ptyIn := (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
-      owned := ← IO.mkRef (conns.map (·.fd)), signals := signals.map (·.1),
-      signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
-      saveRecord := record.save, saveFinal := record.saveFinal }
-  let (rt, answered) ← runEffect rt (.send w.asker .done)
-  let latest ← IO.mkRef (← pump rt (cut ++ answered))
+  let (notifyPath, notifyFd, latest) ←
+    holdThen listenFd do
+        let notifyPath ← Paths.notifyPath id
+        let notifyFd ← bindNotify notifyPath
+        let sigRead := UInt32.ofNat w.signals.1
+        let sigWrite := UInt32.ofNat w.signals.2
+        -- the handed pipe, or, when its ends cannot be taken over, a pipe of this image's own,
+        -- whose handlers hear the signals the exec held, which the failed adoption left blocked,
+        -- and whose first byte, a 0, has the loop ask at once whether the program ended: a child's
+        -- end that the replaced image's handlers wrote to the handed pipe is lost with it, as is
+        -- one that a program the upgrade ran between the two images heard, as a shell does
+        let signals ←
+          try
+            adoptSignalPipe sigRead sigWrite
+            pure (some (sigRead, sigWrite))
+          catch err =>
+            match ← signalPipe.toBaseIO with
+            | .ok (pipeRead, pipeWrite) =>
+              report
+                  s!"linger: the signal pipe the image this one replaced handed over could not be \
+                taken over, so this image hears signals on a pipe of its own: {err}"
+              discard <| (write pipeWrite (ByteArray.mk #[0]) 0).toBaseIO
+              pure (some (pipeRead, pipeWrite))
+            | .error made =>
+              report
+                  s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
+                daemon at once: {err}; {made}"
+              pure none
+        let mut conns : List Conn := []
+        let mut cut : List Event := []
+        for c in w.conns do
+          let (out, over) :=
+            Session.queue.enqueue outbufCap Session.queue.empty (ByteArray.mk c.owed.toArray)
+          if over then
+            close (UInt32.ofNat c.fd)
+            if c.closeBy.isNone then
+              cut := cut ++ [.closed c.fd]
+          else
+            conns := conns ++ [{ fd := UInt32.ofNat c.fd, out, closeBy := c.closeBy }]
+        -- the handed locks hold the name, so its daemon lock is this image's to keep, or, from an
+        -- image that held none, to take
+        let (locks, daemonLock) ← handedLocks id (w.locks.map UInt32.ofNat)
+        let rt : Rt M :=
+          { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid,
+            programFd :=
+              w.programFd.map fun fd => { pid := UInt32.ofNat w.childPid, fd := UInt32.ofNat fd },
+            conns,
+            ptyIn :=
+              (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
+            owned := ← IO.mkRef (conns.map (·.fd)), signals := signals.map (·.1),
+            signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
+            saveRecord := record.save, saveFinal := record.saveFinal }
+        let (rt, answered) ← runEffect rt (.send w.asker .done)
+        let latest ← IO.mkRef (← pump rt (cut ++ answered))
+        return (notifyPath, notifyFd, latest)
   try
     run id w.login record latest
   finally
@@ -1689,15 +1695,19 @@ program is the session's login shell. The terminal takes `vt0`'s size when it ha
 the program hears as SIGWINCH. A live session leaves no final screen, so one under its ID is an
 earlier session's, which goes. The daemon takes the daemon lock, as one does once it listens, binds
 no notification socket, which the program's environment names none of, and hears the program's
-end on its pidfd (`pollRound`). Once the session ends it closes what it took, as an upgraded image
-closes what it was handed (`adopt`). -/
+end on its pidfd (`pollRound`). A failure before it serves the socket closes the listener
+(`Os.Shell.holdThen`); once the session ends it closes what it took, as an upgraded image closes
+what it was handed (`adopt`). -/
 def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : Taken)
     (vt0 : Terminal.Vt.Vt) (fields metadata : List (String × String)) (login : Bool)
     (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit := do
-  let sockPath ← Paths.socketPath id
-  let daemonLock ← Paths.takeDaemonLock id
-  if daemonLock.isNone then
-    report (daemonLockLine (← Names.said id))
+  let (sockPath, daemonLock) ←
+    holdThen taken.listenFd do
+        let sockPath ← Paths.socketPath id
+        let daemonLock ← Paths.takeDaemonLock id
+        if daemonLock.isNone then
+          report (daemonLockLine (← Names.said id))
+        return (sockPath, daemonLock)
   try
     setNonblock taken.listenFd
     try
@@ -1992,12 +2002,16 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           if start.isNone then
             report s!"linger: {didNot resumes why}"
           return
-        let listenFd ← unixListen sockPath
-        let daemonLock ← Paths.takeDaemonLock id
-        if daemonLock.isNone then
-          report (daemonLockLine name)
-        let notifyPath ← Paths.notifyPath id
-        let notifyFd ← bindNotify notifyPath
+        let (listenFd, daemonLock, notifyPath, notifyFd) ←
+          listenThen sockPath do
+              -- a failure here closes the listener (`listenThen`), which, left open, would take the
+              -- connection by which this daemon's caller asks whether a live daemon holds the name,
+              -- and so answer that one does
+              let daemonLock ← Paths.takeDaemonLock id
+              if daemonLock.isNone then
+                report (daemonLockLine name)
+              let notifyPath ← Paths.notifyPath id
+              return (daemonLock, notifyPath, ← bindNotify notifyPath)
         try
           setNonblock listenFd
           -- before the program starts, so its end always reaches the pipe; without one, every

@@ -279,6 +279,24 @@ def unixListen (path : String) : IO UInt32 := do
   checkCString "unixListen path" path
   Boundary.unixListen path
 
+/-- Run `setup` holding the listening socket `fd`, which the caller then serves: when `setup`
+throws, close `fd` and throw what `setup` threw, so that no failure between taking a listener and
+serving it leaves a socket whose connections no one accepts. What `setup` returns, the caller
+holds `fd` with, and closes `fd` once it serves no more; the socket's path, if it has one, is the
+caller's to remove. -/
+def holdThen {α : Type} (fd : UInt32) (setup : IO α) : IO α := do
+  try
+    setup
+  catch err =>
+    close fd
+    throw err
+
+/-- Listen at `path` (`unixListen`) and run `setup` holding the listener (`holdThen`): the listener
+and what `setup` returned, or, when `setup` throws, the listener closed and what `setup` threw. -/
+def listenThen {α : Type} (path : String) (setup : IO α) : IO (UInt32 × α) := do
+  let fd ← unixListen path
+  return (fd, ← holdThen fd setup)
+
 /-- A datagram socket bound at `path`, close-on-exec and nonblocking, which `read` reads one
 datagram at a time: `some` an empty array when none waits, and `none` for an empty one. Throws on
 an empty or over-long path, or when socket or bind fails; the caller unlinks a stale path first. -/
