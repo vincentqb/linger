@@ -459,10 +459,11 @@ theorem handed_fits_rejects_hands_nothing :
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by
   refine
-      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ => ?_, fun _ _ _ => ?_⟩ <;>
+      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ => ?_,
+          fun _ _ _ => ?_⟩ <;>
     simp only [process_claimWaitMs, process_probeMs, process_handedWaitMs, process_replyMs,
       names_lockWaitMs, App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
-      App.client_upgradeWaitMs, App.client_heldNameMs, Import.impl_exportMs,
+      App.client_takenWaitMs, App.client_upgradeWaitMs, App.client_heldNameMs, Import.impl_exportMs,
       Import.impl_commandMs, process_drainTimeoutMs, process_ending, names_onLock,
       Claim.move_eq_moveOf, listing_held]
   all_goals first | decide | rfl
@@ -536,7 +537,7 @@ theorem patient_rejects_brief_upgrade :
         Display.listing := by
   intro h
   -- an upgrade that waits a second for its daemon's answer
-  obtain ⟨-, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_look :
@@ -544,7 +545,7 @@ theorem patient_rejects_brief_look :
         Display.listing := by
   intro h
   -- a command that answers that a name is held once an offline reader has held it a second
-  obtain ⟨-, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_export :
@@ -552,7 +553,7 @@ theorem patient_rejects_brief_export :
         (Import.Importer.exportsBriefly Import.impl) Display.listing := by
   intro h
   -- an export that refuses a live daemon two seconds late
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_command :
@@ -560,7 +561,7 @@ theorem patient_rejects_brief_command :
         (Import.Importer.commandsBriefly Import.impl) Display.listing := by
   intro h
   -- an import that says a command timed out after a second
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_drain :
@@ -568,7 +569,7 @@ theorem patient_rejects_brief_drain :
         Display.listing := by
   intro h
   -- a daemon that cuts a connection off once it has drained it for three seconds
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_stop :
@@ -576,7 +577,7 @@ theorem patient_rejects_brief_stop :
         Display.listing := by
   intro h
   -- an ending that gives the session's processes a second after each signal
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_waits_out_owner :
@@ -585,7 +586,7 @@ theorem patient_rejects_waits_out_owner :
   intro h
   -- a process that finds a daemon holding a session's lock would wait for it until its deadline,
   -- though the daemon holds it for its life
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
   exact absurd (moves (some .daemon) false) (by
     simp only [Names.Directory.waitsOutOwner, names_onLock, Option.map_some, Claim.move_eq_moveOf]
     decide)
@@ -596,7 +597,7 @@ theorem patient_rejects_unheld :
   intro h
   -- a live row whose daemon gave no answer, which the sample before counted as asking, would
   -- count nothing
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
   exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
     [[("name", "a"), ("state", "live")]]) (by decide)
 
@@ -664,12 +665,20 @@ theorem patient_rejects_hour_socket :
   obtain ⟨-, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
+theorem patient_rejects_hour_taken :
+    ¬App.Patient Session.process Session.names (App.Client.waitsOnTakerForAnHour App.client)
+        Import.impl Display.listing := by
+  intro h
+  -- a command that waits an hour more for a daemon that took its request and has not said
+  obtain ⟨-, -, -, -, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
 theorem patient_rejects_hour_upgrade :
     ¬App.Patient Session.process Session.names (App.Client.upgradesForAnHour App.client)
         Import.impl Display.listing := by
   intro h
   -- a command that waits an hour for the answer of the daemon it hands over
-  obtain ⟨-, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_export :
@@ -677,7 +686,7 @@ theorem patient_rejects_hour_export :
         (Import.Importer.exportsForAnHour Import.impl) Display.listing := by
   intro h
   -- an export that waits an hour for a live daemon
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_command :
@@ -685,7 +694,7 @@ theorem patient_rejects_hour_command :
         (Import.Importer.commandsForAnHour Import.impl) Display.listing := by
   intro h
   -- an import that lets a command run an hour
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_drain :
@@ -693,7 +702,7 @@ theorem patient_rejects_hour_drain :
         Display.listing := by
   intro h
   -- a daemon that lets a connection it closes drain for an hour
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 end Linger

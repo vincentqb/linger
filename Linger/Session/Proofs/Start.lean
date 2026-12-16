@@ -99,25 +99,41 @@ theorem proceeds_iff (took : Bool) : proceeds took = true ↔ took = true := Iff
 /-- The daemon begins a session's program only when a save on disk holds the session. -/
 theorem begins_iff (saved : Bool) : begins saved = true ↔ saved = true := Iff.rfl
 
-/-- A command answers that the program runs exactly when the daemon took the ticket and the
-program runs. -/
-theorem answer_eq_started_iff (took runs : Bool) :
-    answer took runs = .started ↔ took = false ∧ runs = true := by
-  cases took <;> cases runs <;> simp [answer]
+/-- A command answers that the program runs exactly when the daemon took the ticket and said that
+the program runs. -/
+theorem answer_eq_started_iff (took : Bool) (said : Option Bool) :
+    answer took said = .started ↔ took = false ∧ said = some true := by
+  cases took <;>
+    cases said with
+    | none => simp [answer]
+    | some runs => cases runs <;> simp [answer]
 
 /-- A command that took the ticket answers that the program does not run. -/
-theorem answer_command (runs : Bool) : answer true runs = .notStarted := rfl
+theorem answer_command (said : Option Bool) : answer true said = .notStarted := by
+  cases said with
+  | none => rfl
+  | some runs => cases runs <;> rfl
+
+/-- A command says that it cannot tell whether the program runs exactly when the daemon took the
+ticket and did not say. -/
+theorem answer_eq_unknown_iff (took : Bool) (said : Option Bool) :
+    answer took said = .unknown ↔ took = false ∧ said = none := by
+  cases took <;>
+    cases said with
+    | none => simp [answer]
+    | some runs => cases runs <;> simp [answer]
 
 /-- What holds of every request reached: before anyone takes the ticket nothing has happened;
 when the command took it the program does not run and the command said so; when the daemon took
-it, the program does not run before the daemon decides, and the command answers only after, with
-what the program does; and the program runs only once a save on disk holds its session. -/
+it, the program does not run before the daemon decides, before which the command answers only
+that it cannot tell, and otherwise the command answers that or what the program does; and the
+program runs only once a save on disk holds its session. -/
 theorem reachable_inv {r : Request} (h : Reachable proceeds begins answer r) :
     (r.taker = none → r.settled = false ∧ r.runs = false ∧ r.answer = none) ∧
       (r.taker = some .command → r.runs = false ∧ r.answer = some .notStarted) ∧
       (r.taker = some .daemon →
-        (r.settled = false → r.runs = false ∧ r.answer = none) ∧
-          ∀ a, r.answer = some a → a = answer false r.runs) ∧
+        (r.settled = false → r.runs = false ∧ (r.answer = none ∨ r.answer = some .unknown)) ∧
+          ∀ a, r.answer = some a → a = .unknown ∨ a = answer false (some r.runs)) ∧
       (r.runs = true → r.saved = true) := by
   induction h with
   | init => simp
@@ -137,12 +153,17 @@ theorem reachable_inv {r : Request} (h : Reachable proceeds begins answer r) :
           simp [ha, proceeds]
         | daemon =>
           obtain ⟨_, ha⟩ := (hdmn ht).1 fresh
-          cases saved <;> simp [ha, begins]
+          rcases ha with ha | ha <;> cases saved <;> simp [ha, begins]
     | commandTakes free unanswered =>
       obtain ⟨_, hr, _⟩ := hnone free
       simp [hr, answer]
     | commandAnswers lost decided unanswered =>
       exact ⟨by simp [lost], by simp [lost], by simp [lost, decided], hsaved⟩
+    | commandGivesUp lost
+      unanswered =>
+      refine ⟨by simp [lost], by simp [lost], fun _ => ⟨fun fresh => ?_, fun a told => ?_⟩, hsaved⟩
+      · exact ⟨((hdmn lost).1 fresh).1, .inr rfl⟩
+      · exact .inl (Option.some.inj told).symm
 
 /-- **A request's answer is true.** Whichever of the command and its daemon takes the ticket first
 decides, so the command answers that the program runs only when it does, and that it does not
@@ -164,7 +185,10 @@ theorem answer_true {r : Request} (h : Reachable proceeds begins answer r) :
       | command =>
         obtain ⟨_, ha⟩ := hcmd ht
         simp [ha] at hs
-      | daemon => exact ((answer_eq_started_iff false r.runs).mp ((hdmn ht).2 _ hs).symm).2
+      | daemon =>
+        rcases (hdmn ht).2 _ hs with told | told
+        · exact absurd told (by decide)
+        · exact Option.some.inj ((answer_eq_started_iff false (some r.runs)).mp told.symm).2
   refine ⟨runs, fun hs => hsaved (runs hs), fun hn => ?_⟩
   cases ht : r.taker with
   | none =>
@@ -174,10 +198,11 @@ theorem answer_true {r : Request} (h : Reachable proceeds begins answer r) :
     cases t with
     | command => exact (hcmd ht).1
     | daemon =>
-      have heq := (hdmn ht).2 _ hn
-      cases hruns : r.runs with
-      | false => rfl
-      | true => simp [answer, hruns] at heq
+      rcases (hdmn ht).2 _ hn with told | told
+      · exact absurd told (by decide)
+      · cases hruns : r.runs with
+        | false => rfl
+        | true => simp [answer, hruns] at told
 
 /-- **A daemon that took a request's ticket starts its program.** At a request whose daemon holds
 the ticket undecided, its decision with a save on disk holding the session and a program that

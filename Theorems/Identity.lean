@@ -493,6 +493,7 @@ theorem one_owner_rejects_never_runs :
   | daemonDecides => simp [Process.neverRuns] at runs
   | commandTakes free => simp at free
   | commandAnswers _ decided => simp at decided
+  | commandGivesUp => simp at runs
 
 theorem one_owner_rejects_started :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
@@ -531,6 +532,29 @@ theorem one_owner_rejects_never_begins :
   | daemonDecides => simp [Process.neverBegins] at runs
   | commandTakes free => simp at free
   | commandAnswers _ decided => simp at decided
+  | commandGivesUp => simp at runs
+
+theorem one_owner_rejects_denying_untold :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.deniesUntold Session.process) Import.impl := by
+  intro h
+  -- the daemon takes the ticket, the command gives up on it and answers that the program does not
+  -- run, and the daemon then runs it
+  have taken :
+    Start.Reachable Start.proceeds Start.begins (Process.deniesUntold Session.process).answer _ :=
+    .step .init (.daemonTakes {} rfl)
+  have gaveUp := Start.Reachable.step taken (.commandGivesUp _ rfl rfl)
+  have ran := Start.Reachable.step gaveUp (.daemonDecides _ rfl rfl true true)
+  exact absurd (((h _ App.freeGrant_exclusive).2.2.1 _ ran).2.2.1 rfl) (by decide)
+
+theorem one_owner_rejects_never_tells :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.neverTells Session.process) Import.impl := by
+  intro h
+  -- a command that took the ticket, which knows the program does not run, says it cannot tell
+  exact absurd ((h _ App.freeGrant_exclusive).2.2.2.1 true (some false) rfl).1 (by decide)
 
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
@@ -540,7 +564,7 @@ theorem one_owner_rejects_never :
   intro h
   -- a pane no record holds, which a listing of nothing leaves out
   have offered :=
-    (h _ App.freeGrant_exclusive).2.2.2.1 ⟨[], [], [], [], [], []⟩
+    (h _ App.freeGrant_exclusive).2.2.2.2.1 ⟨[], [], [], [], [], []⟩
       [{ name := "a", dir := "", line := 0 }]
   simp [Session.Records.holds, Import.Importer.listsNothing] at offered
 
@@ -552,7 +576,7 @@ theorem one_owner_rejects_overwrite :
   intro h
   -- a record that holds the pane's name, which the wrong adoption overwrites
   have written :=
-    (h _ App.freeGrant_exclusive).2.2.2.2.1 ⟨["a"], [], [], [], [], []⟩
+    (h _ App.freeGrant_exclusive).2.2.2.2.2.1 ⟨["a"], [], [], [], [], []⟩
       { name := "a", dir := "", line := 0 } none
   simp [Session.Records.holds, Import.Importer.overwrites] at written
 
@@ -565,7 +589,7 @@ theorem one_owner_rejects_kept :
   -- the lock of a name no record holds, which a release that keeps everything keeps
   have kept :=
     congrArg Session.Records.locks
-      ((h _ App.freeGrant_exclusive).2.2.2.2.2.1
+      ((h _ App.freeGrant_exclusive).2.2.2.2.2.2.1
         { sockets := [], checkpoints := [], endings := [], locks := ["a"] } "a")
   simp [Names.Directory.keepsLocks, Session.Locks.releaseOf, Session.Records.holds] at kept
 
@@ -576,7 +600,7 @@ theorem one_owner_rejects_never_enters :
             Import.impl := by
   -- a process that holds both of a session's locks, which a directory that never enters keeps out
   intro h
-  have entered := (h _ App.freeGrant_exclusive).2.2.2.2.2.2 true true
+  have entered := (h _ App.freeGrant_exclusive).2.2.2.2.2.2.2 true true
   simp [Names.Directory.neverEnters, Session.Claim.entersOf] at entered
 
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process :=

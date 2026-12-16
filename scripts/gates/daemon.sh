@@ -267,13 +267,14 @@ flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[
   || fail "an off-loop write starts other than as Session.process.ask decides, on a thread of its own"
 # Every wait sleeps through `Os.Shell.nap`, as `Os.Wait.next` decides (`wait_ends`, over the world
 # claim `Wait.Lasts`, which its check tests): at least 1 ms and at most its step, never past its
-# deadline, and `false` once that has passed, when the wait reports what it missed. The one wait
-# of linger's modules with no deadline that sleeps, `start`, `resume` or an attach waiting on a
-# daemon that took the request's ticket (`awaitReport`), sleeps through `Os.Shell.pause`, as the
-# os package's do, a process waiting to be continued once it stopped itself in its terminal's
-# background (`stopSelf`), and a talk waiting for its program's end (`Talk.wait`), as a wait for a
-# child's end waits. No timer task stands in for a deadline. The program is every module but
-# proofs, tests, suites and checks, which run apart from it.
+# deadline, and `false` once that has passed, when the wait reports what it missed. No wait of
+# linger's modules sleeps with no deadline: `start`, `resume` or an attach waiting on a daemon that
+# took the request's ticket (`awaitReport`) naps at most `takenWaitMs` past its wait, after which
+# the command says that it cannot tell whether the program started. Only the os package's waits
+# sleep through `Os.Shell.pause`, a process waiting to be continued once it stopped itself in its
+# terminal's background (`stopSelf`), and a talk waiting for its program's end (`Talk.wait`), as a
+# wait for a child's end waits. No timer task stands in for a deadline. The program is every
+# module but proofs, tests, suites and checks, which run apart from it.
 sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.lean' 'packages/*.lean' \
   | grep -v -e '^Linger/[^/]*/Proofs/' -e '^Linger/[^/]*/Tests/' -e '^Linger/[^/]*/Suites/' \
       -e '^packages/[^/]*/[^/]*/Proofs/' -e '^packages/[^/]*/[^/]*/Tests/' -e '^packages/[^/]*/[^/]*/Suites/' \
@@ -284,9 +285,8 @@ sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.le
 code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[)] with$' \
   packages/os/Os/WorldCode.lean >/dev/null \
   || fail "Os.Shell.nap sleeps other than as Os.Wait.next decides"
-[ "$(code_count '(^|[^A-Za-z0-9_.])pause [0-9]' 'Linger/*.lean')" -eq 1 ] \
-  && code_grep '^[[:space:]]+pause 10$' Linger/App/WorldCode/Api.lean >/dev/null \
-  || fail "a wait with no deadline sleeps other than where a command waits on a daemon it began"
+! code_grep '(^|[^A-Za-z0-9_])pause [0-9]' 'Linger/*.lean' \
+  || fail "a wait of linger's modules sleeps with no deadline"
 # A resume runs in its saved directory, else in a nonempty HOME, else nowhere
 # (resumeDir_absent): the daemon reads the HOME of the command that began it, which that command
 # handed it, into Env.resumeIn, which decides by Env.resumeDir and says why a resume cannot run,

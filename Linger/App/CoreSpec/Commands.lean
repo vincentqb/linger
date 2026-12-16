@@ -662,6 +662,10 @@ inductive Found where
   daemon it began, which started nothing, or the one it was to send keys to, which it sent
   nothing. -/
   | late
+  /-- The daemon it began took its request and did not say, within the waits linger states
+  (`Patience.takenWaitMs`), whether the program started: that daemon decides it, and the command
+  cannot tell. -/
+  | untold
   /-- linger failed, or could not find out what was asked. -/
   | unknown
   /-- The program it was to run did not start, and a shell or `env -C` reports this status for
@@ -687,6 +691,7 @@ def Found.answer : Found → Os.Answer
   | .refused => .notDone
   | .invalid => .usage
   | .late => .timedOut
+  | .untold => .timedOut
   | .unknown => .failed
   | .unstarted code => if code = 126 then .cannotRun else if code = 127 then .notFound else .failed
   | .ended ending => ending.answer
@@ -731,7 +736,10 @@ finding belongs to the operations named. -/
 def Op.finds : Op → Api.Found → Bool
   | _, .done | _, .refused | _, .invalid | _, .unknown | _, .status _ | _, .heard _ => true
   | op, .missing => op != .start && op != .serve
-  | op, .late => op == .start || op == .resume || op == .wait || op == .send
+  | op, .late =>
+    op == .attach || op == .start || op == .resume || op == .wait || op == .send ||
+      op == .serveTable
+  | op, .untold => op == .attach || op == .start || op == .resume || op == .serveTable
   | op, .unstarted _ => op == .attach || op == .start || op == .resume || op == .serveTable
   | op, .ended _ => op == .attach || op == .wait || op == .serveTable
   | op, .stopped _ => op == .attach || op == .list
@@ -1357,13 +1365,18 @@ structure Client.Policy (V : Type) where
   summaryMs : Nat
   /-- The longest, in milliseconds, `start` and `resume` wait for their daemon's report before they
   say the daemon did not answer, which then starts nothing; past it, they wait on only while a
-  daemon that took their request lives, until it reports or ends (`Patience.startWaitMs`). -/
+  daemon that took their request lives, until it reports or ends, at most `takenWaitMs` more
+  (`Patience.startWaitMs`). -/
   startWaitMs : Nat
   /-- The longest, in milliseconds, an attach waits for the socket or the report of a daemon it
   spawned before it says the daemon did not answer, which then starts nothing; past it, it waits on
   only while a daemon that took its request lives, until that daemon reports, answers on the socket
-  or ends (`Patience.socketWaitCapMs`). -/
+  or ends, at most `takenWaitMs` more (`Patience.socketWaitCapMs`). -/
   socketWaitCapMs : Nat
+  /-- How much longer, in milliseconds, than `startWaitMs` or `socketWaitCapMs` a command waits for
+  a daemon that took its request to report, before it says that it cannot tell whether the program
+  started (`Patience.takenWaitMs`). -/
+  takenWaitMs : Nat
   /-- How long, in milliseconds, a command that hands its daemon over waits in silence for the
   daemon's answer, which comes once the daemon's image is replaced, and one that begins a daemon to
   take its session over waits for that daemon to serve the session or give up

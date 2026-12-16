@@ -1261,7 +1261,9 @@ saved one (`Session.Start.planOf`), so a program starts only under a name no ses
 command says the program started exactly when it runs, and only once a save on disk holds its
 session, at every state a request reaches, and at every state where the daemon holds the request's
 ticket undecided, its decision with a save on disk and a program that could start runs the program,
-so that linger starts what it is asked for; an import offers exactly the panes no record holds, in
+so that linger starts what it is asked for; a command says that it cannot tell whether the program
+started only when the daemon took the ticket and its waits ran out before that daemon said, so
+that it tells whatever it knows; an import offers exactly the panes no record holds, in
 their order, and writes a pane's checkpoint only when no record holds its name; a release keeps
 every other name's locks and each of the name's that a record still holds
 (`Session.Locks.releaseOf`); and a process acts as a session's owner exactly when it holds both its
@@ -1284,6 +1286,7 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
             r.settled = false →
             ∃ s,
               Session.Start.Step P.runs P.begins P.answer r s ∧ s.saved = true ∧ s.runs = true)) ∧
+    (∀ took said, P.answer took said = .unknown → took = false ∧ said = none) ∧
     (∀ records panes, I.listed records panes = panes.filter fun pane => !records.holds pane.name) ∧
     (∀ records pane contents,
       I.adopt records pane contents =
@@ -1357,14 +1360,15 @@ ending for the session's processes after each of its signals, the names director
 tells how long a rename waits for the names lock another rename holds and what a process does about
 a session's lock it tried, from who holds it, linger's client (`K`), which tells how long
 `ls --summary` waits for the daemons it asks, `start` and `resume` for their daemon's report, an
-attach for the socket or the report of a daemon it spawned, a command that hands its daemon over for
-the daemon's answer, and a command for a name another process holds, as an offline reader holds it
-while it reads, linger's import (`I`), which tells how long `ls --resurrect` waits for each live
-daemon and how long each command an import runs may take, and listings (`L`), which tell what an
-attached client's sample counts: each of those waits but an ending's and a command's for a name
-another process holds is the one linger states, `Session.claimWaitMs`, `Session.probeMs`,
+attach for the socket or the report of a daemon it spawned, each of these three how much longer
+for a daemon that took its request, a command that hands its daemon over for the daemon's answer,
+and a command for a name another process holds, as an offline reader holds it while it reads,
+linger's import (`I`), which tells how long `ls --resurrect` waits for each live daemon and how
+long each command an import runs may take, and listings (`L`), which tell what an attached
+client's sample counts: each of those waits but an ending's and a command's for a name another
+process holds is the one linger states, `Session.claimWaitMs`, `Session.probeMs`,
 `Session.handedWaitMs`, `Session.replyMs`, `Session.drainTimeoutMs`, `Session.Names.lockWaitMs`,
-`Patience.summaryMs`, `Patience.startWaitMs`, `Patience.socketWaitCapMs`,
+`Patience.summaryMs`, `Patience.startWaitMs`, `Patience.socketWaitCapMs`, `Patience.takenWaitMs`,
 `Patience.upgradeWaitMs`, `Import.Resurrect.exportMs` and `Import.Resurrect.commandMs`, so that
 linger takes a silent peer as hung when it says it does, and
 each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as
@@ -1386,6 +1390,7 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     K.summaryMs = Patience.summaryMs ∧
     K.startWaitMs = Patience.startWaitMs ∧
     K.socketWaitCapMs = Patience.socketWaitCapMs ∧
+    K.takenWaitMs = Patience.takenWaitMs ∧
     K.upgradeWaitMs = Patience.upgradeWaitMs ∧
     Os.hangMs ≤ K.heldNameMs ∧
     I.exportMs = Import.Resurrect.exportMs ∧

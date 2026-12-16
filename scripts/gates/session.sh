@@ -401,18 +401,20 @@ done
 # answers on the name's socket. Each look asks first whether the daemon lives, so that the look
 # after its end sees all that came before it, and then the command takes the ticket, which a daemon
 # that ended before its commit point left; an attach that reaches another daemon once its own has
-# ended takes its own's ticket and removes its report. An attach waits so for the daemon it began,
-# within `socketWaitCapMs` (`connectUpsert`), and takes that daemon's ticket however it ends
+# ended takes its own's ticket and removes its report. A command whose daemon took the ticket
+# waits on while it lives at most `takenWaitMs` more, and then says that it cannot tell whether
+# the program started (`said` is `none`). An attach waits so for the daemon it began, within
+# `socketWaitCapMs` (`connectUpsert`), and takes that daemon's ticket however it ends
 # (`cmdAttach`).
 for tie in \
   'private def writeReport [(]path : String[)] [(]report : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode s!"[{]path[}][.]tmp" [(]ByteArray[.]mk report[.]encode[.]toArray[)] IO[.]FS[.]rename s!"[{]path[}][.]tmp" path' \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
   'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
   'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try beginDaemon env log args catch err => discard <[|] takeTicket report throw err' \
-  'repeat let ended := ![(]← alive pid[)] if let some fd← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered fd if let some told← takeReport report then return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
+  'repeat let ended := ![(]← alive pid[)] if let some fd← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered fd if let some told← takeReport report then return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else unless ← nap [(]deadline [+] takenWaitMs[)] 10 do return [.]untold return [.]silent' \
   'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd' \
-  'match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
-  'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
+  'let said := if waited matches [.]untold then none else some [(]waited matches [.]told [(]some [.]started[)][)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
+  'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] let said := if waited matches [.]untold then none else some runs match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let pid ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] startStatus env s log [(]← awaitReport pid report[)]' \
   'let pid ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] resumeStatus env s log [(]← awaitReport pid report[)]'; do
   flat_has "$cli_code" "$tie" \

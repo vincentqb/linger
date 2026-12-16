@@ -99,6 +99,7 @@ theorem OneOwner.runs_begins (h : OneOwner grant N P I) :
     exact runs.1
   | commandTakes free _ => simp at free
   | commandAnswers _ decided _ => simp at decided
+  | commandGivesUp => simp at runs
 
 /-- Of any parts that meet `one_owner`, a daemon decides at its commit point to go on exactly when
 it took the request's ticket, as linger's `Session.Start.proceeds` does: the start clause is no
@@ -115,7 +116,7 @@ theorem OneOwner.runs_pinned (h : OneOwner grant N P I) (took : Bool) : P.runs t
     have decided := Session.Start.Reachable.step taken (.daemonDecides _ rfl rfl true true)
     obtain ⟨started, -, -, -⟩ := h.2.2.1 _ taken
     obtain ⟨-, -, idle, -⟩ := h.2.2.1 _ decided
-    cases answered : P.answer true false with
+    cases answered : P.answer true (some false) with
     | started =>
       have ran := started (by simp [answered])
       simp at ran
@@ -123,6 +124,7 @@ theorem OneOwner.runs_pinned (h : OneOwner grant N P I) (took : Bool) : P.runs t
       have ran := idle (by simp [answered])
       have lost : (Session.Start.Taker.command == .daemon) = false := by decide
       simpa [begins, lost] using ran
+    | unknown => exact absurd (h.2.2.2.1 _ _ answered).1 (by decide)
 
 /-- Of any parts that meet `one_owner`, a daemon decides to begin a session's program exactly when
 a save on disk holds the session, as linger's `Session.Start.begins` does: the start clause is no
@@ -143,20 +145,21 @@ theorem OneOwner.begins_pinned (h : OneOwner grant N P I) (saved : Bool) :
     cases begun : P.begins false with
     | false => rfl
     | true =>
-      cases answered : P.answer false true with
+      cases answered : P.answer false (some true) with
       | started =>
         have kept := unsaved (by simp [runs, begun, answered])
         simp at kept
       | notStarted =>
         have ran := idle (by simp [runs, begun, answered])
         simp [runs, begun] at ran
+      | unknown => exact absurd (h.2.2.2.1 _ _ answered).2 (by decide)
 
 /-- **`listed_unrecorded`, which `one_owner` replaced**: of any parts that meet it, an import
 offers exactly the panes no record holds. -/
 theorem OneOwner.listed_unrecorded (h : OneOwner grant N P I) (records : Session.Records)
     (panes : List Import.Resurrect.Pane) (pane : Import.Resurrect.Pane) :
     pane ∈ I.listed records panes ↔ pane ∈ panes ∧ records.holds pane.name = false := by
-  rw [h.2.2.2.1]
+  rw [h.2.2.2.2.1]
   simp
 
 /-- **`adopt_exclusive`, which `one_owner` replaced**: of any parts that meet it, an attach or a
@@ -165,7 +168,7 @@ theorem OneOwner.adopt_exclusive (h : OneOwner grant N P I) (records : Session.R
     (pane : Import.Resurrect.Pane) (contents : Option String) :
     I.adopt records pane contents =
       if records.holds pane.name then none else some (I.checkpoint pane contents) :=
-  h.2.2.2.2.1 records pane contents
+  h.2.2.2.2.2.1 records pane contents
 
 /-- **`locks_named`, which `one_owner` replaced**: of any parts that meet it, a release of a
 name's locks, where every lock is the name's or one a record holds, keeps the records, every lock
@@ -178,7 +181,7 @@ theorem OneOwner.locks_named (h : OneOwner grant N P I) (records : Session.Recor
       (N.release records name).endings = records.endings ∧
       (∀ held ∈ records.locks, records.holds held = true → held ∈ (N.release records name).locks) ∧
       ∀ held ∈ (N.release records name).locks, (N.release records name).holds held = true := by
-  rw [h.2.2.2.2.2.1]
+  rw [h.2.2.2.2.2.2.1]
   refine ⟨rfl, rfl, rfl, rfl, fun held member holds => ?_, fun held member => ?_⟩
   · simp [Session.Locks.releaseOf, member, holds]
   · simp only [Session.Locks.releaseOf, List.mem_filter, Bool.or_eq_true, bne_iff_ne,
@@ -215,7 +218,8 @@ theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
     fun _ reached =>
       have ⟨runs, saved, idle⟩ := Session.Start.answer_true reached
       ⟨runs, saved, idle, Session.Start.daemon_runs⟩,
-    fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+    fun took said => (Session.Start.answer_eq_unknown_iff took said).mp, fun _ _ => rfl,
+    fun _ _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
 
 /-! ## For the kills -/
 

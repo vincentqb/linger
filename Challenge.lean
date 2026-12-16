@@ -3889,6 +3889,20 @@ theorem one_owner_rejects_never_begins :
   sorry
 
 @[kills one_owner]
+theorem one_owner_rejects_denying_untold :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.deniesUntold Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_never_tells :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.neverTells Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
@@ -4703,6 +4717,12 @@ theorem patient_rejects_hour_start :
 theorem patient_rejects_hour_socket :
     ¬App.Patient Session.process Session.names (App.Client.listensForAnHour App.client) Import.impl
         Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_taken :
+    ¬App.Patient Session.process Session.names (App.Client.waitsOnTakerForAnHour App.client)
+        Import.impl Display.listing := by
   sorry
 
 @[kills patient]

@@ -1469,7 +1469,9 @@ def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (R
 
 /-- The request of the command that began this daemon, as `start`, `resume` and an attach do: the
 command waits a bounded time for the answer, and when that wait runs out it races this daemon for
-the request's ticket; when this daemon took it first, the command waits on while it lives. -/
+the request's ticket; when this daemon took it first, the command waits on while it lives, a
+bounded time more, after which it says that it cannot tell whether the program started, and an
+answer this daemon tells then is one nothing reads. -/
 structure Request where
   /-- Take the ticket, once: `true` when this daemon holds it, `false` when the command took it
   first and so answered that nothing starts. -/

@@ -52,6 +52,7 @@ def client : Client.Policy Terminal.Vt.Vt where
   summaryMs := Patience.summaryMs
   startWaitMs := Patience.startWaitMs
   socketWaitCapMs := Patience.socketWaitCapMs
+  takenWaitMs := Patience.takenWaitMs
   upgradeWaitMs := Patience.upgradeWaitMs
 
 end Linger.App

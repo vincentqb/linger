@@ -120,6 +120,7 @@ flat_has "$client_code" 'def replySilenceMs : Int32 := Int32[.]ofNat Linger[.]Se
 for tie in \
   'private abbrev socketWaitCapMs : Nat := Linger[.]App[.]client[.]socketWaitCapMs' \
   'private abbrev startWaitMs : Nat := Linger[.]App[.]client[.]startWaitMs' \
+  'private abbrev takenWaitMs : Nat := Linger[.]App[.]client[.]takenWaitMs' \
   'private def upgradeWaitMs : Int32 := Int32[.]ofNat Linger[.]App[.]client[.]upgradeWaitMs'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command waits for a daemon other than as linger's client says, which patient states: $tie"

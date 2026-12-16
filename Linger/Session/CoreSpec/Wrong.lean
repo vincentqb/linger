@@ -1425,6 +1425,18 @@ happened. The headline that a session has at most one owner rejects it. -/
 @[expose]
 def claimsStarted (P : Process) : Process := { P with answer := fun _ _ => .started }
 
+/-- A wrong process: a command whose daemon took its request and did not say, within its waits,
+whether the program runs answers that it does not, where that daemon may yet run it. The headline
+that a session has at most one owner rejects it. -/
+@[expose]
+def deniesUntold (P : Process) : Process :=
+  { P with answer := fun took said => if said.isNone then .notStarted else P.answer took said }
+
+/-- A wrong process: the command that asked for a program says that it cannot tell whether the
+program runs, whatever it knows. The headline that a session has at most one owner rejects it. -/
+@[expose]
+def neverTells (P : Process) : Process := { P with answer := fun _ _ => .unknown }
+
 /-- A wrong process: a start gives its program the command's own `LINGER_` variables too, ahead of
 the environment `P`'s gives, so that a linger the program runs reads the command's `LINGER_DIR`
 and takes the command's session for its own. The headline that a session's program starts with

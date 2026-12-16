@@ -133,9 +133,14 @@ nothing for a session no save holds, so that a session a crash ends once anyone 
 one a resume finds. -/
 def begins (saved : Bool) : Bool := saved
 
-/-- What a command answers once its request is decided, from whether the command took the ticket
-and whether the program runs: that it runs only when the daemon took the ticket and ran it, and
-otherwise that it does not. -/
-def answer (took runs : Bool) : Answer := if !took && runs then .started else .notStarted
+/-- What a command answers once its request is decided, or once its waits for the daemon that took
+the ticket run out, from whether the command took the ticket and what it knows of whether the
+program runs, `none` when that daemon did not say: that it runs only when the daemon took the
+ticket and ran it, that it cannot tell only when that daemon did not say, and otherwise that it
+does not. -/
+def answer (took : Bool) (said : Option Bool) : Answer :=
+  match said with
+  | some runs => if !took && runs then .started else .notStarted
+  | none => if took then .notStarted else .unknown
 
 end Linger.Session.Start

@@ -554,6 +554,14 @@ headline that each wait is the one linger states rejects it. -/
 def Client.listensForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with socketWaitCapMs := 3600000 }
 
+/-- A wrong client: `K`, but a command whose daemon took its request waits an hour more for that
+daemon to say whether the program started, so that one whose daemon hung past its commit point, as
+one whose first save waits on a FIFO does, says so an hour later. The headline that each wait is
+the one linger states rejects it. -/
+@[expose]
+def Client.waitsOnTakerForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with takenWaitMs := 3600000 }
+
 /-- A wrong client: `K`, but a command that hands its daemon over waits an hour for the daemon's
 answer, so that a command whose daemon hung in the upgrade says so an hour later. The headline that
 each wait is the one linger states rejects it. -/

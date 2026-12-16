@@ -12,7 +12,8 @@ changes it, and `patient` holds linger's client to each of these waits: `ls --su
 daemons it counts all together and waits for them `summaryMs`; `start` and `resume` wait for their
 daemon's report at most `startWaitMs`, and an attach for the socket or the report of a daemon it
 spawned at most `socketWaitCapMs`, and past either a command waits on only while a daemon that took
-its request lives, until that daemon reports or ends; and a command that hands its daemon over,
+its request lives, until that daemon reports or ends, and at most `takenWaitMs` more, after which
+it says that it cannot tell whether the program started; and a command that hands its daemon over,
 before it speaks the session's wire to it, waits in silence for the daemon's answer
 `upgradeWaitMs`, as long as one that begins a daemon to take its session over waits for that daemon
 to serve it or give up. -/
@@ -27,15 +28,25 @@ def summaryMs : Nat := Os.hangMs
 
 /-- The longest `start` and `resume` wait for their daemon's report: thirty seconds, since the
 daemon reports once its program has started, which a loaded host slows. Past it, the command waits
-on only while a daemon that took its request lives, until that daemon reports or ends. -/
+on only while a daemon that took its request lives, until that daemon reports or ends, at most
+`takenWaitMs` more. -/
 @[expose]
 def startWaitMs : Nat := 30000
 
 /-- The longest an attach waits for the socket or the report of a daemon it spawned: thirty
 seconds. Past it, the attach waits on only while a daemon that took its request lives, until that
-daemon reports, answers on the socket or ends. -/
+daemon reports, answers on the socket or ends, at most `takenWaitMs` more. -/
 @[expose]
 def socketWaitCapMs : Nat := 30000
+
+/-- How much longer than `startWaitMs`, or an attach's `socketWaitCapMs`, a command waits for a
+daemon that took its request's ticket to say whether the program started: thirty seconds, for the
+first save of a new session, which a loaded host slows, and the program's start. Past it, the
+command says that it cannot tell whether the program started, which that daemon alone decides,
+and answers that its time limit passed, so that a daemon that hangs past its commit point, as one
+whose first save waits on a FIFO does, holds no command past both waits. -/
+@[expose]
+def takenWaitMs : Nat := 30000
 
 /-- How long a command that hands its daemon over, an attach in either mode, a send or a rename,
 waits in silence for the daemon's answer to the upgrade it asks for: a minute, for the daemon's

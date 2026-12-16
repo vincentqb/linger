@@ -111,6 +111,55 @@ def both : String := "[\"ubuntu-latest\", \"macos-latest\"]"
 
 def noRunners : String := "[]"
 
+/-- Start, below the directory `root`, what a check a signal ended leaves waiting in the open of a
+FIFO, which nothing else opens once it is gone, as a suite in `root` would (`onAllowlist`): a daemon
+of `linger`, whose session's first save opens a FIFO at its temporary checkpoint, as the resume
+suite's untold requests hold theirs, begun by a start in a state directory there, `state`; and,
+with the settings a suite in `root` gives each program it starts (`processSettings`), a writer,
+whose words name its FIFO, and, where the host tells a process's environment and directory through
+`/proc` (`Os.Shell.procfs`), a reader, which starts in `root` and whose words name no path. There
+the start, which waits for its daemon's word, is left waiting too; elsewhere it ends here, since it
+ends at its own wait, which nothing there tells from a person's own. Each one's pid, the daemon's
+first, once the runner's looks find the daemon among what the suite started
+(`Verify.Runner.startedIn`) and each helper among what names `root` (`Verify.Runner.naming`), under
+the hang guard, else none. -/
+def heldIn (root : System.FilePath) : IO (List UInt32) := do
+  let linger := ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString
+  makeClosed (root / "state").toString
+  let e ← Env.at linger (root / "state").toString (root / "home").toString
+  let reads ← Os.Shell.procfs
+  let fifos := [s!"{e.dir}/held.ckpt.tmp", (root / "written").toString, (root / "read").toString]
+  for fifo in if reads then fifos else fifos.take 2 do
+    discard <| IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  let start ←
+    IO.Process.spawn
+        { cmd := e.bin, args := #["start", "held", "/bin/cat"], cwd := some e.home,
+          env := e.procEnv, stdin := .null, stdout := .null, stderr := .null }
+  let env := (processSettings root).map fun (key, value) => (key, some value)
+  let writer ←
+    IO.Process.spawn
+        { cmd := "sh", args := #["-c", "exec 3> \"$1\"", "sh", (root / "written").toString], env,
+          stdin := .null, stdout := .null, stderr := .null }
+  let mut helpers := [writer.pid]
+  if reads then
+    let reader ←
+      IO.Process.spawn
+          { cmd := "sh", args := #["-c", "exec 3< read"], cwd := some root, env, stdin := .null,
+            stdout := .null, stderr := .null }
+    helpers := helpers ++ [reader.pid]
+  let daemon ← IO.mkRef (none : Option UInt32)
+  let seen ←
+    waitFor hangMs do
+        let started ← Verify.Runner.startedIn [root.toString]
+        daemon.set <| (started.find? (has ·.2 " __start ")).map (·.1.toUInt32)
+        let found := (← Verify.Runner.naming [root.toString]).map (·.1)
+        return (← daemon.get).isSome && helpers.all fun pid => found.contains pid.toNat
+  unless reads do
+    start.kill
+  return match ← daemon.get with
+    | some pid => if seen then pid :: (if reads then [start.pid] else []) ++ helpers else []
+    | none => []
+
 /-- Child fixtures for the actual suite runner, including its signal and log contract. -/
 def runnerProbe (dir name : String) : IO UInt32 := do
   if name.startsWith "job-" then
@@ -132,10 +181,14 @@ def runnerProbe (dir name : String) : IO UInt32 := do
     -- a scratch directory named as a suite names its own, which this suite never removes
     let left ← makeOwn (socketRoot / s!"linger-leaky-{← Os.Shell.getpid}")
     IO.FS.writeFile s!"{dir}/{name}.left" left.toString
-  if name == "killed" then
-    -- a suite a signal ends before its `onAllowlist` removes the directory it made
+  if name == "killed" || name == "held" then
+    -- a suite a signal ends before its `onAllowlist` removes the directory it made, `held` while
+    -- processes it started wait in the open of a FIFO there (`heldIn`)
     let root ← makeOwn (processRootOf (← Os.Shell.getpid))
     IO.FS.writeFile s!"{dir}/{name}.left" root.toString
+    if name == "held" then
+      let pids ← heldIn root
+      IO.FS.writeFile s!"{dir}/{name}.left" ("\n".intercalate (root.toString :: pids.map toString))
     Os.Shell.raiseSignal Os.Shell.sigkill.toUInt8
   if name == "bad-exit" then
     IO.FS.writeFile s!"{dir}/bad-exit.pid.tmp" (toString (← Os.Shell.getpid))
@@ -225,6 +278,40 @@ def suiteRunner : IO Unit :=
       IO.FS.removeDirAll root
     expect (killed == 1 && !root.isEmpty && !kept)
         "suite runner removes the directory of a suite a signal ended"
+    -- A suite a signal ends while processes it started wait in the open of a FIFO of its own,
+    -- which nothing else opens and which would hold them for good, a daemon among them, leaves
+    -- none of them running, nor any process whose words or directory name its directory: the
+    -- runner ends each before it removes the directory (`Verify.Runner.endStarted`). Each was
+    -- found first.
+    let heldRun ← run [("held", 1, 0)]
+    let heldLeft := lines (← readText (dir / "held.left"))
+    let heldRoot := heldLeft.headD ""
+    let heldPids := (heldLeft.drop 1).filterMap fun pid => pid.toNat?.map (·.toUInt32)
+    let heldEnded ←
+      waitFor hangMs do
+          heldPids.allM fun pid => return !(← Os.Shell.alive pid)
+    -- the runner renames the directory before it removes it, so that a process still in it is
+    -- in the directory of the new name
+    let named ←
+      if heldRoot.isEmpty then
+        pure []
+      else
+        Verify.Runner.naming [heldRoot, s!"{heldRoot}-left"]
+    -- the runner ended none of them, which never end of themselves, so this does
+    for pid in heldPids do
+      if ← Os.Shell.alive pid then
+        Os.Shell.kill pid Os.Shell.sigkill
+    let heldKept := !heldRoot.isEmpty && (← System.FilePath.isDir heldRoot)
+    if heldKept then
+      IO.FS.removeDirAll heldRoot
+    let started := if ← Os.Shell.procfs then 4 else 2
+    expect
+        (heldRun == 1 && !heldRoot.isEmpty && heldPids.length == started && heldEnded &&
+          named.isEmpty &&
+          !heldKept)
+        s!"suite runner ends what a suite a signal ended left waiting, its daemon and its helpers \
+          in a FIFO's open, and leaves no process whose words or directory name a directory it \
+          made ({heldPids.length} of {started} found, still named: {named.map (·.2)})"
 
 /-- The runner's look at what a run left (`Verify.Runner.Left`) sees a scratch directory named
 with a suite's pid and a daemon started there, which runs this checkout's `linger`, and sees

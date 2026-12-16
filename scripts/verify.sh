@@ -200,7 +200,7 @@ say "2c. verifier regression tests (CI policy, caches and suite isolation)"
 # against a temporary project.
 # The same runner checks exit status, final verdict, every assertion and both
 # streams. Intentional failures inside these tests stay in their captured logs.
-./.lake/build/bin/suites --suites ci:68 hygiene:73 \
+./.lake/build/bin/suites --suites ci:69 hygiene:73 \
   || fail "verifier regression checks (see $logs/linger-ci.out and linger-hygiene.out)"
 
 say "2d. headline theorems (Challenge.lean against Theorems/Solution.lean)"
@@ -359,7 +359,7 @@ fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
   manager:169 delivery:53 attach:117 agent:81:$agent_skips \
-  resume:59:$resume_skips watch:52 title:19:$title_skips graphics:9 robust:47:$robust_skips \
+  resume:61:$resume_skips watch:52 title:19:$title_skips graphics:9 robust:47:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:38 overview:55:$overview_skips \
   remote:93:$remote_skips shells:3 identity:42 \
   quiet:7:$quiet_skips upgrade:41:$upgrade_skips rename:23 api:11 \

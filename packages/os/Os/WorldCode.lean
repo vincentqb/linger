@@ -1160,9 +1160,9 @@ def nap (deadline step : Nat) : IO Bool := do
     return true
 
 /-- Sleep `ms` between the looks of a wait with no deadline. Only the waits named at its uses
-take it (`scripts/gates.sh`), each on something that ends without waiting on its waiter: a daemon
-that took a request's ticket, a process that stopped itself until it is continued, and a talk's
-program, whose input closed or which was killed. -/
+take it (`scripts/gates.sh`), each on something that ends without waiting on its waiter: a process
+that stopped itself until it is continued, and a talk's program, whose input closed or which was
+killed. -/
 def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
 
 /-- How much of each of a tool's outputs linger keeps: 64 KiB. -/

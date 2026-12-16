@@ -26,9 +26,9 @@ structure Left where
   /-- The daemons: each pid and command line. -/
   daemons : List (Nat × String)
 
-/-- One look at what is left: the scratch directories, and the daemons whose program is `linger`
-or lies in a scratch directory `ours` names, from one `ps` read, as on Linux and macOS alike. -/
-def Left.look (linger : String) (ours : String → Bool) : IO Left := do
+/-- The scratch directories: the `linger-*` directories under the scratch roots,
+`Verify.Harness.tempRoot` and `Verify.Harness.socketRoot`, each its path. -/
+def scratchDirs : IO (List String) := do
   let mut dirs := []
   for root in [← Verify.Harness.tempRoot, Verify.Harness.socketRoot] do
     let entries ←
@@ -41,6 +41,13 @@ def Left.look (linger : String) (ours : String → Bool) : IO Left := do
         if let .ok metadata← entry.path.symlinkMetadata.toBaseIO then
           if metadata.type == .dir then
             dirs := entry.path.toString :: dirs
+  return dirs.eraseDups
+
+/-- One look at what is left: the scratch directories (`scratchDirs`), and the daemons whose
+program is `linger` or lies in a scratch directory `ours` names, from one `ps` read, as on Linux
+and macOS alike. -/
+def Left.look (linger : String) (ours : String → Bool) : IO Left := do
+  let dirs ← scratchDirs
   let out ← IO.Process.output { cmd := "ps", args := #["-e", "-ww", "-o", "pid=,args="] }
   let daemons :=
     (out.stdout.splitOn "\n").filterMap fun line =>
@@ -52,7 +59,7 @@ def Left.look (linger : String) (ours : String → Bool) : IO Left := do
           pid.toNat?.map (·, line.trimAscii.toString)
         else none
       | _ => none
-  return { dirs := dirs.eraseDups, daemons }
+  return { dirs, daemons }
 
 /-- What `after` holds that `before` did not: the scratch directories whose names `ours` says a
 suite of the run created, and every daemon. -/
@@ -63,14 +70,112 @@ def Left.since (before after : Left) (ours : String → Bool) : Left :=
         !before.dirs.contains dir && ours ((System.FilePath.mk dir).fileName.getD ""),
     daemons := after.daemons.filter fun (pid, _) => !before.daemons.any (·.1 == pid) }
 
+/-- Whether `path` is the directory `dir` or a path below it. -/
+def below (dir path : String) : Bool := path == dir || path.startsWith (dir ++ "/")
+
+/-- Whether the command line `line`, as `ps` prints it, or the directory `cwd` names the directory
+`dir` or a path below it (`below`): `cwd`, or a word of `line`, split at blanks, quotes, `=` and
+`:`, as a shell's script and a variable's setting spell paths. -/
+def names (dir line cwd : String) : Bool :=
+  let words := line.split fun c => c.isWhitespace || c == '\'' || c == '"' || c == '=' || c == ':'
+  below dir cwd || words.toStringList.any (below dir)
+
+/-- The processes whose command line or directory names one of `dirs` (`names`), but this one,
+each its pid and command line, from one `ps` read, as on Linux and macOS alike, with each one's
+directory where the host tells it through `/proc`, as Linux does (`Os.Shell.dirOf`), one that was
+removed by the path it had, without the ` (deleted)` Linux puts after it. A look, which ends
+nothing: a person's own process names such a directory too, as a shell does whose command line or
+directory is there. -/
+def naming (dirs : List String) : IO (List (Nat × String)) := do
+  let me := (← Os.Shell.getpid).toNat
+  let out ← IO.Process.output { cmd := "ps", args := #["-e", "-ww", "-o", "pid=,args="] }
+  let mut found := []
+  for line in out.stdout.splitOn "\n" do
+    let words := (line.split Char.isWhitespace).toStringList.filter (· != "")
+    let some pid := words.head?.bind (·.toNat?) | continue
+    if pid == 0 || pid == me || pid > 0x7FFFFFFF then
+      continue
+    let dir ← Os.Shell.dirOf pid.toUInt32
+    let cwd :=
+      if dir.endsWith " (deleted)" then String.ofList (dir.toList.take (dir.length - 10)) else dir
+    if dirs.any (names · line cwd) then
+      found := (pid, line.trimAscii.toString) :: found
+  return found.reverse
+
+/-- The variables the harness sets, for each program a suite starts, to a directory of the suite's
+own: its home (`Verify.Harness.homeVariables`), its runtime and tmux directories
+(`Verify.Harness.processSettings`, `Verify.Harness.Env.fallbackEnv`,
+`Verify.Harness.Env.sourceEnv`) and its state directory (`Verify.Harness.Env.procEnv`). -/
+def settings : List String := ["HOME", "XDG_RUNTIME_DIR", "TMUX_TMPDIR", "LINGER_DIR"]
+
+/-- Whether an environment, its entries each ended by a NUL, as `/proc/<pid>/environ` holds them,
+sets one of `settings` to one of `dirs` or a path below it (`below`). -/
+def setsIn (dirs : List String) (entries : ByteArray) : Bool :=
+  (entries.toList.splitOn 0).any fun entry =>
+    match (String.fromUTF8? (ByteArray.mk entry.toArray)).map (·.splitOn "=") with
+    | some (key :: value) => settings.contains key && dirs.any (below · ("=".intercalate value))
+    | _ => false
+
+/-- The processes a suite whose directories are `dirs` started and left running, but this one,
+each its pid and command line, from one `ps` read. Where the host tells a process's environment
+through `/proc`, as Linux does, each one whose environment sets one of `settings` there (`setsIn`),
+as each process the suite started has them (`Verify.Harness.onAllowlist`,
+`Verify.Harness.Env.procEnv`): its daemons, its helpers, the commands it ran and its sessions'
+programs. Elsewhere each one whose parent ended, so that `init` took it over, as each daemon is
+once it began and, as macOS gives an orphan to `launchd`, each other once the suite ended, and
+whose words name one of `dirs` (`names`). Neither its words nor its directory make a person's own
+process one of these, as a shell's whose command line or directory names such a directory: its
+environment is the person's session's, and its parent lives. -/
+def startedIn (dirs : List String) : IO (List (Nat × String)) := do
+  let me := (← Os.Shell.getpid).toNat
+  let procfs ← Os.Shell.procfs
+  let out ← IO.Process.output { cmd := "ps", args := #["-e", "-ww", "-o", "pid=,ppid=,args="] }
+  let mut found := []
+  for line in out.stdout.splitOn "\n" do
+    let words := (line.split Char.isWhitespace).toStringList.filter (· != "")
+    let some pid := words.head?.bind (·.toNat?) | continue
+    if pid == 0 || pid == me || pid > 0x7FFFFFFF then
+      continue
+    let started ←
+      if procfs then
+        try
+          pure (setsIn dirs (← IO.FS.readBinFile s!"/proc/{pid}/environ"))
+        catch _ =>
+          pure false
+      else
+        pure ((words.drop 1).head? == some "1" && dirs.any (names · line ""))
+    if started then
+      found := (pid, line.trimAscii.toString) :: found
+  return found.reverse
+
+/-- End each process a suite whose directories are `dirs` started and left running (`startedIn`),
+with SIGKILL, again under the hang guard (`Verify.Harness.hangMs`) until none is left: what a suite
+a signal ended left that its own cleanup would have ended, as a daemon held in the open of a FIFO a
+check made, which nothing opens once the check is gone, a helper that feeds one, or a command that
+waits for a daemon, so that no process the suite started outlives it. -/
+def endStarted (dirs : List String) : IO Unit := do
+  if dirs.isEmpty then
+    return
+  discard <|
+      Verify.Harness.waitFor Verify.Harness.hangMs do
+        let left ← startedIn dirs
+        for (pid, _) in left do
+          try
+            Os.Shell.kill pid.toUInt32 Os.Shell.sigkill
+          catch _ =>
+            pure ()
+        return left.isEmpty
+
 /-- Run independent suites in separate processes, with at most four alive.
 The caller supplies the only assertion-count inventory: each suite's name, how many
 checks it reports and how many of those say `SKIP`, which the platform could not
 measure (`Verify.Harness.expectMeasured`); the rest must say `PASS`. Each process keeps
 its combined output in its own log; ordinary `spawn` preserves inherited SIGINT.
-Wait for every started suite even when another fails, and remove the directory of one a signal
-ended (`Verify.Harness.processRootOf`), which its `Verify.Harness.onAllowlist` no longer can,
-once a rename has shown that it is the user's own.
+Wait for every started suite even when another fails. Of one a signal ended, which neither its
+own cleanup nor its `Verify.Harness.onAllowlist` reaches any more, end each process it started and
+left running (`endStarted`), as its directories, those whose names carry its pid (`carries`), tell
+them, and remove its directory (`Verify.Harness.processRootOf`), once a rename has shown that it is
+the user's own.
 
 With `checkLeaks`, the run also fails when it leaves anything behind that it did not find: a
 scratch directory a suite created (`carries`, of its pid), or a daemon running this checkout's
@@ -116,6 +221,9 @@ def run (binary : String) (args : Array String) (logDir : System.FilePath)
     -- nobody else can change, and refuses another user's, whose entries that user could swap
     -- for links as a removal reads them
     if code ≥ 128 then
+      endStarted <|
+          (← scratchDirs).filter fun dir =>
+            carries [child.pid] ((System.FilePath.mk dir).fileName.getD "")
       let root := Verify.Harness.processRootOf child.pid
       let held := System.FilePath.mk s!"{root}-left"
       if let .ok true← (Os.Shell.renameNew root.toString held.toString).toBaseIO then

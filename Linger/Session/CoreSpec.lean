@@ -228,7 +228,10 @@ the daemon's report. When that wait runs out, the two race for the request's tic
 takes it at its commit point, before the session is visible, and the command takes it when it
 stops waiting. Whoever takes it decides whether the program runs, so the command's answer cannot
 contradict what happens. A daemon that took it runs the program only once a save on disk holds the
-session, so a session that a crash ends after the command heard it runs is one a resume finds. -/
+session, so a session that a crash ends after the command heard it runs is one a resume finds. A
+command whose daemon took the ticket waits a bounded time more for it to say; past that, the
+command says that it cannot tell whether the program runs, which that daemon alone decides, rather
+than an answer the daemon could make false. -/
 
 /-- Who took a request's ticket. -/
 inductive Taker where
@@ -244,6 +247,9 @@ inductive Answer where
   | started
   /-- The program does not run. -/
   | notStarted
+  /-- The daemon took the ticket and did not say, within the command's waits, whether the program
+  runs: that daemon decides it, and the command cannot tell. -/
+  | unknown
   deriving Repr, DecidableEq
 
 /-- A request for a program, as the command and its daemon move it on. -/
@@ -263,10 +269,11 @@ structure Request where
 
 /-- How a request moves on, given the daemon's decision whether to run the program from whether
 it took the ticket (`proceeds`), its decision whether to begin it from whether a save on disk holds
-the session (`begins`), and the command's answer from whether it took the ticket and whether the
-program runs (`answer`). Taking the ticket is one atomic step for either side, as unlinking one
-file name is: of two unlinks of a name, one succeeds. -/
-inductive Step (proceeds begins : Bool → Bool) (answer : Bool → Bool → Answer) :
+the session (`begins`), and the command's answer from whether it took the ticket and what it knows
+of whether the program runs, `none` when the daemon that took the ticket did not say (`answer`).
+Taking the ticket is one atomic step for either side, as unlinking one file name is: of two
+unlinks of a name, one succeeds. -/
+inductive Step (proceeds begins : Bool → Bool) (answer : Bool → Option Bool → Answer) :
     Request → Request → Prop where
   /-- The daemon reaches its commit point first and takes the ticket. -/
   |
@@ -286,15 +293,20 @@ inductive Step (proceeds begins : Bool → Bool) (answer : Bool → Bool → Ans
   commandTakes (r : Request) (free : r.taker = none) (unanswered : r.answer = none) :
     Step proceeds begins answer r
       { r with
-        taker := some .command, answer := some (answer true r.runs) }
+        taker := some .command, answer := some (answer true (some r.runs)) }
   /-- The daemon took the ticket: the command answers once the daemon has decided. -/
   |
   commandAnswers (r : Request) (lost : r.taker = some .daemon) (decided : r.settled = true)
     (unanswered : r.answer = none) :
-    Step proceeds begins answer r { r with answer := some (answer false r.runs) }
+    Step proceeds begins answer r { r with answer := some (answer false (some r.runs)) }
+  /-- The daemon took the ticket and did not say, within the command's waits, what it decided, if
+  it has: the command answers without knowing whether the program runs. -/
+  |
+  commandGivesUp (r : Request) (lost : r.taker = some .daemon) (unanswered : r.answer = none) :
+    Step proceeds begins answer r { r with answer := some (answer false none) }
 
 /-- The states a request reaches from its start, by either side's steps in any order. -/
-inductive Reachable (proceeds begins : Bool → Bool) (answer : Bool → Bool → Answer) :
+inductive Reachable (proceeds begins : Bool → Bool) (answer : Bool → Option Bool → Answer) :
     Request → Prop where
   /-- Nobody has taken the ticket. -/
   | init : Reachable proceeds begins answer {}
@@ -4305,9 +4317,10 @@ structure Process where
   whether a save on disk holds the session: its first, for a new session, or the checkpoint a
   resume loads. -/
   begins : Bool → Bool
-  /-- What the command that asked for a program answers once its request is decided, from whether
-  the command took the ticket and whether the program runs. -/
-  answer : Bool → Bool → Start.Answer
+  /-- What the command that asked for a program answers once its request is decided, or once its
+  waits for the daemon that took the ticket run out, from whether the command took the ticket and
+  what it knows of whether the program runs, `none` when that daemon did not say. -/
+  answer : Bool → Option Bool → Start.Answer
   /-- The environment a start gives its program, each entry's bytes, of the session's ID, the
   socket its daemon reads the program's notifications at and the entries of the environment of the
   command that asked for the session. -/

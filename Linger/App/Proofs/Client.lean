@@ -92,6 +92,11 @@ theorem client_startWaitMs : client.startWaitMs = Patience.startWaitMs := rfl
 @[simp]
 theorem client_socketWaitCapMs : client.socketWaitCapMs = Patience.socketWaitCapMs := rfl
 
+/-- linger's `start`, `resume` and attach wait at most `Patience.takenWaitMs` more for a daemon that
+took their request to say whether the program started. -/
+@[simp]
+theorem client_takenWaitMs : client.takenWaitMs = Patience.takenWaitMs := rfl
+
 /-- A linger command that hands its daemon over waits for the daemon's answer
 `Patience.upgradeWaitMs`. -/
 @[simp]
