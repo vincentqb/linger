@@ -1,6 +1,6 @@
 module
 
-import Linger.Session.CoreCode
+import Linger.Session.CoreSpec
 
 public section
 

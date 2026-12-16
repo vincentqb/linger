@@ -4167,6 +4167,13 @@ nothing. `patient` holds a process's `handedWaitMs` to it. -/
 @[expose]
 def handedWaitMs : Nat := Os.hangMs
 
+/-- How long a daemon lets a connection finish the bytes it owes once it closes it, and every
+connection once the session has ended: the hang bound, for both, past which it takes a client that
+reads nothing as hung, since a loaded host slows a client's reads and never changes them.
+`patient` holds a process's `drainTimeoutMs` to it. -/
+@[expose]
+def drainTimeoutMs : Nat := Os.hangMs
+
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of
 the signals its signal pipe carried, when a poll round asks after its program's end and what it

@@ -1336,6 +1336,12 @@ each wait is the one linger states rejects it. -/
 @[expose]
 def handedForAnHour (P : Process) : Process := { P with handedWaitMs := 3600000 }
 
+/-- A wrong process: a daemon lets a connection it closes drain for an hour, and every connection
+once the session has ended, so that a client that reads nothing keeps an ended session's daemon,
+and its name, an hour. The headline that each wait is the one linger states rejects it. -/
+@[expose]
+def drainsForAnHour (P : Process) : Process := { P with drainTimeoutMs := 3600000 }
+
 /-- A wrong process: its daemon listens on what `P`'s lists, and TCP port 8080 besides
 (`Session.listensTcp`). The headline that linger listens on no IP port rejects it. -/
 @[expose]

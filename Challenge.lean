@@ -4633,6 +4633,12 @@ theorem patient_rejects_hour_command :
         (Import.Importer.commandsForAnHour Import.impl) Display.listing := by
   sorry
 
+@[kills patient]
+theorem patient_rejects_hour_drain :
+    ¬App.Patient (Process.drainsForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
     App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable

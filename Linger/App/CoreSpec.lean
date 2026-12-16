@@ -1356,12 +1356,12 @@ attach for the socket or the report of a daemon it spawned, a command that hands
 the daemon's answer, and a command for a name another process holds, as an offline reader holds it
 while it reads, linger's import (`I`), which tells how long `ls --resurrect` waits for each live
 daemon and how long each command an import runs may take, and listings (`L`), which tell what an
-attached client's sample counts: each of those waits but a daemon's for a connection it closes, an
-ending's and a command's for a name another process holds is the one linger states,
-`Session.claimWaitMs`, `Session.probeMs`, `Session.handedWaitMs`, `Session.replyMs`,
-`Session.Names.lockWaitMs`, `Patience.summaryMs`, `Patience.startWaitMs`,
-`Patience.socketWaitCapMs`, `Patience.upgradeWaitMs`, `Import.Resurrect.exportMs` and
-`Import.Resurrect.commandMs`, so that linger takes a silent peer as hung when it says it does, and
+attached client's sample counts: each of those waits but an ending's and a command's for a name
+another process holds is the one linger states, `Session.claimWaitMs`, `Session.probeMs`,
+`Session.handedWaitMs`, `Session.replyMs`, `Session.drainTimeoutMs`, `Session.Names.lockWaitMs`,
+`Patience.summaryMs`, `Patience.startWaitMs`, `Patience.socketWaitCapMs`,
+`Patience.upgradeWaitMs`, `Import.Resurrect.exportMs` and `Import.Resurrect.commandMs`, so that
+linger takes a silent peer as hung when it says it does, and
 each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as
 hung, since a loaded host slows an answer and never changes it; a process that finds a session's
 lock held tries it again only while a process that lets it go holds it, as an offline reader does
@@ -1385,7 +1385,7 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     Os.hangMs ≤ K.heldNameMs ∧
     I.exportMs = Import.Resurrect.exportMs ∧
     I.commandMs = Import.Resurrect.commandMs ∧
-    Os.hangMs ≤ P.drainTimeoutMs ∧
+    P.drainTimeoutMs = Session.drainTimeoutMs ∧
     (∀ send ∈ P.ending, Os.hangMs ≤ send.wait) ∧
     (∀ holder expired, N.onLock holder expired = Session.Claim.moveOf holder expired) ∧
     ∀ (status : List (String × String) → Display.Status.Status)

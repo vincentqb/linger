@@ -688,4 +688,12 @@ theorem patient_rejects_hour_command :
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
+theorem patient_rejects_hour_drain :
+    ¬App.Patient (Process.drainsForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a daemon that lets a connection it closes drain for an hour
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
 end Linger
