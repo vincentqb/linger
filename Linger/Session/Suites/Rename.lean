@@ -246,22 +246,49 @@ private def layoutChecks (e : Env) : IO Unit := do
         (← contents s!"{e.dir}/names/g") == some freshId)
       s!"LINGER_SESSION holds the session's ID, which a rename keeps; a name a renamed session's \
         ID holds gets a fresh one, which no listing shows ({freshId})"
-  -- a wait begun before a rename answers with the program's status
-  let _ ← e.cli #["start", "w", "/bin/sh", "-c", "read line; exit 7"]
+  -- a wait begun before a rename answers with the program's status, once `start` has said that
+  -- the session started; a start that answers otherwise gave the wait no session it knew of, and
+  -- the check says what it answered and, when its time limit passed, that it ran out of time
+  let began ← IO.monoMsNow
+  let (startRc, _, startErr) ← e.cli #["start", "w", "/bin/sh", "-c", "read line; exit 7"]
+  let startMs := (← IO.monoMsNow) - began
   let waiter ←
     IO.Process.spawn
         { cmd := e.bin, args := #["wait", "w"], env := e.procEnv, stdin := .null, stdout := .null,
-          stderr := .null }
+          stderr := .piped }
   -- nothing the session reports says a wait is under way, but the waiter connects to the daemon
   -- only once it has looked the name up, and then waits for that session whatever renames follow
+  let lookBegan ← IO.monoMsNow
   let looked ←
     await "the wait of w to connect to its daemon" do
         return (← socketsHeld waiter.pid).any (· > 0)
-  let (wRc, _, _) ← e.cli #["rename", "w", "v"]
-  let _ ← e.cli #["send", "v", "go\n"]
+  let lookMs := (← IO.monoMsNow) - lookBegan
+  let (wRc, _, wErr) ← e.cli #["rename", "w", "v"]
+  let (sendRc, _, _) ← e.cli #["send", "v", "go\n"]
+  let waitBegan ← IO.monoMsNow
   let waited ← waitProcess waiter hangMs
-  expect (looked && wRc == 0 && waited == some 7)
-      s!"a wait begun before a rename answers with the program's status ({waited})"
+  let waitMs := (← IO.monoMsNow) - waitBegan
+  -- the waiter has ended, so what it said is all it says
+  let waitSaid ←
+    if waited.isSome then
+      waiter.stderr.readToEnd
+    else
+      pure ""
+  -- what a command answers when its time limit passed, as `start`'s does when its daemon did not
+  -- answer in time or did not say whether the program started
+  let late := Linger.App.cli.code (Linger.App.cli.answer .late)
+  expect (startRc == 0 && looked && wRc == 0 && waited == some 7)
+      (if startRc == late then
+        s!"the start of w ran out of time: it answered {startRc} after {startMs} ms, so the wait \
+          had no session it knew of to follow ({startErr.trimAscii})"
+      else
+        if startRc != 0 then
+          s!"the start of w answered {startRc} after {startMs} ms, so it began no session for a \
+            wait to follow ({startErr.trimAscii})"
+        else
+          s!"a wait begun before a rename answers with the program's status ({waited} after \
+            {waitMs} ms, saying {waitSaid.quote}; it connected: {looked}, after {lookMs} ms; \
+            start took {startMs} ms; rename {wRc} ({wErr.trimAscii}), send {sendRc})")
 
 /-- An entry a person wrote, a session's ID and the newline `echo` ends it with, leads to the
 session, which lists under the entry's name and no longer under its ID (`Names.idOf`). The check
