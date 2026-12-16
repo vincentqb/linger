@@ -285,18 +285,22 @@ def onKey (s : State) : Key → Outcome
   | .refresh => .stay s
 
 /-- **What a chooser writes as it takes the terminal**, in the standard sequences that say it: the
-alternate screen, the cursor saved as DECSC saves it, with its character sets (DECSET 1049), ASCII
-designated in G0 and G1 (`ESC ( B`, `ESC ) B`) and G0 shifted in (SI), the cursor hidden (DECRST
-25) and bracketed paste on (DECSET 2004). -/
+alternate screen, the cursor saved as DECSC saves it, with its character sets (DECSET 1049), the
+scroll region the whole screen (DECSTBM, `CSI 0 ; 0 r`, whose parameters 0 are each the default),
+ASCII designated in G0 and G1 (`ESC ( B`, `ESC ) B`) and G0 shifted in (SI), the cursor hidden
+(DECRST 25) and bracketed paste on (DECSET 2004). Its first byte, an ESC, abandons any sequence or
+string a program left open, as xterm reads it, so it begins with no CAN. -/
 @[expose]
 def takeover : List Terminal.Vt.Ref.Seq :=
-  [.set .alt true, .designate false false, .designate true false, .shift false, .set .cursor false,
-    .set .paste true]
+  [.set .alt true, .decstbm 0 0, .designate false false, .designate true false, .shift false,
+    .set .cursor false, .set .paste true]
 
 /-- **What a chooser writes as it gives the terminal back**, in the standard sequences that say
 it: every attribute off (SGR 0), bracketed paste off (DECRST 2004), the cursor shown (DECSET 25)
 and the main screen, the cursor where it was before the chooser took the terminal (DECRST
-1049). -/
+1049). It leaves the whole screen as the scroll region: DECSC and DECRC save and restore no
+margins, so a region a program set before the takeover could be given back only by asking the
+terminal for it (DECRQSS), which linger does not do. -/
 @[expose]
 def handback : List Terminal.Vt.Ref.Seq :=
   [.sgr [.reset], .set .paste false, .set .cursor true, .set .alt false]
@@ -661,11 +665,12 @@ as a cycle; the count of the rows its query matches is how many listed targets t
 (`matching`), and typing a character never makes the query match more rows; and each key does
 what fzf's and readline's keys do (`onKey`), over the rows the state shows (`rows`); the count of
 the rows left out is the sum of the counts it names, when it names any; and the chooser takes the
-terminal with the standard sequences that switch to the alternate screen, saving the cursor,
-designate ASCII in G0 and G1 and shift G0 in, hide the cursor and turn bracketed paste on
-(`takeover`), and gives it back with the standard sequences that turn every attribute and
-bracketed paste off, show the cursor and return to the main screen (`handback`); and each key a
-person presses requests the action a line editor and fzf bind it to (`Key.ofInput`). -/
+terminal with the standard sequences that switch to the alternate screen, saving the cursor, make
+the whole screen the scroll region, designate ASCII in G0 and G1 and shift G0 in, hide the cursor
+and turn bracketed paste on (`takeover`), and gives it back with the standard sequences that turn
+every attribute and bracketed paste off, show the cursor and return to the main screen
+(`handback`); and each key a person presses requests the action a line editor and fzf bind it to
+(`Key.ofInput`). -/
 @[expose, reducible]
 def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
   Reached Sel.step Sel.enter Sel.relist

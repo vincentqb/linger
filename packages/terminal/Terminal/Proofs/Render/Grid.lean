@@ -1109,7 +1109,8 @@ theorem home_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
 modes, `top = 0`, `bot = rows - 1`, no alt screen) and of matching dimensions with
 reproducible rows, `gridAnsi v.grid` reproduces `v.grid` exactly — array for array, cell for
 cell. This is the heart of the grid claim; `restore_grid_of_paint` bolts the clear and the
-tail onto it.
+tail onto it. Origin mode may be either: with the region the whole screen, the home is the
+screen's first cell under DECOM as without it.
 
 The seventh conjunct is the **history**, and it is here rather than in a `Fixes (·.sb)` lemma
 because `gridAnsi` cannot have one: the stage ends in `joinCRLF`, and a `CRLF` with the cursor
@@ -1120,8 +1121,8 @@ pushes exactly `v.grid.size - v.rows` rows). -/
 theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.rows = v.rows)
     (hpos : 0 < v.cols) (hub : v.cols < 65533) (htop : u.top = 0) (hbot : u.bot = v.rows - 1)
     (hg : u.pstate = .ground) (hun : u.u8need = 0) (hua : u.u8acc = 0)
-    (hins : u.modes.insert = false) (hwrap : u.modes.wrap = true) (horg : u.modes.origin = false)
-    (hg0 : u.g0Line = false) (hg1 : u.g1Line = false) (hgsz : u.grid.size = v.rows)
+    (hins : u.modes.insert = false) (hwrap : u.modes.wrap = true) (hg0 : u.g0Line = false)
+    (hg1 : u.g1Line = false) (hgsz : u.grid.size = v.rows)
     (hrlens : ∀ y', (u.getRow y').size = v.cols)
     (hvok : ∀ y', RowOk v.cols (v.grid.getD y' (blankRow v.cols {})))
     (hvsz : v.grid.size = v.rows) :
@@ -1178,7 +1179,7 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
               pen := ({} : Pen), last := none }
             0 0)).cursor.pending =
         false := by
-    simp [Vt.moveTo, horg]
+    simp [Vt.moveTo, htop]
   have hwalk :
     Walking v.cols v.rows v.grid
       ((Vt.moveTo
@@ -1245,9 +1246,8 @@ definitionally. -/
 theorem gridAnsi_writes_rows {u : Vt} {tg : Array Row} {cols rows : Nat} (hcols : u.cols = cols)
     (hrows : u.rows = rows) (hpos : 0 < cols) (hub : cols < 65533) (htop : u.top = 0)
     (hbot : u.bot = rows - 1) (hg : u.pstate = .ground) (hun : u.u8need = 0) (hua : u.u8acc = 0)
-    (hins : u.modes.insert = false) (hwrap : u.modes.wrap = true) (horg : u.modes.origin = false)
-    (hg0 : u.g0Line = false) (hg1 : u.g1Line = false) (hgsz : u.grid.size = rows)
-    (hrlens : ∀ y', (u.getRow y').size = cols)
+    (hins : u.modes.insert = false) (hwrap : u.modes.wrap = true) (hg0 : u.g0Line = false)
+    (hg1 : u.g1Line = false) (hgsz : u.grid.size = rows) (hrlens : ∀ y', (u.getRow y').size = cols)
     (hvok : ∀ y', RowOk cols (tg.getD y' (blankRow cols {}))) (hvsz : tg.size = rows) :
     (u.feed (gridAnsi tg)).grid = tg ∧
       (u.feed (gridAnsi tg)).pstate = .ground ∧
@@ -1258,7 +1258,7 @@ theorem gridAnsi_writes_rows {u : Vt} {tg : Array Row} {cols rows : Nat} (hcols 
   gridAnsi_writes_grid (u := u) (v :=
     { u with
       grid := tg, cols := cols, rows := rows })
-    hcols hrows hpos hub htop hbot hg hun hua hins hwrap horg hg0 hg1 hgsz hrlens hvok hvsz
+    hcols hrows hpos hub htop hbot hg hun hua hins hwrap hg0 hg1 hgsz hrlens hvok hvsz
 
 /-! ### The prologue's canonical mid-stream state — the entry `gridAnsi_writes_grid` assumes
 
@@ -1812,12 +1812,12 @@ theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
   intro u
   obtain ⟨e1, e2, -, -, e5, -, e7, -, -, -, -, -, -, -, -, est⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
-  obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, -, -⟩ :=
+  obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8, f9, -, f11, f12, f13, f14, -, -⟩ :=
     scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)) (v := v)
       (Good.feed _ hgood) (renderable_feed hren _) e1 e2 e5 e7 est
   have hw :=
-    gridAnsi_writes_grid f1 f2 hpos hub f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 (by rw [f13]) f14
-      hvren.main.2 hvren.main.1
+    gridAnsi_writes_grid f1 f2 hpos hub f3 f4 f5 f6 f7 f8 f9 f11 f12 (by rw [f13]) f14 hvren.main.2
+      hvren.main.1
   have hpeel :
     u =
       ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)).feed
@@ -2005,7 +2005,7 @@ theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols
   intro s
   obtain ⟨hAgrid, -, hAun, hAua, hAins, hAwrap, hAsb⟩ :=
     gridAnsi_writes_rows (u := z) (tg := mg) hcols hrows hpos hub htop hbot hg hun hua hins hwrap
-      horg hg0 hg1 hgsz hrlens hmok hmsz
+      hg0 hg1 hgsz hrlens hmok hmsz
   have hAg : s.pstate = .ground := (quiet_gridAnsi mg z hg horg).1
   have hAorg : s.modes.origin = false := (quiet_gridAnsi mg z hg horg).2
   have hAstick : stick s = stick z := (smap_id_gridAnsi mg z hg).2
@@ -2126,8 +2126,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     rw [hZmodes, hpm]; split <;> exact sins
   have zwrap : z.modes.wrap = true := by
     rw [hZmodes, hpm]; split <;> exact swrap
-  have zorg : (if ms.origin then { z.modes with origin := false } else z.modes).origin = false := by
-    rw [hZmodes, hpm]; split <;> simp_all
   have hpc : (s.feed (parkAnsi v.cols mainGrid ms)).cols = v.cols := by
     rw [hpark]; exact sc
   have hpr : (s.feed (parkAnsi v.cols mainGrid ms)).rows = v.rows := by
@@ -2159,8 +2157,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
         rw [hoff]; dsimp only; split <;> exact zins)
       (by
         rw [hoff]; dsimp only; split <;> exact zwrap)
-      (by
-        rw [hoff]; exact zorg)
       (by
         rw [hoff]; exact hZg0)
       (by

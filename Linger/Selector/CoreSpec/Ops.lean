@@ -18,28 +18,32 @@ beside `Confined`, `Readies` and `Paints`, which also takes the renderer's paint
 namespace Linger.Selector.Picker
 
 /-- The terminals the chooser takes, of an emulator's operations `T` (`Terminal.Ops`): a live
-state (`Terminal.Vt.Live`) between control sequences and characters, without insert or origin
-mode, with autowrap and a scroll region that is the whole screen, in whatever character sets a
-program left in G0 and G1. -/
+state (`Terminal.Vt.Live`) without insert mode and with autowrap, in whatever parser state, origin
+mode, scroll region and character sets a program left: inside a control sequence or a string it
+never ended, in origin mode, with a scroll region of a few rows, or with DEC Special Graphics in G0
+or G1. -/
 @[expose, reducible]
 def Taken {V : Type} (T : Terminal.Ops V) (v : V) : Prop :=
   Terminal.Vt.Live T.init T.feed T.resize T.quiesce T.Decodable v ∧
-    T.atBoundary v = true ∧
-    (T.getModes v).insert = false ∧
-    (T.getModes v).wrap = true ∧
-    (T.getModes v).origin = false ∧ (T.stick v).top = 0 ∧ (T.stick v).bot = T.rowCount v - 1
+    (T.getModes v).insert = false ∧ (T.getModes v).wrap = true
 
 /-- The terminals the chooser draws on, of an emulator's operations `T` (`Terminal.Ops`): one it
-takes (`Taken`), with ASCII character sets in G0 and G1. -/
+takes (`Taken`), between control sequences and characters, with a scroll region that is the whole
+screen and ASCII character sets in G0 and G1. -/
 @[expose, reducible]
 def Ready {V : Type} (T : Terminal.Ops V) (v : V) : Prop :=
-  Taken T v ∧ (T.stick v).g0 = false ∧ (T.stick v).g1 = false
+  Taken T v ∧
+    T.atBoundary v = true ∧
+    (T.stick v).top = 0 ∧
+    (T.stick v).bot = T.rowCount v - 1 ∧ (T.stick v).g0 = false ∧ (T.stick v).g1 = false
 
 /-- **Taking a terminal readies it**, of an emulator's operations `T` (`Terminal.Ops`) and the
 chooser's parts `Sel`: what the chooser writes as it takes a terminal (`Machine.enterAnsi`) makes
-any terminal it takes (`Taken`) one it draws on (`Ready`), whatever character sets a program left
-in G0 and G1, so that a frame's characters are drawn as themselves, none as a line or a symbol of
-DEC Special Graphics. -/
+any terminal it takes (`Taken`) one it draws on (`Ready`), whatever parser state, scroll region and
+character sets a program left, so that the takeover is read whole, as its first sequence's ESC
+abandons any sequence or string a program left open, a frame's rows stay where it draws them, none
+scrolled away by a line feed at the bottom of a smaller region, and its characters are drawn as
+themselves, none as a line or a symbol of DEC Special Graphics. -/
 @[expose, reducible]
 def Readies {V : Type} (T : Terminal.Ops V) (Sel : Machine) : Prop :=
   ∀ v, Taken T v → Ready T (T.feed v Sel.enterAnsi)

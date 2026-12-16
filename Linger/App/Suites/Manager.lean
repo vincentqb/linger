@@ -697,6 +697,19 @@ private def termiosRestored (s : Session) (rc : Nat) : IO Bool := do
 private def restored (s : Session) (rc : Nat) (entries : Nat := 1) : IO Bool := do
   return (← termiosRestored s rc) && modesRestored (← s.output.get) entries
 
+/-- Whether a terminal `a` shows each row and the window title a terminal `b` shows, and goes on
+showing them after each byte of `bytes` both read. -/
+private def lockstep (a b : Vt) (bytes : ByteArray) : Bool :=
+  let same (x y : Vt) :=
+    (List.range x.rowCount).map x.getRow == (List.range y.rowCount).map y.getRow &&
+      x.windowTitle == y.windowTitle
+  (bytes.foldl
+        (fun (acc : Vt × Vt × Bool) byte =>
+          let x := acc.1.step byte
+          let y := acc.2.1.step byte
+          (x, y, acc.2.2 && same x y))
+        (a, b, same a b)).2.2
+
 /-- A first snapshot can fail before UI entry or after a cancellable loading
 frame. Every entered visit must leave before the error, and actual termios must
 match the launcher. A prior completed attachment accounts for its own visit. -/
@@ -2251,6 +2264,66 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
           return clean && rows.any (has · "Beta") && rows.any (has · "Bravo") && sets.g0 &&
               sets.g1 &&
               sets.so
+  check e "frames-region"
+      "picker frames show every row as they are written on a terminal a program left on the alternate screen with a scroll region, and the scroll region is the whole screen once the picker gives the terminal back"
+      fun f => do
+      f.listing (namesListing ["Beta", "Bravo"])
+      withPrompt f.picker #[] fun s => do
+          unless ← s.typeQuery "B" "B" do
+            return false
+          s.text "\x03"
+          let clean ← restored s 130
+          let output ← s.output.get
+          let some entered := findBytes output Linger.Selector.Picker.enterAnsi | return false
+          let some left := findBytes output Linger.Selector.Picker.exitAnsi | return false
+          let some stop := findText output "MANAGER-EXIT:" | return false
+          -- right before the picker takes it, a program switches the terminal to the alternate
+          -- screen (DECSET 1049) and sets its scroll region to rows 1 to 6 (DECSTBM): a picker
+          -- that kept that region would scroll it at row 6 as its first frame goes down the
+          -- screen, and the rows its updates do not paint again would go on showing rows from
+          -- below them
+          let region := modeSet 1049 true ++ Terminal.Render.csiNum2 1 6 0x72
+          let taken := entered + Linger.Selector.Picker.enterAnsi.length
+          let fresh := (Vt.init 80 12).feedBytes (output.extract 0 entered)
+          let before := fresh.feedBytes (ByteArray.mk region.toArray)
+          -- after the takeover, each byte the picker writes leaves every row as it leaves it on
+          -- the terminal the takeover found with the whole screen as its scroll region
+          let same :=
+            lockstep (before.feedBytes (output.extract entered taken))
+              (fresh.feedBytes (output.extract entered taken)) (output.extract taken left)
+          let after := before.feedBytes (output.extract entered stop)
+          let sets := Terminal.Vt.stick after
+          IO.FS.writeFile (f.root / "region-observation")
+              s!"clean={clean}\nsame={same}\ntop={sets.top}\nbot={sets.bot}\n\
+                rows={after.rowCount}\n"
+          return clean && same && sets.top == 0 && sets.bot + 1 == after.rowCount
+  check e "frames-osc"
+      "picker frames leave the rows and the title of a terminal a program left inside a window title it never ended as they leave those of one without it"
+      fun f => do
+      f.listing (namesListing ["Beta", "Bravo"])
+      withPrompt f.picker #[] fun s => do
+          unless ← s.typeQuery "B" "B" do
+            return false
+          s.text "\x03"
+          let clean ← restored s 130
+          let output ← s.output.get
+          let some entered := findBytes output Linger.Selector.Picker.enterAnsi | return false
+          let some left := findBytes output Linger.Selector.Picker.exitAnsi | return false
+          -- right before the picker takes it, a program begins a window title (`ESC ] 2 ;`),
+          -- writes `abc` and never ends it: the takeover's first ESC abandons that string, as
+          -- xterm reads it, where a BEL or an ST would end it and set the title to `abc` until
+          -- the picker sets its own
+          let unended := [0x1B, 0x5D, 0x32, 0x3B, 0x61, 0x62, 0x63]
+          let taken := entered + Linger.Selector.Picker.enterAnsi.length
+          let fresh := (Vt.init 80 12).feedBytes (output.extract 0 entered)
+          let before := fresh.feedBytes (ByteArray.mk unended.toArray)
+          -- from the takeover's first byte on, each byte the picker writes leaves every row and
+          -- the title as it leaves them on the terminal without the unended title
+          let same := lockstep before fresh (output.extract entered left)
+          let titled := (before.feedBytes (output.extract entered taken)).windowTitle
+          IO.FS.writeFile (f.root / "osc-observation")
+              s!"clean={clean}\nsame={same}\ntaken={titled}\nwas={before.windowTitle}\n"
+          return clean && same
   check e "ctrl-r-ignored"
       "picker Ctrl-R preserves query and highlight without repaint or a listing of its own" fun f =>
       do

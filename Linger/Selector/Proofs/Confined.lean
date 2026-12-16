@@ -11,11 +11,13 @@ import Linger.Selector.Proofs.Draws
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Render.Ends
+import all Terminal.Proofs.Render.Grid
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Modes
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.PendingAccumulator
 import all Terminal.Proofs.Render.Sticky
+import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.Parser
 import all Terminal.Proofs.Vt.State
@@ -166,10 +168,10 @@ theorem confined_holds : Confined Terminal.ops Linger.Selector.impl := by
     show v.rows ≤ 65534
     omega
   refine
-    ⟨rest_of_keepsRest v hv.1.2.1 _ ?_,
+    ⟨rest_of_keepsRest v hv.2.1 _ ?_,
       frame_drawing s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount,
       fun before =>
-      ⟨rest_of_keepsRest v hv.1.2.1 _ ?_,
+      ⟨rest_of_keepsRest v hv.2.1 _ ?_,
         update_drawing s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount
           before hrows⟩⟩
   · show
@@ -194,21 +196,61 @@ private theorem mmap_enterAnsi :
       show (Vt.enterAlt { Vt.init 1 1 with modes := m } true).modes = m
       rw [modes_enterAlt]
   exact
-    ((((alt.comp (mmap_id_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
+    (((((alt.comp (mmap_id_stbm2 0 0)).comp
+                      (mmap_id_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
                   (mmap_id_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
               mmap_id_si).comp
           (mmap_cursorVis false)).comp
       (mmap_bracketed true)
 
+/-- `CSI 0 ; 0 r`, DECSTBM whose parameters 0 are each the default, from a state between control
+sequences and characters, sets the scroll region from the first row to the last. -/
+private theorem smap_stbm_whole : SMap (fun s => stStbm 0 (s.rows - 1) s) (csiNum2 0 0 0x72) := by
+  intro v hg
+  rw [show csiNum2 0 0 0x72 = [0x1B, 0x5B] ++ ((digits 0 ++ [0x3B]) ++ (digits 0 ++ [0x72])) from by
+      simp [csiNum2, csiB, List.append_assoc]]
+  rw [feed_append, feed_append]
+  obtain ⟨hc, hcu, hcs⟩ := stick_csi_open hg
+  obtain ⟨sB, hpB, hcurB, -, hparB, hsubB, hintB, hignB, hprivB, huB, hsB⟩ :=
+    stick_csi_semi_open 0 (by decide) hc hcu
+  have hst :
+    ∀ (u : Vt) (t : CsiState),
+      t.priv = sB.priv →
+        t.ignore = false →
+        t.params = sB.params.push (0, sB.curSub) →
+        stick (u.csiDispatch t 0x72) = stStbm 0 ((stick u).rows - 1) (stick u) := by
+    intro u t hpv hig hpar
+    have hpar' : t.params = (#[(0, false)] : Array (Nat × Bool)).push (0, false) := by
+      rw [hpar, hparB, hsubB]
+    rw [stick_csiDispatch_stbm u t hig (hpv.trans hprivB), (arg_of_two_of 1 hpar').1,
+      (arg_of_two_of u.rows hpar').2]
+    rfl
+  rw [csi_digits_tail_eq 0 0x72 (by decide) (by decide) hpB huB hintB hcurB
+      (by
+        rw [hparB]; decide)]
+  refine ⟨rfl, ?_⟩
+  rw [← hcs, ← hsB]
+  exact hst _ _ rfl hignB rfl
+
+/-- DECSTBM from the first row to the last, on a screen of two rows or more, makes the whole
+screen the scroll region. -/
+private theorem stStbm_whole (s : Sticky) (h : 2 ≤ s.rows) :
+    (stStbm 0 (s.rows - 1) s).top = 0 ∧ (stStbm 0 (s.rows - 1) s).bot = s.rows - 1 := by
+  have h1 : 0 < s.rows - 1 := by omega
+  have h2 : s.rows - 1 < s.rows := by omega
+  rw [stStbm_of h1 h2]
+  exact ⟨rfl, rfl⟩
+
 /-- What the chooser writes as it takes a terminal, from a state between control sequences and
-characters, switches it to the alternate screen, with ASCII in G0 and G1 and G0 shifted in. -/
+characters, switches it to the alternate screen, makes the whole screen the scroll region, and
+designates ASCII in G0 and G1 and shifts G0 in. -/
 private theorem smap_enterAnsi :
     SMap
       (fun s =>
-        { stAlt true s with
+        { stStbm 0 ((stAlt true s).rows - 1) (stAlt true s) with
           g0 := false, g1 := false, so := false })
       enterAnsi :=
-  ((((((smap_modeSet 1049 true (by decide) (by decide)).comp
+  (((((((smap_modeSet 1049 true (by decide) (by decide)).comp smap_stbm_whole).comp
                         (smap_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
                     (smap_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
                 smap_si).comp
@@ -218,44 +260,147 @@ private theorem smap_enterAnsi :
           (by decide))).congr
     fun _ => by simp [stCharset, stSetMode]
 
-/-- The switch to the alternate screen leaves a scroll region that is the whole screen as it was. -/
-private theorem stAlt_true_region (s : Sticky) (ht : s.top = 0) (hb : s.bot = s.rows - 1) :
-    (stAlt true s).top = 0 ∧ (stAlt true s).bot = s.rows - 1 := by
-  cases s with
-  | mk rows top bot g0 g1 so alt => cases alt <;> simp_all [stAlt]
+/-- An ESC leaves the modes of any terminal as they were: it abandons a sequence, holds the ESC of
+a string's possible ST, or begins a sequence, and a character it ends prints U+FFFD. -/
+private theorem modes_step_esc (v : Vt) : (v.step 0x1B).modes = v.modes := by
+  cases h : v.pstate with
+  | ground =>
+    rw [step_of_ground 0x1B h]
+    exact modes_abortUtf8 v 0x1B
+  | esc =>
+    rw [step_of_esc 0x1B h]
+    exact modes_abortUtf8 v 0x1B
+  | escInter i =>
+    rw [step_of_escInter 0x1B h]
+    exact modes_abortUtf8 v 0x1B
+  | csi s =>
+    rw [step_of_csi 0x1B h]
+    exact modes_abortUtf8 v 0x1B
+  | osc acc e =>
+    rw [step_of_osc 0x1B h]
+    cases e <;> exact modes_abortUtf8 v 0x1B
+  | str sos e =>
+    rw [step_of_str 0x1B h]
+    cases e <;> exact modes_abortUtf8 v 0x1B
+  | c1
+    p =>
+    have hw : (v.resume 0x1B).pstate = .ground := by
+      unfold Vt.resume
+      rw [h]
+      rfl
+    have hs :
+      v.step 0x1B =
+        Vt.settle (((v.resume 0x1B).abortUtf8 0x1B).prints 0x1B)
+          (((v.resume 0x1B).abortUtf8 0x1B).stepGround 0x1B) := by
+      unfold Vt.step
+      dsimp only
+      rw [ps_abortUtf8, hw]
+    rw [hs]
+    have hr : (v.resume 0x1B).modes = v.modes := by
+      unfold Vt.resume
+      rw [h]
+    exact (modes_abortUtf8 (v.resume 0x1B) 0x1B).trans hr
+
+/-- From any terminal, the `[` after an ESC opens a fresh collector and changes nothing else: an
+ESC at a boundary or in a sequence begins one, and in an OSC or a string the `[` after its ESC
+abandons it. -/
+private theorem esc_open_csi_eq (v : Vt) :
+    (v.step 0x1B).step 0x5B = { v.step 0x1B with pstate := .csi {} } := by
+  obtain ⟨hz, he | ⟨acc, he⟩ | ⟨sos, he⟩⟩ := Terminal.Vt.Conform.step_esc_any v
+  · rw [step_of_esc_quiet 0x5B he hz]
+    rfl
+  · rw [step_of_osc_quiet 0x5B he hz, Terminal.Vt.Conform.stepOsc_esc _ _ (x := 0x5B) (by decide)]
+    rfl
+  · rw [step_of_str 0x5B he, abortUtf8_of_uz 0x5B hz,
+      Terminal.Vt.Conform.stepStr_esc _ _ (x := 0x5B) (by decide)]
+    rfl
+
+/-- From a live terminal in any parser state, `ESC [` and what follows it read as from the
+terminal its ESC leaves, quiesced: the ESC abandons any sequence or string the terminal was in. -/
+private theorem feed_esc_csi {v : Vt} (hv : LiveReachableVt v) (rest : List UInt8) :
+    v.feed (0x1B :: 0x5B :: rest) = (v.step 0x1B).quiesce.feed (0x1B :: 0x5B :: rest) := by
+  have hz := (Terminal.Vt.Conform.step_esc_any v).1
+  have ha : (v.step 0x1B).u8acc = 0 :=
+    u8Ok_of_liveReachable (v := v.step 0x1B) (Terminal.Vt.Live.feed hv [0x1B]) hz
+  have hq : ((v.step 0x1B).quiesce.step 0x1B).step 0x5B = (v.step 0x1B).step 0x5B := by
+    rw [esc_open_csi_eq v, esc_open_csi_eq (v.step 0x1B).quiesce,
+      esc_step_eq (v := (v.step 0x1B).quiesce) rfl rfl]
+    suffices
+      ∀ w : Vt,
+        w.u8need = 0 →
+          w.u8acc = 0 →
+          ({ { w.quiesce with pstate := .esc } with pstate := .csi {} } : Vt) =
+            { w with pstate := .csi {} }
+      from this (v.step 0x1B) hz ha
+    intro w h0 h1
+    cases w
+    subst h0
+    subst h1
+    rfl
+  simp only [feed_cons, hq]
 
 /-- **Taking a terminal readies it.** What linger's chooser writes as it takes a terminal leaves
-any terminal it takes, in whatever character sets a program left in G0 and G1, one it draws on:
-between control sequences and characters, its modes and scroll region as `Taken` gives them and
-ASCII in G0 and G1. -/
+any terminal it takes, in whatever parser state, scroll region and character sets a program left,
+one it draws on: between control sequences and characters, its insert mode and autowrap as
+`Taken` gives them, the whole screen as its scroll region and ASCII in G0 and G1. Its first ESC
+abandons any sequence or string the program left open, so it reads as from that terminal at a
+boundary. -/
 theorem readies_holds : Readies Terminal.ops Linger.Selector.impl := by
-  intro v ⟨live, hb, hins, hwrap, horig, htop, hbot⟩
-  obtain ⟨hg, hu⟩ := (atBoundary_iff v).mp hb
-  obtain ⟨hg', hu', hm⟩ := mmap_enterAnsi v hg hu
-  have hs := (smap_enterAnsi v hg).2
-  have hrows : (v.feed enterAnsi).rows = v.rows := by
-    have := congrArg Sticky.rows hs
-    exact this.trans (stAlt_rows true (stick v))
-  have hreg := stAlt_true_region (stick v) htop hbot
+  intro v ⟨live, hins, hwrap⟩
+  have hv : LiveReachableVt v := live
+  have hw : LiveReachableVt (v.step 0x1B).quiesce :=
+    Terminal.Vt.Live.quiesce (Terminal.Vt.Live.feed hv [0x1B])
+  have hfeed : v.feed enterAnsi = (v.step 0x1B).quiesce.feed enterAnsi := by
+    rw [show enterAnsi = 0x1B :: 0x5B :: enterAnsi.drop 2 by decide +kernel]
+    exact feed_esc_csi hv _
+  obtain ⟨hg', hu', hm⟩ := mmap_enterAnsi (v.step 0x1B).quiesce rfl rfl
+  have hs :
+    stick ((v.step 0x1B).quiesce.feed enterAnsi) =
+      {
+        stStbm 0 ((stAlt true (stick (v.step 0x1B).quiesce)).rows - 1)
+          (stAlt true (stick (v.step 0x1B).quiesce)) with
+        g0 := false, g1 := false, so := false } :=
+    (smap_enterAnsi (v.step 0x1B).quiesce rfl).2
+  have hmodes : (v.step 0x1B).quiesce.modes = v.modes := modes_step_esc v
+  have hgood := good_of_liveReachable (Terminal.Vt.Live.feed hw enterAnsi)
+  have hR :
+    ((v.step 0x1B).quiesce.feed enterAnsi).rows =
+      (stAlt true (stick (v.step 0x1B).quiesce)).rows := by
+    show (stick ((v.step 0x1B).quiesce.feed enterAnsi)).rows = _
+    rw [hs]
+    show (stStbm 0 _ (stAlt true (stick (v.step 0x1B).quiesce))).rows = _
+    unfold stStbm
+    split <;> rfl
+  have hreg :
+    (stick ((v.step 0x1B).quiesce.feed enterAnsi)).top = 0 ∧
+      (stick ((v.step 0x1B).quiesce.feed enterAnsi)).bot =
+        ((v.step 0x1B).quiesce.feed enterAnsi).rows - 1 := by
+    have ht := hgood.topLe
+    have hb := hgood.botLt
+    have hpos := hgood.rowsPos
+    by_cases h1 : ((v.step 0x1B).quiesce.feed enterAnsi).rows = 1
+    · rw [h1] at hb ⊢
+      show
+        ((v.step 0x1B).quiesce.feed enterAnsi).top = 0 ∧
+          ((v.step 0x1B).quiesce.feed enterAnsi).bot = 1 - 1
+      omega
+    · rw [hR] at h1 hpos ⊢
+      rw [hs]
+      exact stStbm_whole (stAlt true (stick (v.step 0x1B).quiesce)) (by omega)
   show Ready Terminal.ops (v.feed enterAnsi)
+  rw [hfeed]
   refine
-    ⟨⟨Terminal.Vt.Live.feed live enterAnsi, (atBoundary_iff _).mpr ⟨hg', hu'⟩, ?_, ?_, ?_, ?_, ?_⟩,
-      ?_, ?_⟩
-  · show (v.feed enterAnsi).modes.insert = false
-    rw [hm]; exact hins
-  · show (v.feed enterAnsi).modes.wrap = true
-    rw [hm]; exact hwrap
-  · show (v.feed enterAnsi).modes.origin = false
-    rw [hm]; exact horig
-  · show (stick (v.feed enterAnsi)).top = 0
+    ⟨⟨Terminal.Vt.Live.feed hw enterAnsi, ?_, ?_⟩, (atBoundary_iff _).mpr ⟨hg', hu'⟩, hreg.1,
+      hreg.2, ?_, ?_⟩
+  · show ((v.step 0x1B).quiesce.feed enterAnsi).modes.insert = false
+    rw [hm, hmodes]
+    exact hins
+  · show ((v.step 0x1B).quiesce.feed enterAnsi).modes.wrap = true
+    rw [hm, hmodes]
+    exact hwrap
+  · show (stick ((v.step 0x1B).quiesce.feed enterAnsi)).g0 = false
     rw [hs]
-    exact hreg.1
-  · show (stick (v.feed enterAnsi)).bot = (v.feed enterAnsi).rows - 1
-    rw [hs, hrows]
-    exact hreg.2
-  · show (stick (v.feed enterAnsi)).g0 = false
-    rw [hs]
-  · show (stick (v.feed enterAnsi)).g1 = false
+  · show (stick ((v.step 0x1B).quiesce.feed enterAnsi)).g1 = false
     rw [hs]
 
 end Linger.Selector.Picker

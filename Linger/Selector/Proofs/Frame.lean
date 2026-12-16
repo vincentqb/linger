@@ -635,6 +635,9 @@ theorem update_drawn (before after : List (List UInt8)) (h : ∀ row ∈ after, 
 /-- What the selector writes when it takes the terminal is clean. -/
 theorem enterAnsi_clean : Clean enterAnsi := by
   unfold enterAnsi
+  have region : Clean (Terminal.Render.csiNum2 0 0 0x72) := by
+    rw [csiNum2_bytes]
+    exact clean_piece (by simp [Piece.Ok])
   have g0 : Clean (Terminal.Render.escCharset 0x28 0x42) := by
     rw [show Terminal.Render.escCharset 0x28 0x42 = (Piece.ascii false).bytes by decide +kernel]
     exact clean_piece (by simp [Piece.Ok])
@@ -645,7 +648,9 @@ theorem enterAnsi_clean : Clean enterAnsi := by
   exact
     clean_append
       (clean_append
-        (clean_append (clean_append (clean_append (clean_modeSet _ _ (by decide)) g0) g1) si)
+        (clean_append
+          (clean_append (clean_append (clean_append (clean_modeSet _ _ (by decide)) region) g0) g1)
+          si)
         (clean_modeSet _ _ (by decide)))
       (clean_modeSet _ _ (by decide))
 
@@ -659,8 +664,8 @@ theorem exitAnsi_clean : Clean exitAnsi := by
       (clean_modeSet _ _ (by decide))
 
 /-- **What the selector writes when it takes the terminal is the standard sequences that say so**
-(`takeover`): the alternate screen, the cursor saved, ASCII in G0 and G1 with G0 shifted in, the
-cursor hidden and bracketed paste on. -/
+(`takeover`): the alternate screen, the cursor saved, the whole screen as the scroll region, ASCII
+in G0 and G1 with G0 shifted in, the cursor hidden and bracketed paste on. -/
 theorem enterAnsi_takeover : enterAnsi = takeover.flatMap Terminal.Vt.Ref.Seq.bytes := by
   decide +kernel
 

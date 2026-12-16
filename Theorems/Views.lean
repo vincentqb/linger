@@ -245,12 +245,10 @@ private theorem views_stable_rejects_resort_parts :
     ¬App.ViewsStable (Selector.Machine.resorting Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a visit lists `a` and `b`, then lists them again as `b` and `a`, unsorted
@@ -266,12 +264,10 @@ private theorem views_stable_rejects_top_parts :
     ¬App.ViewsStable (Selector.Machine.toTop Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a visit that returns to `b` among `a` and `b` would land on `a`
@@ -287,12 +283,10 @@ private theorem views_stable_rejects_full_parts :
     ¬App.ViewsStable (Selector.Machine.repaintsAll Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- two equal frames would cost the full repaint's clear, where the update writes nothing
@@ -303,9 +297,8 @@ private theorem views_stable_rejects_full_parts :
   have bound :=
     (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false
         .attributes false false .attributes false none none (Vt.Vt.init 1 1)
-        ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-            decide +kernel, by decide +kernel⟩,
-          by decide +kernel, by decide +kernel⟩).2.2.1
+        ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel⟩).2.2.1
   have zero : ∀ n, (List.replicate n (0 : Nat)).sum = 0 := by
     intro n
     induction n with
@@ -323,12 +316,10 @@ private theorem views_stable_rejects_polling_parts :
     ¬App.ViewsStable (Selector.Machine.polling Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a chooser that fetched remote rows for every listing would fetch them for its second
@@ -344,12 +335,10 @@ private theorem views_stable_rejects_unheld_parts :
     ¬App.ViewsStable (Selector.Machine.unheld Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- `s`, shown idle, then listed live with no answer, would show no answer for the idle row it
@@ -370,12 +359,10 @@ private theorem views_stable_rejects_window_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step
         (Seen.windowed Session.infoFields State.seen) Display.listing := by
   -- by the window, a program that wrote reads working once a tick records when
@@ -393,12 +380,10 @@ private theorem views_stable_rejects_first_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.summaryFirst Display.listing) := by
   intro h
@@ -412,12 +397,10 @@ private theorem views_stable_rejects_every_sample_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.everySample Display.listing) := by
   -- `b`'s ask, known already, would be told again
@@ -438,12 +421,10 @@ private theorem views_stable_rejects_self_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.withSelf Display.listing) := by
   intro h
@@ -460,12 +441,10 @@ private theorem views_stable_rejects_before_attach_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.beforeAttach Display.listing) := by
   -- `b`'s ask, which began before the attach, would be told
@@ -485,12 +464,10 @@ private theorem views_stable_rejects_arrival_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.arrival Display.listing) := by
   intro h
@@ -515,12 +492,10 @@ private theorem views_stable_rejects_activity_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.byActivity Display.listing) := by
   intro h
@@ -537,12 +512,10 @@ private theorem views_stable_rejects_done_above_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.doneAboveLive Display.listing) := by
   intro h
@@ -559,12 +532,10 @@ private theorem views_stable_rejects_ended_above_saved_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.endedAboveSaved Display.listing) := by
   intro h
@@ -583,12 +554,10 @@ private theorem views_stable_rejects_none_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.unordered Display.listing) := by
   intro h
@@ -604,12 +573,10 @@ private theorem views_stable_rejects_lexicographic_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.lexicographic Display.listing) := by
   intro h
@@ -628,12 +595,10 @@ private theorem views_stable_rejects_relist_clears_parts :
     ¬App.ViewsStable (Selector.Machine.relistClears Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a visit with `a` typed would lose it when it lists again
@@ -659,12 +624,10 @@ private theorem views_stable_rejects_stale_descriptions_parts :
     ¬App.ViewsStable (Selector.Machine.staleDescriptions Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a visit that lists `a` again, now described as `x`, would keep no description
@@ -680,12 +643,10 @@ private theorem views_stable_rejects_listed_order_parts :
     ¬App.ViewsStable (Selector.Machine.listedOrder Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a view that showed `b` above `a` would enter with `a` above `b`, as listed
@@ -701,12 +662,10 @@ private theorem views_stable_rejects_enter_clears_parts :
     ¬App.ViewsStable (Selector.Machine.enterClears Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- `a` typed before the first listing would be lost when it comes
@@ -731,12 +690,10 @@ private theorem views_stable_rejects_focus_always_parts :
     ¬App.ViewsStable (Selector.Machine.focusAlways Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- with `a` typed, a visit that returns to `b` among `a` and `b` would land on `b`
@@ -763,12 +720,10 @@ private theorem views_stable_rejects_self_update_parts :
     ¬App.ViewsStable (Selector.Machine.selfUpdate Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- over the frame of a listing still loading, an update to the loaded frame would leave the
@@ -780,9 +735,8 @@ private theorem views_stable_rejects_self_update_parts :
   have brought :=
     (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false
           .attributes false true .attributes false none none (Vt.Vt.init 2 1)
-          ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-              decide +kernel, by decide +kernel⟩,
-            by decide +kernel, by decide +kernel⟩).1
+          ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel⟩).1
       0 (by decide +kernel)
   have loading :
     Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false .attributes false
@@ -814,12 +768,10 @@ private theorem views_stable_rejects_forgets_frame_parts :
     ¬App.ViewsStable (Selector.Machine.forgetsFrame Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- an update between two equal frames would paint their row again over a blank terminal
@@ -830,9 +782,8 @@ private theorem views_stable_rejects_forgets_frame_parts :
   have kept :=
     (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) true
           .attributes false true .attributes false none none (Vt.Vt.init 2 1)
-          ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-              decide +kernel, by decide +kernel⟩,
-            by decide +kernel, by decide +kernel⟩).2.1
+          ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
       0 (by decide +kernel) rfl
   have painted :
     Selector.impl.update []
@@ -852,12 +803,10 @@ private theorem views_stable_rejects_anew_twice_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.anewTwice Display.listing) := by
   -- `a`, asking anew after an ask known, would be named twice
@@ -873,12 +822,10 @@ private theorem views_stable_rejects_alerts_reversed_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.alertsReversed Display.listing) := by
   -- `a` and `b`, both asking since the client attached, would be told `b` first
@@ -895,12 +842,10 @@ private theorem views_stable_rejects_drops_unknown_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.dropsUnknown Display.listing) := by
   -- a row with no answer would be dropped
@@ -916,12 +861,10 @@ private theorem views_stable_rejects_reflexive_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.reflexiveBefore Display.listing) := by
   -- `a` would come before itself
@@ -936,12 +879,10 @@ private theorem views_stable_rejects_length_first_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.lengthFirst Display.listing) := by
   -- `z` before `aa` by length and `aa` before `b` by name, but not `z` before `b`
@@ -958,12 +899,10 @@ private theorem views_stable_rejects_relist_top_parts :
     ¬App.ViewsStable (Selector.Machine.relistsTop Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- on the second of two rows, a listing of the same rows would put the cursor on the first
@@ -982,12 +921,10 @@ private theorem views_stable_rejects_silent_notice_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.silentNotice Display.listing) := by
   -- a bell of `a` would reach no desktop
@@ -1004,12 +941,10 @@ private theorem views_stable_rejects_bidi_notice_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.bidiNotice Display.listing) := by
   -- a notice of `a` that holds U+202E would reach a desktop with it, where linger writes U+FFFD
@@ -1026,12 +961,10 @@ private theorem views_stable_rejects_titleless_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.titleless Display.listing) := by
   -- the title of a quiet session `a` would be empty
@@ -1050,12 +983,10 @@ private theorem views_stable_rejects_bidi_title_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.bidiTitle Display.listing) := by
   -- the title of `a` whose program titles itself U+202E would be `a · ` and U+202E, where linger's
@@ -1075,12 +1006,10 @@ private theorem views_stable_rejects_relists_read_only_parts :
     ¬App.ViewsStable (Selector.Machine.relistsReadOnly Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a visit that offers creation would stop offering it when it lists again
@@ -1096,12 +1025,10 @@ private theorem views_stable_rejects_undescribed_parts :
     ¬App.ViewsStable (Selector.Machine.undescribed Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a visit whose first listing describes `a` as `x` would keep no description
@@ -1117,12 +1044,10 @@ private theorem views_stable_rejects_enters_read_only_parts :
     ¬App.ViewsStable (Selector.Machine.entersReadOnly Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a visit that offers creation would stop offering it when its first listing comes
@@ -1138,12 +1063,10 @@ private theorem views_stable_rejects_suffixed_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.suffixed Display.listing) := by
   -- people read `w` before `w1`, which the suffixed order puts after it, as `wx` after `w1x`
@@ -1179,12 +1102,10 @@ private theorem views_stable_rejects_framed_twice_parts :
     ¬App.ViewsStable (Selector.Machine.framedTwice Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- the opening frame of one row two columns wide, written twice, is twice as long as an SGR 0,
@@ -1196,9 +1117,8 @@ private theorem views_stable_rejects_framed_twice_parts :
   obtain ⟨paints, rows, framed⟩ :=
     (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false
         .attributes false false .attributes false none none (Vt.Vt.init 2 1)
-        ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-            decide +kernel, by decide +kernel⟩,
-          by decide +kernel, by decide +kernel⟩).2.2.2
+        ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel⟩).2.2.2
   have painted :
     Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) false .attributes
         false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
@@ -1225,12 +1145,10 @@ private theorem views_stable_rejects_padded_rows_parts :
     ¬App.ViewsStable (Selector.Machine.paddedRows Selector.impl)
         (fun v : Vt.Vt =>
           (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
-              v.atBoundary = true ∧
-              v.getModes.insert = false ∧
-              v.getModes.wrap = true ∧
-              v.getModes.origin = false ∧
-              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
-            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- the opening frame's row, as an update compares it, begins with two SGR 0s, where the frame
@@ -1242,9 +1160,8 @@ private theorem views_stable_rejects_padded_rows_parts :
   obtain ⟨paints, rows, framed⟩ :=
     (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false
         .attributes false false .attributes false none none (Vt.Vt.init 2 1)
-        ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-            decide +kernel, by decide +kernel⟩,
-          by decide +kernel, by decide +kernel⟩).2.2.2
+        ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel⟩).2.2.2
   simp only [Selector.Machine.paddedRows] at rows framed
   have same := reset_injective rows.symm
   subst same
@@ -1283,9 +1200,8 @@ theorem chooser_shows_rejects_blank :
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
   have shown :=
     h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   revert shown
   decide +kernel
@@ -1302,16 +1218,14 @@ theorem chooser_shows_rejects_hidden_query :
   have wrong :=
     h { candidates := [], query := "a" } {} (fun _ => default) true .attributes false none
       (Vt.Vt.init 8 2)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   have empty :=
     Selector.Picker.shows_holds { candidates := [] } {} (fun _ => default) true .attributes false
       none (Vt.Vt.init 8 2)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   have same := wrong.symm.trans empty
   revert same
@@ -1330,9 +1244,8 @@ theorem chooser_shows_rejects_bidi_shown :
   have wrong :=
     h { candidates := [], query := "\u202E" } {} (fun _ => default) true .attributes false none
       (Vt.Vt.init 8 2)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   have joined :=
     Selector.Picker.shows_holds
@@ -1341,9 +1254,8 @@ theorem chooser_shows_rejects_bidi_shown :
           String.ofList
             ("\u202E".toList.map fun c => if Target.Name.bidiControl c then '\u2060' else c) }
       {} (fun _ => default) true .attributes false none (Vt.Vt.init 8 2)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   have same := wrong.symm.trans joined
   revert same
@@ -1362,16 +1274,14 @@ theorem chooser_shows_rejects_fixed_cursor :
   have wrong :=
     h { candidates := ["a", "b"], cursor := 1, allowCreate := false } {} (fun _ => default) true
       .attributes false none (Vt.Vt.init 4 8)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       5 (by decide +kernel)
   have first :=
     Selector.Picker.shows_holds { candidates := ["a", "b"], allowCreate := false } {}
       (fun _ => default) true .attributes false none (Vt.Vt.init 4 8)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       5 (by decide +kernel)
   have same := wrong.symm.trans first
   revert same
@@ -1390,16 +1300,14 @@ theorem chooser_shows_rejects_always_colors :
   have wrong :=
     h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true .attributes false
       none (Vt.Vt.init 8 3)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have colored :=
     Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false } {} (fun _ => default)
       true .colors false none (Vt.Vt.init 8 3)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have same := wrong.symm.trans colored
   revert same
@@ -1418,16 +1326,14 @@ theorem chooser_shows_rejects_never_colors :
   have wrong :=
     h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true .colors false none
       (Vt.Vt.init 8 3)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have plain :=
     Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false } {} (fun _ => default)
       true .attributes false none (Vt.Vt.init 8 3)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have same := wrong.symm.trans plain
   revert same
@@ -1447,17 +1353,15 @@ theorem chooser_shows_rejects_faintless :
     h { candidates := ["a"], allowCreate := false }
       { records := [[("name", "a"), ("status", "idle")]] } (fun _ => default) true .attributes false
       none (Vt.Vt.init 8 3)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have plain :=
     Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false }
       { records := [[("name", "a"), ("status", "idle")]] } (fun _ => default) true .plain false none
       (Vt.Vt.init 8 3)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have same := wrong.symm.trans plain
   revert same
@@ -1475,9 +1379,8 @@ theorem chooser_shows_rejects_unreversed :
   have shown :=
     h { candidates := ["a"], allowCreate := false } {} (fun _ => default) true .attributes false
       none (Vt.Vt.init 8 3)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   revert shown
   decide +kernel
@@ -1495,9 +1398,8 @@ theorem chooser_shows_rejects_ununderlined :
   have shown :=
     h { candidates := ["a", "ba"], query := "a", allowCreate := false } {} (fun _ => default) true
       .attributes false none (Vt.Vt.init 12 4)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   revert shown
   decide +kernel
@@ -1515,9 +1417,8 @@ theorem chooser_shows_rejects_underlines_all :
   have shown :=
     h { candidates := ["a", "ba"], query := "a", allowCreate := false } {} (fun _ => default) true
       .attributes false none (Vt.Vt.init 12 4)
-      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-          decide +kernel, by decide +kernel⟩,
-        by decide +kernel, by decide +kernel⟩
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   revert shown
   decide +kernel
@@ -1535,9 +1436,8 @@ theorem chooser_shows_rejects_shaped :
   have kept :=
     (h { candidates := [] } {} (fun _ => default) false .attributes false none
         ((Vt.Vt.init 4 1).feed (Vt.Ref.Kept.shape 2).bytes)
-        ⟨⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-            decide +kernel, by decide +kernel⟩,
-          by decide +kernel, by decide +kernel⟩).1
+        ⟨⟨live, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel⟩).1
   have shape := congrArg (fun r => r.2.2.1.cursorShape) kept
   revert shape
   decide +kernel
@@ -1553,9 +1453,8 @@ theorem chooser_shows_rejects_titled :
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
   have kept :=
     (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-        ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-            decide +kernel, by decide +kernel⟩,
-          by decide +kernel, by decide +kernel⟩).1
+        ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel⟩).1
   have title := congrArg (fun r => r.2.2.2.2.1) kept
   revert title
   decide +kernel
@@ -1573,9 +1472,8 @@ theorem chooser_shows_rejects_unpasted :
   have kept :=
     (h { candidates := [] } {} (fun _ => default) false .attributes false none
         ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.set .paste true).bytes)
-        ⟨⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-            decide +kernel, by decide +kernel⟩,
-          by decide +kernel, by decide +kernel⟩).1
+        ⟨⟨live, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel⟩).1
   have paste := congrArg (fun r => r.2.2.1.bracketedPaste) kept
   revert paste
   decide +kernel
@@ -1593,9 +1491,8 @@ theorem chooser_shows_rejects_cursor_shown :
   have kept :=
     (h { candidates := [] } {} (fun _ => default) false .attributes false none
         ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.set .cursor false).bytes)
-        ⟨⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-            decide +kernel, by decide +kernel⟩,
-          by decide +kernel, by decide +kernel⟩).1
+        ⟨⟨live, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel⟩).1
   have shown := congrArg (fun r => r.2.2.1.cursorVisible) kept
   revert shown
   decide +kernel
@@ -1613,9 +1510,8 @@ theorem chooser_shows_rejects_rows_unpasted :
   have kept :=
     ((h { candidates := [] } {} (fun _ => default) false .attributes false none
             ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.set .paste true).bytes)
-            ⟨⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-                decide +kernel, by decide +kernel⟩,
-              by decide +kernel, by decide +kernel⟩).2.2
+            ⟨⟨live, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+              decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
         []).1
   have paste := congrArg (fun r => r.2.2.1.bracketedPaste) kept
   revert paste
@@ -1633,9 +1529,8 @@ theorem chooser_shows_rejects_notified :
   exact
     Selector.Picker.not_drawing_notified _
       (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-          ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-              decide +kernel, by decide +kernel⟩,
-            by decide +kernel, by decide +kernel⟩).2.1
+          ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
 
 theorem chooser_shows_rejects_unblinked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unblinked Selector.impl) Display.status
@@ -1649,9 +1544,8 @@ theorem chooser_shows_rejects_unblinked :
   exact
     Selector.Picker.not_drawing_unblinked _
       (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-          ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-              decide +kernel, by decide +kernel⟩,
-            by decide +kernel, by decide +kernel⟩).2.1
+          ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
 
 theorem chooser_shows_rejects_synced :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.synced Selector.impl) Display.status
@@ -1665,9 +1559,8 @@ theorem chooser_shows_rejects_synced :
   exact
     Selector.Picker.not_drawing_synced _
       (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-          ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-              decide +kernel, by decide +kernel⟩,
-            by decide +kernel, by decide +kernel⟩).2.1
+          ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
 
 theorem chooser_shows_rejects_belled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.belled Selector.impl) Display.status
@@ -1681,9 +1574,8 @@ theorem chooser_shows_rejects_belled :
   exact
     Selector.Picker.not_drawing_belled _
       (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-          ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-              decide +kernel, by decide +kernel⟩,
-            by decide +kernel, by decide +kernel⟩).2.1
+          ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
 
 theorem chooser_shows_rejects_saved :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.saved Selector.impl) Display.status
@@ -1697,9 +1589,8 @@ theorem chooser_shows_rejects_saved :
   exact
     Selector.Picker.not_drawing_saved _
       (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-          ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-              decide +kernel, by decide +kernel⟩,
-            by decide +kernel, by decide +kernel⟩).2.1
+          ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
 
 theorem chooser_shows_rejects_rows_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsNotified Selector.impl)
@@ -1715,9 +1606,8 @@ theorem chooser_shows_rejects_rows_notified :
     Selector.Picker.not_drawing_rows_notified { candidates := [] } {} (fun _ => default) false
       .attributes false none _ _
       ((h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-              ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-                  decide +kernel, by decide +kernel⟩,
-                by decide +kernel, by decide +kernel⟩).2.2
+              ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel,
+                by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
           []).2
 
 theorem chooser_shows_rejects_underline_coloured :
@@ -1734,9 +1624,8 @@ theorem chooser_shows_rejects_underline_coloured :
     Selector.Picker.not_drawing_rows_coloured { candidates := [] } {} (fun _ => default) false
       .attributes false none _ _
       ((h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-              ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-                  decide +kernel, by decide +kernel⟩,
-                by decide +kernel, by decide +kernel⟩).2.2
+              ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel,
+                by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
           []).2
 
 theorem chooser_shows_rejects_rows_marked :
@@ -1753,9 +1642,8 @@ theorem chooser_shows_rejects_rows_marked :
     Selector.Picker.not_drawing_rows_marked '\u0301' (by decide +kernel) { candidates := [] } {}
       (fun _ => default) false .attributes false none _ _
       ((h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-              ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-                  decide +kernel, by decide +kernel⟩,
-                by decide +kernel, by decide +kernel⟩).2.2
+              ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel,
+                by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
           []).2
 
 theorem chooser_shows_rejects_rows_overridden :
@@ -1772,9 +1660,8 @@ theorem chooser_shows_rejects_rows_overridden :
     Selector.Picker.not_drawing_rows_marked '\u202E' (by decide +kernel) { candidates := [] } {}
       (fun _ => default) false .attributes false none _ _
       ((h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
-              ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-                  decide +kernel, by decide +kernel⟩,
-                by decide +kernel, by decide +kernel⟩).2.2
+              ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel,
+                by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
           []).2
 
 theorem chooser_shows_rejects_marks_overflowed :
@@ -1791,9 +1678,8 @@ theorem chooser_shows_rejects_marks_overflowed :
     Selector.Picker.not_drawing_nine_at _ 17 (by decide +kernel)
       ((h { candidates := [], query := "e\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301" } {}
               (fun _ => default) true .attributes false none (Vt.Vt.init 8 2)
-              ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-                  decide +kernel, by decide +kernel⟩,
-                by decide +kernel, by decide +kernel⟩).2.2
+              ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel,
+                by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
           []).2
 
 theorem chooser_shows_rejects_charsets_kept :
@@ -1808,9 +1694,26 @@ theorem chooser_shows_rejects_charsets_kept :
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
   have ready :=
     h ((Vt.Vt.init 4 1).feed [0x1B, 0x28, 0x30])
-      ⟨Vt.Live.feed init _, by decide +kernel, by decide +kernel, by decide +kernel, by
-        decide +kernel, by decide +kernel, by decide +kernel⟩
-  exact absurd ready.2.1 (by decide +kernel)
+      ⟨Vt.Live.feed init _, by decide +kernel, by decide +kernel⟩
+  exact absurd ready.2.2.2.2.1 (by decide +kernel)
+
+theorem chooser_shows_rejects_region_kept :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.regionKept Selector.impl)
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  -- a terminal one column wide and three rows tall, on the alternate screen with the scroll region
+  -- a program set to its first two rows (`CSI ? 1049 h`, `CSI 1 ; 2 r`), is one the chooser takes,
+  -- and the takeover as linger wrote it until now keeps that region, where a frame's last row
+  -- scrolls the rows above it away
+  rintro ⟨-, -, h, -⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 1 3
+  have ready :=
+    h
+      ((Vt.Vt.init 1 3).feed
+        [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68, 0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x72])
+      ⟨Vt.Live.feed init _, by decide +kernel, by decide +kernel⟩
+  exact absurd ready.2.2.2.1 (by decide +kernel)
 
 theorem chooser_shows_rejects_padded_paints :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.paddedPaints Selector.impl)

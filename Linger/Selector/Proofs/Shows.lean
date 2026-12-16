@@ -320,30 +320,28 @@ private theorem picture_getElem (state : State) (snapshot : Snapshot)
       Option.getD_none]
 
 /-- **Each frame shows what the chooser's state says.** At every state, written over a live
-receiver at a control-sequence boundary, without insert or origin mode, with autowrap, a whole
-scroll region and ASCII character sets, linger's frame leaves each row of the terminal showing the
-row of that line of the spec's `lines` (`lineRow`), each cell in the pen of its style, the
-characters the query matches as `Fuzzy.align` marks them underlined, over linger's statuses and
-listings, or a blank row past the last line. -/
+receiver without insert mode, with autowrap, at a control-sequence boundary, with a whole scroll
+region, in either origin mode, and ASCII character sets, linger's frame leaves each row of the
+terminal showing the row of that line of the spec's `lines` (`lineRow`), each cell in the pen of
+its style, the characters the query matches as `Fuzzy.align` marks them underlined, over linger's
+statuses and listings, or a blank row past the last line. -/
 theorem shows_holds :
     Shows Linger.Selector.impl
       (fun v : Terminal.Vt.Vt =>
         (Terminal.Vt.Live Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
               Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable v ∧
-            v.atBoundary = true ∧
-            v.getModes.insert = false ∧
-            v.getModes.wrap = true ∧
-            v.getModes.origin = false ∧
-            (Terminal.Vt.stick v).top = 0 ∧ (Terminal.Vt.stick v).bot = v.rowCount - 1) ∧
+            v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+          v.atBoundary = true ∧
+          (Terminal.Vt.stick v).top = 0 ∧
+          (Terminal.Vt.stick v).bot = v.rowCount - 1 ∧
           (Terminal.Vt.stick v).g0 = false ∧ (Terminal.Vt.stick v).g1 = false)
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
       Linger.Display.status Linger.Display.listing Terminal.Vt.charWidth Fuzzy.align := by
   intro s snapshot statusOf loaded paint savedTmux remoteAge v
-    ⟨⟨hv, between, replacing, wraps, absolute, top, bottom⟩, ascii0, ascii1⟩ y hy
+    ⟨⟨hv, replacing, wraps⟩, between, top, bottom, ascii0, ascii1⟩ y hy
   have good := Terminal.Vt.good_of_liveReachable hv
-  have hc : Canon v.cols v.rows v := canon_of_live hv between replacing wraps absolute ascii0 ascii1
-  have htop : v.top = 0 := top
-  have hbot : v.bot = v.rows - 1 := bottom
+  have hc : Canon v.cols v.rows v :=
+    canon_of_live hv between replacing wraps top bottom ascii0 ascii1
   have hR : 1 ≤ v.rows := good.rowsPos
   have hlen :
     (picture s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount).length =
@@ -353,7 +351,7 @@ theorem shows_holds :
     omega
   have hok :=
     picture_rowOk s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount
-  obtain ⟨-, hshow⟩ := paint_full good hc htop hbot _ hlen hok
+  obtain ⟨-, hshow⟩ := paint_full good hc _ hlen hok
   have hy' : y < v.rows := hy
   show
     (v.feed

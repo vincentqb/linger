@@ -470,6 +470,21 @@ def charsetsKept (Sel : Machine) : Machine :=
       ([.set .alt true, .set .cursor false, .set .paste true] : List Terminal.Vt.Ref.Seq).flatMap
         Terminal.Vt.Ref.Seq.bytes }
 
+/-- A wrong chooser: `Sel`, but it takes the terminal as linger did before it set the scroll region
+there: it switches to the alternate screen, designates ASCII in G0 and G1 and shifts G0 in, hides
+the cursor and turns bracketed paste on, and keeps the scroll region a program left on the
+alternate screen, which DECSET 1049 does not reset there, so that a line feed at the bottom of a
+region smaller than the screen scrolls the frame's rows away. The headline that each frame shows
+what the chooser's state says on the terminals its takeover readies is shown to reject it. -/
+@[expose]
+def regionKept (Sel : Machine) : Machine :=
+  { Sel with
+    enterAnsi :=
+      ([.set .alt true, .designate false false, .designate true false, .shift false,
+              .set .cursor false, .set .paste true] :
+            List Terminal.Vt.Ref.Seq).flatMap
+        Terminal.Vt.Ref.Seq.bytes }
+
 /-- A wrong chooser: `Sel`, but it gives the terminal back writing nothing, which leaves the
 terminal on the alternate screen, its cursor hidden and bracketed paste on. The headline that the
 chooser gives the terminal back with the standard sequences that say so is shown to reject it. -/

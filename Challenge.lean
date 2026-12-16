@@ -5956,6 +5956,12 @@ theorem chooser_shows_rejects_charsets_kept :
   sorry
 
 @[kills chooser_shows]
+theorem chooser_shows_rejects_region_kept :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.regionKept Selector.impl)
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
+@[kills chooser_shows]
 theorem chooser_shows_rejects_padded_paints :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.paddedPaints Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by

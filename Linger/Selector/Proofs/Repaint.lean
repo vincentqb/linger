@@ -32,7 +32,8 @@ namespace Linger.Selector.Picker
 open Terminal.Vt Terminal.Render
 
 /-- What the receiver must hold for a row's paint to land in place: a quiet decoder, no insert
-mode, autowrap, absolute cursor rows, ASCII character sets, and a full grid of full rows. -/
+mode, autowrap, a scroll region that is the whole screen, so that a row's place is the same with
+origin mode (DECOM) as without, ASCII character sets, and a full grid of full rows. -/
 private structure Canon (cols rows : Nat) (u : Vt) : Prop where
   colsEq : u.cols = cols
   rowsEq : u.rows = rows
@@ -41,7 +42,8 @@ private structure Canon (cols rows : Nat) (u : Vt) : Prop where
   u8acc : u.u8acc = 0
   ins : u.modes.insert = false
   wrap : u.modes.wrap = true
-  origin : u.modes.origin = false
+  top : u.top = 0
+  bot : u.bot = rows - 1
   g0 : u.g0Line = false
   g1 : u.g1Line = false
   gsz : u.grid.size = rows
@@ -156,16 +158,17 @@ private theorem frame_eq (state : State) (snapshot : Snapshot)
   rw [gridAnsi_eq, frame, threadRows_eq, joinCRLF_eq]
   simp [csiPlain]
 
-/-- A live receiver at a control-sequence boundary, in the modes the paint needs. -/
+/-- A live receiver at a control-sequence boundary, in the modes the paint needs, with a scroll
+region that is the whole screen. -/
 private theorem canon_of_live {v : Vt} (hv : LiveReachableVt v) (between : v.atBoundary = true)
     (replacing : v.getModes.insert = false) (wraps : v.getModes.wrap = true)
-    (absolute : v.getModes.origin = false) (ascii0 : (stick v).g0 = false)
-    (ascii1 : (stick v).g1 = false) : Canon v.colCount v.rowCount v := by
-  have good := good_of_liveReachable hv
+    (top : (stick v).top = 0) (bottom : (stick v).bot = v.rowCount - 1)
+    (ascii0 : (stick v).g0 = false) (ascii1 : (stick v).g1 = false) :
+    Canon v.colCount v.rowCount v := by
   have shaped := renderable_of_liveReachable hv
   have ⟨hg, hu⟩ := (atBoundary_iff v).mp between
   refine
-    ⟨rfl, rfl, hg, hu, u8Ok_of_liveReachable hv hu, replacing, wraps, absolute, ascii0, ascii1,
+    ⟨rfl, rfl, hg, hu, u8Ok_of_liveReachable hv hu, replacing, wraps, top, bottom, ascii0, ascii1,
       shaped.main.1, fun y => ?_⟩
   show (v.grid.getD y (blankRow v.cols v.pen)).size = v.cols
   by_cases hy : y < v.grid.size
@@ -203,9 +206,11 @@ private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g 
       { u with
         cursor := { x := 0, y := y, pending := false }, last := none } := by
     have hx : min 0 (u.cols - 1) = 0 := Nat.zero_min _
-    have hy' : min (0 + y) (u.rows - 1) = y := by
-      rw [hu.rowsEq]; omega
-    simp only [Vt.moveTo, hu.origin, Bool.false_eq_true, ↓reduceIte, hx, hy']
+    have hlo : (if u.modes.origin = true then u.top else 0) = 0 := by rw [hu.top, ite_self]
+    have hhi : (if u.modes.origin = true then u.bot else u.rows - 1) = rows - 1 := by
+      rw [hu.bot, hu.rowsEq, ite_self]
+    have hy' : min (0 + y) (rows - 1) = y := by omega
+    simp only [Vt.moveTo, hlo, hhi, hx, hy']
   rw [hmove, feed_append]
   have hsgr :
     Vt.feed
@@ -256,17 +261,19 @@ private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g 
       hm
   have hwground : w.pstate = .ground := by
     rw [← hw]; exact hu.ground
-  have hquiet :=
-    quiet_rowAnsi g {} w hwground
-      (by
-        rw [← hw]; exact hu.origin)
   have hstick : stick (w.feed (rowAnsi g {}).1) = stick w := (smap_id_rowAnsi g {} w hwground).2
   have hrows' : (w.feed (rowAnsi g {}).1).rows = rows := by
     have := congrArg Sticky.rows hstick
     rw [stick_rows, stick_rows] at this
     rw [this, ← hw]; exact hu.rowsEq
+  have htop' : (w.feed (rowAnsi g {}).1).top = 0 := by
+    have : (w.feed (rowAnsi g {}).1).top = w.top := congrArg Sticky.top hstick
+    rw [this, ← hw]; exact hu.top
+  have hbot' : (w.feed (rowAnsi g {}).1).bot = rows - 1 := by
+    have : (w.feed (rowAnsi g {}).1).bot = w.bot := congrArg Sticky.bot hstick
+    rw [this, ← hw]; exact hu.bot
   refine
-    ⟨⟨hO.cols.trans hwc, hrows', hM.ground, hM.u8need, hM.u8acc, hM.ins, hM.wrap, hquiet.2,
+    ⟨⟨hO.cols.trans hwc, hrows', hM.ground, hM.u8need, hM.u8acc, hM.ins, hM.wrap, htop', hbot',
         hM.ascii0, hM.ascii1, by
         rw [hO.gridSize, hwg]; exact hu.gsz, fun y' => by
         rw [hO.sizes y', hsize y']; exact hu.rlens y'⟩,
@@ -357,9 +364,8 @@ private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcb : cols 
 
 /-- **The full paint.** Over a receiver as `Canon` asks, at the terminal's size, a frame's
 paint leaves every row showing the frame's row, and the receiver as an update needs it. -/
-private theorem paint_full {v : Vt} (good : Good v) (hc : Canon v.cols v.rows v) (htop : v.top = 0)
-    (hbot : v.bot = v.rows - 1) (p : List Row) (hlen : p.length = v.rows)
-    (hok : ∀ g ∈ p, RowOk v.cols g) :
+private theorem paint_full {v : Vt} (good : Good v) (hc : Canon v.cols v.rows v) (p : List Row)
+    (hlen : p.length = v.rows) (hok : ∀ g ∈ p, RowOk v.cols g) :
     Canon v.cols v.rows (v.feed (gridAnsi p.toArray)) ∧
       ∀ y (hy : y < v.rows), (v.feed (gridAnsi p.toArray)).getRow y = p[y]'(by omega) := by
   have hpos : 0 < v.cols := good.colsPos
@@ -373,13 +379,12 @@ private theorem paint_full {v : Vt} (good : Good v) (hc : Canon v.cols v.rows v)
     · rw [Array.getD, dite_eq_right hy]
       exact rowOk_blankRow _ _
   obtain ⟨hgrid, hg, hun, hua, hins, hwrap, -⟩ :=
-    gridAnsi_writes_rows (u := v) (tg := p.toArray) rfl rfl hpos hcb htop hbot hc.ground hc.u8need
-      hc.u8acc hc.ins hc.wrap hc.origin hc.g0 hc.g1 hc.gsz hc.rlens hvok (by simp [hlen])
+    gridAnsi_writes_rows (u := v) (tg := p.toArray) rfl rfl hpos hcb hc.top hc.bot hc.ground
+      hc.u8need hc.u8acc hc.ins hc.wrap hc.g0 hc.g1 hc.gsz hc.rlens hvok (by simp [hlen])
   have hd : dims (v.feed (gridAnsi p.toArray)) = dims v := dims_feed _ good
   have hcols : (v.feed (gridAnsi p.toArray)).cols = v.cols := by rw [← dims_fst, hd, dims_fst]
   have hrows : (v.feed (gridAnsi p.toArray)).rows = v.rows := by rw [← dims_snd, hd, dims_snd]
   have hstick := (smap_id_gridAnsi p.toArray v hc.ground).2
-  have hquiet := quiet_gridAnsi p.toArray v hc.ground hc.origin
   have hrow : ∀ y (hy : y < v.rows), (v.feed (gridAnsi p.toArray)).getRow y = p[y]'(by omega) := by
     intro y hy
     show (v.feed (gridAnsi p.toArray)).grid.getD y _ = _
@@ -389,9 +394,11 @@ private theorem paint_full {v : Vt} (good : Good v) (hc : Canon v.cols v.rows v)
           simp [hlen]; exact hy)]
     simp
   refine
-    ⟨⟨hcols, hrows, hg, hun, hua, hins, hwrap, hquiet.2, ?_, ?_, by
+    ⟨⟨hcols, hrows, hg, hun, hua, hins, hwrap, ?_, ?_, ?_, ?_, by
         rw [hgrid]; simp [hlen], fun y => ?_⟩,
       hrow⟩
+  · exact (congrArg Sticky.top hstick).trans hc.top
+  · exact (congrArg Sticky.bot hstick).trans hc.bot
   · exact (congrArg Sticky.g0 hstick).trans hc.g0
   · exact (congrArg Sticky.g1 hstick).trans hc.g1
   · by_cases hy : y < v.rows
@@ -460,8 +467,8 @@ private theorem updateFrom_length :
     omega
 
 /-- **The picker repaints only what changed.** Over a live receiver at a control-sequence
-boundary, without insert or origin mode, with autowrap, a whole scroll region and ASCII
-character sets: written over the paint of one frame, the update shows exactly the paint of the
+boundary, without insert mode, with autowrap, a whole scroll region, in either origin mode, and
+ASCII character sets: written over the paint of one frame, the update shows exactly the paint of the
 next; it leaves alone every row the two frames share, whatever that row holds; and it costs, for
 each row that differs, a cursor move and the row's paint. -/
 theorem repaints_changes (sa sb : State) (na nb : Snapshot)
@@ -469,9 +476,8 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
     (ta lb : Bool) (cb : Linger.Display.Listing.Paint) (tb : Bool) (aa ab : Option Nat) (v : Vt)
     (hv : Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v) (between : v.atBoundary = true)
     (replacing : v.getModes.insert = false) (wraps : v.getModes.wrap = true)
-    (absolute : v.getModes.origin = false) (top : (stick v).top = 0)
-    (bottom : (stick v).bot = v.rowCount - 1) (ascii0 : (stick v).g0 = false)
-    (ascii1 : (stick v).g1 = false) :
+    (top : (stick v).top = 0) (bottom : (stick v).bot = v.rowCount - 1)
+    (ascii0 : (stick v).g0 = false) (ascii1 : (stick v).g1 = false) :
     (∀ y < v.rowCount,
         ((v.feed (frame sa na fa la ca ta aa v.colCount v.rowCount)).feed
                 (update (frameRows sa na fa la ca ta aa v.colCount v.rowCount)
@@ -498,7 +504,8 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
                 ((frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]?.getD
                     []).length).sum := by
   have good := good_of_liveReachable hv
-  have hc : Canon v.cols v.rows v := canon_of_live hv between replacing wraps absolute ascii0 ascii1
+  have hc : Canon v.cols v.rows v :=
+    canon_of_live hv between replacing wraps top bottom ascii0 ascii1
   have hpos : 0 < v.cols := good.colsPos
   have hcb : v.cols < 65533 := by
     have := good.colsLe; omega
@@ -531,15 +538,13 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
   have hlb : pb.length = v.rows := hpb ▸ hlen _ _ _ _ _ _ _
   have hoka : ∀ g ∈ pa, RowOk v.cols g := hpa ▸ hok _ _ _ _ _ _ _
   have hokb : ∀ g ∈ pb, RowOk v.cols g := hpb ▸ hok _ _ _ _ _ _ _
-  have htop : v.top = 0 := top
-  have hbot : v.bot = v.rows - 1 := bottom
   have hframeA : frame sa na fa la ca ta aa v.colCount v.rowCount = gridAnsi pa.toArray := by
     rw [frame_eq, hpa]
   have hframeB : frame sb nb fb lb cb tb ab v.colCount v.rowCount = gridAnsi pb.toArray := by
     rw [frame_eq, hpb]
   rw [hframeA, hframeB, hrowsA, hrowsB]
-  obtain ⟨hcu, hshowA⟩ := paint_full good hc htop hbot pa hla hoka
-  obtain ⟨-, hshowB⟩ := paint_full good hc htop hbot pb hlb hokb
+  obtain ⟨hcu, hshowA⟩ := paint_full good hc pa hla hoka
+  obtain ⟨-, hshowB⟩ := paint_full good hc pb hlb hokb
   refine ⟨fun y hy => ?_, fun y hy hshared => ?_, ?_⟩
   · have hy' : y < v.rows := hy
     obtain ⟨-, hin, -⟩ :=
