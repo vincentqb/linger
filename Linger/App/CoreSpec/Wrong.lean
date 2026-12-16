@@ -3982,6 +3982,38 @@ def RemoteClient.padded (R : RemoteClient) : RemoteClient :=
                 readOnly? := some false })
       | _ => R.call request name input }
 
+/-- A wrong remote client: one that reads no line of what a host's `serve` writes, holding what it
+held before each chunk, so that no answer of a host is ever heard. -/
+@[expose]
+def RemoteClient.deafHost (R : RemoteClient) : RemoteClient :=
+  { R with hostFeed := fun held _ => (held, #[]) }
+
+/-- A host's line as a reader with `serve`'s own cap reads it: a line of more than `lineCap` bytes
+as overlong. -/
+@[expose]
+def HostLine.capped : HostLine → HostLine
+  | .text bytes => if bytes.size ≤ lineCap then .text bytes else .overlong
+  | .overlong => .overlong
+
+/-- A wrong remote client: one that reads a host's lines up to `serve`'s own cap, `lineCap`, in
+place of `hostLineCap`, so that an answer longer than `lineCap`, a screen or a listing a host
+sends, is no message. -/
+@[expose]
+def RemoteClient.serveCapped (R : RemoteClient) : RemoteClient :=
+  { R with
+    hostFeed := fun held bytes =>
+      ((R.hostFeed held bytes).1, (R.hostFeed held bytes).2.map HostLine.capped) }
+
+/-- A wrong remote client: one that reads a host's lines as `R` does and keeps every byte the host
+wrote besides, so that what it holds grows with all a host writes. -/
+@[expose]
+def RemoteClient.hoarding (R : RemoteClient) : RemoteClient :=
+  { R with
+    H := R.H × List UInt8
+    hostStart := (R.hostStart, [])
+    hostFeed := fun held bytes =>
+      (((R.hostFeed held.1 bytes).1, held.2 ++ bytes.data.toList), (R.hostFeed held.1 bytes).2) }
+
 namespace Table
 
 /-- A wrong part: a start that writes a frame, of an empty grid, before the hello, and otherwise

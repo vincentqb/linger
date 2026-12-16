@@ -16,13 +16,15 @@ import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
 import Linger.App.CoreCode.RemoteClient
 import all Linger.App.Proofs.RemoteClient
+import all Linger.App.Proofs.HostLines
 import ExactJSON.Write
 
 /-! # A call names one request and gets one answer
 
 `one_request` states how `serve` reads a call as the request of its words and renders its result,
-performs each request as its client at every state a connection holds (`Serve.Reached`), and how a
-remote call and a host's rows read, as `Linger.App.Serve.OneRequest`. The headlines it took the
+performs each request as its client at every state a connection holds (`Serve.Reached`), how a
+remote call and a host's rows read, and how linger reads a host's lines (`remote_hostLines`), as
+`Linger.App.Serve.OneRequest`. The headlines it took the
 place of are derived here of any parts that meet it, `remote_exact` under the world claim
 `Remote.Transport.Delivers`, which it took as a hypothesis, and it is proved of linger's own. -/
 
@@ -456,6 +458,6 @@ theorem one_request_holds :
           called parsed⟩,
       Linger.Target.Remote.scrub_spec, Linger.Target.Remote.checkHosts_spec,
       Linger.Target.Remote.config_spec, Linger.Target.Remote.transportFor_spec, rfl, rfl, rfl, rfl,
-      rfl, rfl, rfl, rfl, rfl⟩
+      rfl, rfl, rfl, rfl, rfl, remote_hostLines⟩
 
 end Linger.App.Serve

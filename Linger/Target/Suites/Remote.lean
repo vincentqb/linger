@@ -1712,9 +1712,27 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
     expect (rc == 2 && (← readArgs h.sshLog).isEmpty)
         s!"invalid arguments have no remote effects: {repr args}"
 
-/-- The resident size by which linger may grow, in KiB, while a host writes what linger reads and
-does not keep: `factor` times `hostLineCap`, the most linger holds of a line a host writes. -/
-private def capKiB (factor : Nat) : Nat := factor * Linger.App.Serve.hostLineCap / 1024
+/-- The resident size by which a command may grow, in KiB, while a host writes messages it reads and
+does not keep: `hostLineCap`, the most linger holds of a line a host writes. -/
+private def capKiB : Nat := Linger.App.Serve.hostLineCap / 1024
+
+/-- The resident size by which linger may grow, in KiB, while a host writes a line longer than
+`hostLineCap`: half of it. linger drops what it held of the line once the line passes the cap, and
+its allocator then gives back what it held at once (`eagerPurge`), so that it grows by a few MiB,
+where a reader that kept the cap's worth of the line until its end would grow by all of it. -/
+private def overKiB : Nat := Linger.App.Serve.hostLineCap / 2 / 1024
+
+/-- The allocator the checks of a line longer than `hostLineCap` run linger with, so that its
+resident size counts what linger keeps and not what its allocator caches: Lean's runtime allocates
+through mimalloc, which gives the system back the memory of a block linger frees only once it has
+kept it for its purge delay, a second as Lean's runtime sets it, and then only at a later call, so
+that the cap's worth of a line linger read and dropped could stay in its resident size; with no
+delay it gives it back as linger frees it. The checks of lines within the cap run linger as it
+runs, since no block of theirs comes near the cap. -/
+private def eagerPurge : Array (String × Option String) := #[("MIMALLOC_PURGE_DELAY", some "0")]
+
+/-- `eagerPurge`, as the entries of a terminal's environment (`Env.spawnEnv`). -/
+private def eagerPurgePty : Array String := #["MIMALLOC_PURGE_DELAY=0"]
 
 /-- Shell lines that write the file at `path` `times` times over, as one `cat` does, which a loaded
 host runs as fast as an unloaded one, where a `cat` for each would take seconds to start. -/
@@ -1749,8 +1767,14 @@ private def grewKiB (log : System.FilePath) : IO (Option Nat) := do
 is no message, whether a command or an attach reads it, messages that answer neither its handshake
 nor its call, of which a command keeps none, lines that are no JSON, of which a listing keeps none,
 and more than 64 KiB of its transport's standard error, of which linger keeps the end, which tells
-why the transport failed; and a transport whose program does not exist is told by its path. Each
-host records how much linger's resident size grew while it wrote (`boundTransport`). -/
+why the transport failed; a host's answer on a line longer than `lineCap`, `serve`'s own cap, and
+within `hostLineCap`, which linger reads whole; and a transport whose program does not exist is told
+by its path. Each host whose writing linger must not keep records how much linger's resident size
+grew while it wrote (`boundTransport`): by less than a cap while a command reads messages it does
+not keep (`capKiB`), less than half a cap after a line longer than the cap, linger running with an
+allocator that gives back what it frees at once (`overKiB`, `eagerPurge`), and less than half of
+the lines that are no JSON a listing reads.
+-/
 private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
   let root := System.FilePath.mk e.dir / "bound"
   IO.FS.createDirAll root
@@ -1770,10 +1794,26 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
   let endlessLine := catTimes (← file "endless-part" ("".pushn 'x' 4194304)) 64
   let endless ← script "endless" (boundTransport welcome endlessLine ended log.toString)
   let (endlessRc, _, endlessErr) ←
-    h.naming [s!"bound {endless}"] (e.cliEnv h.procPath #["kill", "x@bound"])
+    h.naming [s!"bound {endless}"] (e.cliEnv (h.procPath ++ eagerPurge) #["kill", "x@bound"])
   let endlessGrew ← grewKiB log
-  expect (endlessRc == 0 && endlessGrew.any (· < capKiB 2))
-      s!"a line a host's serve writes longer than {Linger.App.Serve.hostLineCap} bytes is no message, of which a command holds at most that many bytes, and the host's answer after it is read ({endlessRc}, {endlessGrew} KiB grown, {endlessErr})"
+  expect (endlessRc == 0 && endlessGrew.any (· < overKiB))
+      s!"a line a host's serve writes longer than {Linger.App.Serve.hostLineCap} bytes is no message, of which a command holds at most that many bytes and none once the line passes them, and the host's answer after it is read ({endlessRc}, {endlessGrew} KiB grown, under {overKiB}, {endlessErr})"
+  -- a capture's answer on a line of 2 MiB and more, longer than `serve`'s own cap
+  let shownBytes := "".pushn 'y' 1572864
+  let answerLine :=
+    resultLine 2
+      (.obj
+        [("answer", .str "done"), ("code", .int 0),
+          ("data", .str (Linger.App.Serve.Base64.encode shownBytes.toUTF8.toList))])
+  let capturing ←
+    script "capturing"
+        (transportFor "bound"
+          (s!"  cat {shellQuote welcome} {shellQuote (← file "captured" answerLine)}\n" ++
+            "  cat > /dev/null\n"))
+  let (captureRc, captureOut, captureErr) ←
+    h.naming [s!"bound {capturing}"] (e.cliEnv h.procPath #["capture", "x@bound"])
+  expect (captureRc == 0 && captureOut == shownBytes)
+      s!"a host's answer on a line of {answerLine.utf8ByteSize} bytes, longer than serve's own cap of {Linger.App.Serve.lineCap} and within {Linger.App.Serve.hostLineCap}, is heard whole ({captureRc}, {captureOut.utf8ByteSize} bytes shown, {captureErr})"
   let zeros :=
     "{\"jsonrpc\":\"2.0\",\"method\":\"x/y\",\"params\":[" ++
       ",".intercalate (List.replicate 32750 "0") ++
@@ -1784,13 +1824,17 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
         (boundTransport welcome (catTimes notified 192) (← file "answer" killed) log.toString)
   let (manyRc, _, manyErr) ← h.naming [s!"bound {many}"] (e.cliEnv h.procPath #["kill", "x@bound"])
   let manyGrew ← grewKiB log
-  expect (manyRc == 0 && manyGrew.any (· < capKiB 1))
+  expect (manyRc == 0 && manyGrew.any (· < capKiB))
       s!"a command keeps none of the messages a host's serve writes that answer neither its handshake nor its call, 192 notifications of 64 KiB, and reads its answer after them ({manyRc}, {manyGrew} KiB grown, {manyErr})"
   let block := String.join (List.replicate 64 ("".pushn 'x' 65535 ++ "\n"))
   let junk ← file "junk" block
+  -- 24 MiB of lines that are no JSON, by half of which a listing may grow: one that read the host's
+  -- output whole would grow by all of them, and a loaded host can write them in a listing's patience
+  let junkTimes := 6
+  let junkBytes := junkTimes * block.utf8ByteSize
   let listing ←
     script "listing"
-        (boundTransport welcome (catTimes junk 24)
+        (boundTransport welcome (catTimes junk junkTimes)
           (← file "listed" (listLine [[("name", "x"), ("state", "live")]])) log.toString)
   -- a listing whose deadline came before the host had written all it writes, as a loaded host can
   -- make it, lists the host as unknown, and another runs
@@ -1808,8 +1852,9 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
           runs := runs + 1
         return (run.1, run.2.1, grew, runs)
   let listedState := rowField listed "x@bound" "state"
-  expect (listRc == 0 && listedState == some "live" && listGrew.any (· < capKiB 1))
-      s!"a listing keeps none of the lines a host's serve writes that are no JSON, 96 MiB of them, and lists the host's sessions after them ({listRc}, {listedState}, {listGrew} KiB grown, {listings} listings)"
+  let listKiB := junkBytes / 2 / 1024
+  expect (listRc == 0 && listedState == some "live" && listGrew.any (· < listKiB))
+      s!"a listing keeps none of the lines a host's serve writes that are no JSON, {junkBytes / 1048576} MiB of them, and lists the host's sessions after them ({listRc}, {listedState}, {listGrew} KiB grown, under {listKiB}, {listings} listings)"
   let screen :=
     Json.render
         (.obj
@@ -1828,7 +1873,7 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
           endlessLine (← file "screen" ("\n" ++ screen)) log.toString)
   let (painted, attachRc, attachGrew) ←
     h.naming [s!"bound {attaching}"] do
-        let c ← e.spawnEnv h.ptyPath #["attach", "x@bound"] 100 24
+        let c ← e.spawnEnv (h.ptyPath ++ eagerPurgePty) #["attach", "x@bound"] 100 24
         try
           let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · "BOUND-SCREEN")
           c.detach
@@ -1836,8 +1881,8 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
           return (painted, rc, ← grewKiB log)
         finally
           c.bye (sendDetach := false)
-  expect (painted && attachRc == 0 && attachGrew.any (· < capKiB 2))
-      s!"a line a host's serve writes on an attach's stream longer than {Linger.App.Serve.hostLineCap} bytes is no message, of which the attach holds at most that many bytes, and the stream after it is shown ({painted}, {attachRc}, {attachGrew} KiB grown)"
+  expect (painted && attachRc == 0 && attachGrew.any (· < overKiB))
+      s!"a line a host's serve writes on an attach's stream longer than {Linger.App.Serve.hostLineCap} bytes is no message, of which the attach holds at most that many bytes and none once the line passes them, and the stream after it is shown ({painted}, {attachRc}, {attachGrew} KiB grown, under {overKiB})"
   let noisy ←
     script "noisy"
         (transportFor "noisy"

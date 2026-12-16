@@ -68,9 +68,9 @@ theorem push_newline {l : Lines} {held : List UInt8} (h : HoldsLine l held) :
   cases hl : l.over
   · simp only [hl, Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨hp, -, hle⟩ := h
-    simp [Received.ofLine, hle, hp]
+    simp [Received.ofLine, Received.ofLineAt, hle, hp]
   · simp only [hl, ↓reduceIte] at h
-    simp [Received.ofLine, Nat.not_le.mpr h]
+    simp [Received.ofLine, Received.ofLineAt, Nat.not_le.mpr h]
 
 /-- Any other byte ends no line, and the line being read holds it after what it held. -/
 theorem push_byte {l : Lines} {held : List UInt8} {b : UInt8} (hb : b ≠ 10) (h : HoldsLine l held) :
@@ -110,7 +110,8 @@ theorem fold_holdsLine (bytes : List UInt8) :
           bytes.foldl feedStep (l, acc) = (l', out.reverse ++ acc) ∧
             HoldsLine l' held' ∧
             ∀ rest,
-              Received.linesAfter held (bytes ++ rest) = out ++ Received.linesAfter held' rest := by
+              Received.linesAfter lineCap held (bytes ++ rest) =
+                out ++ Received.linesAfter lineCap held' rest := by
   induction bytes with
   | nil => exact fun l held acc h => ⟨l, held, [], by simp, h, by simp⟩
   | cons b bytes ih =>
@@ -123,7 +124,7 @@ theorem fold_holdsLine (bytes : List UInt8) :
       · simp only [List.foldl_cons, feedStep, push_newline h]
         rw [run]
         simp
-      · simp [Received.linesAfter, lines]
+      · simp [Received.linesAfter, Received.ofLine, lines]
     · obtain ⟨none₁, holds₁⟩ := push_byte hb h
       obtain ⟨l', held', out, run, holds, lines⟩ := ih (l.push b).1 (held ++ [b]) acc holds₁
       refine ⟨l', held', out, ?_, holds, fun rest => ?_⟩
@@ -139,8 +140,8 @@ theorem feed_holdsLine {l : Lines} {held : List UInt8} (h : HoldsLine l held) (b
     ∃ held',
       HoldsLine (l.feed bytes).1 held' ∧
         ∀ rest,
-          Received.linesAfter held (bytes ++ rest) =
-            (l.feed bytes).2 ++ Received.linesAfter held' rest := by
+          Received.linesAfter lineCap held (bytes ++ rest) =
+            (l.feed bytes).2 ++ Received.linesAfter lineCap held' rest := by
   obtain ⟨l', held', out, run, holds, lines⟩ := fold_holdsLine bytes l held [] h
   refine ⟨held', ?_, ?_⟩
   · rw [feed_foldl, run]
@@ -152,7 +153,8 @@ theorem feed_holdsLine {l : Lines} {held : List UInt8} (h : HoldsLine l held) (b
 make ends after `held`. -/
 theorem json_run_holds (chunks : List (List UInt8)) :
     ∀ (l : Lines) (held : List UInt8),
-      HoldsLine l held → (json.run l chunks).2 = Received.linesAfter held chunks.flatten := by
+      HoldsLine l held →
+        (json.run l chunks).2 = Received.linesAfter lineCap held chunks.flatten := by
   induction chunks with
   | nil =>
     intro l held _; simp [Json.run, Received.linesAfter]
@@ -173,7 +175,7 @@ theorem json_lines (chunks : List (List UInt8)) :
 /-- After `held`, bytes that hold no newline leave held the bytes of `held` and theirs, at most a
 byte more than `lineCap`. -/
 theorem heldAfter_free {bytes : List UInt8} (free : 10 ∉ bytes) :
-    ∀ held, Received.heldAfter held bytes = (held ++ bytes).take (lineCap + 1) := by
+    ∀ held, Received.heldAfter lineCap held bytes = (held ++ bytes).take (lineCap + 1) := by
   induction bytes with
   | nil =>
     intro held; simp [Received.heldAfter]
@@ -185,7 +187,7 @@ theorem heldAfter_free {bytes : List UInt8} (free : 10 ∉ bytes) :
 
 /-- What bytes leave held after a line's bytes, which hold no newline, holds no newline. -/
 theorem heldAfter_kept (bytes : List UInt8) :
-    ∀ held, 10 ∉ held → 10 ∉ Received.heldAfter held bytes := by
+    ∀ held, 10 ∉ held → 10 ∉ Received.heldAfter lineCap held bytes := by
   induction bytes with
   | nil =>
     intro held free m; exact free (List.mem_of_mem_take m)
@@ -256,7 +258,7 @@ theorem feed_fst (l : Lines) (bytes : List UInt8) :
 theorem pushes_heldLine (bytes : List UInt8) :
     ∀ held,
       bytes.foldl (fun l b => (l.push b).1) (heldLine held) =
-        heldLine (Received.heldAfter held bytes) := by
+        heldLine (Received.heldAfter lineCap held bytes) := by
   induction bytes with
   | nil =>
     intro held; simp only [List.foldl_nil, Received.heldAfter, heldLine_take]
@@ -287,6 +289,6 @@ theorem json_held (chunks : List (List UInt8)) :
   show (json.run {} chunks).1 = (Lines.feed {} (Received.held chunks.flatten)).1
   have free : 10 ∉ Received.held chunks.flatten := heldAfter_kept _ [] (by simp)
   rw [run_fst, feed_fst, ← heldLine_nil, pushes_heldLine, pushes_heldLine, heldAfter_free free,
-    List.nil_append, Received.held, heldLine_take]
+    List.nil_append, Received.held, Received.heldAt, heldLine_take]
 
 end Linger.App.Serve

@@ -191,23 +191,27 @@ done
 # whatever its session's daemon dropped (`Serve.Remote.taken`, `Serve.Remote.keysUncounted`), and
 # ends at a line that is neither a response nor a notification (`response?`, `notification?`); the
 # bundle writes keys with the params its keys gives of them, the spec's (`Serve.Remote.keys`), and
-# each line with the spec's writers (`one_request`); and a command reads its host's lines as they
-# come, each up to `hostLineCap`, and keeps of them what it reads, the first response to the
-# handshake and the first to its call (`Serve.Remote.firsts`, `Remote.heard_firsts`), among them the
-# host's welcome (`Asked.wrote`).
+# each line with the spec's writers (`one_request`); and a command, a listing and an attach read
+# their host's lines as they come, from the bundle's `hostStart` through its `hostFeed`, which
+# `one_request` states reads them up to `hostLineCap` as `serve` reads its own input
+# (`Received.linesAt`), each line as JSON within `Listing.depth`, as `serve` reads one of its own
+# (`HostLine.read`), and keeps of them what it reads, the first response to the handshake and the
+# first to its call (`Serve.Remote.firsts`, `Remote.heard_firsts`), among them the host's welcome
+# (`Asked.wrote`).
 remote_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Remote.lean)"
 for tie in \
-  'match Linger[.]Target[.]Remote[.]argv transport with [|] cmd :: args => match ← Command[.]talk cmd args[.]toArray [(]isolated := !terminal[)] with [|] [.]ok command => return [.]ok [{] command, lines := ← IO[.]mkRef [(][{][}], [[][]][)] [}] [|] [.]error failure => return [.]error [(]unstarted cmd failure[)] [|] [[][]] => return [.]error [[][]]' \
+  'match Linger[.]Target[.]Remote[.]argv transport with [|] cmd :: args => match ← Command[.]talk cmd args[.]toArray [(]isolated := !terminal[)] with [|] [.]ok command => return [.]ok [{] command, lines := ← IO[.]mkRef [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)] [}] [|] [.]error failure => return [.]error [(]unstarted cmd failure[)] [|] [[][]] => return [.]error [[][]]' \
   'private def unstarted [(]cmd : String[)] [(]failure : SpawnFailure[)] : List String := errorLines s!"could not execute '\''[{]cmd[}]'\'': [{]failure[.]why[}]"' \
   'discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]lines client method params[)] finish talk [[][]]' \
   'discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]handshake client[)] let some hello ← answerTo talk 1 [|] finish talk [[][]]' \
   'sent := true discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]request 2 "session/send" [(]Sending[.]json [{] data := Base64[.]encode bytes[.]toList, name [}][)][)] let some answered ← answerTo talk 2 [|] return ← finish talk [[]hello[]]' \
   'discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]handshake client[)] let some hello ← answerTo talk 1 [|] return [.]error [(]← finish talk [[][]][)]' \
   'talk[.]hangUp let kept ← readAll talk [(]Serve[.]Remote[.]firsts before[)] let status ← talk[.]finish return [{] heard := Linger[.]App[.]Serve[.]remote[.]heard kept status, errors := errorLines [(]← talk[.]errors[)], unwelcomed := Serve[.]Remote[.]unwelcomed kept, wrote := kept [}]' \
-  'let [(]reader, ready[)] ← t[.]lines[.]modifyGet fun held => [(]held, [(][{][}], [[][]][)][)] match ready with [|] line :: rest => t[.]lines[.]set [(]reader, rest[)] return some line [|] [[][]] => let some chunk ← t[.]command[.]read [|] return none let [(]reader, ended[)] := Serve[.]Reader[.]feed hostLineCap reader chunk t[.]lines[.]set [(]reader, ended[.]toList[)]' \
-  'private def readLine [(]line : Serve[.]Reader[.]Line[)] : Option ExactJSON[.]Value := [(]line[.]read hostLineCap [(]ExactJSON[.]Value[.]read Linger[.]Display[.]Listing[.]depth[)][)][.]toOption' \
+  'let [(]reader, ready[)] ← t[.]lines[.]modifyGet fun held => [(]held, [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)][)] match ready with [|] line :: rest => t[.]lines[.]set [(]reader, rest[)] return some line [|] [[][]] => let some chunk ← t[.]command[.]read [|] return none let [(]reader, ended[)] := Linger[.]App[.]Serve[.]remote[.]hostFeed reader chunk t[.]lines[.]set [(]reader, ended[.]toList[)]' \
+  'private def readLine [(]line : HostLine[)] : Option ExactJSON[.]Value := [(]HostLine[.]read [(]ExactJSON[.]Value[.]read Linger[.]Display[.]Listing[.]depth[)] line[)][.]toOption' \
   'let mut kept := kept repeat match ← talk[.]line with [|] none => break [|] some line => if let some message := readLine line then kept := Serve[.]Remote[.]keep kept message return kept' \
-  'def kept [(]command : Command[.]Talk[)] : IO [(]List ExactJSON[.]Value[)] := do readAll [{] command, lines := ← IO[.]mkRef [(][{][}], [[][]][)] [}] [[][]]' \
+  'def kept [(]command : Command[.]Talk[)] : IO [(]List ExactJSON[.]Value[)] := do readAll [{] command, lines := ← IO[.]mkRef [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)] [}] [[][]]' \
+  'let talk := [{] talk with lines := ← IO[.]mkRef [(]← talk[.]lines[.]swap [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)][)] [}]' \
   'let frames ← down message if !frames[.]isEmpty && !ended then tell lock ours frames' \
   'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray[)]' \
   'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] match asks, message with [|] some asks, [.]input _ [|] some asks, [.]resize [.][.] =>' \
@@ -234,6 +238,13 @@ done
       'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
       'Linger/*/WorldCode/*.lean' | cut -d: -f1 | sort -u)" = 'Linger/App/CoreCode/RemoteClient.lean' ] \
   || fail "the program writes a host's serve outside Linger.App.Serve.remote, whose writers one_request states"
+# A host's lines are read as `one_request` states of `Linger.App.Serve.remote`: the program's code
+# names the reader only in the bundle's module, private there, and every other module reads a host's
+# lines through the bundle's `hostFeed`, as the ties above hold the remote module's reads.
+[ "$(code_grep '(^|[^[:alnum:]_])Reader[.](feed|feedAt|add|ended)([^[:alnum:]_]|$)' \
+      'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' | cut -d: -f1 | sort -u)" = 'Linger/App/CoreCode/RemoteClient.lean' ] \
+  || fail "the program reads a host's lines outside Linger.App.Serve.remote, whose reader one_request states"
 # A command's target is read as `names_one_to_one` states of linger's targets: the program's code
 # names the spec's reader of a command's words, `Remote.operand`, only as the field of the bundle,
 # `Linger.Target.impl`, and every other module reads a command's target through that field

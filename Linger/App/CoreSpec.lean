@@ -241,7 +241,8 @@ def Remote.Rows (heard : List Value → UInt32 → Remote.Heard)
 what the host wrote and its command's exit status, finds and says what the host answered and
 makes the host's rows of the records it listed, how it relays the host's attach and writes the keys
 typed into it, what it takes of the host's table, on which hosts it opens no writable attach or
-table, and the lines it writes the host's `serve`. linger's is `Linger.App.Serve.remote`. -/
+table, the lines it writes the host's `serve`, and how it reads the lines the host's `serve` writes.
+linger's is `Linger.App.Serve.remote`. -/
 structure RemoteClient where
   /-- The method and params of the call that asks a host a request, of the session it names and
   the input it carries, or none when the request takes no remote call (`Remote.call`). -/
@@ -301,6 +302,23 @@ structure RemoteClient where
   /-- What a table of a host's session asks its host's `serve`, read-only on request
   (`Remote.tabling`). -/
   tabling : String → Bool → String
+  /-- What linger holds of the line it is reading of what a host's `serve` writes (`Reader`). -/
+  H : Type
+  /-- What linger holds of a host's lines before it reads a byte (`{}`). -/
+  hostStart : H
+  /-- What linger holds after it reads a chunk of what a host's `serve` writes, and the lines the
+  chunk ends, in order (`Reader.feed hostLineCap`). -/
+  hostFeed : H → ByteArray → H × Array HostLine
+
+/-- The lines `R` reads of chunks of what a host's `serve` writes, from what it holds, `h`: what it
+holds after them, and the lines they end, in order. -/
+@[expose]
+def RemoteClient.hostRun (R : RemoteClient) : R.H → List (List UInt8) → R.H × List HostLine
+  | h, [] => (h, [])
+  | h, chunk :: chunks =>
+    ((RemoteClient.hostRun R (R.hostFeed h (ByteArray.mk chunk.toArray)).1 chunks).1,
+      (R.hostFeed h (ByteArray.mk chunk.toArray)).2.toList ++
+        (RemoteClient.hostRun R (R.hostFeed h (ByteArray.mk chunk.toArray)).1 chunks).2)
 
 /-- **A call names one request and gets one answer**, of what `serve` reads and writes as JSON,
 `J`, whose `request?` reads a call's request and input, whose `result` is the result `serve` gives
@@ -313,9 +331,10 @@ and its command's exit status, whose `found` gives what a command finds of a hos
 `said` the lines a command says of what a host said, whose `rows` makes a host's rows of the
 records it listed, whose `refusing` names the build of a host it opens no attach or table on,
 whose `sendUncounted` and `keysUncounted` name the build of a host whose answers of a send and of
-a control's keys it takes as no confirmation, whose `keys` writes the keys typed into an attach and
+a control's keys it takes as no confirmation, whose `keys` writes the keys typed into an attach,
 whose `handshake`, `request`, `lines`, `up`, `noted`, `forwarded`, `leave` and `tabling` write the
-lines it writes a host's `serve`, and linger's targets, `T`, whose `scrub` makes a name
+lines it writes a host's `serve` and whose `hostStart` and `hostFeed` read the lines a host's
+`serve` writes, and linger's targets, `T`, whose `scrub` makes a name
 or a line clean text, whose `checkHosts` checks a list of hosts, whose `config` reads the remotes
 file, whose `transportFor` gives the transport that reaches a host, whose
 `accept` says which names a command takes and whose `argv` gives the words a transport runs, and
@@ -355,7 +374,12 @@ handshake, a request's line, a call's lines, an attach's, a table's and a forwar
 its leaving and a table's request as `Remote.handshake`, `Remote.request`, `Remote.lines`,
 `Remote.up`, `Remote.noted`, `Remote.forwarded`, `Remote.leave` and `Remote.tabling` write them in
 ExactJSON's canonical text (`ExactJSON.write`), the keys as `R.keys` writes them, and a call's
-method and params as `Remote.call` writes them. -/
+method and params as `Remote.call` writes them; and linger reads what a host's `serve` writes, from
+`R.hostStart` through `R.hostFeed`, as `serve` reads its own input, a host's cap in place of
+`serve`'s: whatever the chunks it comes in, the lines it reads are the stream's lines up to
+`hostLineCap` (`Received.linesAt`), a line of at most `hostLineCap` bytes as its bytes and a longer
+one as overlong, and what it holds after them is what it holds of the line they leave unended, at
+most a byte more than `hostLineCap` (`Received.heldAt`), read afresh. -/
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) (S : Linger.Display.Statuses) : Prop :=
@@ -461,7 +485,15 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
     R.up = Remote.up write R.keys ∧
     R.noted = Remote.noted write R.keys ∧
     R.forwarded = Remote.forwarded write R.keys ∧
-    R.leave = Remote.leave write ∧ R.tabling = Remote.tabling write ∧ R.call = Remote.call
+    R.leave = Remote.leave write ∧
+    R.tabling = Remote.tabling write ∧
+    R.call = Remote.call ∧
+    ∀ chunks : List (List UInt8),
+      (R.hostRun R.hostStart chunks).2.map HostLine.received =
+          Received.linesAt hostLineCap chunks.flatten ∧
+        (R.hostRun R.hostStart chunks).1 =
+          (R.hostFeed R.hostStart
+              (ByteArray.mk (Received.heldAt hostLineCap chunks.flatten).toArray)).1
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
 params. -/

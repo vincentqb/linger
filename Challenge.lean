@@ -1394,6 +1394,24 @@ theorem one_request_rejects_takes_later :
         (App.Serve.RemoteClient.takesLater App.Serve.remote) Target.impl Display.status := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_deaf_host :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.deafHost App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_serve_capped :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.serveCapped App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_hoarding :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.hoarding App.Serve.remote) Target.impl Display.status := by
+  sorry
+
 theorem older_hosts :
     App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay
       App.Serve.remote.tableRelay := by

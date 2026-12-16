@@ -1067,10 +1067,12 @@ def Output.json (u : Output) : Value :=
     (optional "closed" Result.json u.closed? ++
         [("data", .string u.data), ("subscription", u.subscription.value)]).toArray
 
-/-! ## The lines of `serve`'s input
+/-! ## The lines of `serve`'s input, and of a host's `serve`
 
 `serve` reads its standard input as lines, each up to its newline: a line of at most `lineCap`
-bytes is its bytes, and a longer one is no message (`Received.lines`). -/
+bytes is its bytes, and a longer one is no message (`Received.lines`). linger reads what a host's
+`serve` writes as lines too, as `serve` reads its own input, a host's cap, `hostLineCap`, in place
+of `lineCap` (`Received.linesAt`, `HostLine`). -/
 
 /-- The longest line `serve` reads, in bytes, its newline aside: a longer one is no message, and
 its bytes are dropped as they come. -/
@@ -1084,57 +1086,108 @@ input does, so the cap of a host's lines is 64 times that of `serve`'s own. -/
 @[expose]
 def hostLineCap : Nat := 67108864
 
-/-- A line `serve` read: its bytes, or a line longer than `lineCap`. -/
+/-- A line read up to a cap: its bytes, or a line longer than the cap, `lineCap` for a line of
+`serve`'s input and `hostLineCap` for one a host's `serve` wrote. -/
 inductive Received where
   /-- The bytes of a line, its newline aside. -/
   | text (bytes : List UInt8)
-  /-- A line longer than `lineCap`. -/
+  /-- A line longer than the cap. -/
   | overlong
+
+/-- The line a reader of lines up to `cap` reads of a line's bytes, its newline aside: the bytes,
+when they are at most `cap`, and otherwise a line longer than `cap`. -/
+@[expose]
+def Received.ofLineAt (cap : Nat) (line : List UInt8) : Received :=
+  if line.length ≤ cap then .text line else .overlong
 
 /-- The line `serve` reads of a line's bytes, its newline aside: the bytes, when they are at most
 `lineCap`, and otherwise a line longer than `lineCap`. -/
 @[expose]
-def Received.ofLine (line : List UInt8) : Received :=
-  if line.length ≤ lineCap then .text line else .overlong
+def Received.ofLine (line : List UInt8) : Received := Received.ofLineAt lineCap line
 
-/-- The lines bytes end after `held`, the bytes of a line they continue, in order: each up to its
-newline, `held` first for the first, read as `Received.ofLine` reads its bytes; the bytes after the
-last newline end no line. -/
+/-- The lines bytes end after `held`, the bytes of a line they continue, read up to `cap`, in
+order: each up to its newline, `held` first for the first, read as `Received.ofLineAt` reads its
+bytes; the bytes after the last newline end no line. -/
 @[expose]
-def Received.linesAfter : List UInt8 → List UInt8 → List Received
+def Received.linesAfter (cap : Nat) : List UInt8 → List UInt8 → List Received
   | _, [] => []
   | held, b :: bytes =>
-    if b = 10 then Received.ofLine held :: Received.linesAfter [] bytes
-    else Received.linesAfter (held ++ [b]) bytes
+    if b = 10 then Received.ofLineAt cap held :: Received.linesAfter cap [] bytes
+    else Received.linesAfter cap (held ++ [b]) bytes
 
-/-- **The lines of a stream**, in order: each up to its newline, read as `Received.ofLine` reads its
-bytes, a line of at most `lineCap` bytes as its bytes and a longer one as overlong; the bytes after
-the last newline end no line. -/
+/-- **The lines of a stream, read up to `cap`**, in order: each up to its newline, read as
+`Received.ofLineAt` reads its bytes, a line of at most `cap` bytes as its bytes and a longer one as
+overlong; the bytes after the last newline end no line. -/
 @[expose]
-def Received.lines (bytes : List UInt8) : List Received := Received.linesAfter [] bytes
+def Received.linesAt (cap : Nat) (bytes : List UInt8) : List Received :=
+  Received.linesAfter cap [] bytes
 
-/-- What a reader holds of the line bytes leave unended after `held`, the bytes of a line they
-continue: the bytes after their last newline, after `held` when they hold none, at most a byte
-more than `lineCap`, as many as tell a line of at most `lineCap` bytes from a longer one. -/
+/-- **The lines of a stream**, as `serve` reads its input, in order: each up to its newline, a line
+of at most `lineCap` bytes as its bytes and a longer one as overlong; the bytes after the last
+newline end no line. -/
 @[expose]
-def Received.heldAfter : List UInt8 → List UInt8 → List UInt8
-  | held, [] => held.take (lineCap + 1)
+def Received.lines (bytes : List UInt8) : List Received := Received.linesAt lineCap bytes
+
+/-- What a reader of lines up to `cap` holds of the line bytes leave unended after `held`, the
+bytes of a line they continue: the bytes after their last newline, after `held` when they hold
+none, at most a byte more than `cap`, as many as tell a line of at most `cap` bytes from a
+longer one. -/
+@[expose]
+def Received.heldAfter (cap : Nat) : List UInt8 → List UInt8 → List UInt8
+  | held, [] => held.take (cap + 1)
   | held, b :: bytes =>
-    if b = 10 then Received.heldAfter [] bytes else Received.heldAfter (held ++ [b]) bytes
+    if b = 10 then Received.heldAfter cap [] bytes else Received.heldAfter cap (held ++ [b]) bytes
 
-/-- **What a reader holds of a stream**: the bytes of the line it leaves unended, at most a byte
+/-- **What a reader of lines up to `cap` holds of a stream**: the bytes of the line it leaves
+unended, at most a byte more than `cap`, and nothing of a line a newline ended. -/
+@[expose]
+def Received.heldAt (cap : Nat) (bytes : List UInt8) : List UInt8 := Received.heldAfter cap [] bytes
+
+/-- **What `serve` holds of its input**: the bytes of the line it leaves unended, at most a byte
 more than `lineCap`, and nothing of a line a newline ended. -/
 @[expose]
-def Received.held (bytes : List UInt8) : List UInt8 := Received.heldAfter [] bytes
+def Received.held (bytes : List UInt8) : List UInt8 := Received.heldAt lineCap bytes
+
+/-- What a line read up to `cap` reads as, with `readLine` reading a line's JSON text: a line
+longer than `cap` reads as no JSON, ending where it passed `cap`. -/
+@[expose]
+def Received.readAt (cap : Nat) (readLine : ByteArray → Except ExactJSON.ReadError Value) :
+    Received → Except ExactJSON.ReadError Value
+  | .text bytes => readLine (ByteArray.mk bytes.toArray)
+  | .overlong => .error { offset := cap, message := s!"the line is longer than {cap} bytes" }
 
 /-- What a line `serve` read reads as, with `readLine` reading a line's JSON text: a line longer
 than `lineCap` reads as no JSON, ending where it passed `lineCap`. -/
 @[expose]
 def Received.read (readLine : ByteArray → Except ExactJSON.ReadError Value) :
-    Received → Except ExactJSON.ReadError Value
-  | .text bytes => readLine (ByteArray.mk bytes.toArray)
+    Received → Except ExactJSON.ReadError Value := Received.readAt lineCap readLine
+
+/-- A line linger read of what a host's `serve` writes, read up to `hostLineCap`, as `Received` is
+one `serve` read of its own input, its bytes held as a byte array: its bytes, or a line longer than
+`hostLineCap`. -/
+inductive HostLine where
+  /-- The bytes of a line, its newline aside. -/
+  | text (bytes : ByteArray)
+  /-- A line longer than `hostLineCap`. -/
+  | overlong
+
+/-- The line a host's line is, as `serve` reads lines: its bytes, or a line longer than the cap. -/
+@[expose]
+def HostLine.received : HostLine → Received
+  | .text bytes => .text bytes.data.toList
+  | .overlong => .overlong
+
+/-- **What a host's line reads as**, with `readLine` reading a line's JSON text, as
+`Received.readAt hostLineCap` reads it: a line longer than `hostLineCap` reads as no JSON, ending
+where it passed `hostLineCap`. linger reads each line of a host's with `serve`'s own reader of a
+line, `Linger.App.Serve.json.readLine`, as `serve` reads each of its own input
+(`Received.read`). -/
+@[expose]
+def HostLine.read (readLine : ByteArray → Except ExactJSON.ReadError Value) :
+    HostLine → Except ExactJSON.ReadError Value
+  | .text bytes => readLine bytes
   | .overlong =>
-    .error { offset := lineCap, message := s!"the line is longer than {lineCap} bytes" }
+    .error { offset := hostLineCap, message := s!"the line is longer than {hostLineCap} bytes" }
 
 /-! ## How `serve` reads its lines, and what it reads and writes as JSON -/
 

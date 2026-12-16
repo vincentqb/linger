@@ -18,9 +18,10 @@ confirmation (`Remote.sendUncounted`, `Remote.keysUncounted`), and the lines it 
 `serve`, the spec's, each written by ExactJSON's `Value.render`: its handshake
 (`Remote.handshake`), a request's line (`Remote.request`), a call's lines (`Remote.lines`), an
 attach's, a table's and a forwarded control's lines (`Remote.up`, `Remote.noted`,
-`Remote.forwarded`), its leaving (`Remote.leave`) and a table's request (`Remote.tabling`). What it
-takes of the host's table is private to this module, so that the program reaches it only through
-the bundle. -/
+`Remote.forwarded`), its leaving (`Remote.leave`) and a table's request (`Remote.tabling`), and how
+it reads the lines the host's `serve` writes (`Reader.feed`), as `serve` reads its own input, a line
+at a time up to `hostLineCap`. What it takes of the host's table and how it reads the host's lines
+are private to this module, so that the program reaches them only through the bundle. -/
 
 namespace Linger.App.Serve
 
@@ -47,10 +48,58 @@ private def Remote.tableRelay (id : Id) (grid : Option Table.Grid) (message : Ex
     else (none, [])
   | _ => (none, Remote.relay id message)
 
+/-! ## A host's lines
+
+linger reads what a host's `serve` writes as `serve` reads its own input (`Received.lines`): a line
+at a time, each up to its newline, a line of at most `hostLineCap` bytes as its bytes and a longer
+one as no message, whose bytes it drops as they come (`Reader.feed`), so that what it holds of a
+line is at most `hostLineCap` bytes, whatever a host writes (`one_request`). -/
+
+/-- The line a reader of lines up to a cap is reading: its bytes so far, at most the cap, and
+whether it has passed the cap, after which it holds none of them and drops the rest as they come. -/
+private structure Reader where
+  /-- The line's bytes so far, at most the cap. -/
+  held : ByteArray := .empty
+  /-- Whether the line has passed the cap. -/
+  over : Bool := false
+
+/-- The line being read after the bytes of `bytes` from `start` to `stop`, of which none is a
+newline: a line that passes `cap` holds none of its bytes. The match takes the reader apart before
+it appends, so that the bytes it holds have no other owner and the append extends them in place. -/
+private def Reader.add (cap : Nat) (r : Reader) (bytes : ByteArray) (start stop : Nat) : Reader :=
+  match r with
+  | { held, over } =>
+    if over then { held, over }
+    else
+      if held.size + (stop - start) ≤ cap then
+        { held := bytes.copySlice start held held.size (stop - start) false }
+      else { over := true }
+
+/-- The line a reader has read, once a newline ends it. -/
+private def Reader.ended (r : Reader) : HostLine := if r.over then .overlong else .text r.held
+
+/-- The line being read after the bytes of `bytes` from `i`, `r` having read those before `start`
+of the line it is reading, and the lines they end after `lines`, in order. -/
+private def Reader.feedAt (cap : Nat) (bytes : ByteArray) (r : Reader) (start i : Nat)
+    (lines : Array HostLine) : Reader × Array HostLine :=
+  if h : i < bytes.size then
+    if bytes[i] = 10 then
+      Reader.feedAt cap bytes {} (i + 1) (i + 1) (lines.push (r.add cap bytes start i).ended)
+    else Reader.feedAt cap bytes r start (i + 1) lines
+  else (r.add cap bytes start bytes.size, lines)
+termination_by bytes.size - i
+
+/-- **What a reader of lines up to `cap` reads of a chunk**: the line it is reading after it, and
+the lines the chunk ends, in order, each up to its newline, a line of at most `cap` bytes as its
+bytes and a longer one as overlong. -/
+private def Reader.feed (cap : Nat) (r : Reader) (bytes : ByteArray) : Reader × Array HostLine :=
+  Reader.feedAt cap bytes r 0 0 #[]
+
 /-- What linger does as a remote host's client, the bundle `one_request`, `older_hosts` and
 `subscriptions_exact` state: each field is the function of its name, which the pure code calls by
 that name and the `WorldCode` modules through the bundle, each writer of the lines linger writes a
-host's `serve` with ExactJSON's `Value.render`, and those of keys with `Remote.keys`. -/
+host's `serve` with ExactJSON's `Value.render`, and those of keys with `Remote.keys`, and a host's
+lines read up to `hostLineCap`, from a reader that holds nothing (`Reader.feed`). -/
 def remote : RemoteClient where
   call := Remote.call
   heard := Remote.heard
@@ -71,5 +120,8 @@ def remote : RemoteClient where
   forwarded := Remote.forwarded ExactJSON.Value.render Remote.keys
   leave := Remote.leave ExactJSON.Value.render
   tabling := Remote.tabling ExactJSON.Value.render
+  H := Reader
+  hostStart := {}
+  hostFeed := Reader.feed hostLineCap
 
 end Linger.App.Serve

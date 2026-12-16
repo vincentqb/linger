@@ -66,12 +66,12 @@ private def errorLines (text : String) : List String :=
 /-- A conversation with a host's `serve`: its transport's talk (`Command.Talk`), and the line linger
 is reading of what the host writes, with the lines a read ended that linger has not yet taken, in
 order, so that each read carries over to the next what it leaves of a line, at most `hostLineCap`
-bytes of it (`Serve.Reader`). -/
+bytes of it (`Linger.App.Serve.remote`'s `hostFeed`). -/
 private structure Talk where
   /-- The transport's talk. -/
   command : Command.Talk
   /-- The line being read, and the lines read and not yet taken. -/
-  lines : IO.Ref (Serve.Reader × List Serve.Reader.Line)
+  lines : IO.Ref (Linger.App.Serve.remote.H × List HostLine)
 
 /-- The lines that tell why `cmd`, a transport's program, could not start, as the operating system
 words it (`failure`). -/
@@ -87,7 +87,7 @@ private def start (transport : Linger.Target.Remote.Transport) (terminal : Bool)
   | cmd :: args =>
     match ← Command.talk cmd args.toArray (isolated := !terminal) with
     | .ok command =>
-      return .ok { command, lines := ← IO.mkRef ({}, []) }
+      return .ok { command, lines := ← IO.mkRef (Linger.App.Serve.remote.hostStart, []) }
     | .error failure =>
       return .error (unstarted cmd failure)
   | [] =>
@@ -109,32 +109,35 @@ private def Talk.stop (t : Talk) : IO Unit := t.command.stop
 /-- The last lines the transport wrote to its standard error (`Command.Talk.errors`). -/
 private def Talk.errors (t : Talk) : IO String := t.command.errors
 
-/-- The next line the host's `serve` writes, as it comes, read up to `hostLineCap`
-(`Serve.Reader.feed`): its bytes, its newline aside, or that it was longer, its bytes dropped as
+/-- The next line the host's `serve` writes, as it comes, read up to `hostLineCap` by
+`Linger.App.Serve.remote`'s `hostFeed`, as `one_request` states it reads a host's lines
+(`Received.linesAt`): its bytes, its newline aside, or that it was longer, its bytes dropped as
 they came; none once its output ends, the bytes after its last newline ending no line, as
 `Received.lines` reads `serve`'s own input. The reader is taken out of its cell while it reads, so
 that the bytes it holds have no other owner and each read extends them in place, when no other
 thread shares the cell: Lean's runtime marks what a shared cell holds as shared, and extends no
 shared bytes in place, so a task that reads the lines reads them from a cell of its own
 (`relayDown`), where only its first read copies the line it took over, which stays shared. -/
-private def Talk.line (t : Talk) : IO (Option Serve.Reader.Line) := do
+private def Talk.line (t : Talk) : IO (Option HostLine) := do
   repeat
-    let (reader, ready) ← t.lines.modifyGet fun held => (held, ({}, []))
+    let (reader, ready) ←
+      t.lines.modifyGet fun held => (held, (Linger.App.Serve.remote.hostStart, []))
     match ready with
     | line :: rest =>
       t.lines.set (reader, rest)
       return some line
     | [] =>
       let some chunk ← t.command.read | return none
-      let (reader, ended) := Serve.Reader.feed hostLineCap reader chunk
+      let (reader, ended) := Linger.App.Serve.remote.hostFeed reader chunk
       t.lines.set (reader, ended.toList)
   return none
 
 /-- A line a host's `serve` wrote, read as any JSON text, as ExactJSON reads it within
-`Listing.depth` (`Value.read`); a line that is no JSON text, or longer than `hostLineCap`, is no
-message (`Serve.Reader.Line.read`). -/
-private def readLine (line : Serve.Reader.Line) : Option ExactJSON.Value :=
-  (line.read hostLineCap (ExactJSON.Value.read Linger.Display.Listing.depth)).toOption
+`Listing.depth` (`Value.read`), as `serve` reads each line of its own input; a line that is no JSON
+text, or longer than `hostLineCap`, is no message (`HostLine.read`, as
+`Received.readAt hostLineCap` reads it). -/
+private def readLine (line : HostLine) : Option ExactJSON.Value :=
+  (HostLine.read (ExactJSON.Value.read Linger.Display.Listing.depth) line).toOption
 
 /-- What linger keeps of the messages a host's `serve` writes until its output ends, after `kept`,
 what it kept of those before (`Serve.Remote.keep`): the first response to the handshake and the
@@ -156,7 +159,7 @@ first response to the handshake and the first to the call (`Serve.Remote.firsts`
 as JSON up to `hostLineCap` (`readLine`), all that linger reads of what a host wrote
 (`Remote.heard_firsts`, `Remote.unwelcomed_firsts`). -/
 def kept (command : Command.Talk) : IO (List ExactJSON.Value) := do
-  readAll { command, lines := ← IO.mkRef ({}, []) } []
+  readAll { command, lines := ← IO.mkRef (Linger.App.Serve.remote.hostStart, []) } []
 
 /-- The response a host's `serve` writes next to the request with the number `n`, as JSON-RPC 2.0
 writes one (`response?`, `Serve.Remote.answers`), every other line before it skipped; none once its
@@ -318,7 +321,8 @@ private def relayDown (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id 
   -- this task alone reads the host's lines from here on, from a cell made on its own thread: the
   -- cell the bridge's tasks share marks what it holds as shared, which each read would copy whole;
   -- the line taken over from it stays shared, so the first read copies it, once
-  let talk := { talk with lines := ← IO.mkRef (← talk.lines.swap ({}, [])) }
+  let talk :=
+    { talk with lines := ← IO.mkRef (← talk.lines.swap (Linger.App.Serve.remote.hostStart, [])) }
   let mut ended := false
   -- whether the host answered other than the bridge asked, after which nothing it writes is taken
   let mut strayed := false

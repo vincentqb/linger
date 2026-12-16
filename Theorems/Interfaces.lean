@@ -23,6 +23,7 @@ import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.JsonRpc
 import all Linger.App.Proofs.JsonRpc.Lines
 import all Linger.App.Proofs.Request
+import all Linger.App.Proofs.HostLines
 import all Linger.App.Proofs.Request.Counts
 import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Screens
@@ -1198,7 +1199,7 @@ theorem one_request_rejects_padded :
   -- a writable attach's call would name `readOnly` false
   have written :=
     congrFun
-      (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.attach false "a" []))
+      (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.attach false "a" []))
         "a")
       []
   simp +decide at written
@@ -1343,6 +1344,94 @@ theorem one_request_rejects_takes_later :
   · simp [App.Serve.RemoteClient.takesLater, App.Serve.remote_heard, App.Serve.Remote.takesLater,
       refused, answered]
   · simp [App.Serve.Remote.answerOf, answered, result]
+
+/-- A reader of no line reads none of chunks of a host's stream, whatever it holds. -/
+private theorem deafHost_run (R : App.Serve.RemoteClient) (chunks : List (List UInt8)) :
+    ∀ held, ((App.Serve.RemoteClient.deafHost R).hostRun held chunks).2 = [] := by
+  induction chunks with
+  | nil =>
+    intro held; rfl
+  | cons c cs ih =>
+    intro held
+    simp only [App.Serve.RemoteClient.hostRun]
+    rw [ih]
+    rfl
+
+theorem one_request_rejects_deaf_host :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.deafHost App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- an empty object its newline ends is a line of a host's, which a reader of no line never reads
+  have lines := (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[123, 125, 10]]).1
+  rw [deafHost_run] at lines
+  simp [App.Serve.Received.linesAt, App.Serve.Received.linesAfter] at lines
+
+/-- A reader with `serve`'s own cap reads of chunks the lines `R` reads, each as `serve`'s reader of
+lines up to `lineCap` reads it. -/
+private theorem serveCapped_run (R : App.Serve.RemoteClient) (chunk : List UInt8) :
+    ((App.Serve.RemoteClient.serveCapped R).hostRun (App.Serve.RemoteClient.serveCapped R).hostStart
+          [chunk]).2 =
+      (R.hostRun R.hostStart [chunk]).2.map App.Serve.HostLine.capped := by
+  simp [App.Serve.RemoteClient.hostRun, App.Serve.RemoteClient.serveCapped]
+
+/-- A line of more than `lineCap` bytes, read with `serve`'s own cap, is overlong. -/
+private theorem capped_heard {lines : List App.Serve.HostLine} {line : List UInt8}
+    (heard : lines.map App.Serve.HostLine.received = [.text line])
+    (long : App.Serve.lineCap < line.length) :
+    (lines.map App.Serve.HostLine.capped).map App.Serve.HostLine.received ≠ [.text line] := by
+  obtain ⟨l, rfl, read⟩ := List.map_eq_singleton_iff.mp heard
+  cases l with
+  | text bytes =>
+    simp only [App.Serve.HostLine.received, App.Serve.Received.text.injEq] at read
+    have size : bytes.size = line.length := by
+      rw [← read]; simp
+    simp [App.Serve.HostLine.capped, size, Nat.not_le.mpr long, App.Serve.HostLine.received]
+  | overlong => cases read
+
+theorem one_request_rejects_serve_capped :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.serveCapped App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a host's line a byte longer than `lineCap`, as an answer that carries a screen may be, is its
+  -- bytes, which a reader with `serve`'s own cap reads as overlong
+  have fits : App.Serve.lineCap + 1 ≤ App.Serve.hostLineCap := by decide
+  have stream :
+    App.Serve.Received.linesAt App.Serve.hostLineCap
+        [List.replicate (App.Serve.lineCap + 1) (32 : UInt8) ++ [10]].flatten =
+      [.text (List.replicate (App.Serve.lineCap + 1) 32)] := by
+    rw [List.flatten_cons, List.flatten_nil, List.append_nil, App.Serve.linesAt_line _ (by simp)]
+    simp [App.Serve.Received.ofLineAt, fits]
+  have heard := (App.Serve.remote_hostLines [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]).1
+  have capped :=
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+        [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]).1
+  rw [stream] at heard capped
+  rw [serveCapped_run] at capped
+  exact capped_heard heard (by simp) capped
+
+/-- A hoarding reader holds every byte of the chunk it read. -/
+private theorem hoarding_run (R : App.Serve.RemoteClient) (chunk : List UInt8) :
+    ((App.Serve.RemoteClient.hoarding R).hostRun (App.Serve.RemoteClient.hoarding R).hostStart
+          [chunk]).1.2 =
+      chunk := by
+  simp [App.Serve.RemoteClient.hostRun, App.Serve.RemoteClient.hoarding]
+
+/-- A hoarding reader holds every byte it read afresh. -/
+private theorem hoarding_fresh (R : App.Serve.RemoteClient) (bytes : List UInt8) :
+    ((App.Serve.RemoteClient.hoarding R).hostFeed (App.Serve.RemoteClient.hoarding R).hostStart
+          (ByteArray.mk bytes.toArray)).1.2 =
+      bytes := by
+  simp [App.Serve.RemoteClient.hoarding]
+
+theorem one_request_rejects_hoarding :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.hoarding App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- of a line its newline ended, a reader holds nothing, where a hoarding one holds its bytes
+  have held :=
+    congrArg Prod.snd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[1, 2, 3, 10]]).2
+  rw [hoarding_run, hoarding_fresh] at held
+  simp [App.Serve.Received.heldAt, App.Serve.Received.heldAfter] at held
 
 theorem older_hosts :
     App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay
@@ -2045,11 +2134,11 @@ theorem serve_is_jsonrpc_rejects_as_alone :
         (App.Serve.Machine.asAlone App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
         App.cli := App.Serve.IsJsonRpc.rejects_asAlone
 
-/-- Bytes that are no newline end no line of `Received.linesAfter`. -/
-private theorem linesAfter_replicate {b : UInt8} (hb : b ≠ 10) (rest : List UInt8) :
+/-- Bytes that are no newline end no line of `Received.linesAfter`, whatever its cap. -/
+private theorem linesAfter_replicate {cap : Nat} {b : UInt8} (hb : b ≠ 10) (rest : List UInt8) :
     ∀ (n : Nat) (held : List UInt8),
-      App.Serve.Received.linesAfter held (List.replicate n b ++ rest) =
-        App.Serve.Received.linesAfter (held ++ List.replicate n b) rest := by
+      App.Serve.Received.linesAfter cap held (List.replicate n b ++ rest) =
+        App.Serve.Received.linesAfter cap (held ++ List.replicate n b) rest := by
   intro n
   induction n with
   | zero =>
@@ -2127,14 +2216,14 @@ theorem serve_is_jsonrpc_rejects_uncapped :
   intro h
   -- a line of a byte more than `lineCap` is overlong, not its bytes
   have lines := (h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]).1
-  simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
-    List.append_nil] at lines
+  simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
+    List.flatten_nil, List.append_nil] at lines
   rw [linesAfter_replicate (by decide), List.nil_append] at lines
   change
     (App.Serve.Received.cut .text [] (List.replicate (App.Serve.lineCap + 1) 32 ++ [10])).2 ++ [] =
       _ at lines
   rw [cut_replicate _ (by decide), List.nil_append] at lines
-  simp [App.Serve.Received.cut, App.Serve.Received.linesAfter, App.Serve.Received.ofLine] at lines
+  simp [App.Serve.Received.cut, App.Serve.Received.linesAfter, App.Serve.Received.ofLineAt] at lines
 
 theorem serve_is_jsonrpc_rejects_cap_short :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.capShort App.Serve.json) ExactJSON.Value.read
@@ -2142,13 +2231,13 @@ theorem serve_is_jsonrpc_rejects_cap_short :
   intro h
   -- a line of `lineCap` bytes is its bytes, not overlong
   have lines := (h.2.2.1 [List.replicate App.Serve.lineCap 32 ++ [10]]).1
-  simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
-    List.append_nil] at lines
+  simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
+    List.flatten_nil, List.append_nil] at lines
   rw [linesAfter_replicate (by decide), List.nil_append] at lines
   change
     (App.Serve.Received.cut _ [] (List.replicate App.Serve.lineCap 32 ++ [10])).2 ++ [] = _ at lines
   rw [cut_replicate _ (by decide), List.nil_append] at lines
-  simp [App.Serve.Received.cut, App.Serve.Received.linesAfter, App.Serve.Received.ofLine] at lines
+  simp [App.Serve.Received.cut, App.Serve.Received.linesAfter, App.Serve.Received.ofLineAt] at lines
 
 theorem serve_is_jsonrpc_rejects_stuck_over :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.stuckOver App.Serve.json) ExactJSON.Value.read
@@ -2156,8 +2245,8 @@ theorem serve_is_jsonrpc_rejects_stuck_over :
   intro h
   -- after an overlong line, an empty line is empty, not overlong
   have lines := (h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10, 10]]).1
-  simp only [App.Serve.Received.lines, List.flatten_cons, List.flatten_nil,
-    List.append_nil] at lines
+  simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
+    List.flatten_nil, List.append_nil] at lines
   rw [linesAfter_replicate (by decide), List.nil_append] at lines
   change
     (App.Serve.Received.cutStuck false []
@@ -2166,7 +2255,7 @@ theorem serve_is_jsonrpc_rejects_stuck_over :
       _ at lines
   rw [cutStuck_replicate _ (by decide), List.nil_append] at lines
   simp [App.Serve.Received.cutStuck, App.Serve.Received.linesAfter,
-    App.Serve.Received.ofLine] at lines
+    App.Serve.Received.ofLineAt] at lines
 
 /-- Spaces end no line of `Received.cut`, which holds them after what it held. -/
 private theorem cut_spaces (n : Nat) (held : List UInt8) :
@@ -2200,7 +2289,8 @@ theorem serve_is_jsonrpc_rejects_hoarding :
     App.Serve.Received.held [List.replicate (App.Serve.lineCap + 2) (32 : UInt8)].flatten =
       List.replicate (App.Serve.lineCap + 1) 32 := by
     rw [List.flatten_cons, List.flatten_nil, List.append_nil, App.Serve.Received.held,
-      App.Serve.heldAfter_free (by simp), List.nil_append, List.take_replicate]
+      App.Serve.Received.heldAt, App.Serve.heldAfter_free (by simp), List.nil_append,
+      List.take_replicate]
     congr 1
   rw [hoarding_run_one, hoarding_feed, kept, cut_spaces, cut_spaces, List.nil_append,
     List.nil_append, List.length_replicate, List.length_replicate] at same
