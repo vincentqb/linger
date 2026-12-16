@@ -81,6 +81,7 @@ public import Terminal.CoreCode.Render
 import all Linger.Selector.Proofs.Explicit
 import Linger.Selector.Proofs.Shows
 import Linger.Selector.Proofs.Confined
+import Linger.Selector.Proofs.Draws
 import all Linger.App.Proofs.Listing
 import all Terminal.Proofs.Render.Ends
 import all Linger.Selector.CoreCode.Picker
@@ -1400,14 +1401,107 @@ theorem chooser_shows_rejects_rows_unpasted :
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
   have live := Vt.Live.feed init (Vt.Ref.Seq.set .paste true).bytes
   have kept :=
-    (h { candidates := [] } {} (fun _ => default) false .attributes false none
-          ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.set .paste true).bytes)
-          ⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
-            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2
-      []
+    ((h { candidates := [] } {} (fun _ => default) false .attributes false none
+            ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.set .paste true).bytes)
+            ⟨live, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+              decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
+        []).1
   have paste := congrArg (fun r => r.2.2.1.bracketedPaste) kept
   revert paste
   decide +kernel
+
+theorem chooser_shows_rejects_notified :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.notified Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, a frame would begin by posting a desktop
+  -- notification (OSC 9), which draws nothing, where linger's frame only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_notified _
+      (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+          ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
+
+theorem chooser_shows_rejects_unblinked :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unblinked Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, a frame would begin by stopping the
+  -- cursor's blinking (DECRST 12), which draws nothing, where linger's frame only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_unblinked _
+      (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+          ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
+
+theorem chooser_shows_rejects_synced :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.synced Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, a frame would begin a synchronized update
+  -- (DECSET 2026), which draws nothing, where linger's frame only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_synced _
+      (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+          ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
+
+theorem chooser_shows_rejects_belled :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.belled Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, a frame would begin by ringing the bell,
+  -- which draws nothing, where linger's frame only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_belled _
+      (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+          ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
+
+theorem chooser_shows_rejects_saved :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.saved Selector.impl) Display.status
+        Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, a frame would begin by saving the cursor
+  -- (DECSC), which draws nothing, where linger's frame only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_saved _
+      (h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+          ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
+
+theorem chooser_shows_rejects_rows_notified :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsNotified Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, an update that paints every row would
+  -- post a desktop notification (OSC 9) after the first, which draws nothing, where linger's
+  -- update only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_rows_notified { candidates := [] } {} (fun _ => default) false
+      .attributes false none _ _
+      ((h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+              ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+                decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
+          []).2
 
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by

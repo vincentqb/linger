@@ -7,6 +7,7 @@ import all Linger.Selector.CoreCode.Picker
 -- The repaint's rungs, the emulator's fields and what keeps them are module-private, hence
 -- `import all`.
 import all Linger.Selector.Proofs.Repaint
+import Linger.Selector.Proofs.Draws
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Render.Ends
@@ -20,14 +21,15 @@ import all Terminal.Proofs.Vt.State
 
 public section
 
-/-! # A frame keeps the rest of the terminal it draws on
+/-! # A frame keeps the rest of the terminal it draws on and only draws
 
 A frame is a repaint of its picture (`gridAnsi`), and an update moves the cursor to each row that
 differs and paints it from the default pen. Each piece they write, a reset, a pen's SGR, a
 character, CR and LF, CUP and CHA, leaves the fields of the rest as it found them, and so does
 every stream of those pieces (`Fixes`, of `Terminal.Proofs.Render.Keeps`). Over a terminal between
 control sequences and characters, the rest is those fields, so the chooser's frames and updates
-keep it (`Confined`). -/
+keep it; and those pieces are tokens that only draw (`Linger.Selector.Proofs.Draws`), so the
+frames and updates only draw (`Confined`). -/
 
 namespace Linger.Selector.Picker
 
@@ -152,12 +154,23 @@ private theorem rest_of_keepsRest (v : Vt) (hb : v.atBoundary = true) (bs : Byte
   simp only [Vt.colCount, Vt.rowCount, Vt.getModes, Vt.windowTitle]
   rw [hc, hr, hm, hti]
 
-/-- **Each frame keeps the rest of the terminal it draws on.** Written over a terminal the chooser
-draws on, linger's frame of any state leaves the terminal's size, modes, `Sticky` fields, window
-title and boundary as they were, and so does its update from any rows to that frame's rows. -/
+/-- **Each frame keeps the rest of the terminal it draws on and only draws.** Written over a
+terminal the chooser draws on, linger's frame of any state leaves the terminal's size, modes,
+`Sticky` fields, window title and boundary as they were and writes only what draws, and so does
+its update from any rows to that frame's rows. -/
 theorem confined_holds : Confined Terminal.ops Linger.Selector.impl := by
   intro s snapshot statusOf loaded paint savedTmux remoteAge v hv
-  refine ⟨rest_of_keepsRest v hv.2.1 _ ?_, fun before => rest_of_keepsRest v hv.2.1 _ ?_⟩
+  have hrows : v.rowCount ≤ 65534 := by
+    have := (good_of_liveReachable hv.1).rowsLe
+    show v.rows ≤ 65534
+    omega
+  refine
+    ⟨rest_of_keepsRest v hv.2.1 _ ?_,
+      frame_drawing s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount,
+      fun before =>
+      ⟨rest_of_keepsRest v hv.2.1 _ ?_,
+        update_drawing s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount
+          before hrows⟩⟩
   · show
       KeepsRest (frame s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount)
     rw [frame_eq]; exact keepsRest_gridAnsi _

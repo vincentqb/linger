@@ -2,15 +2,17 @@ module
 
 public import Linger.Selector.CoreSpec
 public import Terminal.CoreSpec.Ops
+public import Terminal.CoreSpec.Classes
 
 public section
 
 /-! # What the chooser's headlines state of an emulator's operations
 
-The terminals the chooser draws on (`Ready`), what its frames show (`Shows.on`) and what of a
-terminal they keep (`Rest`, `Confined`), of an emulator's operations and its renderer's as one
-bundle (`Terminal.Ops`), so that a headline names the bundle once: `Shows.on` passes `Shows` of
-`Linger.Selector.CoreSpec` the bundle's fields, beside `Confined`. -/
+The terminals the chooser draws on (`Ready`), what its frames show (`Shows.on`), what of a
+terminal they keep (`Rest`, `Confined`) and what they write (`Drawing`), of an emulator's
+operations and its renderer's as one bundle (`Terminal.Ops`), so that a headline names the bundle
+once: `Shows.on` passes `Shows` of `Linger.Selector.CoreSpec` the bundle's fields, beside
+`Confined`. -/
 
 namespace Linger.Selector.Picker
 
@@ -37,17 +39,37 @@ def Rest {V : Type} (T : Terminal.Ops V) (v : V) :
     Nat × Nat × Terminal.Vt.Modes × Terminal.Vt.Sticky × String × Bool :=
   (T.colCount v, T.rowCount v, T.getModes v, T.stick v, T.windowTitle v, T.atBoundary v)
 
-/-- **A frame keeps the rest of the terminal it draws on** (`Rest`), of an emulator's operations
-`T` (`Terminal.Ops`) and the chooser's parts `Sel`. Written over a terminal the chooser draws on
-(`Ready T`), a frame of any state leaves the rest as it was, and so does an update from any rows
-to that frame's rows. So a frame changes only the terminal's rows, its cursor and its pen, and
-only a visit's start and end change the rest. A frame may still write what changes none of the
-rest, and this does not refuse it: (a) an OSC 9 notification; (b) a set or a reset of a mode the
-emulator does not record, among them the cursor's blinking (`?12`), reverse video (`?5`),
-autorepeat (`?8`), 132 columns (`?3`) and send/receive (SRM, 12); (c) a synchronized update left
-open (`?2026h`), which changes no state a screen holds; (d) BEL, whose bell the emulator holds as
-its activity signal; and (e) a save of the cursor, DECSC (`ESC 7`, `CSI ? 1048 h`) or SCOSC
-(`CSI s`). -/
+/-- The sequences of the model that draw (`Terminal.Vt.Ref.Seq`): a printable character, a format
+character, CR, LF, CUP, CHA and SGR, which write a terminal's rows, move its cursor and set its
+pen. No other sequence draws, BEL, a mode's set or reset, a save of the cursor and a title among
+them. -/
+@[expose]
+def Draws : Terminal.Vt.Ref.Seq → Prop
+  | .print _ | .format _ | .cr | .lf | .cup _ _ | .cha _ | .sgr _ => True
+  | _ => False
+
+/-- **Bytes that only draw**: tokens of the terminal's stream (`Terminal.Stream.Token`), each well
+formed (`Token.Ok`), and each one the terminal reads as sequences of the model that draw (`Draws`,
+`Token.reads`), an SGR whose attributes the model does not state, blinking, strike-through or a
+bright colour (`Departure.pen`), or a character from U+0080 whose drawing the model does not state,
+one of no column or of two (`Departure.text`). So none of them tells, asks or answers anything,
+nor sets or resets a mode, insert mode (IRM) among them, even one the bytes set back. -/
+@[expose, reducible]
+def Drawing (bytes : List UInt8) : Prop :=
+  ∃ ts : List Terminal.Stream.Token,
+    bytes = ts.flatMap Terminal.Stream.Token.bytes ∧
+      ∀ t ∈ ts,
+        t.Ok ∧
+          ((∃ ss, t.reads = some ss ∧ ∀ s ∈ ss, Draws s) ∨
+            t.verdict = .departs .pen ∨ ∃ c, t = .char c ∧ t.verdict = .departs .text)
+
+/-- **A frame keeps the rest of the terminal it draws on** (`Rest`) **and only draws**
+(`Drawing`), of an emulator's operations `T` (`Terminal.Ops`) and the chooser's parts `Sel`.
+Written over a terminal the chooser draws on (`Ready T`), a frame of any state leaves the rest as
+it was and writes only what draws, and so does an update from any rows to that frame's rows. So
+a frame changes only the terminal's rows, its cursor and its pen, and only a visit's start and end
+change the rest: frames and updates write only what draws, and no notification, bell, mode, saved
+cursor or synchronized update. -/
 @[expose, reducible]
 def Confined {V : Type} (T : Terminal.Ops V) (Sel : Machine) : Prop :=
   ∀ (s : State) (snapshot : Snapshot) (statusOf : String → Display.Status.Status) (loaded : Bool)
@@ -58,16 +80,24 @@ def Confined {V : Type} (T : Terminal.Ops V) (Sel : Machine) : Prop :=
               (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge (T.colCount v)
                 (T.rowCount v))) =
           Rest T v ∧
+        Drawing
+          (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge (T.colCount v)
+            (T.rowCount v)) ∧
         ∀ before : List (List UInt8),
           Rest T
-              (T.feed v
-                (Sel.update before
-                  (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge (T.colCount v)
-                    (T.rowCount v)))) =
-            Rest T v
+                (T.feed v
+                  (Sel.update before
+                    (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge
+                      (T.colCount v) (T.rowCount v)))) =
+              Rest T v ∧
+            Drawing
+              (Sel.update before
+                (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge (T.colCount v)
+                  (T.rowCount v)))
 
 /-- **Each frame shows what the chooser's state says** (`Shows`) **and keeps the rest of the
-terminal** (`Confined`), on an emulator's operations `T` (`Terminal.Ops`): the chooser draws on
+terminal, writing only what draws** (`Confined`), on an emulator's operations `T`
+(`Terminal.Ops`): the chooser draws on
 the terminals `Ready T` admits, which `T` feeds and whose rows and size it gives, and `T` gives how
 wide a character is; of the chooser's parts `Sel`, statuses `S`, listings `L` and the aligner
 `align`, which marks the characters of a target a query matches. -/

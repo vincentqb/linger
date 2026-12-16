@@ -580,6 +580,72 @@ def rowsUnpasted (Sel : Machine) : Machine :=
       (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
         (· ++ (Terminal.Vt.Ref.Seq.set .paste false).bytes) }
 
+/-- A wrong chooser: `Sel`, but each frame first posts a desktop notification, `linger` (OSC 9),
+which changes nothing of the terminal's rest, so that each keystroke in the chooser notifies the
+person. The headline that each frame shows what the chooser's state says, keeps the rest of the
+terminal and writes only what draws is shown to reject it. -/
+@[expose]
+def notified (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Terminal.Stream.Token.osc "9;linger".toUTF8.data.toList true).bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each frame first stops the cursor's blinking (DECRST 12), a mode
+the emulator does not record, so that a visit leaves a client's cursor steady. The headline that
+each frame shows what the chooser's state says, keeps the rest of the terminal and writes only
+what draws is shown to reject it. -/
+@[expose]
+def unblinked (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Terminal.Stream.Token.csi (some 0x3F) [12] 0x6C).bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each frame first begins a synchronized update (DECSET 2026) and
+never ends it, so that a client that holds its screen until the update ends shows no frame. The
+headline that each frame shows what the chooser's state says, keeps the rest of the terminal and
+writes only what draws is shown to reject it. -/
+@[expose]
+def synced (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Terminal.Vt.Ref.Seq.set .sync true).bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each frame first rings the bell (BEL), so that each keystroke in
+the chooser asks for the person. The headline that each frame shows what the chooser's state says,
+keeps the rest of the terminal and writes only what draws is shown to reject it. -/
+@[expose]
+def belled (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Terminal.Vt.Ref.Seq.bel.bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each frame first saves the cursor (DECSC, `ESC 7`), over the one
+the chooser saved as it took the terminal (DECSET 1049), so that giving the terminal back puts the
+cursor where a frame began and not where the program left it. The headline that each frame shows
+what the chooser's state says, keeps the rest of the terminal and writes only what draws is shown
+to reject it. -/
+@[expose]
+def saved (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Terminal.Vt.Ref.Seq.decsc.bytes ++
+        Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each row of a frame ends by posting a desktop notification,
+`linger` (OSC 9), so that each update notifies the person once for each row it repaints. The
+headline that each frame shows what the chooser's state says, keeps the rest of the terminal and
+writes only what draws is shown to reject it. -/
+@[expose]
+def rowsNotified (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        (· ++ (Terminal.Stream.Token.osc "9;linger".toUTF8.data.toList true).bytes) }
+
 end Machine
 
 end Linger.Selector

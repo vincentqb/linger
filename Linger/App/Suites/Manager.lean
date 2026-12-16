@@ -2184,7 +2184,7 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
               (← restored s 130) &&
               (← f.visits) == listed
   check e "frames-keep-rest"
-      "picker frames and updates leave the modes, cursor shape and title of the terminal it takes"
+      "picker frames and updates reach a client as written, ask nothing and leave the modes, cursor shape and title of the terminal it takes"
       fun f => do
       f.listing (namesListing ["Beta", "Bravo"])
       withPrompt f.picker #[] fun s => do
@@ -2207,13 +2207,32 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
           let before :=
             (Vt.init 80 12).feedBytes (ByteArray.mk (Terminal.Render.shapeAnsi 6).toArray)
           let after := before.feedBytes (output.extract 0 stop)
+          -- what the picker wrote between taking the terminal and giving it back, its frames and
+          -- updates, reaches a client as written, and the terminal answers none of it: none of it
+          -- rings, notifies, marks a command or reports progress
+          let some entered := findBytes output Linger.Selector.Picker.enterAnsi | return false
+          let some left := findBytes output Linger.Selector.Picker.exitAnsi | return false
+          let taken := entered + Linger.Selector.Picker.enterAnsi.length
+          let frames := (output.extract taken left).toList
+          let fed :=
+            Terminal.Mediation.feed (before.feedBytes (output.extract 0 taken)) .ground frames
           IO.FS.writeFile (f.root / "rest-observation")
               s!"cleared={cleared}\nclean={clean}\nshape={after.getModes.cursorShape}\n\
-                title={after.windowTitle}\nalt={(Terminal.Vt.stick after).alt}\n"
+                title={after.windowTitle}\nalt={(Terminal.Vt.stick after).alt}\n\
+                frames={frames.length}\nvisible={fed.visible == frames}\n\
+                replies={fed.replies.length}\nasks={fed.asks}\nnotice={fed.notice.isSome}\n\
+                marks={fed.marks.length}\nprogress={fed.progress.isSome}\n"
           return cleared && clean && after.getModes == before.getModes &&
               after.getModes.cursorShape == 6 &&
               after.windowTitle == "" &&
-              !(Terminal.Vt.stick after).alt
+              !(Terminal.Vt.stick after).alt &&
+              !frames.isEmpty &&
+              fed.visible == frames &&
+              fed.replies.isEmpty &&
+              !fed.asks &&
+              fed.notice.isNone &&
+              fed.marks.isEmpty &&
+              fed.progress.isNone
   check e "ctrl-r-ignored"
       "picker Ctrl-R preserves query and highlight without repaint or a listing of its own" fun f =>
       do

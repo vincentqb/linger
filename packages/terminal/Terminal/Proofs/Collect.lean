@@ -973,6 +973,101 @@ theorem read_csi {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F
   have h := read_spelled hm (qs := ps.map (·, false)) (by simpa using hl) (is := []) (by simp)
   rwa [List.append_nil, ← params_subParams] at h
 
+/-- The collector after a number's decimal digits, from one that reads no parameter, in a
+sequence it acts on: the number, saturating at 65535, read since the last separator. -/
+theorem fold_dec (marker : Option UInt8) (params : List (Nat × Bool)) (curSub haveCur : Bool)
+    (n : Nat) :
+    (Ref.dec n).foldl Stream.Csi.Collect.step
+        { marker := marker, params := params, cur := 0, curSub := curSub, haveCur := haveCur } =
+      { marker := marker, params := params, cur := min n 65535, curSub := curSub,
+        haveCur := true } := by
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    rw [Conform.dec_unfold n]
+    by_cases hn : n < 10
+    · rw [ite_eq_left hn, List.foldl_cons, List.foldl_nil]
+      have h8 : (UInt8.ofNat (0x30 + n)).toNat = 0x30 + n := by
+        rw [UInt8.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
+      have hd : 0x30 ≤ UInt8.ofNat (0x30 + n) ∧ UInt8.ofNat (0x30 + n) ≤ 0x39 := by
+        simp only [UInt8.le_iff_toNat_le, h8, UInt8.reduceToNat]; omega
+      unfold Stream.Csi.Collect.step
+      dsimp only
+      rw [ite_eq_left hd, h8]
+      simp only [Nat.zero_mul, Nat.zero_add, Nat.add_sub_cancel_left, Bool.false_or,
+        List.isEmpty_nil, Bool.not_true]
+    · rw [ite_eq_right hn, List.foldl_append, ih (n / 10) (by omega), List.foldl_cons,
+        List.foldl_nil]
+      have hlt : n % 10 < 10 := Nat.mod_lt _ (by omega)
+      have h8 : (UInt8.ofNat (0x30 + n % 10)).toNat = 0x30 + n % 10 := by
+        rw [UInt8.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
+      have hd : 0x30 ≤ UInt8.ofNat (0x30 + n % 10) ∧ UInt8.ofNat (0x30 + n % 10) ≤ 0x39 := by
+        simp only [UInt8.le_iff_toNat_le, h8, UInt8.reduceToNat]; omega
+      unfold Stream.Csi.Collect.step
+      dsimp only
+      rw [ite_eq_left hd, h8]
+      simp only [Nat.add_sub_cancel_left, Bool.false_or, List.isEmpty_nil, Bool.not_true,
+        Stream.Csi.Collect.mk.injEq, true_and, and_true]
+      omega
+
+/-- The collector after parameters as linger writes them (`Ref.params`) and the final byte, from
+one that holds the parameters `acc` and reads none, in a sequence it acts on: `acc` and those
+parameters, none a sub-parameter, when they are at most 16 in all and each at most 65535. -/
+theorem close_params (marker : Option UInt8) :
+    ∀ (n : Nat) (ns : List Nat) (acc : List (Nat × Bool)),
+      acc.length + ns.length < 16 →
+        n ≤ 65535 →
+        (∀ k ∈ ns, k ≤ 65535) →
+        ((Ref.params (n :: ns)).foldl Stream.Csi.Collect.step
+              { marker := marker, params := acc }).close.params =
+          acc ++ (n :: ns).map (·, false)
+  | n, [], acc, hl, hn, _ => by
+    rw [show Ref.params [n] = Ref.dec n from rfl]
+    rw [fold_dec marker acc false false n]
+    have hl' : ¬16 ≤ acc.length := by
+      simp only [List.length_nil, Nat.add_zero] at hl; omega
+    unfold Stream.Csi.Collect.close
+    dsimp only
+    rw [ite_eq_left rfl, ite_eq_right hl']
+    simp only [List.map_cons, List.map_nil]
+    rw [Nat.min_eq_left (by omega), Nat.min_eq_left (by omega)]
+  | n, k :: ks, acc, hl, hn, hks => by
+    rw [show Ref.params (n :: k :: ks) = Ref.dec n ++ [0x3B] ++ Ref.params (k :: ks) from rfl,
+      List.foldl_append, List.foldl_append, fold_dec marker acc false false n]
+    have hl' : ¬16 ≤ acc.length := by
+      simp only [List.length_cons] at hl; omega
+    have hs :
+      [(0x3B : UInt8)].foldl Stream.Csi.Collect.step
+          { marker := marker, params := acc, cur := min n 65535, curSub := false,
+            haveCur := true } =
+        { marker := marker, params := acc ++ [(n, false)] } := by
+      rw [List.foldl_cons, List.foldl_nil]
+      unfold Stream.Csi.Collect.step Stream.Csi.Collect.push
+      dsimp only
+      rw [ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right hl']
+      simp only [Bool.false_or, List.isEmpty_nil, Bool.not_true, Nat.min_eq_left hn]
+    rw [hs,
+      close_params marker k ks (acc ++ [(n, false)])
+        (by
+          simp only [List.length_append, List.length_cons, List.length_nil] at hl ⊢; omega)
+        (hks k List.mem_cons_self) fun x hx => hks x (List.mem_cons_of_mem k hx)]
+    simp
+
+/-- What the terminal reads in a control sequence its numbers write (`Stream.Token.csi`): its
+parameters, none a sub-parameter, when they are at most 16, each at most 65535. -/
+theorem read_params {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {ps : List Nat}
+    (hl : ps.length ≤ 16) (hv : ∀ n ∈ ps, n ≤ 65535) :
+    (Stream.Csi.read (m.toList ++ Ref.params ps)).params = ps.map (·, false) := by
+  show ((m.toList ++ Ref.params ps).foldl Stream.Csi.Collect.step {}).close.params = _
+  rw [List.foldl_append, fold_marker hm]
+  cases ps with
+  | nil => rfl
+  | cons n ns =>
+    exact
+      close_params m n ns []
+        (by
+          simp only [List.length_cons] at hl; simp; omega)
+        (hv n List.mem_cons_self) fun k hk => hv k (List.mem_cons_of_mem n hk)
+
 /-! ## Requests among long control sequences and REP -/
 
 /-- No request the terminal answers with nothing ends with `b`. -/
