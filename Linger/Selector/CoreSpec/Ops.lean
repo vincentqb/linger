@@ -10,10 +10,10 @@ public section
 
 The terminals the chooser takes (`Taken`) and those it draws on (`Ready`), into which its takeover
 turns the first (`Readies`), what its frames show (`Shows.on`), what of a terminal they keep
-(`Rest`, `Confined`) and what they write (`Drawing`), of an emulator's
-operations and its renderer's as one bundle (`Terminal.Ops`), so that a headline names the bundle
-once: `Shows.on` passes `Shows` of `Linger.Selector.CoreSpec` the bundle's fields, beside
-`Confined` and `Readies`. -/
+(`Rest`, `Confined`), what they write (`Drawing`) and how they paint each row (`Paints`), of an
+emulator's operations and its renderer's as one bundle (`Terminal.Ops`), so that a headline names
+the bundle once: `Shows.on` passes `Shows` of `Linger.Selector.CoreSpec` the bundle's fields,
+beside `Confined`, `Readies` and `Paints`, which also takes the renderer's paint of a row. -/
 
 namespace Linger.Selector.Picker
 
@@ -125,17 +125,45 @@ def Confined {V : Type} (T : Terminal.Ops V) (Sel : Machine) : Prop :=
                 (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge (T.colCount v)
                   (T.rowCount v)))
 
+/-- **Each row a frame paints is the renderer's paint of the row it shows**, of an emulator's
+operations `T` (`Terminal.Ops`), the chooser's parts `Sel`, statuses `S`, listings `L`, the aligner
+`align` and a renderer's paint of a row from a pen, with the pen it leaves in effect (`rowAnsi`):
+of any state, the rows a frame paints on a terminal `cols` wide and `rows` tall
+(`Machine.frameRows`) are one for each of its rows, at least one, and row `y` is an SGR 0 and then
+what `rowAnsi` writes from the default pen of the row that line `y` of the spec's `lines` shows
+(`lineRow`), a blank row past the last line. So each row an update compares is fixed byte for
+byte, and so is a frame, its rows' paints after an SGR 0 and the cursor's home, CR LF between
+them, as `ViewsStable` states. -/
+@[expose, reducible]
+def Paints {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.Statuses)
+    (L : Linger.Display.Listings) (align : String → String → Option Fuzzy.Alignment)
+    (rowAnsi : Terminal.Vt.Row → Terminal.Vt.Pen → List UInt8 × Terminal.Vt.Pen) : Prop :=
+  ∀ (s : State) (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
+    (loaded : Bool) (paint : Linger.Display.Listing.Paint) (savedTmux : Bool)
+    (remoteAge : Option Nat) (cols rows : Nat),
+    Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows =
+      (List.range (max 1 rows)).map fun y =>
+        Terminal.Vt.Ref.csi [0] 0x6D ++
+          (rowAnsi
+              (lineRow T.charWidth cols
+                ((lines S L Sel.row T.charWidth align s snapshot statusOf loaded paint savedTmux
+                      remoteAge rows).getD
+                  y []))
+              {}).1
+
 /-- **Each frame shows what the chooser's state says** (`Shows`) **and keeps the rest of the
 terminal, writing only what draws** (`Confined`), **on the terminals its takeover readies**
-(`Readies`), on an emulator's operations `T` (`Terminal.Ops`): the chooser draws on the terminals
-`Ready T` admits, which `T` feeds and whose rows and size it gives, and `T` gives how wide a
-character is, and what it writes as it takes a terminal makes any terminal it takes one of those;
-of the chooser's parts `Sel`, statuses `S`, listings `L` and the aligner `align`, which marks the
-characters of a target a query matches. -/
+(`Readies`), **painting each row as the renderer paints the row it shows** (`Paints`), on an
+emulator's operations `T` (`Terminal.Ops`): the chooser draws on the terminals `Ready T` admits,
+which `T` feeds and whose rows and size it gives, and `T` gives how wide a character is, and what
+it writes as it takes a terminal makes any terminal it takes one of those; of the chooser's parts
+`Sel`, statuses `S`, listings `L`, the aligner `align`, which marks the characters of a target a
+query matches, and the renderer's paint of a row from a pen (`rowAnsi`). -/
 @[expose, reducible]
 def Shows.on {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.Statuses)
-    (L : Linger.Display.Listings) (align : String → String → Option Fuzzy.Alignment) : Prop :=
+    (L : Linger.Display.Listings) (align : String → String → Option Fuzzy.Alignment)
+    (rowAnsi : Terminal.Vt.Row → Terminal.Vt.Pen → List UInt8 × Terminal.Vt.Pen) : Prop :=
   Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L T.charWidth align ∧
-    Confined T Sel ∧ Readies T Sel
+    Confined T Sel ∧ Readies T Sel ∧ Paints T Sel S L align rowAnsi
 
 end Linger.Selector.Picker

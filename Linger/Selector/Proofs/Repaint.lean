@@ -11,6 +11,7 @@ import all Terminal.CoreCode.Render
 -- The receiver's fields and the repaint's rungs are module-private, hence `import all`.
 import all Terminal.Proofs.Render
 import all Terminal.Proofs.Vt
+import all Terminal.Proofs.Conform.Parse
 
 public section
 
@@ -21,7 +22,10 @@ A frame paints every cell of the screen, row by row, as a repaint paints a grid
 (`RowOk`): its cells are `Fit` and come in whole pairs (`Linger.Selector.Proofs.Frame`). An update
 moves the cursor to each row that differs and paints it from the default pen, which writes that
 row and leaves every other row as it was (`rowAnsi_writes_row`). So over a terminal that shows a
-frame, the update shows the next one, and it writes nothing to a row the two share. -/
+frame, the update shows the next one, and it writes nothing to a row the two share. And a frame is
+those rows' paints: each row ends in a blank cell, which leaves the default pen in effect, so the
+frame's SGR 0 and the cursor's home come before the rows' paints, CR LF between them, and the
+rows an update compares are the same paints, each after an SGR 0 (`frame_rows`). -/
 
 namespace Linger.Selector.Picker
 
@@ -588,5 +592,83 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
   · have := updateFrom_length (pb.map seg) 0 (pa.map seg)
     simp only [Nat.zero_add] at this
     exact this
+
+/-- A row that ends in a blank cell leaves the default pen in effect. -/
+private theorem rowAnsi_blank_pen (l : List Cell) (pen : Pen) :
+    (rowAnsi (l ++ [({} : Cell)]).toArray pen).2 = {} := by
+  unfold rowAnsi
+  simp only [List.foldl_toArray, List.foldl_append]
+  simp [rowSlot]
+
+/-- A row the picker builds, painted from the default pen, leaves the default pen in effect: its
+last column is blank, or it has none. -/
+private theorem styledRow_pen (cols : Nat) (line : List (String × List (List Nat))) :
+    (rowAnsi (styledRow cols line) {}).2 = {} := by
+  obtain ⟨n, ⟨-, -, length, within⟩⟩ :=
+    styledCells_built (cols - 1)
+      (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2)) 0 []
+      ⟨RPaired.nil, by simp, rfl, Nat.zero_le _⟩
+  unfold styledRow
+  simp only
+  generalize
+    styledCells (cols - 1) 0 []
+      (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2)) =
+    cells at length
+  have blank : ∀ k, cells.length ≤ k → k + 1 - cells.reverse.length = k - cells.length + 1 := by
+    intro k hk
+    rw [List.length_reverse]
+    omega
+  cases cols with
+  | zero =>
+    have : cells = [] := List.length_eq_zero_iff.mp (by omega)
+    subst this
+    simp [rowAnsi]
+  | succ k =>
+    rw [blank k (by omega), List.replicate_succ', ← List.append_assoc]
+    exact rowAnsi_blank_pen _ _
+
+/-- The renderer's SGR 0 is the reference's. -/
+private theorem reset_eq : csiNum 0 0x6D = Terminal.Vt.Ref.csi [0] 0x6D := by
+  show csiB ++ digits 0 ++ [0x6D] = [0x1B, 0x5B] ++ Terminal.Vt.Ref.params [0] ++ [0x6D]
+  rw [show Terminal.Vt.Ref.params [0] = Terminal.Vt.Ref.dec 0 from rfl,
+    Terminal.Vt.Conform.dec_eq_digits]
+  rfl
+
+/-- Threaded from the default pen over rows that each leave it in effect, each row's paint is its
+paint from the default pen. -/
+private theorem threadRows_blank :
+    ∀ (rows : List Row),
+      (∀ row ∈ rows, (rowAnsi row {}).2 = {}) →
+        threadRows rows {} = rows.map fun row => (rowAnsi row {}).1
+  | [], _ => rfl
+  | row :: rest, h => by
+    rw [threadRows, h row (by simp), threadRows_blank rest (fun r hr => h r (by simp [hr]))]
+    rfl
+
+/-- **A frame is its rows' paints.** A frame is an SGR 0, the cursor's home and the paints of its
+rows, CR LF between them, and the rows an update compares are those paints, each after an SGR 0. -/
+theorem frame_rows (state : State) (snapshot : Snapshot)
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    ∃ paints : List (List UInt8),
+      frameRows state snapshot statusOf loaded paint savedTmux remoteAge cols rows =
+          paints.map (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) ∧
+        Linger.Selector.Picker.frame state snapshot statusOf loaded paint savedTmux remoteAge cols
+            rows =
+          Terminal.Vt.Ref.csi [0] 0x6D ++ Terminal.Vt.Ref.csi [] 0x48 ++
+            (paints.intersperse [0x0D, 0x0A]).flatten := by
+  refine
+    ⟨(picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows).map fun row =>
+        (rowAnsi row {}).1,
+      ?_, ?_⟩
+  · rw [frameRows, List.map_map, ← reset_eq]
+    rfl
+  · rw [Linger.Selector.Picker.frame, threadRows_blank, ← reset_eq]
+    · rfl
+    · intro row hrow
+      simp only [picture, List.mem_map] at hrow
+      obtain ⟨line, -, rfl⟩ := hrow
+      exact styledRow_pen cols line
 
 end Linger.Selector.Picker

@@ -5713,159 +5713,177 @@ theorem views_stable_rejects_suffixed :
         (Display.Listings.suffixed Display.listing) := by
   sorry
 
+@[kills views_stable]
+theorem views_stable_rejects_framed_twice :
+    ¬App.ViewsStable.on Terminal.ops (Selector.Machine.framedTwice Selector.impl) Session.impl
+        Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_padded_rows :
+    ¬App.ViewsStable.on Terminal.ops (Selector.Machine.paddedRows Selector.impl) Session.impl
+        Display.listing := by
+  sorry
+
 theorem chooser_shows :
-    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing
-      Fuzzy.align := by
+    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing Fuzzy.align
+      Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_hidden_query :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.hidesQuery Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_fixed_cursor :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.fixedCursor Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_always_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_never_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_faintless :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_unreversed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_ununderlined :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.ununderlined Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_underlines_all :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlinesAll Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_shaped :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.shaped Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_titled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.titled Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unpasted Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_cursor_shown :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cursorShown Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_rows_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsUnpasted Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.notified Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_unblinked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unblinked Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_synced :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.synced Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_belled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.belled Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_saved :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.saved Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_rows_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsNotified Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_underline_coloured :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlineColoured Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_rows_marked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsMarked Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_rows_overridden :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsOverridden Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_marks_overflowed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.marksOverflowed Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_charsets_kept :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.charsetsKept Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_padded_paints :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.paddedPaints Selector.impl)
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 theorem listing_exact :

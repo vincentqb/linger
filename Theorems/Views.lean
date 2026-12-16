@@ -305,7 +305,7 @@ private theorem views_stable_rejects_full_parts :
         .attributes false false .attributes false none none (Vt.Vt.init 1 1)
         ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
             decide +kernel, by decide +kernel⟩,
-          by decide +kernel, by decide +kernel⟩).2.2
+          by decide +kernel, by decide +kernel⟩).2.2.1
   have zero : ∀ n, (List.replicate n (0 : Nat)).sum = 0 := by
     intro n
     induction n with
@@ -1117,14 +1117,117 @@ theorem views_stable_rejects_suffixed :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.suffixed Display.listing) := views_stable_rejects_suffixed_parts
 
+/-- Rows that are the same after the same SGR 0 are the same rows. -/
+private theorem reset_injective :
+    ∀ {a b : List (List UInt8)},
+      a.map (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) = b.map (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) → a = b
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp at h
+  | _ :: _, [], h => by simp at h
+  | _ :: _, _ :: _, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    rw [List.append_cancel_left h.1, reset_injective h.2]
+
+private theorem views_stable_rejects_framed_twice_parts :
+    ¬App.ViewsStable (Selector.Machine.framedTwice Selector.impl)
+        (fun v : Vt.Vt =>
+          (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+              v.atBoundary = true ∧
+              v.getModes.insert = false ∧
+              v.getModes.wrap = true ∧
+              v.getModes.origin = false ∧
+              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
+            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- the opening frame of one row two columns wide, written twice, is twice as long as an SGR 0,
+  -- the cursor's home and its row's paint
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 2 1
+  obtain ⟨paints, rows, framed⟩ :=
+    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false
+        .attributes false false .attributes false none none (Vt.Vt.init 2 1)
+        ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel⟩,
+          by decide +kernel, by decide +kernel⟩).2.2.2
+  have painted :
+    Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) false .attributes
+        false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
+      [[27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32]].map
+        (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) := by
+    cbv
+  have loading :
+    Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false .attributes false
+        none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
+      [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32] := by
+    cbv
+  have reset : Terminal.Vt.Ref.csi [0] 0x6D = [27, 91, 48, 109] := by cbv
+  simp only [Selector.Machine.framedTwice] at rows framed
+  have same := reset_injective (rows.symm.trans painted)
+  subst same
+  rw [loading, reset] at framed
+  exact absurd framed (by decide)
+
+theorem views_stable_rejects_framed_twice :
+    ¬App.ViewsStable.on Terminal.ops (Selector.Machine.framedTwice Selector.impl) Session.impl
+        Display.listing := views_stable_rejects_framed_twice_parts
+
+private theorem views_stable_rejects_padded_rows_parts :
+    ¬App.ViewsStable (Selector.Machine.paddedRows Selector.impl)
+        (fun v : Vt.Vt =>
+          (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+              v.atBoundary = true ∧
+              v.getModes.insert = false ∧
+              v.getModes.wrap = true ∧
+              v.getModes.origin = false ∧
+              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
+            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- the opening frame's row, as an update compares it, begins with two SGR 0s, where the frame
+  -- paints it after one
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 2 1
+  obtain ⟨paints, rows, framed⟩ :=
+    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false
+        .attributes false false .attributes false none none (Vt.Vt.init 2 1)
+        ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel⟩,
+          by decide +kernel, by decide +kernel⟩).2.2.2
+  simp only [Selector.Machine.paddedRows] at rows framed
+  have same := reset_injective rows.symm
+  subst same
+  have painted :
+    Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) false .attributes
+        false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
+      [[27, 91, 48, 109, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32]] := by
+    cbv
+  have loading :
+    Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false .attributes false
+        none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
+      [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32] := by
+    cbv
+  have reset : Terminal.Vt.Ref.csi [0] 0x6D = [27, 91, 48, 109] := by cbv
+  rw [loading, painted, reset] at framed
+  exact absurd framed (by decide)
+
+theorem views_stable_rejects_padded_rows :
+    ¬App.ViewsStable.on Terminal.ops (Selector.Machine.paddedRows Selector.impl) Session.impl
+        Display.listing := views_stable_rejects_padded_rows_parts
+
 theorem chooser_shows :
-    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing
-      Fuzzy.align :=
-  ⟨Selector.Picker.shows_holds, Selector.Picker.confined_holds, Selector.Picker.readies_holds⟩
+    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing Fuzzy.align
+      Terminal.Render.rowAnsi :=
+  ⟨Selector.Picker.shows_holds, Selector.Picker.confined_holds, Selector.Picker.readies_holds,
+    Selector.Picker.paints_holds⟩
 
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- before the first listing, a terminal four columns wide and one row tall would stay blank
   -- where linger's frame shows `  L`, the start of `  Loading sessions…`
   rintro ⟨h, -⟩
@@ -1142,7 +1245,7 @@ theorem chooser_shows_rejects_blank :
 
 theorem chooser_shows_rejects_hidden_query :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.hidesQuery Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with `a` typed, on a terminal eight columns wide and two rows tall, the query line would show
   -- `  › Fin`, the start of an empty query's placeholder, where linger's frame shows `  › a 0`
   rintro ⟨h, -⟩
@@ -1169,7 +1272,7 @@ theorem chooser_shows_rejects_hidden_query :
 
 theorem chooser_shows_rejects_fixed_cursor :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.fixedCursor Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with the cursor on the second of two rows, on a terminal four columns wide and eight rows
   -- tall, that row would show `   `, as linger's frame does with the cursor on the first row,
   -- where linger's frame marks it `  ▸`
@@ -1197,7 +1300,7 @@ theorem chooser_shows_rejects_fixed_cursor :
 
 theorem chooser_shows_rejects_always_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with `a` listed and color off, on a terminal eight columns wide and three rows tall, its row
   -- would show its state's glyph in yellow, as linger's frame does in color, where linger's frame
   -- shows it in the terminal's default color
@@ -1225,7 +1328,7 @@ theorem chooser_shows_rejects_always_colors :
 
 theorem chooser_shows_rejects_never_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with `a` listed and color on, on a terminal eight columns wide and three rows tall, its row
   -- would show its state's glyph in the terminal's default color, as linger's frame does with
   -- color off, where linger's frame shows it in yellow
@@ -1253,7 +1356,7 @@ theorem chooser_shows_rejects_never_colors :
 
 theorem chooser_shows_rejects_faintless :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with an idle `a` listed and color off, on a terminal eight columns wide and three rows tall,
   -- its row would show its state's glyph in no faint, as linger's frame in the plain paint does,
   -- where linger's frame under NO_COLOR shows it faint
@@ -1283,7 +1386,7 @@ theorem chooser_shows_rejects_faintless :
 
 theorem chooser_shows_rejects_unreversed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with `a` listed under the cursor, on a terminal eight columns wide and three rows tall, its
   -- row would show in the terminal's default pen, where linger's frame shows it in reverse video
   rintro ⟨h, -⟩
@@ -1302,7 +1405,7 @@ theorem chooser_shows_rejects_unreversed :
 
 theorem chooser_shows_rejects_ununderlined :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.ununderlined Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with `a` typed and `a` and `ba` listed, on a terminal twelve columns wide and four rows tall,
   -- the row of `a`, under the cursor, would show the `a` the query matches in reverse video alone,
   -- where linger's frame also underlines it
@@ -1322,7 +1425,7 @@ theorem chooser_shows_rejects_ununderlined :
 
 theorem chooser_shows_rejects_underlines_all :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlinesAll Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with `a` typed and `a` and `ba` listed, on a terminal twelve columns wide and four rows tall,
   -- the query line would show `  › a` underlined, where linger's frame underlines only the
   -- characters of a name the query matches
@@ -1342,7 +1445,7 @@ theorem chooser_shows_rejects_underlines_all :
 
 theorem chooser_shows_rejects_shaped :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.shaped Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall whose cursor a program made a steady block
   -- (DECSCUSR 2), a frame would leave the terminal's default shape, where linger's keeps the block
   rintro ⟨-, h, -⟩
@@ -1362,7 +1465,7 @@ theorem chooser_shows_rejects_shaped :
 
 theorem chooser_shows_rejects_titled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.titled Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over an untitled terminal four columns wide and one row tall, a frame would title the window
   -- `linger`, where linger's leaves it untitled
   rintro ⟨-, h, -⟩
@@ -1380,7 +1483,7 @@ theorem chooser_shows_rejects_titled :
 
 theorem chooser_shows_rejects_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unpasted Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall with bracketed paste on, a frame would
   -- turn it off, where linger's leaves it on
   rintro ⟨-, h, -⟩
@@ -1400,7 +1503,7 @@ theorem chooser_shows_rejects_unpasted :
 
 theorem chooser_shows_rejects_cursor_shown :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cursorShown Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall with its cursor hidden, a frame would show
   -- it, where linger's leaves it hidden
   rintro ⟨-, h, -⟩
@@ -1420,7 +1523,7 @@ theorem chooser_shows_rejects_cursor_shown :
 
 theorem chooser_shows_rejects_rows_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsUnpasted Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall with bracketed paste on, an update that
   -- paints every row would turn it off, where linger's leaves it on
   rintro ⟨-, h, -⟩
@@ -1441,7 +1544,7 @@ theorem chooser_shows_rejects_rows_unpasted :
 
 theorem chooser_shows_rejects_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.notified Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, a frame would begin by posting a desktop
   -- notification (OSC 9), which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
@@ -1457,7 +1560,7 @@ theorem chooser_shows_rejects_notified :
 
 theorem chooser_shows_rejects_unblinked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unblinked Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, a frame would begin by stopping the
   -- cursor's blinking (DECRST 12), which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
@@ -1473,7 +1576,7 @@ theorem chooser_shows_rejects_unblinked :
 
 theorem chooser_shows_rejects_synced :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.synced Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, a frame would begin a synchronized update
   -- (DECSET 2026), which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
@@ -1489,7 +1592,7 @@ theorem chooser_shows_rejects_synced :
 
 theorem chooser_shows_rejects_belled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.belled Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, a frame would begin by ringing the bell,
   -- which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
@@ -1505,7 +1608,7 @@ theorem chooser_shows_rejects_belled :
 
 theorem chooser_shows_rejects_saved :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.saved Selector.impl) Display.status
-        Display.listing Fuzzy.align := by
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, a frame would begin by saving the cursor
   -- (DECSC), which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
@@ -1521,7 +1624,7 @@ theorem chooser_shows_rejects_saved :
 
 theorem chooser_shows_rejects_rows_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsNotified Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, an update that paints every row would
   -- post a desktop notification (OSC 9) after the first, which draws nothing, where linger's
   -- update only draws
@@ -1540,7 +1643,7 @@ theorem chooser_shows_rejects_rows_notified :
 
 theorem chooser_shows_rejects_underline_coloured :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlineColoured Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, an update that paints every row would
   -- set the underline's colour (SGR 58) after the first row's pen reset, which the model does not
   -- state, where linger's update only draws
@@ -1559,7 +1662,7 @@ theorem chooser_shows_rejects_underline_coloured :
 
 theorem chooser_shows_rejects_rows_marked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsMarked Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, an update that paints every row would
   -- write a combining acute accent (U+0301) right after the CUP to the first row, with no
   -- character before it in the row to carry it, where linger's update only draws
@@ -1578,7 +1681,7 @@ theorem chooser_shows_rejects_rows_marked :
 
 theorem chooser_shows_rejects_rows_overridden :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsOverridden Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- over a terminal four columns wide and one row tall, an update that paints every row would
   -- write RIGHT-TO-LEFT OVERRIDE (U+202E), which takes no column, right after the CUP to the first
   -- row, where linger's update only draws
@@ -1597,7 +1700,7 @@ theorem chooser_shows_rejects_rows_overridden :
 
 theorem chooser_shows_rejects_marks_overflowed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.marksOverflowed Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- with `e` and eight combining acute accents typed, on a terminal eight columns wide and two
   -- rows tall, an update that paints every row would write nine accents on the query's `e`, where
   -- linger's update writes the eight a cell holds
@@ -1616,11 +1719,11 @@ theorem chooser_shows_rejects_marks_overflowed :
 
 theorem chooser_shows_rejects_charsets_kept :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.charsetsKept Selector.impl)
-        Display.status Display.listing Fuzzy.align := by
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- a terminal four columns wide and one row tall whose G0 a program set to DEC Special Graphics
   -- (`ESC ( 0`) is one the chooser takes, and the takeover as linger wrote it until now leaves G0
   -- there, where a frame's `q` draws a line of a box
-  rintro ⟨-, -, h⟩
+  rintro ⟨-, -, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
@@ -1629,6 +1732,26 @@ theorem chooser_shows_rejects_charsets_kept :
       ⟨Vt.Live.feed init _, by decide +kernel, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel⟩
   exact absurd ready.2.1 (by decide +kernel)
+
+theorem chooser_shows_rejects_padded_paints :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.paddedPaints Selector.impl)
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  -- on a terminal two columns wide and one row tall, the opening frame's row would be its paint
+  -- after two SGR 0, where the renderer's paint of the row it shows comes after one
+  rintro ⟨-, -, -, h⟩
+  have padded :=
+    (h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 2 1).trans
+      (Selector.Picker.paints_holds (Selector.Picker.opening true) {} (fun _ => default) false
+          .attributes false none 2 1).symm
+  simp only [Selector.Machine.paddedPaints] at padded
+  have painted :
+    Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) false .attributes
+        false none 2 1 =
+      [[27, 91, 48, 109, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32]] := by
+    cbv
+  have reset : Terminal.Vt.Ref.csi [0] 0x6D = [27, 91, 48, 109] := by cbv
+  rw [painted, reset] at padded
+  exact absurd padded (by decide)
 
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by

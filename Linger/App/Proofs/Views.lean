@@ -172,7 +172,10 @@ theorem ViewsStable.picker_repaints_changes
               (Display.digits (y + 1)).length + 5 +
                 ((Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]?.getD
                     []).length).sum :=
-  h.2.2.1 createA opsA sa reachedA createB opsB sb reachedB na nb fa fb la ca ta lb cb tb aa ab v hv
+  let repaints :=
+    h.2.2.1 createA opsA sa reachedA createB opsB sb reachedB na nb fa fb la ca ta lb cb tb aa ab v
+      hv
+  ⟨repaints.1, repaints.2.1, repaints.2.2.1⟩
 
 /-- **`fetch_follows_events`, which `views_stable` replaced**: of any views that change only when
 their meaning does, a listing the chooser starts after `events` queries remote hosts exactly when
@@ -345,8 +348,11 @@ theorem views_stable_holds :
     ⟨returned.1, returned.2.1, keeps.1, keeps.2, returned.2.2⟩,
     fun _ _ sa _ _ _ sb _ na nb fa fb la ca ta lb cb tb aa ab v
       ⟨⟨hv, between, replacing, wraps, absolute, top, bottom⟩, ascii0, ascii1⟩ =>
-    Selector.Picker.repaints_changes sa sb na nb fa fb la ca ta lb cb tb aa ab v hv between
-      replacing wraps absolute top bottom ascii0 ascii1,
+    let repaints :=
+      Selector.Picker.repaints_changes sa sb na nb fa fb la ca ta lb cb tb aa ab v hv between
+        replacing wraps absolute top bottom ascii0 ascii1
+    ⟨repaints.1, repaints.2.1, repaints.2.2,
+      Selector.Picker.frame_rows sb nb fb lb cb tb ab v.colCount v.rowCount⟩,
     Selector.Picker.due_fetch_iff, Session.trace_ticks_seen, Display.Title.compose_attention_last,
     fun since known current own name =>
     ⟨Display.Alert.mem_announce since known current own name,

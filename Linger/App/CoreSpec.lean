@@ -2016,8 +2016,10 @@ offers creation, taking the descriptions it is given, with the cursor on the foc
 is empty and the focus is listed, and on the first row otherwise; at every two states
 a chooser holds, the update between their frames brings a ready terminal from the first frame to the
 second, leaves each row the two frames share as it was, and costs no more than a cursor move and the
-row for each row that changed; a listing queries remote hosts exactly when every event before it was
-a key, so before the first listing, or a refresh key came since the last one; ticks leave the status
+row for each row that changed, and a frame is an SGR 0, the cursor's home (CUP) and the paints of
+its rows, CR LF between them, and the rows an update compares are those paints, each after an
+SGR 0; a listing queries remote hosts exactly when every event before it was a key, so before the
+first listing, or a refresh key came since the last one; ticks leave the status
 a session has seen alone, at every state; a title keeps its end for the attention summary; an alert
 names each session, other than one's own, whose ask began after the client attached and after every
 ask of it the client knew of, in the listing's order, once when the listing names each session
@@ -2109,7 +2111,13 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
                       else
                         (Display.digits (y + 1)).length + 5 +
                           ((Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]?.getD
-                              []).length).sum) ∧
+                              []).length).sum ∧
+                ∃ paints : List (List UInt8),
+                  Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v) =
+                      paints.map (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) ∧
+                    Sel.frame sb nb fb lb cb tb ab (colCount v) (rowCount v) =
+                      Terminal.Vt.Ref.csi [0] 0x6D ++ Terminal.Vt.Ref.csi [] 0x48 ++
+                        (paints.intersperse [0x0D, 0x0A]).flatten) ∧
     (∀ events : List Selector.Picker.Event,
       Selector.Picker.due Sel.fetch events = true ↔
         (∀ e ∈ events, e.isKey = true) ∨

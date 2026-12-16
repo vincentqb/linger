@@ -371,6 +371,42 @@ frames share as it was is shown to reject it. -/
 def forgetsFrame (Sel : Machine) : Machine :=
   { Sel with update := fun _ after => Sel.update [] after }
 
+/-- A wrong chooser: `Sel`, but a frame that writes its paint twice, which leaves a terminal showing
+what one paint shows. The headline that a frame is an SGR 0, the cursor's home and its rows' paints
+is shown to reject it. -/
+@[expose]
+def framedTwice (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun state snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Sel.frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows ++
+        Sel.frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but rows whose paints each begin with a second SGR 0, which an update
+writes before each row that changed. The headline that the rows an update compares are a frame's
+paints, each after one SGR 0, is shown to reject it. -/
+@[expose]
+def paddedRows (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun state snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows state snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) }
+
+/-- A wrong chooser: `Sel`, but rows whose paints each begin with a second SGR 0, in its frames as
+in the rows an update compares: a frame is an SGR 0, the cursor's home and those paints, CR LF
+between them. The headline that each row a frame paints is the renderer's paint of the row it
+shows is shown to reject it. -/
+@[expose]
+def paddedPaints (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun state snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows state snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        (Terminal.Vt.Ref.csi [0] 0x6D ++ ·)
+    frame := fun state snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Terminal.Vt.Ref.csi [0] 0x6D ++ Terminal.Vt.Ref.csi [] 0x48 ++
+        ((Sel.frameRows state snapshot statusOf loaded paint savedTmux remoteAge cols
+                rows).intersperse
+            [0x0D, 0x0A]).flatten }
+
 /-- A wrong chooser: `Sel`, but remote rows due after every event. The headline that a listing
 queries remote hosts only when they are due is shown to reject it. -/
 @[expose]

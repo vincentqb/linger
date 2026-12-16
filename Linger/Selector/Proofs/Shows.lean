@@ -4,6 +4,7 @@ public import Linger.Selector.CoreCode.Picker
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
 public import Terminal.CoreCode.Vt
+public import Terminal.CoreCode.Render
 public import Fuzzy.CoreCode
 import all Linger.Selector.CoreCode.Picker
 import all Linger.Selector.Proofs.Picker
@@ -28,7 +29,8 @@ as the frame's paint keeps them, the characters of its name the query matches un
 (`emphasizeCells`), the row under the cursor in reverse video, the chrome faint, and the window's
 summary counts as `Display.Listings.hidden` does. Each line's row is the spec's `lineRow` of those
 styled characters, and a frame written over a ready terminal leaves each row showing its line's
-row, as the repaint proofs show (`Linger.Selector.Proofs.Repaint`). -/
+row, as the repaint proofs show (`Linger.Selector.Proofs.Repaint`). So each row a frame paints is
+an SGR 0 and the renderer's paint of its line's row from the default pen (`paints_holds`). -/
 
 namespace Linger.Selector.Picker
 
@@ -369,5 +371,50 @@ theorem shows_holds :
   rw [← frameLines_styled s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount,
     List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
   cases (frameLines s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount)[y]? <;> rfl
+
+/-- **Each row a frame paints is the renderer's paint of the row it shows.** At every state, on a
+terminal `cols` wide and `rows` tall, linger's frame paints one row for each of the terminal's, at
+least one, and row `y` is an SGR 0 and then `Terminal.Render.rowAnsi`'s paint, from the default
+pen, of the row of that line of the spec's `lines` (`lineRow`), over linger's statuses and listings
+and `Fuzzy.align`, or of a blank row past the last line. -/
+theorem paints_holds (s : State) (snapshot : Snapshot)
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    Linger.Selector.impl.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows =
+      (List.range (max 1 rows)).map fun y =>
+        Terminal.Vt.Ref.csi [0] 0x6D ++
+          (Terminal.Render.rowAnsi
+              (lineRow Terminal.Vt.charWidth cols
+                ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
+                      Terminal.Vt.charWidth Fuzzy.align s snapshot statusOf loaded paint savedTmux
+                      remoteAge rows).getD
+                  y []))
+              {}).1 := by
+  show
+    (picture s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        (fun row => Terminal.Render.csiNum 0 0x6D ++ (Terminal.Render.rowAnsi row {}).1) =
+      _
+  rw [reset_eq]
+  apply List.ext_getElem
+  · simp only [List.length_map, List.length_range, picture_length]
+  · intro y hy _
+    rw [List.getElem_map, List.getElem_map, List.getElem_range,
+      picture_getElem s snapshot statusOf loaded paint savedTmux remoteAge cols rows y
+        (by simpa using hy),
+      styledRow_eq]
+    show
+      _ =
+        Terminal.Vt.Ref.csi [0] 0x6D ++
+          (Terminal.Render.rowAnsi
+              (lineRow Terminal.Vt.charWidth cols
+                ((lines Linger.Display.status Linger.Display.listing Snapshot.row
+                      Terminal.Vt.charWidth Fuzzy.align s snapshot statusOf loaded paint savedTmux
+                      remoteAge rows).getD
+                  y []))
+              {}).1
+    rw [← frameLines_styled s snapshot statusOf loaded paint savedTmux remoteAge rows,
+      List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
+    cases (frameLines s snapshot statusOf loaded paint savedTmux remoteAge rows)[y]? <;> rfl
 
 end Linger.Selector.Picker
