@@ -140,6 +140,13 @@ def markerless {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List 
 def readsAs {V : Type} (seq alt : List UInt8) (feed : V → List UInt8 → V) (v : V)
     (bytes : List UInt8) : V := if bytes = seq then feed v alt else feed v bytes
 
+/-- An emulator that reads the output `seq` as `alt` while it holds a character for REP to repeat,
+and reads every other output as `feed` does. -/
+@[expose]
+def whileHeld {V : Type} (seq alt : List UInt8) (feed : V → List UInt8 → V)
+    (repeats : V → Option Char) (v : V) (bytes : List UInt8) : V :=
+  if (repeats v).isSome ∧ bytes = seq then feed v alt else feed v bytes
+
 /-- An emulator whose DECSTR, the soft reset (`CSI ! p`), keeps faint text, as xterm's does where
 DEC STD 070 resets the whole pen. -/
 @[expose]

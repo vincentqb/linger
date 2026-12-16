@@ -32,8 +32,10 @@ bytes, a control sequence's collector, spelled back (`Stream.Csi.Collect.spellin
 first bytes. Within an escape or control sequence an ESC begins a new one, and after a string's ESC
 another leaves it pending (`escape_inside`); DEL changes nothing (`del_inside`); a control but ESC,
 CAN and SUB executes as one before the sequence would, and keeps the character REP repeats
-(`controls_inside`); and a byte that cuts a character short is read after the U+FFFD the terminal
-draws for it (`char_cut`). -/
+(`controls_inside`), so that the terminal, quiesced, is the one the control leaves between
+sequences, with REP's character (`controls_between`), and a control sequence that a final byte but
+REP's ends leaves the terminal it leaves after the control (`controls_kept`); and a byte that cuts
+a character short is read after the U+FFFD the terminal draws for it (`char_cut`). -/
 
 namespace Terminal.Mediation
 
@@ -613,6 +615,151 @@ theorem controls_inside (v : Vt) (pre : List UInt8) (c : UInt8) (between : v.atB
       rw [show v.last = none from hn] at h
       rw [← h]
     rw [hl, feed_cons, hV1, hkeep, hopen (v.ctl 0x07) hg1 hu1]
+
+/-- **Within a control sequence that a final byte but REP's ends, a control but ESC, CAN and SUB
+leaves the terminal it leaves before the sequence**, whatever character REP repeats: the final
+dispatches the same sequence either way, and leaves REP no character. -/
+theorem csi_controls_kept (v : Vt) (body : List UInt8) (c f : UInt8) (between : v.atBoundary = true)
+    (hbody : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) (control : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A)
+    (final : 0x40 ≤ f ∧ f ≤ 0x7E) (notRep : f ≠ 0x62) :
+    v.feed (0x1B :: 0x5B :: body ++ [c, f]) = v.feed (c :: 0x1B :: 0x5B :: body ++ [f]) := by
+  obtain ⟨hg, hu⟩ : v.pstate = .ground ∧ v.u8need = 0 := by
+    unfold Vt.atBoundary at between
+    simpa using between
+  have hu1 : (v.ctl c).u8need = 0 := by
+    rw [un_ctl]; exact hu
+  have hg1 : (v.ctl c).pstate = .ground := by
+    rw [ps_ctl]; exact hg
+  obtain ⟨s, hopen⟩ :
+    ∃ s : CsiState,
+      ∀ w : Vt,
+        w.pstate = .ground →
+          w.u8need = 0 → w.feed (0x1B :: 0x5B :: body) = { w with pstate := .csi s } :=
+    ⟨body.foldl Mediation.vtCollect {}, fun w hw hwu => by
+      rw [feed_cons, feed_cons, csi_open_feed hw hwu,
+        Mediation.feed_collect body { w with pstate := .csi {} } {} rfl hwu hbody]⟩
+  have hX : Vt.step { v with pstate := .csi s } c = { v.ctl c with pstate := .csi s } :=
+    csi_ctl_step v hu s control
+  have hV1 : v.step c = { v.ctl c with last := none } :=
+    ground_ctl_step hg hu (.inl ⟨control.1, control.2.1⟩)
+  have hl :
+    v.feed (0x1B :: 0x5B :: body ++ [c, f]) = Vt.step { v.ctl c with pstate := .csi s } f := by
+    rw [show 0x1B :: 0x5B :: body ++ [c, f] = (0x1B :: 0x5B :: body) ++ [c] ++ [f] by simp,
+      Vt.feed_append, Vt.feed_append, hopen v hg hu, feed1 { v with pstate := .csi s } c, hX, feed1]
+  have hr :
+    v.feed (c :: 0x1B :: 0x5B :: body ++ [f]) =
+      Vt.step { { v.ctl c with last := none } with pstate := .csi s } f := by
+    rw [show c :: 0x1B :: 0x5B :: body ++ [f] = c :: ((0x1B :: 0x5B :: body) ++ [f]) by simp,
+      feed_cons, hV1, Vt.feed_append, hopen { v.ctl c with last := none } hg1 hu1, feed1]
+  have hf : fold f = f := fold_of_le_7e final.2
+  have hri : RepInert { v.ctl c with pstate := .csi s } f := fun _ _ e =>
+    absurd (hf.symm.trans e) notRep
+  rw [hl, hr]
+  exact
+    forgets_off (v := { v.ctl c with pstate := .csi s }) hri (by simp) (fun _ e => by simp at e) hu1
+      (csi_final_step (v := { v.ctl c with pstate := .csi s }) f rfl final.1 final.2)
+
+/-- Quiesced, a terminal that a control left between sequences and that is then in any parser
+state is the terminal the control left. -/
+theorem quiesce_ctl (v : Vt) (hg : v.pstate = .ground) (hu : v.u8need = 0) (ha : v.u8acc = 0)
+    (c : UInt8) (P : PState) : Vt.quiesce { v.ctl c with pstate := P } = v.ctl c := by
+  have e1 : (v.ctl c).pstate = .ground := (ps_ctl v c).trans hg
+  have e2 : (v.ctl c).u8need = 0 := (un_ctl v c).trans hu
+  have e3 : (v.ctl c).u8acc = 0 := (ua_ctl v c).trans ha
+  generalize v.ctl c = w at e1 e2 e3 ⊢
+  cases w
+  simp_all [Vt.quiesce]
+
+/-- **A control that `controls_inside` executes inside a sequence leaves, once quiesced, the
+terminal the control leaves between sequences, but with REP's character**: DEL then leaves the
+terminal the control alone leaves, and the open part of the sequence fed again leaves the terminal
+the control did, at any character REP repeats. -/
+theorem controls_between (v : Vt) (pre : List UInt8) (c : UInt8) (hv : LiveReachableVt v)
+    (between : v.atBoundary = true) :
+    (OpenSequence pre →
+        c < 0x20 →
+        c ≠ 0x18 →
+        c ≠ 0x1A →
+        c ≠ 0x1B →
+        (v.feed (pre ++ [c])).quiesce.feed [0x7F] = v.feed [c] ∧
+          (v.feed (pre ++ [c])).quiesce.feed pre = v.feed (pre ++ [c])) ∧
+      (OpenString pre →
+        c < 0x20 →
+        c ≠ 0x18 →
+        c ≠ 0x1A →
+        c ≠ 0x1B →
+        (OpenOsc pre → c ≠ 0x07) →
+        (v.feed (pre ++ [0x1B, c])).quiesce.feed [0x7F] = v.feed [c] ∧
+          (v.feed (pre ++ [0x1B, c])).quiesce.feed (pre ++ [0x1B]) = v.feed (pre ++ [0x1B, c])) ∧
+      (OpenCommand pre →
+        (v.feed (pre ++ [0x07])).quiesce.feed [0x7F] = v.feed [0x07] ∧
+          (v.feed (pre ++ [0x07])).quiesce.feed pre = v.feed (pre ++ [0x07])) := by
+  obtain ⟨hg, hu⟩ : v.pstate = .ground ∧ v.u8need = 0 := by
+    unfold Vt.atBoundary at between
+    simpa using between
+  have ha : v.u8acc = 0 := u8Ok_of_liveReachable hv hu
+  have hu1 : ∀ c, (v.ctl c).u8need = 0 := fun c => by
+    rw [un_ctl]; exact hu
+  have hg1 : ∀ c, (v.ctl c).pstate = .ground := fun c => by
+    rw [ps_ctl]; exact hg
+  have hdel : ∀ c, (v.ctl c).feed [0x7F] = { v.ctl c with last := none } := fun c =>
+    Conform.del_feed (hg1 c) (hu1 c)
+  refine ⟨fun hs hc h18 h1a h1b => ?_, fun hs hc h18 h1a h1b h7 => ?_, fun hs => ?_⟩
+  · obtain ⟨P, hP, he⟩ := open_sequence_uniform hs
+    have hX : Vt.step { v with pstate := P } c = { v.ctl c with pstate := P } := by
+      rcases hP with rfl | ⟨i, rfl⟩ | ⟨s, rfl⟩
+      · exact seq_ctl_step v hu (.inl rfl) ⟨hc, h1b, h18, h1a⟩
+      · exact seq_ctl_step v hu (.inr ⟨i, rfl⟩) ⟨hc, h1b, h18, h1a⟩
+      · exact csi_ctl_step v hu s ⟨hc, h1b, h18, h1a⟩
+    have hV1 : v.feed [c] = { v.ctl c with last := none } := by
+      rw [feed1]
+      exact ground_ctl_step hg hu (.inl ⟨hc, h1b⟩)
+    have hl : v.feed (pre ++ [c]) = { v.ctl c with pstate := P } := by
+      rw [Vt.feed_append, he v hg hu, feed1, hX]
+    rw [hl, quiesce_ctl v hg hu ha c P, hdel c, hV1, he (v.ctl c) (hg1 c) (hu1 c)]
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨q, hq, he⟩ := open_string_esc hs
+    have hq' : (∃ acc, q = .osc acc true ∧ c ≠ 0x07) ∨ ∃ sos, q = .str sos true := by
+      rcases hq with ⟨acc, rfl, ho⟩ | ⟨sos, rfl⟩
+      · exact .inl ⟨acc, rfl, h7 ho⟩
+      · exact .inr ⟨sos, rfl⟩
+    have hX : Vt.step { v with pstate := q } c = { v.ctl c with pstate := q } :=
+      string_esc_ctl v hu hq' (.inl hc) h18 h1a
+    have hV1 : v.feed [c] = { v.ctl c with last := none } := by
+      rw [feed1]
+      exact ground_ctl_step hg hu (.inl ⟨hc, h1b⟩)
+    have hl : v.feed (pre ++ [0x1B, c]) = { v.ctl c with pstate := q } := by
+      rw [show pre ++ [0x1B, c] = (pre ++ [0x1B]) ++ [c] by simp, Vt.feed_append, he v hg hu, feed1,
+        hX]
+    rw [hl, quiesce_ctl v hg hu ha c q, hdel c, hV1, he (v.ctl c) (hg1 c) (hu1 c)]
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨intro, data, rfl, hintro, hd⟩ := hs
+    have hsos : (intro == 0x58) = false := by rcases hintro with rfl | rfl | rfl <;> rfl
+    have hintro' : intro = 0x50 ∨ intro = 0x58 ∨ intro = 0x5E ∨ intro = 0x5F := by
+      rcases hintro with h | h | h
+      · exact .inl h
+      · exact .inr (.inr (.inl h))
+      · exact .inr (.inr (.inr h))
+    have hopen :
+      ∀ w : Vt,
+        w.pstate = .ground →
+          w.u8need = 0 →
+          w.feed (0x1B :: intro :: data) = { w with pstate := .str false false } := by
+      intro w hw hwu
+      rw [open_str_uniform hintro'
+          (fun b hb => ⟨(hd b hb).2.1, (hd b hb).2.2.1, (hd b hb).2.2.2, .inr (hd b hb).1⟩) w hw
+          hwu,
+        hsos]
+    have hV1 : v.feed [0x07] = { v.ctl 0x07 with last := none } := by
+      rw [feed1]
+      exact ground_ctl_step hg hu (.inl ⟨by decide, by decide⟩)
+    have hl :
+      v.feed ((0x1B :: intro :: data) ++ [0x07]) =
+        { v.ctl 0x07 with pstate := .str false false } := by
+      rw [Vt.feed_append, hopen v hg hu, feed1, str_bel_step v hu]
+    rw [hl, quiesce_ctl v hg hu ha 0x07 (.str false false), hdel 0x07, hV1,
+      hopen (v.ctl 0x07) (hg1 0x07) (hu1 0x07)]
+    exact ⟨rfl, rfl⟩
 
 /-! ## What a terminal holds -/
 

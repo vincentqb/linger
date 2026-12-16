@@ -692,11 +692,21 @@ theorem del_forgets (v : Vt.Vt) (between : v.atBoundary = true) :
       (v.feed [0x7F]).getModes = v.getModes ∧
       (v.feed [0x7F]).scrollback = v.scrollback ∧
       (v.feed [0x7F]).windowTitle = v.windowTitle ∧
-      (v.feed [0x7F]).atBoundary = true ∧ (v.repeats = none → v.feed [0x7F] = v) := by
+      (v.feed [0x7F]).atBoundary = true ∧
+      (v.repeats = none → v.feed [0x7F] = v) ∧
+      ∀ b : UInt8, b < 0x80 → b ≠ 0x1B → (v.feed [0x7F]).feed [b] = v.feed [b] := by
   have ground : v.pstate = .ground ∧ v.u8need = 0 := by simpa [Vt.Vt.atBoundary] using between
   rw [Vt.Conform.del_feed ground.1 ground.2]
-  refine ⟨rfl, ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, between, fun h => ?_⟩
-  exact (Vt.settle_false ground.1 ground.2).symm.trans (Vt.settle_of_none false h)
+  refine
+    ⟨rfl, ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, between, fun h => ?_,
+      fun b low notEsc => ?_⟩
+  · exact (Vt.settle_false ground.1 ground.2).symm.trans (Vt.settle_of_none false h)
+  · -- a byte below 0x80 but ESC leaves, from ground, the terminal it leaves whatever character
+    -- REP held
+    have hb : b.toNat < 128 := UInt8.lt_iff_toNat_lt.mp low
+    have he : ¬b.toNat = 27 := fun e => notEsc (UInt8.toNat_inj.mp e)
+    rw [Render.feed1, Render.feed1]
+    exact (Vt.ground_low (v := v) ground.1 hb he).symm
 
 theorem del_forgets_rejects_kept :
     ¬∀ (v : Vt.Vt),
@@ -709,7 +719,13 @@ theorem del_forgets_rejects_kept :
             (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).scrollback = v.scrollback ∧
             (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).windowTitle = v.windowTitle ∧
             (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F]).atBoundary = true ∧
-            (v.repeats = none → Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F] = v) := by
+            (v.repeats = none → Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F] = v) ∧
+            ∀ b : UInt8,
+              b < 0x80 →
+                b ≠ 0x1B →
+                Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed (Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [0x7F])
+                    [b] =
+                  Vt.Ref.readsAs [0x7F] [] Vt.Vt.feed v [b] := by
   intro h
   -- a printed `A`, which DEL takes from REP and a DEL read as nothing leaves it
   exact absurd (h ((Vt.Vt.init 2 1).feed [0x41]) (by decide +kernel)).1 (by decide +kernel)
@@ -725,11 +741,64 @@ theorem del_forgets_rejects_backspace :
             (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).scrollback = v.scrollback ∧
             (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).windowTitle = v.windowTitle ∧
             (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]).atBoundary = true ∧
-            (v.repeats = none → Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F] = v) := by
+            (v.repeats = none → Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F] = v) ∧
+            ∀ b : UInt8,
+              b < 0x80 →
+                b ≠ 0x1B →
+                Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed
+                    (Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [0x7F]) [b] =
+                  Vt.Ref.readsAs [0x7F] [0x08] Vt.Vt.feed v [b] := by
   intro h
   -- a printed `A` leaves the cursor after it, where DEL leaves it and a backspace moves it back
   exact
     absurd (h ((Vt.Vt.init 2 1).feed [0x41]) (by decide +kernel)).2.1.2.2.2.1 (by decide +kernel)
+
+theorem del_forgets_rejects_tabless :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          (Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                  [0x7F]).repeats =
+              none ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              (Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                [0x7F]) ∧
+            (Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                  [0x7F]).getPen =
+              v.getPen ∧
+            (Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                  [0x7F]).getModes =
+              v.getModes ∧
+            (Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                  [0x7F]).scrollback =
+              v.scrollback ∧
+            (Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                  [0x7F]).windowTitle =
+              v.windowTitle ∧
+            (Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                  [0x7F]).atBoundary =
+              true ∧
+            (v.repeats = none →
+              Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                  [0x7F] =
+                v) ∧
+            ∀ b : UInt8,
+              b < 0x80 →
+                b ≠ 0x1B →
+                Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats
+                      v [0x7F])
+                    [b] =
+                  Vt.Ref.whileHeld [0x7F] [0x7F, 0x1B, 0x5B, 0x33, 0x67] Vt.Vt.feed Vt.Vt.repeats v
+                    [b] := by
+  intro h
+  -- `a` on a screen ten columns wide, then DEL and a TAB: the TAB stops at column 8 as it would
+  -- after the `a` alone, where one that cleared the tab stops at DEL as REP held `a` would send it
+  -- to the margin
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      ((h ((Vt.Vt.init 10 1).feed [0x61]) (by decide +kernel)).2.2.2.2.2.2.2.2 0x09 (by decide)
+        (by decide))
+  exact absurd same (by decide +kernel)
 
 theorem unimplemented_keeps (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8)
     (between : v.atBoundary = true) (unimplemented : Vt.Unimplemented marker params final) :
@@ -1254,29 +1323,43 @@ theorem escape_ends_rejects_sos_rings :
         (Or.inr ⟨0x58, [0x07], rfl, Or.inr (Or.inl rfl), by decide⟩) (by decide))
   exact absurd same (by decide +kernel)
 
-theorem controls_kept (v : Vt.Vt) (inters : List UInt8) (c f : UInt8)
-    (between : v.atBoundary = true) (intermediate : ∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F)
-    (control : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) (final : 0x30 ≤ f ∧ f ≤ 0x7E)
-    (ends : Vt.Ref.Ends inters f) :
-    v.feed (0x1B :: inters ++ [c, f]) = v.feed (c :: 0x1B :: inters ++ [f]) :=
-  Vt.Controls.controls_kept v inters c f between intermediate control final ends
+theorem controls_kept (v : Vt.Vt) (body : List UInt8) (c f : UInt8) (between : v.atBoundary = true)
+    (control : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) :
+    ((∀ i ∈ body, 0x20 ≤ i ∧ i ≤ 0x2F) →
+        0x30 ≤ f ∧ f ≤ 0x7E →
+        Vt.Ref.Ends body f → v.feed (0x1B :: body ++ [c, f]) = v.feed (c :: 0x1B :: body ++ [f])) ∧
+      ((∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) →
+        0x40 ≤ f ∧ f ≤ 0x7E →
+        f ≠ 0x62 →
+        v.feed (0x1B :: 0x5B :: body ++ [c, f]) = v.feed (c :: 0x1B :: 0x5B :: body ++ [f])) :=
+  ⟨fun intermediate final ends =>
+    Vt.Controls.controls_kept v body c f between intermediate control final ends,
+    fun hbody final notRep =>
+    Vt.Held.csi_controls_kept v body c f between hbody control final notRep⟩
 
 theorem controls_kept_rejects_dropped :
-    ¬∀ (v : Vt.Vt) (inters : List UInt8) (c f : UInt8),
+    ¬∀ (v : Vt.Vt) (body : List UInt8) (c f : UInt8),
         v.atBoundary = true →
-          (∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F) →
           c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A →
-          0x30 ≤ f ∧ f ≤ 0x7E →
-          Vt.Ref.Ends inters f →
-          Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v (0x1B :: inters ++ [c, f]) =
-            Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v
-              (c :: 0x1B :: inters ++ [f]) := by
+          ((∀ i ∈ body, 0x20 ≤ i ∧ i ≤ 0x2F) →
+              0x30 ≤ f ∧ f ≤ 0x7E →
+              Vt.Ref.Ends body f →
+              Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v (0x1B :: body ++ [c, f]) =
+                Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v
+                  (c :: 0x1B :: body ++ [f])) ∧
+            ((∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) →
+              0x40 ≤ f ∧ f ≤ 0x7E →
+              f ≠ 0x62 →
+              Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v
+                  (0x1B :: 0x5B :: body ++ [c, f]) =
+                Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v
+                  (c :: 0x1B :: 0x5B :: body ++ [f])) := by
   intro h
   -- `a`, then ESC, CR and `7`: the terminal executes the CR within the escape sequence, returning
   -- the cursor, where one that dropped it would leave the cursor after the `a`
   have same :=
     congrArg Vt.Vt.cursorPos
-      (h ((Vt.Vt.init 3 1).feed [0x61]) [] 0x0D 0x37 (by decide +kernel) (by simp) (by decide)
+      ((h ((Vt.Vt.init 3 1).feed [0x61]) [] 0x0D 0x37 (by decide +kernel) (by decide)).1 (by simp)
         (by decide)
         (Or.inr
           (by
@@ -1284,24 +1367,85 @@ theorem controls_kept_rejects_dropped :
   exact absurd same (by decide +kernel)
 
 theorem controls_kept_rejects_aborted :
-    ¬∀ (v : Vt.Vt) (inters : List UInt8) (c f : UInt8),
+    ¬∀ (v : Vt.Vt) (body : List UInt8) (c f : UInt8),
         v.atBoundary = true →
-          (∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F) →
           c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A →
-          0x30 ≤ f ∧ f ≤ 0x7E →
-          Vt.Ref.Ends inters f →
-          Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v (0x1B :: inters ++ [c, f]) =
-            Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v
-              (c :: 0x1B :: inters ++ [f]) := by
+          ((∀ i ∈ body, 0x20 ≤ i ∧ i ≤ 0x2F) →
+              0x30 ≤ f ∧ f ≤ 0x7E →
+              Vt.Ref.Ends body f →
+              Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v (0x1B :: body ++ [c, f]) =
+                Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v
+                  (c :: 0x1B :: body ++ [f])) ∧
+            ((∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) →
+              0x40 ≤ f ∧ f ≤ 0x7E →
+              f ≠ 0x62 →
+              Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v
+                  (0x1B :: 0x5B :: body ++ [c, f]) =
+                Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v
+                  (c :: 0x1B :: 0x5B :: body ++ [f])) := by
   intro h
   -- ESC, CR and `7`: the terminal executes the CR and goes on to `ESC 7`, where one that
   -- abandoned the escape sequence at CR would print the `7`
   have same :=
     congrArg Vt.Vt.cursorPos
-      (h (Vt.Vt.init 3 1) [] 0x0D 0x37 (by decide +kernel) (by simp) (by decide) (by decide)
+      ((h (Vt.Vt.init 3 1) [] 0x0D 0x37 (by decide +kernel) (by decide)).1 (by simp) (by decide)
         (Or.inr
           (by
             unfold Stream.Token.Ok; decide)))
+  exact absurd same (by decide +kernel)
+
+theorem controls_kept_rejects_lost_parameter :
+    ¬∀ (v : Vt.Vt) (body : List UInt8) (c f : UInt8),
+        v.atBoundary = true →
+          c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A →
+          ((∀ i ∈ body, 0x20 ≤ i ∧ i ≤ 0x2F) →
+              0x30 ≤ f ∧ f ≤ 0x7E →
+              Vt.Ref.Ends body f →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x08, 0x43] Vt.Vt.feed
+                  Vt.Vt.repeats v (0x1B :: body ++ [c, f]) =
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x08, 0x43] Vt.Vt.feed
+                  Vt.Vt.repeats v (c :: 0x1B :: body ++ [f])) ∧
+            ((∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) →
+              0x40 ≤ f ∧ f ≤ 0x7E →
+              f ≠ 0x62 →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x08, 0x43] Vt.Vt.feed
+                  Vt.Vt.repeats v (0x1B :: 0x5B :: body ++ [c, f]) =
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x08, 0x43] Vt.Vt.feed
+                  Vt.Vt.repeats v (c :: 0x1B :: 0x5B :: body ++ [f])) := by
+  intro h
+  -- `a`, then BS within `CSI 2 C`: the terminal backs up a column and CUF moves two, as after a BS
+  -- before the sequence, where one that lost the parameter as REP held `a` would move one
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      ((h ((Vt.Vt.init 4 1).feed [0x61]) [0x32] 0x08 0x43 (by decide +kernel) (by decide)).2
+        (by decide) (by decide) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem controls_kept_rejects_dropped_inside :
+    ¬∀ (v : Vt.Vt) (body : List UInt8) (c f : UInt8),
+        v.atBoundary = true →
+          c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A →
+          ((∀ i ∈ body, 0x20 ≤ i ∧ i ≤ 0x2F) →
+              0x30 ≤ f ∧ f ≤ 0x7E →
+              Vt.Ref.Ends body f →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x32, 0x43] Vt.Vt.feed
+                  Vt.Vt.repeats v (0x1B :: body ++ [c, f]) =
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x32, 0x43] Vt.Vt.feed
+                  Vt.Vt.repeats v (c :: 0x1B :: body ++ [f])) ∧
+            ((∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) →
+              0x40 ≤ f ∧ f ≤ 0x7E →
+              f ≠ 0x62 →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x32, 0x43] Vt.Vt.feed
+                  Vt.Vt.repeats v (0x1B :: 0x5B :: body ++ [c, f]) =
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x32, 0x43] Vt.Vt.feed
+                  Vt.Vt.repeats v (c :: 0x1B :: 0x5B :: body ++ [f])) := by
+  intro h
+  -- `a`, then BS within `CSI 2 C`: the terminal backs up a column and CUF moves two, as after a BS
+  -- before the sequence, where one that dropped the BS as REP held `a` would end a column further
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      ((h ((Vt.Vt.init 4 1).feed [0x61]) [0x32] 0x08 0x43 (by decide +kernel) (by decide)).2
+        (by decide) (by decide) (by decide))
   exact absurd same (by decide +kernel)
 
 theorem string_controls (v : Vt.Vt) (pre data : List UInt8) (c : UInt8)
@@ -1708,6 +1852,171 @@ theorem controls_inside_rejects_repeatless :
   have same :=
     ((h ((Vt.Vt.init 2 1).feed [0x78]) [0x1B, 0x5B] 0x0A (by decide +kernel)).1
         (.inr ⟨[], rfl, by simp⟩) (by decide) (by decide) (by decide) (by decide)).1
+  exact absurd same (by decide +kernel)
+
+theorem controls_between (v : Vt.Vt) (pre : List UInt8) (c : UInt8)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) :
+    (Vt.OpenSequence pre →
+        c < 0x20 →
+        c ≠ 0x18 →
+        c ≠ 0x1A →
+        c ≠ 0x1B →
+        (Vt.Vt.quiesce (v.feed (pre ++ [c]))).feed [0x7F] = v.feed [c] ∧
+          (Vt.Vt.quiesce (v.feed (pre ++ [c]))).feed pre = v.feed (pre ++ [c])) ∧
+      (Vt.OpenString pre →
+        c < 0x20 →
+        c ≠ 0x18 →
+        c ≠ 0x1A →
+        c ≠ 0x1B →
+        (Vt.OpenOsc pre → c ≠ 0x07) →
+        (Vt.Vt.quiesce (v.feed (pre ++ [0x1B, c]))).feed [0x7F] = v.feed [c] ∧
+          (Vt.Vt.quiesce (v.feed (pre ++ [0x1B, c]))).feed (pre ++ [0x1B]) =
+            v.feed (pre ++ [0x1B, c])) ∧
+      (Vt.OpenCommand pre →
+        (Vt.Vt.quiesce (v.feed (pre ++ [0x07]))).feed [0x7F] = v.feed [0x07] ∧
+          (Vt.Vt.quiesce (v.feed (pre ++ [0x07]))).feed pre = v.feed (pre ++ [0x07])) :=
+  Vt.Held.controls_between v pre c hv between
+
+theorem controls_between_rejects_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c : UInt8),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (Vt.OpenSequence pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                        (pre ++ [c])))
+                    [0x7F] =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v [c] ∧
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                        (pre ++ [c])))
+                    pre =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                    (pre ++ [c])) ∧
+            (Vt.OpenString pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                        (pre ++ [0x1B, c])))
+                    [0x7F] =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v [c] ∧
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                        (pre ++ [0x1B, c])))
+                    (pre ++ [0x1B]) =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                    (pre ++ [0x1B, c])) ∧
+            (Vt.OpenCommand pre →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                        (pre ++ [0x07])))
+                    [0x7F] =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                    [0x07] ∧
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                        (pre ++ [0x07])))
+                    pre =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
+                    (pre ++ [0x07])) := by
+  intro h
+  -- `a`, then `ESC [` and BS: the terminal backs up a column within the sequence, as BS does
+  -- between sequences, where one that dropped the BS as REP held `a` would leave the cursor after
+  -- the `a`
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      ((h _ [0x1B, 0x5B] 0x08 (.feed (.init 3 1) [0x61]) (by decide +kernel)).1
+          (.inr ⟨[], rfl, by simp⟩) (by decide) (by decide) (by decide) (by decide)).1
+  exact absurd same (by decide +kernel)
+
+theorem controls_between_rejects_lost_parameter :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c : UInt8),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed Vt.Vt.repeats)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          (Vt.OpenSequence pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                        Vt.Vt.repeats v (pre ++ [c])))
+                    [0x7F] =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats v [c] ∧
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                        Vt.Vt.repeats v (pre ++ [c])))
+                    pre =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats v (pre ++ [c])) ∧
+            (Vt.OpenString pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                        Vt.Vt.repeats v (pre ++ [0x1B, c])))
+                    [0x7F] =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats v [c] ∧
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                        Vt.Vt.repeats v (pre ++ [0x1B, c])))
+                    (pre ++ [0x1B]) =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats v (pre ++ [0x1B, c])) ∧
+            (Vt.OpenCommand pre →
+              Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                        Vt.Vt.repeats v (pre ++ [0x07])))
+                    [0x7F] =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats v [0x07] ∧
+                Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats
+                    (Vt.Vt.quiesce
+                      (Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                        Vt.Vt.repeats v (pre ++ [0x07])))
+                    pre =
+                  Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
+                    Vt.Vt.repeats v (pre ++ [0x07])) := by
+  intro h
+  -- `a`, then `ESC [ 2` and BS: quiesced and fed `ESC [ 2` again, the terminal holds the parameter
+  -- that it held after the BS, by which CUF moves the cursor, where one that lost the parameter at
+  -- the BS as REP held `a` would move it one column
+  have same :=
+    congrArg (fun (w : Vt.Vt) => (w.feed [0x43]).cursorPos)
+      ((h _ [0x1B, 0x5B, 0x32] 0x08 (.feed (.init 3 1) [0x61]) (by decide +kernel)).1
+          (.inr ⟨[0x32], rfl, by decide⟩) (by decide) (by decide) (by decide) (by decide)).2
   exact absurd same (by decide +kernel)
 
 theorem feed_decodes (v : Vt.Vt) (bytes : List UInt8) (b : UInt8)
@@ -4204,6 +4513,21 @@ theorem vt_ignores_rejects_decid_reset :
       (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.esc 0x5A) ok (.inr rfl))
   exact absurd this (by decide +kernel)
 
+theorem vt_append (v : Vt.Vt) (a b : List UInt8) : v.feed (a ++ b) = (v.feed a).feed b :=
+  Vt.feed_append v a b
+
+theorem vt_append_rejects_dropped :
+    ¬∀ (v : Vt.Vt) (a b : List UInt8),
+        Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v (a ++ b) =
+          Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats
+            (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v a) b := by
+  intro h
+  -- `a`, then `ESC [`, BS and `C` in one read: BS backs up a column and CUF moves one, where one
+  -- that dropped a BS ending a read as REP held `a` would end a column further when `C` came in
+  -- the next
+  have same := congrArg Vt.Vt.cursorPos (h ((Vt.Vt.init 3 1).feed [0x61]) [0x1B, 0x5B, 0x08] [0x43])
+  exact absurd same (by decide +kernel)
+
 theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
     Mediation.feed v s (a ++ b) =
       (Mediation.feed v s a).append
@@ -4609,6 +4933,11 @@ theorem del_inside_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = tr
 
 theorem controls_inside_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem controls_between_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], 0, .init 1 1, by decide +kernel⟩
 
 theorem feed_decodes_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ :
