@@ -121,43 +121,23 @@ theorem mark_injective (a b : Attention) (h : mark a = mark b) : a = b := by
 theorem mark_ne_icon (a : Attention) (s : State) : mark a ≠ icon s := by
   cases a <;> cases s <;> decide
 
-/-- **The legend tells each glyph once, with what it means**: `linger help` gives an `Attention`
-block, one line for each mark, the mark and what it means, then a `State` block, one line for each
-state, its glyph and what it means. -/
-theorem legend_blocks :
-    ∃ marks states,
-      legend = "Attention" :: marks ++ "State" :: states ∧
-        (∀ a : Attention, a ≠ .none → marks.count (legendLine (mark a) a.meaning) = 1) ∧
-        (∀ line ∈ marks, ∃ a : Attention, a ≠ .none ∧ line = legendLine (mark a) a.meaning) ∧
-        (∀ st, states.count (legendLine (icon st) st.meaning) = 1) ∧
-        ∀ line ∈ states, ∃ st, line = legendLine (icon st) st.meaning := by
-  refine
-    ⟨counted.map (fun a => legendLine (mark a) a.meaning),
-      legendOrder.map fun st => legendLine (icon st) st.meaning, rfl, ?_, ?_, ?_, ?_⟩
-  · intro a ha
-    cases a
-    · decide
-    · decide
-    · exact absurd rfl ha
-  · intro line h
-    simp only [counted, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at h
-    rcases h with h | h <;> subst h
-    · exact ⟨.asked, by decide, rfl⟩
-    · exact ⟨.unread, by decide, rfl⟩
-  · intro st
-    cases st <;> decide
-  · intro line h
-    simp only [legendOrder, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
-      or_false] at h
-    rcases h with h | h | h | h | h | h | h | h <;> subst h
-    · exact ⟨.errored, rfl⟩
-    · exact ⟨.working, rfl⟩
-    · exact ⟨.paused, rfl⟩
-    · exact ⟨.idle, rfl⟩
-    · exact ⟨.exitedOk, rfl⟩
-    · exact ⟨.exitedBad, rfl⟩
-    · exact ⟨.resumable, rfl⟩
-    · exact ⟨.unknown, rfl⟩
+/-- **The legend lists the asks and the unread, then each state in the order `State.listed` gives
+them**: `linger help` gives an `Attention` block, one line for each mark, the mark and what it
+means, then a `State` block, one line for each state, its glyph and what it means. -/
+theorem legend_listed :
+    legend =
+      "Attention" :: [Attention.asked, .unread].map (fun a => legendLine (mark a) a.meaning) ++
+        "State" :: State.listed.map fun st => legendLine (icon st) st.meaning := rfl
+
+/-- The attentions titles and `ls --summary` count are the asks and then the unread. -/
+theorem counted_eq : counted = [.asked, .unread] := rfl
+
+/-- A legend line starts with its glyph, so lines of two glyphs differ, whatever they say. -/
+theorem legendLine_glyph {g g' : Char} {m m' : String} (h : legendLine g m = legendLine g' m') :
+    g = g' := by
+  have := congrArg String.toList h
+  simp [legendLine, toString, Char.toString] at this
+  exact this.1
 
 /-- **A state a convention gives a glyph has it** (`State.conventional`): `✓` for a program that
 exited 0, `✗` for one that failed, `?` for no answer and `!` for an error. -/
@@ -292,10 +272,10 @@ theorem summary_printable (attentions : List Attention) :
 /-! ## The legend `linger help` prints -/
 
 /-- The legend lists every state: no session can show a glyph `linger help` does not explain. -/
-theorem legendOrder_complete (s : State) : s ∈ legendOrder := by cases s <;> simp [legendOrder]
+theorem State.mem_listed (s : State) : s ∈ State.listed := by cases s <;> simp [State.listed]
 
 /-- …each once. -/
-theorem legendOrder_nodup : legendOrder.Nodup := by decide
+theorem State.listed_nodup : State.listed.Nodup := by decide
 
 /-- Distinct states are described in distinct words, as they are shown with distinct glyphs
 (`icon_injective`). -/

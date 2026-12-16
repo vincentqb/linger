@@ -394,6 +394,20 @@ theorem cli_orthogonal_rejects_fresh_accepts :
             unfold Name.Valid; decide)⟩
   exact ((h.2.2.2.2.2 "-x" "-x").mp kept).2.2.2.2 (by decide)
 
+theorem help_exact : App.HelpExact App.cli Display.status := App.help_exact_holds
+
+theorem help_exact_rejects_exits_dropped :
+    ¬App.HelpExact (App.Cli.exitsDropped App.cli) Display.status := by
+  intro h
+  -- a help that stops before the exit statuses is eleven lines short
+  exact absurd (congrArg List.length h) (by decide)
+
+theorem help_exact_rejects_glyph_added :
+    ¬App.HelpExact (App.Cli.glyphAdded App.cli) Display.status := by
+  intro h
+  -- titles and `ls --summary` do not count the icon of no answer
+  exact absurd h (by decide)
+
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl
       Display.status := App.Serve.one_request_holds

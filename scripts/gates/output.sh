@@ -76,11 +76,12 @@ api_streams="$(code_grep '(stdoutFd|stderrFd|IO[.]e?print|getStdout|getStderr|ge
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
   || fail "a stream write could reach standard output: write files through Os.Shell.replaceFile or Os.Shell.writeFile"
-# One command table: help prints the command line's lines of it (`cli.helpLines`), and a usage
-# error the command line's complaint (`cli.complaint`) and usage line (`cli.usageLine`) of its
-# command's row, so no usage text is written anywhere else. Help, the version and a usage error
-# each go to the standard stream `cli.top` tells (`Entry.Top.told`, cli_orthogonal) and answer
-# what it tells: help and the version to standard output, a usage error to standard error.
+# One command table: help prints the command line's lines of it (`cli.helpLines`) and then its
+# footer (`cli.helpFooter`, which help_exact states), and a usage error the command line's
+# complaint (`cli.complaint`) and usage line (`cli.usageLine`) of its command's row, so no usage
+# text is written anywhere else. Help, the version and a usage error each go to the standard
+# stream `cli.top` tells (`Entry.Top.told`, cli_orthogonal) and answer what it tells: help and the
+# version to standard output, a usage error to standard error.
 ! code_grep '"usage: linger' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
   || fail "a usage error bypasses the command table (cli.usageLine)"
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" \
@@ -88,7 +89,7 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)"
     awk "$CODE_AWK" >/dev/null \
   || fail "a usage error no longer says the command line's complaint and usage line (cli.complaint, cli.usageLine)"
 for tie in \
-  '[|] [.]help, some [(]stream, answer[)] => tellOn stream [(]usage [+][+] "[\\]n" [+][+] helpFooter[)] return answer' \
+  '[|] [.]help, some [(]stream, answer[)] => tellOn stream [(]usage [+][+] "[\\]n" [+][+] String[.]intercalate "[\\]n" Linger[.]App[.]cli[.]helpFooter[)] return answer' \
   '[|] [.]version, some [(]stream, answer[)] => tellOn stream [(]← versionText[)] return answer' \
   '[|] [.]usage command, some [(]stream, answer[)] => tellOn stream [(]usageText args command[)] return answer' \
   'private def tellOn : Linger[.]App[.]Entry[.]Stream → String → IO Unit [|] [.]out, text => IO[.]println text [|] [.]err, text => IO[.]eprintln text'; do

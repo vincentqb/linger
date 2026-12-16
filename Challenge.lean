@@ -1085,6 +1085,16 @@ theorem cli_orthogonal_rejects_unparsed_help :
 theorem cli_orthogonal_rejects_fresh_accepts :
     ¬App.CliOrthogonal App.cli (Target.freshAccepts Target.impl) := by sorry
 
+theorem help_exact : App.HelpExact App.cli Display.status := by sorry
+
+@[kills help_exact]
+theorem help_exact_rejects_exits_dropped :
+    ¬App.HelpExact (App.Cli.exitsDropped App.cli) Display.status := by sorry
+
+@[kills help_exact]
+theorem help_exact_rejects_glyph_added :
+    ¬App.HelpExact (App.Cli.glyphAdded App.cli) Display.status := by sorry
+
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl
       Display.status := by
@@ -5444,6 +5454,11 @@ theorem status_declared_rejects_swapped_icons :
 @[kills status_declared]
 theorem status_declared_rejects_swapped_words :
     ¬App.StatusDeclared (Display.Statuses.swappedWords Display.status) Display.listing := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_legend_reordered :
+    ¬App.StatusDeclared (Display.Statuses.legendReordered Display.status) Display.listing := by
+  sorry
 
 @[kills status_declared]
 theorem status_declared_rejects_one_mark :

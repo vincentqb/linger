@@ -1410,11 +1410,13 @@ status is the classification the legend's predicates state
 on the lifecycle; each attention has one mark and each state one icon, the one a convention gives
 it where one does (`Display.Status.State.conventional`: a check mark for a program that exited 0,
 a ballot X for one that failed), no mark is an icon, and no attention marks a blank; each state's
-and each attention's word reads back as it; the legend gives each glyph one line, the glyph and
-what it means (`Display.Status.legendLine`), under its column's heading; the summary counts
-the asks and the unread with their marks; a saved session reads as its ending, and a remote row
-through its peer's words, as saved once the peer says its program ended; and a daemon that does
-not answer, a live socket that sent nothing, reads `?` with no attention. -/
+and each attention's word reads back as it; the legend is an `Attention` heading, a line for the
+asks and one for the unread, each its mark and what it means (`Display.Status.legendLine`), then a
+`State` heading and a line for each state, in the order `Display.Status.State.listed` gives them,
+its icon and what it means; the summary counts the asks and the unread with their marks; a saved
+session reads as its ending, and a remote row through its peer's words, as saved once the peer says
+its program ended; and a daemon that does not answer, a live socket that sent nothing, reads `?`
+with no attention. -/
 @[expose, reducible]
 def StatusDeclared (S : Display.Statuses) (L : Display.Listings) : Prop :=
   (∀ (o : Display.Status.Obs) (st : Display.Status.Status),
@@ -1426,15 +1428,13 @@ def StatusDeclared (S : Display.Statuses) (L : Display.Listings) : Prop :=
     S.mark .none = ' ' ∧
     (∀ x, S.ofName (S.name x) = x) ∧
     (∀ a, S.ofAttentionName (S.attentionName a) = a) ∧
-    (∃ marks states,
-      S.legend = "Attention" :: marks ++ "State" :: states ∧
-        (∀ a : Display.Status.Attention,
-          a ≠ .none → marks.count (Display.Status.legendLine (S.mark a) a.meaning) = 1) ∧
-        (∀ line ∈ marks,
-          ∃ a : Display.Status.Attention,
-            a ≠ .none ∧ line = Display.Status.legendLine (S.mark a) a.meaning) ∧
-        (∀ x, states.count (Display.Status.legendLine (S.icon x) x.meaning) = 1) ∧
-        ∀ line ∈ states, ∃ x, line = Display.Status.legendLine (S.icon x) x.meaning) ∧
+    S.legend =
+      "Attention" ::
+          [Display.Status.Attention.asked, .unread].map
+            (fun a => Display.Status.legendLine (S.mark a) a.meaning) ++
+        "State" ::
+          Display.Status.State.listed.map
+            (fun x => Display.Status.legendLine (S.icon x) x.meaning) ∧
     (∀ attentions : List Display.Status.Attention,
       S.summary attentions =
         String.intercalate " "
@@ -1544,6 +1544,16 @@ def CliOrthogonal (C : Cli) (T : Target.Targets) : Prop :=
             command.named.Fits request.line.names request.line.words) ∧
     C.top = Entry.top C.parse C.lookup ∧
     ∀ s name, T.fresh s = some name ↔ name = s ∧ Target.Name.Usable s
+
+/-- **Help says exactly what linger shows and answers**, of the command line `C` and linger's
+statuses `S`: what `linger --help` prints after the commands' lines is the spec's
+(`Commands.helpFooter`), of the statuses' legend, the marks of the asks and the unread, which titles
+and `ls --summary` count, and `C`'s exit status of each answer: the program's two options, the
+legend, which marks titles and `ls --summary` count, and the exit statuses every command shares,
+then a line for each of linger's own answers, its status and what it means. -/
+@[expose, reducible]
+def HelpExact (C : Cli) (S : Display.Statuses) : Prop :=
+  C.helpFooter = Commands.helpFooter S.legend [S.mark .asked, S.mark .unread] C.code
 
 end Linger.App
 

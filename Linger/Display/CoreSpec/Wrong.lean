@@ -202,6 +202,20 @@ def Statuses.swappedWords (S : Statuses) : Statuses :=
             Status.legendLine (S.icon .exitedBad) Status.State.exitedOk.meaning
           else l }
 
+/-- Wrong statuses: `S`, but a legend that lists the states in the reverse of their order, no answer
+first and an error a program declared last, each line its own icon with its own words, under the
+`Attention` block as `S` shows it: statuses consistent with themselves, which list each glyph once.
+The headline that the legend lists the states in the order `Status.State.listed` gives them is shown
+to reject them. -/
+@[expose]
+def Statuses.legendReordered (S : Statuses) : Statuses :=
+  { S with
+    legend :=
+      "Attention" ::
+          [Status.Attention.asked, .unread].map (fun a => Status.legendLine (S.mark a) a.meaning) ++
+        "State" ::
+          (Status.State.listed.map fun x => Status.legendLine (S.icon x) x.meaning).reverse }
+
 /-- Wrong statuses: `S`, but a summary that is the count of the attentions. The headline that the
 summary counts the asks and the unread with their marks is shown to reject them. -/
 @[expose]

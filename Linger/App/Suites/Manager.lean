@@ -778,22 +778,7 @@ private def usageChecks (e : Env) : IO Unit := do
             (fun line =>
               line == line.trimAscii.toString &&
                 ((line.splitOn "  ").filter (!·.isEmpty)).length ≥ 2) &&
-          footer.any
-            (fun line =>
-              has line Linger.App.Commands.helpOption &&
-                has line Linger.App.Commands.versionOption) &&
-          Linger.Display.Status.legend.all
-            (fun line =>
-              footer.contains
-                (if line == "Attention" || line == "State" then line else "  " ++ line)) &&
-          footer.any
-            (fun line =>
-              has line
-                ("count " ++
-                  String.intercalate " "
-                    (Linger.Display.Status.counted.map
-                      (String.singleton ∘ Linger.Display.Status.mark)))) &&
-          Linger.Os.Answer.legend.all (fun line => footer.contains ("  " ++ line)) &&
+          footer == Linger.App.cli.helpFooter &&
           has out "--summary" &&
           has out "--read-only" &&
           has out "--history" &&

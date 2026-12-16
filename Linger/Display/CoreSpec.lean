@@ -157,6 +157,12 @@ def State.meaning : State → String
   | .resumable => "not running, saved: attach resumes it"
   | .unknown => "no answer"
 
+/-- The states in the order `linger help` lists them: a running program's, an ended one's, then
+a session with no program running. -/
+@[expose]
+def State.listed : List State :=
+  [.errored, .working, .paused, .idle, .exitedOk, .exitedBad, .resumable, .unknown]
+
 /-- A line of the legend: a glyph, two spaces and what it means. -/
 @[expose]
 def legendLine (glyph : Char) (meaning : String) : String := s!"{glyph}  {meaning}"

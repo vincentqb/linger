@@ -13,6 +13,7 @@ import Terminal.CoreCode.Mediation
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
+import all Linger.Display.Proofs.Status
 
 /-! # The command line's one meaning, minimal and orthogonal
 
@@ -115,6 +116,14 @@ theorem cli_helpLine : cli.helpLine = Commands.helpLine := rfl
 @[simp]
 theorem cli_helpLines : cli.helpLines = Commands.helpLines := rfl
 
+/-- linger's help prints after the commands' lines what `Commands.helpFooter` says of linger's
+legend, the marks its titles count and its answers' codes. -/
+@[simp]
+theorem cli_helpFooter :
+    cli.helpFooter =
+      Commands.helpFooter Linger.Display.status.legend
+        (Linger.Display.Status.counted.map Linger.Display.status.mark) Linger.Os.Answer.code := rfl
+
 /-- linger's command line gives a command the usage error `Commands.usageLine` gives it. -/
 @[simp]
 theorem cli_usageLine : cli.usageLine = Commands.usageLine := rfl
@@ -183,5 +192,11 @@ theorem cli_orthogonal_holds : CliOrthogonal cli Linger.Target.impl :=
   ⟨Api.parse_iff, fun _ _ spelled spelled' same targets =>
     Api.act_inj spelled spelled' same targets, Api.options_read, Api.line_fits, rfl,
     Linger.Target.impl_fresh_iff⟩
+
+/-- linger's help says exactly what linger shows and answers, of linger's statuses: the marks
+its titles count are the asks' and the unread's (`Status.counted_eq`). -/
+theorem help_exact_holds : HelpExact cli Linger.Display.status := by
+  simp only [HelpExact, cli_helpFooter, cli_code, Linger.Display.Status.counted_eq, List.map_cons,
+    List.map_nil]
 
 end Linger.App

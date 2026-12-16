@@ -57,7 +57,4 @@ theorem ofCode_code (a : Answer) (own : a.Own) : ofCode a.code = a := by
     | rfl
     | exact absurd own (by simp [Answer.Own])
 
-/-- Help prints a line for each listed answer. -/
-theorem legend_length : legend.length = listed.length := by simp [legend]
-
 end Linger.Os.Answer

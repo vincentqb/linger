@@ -28,7 +28,7 @@ theorem status_declared_holds : StatusDeclared status listing := by
     ⟨Status.classify_iff, fun a b => ⟨Status.mark_injective a b, congrArg Status.mark⟩, fun x y =>
       ⟨Status.icon_injective x y, congrArg Status.icon⟩, Status.icon_conventional,
       Status.mark_ne_icon, rfl, Status.ofName_name, Status.ofAttentionName_attentionName,
-      Status.legend_blocks, Status.summary_exact, fun status st => ⟨?_, ?_, fun h => ?_⟩,
+      Status.legend_listed, Status.summary_exact, fun status st => ⟨?_, ?_, fun h => ?_⟩,
       (Status.classify_iff _ _).mpr ⟨⟨rfl, rfl⟩, rfl⟩⟩
   · rw [Listing.rowStatus_ended]
     split <;> simp_all [Status.Is, Status.Attention.Is, Status.State.Is]
@@ -89,10 +89,45 @@ theorem state_independent (d : StatusDeclared S L) (o o' : Status.Obs) (known : 
   generalize (S.classify o').state = x at h ⊢
   cases x <;> simp_all [Status.State.Is]
 
+/-- **The legend gives each glyph one line, under its column's heading**, of any statuses that
+declare what they show, as `status_declared` said before it said the legend's order: the
+`Attention` block has a line for each attention but none and the `State` block one for each state,
+each its glyph and what it means, once, and no other line. -/
+theorem legend_blocks (d : StatusDeclared S L) :
+    ∃ marks states,
+      S.legend = "Attention" :: marks ++ "State" :: states ∧
+        (∀ a : Status.Attention,
+          a ≠ .none → marks.count (Status.legendLine (S.mark a) a.meaning) = 1) ∧
+        (∀ line ∈ marks,
+          ∃ a : Status.Attention, a ≠ .none ∧ line = Status.legendLine (S.mark a) a.meaning) ∧
+        (∀ s, states.count (Status.legendLine (S.icon s) s.meaning) = 1) ∧
+        ∀ line ∈ states, ∃ s, line = Status.legendLine (S.icon s) s.meaning := by
+  obtain ⟨-, markOne, iconOne, -, -, -, -, -, legend, -⟩ := d
+  refine ⟨_, _, legend, fun a ha => ?_, fun line told => ?_, fun s => ?_, fun line told => ?_⟩
+  · have apart :
+      ([Status.Attention.asked, .unread].map fun a =>
+          Status.legendLine (S.mark a) a.meaning).Nodup :=
+      List.Pairwise.map _
+        (fun a b (ne : a ≠ b) same => ne ((markOne a b).mp (Status.legendLine_glyph same)))
+        (by decide)
+    rw [apart.count, ite_eq_left (List.mem_map_of_mem (by cases a <;> simp_all))]
+  · obtain ⟨a, listed, rfl⟩ := List.mem_map.mp told
+    exact
+      ⟨a, by
+        rintro rfl
+        simp at listed, rfl⟩
+  · have apart : (Status.State.listed.map fun x => Status.legendLine (S.icon x) x.meaning).Nodup :=
+      List.Pairwise.map _
+        (fun x y (ne : x ≠ y) same => ne ((iconOne x y).mp (Status.legendLine_glyph same)))
+        Status.State.listed_nodup
+    rw [apart.count, ite_eq_left (List.mem_map_of_mem (Status.State.mem_listed s))]
+  · obtain ⟨x, -, rfl⟩ := List.mem_map.mp told
+    exact ⟨x, rfl⟩
+
 /-- **`icon_glyphs`, which `status_declared` replaced**: each attention has its own mark and each
 state its own icon, the conventional one where a convention gives it, no mark is an icon, no
 attention marks a blank, and the legend gives each glyph one line, the glyph and what it means,
-under its column's heading. -/
+under its column's heading (`legend_blocks`). -/
 theorem icon_glyphs (d : StatusDeclared S L) :
     (∀ a b, S.mark a = S.mark b → a = b) ∧
       (∀ a b, S.icon a = S.icon b → a = b) ∧
@@ -107,9 +142,10 @@ theorem icon_glyphs (d : StatusDeclared S L) :
             ∃ a : Status.Attention, a ≠ .none ∧ line = Status.legendLine (S.mark a) a.meaning) ∧
           (∀ s, states.count (Status.legendLine (S.icon s) s.meaning) = 1) ∧
           ∀ line ∈ states, ∃ s, line = Status.legendLine (S.icon s) s.meaning := by
-  obtain ⟨-, markOne, iconOne, conventional, apart, blank, -, -, legendOk, -⟩ := d
+  have blocks := d.legend_blocks
+  obtain ⟨-, markOne, iconOne, conventional, apart, blank, -⟩ := d
   exact
-    ⟨fun a b => (markOne a b).mp, fun a b => (iconOne a b).mp, conventional, apart, blank, legendOk⟩
+    ⟨fun a b => (markOne a b).mp, fun a b => (iconOne a b).mp, conventional, apart, blank, blocks⟩
 
 /-- **A host that does not answer reads `?` with no attention**, of any status that declares what
 it shows. -/

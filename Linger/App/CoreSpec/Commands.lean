@@ -192,6 +192,30 @@ def usageLine (command : Command) : String :=
   if command.args.isEmpty then s!"usage: linger {command.word}"
   else s!"usage: linger {command.word} {command.args}"
 
+/-- A line of the exit statuses `linger --help` lists: a status, in a column five wide, and what the
+answer it gives means. -/
+@[expose]
+def exitLine (status : UInt32) (meaning : String) : String :=
+  (toString status).pushn ' ' (5 - (toString status).length) ++ meaning
+
+/-- **What `linger --help` prints after the commands' lines**, of the status legend `legend`, the
+marks titles and `ls --summary` count, `counted`, and each answer's exit status, `code`: a blank
+line, the program's two options, `--help` and `--version`, and a blank line; the legend, each
+column's heading as it is and each glyph's line indented two spaces; which marks titles and
+`ls --summary` count; and, after a blank line, the exit statuses every command shares, a
+program's and a signal's, then a line for each of linger's own answers, in the order
+`Os.Answer.listed` gives them, indented two spaces: its status and what it means (`exitLine`,
+`Os.Answer.meaning`). -/
+@[expose]
+def helpFooter (legend : List String) (counted : List Char) (code : Os.Answer → UInt32) :
+    List String :=
+  ["", "--help shows this; --version prints the version and state paths", ""] ++
+    legend.map (fun line => if line = "Attention" ∨ line = "State" then line else "  " ++ line) ++
+    ["Titles and ls --summary count " ++ String.intercalate " " (counted.map String.singleton), "",
+      "Exit statuses: the program's own, when the command waits for it to end; 128+N when",
+      "signal N stops the command, or the session it attaches to or waits for; otherwise"] ++
+    Os.Answer.listed.map fun answer => "  " ++ exitLine (code answer) answer.meaning
+
 /-! ## A command line
 
 linger's command lines are POSIX utility syntax (XBD 12.2): after its command's word, a line gives
@@ -771,11 +795,11 @@ end Linger.App.Entry
 namespace Linger.App
 
 /-- **linger's command line**: where a command line goes, the command table, the command a word
-names, a command's line in help, help's lines, the version line, the request a session command
-line makes, the transition a request takes, the answer to what a command found, what the command
-line writes for what a command says, the fields a session's record holds, each answer's exit
-status, this binary's build, the worse of two findings of a command's requests, the answer an
-exit status read back gives, and what a session command line is. -/
+names, a command's line in help, help's lines, what help prints after them, the version line, the
+request a session command line makes, the transition a request takes, the answer to what a
+command found, what the command line writes for what a command says, the fields a session's record
+holds, each answer's exit status, this binary's build, the worse of two findings of a command's
+requests, the answer an exit status read back gives, and what a session command line is. -/
 structure Cli where
   /-- Where a command line goes: interactive selection or the session CLI. -/
   route : List String → Entry.Route
@@ -787,6 +811,9 @@ structure Cli where
   helpLine : Commands.Command → String
   /-- What help lists first: a line for each command. -/
   helpLines : List String
+  /-- What help prints after the commands' lines: the program's options, the status legend, the
+  marks titles and `ls --summary` count, and the exit statuses. -/
+  helpFooter : List String
   /-- The usage error a command prints when its words make no request. -/
   usageLine : Commands.Command → String
   /-- Why a command's words make no request, when its usage line alone does not say it. -/

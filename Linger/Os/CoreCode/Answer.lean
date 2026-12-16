@@ -7,10 +7,10 @@ public section
 /-! # Linger.Os.Answer — the exit statuses of linger's commands
 
 **One vocabulary.** Every command answers with an `Answer` and exits with its code (`code`), the
-session commands and the selector alike: each of linger's own answers has
-one code, the one `linger --help` lists for it (`legend`), a signal's status says which signal, as
-a shell reports it, and a program's status passes through. Help lists each of linger's answers
-once (`listed`, which the spec holds with the answer a status read back gives, `ofCode`). -/
+session commands and the selector alike: each of linger's own answers has one code, the one
+`linger --help` lists for it beside what it means (`Answer.meaning`), a signal's status says which
+signal, as a shell reports it, and a program's status passes through. Help lists each of linger's
+answers once (`listed`, which the spec holds with the answer a status read back gives, `ofCode`). -/
 
 namespace Linger.Os.Answer
 
@@ -29,26 +29,5 @@ def code : Answer → UInt32
   | .stopped signal => 128 + signal.toUInt32
   | .saved signal => 128 + signal.toUInt32
   | .program status => status
-
-/-- What an answer means, in the words `linger --help` gives it. -/
-def meaning : Answer → String
-  | .done => "done"
-  | .notDone => "refused or failed"
-  | .usage => "usage"
-  | .timedOut => "timed out"
-  | .failed => "linger failed"
-  | .cannotRun => "cannot run"
-  | .notFound => "not found"
-  | .cancelled => "cancelled"
-  | .stopped _ => "stopped by its signal"
-  | .saved _ => "saved by its daemon's signal"
-  | .program _ => "the program's own"
-
-/-- The lines `linger --help` prints for linger's own answers: one per answer, its code and then
-what it means. -/
-def legend : List String :=
-  listed.map fun answer =>
-    let shown := toString answer.code
-    shown.pushn ' ' (5 - shown.length) ++ answer.meaning
 
 end Linger.Os.Answer

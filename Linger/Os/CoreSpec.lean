@@ -85,6 +85,21 @@ def Answer.standard : Answer → UInt32
 def Answer.listed : List Answer :=
   [.done, .notDone, .usage, .timedOut, .failed, .cannotRun, .notFound, .cancelled]
 
+/-- What an answer means, in the words `linger --help` gives it after its code. -/
+@[expose]
+def Answer.meaning : Answer → String
+  | .done => "done"
+  | .notDone => "refused or failed"
+  | .usage => "usage"
+  | .timedOut => "timed out"
+  | .failed => "linger failed"
+  | .cannotRun => "cannot run"
+  | .notFound => "not found"
+  | .cancelled => "cancelled"
+  | .stopped _ => "stopped by its signal"
+  | .saved _ => "saved by its daemon's signal"
+  | .program _ => "the program's own"
+
 /-- The answer an exit status gives when that status is all linger has, as for a daemon's report
 of a program that could not start or a listing that failed: the listed answer whose standard
 status it is (`Answer.standard`), and otherwise a program's status. -/

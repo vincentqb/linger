@@ -73,10 +73,6 @@ flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost
 [ "$(code_count 'Client[.]attach([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   && [ "$(code_count 'Client[.]attach target bridge[.]fd' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   || fail "Client.attach is called outside attachReached, whose daemon reachOn first asked its protocol level, and remoteAttach, on its bridge"
-# `linger --help` lists the exit statuses from the vocabulary every command answers in
-# (`code_documented`), one line per answer of linger's own.
-flat_has "$cli_code" 'Answer[.]legend[.]map [(]" +" [+][+] ·[)][)]' \
-  || fail "linger --help no longer lists the exit statuses from Answer.legend"
 # The session inventory the listing, the prompt summary and the importer share. Every info answer
 # it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
 # (`formats_round_trip`), as a watch's later answers are read. An info answer asked with no window

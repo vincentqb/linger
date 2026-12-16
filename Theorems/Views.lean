@@ -162,7 +162,7 @@ theorem status_declared_rejects_swapped_words :
     ¬App.StatusDeclared (Display.Statuses.swappedWords Display.status) Display.listing := by
   -- a legend that tells the check mark with a failure's words
   intro h
-  obtain ⟨marks, states, legend, -, -, one, -⟩ := h.2.2.2.2.2.2.2.2.1
+  obtain ⟨marks, states, legend, -, -, one, -⟩ := (App.StatusDeclared.icon_glyphs h).2.2.2.2.2
   have mem :
     Status.legendLine ((Display.Statuses.swappedWords Display.status).icon .exitedOk)
         Status.State.exitedOk.meaning ∈
@@ -177,6 +177,12 @@ theorem status_declared_rejects_swapped_words :
     rw [legend]
     exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ mem))
   exact absurd told (by decide)
+
+theorem status_declared_rejects_legend_reordered :
+    ¬App.StatusDeclared (Display.Statuses.legendReordered Display.status) Display.listing := by
+  -- a legend that lists no answer first and an error last
+  intro h
+  exact absurd h.2.2.2.2.2.2.2.2.1 (by decide)
 
 theorem status_declared_rejects_one_mark :
     ¬App.StatusDeclared (Display.Statuses.oneMark Display.status) Display.listing := by

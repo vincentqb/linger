@@ -5079,6 +5079,23 @@ def Cli.unparsedHelp (C : Cli) : Cli :=
       | .usage _ => .help
       | top => top }
 
+/-- A wrong command line: one whose help stops after the line that says which marks titles and
+`ls --summary` count, and so leaves out the exit statuses every command shares and the status of
+each of linger's own answers, as a help written before linger listed them would. -/
+@[expose]
+def Cli.exitsDropped (C : Cli) : Cli :=
+  { C with helpFooter := C.helpFooter.take (C.helpFooter.length - (Os.Answer.listed.length + 3)) }
+
+/-- A wrong command line: one whose help says titles and `ls --summary` count `?` too, the icon of a
+session that gave no answer, after the marks they count: the line that says which marks they count,
+the one before the exit statuses' blank line, their two lines and a line for each of linger's own
+answers, names it last. -/
+@[expose]
+def Cli.glyphAdded (C : Cli) : Cli :=
+  { C with
+    helpFooter :=
+      C.helpFooter.modify (C.helpFooter.length - (Os.Answer.listed.length + 4)) (· ++ " ?") }
+
 /-- A wrong command line: one whose build is the one after this binary's. -/
 @[expose]
 def Cli.offBuild (C : Cli) : Cli := { C with build := C.build + 1 }

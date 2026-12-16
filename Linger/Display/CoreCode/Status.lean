@@ -138,16 +138,12 @@ def summary (attentions : List Attention) : String :=
   String.intercalate " "
     ((attentionCounts attentions).map fun (a, count) => (toString count).push (mark a))
 
-/-- The states in the order `linger help` lists them: a running program's, an ended one's, then
-a session with no program running. -/
-def legendOrder : List State :=
-  [.errored, .working, .paused, .idle, .exitedOk, .exitedBad, .resumable, .unknown]
-
 /-- The legend `linger help` prints: an `Attention` block, one line per mark, then a `State`
-block, one line per state, each line its glyph and what it means (`legendLine`). -/
+block, one line per state in the order `State.listed` gives them, each line its glyph and what it
+means (`legendLine`). -/
 def legend : List String :=
   "Attention" :: counted.map (fun a => legendLine (mark a) a.meaning) ++
-    "State" :: legendOrder.map fun st => legendLine (icon st) st.meaning
+    "State" :: State.listed.map fun st => legendLine (icon st) st.meaning
 
 end Linger.Display.Status
 

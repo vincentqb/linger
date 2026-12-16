@@ -4,14 +4,11 @@ import Os.WorldCode
 import Linger.Os.CoreCode.Env
 import Linger.Target.CoreCode.Remote
 import Linger.Display.CoreCode.Listing
-import Linger.Os.CoreCode.Answer
 public import Linger.Os.CoreSpec
 public import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Cli
-import Linger.App.CoreCode.Commands
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Daemon
-import Linger.Display.CoreCode.Status
 
 public section
 
@@ -38,26 +35,6 @@ open Linger.Os (Answer)
 /-- One line per command, from the command table, printed by help and bare invocation, or to
 stderr for a word that names no command. -/
 private def usage : String := String.intercalate "\n" Linger.App.cli.helpLines
-
-/-- What `linger --help` prints after the commands: the program's two options, the legend's two
-blocks, a row's attention and its state, which marks titles and `ls --summary` count, and the exit
-statuses every command shares: a program's and a signal's, then one line per answer of linger's
-own (`Answer.legend`). -/
-private def helpFooter : String :=
-  let glyphs :=
-    String.intercalate " "
-      (Linger.Display.Status.counted.map fun a => String.singleton (Linger.Display.status.mark a))
-  String.intercalate "\n"
-    (["",
-        s!"{Linger.App.Commands.helpOption} shows this; {Linger.App.Commands.versionOption} \
-          prints the version and state paths",
-        ""] ++
-      Linger.Display.status.legend.map
-        (fun line => if line == "Attention" || line == "State" then line else "  " ++ line) ++
-      [s!"Titles and ls --summary count {glyphs}", "",
-        "Exit statuses: the program's own, when the command waits for it to end; 128+N when",
-        "signal N stops the command, or the session it attaches to or waits for; otherwise"] ++
-      Answer.legend.map ("  " ++ ·))
 
 /-- The remotes file's hosts, each with its transport (`Remote.config`): none when
 `Env.remotesFile` names no file, as for an unset or empty HOME, or the file does not exist. A line
@@ -239,7 +216,7 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
       render request reply.shown
       return Linger.App.cli.answer reply.found
     | .help, some (stream, answer) =>
-      tellOn stream (usage ++ "\n" ++ helpFooter)
+      tellOn stream (usage ++ "\n" ++ String.intercalate "\n" Linger.App.cli.helpFooter)
       return answer
     | .version, some (stream, answer) =>
       tellOn stream (← versionText)

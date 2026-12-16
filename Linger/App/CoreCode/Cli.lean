@@ -4,6 +4,7 @@ public import Linger.App.CoreSpec.Commands
 import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Commands
 import Linger.App.CoreCode.Entry
+import Linger.Display.CoreCode.Status
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Build
 import Linger.Target.CoreCode.Remote
@@ -13,7 +14,8 @@ public section
 /-! # Linger.App.cli — the command line, one bundle
 
 What the command line is, as the headlines state it: where a command line goes (`Entry.route`),
-the command table, its help and its usage errors (`Commands`), the requests a session command line
+the command table, its help and its usage errors (`Commands`), what help prints after the commands'
+lines, of linger's statuses (`Linger.Display.status`), the requests a session command line
 makes, the transitions they take, what a command answers and what it says, and why a command's
 words make no request, of the targets linger reads (`Api`), the fields a session's record holds
 (`Fields.table`), each answer's exit status (`Linger.Os.Answer.code`), this binary's build
@@ -25,15 +27,18 @@ answer of a status read back (`Linger.Os.Answer.ofCode`), and what a session com
 namespace Linger.App
 
 /-- linger's command line, the bundle `cli_one_meaning`, `one_request`, `serve_is_jsonrpc`,
-`subscriptions_exact`, `fields_from_owners`, `signals_standard` and `cli_orthogonal` state: each field is the
-function of its name, which the pure code calls by that name and the `WorldCode` modules through
-the bundle. -/
+`subscriptions_exact`, `fields_from_owners`, `signals_standard`, `cli_orthogonal` and `help_exact`
+state: each field is the function of its name, which the pure code calls by that name and the
+`WorldCode` modules through the bundle. -/
 def cli : Cli where
   route := Entry.route
   table := Commands.table
   lookup := Commands.lookup
   helpLine := Commands.helpLine
   helpLines := Commands.helpLines
+  helpFooter :=
+    Commands.helpFooter Linger.Display.status.legend
+      (Linger.Display.Status.counted.map Linger.Display.status.mark) Linger.Os.Answer.code
   usageLine := Commands.usageLine
   complaint := Api.complaint Linger.Target.Remote.targetArgs
   versionLine := Commands.versionLine
