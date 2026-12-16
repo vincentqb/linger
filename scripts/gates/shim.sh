@@ -70,7 +70,13 @@
 # that clears, kind by kind, the flags its handlers set, so that the pipe holds at most one byte of
 # each kind however many signals came and a stop signal is heard among any number of a child's
 # ends (`stop_heard`, `Os.Signal.Piped`): a handler's flags are C's, which Lean core cannot touch.
-SHIM_CAP=40
+# 41: a program started with pipes on its standard input, output and error whose ends linger
+# keeps are raw descriptors (`Os.Shell.trySpawnPiped`), so that linger reads a host's answers as
+# they come, a read at most 64 KiB that waits only while nothing has come (`Os.Shell.read`), and
+# a transport starts with every signal at its default action; Lean core's spawn gives handles
+# whose reads wait for as many bytes as they ask for, or for a whole line of any length, and its
+# program inherits the SIGPIPE ignore of Lean's runtime.
+SHIM_CAP=41
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

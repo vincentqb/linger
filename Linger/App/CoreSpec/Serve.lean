@@ -1077,6 +1077,13 @@ its bytes are dropped as they come. -/
 @[expose]
 def lineCap : Nat := 1048576
 
+/-- The longest line linger reads of a host's `serve`, in bytes, its newline aside, as `lineCap` is
+of `serve`'s own input: a longer one is no message, and its bytes are dropped as they come. A
+host's answers carry what its sessions show, a screen or a listing, which no line of `serve`'s
+input does, so the cap of a host's lines is 64 times that of `serve`'s own. -/
+@[expose]
+def hostLineCap : Nat := 67108864
+
 /-- A line `serve` read: its bytes, or a line longer than `lineCap`. -/
 inductive Received where
   /-- The bytes of a line, its newline aside. -/

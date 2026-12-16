@@ -179,10 +179,11 @@ chooser_frames="$(printf '%s\n' "$picker_code" \
 # reaches those groups through its listing helper, and a signal that came before they stop, even
 # while the groups are retired, ends the listing with that signal's answer. Each host's listing
 # runs its `serve` through its transport (`Remote.argv`), which takes the lines `Serve.remote`'s
-# lines writes for `sessions/list` and whose answer `Serve.remote`'s heard reads (`one_request`); a
-# host that refused `serve` lists as one that does not answer. The
-# deadline ends the wait, not the answers: once it passes, a command that ended by itself answers
-# once its group is retired (`Command.finish`), as a polled one does.
+# lines writes for `sessions/list` and whose answer `Serve.remote`'s heard reads (`one_request`), of
+# what linger keeps of the lines its `serve` writes, read as they come, each up to `hostLineCap`
+# (`Remote.kept`); a host that refused `serve` lists as one that does not answer. The deadline ends
+# the wait, not the answers: once it passes, a command that ended by itself answers once its group
+# is retired (`Command.Feeding.finish`), as a polled one does.
 # Linger.Target.Suites.Remote checks output order, the job limit, shared deadlines, answers that
 # came before the deadline, descendant cleanup and the signal's ending, and the perf suite the
 # overlap, slot reuse and cancellation's speed.
@@ -190,11 +191,11 @@ for tie in \
   'for signal in [[]Std[.]Async[.]Signal[.]sigterm, [.]sigint, [.]sighup[]] do let waiter ← Std[.]Async[.]Signal[.]Waiter[.]mk signal true try let task ← waiter[.]wait signals[.]modify [(]·[.]push [(]waiter, task[)][)] catch e => waiter[.]stop throw e let deadline := [(]← monotonicMs[)] [+] remoteQueryTimeoutMs' \
   'while next < hosts[.]size [|][|] ![(]← jobs[.]get[)][.]isEmpty do if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal if [(]← monotonicMs[)] ≥ deadline then break' \
   'while next < hosts[.]size && [(]← jobs[.]get[)][.]size < remoteQueryLimit && [(]← monotonicMs[)] < deadline do' \
-  'if let cmd :: args := Linger[.]Target[.]Remote[.]argv hosts[[]index[]]![.]2 then pending[.]set [(]some [(]← Command[.]startFeeding cmd args[.]toArray [(]Linger[.]App[.]Serve[.]remote[.]lines client "sessions/list" [(]Serve[.]Listed[.]json [{] names[?] := none [}][)][)][.]toUTF8[)][)]' \
-  'let messages := read[.]filterMap [(]·[.]toOption[)] match Linger[.]App[.]Serve[.]remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => shows[.]records[?][.]map [.]records [|] [.]refused => some [.]refused' \
-  'if let some output[[:space:]]*← Command[.]poll pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)]' \
-  'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]finish pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)] catch _ => pure [(][)] pure outputs' \
-  'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
+  'if let cmd :: args := Linger[.]Target[.]Remote[.]argv hosts[[]index[]]![.]2 then pending[.]set [(]some [(]← Command[.]startFeeding cmd args[.]toArray [(]Linger[.]App[.]Serve[.]remote[.]lines client "sessions/list" [(]Serve[.]Listed[.]json [{] names[?] := none [}][)][)][.]toUTF8 Remote[.]kept[)][)]' \
+  'let messages := output[.]stdout match Linger[.]App[.]Serve[.]remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => shows[.]records[?][.]map [.]records [|] [.]refused => some [.]refused' \
+  'if let some output[[:space:]]*← Command[.]Feeding[.]poll pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)]' \
+  'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]Feeding[.]finish pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)] catch _ => pure [(][)] pure outputs' \
+  'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]Feeding[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
   'let task ← IO[.]asTask [(]localRows [(]reach := reachWord[)][)] Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
   flat_has "$cli_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"

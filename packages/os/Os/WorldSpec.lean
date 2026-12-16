@@ -56,6 +56,10 @@ private opaque spawnPty (cols rows : UInt32) (cwd : @& String) (prog : @& String
     (args : @& Array String) (exact : Bool) (exactEnv : @& Array ByteArray)
     (dispositions mask descriptors : Bool) : IO (Except (UInt8 × String) UInt64)
 
+@[extern "linger_spawn_piped"]
+private opaque spawnPiped (prog : @& String) (args : @& Array String) (isolated : Bool) :
+    IO (Except (UInt8 × String) (UInt64 × UInt64))
+
 @[extern "linger_winsize_get"]
 private opaque winsizeGet (fd : UInt32) : IO UInt64
 

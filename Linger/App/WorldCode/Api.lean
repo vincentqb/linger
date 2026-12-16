@@ -20,7 +20,6 @@ import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Serve
 public import Linger.App.WorldCode.Remote
-import Os.WorldCode.Command
 import Linger.Session.WorldCode.Resume
 import Linger.Session.WorldCode.Record
 import Linger.Session.CoreCode.Checkpoint
@@ -842,13 +841,11 @@ private inductive Listed where
   /-- It answered `initialize` with a welcome this linger does not read, as another build does. -/
   | unwelcomed
 
-/-- What a host's command wrote, read as `ls -r` reads it: the records its `sessions/list` returned,
-its refusal of `serve`, a welcome this linger does not read, or nothing linger reads. -/
-private def listedOf (output : IO.Process.Output) : Option Listed :=
-  let read :=
-    ((output.stdout.splitOn "\n").filter (!·.isEmpty)).map fun line =>
-      ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8
-  let messages := read.filterMap (·.toOption)
+/-- What a host's command wrote, read as `ls -r` reads it, of the messages linger kept of what its
+`serve` wrote (`Remote.kept`): the records its `sessions/list` returned, its refusal of `serve`, a
+welcome this linger does not read, or nothing linger reads. -/
+private def listedOf (output : Command.Fed (List ExactJSON.Value)) : Option Listed :=
+  let messages := output.stdout
   match Linger.App.Serve.remote.heard messages output.exitCode with
   | .answered .done shows => shows.records?.map .records
   | .refused => some .refused
@@ -858,19 +855,20 @@ private def listedOf (output : IO.Process.Output) : Option Listed :=
 linger keeps whatever the transport: a transport's own keepalives alone cannot bound a remote
 command that never exits. Each host's command runs its `serve` (`Remote.argv`), which takes the
 lines `Serve.Remote.lines` holds for `sessions/list` and ends with them: what it wrote is read as
-`Serve.Remote.heard` reads it, the records its `sessions/list` returned, or a refusal of `serve`.
-The deadline ends the wait, not the answers: once it passes, each remaining group is retired, and
-a command that had ended by itself before then answers as a polled one does (`Command.finish`), so
-that how late linger looks changes when it lists, never what. Each host's answer, in host order, is
-the records, the refusal, or `none`; stop and join every remaining group. Signal waiters let a
-cancelled chooser's listing retire the transports' isolated groups: a watched signal that comes
-before the waiters stop, even while the groups are retired, ends the listing, which answers with
-the first that came (`Watched.came`). -/
+it comes, a line at a time up to `hostLineCap`, keeping only what linger reads of it
+(`Remote.kept`), and read as `Serve.Remote.heard` reads it, the records its `sessions/list`
+returned, or a refusal of `serve`. The deadline ends the wait, not the answers: once it passes,
+each remaining group is retired, and a command that had ended by itself before then answers as a
+polled one does (`Command.Feeding.finish`), so that how late linger looks changes when it lists,
+never what. Each host's answer, in host order, is the records, the refusal, or `none`; stop and
+join every remaining group. Signal waiters let a cancelled chooser's listing retire the transports'
+isolated groups: a watched signal that comes before the waiters stop, even while the groups are
+retired, ends the listing, which answers with the first that came (`Watched.came`). -/
 private def listRemotes (client : String)
     (hosts : Array (String × Linger.Target.Remote.Transport)) :
     IO (Except UInt8 (Array (Option Listed))) := do
   let signals ← IO.mkRef (#[] : Array (Std.Async.Signal.Waiter × Std.Async.AsyncTask Int))
-  let jobs ← IO.mkRef (#[] : Array (Nat × IO.Ref (Option Command.Job)))
+  let jobs ← IO.mkRef (#[] : Array (Nat × IO.Ref (Option (Command.Feeding (List ExactJSON.Value)))))
   let listed ←
     try
       for signal in [Std.Async.Signal.sigterm, .sigint, .sighup] do
@@ -902,13 +900,14 @@ private def listRemotes (client : String)
                     (←
                       Command.startFeeding cmd args.toArray
                           (Linger.App.Serve.remote.lines client "sessions/list"
-                              (Serve.Listed.json { names? := none })).toUTF8))
+                              (Serve.Listed.json { names? := none })).toUTF8
+                          Remote.kept))
           catch _ =>
             pure ()
         let mut running := #[]
         for (index, pending) in ← jobs.get do
           try
-            if let some output← Command.poll pending then
+            if let some output← Command.Feeding.poll pending then
               if let some answer := listedOf output then
                 outputs := outputs.set! index (some answer)
           catch _ =>
@@ -923,7 +922,7 @@ private def listRemotes (client : String)
       -- once its group is retired, whether or not linger polled it in time
       for (index, pending) in ← jobs.get do
         try
-          if let some output← Command.finish pending then
+          if let some output← Command.Feeding.finish pending then
             if let some answer := listedOf output then
               outputs := outputs.set! index (some answer)
         catch _ =>
@@ -932,7 +931,7 @@ private def listRemotes (client : String)
     finally
       for (_, pending) in ← jobs.get do
         try
-          Command.stop pending
+          Command.Feeding.stop pending
         catch _ =>
           pure ()
       for (waiter, _) in ← signals.get do

@@ -117,10 +117,40 @@ static void release_stdio(unsigned held) {
     errno = e;
 }
 
+/* A pipe both of whose ends close on exec, so that no program another thread starts inherits
+ * either: at once by pipe2 where the system has it, as Linux does. macOS has none, and there the
+ * flag is set on each end after pipe(), with the calls spawn_pipe made there before this helper
+ * (pipe, fcntl F_SETFD FD_CLOEXEC, close): a fork and exec by another thread between them, as
+ * Lean's IO.Process.spawn makes and which closes no descriptor, inherits both ends, as a socket
+ * made there in the same window is (unix_socket_cloexec), and a program that inherits the write
+ * end of a pipe linger reads holds off its end of file until it exits. On failure both ends are
+ * closed and -1, and errno says why. */
+static int cloexec_pipe(int fds[2]) {
+#ifdef __linux__
+    if (pipe2(fds, O_CLOEXEC) == 0) return 0;
+    fds[0] = fds[1] = -1;
+    return -1;
+#else
+    if (pipe(fds) < 0) {
+        fds[0] = fds[1] = -1;
+        return -1;
+    }
+    if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(fds[1], F_SETFD, FD_CLOEXEC) < 0) {
+        int e = errno;
+        close(fds[0]); close(fds[1]);
+        fds[0] = fds[1] = -1;
+        errno = e;
+        return -1;
+    }
+    return 0;
+#endif
+}
+
 /* Reserve missing stdio slots until fork returns in the parent. Besides keeping
  * the report writer clear of dup2, this keeps libuv's pthread_atfork handler from
  * allocating its internal pipes below 3: its next fork aborts on such a pipe.
- * Returns the reserved-fd mask; the child replaces these with its own stdio. */
+ * Returns the reserved-fd mask; the child replaces these with its own stdio. The
+ * report pipe closes on exec at both ends (cloexec_pipe). */
 static int spawn_pipe(int fds[2]) {
     unsigned held = 0;
     for (int fd = 0; fd <= STDERR_FILENO; fd++) {
@@ -131,13 +161,7 @@ static int spawn_pipe(int fds[2]) {
         if (spare != fd) { close(spare); errno = EBUSY; goto fail; }
         held |= 1u << fd;
     }
-    if (pipe(fds) < 0) goto fail;
-    if (fcntl(fds[1], F_SETFD, FD_CLOEXEC) < 0) {
-        int e = errno;
-        close(fds[0]); close(fds[1]);
-        errno = e;
-        goto fail;
-    }
+    if (cloexec_pipe(fds) < 0) goto fail;
     return (int)held;
 fail:
     release_stdio(held);
@@ -723,6 +747,118 @@ LEAN_EXPORT lean_obj_res linger_spawn_pty(uint32_t cols, uint32_t rows,
         return io_err_code(buf, rec.code);
     }
     return spawn_started(((uint64_t)(uint32_t)pid << 32) | (uint32_t)master);
+}
+
+/* Close each end of `fds` that is open, as cloexec_pipe leaves -1 for an end it did not make. */
+static void close_ends(const int fds[2]) {
+    if (fds[0] >= 0) close(fds[0]);
+    if (fds[1] >= 0) close(fds[1]);
+}
+
+/* A started program with pipes (Except.ok): (pid<<32 | input, output<<32 | errors). */
+static lean_obj_res piped_started(pid_t pid, int input, int output, int errors) {
+    lean_object *pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0,
+                  lean_box_uint64(((uint64_t)(uint32_t)pid << 32) | (uint32_t)input));
+    lean_ctor_set(pair, 1,
+                  lean_box_uint64(((uint64_t)(uint32_t)output << 32) | (uint32_t)errors));
+    lean_object *started = lean_alloc_ctor(1, 1, 0);
+    lean_ctor_set(started, 0, pair);
+    return lean_io_result_mk_ok(started);
+}
+
+/* linger_spawn_piped : @& String -> @& Array String -> Bool
+ *                   -> IO (Except (UInt8 × String) (UInt64 × UInt64))
+ * fork+execve a child with PATH lookup, its standard input, output and error
+ * each a pipe, with this process's environment and directory. Returns
+ * (pid<<32 | input, output<<32 | errors): this process's ends, the write end of
+ * the child's input and the read ends of its output and error, each
+ * close-on-exec, so no other program this process starts inherits one, and
+ * blocking. With `isolated` the child leads a new session and process group;
+ * otherwise it shares this process's, and its terminal. As spawn_reset says,
+ * the child starts with every signal at its default action, none blocked and no
+ * descriptor open but 0, 1 and 2.
+ *
+ * A program that cannot start is answered Except.error (why, the OS's words) as
+ * linger_spawn_pty answers it: why 2 no such program, 3 found but not runnable,
+ * 4 found but given more words and environment than an exec takes (E2BIG). The
+ * other setup failures throw. Between fork and exec the child makes only
+ * async-signal-safe calls, everything it needs built before the fork. */
+LEAN_EXPORT lean_obj_res linger_spawn_piped(b_lean_obj_arg prog, b_lean_obj_arg args,
+                                         uint8_t isolated) {
+    /* argv/env must be materialized before fork: no allocation after. */
+    size_t nargs = lean_array_size(args);
+    char **argv = exec_argv(prog, args);
+    if (!argv) return io_err("calloc");
+    char **shargv = shell_argv(argv, nargs);
+    if (!shargv) {
+        int e = errno;
+        free(argv);
+        return io_err_code("calloc", e);
+    }
+    extern char **environ;
+    char **envp = environ;
+    const char *path = env_value(envp, "PATH=");
+
+    int errPipe[2];
+    int held = spawn_pipe(errPipe);
+    if (held < 0) {
+        int e = errno;
+        free(argv); free(shargv);
+        return io_err_code("spawn_pipe", e);
+    }
+    /* The child's input, output and error: its end of each becomes 0, 1 or 2, and
+     * this process keeps the other. Both ends are above 2, the slots spawn_pipe
+     * holds until the fork. */
+    int in[2] = { -1, -1 }, out[2] = { -1, -1 }, err[2] = { -1, -1 };
+    if (cloexec_pipe(in) < 0 || cloexec_pipe(out) < 0 || cloexec_pipe(err) < 0) {
+        int e = errno;
+        close_ends(in); close_ends(out); close_ends(err);
+        close(errPipe[0]); close(errPipe[1]);
+        release_stdio((unsigned)held);
+        free(argv); free(shargv);
+        return io_err_code("pipe", e);
+    }
+    int limit = fd_limit();
+
+    pid_t pid = fork();
+    if (pid != 0) release_stdio((unsigned)held);
+    if (pid < 0) {
+        int e = errno;
+        close(errPipe[0]); close(errPipe[1]);
+        close_ends(in); close_ends(out); close_ends(err);
+        free(argv); free(shargv);
+        return io_err_code("fork", e);
+    }
+    if (pid == 0) {
+        /* child: no handler of this process's runs here once the dispositions are
+         * reset, and dup2 leaves 0, 1 and 2 open across the exec */
+        spawn_reset(1, 1, 0, errPipe[1], limit);
+        if (isolated && setsid() < 0) spawn_fail(errPipe[1], "setsid", errno);
+        if (dup2(in[0], 0) < 0 || dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0)
+            spawn_fail(errPipe[1], "dup2", errno);
+        spawn_reset(0, 0, 1, errPipe[1], limit);
+        exec_search(argv, shargv, envp, path);
+        spawn_fail(errPipe[1], "execve", errno);
+    }
+    close(errPipe[1]);
+    close(in[0]); close(out[1]); close(err[1]);
+    struct spawn_err rec;
+    int failed = spawn_report(errPipe[0], &rec);
+    close(errPipe[0]);
+    free(argv);
+    free(shargv);
+    if (failed) {
+        int status;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        close(in[1]); close(out[0]); close(err[0]);
+        if (strcmp(rec.stage, "execve") == 0)
+            return spawn_refused(rec.code == ENOENT ? 2 : rec.code == E2BIG ? 4 : 3, rec.code);
+        char buf[128];
+        snprintf(buf, sizeof buf, "spawn_piped: %s", rec.stage);
+        return io_err_code(buf, rec.code);
+    }
+    return piped_started(pid, in[1], out[0], err[0]);
 }
 
 /* linger_winsize_get : UInt32 -> IO UInt64   (cols<<32 | rows) */

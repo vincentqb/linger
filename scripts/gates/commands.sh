@@ -191,16 +191,23 @@ done
 # whatever its session's daemon dropped (`Serve.Remote.taken`, `Serve.Remote.keysUncounted`), and
 # ends at a line that is neither a response nor a notification (`response?`, `notification?`); the
 # bundle writes keys with the params its keys gives of them, the spec's (`Serve.Remote.keys`), and
-# each line with the spec's writers (`one_request`); and a command keeps what its host wrote
-# (`Asked.wrote`).
+# each line with the spec's writers (`one_request`); and a command reads its host's lines as they
+# come, each up to `hostLineCap`, and keeps of them what it reads, the first response to the
+# handshake and the first to its call (`Serve.Remote.firsts`, `Remote.heard_firsts`), among them the
+# host's welcome (`Asked.wrote`).
 remote_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Remote.lean)"
 for tie in \
-  'match Linger[.]Target[.]Remote[.]argv transport with [|] cmd :: args => return some [(]← Command[.]talk cmd args[.]toArray [(]isolated := !terminal[)][)]' \
+  'match Linger[.]Target[.]Remote[.]argv transport with [|] cmd :: args => match ← Command[.]talk cmd args[.]toArray [(]isolated := !terminal[)] with [|] [.]ok command => return [.]ok [{] command, lines := ← IO[.]mkRef [(][{][}], [[][]][)] [}] [|] [.]error failure => return [.]error [(]unstarted cmd failure[)] [|] [[][]] => return [.]error [[][]]' \
+  'private def unstarted [(]cmd : String[)] [(]failure : SpawnFailure[)] : List String := errorLines s!"could not execute '\''[{]cmd[}]'\'': [{]failure[.]why[}]"' \
   'discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]lines client method params[)] finish talk [[][]]' \
   'discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]handshake client[)] let some hello ← answerTo talk 1 [|] finish talk [[][]]' \
   'sent := true discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]request 2 "session/send" [(]Sending[.]json [{] data := Base64[.]encode bytes[.]toList, name [}][)][)] let some answered ← answerTo talk 2 [|] return ← finish talk [[]hello[]]' \
   'discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]handshake client[)] let some hello ← answerTo talk 1 [|] return [.]error [(]← finish talk [[][]][)]' \
-  'return [{] heard := Linger[.]App[.]Serve[.]remote[.]heard [(]before [+][+] rest[)] status, errors := errorLines [(]← talk[.]errors[)], unwelcomed := Serve[.]Remote[.]unwelcomed [(]before [+][+] rest[)], wrote := before [+][+] rest [}]' \
+  'talk[.]hangUp let kept ← readAll talk [(]Serve[.]Remote[.]firsts before[)] let status ← talk[.]finish return [{] heard := Linger[.]App[.]Serve[.]remote[.]heard kept status, errors := errorLines [(]← talk[.]errors[)], unwelcomed := Serve[.]Remote[.]unwelcomed kept, wrote := kept [}]' \
+  'let [(]reader, ready[)] ← t[.]lines[.]modifyGet fun held => [(]held, [(][{][}], [[][]][)][)] match ready with [|] line :: rest => t[.]lines[.]set [(]reader, rest[)] return some line [|] [[][]] => let some chunk ← t[.]command[.]read [|] return none let [(]reader, ended[)] := Serve[.]Reader[.]feed hostLineCap reader chunk t[.]lines[.]set [(]reader, ended[.]toList[)]' \
+  'private def readLine [(]line : Serve[.]Reader[.]Line[)] : Option ExactJSON[.]Value := [(]line[.]read hostLineCap [(]ExactJSON[.]Value[.]read Linger[.]Display[.]Listing[.]depth[)][)][.]toOption' \
+  'let mut kept := kept repeat match ← talk[.]line with [|] none => break [|] some line => if let some message := readLine line then kept := Serve[.]Remote[.]keep kept message return kept' \
+  'def kept [(]command : Command[.]Talk[)] : IO [(]List ExactJSON[.]Value[)] := do readAll [{] command, lines := ← IO[.]mkRef [(][{][}], [[][]][)] [}] [[][]]' \
   'let frames ← down message if !frames[.]isEmpty && !ended then tell lock ours frames' \
   'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray[)]' \
   'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] match asks, message with [|] some asks, [.]input _ [|] some asks, [.]resize [.][.] =>' \

@@ -1146,6 +1146,70 @@ def clean (text : String) : String := Linger.Display.Listing.clean text
 def records (rows : List (List (String × String))) : List Record :=
   Linger.Display.Listing.records rows
 
+/-! ## Lines up to a cap
+
+linger reads what a host's `serve` writes as `serve` reads its own input, `Received.lines`: a line
+at a time, each up to its newline, a line of at most a cap of bytes as its bytes and a longer one as
+no message, whose bytes it drops as they come (`Reader`, `Reader.feed`), so that what it holds of a
+line is at most the cap, whatever a host writes; the cap of a host's lines is `hostLineCap`. -/
+
+/-- A line a reader of lines up to a cap read: its bytes, its newline aside, or a line longer than
+the cap. -/
+inductive Reader.Line where
+  /-- The bytes of a line of at most the cap, its newline aside. -/
+  | text (bytes : ByteArray)
+  /-- A line longer than the cap. -/
+  | overlong
+
+/-- The line a reader of lines up to a cap is reading: its bytes so far, at most the cap, and
+whether it has passed the cap, after which it holds none of them and drops the rest as they come. -/
+structure Reader where
+  /-- The line's bytes so far, at most the cap. -/
+  held : ByteArray := .empty
+  /-- Whether the line has passed the cap. -/
+  over : Bool := false
+
+/-- The line being read after the bytes of `bytes` from `start` to `stop`, of which none is a
+newline: a line that passes `cap` holds none of its bytes. The match takes the reader apart before
+it appends, so that the bytes it holds have no other owner and the append extends them in place. -/
+def Reader.add (cap : Nat) (r : Reader) (bytes : ByteArray) (start stop : Nat) : Reader :=
+  match r with
+  | { held, over } =>
+    if over then { held, over }
+    else
+      if held.size + (stop - start) ≤ cap then
+        { held := bytes.copySlice start held held.size (stop - start) false }
+      else { over := true }
+
+/-- The line a reader has read, once a newline ends it. -/
+def Reader.ended (r : Reader) : Reader.Line := if r.over then .overlong else .text r.held
+
+/-- The line being read after the bytes of `bytes` from `i`, `r` having read those before `start`
+of the line it is reading, and the lines they end after `lines`, in order. -/
+def Reader.feedAt (cap : Nat) (bytes : ByteArray) (r : Reader) (start i : Nat)
+    (lines : Array Reader.Line) : Reader × Array Reader.Line :=
+  if h : i < bytes.size then
+    if bytes[i] = 10 then
+      Reader.feedAt cap bytes {} (i + 1) (i + 1) (lines.push (r.add cap bytes start i).ended)
+    else Reader.feedAt cap bytes r start (i + 1) lines
+  else (r.add cap bytes start bytes.size, lines)
+termination_by bytes.size - i
+
+/-- **What a reader of lines up to `cap` reads of a chunk**: the line it is reading after it, and
+the lines the chunk ends, in order, each up to its newline, a line of at most `cap` bytes as its
+bytes and a longer one as overlong. -/
+def Reader.feed (cap : Nat) (r : Reader) (bytes : ByteArray) : Reader × Array Reader.Line :=
+  Reader.feedAt cap bytes r 0 0 #[]
+
+/-- What a line a reader of lines up to `cap` read reads as, with `readLine` reading a line's JSON
+text: a line longer than `cap` reads as no JSON, ending where it passed `cap`, as `Received.read`
+reads one of `serve`'s own lines. -/
+def Reader.Line.read (cap : Nat)
+    (readLine : ByteArray → Except ExactJSON.ReadError ExactJSON.Value) :
+    Reader.Line → Except ExactJSON.ReadError ExactJSON.Value
+  | .text bytes => readLine bytes
+  | .overlong => .error { offset := cap, message := s!"the line is longer than {cap} bytes" }
+
 /-! ## Remote hosts through `serve`
 
 A command on a remote session calls its host's `serve` with the method and params of its request
@@ -1313,6 +1377,28 @@ def Remote.heard (messages : List ExactJSON.Value) (status : UInt32) : Remote.He
     | some (answer, shows) => .answered answer shows
     | none => .silent
   else if Remote.usage messages status then .refused else .silent
+
+/-- Whether `message` is a response to the request whose id is the integer `n`, as
+`Remote.answerOf` finds one (`response?`). -/
+def Remote.answers (n : Int) (message : ExactJSON.Value) : Bool :=
+  (response? message).any fun read => read.1 == .integer n
+
+/-- What linger keeps of a host's messages, `kept` of those before, after one more: `message` too
+when it is the first response to request 1, the handshake's, or to request 2, the call's. -/
+def Remote.keep (kept : List ExactJSON.Value) (message : ExactJSON.Value) : List ExactJSON.Value :=
+  if
+      (Remote.answers 1 message && !kept.any (Remote.answers 1)) ||
+        (Remote.answers 2 message && !kept.any (Remote.answers 2)) then
+    kept ++ [message]
+  else kept
+
+/-- **What linger keeps of what a host's `serve` wrote**: the first response to request 1 and the
+first to request 2, in the order the host wrote them, and nothing else, so at most two messages
+(`Remote.firsts_length`), however many a host writes: all that `Remote.answerOf` reads of either
+request (`Remote.answerOf_firsts`), and so all that linger reads of what a host wrote, a welcome
+and the answer of its call. -/
+def Remote.firsts (messages : List ExactJSON.Value) : List ExactJSON.Value :=
+  messages.foldl Remote.keep []
 
 /-- A host's row of a record its `sessions/list` returned: `name@host`, its command as clean text,
 its state, and the status and attention its record gives (`Listing.rowStatus`). -/

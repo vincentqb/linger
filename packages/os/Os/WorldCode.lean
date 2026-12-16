@@ -125,7 +125,8 @@ def writeAll (fd : UInt32) (bytes : ByteArray) : IO Unit := do
     | .gone =>
       throw (IO.userError s!"write_all: peer gone (fd {fd})")
 
-/-- Why a program could not start in a new terminal, with the operating system's words. -/
+/-- Why a program could not start, in a new terminal (`Os.Shell.trySpawnPty`) or on pipes
+(`Os.Shell.trySpawnPiped`), with the operating system's words. -/
 inductive SpawnFailure where
   /-- Its directory could not be entered. -/
   | directory (why : String)
@@ -137,6 +138,10 @@ inductive SpawnFailure where
   operating system reports as `E2BIG` (`Os.Exec.Within`). -/
   | tooBig (why : String)
   deriving Repr, DecidableEq
+
+/-- The operating system's words for why the program could not start. -/
+def SpawnFailure.why : SpawnFailure → String
+  | .directory why | .notFound why | .notRunnable why | .tooBig why => why
 
 /-- What failed, in the operating system's words: entering the directory, or running the
 program. -/
@@ -208,6 +213,49 @@ def spawnPty (cols rows : UInt32) (cwd prog : String) (args : Array String)
     return started
   | .error failure =>
     throw (IO.userError (failureWords failure))
+
+/-- A program `trySpawnPiped` started: its pid and this process's ends of the pipes that are its
+standard input, output and error, each close-on-exec, so that no other program this process
+starts inherits one, and blocking. -/
+structure Piped where
+  /-- The program's process id, which leads a session and process group of its own when it was
+  started isolated. -/
+  pid : UInt32
+  /-- The write end of the program's standard input. -/
+  input : UInt32
+  /-- The read end of its standard output. -/
+  output : UInt32
+  /-- The read end of its standard error. -/
+  errors : UInt32
+  deriving Repr, DecidableEq
+
+/-- fork + execve, the program's standard input, output and error each a pipe whose other end this
+process keeps (`Piped`). A bare program is searched in PATH and a slash-qualified one runs
+directly, and executable text without a shebang runs through `/bin/sh`, as for `trySpawnPty`. The
+program runs with this process's environment and directory, unchanged, and starts with every
+signal at its default action, none blocked and no descriptor open but 0, 1 and 2, whatever this
+process holds: Lean's runtime ignores SIGPIPE, which a program it starts with `IO.Process.spawn`
+inherits. With `isolated` it leads a new session and process group, with no terminal; otherwise
+it shares this process's group and terminal, as a program a shell runs in the foreground does.
+
+A program that cannot start is a `SpawnFailure`, `notFound`, `notRunnable` or `tooBig` as for
+`trySpawnPty`, which the C side reports over a close-on-exec pipe after reaping the child, so no
+pid is returned for a program that never ran; the other setup failures throw. Between fork and
+exec the child makes only async-signal-safe calls. -/
+def trySpawnPiped (prog : String) (args : Array String) (isolated : Bool) :
+    IO (Except SpawnFailure Piped) := do
+  checkCommand "spawnPiped" prog args
+  match ← Boundary.spawnPiped prog args isolated with
+  | .ok (first, second) =>
+    return .ok
+        { pid := (first >>> 32).toUInt32, input := first.toUInt32,
+          output := (second >>> 32).toUInt32, errors := second.toUInt32 }
+  | .error (2, why) =>
+    return .error (.notFound why)
+  | .error (4, why) =>
+    return .error (.tooBig why)
+  | .error (_, why) =>
+    return .error (.notRunnable why)
 
 /-- (cols, rows) of the tty behind `fd`. Throws when TIOCGWINSZ fails, for example on a
 descriptor that is not a terminal. -/
@@ -1057,7 +1105,9 @@ def nap (deadline step : Nat) : IO Bool := do
     return true
 
 /-- Sleep `ms` between the looks of a wait with no deadline. Only the waits named at its uses
-take it (`scripts/gates.sh`), each on something that ends without waiting itself. -/
+take it (`scripts/gates.sh`), each on something that ends without waiting on its waiter: a daemon
+that took a request's ticket, a process that stopped itself until it is continued, and a talk's
+program, whose input closed or which was killed. -/
 def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
 
 /-- How much of each of a tool's outputs linger keeps: 64 KiB. -/

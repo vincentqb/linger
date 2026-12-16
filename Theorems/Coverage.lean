@@ -39,6 +39,7 @@ import all Linger.Os.Proofs.Answer
 import all Linger.Os.Proofs.Env
 import all Os.Proofs.Wait
 import Os.CoreCode.Lack -- shake: keep (no proof reads it, and each pure module is in this closure)
+import Os.CoreCode.Tail -- shake: keep (no proof reads it, and each pure module is in this closure)
 import all Theorems.Solution
 public meta import Lean.Elab.Command
 import Lean.Parser.Command

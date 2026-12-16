@@ -1712,6 +1712,295 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
     expect (rc == 2 && (← readArgs h.sshLog).isEmpty)
         s!"invalid arguments have no remote effects: {repr args}"
 
+/-- The resident size by which linger may grow, in KiB, while a host writes what linger reads and
+does not keep: `factor` times `hostLineCap`, the most linger holds of a line a host writes. -/
+private def capKiB (factor : Nat) : Nat := factor * Linger.App.Serve.hostLineCap / 1024
+
+/-- Shell lines that write the file at `path` `times` times over, as one `cat` does, which a loaded
+host runs as fast as an unloaded one, where a `cat` for each would take seconds to start. -/
+private def catTimes (path : String) (times : Nat) : String :=
+  s!"  cat {" ".intercalate (List.replicate times (shellQuote path))}\n"
+
+/-- A transport to the host `bound`, whose `serve` writes the file `opening`, then what the shell
+lines `junk` write, then the file `closing`, and then reads its input to its end. It records in
+`log` the resident size of its parent, linger, in KiB, as `ps` reports it on Linux and macOS
+alike, before `opening` and once `junk` has written, when linger has read all of it but what the
+pipe still holds, and while linger still reads what the host writes. -/
+private def boundTransport (opening junk closing log : String) : String :=
+  transportFor "bound"
+    ("  before=$(ps -o rss= -p \"$PPID\")\n" ++ s!"  cat {shellQuote opening}\n" ++ junk ++
+      "  after=$(ps -o rss= -p \"$PPID\")\n" ++
+      s!"  printf '%s %s\\n' $before $after > {shellQuote log}\n" ++
+      s!"  cat {shellQuote closing}\n" ++
+      "  cat > /dev/null\n")
+
+/-- How much linger's resident size grew, in KiB, as a bound host recorded it in `log`
+(`boundTransport`), the log emptied after; none when the host recorded none. -/
+private def grewKiB (log : System.FilePath) : IO (Option Nat) := do
+  let text ← readText log
+  IO.FS.writeFile log ""
+  match (text.trimAscii.toString.splitOn " ").filterMap (·.toNat?) with
+  | [before, after] =>
+    return some (after - before)
+  | _ =>
+    return none
+
+/-- What a host writes that linger reads and does not keep: a line longer than `hostLineCap`, which
+is no message, whether a command or an attach reads it, messages that answer neither its handshake
+nor its call, of which a command keeps none, lines that are no JSON, of which a listing keeps none,
+and more than 64 KiB of its transport's standard error, of which linger keeps the end, which tells
+why the transport failed; and a transport whose program does not exist is told by its path. Each
+host records how much linger's resident size grew while it wrote (`boundTransport`). -/
+private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
+  let root := System.FilePath.mk e.dir / "bound"
+  IO.FS.createDirAll root
+  let script (name body : String) : IO String := do
+    let path := root / name
+    IO.FS.writeFile path body
+    chmod path.toString 0o755
+    return path.toString
+  let file (name text : String) : IO String := do
+    IO.FS.writeFile (root / name) text
+    return (root / name).toString
+  let log := root / "rss.log"
+  let killed := resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0)])
+  let welcome ← file "welcome" welcomeLine
+  let ended ← file "killed" ("\n" ++ killed)
+  -- 4 MiB that no newline ends, which 64 times over make a line of 256 MiB, four times the cap
+  let endlessLine := catTimes (← file "endless-part" ("".pushn 'x' 4194304)) 64
+  let endless ← script "endless" (boundTransport welcome endlessLine ended log.toString)
+  let (endlessRc, _, endlessErr) ←
+    h.naming [s!"bound {endless}"] (e.cliEnv h.procPath #["kill", "x@bound"])
+  let endlessGrew ← grewKiB log
+  expect (endlessRc == 0 && endlessGrew.any (· < capKiB 2))
+      s!"a line a host's serve writes longer than {Linger.App.Serve.hostLineCap} bytes is no message, of which a command holds at most that many bytes, and the host's answer after it is read ({endlessRc}, {endlessGrew} KiB grown, {endlessErr})"
+  let zeros :=
+    "{\"jsonrpc\":\"2.0\",\"method\":\"x/y\",\"params\":[" ++
+      ",".intercalate (List.replicate 32750 "0") ++
+      "]}\n"
+  let notified ← file "zeros" zeros
+  let many ←
+    script "many"
+        (boundTransport welcome (catTimes notified 192) (← file "answer" killed) log.toString)
+  let (manyRc, _, manyErr) ← h.naming [s!"bound {many}"] (e.cliEnv h.procPath #["kill", "x@bound"])
+  let manyGrew ← grewKiB log
+  expect (manyRc == 0 && manyGrew.any (· < capKiB 1))
+      s!"a command keeps none of the messages a host's serve writes that answer neither its handshake nor its call, 192 notifications of 64 KiB, and reads its answer after them ({manyRc}, {manyGrew} KiB grown, {manyErr})"
+  let block := String.join (List.replicate 64 ("".pushn 'x' 65535 ++ "\n"))
+  let junk ← file "junk" block
+  let listing ←
+    script "listing"
+        (boundTransport welcome (catTimes junk 24)
+          (← file "listed" (listLine [[("name", "x"), ("state", "live")]])) log.toString)
+  -- a listing whose deadline came before the host had written all it writes, as a loaded host can
+  -- make it, lists the host as unknown, and another runs
+  let (listRc, listed, listGrew, listings) ←
+    h.naming [s!"bound {listing}"] do
+        let deadline := (← Os.Shell.monotonicMs) + hangMs
+        let mut run ← e.cliEnv h.procPath #["ls", "-r", "--porcelain"]
+        let mut grew ← grewKiB log
+        let mut runs := 1
+        while
+          rowField run.2.1 "x@bound" "state" != some "live" &&
+            (← Os.Shell.monotonicMs) < deadline do
+          run ← e.cliEnv h.procPath #["ls", "-r", "--porcelain"]
+          grew ← grewKiB log
+          runs := runs + 1
+        return (run.1, run.2.1, grew, runs)
+  let listedState := rowField listed "x@bound" "state"
+  expect (listRc == 0 && listedState == some "live" && listGrew.any (· < capKiB 1))
+      s!"a listing keeps none of the lines a host's serve writes that are no JSON, 96 MiB of them, and lists the host's sessions after them ({listRc}, {listedState}, {listGrew} KiB grown, {listings} listings)"
+  let screen :=
+    Json.render
+        (.obj
+          [("jsonrpc", .str "2.0"), ("method", .str "session/output"),
+            ("params",
+              .obj
+                [("data", .str (Linger.App.Serve.Base64.encode "BOUND-SCREEN".toUTF8.toList)),
+                  ("subscription", .int 2)])]) ++
+      "\n"
+  let attaching ←
+    script "attaching"
+        (boundTransport
+          (←
+            file "attached"
+                (welcomeLine ++ resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0)])))
+          endlessLine (← file "screen" ("\n" ++ screen)) log.toString)
+  let (painted, attachRc, attachGrew) ←
+    h.naming [s!"bound {attaching}"] do
+        let c ← e.spawnEnv h.ptyPath #["attach", "x@bound"] 100 24
+        try
+          let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · "BOUND-SCREEN")
+          c.detach
+          let rc ← c.awaitExit
+          return (painted, rc, ← grewKiB log)
+        finally
+          c.bye (sendDetach := false)
+  expect (painted && attachRc == 0 && attachGrew.any (· < capKiB 2))
+      s!"a line a host's serve writes on an attach's stream longer than {Linger.App.Serve.hostLineCap} bytes is no message, of which the attach holds at most that many bytes, and the stream after it is shown ({painted}, {attachRc}, {attachGrew} KiB grown)"
+  let noisy ←
+    script "noisy"
+        (transportFor "noisy"
+          ("  echo NOISY-FIRST-WORDS >&2\n" ++ "  i=0\n" ++ "  while [ \"$i\" -lt 2048 ]; do\n" ++
+            "    echo 'NOISY-FILLER: a line the transport writes to its standard error' >&2\n" ++
+            "    i=$((i + 1))\n" ++
+            "  done\n" ++
+            "  echo NOISY-LAST-WORDS >&2\n" ++
+            "  exit 3\n"))
+  let (noisyRc, _, noisyErr) ←
+    h.naming [s!"noisy {noisy}"] (e.cliEnv h.procPath #["kill", "x@noisy"])
+  expect
+      (noisyRc == 1 && has noisyErr "linger: noisy: NOISY-LAST-WORDS" &&
+        !has noisyErr "NOISY-FIRST-WORDS" &&
+        has noisyErr "no answer from linger serve on 'noisy'")
+      s!"a transport that fails having written more than 64 KiB to its standard error is told by the end of what it wrote, line by line, and then that its host did not answer ({noisyRc}, {noisyErr.length} bytes said)"
+  let missing := (root / "no-such-transport").toString
+  let (missingRc, _, missingErr) ←
+    h.naming [s!"missing {missing}"] (e.cliEnv h.procPath #["kill", "x@missing"])
+  expect
+      (missingRc == 1 &&
+        has missingErr
+          s!"linger: missing: could not execute '{missing}': No such file or directory" &&
+        has missingErr "no answer from linger serve on 'missing'")
+      s!"a transport whose program does not exist is told by its path, in the operating system's words, and then that its host did not answer ({missingRc}, {missingErr})"
+
+/-- Shell lines with which a transport, as it answers, records under the prefix `probe` what it
+was started with: where `/proc` tells them, the signals a program it starts blocks and ignores,
+which the shell hands on as it was given them, though it ignores SIGQUIT itself, whether its
+environment is its parent's, linger's, and its session and linger's; then the names of the
+descriptors a program it starts holds, that program's own among them, its words, its directory, its
+id, and its process group and linger's. -/
+private def probeLines (probe : String) : String :=
+  s!"  probe={shellQuote probe}\n" ++ "  if [ -r /proc/self/status ]; then\n" ++
+    "    grep -E '^Sig(Blk|Ign):' /proc/self/status > \"$probe.signals\"\n" ++
+    "    if cmp -s /proc/$$/environ \"/proc/$PPID/environ\"; then same=yes; else same=no; fi\n" ++
+    "    printf '%s\\n' \"$same\" > \"$probe.environment\"\n" ++
+    "    { ps -o sid= -p $$; ps -o sid= -p \"$PPID\"; } > \"$probe.session\"\n" ++
+    "  fi\n" ++
+    "  ls /dev/fd/ > \"$probe.descriptors\"\n" ++
+    "  printf '%s\\n' \"$0\" \"$@\" > \"$probe.words\"\n" ++
+    "  pwd -P > \"$probe.directory\"\n" ++
+    "  printf '%s\\n' \"$$\" > \"$probe.pid\"\n" ++
+    "  { ps -o pgid= -p $$; ps -o pgid= -p \"$PPID\"; } > \"$probe.group\"\n"
+
+/-- The lines a transport recorded in the file `what` under the prefix `probe` (`probeLines`),
+each trimmed, empty ones left out. -/
+private def probed (probe what : String) : IO (List String) := do
+  return ((← readText s!"{probe}.{what}").splitOn "\n").filterMap fun line =>
+      let line := line.trimAscii.toString
+      if line.isEmpty then none else some line
+
+/-- Whether the lines a transport recorded of its signals, `SigBlk` and `SigIgn` as `/proc` writes
+them, say that it blocks none and ignores none. -/
+private def unmasked (lines : List String) : Bool :=
+  lines.length == 2 &&
+    lines.all fun line =>
+      match line.splitOn ":" with
+      | [_, mask] =>
+        let mask := mask.trimAscii.toString
+        !mask.isEmpty && mask.all (· == '0')
+      | _ => false
+
+/-- What a transport sees as it starts, a listing's, which leads a session and process group of its
+own, and a command's, which stays in linger's, each through `Command.talk`: linger's words, its
+directory and no descriptor but its standard three, and, where `/proc` tells them, linger's
+environment, every signal at its default and none blocked, as before linger kept a transport's
+pipes itself, but for the SIGPIPE Lean's runtime ignores, which a transport no longer inherits. -/
+private def startChecks (e : Env) (h : Hosts) : IO Unit := do
+  let root := System.FilePath.mk e.dir / "start"
+  IO.FS.createDirAll root
+  let transport (name answer : String) : IO String := do
+    let path := root / name
+    IO.FS.writeFile (root / s!"{name}.answer") answer
+    IO.FS.writeFile path
+        (transportFor "probe"
+          (probeLines path.toString ++
+            s!"  cat {shellQuote (root / s!"{name}.answer").toString}\n" ++
+            "  cat > /dev/null\n"))
+    chmod path.toString 0o755
+    return path.toString
+  let listing ← transport "listing" (welcomeLine ++ listLine [[("name", "x"), ("state", "live")]])
+  let command ←
+    transport "command"
+        (welcomeLine ++ resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0)]))
+  let listed ←
+    h.naming [s!"probe {listing}"]
+        (heldListing e h.procPath #["ls", "-r", "--porcelain"] "probe" [] "probe")
+  let (commandRc, _, commandErr) ←
+    h.naming [s!"probe {command}"] (e.cliEnv h.procPath #["kill", "x@probe"])
+  let here := (← IO.FS.realPath (← IO.currentDir)).toString
+  let measured ← System.FilePath.pathExists "/proc/self/status"
+  let mut portable := listed.held && commandRc == 0
+  let mut proc := true
+  let mut seen : List String := []
+  for (path, isolated) in [(listing, true), (command, false)] do
+    let descriptors ← probed path "descriptors"
+    let words ← probed path "words"
+    let directory ← probed path "directory"
+    let pid ← probed path "pid"
+    let group ← probed path "group"
+    let session ← probed path "session"
+    let signals ← probed path "signals"
+    let environment ← probed path "environment"
+    let grouped :=
+      match pid, group with
+      | [pid], [own, linger] => if isolated then own == pid && own != linger else own == linger
+      | _, _ => false
+    let sessioned :=
+      match pid, session with
+      | [pid], [own, linger] => if isolated then own == pid else own == linger
+      | _, _ => false
+    portable :=
+      portable && words == [path, "linger", "serve"] && descriptors.length == 4 &&
+        descriptors.take 3 == ["0", "1", "2"] &&
+        directory == [here] &&
+        grouped
+    proc := proc && unmasked signals && environment == ["yes"] && sessioned
+    seen := seen ++ [s!"{descriptors} {group} {session} {signals} {environment}"]
+  expect portable
+      s!"a transport starts with linger's words, in its directory, holding no descriptor but its standard three, a listing's leading a process group of its own and a command's in linger's ({listed.held}, {commandRc}, {commandErr}, {seen}){heldNote [listed]}"
+  expectMeasured measured (!measured || proc)
+      s!"a transport starts with linger's environment, every signal at its default and none blocked, a listing's in a session of its own and a command's in linger's ({seen})"
+
+/-- A transport that refuses `serve`, exiting 2 as a linger without it does, once it has written
+1 MiB to each of its outputs after its input ended, as a host's shell that greets at length can: a
+transport starts with SIGPIPE at its default, so that it would end by that signal, its refusal
+unheard, had linger closed either output before it ended. Linger reads both to their end first,
+and hears the refusal, for a command and as its `ls -r` row. -/
+private def pipeChecks (e : Env) (h : Hosts) : IO Unit := do
+  let root := System.FilePath.mk e.dir / "pipe"
+  IO.FS.createDirAll root
+  let loud := root / "loud"
+  IO.FS.writeFile loud
+      (transportFor "loud"
+        ("  cat > /dev/null\n" ++ s!"  kib={"".pushn 'x' 1023}\n" ++ "  i=0\n" ++
+          "  while [ \"$i\" -lt 1024 ]; do\n" ++
+          "    printf '%s\\n' \"$kib\"\n" ++
+          "    printf '%s\\n' \"$kib\" >&2\n" ++
+          "    i=$((i + 1))\n" ++
+          "  done\n" ++
+          "  exit 2\n"))
+  chmod loud.toString 0o755
+  let (killRc, _, killErr) ← h.naming [s!"loud {loud}"] (e.cliEnv h.procPath #["kill", "x@loud"])
+  expect (killRc == 1 && has killErr s!"linger: loud {withoutServe}")
+      s!"a transport that refuses serve once it has written 1 MiB to each of its outputs is refused, saying so: linger reads both to their end before its status ({killRc}, {killErr.length} bytes said)"
+  -- a listing whose deadline came before the host had written all it writes, as a loaded host can
+  -- make it, lists the host as unknown, and another runs
+  let (listRc, listed, listings) ←
+    h.naming [s!"loud {loud}"] do
+        let deadline := (← Os.Shell.monotonicMs) + hangMs
+        let mut run ← e.cliEnv h.procPath #["ls", "-r", "--porcelain"]
+        let mut runs := 1
+        while
+          hostField run.2.1 "loud" "reason" != some s!"loud {withoutServe}" &&
+            (← Os.Shell.monotonicMs) < deadline do
+          run ← e.cliEnv h.procPath #["ls", "-r", "--porcelain"]
+          runs := runs + 1
+        return (run.1, run.2.1, runs)
+  let reason := hostField listed "loud" "reason"
+  expect (listRc == 0 && reason == some s!"loud {withoutServe}")
+      s!"a transport that refuses serve once it has written 1 MiB to each of its outputs is refused as its ls -r row: the listing reads both to their end before its status ({listRc}, {reason}, {listings} listings)"
+
 /-- The remotes file: each line a host and the command that runs linger there, its words never
 quoted, and a line with no one meaning refused before any command runs. -/
 private def fileChecks (e : Env) (h : Hosts) (remotes : System.FilePath) (query : String)
@@ -1879,6 +2168,9 @@ private def hostChecks (e : Env) : IO Unit := do
     staleChecks e hosts
     countChecks e hosts
     refusalChecks e hosts
+    boundChecks e hosts
+    startChecks e hosts
+    pipeChecks e hosts
     fileChecks e hosts remotes query configured
     homeChecks e hosts
   finally

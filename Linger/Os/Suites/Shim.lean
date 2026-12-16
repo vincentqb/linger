@@ -1,6 +1,7 @@
 module
 
 import Os.WorldCode
+import Os.WorldCode.Command
 import Os.WorldCode.Checks.Guard
 
 /-! # lingertest — IO smoke tests for the Posix shim
@@ -638,6 +639,102 @@ def testSpawnFailures : IO Unit := do
         catch _ =>
           pure false
       check "a shebang-less executable still runs (execvp's ENOEXEC fallback)" ran
+
+/-- A talk with `prog` and `args` (`Command.talk`), in linger's group, or none when it cannot
+start. -/
+def talkWith (prog : String) (args : Array String) : IO (Option Command.Talk) := do
+  match ← Command.talk prog args false with
+  | .ok t =>
+    return some t
+  | .error _ =>
+    return none
+
+/-- What a talk's program writes until its output ends, as its reads give it, each once its output
+has something to tell, so that no read waits past the hang guard, nor outlives the check: none when
+its end does not come within the guard. -/
+def talkOutput (t : Command.Talk) : IO (Option ByteArray) := do
+  let deadline := (← monotonicMs) + hangMs
+  let mut out := ByteArray.empty
+  repeat
+    let now ← monotonicMs
+    let some fd := (← t.output.state.get).fd | return none
+    if now ≥ deadline then
+      return none
+    let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 200 (deadline - now)))
+    if revs[0]! != 0 then
+      let some bytes ← t.read | return some out
+      out := out ++ bytes
+  return none
+
+/-- A transport's pipes, as linger talks to a host's `serve` (`Command.talk`): a read gives the
+bytes its program wrote as they come, three before a pause, not once a buffer fills or the program
+ends; its output ends once the program has; a program that does not exist is not found, in the
+operating system's words; the program holds no descriptor but its standard three, its pipes; and a
+talk finished, or stopped, leaves no zombie. -/
+def testTalk : IO Unit := do
+  let probe ←
+    match ← talkWith "/bin/sh" #["-c", "printf abc; exec sleep 30"] with
+    | none =>
+      pure false
+    | some t =>
+      try
+        let began ← monotonicMs
+        let got ← t.read
+        let took := (← monotonicMs) - began
+        pure (got == some "abc".toUTF8 && took < 2000 && (← t.tryWait).isNone)
+      finally
+        t.stop
+  check "a talk's read gives the three bytes its program wrote before it pauses, within 2 s" probe
+  let ended ←
+    match ← talkWith "/bin/sh" #["-c", "printf talk-out"] with
+    | none =>
+      pure false
+    | some t =>
+      try
+        pure ((← talkOutput t) == some "talk-out".toUTF8 && (← t.finish) == 0)
+      finally
+        t.stop
+  check "a talk's output ends once its program has" ended
+  let missing ←
+    match ← Command.talk "linger-no-such-program-42" #[] false with
+    | .error (.notFound why) =>
+      pure (why == "No such file or directory")
+    | .error _ =>
+      pure false
+    | .ok t =>
+      t.stop
+      pure false
+  check "a talk with a program that does not exist is not found, ENOENT's words" missing
+  let fds ←
+    match ← talkWith "ls" #["/dev/fd/"] with
+    | none =>
+      pure none
+    | some t =>
+      try
+        let out ← talkOutput t
+        discard <| t.finish
+        pure out
+      finally
+        t.stop
+  -- ls lists its own descriptors: its standard three, and the one it reads the list on
+  let listed := (fds.bind String.fromUTF8?).map fun text => (text.splitOn "\n").filter (!·.isEmpty)
+  check "a talk's program holds no descriptor but its standard three"
+      (listed.any fun names => names.length == 4 && names.take 3 == ["0", "1", "2"])
+  let finished ←
+    match ← talkWith "/bin/sh" #["-c", "exit 4"] with
+    | none =>
+      pure false
+    | some t =>
+      let status ← t.finish
+      pure (status == 4 && (← peekNohang t.pid) == .unreapable)
+  let stopped ←
+    match ← talkWith "/bin/sh" #["-c", "exec sleep 30"] with
+    | none =>
+      pure false
+    | some t =>
+      t.stop
+      pure ((← peekNohang t.pid) == .unreapable && (← t.tryWait) == some (128 + 9))
+  check "a talk finished, or stopped, leaves no zombie" (finished && stopped)
 
 /-- Capture an exited child or its spawn error, cleaning up even when a check fails. -/
 def ptyResult (cwd prog : String) (args : Array String := #[])
@@ -1692,6 +1789,7 @@ public def main (args : List String) : IO UInt32 := do
   testSignalSession
   testZeroLengthRead
   testSpawnFailures
+  testTalk
   testPtyPath
   testClosedStdio
   testDetachedPath

@@ -316,6 +316,159 @@ theorem Remote.heard_refused (messages : List Value) (status : UInt32) :
   · rename_i notShook
     split <;> simp_all
 
+/-! ## What linger keeps of a host's messages -/
+
+/-- No message answers both request 1 and request 2: a response has one id. -/
+theorem Remote.answers_one_two (message : Value) :
+    ¬(Remote.answers 1 message = true ∧ Remote.answers 2 message = true) := by
+  unfold Remote.answers
+  cases response? message with
+  | none => simp
+  | some read =>
+    simp only [Option.any_some, beq_iff_eq]
+    rintro ⟨one, two⟩
+    exact absurd (ExactJSON.RPC.RequestId.integer.inj (one.symm.trans two)) (by decide)
+
+/-- One more message kept as `Remote.keep` keeps it leaves the first that answers request 1, and
+the first that answers request 2, the first among the messages before and that one, of messages
+kept whose firsts are those of the messages before. -/
+theorem Remote.keep_find (kept seen : List Value) (message : Value)
+    (same :
+      ∀ k : Int, k = 1 ∨ k = 2 → kept.find? (Remote.answers k) = seen.find? (Remote.answers k))
+    (j : Int) (named : j = 1 ∨ j = 2) :
+    (Remote.keep kept message).find? (Remote.answers j) =
+      (seen ++ [message]).find? (Remote.answers j) := by
+  rw [List.find?_append, ← same j named]
+  unfold Remote.keep
+  split
+  · rw [List.find?_append]
+  · rename_i dropped
+    cases found : kept.find? (Remote.answers j) with
+    | some first => rfl
+    | none =>
+      have unkept : kept.any (Remote.answers j) = false := by
+        rw [← Bool.not_eq_true, List.any_eq_true]
+        rintro ⟨x, member, answering⟩
+        exact absurd (List.find?_eq_none.mp found x member) (by simp [answering])
+      have unanswering : Remote.answers j message = false := by
+        rcases named with rfl | rfl <;> simp_all
+      simp [List.find?, unanswering]
+
+/-- **The firsts of what linger keeps are the host's**: after the messages `more`, of kept
+messages whose first answers of requests 1 and 2 are those of the messages `seen`, the first
+answer of each is the first among `seen` and `more`. -/
+theorem Remote.foldl_keep_find (more : List Value) :
+    ∀ kept seen : List Value,
+      (∀ k : Int, k = 1 ∨ k = 2 → kept.find? (Remote.answers k) = seen.find? (Remote.answers k)) →
+        ∀ k : Int,
+          k = 1 ∨ k = 2 →
+            (more.foldl Remote.keep kept).find? (Remote.answers k) =
+              (seen ++ more).find? (Remote.answers k) := by
+  induction more with
+  | nil =>
+    intro kept seen same k named
+    simpa using same k named
+  | cons message more ih =>
+    intro kept seen same k named
+    rw [List.foldl_cons,
+      ih (Remote.keep kept message) (seen ++ [message])
+        (fun j named => Remote.keep_find kept seen message same j named) k named,
+      List.append_assoc, List.singleton_append]
+
+/-- **What linger keeps of a host's messages reads as they do**: the member `key` of the first
+answer of request 1, the handshake's, or of request 2, the call's, is the same of the messages
+linger keeps (`Remote.firsts`) as of every message the host wrote, so that whatever reads them
+through `Remote.answerOf`, as every reader of a host's answer does, reads the same of both. -/
+theorem Remote.answerOf_firsts (messages : List Value) (n : Int) (named : n = 1 ∨ n = 2)
+    (key : String) :
+    Remote.answerOf (Remote.firsts messages) n key = Remote.answerOf messages n key := by
+  have first := Remote.foldl_keep_find messages [] [] (fun _ _ => rfl) n named
+  simp only [List.nil_append] at first
+  unfold Remote.answerOf Remote.firsts
+  exact congrArg (·.bind (member? key)) first
+
+/-- **linger keeps at most two of a host's messages** (`Remote.firsts`), however many it wrote. -/
+theorem Remote.firsts_length (messages : List Value) : (Remote.firsts messages).length ≤ 2 := by
+  let bound (kept : List Value) : Nat :=
+    (if kept.any (Remote.answers 1) then 1 else 0) + (if kept.any (Remote.answers 2) then 1 else 0)
+  have step :
+    ∀ (kept : List Value) (message : Value),
+      kept.length ≤ bound kept →
+        (Remote.keep kept message).length ≤ bound (Remote.keep kept message) := by
+    intro kept message within
+    have apart := Remote.answers_one_two message
+    unfold Remote.keep
+    split
+    · rename_i added
+      simp only [bound, List.length_append, List.length_singleton, List.any_append, List.any_cons,
+        List.any_nil, Bool.or_false] at within ⊢
+      cases a1 : Remote.answers 1 message <;> cases a2 : Remote.answers 2 message <;>
+        cases k1 : kept.any (Remote.answers 1) <;>
+        cases k2 : kept.any (Remote.answers 2) <;>
+        simp_all
+    · exact within
+  have kept :
+    ∀ (more kept : List Value),
+      kept.length ≤ bound kept →
+        (more.foldl Remote.keep kept).length ≤ bound (more.foldl Remote.keep kept) := by
+    intro more
+    induction more with
+    | nil =>
+      intro kept within; exact within
+    | cons message more ih =>
+      intro kept within
+      exact ih _ (step kept message within)
+  have := kept messages [] (by simp [bound])
+  have capped : bound (messages.foldl Remote.keep []) ≤ 2 := by
+    simp only [bound]
+    split <;> split <;> omega
+  exact Nat.le_trans this capped
+
+/-- Whether a host shook hands is the same of the messages linger keeps (`Remote.firsts`) as of
+every message it wrote (`Remote.shook`). -/
+theorem Remote.shook_firsts (messages : List Value) :
+    Remote.shook (Remote.firsts messages) = Remote.shook messages := by
+  unfold Remote.shook
+  rw [Remote.answerOf_firsts messages 1 (.inl rfl) "result"]
+
+/-- What answered a host's call is the same of the messages linger keeps as of every message it
+wrote (`Remote.callAnswer`). -/
+theorem Remote.callAnswer_firsts (messages : List Value) :
+    Remote.callAnswer (Remote.firsts messages) = Remote.callAnswer messages := by
+  unfold Remote.callAnswer
+  rw [Remote.answerOf_firsts messages 2 (.inr rfl) "result",
+    Remote.answerOf_firsts messages 2 (.inr rfl) "error"]
+
+/-- Whether a host refused `serve` is the same of the messages linger keeps as of every message it
+wrote (`Remote.usage`). -/
+theorem Remote.usage_firsts (messages : List Value) (status : UInt32) :
+    Remote.usage (Remote.firsts messages) status = Remote.usage messages status := by
+  unfold Remote.usage
+  rw [Remote.shook_firsts, Remote.answerOf_firsts messages 1 (.inl rfl) "error"]
+
+/-- **What a host told linger is the same of the messages linger keeps** (`Remote.firsts`) as of
+every message it wrote: the answer of its call, or its refusal (`Remote.heard`). -/
+theorem Remote.heard_firsts (messages : List Value) (status : UInt32) :
+    Remote.heard (Remote.firsts messages) status = Remote.heard messages status := by
+  unfold Remote.heard
+  rw [Remote.shook_firsts, Remote.callAnswer_firsts, Remote.usage_firsts]
+
+/-- Whether a host answered with a welcome this linger does not read is the same of the messages
+linger keeps as of every message it wrote (`Remote.unwelcomed`). -/
+theorem Remote.unwelcomed_firsts (messages : List Value) :
+    Remote.unwelcomed (Remote.firsts messages) = Remote.unwelcomed messages := by
+  unfold Remote.unwelcomed
+  rw [Remote.answerOf_firsts messages 1 (.inl rfl) "result", Remote.shook_firsts]
+
+/-- The build a host shook hands as, when one before `threshold`, is the same of the messages linger
+keeps as of every message it wrote (`Remote.builtBefore`), so that linger takes a send's answer as
+no confirmation of the same hosts (`Remote.sendUncounted`). -/
+theorem Remote.builtBefore_firsts (threshold : Nat) (messages : List Value) :
+    Remote.builtBefore threshold (Remote.firsts messages) =
+      Remote.builtBefore threshold messages := by
+  unfold Remote.builtBefore
+  rw [Remote.answerOf_firsts messages 1 (.inl rfl) "result"]
+
 /-! ## A remote request is its host's -/
 
 /-- **A call's object reads as the call**: a method and its params that are a call's object read

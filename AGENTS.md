@@ -153,8 +153,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `c/shim.c` the C they bind, `WorldCode.lean` the checked surface callers use,
   `CoreCode/Wait.lean` the bounded wait, `CoreCode/Tool.lean` how long a tool it runs may take,
   `CoreCode/Write.lean` what a full write does after each attempt, `CoreCode/Listen.lean` how a
-  report reads the system's socket tables and `CoreCode/Lack.lean` what a host without `/proc`
-  keeps from a daemon; its test
+  report reads the system's socket tables, `CoreCode/Lack.lean` what a host without `/proc`
+  keeps from a daemon, `CoreCode/Tail.lean` what a talk keeps of a command's standard error, and
+  `WorldCode/Command.lean` the commands it runs, a transport's as a talk on pipes whose ends it
+  keeps; its test
   driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims, which wait under the
   hang guard of `WorldCode/Checks/Guard.lean`, as linger's checks, suites and smoke tests do, and
   start a program with an environment of their own as it gives one (`Os.Checks.envWith`). The

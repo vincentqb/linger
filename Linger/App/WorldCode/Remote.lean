@@ -5,9 +5,7 @@ public import Linger.Target.CoreSpec
 import Linger.App.CoreCode.Serve
 import Linger.Target.CoreCode.Remote
 public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
-import Os.WorldCode
-import Os.WorldCode.Command
-import Std.Sync.Mutex
+public import Os.WorldCode.Command
 import Linger.App.CoreCode.RemoteClient
 
 public section
@@ -17,9 +15,12 @@ public section
 Every command on a remote session runs `linger serve` on the host through the host's transport
 (`Remote.argv`), and nothing else, and talks to it as any client of `serve` does: it writes the
 handshake and its call, one JSON-RPC message a line, on the transport's standard input, and reads
-what the host's `serve` writes, a line at a time, on its standard output (`ask`, `stream`). No word
-of the request reaches a shell. The transport shares this process's terminal when the caller lets
-it, as ssh asking for a password needs, and otherwise leads a process group of its own.
+what the host's `serve` writes, a line at a time as it comes, on its standard output (`ask`,
+`stream`): each line up to `hostLineCap` bytes, a longer one no message, and of the messages it
+keeps the first response to the handshake and the first to its call (`Serve.Remote.firsts`), all it
+reads of them. No word of the request reaches a shell. The transport shares this process's terminal
+when the caller lets it, as ssh asking for a password needs, and otherwise leads a process group of
+its own.
 
 A remote attach is a bridge (`bridge`): once the host's `serve` has shaken hands, it hands the
 attach client one end of a connected pair of sockets, on which the client converses as it does
@@ -31,7 +32,7 @@ to the grid the table's subscriber holds and hands on as grids, and the table co
 an attach does, its keys and its size relayed as the table's (`Serve.Remote.noted`). A bridge of
 `serve`'s hands its step a host's answers of keys as no confirmation when the host's welcome names
 a build whose `serve` answers keys `done` whatever its session's daemon dropped
-(`Serve.Remote.taken`), and a command keeps what the host wrote (`Asked.wrote`), so that a send's
+(`Serve.Remote.taken`), and a command keeps the host's welcome (`Asked.wrote`), so that a send's
 answer of a host whose `send` answers so is no confirmation either (`Serve.Remote.sendUncounted`).
 -/
 
@@ -40,12 +41,12 @@ namespace Linger.App.Remote
 open Os.Shell
 open Linger.App.Serve
 
-/-- What a host's `serve` told a command: its answer (`Serve.Remote.heard`), and what the
-transport wrote to its standard error, a line each. -/
+/-- What a host's `serve` told a command: its answer (`Serve.Remote.heard`), and the last lines the
+transport wrote to its standard error (`Command.Talk.errors`), a line each. -/
 structure Asked where
   /-- What the host's `serve` answered. -/
   heard : Serve.Remote.Heard
-  /-- The lines the transport wrote to its standard error. -/
+  /-- The last lines the transport wrote to its standard error. -/
   errors : List String
   /-- Whether the host's `serve` answered `initialize` with a welcome this linger does not read
   (`Serve.Remote.unwelcomed`), as another build of linger does. -/
@@ -53,72 +54,146 @@ structure Asked where
   /-- The build of the host's `serve`, one before `Serve.Remote.fencedBuild`, on which linger
   refused a writable attach or table of `serve`'s (`Serve.Remote.refusing`). -/
   stale : Option Nat := none
-  /-- The messages linger read of the host's `serve`, among them its welcome, which names its
-  build (`Serve.Remote.sendUncounted`). -/
+  /-- The messages linger kept of the host's `serve`, the first response to the handshake and the
+  first to its call (`Serve.Remote.firsts`), among them its welcome, which names its build
+  (`Serve.Remote.sendUncounted`). -/
   wrote : List ExactJSON.Value := []
 
 /-- The lines of what a transport wrote to its standard error, as clean text, empty ones left out. -/
 private def errorLines (text : String) : List String :=
   ((text.splitOn "\n").map Linger.Target.Remote.scrub).filter fun line => !line.trimAscii.isEmpty
 
+/-- A conversation with a host's `serve`: its transport's talk (`Command.Talk`), and the line linger
+is reading of what the host writes, with the lines a read ended that linger has not yet taken, in
+order, so that each read carries over to the next what it leaves of a line, at most `hostLineCap`
+bytes of it (`Serve.Reader`). -/
+private structure Talk where
+  /-- The transport's talk. -/
+  command : Command.Talk
+  /-- The line being read, and the lines read and not yet taken. -/
+  lines : IO.Ref (Serve.Reader × List Serve.Reader.Line)
+
+/-- The lines that tell why `cmd`, a transport's program, could not start, as the operating system
+words it (`failure`). -/
+private def unstarted (cmd : String) (failure : SpawnFailure) : List String :=
+  errorLines s!"could not execute '{cmd}': {failure.why}"
+
 /-- Start the host's `serve` through `transport`, sharing this process's terminal when `terminal`
-lets it. -/
+lets it: the conversation, or the lines that tell why its transport could not start, none for a
+transport of no words. -/
 private def start (transport : Linger.Target.Remote.Transport) (terminal : Bool) :
-    IO (Option Command.Talk) := do
+    IO (Except (List String) Talk) := do
   match Linger.Target.Remote.argv transport with
   | cmd :: args =>
-    return some (← Command.talk cmd args.toArray (isolated := !terminal))
+    match ← Command.talk cmd args.toArray (isolated := !terminal) with
+    | .ok command =>
+      return .ok { command, lines := ← IO.mkRef ({}, []) }
+    | .error failure =>
+      return .error (unstarted cmd failure)
   | [] =>
-    return none
+    return .error []
+
+/-- Write `text` to the host's `serve`: whether all of it was written (`Command.Talk.say`). -/
+private def Talk.say (t : Talk) (text : String) : IO Bool := t.command.say text
+
+/-- End the host's input (`Command.Talk.hangUp`). -/
+private def Talk.hangUp (t : Talk) : IO Unit := t.command.hangUp
+
+/-- End the host's input and wait for its transport to end: its exit status
+(`Command.Talk.finish`). -/
+private def Talk.finish (t : Talk) : IO UInt32 := t.command.finish
+
+/-- End the transport now (`Command.Talk.stop`). -/
+private def Talk.stop (t : Talk) : IO Unit := t.command.stop
+
+/-- The last lines the transport wrote to its standard error (`Command.Talk.errors`). -/
+private def Talk.errors (t : Talk) : IO String := t.command.errors
+
+/-- The next line the host's `serve` writes, as it comes, read up to `hostLineCap`
+(`Serve.Reader.feed`): its bytes, its newline aside, or that it was longer, its bytes dropped as
+they came; none once its output ends, the bytes after its last newline ending no line, as
+`Received.lines` reads `serve`'s own input. The reader is taken out of its cell while it reads, so
+that the bytes it holds have no other owner and each read extends them in place, when no other
+thread shares the cell: Lean's runtime marks what a shared cell holds as shared, and extends no
+shared bytes in place, so a task that reads the lines reads them from a cell of its own
+(`relayDown`), where only its first read copies the line it took over, which stays shared. -/
+private def Talk.line (t : Talk) : IO (Option Serve.Reader.Line) := do
+  repeat
+    let (reader, ready) ← t.lines.modifyGet fun held => (held, ({}, []))
+    match ready with
+    | line :: rest =>
+      t.lines.set (reader, rest)
+      return some line
+    | [] =>
+      let some chunk ← t.command.read | return none
+      let (reader, ended) := Serve.Reader.feed hostLineCap reader chunk
+      t.lines.set (reader, ended.toList)
+  return none
 
 /-- A line a host's `serve` wrote, read as any JSON text, as ExactJSON reads it within
-`Listing.depth` (`Value.read`); a line that is no JSON text is no message. -/
-private def readLine (line : String) : Option ExactJSON.Value :=
-  (ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8).toOption
+`Listing.depth` (`Value.read`); a line that is no JSON text, or longer than `hostLineCap`, is no
+message (`Serve.Reader.Line.read`). -/
+private def readLine (line : Serve.Reader.Line) : Option ExactJSON.Value :=
+  (line.read hostLineCap (ExactJSON.Value.read Linger.Display.Listing.depth)).toOption
 
-/-- The messages a host's `serve` writes until its output ends, each line read as JSON
-(`readLine`). -/
-private def readAll (talk : Command.Talk) : IO (List ExactJSON.Value) := do
-  let mut messages := #[]
+/-- What linger keeps of the messages a host's `serve` writes until its output ends, after `kept`,
+what it kept of those before (`Serve.Remote.keep`): the first response to the handshake and the
+first to the call, each line read as JSON (`readLine`), which is all linger reads of them
+(`Remote.heard_firsts`). -/
+private def readAll (talk : Talk) (kept : List ExactJSON.Value) : IO (List ExactJSON.Value) := do
+  let mut kept := kept
   repeat
     match ← talk.line with
     | none =>
       break
     | some line =>
       if let some message := readLine line then
-        messages := messages.push message
-  return messages.toList
+        kept := Serve.Remote.keep kept message
+  return kept
+
+/-- **What linger keeps of what a host's `serve` writes on `command`'s output until it ends**: the
+first response to the handshake and the first to the call (`Serve.Remote.firsts`), each line read
+as JSON up to `hostLineCap` (`readLine`), all that linger reads of what a host wrote
+(`Remote.heard_firsts`, `Remote.unwelcomed_firsts`). -/
+def kept (command : Command.Talk) : IO (List ExactJSON.Value) := do
+  readAll { command, lines := ← IO.mkRef ({}, []) } []
 
 /-- The response a host's `serve` writes next to the request with the number `n`, as JSON-RPC 2.0
-writes one (`response?`), every other line before it skipped; none once its output ends first. A
-request gets one response, so the first is its answer, as `Remote.answerOf` reads it. -/
-private def answerTo (talk : Command.Talk) (n : Int) : IO (Option ExactJSON.Value) := do
+writes one (`response?`, `Serve.Remote.answers`), every other line before it skipped; none once its
+output ends first. A request gets one response, so the first is its answer, as `Remote.answerOf`
+reads it. -/
+private def answerTo (talk : Talk) (n : Int) : IO (Option ExactJSON.Value) := do
   repeat
     match ← talk.line with
     | none =>
       return none
     | some line =>
       if let some message := readLine line then
-        if (response? message).any fun read => read.1 == .integer n then
+        if Serve.Remote.answers n message then
           return some message
   return none
 
-/-- End the conversation: end the host's input, read what it still writes, wait for its transport
-to end, and read what it told linger, `before` the messages it wrote first. -/
-private def finish (talk : Command.Talk) (before : List ExactJSON.Value) : IO Asked := do
+/-- End the conversation: end the host's input, read what it still writes, keeping what linger
+reads of it after `before`, the messages it wrote first (`readAll`), wait for its transport to end,
+and read what it told linger. -/
+private def finish (talk : Talk) (before : List ExactJSON.Value) : IO Asked := do
   talk.hangUp
-  let rest ← readAll talk
+  let kept ← readAll talk (Serve.Remote.firsts before)
   let status ← talk.finish
-  return { heard := Linger.App.Serve.remote.heard (before ++ rest) status,
-           errors := errorLines (← talk.errors),
-           unwelcomed := Serve.Remote.unwelcomed (before ++ rest), wrote := before ++ rest }
+  return { heard := Linger.App.Serve.remote.heard kept status, errors := errorLines (← talk.errors),
+           unwelcomed := Serve.Remote.unwelcomed kept, wrote := kept }
 
 /-- **Ask a host's `serve`** of a call of the client `client`: write the handshake and the call
 (`Serve.Remote.lines`), end its input, read what it writes until it ends, and read what it told
 linger (`Serve.Remote.heard`). -/
 def ask (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client method : String)
     (params : ExactJSON.Value) : IO Asked := do
-  let some talk ← start transport terminal | return { heard := .silent, errors := [] }
+  let talk ←
+    match ← start transport terminal with
+    | .ok talk =>
+      pure talk
+    | .error errors =>
+      return { heard := .silent, errors }
   try
     discard <| talk.say (Linger.App.Serve.remote.lines client method params)
     finish talk []
@@ -132,7 +207,12 @@ handshake, each read of `read` until it ends as one `session/send` of the sessio
 what the host answered the last, or the first that was not `done`. -/
 def stream (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client name : String)
     (read : IO (Option ByteArray)) : IO Asked := do
-  let some talk ← start transport terminal | return { heard := .silent, errors := [] }
+  let talk ←
+    match ← start transport terminal with
+    | .ok talk =>
+      pure talk
+    | .error errors =>
+      return { heard := .silent, errors }
   try
     discard <| talk.say (Linger.App.Serve.remote.handshake client)
     let some hello ← answerTo talk 1 | finish talk []
@@ -227,7 +307,7 @@ ever taken for a control it is not of: the client's attach ends, and every contr
 is answered that the host gave no answer (`Link.settle`). A notification, of whatever method, is
 never out of turn: what it relays is `down`'s. Without the step's controls, a line that is no JSON
 or neither a response nor a notification is skipped, and relays nothing (`Remote.Relays`). -/
-private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
+private def relayDown (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (updates : String) (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
     (final : IO.Ref (Option (Except ExactJSON.RPC.Error ExactJSON.Value))) (asks : Option Asks)
     (awaited : IO.Ref (List (Nat × Bool)))
@@ -235,6 +315,10 @@ private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt
       Bool →
         Except ExactJSON.RPC.Error ExactJSON.Value → Except ExactJSON.RPC.Error ExactJSON.Value) :
     IO Unit := do
+  -- this task alone reads the host's lines from here on, from a cell made on its own thread: the
+  -- cell the bridge's tasks share marks what it holds as shared, which each read would copy whole;
+  -- the line taken over from it stays shared, so the first read copies it, once
+  let talk := { talk with lines := ← IO.mkRef (← talk.lines.swap ({}, [])) }
   let mut ended := false
   -- whether the host answered other than the bridge asked, after which nothing it writes is taken
   let mut strayed := false
@@ -297,7 +381,7 @@ to be woken, as `serve` wakes an attach it closed, is answered at once, with no 
 attach or a table of `serve`, whose controls the step forwards (`asks`), each key and size is
 written as the step forwarded it, a request or a notification (`Serve.Remote.forwarded`), each
 request's id awaited (`awaited`) before it is written, with whether it carries keys. -/
-private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
+private def relayUp (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (up : Nat → Linger.Session.Wire.Msg → List String) (asks : Option Asks)
     (awaited : IO.Ref (List (Nat × Bool))) : IO Unit := do
   let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
@@ -354,7 +438,12 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
     (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
     (up : Bool → Nat → Linger.Session.Wire.Msg → List String) (readOnly : Bool)
     (asks : Option Asks) : IO (Except Asked Bridge) := do
-  let some talk ← start transport terminal | return .error { heard := .silent, errors := [] }
+  let talk ←
+    match ← start transport terminal with
+    | .ok talk =>
+      pure talk
+    | .error errors =>
+      return .error { heard := .silent, errors }
   try
     discard <| talk.say (Linger.App.Serve.remote.handshake client)
     let some hello ← answerTo talk 1 | return .error (← finish talk [])

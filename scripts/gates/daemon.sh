@@ -270,8 +270,9 @@ flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[
 # deadline, and `false` once that has passed, when the wait reports what it missed. The one wait
 # of linger's modules with no deadline that sleeps, `start`, `resume` or an attach waiting on a
 # daemon that took the request's ticket (`awaitReport`), sleeps through `Os.Shell.pause`, as the
-# os package's does, a process waiting to be continued once it stopped itself in its terminal's
-# background (`stopSelf`). No timer task stands in for a deadline. The program is every module but
+# os package's do, a process waiting to be continued once it stopped itself in its terminal's
+# background (`stopSelf`), and a talk waiting for its program's end (`Talk.wait`), as a wait for a
+# child's end waits. No timer task stands in for a deadline. The program is every module but
 # proofs, tests, suites and checks, which run apart from it.
 sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.lean' 'packages/*.lean' \
   | grep -v -e '^Linger/[^/]*/Proofs/' -e '^Linger/[^/]*/Tests/' -e '^Linger/[^/]*/Suites/' \

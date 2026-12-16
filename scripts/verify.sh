@@ -278,7 +278,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
-if [ -d /proc/self ]; then shim_want=125; else shim_want=119; fi
+if [ -d /proc/self ]; then shim_want=130; else shim_want=124; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -338,10 +338,10 @@ say "4. live suites (separate processes, at most four at once)"
 # what is there before and after, as `Verify.Runner.Left` reads it.
 if [ -d /proc/self ]; then
   agent_skips=0 resume_skips=0 robust_skips=0 title_skips=0 quiet_skips=0 upgrade_skips=0
-  interop_skips=0 overview_skips=0
+  interop_skips=0 overview_skips=0 remote_skips=0
 else
   agent_skips=3 resume_skips=1 robust_skips=3 title_skips=1 quiet_skips=4 upgrade_skips=1
-  interop_skips=1 overview_skips=4
+  interop_skips=1 overview_skips=4 remote_skips=1
 fi
 # A takeover takes descriptors from a daemon that is not its own descendant, which Yama's
 # ptrace_scope of 1 or more forbids, as Ubuntu's default does, and a system without pidfds, as
@@ -359,7 +359,7 @@ fi
   manager:168 delivery:53 attach:116 agent:81:$agent_skips \
   resume:55:$resume_skips watch:52 title:18:$title_skips graphics:9 robust:47:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:38 overview:42:$overview_skips \
-  remote:82 shells:3 identity:41 \
+  remote:92:$remote_skips shells:3 identity:41 \
   quiet:7:$quiet_skips upgrade:37:$upgrade_skips rename:20 api:11 \
   serve:81 table:46 takeover:6:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"

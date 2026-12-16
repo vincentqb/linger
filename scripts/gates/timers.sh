@@ -81,7 +81,9 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     only until the stop takes it and once it is continued; a pidfd's look whether its process
 #     ended (`Pidfd.ended`), which does not wait, and its wait for that end (`Pidfd.endsBy`),
 #     every 10 ms until the deadline its caller gives; Os/WorldCode/Command: a stopped
-#     command's output, every 5 ms for its grace period.
+#     command's output, every 5 ms for its grace period; a talk's end (`Talk.wait`), once its input
+#     closed or it was killed, as a wait for a child's end waits, with no deadline (`pause`), looking
+#     again after a pause that doubles from 1 ms to 50 ms.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
 #   Session/WorldCode/Client: a one-shot reply, until replySilenceMs (10 s) of silence, and each
@@ -111,7 +113,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (30 s)
 #     from its start for a command's, and the deadline a listing shares with the daemons it asks
 #     for a listing's and a summary's.
-timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:]])pause [0-9])' 'Linger/*.lean' \
+timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
@@ -163,7 +165,8 @@ packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
 packages/os/Os/WorldCode.lean: return (← poll #[p.fd] #[POLLIN] 0).any (· &&& POLLIN != 0)
 packages/os/Os/WorldCode.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: pause 10
-packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do'
+packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do
+packages/os/Os/WorldCode/Command.lean: Os.Shell.pause step'
 [ "$timers" = "$expected_timers" ] \
   || fail "the program's timers changed; name each here with its bound, or wait on an event instead:
 $timers"
