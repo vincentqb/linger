@@ -39,6 +39,15 @@ def Fit (c : Cell) : Prop :=
     (∀ m ∈ c.marks, Printable m ∧ charWidth m = 0) ∧
     c.marks.length ≤ 8 ∧ (c.width ≠ 0 → charWidth c.base = c.width) ∧ (c.width ≠ 1 → c.marks = [])
 
+/-- A colour as the picker sets one: the default, or one of the eight (SGR 30 to 37 and 40 to
+47). -/
+def PlainColor (c : Terminal.Vt.Color) : Prop :=
+  c = .default ∨ ∃ i : UInt8, c = .idx i ∧ i.toNat < 8
+
+/-- A pen as the picker builds one (`penOf`): neither blinking nor struck through, and each of its
+colours the default or one of the eight, so that the model states each of its attributes. -/
+def Plain (p : Pen) : Prop := p.blink = false ∧ p.strike = false ∧ PlainColor p.fg ∧ PlainColor p.bg
+
 /-- Cells in whole pairs: each narrow, or wide and followed by its shadow, a blank in its pen. -/
 inductive Paired : List Cell → Prop where
   /-- No cells. -/
@@ -199,6 +208,112 @@ private theorem styledRow_ok (cols : Nat) (line : List (String × List (List Nat
   · exact fit c hc
   · exact fit_blank
 
+private theorem plain_empty : Plain ({} : Pen) := ⟨rfl, rfl, .inl rfl, .inl rfl⟩
+
+/-- An attribute but a palette colour and a direct one keeps a pen plain. -/
+private theorem plain_apply {p : Pen} (hp : Plain p) :
+    ∀ a : Terminal.Vt.Ref.Sgr,
+      (match a with
+          | .fg256 _ | .bg256 _ | .fgRgb _ _ _ | .bgRgb _ _ _ => false
+          | _ => true) =
+          true →
+        Plain (Terminal.Vt.Ref.Sgr.apply p a) := by
+  obtain ⟨h1, h2, h3, h4⟩ := hp
+  intro a ha
+  cases a with
+  | reset => exact plain_empty
+  | bold => exact ⟨h1, h2, h3, h4⟩
+  | faint => exact ⟨h1, h2, h3, h4⟩
+  | italic => exact ⟨h1, h2, h3, h4⟩
+  | underline => exact ⟨h1, h2, h3, h4⟩
+  | inverse => exact ⟨h1, h2, h3, h4⟩
+  | conceal => exact ⟨h1, h2, h3, h4⟩
+  | doubleUnderline => exact ⟨h1, h2, h3, h4⟩
+  | notUnderlined => exact ⟨h1, h2, h3, h4⟩
+  | reveal => exact ⟨h1, h2, h3, h4⟩
+  | fg8 i =>
+    refine ⟨h1, h2, .inr ⟨_, rfl, ?_⟩, h4⟩
+    revert i
+    decide
+  | bg8 i =>
+    refine ⟨h1, h2, h3, .inr ⟨_, rfl, ?_⟩⟩
+    revert i
+    decide
+  | fg256 _ => cases ha
+  | bg256 _ => cases ha
+  | fgRgb _ _ _ => cases ha
+  | bgRgb _ _ _ => cases ha
+  | fgDefault => exact ⟨h1, h2, .inl rfl, h4⟩
+  | bgDefault => exact ⟨h1, h2, h3, .inl rfl⟩
+
+/-- **A style's pen is plain**: each attribute a style selects is one of the model's but a
+palette colour and a direct one. -/
+theorem plain_penOf (params : List Nat) : Plain (penOf params) := by
+  unfold penOf
+  suffices
+    ∀ (attrs : List Terminal.Vt.Ref.Sgr) (p : Pen),
+      (∀ a ∈ attrs, ∃ n, attributeOf n = some a) →
+        Plain p → Plain (attrs.foldl Terminal.Vt.Ref.Sgr.apply p)
+    by
+    refine this _ {} (fun a ha => ?_) plain_empty
+    obtain ⟨n, -, hn⟩ := List.mem_filterMap.mp ha
+    exact ⟨n, hn⟩
+  intro attrs
+  induction attrs with
+  | nil =>
+    intro p _ hp; exact hp
+  | cons a rest ih =>
+    intro p hall hp
+    refine ih _ (fun b hb => hall b (List.mem_cons_of_mem _ hb)) (plain_apply hp a ?_)
+    obtain ⟨n, hn⟩ := hall a List.mem_cons_self
+    have hmem := List.mem_of_find?_eq_some hn
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      rfl
+
+/-- The cells `styledCells` adds are in the pens of the characters it reads, and keeps the pens of
+the cells it is given. -/
+private theorem styledCells_plain (width : Nat) :
+    ∀ (input : List (Char × Pen)) (used : Nat) (cells : List Cell),
+      (∀ x ∈ input, Plain x.2) →
+        (∀ c ∈ cells, Plain c.pen) → ∀ c ∈ styledCells width used cells input, Plain c.pen := by
+  intro input
+  induction input with
+  | nil =>
+    intro used cells _ hc; simpa [styledCells] using hc
+  | cons head rest ih =>
+    obtain ⟨raw, pen⟩ := head
+    intro used cells hin hc
+    have hp : Plain pen := hin (raw, pen) List.mem_cons_self
+    have hin' := fun x (hx : x ∈ rest) => hin x (List.mem_cons_of_mem _ hx)
+    unfold styledCells
+    split
+    · split
+      · rename_i last before
+        split
+        · refine ih used _ hin' fun c hcm => ?_
+          simp only [List.mem_cons] at hcm
+          rcases hcm with rfl | hcm
+          · exact hc last List.mem_cons_self
+          · exact hc c (List.mem_cons_of_mem _ hcm)
+        · exact ih used _ hin' hc
+      · exact ih used _ hin' hc
+    · split
+      · exact hc
+      · split
+        · refine ih (used + 2) _ hin' fun c hcm => ?_
+          simp only [List.mem_cons] at hcm
+          rcases hcm with rfl | rfl | hcm
+          · exact hp
+          · exact hp
+          · exact hc c hcm
+        · refine ih (used + 1) _ hin' fun c hcm => ?_
+          simp only [List.mem_cons] at hcm
+          rcases hcm with rfl | hcm
+          · exact hp
+          · exact hc c hcm
+
 /-- A frame shows one row for each of the terminal's, at least one. -/
 private theorem picture_length (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
@@ -304,6 +419,26 @@ private theorem picture_fit (state : State) (snapshot : Snapshot)
   simp only [picture, List.mem_map] at hrow
   obtain ⟨line, -, rfl⟩ := hrow
   exact (styledRow_ok cols line).2.2
+
+/-- **Each cell of a frame is in a plain pen**: a style's, or a blank's. -/
+private theorem picture_plain (state : State) (snapshot : Snapshot)
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    ∀ row ∈ picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
+      ∀ c ∈ row.toList, Plain c.pen := by
+  intro row hrow
+  simp only [picture, List.mem_map] at hrow
+  obtain ⟨line, -, rfl⟩ := hrow
+  intro c hc
+  simp only [styledRow, List.toList_toArray, List.mem_append, List.mem_reverse,
+    List.mem_replicate] at hc
+  rcases hc with hc | ⟨_, rfl⟩
+  · refine styledCells_plain (cols - 1) _ 0 [] (fun x hx => ?_) (by simp) c hc
+    simp only [List.mem_flatMap, List.mem_map] at hx
+    obtain ⟨run, -, ch, -, rfl⟩ := hx
+    exact plain_penOf _
+  · exact plain_empty
 
 /-- The selector's frame is clean, whatever it shows. -/
 theorem frame_clean (state : State) (snapshot : Snapshot)

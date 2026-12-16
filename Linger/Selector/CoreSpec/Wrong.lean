@@ -123,6 +123,32 @@ def underlineAll : List UInt8 → List UInt8
   | byte :: rest => byte :: underlineAll rest
   | [] => []
 
+/-- Bytes with the underline's colour set to the palette's entry 1, `ESC [ 58 ; 5 ; 1 m`, after
+each SGR, as a scan of control sequences finds them from `state`: 0 between them, 1 after an ESC
+and 2 within a control sequence, `ESC [`, up to its final byte, `@` to `~`. -/
+@[expose]
+def colourUnderline : Nat → List UInt8 → List UInt8
+  | _, [] => []
+  | state, b :: rest =>
+    if state = 2 ∧ 0x40 ≤ b then
+      b ::
+        ((if b = 0x6D then [0x1B, 0x5B, 0x35, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] else []) ++
+          colourUnderline 0 rest)
+    else
+      b ::
+        colourUnderline
+          (if b = 0x1B then 1 else if state = 1 ∧ b = 0x5B then 2 else if state = 2 then 2 else 0)
+          rest
+
+/-- Bytes with a ninth combining acute accent (U+0301, `CC 81`) after each run of eight, of `run`,
+the accents just before them. -/
+@[expose]
+def overflowMarks : Nat → List UInt8 → List UInt8
+  | run, 0xCC :: 0x81 :: rest =>
+    0xCC :: 0x81 :: ((if run = 7 then [0xCC, 0x81] else []) ++ overflowMarks (run + 1) rest)
+  | _, byte :: rest => byte :: overflowMarks 0 rest
+  | _, [] => []
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -645,6 +671,54 @@ def rowsNotified (Sel : Machine) : Machine :=
     frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
       (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
         (· ++ (Terminal.Stream.Token.osc "9;linger".toUTF8.data.toList true).bytes) }
+
+/-- A wrong chooser: `Sel`, but each row of a frame sets the underline's colour after each SGR
+(`Picker.colourUnderline`), which the emulator does not record, so that an update colours the
+underline of the characters the query matches on a client that colours underlines. The headline
+that each frame shows what the chooser's state says, keeps the rest of the terminal and writes only
+what draws is shown to reject it. -/
+@[expose]
+def underlineColoured (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        (Picker.colourUnderline 0) }
+
+/-- A wrong chooser: `Sel`, but each row of a frame begins with a combining acute accent (U+0301),
+which the emulator puts on the cell the row's first character then replaces, so that each update
+writes a character that draws nothing, or that a client that kept it would draw on the row above.
+The headline that each frame shows what the chooser's state says, keeps the rest of the terminal
+and writes only what draws is shown to reject it. -/
+@[expose]
+def rowsMarked (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        ((Terminal.Stream.Token.char '\u0301').bytes ++ ·) }
+
+/-- A wrong chooser: `Sel`, but each row of a frame begins with RIGHT-TO-LEFT OVERRIDE (U+202E),
+which the emulator puts on the cell the row's first character then replaces, so that each update
+writes a character that draws nothing, or by which a client that kept it and applied it would
+reorder the rest of the row. The headline that each frame shows what the chooser's state says,
+keeps the rest of the terminal and writes only what draws is shown to reject it. -/
+@[expose]
+def rowsOverridden (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        ((Terminal.Stream.Token.char '\u202E').bytes ++ ·) }
+
+/-- A wrong chooser: `Sel`, but each row of a frame writes a ninth combining acute accent after
+each run of eight (`Picker.overflowMarks`), which the emulator drops, so that an update draws nine
+accents on a character on a client that keeps them. The headline that each frame shows what the
+chooser's state says, keeps the rest of the terminal and writes only what draws is shown to reject
+it. -/
+@[expose]
+def marksOverflowed (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
+        (Picker.overflowMarks 0) }
 
 end Machine
 

@@ -1503,6 +1503,78 @@ theorem chooser_shows_rejects_rows_notified :
                 decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
           []).2
 
+theorem chooser_shows_rejects_underline_coloured :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlineColoured Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, an update that paints every row would
+  -- set the underline's colour (SGR 58) after the first row's pen reset, which the model does not
+  -- state, where linger's update only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_rows_coloured { candidates := [] } {} (fun _ => default) false
+      .attributes false none _ _
+      ((h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+              ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+                decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
+          []).2
+
+theorem chooser_shows_rejects_rows_marked :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsMarked Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, an update that paints every row would
+  -- write a combining acute accent (U+0301) right after the CUP to the first row, with no
+  -- character before it in the row to carry it, where linger's update only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_rows_marked '\u0301' (by decide +kernel) { candidates := [] } {}
+      (fun _ => default) false .attributes false none _ _
+      ((h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+              ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+                decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
+          []).2
+
+theorem chooser_shows_rejects_rows_overridden :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsOverridden Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- over a terminal four columns wide and one row tall, an update that paints every row would
+  -- write RIGHT-TO-LEFT OVERRIDE (U+202E), which takes no column, right after the CUP to the first
+  -- row, where linger's update only draws
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  exact
+    Selector.Picker.not_drawing_rows_marked '\u202E' (by decide +kernel) { candidates := [] } {}
+      (fun _ => default) false .attributes false none _ _
+      ((h { candidates := [] } {} (fun _ => default) false .attributes false none (Vt.Vt.init 4 1)
+              ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+                decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
+          []).2
+
+theorem chooser_shows_rejects_marks_overflowed :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.marksOverflowed Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  -- with `e` and eight combining acute accents typed, on a terminal eight columns wide and two
+  -- rows tall, an update that paints every row would write nine accents on the query's `e`, where
+  -- linger's update writes the eight a cell holds
+  rintro ⟨-, h⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 2
+  exact
+    Selector.Picker.not_drawing_nine_at _ 17 (by decide +kernel)
+      ((h { candidates := [], query := "e\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301" } {}
+              (fun _ => default) true .attributes false none (Vt.Vt.init 8 2)
+              ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+                decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
+          []).2
+
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
   rw [show members.toArray = (⟨members⟩ : Array (String × ExactJSON.Value)) from rfl,

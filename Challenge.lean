@@ -5741,6 +5741,30 @@ theorem chooser_shows_rejects_rows_notified :
         Display.status Display.listing Fuzzy.align := by
   sorry
 
+@[kills chooser_shows]
+theorem chooser_shows_rejects_underline_coloured :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlineColoured Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_rows_marked :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsMarked Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_rows_overridden :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsOverridden Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_marks_overflowed :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.marksOverflowed Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by

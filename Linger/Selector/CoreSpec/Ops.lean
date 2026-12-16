@@ -48,20 +48,36 @@ def Draws : Terminal.Vt.Ref.Seq → Prop
   | .print _ | .format _ | .cr | .lf | .cup _ _ | .cha _ | .sgr _ => True
   | _ => False
 
+/-- **Marks with room**, of tokens of the terminal's stream (`Terminal.Stream.Token`) after
+`room` more marks have room: a character of no column (`Terminal.Vt.Ref.width`), a combining mark
+or a format character, which a terminal draws with the character before it, comes right after a
+character that takes a column, or after another mark, and at most eight come after one, as many as
+a cell holds (`Terminal.Vt.Cell.marks`). So no mark comes first, after a control sequence or a
+control, nor ninth. -/
+@[expose]
+def Marked : Nat → List Terminal.Stream.Token → Prop
+  | _, [] => True
+  | room, .char c :: ts =>
+    if Terminal.Vt.Ref.width c = 0 then 0 < room ∧ Marked (room - 1) ts else Marked 8 ts
+  | _, .text _ :: ts => Marked 8 ts
+  | _, _ :: ts => Marked 0 ts
+
 /-- **Bytes that only draw**: tokens of the terminal's stream (`Terminal.Stream.Token`), each well
 formed (`Token.Ok`), and each one the terminal reads as sequences of the model that draw (`Draws`,
-`Token.reads`), an SGR whose attributes the model does not state, blinking, strike-through or a
-bright colour (`Departure.pen`), or a character from U+0080 whose drawing the model does not state,
-one of no column or of two (`Departure.text`). So none of them tells, asks or answers anything,
-nor sets or resets a mode, insert mode (IRM) among them, even one the bytes set back. -/
+`Token.reads`) or a character from U+0080 whose drawing the model does not state, one of no column
+or of two (`Departure.text`), each mark with room (`Marked`). So none of them tells, asks or
+answers anything, nor sets or resets a mode, insert mode (IRM) among them, even one the bytes set
+back, nor sets an attribute of the pen the model does not state, and each mark is drawn with the
+character before it. -/
 @[expose, reducible]
 def Drawing (bytes : List UInt8) : Prop :=
   ∃ ts : List Terminal.Stream.Token,
     bytes = ts.flatMap Terminal.Stream.Token.bytes ∧
-      ∀ t ∈ ts,
+      (∀ t ∈ ts,
         t.Ok ∧
           ((∃ ss, t.reads = some ss ∧ ∀ s ∈ ss, Draws s) ∨
-            t.verdict = .departs .pen ∨ ∃ c, t = .char c ∧ t.verdict = .departs .text)
+            ∃ c, t = .char c ∧ t.verdict = .departs .text)) ∧
+      Marked 0 ts
 
 /-- **A frame keeps the rest of the terminal it draws on** (`Rest`) **and only draws**
 (`Drawing`), of an emulator's operations `T` (`Terminal.Ops`) and the chooser's parts `Sel`.
