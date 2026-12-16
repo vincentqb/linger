@@ -1,6 +1,6 @@
 module
 
-public import Os.CoreSpec
+import Os.CoreSpec
 
 public section
 

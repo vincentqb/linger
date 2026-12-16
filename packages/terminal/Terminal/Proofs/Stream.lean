@@ -1,5 +1,6 @@
 module
 
+public import Terminal.CoreSpec
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Mediation

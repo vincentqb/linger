@@ -1,6 +1,5 @@
 module
 
-public import Os.CoreSpec
 import all Os.CoreCode.Tool
 
 /-! # A tool linger runs is given the hang bound -/

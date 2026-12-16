@@ -1,6 +1,5 @@
 module
 
-public import Os.CoreSpec
 import all Os.CoreCode.Lock
 
 /-! # A lock is kept only of the file its path names, within a bounded number of attempts -/

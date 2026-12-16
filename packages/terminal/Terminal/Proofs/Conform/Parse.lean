@@ -1,5 +1,6 @@
 module
 
+public import Terminal.CoreSpec
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
@@ -24,11 +25,7 @@ theorem dec_unfold (n : Nat) :
     Ref.dec n =
       if n < 10 then [UInt8.ofNat (0x30 + n)]
       else Ref.dec (n / 10) ++ [UInt8.ofNat (0x30 + n % 10)] := by
-  conv =>
-    lhs; unfold Ref.dec; rw [WellFounded.Nat.fix_eq]
-  conv =>
-    rhs; unfold Ref.dec
-  simp only [dite_eq_ite]
+  rw [Ref.dec]
 
 theorem dec_eq_digits (n : Nat) : Ref.dec n = digits n := by
   induction n using digits.induct with

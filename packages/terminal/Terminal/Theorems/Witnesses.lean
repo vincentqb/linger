@@ -3,10 +3,7 @@ module
 public import Terminal.CoreCode.Render
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreCode.Mediation
-public import Terminal.CoreCode.Title
 public import Terminal.CoreSpec
-public import Terminal.CoreSpec.Wrong
-public import Terminal.CoreSpec.Controls
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State

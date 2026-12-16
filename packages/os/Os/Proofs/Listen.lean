@@ -1,7 +1,5 @@
 module
 
-public import Os.CoreSpec
-public import Os.CoreCode.Listen
 import all Os.CoreCode.Listen
 
 /-! # A report names exactly the endpoints of the sockets held -/

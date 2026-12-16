@@ -1,5 +1,6 @@
 module
 
+public import Terminal.CoreSpec.Controls
 import all Terminal.CoreSpec
 import all Terminal.CoreSpec.Controls
 import all Terminal.CoreSpec.Classes

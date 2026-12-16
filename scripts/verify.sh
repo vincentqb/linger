@@ -98,7 +98,7 @@ fi
 # modules are named one by one. Tests stay out: shake cannot see `example` or
 # `#guard` uses. Linger.Os.Suites.Shim and Verify.Main stay out to bound the cost.
 # Shake writes its suggestions to standard output; the build log it replays first goes to
-# standard error.
+# standard error. Stage 2e shakes each package as this shakes linger.
 shake_modules="$(git ls-files 'Theorems/*.lean' 'Linger/*/Proofs/*.lean' | sed 's/[.]lean$//; s#/#.#g')"
 # shellcheck disable=SC2086  # one module name per word
 ./lake shake --keep-implied Linger Linger.App.WorldCode.Main $shake_modules \
@@ -225,11 +225,11 @@ if grep '^warning' "$logs/comparator.log"; then
   fail "Challenge.lean has warnings (see $logs/comparator.log)"
 fi
 
-say "2e. packages (each package's build, statement, lint and headline theorems, on its own)"
+say "2e. packages (each package's build, statement, imports, lint and headline theorems, on its own)"
 # Each package under packages/ is a Lake package with its own challenge, which linger trusts: build
-# it alone, with its unit tests and statement step, lint it as linger is linted, and check that its
-# solution proves its challenge. It shares this checkout's packages (`packagesDir`), so this
-# fetches nothing.
+# it alone, with its unit tests and statement step, shake its imports and lint it as linger's are
+# shaken and linted, and check that its solution proves its challenge. It shares this checkout's
+# packages (`packagesDir`), so this fetches nothing.
 for pkg in packages/*/; do
   pkg="${pkg%/}"
   name="$(basename "$pkg")"
@@ -239,13 +239,29 @@ for pkg in packages/*/; do
     grep -E '^(warning|error)' "$logs/$name-build.log"
     fail "$pkg is not warning-clean"
   fi
+  # Shake reads the oleans the package's build just wrote, over the roots of its library and its
+  # proof modules, named one by one as stage 1 names linger's. Its unit tests stay out, as
+  # linger's do, and so does its module of checks: it takes the challenge library's attribute
+  # by the one import the gates allow it, a `meta import`, where shake asks for a plain one.
+  pkg_modules="$(cd "$pkg" && {
+    awk '/^[[:space:]]*roots :=/ { on = 1 } on { print; if (/\]/) exit }' lakefile.lean \
+      | grep -o '`[[:alnum:]_.]*' | tr -d '`' | grep -Ev '[.]Tests([.]|$)|[.]WorldCode[.]Checks$'
+    git ls-files -- '*/Proofs.lean' '*/Proofs/*.lean' '*/Theorems/*.lean' | sed 's/[.]lean$//; s#/#.#g'
+  })"
+  printf '%s\n' "$pkg_modules" | grep -qx '[[:alnum:]]*[.]Solution' \
+    || fail "$pkg's library names no solution among the roots shake reads"
+  # shellcheck disable=SC2086  # one module name per word
+  (cd "$pkg" && ../../lake shake --keep-implied $pkg_modules) \
+    > "$logs/$name-shake.log" 2> "$logs/$name-shake-build.log" \
+    && [ ! -s "$logs/$name-shake.log" ] \
+    || { cat "$logs/$name-shake.log" "$logs/$name-shake-build.log"; fail "lake shake suggests import changes in $pkg"; }
   (cd "$pkg" && ../../lake script run software_challenge/lint) > "$logs/$name-lint.log" 2>&1 \
     || { grep -v '^[✔⣿]' "$logs/$name-lint.log" | tail -20; fail "the challenge library's lint refused $pkg (see $logs/$name-lint.log)"; }
   (cd "$pkg" && ../../lake comparator --inadvisably-no-sandbox) > "$logs/$name-comparator.log" 2>&1 \
     || { grep -v '^Exporting' "$logs/$name-comparator.log" | tail -20; fail "lake comparator rejected $pkg's headline theorems"; }
   [ "$(tail -1 "$logs/$name-comparator.log")" = 'Your solution is okay!' ] \
     || fail "lake comparator did not accept $pkg's headline theorems (see $logs/$name-comparator.log)"
-  printf '  %s: build, statement, lint and headline theorems OK\n' "$pkg"
+  printf '  %s: build, statement, imports, lint and headline theorems OK\n' "$pkg"
 done
 
 say "2f. world claims (every check, linger's and each package's)"

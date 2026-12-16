@@ -1,5 +1,6 @@
 module
 
+public import Terminal.CoreSpec.Classes
 import all Terminal.CoreSpec
 import all Terminal.CoreSpec.Classes
 import all Terminal.CoreCode.Vt

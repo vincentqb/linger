@@ -2,7 +2,6 @@ module
 
 import all Terminal.CoreCode.Mediation
 public import Terminal.CoreSpec
-public import Terminal.CoreSpec.Classes
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Render
