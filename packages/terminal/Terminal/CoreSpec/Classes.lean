@@ -479,6 +479,20 @@ and any other after a semicolon (`subParams`), and the intermediate bytes. -/
 @[expose]
 def Csi.spelling (c : Csi) : List UInt8 := c.marker.toList ++ subParams c.params ++ c.inters
 
+/-- What linger's terminal holds of a control sequence it is still collecting, `c`, written as the
+bytes after `CSI` that leave it holding the same (`Csi.Collect.step`): the private marker, the
+closed parameters with their separators (`subParams`) and the separator after the last, the digits
+of the parameter it reads, the first two intermediate bytes, past which it tells none apart, and a
+`?` after them, a private marker past the first byte, when the sequence is one no terminal acts
+on. -/
+@[expose]
+def Csi.Collect.spelling (c : Csi.Collect) : List UInt8 :=
+  c.marker.toList ++ subParams c.params ++
+    (if c.params = [] then [] else [if c.curSub then 0x3A else 0x3B]) ++
+    (if c.haveCur then Vt.Ref.dec c.cur else []) ++
+    c.inters.take 2 ++
+    if c.ignored then [0x3F] else []
+
 /-- The verdict of a control sequence longer than the scanner holds of one, `Mediation.csiCap`
 bytes with its `ESC [` but not its final byte, from what the terminal reads in it, `c`, and its
 final byte `f`: withheld when no terminal acts on it; and otherwise the verdict of what linger

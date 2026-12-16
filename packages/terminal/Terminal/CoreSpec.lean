@@ -1451,6 +1451,24 @@ def Scan.Bounded : Scan → Prop
   | .c1 inner => inner.Bounded
   | _ => True
 
+/-- A scanner state cut to what its caps let it hold (`Scan.Bounded`), its newest bytes kept:
+three of a UTF-8 character, `csiCap` of a control sequence and of a DCS's head, `oscCap` of an
+OSC, and of a held DCS what `dcsCap` leaves of its payload; and within a C1 byte's sequence the
+same, where a second C1 byte, which the scanner never holds, cuts it to nothing (`ground`). A state
+is its own cut exactly when it holds no more than its caps let it and no C1 byte within a C1
+byte's sequence. -/
+@[expose]
+def Scan.capped : Scan → Scan
+  | .lead rev => .lead (rev.take 3)
+  | .csi rev => .csi (rev.take csiCap)
+  | .osc rev escSeen => .osc (rev.take oscCap) escSeen
+  | .dcsHead rev => .dcsHead (rev.take csiCap)
+  | .dcs kind payloadRev escSeen =>
+    .dcs kind (payloadRev.take (dcsCap - 4 - if escSeen then 1 else 0)) escSeen
+  | .c1 (.c1 _) => .ground
+  | .c1 inner => .c1 inner.capped
+  | s => s
+
 /-- The command line a shell gives with a `C` mark, as the mediator read it: the bytes it
 decoded, and whether they are all of it. A mark longer than `oscCap`, which the scanner releases
 before it ends, or a value that stops decoding, gives the bytes read before that, not whole. -/

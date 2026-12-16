@@ -32,6 +32,7 @@ import all Terminal.Proofs.Sent
 import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Decode
+import all Terminal.Proofs.Held
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
@@ -1442,6 +1443,273 @@ theorem osc_escape_bell_rejects_rung :
         ⟨[0x32, 0x3B, 0x78], rfl, by decide⟩)
   exact absurd same (by decide +kernel)
 
+theorem escape_inside (v : Vt.Vt) (pre : List UInt8) (between : v.atBoundary = true) :
+    (Vt.OpenSequence pre → v.feed (pre ++ [0x1B]) = v.feed [0x1B]) ∧
+      (Vt.OpenString pre → v.feed (pre ++ [0x1B, 0x1B]) = v.feed (pre ++ [0x1B])) :=
+  Vt.Held.escape_inside v pre between
+
+theorem escape_inside_rejects_ignored :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        v.atBoundary = true →
+          (Vt.OpenSequence pre →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x1B] [0x1B, 0x5B, 0x31] Vt.Vt.feed v
+                  (pre ++ [0x1B]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x1B] [0x1B, 0x5B, 0x31] Vt.Vt.feed v [0x1B]) ∧
+            (Vt.OpenString pre →
+              Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x1B] [0x1B, 0x5B, 0x31] Vt.Vt.feed v
+                  (pre ++ [0x1B, 0x1B]) =
+                Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x1B] [0x1B, 0x5B, 0x31] Vt.Vt.feed v
+                  (pre ++ [0x1B])) := by
+  intro h
+  -- `ESC [ 1`, then ESC and `C`: the ESC abandons the sequence, and `ESC C` moves nothing, where
+  -- a terminal that ignored the ESC would read `CSI 1 C` and move the cursor
+  have same :=
+    congrArg (fun w => (Vt.Vt.feed w [0x43]).cursorPos)
+      ((h (Vt.Vt.init 2 1) [0x1B, 0x5B, 0x31] (by decide +kernel)).1
+        (.inr ⟨[0x31], rfl, by decide⟩))
+  exact absurd same (by decide +kernel)
+
+theorem escape_inside_rejects_abandoned :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        v.atBoundary = true →
+          (Vt.OpenSequence pre →
+              Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x1B] [0x1B] Vt.Vt.feed v (pre ++ [0x1B]) =
+                Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x1B] [0x1B] Vt.Vt.feed v [0x1B]) ∧
+            (Vt.OpenString pre →
+              Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x1B] [0x1B] Vt.Vt.feed v (pre ++ [0x1B, 0x1B]) =
+                Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x1B] [0x1B] Vt.Vt.feed v (pre ++ [0x1B])) := by
+  intro h
+  -- `ESC ]`, its ESC and another ESC, then BEL: the OSC still waits on its ST, which BEL ends,
+  -- where a terminal that began an escape sequence at the second ESC would ring the bell
+  have same :=
+    congrArg (fun w => (Vt.Vt.feed w [0x07]).bell)
+      ((h (Vt.Vt.init 2 1) [0x1B, 0x5D] (by decide +kernel)).2 (.inl ⟨[], rfl, by simp⟩))
+  exact absurd same (by decide +kernel)
+
+theorem del_inside (v : Vt.Vt) (pre : List UInt8) (between : v.atBoundary = true)
+    (opening : Vt.Ref.Opening pre) : v.feed (pre ++ [0x7F]) = v.feed pre :=
+  Vt.Held.del_inside v pre between opening
+
+theorem del_inside_rejects_ended :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        v.atBoundary = true →
+          Vt.Ref.Opening pre →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0x7F] [0x7F] Vt.Vt.feed v (pre ++ [0x7F]) =
+            Vt.Ref.readsAs [0x1B, 0x5B, 0x7F] [0x7F] Vt.Vt.feed v pre := by
+  intro h
+  -- `ESC [`, then DEL: the terminal ignores DEL and stays in the sequence, where one that ended
+  -- the sequence there would be between sequences
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 2 1) [0x1B, 0x5B] (by decide +kernel) (.inr (.inl ⟨[], rfl, by simp⟩)))
+  exact absurd same (by decide +kernel)
+
+theorem controls_inside (v : Vt.Vt) (pre : List UInt8) (c : UInt8) (between : v.atBoundary = true) :
+    (Vt.OpenSequence pre →
+        c < 0x20 →
+        c ≠ 0x18 →
+        c ≠ 0x1A →
+        c ≠ 0x1B →
+        (v.feed (pre ++ [c])).repeats = v.repeats ∧
+          (v.repeats = none → v.feed (pre ++ [c]) = v.feed (c :: pre))) ∧
+      (Vt.OpenString pre →
+        c < 0x20 →
+        c ≠ 0x18 →
+        c ≠ 0x1A →
+        c ≠ 0x1B →
+        (Vt.OpenOsc pre → c ≠ 0x07) →
+        (v.feed (pre ++ [0x1B, c])).repeats = v.repeats ∧
+          (v.repeats = none → v.feed (pre ++ [0x1B, c]) = v.feed (c :: pre ++ [0x1B]))) ∧
+      (Vt.OpenCommand pre →
+        (v.feed (pre ++ [0x07])).repeats = v.repeats ∧
+          (v.repeats = none → v.feed (pre ++ [0x07]) = v.feed (0x07 :: pre))) :=
+  Vt.Held.controls_inside v pre c between
+
+theorem controls_inside_rejects_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenSequence pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [c])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [c]) =
+                    Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v (c :: pre))) ∧
+            (Vt.OpenString pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v
+                      (pre ++ [0x1B, c])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [0x1B, c]) =
+                    Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v
+                      (c :: pre ++ [0x1B]))) ∧
+            (Vt.OpenCommand pre →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v
+                      (pre ++ [0x07])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v (pre ++ [0x07]) =
+                    Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v
+                      (0x07 :: pre))) := by
+  intro h
+  -- `ESC [`, then BEL: the terminal rings the bell within the sequence, as it would before it,
+  -- where one that dropped BEL there would not
+  have same :=
+    congrArg (·.bell)
+      (((h (Vt.Vt.init 2 1) [0x1B, 0x5B] 0x07 (by decide +kernel)).1 (.inr ⟨[], rfl, by simp⟩)
+            (by decide) (by decide) (by decide) (by decide)).2
+        (by decide +kernel))
+  exact absurd same (by decide +kernel)
+
+theorem controls_inside_rejects_escape_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenSequence pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (pre ++ [c])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (pre ++ [c]) =
+                    Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (c :: pre))) ∧
+            (Vt.OpenString pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              (Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (pre ++ [0x1B, c])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (pre ++ [0x1B, c]) =
+                    Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (c :: pre ++ [0x1B]))) ∧
+            (Vt.OpenCommand pre →
+              (Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (pre ++ [0x07])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (pre ++ [0x07]) =
+                    Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
+                      (0x07 :: pre))) := by
+  intro h
+  -- `ESC P` and an ESC, then BEL: the terminal rings the bell after the string's ESC, as it would
+  -- before the string, where one that dropped BEL there would not
+  have same :=
+    congrArg (·.bell)
+      (((h (Vt.Vt.init 2 1) [0x1B, 0x50] 0x07 (by decide +kernel)).2.1
+            (.inr ⟨0x50, [], rfl, .inl rfl, by simp⟩) (by decide) (by decide) (by decide)
+            (by decide) (fun ⟨_, e, _⟩ => by simp at e)).2
+        (by decide +kernel))
+  exact absurd same (by decide +kernel)
+
+theorem controls_inside_rejects_silent_bell :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenSequence pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v (pre ++ [c])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v (pre ++ [c]) =
+                    Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v (c :: pre))) ∧
+            (Vt.OpenString pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              (Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v
+                      (pre ++ [0x1B, c])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v (pre ++ [0x1B, c]) =
+                    Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v
+                      (c :: pre ++ [0x1B]))) ∧
+            (Vt.OpenCommand pre →
+              (Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v
+                      (pre ++ [0x07])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v (pre ++ [0x07]) =
+                    Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v
+                      (0x07 :: pre))) := by
+  intro h
+  -- `ESC P`, then BEL: the terminal rings the bell within the string, as it would before it,
+  -- where one that kept the string silent would not
+  have same :=
+    congrArg (·.bell)
+      (((h (Vt.Vt.init 2 1) [0x1B, 0x50] 0x07 (by decide +kernel)).2.2
+            ⟨0x50, [], rfl, .inl rfl, by simp⟩).2
+        (by decide +kernel))
+  exact absurd same (by decide +kernel)
+
+theorem controls_inside_rejects_repeatless :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (c : UInt8),
+        v.atBoundary = true →
+          (Vt.OpenSequence pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (pre ++ [c])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (pre ++ [c]) =
+                    Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (c :: pre))) ∧
+            (Vt.OpenString pre →
+              c < 0x20 →
+              c ≠ 0x18 →
+              c ≠ 0x1A →
+              c ≠ 0x1B →
+              (Vt.OpenOsc pre → c ≠ 0x07) →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (pre ++ [0x1B, c])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (pre ++ [0x1B, c]) =
+                    Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (c :: pre ++ [0x1B]))) ∧
+            (Vt.OpenCommand pre →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (pre ++ [0x07])).repeats =
+                  v.repeats ∧
+                (v.repeats = none →
+                  Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (pre ++ [0x07]) =
+                    Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
+                      (0x07 :: pre))) := by
+  intro h
+  -- `x`, then `ESC [` and a line feed within it: the line feed keeps the `x` that REP repeats,
+  -- as one before the sequence would, where a terminal that dropped it there would repeat nothing
+  have same :=
+    ((h ((Vt.Vt.init 2 1).feed [0x78]) [0x1B, 0x5B] 0x0A (by decide +kernel)).1
+        (.inr ⟨[], rfl, by simp⟩) (by decide) (by decide) (by decide) (by decide)).1
+  exact absurd same (by decide +kernel)
+
 theorem feed_decodes (v : Vt.Vt) (bytes : List UInt8) (b : UInt8)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (between : v.atBoundary = true) (high : ∀ x ∈ bytes, 0x80 ≤ x) (ascii : b < 0x80) :
@@ -1521,6 +1789,116 @@ theorem feed_decodes_rejects_surrogate_merged :
     congrArg Vt.Vt.cursorPos
       (h _ [0xED, 0xA0, 0x80] 0x41 (.init 5 1) (by decide +kernel) (by decide) (by decide))
   exact absurd same (by decide +kernel)
+
+theorem char_cut (v : Vt.Vt) (pre : List UInt8) (b : UInt8) (between : v.atBoundary = true)
+    (unfinished : Vt.Unfinished pre)
+    (cut : Vt.Ref.decode (pre ++ [b]) = '\uFFFD' :: Vt.Ref.decode [b]) :
+    v.feed (pre ++ [b]) = v.feed [0xEF, 0xBF, 0xBD, b] :=
+  Vt.Held.char_cut v pre b between unfinished cut
+
+theorem char_cut_rejects_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          Vt.Ref.decode (pre ++ [b]) = '\uFFFD' :: Vt.Ref.decode [b] →
+          Vt.Ref.readsAs [0xC2, 0x41] [0x41] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0xC2, 0x41] [0x41] Vt.Vt.feed v [0xEF, 0xBF, 0xBD, b] := by
+  intro h
+  -- C2, which begins a character of two bytes, then `A`: the terminal draws U+FFFD and then the
+  -- `A`, where one that dropped the C2 would draw the `A` alone
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h (Vt.Vt.init 3 1) [0xC2] 0x41 (by decide +kernel)
+        (.inr (.inr (.inr (.inr ⟨'\u0080', 1, by decide, by decide, by decide⟩)))) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem char_cut_rejects_lead_dropped :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (b : UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          Vt.Ref.decode (pre ++ [b]) = '\uFFFD' :: Vt.Ref.decode [b] →
+          Vt.Ref.readsAs [0xC2, 0xC2] [0xC2] Vt.Vt.feed v (pre ++ [b]) =
+            Vt.Ref.readsAs [0xC2, 0xC2] [0xC2] Vt.Vt.feed v [0xEF, 0xBF, 0xBD, b] := by
+  intro h
+  -- C2, then C2 again: the second cuts the first short, for which the terminal draws U+FFFD, where
+  -- one that dropped the first would draw nothing yet
+  have same :=
+    congrArg Vt.Vt.cursorPos
+      (h (Vt.Vt.init 3 1) [0xC2] 0xC2 (by decide +kernel)
+        (.inr (.inr (.inr (.inr ⟨'\u0080', 1, by decide, by decide, by decide⟩)))) (by decide))
+  exact absurd same (by decide +kernel)
+
+theorem vt_holds (v : Vt.Vt) (pre : List UInt8) (between : v.atBoundary = true)
+    (unfinished : Vt.Unfinished pre) : v.feed pre = v.feed (Vt.Ref.held pre) :=
+  Vt.Held.vt_holds v pre between unfinished
+
+theorem vt_holds_rejects_newest :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          Vt.Ref.oscNewest Vt.Vt.feed v pre = Vt.Ref.oscNewest Vt.Vt.feed v (Vt.Ref.held pre) := by
+  intro h
+  -- an OSC whose payload is `1` and then 2048 `0`s: the terminal keeps the first 2048 bytes, the
+  -- `1` among them, where one that kept the newest would hold only `0`s
+  have hok :
+    ∀ x ∈ (0x31 :: List.replicate 2048 0x30 : List UInt8),
+      x ≠ 0x07 ∧ x ≠ 0x1B ∧ x ≠ 0x18 ∧ x ≠ 0x1A := by
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · decide
+    · rw [List.eq_of_mem_replicate hx]
+      decide
+  have same :=
+    congrArg (·.pstate)
+      (h (Vt.Vt.init 1 1) (0x1B :: 0x5D :: 0x31 :: List.replicate 2048 0x30) (by decide +kernel)
+        (.inr (.inr (.inl ⟨_, [], (List.append_nil _).symm, hok, .inl rfl⟩))))
+  have hl :
+    Vt.Ref.oscNewest Vt.Vt.feed (Vt.Vt.init 1 1)
+        (0x1B :: 0x5D :: 0x31 :: List.replicate 2048 0x30) =
+      (Vt.Vt.init 1 1).feed (0x1B :: 0x5D :: 0x30 :: List.replicate 2047 0x30) := by
+    unfold Vt.Ref.oscNewest
+    rw [ite_eq_left (by decide +kernel)]
+    exact congrArg _ (by decide +kernel)
+  have hr :
+    Vt.Ref.oscNewest Vt.Vt.feed (Vt.Vt.init 1 1)
+        (Vt.Ref.held (0x1B :: 0x5D :: 0x31 :: List.replicate 2048 0x30)) =
+      (Vt.Vt.init 1 1).feed (0x1B :: 0x5D :: 0x31 :: List.replicate 2047 0x30) := by
+    have hheld :
+      Vt.Ref.held (0x1B :: 0x5D :: 0x31 :: List.replicate 2048 0x30) =
+        0x1B :: 0x5D :: 0x31 :: List.replicate 2047 0x30 := by
+      decide +kernel
+    rw [hheld]
+    unfold Vt.Ref.oscNewest
+    rw [ite_eq_right (by decide +kernel)]
+  rw [hl, hr] at same
+  have hg : (Vt.Vt.init 1 1).pstate = .ground := rfl
+  have hu : (Vt.Vt.init 1 1).u8need = 0 := rfl
+  have hok0 :
+    ∀ x ∈ (0x30 :: List.replicate 2047 0x30 : List UInt8),
+      x ≠ 0x07 ∧ x ≠ 0x1B ∧ x ≠ 0x18 ∧ x ≠ 0x1A := by
+    intro x hx
+    obtain rfl : x = 0x30 := by
+      rcases List.mem_cons.mp hx with rfl | hx
+      · rfl
+      · exact List.eq_of_mem_replicate hx
+    decide
+  have hok1 :
+    ∀ x ∈ (0x31 :: List.replicate 2047 0x30 : List UInt8),
+      x ≠ 0x07 ∧ x ≠ 0x1B ∧ x ≠ 0x18 ∧ x ≠ 0x1A :=
+    fun x hx =>
+    hok x
+      (by
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact List.mem_cons_self
+        · exact
+            List.mem_cons_of_mem _
+              (List.mem_replicate.mpr ⟨by omega, (List.eq_of_mem_replicate hx)⟩))
+  obtain ⟨a0, t0, h0, e0⟩ := Vt.Held.osc_first _ hg hu 0x30 _ hok0
+  obtain ⟨a1, t1, h1, e1⟩ := Vt.Held.osc_first _ hg hu 0x31 _ hok1
+  rw [h0, h1] at same
+  have hacc : a0 = a1 := by injection same
+  rw [hacc, e1] at e0
+  exact absurd (List.cons.inj e0).1 (by decide)
 
 theorem repeatAtMost_eq_repeat (v : Vt.Vt) (cap count : Nat) (f : Vt.Vt → Vt.Vt) :
     v.repeatAtMost cap count f = Nat.repeat f (min count cap) v :=
@@ -3988,6 +4366,33 @@ theorem escape_released_rejects_terminated :
       (h (Vt.Vt.init 2 1) (.oscPass true) 0x37 rfl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
+theorem scan_capped (v : Vt.Vt) (s : Mediation.Scan) (bytes : Render.Bytes)
+    (within : s.capped = s) :
+    (Mediation.feed v s bytes).scan.capped = (Mediation.feed v s bytes).scan :=
+  Mediation.scan_capped v s bytes within
+
+theorem scan_capped_rejects_hoarding :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (bytes : Render.Bytes),
+        s.capped = s →
+          (Stream.hoarding Mediation.feed v s bytes).scan.capped =
+            (Stream.hoarding Mediation.feed v s bytes).scan := by
+  intro h
+  -- an OSC of 255 payload bytes, one more than the scanner holds of one with its `ESC ]`: a
+  -- scanner that held it whole would hold more than its cap
+  have same := h (Vt.Vt.init 1 1) .ground ([0x1B, 0x5D] ++ List.replicate 255 0x41) rfl
+  exact absurd same (by decide +kernel)
+
+theorem scan_capped_rejects_nested :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (bytes : Render.Bytes),
+        s.capped = s →
+          (Stream.nested Mediation.feed v s bytes).scan.capped =
+            (Stream.nested Mediation.feed v s bytes).scan := by
+  intro h
+  -- ESC, then CSI's C1 byte: the scanner holds the C1 byte within the escape sequence, and one
+  -- that held it within another would hold two
+  have same := h (Vt.Vt.init 1 1) .ground [0x1B, 0x9B] rfl
+  exact absurd same (by decide +kernel)
+
 theorem lines_exact (v : Vt.Vt) (bytes : List UInt8)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (between : v.atBoundary = true) (kept : Vt.mayErase bytes = false)
@@ -4196,10 +4601,25 @@ theorem string_controls_applies :
 theorem osc_escape_bell_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
 
+theorem escape_inside_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem del_inside_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem controls_inside_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
 theorem feed_decodes_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ :
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
       v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], 0, .init 1 1, by decide +kernel⟩
+
+theorem char_cut_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem vt_holds_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
 
 theorem next_bounded_applies :
     ∃ (budget : Nat) (p : Replay.Plan) (q : Replay.Plan) (bytes : Render.Bytes),

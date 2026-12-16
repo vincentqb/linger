@@ -1,17 +1,19 @@
 module
 
 public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Classes
 
 public section
 
 /-! # The controls a terminal reads inside sequences and strings
 
-What the headlines of CAN and SUB, of the bytes from 0x80 inside a sequence, of an ESC inside a
-string, of a control inside a sequence or a string and of UTF-8's ill-formed sequences are stated
-in: an OSC or a string still open, a DCS, PM or APC string still open, the escape sequences a
-control may interrupt, the output after which a terminal folds the next byte, a UTF-8 decoder as
-Unicode §3.9 defines one, and the scanner states that hold a string's ESC. Bodies are exposed:
-each definition here is its own specification. -/
+What the headlines of CAN and SUB, of the bytes from 0x80 inside a sequence, of an ESC, a DEL or a
+control inside a sequence or a string, of UTF-8's ill-formed sequences and of what a terminal holds
+of unfinished output are stated in: an escape or control sequence still open, an OSC or a string
+still open, a DCS, PM or APC string still open, the escape sequences a control may interrupt, the
+output after which a terminal folds the next byte, a UTF-8 decoder as Unicode §3.9 defines one, the
+bytes of an OSC a terminal keeps and what it holds of unfinished output, and the scanner states
+that hold a string's ESC. Bodies are exposed: each definition here is its own specification. -/
 
 namespace Terminal.Vt
 
@@ -42,6 +44,19 @@ def OpenCommand (pre : List UInt8) : Prop :=
     pre = 0x1B :: intro :: data ∧
       (intro = 0x50 ∨ intro = 0x5E ∨ intro = 0x5F) ∧
       ∀ b ∈ data, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
+
+/-- An escape or control sequence still open, as a program writes one: ESC alone or with
+intermediate bytes, `0x20` to `0x2F`, or `ESC [` with parameter, private-marker and intermediate
+bytes, `0x20` to `0x3F`. -/
+@[expose]
+def OpenSequence (pre : List UInt8) : Prop :=
+  (∃ inter, pre = 0x1B :: inter ∧ ∀ b ∈ inter, 0x20 ≤ b ∧ b ≤ 0x2F) ∨
+    ∃ body, pre = 0x1B :: 0x5B :: body ∧ ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F
+
+/-- How many bytes of an OSC's payload linger's terminal keeps, the first that came: at the OSC's
+end it reads the OSC from them alone. -/
+@[expose]
+def oscKept : Nat := 2048
 
 namespace Ref
 
@@ -120,6 +135,25 @@ def Decoding.decode (d : Decoding) : List UInt8 → List Char
 /-- The characters UTF-8 bytes decode to between characters (`Decoding.decode`). -/
 @[expose]
 def decode (bytes : List UInt8) : List Char := Decoding.idle.decode bytes
+
+/-- What a terminal holds of unfinished output (`Unfinished`), written as the output that leaves it
+holding the same: an escape sequence's ESC and at most its first two intermediate bytes, past which
+the terminal tells none apart; a control sequence's `ESC [` and what its collector holds
+(`Stream.Csi.Collect.spelling`); an OSC's `ESC ]`, the first `oscKept` bytes of its payload and the
+ESC that may begin its ST; a DCS, SOS, PM or APC string's ESC and introducer and that ESC, the
+terminal keeping none of its data; and the first bytes of a character, as they came. -/
+@[expose]
+def held : List UInt8 → List UInt8
+  | 0x1B :: intro :: rest =>
+    if intro = 0x5B then [0x1B, 0x5B] ++ (rest.foldl Stream.Csi.Collect.step {}).spelling
+    else
+      if intro = 0x5D then
+        [0x1B, 0x5D] ++ (rest.filter (· != 0x1B)).take oscKept ++ rest.filter (· == 0x1B)
+      else
+        if intro = 0x50 ∨ intro = 0x58 ∨ intro = 0x5E ∨ intro = 0x5F then
+          [0x1B, intro] ++ rest.filter (· == 0x1B)
+        else (0x1B :: intro :: rest).take 3
+  | bytes => bytes
 
 end Ref
 

@@ -13,7 +13,8 @@ import all Terminal.Proofs.Conform.Parse
 /-! # Owned terminal queries without client dependence
 
 The mediator is a pure stream transducer. These theorems pin its replies, its full-result chunk
-law, its unchanged `Vt.feed` projection, and the bound on all retained candidate bytes.
+law, its unchanged `Vt.feed` projection, and the bound on all retained candidate bytes, with no C1
+byte held within a C1 byte's sequence (`scan_capped`).
 Presentation-client state does not occur in any statement or input.
 -/
 
@@ -563,6 +564,134 @@ theorem feed_bounded (v : Vt) (s : Scan) (bytes : Bytes) (h : s.Bounded) :
   | cons b bs ih =>
     simp only [feed]
     exact ih (v := v.step b) (s := (s.advance v (v.step b) b).scan) h.advance
+
+/-! ### No C1 byte within a C1 byte's sequence -/
+
+/-- Whether a scanner state holds a C1 byte. -/
+def Scan.isC1 : Scan → Bool
+  | .c1 _ => true
+  | _ => false
+
+/-- A scanner state holds no C1 byte within a held C1 byte's sequence. -/
+def Scan.Flat : Scan → Prop
+  | .c1 inner => inner.isC1 = false
+  | _ => True
+
+/-- A state that holds no C1 byte holds none within a C1 byte's sequence. -/
+theorem flat_of_isC1 {s : Scan} (h : s.isC1 = false) : s.Flat := by
+  cases s <;> simp_all [Scan.isC1, Scan.Flat]
+
+/-- A list is its own first `k` elements exactly when it has at most `k`. -/
+theorem take_eq_self {α : Type} (l : List α) (k : Nat) : l.take k = l ↔ l.length ≤ k := by
+  constructor
+  · intro h
+    have := congrArg List.length h
+    simp only [List.length_take] at this
+    omega
+  · exact List.take_of_length_le
+
+/-- A state that holds no C1 byte is within its caps exactly when capping keeps it. -/
+theorem capped_eq_low {s : Scan} (h : s.isC1 = false) : s.capped = s ↔ s.Bounded := by
+  cases s <;> simp_all [Scan.isC1, Scan.capped, Scan.Bounded, take_eq_self]
+  case dcs kind payloadRev escSeen => cases escSeen <;> simp [dcsCap]
+
+/-- A state is its own cut exactly when it is within its caps and holds no C1 byte within a C1
+byte's sequence. -/
+theorem capped_eq_iff (s : Scan) : s.capped = s ↔ s.Bounded ∧ s.Flat := by
+  by_cases h : s.isC1 = false
+  · rw [capped_eq_low h]
+    exact ⟨fun hb => ⟨hb, flat_of_isC1 h⟩, fun hb => hb.1⟩
+  · cases s with
+    | c1 inner =>
+      by_cases hi : inner.isC1 = false
+      · have hc : (Scan.c1 inner).capped = .c1 inner.capped := by
+          cases inner <;> simp_all [Scan.isC1, Scan.capped]
+        rw [hc, Scan.c1.injEq, capped_eq_low hi]
+        simp [Scan.Bounded, Scan.Flat, hi]
+      · obtain ⟨t, rfl⟩ : ∃ t, inner = .c1 t := by cases inner <;> simp_all [Scan.isC1]
+        simp [Scan.capped, Scan.Flat, Scan.isC1]
+    | _ => simp [Scan.isC1] at h
+
+/-- An escape's step leaves the scanner holding no C1 byte, -/
+theorem escStep_low (b : UInt8) : (escStep b).scan.isC1 = false := by
+  unfold escStep
+  repeat' split
+  all_goals rfl
+
+/-- …and so does a byte in ground, -/
+theorem groundStep_low (idle : Bool) (b : UInt8) : (groundStep idle b).scan.isC1 = false := by
+  unfold groundStep
+  repeat' split
+  all_goals rfl
+
+/-- …and a DCS's head's end. -/
+theorem dcsHeadEnd_low (rev : Bytes) (f : UInt8) : (dcsHeadEnd rev f).scan.isC1 = false := by
+  unfold dcsHeadEnd
+  dsimp only
+  repeat' split
+  all_goals rfl
+
+/-- A byte read as it came, or folded, by a state that holds no C1 byte, leaves one that holds
+none. -/
+theorem stepLow_low {s : Scan} {u v : Vt} {b : UInt8} (h : s.isC1 = false) :
+    (s.stepLow u v b).scan.isC1 = false := by
+  cases s <;> unfold Scan.stepLow <;> dsimp only
+  all_goals repeat' split
+  all_goals
+    first
+    | exact escStep_low _
+    | exact groundStep_low _ _
+    | (rw [csiEnd_scan]; rfl)
+    | (rw [csiLongEnd_scan]; rfl)
+    | (rw [oscEnd_scan]; rfl)
+    | exact dcsHeadEnd_low _ _
+    | rfl
+    | simp_all [Scan.isC1]
+
+/-- One byte keeps the scanner from holding a C1 byte within a held C1 byte's sequence. -/
+theorem step_flat {s : Scan} {u v : Vt} {b : UInt8} (h : s.Flat) : (s.step u v b).scan.Flat := by
+  unfold Scan.step
+  split
+  · unfold Scan.cancel
+    trivial
+  · cases s
+    case c1 inner =>
+      dsimp only
+      split
+      · exact flat_of_isC1 (stepLow_low (s := inner) h)
+      · exact flat_of_isC1 (groundStep_low _ _)
+    all_goals
+      dsimp only
+      split
+      · split
+        · split
+          · rfl
+          · trivial
+        · exact flat_of_isC1 (stepLow_low rfl)
+      · exact flat_of_isC1 (stepLow_low rfl)
+
+/-- …and so does a byte the scanner releases as REP's. -/
+theorem advance_flat {s : Scan} {u v : Vt} {b : UInt8} (h : s.Flat) :
+    (s.advance u v b).scan.Flat := by
+  rw [advance_scan]
+  exact step_flat h
+
+/-- Every finite child-output stream keeps the scanner from holding a C1 byte within a C1 byte's
+sequence. -/
+theorem feed_flat (v : Vt) (s : Scan) (bytes : Bytes) (h : s.Flat) :
+    (feed v s bytes).scan.Flat := by
+  induction bytes generalizing v s with
+  | nil => simpa [feed] using h
+  | cons b bs ih =>
+    simp only [feed]
+    exact ih (v := v.step b) (s := (s.advance v (v.step b) b).scan) (advance_flat h)
+
+/-- **The scanner stays its own cut**: within its caps, and holding no C1 byte within a C1 byte's
+sequence, for every finite child-output stream. -/
+theorem scan_capped (v : Vt) (s : Scan) (bytes : Bytes) (capped : s.capped = s) :
+    (feed v s bytes).scan.capped = (feed v s bytes).scan := by
+  obtain ⟨hb, hf⟩ := (capped_eq_iff s).mp capped
+  exact (capped_eq_iff _).mpr ⟨feed_bounded v s bytes hb, feed_flat v s bytes hf⟩
 
 /-- `finish` emits what the scanner holds as `Scan.atEnd` gives it and always resets to a
 bounded scanner. It cannot emit a child reply because its type has no reply field. -/

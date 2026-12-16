@@ -2,6 +2,7 @@ module
 
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Classes
+public import Terminal.CoreSpec.Controls
 
 public section
 
@@ -9,9 +10,9 @@ public section
 
 The wrong emulators, resizes, fits, readings of a terminal's size and cursor, bound on its history,
 rendering, handbacks, titles, repaint steps and mediators the kills put in place of the toolkit's,
-over `Terminal.CoreSpec` and what clients are shown of each token (`Terminal.CoreSpec.Classes`).
-`Challenge.lean` imports this module for its kills. Bodies are exposed: each definition here is its
-own specification. -/
+over `Terminal.CoreSpec`, what clients are shown of each token (`Terminal.CoreSpec.Classes`) and
+what a terminal holds of unfinished output (`Terminal.CoreSpec.Controls`). `Challenge.lean` imports
+this module for its kills. Bodies are exposed: each definition here is its own specification. -/
 
 namespace Terminal.Vt
 
@@ -179,6 +180,15 @@ def asciiRep {V : Type} (feed : V → List UInt8 → V) (repeats : V → Option 
     (bytes : List UInt8) : V :=
   if bytes = Seq.bytes (.rep 1) ∧ (repeats v).any (fun c => decide (0x80 ≤ c.toNat)) = true then
     feed v [0x7F]
+  else feed v bytes
+
+/-- An emulator that keeps the newest `oscKept` bytes of an OSC's payload, where the terminal keeps
+the first, as one that dropped the oldest to make room would: an OSC longer than that is read as
+its last `oscKept` bytes. -/
+@[expose]
+def oscNewest {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) : V :=
+  if bytes.take 2 = [0x1B, 0x5D] ∧ oscKept + 2 < bytes.length then
+    feed v ([0x1B, 0x5D] ++ newest oscKept (bytes.drop 2))
   else feed v bytes
 
 end Ref
@@ -482,5 +492,28 @@ def withholds {V : Type} (pre : Render.Bytes)
     (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with
     visible := if bytes.take pre.length = pre then [] else (feed v s bytes).visible }
+
+/-- A wrong mediator whose scanner holds an OSC of more than `Mediation.oscCap` bytes whole, as a
+scanner that held every byte of a sequence until its end would: what a session keeps of the output
+then grows with it. -/
+@[expose]
+def hoarding {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    scan :=
+      if bytes.take 2 = [0x1B, 0x5D] ∧ Mediation.oscCap < bytes.length then .osc bytes.reverse false
+      else (feed v s bytes).scan }
+
+/-- A wrong mediator whose scanner, where it holds a C1 byte, holds it within another, as a scanner
+that held a C1 byte after a C1 byte, where it drops the sequence, would: its state then nests as
+deep as C1 bytes come. -/
+@[expose]
+def nested {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    scan :=
+      match (feed v s bytes).scan with
+      | .c1 inner => .c1 (.c1 inner)
+      | t => t }
 
 end Terminal.Stream
