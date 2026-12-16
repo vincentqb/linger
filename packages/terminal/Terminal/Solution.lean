@@ -33,6 +33,7 @@ import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Decode
 import all Terminal.Proofs.Lockstep
+import all Terminal.Proofs.Reads
 
 /-! The VT toolkit's headline theorems, proved of the toolkit: `lake comparator` checks that
 these are exactly the statements of `Challenge.lean`. -/
@@ -3539,6 +3540,111 @@ theorem listed_passes_rejects_clipboard :
       (by decide +kernel)
   exact absurd this (by decide +kernel)
 
+theorem vt_reads (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (t : Stream.Token) (ss : List Vt.Ref.Seq) (ok : t.Ok)
+    (reads : t.reads = some ss) :
+    (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Vt.Ref.Seq.bytes) :=
+  Vt.Reads.reads_feed hv between t ss ok reads
+
+theorem vt_reads_rejects_erase_all :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x5B, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (ss : List Vt.Ref.Seq),
+            t.Ok →
+              t.reads = some ss →
+              (∀ s ∈ ss, s.Ok) ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
+                    (ss.flatMap Vt.Ref.Seq.bytes) := by
+  intro h
+  -- ED with no parameter, which erases below the cursor, read as ED 2: from a terminal that holds
+  -- `A` before its cursor
+  have ok : (Stream.Token.csi none [] 0x4A).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.csi none [] 0x4A) [.ed 0] ok rfl).2
+  exact absurd this (by decide +kernel)
+
+theorem vt_reads_rejects_second_count :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41] [0x1B, 0x5B, 0x32, 0x41]
+              Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (ss : List Vt.Ref.Seq),
+            t.Ok →
+              t.reads = some ss →
+              (∀ s ∈ ss, s.Ok) ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41] [0x1B, 0x5B, 0x32, 0x41]
+                      Vt.Vt.feed)
+                    v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41] [0x1B, 0x5B, 0x32, 0x41]
+                      Vt.Vt.feed)
+                    v (ss.flatMap Vt.Ref.Seq.bytes) := by
+  intro h
+  -- CUU counted by its second parameter instead of its first: from the bottom row of three, up two
+  -- rows instead of one, where a `B` then lands on the top row
+  have ok : (Stream.Token.seq [0x31, 0x3B, 0x32] [] 0x41).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => (w.feed [0x42]).getRow 0)
+      (h _ (.feed (.init 2 3) [0x0A, 0x0A]) (by decide +kernel) (.seq [0x31, 0x3B, 0x32] [] 0x41)
+          [.cuu 1] ok rfl).2
+  exact absurd this (by decide +kernel)
+
+theorem vt_repeats (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
+    (repeated : t.verdict = .repeated) :
+    (Vt.Ref.Seq.rep t.repCount).Ok ∧ v.feed t.bytes = v.feed (Vt.Ref.Seq.rep t.repCount).bytes :=
+  Vt.Reads.repeats_feed between t ok repeated
+
+theorem vt_repeats_rejects_zero_none :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .repeated →
+              (Vt.Ref.Seq.rep t.repCount).Ok ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x30, 0x62] [] Vt.Vt.feed) v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x30, 0x62] [] Vt.Vt.feed) v
+                    (Vt.Ref.Seq.rep t.repCount).bytes := by
+  intro h
+  -- REP with a zero count, which repeats once, read as nothing: from a terminal that holds `A`
+  have ok : (Stream.Token.csi none [0] 0x62).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h ((Vt.Vt.init 2 1).feed [0x41]) (by decide +kernel) (.csi none [0] 0x62) ok
+          ((Mediation.csi_verdict_rep ok).2 ⟨rfl, rfl⟩)).2
+  exact absurd this (by decide +kernel)
+
+theorem vt_repeats_rejects_last_count :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .repeated →
+              (Vt.Ref.Seq.rep t.repCount).Ok ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x62] [0x1B, 0x5B, 0x32, 0x62]
+                      Vt.Vt.feed)
+                    v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x62] [0x1B, 0x5B, 0x32, 0x62]
+                      Vt.Vt.feed)
+                    v (Vt.Ref.Seq.rep t.repCount).bytes := by
+  intro h
+  -- REP counted by its last parameter instead of its first: twice instead of once
+  have ok : (Stream.Token.csi none [1, 2] 0x62).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h ((Vt.Vt.init 3 1).feed [0x41]) (by decide +kernel) (.csi none [1, 2] 0x62) ok
+          ((Mediation.csi_verdict_rep ok).2 ⟨rfl, rfl⟩)).2
+  exact absurd this (by decide +kernel)
+
 theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
     Mediation.feed v s (a ++ b) =
       (Mediation.feed v s a).append
@@ -3943,6 +4049,13 @@ theorem passes_listed_applies :
     unfold Stream.Token.Ok; decide, by decide +kernel⟩
 
 theorem listed_passes_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem vt_reads_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩
+
+theorem vt_repeats_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩
 
 theorem del_forgets_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
