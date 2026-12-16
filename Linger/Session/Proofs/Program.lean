@@ -980,7 +980,8 @@ theorem trace_kept {id : Nat} :
 session's record** (`CountsDrops`), booted or loaded from a handoff: a connection's record comes
 with no count, adds the bytes of every drop of its input, up to `Peer.droppedCap`, and keeps them
 through every other event, and its `info` answer tells them first, and then, when the text fits
-the cap, the whole text in frames (`infoMsgs`), which is the record's (`infoText_eq_text`). -/
+the cap, the whole text in frames (`infoMsgs`), which is the record's (`infoText_eq_text`), and
+else the refusal alone. -/
 theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     CountsDrops State.boot load step State.client? infoFields infoText := by
   refine ⟨?_, infoText_eq_text⟩
@@ -1021,7 +1022,7 @@ theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W
       simp only [step, hc, onMsg_info]
     rw [answer, client?_id hc, ← count]
     unfold infoMsgs
-    refine ⟨_, rfl, ?_, ?_⟩
+    refine ⟨_, rfl, ?_, ?_, ?_⟩
     · intro bytes mem
       split at mem
       · simp at mem
@@ -1031,6 +1032,9 @@ theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W
       simp only [accepted, ↓reduceIte]
       rw [List.filterMap_append, List.filterMap_map]
       simp [Function.comp_def, Effect.infoPayload, chunksOf_flatten]
+    · intro over
+      have refused : (infoText s).length > infoReplyCap := over
+      simp only [refused, ↓reduceIte]
 
 /-- A transition that takes no note of a drop (`dropBlind`) answers the `info` of a connection
 one byte of whose input the daemon dropped without telling it. -/
@@ -1154,7 +1158,7 @@ fits an answer and is not empty. -/
 theorem drops_counted_rejects_bare_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬CountsDrops State.boot load (infoBare step) State.client? infoFields infoText := by
   intro h
-  obtain ⟨rest, told, -, carried⟩ :=
+  obtain ⟨rest, told, -, carried, -⟩ :=
     h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
   have found : State.client? admitted 1 = some { id := 1 } := rfl
   have whole := carried admitted_fits
@@ -1192,6 +1196,64 @@ theorem drops_counted_rejects_none_holds {W : Type} (load : List UInt8 → Optio
   have empty := h.2 admitted
   rw [← infoText_eq_text] at empty
   exact admitted_text empty.symm
+
+/-- The state a fresh boot of a one-cell terminal whose metadata is one field, `cmd` with the
+value `v`, reaches once it admits the connection 1. -/
+abbrev admittedWith (v : String) : State :=
+  (trace step (State.boot (Vt.Vt.init 1 1) [] [("cmd", v)]) [.connected 1]).1
+
+/-- Characters' UTF-8 is at least a byte for each of them. -/
+theorem length_le_utf8 (cs : List Char) :
+    cs.length ≤ (cs.flatMap String.utf8EncodeChar).length := by
+  induction cs with
+  | nil => simp
+  | cons c cs
+    ih =>
+    simp only [List.flatMap_cons, List.length_append, List.length_cons,
+      String.length_utf8EncodeChar]
+    have := Char.utf8Size_pos c
+    omega
+
+/-- That state's record text is longer than an `info` answer carries when `v` has `Wire.infoCap`
+characters or more: the line of its first field holds them. -/
+theorem admittedWith_over (v : String) (long : Wire.infoCap ≤ v.toList.length) :
+    Wire.infoCap < (infoText (admittedWith v)).length := by
+  have fields : infoFields (admittedWith v) = ("cmd", v) :: (infoFields (admittedWith v)).tail :=
+    rfl
+  rw [infoText_eq_text, Info.text, fields, List.flatMap_cons]
+  refine Nat.lt_of_lt_of_le ?_ (length_le_utf8 _)
+  simp only [Info.line, List.length_append, List.length_cons, List.length_map]
+  omega
+
+/-- A transition that answers an `info` past the cap with the text's first `Wire.infoCap` bytes
+and `done` (`infoCut`) answers the first connection of a session whose command is `Wire.infoCap`
+characters long with a record cut short, not the refusal. -/
+theorem drops_counted_rejects_cut_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬CountsDrops State.boot load (infoCut infoText step) State.client? infoFields infoText := by
+  intro h
+  obtain ⟨v, long⟩ : ∃ v : String, Wire.infoCap ≤ v.toList.length :=
+    ⟨String.ofList (List.replicate Wire.infoCap 'a'), by
+      rw [String.toList_ofList, List.length_replicate]
+      exact Nat.le_refl _⟩
+  have found : State.client? (admittedWith v) 1 = some { id := 1 } := rfl
+  obtain ⟨rest, told, -, -, refused⟩ :=
+    h.1 (.boot (Vt.Vt.init 1 1) [] [("cmd", v)]) [] [] 1 (admittedWith v) rfl (by simp) rfl rfl
+  have over := admittedWith_over v long
+  have answer :
+    (infoCut infoText step (admittedWith v) (.msg 1 .info)).2 =
+      (infoMsgs 1 (infoText (admittedWith v)) 0).dropLast ++
+        [.send 1 (.infoReply ((infoText (admittedWith v)).take Wire.infoCap)), .send 1 .done] := by
+    simp only [infoCut, over, ↓reduceIte, step, found, onMsg_info]
+  have none :
+    Effect.dropsTold (Plan := Plan) 1
+        (min (([] : List Event).map (Event.droppedOf 1)).sum Peer.droppedCap) =
+      [] :=
+    rfl
+  rw [answer, infoMsgs_refused 1 _ 0 over, none, List.nil_append] at told
+  have cut := refused over
+  rw [← told] at cut
+  generalize (infoText (admittedWith v)).take Wire.infoCap = bs at cut
+  simp [Effect.dropsTold] at cut
 
 /-! ## What clients see of the screen -/
 

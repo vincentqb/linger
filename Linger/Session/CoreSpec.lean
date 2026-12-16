@@ -405,9 +405,14 @@ into a connection error rather than memory growth. -/
 def maxPayload : Nat := 262144
 
 /-- The most bytes of a session's record text an `info` answer carries, 1 MiB: a daemon answers
-the `info` of a session whose text is longer with an error instead. -/
+the `info` of a session whose text is longer with its refusal (`infoRefusal`) instead. -/
 @[expose]
 def infoCap : Nat := 1048576
+
+/-- The refusal a daemon answers the `info` of a session whose record text is longer than
+`infoCap` bytes with, as an error: `info reply exceeds the byte limit`, in UTF-8. -/
+@[expose]
+def infoRefusal : List UInt8 := "info reply exceeds the byte limit".toUTF8.toList
 
 /-- The message vocabulary. Payload-carrying constructors keep raw
 bytes; numeric fields are encoded LE at the payload layer. `unknown`
@@ -1944,10 +1949,12 @@ which admits another connection under it, while the session holds its record, th
 `info` it asks for tells first, as `Effect.dropsTold` does, the bytes of every frame of its input
 the trace says the daemon dropped since its admission, as many as `Peer.droppedCap` at most, and
 tells no other count; and when the state's text is at most `Wire.infoCap` bytes, the rest of the
-answer carries it whole, its record frames' payloads (`Effect.infoPayload`) joined in order; and
-at every state the text is the record's, a line of each field in order (`Info.text`). A daemon
-feeds the drop of a frame back before it steps the connection's next message (`Driver.settle`), so
-the `info` after a connection's frames counts every byte of them it dropped. -/
+answer carries it whole, its record frames' payloads (`Effect.infoPayload`) joined in order, and
+when it is longer, the rest is the refusal `Wire.infoRefusal` alone, so that no answer carries a
+record cut short; and at every state the text is the record's, a line of each field in order
+(`Info.text`). A daemon feeds the drop of a frame back before it steps the connection's next
+message (`Driver.settle`), so the `info` after a connection's frames counts every byte of them it
+dropped. -/
 @[expose, reducible]
 def CountsDrops {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
@@ -1964,7 +1971,9 @@ def CountsDrops {V S W Plan : Type} (boot : V → List (String × String) → Li
                 rest ∧
             (∀ bytes, Effect.send id (.dropped bytes) ∉ rest) ∧
             ((infoText s).length ≤ Wire.infoCap →
-              (rest.filterMap Effect.infoPayload).flatten = infoText s)) ∧
+              (rest.filterMap Effect.infoPayload).flatten = infoText s) ∧
+            (Wire.infoCap < (infoText s).length →
+              rest = [Effect.send id (.err Wire.infoRefusal)])) ∧
     ∀ (s : S), infoText s = Info.text (record s)
 
 /-! ## What clients see of the screen -/

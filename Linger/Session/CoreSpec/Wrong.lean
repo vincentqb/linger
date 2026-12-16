@@ -463,6 +463,21 @@ def infoBare {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s
   | .msg id .info => ((step s (.msg id .info)).1, (step s (.msg id .info)).2.filter (!·.rendered))
   | ev => step s ev
 
+/-- A wrong transition: `step`, which answers an `info` whose text, as `infoText` gives it, is
+longer than `Wire.infoCap` bytes with its first `Wire.infoCap` bytes in a record frame and `done`
+in place of the answer's last message, its refusal, as a daemon that cut a long record short would.
+The headline that a connection's `info` carries the session's record is shown to reject it. -/
+@[expose]
+def infoCut {S Plan : Type} (infoText : S → List UInt8) (step : S → Event → S × List (Effect Plan))
+    (s : S) : Event → S × List (Effect Plan)
+  | .msg id .info =>
+    if Wire.infoCap < (infoText s).length then
+      ((step s (.msg id .info)).1,
+        (step s (.msg id .info)).2.dropLast ++
+          [.send id (.infoReply ((infoText s).take Wire.infoCap)), .send id .done])
+    else step s (.msg id .info)
+  | ev => step s ev
+
 /-- `STATUS=`: a notification that sets its program's status text empty. -/
 @[expose]
 def clearStatus : List UInt8 := Notify.statusKey ++ [0x3D]
@@ -1919,6 +1934,13 @@ it. -/
 @[expose]
 def infoBare {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.infoBare M.step }
+
+/-- A wrong machine: `M`, which answers an `info` whose text is longer than `Wire.infoCap` bytes
+with its first `Wire.infoCap` bytes and `done` in place of its refusal (`Session.infoCut`). The
+headline that a connection's `info` carries the session's record rejects it. -/
+@[expose]
+def infoCut {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.infoCut M.infoText M.step }
 
 /-- A wrong machine: `M`, whose record, `info` text and `info` answers are those of the state a
 notification that sets the status text empty (`Session.clearStatus`) leaves, though it steps to

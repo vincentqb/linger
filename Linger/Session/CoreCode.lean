@@ -516,12 +516,11 @@ private def outputMsgs (id : Nat) (bytes : List UInt8) : List (Effect Plan) :=
 bytes of the connection's input the daemon dropped, `dropped`, when it dropped any
 (`Effect.dropsTold`), so that a connection that never typed, as an older listing's, hears no
 message it does not know. Accepted answers then stream bounded byte chunks, then `done`; records
-and UTF-8 may cross frames, so consumers decode text only after joining the payloads. Refusals
-carry no prefix or `done`, and the diagnostic is bounded too. -/
+and UTF-8 may cross frames, so consumers decode text only after joining the payloads. A refusal
+is the spec's `Wire.infoRefusal` alone, with no prefix or `done`, and fits one frame. -/
 private def infoMsgs (id : Nat) (bytes : List UInt8) (dropped : Nat) : List (Effect Plan) :=
   Effect.dropsTold id dropped ++
-    if bytes.length > infoReplyCap then
-      [.send id (.err ("info reply exceeds the byte limit".toUTF8.toList.take outputChunk))]
+    if bytes.length > infoReplyCap then [.send id (.err Wire.infoRefusal)]
     else (chunksOf outputChunk bytes).map (fun c => .send id (.infoReply c)) ++ [.send id .done]
 
 /-- Broadcast presentation bytes to the attached clients.

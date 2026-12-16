@@ -201,6 +201,10 @@ theorem drops_counted_rejects_bare : ¬CountsDrops.of (Session.Machine.infoBare 
 theorem drops_counted_rejects_none : ¬CountsDrops.of (Session.Machine.infoNone Session.impl) := by
   sorry
 
+@[kills drops_counted]
+theorem drops_counted_rejects_info_cut :
+    ¬CountsDrops.of (Session.Machine.infoCut Session.impl) := by sorry
+
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := by sorry
 

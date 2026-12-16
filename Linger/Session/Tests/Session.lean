@@ -232,7 +232,8 @@ example :
   native_decide
 
 /-- Many restored fields can exceed the whole-answer policy.
-Refuse that request without sending a prefix, reporting done, or losing fields. -/
+Refuse that request with the spec's refusal, text that decodes as UTF-8, without sending a prefix,
+reporting done, or losing fields. -/
 example :
     (let fields := largeInfoFields 9
      let (s, _) := storeInfoFields fields
@@ -242,7 +243,8 @@ example :
         infoReplyCap < (infoText s).length &&
         (match infoReplies effs with
         | [.err bs] =>
-          String.fromUTF8? (ByteArray.mk bs.toArray) == some "info reply exceeds the byte limit"
+          (String.fromUTF8? (ByteArray.mk bs.toArray)).map (·.toUTF8.toList) ==
+            some Wire.infoRefusal
         | _ => false)) =
       true := by
   native_decide

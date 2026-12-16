@@ -70,7 +70,7 @@ theorem infoMsgs_fits (id : Nat) (bs : List UInt8) (dropped : Nat) :
   · split at he
     · simp only [List.mem_singleton] at he
       subst he
-      exact Nat.le_trans (List.length_take_le _ _) (by decide)
+      exact Nat.le_trans infoRefusal_length (by decide)
     · rcases List.mem_append.mp he with he | he
       · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp he
         exact Nat.le_trans (chunksOf_le outputChunk (by decide) bs c hc) (by decide)

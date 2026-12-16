@@ -2193,10 +2193,13 @@ theorem infoMsgs_accepted (id : Nat) (bs : List UInt8) (dropped : Nat)
 connection's dropped input, when there is one. -/
 theorem infoMsgs_refused (id : Nat) (bs : List UInt8) (dropped : Nat)
     (h : infoReplyCap < bs.length) :
-    infoMsgs id bs dropped =
-      Effect.dropsTold id dropped ++
-        [.send id (.err ("info reply exceeds the byte limit".toUTF8.toList.take outputChunk))] := by
+    infoMsgs id bs dropped = Effect.dropsTold id dropped ++ [.send id (.err Wire.infoRefusal)] := by
   simp only [infoMsgs, h, ite_true]
+
+/-- The refusal of an `info` past the cap fits one output chunk. -/
+theorem infoRefusal_length : Wire.infoRefusal.length ≤ outputChunk := by
+  rw [Wire.infoRefusal, Wire.toUTF8_length]
+  decide
 
 theorem infoMsgs_payloads (id : Nat) (bs : List UInt8) (dropped : Nat)
     (h : bs.length ≤ infoReplyCap) :
@@ -2244,8 +2247,7 @@ theorem infoMsgs_bounded (id : Nat) (bs : List UInt8) (dropped dest : Nat) (m : 
   · split at h
     · simp only [List.mem_singleton, Effect.send.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      have hc := List.length_take_le outputChunk "info reply exceeds the byte limit".toUTF8.toList
-      exact ⟨rfl, hc, Nat.le_trans hc hcap, trivial⟩
+      exact ⟨rfl, infoRefusal_length, Nat.le_trans infoRefusal_length hcap, trivial⟩
     · rcases List.mem_append.mp h with h | h
       · obtain ⟨chunk, hc, he⟩ := List.mem_map.mp h
         simp only [Effect.send.injEq] at he
