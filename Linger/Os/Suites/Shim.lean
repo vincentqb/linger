@@ -1264,10 +1264,11 @@ def testCStringInputs : IO Unit :=
         ((← throws (linkNew file ((dir / "linked").toString ++ suffix))) &&
           (← throws (renameNew (file ++ suffix) (dir / "renamed").toString)))
     check "chmod rejects a NUL path" (← throws (chmod (file ++ suffix) 0o600))
-    check "writeFile, makeDir and makeDirs reject a NUL path"
+    check "writeFile, makeDir, makeDirs and openDir reject a NUL path"
         ((← throws (writeFile 0o600 (file ++ suffix) ByteArray.empty)) &&
           (← throws (makeDir 0o700 ((dir / "made").toString ++ suffix))) &&
-          (← throws (makeDirs 0o700 ((dir / "made").toString ++ suffix))))
+          (← throws (makeDirs 0o700 ((dir / "made").toString ++ suffix))) &&
+          (← throws (openDir ((dir / "made").toString ++ suffix) false)))
     check "fsyncPath rejects a NUL path" (← throws (fsyncPath (file ++ suffix)))
     for (kind, prog, args, logPath) in
       #[("program", "/bin/sh" ++ suffix, #["-c", "exit 0"], ""),
@@ -1334,6 +1335,61 @@ def testPlace : IO Unit :=
         ((← linkNew (at_ "a") (at_ "c")) && (← read "a") == some "a" && (← read "c") == some "a")
     check "renameNew onto a free name moves the name"
         ((← renameNew (at_ "c") (at_ "d")) && (← read "c") == none && (← read "d") == some "a")
+
+/-- `openDir` says what is at a path and holds a directory it opens: a directory's owner and mode
+come from the descriptor, this user's and the mode it was given; a link at the path's last name is
+found as a link, and opened through only when asked, to what it leads to; nothing, a link to
+nothing and a file are told apart, none opened; and `fchmod` through a directory's descriptor
+gives the mode to the directory it holds, though its path names another by then. -/
+def testOpenDir : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let at_ (name : String) := (dir / name).toString
+    let link (target name : String) : IO Unit := do
+      let made ← IO.Process.output { cmd := "ln", args := #["-s", at_ target, at_ name] }
+      unless made.exitCode == 0 do
+        throw (IO.userError s!"ln -s {target} {name}: {made.stderr}")
+    let uid ← getuid
+    let shown (seen : DirFound) : IO String := do
+      match seen with
+      | .directory fd owner mode =>
+        close fd
+        return s!"directory {owner == uid} {mode}"
+      | _ =>
+        return reprStr seen
+    IO.FS.createDir (dir / "held")
+    chmod (at_ "held") 0o751
+    check "openDir gives a directory's owner and mode from the descriptor that holds it"
+        ((← shown (← openDir (at_ "held") false)) == s!"directory true {0o751}")
+    link "held" "link"
+    check "openDir finds a link as a link, and opens through it only when asked"
+        ((← shown (← openDir (at_ "link") false)) == "Os.Shell.DirFound.link" &&
+          (← shown (← openDir (at_ "link") true)) == s!"directory true {0o751}")
+    IO.FS.writeFile (dir / "file") "file"
+    link "nothing" "dangling"
+    link "file" "to file"
+    let found ←
+      [("nothing", false), ("dangling", false), ("dangling", true), ("file", false), ("file", true),
+              ("to file", false), ("to file", true)].mapM
+          fun (name, follow) => do
+          shown (← openDir (at_ name) follow)
+    check "openDir tells nothing, a link to nothing and a file apart, and opens none"
+        (found ==
+          ["missing", "link", "missing", "other", "other", "link", "other"].map
+            ("Os.Shell.DirFound." ++ ·))
+    IO.FS.createDir (dir / "moved")
+    chmod (at_ "moved") 0o700
+    let moved ← openDir (at_ "moved") false
+    IO.FS.rename (dir / "moved") (dir / "renamed")
+    IO.FS.createDir (dir / "moved")
+    chmod (at_ "moved") 0o700
+    if let .directory fd _ _ := moved then
+      try
+        fchmod fd 0o705
+      finally
+        close fd
+    check "fchmod through a directory's descriptor gives the mode to the directory it holds"
+        ((← shown (← openDir (at_ "renamed") false)) == s!"directory true {0o705}" &&
+          (← shown (← openDir (at_ "moved") false)) == s!"directory true {0o700}")
 
 /-- The probe of `testModes`, run under a umask that takes every permission away: make in `dir`,
 with each of the writers, a file or a directory with a mode no default gives, and write over the
@@ -1787,6 +1843,7 @@ def allChecks : IO UInt32 := do
   testDeepCwd
   testDurable
   testPlace
+  testOpenDir
   testModes
   testWriteOnce
   testRuntimeAnswers

@@ -60,8 +60,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   of its world claims; then `Proofs/`, `Tests/` (elaboration-time unit tests) and `Suites/`
   (executable suites).
 - `Linger/Os/`: the answers every command gives (`CoreSpec.lean`, `CoreCode/Answer.lean`),
-  linger's environment policy, what each variable means and the modes of the directories and
-  files it keeps, one bundle, `Linger.Os.env`, of the spec's `Env.Policy` (`CoreCode/Env.lean`),
+  linger's environment policy, what each variable means, the modes of the directories and files
+  it keeps and how it judges such a directory before it keeps anything there, one bundle,
+  `Linger.Os.env`, of the spec's `Env.Policy` (`CoreCode/Env.lean`),
   and the shim's smoke tests (`Suites/Shim.lean`, `./lake exe lingertest`).
 - `Linger/Target/`: session names, remote targets and the transports that reach their hosts, one
   bundle, `Linger.Target.impl`, of the spec's `Targets` (`CoreCode/Remote.lean`), and the world

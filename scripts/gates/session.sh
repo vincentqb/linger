@@ -82,8 +82,8 @@ for tie in \
   'private def valueAs [(]policy : Option [(]List UInt8[)] → Linger[.]Os[.]Env[.]PathRead[)] [(]name : String[)] : IO [(]Option String[)] := do match [(]← readPath policy name[)][.]value name with [|] [.]ok value => return value [|] [.]error why => throw [(]IO[.]userError why[)]' \
   'def pathVar [(]name : String[)] : IO [(]Option String[)] := valueAs Linger[.]Os[.]Env[.]pathOf name' \
   'def xdgVar [(]name : String[)] : IO [(]Option String[)] := valueAs Linger[.]Os[.]Env[.]xdgOf name' \
-  'if let some d← pathVar "LINGER_DIR" then return d if let some d← xdgVar "XDG_RUNTIME_DIR" then return s!"[{]d[}]/linger"' \
-  'if let some d← xdgVar "XDG_STATE_HOME" then return s!"[{]d[}]/linger/[{]host[}]" if let some home← pathVar "HOME" then' \
+  'if let some d← pathVar "LINGER_DIR" then return [.]ofNamed d if let some d← xdgVar "XDG_RUNTIME_DIR" then return [{] base := d, named := false, chosen := [[]"linger"[]] [}] return [{] base := "[/]tmp", named := false, chosen := [[]s!"linger-[{]← Os[.]Shell[.]getuid[}]"[]] [}]' \
+  'if let some d← xdgVar "XDG_STATE_HOME" then return [.]ofNamed s!"[{]d[}]/linger/[{]host[}]" if let some home← pathVar "HOME" then unless home[.]isEmpty do return [.]ofNamed s!"[{]home[}]/[.]local/state/linger/[{]host[}]" return [{] base := "[/]tmp", named := false, chosen := [[]s!"linger-[{]← Os[.]Shell[.]getuid[}]", "state", host[]] [}]' \
   'private def olderDirs [(]early : Bool[)] : IO Dirs := do if let some d← IO[.]getEnv "LINGER_DIR" then return [{] sockets := d, state := d [}] let uid ← Os[.]Shell[.]getuid let host := sanitize [(]← Os[.]Shell[.]gethostname[)] let runtime := [(]← IO[.]getEnv "XDG_RUNTIME_DIR"[)][.]filter fun d => early [|][|] !d[.]isEmpty let stateHome := [(]← IO[.]getEnv "XDG_STATE_HOME"[)][.]filter [(]!·[.]isEmpty[)] let home := [(]← IO[.]getEnv "HOME"[)][.]filter [(]!·[.]isEmpty[)]' \
   'def misreadByOlder : IO Bool := do let now ← dirs return [(]← olderDirs true[)] != now [|][|] [(]← olderDirs false[)] != now'; do
   flat_has "$paths_code" "$tie" \
@@ -96,18 +96,21 @@ path_vars='getEnv "(LINGER_DIR|HOME|SHELL|XDG_[A-Z_]+)"'
   || fail "a variable that names a path is read through IO.getEnv, which reads bytes that are not UTF-8 as other text, outside olderDirs"
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
-# `Linger.Os.Env.fileMode`, whatever the umask, and a session's daemon listens on the two Unix
-# sockets `Session.listens` lists. The api suite runs linger under a umask that takes nothing away
-# and finds no other mode in its directories, and the smoke tests run each writer under one that
-# takes everything away. These tie what runs to the parts: each writer of the os package takes the
-# mode it gives first, and the program passes `fileMode` to each writer of a file and `dirMode` to
-# the one of directories, in `Paths.ensureDir` alone, makes no file or directory and sets no mode
-# another way, and spells no mode outside `Linger.Os.Env`, the policy's code and the wrong policies
+# `Linger.Os.Env.fileMode`, whatever the umask, it keeps nothing in a directory it has not judged
+# as `Linger.Os.Env.dirUse` does, and a session's daemon listens on the two Unix sockets
+# `Session.listens` lists. The api suite runs linger under a umask that takes nothing away and
+# finds no other mode in its directories, the smoke tests run each writer under one that takes
+# everything away, and Linger.Session.Suites.Paths plants each kind of directory the judgement
+# tells apart. These tie what runs to the parts: each writer of the os package takes the mode it
+# gives first, and the program passes `fileMode` to each writer of a file and `dirMode` to the one
+# of directories and to `Os.Shell.fchmod`, in `Paths.makeAbove` and `Paths.settle` alone, which
+# `Paths.ensureDir` alone reaches, makes no file or directory and sets no mode another way, and
+# spells no mode outside `Linger.Os.Env`, the policy's code and the wrong policies
 # `Linger.Os.CoreSpec.Wrong` gives `user_alone`'s kills; and its daemon binds only the two
 # sockets `Paths` names by `Session.listenPath` of the process bundle's `listens`, which
 # `user_alone` states is `Session.listensOf`, whose names no other program module spells but the
 # reference itself.
-access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)' \
+access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?|fchmod)([^[:alnum:]_]|$)' \
     'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
   | awk '{ text = $0; sub(/^[^:]*:[0-9]*:/, "", text); code = ""
@@ -117,16 +120,41 @@ access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|floc
         code = code substr(text, 1, i - 1) " "; text = substr(text, i + j + 1) }
       code = code text
       gsub(/(Os[.]Shell[.])?(replaceFile|createFile|writeFile|flock|spawnDetached) Linger[.]Os[.]Env[.]fileMode([^[:alnum:]_]|$)/, " ", code)
-      gsub(/Os[.]Shell[.]makeDirs Linger[.]Os[.]Env[.]dirMode([^[:alnum:]_]|$)/, " ", code)
-      if (code ~ /(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)/)
+      gsub(/Os[.]Shell[.]makeDirs? Linger[.]Os[.]Env[.]dirMode([^[:alnum:]_]|$)/, " ", code)
+      gsub(/Os[.]Shell[.]fchmod fd Linger[.]Os[.]Env[.]dirMode([^[:alnum:]_]|$)/, " ", code)
+      if (code ~ /(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?|fchmod)([^[:alnum:]_]|$)/)
         print "  " $0 }')"
 [ -z "$access_bad" ] || {
   printf '%s\n' "$access_bad" >&2
   fail "a file or a directory linger makes takes a mode other than Linger.Os.Env.fileMode or Linger.Os.Env.dirMode (user_alone)"; }
-[ "$(code_count '(^|[^[:alnum:]_])makeDirs?([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
-    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
-  && flat_has "$paths_code" 'def ensureDir [(]d : String[)] : IO Unit := do Os[.]Shell[.]makeDirs Linger[.]Os[.]Env[.]dirMode d' \
-  || fail "a directory linger keeps its sessions in is made other than by Paths.ensureDir, with Linger.Os.Env.dirMode (user_alone)"
+[ "$(code_count '(^|[^[:alnum:]_])(makeDirs?|fchmod)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 3 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_])(makeDirs?|fchmod)([^[:alnum:]_]|$)' Linger/Session/WorldCode/Paths.lean)" -eq 3 ] \
+  && flat_has "$paths_code" 'def ensureDir [(]d : String[)] : IO Unit := do ensurePlace [(]← placeOf d[)]' \
+  || fail "a directory linger keeps its sessions in is made, or given a mode, other than by Paths.ensureDir, with Linger.Os.Env.dirMode (user_alone)"
+# A directory linger keeps sockets or state in is judged as `user_alone` states
+# (`Linger.Os.Env.dirUse`, `Env.dirPolicy`): `Paths.settle` opens it with `Os.Shell.openDir`,
+# through a link only where the policy says so, judges what the descriptor holds by the policy, as
+# `Paths.entryOf` tells it, makes it where the policy says so and judges it again, and closes it
+# through the descriptor; `Paths.ensurePlace` judges a place's base where the person named it and
+# then each name linger chose below it, and `Paths.placeOf` keeps a directory of the environment's
+# chosen where a named namespace is the environment's, as the command line's is. No other program
+# module opens a directory so or judges one, and the names table judges its directory, if there is
+# one, before it reads it.
+for tie in \
+  'private def entryOf [(]follow : Bool[)] : Os[.]Shell[.]DirFound → Linger[.]Os[.]Env[.]Entry [|] [.]missing => if follow then [.]other else [.]missing [|] [.]link => [.]link [|] [.]other => [.]other [|] [.]directory _ owner mode => [.]directory owner mode' \
+  'let first ← Os[.]Shell[.]openDir path false let decided := Linger[.]Os[.]Env[.]dirUse uid named [(]entryOf false first[)] if decided == [.]make then makeAbove path discard <[|] Os[.]Shell[.]makeDir Linger[.]Os[.]Env[.]dirMode path let follow := decided == [.]follow let found ← if decided == [.]make [|][|] follow then Os[.]Shell[.]openDir path follow else pure first try match Linger[.]Os[.]Env[.]dirUse uid named [(]entryOf follow found[)], found with [|] [.]use, _ => pure [(][)] [|] [.]close, [.]directory fd _ _ => Os[.]Shell[.]fchmod fd Linger[.]Os[.]Env[.]dirMode [|] [.]refuse why, _ => throw [(]IO[.]userError s!"refusing the directory [{]path[}]: [{]why[.]words[}]"[)] [|] _, _ => throw [(]IO[.]userError s!"refusing the directory [{]path[}]: it changed as linger made it"[)] finally if let [.]directory fd _ _ := found then Os[.]Shell[.]close fd' \
+  'def ensurePlace [(]p : Place[)] : IO Unit := do let uid ← Os[.]Shell[.]getuid if p[.]named then settle uid true p[.]base let mut dir := p[.]base for name in p[.]chosen do dir := s!"[{]dir[}]/[{]name[}]" settle uid false dir' \
+  'if let some p := environment[.]bind fun [(]sockets, state[)] => within sockets state then return p if let some n := given then if let some p := within [(][.]ofNamed n[.]sockets[)] [(][.]ofNamed n[.]state[)] then return p throw' \
+  'if ![(]← System[.]FilePath[.]isDir dir[)] then return [[][]] ensureDir dir let mut files := [[][]]'; do
+  flat_has "$paths_code" "$tie" \
+    || fail "a directory linger keeps sockets or state in is used other than as Linger.Os.Env.dirUse judges it (user_alone): $tie"
+done
+[ "$(code_count 'Os[.]Shell[.]openDir' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' \
+    ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+  && [ "$(code_count 'Linger[.]Os[.]Env[.]dirUse' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+  || fail "a directory linger keeps sockets or state in is opened or judged outside Paths.settle (user_alone)"
 ! code_grep '(^|[^[:alnum:]_])(IO[.]FS[.](writeFile|writeBinFile|createDir|createDirAll|withFile|Handle[.]mk|createTempFile|withTempFile|createTempDir|withTempDir)|setAccessRights|chmod)([^[:alnum:]_]|$)' \
     'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \

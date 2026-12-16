@@ -12,7 +12,8 @@ every component that answers can name them; the statuses and the environment var
 their standards give, and the answer a status read back gives, which `signals_standard` holds
 linger's parts to; and what an environment
 policy holds (`Env.Policy`), the variables' meanings, how linger reads one that names a path
-(`Env.pathPolicy`, `Env.xdgPolicy`), and the modes of what linger keeps. The codes
+(`Env.pathPolicy`, `Env.xdgPolicy`), the modes of what linger keeps, and how it judges a
+directory it would keep sockets or state in (`Env.dirPolicy`). The codes
 linger gave before a status said which signal it stood for, and the wrong policies, which the
 kills put in place of linger's, are in `Linger.Os.CoreSpec.Wrong`. -/
 
@@ -160,8 +161,72 @@ bytes, so a relative one that is not UTF-8 is ignored, not refused. -/
 def Env.xdgPolicy (value : Option (List UInt8)) : Env.PathRead :=
   if value.any (·.head? == some 47) then pathPolicy value else .unset
 
-/-- What the values of the environment linger reads mean, and the modes it gives what it keeps:
-`signals_standard` holds the meanings to their standards and `user_alone` states the modes. -/
+/-- What linger finds at the path of a directory it would keep sockets or state in. -/
+inductive Env.Entry where
+  /-- Nothing is there. -/
+  | missing
+  /-- A link is, which linger has not opened through. -/
+  | link
+  /-- Something that is not a directory is, or a link to no directory, which linger opened
+  through. -/
+  | other
+  /-- A directory, owned by the user `owner`, with the mode bits `mode`. -/
+  | directory (owner mode : UInt32)
+  deriving Repr, DecidableEq
+
+/-- Why linger refuses a directory it would keep sockets or state in. -/
+inductive Env.Refusal where
+  /-- It is a link, where linger chose the directory. -/
+  | link
+  /-- It is not a directory. -/
+  | notDirectory
+  /-- Another user owns it, the user with this id. -/
+  | owner (uid : UInt32)
+  deriving Repr, DecidableEq
+
+/-- How linger says why it refuses a directory: `a link`, `not a directory` or `owned by uid N`,
+as tmux refuses a `/tmp/tmux-$UID` that is not a directory of the user's own. -/
+@[expose]
+def Env.Refusal.words : Env.Refusal → String
+  | .link => "a link"
+  | .notDirectory => "not a directory"
+  | .owner uid => s!"owned by uid {uid}"
+
+/-- What linger does with a directory it would keep sockets or state in, of what it finds there. -/
+inductive Env.DirUse where
+  /-- Use it as it is. -/
+  | use
+  /-- Make it, where nothing is, with linger's mode, and judge what is there then. -/
+  | make
+  /-- Give it exactly linger's mode, which closes it to everyone but its owner, through the
+  descriptor that holds it. -/
+  | close
+  /-- Open it through the link there, which the person named, and judge what that leads to. -/
+  | follow
+  /-- Refuse it, for this reason. -/
+  | refuse (why : Env.Refusal)
+  deriving Repr, DecidableEq
+
+/-- How linger judges a directory it would keep sockets or state in, running as the user `uid`, of
+whether the person named the directory (`named`), as LINGER_DIR, an XDG base directory or HOME
+names one, and of what linger finds there, its directories' mode being `mode`: where nothing is, it
+makes one; a link it opens through where the person named the directory, and refuses where linger
+chose it, as `/tmp/linger-$UID` and `$XDG_RUNTIME_DIR/linger`, at which another user may plant
+one; anything else that is not a directory it refuses; and a directory it refuses when another user
+owns it, gives exactly `mode` when it has any other mode, which closes it to everyone but its owner,
+and otherwise uses as it is, as tmux uses `/tmp/tmux-$UID` only when it is a directory of the
+user's own that no one else may enter. -/
+@[expose]
+def Env.dirPolicy (mode uid : UInt32) (named : Bool) : Env.Entry → Env.DirUse
+  | .missing => .make
+  | .link => if named then .follow else .refuse .link
+  | .other => .refuse .notDirectory
+  | .directory owner bits =>
+    if owner != uid then .refuse (.owner owner) else if bits != mode then .close else .use
+
+/-- What the values of the environment linger reads mean, the modes it gives what it keeps and how
+it judges a directory it would keep sockets or state in: `signals_standard` holds the meanings to
+their standards and `user_alone` states the modes and the judgement. -/
 structure Env.Policy where
   /-- The program a session starts without a command, of SHELL's value. -/
   shellOf : Option String → String
@@ -187,5 +252,8 @@ structure Env.Policy where
   dirMode : UInt32
   /-- The mode of each file linger writes in those directories. -/
   fileMode : UInt32
+  /-- What linger does with a directory it would keep sockets or state in, of the user it runs as,
+  of whether the person named the directory and of what it finds there. -/
+  dirUse : UInt32 → Bool → Env.Entry → Env.DirUse
 
 end Linger.Os

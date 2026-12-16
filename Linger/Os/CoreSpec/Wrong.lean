@@ -98,4 +98,34 @@ def Env.sharedDirs (E : Env.Policy) : Env.Policy := { E with dirMode := 0o755 }
 @[expose]
 def Env.sharedFiles (E : Env.Policy) : Env.Policy := { E with fileMode := 0o644 }
 
+/-- A policy that opens through a link wherever it finds one, as `mkdir -p` does, so that a link
+another user planted at `/tmp/linger-$UID` leads linger's sockets into a directory of the user's
+that the other one chose: `user_alone` rejects it. -/
+@[expose]
+def Env.followsAny (E : Env.Policy) : Env.Policy :=
+  { E with
+    dirUse := fun
+      | _, _, .link => .follow
+      | uid, named, entry => E.dirUse uid named entry }
+
+/-- A policy that judges every directory as the user's own, as one that reads its mode alone does,
+so that linger keeps its sockets in a directory another user made and owns, who may then reach
+them: `user_alone` rejects it. -/
+@[expose]
+def Env.anyOwner (E : Env.Policy) : Env.Policy :=
+  { E with
+    dirUse := fun
+      | uid, named, .directory _ mode => E.dirUse uid named (.directory uid mode)
+      | uid, named, entry => E.dirUse uid named entry }
+
+/-- A policy that uses a directory of the user's own whatever its mode, so that one others may
+enter stays open to them: `user_alone` rejects it. -/
+@[expose]
+def Env.keepsBits (E : Env.Policy) : Env.Policy :=
+  { E with
+    dirUse := fun
+      | uid, named, .directory owner mode =>
+        if owner = uid then .use else E.dirUse uid named (.directory owner mode)
+      | uid, named, entry => E.dirUse uid named entry }
+
 end Linger.Os

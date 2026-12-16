@@ -461,6 +461,43 @@ def makeDir (mode : UInt32) (path : String) : IO Bool := do
   checkCString "makeDir path" path
   Boundary.makeDir path mode
 
+/-- What `openDir` finds at a path. -/
+inductive DirFound where
+  /-- Nothing is there. -/
+  | missing
+  /-- A link is, which `openDir` did not open through. -/
+  | link
+  /-- Something that is not a directory is, a link to one or to nothing that `openDir` followed
+  included. -/
+  | other
+  /-- A directory, which the descriptor `fd` holds open, owned by the user `owner`, with the mode
+  bits `mode`, as fstat(2) reports them of what the descriptor holds. -/
+  | directory (fd owner mode : UInt32)
+  deriving Repr, DecidableEq
+
+/-- Open the directory at `path`, read-only and close-on-exec, through a link at the path's last
+name only when `follow`, and say what is there (`DirFound`): the owner and the mode of a directory
+come from the descriptor that holds it, fstat(2), so that a caller judges what it holds, whatever
+the path names by then, and closes the descriptor. Any failure but nothing, a link or something
+else being there throws, in the system's words. -/
+def openDir (path : String) (follow : Bool) : IO DirFound := do
+  checkCString "openDir path" path
+  match ← Boundary.openDir path follow with
+  | .ok (fd, owner, mode) =>
+    return .directory fd owner mode
+  | .error (0, _) =>
+    return .missing
+  | .error (1, _) =>
+    return .link
+  | .error (2, _) =>
+    return .other
+  | .error (_, words) =>
+    throw (IO.userError s!"openDir: {path}: {words}")
+
+/-- Give the file the descriptor `fd` holds exactly the mode `mode`, fchmod(2): the file it holds,
+whatever its path names by then, which a chmod by path may not reach. -/
+def fchmod (fd mode : UInt32) : IO Unit := Boundary.fchmod fd mode
+
 /-- Make the directory at `path` and each missing one above it, each with exactly the mode `mode`
 (`makeDir`), so none is ever open to more than `mode` allows, as the XDG base directory
 specification asks of a directory it names that is missing, and give `path` itself exactly

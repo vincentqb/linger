@@ -76,7 +76,13 @@
 # a transport starts with every signal at its default action; Lean core's spawn gives handles
 # whose reads wait for as many bytes as they ask for, or for a whole line of any length, and its
 # program inherits the SIGPIPE ignore of Lean's runtime.
-SHIM_CAP=41
+# 43: a directory opened as one, through a link at its last name only where linger is told to
+# (open(2) with O_DIRECTORY, and O_NOFOLLOW where linger chose the directory), with the owner and
+# the mode fstat(2) reports of what the descriptor holds, and a mode given through that descriptor
+# (fchmod(2)), so that linger keeps its sockets and its state only in a directory of the user's
+# own, closed to everyone else, to which no link another user planted leads (`user_alone`); Lean
+# core's metadata has no owner or mode, and its chmod goes by path.
+SHIM_CAP=43
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

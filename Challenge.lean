@@ -846,6 +846,7 @@ theorem input_unrecorded_rejects_echoed :
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧
       Os.env.fileMode = 0o600 ∧
+      Os.env.dirUse = Os.Env.dirPolicy 0o700 ∧
       (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
       ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id := by
   sorry
@@ -854,6 +855,7 @@ theorem user_alone :
 theorem user_alone_rejects_shared_dirs :
     ¬((Os.Env.sharedDirs Os.env).dirMode = 0o700 ∧
         (Os.Env.sharedDirs Os.env).fileMode = 0o600 ∧
+        (Os.Env.sharedDirs Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
         (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
         ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
   sorry
@@ -862,6 +864,34 @@ theorem user_alone_rejects_shared_dirs :
 theorem user_alone_rejects_shared_files :
     ¬((Os.Env.sharedFiles Os.env).dirMode = 0o700 ∧
         (Os.Env.sharedFiles Os.env).fileMode = 0o600 ∧
+        (Os.Env.sharedFiles Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
+  sorry
+
+@[kills user_alone]
+theorem user_alone_rejects_followed_links :
+    ¬((Os.Env.followsAny Os.env).dirMode = 0o700 ∧
+        (Os.Env.followsAny Os.env).fileMode = 0o600 ∧
+        (Os.Env.followsAny Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
+  sorry
+
+@[kills user_alone]
+theorem user_alone_rejects_any_owner :
+    ¬((Os.Env.anyOwner Os.env).dirMode = 0o700 ∧
+        (Os.Env.anyOwner Os.env).fileMode = 0o600 ∧
+        (Os.Env.anyOwner Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
+  sorry
+
+@[kills user_alone]
+theorem user_alone_rejects_kept_bits :
+    ¬((Os.Env.keepsBits Os.env).dirMode = 0o700 ∧
+        (Os.Env.keepsBits Os.env).fileMode = 0o600 ∧
+        (Os.Env.keepsBits Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
         (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
         ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
   sorry
@@ -870,6 +900,7 @@ theorem user_alone_rejects_shared_files :
 theorem user_alone_rejects_tcp :
     ¬(Os.env.dirMode = 0o700 ∧
         Os.env.fileMode = 0o600 ∧
+        Os.env.dirUse = Os.Env.dirPolicy 0o700 ∧
         (∀ (dir id : String),
           ((Process.listensTcp Session.process).listens dir id).all (·.port.isNone) = true) ∧
         ∀ (dir id : String),
@@ -880,6 +911,7 @@ theorem user_alone_rejects_tcp :
 theorem user_alone_rejects_nothing :
     ¬(Os.env.dirMode = 0o700 ∧
         Os.env.fileMode = 0o600 ∧
+        Os.env.dirUse = Os.Env.dirPolicy 0o700 ∧
         (∀ (dir id : String),
           ((Process.listensNothing Session.process).listens dir id).all (·.port.isNone) = true) ∧
         ∀ (dir id : String),

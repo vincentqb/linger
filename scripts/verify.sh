@@ -278,7 +278,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
-if [ -d /proc/self ]; then shim_want=130; else shim_want=124; fi
+if [ -d /proc/self ]; then shim_want=134; else shim_want=128; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -359,7 +359,7 @@ fi
 ./.lake/build/bin/suites --suites \
   manager:168 delivery:53 attach:116 agent:81:$agent_skips \
   resume:59:$resume_skips watch:52 title:18:$title_skips graphics:9 robust:47:$robust_skips \
-  interop:78:$interop_skips recipes:35 status:51 terminal:38 overview:42:$overview_skips \
+  interop:78:$interop_skips recipes:35 status:51 terminal:38 overview:49:$overview_skips \
   remote:93:$remote_skips shells:3 identity:41 \
   quiet:7:$quiet_skips upgrade:37:$upgrade_skips rename:20 api:11 \
   serve:81 table:46 takeover:6:$takeover_skips \

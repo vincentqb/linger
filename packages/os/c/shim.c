@@ -1139,6 +1139,67 @@ LEAN_EXPORT lean_obj_res linger_make_dir(b_lean_obj_arg path, uint32_t mode) {
     return lean_io_result_mk_ok(lean_box(1));
 }
 
+/* Why no directory is open (Except.error): its kind and the OS's words for it. */
+static lean_obj_res dir_refused(uint8_t why, int code) {
+    lean_object *pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box(why));
+    lean_ctor_set(pair, 1, lean_mk_string(strerror(code)));
+    lean_object *refused = lean_alloc_ctor(0, 1, 0);
+    lean_ctor_set(refused, 0, pair);
+    return lean_io_result_mk_ok(refused);
+}
+
+/* linger_open_dir : @& String -> Bool -> IO (Except (UInt8 × String) (UInt32 × UInt32 × UInt32))
+ * The directory at `path`, open read-only as one (O_DIRECTORY) and close-on-exec, through a link
+ * at the path's last name only with `follow` (O_NOFOLLOW otherwise), and what fstat(2) reports of
+ * the directory the descriptor holds (Except.ok): the descriptor, the user that owns that
+ * directory and its mode bits (07777), so that a caller judges the directory it holds, whatever
+ * the path names by then. Or why none is open (Except.error): 0 when nothing is at the path
+ * (ENOENT), 1 when a link is, which is not followed, 2 when anything else that is not a directory
+ * is (ENOTDIR, and ELOOP when following), and 3 for any other failure, each with the OS's words.
+ * Without `follow`, Linux answers ENOTDIR and macOS ELOOP for a link, so lstat(2) of the path
+ * tells a link from anything else: it only names the failure, which opens nothing either way.
+ * O_NONBLOCK keeps the open from waiting, as on a FIFO, which O_DIRECTORY refuses. EINTR is
+ * retried. */
+LEAN_EXPORT lean_obj_res linger_open_dir(b_lean_obj_arg path, uint8_t follow) {
+    const char *p = lean_string_cstr(path);
+    int fd;
+    do {
+        fd = open(p, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        int e = errno;
+        struct stat named;
+        if (e == ENOENT) return dir_refused(0, e);
+        if (e != ENOTDIR && e != ELOOP) return dir_refused(3, e);
+        int link = !follow && lstat(p, &named) == 0 && S_ISLNK(named.st_mode);
+        return dir_refused(link ? 1 : 2, e);
+    }
+    struct stat held;
+    if (fstat(fd, &held) < 0) {
+        int e = errno;
+        close(fd);
+        return io_err_code("fstat(dir)", e);
+    }
+    lean_object *found = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(found, 0, lean_box_uint32((uint32_t)held.st_uid));
+    lean_ctor_set(found, 1, lean_box_uint32((uint32_t)(held.st_mode & 07777)));
+    lean_object *opened = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(opened, 0, lean_box_uint32((uint32_t)fd));
+    lean_ctor_set(opened, 1, found);
+    lean_object *ok = lean_alloc_ctor(1, 1, 0);
+    lean_ctor_set(ok, 0, opened);
+    return lean_io_result_mk_ok(ok);
+}
+
+/* linger_fchmod : UInt32 -> UInt32 -> IO Unit
+ * Give the file the descriptor `fd` holds open exactly the mode `mode`, fchmod(2): the file it
+ * holds, whatever its path names by then. */
+LEAN_EXPORT lean_obj_res linger_fchmod(uint32_t fd, uint32_t mode) {
+    if (fchmod((int)fd, (mode_t)mode) < 0) return io_err("fchmod");
+    return io_ok_unit();
+}
+
 /* -------------------------------------------------------------------- */
 /* durability                                                            */
 

@@ -15,7 +15,9 @@ LINGER_DIR, HOME, SHELL or an XDG base directory, is read of its bytes first (`p
 one that is not UTF-8 is refused, naming it (`unreadableWhy`), and never read as unset or as
 another text, and a relative XDG base directory is ignored. The modes linger gives the
 directories it keeps sessions in and the files it writes there are fixed here too, since no value
-of the environment changes them, the umask included (`user_alone`). Each of these is a field of
+of the environment changes them, the umask included (`user_alone`), and so is how linger judges
+such a directory before it keeps anything there: only a directory of the user's own, closed to
+0700, through a link only where the person named it (`dirUse`). Each of these is a field of
 one policy, `Linger.Os.env`, which `signals_standard` and `user_alone` state, and the runtime reads
 it through the names below, each its field.
 -/
@@ -23,9 +25,9 @@ it through the names below, each its field.
 namespace Linger.Os
 
 /-- linger's environment policy: what the values of SHELL, HOME, LINGER_NO_DETACH_KEY, NO_COLOR
-and TERM mean, unset and empty included, how the bytes of a variable that names a path read, and
-the modes linger gives the directories it keeps sessions in and the files it writes there. The
-names of `Linger.Os.Env` give each field. -/
+and TERM mean, unset and empty included, how the bytes of a variable that names a path read, the
+modes linger gives the directories it keeps sessions in and the files it writes there, and how it
+judges such a directory. The names of `Linger.Os.Env` give each field. -/
 def env : Env.Policy where
   shellOf
     | some shell => if shell.isEmpty then "sh" else shell
@@ -58,6 +60,12 @@ def env : Env.Policy where
   withColor terminal noColor term := terminal && term.getD "" != "dumb" && (noColor.getD "").isEmpty
   dirMode := 0o700
   fileMode := 0o600
+  dirUse uid named
+    | .directory owner mode =>
+      if owner == uid then (if mode == 0o700 then .use else .close) else .refuse (.owner owner)
+    | .link => if named then .follow else .refuse .link
+    | .missing => .make
+    | .other => .refuse .notDirectory
 
 namespace Env
 
@@ -138,6 +146,16 @@ def dirMode : UInt32 := env.dirMode
 /-- The mode of each file linger writes in those directories: its owner reads and writes it, and
 no one else does anything (`env`'s `fileMode`, which `user_alone` states). -/
 def fileMode : UInt32 := env.fileMode
+
+/-- What linger does with a directory it would keep sockets or state in, running as the user `uid`,
+of whether the person named it, `named`, and of what it finds there: it makes one where nothing
+is; opens through a link where the person named the directory, as LINGER_DIR, XDG_STATE_HOME and
+HOME name one, and refuses one where linger chose it, as `/tmp/linger-$UID`, the state directory
+below it and `$XDG_RUNTIME_DIR/linger`, at which another user may have planted it; refuses
+anything else that is not a directory, and a directory another user owns; and gives one of the
+user's own exactly 0700 when it has another mode, which closes it to everyone else (`env`'s
+`dirUse`, which `user_alone` states). -/
+def dirUse : UInt32 → Bool → Env.Entry → Env.DirUse := env.dirUse
 
 end Env
 

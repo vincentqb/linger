@@ -28,6 +28,20 @@ of the same user agrees on, and `LINGER_DIR` overrides it. A caller that names i
 as the Lean API's does, replaces all of this for the process (`withDirs`), and the daemons it
 begins work in that namespace too (`childArgs`).
 
+linger keeps nothing in one of these directories before it has judged it as its environment
+policy does (`Linger.Os.Env.dirUse`, `user_alone`, `ensureDir`): it uses only a directory of the
+user's own, which it closes to everyone else, 0700, when it is open to anyone else, and makes 0700
+when it is missing. One the person named, `$LINGER_DIR`, `$XDG_STATE_HOME/linger/<host>` or
+`$HOME/.local/state/linger/<host>`, may be reached through a link, and one linger chose may not,
+`/tmp/linger-$UID`, the state below it, `$XDG_RUNTIME_DIR/linger` and the state's `.locks`, `logs`
+and `names`, since another user may plant a link where linger chose one (`Place`). A namespace a
+caller names is the person's, but where it is the environment's, as the command line's is, whose
+chosen directories stay chosen (`placeOf`). The owner and the kind come from the descriptor that
+holds the directory, and so does a mode linger gives it, so nothing can put another directory in
+its place between the look and the use; a daemon begun in a namespace the person named judges it
+again, after the command that began it, and under `/tmp`'s sticky bit no other user can move or
+replace an entry of the user's.
+
 Every path is keyed by a session's ID (`Linger.Session.Names`): a valid name, which is the ID of
 every session whose name was free when it was created, an older linger's sessions among them, or
 a fresh ID. Every key must already be one before touching a path. Invalid input is rejected,
@@ -79,33 +93,66 @@ def pathVar (name : String) : IO (Option String) := valueAs Linger.Os.Env.pathOf
 an empty one included, as unset. -/
 def xdgVar (name : String) : IO (Option String) := valueAs Linger.Os.Env.xdgOf name
 
-/-- Sockets and their name locks: the named namespace's, else `$LINGER_DIR` verbatim, else
-`$XDG_RUNTIME_DIR/linger` when that is an absolute path, else `/tmp/linger-$UID`. A variable it
-reads whose bytes are not UTF-8 throws, naming it (`pathVar`, `xdgVar`). -/
+/-- A directory linger keeps sockets or state in, as linger reaches it: below `base`, the names
+`chosen`, outermost first, each a directory linger chose, which must be a real one. `base` is the
+directory the person named when `named`, which may be reached through a link, and otherwise one the
+system keeps, `/tmp` or `$XDG_RUNTIME_DIR`, which linger makes when it is missing and never
+judges. -/
+structure Place where
+  /-- The directory the person named, or the one the system keeps that linger's go below. -/
+  base : String
+  /-- Whether the person named `base`: LINGER_DIR, XDG_STATE_HOME's or HOME's state directory or a
+  namespace a caller named (`withDirs`). -/
+  named : Bool
+  /-- The names below `base` that linger chose, outermost first. -/
+  chosen : List String
+  deriving Repr, DecidableEq
+
+/-- The directory `dir`, which the person named, as it is. -/
+def Place.ofNamed (dir : String) : Place := { base := dir, named := true, chosen := [] }
+
+/-- The path of a place's directory: its base, then each name linger chose below it. -/
+def Place.path (p : Place) : String := p.chosen.foldl (fun dir name => s!"{dir}/{name}") p.base
+
+/-- The directory `name` below a place's, which linger chose. -/
+def Place.below (p : Place) (name : String) : Place := { p with chosen := p.chosen ++ [name] }
+
+/-- Where the environment keeps sockets and their name locks (`Place`): `$LINGER_DIR` verbatim,
+which the person named, else `linger` below `$XDG_RUNTIME_DIR` when that is an absolute path, else
+`linger-$UID` below `/tmp`, names linger chose. A variable it reads whose bytes are not UTF-8
+throws, naming it (`pathVar`, `xdgVar`). -/
+private def socketPlace : IO Place := do
+  if let some d← pathVar "LINGER_DIR" then
+    return .ofNamed d
+  if let some d← xdgVar "XDG_RUNTIME_DIR" then
+    return { base := d, named := false, chosen := ["linger"] }
+  return { base := "/tmp", named := false, chosen := [s!"linger-{← Os.Shell.getuid}"] }
+
+/-- Sockets and their name locks: the named namespace's, else the environment's (`socketPlace`),
+`$LINGER_DIR` verbatim, else `$XDG_RUNTIME_DIR/linger` when that is an absolute path, else
+`/tmp/linger-$UID`. A variable it reads whose bytes are not UTF-8 throws, naming it (`pathVar`,
+`xdgVar`). -/
 def socketDir : IO String := do
   if let some d← named.get then
     return d.sockets
-  if let some d← pathVar "LINGER_DIR" then
-    return d
-  if let some d← xdgVar "XDG_RUNTIME_DIR" then
-    return s!"{d}/linger"
-  return s!"/tmp/linger-{← Os.Shell.getuid}"
+  return (← socketPlace).path
 
-/-- The state directory the environment names, as `stateDir` reads it without a named
-namespace: `$LINGER_DIR` verbatim, else `$XDG_STATE_HOME/linger/<host>` when that is an absolute
-path, else `$HOME/.local/state/linger/<host>` when HOME is nonempty, else
-`/tmp/linger-$UID/state/<host>`. A variable it reads whose bytes are not UTF-8 throws, naming it
-(`pathVar`, `xdgVar`). -/
-private def stateOfEnvironment : IO String := do
+/-- Where the environment keeps the state, as `stateDir` reads it without a named namespace
+(`Place`): `$LINGER_DIR` verbatim, else `$XDG_STATE_HOME/linger/<host>` when that is an absolute
+path, else `$HOME/.local/state/linger/<host>` when HOME is nonempty, each of which the person
+named, else `linger-$UID/state/<host>` below `/tmp`, names linger chose. A variable it reads whose
+bytes are not UTF-8 throws, naming it (`pathVar`, `xdgVar`). -/
+private def statePlace : IO Place := do
   if let some d← pathVar "LINGER_DIR" then
-    return d
+    return .ofNamed d
   let host := sanitize (← Os.Shell.gethostname)
   if let some d← xdgVar "XDG_STATE_HOME" then
-    return s!"{d}/linger/{host}"
+    return .ofNamed s!"{d}/linger/{host}"
   if let some home← pathVar "HOME" then
     unless home.isEmpty do
-      return s!"{home}/.local/state/linger/{host}"
-  return s!"/tmp/linger-{← Os.Shell.getuid}/state/{host}"
+      return .ofNamed s!"{home}/.local/state/linger/{host}"
+  return { base := "/tmp", named := false,
+           chosen := [s!"linger-{← Os.Shell.getuid}", "state", host] }
 
 /-- Checkpoints and logs. The default is namespaced by hostname: a
 network-mounted `$HOME` is shared between machines, and two hosts each
@@ -113,11 +160,11 @@ running a session called `work` would otherwise clobber one another's
 checkpoint — and resuming machine B's terminal on machine A is wrong
 anyway (different working tree, different process world). An explicit
 `LINGER_DIR` is taken verbatim: an override is an instruction, not an
-accident. The named namespace's comes first. -/
+accident. The named namespace's comes first, else the environment's (`statePlace`). -/
 def stateDir : IO String := do
   if let some d← named.get then
     return d.state
-  stateOfEnvironment
+  return (← statePlace).path
 
 /-- The namespace this process works in: the named one, else the environment's. -/
 def dirs : IO Dirs := do
@@ -172,10 +219,110 @@ def childArgs : IO (List String) := do
   | none =>
     return []
 
-/-- Make `d` and any missing directory above it, each its owner's alone
-(`Linger.Os.Env.dirMode`), and give `d` that mode whether it was there or not. -/
+/-- What `Os.Shell.openDir` found at a path, as linger's environment policy tells it
+(`Linger.Os.Env.dirUse`), opened through a link at the path's last name when `follow`: nothing,
+once a link was followed, is a link that leads nowhere, which is not a directory. -/
+private def entryOf (follow : Bool) : Os.Shell.DirFound → Linger.Os.Env.Entry
+  | .missing => if follow then .other else .missing
+  | .link => .link
+  | .other => .other
+  | .directory _ owner mode => .directory owner mode
+
+/-- Make each missing directory above `path`, each its owner's alone (`Linger.Os.Env.dirMode`), as
+`mkdir -p` makes them: those above a directory the person named and those of the system's below
+which linger chose one, which linger does not judge. Something else in the place of one throws. -/
+private def makeAbove (path : String) : IO Unit := do
+  let mut above := if path.startsWith "/" then "/" else ""
+  for name in ((path.splitOn "/").filter (!·.isEmpty)).dropLast do
+    above := if above.isEmpty || above == "/" then above ++ name else above ++ "/" ++ name
+    unless ← System.FilePath.isDir above do
+      unless ← Os.Shell.makeDir Linger.Os.Env.dirMode above do
+        unless ← System.FilePath.isDir above do
+          throw (IO.userError s!"{above} is not a directory")
+
+/-- Judge the directory at `path` for the user `uid` as linger's environment policy does
+(`Linger.Os.Env.dirUse`, `user_alone`), through a link at its last name only where the person named
+it, `named`, and do what it decides: where nothing is, make the directory, its owner's alone, with
+each missing one above it (`makeAbove`), and judge what is there then; open through a link the
+person named, and judge what it leads to; keep a directory of the user's own closed to everyone
+else, and give one open to anyone else exactly `Linger.Os.Env.dirMode`, through the descriptor that
+holds it, whatever its path names by then; and refuse anything else, saying why. The second look
+refuses what the policy would make or open through again, which changed as linger made it. -/
+private def settle (uid : UInt32) (named : Bool) (path : String) : IO Unit := do
+  let first ← Os.Shell.openDir path false
+  let decided := Linger.Os.Env.dirUse uid named (entryOf false first)
+  if decided == .make then
+    makeAbove path
+    discard <| Os.Shell.makeDir Linger.Os.Env.dirMode path
+  let follow := decided == .follow
+  let found ←
+    if decided == .make || follow then
+      Os.Shell.openDir path follow
+    else
+      pure first
+  try
+    match Linger.Os.Env.dirUse uid named (entryOf follow found), found with
+    | .use, _ =>
+      pure ()
+    | .close, .directory fd _ _ =>
+      Os.Shell.fchmod fd Linger.Os.Env.dirMode
+    | .refuse why, _ =>
+      throw (IO.userError s!"refusing the directory {path}: {why.words}")
+    | _, _ =>
+      throw (IO.userError s!"refusing the directory {path}: it changed as linger made it")
+  finally
+    if let .directory fd _ _ := found then
+      Os.Shell.close fd
+
+/-- Make sure of each directory of the place `p`, outermost first, as `settle` judges it for the
+user linger runs as: its base, through a link there, when the person named it, and then each name
+linger chose below it, never through one. A base the person did not name is the system's, which
+linger does not judge. -/
+def ensurePlace (p : Place) : IO Unit := do
+  let uid ← Os.Shell.getuid
+  if p.named then
+    settle uid true p.base
+  let mut dir := p.base
+  for name in p.chosen do
+    dir := s!"{dir}/{name}"
+    settle uid false dir
+
+/-- The place of the directory `d`, one linger keeps sockets or state in: the environment's
+(`socketPlace`, `statePlace`), or a name directly below its state, which linger chose, when `d` is
+one of those, so that what linger chose of them stays chosen in a namespace that a caller names the
+same, as the command line names the environment's (`withDirs`); else the named namespace's, which
+its caller named, and a name directly below its state. Any other directory throws. -/
+private def placeOf (d : String) : IO Place := do
+  let within (sockets state : Place) : Option Place :=
+    if sockets.path == d then some sockets
+    else
+      if state.path == d then some state
+      else
+        match (d.dropPrefix? (state.path ++ "/")).map (·.toString) with
+        | some name => if name.isEmpty || name.contains '/' then none else some (state.below name)
+        | none => none
+  let given ← named.get
+  let environment ←
+    try
+      pure (some (← socketPlace, ← statePlace))
+    catch err =>
+      if given.isSome then
+        pure none
+      else
+        throw err
+  if let some p := environment.bind fun (sockets, state) => within sockets state then
+    return p
+  if let some n := given then
+    if let some p := within (.ofNamed n.sockets) (.ofNamed n.state) then
+      return p
+  throw (IO.userError s!"{d} is not a directory linger keeps sockets or state in")
+
+/-- Make sure of the directory `d`, one linger keeps sockets or state in, as its place has it
+(`placeOf`, `ensurePlace`): each directory of it linger makes is its owner's alone
+(`Linger.Os.Env.dirMode`), and linger keeps nothing in one that is not a directory of the user's
+own, closed to everyone else, nor in one a link leads to where linger chose the directory. -/
 def ensureDir (d : String) : IO Unit := do
-  Os.Shell.makeDirs Linger.Os.Env.dirMode d
+  ensurePlace (← placeOf d)
 
 /-- The accepted names, as every diagnostic and help text states it. -/
 def nameRule : String :=
@@ -357,11 +504,14 @@ private def withLockRetrying {α : Type} (path : String) (retry : IO Bool) (acti
 /-- The names table the names directory, `names/` in `stateDir`, holds now, as
 `Session.Names.readOf` reads its files through the names directory `names_one_to_one` states
 (`Linger.Session.names`): each file whose name holds a name (`entryName`), with its bytes, which
-hold its ID (`idOf`). A file removed or unreadable while this reads is left out. -/
+hold its ID (`idOf`), once linger has judged the directory as it judges every one it keeps
+(`ensureDir`). A file removed or unreadable while this reads is left out, and a names directory
+that is not there holds none, and is not made. -/
 def namesTable : IO Linger.Session.Names.Table := do
   let dir := (← stateDir) ++ "/names"
   if !(← System.FilePath.isDir dir) then
     return []
+  ensureDir dir
   let mut files := []
   for entry in ← System.FilePath.readDir dir do
     if (Linger.Session.names.entryName entry.fileName).isSome then

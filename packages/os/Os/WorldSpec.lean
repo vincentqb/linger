@@ -87,6 +87,13 @@ private opaque openFile (path : @& String) (mode : UInt32) (fresh : Bool) : IO U
 @[extern "linger_make_dir"]
 private opaque makeDir (path : @& String) (mode : UInt32) : IO Bool
 
+@[extern "linger_open_dir"]
+private opaque openDir (path : @& String) (follow : Bool) :
+    IO (Except (UInt8 × String) (UInt32 × UInt32 × UInt32))
+
+@[extern "linger_fchmod"]
+private opaque fchmod (fd mode : UInt32) : IO Unit
+
 @[extern "linger_rename_new"]
 private opaque renameNew (src dst : @& String) : IO Bool
 
