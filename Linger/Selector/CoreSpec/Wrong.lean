@@ -149,6 +149,19 @@ def overflowMarks : Nat → List UInt8 → List UInt8
   | _, byte :: rest => byte :: overflowMarks 0 rest
   | _, [] => []
 
+/-- A record with its name alone, or the record itself when it names none. -/
+@[expose]
+def nameAlone (record : List (String × String)) : List (String × String) :=
+  (record.lookup "name").elim record fun name => [("name", name)]
+
+/-- A snapshot whose records keep their names alone when it is laid out, as each snapshot the
+chooser's runtime draws is, and the snapshot itself when it is not, as one a listing's text gives
+is not. -/
+@[expose]
+def namesAlone (snapshot : Snapshot) : Snapshot :=
+  { snapshot with
+    records := if snapshot.layout.isSome then snapshot.records.map nameAlone else snapshot.records }
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -406,6 +419,69 @@ def paddedPaints (Sel : Machine) : Machine :=
         ((Sel.frameRows state snapshot statusOf loaded paint savedTmux remoteAge cols
                 rows).intersperse
             [0x0D, 0x0A]).flatten }
+
+/-- A wrong chooser: `Sel`, but a frame that writes nothing on a terminal of a size the emulator
+never has, none or more than 1000 columns or rows, as a terminal may report its size to the
+runtime. The headline that each frame is the renderer's paints of the rows it shows, at every size,
+is shown to reject it. -/
+@[expose]
+def unsized (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun state snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      if 1 ≤ cols ∧ cols ≤ 1000 ∧ 1 ≤ rows ∧ rows ≤ 1000 then
+        Sel.frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows
+      else [] }
+
+/-- A wrong chooser: `Sel`, but a frame that first leaves the alternate screen (`CSI ? 1049 l`) on
+a terminal of a size the emulator never has, none or more than 1000 columns or rows, and so paints
+over the screen the chooser took. The headline that each frame is the renderer's paints of the
+rows it shows, at every size, is shown to reject it. -/
+@[expose]
+def leavesAlt (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun state snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      if 1 ≤ cols ∧ cols ≤ 1000 ∧ 1 ≤ rows ∧ rows ≤ 1000 then
+        Sel.frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows
+      else
+        (Terminal.Vt.Ref.Seq.set .alt false).bytes ++
+          Sel.frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but an update that moves to each row that changed with `CSI y H`, CUP
+with its column left to the default, before the row. The headline that an update writes a CUP to
+each row that changed, `CSI y ; 1 H`, and the row is shown to reject it. -/
+@[expose]
+def cupShort (Sel : Machine) : Machine :=
+  { Sel with
+    update := fun before after =>
+      ((List.range after.length).map fun y =>
+          if before[y]? = after[y]? then []
+          else Terminal.Vt.Ref.csi [y + 1] 0x48 ++ after[y]?.getD []).flatten }
+
+/-- A wrong chooser: `Sel`, but an update to more than 1000 rows, more than the emulator ever has
+and as many as a terminal may report to the runtime, writes nothing. The headline that an update
+writes a CUP to each row that changed and the row is shown to reject it. -/
+@[expose]
+def tallUpdate (Sel : Machine) : Machine :=
+  { Sel with
+    update := fun before after => if after.length ≤ 1000 then Sel.update before after else [] }
+
+/-- A wrong chooser: `Sel`, but one that reads each row of a laid-out snapshot, as each one the
+runtime draws is, from its record's name alone (`Picker.namesAlone`), so that it shows each listed
+target with no status, `?`, and none of its fields, though its record holds them, in its frames,
+in the rows its updates compare and in the rows it keeps for a target a listing found no answer
+for. It reads a snapshot a listing's text gives, which lays out none, as `Sel` does. The headline
+that each row a frame shows is the one of its record is shown to reject it. -/
+@[expose]
+def namesOnly (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun state snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Sel.frame state (Picker.namesAlone snapshot) statusOf loaded paint savedTmux remoteAge cols
+        rows
+    frameRows := fun state snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
+      Sel.frameRows state (Picker.namesAlone snapshot) statusOf loaded paint savedTmux remoteAge
+        cols rows
+    row := fun snapshot target => Sel.row (Picker.namesAlone snapshot) target
+    hold := fun previous incoming status => Sel.hold (Picker.namesAlone previous) incoming status }
 
 /-- A wrong chooser: `Sel`, but remote rows due after every event. The headline that a listing
 queries remote hosts only when they are due is shown to reject it. -/

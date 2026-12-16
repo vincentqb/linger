@@ -60,14 +60,9 @@ def parseSnapshot (text : String) : Except String Snapshot := do
   let candidates ← targets [] records
   pure { candidates, records }
 
-/-- **The row of a target**: the record that names it, or its name alone; missing status remains
-unknown. -/
-def Snapshot.row (snapshot : Snapshot) (target : String) : List (String × String) :=
-  (snapshot.records.find? fun record => record.lookup "name" == some target).getD [("name", target)]
-
 /-- The columns of a view of the snapshot's rows (`Listing.layoutOf`). -/
 def Snapshot.laidOut (snapshot : Snapshot) : Linger.Display.Listing.Layout :=
-  Linger.Display.Listing.layoutOf (snapshot.candidates.map snapshot.row)
+  Linger.Display.Listing.layoutOf (snapshot.candidates.map (rowOf snapshot))
 
 /-- The snapshot with its columns fixed: `kept`'s, the name column grown to fit its names, since
 a name is never cut, or, with none kept, its own rows' (`laidOut`). -/
@@ -83,7 +78,7 @@ def Snapshot.keepColumns (snapshot : Snapshot) (kept : Option Linger.Display.Lis
 /-- Each target's description: the field `description` of its row. -/
 def Snapshot.descriptions (snapshot : Snapshot) : List (String × String) :=
   snapshot.candidates.filterMap fun target =>
-    ((snapshot.row target).lookup "description").map (target, ·)
+    ((rowOf snapshot target).lookup "description").map (target, ·)
 
 /-- The snapshot whose rows show a foreground directory under `home` with `~`, as `ls` shows
 it. -/
@@ -122,7 +117,7 @@ def hold (previous incoming : Snapshot) (status : String → Linger.Display.Stat
           if
               record.lookup "state" = some "live" ∧
                 (status target).state = .unknown ∧ target ∈ previous.candidates then
-            previous.row target
+            rowOf previous target
           else record }
 
 /-- Whether the query finds a target: it matches the target, or the target's description. -/
@@ -139,7 +134,7 @@ private def visible (candidates : List String) (query : String)
 explicit label and exact target, and has no invented session status. -/
 private def presentation (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout) :
     Item → List Linger.Display.Listing.RowPiece
-  | .existing target => Linger.Display.Listing.rowPieces layout (snapshot.row target)
+  | .existing target => Linger.Display.Listing.rowPieces layout (rowOf snapshot target)
   | .create target => [{ text := s!"+ Create {target}".toList }]
 
 /-- A displayed scalar keeps its shared row style independently of query emphasis. -/
@@ -508,8 +503,8 @@ namespace Linger.Selector
 
 /-- **linger's chooser**, the bundle `chooser_explicit`, `writes_clean`, `views_stable`,
 `chooser_shows` and `listing_exact` state: each field is the picker's function of its name, `fetch`
-the one of `Linger/Selector/CoreCode/Fetch.lean`, `row` the snapshot's `Snapshot.row`, which the
-pure code calls by that name and the chooser's runtime through the bundle, and `keyOf` the spec's
+the one of `Linger/Selector/CoreCode/Fetch.lean`, `row` the spec's `rowOf`, which the pure
+code calls by that name and the chooser's runtime through the bundle, and `keyOf` the spec's
 bindings, `Key.ofInput`. -/
 @[expose]
 def impl : Machine where
@@ -525,7 +520,7 @@ def impl : Machine where
   enterAnsi := Picker.enterAnsi
   exitAnsi := Picker.exitAnsi
   parseSnapshot := Picker.parseSnapshot
-  row := Picker.Snapshot.row
+  row := Picker.rowOf
   hold := Picker.hold
 
 end Linger.Selector

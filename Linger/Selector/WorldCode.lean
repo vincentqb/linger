@@ -42,8 +42,8 @@ def needsEscapes : String :=
     none (use `linger ls` to list sessions)"
 
 /-- Each listed target's status, read once per listing in one pass over its records: a record's
-`status` says its target's state and its `attention` its attention, as `Picker.Snapshot.row` reads
-them. A target without a state is unknown, and one without an attention has none. -/
+`status` says its target's state and its `attention` its attention, as `Picker.rowOf` reads them.
+A target without a state is unknown, and one without an attention has none. -/
 private def statusesOf (snapshot : Linger.Selector.Picker.Snapshot) :
     Std.HashMap String Linger.Display.Status.Status :=
   Id.run do

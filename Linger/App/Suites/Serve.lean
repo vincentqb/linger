@@ -548,7 +548,8 @@ private def sameList (e : Env) (p : Peer) : IO Unit := do
     match read with
     | .ok snapshot =>
       rc == 0 && !served.isEmpty && snapshot.candidates == served.map name &&
-        served.all fun record => unticked (snapshot.row (name record)) == unticked record
+        served.all fun record =>
+          unticked (Linger.Selector.Picker.rowOf snapshot (name record)) == unticked record
     | .error _ => false
   expect same
       s!"the chooser reads from ls --porcelain, under each name and in order, the records sessions/list sends ({served.map name})"

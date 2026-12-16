@@ -76,7 +76,7 @@ def listed (text : String) : Option (List String) :=
 -- a record's flags and counts are JSON booleans and integers, which the chooser reads as text
 #guard
   match parseSnapshot "{\"name\":\"work\",\"pid\":42,\"running\":true}\n" with
-  | .ok snapshot => snapshot.row "work" == [("name", "work"), ("pid", "42"), ("running", "true")]
+  | .ok snapshot => rowOf snapshot "work" == [("name", "work"), ("pid", "42"), ("running", "true")]
   | .error _ => false
 
 #guard
@@ -116,10 +116,10 @@ def listed (text : String) : Option (List String) :=
           [("name", "other")]]) with
   | .ok snapshot =>
     snapshot.candidates == ["work@host", "other"] &&
-      snapshot.row "work@host" ==
+      rowOf snapshot "work@host" ==
         [("clients", "2"), ("cmd", "vim"), ("label.project", "demo"), ("name", "work@host"),
           ("pid", "42"), ("status", "working")] &&
-      snapshot.row "other" == [("name", "other")]
+      rowOf snapshot "other" == [("name", "other")]
   | .error _ => false
 
 #guard
@@ -129,9 +129,9 @@ def listed (text : String) : Option (List String) :=
         [[("name", "work"), ("cmd", "vim")], [("cmd", "outside")],
           [("name", "other"), ("pid", "5")]]) with
   | .ok snapshot =>
-    snapshot.row "work" == [("cmd", "vim"), ("name", "work")] &&
-      snapshot.row "other" == [("name", "other"), ("pid", "5")] &&
-      snapshot.row "missing" == [("name", "missing")]
+    rowOf snapshot "work" == [("cmd", "vim"), ("name", "work")] &&
+      rowOf snapshot "other" == [("name", "other"), ("pid", "5")] &&
+      rowOf snapshot "missing" == [("name", "missing")]
   | .error _ => false
 
 #guard
@@ -140,7 +140,7 @@ def listed (text : String) : Option (List String) :=
       parseSnapshot (listing [[("name", "work"), (key, "after")]]) with
     | .ok old, .ok fresh =>
       old.candidates == fresh.candidates && old != fresh &&
-        (fresh.row "work").lookup key == some "after"
+        (rowOf fresh "work").lookup key == some "after"
     | _, _ => false
 
 #guard remoteTarget "work@host" && remoteTarget "work@me@host" && !remoteTarget "work"
@@ -155,9 +155,9 @@ def listed (text : String) : Option (List String) :=
   | .ok full, .ok latest =>
     let merged := latest.withRemote full
     merged.candidates == ["fresh", "dev@host"] &&
-      merged.row "fresh" == [("name", "fresh"), ("status", "idle")] &&
-      merged.row "dev@host" == [("name", "dev@host"), ("status", "working")] &&
-      merged.row "work" == [("name", "work")]
+      rowOf merged "fresh" == [("name", "fresh"), ("status", "idle")] &&
+      rowOf merged "dev@host" == [("name", "dev@host"), ("status", "working")] &&
+      rowOf merged "work" == [("name", "work")]
   | _, _ => false
 
 -- `ls -r` lists local rows first, so a full listing merged with itself is unchanged.
@@ -174,7 +174,7 @@ def listed (text : String) : Option (List String) :=
   match parseSnapshot (listing [[("name", "work"), ("cmd", "vi\x1b[31m\u009b31m")]]) with
   | .ok snapshot =>
     let pieces := presentation snapshot snapshot.laidOut (.existing "work")
-    pieces == Linger.Display.Listing.rowPieces snapshot.laidOut (snapshot.row "work") &&
+    pieces == Linger.Display.Listing.rowPieces snapshot.laidOut (rowOf snapshot "work") &&
       String.ofList (pieces.flatMap (·.text)) == "  ? work vi�[31m�31m"
   | .error _ => false
 
@@ -527,8 +527,8 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
     snapshot.candidates == ["work"] &&
       snapshot.records.take 1 ==
         [[("saved", "2026-10-03T10:15:00Z"), ("source", "/tmp/save file")]] &&
-      (snapshot.row "work").lookup "directory" == some "\"/tmp/exact\\tpath\\n\\\"quoted\\\"\"" &&
-      (snapshot.row "work").lookup "line" == some "4" &&
+      (rowOf snapshot "work").lookup "directory" == some "\"/tmp/exact\\tpath\\n\\\"quoted\\\"\"" &&
+      (rowOf snapshot "work").lookup "line" == some "4" &&
       String.ofList
           ((presentation snapshot snapshot.laidOut (.existing "work")).flatMap (·.text)) ==
         "  " ++ String.singleton (Linger.Display.Status.icon .resumable) ++ " work pane command"
@@ -540,8 +540,8 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
     parseSnapshot (listing [[("name", "work"), ("directory", "\"/tmp/new\"")]]) with
   | .ok old, .ok fresh =>
     old.candidates == fresh.candidates && old != fresh &&
-      (old.row "work").lookup "directory" == some "\"/tmp/old\"" &&
-      (fresh.row "work").lookup "directory" == some "\"/tmp/new\""
+      (rowOf old "work").lookup "directory" == some "\"/tmp/old\"" &&
+      (rowOf fresh "work").lookup "directory" == some "\"/tmp/new\""
   | _, _ => false
 
 end Linger.Selector.Picker.Tests

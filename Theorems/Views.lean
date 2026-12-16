@@ -1187,7 +1187,8 @@ theorem chooser_shows :
     Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing Fuzzy.align
       Terminal.Render.rowAnsi :=
   ⟨Selector.Picker.shows_holds, Selector.Picker.confined_holds, Selector.Picker.readies_holds,
-    Selector.Picker.paints_holds⟩
+    Selector.Picker.paints_holds, Selector.Picker.frames_holds, Selector.Picker.updates_holds,
+    fun _ _ => rfl⟩
 
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
@@ -1720,7 +1721,7 @@ theorem chooser_shows_rejects_padded_paints :
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   -- on a terminal two columns wide and one row tall, the opening frame's row would be its paint
   -- after two SGR 0, where the renderer's paint of the row it shows comes after one
-  rintro ⟨-, -, -, h⟩
+  rintro ⟨-, -, -, h, -⟩
   have padded :=
     (h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 2 1).trans
       (Selector.Picker.paints_holds (Selector.Picker.opening true) {} (fun _ => default) false
@@ -1734,6 +1735,94 @@ theorem chooser_shows_rejects_padded_paints :
   have reset : Terminal.Vt.Ref.csi [0] 0x6D = [27, 91, 48, 109] := by cbv
   rw [painted, reset] at padded
   exact absurd padded (by decide)
+
+theorem chooser_shows_rejects_unsized :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unsized Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  -- on a terminal 1001 columns wide and one row tall, a size a terminal may report and the
+  -- emulator never has, the opening frame would write nothing, where linger's begins with an SGR 0
+  rintro ⟨-, -, -, -, h, -⟩
+  have framed :=
+    h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 1001 1
+  have blank :
+    (Selector.Machine.unsized Selector.impl).frame (Selector.Picker.opening true) {}
+        (fun _ => default) false .attributes false none 1001 1 =
+      [] := by
+    simp only [Selector.Machine.unsized]
+    rfl
+  have reset : Terminal.Vt.Ref.csi [0] 0x6D = [27, 91, 48, 109] := by cbv
+  rw [blank, reset] at framed
+  exact absurd framed (by simp)
+
+theorem chooser_shows_rejects_leaves_alt :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.leavesAlt Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  -- on a terminal 1001 columns wide and one row tall, the opening frame would first leave the
+  -- alternate screen, `CSI ? 1049 l`, and paint over the screen the chooser took, where linger's
+  -- frame is its rows' paints alone
+  rintro ⟨-, -, -, -, h, -⟩
+  have framed :=
+    (h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 1001
+          1).trans
+      (Selector.Picker.frames_holds (Selector.Picker.opening true) {} (fun _ => default) false
+          .attributes false none 1001 1).symm
+  have left :
+    (Selector.Machine.leavesAlt Selector.impl).frame (Selector.Picker.opening true) {}
+        (fun _ => default) false .attributes false none 1001 1 =
+      [0x1B, 0x5B, 0x3F] ++ Terminal.Vt.Ref.dec 1049 ++ [0x6C] ++
+        Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false .attributes
+          false none 1001 1 := by
+    simp only [Selector.Machine.leavesAlt]
+    rfl
+  rw [left] at framed
+  have := congrArg List.length framed
+  simp only [List.length_append, List.length_cons, List.length_nil] at this
+  omega
+
+theorem chooser_shows_rejects_cup_short :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cupShort Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  -- over a terminal that shows nothing, an update to a row `A` would move to it with `CSI 1 H`,
+  -- where linger's moves with `CSI 1 ; 1 H`
+  rintro ⟨-, -, -, -, -, h, -⟩
+  have updated := h [] [[0x41]]
+  have short : Terminal.Vt.Ref.csi [1] 0x48 = [27, 91, 49, 72] := by cbv
+  have cup : Terminal.Vt.Ref.csi [1, 1] 0x48 = [27, 91, 49, 59, 49, 72] := by cbv
+  simp only [Selector.Machine.cupShort, List.length_singleton, List.range_one, List.map_cons,
+    List.map_nil, List.flatten_cons, List.flatten_nil, List.append_nil, List.getElem?_nil,
+    List.getElem?_cons_zero, reduceCtorEq, ite_false, Option.getD_some, Nat.zero_add, short,
+    cup] at updated
+  exact absurd updated (by decide)
+
+theorem chooser_shows_rejects_tall_update :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.tallUpdate Selector.impl)
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  -- over a terminal that shows nothing, an update to 1001 rows, as many as a terminal may report
+  -- and more than the emulator ever has, would write nothing, where linger's writes each row
+  rintro ⟨-, -, -, -, -, h, -⟩
+  have quiet :
+    (Selector.Machine.tallUpdate Selector.impl).update [] ([0x41] :: List.replicate 1000 [0x41]) =
+      [] := by
+    simp only [Selector.Machine.tallUpdate, List.length_cons, List.length_replicate]
+    rfl
+  have updated := (h [] ([0x41] :: List.replicate 1000 [0x41])).symm.trans quiet
+  generalize List.replicate 1000 ([0x41] : List UInt8) = rest at updated
+  rw [List.length_cons, List.range_succ_eq_map, List.map_cons, List.flatten_cons] at updated
+  have first := (List.append_eq_nil_iff.mp updated).1
+  simp [Terminal.Vt.Ref.csi] at first
+
+theorem chooser_shows_rejects_names_only :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.namesOnly Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  -- a listed target `a` whose record says it is idle would be drawn, in a snapshot laid out as
+  -- the chooser draws each, from its name alone, with an unknown status, where linger draws its
+  -- record
+  rintro ⟨-, -, -, -, -, -, h⟩
+  have row :=
+    h { candidates := ["a"], records := [[("name", "a"), ("status", "idle")]], layout := some {} }
+      "a"
+  revert row
+  decide +kernel
 
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by

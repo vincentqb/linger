@@ -92,7 +92,7 @@ theorem porcelain_read (rows : List (List (String × String)))
     ∃ snapshot,
       parseSnapshot (porcelain rows) = .ok snapshot ∧
         snapshot.candidates = (records rows).map Record.key ∧
-        ∀ record ∈ records rows, Snapshot.row snapshot record.key = record.fields := by
+        ∀ record ∈ records rows, rowOf snapshot record.key = record.fields := by
   refine
     ⟨{ candidates := (records rows).map Record.key, records := (records rows).map Record.fields },
       ?_, rfl, ?_⟩
@@ -102,6 +102,6 @@ theorem porcelain_read (rows : List (List (String × String)))
     rw [targets_records _ [] named distinct (by simp)]
     rfl
   · intro record member
-    simp only [Snapshot.row, find_record _ named distinct record member, Option.getD_some]
+    simp only [rowOf, find_record _ named distinct record member, Option.getD_some]
 
 end Linger.Selector.Picker

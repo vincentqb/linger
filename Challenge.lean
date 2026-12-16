@@ -5967,6 +5967,36 @@ theorem chooser_shows_rejects_padded_paints :
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
+@[kills chooser_shows]
+theorem chooser_shows_rejects_unsized :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unsized Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_leaves_alt :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.leavesAlt Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_cup_short :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cupShort Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_tall_update :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.tallUpdate Selector.impl)
+        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_names_only :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.namesOnly Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by

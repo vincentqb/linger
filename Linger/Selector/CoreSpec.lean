@@ -104,6 +104,12 @@ structure Snapshot where
   layout : Option Linger.Display.Listing.Layout := none
   deriving BEq, Repr, Inhabited
 
+/-- **The row of a target** in a snapshot: the first of its records whose `name` is the target, or
+the target's name alone; a status it does not hold stays unknown. -/
+@[expose]
+def rowOf (snapshot : Snapshot) (target : String) : List (String × String) :=
+  (snapshot.records.find? fun record => record.lookup "name" == some target).getD [("name", target)]
+
 /-- The result of one action: a next state, or a decision for the executor. -/
 inductive Outcome where
   /-- Keep selecting from this state. -/

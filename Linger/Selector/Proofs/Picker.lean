@@ -186,8 +186,8 @@ theorem parseSnapshot_error_safe (text error : String)
 
 /-- The identity comes from the validated selection; metadata cannot rename it. -/
 theorem snapshot_row_name (snapshot : Snapshot) (target : String) :
-    (Linger.Selector.Picker.Snapshot.row snapshot target).lookup "name" = some target := by
-  unfold Snapshot.row
+    (Linger.Selector.Picker.rowOf snapshot target).lookup "name" = some target := by
+  unfold rowOf
   cases found : snapshot.records.find? (fun record => record.lookup "name" == some target) with
   | none => simp
   | some record =>
@@ -264,8 +264,8 @@ theorem withRemote_nodup (latest full : Snapshot) (hlatest : latest.candidates.N
 /-- A local row reads exactly what the latest listing reported. -/
 theorem withRemote_row_local (latest full : Snapshot) (target : String)
     (hlocal : remoteTarget target = false) :
-    (latest.withRemote full).row target = latest.row target := by
-  simp only [Snapshot.row, Snapshot.withRemote, List.find?_append]
+    rowOf (latest.withRemote full) target = rowOf latest target := by
+  simp only [rowOf, Snapshot.withRemote, List.find?_append]
   rw [find?_filter_of_imp _ _ _ fun record named => by
       simp [remoteRecord_named record target named, hlocal],
     find?_filter_none _ _ _ fun record named => by
@@ -275,8 +275,8 @@ theorem withRemote_row_local (latest full : Snapshot) (target : String)
 /-- A remote row reads exactly what the latest full listing reported. -/
 theorem withRemote_row_remote (latest full : Snapshot) (target : String)
     (hremote : remoteTarget target = true) :
-    (latest.withRemote full).row target = full.row target := by
-  simp only [Snapshot.row, Snapshot.withRemote, List.find?_append]
+    rowOf (latest.withRemote full) target = rowOf full target := by
+  simp only [rowOf, Snapshot.withRemote, List.find?_append]
   rw [find?_filter_none _ _ _ fun record named => by
       simp [remoteRecord_named record target named, hremote],
     find?_filter_of_imp _ _ _ fun record named => by
@@ -288,7 +288,7 @@ details, labels and watchers, with the same style boundaries. -/
 theorem presentation_existing (snapshot : Snapshot) (nameCol : Linger.Display.Listing.Layout)
     (target : String) :
     Linger.Selector.Picker.presentation snapshot nameCol (.existing target) =
-      Linger.Display.Listing.rowPieces nameCol (snapshot.row target) := by
+      Linger.Display.Listing.rowPieces nameCol (rowOf snapshot target) := by
   simp [presentation]
 
 /-- Equivalence includes all rendered plain bytes, beyond status glyphs. Clipping
@@ -298,7 +298,7 @@ theorem presentation_existing_humanRow (snapshot : Snapshot)
     Terminal.Render.utf8s
         ((Linger.Selector.Picker.presentation snapshot nameCol (.existing target)).flatMap
           (·.text)) =
-      Linger.Display.Listing.humanRow nameCol (snapshot.row target) := by
+      Linger.Display.Listing.humanRow nameCol (rowOf snapshot target) := by
   simp [presentation, Linger.Display.Listing.humanRow]
 
 /-- Creation never masquerades as a listed session status. -/
@@ -380,7 +380,7 @@ theorem highlightedPresentation_existing_humanRow (snapshot : Snapshot)
     (nameCol : Linger.Display.Listing.Layout) (query target : String) :
     Terminal.Render.utf8s
         ((highlightedPresentation snapshot nameCol query (.existing target)).map (·.char)) =
-      Linger.Display.Listing.humanRow nameCol (snapshot.row target) := by
+      Linger.Display.Listing.humanRow nameCol (rowOf snapshot target) := by
   rw [highlightedPresentation_text]
   exact presentation_existing_humanRow snapshot nameCol target
 
@@ -396,9 +396,9 @@ theorem highlightedPresentation_existing_marked_iff (snapshot : Snapshot)
         Fuzzy.align query target = some alignment ∧
           4 ≤ index ∧ index < 4 + target.length ∧ alignment.marks[index - 4]? = some true := by
   let marks := ((Fuzzy.align query target).map (·.marks)).getD []
-  obtain ⟨text, hrow⟩ := Linger.Display.Listing.rowPieces_eq nameCol (snapshot.row target)
+  obtain ⟨text, hrow⟩ := Linger.Display.Listing.rowPieces_eq nameCol (rowOf snapshot target)
   let body :=
-    ((Linger.Display.Listing.rowPieces nameCol (snapshot.row target))[3]?).getD { text := [] }
+    ((Linger.Display.Listing.rowPieces nameCol (rowOf snapshot target))[3]?).getD { text := [] }
   have span : body.nameSpan = some (1, target.length) := by
     simp [body, hrow, snapshot_row_name, String.length_toList]
   match index, h with
@@ -1127,7 +1127,7 @@ theorem hold_keeps (previous incoming : Snapshot) (status : String → Linger.Di
               if
                   record.lookup "state" = some "live" ∧
                     (status target).state = .unknown ∧ target ∈ previous.candidates then
-                previous.row target
+                rowOf previous target
               else record } := rfl
 
 /-- A character the key decoder delivers as text (`Input.printable`) is exactly one a terminal
@@ -1227,8 +1227,8 @@ theorem impl_exitAnsi : impl.exitAnsi = Picker.exitAnsi := rfl
 /-- linger's chooser reads a listing as `Picker.parseSnapshot` does. -/
 theorem impl_parseSnapshot : impl.parseSnapshot = Picker.parseSnapshot := rfl
 
-/-- linger's chooser reads a listed target's row as `Picker.Snapshot.row` does. -/
-theorem impl_row : impl.row = Picker.Snapshot.row := rfl
+/-- linger's chooser reads a listed target's row as the spec's `Picker.rowOf` does. -/
+theorem impl_row : impl.row = Picker.rowOf := rfl
 
 /-- linger's chooser keeps the rows a listing found no answer for as `Picker.hold` does. -/
 theorem impl_hold : impl.hold = Picker.hold := rfl

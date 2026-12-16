@@ -25,7 +25,9 @@ row and leaves every other row as it was (`rowAnsi_writes_row`). So over a termi
 frame, the update shows the next one, and it writes nothing to a row the two share. And a frame is
 those rows' paints: each row ends in a blank cell, which leaves the default pen in effect, so the
 frame's SGR 0 and the cursor's home come before the rows' paints, CR LF between them, and the
-rows an update compares are the same paints, each after an SGR 0 (`frame_rows`). -/
+rows an update compares are the same paints, each after an SGR 0 (`frame_rows`). And an update
+writes, for each row that changed, the reference's CUP to its first column and the row
+(`updateFrom_ref`). -/
 
 namespace Linger.Selector.Picker
 
@@ -675,5 +677,33 @@ theorem frame_rows (state : State) (snapshot : Snapshot)
       simp only [picture, List.mem_map] at hrow
       obtain ⟨line, -, rfl⟩ := hrow
       exact styledRow_pen cols line
+
+/-- The renderer's CUP is the reference's. -/
+private theorem cup_eq (a b : Nat) : csiNum2 a b 0x48 = Terminal.Vt.Ref.csi [a, b] 0x48 := by
+  simp [csiNum2, csiB, Terminal.Vt.Ref.csi, Terminal.Vt.Ref.params,
+    Terminal.Vt.Conform.dec_eq_digits]
+
+/-- From row `y`, an update writes, for each row of `after` that is not the same row of `before`,
+the reference's CUP to its first column and the row. -/
+private theorem updateFrom_ref :
+    ∀ (after : List (List UInt8)) (y : Nat) (before : List (List UInt8)),
+      updateFrom y before after =
+        ((List.range after.length).map fun i =>
+            if before[i]? = after[i]? then []
+            else Terminal.Vt.Ref.csi [y + i + 1, 1] 0x48 ++ after[i]?.getD []).flatten
+  | [], _, _ => by simp [updateFrom]
+  | row :: rest, y, before => by
+    have ih := updateFrom_ref rest (y + 1) before.tail
+    have hhead : before.head? = before[0]? := by cases before <;> rfl
+    rw [List.length_cons, List.range_succ_eq_map, List.map_cons, List.flatten_cons, List.map_map,
+      updateFrom, ih]
+    congr 1
+    · rw [hhead]
+      simp only [List.getElem?_cons_zero, Nat.add_zero, Option.getD_some, cup_eq]
+    · congr 1
+      apply List.map_congr_left
+      intro i _
+      simp only [Function.comp, List.getElem?_tail, List.getElem?_cons_succ,
+        show y + (i + 1) + 1 = y + 1 + i + 1 from by omega]
 
 end Linger.Selector.Picker
