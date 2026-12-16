@@ -1582,9 +1582,10 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
   let notes ← IO.mkRef []
   let measured ← IO.mkRef true
   let tmuxEnv ← tmuxFixtureEnv root
+  -- the fixture's home, which its checks count apart from its state directory's entries
   let f : Fixture :=
-    { root, env := { bin, dir := (root / "state").toString }, owned, tmuxEnv, saveDirs, notes,
-      measured }
+    { root, env := ← Env.at bin (root / "state").toString (root / "home").toString, owned, tmuxEnv,
+      saveDirs, notes, measured }
   let (ok, thrown) ←
     try
       pure (← body f, none)

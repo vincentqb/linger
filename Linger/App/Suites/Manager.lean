@@ -428,7 +428,7 @@ private structure Session where
 
 private def Fixture.start (f : Fixture) (args : Array String := #[]) (mode : String := "both")
     (cols : UInt32 := 80) (rows : UInt32 := 12) : IO Session := do
-  let env ← Os.Checks.envWith (f.env.map fun (key, value) => s!"{key}={value.getD ""}")
+  let env ← Os.Checks.envWith (f.env.map fun (key, value) => (value.map (s!"{key}={·}")).getD key)
   let (pid, fd) ←
     withLaunchLock <|
         spawnPty cols rows (f.cwd.map (·.toString) |>.getD "") f.self
@@ -2966,7 +2966,7 @@ private def savedChecks (e : Env) : IO Unit := do
 
 private def stoppedBy (f : Fixture) (args : Array String) (ready : String) (sig : UInt32) :
     IO (Bool × Bool × Option Reaped) := do
-  let env ← Os.Checks.envWith (f.env.map fun (key, value) => s!"{key}={value.getD ""}")
+  let env ← Os.Checks.envWith (f.env.map fun (key, value) => (value.map (s!"{key}={·}")).getD key)
   let (pid, fd) ← withLaunchLock <| spawnPty 80 12 "" f.manager args (env := some env)
   let c : Client := { pid, fd }
   try

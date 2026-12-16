@@ -63,9 +63,10 @@ the variable names. -/
 private def unreadableStart : IO Unit := do
   let root := socketRoot / s!"linger-paths-{← Os.Shell.getpid}"
   IO.FS.createDirAll root
-  let real : Env :=
-    { bin := ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString,
-      dir := root.toString }
+  -- its home is the root, whose entries the check counts, so that the home adds none
+  let real ←
+    Env.at ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString root.toString
+        root.toString
   let home := ("HOME", some (root / "home").toString)
   let unreadable := #[("LINGER_DIR", s!"{root}/\\377")]
   try
@@ -86,10 +87,9 @@ private def unreadableStart : IO Unit := do
           catch _ =>
             return !(← root.pathExists)
 
-/-- The overview suite: the directory fallbacks, then `Linger.Display.Suites.Overview`. -/
-def run : IO UInt32 := do
-  -- Every probe overrides the harness's LINGER_DIR; no fixture directory is used.
-  let e : Env := { bin := (← IO.appPath).toString, dir := "" }
+/-- The directory fallbacks' probes, which `e` runs in its home: every probe overrides the
+harness's LINGER_DIR, and no fixture directory is used. -/
+private def probes (e : Env) : IO Unit := do
   let uid ← Os.Shell.getuid
   let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
   let sockets := s!"/tmp/linger-{uid}"
@@ -141,6 +141,13 @@ def run : IO UInt32 := do
   checkBytes e "LINGER_DIR leaves the variables it overrides unread, readable or not"
       #[("XDG_RUNTIME_DIR", unreadable), ("XDG_STATE_HOME", unreadable), ("HOME", unreadable)] 0
       "relative/override\nrelative/override\n" "" (override := some "relative/override")
+
+/-- The overview suite: the directory fallbacks, then `Linger.Display.Suites.Overview`. The
+probes' home is a scratch directory, which they leave empty. -/
+def run : IO UInt32 := do
+  let bin := (← IO.appPath).toString
+  IO.FS.withTempDir fun home => do
+      probes (← Env.at bin "" home.toString)
   unreadableStart
   -- The overview's verdict counts these checks' failures too.
   Linger.Display.Suites.Overview.run

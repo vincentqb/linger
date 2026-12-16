@@ -1198,8 +1198,8 @@ def run : IO UInt32 :=
       let ended ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedOk)
       let resumed ←
         IO.Process.output
-            { cmd := e.bin, args := #["resume", name],
-              env := #[("LINGER_DIR", some e.dir), ("SHELL", shell)] }
+            { cmd := e.bin, args := #["resume", name], env := e.procEnv.push ("SHELL", shell),
+              cwd := some e.home }
       let (sendRc, _, _) ← e.cli #["send", name, s!"echo {kind}-shell-$((40+2))\n"]
       expect
           (startRc == 0 && ended && resumed.exitCode == 0 && sendRc == 0 &&

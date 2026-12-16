@@ -29,19 +29,85 @@
 # an environment of its own inherits, and a suite runs checks beside one another (`together`,
 # `parallel`), so that a change of the environment reaches the checks beside the one that made
 # it: two of interop's probes, which changed it, read each other's checkpoints on a run whose
-# timing let them meet. The suites change it only through `Verify.Harness.withVariables`, which
-# throws while checks run at once, so that a check that changes it runs alone, and each hit is
-# compared by content with the two lines of that definition that write it.
+# timing let them meet. A verification executable writes it first through
+# `Verify.Harness.onAllowlist`, before it starts any task, and the suites change it later only
+# through `Verify.Harness.withVariables`, which throws while checks run at once, so that a check
+# that changes it runs alone; each hit is compared by content with the two lines of each of those
+# definitions that write it.
 env_got="$(code_grep '(setEnvVar|unsetEnvVar|setenv|unsetenv|putenv)' 'Verify/*' 'Linger/*/Suites/*' \
   | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"
 env_want="$(printf '%s\n' \
+  'Verify/Environment.lean: Std.Async.System.unsetEnvVar name' \
+  'Verify/Environment.lean: Std.Async.System.setEnvVar key value' \
   'Verify/Harness.lean: | some value => Std.Async.System.setEnvVar key value' \
   'Verify/Harness.lean: | none => Std.Async.System.unsetEnvVar key')"
 [ "$env_got" = "$env_want" ] || {
   printf '  environment writes:\n%s\n' "$(printf '%s\n' "$env_got" | sed 's/^/    /')" >&2
-  printf '  want exactly the two of Verify.Harness.withVariables:\n%s\n' \
+  printf '  want exactly the two of Verify.Harness.onAllowlist and the two of Verify.Harness.withVariables:\n%s\n' \
     "$(printf '%s\n' "$env_want" | sed 's/^/    /')" >&2
-  fail "a suite changes its process's environment other than through Verify.Harness.withVariables, which throws while checks run at once"; }
+  fail "a suite changes its process's environment other than through Verify.Harness.onAllowlist, before any task, or Verify.Harness.withVariables, which throws while checks run at once"; }
+# Every verification executable runs on the allowlist (`Verify.Harness.onAllowlist`), as every
+# program it starts then does: the suites (`Verify/Main.lean`), the checks of linger's world claims
+# (`Verify/Checks.lean`) and the shim's smoke tests (`Linger/Os/Suites/Shim.lean`). Two kinds of
+# branch of their mains are not wrapped, and each is named here, so that a new branch is either
+# named a probe below or runs through `onAllowlist`: a probe, the executable started again by one of
+# its checks, which runs on the environment that check gives it, and the suites' batch runner
+# (`--suites`), which starts each suite as a process of its own. Each branch is named by its first
+# quoted word, and `onAllowlist` is called in those three mains alone.
+main_arms() {                                # main_arms FILE: the branches of FILE's `main`
+  code_grep '.' "$1" | sed 's/^[^:]*:[0-9]*://' | awk '
+    /^(public[[:space:]]+)?def main[[:space:]]/ { on = 1; next }
+    on && /^[^[:space:]]/ { on = 0 }
+    on && /^  ([|]|if let) / {
+      line = $0
+      if (match(line, /"[^"]*"/)) print substr(line, RSTART + 1, RLENGTH - 2)
+      else { sub(/^  [|] /, "", line); sub(/[[:space:]]*=>.*$/, "", line); print line } }' \
+  | tr '\n' ' '
+}
+suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --paths-probe --poll-probe --malformed-server --env-probe --notify --info-server --stream-info-server --nonblocking-stdout --ancient-daemon send --older-daemon --cutting-daemon --held-daemon --previous-daemon --fence-daemon --discovery-ssh --discovery-leaf --discovery-info --delivery-child --delivery-server --delivery-signals --api-probe --wait-probe --manager-probe --runner-probe'
+[ "$(main_arms Verify/Main.lean)" = "$suites_probes --suites words " ] \
+  || fail "Verify/Main.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh, the batch runner nor a suite run through Verify.Harness.onAllowlist: $(main_arms Verify/Main.lean)"
+[ "$(main_arms Verify/Checks.lean)" = "--clock-probe --holder _ " ] \
+  || fail "Verify/Checks.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh nor the checks run through Verify.Harness.onAllowlist: $(main_arms Verify/Checks.lean)"
+[ "$(main_arms Linger/Os/Suites/Shim.lean)" = "--closed-stdio --modes --detached-state --detached-option --detached-locale --term-raw --term-set --term-orphan --handed-probe --exec-probe --adopt-failed --pipe-failed --pipe-failed-ignored --detached-path-child " ] \
+  || fail "Linger/Os/Suites/Shim.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh nor the checks run through Verify.Harness.onAllowlist: $(main_arms Linger/Os/Suites/Shim.lean)"
+allowlist_got="$(code_grep '(^|[^[:alnum:]_])onAllowlist([^[:alnum:]_]|$)' 'Verify/*.lean' 'Linger/*/Suites/*.lean' \
+  | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"
+allowlist_want="$(printf '%s\n' \
+  'Linger/Os/Suites/Shim.lean: Verify.Harness.onAllowlist allChecks' \
+  'Verify/Checks.lean: | _ => Verify.Harness.onAllowlist SoftwareChallenge.testsMain' \
+  'Verify/Environment.lean: def onAllowlist (act : IO UInt32) : IO UInt32 := do' \
+  'Verify/Main.lean: Verify.Harness.onAllowlist run')"
+[ "$allowlist_got" = "$allowlist_want" ] || {
+  printf '  uses of onAllowlist:\n%s\n' "$(printf '%s\n' "$allowlist_got" | sed 's/^/    /')" >&2
+  fail "Verify.Harness.onAllowlist runs elsewhere than in the suites', the checks' and the shim's smoke tests' mains"; }
+code_grep '^  [|] words =>$' Verify/Main.lean >/dev/null && code_grep '^    match suiteRun words, words with$' Verify/Main.lean >/dev/null \
+  && code_grep '^    [|] some run, _ =>$' Verify/Main.lean >/dev/null \
+  || fail "Verify/Main.lean's main no longer runs each suite suiteRun names through Verify.Harness.onAllowlist"
+# Each linger a check starts through the harness has the suite's home and starts in it, so that a
+# shell's history, a prompt's configuration and caches and a prompt's `git` are there, never in the
+# tree under test: `ptyEnv` and `procEnv` carry `Env.homeEnv`, and the launchers, `spawnEnv`,
+# `cliEnv` and `cliTimeout`, pass the home as the directory they start in. The one program a suite
+# starts with variables of the developer's own is Lake, in ci's Lake probes (`lakeBuilds`,
+# `lakeDrivers`), whose toolchain elan keeps under the developer's home: they alone read
+# `Verify.Harness.lakeVariables`.
+[ "$(code_count '^    [(]e[.]homeEnv [+][+] e[.]sourceEnv [+][+] e[.]fallbackEnv[)][.]map fun [(]k, v[)] => ' Verify/Harness.lean)" = 2 ] \
+  || fail "Env.ptyEnv and Env.procEnv no longer both carry Env.homeEnv"
+code_grep '^  let [(]pid, fd[)] ← launch [(]spawnPty cols rows e[.]home e[.]bin args [(]env := some env[)][)]$' Verify/Harness.lean >/dev/null \
+  && code_grep '^          [{] cmd := e[.]bin, args, cwd := some e[.]home, env := e[.]procEnv [+][+] extra, stdin := [.]null,$' Verify/Harness.lean >/dev/null \
+  && code_grep '^          [{] cmd := e[.]bin, args, cwd := some e[.]home, env := e[.]procEnv, stdin := [.]null,$' Verify/Harness.lean >/dev/null \
+  || fail "Env.spawnEnv, Env.cliEnv or Env.cliTimeout no longer starts linger in the home"
+lake_got="$(code_grep '(^|[^[:alnum:]_])lakeVariables([^[:alnum:]_]|$)|env := lake [}]$' 'Verify/*.lean' 'Linger/*/Suites/*.lean' \
+  | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"
+lake_want="$(printf '%s\n' \
+  'Verify/Ci.lean: let lake ← lakeVariables' \
+  'Verify/Ci.lean: cwd := some root, env := lake }' \
+  'Verify/Ci.lean: let lake ← lakeVariables' \
+  'Verify/Ci.lean: cwd := some base.toString, env := lake }' \
+  'Verify/Environment.lean: def lakeVariables : IO (Array (String × Option String)) :=')"
+[ "$lake_got" = "$lake_want" ] || {
+  printf '  uses of lakeVariables:\n%s\n' "$(printf '%s\n' "$lake_got" | sed 's/^/    /')" >&2
+  fail "a program other than ci's Lake probes runs with the developer's own HOME or ELAN_HOME (Verify.Harness.lakeVariables)"; }
 # Temporary paths follow two rules, each implemented once per language. Scratch without
 # sockets goes under `${TMPDIR:-/tmp}`: that expansion in shell, `Verify.Harness.tempRoot`,
 # `IO.FS.withTempDir` or `IO.FS.createTempDir` in Lean. A directory that will hold a Unix
@@ -61,8 +127,8 @@ tmp_hits="$(code_grep "$tmp_re" 'scripts/*.sh' .github/workflows/ci.yml Verify/M
 # lines cannot match the gate that reads them.
 tmp_got="$(printf '%s\n' "$tmp_hits" | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /; s#[/]tmp#[/]tmp#g')"
 tmp_want="$(printf '%s\n' \
+  'Verify/Environment.lean: def socketRoot : System.FilePath := "[/]tmp"' \
   'Verify/Harness.lean: return System.FilePath.mk (((← IO.getEnv "TMPDIR").filter (!·.isEmpty)).getD "[/]tmp")' \
-  'Verify/Harness.lean: def socketRoot : System.FilePath := "[/]tmp"' \
   'scripts/verify.sh: socket_root=[/]tmp')"
 [ "$tmp_got" = "$tmp_want" ] || {
   printf '  temporary roots other than the TMPDIR expansion:\n%s\n' \
@@ -72,7 +138,10 @@ tmp_want="$(printf '%s\n' \
 # A socket directory moved under the expansion or `tempRoot` passes that check, and fails
 # only where TMPDIR is long, as on macOS, which CI does not run on every push. So each
 # socket directory the suites and the verifier create is tied to its helper: every
-# suite's state directory (`Env.make`), Interop's fixture root and the sentinel session's.
+# suite's state directory (`Env.make`), Interop's fixture root, the sentinel session's and each
+# verification executable's own (`processRootOf`), whose tmux keeps its sockets there.
+code_grep '^  socketRoot / s!"linger-process-[{]pid[}]"$' Verify/Environment.lean >/dev/null \
+  || fail "Verify.Harness.processRootOf no longer roots a verification executable's own directory at Verify.Harness.socketRoot"
 code_grep '^[[:space:]]+[|] none => [(]socketRoot / s!"linger-[{]slug[}]-[{]pid[}]"[)][.]toString$' \
   Verify/Harness.lean >/dev/null || fail "Env.make no longer roots each suite's state directory at Verify.Harness.socketRoot"
 code_grep 'args := #[[]"-d", [(]socketRoot / s!"linger-i-[{]← Os[.]Shell[.]getpid[}]-XXXXXX"[)][.]toString[]]' \

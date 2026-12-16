@@ -250,11 +250,11 @@ def copyAsBuild (src dst : String) (build : Nat) : IO Bool := do
     discard <| IO.Process.output { cmd := "codesign", args := #["--force", "--sign", "-", dst] }
   return true
 
-/-- `linger <args>` run as the binary at `bin` on a pty of 80 by 24, in the suite's state
-directory, as `Env.spawn` runs the built binary, under the launch lock (`launch`). -/
+/-- `linger <args>` run as the binary at `bin` on a pty of 80 by 24, in the home, on the
+environment `Env.spawn` runs the built binary on, under the launch lock (`launch`). -/
 def spawnAs (e : Env) (bin : String) (args : Array String) : IO Client := do
   let env ← e.ptyEnvWith
-  let (pid, fd) ← launch (spawnPty 80 24 "" bin args (env := some env))
+  let (pid, fd) ← launch (spawnPty 80 24 e.home bin args (env := some env))
   return { pid, fd }
 
 /-- What a connection that asked many requests heard: its decoder, the `done` replies and the `info`

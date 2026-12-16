@@ -1,0 +1,134 @@
+module
+
+import Os.WorldCode
+import Std.Async.System
+
+public section
+
+/-! # The environment a verification executable runs on
+
+Each executable that verifies linger, the suites (`Verify.Main`), the shim's smoke tests
+(`Linger.Os.Suites.Shim`) and the checks of linger's world claims (`Verify.Checks`), runs what it
+verifies with this process's environment reduced to an allowlist, `passedOn` and
+`suiteControls`, and with scratch settings of its own (`onAllowlist`), so that every program it
+starts, whatever environment its check gives it, starts from these: a result depends only on the
+tree under test and the host's programs, and a run leaves the developer's files as it found them.
+A probe, the executable started again by one of its checks, runs on the environment that check
+gives it alone. -/
+
+namespace Verify.Harness
+
+open Os.Shell
+
+/-- The root of every directory that will hold a Unix socket: `/tmp`, whatever `TMPDIR` says. A
+socket path and its terminator must fit a 104-byte address field on macOS (108 on Linux), and
+`packages/os/c/shim.c` refuses a longer path; macOS's `TMPDIR` alone takes about 49 bytes.
+Measured by logging every `bind` of the 16 live suites, the longest socket path is 77 bytes under
+`/tmp`, in `Linger.App.Suites.Manager`'s program-survives fixtures with a 5-digit pid (a 7-digit
+Linux pid adds 2). Rooted at a 49-byte `TMPDIR` instead, that path is 122 bytes, and even on Linux
+six `Linger.App.Suites.Manager` checks then fail because their sockets no longer fit. -/
+def socketRoot : System.FilePath := "/tmp"
+
+/-- The variables of a verification executable's own environment that each program it starts is
+given: `PATH`, where the host's programs are, and `TMPDIR`, where scratch goes
+(`Verify.Harness.tempRoot`), which macOS sets for each user. Each other variable such a program
+reads is one the harness sets (`onAllowlist`, `Verify.Harness.Env.procEnv`,
+`Verify.Harness.Env.ptyEnv`) or one its check names, so that a result depends only on the tree under
+test and the host's programs: none of the developer's own variables reaches it, whatever its name.
+-/
+def passedOn : Array String := #["PATH", "TMPDIR"]
+
+/-- The suites' own controls, which a suite process keeps (`onAllowlist`) for the harness to read
+and no linger a check starts is given (`Verify.Harness.Env.procEnv`,
+`Verify.Harness.Env.ptyEnvWith`): `LINGER_TEST_DIR`, a suite's state directory
+(`Verify.Harness.Env.make`), `LINGER_EXE`, the binary the interop and recipes suites run, and
+`LINGER_REMOTE`, the host the live remote suite reaches. -/
+def suiteControls : Array String := #["LINGER_TEST_DIR", "LINGER_EXE", "LINGER_REMOTE"]
+
+/-- The names of this process's variables that neither `passedOn` nor `keep` names, each once: of
+each entry of its environment (`Os.Shell.environ`), the bytes before its first `=`. It throws for
+a variable whose name is not UTF-8, which no `IO.Process.SpawnArgs` names, so that none is passed
+on unread. -/
+def unpassedNames (keep : Array String := #[]) : IO (Array String) := do
+  let mut names := #[]
+  for entry in ← Os.Shell.environ do
+    let some name := String.fromUTF8? (entry.data.toList.takeWhile (· != 61)).toByteArray
+      | throw <|
+          IO.userError "a variable of the suites' environment is not named in UTF-8; unset it"
+    unless passedOn.contains name || keep.contains name || names.contains name do
+      names := names.push name
+  return names
+
+/-- The variables of the home `home`: `HOME` and the XDG base directories below it, so that a
+shell's history and startup files, a prompt's configuration and caches, a tmux-resurrect save in
+its legacy place and linger's remotes file are the home's, which nothing fills but a check, and
+`GIT_OPTIONAL_LOCKS=0`, so that a prompt's `git status` takes no lock. -/
+def homeVariables (home : String) : Array (String × String) :=
+  #[("HOME", home), ("XDG_CONFIG_HOME", s!"{home}/.config"),
+    ("XDG_DATA_HOME", s!"{home}/.local/share"), ("XDG_CACHE_HOME", s!"{home}/.cache"),
+    ("XDG_STATE_HOME", s!"{home}/.local/state"), ("GIT_OPTIONAL_LOCKS", "0")]
+
+/-- What the environment this process was started with said of `HOME` and `ELAN_HOME`, which
+`onAllowlist` keeps (`lakeVariables`). -/
+private initialize started : IO.Ref (Array (String × Option String)) ←
+  IO.mkRef #[]
+
+/-- `HOME` and `ELAN_HOME` as the environment this process was started with set them, each unset
+where it was, before `onAllowlist` gave it settings of its own: ci's Lake probes alone take them,
+since `./lake` runs the toolchain elan keeps in `ELAN_HOME`, else in `~/.elan`, one of the host's
+programs. Empty in a process `onAllowlist` has not run in, whose own variables these then are. -/
+def lakeVariables : IO (Array (String × Option String)) :=
+  started.get
+
+/-- The directory a verification executable whose pid is `pid` keeps its own settings in
+(`onAllowlist`): `linger-process-<pid>` under `socketRoot`, since a tmux may keep a socket there. -/
+def processRootOf (pid : UInt32) : System.FilePath :=
+  socketRoot / s!"linger-process-{pid}"
+
+/-- This process's directory (`processRootOf`). -/
+def processRoot : IO System.FilePath :=
+  return processRootOf (← getpid)
+
+/-- The settings of a verification executable whose directory is `root` (`processRoot`): a home,
+`home` there (`homeVariables`), a runtime directory, `run` (`XDG_RUNTIME_DIR`), and the directory
+a tmux keeps its servers in, `tmux` (`TMUX_TMPDIR`), since tmux names its default server by the
+user's id under `/tmp`, whatever the home. -/
+def processSettings (root : System.FilePath) : Array (String × String) :=
+  homeVariables (root / "home").toString ++
+    #[("XDG_RUNTIME_DIR", (root / "run").toString), ("TMUX_TMPDIR", (root / "tmux").toString)]
+
+/-- Run `act`, the whole of a verification executable's work, with this process's environment
+reduced to the variables `passedOn` and `suiteControls` name, and with its settings
+(`processSettings`) in its directory (`processRoot`), which it makes, readable by its user alone,
+and removes once `act` has ended. It refuses a directory already there, a link included, which is
+not its own: one that a process of its pid left as it was killed, which the batch runner removes for
+each suite it runs (`Verify.Runner.run`), or one another user made. Every program `act` starts
+inherits these, with whatever its check gives it over them: none of the developer's own variables
+reaches it, nor the session it may run in (`LINGER_SESSION`, `NOTIFY_SOCKET`) nor the developer's
+locale, and a shell's history, a prompt's configuration and caches, a linger's directories without
+`LINGER_DIR` and a tmux's servers are there, never in the developer's home or directories. It writes
+the environment before `act` starts any task, since a write races any read another thread makes;
+`Verify.Harness.withVariables` changes it later, while no checks run at once. -/
+def onAllowlist (act : IO UInt32) : IO UInt32 := do
+  started.set #[("HOME", ← IO.getEnv "HOME"), ("ELAN_HOME", ← IO.getEnv "ELAN_HOME")]
+  let root ← processRoot
+  -- `mkdir` itself, which fails on whatever is already there
+  try
+    IO.FS.createDir root
+  catch err =>
+    throw <| IO.userError s!"cannot make this process's own directory, {root}: {err}"
+  for dir in ["home", "run", "tmux"] do
+    IO.FS.createDir (root / dir)
+  for dir in [root, root / "run"] do
+    chmod dir.toString 0o700
+  for name in ← unpassedNames suiteControls do
+    Std.Async.System.unsetEnvVar name
+  for (key, value) in processSettings root do
+    Std.Async.System.setEnvVar key value
+  try
+    act
+  finally
+    if ← root.pathExists then
+      IO.FS.removeDirAll root
+
+end Verify.Harness

@@ -119,10 +119,10 @@ private def apiChecks (e : Env) : IO Unit := do
         { cmd := (← IO.appPath).toString, args := #["--api-probe", e.dir, e.bin, report],
           stdin := .null, stdout := .piped, stderr := .piped,
           env :=
-            #[("LINGER_DIR", some wrong), ("XDG_RUNTIME_DIR", some wrong),
-                ("XDG_STATE_HOME", some wrong), ("HOME", some wrong), ("SHELL", some "/bin/sh"),
-                ("PATH", some s!"{bins}:{path}")] ++
-              e.sourceEnv.map fun (k, v) => (k, some v) }
+            e.procEnv ++
+              #[("LINGER_DIR", some wrong), ("XDG_RUNTIME_DIR", some wrong),
+                ("XDG_STATE_HOME", some wrong), ("HOME", some wrong),
+                ("PATH", some s!"{bins}:{path}")] }
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let err ← child.stderr.readToEnd
   let rc ← child.wait

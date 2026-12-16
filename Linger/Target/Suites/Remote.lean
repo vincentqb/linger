@@ -974,12 +974,12 @@ private structure Held where
   /-- How many listings ran: one more for each whose deadline came before its holder held it. -/
   runs : Nat
 
-/-- The `runs`th listing `args`, under the environment `env` and in `cwd`, which the transport of
-`holder` holds once each host of `after` has started (`holdLines`): once the listing is held, the
-suite waits for its holder to answer and end, which the held listing cannot reap, so that its end
-stays to be seen, and then continues the listing. A listing whose deadline came before its holder
-could hold it ended unheld, or retired its holder as the holder held it, so that the holder never
-answered: it was not held. -/
+/-- The `runs`th listing `args`, under the environment `env` and in `cwd`, else the home, which the
+transport of `holder` holds once each host of `after` has started (`holdLines`): once the listing is
+held, the suite waits for its holder to answer and end, which the held listing cannot reap, so that
+its end stays to be seen, and then continues the listing. A listing whose deadline came before its
+holder could hold it ended unheld, or retired its holder as the holder held it, so that the holder
+never answered: it was not held. -/
 private def heldOnce (e : Env) (env : Array (String × Option String)) (args : Array String)
     (cwd : Option System.FilePath) (holder : String) (after : List String) (slug : String)
     (runs : Nat) : IO Held := do
@@ -988,7 +988,7 @@ private def heldOnce (e : Env) (env : Array (String × Option String)) (args : A
   let listing ←
     launch <|
         IO.Process.spawn
-          { cmd := e.bin, args, cwd,
+          { cmd := e.bin, args, cwd := some ((cwd.map (·.toString)).getD e.home),
             env :=
               e.procEnv ++ env ++
                 #[("REMOTE_TEST_HOLD", some dir.toString), ("REMOTE_TEST_HOLDER", some holder),
@@ -1928,7 +1928,7 @@ private def startChecks (e : Env) (h : Hosts) : IO Unit := do
         (heldListing e h.procPath #["ls", "-r", "--porcelain"] "probe" [] "probe")
   let (commandRc, _, commandErr) ←
     h.naming [s!"probe {command}"] (e.cliEnv h.procPath #["kill", "x@probe"])
-  let here := (← IO.FS.realPath (← IO.currentDir)).toString
+  let here := (← IO.FS.realPath e.home).toString
   let measured ← System.FilePath.pathExists "/proc/self/status"
   let mut portable := listed.held && commandRc == 0
   let mut proc := true
@@ -2124,9 +2124,8 @@ private def hostChecks (e : Env) : IO Unit := do
   IO.FS.writeFile prior priorLines
   let priorInput := root / "prior.in"
   let uncounted := root / "uncounted.json"
-  let between : Env :=
-    { bin := (root / "linger-between").toString, dir := (root / "between").toString }
-  IO.FS.createDirAll between.dir
+  let betweenDir := (root / "between").toString
+  let between ← Env.at (root / "linger-between").toString betweenDir s!"{betweenDir}/home"
   let betweenVia ←
     script (transport / "between")
         (fakeTransport between.bin (transport / "between.log").toString between.dir)

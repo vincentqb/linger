@@ -123,14 +123,15 @@ def Peer.of (child : IO.Process.Child { stdin := .null, stdout := .piped, stderr
         Task.Priority.dedicated
   return { child, input, lines, ended, pace }
 
-/-- Start `linger serve`, or the command `args` name, in the suite's namespace with the variables
-`extra` sets, reading what it writes on a thread of its own, at the pace a check sets. -/
+/-- Start `linger serve`, or the command `args` name, in the suite's namespace and its home with
+the variables `extra` sets, reading what it writes on a thread of its own, at the pace a check
+sets. -/
 def Peer.start (e : Env) (args : Array String := #["serve"])
     (extra : Array (String × Option String) := #[]) : IO Peer := do
   let child0 ←
     IO.Process.spawn
-        { cmd := e.bin, args, env := e.procEnv ++ extra, stdin := .piped, stdout := .piped,
-          stderr := .piped }
+        { cmd := e.bin, args, cwd := some e.home, env := e.procEnv ++ extra, stdin := .piped,
+          stdout := .piped, stderr := .piped }
   let (handle, child) ← child0.takeStdin
   Peer.of child handle
 
@@ -1117,8 +1118,8 @@ private def hangUpChecks (e : Env) : IO Unit := do
   let child0 ←
     launch <|
         IO.Process.spawn
-          { cmd := e.bin, args := #["serve"], env := e.procEnv, stdin := .piped, stdout := .piped,
-            stderr := .null }
+          { cmd := e.bin, args := #["serve"], cwd := some e.home, env := e.procEnv, stdin := .piped,
+            stdout := .piped, stderr := .null }
   let (handle, child) ← child0.takeStdin
   let input ← IO.mkRef (some handle)
   let say (line : String) : IO Unit := do

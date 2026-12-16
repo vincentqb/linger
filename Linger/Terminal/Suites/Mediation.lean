@@ -218,15 +218,15 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
     env := env.push ("PROBE_QUERY", some q)
   -- `__daemon` directly rather than `attach`, because the child has to be the
   -- probe and not a shell; this is the argv `spawnDaemon` itself builds for the command line,
-  -- after the request's ticket, which the daemon takes before its session starts.
-  let root ← IO.currentDir
+  -- after the request's ticket, which the daemon takes before its session starts. The session's
+  -- directory is the home, where the daemon starts too.
   let probeBin ← IO.appPath
   IO.FS.writeFile (caseDir / "report.ticket") ""
   let daemon ←
     IO.Process.spawn
-        { cmd := e.bin, env := env,
+        { cmd := e.bin, env := env, cwd := some e.home,
           args :=
-            #["__daemon", (caseDir / "report").toString, name, name, root.toString, "cli",
+            #["__daemon", (caseDir / "report").toString, name, name, e.home, "cli",
               probeBin.toString, "--probe", result, ready, trigger, finish],
           stdout := .null, stderr := .null }
   let mut c : Case := {}
@@ -362,6 +362,10 @@ def run : IO UInt32 :=
     let marker := ((System.FilePath.mk e.dir) / "fish-command-ran").toString
     let fishEnv : Array (String × Option String) :=
       #[("SHELL", some fish), ("TERM", some "inherited-fish-term")]
+    -- fish's first interactive start in a cache without its generated completions scans the man
+    -- pages for them in the background, which is no part of what this checks
+    if let some cache := e.homeEnv.toList.lookup "XDG_CACHE_HOME" then
+      IO.FS.createDirAll ((System.FilePath.mk cache) / "fish" / "generated_completions")
     let _ ← e.typeInEnv fishEnv "fish-regression" #["printf", "ok", ">", marker]
     expect
         (←

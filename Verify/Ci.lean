@@ -41,7 +41,9 @@ namespace Verify.Ci
 script itself is addressed absolutely, so the working directory can be a throwaway
 repository rather than this one. -/
 def runners (script cwd : String) (event ref : String) (base : String := "") : IO String := do
-  let out ← IO.Process.output { cmd := "sh", args := #[script, event, ref, base], cwd := some cwd }
+  let out ←
+    IO.Process.output
+        { cmd := "sh", args := #[script, event, ref, base], cwd := some cwd, env := fixtureEnv }
   if out.exitCode != 0 then
     throw (IO.userError s!"ci-runners.sh failed ({out.exitCode}): {out.stderr}")
   return out.stdout.trimAscii.toString
@@ -64,7 +66,9 @@ def repoWithCommit (daysAgo : Nat) : IO String := do
          {git} commit -q --allow-empty -m probe --date='{daysAgo} days ago'; \
          iso=\"$(git log -1 --format=%aI)\"; \
          GIT_COMMITTER_DATE=\"$iso\" {git} commit -q --amend --allow-empty --no-edit --date=\"$iso\""
-    let out ← IO.Process.output { cmd := "sh", args := #["-c", script], cwd := some dir.toString }
+    let out ←
+      IO.Process.output
+          { cmd := "sh", args := #["-c", script], cwd := some dir.toString, env := fixtureEnv }
     if out.exitCode != 0 then
       throw (IO.userError s!"probe repo setup failed: {out.stderr}")
     return dir.toString
@@ -82,7 +86,9 @@ def repoWithChange (path : String) : IO (String × String) := do
       s!"set -e; git init -q .; {git} commit -q --allow-empty -m base; \
          mkdir -p \"$(dirname '{path}')\"; : > '{path}'; git add -- '{path}'; \
          {git} commit -q -m change; git rev-parse HEAD~1"
-    let out ← IO.Process.output { cmd := "sh", args := #["-c", script], cwd := some dir.toString }
+    let out ←
+      IO.Process.output
+          { cmd := "sh", args := #["-c", script], cwd := some dir.toString, env := fixtureEnv }
     if out.exitCode != 0 then
       throw (IO.userError s!"probe repo setup failed: {out.stderr}")
     return (dir.toString, out.stdout.trimAscii.toString)
@@ -93,7 +99,8 @@ def repoWithChange (path : String) : IO (String × String) := do
 /-- The repo root, so the script under test is the tracked one. A failed lookup
 throws: an empty root would address `/scripts` instead. -/
 def repoRoot : IO String := do
-  let out ← IO.Process.output { cmd := "git", args := #["rev-parse", "--show-toplevel"] }
+  let out ←
+    IO.Process.output { cmd := "git", args := #["rev-parse", "--show-toplevel"], env := fixtureEnv }
   unless out.exitCode == 0 do
     throw (IO.userError s!"repository root lookup failed ({out.exitCode}): {out.stderr}")
   return out.stdout.trimAscii.toString
@@ -126,6 +133,12 @@ def runnerProbe (dir name : String) : IO UInt32 := do
     let left := socketRoot / s!"linger-leaky-{← Os.Shell.getpid}"
     IO.FS.createDirAll left
     IO.FS.writeFile s!"{dir}/{name}.left" left.toString
+  if name == "killed" then
+    -- a suite a signal ends before its `onAllowlist` removes the directory it made
+    let root := processRootOf (← Os.Shell.getpid)
+    IO.FS.createDir root
+    IO.FS.writeFile s!"{dir}/{name}.left" root.toString
+    Os.Shell.raiseSignal Os.Shell.sigkill.toUInt8
   if name == "bad-exit" then
     IO.FS.writeFile s!"{dir}/bad-exit.pid.tmp" (toString (← Os.Shell.getpid))
     IO.FS.rename s!"{dir}/bad-exit.pid.tmp" s!"{dir}/bad-exit.pid"
@@ -203,6 +216,15 @@ def suiteRunner : IO Unit :=
       IO.FS.removeDirAll left
     expect (leaky == 1 && wasLeft)
         "suite runner fails a run whose suite leaves a scratch directory it created"
+    -- A suite a signal ends leaves the directory its `onAllowlist` made, which the runner removes
+    -- once it has reaped the suite, so that a later process of its pid does not refuse it.
+    let killed ← run [("killed", 1, 0)]
+    let root ← readText (dir / "killed.left")
+    let kept ← System.FilePath.isDir root
+    if kept then
+      IO.FS.removeDirAll root
+    expect (killed == 1 && !root.isEmpty && !kept)
+        "suite runner removes the directory of a suite a signal ended"
 
 /-- The runner's look at what a run left (`Verify.Runner.Left`) sees a scratch directory named
 with a suite's pid and a daemon started there, which runs this checkout's `linger`, and sees
@@ -212,9 +234,8 @@ def leakLook : IO Unit := do
   let linger := ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString
   let ours := Verify.Runner.carries [← Os.Shell.getpid]
   let before ← Verify.Runner.Left.look linger ours
-  let e : Env :=
-    { bin := linger, dir := (socketRoot / s!"linger-leaks-{← Os.Shell.getpid}").toString }
-  IO.FS.createDirAll e.dir
+  let dir := (socketRoot / s!"linger-leaks-{← Os.Shell.getpid}").toString
+  let e ← Env.at linger dir s!"{dir}/home"
   let seen ← IO.mkRef false
   let gone ← IO.mkRef false
   try
@@ -316,7 +337,8 @@ Unstaged or untracked inputs cannot accidentally borrow an indexed receipt. -/
 def verificationInputs (root : String) : IO Unit :=
   IO.FS.withTempDir fun dir => do
     let git := fun (args : Array String) => do
-      let out ← IO.Process.output { cmd := "git", args, cwd := some dir.toString }
+      let out ←
+        IO.Process.output { cmd := "git", args, cwd := some dir.toString, env := fixtureEnv }
       unless out.exitCode == 0 do
         throw (IO.userError s!"verification fixture git failed: {out.stderr}")
     git #["init", "--quiet"]
@@ -330,7 +352,8 @@ def verificationInputs (root : String) : IO Unit :=
     git #["add", "."]
     let probe :=
       IO.Process.output
-        { cmd := "sh", args := #[s!"{root}/scripts/ci-inputs.sh"], cwd := some dir.toString }
+        { cmd := "sh", args := #[s!"{root}/scripts/ci-inputs.sh"], cwd := some dir.toString,
+          env := fixtureEnv }
     let original ← probe
     let key := original.stdout.trimAscii.toString
     expect (original.exitCode == 0 && key.length == 40) "verification inputs produce a content key"
@@ -344,7 +367,7 @@ def verificationInputs (root : String) : IO Unit :=
       let image ←
         IO.Process.output
             { cmd := "sh", args := #[s!"{root}/scripts/ci-inputs.sh"], cwd := some dir.toString,
-              env := #[(name, some value)] }
+              env := fixtureEnv.push (name, some value) }
       expect (image.exitCode == 0 && image.stdout != original.stdout)
           s!"changed {name} invalidates completed verification"
     IO.FS.writeFile input "def value := 2\n"
@@ -431,11 +454,14 @@ def lakeBuilds (root : String) : IO Unit :=
     let good := "import Probe.Dep\nexample : dependency = 1 := rfl\n"
     IO.FS.writeFile source good
     IO.FS.writeFile dep "def dependency : Nat := 1\n"
+    -- the one program a suite starts with variables of the developer's own: Lake's toolchain is
+    -- elan's, in `ELAN_HOME` or `~/.elan`, one of the host's programs
+    let lake ← lakeVariables
     let build := fun (flags : Array String) =>
       IO.Process.output
         { cmd := s!"{root}/lake"
           args := #["--dir", dir.toString, "--no-ansi", "--rehash"] ++ flags ++ #["build", "Probe"]
-          cwd := some root }
+          cwd := some root, env := lake }
     let seed : IO Unit := do
       let out ← build #["--wfail"]
       if out.exitCode != 0 then
@@ -491,12 +517,14 @@ def lakeDrivers (root : String) : IO Unit :=
       for file in ["lakefile.lean", "lean-toolchain", "lake-manifest.json"] do
         if ← (source / file).pathExists then
           IO.FS.writeFile (copy / file) (← IO.FS.readFile (source / file))
+    -- as `lakeBuilds` runs Lake, with the developer's `HOME` and `ELAN_HOME` alone
+    let lake ← lakeVariables
     for (verb, file) in [("test", "verify.sh"), ("lint", "lint.sh")] do
       let script := project / "scripts" / file
       let run :=
         IO.Process.output
           { cmd := s!"{root}/lake", args := #["--dir", project.toString, "--no-ansi", verb]
-            cwd := some base.toString }
+            cwd := some base.toString, env := lake }
       let marker := s!"{verb} driver reached"
       IO.FS.writeFile script
           s!"#!/bin/sh\n[ -f lean-toolchain ] || exit 99\nprintf '%s\\n' '{marker}'\n"
@@ -531,6 +559,49 @@ def aloneVariables : IO Unit := do
     | _ => false
   expect (during == some "alone" && after == before && threw && (← IO.getEnv key) == before)
       "an environment change holds for its action alone and throws beside other checks"
+
+/-- A program this suite starts with no environment of its own, `env`, has exactly the variables of
+this process that `passedOn` and `suiteControls` name, each as this process has it, and its settings
+(`processSettings`), each as `onAllowlist` gave it: none of the developer's own, whatever the
+verifier runs under, nor the developer's home. -/
+def startsOnAllowlist : IO Unit := do
+  let out ← IO.Process.output { cmd := "env" }
+  let seen :=
+    ((lines out.stdout).filterMap fun line =>
+        match line.splitOn "=" with
+        | name :: value :: rest => some (name, "=".intercalate (value :: rest))
+        | _ => none).toArray
+  let mut want := processSettings (← processRoot)
+  for name in passedOn ++ suiteControls do
+    if let some value← IO.getEnv name then
+      want := want.push (name, value)
+  let extra := seen.filter fun (name, _) => !want.any (·.1 == name)
+  let missing := want.filter fun (name, _) => !seen.any (·.1 == name)
+  let wrong := want.filter fun (name, value) => seen.any fun (n, v) => n == name && v != value
+  expect (out.exitCode == 0 && extra.isEmpty && missing.isEmpty && wrong.isEmpty)
+      s!"a program started with no environment of its own has the allowlist and the process's \
+        scratch settings alone (extra {extra.map (·.1)}, missing {missing.map (·.1)}, wrong \
+        {wrong.map (·.1)})"
+
+/-- A verification executable refuses a directory of its own that is already there, as one a
+signal ended leaves it, and leaves it there (`onAllowlist`): a shell makes the directory of its own
+pid, then becomes this executable, running a suite, which must stop before it runs anything. -/
+def refusesLeftRoot : IO Unit := do
+  let child ←
+    IO.Process.spawn
+        { cmd := "sh"
+          args :=
+            #["-c", "mkdir \"$0/linger-process-$$\" && exec \"$1\" delivery no-such-check",
+              socketRoot.toString, (← IO.appPath).toString]
+          stdout := .null, stderr := .piped }
+  let root := processRootOf child.pid
+  let err ← child.stderr.readToEnd
+  let code ← child.wait
+  let kept ← root.isDir
+  if kept then
+    IO.FS.removeDirAll root
+  expect (code == 1 && kept && has err s!"cannot make this process's own directory, {root}")
+      "a verification executable refuses a directory of its own already there and leaves it"
 
 def run : IO UInt32 := do
   -- No `Env`, following `Verify/Coverage.lean`: this is not a pty suite, so it has no
@@ -575,14 +646,14 @@ def run : IO UInt32 := do
     -- below: its empty output would read as no change and skip macOS silently.
     let unborn ←
       IO.Process.output
-          { cmd := "git", args := #["symbolic-ref", "HEAD", "refs/heads/unborn"],
-            cwd := some other }
+          { cmd := "git", args := #["symbolic-ref", "HEAD", "refs/heads/unborn"], cwd := some other,
+            env := fixtureEnv }
     if unborn.exitCode != 0 then
       throw (IO.userError s!"probe repo setup failed: {unborn.stderr}")
     let failedDiff ←
       IO.Process.output
-          { cmd := "sh", args := #[script, "push", "refs/heads/main", otherBase],
-            cwd := some other }
+          { cmd := "sh", args := #[script, "push", "refs/heads/main", otherBase], cwd := some other,
+            env := fixtureEnv }
     expect
         (failedDiff.exitCode != 0 && failedDiff.stdout.trimAscii.isEmpty &&
           has failedDiff.stderr "HEAD")
@@ -624,8 +695,9 @@ def run : IO UInt32 := do
       IO.Process.output
           { cmd := "sh", args := #[script, "schedule", "refs/heads/main"], cwd := some fresh,
             env :=
-              #[("GIT_CEILING_DIRECTORIES", some (freshDir.parent.getD freshDir).toString),
-                ("LC_ALL", some "C")] }
+              fixtureEnv ++
+                #[("GIT_CEILING_DIRECTORIES", some (freshDir.parent.getD freshDir).toString),
+                  ("LC_ALL", some "C")] }
     expect
         (failed.exitCode != 0 && failed.stdout.trimAscii.isEmpty &&
           has failed.stderr "not a git repository")
@@ -635,6 +707,8 @@ def run : IO UInt32 := do
       IO.FS.removeDirAll (System.FilePath.mk dir)
   -- alone, since it changes the environment every check beside it would read
   aloneVariables
+  startsOnAllowlist
+  refusesLeftRoot
   -- the Lake probes, the runner's and the rest, each in directories of its own, run beside one
   -- another (`together`), so that the suite takes as long as the longest, not as long as all
   together

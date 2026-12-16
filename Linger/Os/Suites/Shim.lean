@@ -3,12 +3,16 @@ module
 import Os.WorldCode
 import Os.WorldCode.Command
 import Os.WorldCode.Checks.Guard
+import Verify.Environment
 
 /-! # lingertest — IO smoke tests for the Posix shim
 
 Pure code is tested in `Tests/` at elaboration time; things that spawn
 processes and poll fds need a real process. Each check prints PASS/FAIL;
 exit code is the count of failures. Run via `./lake exe lingertest`.
+Every check runs on the allowlist and the scratch settings of `Verify.Harness.onAllowlist`
+(`allChecks`), and a probe, this executable started again by a check, on the environment that
+check gives it.
 -/
 
 open Os.Shell
@@ -86,16 +90,19 @@ def testPtyEcho : IO Unit := do
 
 def testPtyEnvAndInput : IO Unit := do
   -- the shell must see the environment it is given, and input written to the master
-  -- must reach its stdin
-  let (pid, master) ←
-    spawnPty 80 24 "/" "sh" #[] (env := some (← Os.Checks.envWith #["LINGERTEST=marker42"]))
-  let _ ← write master "echo $LINGERTEST; pwd; exit\n".toUTF8 0
-  let out ← drain master ((← monotonicMs) + hangMs) .empty
-  Os.Shell.close master
-  let txt := String.fromUTF8! out
-  check "the given environment visible in child" (txt.contains "marker42")
-  check "cwd honored" (txt.contains "\n/\r")
-  check "shell exited cleanly" ((← reap pid) == 0)
+  -- must reach its stdin; an interactive shell keeps its history in its home, so it is given a
+  -- scratch one and, of this process's environment, only PATH
+  IO.FS.withTempDir fun home => do
+      let path := (← IO.getEnv "PATH").getD "/usr/bin:/bin"
+      let env := #[s!"PATH={path}", s!"HOME={home}", "LINGERTEST=marker42"].map (·.toUTF8)
+      let (pid, master) ← spawnPty 80 24 "/" "sh" #[] (env := some env)
+      let _ ← write master "echo $LINGERTEST; pwd; exit\n".toUTF8 0
+      let out ← drain master ((← monotonicMs) + hangMs) .empty
+      Os.Shell.close master
+      let txt := String.fromUTF8! out
+      check "the given environment visible in child" (txt.contains "marker42")
+      check "cwd honored" (txt.contains "\n/\r")
+      check "shell exited cleanly" ((← reap pid) == 0)
 
 def testUnixSocket : IO Unit := do
   let dir ← IO.FS.createTempDir
@@ -1419,18 +1426,24 @@ def testWriteOnce : IO Unit :=
         (made.exitCode == 0 && finished && wrote && got == "whole")
 
 /-- What Lean's runtime answers where a binding did, and what a binding answers: `getuid` is the
-real user id, as `id -ru` prints it, and, where `/proc` holds this process's environment,
-`environ` is each of its entries, byte for byte, in its order. -/
+real user id, as `id -ru` prints it, and, where `/proc` holds a process's environment, `environ`
+is each entry of this process's environment, byte for byte, in its order, as a program it starts
+with no environment of its own reads its own there: this process's own record is the environment
+its exec gave it, which `Verify.Harness.onAllowlist` then changed. -/
 def testRuntimeAnswers : IO Unit := do
   let printed ← IO.Process.output { cmd := "id", args := #["-ru"] }
   check "getuid is the real user id, as id -ru prints it"
       (printed.exitCode == 0 && printed.stdout.trimAscii.toString.toNat? == some (← getuid).toNat)
   let listing : System.FilePath := "/proc/self/environ"
   if ← listing.pathExists then
-    let parts := (← IO.FS.readBinFile listing).data.toList.splitOn 0
+    let ours := (← environ).toList.map (·.data.toList)
+    let child ← IO.Process.spawn { cmd := "cat", args := #[listing.toString], stdout := .piped }
+    let given ← child.stdout.readBinToEnd
+    let code ← child.wait
+    let parts := given.data.toList.splitOn 0
     let entries := if parts.getLast? == some [] then parts.dropLast else parts
     check "environ is each entry of the environment, byte for byte, in its order"
-        (entries == (← environ).toList.map (·.data.toList))
+        (code == 0 && entries == ours)
 
 /-- The public UInt32 dimensions must fit the kernel's unsigned-short fields
 without wrapping. Zero retains POSIX's unspecified-size meaning. -/
@@ -1738,37 +1751,9 @@ def testWaits : IO Unit := do
   check "a wait whose deadline has passed gives up without sleeping"
       (gaveUp && (← monotonicMs) < before + hangMs / 2)
 
-/-- Run every check; the exit code counts the failures. -/
-public def main (args : List String) : IO UInt32 := do
-  if let ["--closed-stdio", kind, logPath] := args then
-    return ← closedStdioProbe kind logPath
-  if let ["--modes", dir] := args then
-    return ← modesProbe dir
-  if let ["--detached-state", logPath] := args then
-    return ← detachedStateProbe logPath
-  if let ["--detached-option", logPath] := args then
-    return ← detachedOptionProbe logPath
-  if let ["--detached-locale", logPath] := args then
-    return ← detachedLocaleProbe logPath
-  if let ["--term-raw"] := args then
-    return ← termRawProbe
-  if let ["--term-set"] := args then
-    return ← termSetProbe
-  if let ["--term-orphan", trigger] := args then
-    return ← termOrphanProbe trigger
-  if let ["--handed-probe", out, ms, handed] := args then
-    return ← handedProbe out (ms.toNat?.getD 0) (handed == "true")
-  if let "--exec-probe" :: rest := args then
-    return ← execProbe rest
-  if let ["--adopt-failed", out, sent] := args then
-    return ← adoptFailedProbe out sent
-  if let ["--pipe-failed", out] := args then
-    return ← pipeFailedProbe out
-  if let ["--pipe-failed-ignored", out] := args then
-    return ← pipeFailedIgnoredProbe out
-  if let ["--detached-path-child", logPath] := args then
-    return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
-      else 0
+/-- Every check, on the environment the shim's smoke tests run on, the allowlist and scratch
+settings of `Verify.Harness.onAllowlist`; the exit code counts the failures. -/
+def allChecks : IO UInt32 := do
   testTool
   testPtyEcho
   testPtyEnvAndInput
@@ -1814,3 +1799,37 @@ public def main (args : List String) : IO UInt32 := do
   let n ← failed.get
   IO.println (if n == 0 then "ALL PASS" else s!"{n} FAILURES")
   return n.toUInt32
+
+/-- Run the probe the arguments name, as a check starts this executable again, on the environment
+that check gives it, else every check (`allChecks`). -/
+public def main (args : List String) : IO UInt32 := do
+  if let ["--closed-stdio", kind, logPath] := args then
+    return ← closedStdioProbe kind logPath
+  if let ["--modes", dir] := args then
+    return ← modesProbe dir
+  if let ["--detached-state", logPath] := args then
+    return ← detachedStateProbe logPath
+  if let ["--detached-option", logPath] := args then
+    return ← detachedOptionProbe logPath
+  if let ["--detached-locale", logPath] := args then
+    return ← detachedLocaleProbe logPath
+  if let ["--term-raw"] := args then
+    return ← termRawProbe
+  if let ["--term-set"] := args then
+    return ← termSetProbe
+  if let ["--term-orphan", trigger] := args then
+    return ← termOrphanProbe trigger
+  if let ["--handed-probe", out, ms, handed] := args then
+    return ← handedProbe out (ms.toNat?.getD 0) (handed == "true")
+  if let "--exec-probe" :: rest := args then
+    return ← execProbe rest
+  if let ["--adopt-failed", out, sent] := args then
+    return ← adoptFailedProbe out sent
+  if let ["--pipe-failed", out] := args then
+    return ← pipeFailedProbe out
+  if let ["--pipe-failed-ignored", out] := args then
+    return ← pipeFailedIgnoredProbe out
+  if let ["--detached-path-child", logPath] := args then
+    return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
+      else 0
+  Verify.Harness.onAllowlist allChecks

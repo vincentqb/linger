@@ -42,8 +42,9 @@ public def echoLinger : String :=
     "if [ \"$#\" -eq 1 ] && [ \"$1\" = serve ]; then exec cat; fi\nexit 99\n"
 
 /-- Run `argv` to its end under the hang guard alone (`Os.Checks.run`), in `dir`, with `bin` first
-on `PATH` and a home of its own, writing `bytes` to its standard input and then its end: what it
-wrote to its standard output, and the words the check's `linger` was given. -/
+on `PATH` and a home of its own, `dir`, with the XDG base directories below it, writing `bytes` to
+its standard input and then its end: what it wrote to its standard output, and the words the
+check's `linger` was given. -/
 public def through (dir bin : System.FilePath) (argv : List String) (bytes : List UInt8) :
     IO (ByteArray × List String) := do
   let argvFile := dir / "argv"
@@ -56,8 +57,12 @@ public def through (dir bin : System.FilePath) (argv : List String) (bytes : Lis
         { cmd := program, args := argv.tail.toArray, cwd := some dir,
           env :=
             #[("PATH", some s!"{bin}:{path}"), ("HOME", some dir.toString),
-              ("XDG_CONFIG_HOME", some dir.toString), ("ZDOTDIR", some dir.toString), ("ENV", none),
-              ("BASH_ENV", none), ("LINGER_ARGV", some argvFile.toString)] }
+              ("XDG_CONFIG_HOME", some dir.toString),
+              ("XDG_DATA_HOME", some (dir / "data").toString),
+              ("XDG_CACHE_HOME", some (dir / "cache").toString),
+              ("XDG_STATE_HOME", some (dir / "state").toString), ("ZDOTDIR", some dir.toString),
+              ("ENV", none), ("BASH_ENV", none), ("HISTFILE", none),
+              ("LINGER_ARGV", some argvFile.toString)] }
         (ByteArray.mk bytes.toArray)
   let wrote := ran.stdout
   let given ←

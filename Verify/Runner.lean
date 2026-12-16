@@ -68,7 +68,8 @@ The caller supplies the only assertion-count inventory: each suite's name, how m
 checks it reports and how many of those say `SKIP`, which the platform could not
 measure (`Verify.Harness.expectMeasured`); the rest must say `PASS`. Each process keeps
 its combined output in its own log; ordinary `spawn` preserves inherited SIGINT.
-Wait for every started suite even when another fails.
+Wait for every started suite even when another fails, and remove the directory of one a signal
+ended (`Verify.Harness.processRootOf`), which its `Verify.Harness.onAllowlist` no longer can.
 
 With `checkLeaks`, the run also fails when it leaves anything behind that it did not find: a
 scratch directory a suite created (`carries`, of its pid), or a daemon running this checkout's
@@ -108,6 +109,14 @@ def run (binary : String) (args : Array String) (logDir : System.FilePath)
             args := #["-c", "exec \"$@\" > \"$0\" 2>&1", log.toString, binary] ++ args ++ #[name] }
     started.modify (child.pid :: ·)
     let code ← child.wait
+    -- a signal ended the suite, as `wait` reports 128 and its number, before its `onAllowlist`
+    -- removed its directory: remove it, unless it is a link, since a later process of its pid
+    -- would refuse it
+    if code ≥ 128 then
+      let root := Verify.Harness.processRootOf child.pid
+      if let .ok metadata← root.symlinkMetadata.toBaseIO then
+        if metadata.type == .dir then
+          IO.FS.removeDirAll root
     let text ← IO.FS.readFile log
     let lines := Verify.Harness.lines text
     let count := (lines.filter (·.startsWith "PASS ")).length

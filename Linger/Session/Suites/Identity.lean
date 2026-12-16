@@ -112,7 +112,8 @@ and then the name is still to be had. -/
 private def startRace (e : Env) (name : String) : IO (Nat × Nat × Nat × Bool) := do
   let spawn := fun (args : Array String) =>
     IO.Process.spawn
-      { cmd := e.bin, args, env := e.procEnv, stdin := .null, stdout := .null, stderr := .null }
+      { cmd := e.bin, args, cwd := some e.home, env := e.procEnv, stdin := .null, stdout := .null,
+        stderr := .null }
   -- each starting daemon logs once that it found the name's locks held
   let logged := Linger.Session.Shell.Daemon.claimWaitLine name
   let before := ((← e.log name).splitOn logged).length - 1

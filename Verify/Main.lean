@@ -72,6 +72,19 @@ def suites : List (String × IO UInt32) :=
     -- its budget
     ("perf", Linger.Session.Suites.Perf.run false)]
 
+/-- The suite the words `words` name: one of `suites` by its name, or one of its variants, a single
+delivery check, the title suite against another binary, the remote suite's discovery checks, the
+perf suite strict, and the watch suite's checkpoint checks. `main` runs each through
+`Verify.Harness.onAllowlist`, and only there. -/
+def suiteRun : List String → Option (IO UInt32)
+  | ["delivery", check] => some (Linger.Session.Suites.Delivery.run (some check))
+  | ["title", binary] => some (Linger.Display.Suites.Title.run (some binary))
+  | ["remote", "discovery"] => some Linger.Target.Suites.Remote.runDiscovery
+  | ["perf", "strict"] => some (Linger.Session.Suites.Perf.run true)
+  | ["watch", "checkpoint"] => some Linger.Session.Suites.Watch.runCheckpoint
+  | [name] => (suites.find? (·.1 == name)).map (·.2)
+  | _ => none
+
 def main (args : List String) : IO UInt32 := do
   match args with
   -- Not a suite: the child `Linger.Terminal.Suites.Mediation` runs under its own session's pty, because
@@ -163,24 +176,15 @@ def main (args : List String) : IO UInt32 := do
     let rank (name : String) : Nat := (suites.findIdx? (·.1 == name)).getD suites.length
     let ordered := (specs.toArray.qsort fun a b => rank a.1 < rank b.1).toList
     Verify.Runner.run (← IO.appPath).toString #[] logDir ordered (checkLeaks := true)
-  | ["delivery", check] =>
-    Linger.Session.Suites.Delivery.run (some check)
-  | ["title", binary] =>
-    Linger.Display.Suites.Title.run (some binary)
-  | ["remote", "discovery"] =>
-    Linger.Target.Suites.Remote.runDiscovery
-  | ["perf", "strict"] =>
-    Linger.Session.Suites.Perf.run true
-  | ["watch", "checkpoint"] =>
-    Linger.Session.Suites.Watch.runCheckpoint
-  | [name] =>
-    match suites.find? (·.1 == name) with
-    | some (_, run) =>
-      run
-    | none =>
+  | words =>
+    match suiteRun words, words with
+    | some run, _ =>
+      -- a suite runs on the environment the harness gives it alone, as every program it starts
+      Verify.Harness.onAllowlist run
+    | none, [name] =>
       IO.eprintln s!"suites: unknown suite '{name}'"
       IO.eprintln s!"     known: {String.intercalate " " (suites.map (·.1))}"
       return 2
-  | _ =>
-    IO.eprintln s!"usage: suites <suite>   ({String.intercalate " " (suites.map (·.1))})"
-    return 2
+    | none, _ =>
+      IO.eprintln s!"usage: suites <suite>   ({String.intercalate " " (suites.map (·.1))})"
+      return 2
