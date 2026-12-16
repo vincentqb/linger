@@ -20,7 +20,10 @@ binary serves its program, terminal, socket and locks, hands its session over to
 every daemon of this one does, its program's pid kept, and ends it as it ends its own. A takeover
 that fails before it stops the daemon leaves it untouched; one that fails once it stopped it
 continues it, and a command whose words every older linger reads as this one does then runs the
-image that started that daemon in its own place, its words unchanged, and any other is refused. -/
+image that started that daemon in its own place, its words unchanged, and any other is refused. A
+takeover readies itself before it ends the daemon, so that one whose daemon lock cannot be taken,
+or whose session's name cannot be read, gives the session back to the daemon, leaving neither the
+daemon lock it took nor its file. -/
 
 namespace Linger.Session.Suites.Takeover
 
@@ -30,13 +33,33 @@ open Os.Shell
 /-- How long the fixture daemon lives at most: longer than any check of it takes. -/
 private def ancientMs : Nat := 12 * hangMs
 
+/-- What the fixture daemon does in mode `unnamed` as a daemon that takes its session over asks it
+`info` on `fd`, before it answers: once, it puts a link to the names directory of its state, the
+one beside its socket, where that directory was, so that the takeover can no longer read the
+session's name, as linger reads no directory it chose through a link. -/
+private def unnameFor (fd : UInt32) (socketPath : String) : IO Unit := do
+  let some pid ← peerPid fd | return
+  unless (← cmdlineOf pid).contains "__take-over" do
+    return
+  let some dir := (System.FilePath.mk socketPath).parent | return
+  let names := (dir / "names").toString
+  let aside := (dir / "names.aside").toString
+  if ← System.FilePath.pathExists aside then
+    return
+  if ← System.FilePath.isDir names then
+    IO.FS.rename names aside
+  else
+    IO.FS.createDirAll aside
+  discard <| IO.Process.output { cmd := "ln", args := #["-s", aside, names] }
+
 /-- A daemon of a linger from before handoffs, of the session at `socketPath`: it holds the
 session's locks, `socketLock` and `stateLock`, and in mode `unlocked` only the first; runs
 `/bin/sh` on a terminal of its own as its child, which answers each line it reads, `l`, with
 `got-l`; listens at `socketPath`; names its program's pid at `readyPath` once it listens; and
 answers each connection's `info` with that pid, or with 1 in mode `foreign`, and no wire level, as
-such a daemon did, reading its terminal all the while. It ends when its program ends, 0, and
-otherwise after `ancientMs`, 1; 2 when it cannot hold its locks. -/
+such a daemon did, reading its terminal all the while, in mode `unnamed` once it put the names
+directory behind a link, when a daemon that takes its session over asks (`unnameFor`). It ends
+when its program ends, 0, and otherwise after `ancientMs`, 1; 2 when it cannot hold its locks. -/
 def ancientDaemon (socketPath readyPath socketLock stateLock mode : String) : IO UInt32 := do
   if let some dir := (System.FilePath.mk stateLock).parent then
     IO.FS.createDirAll dir
@@ -79,6 +102,8 @@ def ancientDaemon (socketPath readyPath socketLock stateLock mode : String) : IO
         let (next, msgs) := dec.feed bytes.toList
         for m in msgs do
           if let .info := m then
+            if mode == "unnamed" then
+              unnameFor fd socketPath
             -- a client that is done may close before the last write
             try
               Linger.Session.Shell.Client.sendMsg fd (.infoReply fields.toUTF8.toList)
@@ -340,6 +365,63 @@ private def unlockedChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
     if lock ≥ 0 then
       close lock.toUInt64.toUInt32
 
+/-- A takeover that fails as it readies itself, once it stopped the daemon and before it ends it
+(`Session.Takeover.Step.ready`), as at a directory where the name's daemon lock goes, or at a names
+table it can no longer read, gives the session back to the daemon: it continues the daemon, which
+goes on untouched, and a send of words then runs the image that started the daemon in its place;
+a takeover that took the daemon lock lets it go and removes its file, so that a probe finds
+neither. Where a daemon may not take a descriptor from a process that is not its descendant, the
+takeover fails at the terminal, before it readies itself, and with no pidfd it is refused. -/
+private def readyChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
+  let outcome (name probe why : String) (rc : UInt32) (out err : String) : Bool :=
+    let ran := has out (fallbackProbe.fallbackLine ["send", name, probe])
+    if takes then
+      rc == 3 && ran && has err (Linger.App.Api.takeoverFailed name why) &&
+        has err (Linger.App.Api.runsImageSaid name)
+    else
+      if pidfds then
+        rc == 3 && ran &&
+          has err (Linger.App.Api.takeoverFailed name "its terminal's master cannot be taken")
+      else
+        rc == refusedCode && has err (Linger.App.Api.takeoverUnsupported name "") &&
+          !has out "fallback-probe"
+  -- a directory where the name's daemon lock goes
+  let blocked := "blocked"
+  let blockedLock := s!"{e.dir}/.locks/{blocked}.daemon"
+  IO.FS.createDirAll blockedLock
+  try
+    besideAncient e blocked "taken" fun ancient _ => do
+        let sent ← e.cliTimeout #["send", blocked, "blocked-probe"] (ms := 7 * hangMs)
+        let (rc, out, err) := sent.getD (1, "", "hung")
+        let why := s!"its daemon lock {blockedLock} cannot be taken"
+        expectMeasured takes
+            (outcome blocked "blocked-probe" why rc out err && (← untouched ancient))
+            s!"a takeover whose daemon lock cannot be taken gives the session back to the daemon \
+            before it ends it, which goes on untouched (exit {rc}: {err.trimAscii})"
+  finally
+    discard <| (IO.FS.removeDir blockedLock).toBaseIO
+  -- a names table behind a link from the moment the takeover asks the daemon
+  let unnamed := "unnamed"
+  let unnamedLock := s!"{e.dir}/.locks/{unnamed}.daemon"
+  let names := s!"{e.dir}/names"
+  let namesAside := s!"{e.dir}/names.aside"
+  try
+    besideAncient e unnamed "unnamed" fun ancient _ => do
+        let sent ← e.cliTimeout #["send", unnamed, "unnamed-probe"] (ms := 7 * hangMs)
+        let (rc, out, err) := sent.getD (1, "", "hung")
+        expectMeasured takes
+            (outcome unnamed "unnamed-probe" "its name cannot be read" rc out err &&
+              (← untouched ancient) &&
+              !(← lockHeld unnamedLock) &&
+              !(← System.FilePath.pathExists unnamedLock))
+            s!"a takeover that cannot read the session's name gives the session back to the \
+            daemon before it ends it, which goes on untouched, and lets the daemon lock it took \
+            go, its file removed (exit {rc}: {err.trimAscii})"
+  finally
+    if ← System.FilePath.pathExists namesAside then
+      discard <| (IO.FS.removeFile names).toBaseIO
+      IO.FS.rename namesAside names
+
 /-- The takeover suite. -/
 def run : IO UInt32 :=
   Env.suite "takeover" fun e => do
@@ -349,6 +431,7 @@ def run : IO UInt32 :=
       takenChecks e pidfds takes
       foreignChecks e pidfds
       unlockedChecks e pidfds takes
+      readyChecks e pidfds takes
     finally
       e.endSessions
 

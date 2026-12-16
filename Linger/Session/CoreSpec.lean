@@ -4038,6 +4038,10 @@ inductive Step where
   | take
   /-- The master taken is that of `C`'s terminal, and the socket taken the session's. -/
   | «match»
+  /-- The daemon holds all it serves the session with: the name's daemon lock, which it takes as
+  it listens on the socket it took, the screen `D` last saved and the session's name, so that once
+  `D` ends nothing it has yet to read can fail and leave `C` with no daemon. -/
+  | ready
   /-- SIGKILL ends `D`, which no longer holds the master alone, so that `C` goes on. -/
   | kill
   deriving DecidableEq, Repr
@@ -4045,10 +4049,11 @@ inductive Step where
 /-- **The steps of linger's takeover, in the order it runs them**: it proves that the process is
 the session's daemon before it stops it, pins the program while its stopped parent cannot reap
 it, proves it all again, takes the daemon's descriptors while it is stopped, and ends it only once
-it holds them. -/
+it holds them and all it serves the session with. -/
 @[expose]
 def order : List Step :=
-  [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .take, .match, .kill]
+  [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .take, .match, .ready,
+    .kill]
 
 /-- What a takeover does next. -/
 inductive Next where
@@ -4076,8 +4081,8 @@ def nextIn (steps : List Step) (passed : List Bool) : Next :=
 
 /-- **What linger's takeover does next**, of whether each step it ran passed, in `order`: it never
 stops a process it has not proved to be the session's daemon, never takes a descriptor of a
-daemon that runs, never ends one before it holds what it took, never continues a process it did
-not stop and never leaves one stopped. -/
+daemon that runs, never ends one before it holds what it took and all it serves the session with,
+never continues a process it did not stop and never leaves one stopped. -/
 @[expose]
 def next (passed : List Bool) : Next := nextIn order passed
 

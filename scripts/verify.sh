@@ -346,14 +346,15 @@ else
 fi
 # A takeover takes descriptors from a daemon that is not its own descendant, which Yama's
 # ptrace_scope of 1 or more forbids, as Ubuntu's default does, and a system without pidfds, as
-# macOS, has no takeover: the takeover suite skips its checks of a session taken over there, and
-# without pidfds those of a takeover that fails.
+# macOS, has no takeover: the takeover suite skips its checks of a session taken over there and
+# of a takeover that fails as it readies itself, and without pidfds those of a takeover that
+# fails.
 if [ ! -d /proc/self ]; then
-  takeover_skips=5
+  takeover_skips=7
 elif [ "$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || echo 0)" = 0 ]; then
   takeover_skips=0
 else
-  takeover_skips=3
+  takeover_skips=5
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
@@ -361,8 +362,8 @@ fi
   resume:59:$resume_skips watch:52 title:18:$title_skips graphics:9 robust:47:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:38 overview:54:$overview_skips \
   remote:93:$remote_skips shells:3 identity:41 \
-  quiet:7:$quiet_skips upgrade:37:$upgrade_skips rename:20 api:11 \
-  serve:81 table:46 takeover:6:$takeover_skips \
+  quiet:7:$quiet_skips upgrade:41:$upgrade_skips rename:20 api:11 \
+  serve:81 table:46 takeover:8:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

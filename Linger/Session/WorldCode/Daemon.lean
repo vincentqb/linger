@@ -1310,7 +1310,8 @@ bytes it would resume from, since the daemon steps nothing before the exec. On a
 within `probeMs` it removes the handoff and keeps its image (`Upgrade.proceeds`); on a yes it execs
 the binary as `__upgraded id handoff pid`, keeping its listener, its pty, its signal pipe, its locks
 and every connection open (`Os.Shell.execImage`). It closes nothing first. It returns only when it
-does not replace its image, with why, and the daemon carries on from the state it kept. -/
+does not replace its image, with why, as when the handoff cannot be written, where linger refuses
+the directory it goes in as on a full disk, and the daemon carries on from the state it kept. -/
 private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (exe : List UInt8) :
     IO (Rt M × String) := do
   let some exe :=
@@ -1354,7 +1355,6 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
       programFd := rt.programFd.map (·.fd.toNat), signals := (sigRead.toNat, sigWrite.toNat),
       locks := (rt.locks ++ rt.daemonLock.toList).map (·.toNat), conns,
       ptyIn := (Session.queue.pending rt.ptyIn).toList, login, asker }
-  let path ← Paths.handoffPath id
   -- the handoff of a session it loses nothing of, which the new image loads as the very state
   -- saved (`upgrade_continues`)
   let handoff ←
@@ -1363,10 +1363,13 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
       pure handoff
     | none =>
       return (rt, "the handoff would lose part of the session, so the session keeps running")
-  try
-    Os.Shell.writeFile Linger.Os.Env.fileMode path (ByteArray.mk handoff.toArray)
-  catch err =>
-    return (rt, s!"writing the handoff failed: {err}, so the session keeps running")
+  let path ←
+    try
+      let path ← Paths.handoffPath id
+      Os.Shell.writeFile Linger.Os.Env.fileMode path (ByteArray.mk handoff.toArray)
+      pure path
+    catch err =>
+      return (rt, s!"writing the handoff failed: {err}, so the session keeps running")
   let asked ← probe exe #["__handoff-takes", path]
   let taken := asked.toOption.bind Linger.Session.process.readTakes
   unless Linger.Session.process.proceeds (some formats) taken do
@@ -1524,12 +1527,15 @@ private def unbindNotify (path : String) (fd : Option UInt32) : IO Unit := do
     pure ()
 
 /-- The locks an image this one replaced handed over, split into the name's two locks and its daemon
-lock, the one whose descriptor holds the file `Paths.daemonLockPath` names (`Os.Shell.namesHeld`),
-which an older image did not hold, and this one then takes (`Paths.takeDaemonLock`), as it holds
-the name's locks. -/
-private def handedLocks (id : String) (handed : List UInt32) : IO (List UInt32 × Option UInt32) :=
-  do
-  let path ← Paths.daemonLockPath id
+lock, the one whose descriptor holds the file the session's daemon lock path names
+(`Paths.Listed.daemonLockPath`, `Os.Shell.namesHeld`), which an older image did not hold, and this
+one then takes (`Paths.Listed.takeDaemonLock`), as it holds the name's locks. Its exec already
+happened, so whatever befalls that take the image serves on: a daemon lock it cannot take, held by
+another process or not to be had at its path, it serves without, saying so, as an older linger's
+daemon serves. -/
+private def handedLocks (n : Paths.Listed) (handed : List UInt32) :
+    IO (List UInt32 × Option UInt32) := do
+  let path ← n.daemonLockPath
   let mut locks := []
   let mut daemonLock := none
   for fd in handed do
@@ -1543,30 +1549,44 @@ private def handedLocks (id : String) (handed : List UInt32) : IO (List UInt32 �
     else
       locks := locks ++ [fd]
   if daemonLock.isNone then
-    daemonLock ← Paths.takeDaemonLock id
+    daemonLock ←
+      try
+        n.takeDaemonLock
+      catch err =>
+        report s!"linger: taking the daemon lock {path} failed: {err}"
+        pure none
     if daemonLock.isNone then
-      report (daemonLockLine (← Names.said id))
+      report (daemonLockLine (← Names.said n.name))
   return (locks, daemonLock)
 
 /-- Take over the session of the machine `M` the image this one replaced handed over at `path`, as
-`__upgraded` asks, and serve it as `serve` does: the session's whole state, and the listener, the pty, the
-signal pipe, the locks and every connection, open at the numbers the handoff names
+`__upgraded` asks, and serve it as `serve` does: the session's whole state, and the listener, the
+pty, the signal pipe, the locks and every connection, open at the numbers the handoff names
 (`Handoff.load`), with what the old image still owed the program and each connection. The
 handoff is read and removed, and the connection that asked hears `done`. A connection whose debt
 no longer fits `outbufCap`, as one whose repaint was under way can, is cut, as a slow client is.
 Once the handoff loads, a failure before the daemon serves the listener closes it
 (`Os.Shell.holdThen`).
 
+The exec already happened, and the image holds the session's program, which ends once the last
+descriptor of its terminal's master closes, so nothing the image looks at again ends the session:
+it derives the session's paths from the ID as the image it replaced spelled them, once the ID is a
+key, with no second look at their directories (`Paths.handed`), which one changed since would
+refuse, and serves without what it cannot have, its notification socket or its daemon lock, saying
+so (`bindNotify`, `handedLocks`).
+
 A handoff this image does not load, one that does not decode, which a probe that named its format
 makes unlikely but cannot exclude, or one that decodes to a session no daemon hands over, leaves
 no half-session: the session ends as a kill ends it, its program `pid`, which
-`__upgraded` names, stopped, the name's end record saying how it ended, and the checkpoint the
-replaced image saved just before its exec kept, for the first attach to show; every descriptor
-the handoff named closes as the process ends. -/
+`__upgraded` names, stopped, the name's end record saying how it ended, its socket's file and its
+notification socket's gone, and the checkpoint the replaced image saved just before its exec kept,
+for the first attach to show; every descriptor the handoff named closes as the process ends. -/
 def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UInt32)
     (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit := do
   ignoreSighup
-  let sockPath ← Paths.socketPath id
+  let n ← Paths.handed id
+  let sockPath ← n.socketPath
+  let notifyPath ← n.notifyPath
   let bytes ←
     try
       pure (some (← IO.FS.readBinFile path))
@@ -1596,7 +1616,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
         IO.FS.removeFile sockPath
       catch _ =>
         pure ()
-      unbindNotify (← Paths.notifyPath id) none
+      unbindNotify notifyPath none
   -- a live session has left no final screen, so one under its ID is an earlier session's, which
   -- an older linger that began this one did not remove
   try
@@ -1604,9 +1624,8 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
   catch err =>
     report s!"linger: removing an earlier session's final screen failed: {err}"
   let listenFd := UInt32.ofNat w.listenFd
-  let (notifyPath, notifyFd, latest) ←
+  let (notifyFd, latest) ←
     holdThen listenFd do
-        let notifyPath ← Paths.notifyPath id
         let notifyFd ← bindNotify notifyPath
         let sigRead := UInt32.ofNat w.signals.1
         let sigWrite := UInt32.ofNat w.signals.2
@@ -1645,7 +1664,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
             conns := conns ++ [{ fd := UInt32.ofNat c.fd, out, closeBy := c.closeBy }]
         -- the handed locks hold the name, so its daemon lock is this image's to keep, or, from an
         -- image that held none, to take
-        let (locks, daemonLock) ← handedLocks id (w.locks.map UInt32.ofNat)
+        let (locks, daemonLock) ← handedLocks n (w.locks.map UInt32.ofNat)
         let rt : Rt M :=
           { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid,
             programFd :=
@@ -1658,7 +1677,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
             saveRecord := record.save, saveFinal := record.saveFinal }
         let (rt, answered) ← runEffect rt (.send w.asker .done)
         let latest ← IO.mkRef (← pump rt (cut ++ answered))
-        return (notifyPath, notifyFd, latest)
+        return (notifyFd, latest)
   try
     run id w.login record latest
   finally
@@ -1675,7 +1694,8 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
 
 /-- What a daemon took of a session it takes over from one that hands nothing over
 (`Shell.Takeover`), each a descriptor of this process of an open file the replaced daemon held,
-which the replaced daemon's end leaves open. -/
+which the replaced daemon's end leaves open, and what it took before that end so that it serves
+the session with nothing yet to read (`Session.Takeover.Step.ready`). -/
 structure Taken where
   /-- The socket that listens at the session's path. -/
   listenFd : UInt32
@@ -1685,29 +1705,27 @@ structure Taken where
   program : Os.Shell.Pidfd
   /-- The descriptors that hold the name's two locks. -/
   locks : List UInt32
+  /-- The descriptor that holds the name's daemon lock, which the daemon took as it listened on
+  the socket it took, before the replaced daemon ended. -/
+  daemonLock : UInt32
+  /-- The path of the session's socket, which the daemon removes as it stops listening. -/
+  sockPath : String
 
 /-- Serve, as `run` does, the session of the machine `M` a daemon took over from one that hands
 nothing over (`Shell.Takeover`): its program, which is not this daemon's child, on the terminal,
-at the socket and under the locks `taken` holds, the session booted from `vt0`, the replaced
-daemon's last checkpoint or a blank screen, with the record fields `fields` and the `info` fields
-`metadata` the replaced daemon's answer gave (`Machine.boot`), `login` when that answer said the
-program is the session's login shell. The terminal takes `vt0`'s size when it has another, which
-the program hears as SIGWINCH. A live session leaves no final screen, so one under its ID is an
-earlier session's, which goes. The daemon takes the daemon lock, as one does once it listens, binds
-no notification socket, which the program's environment names none of, and hears the program's
-end on its pidfd (`pollRound`). A failure before it serves the socket closes the listener
-(`Os.Shell.holdThen`); once the session ends it closes what it took, as an upgraded image closes
-what it was handed (`adopt`). -/
+at the socket and under the locks `taken` holds, the daemon lock among them, the session booted
+from `vt0`, the replaced daemon's last checkpoint or a blank screen, with the record fields
+`fields` and the `info` fields `metadata` the replaced daemon's answer gave (`Machine.boot`),
+`login` when that answer said the program is the session's login shell. The terminal takes
+`vt0`'s size when it has another, which the program hears as SIGWINCH. A live session leaves no
+final screen, so one under its ID is an earlier session's, which goes. The daemon binds no
+notification socket, which the program's environment names none of, and hears the program's end
+on its pidfd (`pollRound`). It reads nothing anew before it serves: the takeover read all it needs
+before the replaced daemon ended, so the first thing it does is the `try` whose cleanup closes what
+it took, as an upgraded image closes what it was handed (`adopt`), once the session ends. -/
 def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : Taken)
     (vt0 : Terminal.Vt.Vt) (fields metadata : List (String × String)) (login : Bool)
     (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit := do
-  let (sockPath, daemonLock) ←
-    holdThen taken.listenFd do
-        let sockPath ← Paths.socketPath id
-        let daemonLock ← Paths.takeDaemonLock id
-        if daemonLock.isNone then
-          report (daemonLockLine (← Names.said id))
-        return (sockPath, daemonLock)
   try
     setNonblock taken.listenFd
     try
@@ -1735,15 +1753,14 @@ def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : 
           ({ st := M.boot vt0 fields metadata, listenFd := taken.listenFd, ptyFd := taken.ptyFd,
              childPid := taken.program.pid, programFd := some taken.program, owned := ← IO.mkRef [],
              signals := signals.map (·.1), signalWrite := signals.map (·.2), locks := taken.locks,
-             daemonLock, saveCkpt, dropCkpt, saveRecord := record.save,
+             daemonLock := some taken.daemonLock, saveCkpt, dropCkpt, saveRecord := record.save,
              saveFinal := record.saveFinal } :
             Rt M)
     run id login record latest
   finally
-    if let some fd := daemonLock then
-      close fd
+    close taken.daemonLock
     close taken.listenFd
-    discard <| (IO.FS.removeFile sockPath).toBaseIO
+    discard <| (IO.FS.removeFile taken.sockPath).toBaseIO
     for fd in taken.locks do
       close fd
 

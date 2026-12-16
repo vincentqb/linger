@@ -798,6 +798,36 @@ theorem upgrade_continues_rejects_giving_up :
             Vt.Vt.quiet Session.impl (Process.givesUp Session.process) App.client exec :=
   upgrade_continues_rejects_giving_up_parts
 
+private theorem upgrade_continues_rejects_reading_late_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.readsLate Session.process) App.client exec := by
+  -- once what it took matches, a takeover holds all it serves the session with before the kill
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have step :=
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      [true, true, true, true, true, true, true, true, true, true]
+  have wrong :
+      (Process.readsLate Session.process).takeover
+          [true, true, true, true, true, true, true, true, true, true] =
+        .run .kill := rfl
+  have right :
+      Takeover.next [true, true, true, true, true, true, true, true, true, true] = .run .ready :=
+    rfl
+  rw [wrong, right] at step
+  simp at step
+
+theorem upgrade_continues_rejects_reading_late :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.readsLate Session.process) App.client exec :=
+  upgrade_continues_rejects_reading_late_parts
+
 private theorem upgrade_continues_rejects_stranding_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →

@@ -151,7 +151,7 @@ Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
-Linger/Session/WorldCode/Paths.lean: acquire (← daemonLockPath name) (Os.Shell.nap deadline 10) false
+Linger/Session/WorldCode/Paths.lean: acquire path (Os.Shell.nap deadline 10) listed
 Linger/Session/WorldCode/Paths.lean: Os.Shell.nap deadline 10
 Linger/Session/WorldCode/Takeover.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)

@@ -1236,14 +1236,18 @@ reads its master and may reap its program. The headline that an upgrade carries 
 rejects it. -/
 @[expose]
 def takesEarly : List Bool → Next :=
-  nextIn [.user, .listener, .parent, .terminal, .state, .take, .stop, .pin, .recheck, .match, .kill]
+  nextIn
+    [.user, .listener, .parent, .terminal, .state, .take, .stop, .pin, .recheck, .match, .ready,
+      .kill]
 
 /-- A wrong takeover: it ends the daemon before it takes its descriptors, so that the master's last
 descriptor closes and the program hears SIGHUP. The headline that an upgrade carries the session
 over rejects it. -/
 @[expose]
 def killsFirst : List Bool → Next :=
-  nextIn [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .kill, .take, .match]
+  nextIn
+    [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .kill, .take, .match,
+      .ready]
 
 /-- A wrong takeover: it gives up after a failed step without continuing the daemon it stopped,
 which then stays stopped, its session frozen. The headline that an upgrade carries the session
@@ -1268,6 +1272,17 @@ daemon that hands nothing over, which left the session unreachable. The headline
 carries the session over rejects it. -/
 @[expose]
 def givesUp : List Bool → Next := fun _ => .quit
+
+/-- A wrong takeover: it ends the daemon before it holds all it serves the session with, reading
+them once the daemon has ended, as linger did before it read them first, so that a daemon lock it
+cannot take or a name it cannot read then leaves the program with no daemon, and the master's last
+descriptor, closing as the takeover gives up, ends it. The headline that an upgrade carries the
+session over rejects it. -/
+@[expose]
+def readsLate : List Bool → Next :=
+  nextIn
+    [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .take, .match, .kill,
+      .ready]
 
 end Linger.Session.Takeover
 
@@ -1812,6 +1827,11 @@ def continuesOthers (P : Process) : Process := { P with takeover := Takeover.con
 upgrade carries the session over rejects it. -/
 @[expose]
 def givesUp (P : Process) : Process := { P with takeover := Takeover.givesUp }
+
+/-- A wrong process: its takeover ends the daemon before it holds all it serves the session with
+(`Takeover.readsLate`). The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def readsLate (P : Process) : Process := { P with takeover := Takeover.readsLate }
 
 end Process
 

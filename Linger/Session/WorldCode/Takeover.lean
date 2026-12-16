@@ -117,6 +117,12 @@ private structure Held where
   listenFd : Option UInt32 := none
   /-- This process's descriptors of the name's locks. -/
   locks : List UInt32 := []
+  /-- The descriptor that holds the name's daemon lock, which this process took as it listened on
+  the socket it took, and the path of its file. -/
+  daemonLock : Option (UInt32 × String) := none
+  /-- What it serves the session with once `D` has ended: the screen `D` last saved, the record
+  fields saved with it, and the session's name. -/
+  ready : Option (Terminal.Vt.Vt × List (String × String) × String) := none
 
 /-- Whether every user ID of `d`'s process is this user's: `none` when it is, else why not. -/
 private def userStep (d : Pidfd) : IO (Option String) := do
@@ -268,10 +274,15 @@ private def killStep (d : Pidfd) : IO Unit := do
           s!"linger: the daemon {d.pid} did not end within {Os.hangMs / 1000} s of SIGKILL; \
             serving its session all the same, since it cannot run again before it ends"
 
-/-- Give up a takeover: close what it took, its program's pin among it, and then, when it stopped
-the session's daemon `d`, continue it, once this process holds none of its descriptors, so that no
-two processes read the master. -/
+/-- Give up a takeover: let the name's daemon lock go, when it took it, and delete its file while
+it still holds its copy of the checkpoint lock, as a holder of that lock deletes it
+(`Paths.dropDaemonLock`), so that it leaves neither a held lock nor its file; close what it took,
+its program's pin among it; and then, when it stopped the session's daemon `d`, continue it, once
+this process holds none of its descriptors, so that no two processes read the master. -/
 private def giveUp (d : Pidfd) (h : Held) : IO Unit := do
+  if let some (fd, path) := h.daemonLock then
+    close fd
+    Paths.dropDaemonLock path
   for fd in h.ptyFd.toList ++ h.listenFd.toList ++ h.locks do
     close fd
   if let some pin := h.pin then
@@ -315,10 +326,10 @@ private def identify (fd dpid : UInt32) (older : List (String × String) → Boo
     return .error s!"the process {pid} has ended"
   return .ok (d, fields)
 
-/-- The screen the session's daemon `D` left in its last checkpoint, which `recover` reads once
-`D` has ended (`Daemon.Recovered`), and the record fields it saved; or, when there is none or it
-cannot be read, a blank screen of the size of the terminal `ptyFd`, and, of a terminal of no size,
-the boot's. -/
+/-- The screen the session's daemon `D` left in its last checkpoint, which `recover` reads while
+`D` is stopped, so that, as `D` then ends without running again, no later one replaces it
+(`Daemon.Recovered`), and the record fields it saved; or, when there is none or it cannot be read,
+a blank screen of the size of the terminal `ptyFd`, and, of a terminal of no size, the boot's. -/
 private def firstScreen (M : Session.Machine Terminal.Vt.Vt Plan) (ptyFd : UInt32)
     (recover : IO Daemon.Recovered) : IO (Terminal.Vt.Vt × List (String × String)) := do
   match ← recover.toBaseIO with
@@ -345,10 +356,13 @@ over, as `__take-over` asks, telling the command that began this daemon how far 
 steps run in the order `Session.Takeover.next` gives them, and each check of the daemon `D` is of
 the process the pidfd `identify` opened, while it reports `D` not reaped, so of no other: a step
 before the stop that fails gives up with `D` untouched; one from the stop on closes what was taken
-and continues `D`, which this daemon stopped. Once every step passed, `D` has ended, and the
-session boots from the screen of `D`'s last checkpoint, which `recover` reads, or a blank one
-(`firstScreen`), with the `info` fields `D`'s answer gave; `older` tells of an answer that this
-linger takes the session over from such a daemon. -/
+and continues `D`, which this daemon stopped. Before it ends `D` it holds all it serves the
+session with (`Session.Takeover.Step.ready`): the name's daemon lock, the screen of `D`'s last
+checkpoint, which `recover` reads, or a blank one (`firstScreen`), and the session's name, so
+that a daemon lock it cannot take or a name it cannot read gives the session back to `D`, where,
+read once `D` had ended, it would leave the program with no daemon. Once every step passed, `D`
+has ended, and the session boots from that screen with the `info` fields `D`'s answer gave;
+`older` tells of an answer that this linger takes the session over from such a daemon. -/
 def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : UInt32)
     (older : List (String × String) → Bool) (recover : IO Daemon.Recovered)
     (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : Daemon.RecordFile M) : IO Unit :=
@@ -462,7 +476,30 @@ def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : U
         (h.ptyFd, h.listenFd, h.terminal, h.listener)
         | fail "what it took is unknown"
       check (matchStep ptyFd listenFd index inode)
+    | .ready =>
+      -- the daemon lock first, as a daemon takes it once it listens: this one listens on the
+      -- socket it took from `.take` on, and `D`, older than the lock, holds none
+      let path ← Paths.daemonLockPath id
+      let lock ←
+        try
+          Paths.takeDaemonLock id
+        catch err =>
+          return ← fail s!"its daemon lock {path} cannot be taken: {err}"
+      let some lock := lock | fail s!"another process holds its daemon lock {path}"
+      held.modify fun h => { h with daemonLock := some (lock, path) }
+      let some ptyFd := (← held.get).ptyFd | fail "its terminal's master is unknown"
+      let (vt0, saved) ← firstScreen M ptyFd recover
+      let name ←
+        try
+          pure ((← Names.nameOf id).getD ((fields.lookup "name").getD id))
+        catch err =>
+          return ← fail s!"its name cannot be read: {err}"
+      held.modify fun h => { h with ready := some (vt0, saved, name) }
+      return true
     | .kill =>
+      -- `D` ends only once this daemon holds all it serves the session with
+      unless (← held.get).ready.isSome do
+        return ← fail "what it serves the session with is unknown"
       killStep d
       return true
   let guarded (step : Linger.Session.Takeover.Step) : IO Bool := do
@@ -492,19 +529,22 @@ def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : U
         discard <| tell .resumed
       return ← refuse (← failure.get)
     | .serve =>
+      -- `D` has ended, so nothing from here on reads anew: all the session is served with was
+      -- read before the kill (`.ready`)
       d.close
       let h ← held.get
-      let (some ptyFd, some listenFd, some program) := (h.ptyFd, h.listenFd, h.pin)
+      let (some ptyFd, some listenFd, some program, some (daemonLock, _)) :=
+        (h.ptyFd, h.listenFd, h.pin, h.daemonLock)
         | return ← refuse "what it took is unknown"
-      let (vt0, saved) ← firstScreen M ptyFd recover
+      let some (vt0, saved, name) := h.ready
+        | return ← refuse "what it serves the session with is unknown"
       let field (key : String) : String := (fields.lookup key).getD ""
-      let name := (← Names.nameOf id).getD ((fields.lookup "name").getD id)
       let metadata :=
         Linger.Session.process.metadata name (toString program.pid) (field "created") (field "cmd")
           (field "start_dir") (fields.lookup "saved_dir")
       discard <| tell .served
-      Daemon.serveTaken M id { listenFd, ptyFd, program, locks := h.locks } vt0 saved metadata
-          (fields.lookup "login" == some "true") saveCkpt dropCkpt record
+      Daemon.serveTaken M id { listenFd, ptyFd, program, locks := h.locks, daemonLock, sockPath }
+          vt0 saved metadata (fields.lookup "login" == some "true") saveCkpt dropCkpt record
       return
   d.close
   refuse "its steps did not end"

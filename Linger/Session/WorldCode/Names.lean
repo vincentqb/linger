@@ -70,10 +70,15 @@ def find (name : String) : IO (Option Ref) := do
 def nameOf (id : String) : IO (Option String) := do
   return Linger.Session.names.nameOf (← load) id
 
-/-- The name to say in a message about the session with ID `id`: the name it shows, or `?` for
-an ID no name leads to, since an ID is never shown as a name. -/
+/-- The name to say in a message about the session with ID `id`: the name it shows, or `?` when
+linger cannot tell the name, because no name leads to the ID or the names table cannot be read,
+since an ID is never shown as a name. Every use is a diagnostic, so it throws nothing: a names
+table that cannot be read changes what a message says, and nothing that is done. -/
 def said (id : String) : IO String := do
-  return (← nameOf id).getD "?"
+  try
+    return (← nameOf id).getD "?"
+  catch _ =>
+    return "?"
 
 /-- Place `src`'s file at the name `dst` as `Names.call` says `op` does, with a link or a rename
 that may not replace (`Os.Place.NoReplace`): `false` when `dst` already names something, which

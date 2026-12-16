@@ -24,7 +24,9 @@ for tie in \
   'def Listed[.]daemonLockPath [(]n : Listed[)] : IO String := do pathIn [(][(]← stateDir[)] [+][+] "/[.]locks"[)] n[.]name "[.]daemon" true' \
   'def holderAt [(]sockPath daemonPath : String[)] : IO Linger[.]Session[.]Claim[.]Holder := do if ← Os[.]Shell[.]lockHeld daemonPath then return [.]daemon let live ← Os[.]Shell[.]unixConnect sockPath if live ≥ 0 then Os[.]Shell[.]close live[.]toUInt64[.]toUInt32 return [.]daemon return [.]transient' \
   'def heldMove [(]sockPath daemonPath : String[)] [(]deadline : Nat[)] : IO Linger[.]Session[.]Claim[.]Move := do let holder ← holderAt sockPath daemonPath return Linger[.]Session[.]names[.]onLock [(]some holder[)] [(][(]← Os[.]Shell[.]monotonicMs[)] ≥ deadline[)]' \
-  'def takeDaemonLock [(]name : String[)] : IO [(]Option UInt32[)] := do let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Os[.]hangMs acquire [(]← daemonLockPath name[)] [(]Os[.]Shell[.]nap deadline 10[)] false' \
+  'private def takeDaemonLockAt [(]path : String[)] [(]listed : Bool[)] : IO [(]Option UInt32[)] := do let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Os[.]hangMs acquire path [(]Os[.]Shell[.]nap deadline 10[)] listed' \
+  'def takeDaemonLock [(]name : String[)] : IO [(]Option UInt32[)] := do takeDaemonLockAt [(]← daemonLockPath name[)] false' \
+  'def Listed[.]takeDaemonLock [(]n : Listed[)] : IO [(]Option UInt32[)] := do takeDaemonLockAt [(]← n[.]daemonLockPath[)] true' \
   'def Listed[.]withLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withLockRetrying [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]pure false[)] action [(]listed := true[)]' \
   'def Listed[.]withSessionLockRetrying [{]α : Type[}] [(]n : Listed[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] n[.]daemonLockPath retry true [(]do lockFilesGo n[.]name [(]← n[.]socketPath[)] [(]← n[.]notifyPath[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
   'def Listed[.]withSessionLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := n[.]withSessionLockRetrying [(]pure false[)] action' \
@@ -43,24 +45,32 @@ for tie in \
     || fail "session paths or lifetime locking bypassed their contract: $tie"
 done
 # A listing row takes its name from the names table for the socket filename's ID (`listing_exact`,
-# `Names.nameOf`), so both listings pass every directory entry through the exact ID check.
+# `Names.nameOf`), so both listings pass every directory entry through the exact ID check, as an
+# upgraded image does the ID it was handed (`handed`), whose paths it then derives as spelled.
 for tie in \
+  'def handed [(]id : String[)] : IO Listed := do return ⟨← checkName id⟩' \
   'private def listNames [(]dir suffix : String[)] : IO [(]List Listed[)] := do ensureDir dir return [(]← System[.]FilePath[.]readDir dir[)][.]toList[.]filterMap fun e => [(][(]e[.]fileName[.]dropSuffix[?] suffix[)][.]map [(]·[.]toString[)][)][.]bind fun key => if Linger[.]Session[.]Names[.]validKey key then some ⟨key⟩ else none' \
   'def listSocketNames : IO [(]List Listed[)] := do listNames [(]← socketDir[)] Linger[.]Session[.]socketSuffix' \
   'def listCkptNames : IO [(]List Listed[)] := do listNames [(]← stateDir[)] "[.]ckpt"'; do
   flat_has "$paths_code" "$tie" \
-    || fail "session listing must check every directory entry with Names.validKey: $tie"
+    || fail "session listing must check every directory entry with Names.validKey, as an upgraded image its handed ID: $tie"
 done
 # A lock file is deleted only by its holder, through `Os.Shell.unlinkHeld`, which deletes it only
 # while the path names the held file, as `withOwnership` lets the locks go (`locks_named`), and a
 # daemon lock's only by a holder of its checkpoint lock, just before that lock's own
-# (`dropDaemonLock`), as no process holds it then: a daemon takes it only while it holds the
-# checkpoint lock and lets it go first (`takeDaemonLock`), and a probe never holds it but for its
-# one shared attempt (`Os.Shell.lockHeld`), whose descriptor the deletion leaves on a file no path
-# names, free, as a probe that came after it finds none.
+# (`dropDaemonLock`), or by a takeover that gives up, which lets the daemon lock it took go and
+# then deletes its file while it still holds its copy of the checkpoint lock (`giveUp`), as no
+# process holds it then: a daemon takes it only while it holds the checkpoint lock and lets it go
+# first (`takeDaemonLock`), and a probe never holds it but for its one shared attempt
+# (`Os.Shell.lockHeld`), whose descriptor the deletion leaves on a file no path names, free, as a
+# probe that came after it finds none. Linger.Session.Suites.Takeover gives up a takeover that took
+# the daemon lock and finds neither a holder nor its file.
 [ "$(code_count 'removeFile|rename' Linger/Session/WorldCode/Paths.lean)" -eq 1 ] \
   && [ "$(code_count 'dropDaemonLock' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
-  || fail "lock path construction and acquisition must delete a lock file only through Os.Shell.unlinkHeld, and a daemon lock's only through dropDaemonLock"
+  && [ "$(code_count 'dropDaemonLock' 'Linger/*.lean' ':!Linger/Session/WorldCode/Paths.lean')" -eq 1 ] \
+  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Takeover.lean)" \
+    'private def giveUp [(]d : Pidfd[)] [(]h : Held[)] : IO Unit := do if let some [(]fd, path[)] := h[.]daemonLock then close fd Paths[.]dropDaemonLock path for fd in h[.]ptyFd[.]toList [+][+] h[.]listenFd[.]toList [+][+] h[.]locks do close fd' \
+  || fail "lock path construction and acquisition must delete a lock file only through Os.Shell.unlinkHeld, and a daemon lock's only through dropDaemonLock, by a holder of its checkpoint lock once it let the daemon lock go"
 [ "$(code_count 'Os[.]Shell[.]unlinkHeld' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
   || fail "a lock file is deleted other than by its holder as withOwnership lets each lock go"
 flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err => close fd throw err' \
@@ -171,12 +181,13 @@ done
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
   || fail "the program binds a socket other than the two of a session's daemon, which Session.listens lists (user_alone)"
 [ "$(code_count '(^|[^[:alnum:]_])bindNotify([^[:alnum:]_]|$)' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
-  || fail "a session's daemon binds its notifications' socket other than at the path Paths.notifyPath gives (user_alone)"
+  || fail "a session's daemon binds its notifications' socket other than at the path Paths gives it, Paths.notifyPath or, in an upgraded image, Paths.Listed.notifyPath (user_alone)"
 for tie in \
   'let sockPath ← Paths[.]socketPath id let r ← unixConnect sockPath' \
   'let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do' \
   'let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine name[)] let notifyPath ← Paths[.]notifyPath id return [(]daemonLock, notifyPath, ← bindNotify notifyPath[)] try setNonblock listenFd' \
-  'let listenFd := UInt32[.]ofNat w[.]listenFd let [(]notifyPath, notifyFd, latest[)] ← holdThen listenFd do let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
+  'let n ← Paths[.]handed id let sockPath ← n[.]socketPath let notifyPath ← n[.]notifyPath' \
+  'let listenFd := UInt32[.]ofNat w[.]listenFd let [(]notifyFd, latest[)] ← holdThen listenFd do let notifyFd ← bindNotify notifyPath' \
   'try return some [(]← dgramBind path[)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's daemon listens on a socket other than the two Session.listens lists (user_alone): $tie"
@@ -186,9 +197,12 @@ done
 # the connection by which the command that began the daemon asks whether a live daemon holds the
 # name, so that `start` would say the session runs and answer 1 where it did not start. Only
 # `Os.Shell.listenThen` listens, holding what it made through `holdThen`, and a listener a daemon
-# was handed (`w.listenFd`) or took over (`taken.listenFd`) goes into `holdThen` before anything
-# else is done with it; the `try` that follows each setup closes it once the daemon serves. The
-# shim's smoke tests check that a throwing setup leaves no listener.
+# was handed (`w.listenFd`) goes into `holdThen` before anything else is done with it; the `try`
+# that follows each setup closes it once the daemon serves. A listener a daemon took over
+# (`taken.listenFd`) stays in its takeover's hold, which `giveUp` closes on any failure, until the
+# daemon serves it: the takeover reads all it serves the session with before it ends the daemon it
+# took the listener from (`Session.Takeover.Step.ready`), so `serveTaken` begins with the `try`
+# that closes it. The shim's smoke tests check that a throwing setup leaves no listener.
 os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
 for tie in \
   'def holdThen [{]α : Type[}] [(]fd : UInt32[)] [(]setup : IO α[)] : IO α := do try setup catch err => close fd throw err' \
@@ -209,18 +223,18 @@ listen_want="$(printf '%s\n' \
   printf '  lines that name unixListen:\n%s\n' "$(printf '%s\n' "$listen_got" | sed 's/^/    /')" >&2
   fail "the program listens other than through Os.Shell.listenThen, which closes the listener when what runs before the daemon serves it throws"; }
 for tie in \
-  'let latest ← IO[.]mkRef [(]← pump rt [(]cut [+][+] answered[)][)] return [(]notifyPath, notifyFd, latest[)] try run id w[.]login record latest finally' \
-  '[(]record : RecordFile M[)] : IO Unit := do let [(]sockPath, daemonLock[)] ← holdThen taken[.]listenFd do let sockPath ← Paths[.]socketPath id let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine [(]← Names[.]said id[)][)] return [(]sockPath, daemonLock[)] try setNonblock taken[.]listenFd'; do
+  'let latest ← IO[.]mkRef [(]← pump rt [(]cut [+][+] answered[)][)] return [(]notifyFd, latest[)] try run id w[.]login record latest finally' \
+  '[(]record : RecordFile M[)] : IO Unit := do try setNonblock taken[.]listenFd'; do
   flat_has "$daemon_code" "$tie" \
-    || fail "a listener a daemon was handed or took over is held other than through Os.Shell.holdThen until the try that closes it once it serves: $tie"
+    || fail "a listener a daemon was handed is held other than through Os.Shell.holdThen until the try that closes it once it serves, or one it took over is read before that try: $tie"
 done
 [ "$(code_count '(^|[^[:alnum:]_])holdThen([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
-    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_])holdThen([^[:alnum:]_]|$)' 'packages/*.lean' \
     ':!packages/*/WorldCode/Checks.lean')" -eq 2 ] \
   && [ "$(code_count 'w[.]listenFd' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
     ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
-  || fail "Os.Shell.holdThen holds a listener other than listenThen's, the one an upgraded image was handed (adopt) and the one a daemon took over (serveTaken), or a handed listener is read elsewhere"
+  || fail "Os.Shell.holdThen holds a listener other than listenThen's and the one an upgraded image was handed (adopt), or a handed listener is read elsewhere"
 ! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' \
     ':!Linger/Session/CoreSpec.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
@@ -312,16 +326,18 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]to
 # part of, and replaces its image only with a binary that takes the handoff written for it
 # (`upgrade_continues`): `upgradeTo` reads the formats the binary prints as the process's
 # `readFormats` does and refuses before its saves as the process's `proceeds` does on them alone,
-# writes the handoff, runs the binary as `__handoff-takes PATH`, reads its answer as the process's
-# `readTakes` does, decides by the process's `proceeds` on both probes' answers and, on any answer
-# but yes, removes the handoff and keeps its image, all before its one exec, which keeps the
-# process's `kept`; the routes print the process's `formatsText` and answer by the binary's own load
-# (the process's `takes`) in the process's `takesLine`. Linger.Session.Suites.Upgrade refuses a
-# target that declines and one that does not know the question.
+# writes the handoff, at a path it derives within the write's `try`, so that a directory linger
+# refuses keeps its image as a full disk does, runs the binary as `__handoff-takes PATH`, reads its
+# answer as the process's `readTakes` does, decides by the process's `proceeds` on both probes'
+# answers and, on any answer but yes, removes the handoff and keeps its image, all before its one
+# exec, which keeps the process's `kept`; the routes print the process's `formatsText` and answer
+# by the binary's own load (the process's `takes`) in the process's `takesLine`.
+# Linger.Session.Suites.Upgrade refuses a target that declines, one that does not know the question
+# and a handoff that cannot be written, in a logs directory linger refuses.
 for tie in \
   '[|] [.]ok answer => match Linger[.]Session[.]process[.]readFormats answer with [|] some formats => pure formats' \
   'unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] [(]some true[)] do' \
-  'let handoff ← match M[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  'let handoff ← match M[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] let path ← try let path ← Paths[.]handoffPath id Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] pure path catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
 done
@@ -530,7 +546,7 @@ for part in 'Daemon[.](serve|adopt|RecordFile):6:5' 'Resume[.](saver|saveFinal):
 done
 for tie in \
   '[(]saveCkpt : M[.]State → IO Unit[)] [(]dropCkpt : IO Unit[)] [(]record : Daemon[.]RecordFile M[)] :' \
-  'Daemon[.]serveTaken M id [{] listenFd, ptyFd, program, locks := h[.]locks [}] vt0 saved metadata'; do
+  'Daemon[.]serveTaken M id [{] listenFd, ptyFd, program, locks := h[.]locks, daemonLock, sockPath [}] vt0 saved metadata'; do
   flat_has "$takeover_flat" "$tie" \
     || fail "the daemon that takes a session over serves a machine or a record file other than the ones it is handed: $tie"
 done
@@ -804,6 +820,25 @@ for tie in \
   flat_has "$takeover_code" "$tie" \
     || fail "a takeover runs other than as Linger.Session.process.takeover orders it: $tie"
 done
+# Before it ends the daemon, a takeover holds all it serves the session with
+# (`Session.Takeover.Step.ready`, `upgrade_continues`): the name's daemon lock, which it takes
+# first, as a daemon takes it once it listens, the screen of the daemon's last checkpoint and the
+# session's name, read while the daemon is stopped, any of which, failing, gives the session back
+# to the daemon it stopped. It ends the daemon only once it holds them, and serves the session with
+# what it read then, reading nothing anew, so that nothing it has yet to read can fail once the
+# daemon has ended and leave the program with none. Linger.Session.Suites.Takeover gives up a
+# takeover whose daemon lock cannot be taken and one whose name cannot be read, and the daemon goes
+# on untouched.
+for tie in \
+  'let path ← Paths[.]daemonLockPath id let lock ← try Paths[.]takeDaemonLock id catch err => return ← fail s!"[^"]*" let some lock := lock [|] fail s!"[^"]*" held[.]modify fun h => [{] h with daemonLock := some [(]lock, path[)] [}] let some ptyFd := [(]← held[.]get[)][.]ptyFd [|] fail "[^"]*" let [(]vt0, saved[)] ← firstScreen M ptyFd recover let name ← try pure [(][(]← Names[.]nameOf id[)][.]getD [(][(]fields[.]lookup "name"[)][.]getD id[)][)] catch err => return ← fail s!"[^"]*" held[.]modify fun h => [{] h with ready := some [(]vt0, saved, name[)] [}] return true' \
+  'unless [(]← held[.]get[)][.]ready[.]isSome do return ← fail "[^"]*" killStep d return true' \
+  'let some [(]vt0, saved, name[)] := h[.]ready [|] return ← refuse "[^"]*"'; do
+  flat_has "$takeover_code" "$tie" \
+    || fail "a takeover ends the daemon before it holds all it serves the session with, or reads anew once it ended it (upgrade_continues): $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_])(firstScreen|Names[.]nameOf|takeDaemonLock|daemonLockPath)([^[:alnum:]_]|$)' \
+    Linger/Session/WorldCode/Takeover.lean)" -eq 5 ] \
+  || fail "a takeover reads the session's screen, its name or its daemon lock other than once, as it readies itself before the kill"
 for signal in sigstop sigcont sigkill; do
   [ "$(code_count "d[.]signal $signal" Linger/Session/WorldCode/Takeover.lean)" -eq 1 ] \
     && [ "$(code_count "$signal" Linger/Session/WorldCode/Takeover.lean)" -eq 1 ] \

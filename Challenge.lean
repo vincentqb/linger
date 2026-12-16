@@ -4942,6 +4942,14 @@ theorem upgrade_continues_rejects_giving_up :
   sorry
 
 @[kills upgrade_continues]
+theorem upgrade_continues_rejects_reading_late :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.readsLate Session.process) App.client exec := by
+  sorry
+
+@[kills upgrade_continues]
 theorem upgrade_continues_rejects_stranding :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →

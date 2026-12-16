@@ -33,6 +33,13 @@ after it; and one asked while a connection has sent part of a frame, which its f
 the handoff does not carry, is refused, and the daemon keeps its image and the part, which the
 rest of the frame completes.
 
+An upgrade loses no session to what linger looks at once its exec is near or past: a handoff that
+cannot be written, in a logs directory linger refuses as it would a full disk, is refused, and the
+daemon serves on; an upgraded image derives the session's paths with no second look at a directory
+that changed since, serves the session and removes its sockets' files as it ends; a handoff that
+does not load ends the session as a kill ends it, though the session's name cannot be read; and an
+image that cannot take the daemon lock serves without it, and a stop signal then saves the session.
+
 A command that must speak a session's wire (`Api.Act.needsWire`), by a binary of a higher build,
 hands the daemon over to that binary first (`upgrade_continues`): an attach in either mode, a send
 of text or of standard input, and a rename. The suite makes a binary of build 0 by rewriting the
@@ -951,16 +958,180 @@ def unpipedUpgrade (e : Env) (next : String) : IO Unit := do
   finally
     e.killAll #["unpiped", "unpiped-ended"]
 
+/-- The end record of the session `name` of this directory, decoded, if it decodes. -/
+private def endOf (e : Env) (name : String) : IO (Option Linger.Session.Record) := do
+  return ((← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption.map (·.toList)).bind
+      Linger.Session.Record.decode
+
+/-- Whether the process `pid`, when there is one, ended within the hang guard. -/
+private def endedBy (pid : Option UInt32) (what : String) : IO Bool := do
+  match pid with
+  | some p =>
+    await what (return !(← alive p))
+  | none =>
+    return false
+
+/-- An upgrade loses no session to what linger looks at once the exec is near or past
+(`upgrade_continues`), each upgrade's target running `next`, a second copy of the built binary: a
+handoff that cannot be written, in a logs directory linger refuses as it would a full disk, is
+refused, and the daemon serves on; an upgraded image derives the session's paths as the image it
+replaced spelled them, so a state directory opened to others since, which linger refuses as it
+starts, keeps it from nothing, and the paths it derived are the session's, whose socket's file it
+removes as the session ends; a handoff that does not load, here emptied, ends the session as a
+kill ends it, saying so of a session whose name cannot be read, as when the names table is behind
+a link, its program stopped, its record saying how it ended, its sockets' files gone and its
+checkpoint kept; and an image that cannot take the daemon lock, here a directory where its file
+was, serves without it, saying so, and a stop signal then saves the session as it saves any. -/
+private def keptChecks (e : Env) (next : String) : IO Unit := do
+  try
+    -- a logs directory linger refuses, a link, keeps the handoff from being written
+    let (logsRc, _, _) ← e.cli #["start", "logs", "/bin/cat"]
+    let logsDaemon ← e.daemonPid "logs"
+    let logs := s!"{e.dir}/logs"
+    let logsAside := s!"{e.dir}/logs.aside"
+    IO.FS.rename logs logsAside
+    let refused ←
+      try
+        discard <| IO.Process.output { cmd := "ln", args := #["-s", logsAside, logs] }
+        askUpgrade s!"{e.dir}/logs.sock" next
+      finally
+        discard <| (IO.FS.removeFile logs).toBaseIO
+        IO.FS.rename logsAside logs
+    let (logsSendRc, _, _) ← e.cli #["send", "logs", "kept\n"]
+    let logsEchoed ←
+      await "capture of logs to show kept" do
+          return has (← e.out #["capture", "logs"]) "kept"
+    let refusedWhy := refused.getD ""
+    expect
+        (logsRc == 0 && has refusedWhy "writing the handoff failed" &&
+          has refusedWhy "keeps running" &&
+          logsSendRc == 0 &&
+          logsEchoed &&
+          logsDaemon.isSome &&
+          (← e.daemonPid "logs") == logsDaemon)
+        s!"a daemon whose handoff cannot be written, in a logs directory linger refuses, refuses \
+          the upgrade and serves on ({refused})"
+    -- the upgraded image derives its paths with no second look at the directory, opened to others
+    -- since the replaced image looked at it
+    let (openedRc, _, _) ← e.cli #["start", "opened", "/bin/cat"]
+    let openedDaemon ← e.daemonPid "opened"
+    let openedProgram := ((← e.info "opened" "pid").bind String.toNat?).map UInt32.ofNat
+    let opens := s!"{e.dir}/opens"
+    IO.FS.writeFile opens
+        ("#!/bin/sh\ncase \" $* \" in\n" ++ s!"*' __upgraded '*) chmod 755 '{e.dir}' ;;\nesac\n" ++
+          s!"exec '{next}' \"$@\"\n")
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", opens] }
+    let opened ←
+      try
+        askUpgrade s!"{e.dir}/opened.sock" opens
+      finally
+        chmod e.dir 0o700
+    let (openedSendRc, _, _) ← e.cli #["send", "opened", "served\n"]
+    let openedServes ←
+      await "capture of opened to show served" do
+          return has (← e.out #["capture", "opened"]) "served"
+    let sameDaemon := openedDaemon.isSome && (← e.daemonPid "opened") == openedDaemon
+    if let some pid := openedProgram then
+      kill pid 9
+    let openedGone ← endedBy openedDaemon "the daemon of opened to end"
+    let openedEnded ← endOf e "opened"
+    expect
+        (openedRc == 0 && opened.isNone && openedSendRc == 0 && openedServes && sameDaemon &&
+          openedGone &&
+          openedEnded matches some (.ended _) &&
+          !(← System.FilePath.pathExists s!"{e.dir}/opened.sock") &&
+          !(← System.FilePath.pathExists s!"{e.dir}/opened.notify"))
+        s!"an upgraded image derives the session's paths with no second look at a directory that \
+          changed since, serves the session, and removes its sockets' files as it ends \
+          ({opened}, {repr openedEnded})"
+    -- a handoff that does not load, emptied as the image starts, of a session whose name cannot be
+    -- read, the names table behind a link
+    let (unloadedRc, _, _) ← e.cli #["start", "unloaded", "/bin/cat"]
+    let unloadedDaemon ← e.daemonPid "unloaded"
+    let unloadedProgram := ((← e.info "unloaded" "pid").bind String.toNat?).map UInt32.ofNat
+    let names := s!"{e.dir}/names"
+    let namesAside := s!"{e.dir}/names.aside"
+    let empties := s!"{e.dir}/empties"
+    IO.FS.writeFile empties
+        ("#!/bin/sh\ncase \" $* \" in\n" ++
+          "*' __upgraded '*) n=0; for a; do if [ \"$n\" -gt 0 ]; then n=$((n + 1)); " ++
+          "[ \"$n\" -eq 3 ] && : > \"$a\"; fi; [ \"$a\" = __upgraded ] && n=1; done; " ++
+          s!"mkdir -p '{names}' && mv '{names}' '{namesAside}' && " ++
+          s!"ln -s '{namesAside}' '{names}' ;;\nesac\n" ++
+          s!"exec '{next}' \"$@\"\n")
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", empties] }
+    let (unloaded, unloadedGone, unloadedEnded, socketsGone, told) ←
+      try
+        let unloaded ← askUpgrade s!"{e.dir}/unloaded.sock" empties
+        let unloadedGone ← endedBy unloadedDaemon "the daemon of unloaded to end"
+        let socketsGone :=
+          !(← System.FilePath.pathExists s!"{e.dir}/unloaded.sock") &&
+            !(← System.FilePath.pathExists s!"{e.dir}/unloaded.notify")
+        let told := has (← e.log "unloaded") "session '?': the handoff"
+        pure (unloaded, unloadedGone, ← endOf e "unloaded", socketsGone, told)
+      finally
+        if ← System.FilePath.pathExists namesAside then
+          discard <| (IO.FS.removeFile names).toBaseIO
+          IO.FS.rename namesAside names
+    let programStopped ←
+      match unloadedProgram with
+      | some pid =>
+        await "the program of unloaded to end" (hasEnded pid)
+      | none =>
+        pure false
+    expect
+        (unloadedRc == 0 && unloadedGone && unloadedEnded matches some (.ended _) && socketsGone &&
+          told &&
+          programStopped &&
+          (← System.FilePath.pathExists s!"{e.dir}/unloaded.ckpt"))
+        s!"a handoff that does not load ends the session as a kill ends it, though its name cannot \
+          be read, its record saying how it ended, its sockets' files gone and its checkpoint \
+          kept ({unloaded}, {repr unloadedEnded})"
+    -- an image that cannot take the daemon lock, a directory where its file was, serves without
+    let (locklessRc, _, _) ← e.cli #["start", "lockless", "/bin/cat"]
+    let locklessDaemon ← e.daemonPid "lockless"
+    let daemonLock := s!"{e.dir}/.locks/lockless.daemon"
+    let blocks := s!"{e.dir}/blocks"
+    IO.FS.writeFile blocks
+        ("#!/bin/sh\ncase \" $* \" in\n" ++
+          s!"*' __upgraded '*) rm -f '{daemonLock}'; mkdir '{daemonLock}' ;;\nesac\n" ++
+          s!"exec '{next}' \"$@\"\n")
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", blocks] }
+    let blocked ←
+      try
+        askUpgrade s!"{e.dir}/lockless.sock" blocks
+      finally
+        discard <| (IO.FS.removeDir daemonLock).toBaseIO
+    let (locklessSendRc, _, _) ← e.cli #["send", "lockless", "unlocked\n"]
+    let locklessServes ←
+      await "capture of lockless to show unlocked" do
+          return has (← e.out #["capture", "lockless"]) "unlocked"
+    let lockTold := has (← e.log "lockless") "taking the daemon lock"
+    if let some pid := locklessDaemon then
+      kill pid 15
+    let locklessGone ← endedBy locklessDaemon "the daemon of lockless to end"
+    let locklessEnded ← endOf e "lockless"
+    expect
+        (locklessRc == 0 && blocked.isNone && locklessSendRc == 0 && locklessServes && lockTold &&
+          locklessGone &&
+          locklessEnded == some (.saved 15))
+        s!"an upgraded image that cannot take the daemon lock serves without it, saying so, and a \
+          stop signal then saves the session ({blocked}, {repr locklessEnded})"
+  finally
+    e.killAll #["logs", "opened", "unloaded", "lockless"]
+
 /-- The upgrade suite. The hand-overs and the hand-over of a stopped daemon, which wait out a daemon
 stopped for a while, run beside the upgrades of the suite's directory (`together`), each in a
 directory of its own (`Env.apart`), since a listing there asks every session of its directory, as
-do the upgrades into an image that cannot take over its signal pipe. -/
+do the upgrades into an image that cannot take over its signal pipe, and the upgrades that lose no
+session to what they look at, which change their directory beneath its daemons. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
     let next := s!"{e.dir}/linger-next"
     discard <| IO.Process.output { cmd := "cp", args := #[e.bin, next] }
     together
         [upgradeChecks e next, handoverChecks (← e.apart "handover"),
-          stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next]
+          stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next,
+          keptChecks (← e.apart "kept") next]
 
 end Linger.Session.Suites.Upgrade
