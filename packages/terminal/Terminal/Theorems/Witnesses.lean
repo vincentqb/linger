@@ -1,0 +1,231 @@
+module
+
+public import Terminal.CoreCode.Render
+public import Terminal.CoreCode.Replay
+public import Terminal.CoreCode.Mediation
+public import Terminal.CoreCode.Title
+public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Wrong
+public import Terminal.CoreSpec.Controls
+import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Vt
+import all Terminal.Proofs.Vt.State
+import all Terminal.Proofs.Vt.History
+import all Terminal.Proofs.Vt.Pushes
+import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Unfinished
+import all Terminal.Proofs.Render.Ends
+import all Terminal.Proofs.Render.Pen
+import all Terminal.Proofs.Render.Modes
+import all Terminal.Proofs.Render.Sticky
+import all Terminal.Proofs.Render.History
+import all Terminal.Proofs.Render.Grid
+import all Terminal.Proofs.Render.PendingWrap
+import all Terminal.Proofs.Render.Scrollback
+import all Terminal.Proofs.Render.Shows
+import all Terminal.Proofs.Replay
+import all Terminal.Proofs.Title
+import all Terminal.Proofs.Conform
+import all Terminal.Proofs.Marked
+import all Terminal.Proofs.Stream
+import all Terminal.Proofs.Sent
+import all Terminal.Proofs.Repeat
+import all Terminal.Proofs.Controls
+import all Terminal.Proofs.Decode
+import all Terminal.Proofs.Held
+import all Terminal.Proofs.Lockstep
+import all Terminal.Proofs.Reads
+import all Terminal.Proofs.Hidden
+
+/-! # The witnesses of the headline theorems' hypotheses
+
+A headline whose hypotheses are about a hole has a witness in `Challenge.lean`, marked
+`@[witness headline]`: the existence of inputs that meet them, up to the last that mentions a
+hole, so that the headline is not true only because nothing meets its hypotheses. Each is
+proved here, in the order `Challenge.lean` states them, and `Terminal.Solution` gathers them
+for `lake comparator`. -/
+
+public section
+
+namespace Terminal
+
+theorem replay_history_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (w : Vt.Vt) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w) (_ :
+      w.colCount = v.colCount) (_ : w.rowCount = v.rowCount), (Render.sbRows v).isEmpty = false :=
+  ⟨1, Nat.one_pos, (Vt.Vt.init 2 1).feed [0x41, 0x0A], (Vt.Vt.init 2 1).feed [0x41, 0x0A],
+    .feed (.init 2 1) [0x41, 0x0A], .feed (.init 2 1) [0x41, 0x0A], rfl, rfl, by
+    rw [Render.sbRows_observed]; rfl⟩
+
+theorem replay_synchronized_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
+      Replay.Emits Replay.next budget (Replay.start v) bytes :=
+  ⟨1, Nat.one_pos, Vt.Vt.init 1 1, Render.synced (Vt.Vt.init 1 1), by
+    rw [← Replay.start_faithful (Vt.Vt.init 1 1)]
+    exact Replay.emits_remaining 1 Nat.one_pos (Replay.start (Vt.Vt.init 1 1))⟩
+
+theorem history_grows_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem live_shape_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem quiesce_keeps_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel⟩
+
+theorem quiesce_forgets_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem fit_keeps_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem feed_inert_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem del_forgets_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem unimplemented_keeps_applies :
+    ∃ (v : Vt.Vt) (_ : Option UInt8) (_ : List Nat) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, none, [], 0, by decide +kernel⟩
+
+theorem selective_erase_applies : ∃ (v : Vt.Vt) (_ : List Nat) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem late_marker_keeps_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem feed_cancels_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem c1_ignored_applies :
+    ∃ (v : Vt.Vt) (_ : Char) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, 'a', .init 1 1, by decide +kernel⟩
+
+theorem high_folded_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem c1_inside_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, 0, by decide +kernel⟩
+
+theorem escape_ends_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem controls_kept_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, 0, by decide +kernel⟩
+
+theorem string_controls_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], [], 0, by decide +kernel⟩
+
+theorem osc_escape_bell_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem escape_inside_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem del_inside_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem controls_inside_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem controls_between_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], 0, .init 1 1, by decide +kernel⟩
+
+theorem feed_decodes_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], 0, .init 1 1, by decide +kernel⟩
+
+theorem char_cut_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, by decide +kernel⟩
+
+theorem vt_holds_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem next_bounded_applies :
+    ∃ (budget : Nat) (p : Replay.Plan) (q : Replay.Plan) (bytes : Render.Bytes),
+      Replay.next budget p = some (bytes, q) := by
+  have emits := Replay.emits_remaining 1 Nat.one_pos (Replay.start (Vt.Vt.init 1 1))
+  rw [Replay.start_faithful (Vt.Vt.init 1 1)] at emits
+  generalize synced : Render.synced (Vt.Vt.init 1 1) = bytes at emits
+  cases emits with
+  | done _ => exact absurd (congrArg List.length synced) (by decide +kernel)
+  | step next _ _ => exact ⟨1, _, _, _, next⟩
+
+theorem screenText_rows_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem history_rows_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem leave_canonical_all_applies :
+    ∃ (w : Vt.Vt), 2 ≤ w.rowCount := ⟨Vt.Vt.init 1 2, by decide +kernel⟩
+
+theorem vt_keeps_applies : ∃ (v : Vt.Vt) (_ : Vt.Ref.Kept), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, .shape 0, by decide +kernel⟩
+
+theorem erase_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem reset_erases_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem title_source_applies : ∃ (v : Vt.Vt) (_ : List Stream.Token), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
+
+theorem passes_listed_applies :
+    ∃ (v : Vt.Vt) (_ : v.atBoundary = true) (t : Stream.Token) (_ : t.Ok),
+      (Mediation.feed v .ground t.bytes).visible = t.bytes :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel, .text 'A', by
+    unfold Stream.Token.Ok; decide, by decide +kernel⟩
+
+theorem listed_passes_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem vt_reads_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩
+
+theorem vt_repeats_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem vt_rewrites_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩
+
+theorem vt_ignores_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩
+
+theorem lines_exact_applies :
+    ∃ (v : Vt.Vt) (bytes : List UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true) (_ : Vt.mayErase bytes = false),
+      (v.feed bytes).scrollback.length < Vt.sbCap :=
+  ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel, by decide +kernel, by decide +kernel⟩
+
+theorem lines_pushed_applies :
+    ∃ (v : Vt.Vt) (bytes : List UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true) (_ : Vt.mayErase bytes = false),
+      v.repeats = none ∨ Vt.repLed bytes = false :=
+  ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel, by decide +kernel, by decide +kernel⟩
+
+end Terminal

@@ -1,0 +1,739 @@
+module
+
+public import Terminal.CoreCode.Render
+public import Terminal.CoreCode.Replay
+public import Terminal.CoreCode.Mediation
+public import Terminal.CoreCode.Title
+public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Wrong
+public import Terminal.CoreSpec.Controls
+import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Vt
+import all Terminal.Proofs.Vt.State
+import all Terminal.Proofs.Vt.History
+import all Terminal.Proofs.Vt.Pushes
+import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Unfinished
+import all Terminal.Proofs.Render.Ends
+import all Terminal.Proofs.Render.Pen
+import all Terminal.Proofs.Render.Modes
+import all Terminal.Proofs.Render.Sticky
+import all Terminal.Proofs.Render.History
+import all Terminal.Proofs.Render.Grid
+import all Terminal.Proofs.Render.PendingWrap
+import all Terminal.Proofs.Render.Scrollback
+import all Terminal.Proofs.Render.Shows
+import all Terminal.Proofs.Replay
+import all Terminal.Proofs.Title
+import all Terminal.Proofs.Conform
+import all Terminal.Proofs.Marked
+import all Terminal.Proofs.Stream
+import all Terminal.Proofs.Sent
+import all Terminal.Proofs.Repeat
+import all Terminal.Proofs.Controls
+import all Terminal.Proofs.Decode
+import all Terminal.Proofs.Held
+import all Terminal.Proofs.Lockstep
+import all Terminal.Proofs.Reads
+import all Terminal.Proofs.Hidden
+
+/-! # Part 6 of `Challenge.lean`: the stream's tokens
+
+The proofs of its headline theorems, from the toolkit's theorems they restate, and of their
+kills. `Challenge.lean` states them, and `Terminal.Solution` gathers every part for
+`lake comparator`. -/
+
+public section
+
+namespace Terminal
+
+theorem title_source (v : Vt.Vt) (ts : List Stream.Token) (between : v.atBoundary = true)
+    (ok : ∀ t ∈ ts, t.Ok) :
+    (v.feed (ts.flatMap Stream.Token.bytes)).windowTitle =
+        ts.foldl Stream.Token.retitle v.windowTitle ∧
+      (v.feed (ts.flatMap Stream.Token.bytes)).atBoundary = true :=
+  Mediation.title_sent between ts ok
+
+theorem title_source_rejects_icon :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        v.atBoundary = true →
+          (∀ t ∈ ts, t.Ok) →
+          ((Stream.iconAsTitle Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).windowTitle =
+              ts.foldl Stream.Token.retitle v.windowTitle ∧
+            ((Stream.iconAsTitle Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).atBoundary =
+              true := by
+  -- OSC 1 names the icon; taken for the title, it sets one
+  intro h
+  have :=
+    (h (Vt.Vt.init 2 1) [.osc [0x31, 0x3B, 0x78] false] (by decide +kernel)
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
+  exact absurd this (by decide +kernel)
+
+theorem title_source_rejects_end_unseen :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        v.atBoundary = true →
+          (∀ t ∈ ts, t.Ok) →
+          ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).windowTitle =
+              ts.foldl Stream.Token.retitle v.windowTitle ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).atBoundary =
+              true := by
+  intro h
+  -- an empty APC string, whose ST the wrong emulator leaves without its backslash
+  have boundary :=
+    (h (Vt.Vt.init 2 1) [.str 0x5F []] (by decide +kernel)
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2
+  exact absurd boundary (by decide +kernel)
+
+theorem title_source_rejects_reset_clears :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        v.atBoundary = true →
+          (∀ t ∈ ts, t.Ok) →
+          ((Vt.Ref.readsAs [0x1B, 0x63] ([0x1B, 0x63] ++ [0x1B, 0x5D, 0x32, 0x3B, 0x07]) Vt.Vt.feed)
+                  v (ts.flatMap Stream.Token.bytes)).windowTitle =
+              ts.foldl Stream.Token.retitle v.windowTitle ∧
+            ((Vt.Ref.readsAs [0x1B, 0x63] ([0x1B, 0x63] ++ [0x1B, 0x5D, 0x32, 0x3B, 0x07])
+                    Vt.Vt.feed)
+                  v (ts.flatMap Stream.Token.bytes)).atBoundary =
+              true := by
+  intro h
+  -- a titled terminal, whose title RIS keeps and a RIS that also clears it loses
+  have :=
+    (h ((Vt.Vt.init 2 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07]) [.esc 0x63] (by decide +kernel)
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
+  exact absurd this (by decide +kernel)
+
+theorem asks_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
+    (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).vt =
+        v.feed (ts.flatMap Stream.Token.bytes) ∧
+      (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).asks = ts.any Stream.Token.asks ∧
+      (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).notice = Stream.notice ts :=
+  Mediation.heard_sent v ts ok
+
+theorem asks_exact_rejects_ending :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.endingRings Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).vt =
+              v.feed (ts.flatMap Stream.Token.bytes) ∧
+            ((Stream.endingRings Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).asks =
+              ts.any Stream.Token.asks ∧
+            ((Stream.endingRings Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
+              Stream.notice ts := by
+  -- the BEL that ends a title rings no bell
+  intro h
+  have :=
+    (h (Vt.Vt.init 2 1) [.osc [0x32, 0x3B, 0x78] false]
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.1
+  exact absurd this (by decide +kernel)
+
+theorem asks_exact_rejects_progress :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.progressAsks Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).vt =
+              v.feed (ts.flatMap Stream.Token.bytes) ∧
+            ((Stream.progressAsks Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).asks =
+              ts.any Stream.Token.asks ∧
+            ((Stream.progressAsks Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).notice =
+              Stream.notice ts := by
+  -- ConEmu's progress report posts no notification
+  intro h
+  have :=
+    (h (Vt.Vt.init 2 1) [.osc [0x39, 0x3B, 0x34, 0x3B, 0x31] false]
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.1
+  exact absurd this (by decide +kernel)
+
+theorem asks_exact_rejects_unfed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).vt =
+              v.feed (ts.flatMap Stream.Token.bytes) ∧
+            ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).asks =
+              ts.any Stream.Token.asks ∧
+            ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
+              Stream.notice ts := by
+  intro h
+  -- a printed character, which moves the cursor of a terminal fed it
+  have fed :=
+    (h (Vt.Vt.init 2 1) [.text 'a']
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
+  exact absurd (congrArg Vt.Vt.cursorPos fed) (by decide +kernel)
+
+theorem asks_exact_rejects_noticeless :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).vt =
+              v.feed (ts.flatMap Stream.Token.bytes) ∧
+            ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).asks =
+              ts.any Stream.Token.asks ∧
+            ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
+              Stream.notice ts := by
+  intro h
+  -- a notification, OSC 9, whose text is `x`
+  have notice :=
+    (h (Vt.Vt.init 2 1) [.osc [0x39, 0x3B, 0x78] false]
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.2
+  exact absurd notice (by decide +kernel)
+
+theorem progress_source (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
+    (p : Option Mediation.Progress) :
+    ((Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).progress).getD p =
+      ts.foldl Stream.Token.reprogress p := Mediation.progress_sent v ts ok p
+
+theorem progress_source_rejects_title :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ∀ (p : Option Mediation.Progress),
+            (((Stream.titleProgress Vt.Vt.windowTitle Mediation.feed) v .ground
+                      (ts.flatMap Stream.Token.bytes)).progress).getD
+                p =
+              ts.foldl Stream.Token.reprogress p := by
+  -- a title declares nothing; heard as work, it would
+  intro h
+  have :=
+    h (Vt.Vt.init 2 1) [.osc [0x32, 0x3B, 0x78] false]
+      (by
+        intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)
+      none
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
+    ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+        (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
+          Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+      (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
+        Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+          Vt.stick Mediation.versionNumber v ts ∧
+      (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).marks =
+        ts.filterMap Stream.Token.mark := Mediation.stream_sent v ts ok
+
+theorem stream_exact_rejects_silent :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- a printed character, which a mediator that releases nothing keeps from every client
+  have ok : ∀ t ∈ [Stream.Token.text 'A'], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_mute :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- a primary device attributes request, which a mediator that answers nothing leaves unanswered
+  have ok : ∀ t ∈ [Stream.Token.csi none [] 0x63], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).2.1
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_unmarked :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- a shell's prompt mark, OSC 133 ; A, which a mediator that drops marks never hears
+  have ok : ∀ t ∈ [Stream.Token.osc [0x31, 0x33, 0x33, 0x3B, 0x41] false], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).2.2
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_unversioned :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick "" v ts ∧
+            (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- xterm's version query, which the terminal answers with its version, not an empty one
+  have ok : ∀ t ∈ [Stream.Token.csi (some 0x3E) [] 0x71], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).2.1
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_unrepeated :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.unrepeated Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.unrepeated Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.unrepeated Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- `A` and a REP, which the terminal shows as a second `A`, and which a mediator that passes
+  -- REP on raw would leave to a client that holds no character for it
+  have ok : ∀ t ∈ [Stream.Token.text 'A', .csi none [] 0x62], t.Ok := by
+    intro t ht
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at ht
+    rcases ht with rfl | rfl <;> (unfold Stream.Token.Ok; decide)
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_sub_passed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.subPassed Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- SUB, which the mediator releases as CAN and the `␦` the terminal draws for it, where one that
+  -- passed SUB on would leave each client to draw it as it may
+  have ok : ∀ t ∈ [Stream.Token.control 0x1A], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_unfolded :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- SGR with its final byte written as 0xED, which the mediator releases folded, as the terminal
+  -- reads it, where one that released it as it came would leave a client that does not fold it
+  -- to read another sequence
+  have ok : ∀ t ∈ [Stream.Token.raised (.csi none [] 0x6D) 2], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok Stream.Token.Raisable
+    unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_capped :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- SGR 1 padded with zeros past what the scanner holds, which the mediator shows as `CSI 1 m`,
+  -- what the terminal reads, where one that dropped such a sequence would show clients nothing
+  have ok : ∀ t ∈ [Stream.Token.seq (List.replicate 130 0x30 ++ [0x31]) [] 0x6D], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_respelled :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.respelled Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+            ((Stream.respelled Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.respelled Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- xterm's setting of its key modifiers, `CSI > 4 ; 2 m`, padded with zeros past what the
+  -- scanner holds, which the mediator withholds, where one that showed such a sequence written
+  -- short, as the terminal reads it, would let it reach every client
+  have ok :
+    ∀ t ∈ [Stream.Token.seq ([0x3E] ++ List.replicate 130 0x30 ++ [0x34, 0x3B, 0x32]) [] 0x6D],
+      t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem passes_listed (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
+    (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) : t.passes = true :=
+  Mediation.passes_of_visible v between t ok shown
+
+theorem passes_listed_rejects_transparent :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.transparent Mediation.feed) v .ground t.bytes).visible = t.bytes →
+              t.passes = true := by
+  intro h
+  -- ENQ, which a client answers with its answerback and the mediator withholds, where one that
+  -- passes every byte on shows it as written
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.control 0x05)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem listed_passes (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
+    (listed : t.passes = true) : (Mediation.feed v .ground t.bytes).visible = t.bytes :=
+  Mediation.visible_of_passes v between t ok listed
+
+theorem listed_passes_rejects_silent :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.passes = true →
+              ((Stream.silent Mediation.feed) v .ground t.bytes).visible = t.bytes := by
+  intro h
+  -- a printed character, which passes and which a mediator that releases nothing keeps
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.text 'A')
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem listed_passes_rejects_clipboard :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.passes = true →
+              ((Stream.withholds [0x1B, 0x5D, 0x35, 0x32] Mediation.feed) v .ground
+                    t.bytes).visible =
+                t.bytes := by
+  intro h
+  -- a clipboard set, OSC 52 ; c ; YQ==, which passes and which a mediator that withholds OSC 52
+  -- keeps from its clients
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel)
+      (.osc [0x35, 0x32, 0x3B, 0x63, 0x3B, 0x59, 0x51, 0x3D, 0x3D] false)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem vt_reads (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (t : Stream.Token) (ss : List Vt.Ref.Seq) (ok : t.Ok)
+    (reads : t.reads = some ss) :
+    (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Vt.Ref.Seq.bytes) :=
+  Vt.Reads.reads_feed hv between t ss ok reads
+
+theorem vt_reads_rejects_erase_all :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x5B, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (ss : List Vt.Ref.Seq),
+            t.Ok →
+              t.reads = some ss →
+              (∀ s ∈ ss, s.Ok) ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
+                    (ss.flatMap Vt.Ref.Seq.bytes) := by
+  intro h
+  -- ED with no parameter, which erases below the cursor, read as ED 2: from a terminal that holds
+  -- `A` before its cursor
+  have ok : (Stream.Token.csi none [] 0x4A).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.csi none [] 0x4A) [.ed 0] ok rfl).2
+  exact absurd this (by decide +kernel)
+
+theorem vt_reads_rejects_second_count :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41] [0x1B, 0x5B, 0x32, 0x41]
+              Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (ss : List Vt.Ref.Seq),
+            t.Ok →
+              t.reads = some ss →
+              (∀ s ∈ ss, s.Ok) ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41] [0x1B, 0x5B, 0x32, 0x41]
+                      Vt.Vt.feed)
+                    v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41] [0x1B, 0x5B, 0x32, 0x41]
+                      Vt.Vt.feed)
+                    v (ss.flatMap Vt.Ref.Seq.bytes) := by
+  intro h
+  -- CUU counted by its second parameter instead of its first: from the bottom row of three, up two
+  -- rows instead of one, where a `B` then lands on the top row
+  have ok : (Stream.Token.seq [0x31, 0x3B, 0x32] [] 0x41).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => (w.feed [0x42]).getRow 0)
+      (h _ (.feed (.init 2 3) [0x0A, 0x0A]) (by decide +kernel) (.seq [0x31, 0x3B, 0x32] [] 0x41)
+          [.cuu 1] ok rfl).2
+  exact absurd this (by decide +kernel)
+
+theorem vt_repeats (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
+    (repeated : t.verdict = .repeated) :
+    (Vt.Ref.Seq.rep t.repCount).Ok ∧ v.feed t.bytes = v.feed (Vt.Ref.Seq.rep t.repCount).bytes :=
+  Vt.Reads.repeats_feed between t ok repeated
+
+theorem vt_repeats_rejects_zero_none :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .repeated →
+              (Vt.Ref.Seq.rep t.repCount).Ok ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x30, 0x62] [] Vt.Vt.feed) v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x30, 0x62] [] Vt.Vt.feed) v
+                    (Vt.Ref.Seq.rep t.repCount).bytes := by
+  intro h
+  -- REP with a zero count, which repeats once, read as nothing: from a terminal that holds `A`
+  have ok : (Stream.Token.csi none [0] 0x62).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h ((Vt.Vt.init 2 1).feed [0x41]) (by decide +kernel) (.csi none [0] 0x62) ok
+          ((Mediation.csi_verdict_rep ok).2 ⟨rfl, rfl⟩)).2
+  exact absurd this (by decide +kernel)
+
+theorem vt_repeats_rejects_last_count :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .repeated →
+              (Vt.Ref.Seq.rep t.repCount).Ok ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x62] [0x1B, 0x5B, 0x32, 0x62]
+                      Vt.Vt.feed)
+                    v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x62] [0x1B, 0x5B, 0x32, 0x62]
+                      Vt.Vt.feed)
+                    v (Vt.Ref.Seq.rep t.repCount).bytes := by
+  intro h
+  -- REP counted by its last parameter instead of its first: twice instead of once
+  have ok : (Stream.Token.csi none [1, 2] 0x62).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h ((Vt.Vt.init 3 1).feed [0x41]) (by decide +kernel) (.csi none [1, 2] 0x62) ok
+          ((Mediation.csi_verdict_rep ok).2 ⟨rfl, rfl⟩)).2
+  exact absurd this (by decide +kernel)
+
+theorem vt_rewrites (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (t : Stream.Token) (bytes : List UInt8) (ok : t.Ok)
+    (rewrites : t.verdict = .rewrites bytes) :
+    (v.feed bytes).feed [0x7F] = (v.feed t.bytes).feed [0x7F] :=
+  Vt.Hidden.rewrites_feed hv between t bytes ok rewrites
+
+theorem vt_rewrites_rejects_uk_graphics :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed) v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed) v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- `ESC ( A`, the United Kingdom set, which linger rewrites as `ESC ( B`, ASCII, read as
+  -- `ESC ( 0`, DEC's line drawing: a `q` then prints as a line instead of as itself
+  have ok : (Stream.Token.escSeq [0x28] 0x41).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => (w.feed [0x71]).getRow 0)
+      (h _ (.init 2 1) (by decide +kernel) (.escSeq [0x28] 0x41) [0x1B, 0x28, 0x42] ok rfl)
+  exact absurd this (by decide +kernel)
+
+theorem vt_rewrites_rejects_sub_ignored :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) ((Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) v t.bytes) [0x7F] := by
+  intro h
+  -- SUB, which linger rewrites as CAN then `␦`, read as nothing: the terminal then shows no `␦`
+  have ok : (Stream.Token.control 0x1A).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.init 2 1) (by decide +kernel) (.control 0x1A) ([0x18] ++ String.utf8EncodeChar '␦') ok
+        rfl)
+  exact absurd this (by decide +kernel)
+
+theorem vt_rewrites_rejects_padding_dropped :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) [] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                    Vt.Vt.feed)
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                      Vt.Vt.feed)
+                    v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                    Vt.Vt.feed)
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                      Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- CUF 1 written with 126 leading zeros, longer than linger passes as written, which it rewrites
+  -- as `CSI 1 C`, read as nothing: an `A` then lands in the first column instead of the second.
+  -- The rewriting spells its count with `Vt.Ref.dec`, which recurses on a measure, so the kernel
+  -- computes the verdict.
+  have ok : (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).Ok := by
+    unfold Stream.Token.Ok; decide +kernel
+  have hv :
+    (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict =
+      .rewrites [0x1B, 0x5B, 0x31, 0x43] := by
+    have key :
+      (match (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict with
+        | .rewrites b => b == [0x1B, 0x5B, 0x31, 0x43]
+        | _ => false) =
+        true := by
+      decide +kernel
+    revert key
+    generalize (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict = x
+    cases x <;> simp
+  have :=
+    congrArg (fun w : Vt.Vt => (w.feed [0x41]).getRow 0)
+      (h _ (.init 2 1) (by decide +kernel) (.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43)
+        [0x1B, 0x5B, 0x31, 0x43] ok hv)
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
+    (hidden : t.verdict = .withheld ∨ t.verdict = .owned) :
+    (v.feed t.bytes).feed [0x7F] = v.feed [0x7F] := Vt.Hidden.ignores_feed hv between t ok hidden
+
+theorem vt_ignores_rejects_erase_past :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨ t.verdict = .owned →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
+                  [0x7F] := by
+  intro h
+  -- ED 4, past ED's last kind, which the terminal ignores, read as ED 2: from a terminal that
+  -- holds `A`, which ED 2 erases
+  have ok : (Stream.Token.seq [0x34] [] 0x4A).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.seq [0x34] [] 0x4A) ok (.inl rfl))
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores_rejects_seventeen_parameters :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+              [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨ t.verdict = .owned →
+              (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+                    [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+                      [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+                    [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+                  v [0x7F] := by
+  intro h
+  -- DECSTR with seventeen parameters, one more than the terminal keeps, so that it ignores the
+  -- sequence, read as DECSTR: from a terminal whose pen is bold, which DECSTR resets
+  have ok : (Stream.Token.seq (List.replicate 16 0x3B) [0x21] 0x70).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getPen)
+      (h _ (.feed (.init 2 1) [0x1B, 0x5B, 0x31, 0x6D]) (by decide +kernel)
+        (.seq (List.replicate 16 0x3B) [0x21] 0x70) ok (.inl rfl))
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores_rejects_decid_reset :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨ t.verdict = .owned →
+              (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v t.bytes) [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v [0x7F] := by
+  intro h
+  -- DECID, which linger answers, read as RIS: from a terminal that holds `A`, which RIS erases
+  have ok : (Stream.Token.esc 0x5A).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.esc 0x5A) ok (.inr rfl))
+  exact absurd this (by decide +kernel)
+
+end Terminal

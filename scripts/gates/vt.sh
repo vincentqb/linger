@@ -20,9 +20,9 @@
 # common change, which is how a gate stops being read.
 #
 # The permitted region is an EXACT file list plus the proof and fixture directories,
-# `Theorems/` and each component's `Proofs/` and `Tests/`, and that split is by
-# edit frequency: commits add a `.lean` under those more often than
-# one beside `Vt`, and few of those join the closure. So a per-file list over
+# linger's `Theorems/` and the terminal package's, and each component's `Proofs/` and
+# `Tests/`, and that split is by edit frequency: commits add a `.lean` under those more often
+# than one beside `Vt`, and few of those join the closure. So a per-file list over
 # `Theorems/**` would be edited reflexively, while the core list changes rarely, which
 # is what makes it a checkpoint. The proof and fixture directories are friends BY
 # DECLARATION (see `packages/terminal/Terminal/CoreCode/Vt.lean`, "## Every door"), and a component's `Tests/` deliberately forges invalid
@@ -50,7 +50,7 @@
 VT_ALL_RE='^[[:space:]]*(meta[[:space:]]+)*import[[:space:]]+all[[:space:]]+'
 VT_FRIEND_EXACT='packages/terminal/Terminal/CoreCode/Vt.lean packages/terminal/Terminal/CoreCode/Render.lean packages/terminal/Terminal/CoreCode/Mediation.lean Linger/Session/CoreCode/Checkpoint.lean packages/terminal/Terminal/CoreCode/Replay.lean'
 VT_FRIEND_DIRS='Theorems/'
-VT_FRIEND_RE='^(Linger/[^/]+|packages/terminal/Terminal)/(Proofs|Tests)/|^packages/terminal/Terminal/Solution[.]lean$'
+VT_FRIEND_RE='^(Linger/[^/]+|packages/terminal/Terminal)/(Proofs|Tests)/|^packages/terminal/Terminal/Theorems/'
 code_grep "$VT_ALL_RE" '*.lean' \
 | awk -F: -v seed='packages/terminal/Terminal/CoreCode/Vt.lean' -v exact="$VT_FRIEND_EXACT" -v dirs="$VT_FRIEND_DIRS" \
     -v friend_re="$VT_FRIEND_RE" \

@@ -1,10 +1,12 @@
 # The proofs, read from the tree: linger's `Theorems/` and each component's `Proofs/`, and each
-# package's `Proofs` and `Solution`. Deliberate word splitting below: no tracked path in this tree
-# has a space. Pure code's own rules, no IO, initializer or tracing, and its imports, are the
-# roles' gates below; that what a hole computes through is pure and that every target is proved
-# with only the standard axioms are the challenge library's lint and comparator.
+# package's `Proofs`, `Solution` and the parts of its solution, `Theorems/`. Deliberate word
+# splitting below: no tracked path in this tree has a space. Pure code's own rules, no IO,
+# initializer or tracing, and its imports, are the roles' gates below; that what a hole computes
+# through is pure and that every target is proved with only the standard axioms are the challenge
+# library's lint and comparator.
 proof_paths="$(git ls-files -- 'Theorems/*.lean' 'Linger/*/Proofs/*.lean' \
-  'packages/*/*/Proofs.lean' 'packages/*/*/Proofs/*.lean' 'packages/*/*/Solution.lean')"
+  'packages/*/*/Proofs.lean' 'packages/*/*/Proofs/*.lean' 'packages/*/*/Solution.lean' \
+  'packages/*/*/Theorems/*.lean')"
 [ -n "$proof_paths" ] || fail "no proof modules found"
 
 # Each part of `Theorems/` is a run of consecutive headlines of Challenge.lean (D8). Read in
@@ -12,18 +14,20 @@ proof_paths="$(git ls-files -- 'Theorems/*.lean' 'Linger/*/Proofs/*.lean' \
 # that declares `theorem <name>` in the headline's namespace, and each module's headlines are
 # consecutive; each kill is proved beside its headline, in its part's module, and each witness in
 # `Theorems/Witnesses.lean`; and each module of `Theorems/` but `Coverage.lean`, `Solution.lean` and
-# `Witnesses.lean` is a part, which proves a headline. The comparator checks what is proved; this
-# checks only where. Comments are skipped, and a comment opened in a string with them, which can
-# only make a proof unseen.
-theorems="$(git ls-files -- 'Theorems/*.lean' | tr '\n' ' ')"
-# shellcheck disable=SC2086  # one tracked path per word
-parts="$(LC_ALL=C awk -v theorems="$theorems" '
+# `Witnesses.lean` is a part, which proves a headline. A package whose solution has parts, under
+# `<Package>/Theorems/`, holds them to the same rules against its own Challenge.lean. The
+# comparator checks what is proved; this checks only where. Comments are skipped, and a comment
+# opened in a string with them, which can only make a proof unseen.
+theorem_parts() {                        # theorem_parts <challenge> <its parts' directory/>
+  tp_files="$(git ls-files -- "$2*.lean" | tr '\n' ' ')"
+  # shellcheck disable=SC2086  # one tracked path per word
+  LC_ALL=C awk -v theorems="$tp_files" -v challenge="$1" -v dir="$2" '
   function scope(   k, s) { s = ""
     for (k = 1; k <= sn; k++) if (st[k] != "-") s = (s == "" ? st[k] : s "." st[k])
     return s }
   function full(n) { return scope() == "" ? n : scope() "." n }
   function where(n,   m) { m = at[n]; sub(/^ /, "", m); return m }
-  FNR == 1 { chal = FILENAME == "Challenge.lean"; sn = 0; attr = ""; dp = 0 }
+  FNR == 1 { chal = FILENAME == challenge; sn = 0; attr = ""; dp = 0 }
   { d = $0; gsub(/[/]--/, "/-", d); sub(/--.*/, "", d); was = dp
     dp += gsub(/[/]-/, "&", d) - gsub(/-[/]/, "&", d); if (dp < 0) dp = 0
     if (was || d ~ /^[/]-/) next }
@@ -45,25 +49,33 @@ parts="$(LC_ALL=C awk -v theorems="$theorems" '
     for (i = 1; i <= nh; i++) { h = heads[i]
       nm = split(at[h], ms, " "); for (j = 1; j <= nm; j++) proves[ms[j]]
       if (count[h] != 1) {
-        print h " is proved in " (count[h] ? "more than one module:" at[h] : "no module of Theorems/"); continue }
+        print h " is proved in " (count[h] ? "more than one module:" at[h] : "no module of " dir); continue }
       m = where(h); part[h] = m
       if (m != last && (m in ended))
         print h ", in " m ", follows " lasth ", in " last ", though an earlier headline is in " m
       if (m != last) ended[last]; last = m; lasth = h }
     for (i = 1; i <= nl; i++) {
       k = links[i]; h = of[k]; t = "the " (kind[k] == "kills" ? "kill " : "witness ") k " of " h
-      want = (kind[k] == "kills") ? part[h] : "Theorems/Witnesses.lean"
-      if (!count[k]) print t " is proved in no module of Theorems/"
+      want = (kind[k] == "kills") ? part[h] : dir "Witnesses.lean"
+      if (!count[k]) print t " is proved in no module of " dir
       else if (count[k] > 1) print t " is proved in more than one module:" at[k]
       else if (want != "" && where(k) != want)
         print t " is proved in " where(k) ", not " (kind[k] == "kills" ? "beside it in " : "in ") want }
     nf = split(theorems, f, " ")
     for (i = 1; i <= nf; i++)
-      if (f[i] !~ /^Theorems[/](Coverage|Solution|Witnesses)[.]lean$/ && !(f[i] in proves))
+      if (substr(f[i], length(dir) + 1) !~ /^(Coverage|Solution|Witnesses)[.]lean$/ && !(f[i] in proves))
         print f[i] " proves no headline, though it is not Coverage.lean, Solution.lean or Witnesses.lean" }' \
-  Challenge.lean $theorems /dev/null)"
+    "$1" $tp_files /dev/null
+}
+parts="$(theorem_parts Challenge.lean Theorems/)"
 [ -z "$parts" ] \
   || fail "Theorems/ is not one module for each part of Challenge.lean: $(printf '%s\n' "$parts" | tr '\n' ';')"
+for tp_dir in $(git ls-files -- 'packages/*/*/Theorems/*.lean' | sed 's#[^/]*$##' | sort -u); do
+  tp_challenge="${tp_dir%/*/Theorems/}/Challenge.lean"
+  parts="$(theorem_parts "$tp_challenge" "$tp_dir")"
+  [ -z "$parts" ] \
+    || fail "$tp_dir is not one module for each part of $tp_challenge: $(printf '%s\n' "$parts" | tr '\n' ';')"
+done
 
 # Termination is proved everywhere, never asserted with the keyword: the library allows
 # `partial` in WorldCode and tooling, and this tree nowhere.

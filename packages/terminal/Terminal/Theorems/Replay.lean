@@ -1,0 +1,593 @@
+module
+
+public import Terminal.CoreCode.Render
+public import Terminal.CoreCode.Replay
+public import Terminal.CoreCode.Mediation
+public import Terminal.CoreCode.Title
+public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Wrong
+public import Terminal.CoreSpec.Controls
+import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Vt
+import all Terminal.Proofs.Vt.State
+import all Terminal.Proofs.Vt.History
+import all Terminal.Proofs.Vt.Pushes
+import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Unfinished
+import all Terminal.Proofs.Render.Ends
+import all Terminal.Proofs.Render.Pen
+import all Terminal.Proofs.Render.Modes
+import all Terminal.Proofs.Render.Sticky
+import all Terminal.Proofs.Render.History
+import all Terminal.Proofs.Render.Grid
+import all Terminal.Proofs.Render.PendingWrap
+import all Terminal.Proofs.Render.Scrollback
+import all Terminal.Proofs.Render.Shows
+import all Terminal.Proofs.Replay
+import all Terminal.Proofs.Title
+import all Terminal.Proofs.Conform
+import all Terminal.Proofs.Marked
+import all Terminal.Proofs.Stream
+import all Terminal.Proofs.Sent
+import all Terminal.Proofs.Repeat
+import all Terminal.Proofs.Controls
+import all Terminal.Proofs.Decode
+import all Terminal.Proofs.Held
+import all Terminal.Proofs.Lockstep
+import all Terminal.Proofs.Reads
+import all Terminal.Proofs.Hidden
+
+/-! # Part 1 of `Challenge.lean`: replay and the live terminal
+
+The proofs of its headline theorems, from the toolkit's theorems they restate, and of their
+kills. `Challenge.lean` states them, and `Terminal.Solution` gathers every part for
+`lake comparator`. -/
+
+public section
+
+namespace Terminal
+
+theorem replay_restores (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt) :
+    ∃ bytes,
+      Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+        Vt.Restores (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+          Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+          Vt.Vt.getModes Vt.stick Vt.Vt.atBoundary v w (w.feed bytes) :=
+  Render.restores budget positive v w
+
+theorem replay_restores_rejects_resaved :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            ∃ bytes,
+              Replay.Emits Replay.next budget
+                  ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x37])) v) bytes ∧
+                Vt.Restores
+                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+                  Vt.Vt.getModes Vt.stick Vt.Vt.atBoundary v w (w.feed bytes) := by
+  intro h
+  -- DECSC at the start of a row, then `A`: a repaint that saves the cursor with DECSC itself, as
+  -- the repaint of the terminal after another DECSC does, shows the same row and cursor, and DECRC
+  -- then puts `B` over the `A` on the terminal but beside it on the receiver
+  obtain ⟨bytes, emits, -, -, -, -, -, live⟩ :=
+    h 1 Nat.one_pos ((Vt.Vt.init 2 1).feed [0x1B, 0x37, 0x41]) (Vt.Vt.init 2 1)
+  have streamed :
+    Replay.Emits Replay.next 1
+      (Replay.start (((Vt.Vt.init 2 1).feed [0x1B, 0x37, 0x41]).feed [0x1B, 0x37]))
+      (Render.synced (((Vt.Vt.init 2 1).feed [0x1B, 0x37, 0x41]).feed [0x1B, 0x37])) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 1 Nat.one_pos _
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  have row :=
+    ((live (.feed (.init 2 1) _) (.init 2 1) (by decide +kernel) (by decide +kernel)).2
+          (by decide +kernel) [0x1B, 0x38, 0x42]).1.2.2.1
+      0 (by decide +kernel)
+  exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).base) row) (by decide +kernel)
+
+theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (hw : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w)
+    (hcols : w.colCount = v.colCount) (hrows : w.rowCount = v.rowCount)
+    (retained : (Render.sbRows v).isEmpty = false) :
+    ∃ bytes,
+      Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+        (w.feed bytes).scrollback = (Render.sbRows v).toList := by
+  obtain ⟨hc, hr, hlive⟩ := Render.syncBegin_keeps w
+  refine ⟨Render.synced v, ?_, ?_⟩
+  · rw [← Replay.start_faithful v]
+    exact Replay.emits_remaining budget positive (Replay.start v)
+  · rw [Render.feed_synced]
+    exact
+      Render.restore_sb_reachable v (w.feed Render.syncBegin) (hlive hw) hv (hc.trans hcols)
+        (hr.trans hrows) retained
+
+theorem replay_history_rejects_silence :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (fun _ _ => none) budget (Replay.start v) bytes ∧
+                  (w.feed bytes).scrollback = (Render.sbRows v).toList := by
+  intro h
+  obtain ⟨bytes, emits, history⟩ :=
+    h 1 Nat.one_pos ((Vt.Vt.init 2 1).feed [0x41, 0x0A]) (Vt.Vt.init 2 1)
+      (.feed (.init 2 1) [0x41, 0x0A]) (.init 2 1) (by decide +kernel) (by decide +kernel)
+      (by
+        rw [Render.sbRows_observed]; rfl)
+  cases emits with
+  | step next => cases next
+  | done =>
+    rw [Render.sbRows_observed] at history
+    exact absurd (congrArg List.length history) (by decide +kernel)
+
+theorem replay_synchronized (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
+    (bytes : Render.Bytes) (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    ∃ body,
+      bytes = Render.syncBegin ++ body ++ Render.syncEnd ∧
+        ¬Render.syncBegin <:+: body ∧ ¬Render.syncEnd <:+: body := by
+  have streamed : Replay.Emits Replay.next budget (Replay.start v) (Render.synced v) := by
+    rw [← Replay.start_faithful v]
+    exact Replay.emits_remaining budget positive (Replay.start v)
+  rw [Replay.Emits.unique emits streamed]
+  exact ⟨Render.restore v, rfl, (Render.restore_noBracket v).1, (Render.restore_noBracket v).2.1⟩
+
+theorem replay_synchronized_rejects_bare :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits Replay.next budget (Replay.unbracketed Replay.start Replay.next v)
+                  bytes →
+                ∃ body,
+                  bytes = Render.syncBegin ++ body ++ Render.syncEnd ∧
+                    ¬Render.syncBegin <:+: body ∧ ¬Render.syncEnd <:+: body := by
+  intro h
+  -- past its first step, the opening bracket, a repaint starts with the ST that grounds its
+  -- receiver, `ESC \`, where a synchronized update has `ESC [`
+  obtain ⟨body, eq, -, -⟩ :=
+    h 1 Nat.one_pos (Vt.Vt.init 1 1) _
+      (Replay.emits_remaining 1 Nat.one_pos
+        (Replay.unbracketed Replay.start Replay.next (Vt.Vt.init 1 1)))
+  have lead := congrArg (List.take 2) eq
+  have bare :
+    (Replay.remaining (Replay.unbracketed Replay.start Replay.next (Vt.Vt.init 1 1))).take 2 =
+      [0x1B, 0x5C] := by
+    decide +kernel
+  rw [bare] at lead
+  simp [Render.syncBegin] at lead
+
+theorem history_grows (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    (∀ bytes : List UInt8,
+        v.atBoundary = true →
+          Vt.mayErase bytes = false →
+          ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+      ∀ cols rows : Nat,
+        ∃ added,
+          (v.resize cols rows).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
+            ((Vt.stick v).alt = false →
+              added = (List.range (v.rowCount - (v.resize cols rows).rowCount)).map v.getRow) := by
+  have good := Vt.good_of_liveReachable hv
+  exact
+    ⟨fun bytes hb he => Vt.history_feed good hb bytes he, fun cols rows =>
+      Vt.history_resize good (Vt.renderable_of_liveReachable hv) cols rows⟩
+
+theorem history_grows_rejects_lost :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (fun (_ : Vt.Vt) (_ : List UInt8) => Vt.Vt.init 1 1) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added,
+                  ((fun (_ : Vt.Vt) (_ : List UInt8) => Vt.Vt.init 1 1) v bytes).scrollback =
+                    Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            ∀ cols rows : Nat,
+              ∃ added,
+                (v.resize cols rows).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
+                  ((Vt.stick v).alt = false →
+                    added =
+                      (List.range (v.rowCount - (v.resize cols rows).rowCount)).map v.getRow) := by
+  intro h
+  -- A shrink from two rows to one leaves one row of history, which the lost output drops.
+  obtain ⟨added, history⟩ :=
+    (h ((Vt.Vt.init 1 2).resize 1 1) (.resize (.init 1 2) 1 1)).1 [] (by decide +kernel) rfl
+  have lengths := congrArg List.length history
+  have none : (Vt.Vt.init 1 1).scrollback.length = 0 := by decide +kernel
+  have one : ((Vt.Vt.init 1 2).resize 1 1).scrollback.length = 1 := by decide +kernel
+  have cap : Vt.sbCap = 10000 := rfl
+  simp only [Vt.newest, List.length_drop, List.length_append, none, one, cap] at lengths
+  omega
+
+theorem history_grows_rejects_resize_erases :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize) Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            ∀ cols rows : Nat,
+              ∃ added,
+                (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).scrollback =
+                    Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
+                  ((Vt.stick v).alt = false →
+                    added =
+                      (List.range
+                            (v.rowCount -
+                              (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).rowCount)).map
+                        v.getRow) := by
+  intro h
+  -- a line feed on a terminal of one row keeps its row as history, which the erasing resize drops
+  obtain ⟨added, history, -⟩ := (h ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])).2 1 1
+  have lengths := congrArg List.length history
+  have none :
+    (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize ((Vt.Vt.init 1 1).feed [0x0A]) 1 1).scrollback.length =
+      0 := by
+    decide +kernel
+  have one : ((Vt.Vt.init 1 1).feed [0x0A]).scrollback.length = 1 := by decide +kernel
+  have cap : Vt.sbCap = 10000 := rfl
+  simp only [Vt.newest, List.length_drop, List.length_append, none, one, cap] at lengths
+  omega
+
+theorem live_shape (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    1 ≤ v.colCount ∧
+      v.colCount ≤ 1000 ∧
+      1 ≤ v.rowCount ∧
+      v.rowCount ≤ 1000 ∧
+      (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+      v.cursorPos.1 < v.colCount ∧
+      v.cursorPos.2 < v.rowCount ∧
+      v.scrollback.length ≤ Vt.sbCap ∧
+      (∀ cols rows : Nat,
+        (v.resize cols rows).colCount = Vt.clampDim cols ∧
+          (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+      ∀ cols rows : Nat,
+        (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+          (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+          (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧ (Vt.Vt.init cols rows).scrollback = [] := by
+  have good := Vt.good_of_liveReachable hv
+  have shaped := Vt.renderable_of_liveReachable hv
+  refine
+    ⟨good.colsPos, good.colsLe, good.rowsPos, good.rowsLe, fun y hy => ?_, good.curX, good.curY, ?_,
+      fun _ _ => ⟨rfl, rfl⟩, fun _ _ => ⟨rfl, rfl, rfl, rfl⟩⟩
+  · have row := (shaped.main.2 y).size
+    have inside : y < v.grid.size := by
+      rw [shaped.main.1]; exact hy
+    simp only [Vt.Vt.getRow, Vt.Vt.colCount, Array.getD, inside, dite_true] at row ⊢
+    exact row
+  · simp only [Vt.Vt.scrollback, Vt.Ring.toList, List.length_append, List.length_drop,
+      List.length_take, Array.length_toList]
+    have := good.sbLe
+    simp only [Vt.Ring.size] at this
+    omega
+
+theorem live_shape_rejects_empty :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount,
+              ((fun (_ : Vt.Vt) (_ : Nat) => (#[] : Vt.Row)) v y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  intro h
+  have empty := (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.1 0 (by decide +kernel)
+  exact absurd empty (by decide +kernel)
+
+theorem live_shape_rejects_extra_column :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ Vt.onePast Vt.Vt.colCount v ∧
+            Vt.onePast Vt.Vt.colCount v ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = Vt.onePast Vt.Vt.colCount v) ∧
+            v.cursorPos.1 < Vt.onePast Vt.Vt.colCount v ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              Vt.onePast Vt.Vt.colCount (v.resize cols rows) = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              Vt.onePast Vt.Vt.colCount (Vt.Vt.init cols rows) = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  intro h
+  -- a fresh terminal of 1000 columns, the most a terminal has, which one more passes
+  exact absurd (h (Vt.Vt.init 1000 1) (.init 1000 1)).2.1 (by decide +kernel)
+
+theorem live_shape_rejects_extra_row :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ Vt.onePast Vt.Vt.rowCount v ∧
+            Vt.onePast Vt.Vt.rowCount v ≤ 1000 ∧
+            (∀ y < Vt.onePast Vt.Vt.rowCount v, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < Vt.onePast Vt.Vt.rowCount v ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                Vt.onePast Vt.Vt.rowCount (v.resize cols rows) = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                Vt.onePast Vt.Vt.rowCount (Vt.Vt.init cols rows) = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  intro h
+  -- a fresh terminal of 1000 rows, the most a terminal has, which one more passes
+  exact absurd (h (Vt.Vt.init 1 1000) (.init 1 1000)).2.2.2.1 (by decide +kernel)
+
+theorem live_shape_rejects_column_from_one :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            (Vt.fromOne .column Vt.Vt.cursorPos v).1 < v.colCount ∧
+            (Vt.fromOne .column Vt.Vt.cursorPos v).2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                Vt.fromOne .column Vt.Vt.cursorPos (Vt.Vt.init cols rows) = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  intro h
+  -- a fresh terminal of one cell, whose cursor's column counted from 1 is past its one column
+  exact absurd (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.1 (by decide +kernel)
+
+theorem live_shape_rejects_row_from_one :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            (Vt.fromOne .row Vt.Vt.cursorPos v).1 < v.colCount ∧
+            (Vt.fromOne .row Vt.Vt.cursorPos v).2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                Vt.fromOne .row Vt.Vt.cursorPos (Vt.Vt.init cols rows) = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  intro h
+  -- a fresh terminal of one cell, whose cursor's row counted from 1 is past its one row
+  exact absurd (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.1 (by decide +kernel)
+
+theorem live_shape_rejects_historyless :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.historyless ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  intro h
+  -- a shrink from two rows to one leaves one row of history, which no history holds
+  exact
+    absurd (h ((Vt.Vt.init 1 2).resize 1 1) (.resize (.init 1 2) 1 1)).2.2.2.2.2.2.2.1
+      (by decide +kernel)
+
+theorem live_shape_rejects_unresized :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed (fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              ((fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) v cols rows).colCount = Vt.clampDim cols ∧
+                ((fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) v cols rows).rowCount =
+                  Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  intro h
+  -- a fresh terminal of 80 columns, which a resize to 200 that keeps it leaves at 80
+  exact absurd ((h (Vt.Vt.init 80 24) (.init 80 24)).2.2.2.2.2.2.2.2.1 200 50).1 (by decide +kernel)
+
+theorem live_shape_rejects_one_cell :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live (fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).colCount = Vt.clampDim cols ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).rowCount =
+                  Vt.clampDim rows ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).cursorPos = (0, 0) ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).scrollback = [] := by
+  intro h
+  -- a fresh terminal asked for 80 columns, which one of a single cell does not have
+  exact absurd ((h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.2.2.2 80 24).1 (by decide +kernel)
+
+theorem quiesce_forgets (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    (Vt.Vt.quiesce v).atBoundary = true ∧
+      Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+        (Vt.Vt.quiesce v) ∧
+      (Vt.Vt.quiesce v).getPen = v.getPen ∧
+      (Vt.Vt.quiesce v).getModes = v.getModes ∧
+      (Vt.Vt.quiesce v).scrollback = v.scrollback ∧
+      (Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧
+      (Vt.Vt.quiesce v).repeats = v.repeats ∧ Vt.Vt.Decodable (Vt.Vt.quiesce v) := by
+  obtain ⟨ground, cols, rows, row, cursor, modes, pen, history, sticky, title⟩ :=
+    Vt.quiesce_observed v
+  exact
+    ⟨ground, ⟨cols, rows, fun y _ => row y, cursor, sticky⟩, pen, modes, history, title, rfl,
+      Vt.quiesce_decodable hv⟩
+
+theorem quiesce_forgets_rejects_keeps :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (fun (w : Vt.Vt) => w) Vt.Vt.Decodable v →
+          ((fun (w : Vt.Vt) => w) v).atBoundary = true ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              ((fun (w : Vt.Vt) => w) v) ∧
+            ((fun (w : Vt.Vt) => w) v).getPen = v.getPen ∧
+            ((fun (w : Vt.Vt) => w) v).getModes = v.getModes ∧
+            ((fun (w : Vt.Vt) => w) v).scrollback = v.scrollback ∧
+            ((fun (w : Vt.Vt) => w) v).windowTitle = v.windowTitle ∧
+            ((fun (w : Vt.Vt) => w) v).repeats = v.repeats ∧
+            Vt.Vt.Decodable ((fun (w : Vt.Vt) => w) v) := by
+  intro h
+  -- an ESC fed to a fresh terminal, which a quiesce that keeps it leaves inside a sequence
+  exact absurd (h ((Vt.Vt.init 1 1).feed [0x1B]) (.feed (.init 1 1) [0x1B])).1 (by decide +kernel)
+
+theorem quiesce_forgets_rejects_undecodable :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce (fun (_ : Vt.Vt) => False) v →
+          (Vt.Vt.quiesce v).atBoundary = true ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              (Vt.Vt.quiesce v) ∧
+            (Vt.Vt.quiesce v).getPen = v.getPen ∧
+            (Vt.Vt.quiesce v).getModes = v.getModes ∧
+            (Vt.Vt.quiesce v).scrollback = v.scrollback ∧
+            (Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧
+            (Vt.Vt.quiesce v).repeats = v.repeats ∧
+            (fun (_ : Vt.Vt) => False) (Vt.Vt.quiesce v) := by
+  intro h
+  -- a fresh terminal, whose checkpoint a door that admits nothing refuses
+  exact (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.2
+
+theorem quiesce_forgets_rejects_repeatless :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce)
+            Vt.Vt.Decodable v →
+          (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).atBoundary = true ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v) ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).getPen = v.getPen ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).getModes = v.getModes ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).scrollback = v.scrollback ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧
+            (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).repeats = v.repeats ∧
+            Vt.Vt.Decodable (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v) := by
+  intro h
+  -- a printed `A`, the character REP repeats, which a quiesce followed by DEL forgets
+  exact
+    absurd (h ((Vt.Vt.init 2 1).feed [0x41]) (.feed (.init 2 1) [0x41])).2.2.2.2.2.2.1
+      (by decide +kernel)
+
+theorem quiesce_keeps (v : Vt.Vt) (pre : List UInt8)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (unfinished : Vt.Unfinished pre) :
+    Vt.Vt.quiesce (v.feed pre) = v := Vt.quiesce_unfinished hv between unfinished
+
+theorem quiesce_keeps_rejects_keeps :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (fun (w : Vt.Vt) => w) Vt.Vt.Decodable v →
+          v.atBoundary = true → Vt.Unfinished pre → (fun (w : Vt.Vt) => w) (v.feed pre) = v := by
+  intro h
+  -- an ESC fed to a fresh terminal, which a quiesce that keeps it leaves inside a sequence
+  exact
+    absurd
+      (congrArg Vt.Vt.atBoundary
+        (h (Vt.Vt.init 1 1) [0x1B] (.init 1 1) (by decide +kernel) (.inl ⟨[], rfl, by simp⟩)))
+      (by decide +kernel)
+
+theorem quiesce_keeps_rejects_tabless :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (Vt.Ref.tabless Vt.Vt.feed Vt.Vt.quiesce)
+            Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.Unfinished pre → Vt.Ref.tabless Vt.Vt.feed Vt.Vt.quiesce (v.feed pre) = v := by
+  intro h
+  -- a TAB on a fresh screen ten columns wide stops at column 8, and with the stops cleared it
+  -- runs to the margin
+  exact
+    absurd
+      (congrArg (fun (w : Vt.Vt) => (w.feed [0x09]).cursorPos)
+        (h (Vt.Vt.init 10 1) [0x1B] (.init 10 1) (by decide +kernel) (.inl ⟨[], rfl, by simp⟩)))
+      (by decide +kernel)
+
+theorem quiesce_keeps_rejects_resaves :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.quiesce)
+            Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.Unfinished pre → Vt.Ref.resaves Vt.Vt.feed Vt.Vt.quiesce (v.feed pre) = v := by
+  intro h
+  -- after a printed `A` the cursor stands at column 1, which DECRC restores once DECSC saved it,
+  -- and a fresh screen's saved cursor is at the origin
+  exact
+    absurd
+      (congrArg (fun (w : Vt.Vt) => (w.feed [0x1B, 0x38]).cursorPos)
+        (h ((Vt.Vt.init 2 1).feed [0x41]) [0x1B] (.feed (.init 2 1) [0x41]) (by decide +kernel)
+          (.inl ⟨[], rfl, by simp⟩)))
+      (by decide +kernel)
+
+theorem fit_keeps (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    v.fit = v := Vt.fit_of_renderable (Vt.renderable_of_liveReachable hv)
+
+theorem fit_keeps_rejects_resets :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Ref.resets Vt.Vt.feed v = v := by
+  intro h
+  -- RIS homes the cursor a printed `A` moved to column 1
+  exact
+    absurd (congrArg Vt.Vt.cursorPos (h ((Vt.Vt.init 2 1).feed [0x41]) (.feed (.init 2 1) [0x41])))
+      (by decide +kernel)
+
+end Terminal

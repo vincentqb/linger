@@ -24,7 +24,7 @@ dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' ':!packages/*/Challenge.lean' \
-    ':!packages/*/Solution.lean')" || true
+    ':!packages/*/Solution.lean' ':!packages/*/Theorems/*')" || true
 printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
   [ -n "$dl_line" ] || continue
   dl_code="${dl_line#*:}"; dl_code="${dl_code#*:}"
@@ -71,7 +71,7 @@ dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ 
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' ':!packages/*/Challenge.lean' \
-    ':!packages/*/Solution.lean' \
+    ':!packages/*/Solution.lean' ':!packages/*/Theorems/*' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
 expected_sites='Linger/App/WorldCode/Api.lean: let next := (← monotonicMs) + 1000
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50

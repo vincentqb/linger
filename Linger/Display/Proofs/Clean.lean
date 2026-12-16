@@ -11,7 +11,7 @@ import all Terminal.CoreCode.Title
 import all Terminal.Proofs.Render
 import Terminal.Proofs.Title
 import all Linger.Display.Proofs.Listing
-import Terminal.Solution
+import Terminal.Theorems.Output
 -- `dec_eq_digits`, which `params_digits` reads, is module-private.
 import all Terminal.Proofs.Conform.Parse
 

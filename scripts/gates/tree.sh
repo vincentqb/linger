@@ -19,12 +19,13 @@ git ls-files 'tests/*' 'Tools/*' 'Manager/*' 'Tests/*' 'Linger/Core/*' 'Linger/R
 # `WorldSpec` or `WorldCode`, and the roles' gates above hold each role to its rules; any other
 # module is tooling, held to none of them, which no program module can import. So each module of a
 # component or a package has its role right below the component or the package's root, or is a
-# proof, a test, a suite or a package's solution, and no module of the program is tooling by a
-# misplaced name.
+# proof, a test, a suite, or a package's solution or one of its parts under `Theorems/`, and no
+# module of the program is tooling by a misplaced name.
 layout_bad="$( { git ls-files -- 'Linger/*.lean' | awk -F/ '{ print $3 "\t" $0 }'
-    git ls-files -- 'packages/*/*/*.lean' | awk -F/ '{ print $4 "\t" $0 }'; } \
+    git ls-files -- 'packages/*/*/*.lean' \
+      | awk -F/ '{ print ($4 == "Theorems" && NF > 4 ? "Theorems/" : $4) "\t" $0 }'; } \
   | awk -F'\t' '$1 !~ /^(CoreSpec|CoreCode|WorldSpec|WorldCode|Proofs|Tests|Suites)([.]lean)?$/ \
-      && $1 != "Solution.lean" { print "  " $2 }')"
+      && $1 != "Solution.lean" && $1 != "Theorems/" { print "  " $2 }')"
 [ -z "$layout_bad" ] || {
   printf '%s\n' "$layout_bad" >&2
   fail "a module has no role below its component: name it <component>/<role>/..., or move it under Proofs/, Tests/ or Suites/"; }
