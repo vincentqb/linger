@@ -421,6 +421,19 @@ the terminal with the standard sequences that say so is shown to reject it. -/
 @[expose]
 def drawsOver (Sel : Machine) : Machine := { Sel with enterAnsi := [] }
 
+/-- A wrong chooser: `Sel`, but it takes the terminal as linger did before it designated ASCII
+there: it switches to the alternate screen, hides the cursor and turns bracketed paste on, and
+keeps the character sets a program left in G0 and G1, so that on a terminal a program left in DEC
+Special Graphics it draws the lowercase letters of its rows as that set's lines and symbols. The
+headline that each frame shows what the chooser's state says on the terminals its takeover readies
+is shown to reject it. -/
+@[expose]
+def charsetsKept (Sel : Machine) : Machine :=
+  { Sel with
+    enterAnsi :=
+      ([.set .alt true, .set .cursor false, .set .paste true] : List Terminal.Vt.Ref.Seq).flatMap
+        Terminal.Vt.Ref.Seq.bytes }
+
 /-- A wrong chooser: `Sel`, but it gives the terminal back writing nothing, which leaves the
 terminal on the alternate screen, its cursor hidden and bracketed paste on. The headline that the
 chooser gives the terminal back with the standard sequences that say so is shown to reject it. -/

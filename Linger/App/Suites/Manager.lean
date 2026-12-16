@@ -2233,6 +2233,36 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
               fed.notice.isNone &&
               fed.marks.isEmpty &&
               fed.progress.isNone
+  check e "frames-ascii"
+      "picker rows read as ASCII on a terminal a program left in DEC Special Graphics, and the terminal has its character sets back once the picker gives it back"
+      fun f => do
+      f.listing (namesListing ["Beta", "Bravo"])
+      withPrompt f.picker #[] fun s => do
+          unless ← s.typeQuery "B" "B" do
+            return false
+          s.text "\x03"
+          let clean ← restored s 130
+          let output ← s.output.get
+          let some entered := findBytes output Linger.Selector.Picker.enterAnsi | return false
+          let some left := findBytes output Linger.Selector.Picker.exitAnsi | return false
+          let some stop := findText output "MANAGER-EXIT:" | return false
+          -- right before the picker takes it, a program sets the terminal's G0 and G1 to DEC
+          -- Special Graphics (`ESC ( 0`, `ESC ) 0`) and invokes G1 as GL (SO): a picker that
+          -- kept those sets would show `Bravo` as `B⎼▒┴⎺`
+          let graphics :=
+            Terminal.Render.escCharset 0x28 0x30 ++ Terminal.Render.escCharset 0x29 0x30 ++ [0x0E]
+          let before :=
+            ((Vt.init 80 12).feedBytes (output.extract 0 entered)).feedBytes
+              (ByteArray.mk graphics.toArray)
+          let shown := before.feedBytes (output.extract entered left)
+          let after := shown.feedBytes (output.extract left stop)
+          let rows := (List.range shown.rowCount).map (rowText shown)
+          let sets := Terminal.Vt.stick after
+          IO.FS.writeFile (f.root / "charset-observation")
+              s!"clean={clean}\nrows={rows}\ng0={sets.g0}\ng1={sets.g1}\nso={sets.so}\n"
+          return clean && rows.any (has · "Beta") && rows.any (has · "Bravo") && sets.g0 &&
+              sets.g1 &&
+              sets.so
   check e "ctrl-r-ignored"
       "picker Ctrl-R preserves query and highlight without repaint or a listing of its own" fun f =>
       do

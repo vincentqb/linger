@@ -1812,6 +1812,14 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let out2 ← seen2.get
   expect (hasText out2 "marker-42" && hasText out2 "while-detached-42")
       "reattach: restore replays prior screen"
+  -- A client a program left in DEC Special Graphics, in G0 and G1 (`ESC ( 0`, `ESC ) 0`) with G1
+  -- invoked as GL (SO), shows the repaint in ASCII, since the prologue designates ASCII in both
+  -- and shifts G0 in before the paint (`Render.prologueAnsi`): one that kept those sets would show
+  -- `marker-42` as `└▒⎼┐␊⎼-42`.
+  let graphics := escCharset 0x28 0x30 ++ escCharset 0x29 0x30 ++ [0x0E]
+  let drawn := ByteArray.mk (Render.screenText ((receiver.feed graphics).feed out2.toList)).toArray
+  expect (hasText drawn "marker-42" && hasText drawn "while-detached-42")
+      "reattach: a client a program left in DEC Special Graphics shows the replayed screen in ASCII"
   -- The repaint is one synchronized update: the first bytes the attaching client writes open
   -- it, and the history and the screen arrive before it closes.
   let synced :=

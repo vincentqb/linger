@@ -36,6 +36,7 @@ def emitters : List (String × String) :=
     ("Render.digits", "digits_range / Mediation.noNl_digits"),
     ("Render.dropTrailingBlanks", "dropTrailingBlanks_subset / Listing.humanRow_printable"),
     ("Render.escB", "component of Replay.start_faithful / drain_start"),
+    ("Render.escCharset", "Picker.enterAnsi_clean / Picker.enterAnsi_takeover / readies_holds"),
     ("Render.modeSet", "Display.clean_modeSet / Picker.enterAnsi_clean / Picker.exitAnsi_clean"),
     ("Render.modesAnsi", "component of Replay.start_faithful / drain_start"),
     ("Render.originOffAnsi", "originOffAnsi_frame / Replay.start_faithful"),

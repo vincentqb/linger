@@ -325,14 +325,13 @@ chooser's at every state, so at every state a visit reaches. -/
 theorem views_stable_holds :
     ViewsStable Selector.impl
       (fun v : Terminal.Vt.Vt =>
-        Terminal.Vt.Live Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
-            Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable v ∧
-          v.atBoundary = true ∧
-          v.getModes.insert = false ∧
-          v.getModes.wrap = true ∧
-          v.getModes.origin = false ∧
-          (Terminal.Vt.stick v).top = 0 ∧
-          (Terminal.Vt.stick v).bot = v.rowCount - 1 ∧
+        (Terminal.Vt.Live Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
+              Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Terminal.Vt.stick v).top = 0 ∧ (Terminal.Vt.stick v).bot = v.rowCount - 1) ∧
           (Terminal.Vt.stick v).g0 = false ∧ (Terminal.Vt.stick v).g1 = false)
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
       Session.step Session.State.seen Display.listing :=
@@ -345,7 +344,7 @@ theorem views_stable_holds :
     let keeps := Selector.Picker.enter_keeps s shown focus ordered descriptions
     ⟨returned.1, returned.2.1, keeps.1, keeps.2, returned.2.2⟩,
     fun _ _ sa _ _ _ sb _ na nb fa fb la ca ta lb cb tb aa ab v
-      ⟨hv, between, replacing, wraps, absolute, top, bottom, ascii0, ascii1⟩ =>
+      ⟨⟨hv, between, replacing, wraps, absolute, top, bottom⟩, ascii0, ascii1⟩ =>
     Selector.Picker.repaints_changes sa sb na nb fa fb la ca ta lb cb tb aa ab v hv between
       replacing wraps absolute top bottom ascii0 ascii1,
     Selector.Picker.due_fetch_iff, Session.trace_ticks_seen, Display.Title.compose_attention_last,

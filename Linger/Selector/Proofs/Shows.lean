@@ -326,19 +326,18 @@ listings, or a blank row past the last line. -/
 theorem shows_holds :
     Shows Linger.Selector.impl
       (fun v : Terminal.Vt.Vt =>
-        Terminal.Vt.Live Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
-            Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable v ∧
-          v.atBoundary = true ∧
-          v.getModes.insert = false ∧
-          v.getModes.wrap = true ∧
-          v.getModes.origin = false ∧
-          (Terminal.Vt.stick v).top = 0 ∧
-          (Terminal.Vt.stick v).bot = v.rowCount - 1 ∧
+        (Terminal.Vt.Live Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
+              Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Terminal.Vt.stick v).top = 0 ∧ (Terminal.Vt.stick v).bot = v.rowCount - 1) ∧
           (Terminal.Vt.stick v).g0 = false ∧ (Terminal.Vt.stick v).g1 = false)
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
       Linger.Display.status Linger.Display.listing Terminal.Vt.charWidth Fuzzy.align := by
   intro s snapshot statusOf loaded paint savedTmux remoteAge v
-    ⟨hv, between, replacing, wraps, absolute, top, bottom, ascii0, ascii1⟩ y hy
+    ⟨⟨hv, between, replacing, wraps, absolute, top, bottom⟩, ascii0, ascii1⟩ y hy
   have good := Terminal.Vt.good_of_liveReachable hv
   have hc : Canon v.cols v.rows v := canon_of_live hv between replacing wraps absolute ascii0 ascii1
   have htop : v.top = 0 := top

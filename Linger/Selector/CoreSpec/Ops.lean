@@ -8,27 +8,41 @@ public section
 
 /-! # What the chooser's headlines state of an emulator's operations
 
-The terminals the chooser draws on (`Ready`), what its frames show (`Shows.on`), what of a
-terminal they keep (`Rest`, `Confined`) and what they write (`Drawing`), of an emulator's
+The terminals the chooser takes (`Taken`) and those it draws on (`Ready`), into which its takeover
+turns the first (`Readies`), what its frames show (`Shows.on`), what of a terminal they keep
+(`Rest`, `Confined`) and what they write (`Drawing`), of an emulator's
 operations and its renderer's as one bundle (`Terminal.Ops`), so that a headline names the bundle
 once: `Shows.on` passes `Shows` of `Linger.Selector.CoreSpec` the bundle's fields, beside
-`Confined`. -/
+`Confined` and `Readies`. -/
 
 namespace Linger.Selector.Picker
 
-/-- The terminals the chooser draws on, of an emulator's operations `T` (`Terminal.Ops`): a live
+/-- The terminals the chooser takes, of an emulator's operations `T` (`Terminal.Ops`): a live
 state (`Terminal.Vt.Live`) between control sequences and characters, without insert or origin
-mode, with autowrap, a scroll region that is the whole screen and ASCII character sets in G0 and
-G1. -/
+mode, with autowrap and a scroll region that is the whole screen, in whatever character sets a
+program left in G0 and G1. -/
 @[expose, reducible]
-def Ready {V : Type} (T : Terminal.Ops V) (v : V) : Prop :=
+def Taken {V : Type} (T : Terminal.Ops V) (v : V) : Prop :=
   Terminal.Vt.Live T.init T.feed T.resize T.quiesce T.Decodable v ∧
     T.atBoundary v = true ∧
     (T.getModes v).insert = false ∧
     (T.getModes v).wrap = true ∧
-    (T.getModes v).origin = false ∧
-    (T.stick v).top = 0 ∧
-    (T.stick v).bot = T.rowCount v - 1 ∧ (T.stick v).g0 = false ∧ (T.stick v).g1 = false
+    (T.getModes v).origin = false ∧ (T.stick v).top = 0 ∧ (T.stick v).bot = T.rowCount v - 1
+
+/-- The terminals the chooser draws on, of an emulator's operations `T` (`Terminal.Ops`): one it
+takes (`Taken`), with ASCII character sets in G0 and G1. -/
+@[expose, reducible]
+def Ready {V : Type} (T : Terminal.Ops V) (v : V) : Prop :=
+  Taken T v ∧ (T.stick v).g0 = false ∧ (T.stick v).g1 = false
+
+/-- **Taking a terminal readies it**, of an emulator's operations `T` (`Terminal.Ops`) and the
+chooser's parts `Sel`: what the chooser writes as it takes a terminal (`Machine.enterAnsi`) makes
+any terminal it takes (`Taken`) one it draws on (`Ready`), whatever character sets a program left
+in G0 and G1, so that a frame's characters are drawn as themselves, none as a line or a symbol of
+DEC Special Graphics. -/
+@[expose, reducible]
+def Readies {V : Type} (T : Terminal.Ops V) (Sel : Machine) : Prop :=
+  ∀ v, Taken T v → Ready T (T.feed v Sel.enterAnsi)
 
 /-- The rest of a terminal, as an emulator's operations `T` show it (`Terminal.Ops`): all they show
 of it but its rows and its cursor's place, which are its size, its modes, its `Sticky` fields (the
@@ -112,14 +126,16 @@ def Confined {V : Type} (T : Terminal.Ops V) (Sel : Machine) : Prop :=
                   (T.rowCount v)))
 
 /-- **Each frame shows what the chooser's state says** (`Shows`) **and keeps the rest of the
-terminal, writing only what draws** (`Confined`), on an emulator's operations `T`
-(`Terminal.Ops`): the chooser draws on
-the terminals `Ready T` admits, which `T` feeds and whose rows and size it gives, and `T` gives how
-wide a character is; of the chooser's parts `Sel`, statuses `S`, listings `L` and the aligner
-`align`, which marks the characters of a target a query matches. -/
+terminal, writing only what draws** (`Confined`), **on the terminals its takeover readies**
+(`Readies`), on an emulator's operations `T` (`Terminal.Ops`): the chooser draws on the terminals
+`Ready T` admits, which `T` feeds and whose rows and size it gives, and `T` gives how wide a
+character is, and what it writes as it takes a terminal makes any terminal it takes one of those;
+of the chooser's parts `Sel`, statuses `S`, listings `L` and the aligner `align`, which marks the
+characters of a target a query matches. -/
 @[expose, reducible]
 def Shows.on {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.Statuses)
     (L : Linger.Display.Listings) (align : String → String → Option Fuzzy.Alignment) : Prop :=
-  Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L T.charWidth align ∧ Confined T Sel
+  Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L T.charWidth align ∧
+    Confined T Sel ∧ Readies T Sel
 
 end Linger.Selector.Picker

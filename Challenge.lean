@@ -5821,6 +5821,12 @@ theorem chooser_shows_rejects_marks_overflowed :
         Display.status Display.listing Fuzzy.align := by
   sorry
 
+@[kills chooser_shows]
+theorem chooser_shows_rejects_charsets_kept :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.charsetsKept Selector.impl)
+        Display.status Display.listing Fuzzy.align := by
+  sorry
+
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by

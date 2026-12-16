@@ -15,6 +15,7 @@ import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Modes
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.PendingAccumulator
+import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.Parser
 import all Terminal.Proofs.Vt.State
@@ -161,14 +162,14 @@ its update from any rows to that frame's rows. -/
 theorem confined_holds : Confined Terminal.ops Linger.Selector.impl := by
   intro s snapshot statusOf loaded paint savedTmux remoteAge v hv
   have hrows : v.rowCount ≤ 65534 := by
-    have := (good_of_liveReachable hv.1).rowsLe
+    have := (good_of_liveReachable hv.1.1).rowsLe
     show v.rows ≤ 65534
     omega
   refine
-    ⟨rest_of_keepsRest v hv.2.1 _ ?_,
+    ⟨rest_of_keepsRest v hv.1.2.1 _ ?_,
       frame_drawing s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount,
       fun before =>
-      ⟨rest_of_keepsRest v hv.2.1 _ ?_,
+      ⟨rest_of_keepsRest v hv.1.2.1 _ ?_,
         update_drawing s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount
           before hrows⟩⟩
   · show
@@ -179,5 +180,82 @@ theorem confined_holds : Confined Terminal.ops Linger.Selector.impl := by
         (update before
           (frameRows s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount))
     exact keepsRest_updateFrom 0 before _ (keepsRest_frameRows _ _ _ _ _ _ _ _ _)
+
+/-! ## The takeover readies a terminal -/
+
+/-- What the chooser writes as it takes a terminal, from a state between control sequences and
+characters, ends between them, with the cursor hidden and bracketed paste on and every other mode
+as it was. -/
+private theorem mmap_enterAnsi :
+    MMap (fun m => { { m with cursorVisible := false } with bracketedPaste := true })
+      enterAnsi := by
+  have alt : MMap id (modeSet 1049 true) :=
+    (mmap_modeSet 1049 true (by decide) (by decide) (by decide)).congr fun m => by
+      show (Vt.enterAlt { Vt.init 1 1 with modes := m } true).modes = m
+      rw [modes_enterAlt]
+  exact
+    ((((alt.comp (mmap_id_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
+                  (mmap_id_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
+              mmap_id_si).comp
+          (mmap_cursorVis false)).comp
+      (mmap_bracketed true)
+
+/-- What the chooser writes as it takes a terminal, from a state between control sequences and
+characters, switches it to the alternate screen, with ASCII in G0 and G1 and G0 shifted in. -/
+private theorem smap_enterAnsi :
+    SMap
+      (fun s =>
+        { stAlt true s with
+          g0 := false, g1 := false, so := false })
+      enterAnsi :=
+  ((((((smap_modeSet 1049 true (by decide) (by decide)).comp
+                        (smap_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
+                    (smap_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
+                smap_si).comp
+            (smap_id_modeSet_safe 25 false (by decide) (by decide) (by decide) (by decide)
+              (by decide) (by decide))).comp
+        (smap_id_modeSet_safe 2004 true (by decide) (by decide) (by decide) (by decide) (by decide)
+          (by decide))).congr
+    fun _ => by simp [stCharset, stSetMode]
+
+/-- The switch to the alternate screen leaves a scroll region that is the whole screen as it was. -/
+private theorem stAlt_true_region (s : Sticky) (ht : s.top = 0) (hb : s.bot = s.rows - 1) :
+    (stAlt true s).top = 0 ∧ (stAlt true s).bot = s.rows - 1 := by
+  cases s with
+  | mk rows top bot g0 g1 so alt => cases alt <;> simp_all [stAlt]
+
+/-- **Taking a terminal readies it.** What linger's chooser writes as it takes a terminal leaves
+any terminal it takes, in whatever character sets a program left in G0 and G1, one it draws on:
+between control sequences and characters, its modes and scroll region as `Taken` gives them and
+ASCII in G0 and G1. -/
+theorem readies_holds : Readies Terminal.ops Linger.Selector.impl := by
+  intro v ⟨live, hb, hins, hwrap, horig, htop, hbot⟩
+  obtain ⟨hg, hu⟩ := (atBoundary_iff v).mp hb
+  obtain ⟨hg', hu', hm⟩ := mmap_enterAnsi v hg hu
+  have hs := (smap_enterAnsi v hg).2
+  have hrows : (v.feed enterAnsi).rows = v.rows := by
+    have := congrArg Sticky.rows hs
+    exact this.trans (stAlt_rows true (stick v))
+  have hreg := stAlt_true_region (stick v) htop hbot
+  show Ready Terminal.ops (v.feed enterAnsi)
+  refine
+    ⟨⟨Terminal.Vt.Live.feed live enterAnsi, (atBoundary_iff _).mpr ⟨hg', hu'⟩, ?_, ?_, ?_, ?_, ?_⟩,
+      ?_, ?_⟩
+  · show (v.feed enterAnsi).modes.insert = false
+    rw [hm]; exact hins
+  · show (v.feed enterAnsi).modes.wrap = true
+    rw [hm]; exact hwrap
+  · show (v.feed enterAnsi).modes.origin = false
+    rw [hm]; exact horig
+  · show (stick (v.feed enterAnsi)).top = 0
+    rw [hs]
+    exact hreg.1
+  · show (stick (v.feed enterAnsi)).bot = (v.feed enterAnsi).rows - 1
+    rw [hs, hrows]
+    exact hreg.2
+  · show (stick (v.feed enterAnsi)).g0 = false
+    rw [hs]
+  · show (stick (v.feed enterAnsi)).g1 = false
+    rw [hs]
 
 end Linger.Selector.Picker
