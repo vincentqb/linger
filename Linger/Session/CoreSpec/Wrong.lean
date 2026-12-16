@@ -1208,6 +1208,28 @@ headline that the names directory reads as every linger wrote it is shown to rej
 def untrimmed (N : Directory) : Directory :=
   { N with idOf := fun bytes => (N.idOf bytes).filter fun id => id.toUTF8.data.toList == bytes }
 
+/-- A wrong directory: `N`, but a command's load leaves the table as the directory holds it, so
+that a session an older linger named with a bidirectional control keeps that name. The headline
+that the names directory reads as every linger wrote it is shown to reject it. -/
+@[expose]
+def keepsBidi (N : Directory) : Directory := { N with migrate := fun _ t => t }
+
+/-- A wrong directory: `N`, but a command's load drops each entry whose name holds a
+bidirectional control, so that the session it led to, whose ID is fresh, has no name left. The
+headline that the names directory reads as every linger wrote it is shown to reject it. -/
+@[expose]
+def dropsMigrated (N : Directory) : Directory :=
+  { N with migrate := fun _ t => t.filter fun e => !holdsBidi e.1 }
+
+/-- A wrong directory: `N`, but a command's load moves each entry whose name holds a bidirectional
+control to that name as a title shows it (`Target.Name.shown`), whatever already has that name, so
+that two entries hold one name. The headline that the names directory reads as every linger wrote
+it is shown to reject it. -/
+@[expose]
+def takesInUse (N : Directory) : Directory :=
+  { N with
+    migrate := fun _ t => t.map fun e => if holdsBidi e.1 then (Target.Name.shown e.1, e.2) else e }
+
 end Directory
 
 end Linger.Session.Names

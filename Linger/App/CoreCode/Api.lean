@@ -121,8 +121,8 @@ it, `Found.answer`, the one definition of it. -/
 def answer (found : Found) : Os.Answer := found.answer
 
 /-- What the command line writes to standard error for what a command says: `linger: ` and the
-text on a line of its own. -/
+text on a line of its own, each character as `Said.drawn` writes it. -/
 def Said.render (said : Said) : String :=
-  (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n"
+  (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text.map Said.drawn ++ "\n"
 
 end Linger.App.Api

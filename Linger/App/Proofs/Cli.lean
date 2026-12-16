@@ -56,9 +56,11 @@ theorem CliOneMeaning.op_meaning (h : CliOneMeaning C T versionNumber) (args arg
   exact ⟨reads args argv request routed parsed, by rw [plans], fun _ => by rw [answers]⟩
 
 /-- **`said_rendered`, which `cli_one_meaning` replaced**: of any command line that means one
-thing, what a command says is `linger: ` and the text on a line of its own. -/
+thing, what a command says is `linger: ` and the text on a line of its own, each character as
+`Api.Said.drawn` writes it. -/
 theorem CliOneMeaning.said_rendered (h : CliOneMeaning C T versionNumber) (said : Api.Said) :
-    C.render said = (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n" :=
+    C.render said =
+      (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text.map Api.Said.drawn ++ "\n" :=
   h.2.2.2.2.1 said
 
 /-- **`commands_minimal`, which `cli_one_meaning` replaced**: of any command line that means one

@@ -4,8 +4,10 @@ public import Verify.Harness
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Wire
 import Linger.Display.CoreCode.Status
+import Linger.Target.CoreSpec
 
 public section
 
@@ -16,8 +18,10 @@ with its program, terminal, clients and status as they were and every file where
 refusals change nothing; a rename and a start of one name at once leave one session with it; a
 session the old layout keyed by its name lists, is captured, attaches and is killed as before,
 and one whose daemon an older linger started is not renamed; `LINGER_SESSION` holds the ID,
-which the rename keeps, and a `wait` begun before a rename answers; and an entry a person wrote
-with a newline after its ID leads to its session. -/
+which the rename keeps, and a `wait` begun before a rename answers; an entry a person wrote
+with a newline after its ID leads to its session; and an entry an older linger left under a name
+with a bidirectional control moves on the next command to the name with `_` for it, or to the
+first of `-2`, `-3`, … after that which no session has, live or saved. -/
 
 namespace Linger.Session.Suites.Rename
 
@@ -366,6 +370,76 @@ private def stoppedChecks (e : Env) : IO Unit := do
   finally
     e.killAll #["slow-a", "slow-b", "lock-a", "lock-b", "held-a", "held-b"]
 
+/-- An entry an older linger left under a name with a bidirectional control, which no linger
+since gives a session, moves on the next command to the name `Names.migrate` gives it, with `_`
+for the control, as a rename moves one: an entry moved by hand to `a`, U+202E and `b`, the
+session it leads to then listing as `"a_b"`, its program as it was; one onto a name another
+session has, which moves to `"a_b-2"`, the other keeping its name; and a saved session's, in a
+directory of its own, which lists as `"a_b"`, resumable, and resumes under it. -/
+private def migrationChecks (e : Env) : IO Unit := do
+  let older := "a\u202Eb"
+  let entry (e : Env) (name : String) := s!"{e.dir}/names/{Linger.Session.Names.entryFile name}"
+  let apart ← e.apart "migrated"
+  try
+    -- a session an older linger named so: one started under a name with an entry, which is then
+    -- moved by hand to the older name's
+    let (oneRc, _, _) ← e.cli #["start", "bidi one", "/bin/cat"]
+    let onePid ← e.info "bidi one" "pid"
+    let oneId ← contents (entry e "bidi one")
+    IO.FS.rename (entry e "bidi one") (entry e older)
+    let names ← listed e
+    expect
+        (oneRc == 0 && onePid.isSome && oneId.isSome && names.contains "a_b" &&
+          !names.any (·.any Linger.Target.Name.bidiControl) &&
+          (← contents (entry e "a_b")) == oneId &&
+          !(← System.FilePath.pathExists (entry e older)) &&
+          (← e.info "a_b" "pid") == onePid)
+        s!"a session an older linger named with U+202E is renamed to a_b on the next command, \
+          its entry moved and its program as it was ({names.map escapedText})"
+    -- onto a name another session has
+    let (twoRc, _, _) ← e.cli #["start", "bidi two", "/bin/cat"]
+    let twoPid ← e.info "bidi two" "pid"
+    let twoId ← contents (entry e "bidi two")
+    IO.FS.rename (entry e "bidi two") (entry e older)
+    let after ← listed e
+    expect
+        (twoRc == 0 && twoPid.isSome && twoId.isSome && after.contains "a_b-2" &&
+          (← contents (entry e "a_b-2")) == twoId &&
+          (← contents (entry e "a_b")) == oneId &&
+          !(← System.FilePath.pathExists (entry e older)) &&
+          (← e.info "a_b-2" "pid") == twoPid &&
+          (← e.info "a_b" "pid") == onePid)
+        s!"a session an older linger named with U+202E onto a name another session has is \
+          renamed to a_b-2, and the other keeps its name ({after.map escapedText})"
+    -- a saved session's entry
+    let (savedRc, _, _) ←
+      apart.cli #["start", "bidi saved", "/bin/sh", "-c", "echo saved-$((40+2)); exec sleep 1000"]
+    let shown ←
+      await "capture of bidi saved to show saved-42"
+          (return has (← apart.out #["capture", "bidi saved"]) "saved-42")
+    let saved ← save apart "bidi saved"
+    let savedId ← contents (entry apart "bidi saved")
+    IO.FS.rename (entry apart "bidi saved") (entry apart older)
+    let kept ← listed apart
+    let resumable := (← apart.state "a_b") == .resumable
+    let moved :=
+      (← contents (entry apart "a_b")) == savedId &&
+        !(← System.FilePath.pathExists (entry apart older))
+    let (resumeRc, _, resumeErr) ← apart.cli #["resume", "a_b"]
+    let live ← await "a_b to run again" (return (← apart.info "a_b" "state") == some "live")
+    expect
+        (savedRc == 0 && shown && saved && savedId.isSome && kept.contains "a_b" && resumable &&
+          moved &&
+          resumeRc == 0 &&
+          live &&
+          has (← apart.out #["capture", "a_b"]) "saved-42")
+        s!"a saved session an older linger named with U+202E lists as a_b, resumable, its entry \
+          moved, and resumes under it ({kept.map escapedText}, {resumeRc}: \
+          {escapedText resumeErr.trimAscii.toString})"
+  finally
+    e.killAll #["a_b", "a_b-2", "bidi one", "bidi two"]
+    apart.killAll #["a_b", "bidi saved"]
+
 /-- The rename suite. -/
 def run : IO UInt32 :=
   Env.suite "rename" fun e => do
@@ -377,6 +451,7 @@ def run : IO UInt32 :=
       handChecks e
       textNameChecks e
       stoppedChecks e
+      migrationChecks e
     finally
       e.endSessions
 

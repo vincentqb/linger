@@ -40,7 +40,7 @@ private def styled (line : List (String × List (List Nat))) : List (Char × Lis
   line.flatMap fun run => run.1.toList.map fun c => (c, run.2.flatten)
 
 private theorem shownChar_frameChar (c : Char) : frameChar c = shownChar c := by
-  unfold frameChar shownChar
+  unfold frameChar shownChar Linger.Display.Drawable
   by_cases h : Linger.Display.Printable c
   · simp [h, (printable_iff_Printable c).mpr h]
   · have : Input.printable c = false := by
@@ -265,8 +265,8 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
 
 private theorem laidOut_eq (snapshot : Snapshot) :
     snapshot.laidOut =
-      Linger.Display.Listing.Layout.of Terminal.Vt.charWidth Linger.Display.listing.cells
-        (snapshot.candidates.map (Snapshot.row snapshot)) true := by
+      Linger.Display.Listing.Layout.of (Linger.Display.drawnWidth Terminal.Vt.charWidth)
+        Linger.Display.listing.cells (snapshot.candidates.map (Snapshot.row snapshot)) true := by
   unfold Snapshot.laidOut
   rw [Linger.Display.Listing.layoutOf_eq]
   rfl

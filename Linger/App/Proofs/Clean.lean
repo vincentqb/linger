@@ -14,6 +14,7 @@ import Linger.Display.Proofs.Clean
 import Linger.Display.Proofs.Record
 import Linger.Selector.Proofs.Frame
 import all Linger.Display.Proofs.Alert
+import all Linger.Display.Proofs.Title
 import all Linger.Display.Proofs.Listing
 import all Linger.Session.Proofs.Session
 -- The proof layer is module-private, so `utf8_eq_utf8EncodeChar` arrives through `import all`.
@@ -45,7 +46,8 @@ theorem WritesClean.rowText_clean
       WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
         leaveAnsi)
     (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) :
-    ∀ c ∈ L.rowText width layout info, Display.Printable c := h.1 width layout info
+    ∀ c ∈ L.rowText width layout info, Display.Printable c := fun c member =>
+  (h.1 width layout info c member).1
 
 /-- **`records_clean`, which `writes_clean` replaced**: of any parts that write clean text, each
 key and field of the records `serve` and `ls --porcelain` give is printable, so of the characters
@@ -138,23 +140,28 @@ theorem writes_clean :
       Display.title_ansi_clean, Display.title_update_clean, Display.screenText_clean,
       Display.history_clean, info, Display.Alert.notification_clean, Display.leaveAnsi_clean⟩
 
-/-- **linger writes clean text**: its parts meet `WritesClean`, each at every state, the chooser's
-and the daemon's among them. -/
+/-- **linger writes clean text, and draws what it draws as written**: its parts meet `WritesClean`,
+each at every state, the chooser's and the daemon's among them. -/
 theorem writes_clean_holds :
     WritesClean Display.listing Serve.json Session.State.boot Session.Handoff.load Session.step
       Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
       Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
-  obtain
-    ⟨listing, frames, rows, update, enterAnsi, exitAnsi, titles, titleUpdates, screens, histories,
-      -, notifications, leave⟩ :=
+  obtain ⟨-, -, -, -, enterAnsi, exitAnsi, titles, titleUpdates, screens, histories, -, -, leave⟩ :=
     writes_clean
   exact
-    ⟨Display.Listing.rowText_printable, listing, fun rows record key field listed held c member =>
-      (Display.Listing.records_clean rows record key field listed held c member).1, notifications,
-      fun _ _ s _ => infoText_plain s,
+    ⟨Display.Listing.rowText_drawable, Display.terminalListing_drawn,
+      fun rows record key field listed held c member =>
+      (Display.Listing.records_clean rows record key field listed held c member).1,
+      Display.Alert.notification_drawn, fun _ _ s _ => infoText_plain s,
       fun _ _ s _ snapshot statusOf loaded paint savedTmux remoteAge cols rowCount =>
-      ⟨frames s snapshot statusOf loaded paint savedTmux remoteAge cols rowCount,
-        rows s snapshot statusOf loaded paint savedTmux remoteAge cols rowCount⟩,
-      update, enterAnsi, exitAnsi, titles, titleUpdates, screens, histories, leave⟩
+      ⟨Selector.Picker.frame_drawn s snapshot statusOf loaded paint savedTmux remoteAge cols
+          rowCount,
+        Selector.Picker.frameRows_drawn s snapshot statusOf loaded paint savedTmux remoteAge cols
+          rowCount⟩,
+      Selector.Picker.update_drawn, enterAnsi, exitAnsi, titles, titleUpdates,
+      fun v session application summary capacity free =>
+      Display.title_update_drawn v _
+        (Display.Title.compose_bidi session application summary capacity free),
+      screens, histories, leave⟩
 
 end Linger.App

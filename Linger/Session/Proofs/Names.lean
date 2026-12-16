@@ -159,9 +159,10 @@ theorem entryName_entryFile_accepted (name : String) (accepted : Linger.Target.N
     unfold entryName
     simp [hk]
 
-/-- **A name's entry holds the name**: the entry file `entryFile` gives a name reads back as it. -/
-theorem entryName_entryFile (name : String) (usable : Linger.Target.Name.Usable name) :
-    entryName (entryFile name) = some name := entryName_entryFile_accepted name (.inl usable)
+/-- **A name's entry holds the name**: the entry file `entryFile` gives a name clean text as an
+older linger took it, which may hold bidirectional controls, reads back as it. -/
+theorem entryName_entryFile (name : String) (kept : Linger.Target.Name.Kept name) :
+    entryName (entryFile name) = some name := entryName_entryFile_accepted name (.inl kept)
 
 /-! ## An entry's bytes -/
 
@@ -606,6 +607,10 @@ theorem names_lockWaitMs : names.lockWaitMs = Names.lockWaitMs := rfl
 /-- linger's names directory does about a session's lock what `Claim.move` does. -/
 @[simp]
 theorem names_onLock : names.onLock = Claim.move := rfl
+
+/-- linger's names directory migrates the table a command loads as `Names.migrate` does. -/
+@[simp]
+theorem names_migrate : names.migrate = Names.migrate := rfl
 
 end Linger.Session
 

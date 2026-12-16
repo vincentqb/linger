@@ -150,14 +150,17 @@ def cells (info : List (String × String)) : List String :=
 cannot show any other field. -/
 def project (info : List (String × String)) : List (String × String) := only sources info
 
-/-- The display columns `cs` takes on a terminal: a wide character two, a combining mark none. -/
-def cols (cs : List Char) : Nat := (cs.map Terminal.Vt.charWidth).sum
+/-- The display columns `cs` takes on a terminal as a listing draws it (`drawnWidth`): a wide
+character two, a combining mark none, and a bidirectional control, drawn as U+FFFD, one. -/
+def cols (cs : List Char) : Nat := (cs.map (drawnWidth Terminal.Vt.charWidth)).sum
 
-/-- The longest start of `cs` that fits `room` display columns. -/
+/-- The longest start of `cs` that fits `room` display columns, as a listing draws it. -/
 def takeCols : Nat → List Char → List Char
   | _, [] => []
   | room, c :: cs =>
-    if Terminal.Vt.charWidth c ≤ room then c :: takeCols (room - Terminal.Vt.charWidth c) cs else []
+    if drawnWidth Terminal.Vt.charWidth c ≤ room then
+      c :: takeCols (room - drawnWidth Terminal.Vt.charWidth c) cs
+    else []
 
 /-- Cut `cs` to `room` display columns from the right: whole when it fits, else what fits before
 an ellipsis, its trailing blanks dropped. -/
@@ -177,13 +180,14 @@ def segments (layout : Layout) (rest : List (String × String)) : List (List Cha
 
 /-- A row's parts, one to a column, as a terminal shows them: the attention's mark and a space,
 the state's glyph and a space (`row_pair`), the name padded to the name column, then the cells
-(`segments`). Each part takes the display columns `Layout.spans` gives it while the name fits its
-column (`columns_aligned`). -/
+(`segments`), each character printable and drawn (`drawnText`), a bidirectional control as U+FFFD.
+Each part takes the display columns `Layout.spans` gives it while the name fits its column
+(`columns_aligned`). -/
 def columns (layout : Layout) (info : List (String × String)) : List (List Char) :=
   [[Status.mark (ofAttentionName (look info "attention")), ' '],
       [Status.icon (Status.ofName (look info "status")), ' '],
-      (pad layout.nameCol (look info "name").toList).map textChar] ++
-    (segments layout (project info)).map (·.map textChar)
+      (pad layout.nameCol (look info "name").toList).map (drawnText textChar)] ++
+    (segments layout (project info)).map (·.map (drawnText textChar))
 
 /-- A row's pieces within `width` display columns, if any: the attention's mark, a space and the
 state's glyph, the two badges, then the name and what `after` shows after it, already printable.
@@ -202,7 +206,7 @@ def piecesOf (width : Option Nat) (name attention status : String) (after : List
     | none => tail
   [{ text := [Status.mark a], style := Status.markStyle a }, { text := [' '] },
     { text := [Status.icon st], style := some (Status.style st) },
-    { text := (' ' :: name).map textChar ++ tail, nameSpan := some (1, name.length) }]
+    { text := (' ' :: name).map (drawnText textChar) ++ tail, nameSpan := some (1, name.length) }]
 
 /-- A row's pieces within `width` display columns, if any, from the fields `sources` names: the
 badge, then its parts one to a column (`columns`), the name's padding and each cell in its column,

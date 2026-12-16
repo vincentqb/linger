@@ -105,7 +105,7 @@ structure Obs where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The attention legend, as predicates on an observation: the observation each attention's
-line in `linger help` describes. -/
+line in `linger --help` describes. -/
 @[expose]
 def Attention.Is : Attention → Obs → Prop
   | .asked, o => o.asks = true
@@ -113,7 +113,7 @@ def Attention.Is : Attention → Obs → Prop
   | .none, o => o.asks = false ∧ o.unseen = false
 
 /-- The state legend, as predicates on an observation: the observation each state's line in
-`linger help` describes. -/
+`linger --help` describes. -/
 @[expose]
 def State.Is : State → Obs → Prop
   | .unknown, o => o.known = false
@@ -136,7 +136,7 @@ attention and its state each do. -/
 @[expose]
 def Is (s : Status) (o : Obs) : Prop := s.attention.Is o ∧ s.state.Is o
 
-/-- What an attention means, in the words its line in `linger help` gives it after its mark: the
+/-- What an attention means, in the words its line in `linger --help` gives it after its mark: the
 observation `Attention.Is` states. -/
 @[expose]
 def Attention.meaning : Attention → String
@@ -144,7 +144,7 @@ def Attention.meaning : Attention → String
   | .unread => "new lines since you looked, or an ending nobody saw"
   | .none => "nothing since you looked"
 
-/-- What a state means, in the words its line in `linger help` gives it after its glyph: the
+/-- What a state means, in the words its line in `linger --help` gives it after its glyph: the
 observation `State.Is` states. -/
 @[expose]
 def State.meaning : State → String
@@ -157,7 +157,7 @@ def State.meaning : State → String
   | .resumable => "not running, saved: attach resumes it"
   | .unknown => "no answer"
 
-/-- The states in the order `linger help` lists them: a running program's, an ended one's, then
+/-- The states in the order `linger --help` lists them: a running program's, an ended one's, then
 a session with no program running. -/
 @[expose]
 def State.listed : List State :=
@@ -725,6 +725,33 @@ def Printable (c : Char) : Prop :=
 instance Printable.decidable (c : Char) : Decidable (Printable c) :=
   inferInstanceAs (Decidable (0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)))
 
+/-- **A character a terminal draws as it is written**: one it prints (`Printable`) that is no
+bidirectional control (`Target.Name.bidiControl`), which a terminal that applies the bidirectional
+algorithm would take as an order to reorder the text after it. -/
+@[expose]
+def Drawable (c : Char) : Prop := Printable c ∧ Target.Name.bidiControl c = false
+
+/-- Whether a terminal draws a character as it is written (`Drawable`) is decided by its code
+point. -/
+instance Drawable.decidable (c : Char) : Decidable (Drawable c) :=
+  inferInstanceAs (Decidable (Printable c ∧ Target.Name.bidiControl c = false))
+
+/-- **A character as linger draws text that is not a local session's name**, a program's title, a
+notification's text, a cell of a listing or a row a host's older linger gave: itself, or the
+replacement character U+FFFD for a bidirectional control (`Target.Name.bidiControl`). -/
+@[expose]
+def drawnChar (c : Char) : Char := if Target.Name.bidiControl c then '\uFFFD' else c
+
+/-- A character as a listing draws it, of how the listing makes a character printable: printable,
+then drawn (`drawnChar`). -/
+@[expose]
+def drawnText (textChar : Char → Char) (c : Char) : Char := drawnChar (textChar c)
+
+/-- The columns a character takes as linger draws it (`drawnChar`), of the columns each character
+takes: a bidirectional control, which takes none, takes the replacement character's one. -/
+@[expose]
+def drawnWidth (charWidth : Char → Nat) (c : Char) : Nat := charWidth (drawnChar c)
+
 /-- A number's decimal digits, as bytes, most significant first. -/
 @[expose]
 def digits (n : Nat) : List UInt8 :=
@@ -803,12 +830,31 @@ def Piece.Ok : Piece → Prop
 def Clean (bytes : List UInt8) : Prop :=
   ∃ pieces : List Piece, (∀ p ∈ pieces, p.Ok) ∧ pieces.flatMap Piece.bytes = bytes
 
+/-- The characters a piece writes as text: a character's, a title's and a notification's. -/
+@[expose]
+def Piece.chars : Piece → List Char
+  | .text c => [c]
+  | .title cs | .notify cs => cs
+  | _ => []
+
+/-- **A piece a terminal draws as written**: one linger may write (`Piece.Ok`) whose text holds no
+bidirectional control (`Target.Name.bidiControl`). -/
+@[expose]
+def Piece.Drawn (p : Piece) : Prop := p.Ok ∧ ∀ c ∈ p.chars, Target.Name.bidiControl c = false
+
+/-- **Bytes a terminal draws as written**: made only of pieces linger may write whose text holds no
+bidirectional control (`Piece.Drawn`), so that what a terminal shows of them is in the order
+they were written. Such bytes are `Clean`. -/
+@[expose]
+def Drawn (bytes : List UInt8) : Prop :=
+  ∃ pieces : List Piece, (∀ p ∈ pieces, p.Drawn) ∧ pieces.flatMap Piece.bytes = bytes
+
 /-- **The text of a desktop notification that a session asks**, of its name and its notice: the
 name, `: ` and the notice, or `bell` when it has none, as a window title shows text
-(`Terminal.Title.shown`). -/
+(`Terminal.Title.shown`), each bidirectional control as U+FFFD (`drawnChar`). -/
 @[expose]
 def noticeText (name notice : String) : List Char :=
-  Terminal.Title.shown s!"{name}: {if notice.isEmpty then "bell" else notice}"
+  (Terminal.Title.shown s!"{name}: {if notice.isEmpty then "bell" else notice}").map drawnChar
 
 /-- Whether a byte may stand among a select graphic rendition's parameters: a decimal digit or
 `;`. -/
@@ -856,12 +902,15 @@ namespace Linger.Display.Title
 /-- **A terminal's title**, of its session's name, its application's title, the attention summary
 and the title's capacity: the name as a title shows it (`Target.Name.shown`), then ` · ` and as
 much of the application's title as leaves room within the capacity for its separator and the
-summary, when any of it is left, then ` · ` and the summary, when there is one. -/
+summary, each bidirectional control as U+FFFD (`drawnChar`), when any of it is left, then ` · `
+and the summary, when there is one. -/
 @[expose]
 def composed (session application summary : String) (capacity : Nat) : String :=
   let name := Target.Name.shown session
   let suffix := if summary.isEmpty then "" else " · " ++ summary
-  let shown := String.ofList (application.toList.take (capacity - name.length - suffix.length - 3))
+  let shown :=
+    String.ofList
+      ((application.toList.take (capacity - name.length - suffix.length - 3)).map drawnChar)
   name ++ (if shown.isEmpty then "" else " · " ++ shown) ++ suffix
 
 end Linger.Display.Title

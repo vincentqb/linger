@@ -330,7 +330,7 @@ def ensureDir (d : String) : IO Unit := do
 /-- The accepted names, as every diagnostic and help text states it. -/
 def nameRule : String :=
   s!"text of at most {Linger.Target.Name.maxBytes} bytes, not blank, with no control \
-    character or @, not starting with -"
+    character, bidirectional control or @, not starting with -"
 
 /-- Return `key` unchanged when it is a valid name or a fresh ID (`Names.validKey`), and throw
 with `nameRule` otherwise; a key is never rewritten into another. -/

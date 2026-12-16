@@ -4891,6 +4891,13 @@ line of its own. -/
 @[expose]
 def Cli.bare (C : Cli) : Cli := { C with render := fun said => said.text ++ "\n" }
 
+/-- A wrong command line: one that writes what a command says as it is, so that a bidirectional
+control or an escape a typed name holds reaches the terminal. -/
+@[expose]
+def Cli.raw (C : Cli) : Cli :=
+  { C with
+    render := fun said => (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n" }
+
 /-- A wrong command line: one whose words name the commands of `Commands.aliased`, a command's
 spellings each its own row. -/
 @[expose]

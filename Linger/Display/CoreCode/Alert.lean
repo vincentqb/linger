@@ -71,9 +71,10 @@ def held (status : List (String × String) → Linger.Display.Status.Status)
       else (status row).attention)
 
 /-- What a notification of session `name`'s ask says: its name, then its notification's text,
-or `bell` when it rang the bell, cleaned as a title is and held to a title's length. -/
+or `bell` when it rang the bell, cleaned as a title is and held to a title's length, each
+bidirectional control drawn as U+FFFD (`drawnChar`). -/
 def text (name notice : String) : List Char :=
-  Terminal.Title.payload s!"{name}: {if notice.isEmpty then "bell" else notice}"
+  (Terminal.Title.payload s!"{name}: {if notice.isEmpty then "bell" else notice}").map drawnChar
 
 /-- The desktop notification that tells a terminal session `name` asks: one OSC 9, ended by ST. -/
 def notification (name notice : String) : List UInt8 := (Piece.notify (text name notice)).bytes

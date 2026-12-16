@@ -169,7 +169,7 @@ theorem names_one_to_one_rejects_keyed :
   intro h
   have :=
     ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a b" "a b").1.mpr
-      ⟨rfl, .inl ((Name.usable_iff _).mp (by decide))⟩
+      ⟨rfl, .inl ((Name.kept_iff _).mp (by decide))⟩
   revert this
   decide
 
@@ -299,7 +299,7 @@ theorem names_one_to_one_rejects_no_separator :
   -- the words `-- a`, whose `--` the wrong reader takes for an option
   have read :=
     (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a" "a").2
-        ((Name.usable_iff _).mp (by decide))).1
+        ((Name.kept_iff _).mp (by decide))).1
   simp [Target.noSeparator] at read
 
 theorem names_one_to_one_rejects_reversed_rest :
@@ -327,7 +327,7 @@ theorem names_one_to_one_rejects_unspelled :
             unfold Name.Valid; decide)
   have read :=
     (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a b" "a b").2
-        ((Name.usable_iff _).mp (by decide))).2
+        ((Name.kept_iff _).mp (by decide))).2
   simp [Names.Directory.unspelled, Session.names, Names.entryName, invalid] at read
 
 theorem names_one_to_one_rejects_local_only :
@@ -356,7 +356,8 @@ theorem names_one_to_one_rejects_dashless :
           App.NamesOneToOne placed (Names.Directory.dashless Session.names) Target.impl :=
   -- build 243's entry of `-s243`, in a file whose name begins with `-`, would lead nowhere
   fun h =>
-  Names.dashless_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  Names.dashless_misreads
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 theorem names_one_to_one_rejects_prefixed :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -364,7 +365,8 @@ theorem names_one_to_one_rejects_prefixed :
           App.NamesOneToOne placed (Names.Directory.prefixed Session.names) Target.impl :=
   -- build 189's entries, each in the file of a key, would lead nowhere
   fun h =>
-  Names.prefixed_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  Names.prefixed_misreads
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 theorem names_one_to_one_rejects_fresh_only :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -372,7 +374,8 @@ theorem names_one_to_one_rejects_fresh_only :
           App.NamesOneToOne placed (Names.Directory.freshOnly Session.names) Target.impl :=
   -- build 189's entry of `q189`, which leads to the key `p189`, would lead nowhere
   fun h =>
-  Names.freshOnly_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  Names.freshOnly_misreads
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 theorem names_one_to_one_rejects_newlined :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -380,7 +383,8 @@ theorem names_one_to_one_rejects_newlined :
           App.NamesOneToOne placed (Names.Directory.newlined Session.names) Target.impl :=
   -- build 189's entries, whose bytes end in no newline, would lead nowhere
   fun h =>
-  Names.newlined_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  Names.newlined_misreads
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 theorem names_one_to_one_rejects_untrimmed :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
@@ -389,6 +393,45 @@ theorem names_one_to_one_rejects_untrimmed :
   -- the entry `echo p1` writes, `p1` and a newline, would lead nowhere
   fun h =>
   Names.untrimmed_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+
+theorem names_one_to_one_rejects_keeps_bidi :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.keepsBidi Session.names) Target.impl := by
+  intro h
+  -- `a`, U+202E and `b`, the name an older linger gave `.1`, would stay its name, where a load
+  -- moves it to `"a_b"`
+  have kept :=
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
+      [("a\u202Eb", ".1")]
+  revert kept
+  decide +kernel
+
+theorem names_one_to_one_rejects_drops_migrated :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.dropsMigrated Session.names) Target.impl := by
+  intro h
+  -- `.1`, which an older linger named `a`, U+202E and `b`, would be left with no name, where a load
+  -- names it `"a_b"`
+  have dropped :=
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
+      [("a\u202Eb", ".1")]
+  revert dropped
+  decide +kernel
+
+theorem names_one_to_one_rejects_takes_in_use :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.takesInUse Session.names) Target.impl := by
+  intro h
+  -- `.1`, which an older linger named `a`, U+202E and `b`, would take `"a_b"`, the name of `.2`,
+  -- where a load names it `"a_b-2"`
+  have taken :=
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
+      [("a\u202Eb", ".1"), ("a_b", ".2")]
+  revert taken
+  decide +kernel
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl :=

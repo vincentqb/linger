@@ -140,8 +140,17 @@ theorem cli_one_meaning_rejects_outside :
 theorem cli_one_meaning_rejects_bare :
     ¬App.CliOneMeaning (App.Cli.bare App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
-  have := h.2.2.2.2.1 { text := "" }
-  simp [App.Cli.bare] at this
+  have := congrArg String.length (h.2.2.2.2.1 { text := "" })
+  revert this
+  simp only [App.Cli.bare, String.length_append, String.length_map]
+  decide +kernel
+
+theorem cli_one_meaning_rejects_raw :
+    ¬App.CliOneMeaning (App.Cli.raw App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  intro h
+  -- a typed name's U+202E reaches the terminal as it is, where linger writes U+FFFD
+  have := congrArg String.toList (h.2.2.2.2.1 { text := "\u202E" })
+  simp [App.Cli.raw, String.toList_map, App.Api.Said.drawn, Target.Name.bidiControl] at this
 
 theorem cli_one_meaning_rejects_aliased :
     ¬App.CliOneMeaning (App.Cli.aliased App.cli) Target.impl Terminal.Mediation.versionNumber := by
@@ -393,6 +402,13 @@ theorem cli_orthogonal_rejects_fresh_accepts :
           (by
             unfold Name.Valid; decide)⟩
   exact ((h.2.2.2.2.2 "-x" "-x").mp kept).2.2.2.2 (by decide)
+
+theorem cli_orthogonal_rejects_bidi_fresh :
+    ¬App.CliOrthogonal App.cli (Target.bidiFresh Target.impl) := by
+  intro h
+  -- a new session could take the name `a`, U+202E and `b`, whose override reorders what follows it
+  have kept : (Target.bidiFresh Target.impl).fresh "a\u202Eb" = some "a\u202Eb" := by decide +kernel
+  exact absurd ((h.2.2.2.2.2 "a\u202Eb" "a\u202Eb").mp kept).2 (by decide)
 
 theorem help_exact : App.HelpExact App.cli Display.status := App.help_exact_holds
 

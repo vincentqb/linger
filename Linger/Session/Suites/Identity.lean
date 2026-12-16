@@ -482,6 +482,14 @@ private def targetChecks (e : Env) : IO Unit := do
   let (killRc, _, _) ← e.cli #["kill", "a b"]
   expect (killRc == Linger.Os.Answer.code .notFound && (← e.info "a_b" "pid") == pid && pid.isSome)
       "a kill of a name no session has is never rewritten into a similar one's"
+  -- what linger says of a typed name it draws as it is written, U+FFFD for a bidirectional
+  -- control, which would reorder the text after it
+  let (bidiRc, bidiOut, bidiErr) ← e.cli #["kill", "a\u202Eb"]
+  expect
+      (bidiRc == Linger.Os.Answer.code .notFound && bidiOut.isEmpty &&
+        bidiErr == "linger: no session 'a\uFFFDb'\n")
+      s!"the line that says no session has a typed name holding U+202E shows U+FFFD for it \
+        ({escapedText bidiErr})"
   let (waitRc, _, _) ← e.cli #["wait", "missing name"]
   expect (waitRc == Linger.Os.Answer.code .notFound)
       "wait of a clean name no session has answers that none has it"

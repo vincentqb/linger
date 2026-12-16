@@ -122,7 +122,7 @@ theorem mark_ne_icon (a : Attention) (s : State) : mark a ≠ icon s := by
   cases a <;> cases s <;> decide
 
 /-- **The legend lists the asks and the unread, then each state in the order `State.listed` gives
-them**: `linger help` gives an `Attention` block, one line for each mark, the mark and what it
+them**: `linger --help` gives an `Attention` block, one line for each mark, the mark and what it
 means, then a `State` block, one line for each state, its glyph and what it means. -/
 theorem legend_listed :
     legend =
@@ -269,9 +269,9 @@ theorem summary_printable (attentions : List Attention) :
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
     rcases hi with rfl | rfl | rfl <;> decide
 
-/-! ## The legend `linger help` prints -/
+/-! ## The legend `linger --help` prints -/
 
-/-- The legend lists every state: no session can show a glyph `linger help` does not explain. -/
+/-- The legend lists every state: no session can show a glyph `linger --help` does not explain. -/
 theorem State.mem_listed (s : State) : s ∈ State.listed := by cases s <;> simp [State.listed]
 
 /-- …each once. -/

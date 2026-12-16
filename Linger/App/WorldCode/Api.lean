@@ -2703,7 +2703,9 @@ private def unrenamable (env : Env) (s : Names.Ref) (new : String) : IO (Option 
     return none
 
 /-- `rename old new`: give the session `old` leads to the name `new`, as `Names.Rename.plan`
-decides, holding the names lock. It refuses, changing nothing, an invalid new name (`invalid`), an
+decides, holding the names lock, under which it first moves each entry an older linger left under a
+name with a bidirectional control, as a command's load does (`Names.loadHeld`). It refuses,
+changing nothing, an invalid new name (`invalid`), an
 old name no live or saved session has (`missing`), and, `refused`, a new name a live or saved
 session has, an ended one still listed included, and a session whose daemon this linger does not
 reach, saying why (`unrenamable`), once it asked one of an older build that can hand its session
@@ -2724,7 +2726,7 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
   let refusal ← IO.mkRef (none : Option String)
   let outcome ←
     Names.withLock do
-        let table ← Names.load
+        let table ← Names.loadHeld
         let oldId := Linger.Session.names.resolve table old
         let newId := if valid then Linger.Session.names.resolve table new else none
         let oldHeld ←
@@ -2776,7 +2778,7 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
           -- (`rename_moves`), which no other rename can change while this one holds the lock
           let after := Linger.Session.names.rename table old new id
           unless
-            Linger.Session.names.resolve (← Names.load) new ==
+            Linger.Session.names.resolve (← Names.read) new ==
               Linger.Session.names.resolve after new do
             throw (IO.userError s!"the names changed while '{old}' was renamed '{new}'")
           return Linger.Session.Names.Rename.Plan.move

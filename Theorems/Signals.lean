@@ -103,16 +103,28 @@ private theorem writes_clean_rejects_escaped_row_parts :
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   intro h
-  have := h.1 none {} [] '\x1b' (by simp [Display.Listings.escapedRow])
-  simp [Display.Printable] at this
+  exact absurd (h.1 none {} [] '\x1b' (by simp [Display.Listings.escapedRow])) (by decide)
 
 theorem writes_clean_rejects_escaped_row :
     ¬App.WritesClean.of (Display.Listings.escapedRow Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
   writes_clean_rejects_escaped_row_parts
 
+private theorem writes_clean_rejects_overridden_parts :
+    ¬App.WritesClean (Display.Listings.overridden Display.listing) App.Serve.json State.boot
+        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := by
+  intro h
+  -- a row would begin with U+202E, which a terminal prints, so that the row after it shows reversed
+  exact absurd (h.1 none {} [] '\u202E' (by simp [Display.Listings.overridden])) (by decide)
+
+theorem writes_clean_rejects_overridden :
+    ¬App.WritesClean.of (Display.Listings.overridden Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+  writes_clean_rejects_overridden_parts
+
 theorem writes_clean_rejects_reset :
     ¬App.WritesClean.of (Display.Listings.resetting Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
-  Display.not_clean_reset (h.2.1 .colors none [])
+  Display.not_clean_reset (h.2.1 .colors none []).clean
 
 private theorem writes_clean_rejects_raw_parts :
     ¬App.WritesClean Display.listing (App.Serve.Json.raw App.Serve.json) State.boot Handoff.load
@@ -140,7 +152,7 @@ theorem writes_clean_rejects_raw_notice :
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
         Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
   -- a notice of `ESC c`, written as it came, resets the terminal
-  Display.not_clean_reset (h.2.2.2.1 "" "\x1bc")
+  Display.not_clean_reset (h.2.2.2.1 "" "\x1bc").clean
 
 private theorem writes_clean_rejects_escaped_info_parts :
     ¬App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
@@ -176,14 +188,14 @@ theorem writes_clean_rejects_reset_frames :
   -- a visit reaches the state it opens in, whose frame begins with `ESC c`
   Display.not_clean_reset_prefix _
     (h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false
-        .attributes false none 0 0).1
+        .attributes false none 0 0).1.clean
 
 theorem writes_clean_rejects_reset_updates :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetUpdates Selector.impl) Terminal.Title.ansi Terminal.Title.update
         Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
   -- an update to no rows, all of them clean, begins with `ESC c`
-  Display.not_clean_reset_prefix _ (h.2.2.2.2.2.2.1 [] [] (by simp))
+  Display.not_clean_reset_prefix _ (h.2.2.2.2.2.2.1 [] [] (by simp)).clean
 
 theorem writes_clean_rejects_reset_on_enter :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
@@ -212,7 +224,7 @@ theorem writes_clean_rejects_erased_rows :
         decide +kernel)
   Display.not_clean_erase_line_prefix _
     ((h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false
-        .attributes false none 0 0).2 _ (List.mem_map_of_mem mem))
+        .attributes false none 0 0).2 _ (List.mem_map_of_mem mem)).clean
 
 theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env :=
   App.Signals.standard_holds

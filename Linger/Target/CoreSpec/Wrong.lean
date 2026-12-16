@@ -63,6 +63,14 @@ so that a key an older linger could keep, `-x`, which starts with `-`, names a n
 @[expose]
 def freshAccepts (T : Targets) : Targets := { T with fresh := T.accept }
 
+/-- Targets that give a new session a name as linger did before it refused bidirectional
+controls, clean text that may hold one (`Name.Kept`), so that `a`, U+202E RIGHT-TO-LEFT OVERRIDE
+and `b` names a new session whose name a terminal shows reversed after the override:
+`cli_orthogonal` rejects them. -/
+@[expose]
+def bidiFresh (T : Targets) : Targets :=
+  { T with fresh := fun s => if Name.Kept s then some s else none }
+
 /-- Targets whose reader of a command's words takes no `--`, so that it refuses a name that follows
 one, as a key an older linger kept that starts with `-` must: `names_one_to_one` rejects them. -/
 @[expose]

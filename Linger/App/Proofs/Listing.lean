@@ -75,12 +75,14 @@ theorem ListingExact.rowText_fits (h : ListingExact L S textChar charWidth J enc
     (S.mark (S.ofAttentionName ((info.lookup "attention").getD "")) ::
           ' ' ::
           S.icon (S.ofName ((info.lookup "status").getD "")) ::
-          ' ' :: ((info.lookup "name").getD "").toList.map textChar <+:
+          ' ' :: ((info.lookup "name").getD "").toList.map (Display.drawnText textChar) <+:
         L.rowText width layout info) ∧
       ∀ w,
         width = some w →
-          ((L.rowText width layout info).map charWidth).sum ≤
-            max w (4 + (((info.lookup "name").getD "").toList.map charWidth).sum) :=
+          ((L.rowText width layout info).map (Display.drawnWidth charWidth)).sum ≤
+            max w
+              (4 +
+                (((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum) :=
   h.2.2.2.1 width layout info
 
 /-- **`columns_aligned`, which `listing_exact` replaced**: of any parts whose listings are exact, a
@@ -91,9 +93,10 @@ theorem ListingExact.columns_aligned (h : ListingExact L S textChar charWidth J 
     (∃ blanks : List Char,
         (∀ c ∈ blanks, c = ' ') ∧
           (L.columns layout info).flatten = L.rowText none layout info ++ blanks) ∧
-      ((((info.lookup "name").getD "").toList.map charWidth).sum ≤ layout.nameCol →
-        (L.columns layout info).map (fun part => (part.map charWidth).sum) = layout.spans) :=
-  h.2.2.2.2.1 layout info
+      ((((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum ≤
+          layout.nameCol →
+        (L.columns layout info).map (fun part => (part.map (Display.drawnWidth charWidth)).sum) =
+          layout.spans) := h.2.2.2.2.1 layout info
 
 /-- **`cells_sources`, which `listing_exact` replaced**: of any parts whose listings are exact, a cell
 reads only its sources. -/
@@ -169,8 +172,9 @@ theorem ListingExact.terminalListing_printed
     (rows : List (List (String × String))) :
     L.terminalListing .plain width rows =
       Display.Listing.printed
-        (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows :=
-  (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).1
+        (L.rowText width
+          (Display.Listing.Layout.of (Display.drawnWidth charWidth) L.cells rows width.isSome))
+        rows := (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).1
 
 /-- Of any parts whose listings are exact, a terminal listing in any paint, without its styles, is
 the plain listing. -/

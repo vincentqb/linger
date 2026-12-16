@@ -413,18 +413,19 @@ rows: the query line, `›` and the query with how many listed targets it finds 
 while it is empty, what one may type to find; and from six rows a blank line. Then, before the
 first listing loads, that it is loading; with no row to choose (`rows`), that none matches; and
 otherwise a window of the rows that ends at the cursor's, the cursor's marked `▸`, each row's text
-(`itemText`) in the snapshot's layout, or in one its rows take (`Display.Listing.Layout.of`), with
-a last line that counts the matching rows the window leaves out and names their groups
-(`Display.Listings.hidden`) when it cannot show them all. From three rows: the keys, with what
-Enter does to the row under the cursor, after a blank line from six rows. At most one line for
-each row of the terminal. A saved session's lines, the query's count, what one may type, the
-loading and the no-match lines, the window's last line and the keys are faint (SGR 2), and the row
-under the cursor is in reverse video (SGR 7), whatever the paint; each row's first characters are
-in the styles of its badges (`itemStyles`) as the paint keeps them (`Display.Listing.Paint.keep`),
-as `ls` paints them; and each character of a row's name that the query matches, as the aligner
-marks it (`itemMarked`), is underlined (SGR 4, after its other parameters), and so is the base of
-a matched character of no width, which has no cell of its own (`carried`): what the picker draws
-(`emphasizeCells`), a matched zero-width mark underlining its base. -/
+(`itemText`) in the snapshot's layout, or in one its rows take as drawn
+(`Display.Listing.Layout.of`, `Display.drawnWidth`), with a last line that counts the matching rows
+the window leaves out and names their groups (`Display.Listings.hidden`) when it cannot show them
+all. From three rows: the keys, with what Enter does to the row under the cursor, after a blank
+line from six rows. At most one line for each row of the terminal. A saved session's lines, the
+query's count, what one may type, the loading and the no-match lines, the window's last line and
+the keys are faint (SGR 2), and the row under the cursor is in reverse video (SGR 7), whatever the
+paint; each row's first characters are in the styles of its badges (`itemStyles`) as the paint
+keeps them (`Display.Listing.Paint.keep`), as `ls` paints them; and each character of a row's name
+that the query matches, as the aligner marks it (`itemMarked`), is underlined (SGR 4, after its
+other parameters), and so is the base of a matched character of no width, which has no cell of its
+own (`carried`): what the picker draws (`emphasizeCells`), a matched zero-width mark underlining
+its base. -/
 @[expose]
 def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
     (row : Snapshot → String → List (String × String)) (charWidth : Char → Nat)
@@ -435,8 +436,8 @@ def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
   let height := max 1 rowCount
   let layout :=
     snapshot.layout.getD
-      (Linger.Display.Listing.Layout.of charWidth L.cells (snapshot.candidates.map (row snapshot))
-        true)
+      (Linger.Display.Listing.Layout.of (Linger.Display.drawnWidth charWidth) L.cells
+        (snapshot.candidates.map (row snapshot)) true)
   let labels := if savedTmux then ["tmux save"] else if state.allowCreate then [] else ["read-only"]
   let title : List (List (Char × List Nat)) :=
     if height ≥ 7 then
@@ -525,10 +526,10 @@ def lines (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
     else []
   (title ++ query ++ body ++ footer).take height
 
-/-- A character as a frame shows it: itself when a terminal prints it (`Display.Printable`), and
-`?` otherwise. -/
+/-- A character as a frame shows it: itself when a terminal draws it as it is written
+(`Display.Drawable`), printable and no bidirectional control, and `?` otherwise. -/
 @[expose]
-def shownChar (c : Char) : Char := if Linger.Display.Printable c then c else '?'
+def shownChar (c : Char) : Char := if Linger.Display.Drawable c then c else '?'
 
 /-- The attribute an SGR parameter selects alone, if any: the one ECMA-48 numbers so
 (`Terminal.Vt.Ref.Sgr.params`), of every attribute but a palette color and a direct one, which

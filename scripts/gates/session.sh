@@ -77,7 +77,7 @@ flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
-flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let pathVar [(]name : String[)] := [(]Linger[.]Session[.]process[.]varOf entries name[)][.]value name let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup let tell [(]r : Start[.]Report[)] : IO Unit := [(]start[.]getD asks[)][.]tell r let didNot [(]resumes : Bool[)] [(]why : String[)] : String := s!"session .[{]name[}]. did not [{]if resumes then "resume" else "start"[}]: [{]why[}]" unless [(]← Names[.]resolve name[)] == some id do' \
+flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let pathVar [(]name : String[)] := [(]Linger[.]Session[.]process[.]varOf entries name[)][.]value name let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup let tell [(]r : Start[.]Report[)] : IO Unit := [(]start[.]getD asks[)][.]tell r let didNot [(]resumes : Bool[)] [(]why : String[)] : String := s!"session .[{]name[}]. did not [{]if resumes then "resume" else "start"[}]: [{]why[}]" unless [(]← Names[.]leadsTo name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # A variable that names a path, LINGER_DIR, HOME, SHELL or an XDG base directory, is read as
 # linger's environment policy reads its bytes (`Env.pathOf`, `Env.xdgOf`, the policies `Standard`
@@ -260,11 +260,21 @@ for tie in \
   flat_has "$paths_code" "$tie" \
     || fail "the names directory is read other than as Session.Names.readOf reads it through Linger.Session.names (names_one_to_one): $tie"
 done
-flat_has "$names_code" 'def load : IO Table := Paths[.]namesTable' \
-  || fail "the names table is loaded other than by Paths.namesTable, which reads it as Session.Names.readOf does (names_one_to_one)"
+flat_has "$names_code" 'def read : IO Table := Paths[.]namesTable' \
+  || fail "the names table is read other than by Paths.namesTable, which reads it as Session.Names.readOf does (names_one_to_one)"
+# A command's load moves the entries whose names hold a bidirectional control as the names
+# directory's `migrate` says (`names_one_to_one`), one by one with `move`, holding the names lock
+# it takes at one attempt, and rename's load, which holds it, moves them first.
+for tie in \
+  'private def migrateHeld [(]table : Table[)] : IO Unit := do let after := Linger[.]Session[.]names[.]migrate [(]← filedIds[)] table for [(]entry, moved[)] in table[.]zip after do if entry[.]1 != moved[.]1 then unless ← migrateOne table entry[.]1 moved[.]1 do return' \
+  'def load : IO Table := do let table ← read unless table[.]any [(]Linger[.]Session[.]Names[.]holdsBidi ·[.]1[)] do return table match ← withLockBy [(]← Os[.]Shell[.]monotonicMs[)] [(]do migrateHeld [(]← read[)][)] with' \
+  'def loadHeld : IO Table := do let table ← read unless table[.]any [(]Linger[.]Session[.]Names[.]holdsBidi ·[.]1[)] do return table migrateHeld table read'; do
+  flat_has "$names_code" "$tie" \
+    || fail "a load moves the names other than as Linger.Session.names.migrate says (names_one_to_one): $tie"
+done
 flat_has "$names_code" 'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode tmp [(]ByteArray[.]mk [(]Linger[.]Session[.]names[.]entryBytes id[)][.]toArray[)]' \
   || fail "a names entry is written other than with Linger.Session.names.entryBytes (names_one_to_one)"
-flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]load let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none' \
+flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]loadHeld let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none' \
   || fail "rename reads the names other than holding the names lock"
 flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with' \
   || fail "rename decides other than by Linger.Session.names.renamePlan"
@@ -276,7 +286,8 @@ flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld 
   || fail "a runtime shell calls a part of the names directory by its name: call it through Linger.Session.names, the directory the headlines state"
 # A rename waits for the names lock another rename holds for the directory's `lockWaitMs`, which
 # `patient` holds to the hang bound, and then refuses.
-flat_has "$names_code" 'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← Os[.]Shell[.]nap deadline 10 do break' \
+flat_has "$names_code" 'let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← Os[.]Shell[.]nap deadline 10 do break' \
+  && flat_has "$names_code" 'def withLock [{]α : Type[}] [(]action : IO α[)] : IO α := do match ← withLockBy [(][(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs[)] action with' \
   || fail "a rename waits for the names lock other than for Linger.Session.names.lockWaitMs"
 # A start takes a name only by the process's `result` (`start_one_owner`), a held name kept by
 # the session `Start.planOf` names, decided before the program's start, by the command and again

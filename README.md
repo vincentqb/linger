@@ -407,6 +407,11 @@ it takes as a start does, and the final screen that session left goes. `rename` 
 for the session's daemon to say what it is, and for another rename to let the names go, and
 refuses, changing nothing, when either takes longer.
 
+A name holds no control character and no bidirectional control (U+061C, U+200E, U+200F, U+202A to
+U+202E and U+2066 to U+2069), which would reorder the text after it. The next command renames a
+session an older linger named with one to its name with `_` for each, or, when another session
+has that name, to the first of its `-2`, `-3`, … that none has.
+
 ## tmux-resurrect saves
 
 linger reads the latest tmux-resurrect save where tmux-resurrect keeps it, and never writes,

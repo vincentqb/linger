@@ -46,9 +46,9 @@ private def openDcs : ByteArray := "\x1bPqtitle-probe".toUTF8
 def idleWindowMs : Nat := 3000
 
 /-- Raw foreground program: lower-case keys open a partial sequence, their
-upper-case partners finish it; `r` repeats an identical title, `p` answers a
-liveness probe with more lines than a screen holds, so that they enter its history, and `q`
-exits. No shell prompt or startup file supplies output. -/
+upper-case partners finish it; `r` repeats an identical title, `l` writes a long one and `b` one
+that holds U+202E, `p` answers a liveness probe with more lines than a screen holds, so that they
+enter its history, and `q` exits. No shell prompt or startup file supplies output. -/
 def probe : IO UInt32 := do
   let saved ← termRaw stdinFd
   try
@@ -77,6 +77,8 @@ def probe : IO UInt32 := do
             writeAll stdoutFd editor
           | 108 =>
             writeAll stdoutFd ("\x1b]2;" ++ longEditor ++ "\x07").toUTF8
+          | 98 =>
+            writeAll stdoutFd "\x1b]2;a\u202Eb\x07".toUTF8
           | 112 =>
             writeAll stdoutFd (String.join (List.replicate 30 "\r\nTITLE-PONG")).toUTF8
           | 113 =>
@@ -407,6 +409,22 @@ def run (binary : Option String := none) : IO UInt32 :=
             (longCode == 0 && clipped && displayed.length == maxChars &&
               displayed.endsWith (" · " ++ summary))
             "a long Unicode application title preserves attention within the shared title budget"
+        -- an application title holding U+202E, which would reorder the text after it on a
+        -- terminal that applies the bidirectional algorithm, is drawn with U+FFFD for it in the
+        -- title linger writes after the program's own, which reaches the client as the program
+        -- wrote it, as `editor` does
+        let bidiStart := (← seen.get).bytes.size
+        let bidiTitle := Linger.Display.Title.compose "title-main" "a\u202Eb" summary maxChars
+        let (bidiCode, _, _) ← e.cli #["send", "title-main", "b"]
+        let drawn ←
+          awaitOutput c seen fun s =>
+              titleIs bidiTitle s && hasBytes (since s bidiStart) (Terminal.Title.ansi bidiTitle)
+        let bidiSeen ← seen.get
+        expect
+            (bidiCode == 0 && drawn && has bidiSeen.vt.windowTitle "title-main · a\uFFFDb" &&
+              !bidiSeen.vt.windowTitle.any Linger.Target.Name.bidiControl)
+            s!"an application title holding U+202E reaches the attached client's title with \
+              U+FFFD for it ({escapedText bidiSeen.vt.windowTitle})"
         -- Detach with an unfinished DCS as well: handback must neutralize the
         -- receiver before clearing its title, without terminating the program.
         let detachStart := (← seen.get).bytes.size

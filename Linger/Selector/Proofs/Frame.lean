@@ -82,9 +82,20 @@ private theorem rPaired_reverse {r : List Cell} (h : RPaired r) :
 private theorem frameChar_printable (raw : Char) : Printable (frameChar raw) := by
   unfold frameChar
   split
-  · exact printable_of_bounds ((Input.printable_iff raw).mp ‹_›)
+  · rename_i h
+    simp only [Bool.and_eq_true] at h
+    exact printable_of_bounds ((Input.printable_iff raw).mp h.1)
   · simp only [Printable]
     decide
+
+private theorem frameChar_bidi (raw : Char) :
+    Linger.Target.Name.bidiControl (frameChar raw) = false := by
+  unfold frameChar
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact h.2
+  · decide
 
 private theorem charWidth_cases (c : Char) :
     charWidth c = 0 ∨ charWidth c = 1 ∨ charWidth c = 2 := by
@@ -207,6 +218,69 @@ private theorem styledRow_ok (cols : Nat) (line : List (String × List (List Nat
   rcases hc with hc | ⟨_, rfl⟩
   · exact fit c hc
   · exact fit_blank
+
+/-- A cell as a terminal draws it as written: its base and its marks hold no bidirectional
+control. -/
+def Bidiless (c : Cell) : Prop :=
+  Linger.Target.Name.bidiControl c.base = false ∧
+    ∀ m ∈ c.marks, Linger.Target.Name.bidiControl m = false
+
+private theorem styledCells_bidiless (width : Nat) :
+    ∀ (input : List (Char × Pen)) (used : Nat) (cells : List Cell),
+      (∀ c ∈ cells, Bidiless c) → ∀ c ∈ styledCells width used cells input, Bidiless c := by
+  intro input
+  induction input with
+  | nil =>
+    intro used cells h
+    simpa [styledCells] using h
+  | cons head rest ih =>
+    obtain ⟨raw, pen⟩ := head
+    intro used cells h
+    unfold styledCells
+    split
+    · split
+      · rename_i last before
+        split
+        · apply ih
+          intro c hc
+          simp only [List.mem_cons] at hc
+          rcases hc with rfl | hc
+          · obtain ⟨hb, hm⟩ := h last (by simp)
+            refine ⟨hb, fun m hm' => ?_⟩
+            simp only [List.mem_append, List.mem_singleton] at hm'
+            rcases hm' with hm' | rfl
+            · exact hm m hm'
+            · exact frameChar_bidi raw
+          · exact h c (by simp [hc])
+        · exact ih used _ h
+      · exact ih used _ h
+    · split
+      · exact h
+      · split
+        · apply ih
+          intro c hc
+          simp only [List.mem_cons] at hc
+          rcases hc with rfl | rfl | hc
+          · exact ⟨(by decide : Linger.Target.Name.bidiControl ' ' = false), by simp⟩
+          · exact ⟨frameChar_bidi raw, by simp⟩
+          · exact h c hc
+        · apply ih
+          intro c hc
+          simp only [List.mem_cons] at hc
+          rcases hc with rfl | hc
+          · exact ⟨frameChar_bidi raw, by simp⟩
+          · exact h c hc
+
+/-- A frame line's row holds no bidirectional control: each character shows as `frameChar` shows
+it, and the blanks are blanks. -/
+private theorem styledRow_bidiless (cols : Nat) (line : List (String × List (List Nat))) :
+    ∀ c ∈ (styledRow cols line).toList, Bidiless c := by
+  intro c hc
+  simp only [styledRow, List.toList_toArray, List.mem_append, List.mem_reverse,
+    List.mem_replicate] at hc
+  rcases hc with hc | ⟨_, rfl⟩
+  · exact styledCells_bidiless (cols - 1) _ 0 [] (by simp) c hc
+  · exact ⟨by decide, by simp⟩
 
 private theorem plain_empty : Plain ({} : Pen) := ⟨rfl, rfl, .inl rfl, .inl rfl⟩
 
@@ -331,10 +405,10 @@ private theorem safe_printable {c : Char} (h : Printable c) : Terminal.Render.sa
   simp only [Printable] at h
   exact Terminal.Render.safeChar_eq_self ⟨by omega, by omega, by omega⟩
 
-private theorem clean_utf8 {c : Char} (h : Printable c) :
-    Clean (Terminal.Render.utf8 (Terminal.Render.safeChar c)) := by
-  rw [safe_printable h, Terminal.Render.utf8_eq_utf8EncodeChar]
-  exact clean_piece (p := .text c) h
+private theorem drawn_utf8 {c : Char} (h : Drawable c) :
+    Drawn (Terminal.Render.utf8 (Terminal.Render.safeChar c)) := by
+  rw [safe_printable h.1, Terminal.Render.utf8_eq_utf8EncodeChar]
+  exact drawn_piece (p := .text c) ⟨h.1, by simpa [Piece.chars] using h.2⟩
 
 private theorem joinSemi_eq :
     ∀ codes : List Nat,
@@ -345,58 +419,62 @@ private theorem joinSemi_eq :
     rw [Terminal.Render.joinSemi.eq_3 n (m :: rest) (by simp), joinSemi_eq (m :: rest)]
     simp [render_digits, List.intersperse_cons_cons]
 
-private theorem clean_sgrOf (codes : List Nat) : Clean (Terminal.Render.sgrOf codes) := by
+private theorem drawn_sgrOf (codes : List Nat) : Drawn (Terminal.Render.sgrOf codes) := by
   have : Terminal.Render.sgrOf codes = (Piece.csi false codes 0x6D).bytes := by
     simp [Terminal.Render.sgrOf, Terminal.Render.csiB, Piece.bytes, joinSemi_eq]
   rw [this]
-  exact clean_piece (by simp [Piece.Ok])
+  exact drawn_piece_ok (by simp [Piece.Ok]) rfl
 
-private theorem clean_sgrColorSeq (c : Terminal.Vt.Color) (isFg : Bool) :
-    Clean (Terminal.Render.sgrColorSeq c isFg) := by
+private theorem drawn_sgrColorSeq (c : Terminal.Vt.Color) (isFg : Bool) :
+    Drawn (Terminal.Render.sgrColorSeq c isFg) := by
   unfold Terminal.Render.sgrColorSeq
   split
-  · exact clean_nil
-  · exact clean_sgrOf _
+  · exact drawn_nil
+  · exact drawn_sgrOf _
 
-private theorem clean_penSgr (p : Pen) : Clean (Terminal.Render.penSgr p) :=
-  clean_append (clean_append (clean_sgrOf _) (clean_sgrColorSeq _ _)) (clean_sgrColorSeq _ _)
+private theorem drawn_penSgr (p : Pen) : Drawn (Terminal.Render.penSgr p) :=
+  drawn_append (drawn_append (drawn_sgrOf _) (drawn_sgrColorSeq _ _)) (drawn_sgrColorSeq _ _)
 
-private theorem clean_rowSlot (acc : List UInt8 × Pen × Nat) (c : Cell) (hacc : Clean acc.1)
-    (hc : Fit c) : Clean (Terminal.Render.rowSlot acc c).1 := by
+private theorem drawn_rowSlot (acc : List UInt8 × Pen × Nat) (c : Cell) (hacc : Drawn acc.1)
+    (hc : Fit c) (hd : Bidiless c) : Drawn (Terminal.Render.rowSlot acc c).1 := by
   obtain ⟨s, pen, x⟩ := acc
   obtain ⟨hb, hm, -, -, hw⟩ := hc
-  have marks : Clean (Terminal.Render.utf8s c.marks) := clean_utf8s fun m h => (hm m h).1
+  obtain ⟨db, dm⟩ := hd
+  have marks : Drawn (Terminal.Render.utf8s c.marks) := drawn_utf8s fun m h => ⟨(hm m h).1, dm m h⟩
   unfold Terminal.Render.rowSlot
   dsimp only
   split
-  · exact clean_append hacc marks
+  · exact drawn_append hacc marks
   · rename_i h0
-    have body : Clean (Terminal.Render.cellText c) := clean_append (clean_utf8 hb) marks
-    refine clean_append ?_ ?_
+    have body : Drawn (Terminal.Render.cellText c) := drawn_append (drawn_utf8 ⟨hb, db⟩) marks
+    refine drawn_append ?_ ?_
     · split
       · exact hacc
-      · exact clean_append hacc (clean_penSgr _)
+      · exact drawn_append hacc (drawn_penSgr _)
     · split
       · rename_i h2
         simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h2
         exact absurd (hw (by omega)) h2.2
       · exact body
 
-/-- A row's paint is clean when its cells are `Fit`. -/
-theorem clean_rowAnsi (row : Terminal.Vt.Row) (pen : Pen) (h : ∀ c ∈ row.toList, Fit c) :
-    Clean (Terminal.Render.rowAnsi row pen).1 := by
+/-- A row's paint is drawn as written when its cells are `Fit` and hold no bidirectional
+control (`Bidiless`). -/
+theorem drawn_rowAnsi (row : Terminal.Vt.Row) (pen : Pen)
+    (h : ∀ c ∈ row.toList, Fit c ∧ Bidiless c) : Drawn (Terminal.Render.rowAnsi row pen).1 := by
   have key :
     ∀ (cells : List Cell) (acc : List UInt8 × Pen × Nat),
-      Clean acc.1 → (∀ c ∈ cells, Fit c) → Clean (cells.foldl Terminal.Render.rowSlot acc).1 := by
+      Drawn acc.1 →
+        (∀ c ∈ cells, Fit c ∧ Bidiless c) → Drawn (cells.foldl Terminal.Render.rowSlot acc).1 := by
     intro cells
     induction cells with
     | nil =>
       intro acc hacc _; exact hacc
     | cons c rest ih =>
       intro acc hacc hcells
-      exact ih _ (clean_rowSlot acc c hacc (hcells c (by simp))) fun d hd => hcells d (by simp [hd])
+      have hc := hcells c (by simp)
+      exact ih _ (drawn_rowSlot acc c hacc hc.1 hc.2) fun d hd => hcells d (by simp [hd])
   simp only [Terminal.Render.rowAnsi, ← Array.foldl_toList]
-  exact key row.toList _ clean_nil h
+  exact key row.toList _ drawn_nil h
 
 private theorem threadRows_mem :
     ∀ (rows : List Terminal.Vt.Row) (pen : Pen),
@@ -420,6 +498,21 @@ private theorem picture_fit (state : State) (snapshot : Snapshot)
   obtain ⟨line, -, rfl⟩ := hrow
   exact (styledRow_ok cols line).2.2
 
+/-- Each cell of a frame is `Fit` and holds no bidirectional control. -/
+private theorem picture_drawn (state : State) (snapshot : Snapshot)
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    ∀ row ∈ picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
+      ∀ c ∈ row.toList, Fit c ∧ Bidiless c := by
+  intro row hrow c hc
+  refine
+    ⟨picture_fit state snapshot statusOf loaded paint savedTmux remoteAge cols rows row hrow c hc,
+      ?_⟩
+  simp only [picture, List.mem_map] at hrow
+  obtain ⟨line, -, rfl⟩ := hrow
+  exact styledRow_bidiless cols line c hc
+
 /-- **Each cell of a frame is in a plain pen**: a style's, or a blank's. -/
 private theorem picture_plain (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
@@ -440,22 +533,47 @@ private theorem picture_plain (state : State) (snapshot : Snapshot)
     exact plain_penOf _
   · exact plain_empty
 
+/-- The selector's frame is drawn as written, whatever it shows. -/
+theorem frame_drawn (state : State) (snapshot : Snapshot)
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    Drawn (frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows) := by
+  unfold frame
+  rw [csiPlain_bytes, csiNum_bytes]
+  refine
+    drawn_append
+      (drawn_append (drawn_piece_ok (by simp [Piece.Ok]) rfl)
+        (drawn_piece_ok (by simp [Piece.Ok]) rfl))
+      (drawn_intersperse drawn_crlf fun bytes hbytes => ?_)
+  obtain ⟨row, hrow, q, rfl⟩ := threadRows_mem _ _ bytes hbytes
+  exact
+    drawn_rowAnsi row q
+      (picture_drawn state snapshot statusOf loaded paint savedTmux remoteAge cols rows row hrow)
+
 /-- The selector's frame is clean, whatever it shows. -/
 theorem frame_clean (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
     (cols rows : Nat) :
-    Clean (frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows) := by
-  unfold frame
-  rw [csiPlain_bytes, csiNum_bytes]
-  refine
-    clean_append
-      (clean_append (clean_piece (by simp [Piece.Ok])) (clean_piece (by simp [Piece.Ok])))
-      (clean_intersperse clean_crlf fun bytes hbytes => ?_)
-  obtain ⟨row, hrow, q, rfl⟩ := threadRows_mem _ _ bytes hbytes
+    Clean (frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows) :=
+  (frame_drawn state snapshot statusOf loaded paint savedTmux remoteAge cols rows).clean
+
+/-- Each row of the selector's frame, painted on its own, is drawn as written. -/
+theorem frameRows_drawn (state : State) (snapshot : Snapshot)
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    ∀ row ∈ frameRows state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
+      Drawn row := by
+  intro bytes hbytes
+  simp only [frameRows, List.mem_map] at hbytes
+  obtain ⟨row, hrow, rfl⟩ := hbytes
+  rw [csiNum_bytes]
   exact
-    clean_rowAnsi row q
-      (picture_fit state snapshot statusOf loaded paint savedTmux remoteAge cols rows row hrow)
+    drawn_append (drawn_piece_ok (by simp [Piece.Ok]) rfl)
+      (drawn_rowAnsi row {}
+        (picture_drawn state snapshot statusOf loaded paint savedTmux remoteAge cols rows row hrow))
 
 /-- Each row of the selector's frame, painted on its own, is clean. -/
 theorem frameRows_clean (state : State) (snapshot : Snapshot)
@@ -463,15 +581,10 @@ theorem frameRows_clean (state : State) (snapshot : Snapshot)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
     (cols rows : Nat) :
     ∀ row ∈ frameRows state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
-      Clean row := by
-  intro bytes hbytes
-  simp only [frameRows, List.mem_map] at hbytes
-  obtain ⟨row, hrow, rfl⟩ := hbytes
-  rw [csiNum_bytes]
-  exact
-    clean_append (clean_piece (by simp [Piece.Ok]))
-      (clean_rowAnsi row {}
-        (picture_fit state snapshot statusOf loaded paint savedTmux remoteAge cols rows row hrow))
+      Clean row :=
+  fun row hrow =>
+  (frameRows_drawn state snapshot statusOf loaded paint savedTmux remoteAge cols rows row
+      hrow).clean
 
 /-- `CSI row ; col H`, as the renderer writes it, is the spec's piece. -/
 theorem csiNum2_bytes (a b : Nat) (final : UInt8) :
@@ -497,6 +610,27 @@ theorem update_clean (before after : List (List UInt8)) (h : ∀ row ∈ after, 
     · exact clean_nil
     · rw [csiNum2_bytes]
       exact clean_append (clean_piece (by simp [Piece.Ok])) (hrows row (by simp))
+
+/-- An update between frames whose rows are drawn as written is drawn as written: cursor moves and
+those rows. -/
+theorem update_drawn (before after : List (List UInt8)) (h : ∀ row ∈ after, Drawn row) :
+    Drawn (update before after) := by
+  suffices
+    ∀ (after : List (List UInt8)) (y : Nat) (before : List (List UInt8)),
+      (∀ row ∈ after, Drawn row) → Drawn (updateFrom y before after)
+    from this after 0 before h
+  intro after
+  induction after with
+  | nil =>
+    intro y before _; exact drawn_nil
+  | cons row rest ih =>
+    intro y before hrows
+    simp only [updateFrom]
+    refine drawn_append ?_ (ih _ _ fun r hr => hrows r (by simp [hr]))
+    split
+    · exact drawn_nil
+    · rw [csiNum2_bytes]
+      exact drawn_append (drawn_piece_ok (by simp [Piece.Ok]) rfl) (hrows row (by simp))
 
 /-- What the selector writes when it takes the terminal is clean. -/
 theorem enterAnsi_clean : Clean enterAnsi := by

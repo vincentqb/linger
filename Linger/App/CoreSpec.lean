@@ -1156,14 +1156,19 @@ def StartsOnce {V : Type} (K : Client.Policy V) : Prop :=
 entry is in (`entryFile`, `entryName`); every ID a session may have, a fresh one or a key, reads
 back from the bytes its entry holds (`entryBytes`, `idOf`); any bytes hold the ID
 `Session.Names.idOf` reads in them, so that an entry a person wrote with a newline after its ID
-leads to it; and each names directory an older linger left reads, as `Session.Names.readOf` reads
-its files, as the table its sessions had (`Session.Names.references`). -/
+leads to it; each names directory an older linger left reads, as `Session.Names.readOf` reads
+its files, as the table its sessions had (`Session.Names.references`); and a command's load leaves
+the table as `Session.Names.migrate` says, of the IDs some session's files have: each entry whose
+name holds a bidirectional control moved, in the table's order, to the first of its candidates, the
+name with each such character as `_` and then that name with `-2`, `-3` and so on, that no entry
+and no session's files hold, keeping its ID. -/
 @[expose, reducible]
 def NamesReadAsWritten (N : Session.Names.Directory) : Prop :=
   (∀ name, Target.Name.Accepted name → N.entryName (N.entryFile name) = some name) ∧
     (∀ id, Session.Names.Fresh id ∨ Target.Name.Valid id → N.idOf (N.entryBytes id) = some id) ∧
     (∀ bytes, N.idOf bytes = Session.Names.idOf bytes) ∧
-    ∀ r ∈ Session.Names.references, Session.Names.readOf N r.files = r.table
+    (∀ r ∈ Session.Names.references, Session.Names.readOf N r.files = r.table) ∧
+    ∀ ids t, N.migrate ids t = Session.Names.migrate ids t
 
 /-- **Names and sessions are one to one** (`names_one_to_one`), given how the operating system
 places a name (`placed`, which the world claim `Os.Place.NoReplace` constrains), a names directory
@@ -1180,15 +1185,15 @@ a free one keeps the table one linger keeps, leads the new name to the session's
 elsewhere, and leaves every other name; a start's claim of an unnamed name for a fresh ID unused in
 the table does too, the name then leading to the ID; a name an ID shows as is its entry's, or the ID
 itself, checked; a rename plans as `Session.Names.Rename.planOf` says; of two placements of a name,
-once the first places a file the second fails; a name is accepted exactly as itself, clean text or a
-key, a usable name reads back from a command's target words and from its entry file, and clean text
-with spaces and symbols is a name; a name checks exactly as itself, when it is a key; a list of
-hosts checks exactly as itself, when no host repeats and each is clean; a target is valid exactly by
-the one target grammar (`Target.Remote.validOf`); a command's target is read from its words as
-`Target.Remote.operand` reads it, after `--` or not, with the words after it as they are; a target
-splits at its first `@` as `Target.Remote.targetOf` splits one of that grammar, its name exact and
-its host verbatim; and the names directory reads as every linger that kept one wrote it
-(`NamesReadAsWritten`). -/
+once the first places a file the second fails; a name is accepted exactly as itself, clean text as
+an older linger took it, which may hold bidirectional controls, or a key, such a name reads back
+from a command's target words and from its entry file, and clean text with spaces and symbols is a
+name; a name checks exactly as itself, when it is a key; a list of hosts checks exactly as itself,
+when no host repeats and each is clean; a target is valid exactly by the one target grammar
+(`Target.Remote.validOf`); a command's target is read from its words as `Target.Remote.operand`
+reads it, after `--` or not, with the words after it as they are; a target splits at its first `@`
+as `Target.Remote.targetOf` splits one of that grammar, its name exact and its host verbatim; and
+the names directory reads as every linger that kept one wrote it (`NamesReadAsWritten`). -/
 @[expose, reducible]
 def NamesOneToOne
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
@@ -1228,7 +1233,7 @@ def NamesOneToOne
         (N.call second).run placed after src' dst = none) ∧
     (∀ s name,
       (T.accept s = some name ↔ name = s ∧ Target.Name.Accepted s) ∧
-        (Target.Name.Usable name →
+        (Target.Name.Kept name →
           T.targetArgs ["--", name] = some (name, []) ∧
             N.entryName (N.entryFile name) = some name)) ∧
     T.accept "build · ✓ tests" = some "build · ✓ tests" ∧
@@ -1464,7 +1469,8 @@ namespace Linger.App
 linger's version: every command line goes where `Entry.Route.of` says; the request of a command
 line that reaches the session CLI is its first word's operation; a request takes its operation's
 transition (`Api.Request.act`); a command answers what is true of what it found
-(`Api.Found.answer`); what a command says is `linger: ` and the text on a line of its own, which
+(`Api.Found.answer`); what a command says is `linger: ` and the text on a line of its own, each
+control and bidirectional control of it but a line break as U+FFFD (`Api.Said.drawn`), which
 starts a line on a terminal it has just handed back; each operation has one word, and no other
 word names it; the table lists each operation once, in order; help lists each command's line, in
 table order; each word of the table names its own command, and its line begins with it and a
@@ -1488,7 +1494,8 @@ def CliOneMeaning (C : Cli) (T : Target.Targets) (versionNumber : String) : Prop
     C.plan = Api.Request.act ∧
     C.answer = Api.Found.answer ∧
     (∀ said : Api.Said,
-      C.render said = (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n") ∧
+      C.render said =
+        (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text.map Api.Said.drawn ++ "\n") ∧
     (∀ op : Commands.Op,
       ∃ word,
         (C.lookup word).map (·.op) = some op ∧
@@ -1675,20 +1682,23 @@ namespace Linger.App
 
 /-! ## What linger writes to a terminal -/
 
-/-- **Everything linger writes to a terminal is clean text** (`Display.Clean`), given listings
-(`Display.Listings`), which lay out a row, print rows and write a notification, and what `serve`
-reads and writes as JSON (`Serve.Json`), whose records `serve` and `ls --porcelain` give; how a
-session boots, loads a handoff and steps, and what its
-`info` replies say; a chooser (`Selector.Machine`), which steps on a key, enters with its first
-listing, lists its rows again, paints them and takes the terminal and gives it back with its two
-sequences; and how the terminal toolkit writes a title, a title's update, a screen's text, its
-history and the sequence that leaves it: a row's text is printable (`Display.Printable`), and a
-listing and a notification are clean; each key and field of a record is printable, so of the
-characters JSON escapes it holds only the line and paragraph separators; at every state a daemon
-runs, its `info` reply is the UTF-8 of tabs, newlines and printable characters; at every state a
-chooser holds (`Selector.Picker.Reached`), each frame and each of its rows is clean, and so is an
-update to clean rows; and so are the chooser's two sequences, titles and their updates, a screen's
-text, its history and the leave sequence. -/
+/-- **Everything linger writes to a terminal is clean text** (`Display.Clean`), and what it
+draws is drawn as written (`Display.Drawn`), given listings (`Display.Listings`), which lay out a
+row, print rows, write a notification and compose a title, and what `serve` reads and writes as
+JSON (`Serve.Json`), whose records `serve` and `ls --porcelain` give; how a session boots, loads a
+handoff and steps, and what its `info` replies say; a chooser (`Selector.Machine`), which steps on
+a key, enters with its first listing, lists its rows again, paints them and takes the terminal and
+gives it back with its two sequences; and how the terminal toolkit writes a title, a title's
+update, a screen's text, its history and the sequence that leaves it: a row's text is drawable
+(`Display.Drawable`), printable and free of bidirectional controls, and a listing and a
+notification are drawn as written; each key and field of a record is printable, so of the
+characters JSON escapes it holds only the line and paragraph separators, and keeps a bidirectional
+control as data; at every state a daemon runs, its `info` reply is the UTF-8 of tabs, newlines and
+printable characters; at every state a chooser holds (`Selector.Picker.Reached`), each frame and
+each of its rows is drawn as written, and so is an update to such rows, and the chooser's two
+sequences are clean; titles and their updates are clean, and the update to a title the listings
+compose, of a summary free of bidirectional controls, as linger's glyphs are, is drawn as written;
+and a screen's text, its history and the leave sequence are clean. -/
 @[expose, reducible]
 def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1696,12 +1706,12 @@ def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
     (infoText : S → List UInt8) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
     (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
     (leaveAnsi : List UInt8) : Prop :=
-  (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Printable c) ∧
-    (∀ paint width rows, Display.Clean (L.terminalListing paint width rows)) ∧
+  (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Drawable c) ∧
+    (∀ paint width rows, Display.Drawn (L.terminalListing paint width rows)) ∧
     (∀ rows record (key : String) (field : Display.Listing.Field),
       record ∈ J.records rows →
         record[key]? = some field → ∀ c ∈ key.toList ++ field.render.toList, Display.Printable c) ∧
-    (∀ name notice, Display.Clean (L.notification name notice)) ∧
+    (∀ name notice, Display.Drawn (L.notification name notice)) ∧
     (∀ (o : Session.Origin V) pre s,
       Session.reach boot load step o pre = some s →
         ∃ cs : List Char,
@@ -1710,14 +1720,17 @@ def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
     Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun s =>
         ∀ snapshot statusOf loaded paint savedTmux remoteAge cols rows,
-          Display.Clean (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows) ∧
+          Display.Drawn (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows) ∧
             ∀ row ∈ Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows,
-              Display.Clean row) ∧
-    (∀ before after, (∀ row ∈ after, Display.Clean row) → Display.Clean (Sel.update before after)) ∧
+              Display.Drawn row) ∧
+    (∀ before after, (∀ row ∈ after, Display.Drawn row) → Display.Drawn (Sel.update before after)) ∧
     Display.Clean Sel.enterAnsi ∧
     Display.Clean Sel.exitAnsi ∧
     (∀ title, Display.Clean (titleAnsi title)) ∧
     (∀ v title, Display.Clean (titleUpdate v title)) ∧
+    (∀ v session application summary capacity,
+      (∀ c ∈ summary.toList, Target.Name.bidiControl c = false) →
+        Display.Drawn (titleUpdate v (L.compose session application summary capacity))) ∧
     (∀ v, Display.Clean (screenText v)) ∧ (∀ v, Display.Clean (history v)) ∧ Display.Clean leaveAnsi
 
 /-! ## What an upgrade carries over -/
@@ -1880,7 +1893,10 @@ listing in a paint is the plain one with each row's attention mark in its attent
 its state icon in its state's (`Display.Listing.badges`), each as the paint keeps it
 (`Display.Listing.Paint.keep`), none when it is plain, without its colours when NO_COLOR asks for
 none and whole when it colors, each kept style between the sequence that selects it and the one
-that resets every attribute, and no other character styled (`Display.Listing.styled`). -/
+that resets every attribute, and no other character styled (`Display.Listing.styled`). Each
+character a row shows is drawn (`Display.drawnText`), a bidirectional control as U+FFFD, and each
+width is the columns a text takes as drawn (`Display.drawnWidth`), while records keep such a
+character as data. -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
     (charWidth : Char → Nat) (J : Serve.Json) (encodeLines : Array Serve.Record → String)
@@ -1898,18 +1914,22 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
       (S.mark (S.ofAttentionName ((info.lookup "attention").getD "")) ::
             ' ' ::
             S.icon (S.ofName ((info.lookup "status").getD "")) ::
-            ' ' :: ((info.lookup "name").getD "").toList.map textChar <+:
+            ' ' :: ((info.lookup "name").getD "").toList.map (Display.drawnText textChar) <+:
           L.rowText width layout info) ∧
         ∀ w,
           width = some w →
-            ((L.rowText width layout info).map charWidth).sum ≤
-              max w (4 + (((info.lookup "name").getD "").toList.map charWidth).sum)) ∧
+            ((L.rowText width layout info).map (Display.drawnWidth charWidth)).sum ≤
+              max w
+                (4 +
+                  (((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum)) ∧
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (∃ blanks : List Char,
           (∀ c ∈ blanks, c = ' ') ∧
             (L.columns layout info).flatten = L.rowText none layout info ++ blanks) ∧
-        ((((info.lookup "name").getD "").toList.map charWidth).sum ≤ layout.nameCol →
-          (L.columns layout info).map (fun part => (part.map charWidth).sum) = layout.spans)) ∧
+        ((((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum ≤
+            layout.nameCol →
+          (L.columns layout info).map (fun part => (part.map (Display.drawnWidth charWidth)).sum) =
+            layout.spans)) ∧
     (∀ i (info info' : List (String × String)),
       (∀ key ∈ Display.Listing.cellSources.getD i [], info.lookup key = info'.lookup key) →
         (L.cells info)[i]? = (L.cells info')[i]?) ∧
@@ -1947,7 +1967,9 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
     (∀ width rows,
       L.terminalListing .plain width rows =
           Display.Listing.printed
-            (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows ∧
+            (L.rowText width
+              (Display.Listing.Layout.of (Display.drawnWidth charWidth) L.cells rows width.isSome))
+            rows ∧
         ∀ paint,
           Display.unstyled (L.terminalListing paint width rows) =
             L.terminalListing .plain width rows) ∧
@@ -1955,8 +1977,8 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
     (∀ w layout (info : List (String × String)),
       L.rowText (some w) layout info =
         (L.rowText none layout info).take (4 + ((info.lookup "name").getD "").length) ++
-          Display.Listing.clip charWidth
-            (w - 4 - (((info.lookup "name").getD "").toList.map charWidth).sum)
+          Display.Listing.clip (Display.drawnWidth charWidth)
+            (w - 4 - (((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum)
             ((L.rowText none layout info).drop (4 + ((info.lookup "name").getD "").length))) ∧
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (L.columns layout info).drop 3 =
@@ -1964,10 +1986,11 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
           (if wi.1 = 0 then []
               else
                 ' ' ::
-                    Display.Listing.padTo charWidth wi.1
-                      (Display.Listing.clip charWidth wi.1 ((L.cells info).getD wi.2 "").toList) ++
+                    Display.Listing.padTo (Display.drawnWidth charWidth) wi.1
+                      (Display.Listing.clip (Display.drawnWidth charWidth) wi.1
+                        ((L.cells info).getD wi.2 "").toList) ++
                   [' ']).map
-            textChar) ∧
+            (Display.drawnText textChar)) ∧
     (∀ info : List (String × String),
       L.cells info =
         [Display.Listing.captionCell S.ofName S.ofAttentionName
@@ -1984,9 +2007,9 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (L.columns layout info)[2]? =
         some
-          ((Display.Listing.padTo charWidth layout.nameCol
+          ((Display.Listing.padTo (Display.drawnWidth charWidth) layout.nameCol
                 ((info.lookup "name").getD "").toList).map
-            textChar)) ∧
+            (Display.drawnText textChar))) ∧
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       L.rowText none layout info =
         (L.columns layout info).flatten.take (4 + ((info.lookup "name").getD "").length) ++
@@ -1997,7 +2020,9 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
       L.terminalListing paint width rows =
         Display.Listing.styled
           (fun row => (Display.Listing.badges S.ofAttentionName S.ofName row).map paint.keep)
-          (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows
+          (L.rowText width
+            (Display.Listing.Layout.of (Display.drawnWidth charWidth) L.cells rows width.isSome))
+          rows
 
 /-! ## Views that change only when their meaning does -/
 

@@ -961,6 +961,11 @@ theorem cli_one_meaning_rejects_bare :
   sorry
 
 @[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_raw :
+    ¬App.CliOneMeaning (App.Cli.raw App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
+
+@[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_aliased :
     ¬App.CliOneMeaning (App.Cli.aliased App.cli) Target.impl Terminal.Mediation.versionNumber := by
   sorry
@@ -1084,6 +1089,10 @@ theorem cli_orthogonal_rejects_unparsed_help :
 @[kills cli_orthogonal]
 theorem cli_orthogonal_rejects_fresh_accepts :
     ¬App.CliOrthogonal App.cli (Target.freshAccepts Target.impl) := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_bidi_fresh :
+    ¬App.CliOrthogonal App.cli (Target.bidiFresh Target.impl) := by sorry
 
 theorem help_exact : App.HelpExact App.cli Display.status := by sorry
 
@@ -3805,6 +3814,27 @@ theorem names_one_to_one_rejects_untrimmed :
           App.NamesOneToOne placed (Names.Directory.untrimmed Session.names) Target.impl := by
   sorry
 
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_keeps_bidi :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.keepsBidi Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_drops_migrated :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.dropsMigrated Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_takes_in_use :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.takesInUse Session.names) Target.impl := by
+  sorry
+
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl := by sorry
 
@@ -5118,6 +5148,13 @@ theorem writes_clean_rejects_escaped_row :
   sorry
 
 @[kills writes_clean]
+theorem writes_clean_rejects_overridden :
+    ¬App.WritesClean.of (Display.Listings.overridden Display.listing) App.Serve.json Session.impl
+        Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
+        Terminal.Render.history Terminal.Render.leaveAnsi := by
+  sorry
+
+@[kills writes_clean]
 theorem writes_clean_rejects_reset :
     ¬App.WritesClean.of (Display.Listings.resetting Display.listing) App.Serve.json Session.impl
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
@@ -5684,9 +5721,21 @@ theorem views_stable_rejects_silent_notice :
   sorry
 
 @[kills views_stable]
+theorem views_stable_rejects_bidi_notice :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.bidiNotice Display.listing) := by
+  sorry
+
+@[kills views_stable]
 theorem views_stable_rejects_titleless :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.titleless Display.listing) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_bidi_title :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.bidiTitle Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -5740,6 +5789,12 @@ theorem chooser_shows_rejects_blank :
 theorem chooser_shows_rejects_hidden_query :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.hidesQuery Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_bidi_shown :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.bidiShown Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]

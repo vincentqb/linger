@@ -3920,6 +3920,76 @@ end Linger.Session.Names.Rename
 
 namespace Linger.Session.Names
 
+/-! ## Names that hold a bidirectional control
+
+No new name holds a bidirectional control (`Target.Name.bidiControl`), and every session an older
+linger named with one is renamed as a command loads the names table, each such character replaced
+with `_`. Keys have always been made of `okChar`s, and since linger build 198 every other name has
+led to a fresh ID through an entry, so a session's name holds one only in its entry, which the load
+moves. -/
+
+/-- Whether a name holds a bidirectional control (`Target.Name.bidiControl`). -/
+@[expose]
+def holdsBidi (name : String) : Bool := name.toList.any Target.Name.bidiControl
+
+/-- The longest start of `cs` whose UTF-8 takes at most `room` bytes. -/
+@[expose]
+def fitBytes : Nat → List Char → List Char
+  | _, [] => []
+  | room, c :: rest => if c.utf8Size ≤ room then c :: fitBytes (room - c.utf8Size) rest else []
+
+/-- **The `k`th name a migrated session may take**, of the name it had: for `k` below 2, the name
+as a title shows it (`Target.Name.shown`), each bidirectional control as `_`, which a person can
+type; else that name, cut at a character to leave room within `Target.Name.maxBytes` for `-` and
+the decimal digits of `k`, then `-` and those digits: `"a_b"`, then `"a_b-2"`, `"a_b-3"` and so
+on. -/
+@[expose]
+def candidate (name : String) (k : Nat) : String :=
+  if k < 2 then Target.Name.shown name
+  else
+    String.ofList
+        (fitBytes (Target.Name.maxBytes - 1 - (toString k).length)
+          (Target.Name.shown name).toList) ++
+      "-" ++
+      toString k
+
+/-- **Whether a name is in use** in a table, of the IDs some session's files have (`ids`): an entry
+has it, or it is a key no entry leads to, which leads to the ID it is (`Names.resolve`), and some
+session's files have that ID. -/
+@[expose]
+def inUse (ids : List String) (t : Table) (name : String) : Bool :=
+  (t.lookup name).isSome ||
+    (decide (Target.Name.Valid name) && !t.any (·.2 == name) && ids.contains name)
+
+/-- The migration's walk through the entries `rest`, of the IDs some session's files have and the
+entries it has walked, `done`, as they now are: an entry whose name holds a bidirectional control
+(`holdsBidi`) keeps its place and its ID and takes the first of its candidates (`candidate`) not in
+use in the table as the entries before it left it, itself still under its old name (`inUse`), of as
+many candidates as the table has entries and the files have IDs, and one more; every other entry
+stays as it is. -/
+@[expose]
+def migrateFrom (ids : List String) (done : Table) : Table → Table
+  | [] => done
+  | e :: rest =>
+    if holdsBidi e.1 then
+      migrateFrom ids
+        (done ++
+          [((((List.range ((done ++ e :: rest).length + ids.length + 1)).map fun i =>
+                        candidate e.1 (i + 1)).find?
+                    fun c => !inUse ids (done ++ e :: rest) c).getD
+                (Target.Name.shown e.1),
+              e.2)])
+        rest
+    else migrateFrom ids (done ++ [e]) rest
+
+/-- **The names table a command's load leaves**, of the IDs some session's files have (`ids`) and
+the table the names directory holds (`t`): each entry whose name holds a bidirectional control
+moves to the first of its candidates no entry and no session's files hold, in the table's order,
+keeping its place and its ID, so that the session it leads to keeps everything but its name, and
+every other entry stays as it is (`migrateFrom`). -/
+@[expose]
+def migrate (ids : List String) (t : Table) : Table := migrateFrom ids [] t
+
 /-- How long a rename waits for the names lock another rename holds before it refuses: the hang
 bound, past which it takes the holder as hung. `patient` holds a names directory's `lockWaitMs`
 to it. -/
@@ -3930,8 +4000,9 @@ def lockWaitMs : Nat := Os.hangMs
 what a start's claim of a name and a rename leave of the table, what a rename does, how each
 operation places a name on disk, the file a name's entry is in and the name a file holds, whether a
 process that holds a session's locks may act as its owner, what a process leaves of the lock
-files as it lets a name's locks go, and what a process does about a session's lock it tried, from
-who holds it. -/
+files as it lets a name's locks go, what a process does about a session's lock it tried, from
+who holds it, how long a rename waits for the names lock, and what a command's load leaves of the
+table, each name that holds a bidirectional control moved. -/
 structure Directory where
   /-- The ID a name leads to in a table, if any. -/
   resolve : Table → String → Option String
@@ -3966,6 +4037,10 @@ structure Directory where
   /-- How long, in milliseconds, a rename waits for the names lock another rename holds before
   it refuses. -/
   lockWaitMs : Nat
+  /-- The names table a command's load leaves of the one the directory holds, of the IDs some
+  session's files have: each name that holds a bidirectional control moved to one a person can
+  type. -/
+  migrate : List String → Table → Table
 
 /-- **The names table a names directory reads as**, of a names directory `N`, from each file in
 it, its name and then its bytes, in the directory's order: each file whose name holds a name

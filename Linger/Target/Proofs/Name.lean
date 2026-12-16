@@ -126,6 +126,10 @@ theorem sanitize_length_le (s : String) : (sanitize s).toList.length ≤ maxLen 
 theorem usable_iff (s : String) : usable s = true ↔ Usable s := by
   simp [usable, Usable, List.all_eq_true, and_assoc]
 
+/-- `kept` decides `Kept`. -/
+theorem kept_iff (s : String) : kept s = true ↔ Kept s := by
+  simp [kept, Kept, List.all_eq_true, and_assoc]
+
 /-- `check` decides `Valid`. -/
 theorem check_isSome_iff (s : String) : (check s).isSome = true ↔ Valid s := by
   cases h : check s with
@@ -140,10 +144,10 @@ theorem check_isSome_iff (s : String) : (check s).isSome = true ↔ Valid s := b
 /-- **A name is accepted exactly as it is, when it is clean text or an older key.** -/
 theorem accept_eq_some_iff (s result : String) :
     accept s = some result ↔ result = s ∧ Accepted s := by
-  have exact : accept s = if usable s || (check s).isSome then some s else none := rfl
+  have exact : accept s = if kept s || (check s).isSome then some s else none := rfl
   rw [exact]
   unfold Accepted
-  rw [← usable_iff, ← check_isSome_iff]
+  rw [← kept_iff, ← check_isSome_iff]
   constructor
   · intro h
     split at h
@@ -151,7 +155,7 @@ theorem accept_eq_some_iff (s result : String) :
       exact ⟨(Option.some.inj h).symm, by simpa using ok⟩
     · cases h
   · rintro ⟨rfl, h⟩
-    have ok : (usable result || (check result).isSome) = true := by simpa using h
+    have ok : (kept result || (check result).isSome) = true := by simpa using h
     simp only [ok, ↓reduceIte]
 
 /-- **A new session takes a name exactly as it is, when it is clean text** (`Usable`), so that no
@@ -182,7 +186,7 @@ theorem accepted_no_at (s : String) (h : Accepted s) : ∀ c ∈ s.toList, c ≠
   subst heq
   rcases h with h | h
   · have := h.2.2.1 '@' hc
-    simp [textChar] at this
+    simp [textChar, bidiControl] at this
   · exact okChar_no_at '@' (h.2.2.1 '@' hc) rfl
 
 end Linger.Target.Name

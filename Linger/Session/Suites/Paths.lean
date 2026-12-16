@@ -16,8 +16,9 @@ linger itself, with a LINGER_DIR that is not UTF-8, in a directory of its own. H
 directory it would keep sockets or state in runs on places planted in a scratch directory and at
 `/`, which root owns (`judged`), the fallback `/tmp/linger-$UID/state/<host>` by its shape alone,
 at a scratch path, since its own comes from the user's id; and linger itself refuses a LINGER_DIR
-root owns and a link where it chose its sockets' directory. As root, who owns `/`, neither check of
-`/` has another user's directory to judge, so neither judges it or starts linger there: each fails.
+root owns, one below a file, whose ESC the line that refuses it shows as U+FFFD, and a link where
+it chose its sockets' directory. As root, who owns `/`, neither check of `/` has another user's
+directory to judge, so neither judges it or starts linger there: each fails.
 linger also refuses a LINGER_DIR others may enter and one its owner may not write in, leaving each
 as it was, and reaches HOME's state through a link at `.local/state/linger`, but not at the
 `<host>` it chose below it. -/
@@ -267,6 +268,24 @@ private def refusedRoot : IO Unit := do
           s!"linger refuses a LINGER_DIR another user owns with one line and answers 1 (rc={rc}, \
           out={out.quote}, err={err.quote})"
 
+/-- linger draws what it says as it is written: a LINGER_DIR below a file, whose name holds ESC, is
+refused on one line that shows U+FFFD for the ESC, so that the line drives no terminal it is read
+on, and linger answers 1. -/
+private def refusedEscape : IO Unit :=
+  IO.FS.withTempDir fun root => do
+    let real ←
+      Env.at ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString root.toString
+          (root / "home").toString
+    IO.FS.writeFile (root / "a file") "a file"
+    let (rc, out, err) ←
+      real.cliEnv #[("LINGER_DIR", some (root / "a file" / "x\x1b[31m").toString)] #["ls"]
+    expect
+        (rc == 1 && out.isEmpty &&
+          err ==
+            s!"linger: refusing the directory {root / "a file" / "x\uFFFD[31m"}: not a directory\n")
+        s!"a LINGER_DIR whose name holds ESC is refused on one line that shows U+FFFD for it, and \
+          linger answers 1 (rc={rc}, out={escapedText out}, err={escapedText err})"
+
 /-- linger refuses a link where it chose its sockets' directory, `$XDG_RUNTIME_DIR/linger`, saying
 so on one line, answers 1, and leaves the link and the directory it leads to as they were, its
 mode and its entries: the command line works in the namespace the environment names, which it
@@ -448,6 +467,7 @@ def run : IO UInt32 := do
   unreadableStart
   IO.FS.withTempDir judged
   refusedRoot
+  refusedEscape
   refusedLink
   refusedOpen
   refusedUnwritable

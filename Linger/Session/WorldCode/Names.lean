@@ -21,7 +21,10 @@ moves one with a rename that may not replace, so neither ever replaces a name
 (`Names.call_second_fails`). A fresh ID is claimed by creating its persistent checkpoint lock the
 same way, and that lock stays while a record or an entry names the ID (`Locks.release`). Renames, and the
 removal of an entry whose session is gone, hold the names lock, `names/.lock`; a start needs no
-lock to place an entry, since it places one only where none is. -/
+lock to place an entry, since it places one only where none is. A command's load of the table
+moves each entry whose name holds a bidirectional control, as an older linger left it, as a rename
+would (`Names.migrate`), holding the names lock it takes at one attempt; a daemon's look at a name
+reads the table as it is. -/
 
 namespace Linger.Session.Shell.Names
 
@@ -55,30 +58,9 @@ private def entryPath (name : String) : IO String := do
 
 /-- The names table the directory holds now, as `Session.Names.readOf` reads its files
 (`Paths.namesTable`): each file that holds a name (`entryName`), as the directory spells it, and
-an ID (`idOf`). A file removed while this reads is left out. -/
-def load : IO Table := Paths.namesTable
-
-/-- The ID `name` leads to now (`Names.resolve`). -/
-def resolve (name : String) : IO (Option String) := do
-  return Linger.Session.names.resolve (← load) name
-
-/-- The session `name` leads to now, or `none`. -/
-def find (name : String) : IO (Option Ref) := do
-  return (← resolve name).map ({ name, id := · })
-
-/-- The name the session with ID `id` shows now (`Names.nameOf`). -/
-def nameOf (id : String) : IO (Option String) := do
-  return Linger.Session.names.nameOf (← load) id
-
-/-- The name to say in a message about the session with ID `id`: the name it shows, or `?` when
-linger cannot tell the name, because no name leads to the ID or the names table cannot be read,
-since an ID is never shown as a name. Every use is a diagnostic, so it throws nothing: a names
-table that cannot be read changes what a message says, and nothing that is done. -/
-def said (id : String) : IO String := do
-  try
-    return (← nameOf id).getD "?"
-  catch _ =>
-    return "?"
+an ID (`idOf`). A file removed while this reads is left out. It moves no entry, as a daemon's look
+at a name and a message's name do not. -/
+def read : IO Table := Paths.namesTable
 
 /-- Place `src`'s file at the name `dst` as `Names.call` says `op` does, with a link or a rename
 that may not replace (`Os.Place.NoReplace`): `false` when `dst` already names something, which
@@ -143,6 +125,131 @@ def move (old new : String) : IO Bool := do
 def remove (name : String) : IO Unit := do
   IO.FS.removeFile (← entryPath name)
 
+/-- Run `action` holding the names lock, `names/.lock`, which every rename and every removal of
+an entry holds, tried again while another process holds it until `deadline`, on the monotonic
+clock: `none`, running nothing, when another still holds it then. Its holder deletes the lock file
+as it lets it go, since it names no session (`Os.Shell.unlinkHeld`), and the next holder creates it
+again (`Os.Shell.flock`). -/
+private def withLockBy {α : Type} (deadline : Nat) (action : IO α) : IO (Option α) := do
+  let dir ← namesDir
+  Paths.ensureDir dir
+  let path := s!"{dir}/.lock"
+  let mut fd ← Os.Shell.flock Linger.Os.Env.fileMode path
+  while fd < 0 do
+    unless ← Os.Shell.nap deadline 10 do
+      break
+    fd ← Os.Shell.flock Linger.Os.Env.fileMode path
+  if fd < 0 then
+    return none
+  let held := fd.toUInt64.toUInt32
+  try
+    some <$> action
+  finally
+    -- the names lock names no session: its holder deletes it as it lets it go (`locks_named`)
+    try
+      Os.Shell.unlinkHeld held path
+    finally
+      Os.Shell.close held
+
+/-- Run `action` holding the names lock (`withLockBy`); one held by another rename is tried again
+for up to the directory's `lockWaitMs`, the hang bound (`patient`), since a loaded host slows the
+rename that holds it and never changes what it does. -/
+def withLock {α : Type} (action : IO α) : IO α := do
+  match ← withLockBy ((← Os.Shell.monotonicMs) + Linger.Session.names.lockWaitMs) action with
+  | some result =>
+    return result
+  | none =>
+    throw (IO.userError "the names are being changed by another rename")
+
+/-- The IDs some session's files have now: a socket, live or stale, a checkpoint or an end record,
+once each. -/
+private def filedIds : IO (List String) := do
+  let listed := (← Paths.listSocketNames) ++ (← Paths.listCkptNames) ++ (← Paths.listRecordNames)
+  return (listed.map (·.name)).eraseDups
+
+/-- Move the entry `old` of the table `table` to `new`, as a rename moves one, with a rename that
+may not replace (`move`); onto a key that leads to the ID it is, holding that ID's locks, at one
+attempt, while no session's files have it, so that no start takes the name meanwhile
+(`Paths.withSessionLockBy`): `false` when it moves nothing. -/
+private def migrateOne (table : Table) (old new : String) : IO Bool := do
+  try
+    if Linger.Session.names.resolve table new == some new then
+      Paths.withSessionLockBy new (← Os.Shell.monotonicMs) do
+          if (← filedIds).contains new then
+            return false
+          move old new
+    else
+      move old new
+  catch _ =>
+    return false
+
+/-- **Move the entries the migration renames**, of the table `table` the directory held as the
+names lock was taken, which the caller holds: each entry whose name holds a bidirectional control
+moves to the name `Names.migrate` gives it, of the IDs some session's files have (`filedIds`), in
+the table's order (`migrateOne`). It stops at the first entry it cannot move, which a later load
+moves. -/
+private def migrateHeld (table : Table) : IO Unit := do
+  let after := Linger.Session.names.migrate (← filedIds) table
+  for (entry, moved) in table.zip after do
+    if entry.1 != moved.1 then
+      unless ← migrateOne table entry.1 moved.1 do
+        return
+
+/-- **The names table a command loads**: the one the directory holds (`read`), once each entry
+whose name holds a bidirectional control, as an older linger left it, has moved as the migration
+says (`migrateHeld`), holding the names lock, which the load takes at one attempt, so that it never
+waits for a rename: when another process holds it, the load leaves the names as they are, and a
+later one moves them. -/
+def load : IO Table := do
+  let table ← read
+  unless table.any (Linger.Session.Names.holdsBidi ·.1) do
+    return table
+  match
+    ←
+      withLockBy (← Os.Shell.monotonicMs)
+          (do
+            migrateHeld (← read)) with
+  | some () =>
+    read
+  | none =>
+    return table
+
+/-- `load` for a rename, which holds the names lock already, and moves the entries holding it. -/
+def loadHeld : IO Table := do
+  let table ← read
+  unless table.any (Linger.Session.Names.holdsBidi ·.1) do
+    return table
+  migrateHeld table
+  read
+
+/-- The ID `name` leads to now (`Names.resolve`), in the table a command loads (`load`). -/
+def resolve (name : String) : IO (Option String) := do
+  return Linger.Session.names.resolve (← load) name
+
+/-- The ID `name` leads to now (`Names.resolve`), in the table as the directory holds it (`read`):
+a daemon's look at the name it was started under, which moves no entry. -/
+def leadsTo (name : String) : IO (Option String) := do
+  return Linger.Session.names.resolve (← read) name
+
+/-- The session `name` leads to now, or `none`. -/
+def find (name : String) : IO (Option Ref) := do
+  return (← resolve name).map ({ name, id := · })
+
+/-- The name the session with ID `id` shows now (`Names.nameOf`), in the table as the directory
+holds it (`read`). -/
+def nameOf (id : String) : IO (Option String) := do
+  return Linger.Session.names.nameOf (← read) id
+
+/-- The name to say in a message about the session with ID `id`: the name it shows, or `?` when
+linger cannot tell the name, because no name leads to the ID or the names table cannot be read,
+since an ID is never shown as a name. Every use is a diagnostic, so it throws nothing: a names
+table that cannot be read changes what a message says, and nothing that is done. -/
+def said (id : String) : IO String := do
+  try
+    return (← nameOf id).getD "?"
+  catch _ =>
+    return "?"
+
 /-- The ID a new session under `name` takes: the one `name` leads to (`Names.resolve`), or, when
 it leads nowhere because a renamed session holds the name's own ID, a fresh one (`mint`), given
 an entry (`create`, `Names.claim_fresh`). A start or a rename that places the name first wins,
@@ -162,32 +269,5 @@ def claim (name : String) : IO Ref := do
     return { name, id := other }
   | none =>
     throw (IO.userError s!"session '{name}' could not be given an ID")
-
-/-- Run `action` holding the names lock, `names/.lock`, which every rename and every removal of
-an entry holds; one held by another rename is tried again for up to the directory's
-`lockWaitMs`, the hang bound (`patient`), since a loaded host slows the rename that holds it and
-never changes what it does. Its holder deletes the lock file as it lets it go, since it names no
-session (`Os.Shell.unlinkHeld`), and the next holder creates it again (`Os.Shell.flock`). -/
-def withLock {α : Type} (action : IO α) : IO α := do
-  let dir ← namesDir
-  Paths.ensureDir dir
-  let path := s!"{dir}/.lock"
-  let deadline := (← Os.Shell.monotonicMs) + Linger.Session.names.lockWaitMs
-  let mut fd ← Os.Shell.flock Linger.Os.Env.fileMode path
-  while fd < 0 do
-    unless ← Os.Shell.nap deadline 10 do
-      break
-    fd ← Os.Shell.flock Linger.Os.Env.fileMode path
-  if fd < 0 then
-    throw (IO.userError "the names are being changed by another rename")
-  let held := fd.toUInt64.toUInt32
-  try
-    action
-  finally
-    -- the names lock names no session: its holder deletes it as it lets it go (`locks_named`)
-    try
-      Os.Shell.unlinkHeld held path
-    finally
-      Os.Shell.close held
 
 end Linger.Session.Shell.Names

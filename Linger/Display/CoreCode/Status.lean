@@ -138,7 +138,7 @@ def summary (attentions : List Attention) : String :=
   String.intercalate " "
     ((attentionCounts attentions).map fun (a, count) => (toString count).push (mark a))
 
-/-- The legend `linger help` prints: an `Attention` block, one line per mark, then a `State`
+/-- The legend `linger --help` prints: an `Attention` block, one line per mark, then a `State`
 block, one line per state in the order `State.listed` gives them, each line its glyph and what it
 means (`legendLine`). -/
 def legend : List String :=

@@ -609,6 +609,13 @@ is shown to reject them. -/
 @[expose]
 def Listings.escapedRow (L : Listings) : Listings := { L with rowText := fun _ _ _ => ['\x1b'] }
 
+/-- Wrong listings: `L`, but a row's text that begins with U+202E RIGHT-TO-LEFT OVERRIDE, which a
+terminal that applies the bidirectional algorithm takes as an order to show the rest of the row
+reversed. The headline that a row's text is drawable is shown to reject them. -/
+@[expose]
+def Listings.overridden (L : Listings) : Listings :=
+  { L with rowText := fun width layout info => '\u202E' :: L.rowText width layout info }
+
 /-- Wrong listings: `L`, but a terminal listing that resets the terminal. The headline that a
 listing is clean is shown to reject them. -/
 @[expose]
@@ -660,6 +667,17 @@ notice is shown to reject them. -/
 @[expose]
 def Listings.silentNotice (L : Listings) : Listings := { L with notification := fun _ _ => [] }
 
+/-- Wrong listings: `L`, but a notification whose text keeps a bidirectional control of the
+session's name or its notice as it came, as a notification did before linger drew each as U+FFFD,
+so that a notice's U+202E reverses what a desktop shows after it. The headline that a notification
+is one OSC 9 of the session's name and its notice as a title shows text is shown to reject them. -/
+@[expose]
+def Listings.bidiNotice (L : Listings) : Listings :=
+  { L with
+    notification := fun name notice =>
+      (Piece.notify
+          (Terminal.Title.shown s!"{name}: {if notice.isEmpty then "bell" else notice}")).bytes }
+
 /-- Wrong listings: `L`, but a title that begins with the attention summary. The headline that a
 title keeps its end for the summary is shown to reject them. -/
 @[expose]
@@ -672,6 +690,24 @@ application's title, then its summary is shown to reject them. -/
 @[expose]
 def Listings.titleless (L : Listings) : Listings :=
   { L with compose := fun _ _ summary _ => if summary.isEmpty then "" else " · " ++ summary }
+
+/-- Wrong listings: `L`, but a title that shows a bidirectional control of its session's name or of
+its application's title as it came, as a title did before linger drew each as `_` in a name and as
+U+FFFD in an application's title, so that a program's U+202E reverses the rest of the title, its
+attention summary among it. The headline that a title is its session's name, then its
+application's title, then its summary is shown to reject them. -/
+@[expose]
+def Listings.bidiTitle (L : Listings) : Listings :=
+  { L with
+    compose := fun session application summary capacity =>
+      let name :=
+        String.ofList
+          (session.toList.map fun c =>
+            if Target.Name.textChar c || Target.Name.bidiControl c || c == '@' then c else '_')
+      let suffix := if summary.isEmpty then "" else " · " ++ summary
+      let shown :=
+        String.ofList (application.toList.take (capacity - name.length - suffix.length - 3))
+      name ++ (if shown.isEmpty then "" else " · " ++ shown) ++ suffix }
 
 /-- Wrong listings: `L`, but alerts in each sample for every session whose ask began after the
 client attached (`Alert.everySample`). The headline that an alert fires once per ask is shown to

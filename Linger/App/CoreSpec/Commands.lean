@@ -710,6 +710,15 @@ structure Said where
   fresh : Bool := false
   deriving Repr, DecidableEq
 
+/-- **A character of what a command says, as the command line writes it**: a line break as it is,
+which an error that names a file holds (`IO.Error.toString`), and any other character as linger
+writes it in a sequence of its own (`Terminal.Render.scrub`), with a bidirectional control
+(`Target.Name.bidiControl`) as U+FFFD, the replacement character, as well: a name a person typed
+or a reason a host gave may hold a control or an escape, which a terminal would act on. -/
+@[expose]
+def Said.drawn (c : Char) : Char :=
+  if c = '\n' then c else if Target.Name.bidiControl c then '\uFFFD' else Terminal.Render.scrub c
+
 end Linger.App.Api
 
 namespace Linger.App.Commands

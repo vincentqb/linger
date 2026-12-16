@@ -1000,6 +1000,28 @@ theorem views_stable_rejects_silent_notice :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.silentNotice Display.listing) := views_stable_rejects_silent_notice_parts
 
+private theorem views_stable_rejects_bidi_notice_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+              v.atBoundary = true ∧
+              v.getModes.insert = false ∧
+              v.getModes.wrap = true ∧
+              v.getModes.origin = false ∧
+              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
+            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.bidiNotice Display.listing) := by
+  -- a notice of `a` that holds U+202E would reach a desktop with it, where linger writes U+FFFD
+  intro h
+  have told := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a" "\u202E"
+  revert told
+  decide +kernel
+
+theorem views_stable_rejects_bidi_notice :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.bidiNotice Display.listing) := views_stable_rejects_bidi_notice_parts
+
 private theorem views_stable_rejects_titleless_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
@@ -1023,6 +1045,31 @@ private theorem views_stable_rejects_titleless_parts :
 theorem views_stable_rejects_titleless :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.titleless Display.listing) := views_stable_rejects_titleless_parts
+
+private theorem views_stable_rejects_bidi_title_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+              v.atBoundary = true ∧
+              v.getModes.insert = false ∧
+              v.getModes.wrap = true ∧
+              v.getModes.origin = false ∧
+              (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1) ∧
+            (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.bidiTitle Display.listing) := by
+  -- the title of `a` whose program titles itself U+202E would be `a · ` and U+202E, where linger's
+  -- title is `a · ` and U+FFFD
+  intro h
+  have titled := congrArg String.toList (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a" "\u202E" "" 10)
+  revert titled
+  simp only [Display.Listings.bidiTitle, Display.Title.composed, Name.shown, String.toList_append,
+    String.toList_ofList]
+  decide +kernel
+
+theorem views_stable_rejects_bidi_title :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.bidiTitle Display.listing) := views_stable_rejects_bidi_title_parts
 
 private theorem views_stable_rejects_relists_read_only_parts :
     ¬App.ViewsStable (Selector.Machine.relistsReadOnly Selector.impl)
@@ -1267,6 +1314,38 @@ theorem chooser_shows_rejects_hidden_query :
         by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
   have same := wrong.symm.trans empty
+  revert same
+  decide +kernel
+
+theorem chooser_shows_rejects_bidi_shown :
+    ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.bidiShown Selector.impl) Display.status
+        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+  -- with U+202E typed, on a terminal eight columns wide and two rows tall, the query line would
+  -- show U+2060, which takes no column, joined to the blank before it, where linger's frame shows
+  -- `?`
+  rintro ⟨h, -⟩
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 2
+  have wrong :=
+    h { candidates := [], query := "\u202E" } {} (fun _ => default) true .attributes false none
+      (Vt.Vt.init 8 2)
+      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel⟩,
+        by decide +kernel, by decide +kernel⟩
+      0 (by decide +kernel)
+  have joined :=
+    Selector.Picker.shows_holds
+      { candidates := [],
+        query :=
+          String.ofList
+            ("\u202E".toList.map fun c => if Target.Name.bidiControl c then '\u2060' else c) }
+      {} (fun _ => default) true .attributes false none (Vt.Vt.init 8 2)
+      ⟨⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel⟩,
+        by decide +kernel, by decide +kernel⟩
+      0 (by decide +kernel)
+  have same := wrong.symm.trans joined
   revert same
   decide +kernel
 

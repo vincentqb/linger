@@ -393,8 +393,10 @@ def frameLines (state : State) (snapshot : Snapshot)
     else []
   (title ++ query ++ body ++ footer).take height
 
-/-- A character as a frame shows it: itself when a terminal prints it, `?` otherwise. -/
-private def frameChar (raw : Char) : Char := if Input.printable raw then raw else '?'
+/-- A character as a frame shows it: itself when a terminal prints it and it is no bidirectional
+control, which would reorder what a terminal shows after it, `?` otherwise. -/
+private def frameChar (raw : Char) : Char :=
+  if Input.printable raw && !Linger.Target.Name.bidiControl raw then raw else '?'
 
 /-- The pen a style puts in effect after a reset: its SGR parameters, in order, as the spec's
 `penOf` applies them, as a terminal does. -/

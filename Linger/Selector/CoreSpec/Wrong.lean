@@ -521,6 +521,27 @@ def hidesQuery (Sel : Machine) : Machine :=
     frame := fun s => Sel.frame { s with query := "" }
     frameRows := fun s => Sel.frameRows { s with query := "" } }
 
+/-- A wrong chooser: `Sel`, but each frame and its rows paint the state with each bidirectional
+control of its query as U+2060 WORD JOINER, which takes no column, so that a typed U+202E shows, as
+the chooser showed it before it drew a bidirectional control as `?`, as a character of no width
+joined to the cell before it. The headline that each frame shows what the chooser's state says is
+shown to reject it. -/
+@[expose]
+def bidiShown (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s =>
+      Sel.frame
+        { s with
+          query :=
+            String.ofList
+              (s.query.toList.map fun c => if Target.Name.bidiControl c then '\u2060' else c) }
+    frameRows := fun s =>
+      Sel.frameRows
+        { s with
+          query :=
+            String.ofList
+              (s.query.toList.map fun c => if Target.Name.bidiControl c then '\u2060' else c) } }
+
 /-- A wrong chooser: `Sel`, but each frame and its rows paint the state as though its cursor were on
 the first row, so that a move never shows. The headline that each frame shows what the chooser's
 state says is shown to reject it. -/

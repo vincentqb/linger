@@ -95,11 +95,12 @@ theorem NamesOneToOne.one_name (h : NamesOneToOne placed N T)
     h.2.2.2.2.2.2.1 first second names src src' dst file after named placedFirst⟩
 
 /-- **`names_round_trip`, which `names_one_to_one` replaced**: of any parts that meet it, a name is
-accepted exactly as itself, clean text or a key, a usable name reads back from a command's target
-words and from its entry file, and clean text with spaces and symbols is a name. -/
+accepted exactly as itself, clean text as an older linger took it or a key, such a name reads back
+from a command's target words and from its entry file, and clean text with spaces and symbols is a
+name. -/
 theorem NamesOneToOne.names_round_trip (h : NamesOneToOne placed N T) (s name : String) :
     (T.accept s = some name ↔ name = s ∧ Target.Name.Accepted s) ∧
-      (Target.Name.Usable name →
+      (Target.Name.Kept name →
         T.targetArgs ["--", name] = some (name, []) ∧ N.entryName (N.entryFile name) = some name) ∧
       T.accept "build · ✓ tests" = some "build · ✓ tests" :=
   ⟨(h.2.2.2.2.2.2.2.1 s name).1, (h.2.2.2.2.2.2.2.1 s name).2, h.2.2.2.2.2.2.2.2.1⟩
@@ -139,10 +140,12 @@ theorem targetValid_validOf (target : String) :
 
 /-- linger's names directory reads as every linger that kept one wrote it: every name a command
 takes reads back from its entry's file, every ID a session may have from its entry's bytes, any
-bytes as `Session.Names.idOf` reads them, and each names directory an older linger left as the
-table its sessions had. -/
+bytes as `Session.Names.idOf` reads them, each names directory an older linger left as the
+table its sessions had, and a command's load leaves the table `Session.Names.migrate` gives. -/
 theorem names_read_as_written : NamesReadAsWritten Session.names := by
-  refine ⟨fun name accepted => ?_, fun id h => ?_, fun bytes => ?_, Session.Names.references_read⟩
+  refine
+    ⟨fun name accepted => ?_, fun id h => ?_, fun bytes => ?_, Session.Names.references_read,
+      fun _ _ => rfl⟩
   · rw [Session.names_entryName, Session.names_entryFile]
     exact Session.Names.entryName_entryFile_accepted name accepted
   · rw [Session.names_idOf, Session.names_entryBytes]
@@ -165,10 +168,10 @@ theorem names_one_to_one_holds
     Session.Names.claim_fresh wf unnamed fresh unused, Session.Names.nameOf_shown, plan_planOf,
     fun first second _ _ _ _ _ _ named placedFirst =>
     (Session.Names.call_second_fails noReplace first second named placedFirst).2, fun s name =>
-    ⟨Target.Name.accept_eq_some_iff s name, fun usable =>
-      ⟨Target.Remote.targetArgs_separated name [], Session.Names.entryName_entryFile name usable⟩⟩,
+    ⟨Target.Name.accept_eq_some_iff s name, fun kept =>
+      ⟨Target.Remote.targetArgs_separated name [], Session.Names.entryName_entryFile name kept⟩⟩,
     (Target.Name.accept_eq_some_iff _ _).mpr
-      ⟨rfl, .inl ((Target.Name.usable_iff _).mp (by decide))⟩,
+      ⟨rfl, .inl ((Target.Name.kept_iff _).mp (by decide))⟩,
     Target.Name.check_eq_some_iff, Target.Remote.checkHosts_ok_iff, targetValid_validOf,
     Target.Remote.targetArgs_spec, Target.Remote.parseTarget_spec, names_read_as_written⟩
 

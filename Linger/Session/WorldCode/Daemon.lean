@@ -1850,7 +1850,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       let tell (r : Start.Report) : IO Unit := (start.getD asks).tell r
       let didNot (resumes : Bool) (why : String) : String :=
         s!"session '{name}' did not {if resumes then "resume" else "start"}: {why}"
-      unless (← Names.resolve name) == some id do
+      unless (← Names.leadsTo name) == some id do
         -- holding the ID, the name must still lead to it: a rename onto the name since the
         -- command resolved it gave the name to another session, which this one never takes
         let why := s!"the name '{name}' now leads to another session"

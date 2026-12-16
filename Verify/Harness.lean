@@ -139,6 +139,17 @@ def finish : IO UInt32 := do
 /-- Substring test (core `String.contains`; an empty needle is contained everywhere). -/
 def has (haystack needle : String) : Bool := haystack.contains needle
 
+/-- `text` as a check's line shows it: each character outside printable ASCII, a control and a
+bidirectional control among them, as `U+` and its code point in four hex digits or more, so that
+the line neither drives nor reorders the terminal it is read on. -/
+def escapedText (text : String) : String :=
+  String.join <|
+    text.toList.map fun c =>
+      if 0x20 ≤ c.toNat && c.toNat < 0x7F then c.toString
+      else
+        let digits := (Nat.toDigits 16 c.toNat).map Char.toUpper
+        "U+" ++ String.ofList (List.replicate (4 - digits.length) '0' ++ digits)
+
 /-- Poll `p` until it holds or `ms` elapses; the result is whether it ever held.
 
 The primitive under `await`, and the window of an assertion that something did **not**

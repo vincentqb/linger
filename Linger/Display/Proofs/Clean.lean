@@ -171,6 +171,120 @@ theorem terminalListing_clean (p : Listing.Paint) (width : Option Nat)
       · exact clean_append (clean_append (clean_sgr _) text) (clean_sgr _)
       · exact text
 
+/-! ## What linger draws is drawn as written
+
+`Drawn` bytes are clean bytes whose text holds no bidirectional control, so that a terminal shows
+them in the order they were written. Drawn bytes join into drawn bytes, and are clean. -/
+
+/-- Drawn bytes are clean. -/
+theorem Drawn.clean {bytes : List UInt8} (h : Drawn bytes) : Clean bytes := by
+  obtain ⟨ps, hps, rfl⟩ := h
+  exact ⟨ps, fun p hp => (hps p hp).1, rfl⟩
+
+theorem drawn_nil : Drawn [] := ⟨[], by simp, rfl⟩
+
+theorem drawn_append {a b : List UInt8} (ha : Drawn a) (hb : Drawn b) : Drawn (a ++ b) := by
+  obtain ⟨ps, hps, rfl⟩ := ha
+  obtain ⟨qs, hqs, rfl⟩ := hb
+  refine ⟨ps ++ qs, fun p hp => ?_, by simp⟩
+  rcases List.mem_append.mp hp with h | h
+  · exact hps p h
+  · exact hqs p h
+
+theorem drawn_flatten {xs : List (List UInt8)} (h : ∀ x ∈ xs, Drawn x) : Drawn xs.flatten := by
+  induction xs with
+  | nil => exact drawn_nil
+  | cons x xs ih =>
+    rw [List.flatten_cons]
+    exact drawn_append (h x (by simp)) (ih fun y hy => h y (by simp [hy]))
+
+theorem drawn_flatMap {α : Type} {xs : List α} {f : α → List UInt8} (h : ∀ x ∈ xs, Drawn (f x)) :
+    Drawn (xs.flatMap f) := by
+  induction xs with
+  | nil => exact drawn_nil
+  | cons x xs ih =>
+    rw [List.flatMap_cons]
+    exact drawn_append (h x (by simp)) (ih fun y hy => h y (by simp [hy]))
+
+/-- Lines joined by a separator drawn as written are drawn as written. -/
+theorem drawn_intersperse {sep : List UInt8} {xs : List (List UInt8)} (hs : Drawn sep)
+    (h : ∀ x ∈ xs, Drawn x) : Drawn (xs.intersperse sep).flatten := by
+  induction xs with
+  | nil => exact drawn_nil
+  | cons x xs ih =>
+    cases xs with
+    | nil => simpa using h x (by simp)
+    | cons y ys =>
+      rw [List.intersperse_cons_cons, List.flatten_cons, List.flatten_cons]
+      refine drawn_append (h x (by simp)) (drawn_append hs ?_)
+      exact ih fun z hz => h z (by simp_all)
+
+theorem drawn_piece {p : Piece} (h : p.Drawn) : Drawn p.bytes := ⟨[p], by simpa using h, by simp⟩
+
+theorem drawn_crlf : Drawn Terminal.Render.crlfB :=
+  ⟨[.cr, .lf], by simp [Piece.Drawn, Piece.Ok, Piece.chars], rfl⟩
+
+/-- A piece that writes no text is drawn as written when linger may write it. -/
+theorem drawn_piece_ok {p : Piece} (h : p.Ok) (none : p.chars = []) : Drawn p.bytes :=
+  drawn_piece ⟨h, by simp [none]⟩
+
+theorem drawn_sgr (params : List Nat) : Drawn (Listing.sgr params) := by
+  rw [sgr_bytes]
+  exact drawn_piece_ok (by simp [Piece.Ok]) rfl
+
+/-- Text of drawable characters is drawn as written. -/
+theorem drawn_text {cs : List Char} (h : ∀ c ∈ cs, Drawable c) :
+    Drawn (cs.flatMap String.utf8EncodeChar) :=
+  drawn_flatMap fun c hc =>
+    drawn_piece (p := .text c)
+      ⟨(h c hc).1, fun d hd => by
+        simp only [Piece.chars, List.mem_singleton] at hd
+        exact hd ▸ (h c hc).2⟩
+
+theorem drawn_utf8s {cs : List Char} (h : ∀ c ∈ cs, Drawable c) :
+    Drawn (Terminal.Render.utf8s cs) := by
+  rw [utf8s_printable fun c hc => (h c hc).1]
+  exact drawn_text h
+
+/-- A character as linger draws it is printable when the character is. -/
+theorem drawnChar_printable {c : Char} (h : Printable c) : Printable (drawnChar c) := by
+  unfold drawnChar
+  split
+  · simp only [Printable]
+    decide
+  · exact h
+
+/-- A character as linger draws it is no bidirectional control. -/
+theorem drawnChar_bidi (c : Char) : Target.Name.bidiControl (drawnChar c) = false := by
+  unfold drawnChar
+  split
+  · decide
+  · rename_i h
+    simpa using h
+
+/-- **`ls` draws what it prints as written**, whatever its paint: each row's pieces are drawable
+text, its badge in a status style followed by an SGR reset, and each row ends with a line feed. -/
+theorem terminalListing_drawn (p : Listing.Paint) (width : Option Nat)
+    (rows : List (List (String × String))) : Drawn (Listing.terminalListing p width rows) := by
+  unfold Listing.terminalListing
+  split
+  · have empty : ∀ c ∈ "no sessions".toList, Drawable c := by
+      simp only [Drawable, Printable]
+      decide
+    exact drawn_append (drawn_utf8s empty) (drawn_piece_ok (p := .lf) trivial rfl)
+  · refine drawn_flatMap fun row _ => drawn_append ?_ (drawn_piece_ok (p := .lf) trivial rfl)
+    split
+    · exact drawn_utf8s fun c hc => Listing.rowText_drawable _ _ row c hc
+    · unfold Listing.renderPieces
+      refine drawn_flatMap fun piece hpiece => ?_
+      have text : Drawn (Terminal.Render.utf8s piece.text) :=
+        drawn_utf8s fun c hc =>
+          ⟨printable_of_bounds (Listing.rowPiecesIn_printable _ _ row piece hpiece c hc),
+            Listing.rowPiecesIn_bidi _ _ row piece hpiece c hc⟩
+      split
+      · exact drawn_append (drawn_append (drawn_sgr _) text) (drawn_sgr _)
+      · exact text
+
 /-! ## What `ls` prints, in styles and without
 
 Plain, `ls` prints each row's text on a line of its own, or `no sessions`; in any paint it prints
@@ -335,7 +449,7 @@ theorem terminalListing_printed (width : Option Nat) (rows : List (List (String 
     Listing.terminalListing .plain width rows =
       Listing.printed
         (Listing.rowText width
-          (Listing.Layout.of Terminal.Vt.charWidth Listing.cells rows width.isSome))
+          (Listing.Layout.of (drawnWidth Terminal.Vt.charWidth) Listing.cells rows width.isSome))
         rows := by
   rw [Listing.terminalListing_plain, ← Listing.layoutOf_eq]
   unfold Listing.printed
@@ -431,7 +545,7 @@ theorem terminalListing_styled (p : Listing.Paint) (width : Option Nat)
       Listing.styled
         (fun row => (Listing.badges Status.ofAttentionName Status.ofName row).map p.keep)
         (Listing.rowText width
-          (Listing.Layout.of Terminal.Vt.charWidth Listing.cells rows width.isSome))
+          (Listing.Layout.of (drawnWidth Terminal.Vt.charWidth) Listing.cells rows width.isSome))
         rows := by
   rw [terminalListing_pieces, ← Listing.layoutOf_eq]
   unfold Listing.styled
@@ -457,6 +571,33 @@ theorem title_update_clean (v : Terminal.Vt.Vt) (title : String) :
   split
   · exact title_ansi_clean title
   · exact clean_nil
+
+/-- A window title linger sets is drawn as written when its title holds no bidirectional control:
+making its payload printable puts none in. -/
+theorem title_ansi_drawn (title : String)
+    (free : ∀ c ∈ title.toList, Target.Name.bidiControl c = false) :
+    Drawn (Terminal.Title.ansi title) := by
+  have printable : ∀ c ∈ Terminal.Title.payload title, Printable c := fun c hc =>
+    Terminal.Title.payload_safe title c hc
+  have bidi : ∀ c ∈ Terminal.Title.payload title, Target.Name.bidiControl c = false := by
+    intro c hc
+    simp only [Terminal.Title.payload, List.mem_map] at hc
+    obtain ⟨d, hd, rfl⟩ := hc
+    rw [Listing.bidiControl_textChar]
+    exact free d (List.mem_of_mem_take hd)
+  refine ⟨[.title (Terminal.Title.payload title)], ?_, ?_⟩
+  · simp only [List.mem_singleton, forall_eq]
+    exact ⟨printable, bidi⟩
+  · simp [Terminal.Title.ansi, Piece.bytes, (utf8s_printable printable).symm]
+
+/-- A title's update is drawn as written when its title holds no bidirectional control. -/
+theorem title_update_drawn (v : Terminal.Vt.Vt) (title : String)
+    (free : ∀ c ∈ title.toList, Target.Name.bidiControl c = false) :
+    Drawn (Terminal.Title.update v title) := by
+  unfold Terminal.Title.update
+  split
+  · exact title_ansi_drawn title free
+  · exact drawn_nil
 
 /-- The handback is clean: the pieces that reset what an application may have left on, the
 terminal's own cursor shape among them, then an empty title. -/

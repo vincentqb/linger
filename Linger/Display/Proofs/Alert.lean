@@ -56,9 +56,18 @@ theorem announce_sublist (since : Nat) (known : List (String × Nat))
 theorem known_length (before : List (String × Nat)) (current : List (String × Option Nat)) :
     (known before current).length ≤ current.length := List.length_filterMap_le _ _
 
+/-- What a client writes for a session's ask is one OSC 9 whose text is printable and holds no
+bidirectional control. -/
+theorem notification_drawn (name notice : String) : Drawn (notification name notice) := by
+  refine drawn_piece ⟨fun c hc => ?_, fun c hc => ?_⟩
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hc
+    exact drawnChar_printable (Terminal.Title.payload_safe _ d hd)
+  · obtain ⟨d, _, rfl⟩ := List.mem_map.mp hc
+    exact drawnChar_bidi d
+
 /-- What a client writes for a session's ask is one OSC 9 whose text is printable. -/
 theorem notification_clean (name notice : String) : Clean (notification name notice) :=
-  clean_piece (fun c hc => Terminal.Title.payload_safe _ c hc)
+  (notification_drawn name notice).clean
 
 /-- **What a client writes for a session's ask is the notification the specification states**:
 one OSC 9 of the session's name and its notice, or `bell`, as a title shows text
