@@ -576,11 +576,18 @@ def Env.make (slug : String) : IO Env := do
 /-- A state directory of its own, `name` below this one, for checks that run beside the rest
 (`together`): a listing, a summary, a chooser and an attached client's attention sample ask every
 daemon of their directory and count its sessions, and a fixture daemon may serve one connection,
-which such a look would take from the command it waits for. -/
+which such a look would take from the command it waits for. It is readable by its user alone
+(`makeOwn`), as linger takes a LINGER_DIR only when no one else may enter it. -/
 def Env.apart (e : Env) (name : String) : IO Env := do
-  let dir := s!"{e.dir}/{name}"
-  IO.FS.createDirAll (System.FilePath.mk dir)
+  let dir := (← makeOwn (System.FilePath.mk e.dir / name)).toString
   return { e with dir }
+
+/-- Make the directory `dir`, with each missing one above it, as `IO.FS.createDirAll` does, and
+give `dir` itself 0700, readable by its user alone, as linger takes a LINGER_DIR only when no one
+else may enter it: a directory a check names as LINGER_DIR, below a directory of its own. -/
+def makeClosed (dir : String) : IO Unit := do
+  IO.FS.createDirAll (System.FilePath.mk dir)
+  chmod dir 0o700
 
 /-- The home's variables (`homeVariables`), as each program a check starts through this `Env` has
 them, its session starting in the home, where a prompt's `git status` then runs. -/

@@ -182,15 +182,40 @@ inductive Env.Refusal where
   | notDirectory
   /-- Another user owns it, the user with this id. -/
   | owner (uid : UInt32)
+  /-- The person named it, and its group or others may enter it, its mode bits being `mode`. -/
+  | opened (mode : UInt32)
+  /-- The person named it, and its owner may not read, write in or enter it, its mode bits being
+  `mode`. -/
+  | unusable (mode : UInt32)
   deriving Repr, DecidableEq
 
-/-- How linger says why it refuses a directory: `a link`, `not a directory` or `owned by uid N`,
-as tmux refuses a `/tmp/tmux-$UID` that is not a directory of the user's own. -/
+/-- Mode bits in octal digits, as `chmod` takes them and `stat -c %a` prints them: `755`, `2700`,
+`0`. -/
+@[expose]
+def Env.octal (mode : UInt32) : String := String.ofList (Nat.toDigits 8 mode.toNat)
+
+/-- What the owner of a directory with the mode bits `mode` may not do in it, of reading it,
+writing in it and entering it, the owner's `r`, `w` and `x` as `ls -l` shows them. -/
+@[expose]
+def Env.ownerLacks (mode : UInt32) : List String :=
+  [(0o400, "read"), (0o200, "write in"), (0o100, "enter")].filterMap fun (bit, what) =>
+    if mode &&& bit == 0 then some what else none
+
+/-- How linger says why it refuses a directory: `a link`, `not a directory`, `owned by uid N`,
+`open to others (mode N)`, or what its owner may not do in it, as `its owner may not write in it
+(mode 500)`, as tmux refuses a `/tmp/tmux-$UID` that is not a directory of the user's own that no
+one else may enter. -/
 @[expose]
 def Env.Refusal.words : Env.Refusal → String
   | .link => "a link"
   | .notDirectory => "not a directory"
   | .owner uid => s!"owned by uid {uid}"
+  | .opened mode => s!"open to others (mode {Env.octal mode})"
+  | .unusable mode =>
+    match Env.ownerLacks mode with
+    | [one] => s!"its owner may not {one} it (mode {Env.octal mode})"
+    | [one, two] => s!"its owner may not {one} or {two} it (mode {Env.octal mode})"
+    | _ => s!"its owner may not read, write in or enter it (mode {Env.octal mode})"
 
 /-- What linger does with a directory it would keep sockets or state in, of what it finds there. -/
 inductive Env.DirUse where
@@ -208,21 +233,29 @@ inductive Env.DirUse where
   deriving Repr, DecidableEq
 
 /-- How linger judges a directory it would keep sockets or state in, running as the user `uid`, of
-whether the person named the directory (`named`), as LINGER_DIR, an XDG base directory or HOME
-names one, and of what linger finds there, its directories' mode being `mode`: where nothing is, it
-makes one; a link it opens through where the person named the directory, and refuses where linger
-chose it, as `/tmp/linger-$UID` and `$XDG_RUNTIME_DIR/linger`, at which another user may plant
-one; anything else that is not a directory it refuses; and a directory it refuses when another user
-owns it, gives exactly `mode` when it has any other mode, which closes it to everyone but its owner,
-and otherwise uses as it is, as tmux uses `/tmp/tmux-$UID` only when it is a directory of the
-user's own that no one else may enter. -/
+whether the person named the directory (`named`), as LINGER_DIR and a namespace a caller of the
+Lean API names one, and of what linger finds there, its directories' mode being `mode`: where
+nothing is, it makes one; a link it opens through where the person named the directory, and
+refuses where linger chose it, as `/tmp/linger-$UID`, `$XDG_RUNTIME_DIR/linger` and the state's
+`<host>`, at which another user may plant one; anything else that is not a directory it refuses;
+and a directory it refuses when another user owns it. A directory of the user's own that the person
+named it never changes: it refuses one whose group or others hold any of its mode bits, which they
+may then enter, and one its owner may not read, write in or enter, and uses any other as it is,
+whatever its other bits. One linger chose it gives exactly `mode` when it has any other mode, which
+closes it to everyone but its owner, and otherwise uses as it is, as tmux uses `/tmp/tmux-$UID`
+only when it is a directory of the user's own that no one else may enter. -/
 @[expose]
 def Env.dirPolicy (mode uid : UInt32) (named : Bool) : Env.Entry → Env.DirUse
   | .missing => .make
   | .link => if named then .follow else .refuse .link
   | .other => .refuse .notDirectory
   | .directory owner bits =>
-    if owner != uid then .refuse (.owner owner) else if bits != mode then .close else .use
+    if owner != uid then .refuse (.owner owner)
+    else
+      if named then
+        if bits &&& 0o077 != 0 then .refuse (.opened bits)
+        else if bits &&& 0o700 != 0o700 then .refuse (.unusable bits) else .use
+      else if bits != mode then .close else .use
 
 /-- What the values of the environment linger reads mean, the modes it gives what it keeps and how
 it judges a directory it would keep sockets or state in: `signals_standard` holds the meanings to
@@ -248,7 +281,8 @@ structure Env.Policy where
   /-- Whether linger colors what it writes, of whether it writes to a terminal and of NO_COLOR's
   and TERM's values. -/
   withColor : Bool → Option String → Option String → Bool
-  /-- The mode of each directory linger keeps its sessions in. -/
+  /-- The mode linger gives each directory it makes or closes to keep its sessions in (`dirUse`):
+  one the person named, it uses as it is. -/
   dirMode : UInt32
   /-- The mode of each file linger writes in those directories. -/
   fileMode : UInt32

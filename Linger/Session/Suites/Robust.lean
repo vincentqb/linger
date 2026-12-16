@@ -156,7 +156,7 @@ pressure and starts it again, as the daemon then truly reports. Where nothing sh
 daemon holds, that the pressure was reported only once says SKIP (`expectMeasured`). -/
 def admissionPressure (e : Env) : IO Unit := do
   let pressure : Env := { e with dir := s!"{e.dir}/admission" }
-  IO.FS.createDirAll pressure.dir
+  makeClosed pressure.dir
   let socketPath := s!"{pressure.dir}/pressure.sock"
   let logPath := s!"{pressure.dir}/daemon.log"
   let marker := s!"{pressure.dir}/alive"

@@ -180,6 +180,7 @@ roots_want="$(printf '%s\n' \
   'Verify/Harness.lean: def Env.dirOf (slug : String) (pid : UInt32) : System.FilePath :=' \
   'Verify/Harness.lean: socketRoot / s!"linger-{slug}-{pid}"' \
   'Verify/Harness.lean: (·.toString) <$> makeOwn (Env.dirOf slug pid)' \
+  'Verify/Harness.lean: let dir := (← makeOwn (System.FilePath.mk e.dir / name)).toString' \
   'Verify/Runner.lean: for root in [← Verify.Harness.tempRoot, Verify.Harness.socketRoot] do' \
   'Verify/Runner.lean: let root := Verify.Harness.processRootOf child.pid')"
 [ "$roots_got" = "$roots_want" ] || {

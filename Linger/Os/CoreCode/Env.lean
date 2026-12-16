@@ -16,8 +16,9 @@ one that is not UTF-8 is refused, naming it (`unreadableWhy`), and never read as
 another text, and a relative XDG base directory is ignored. The modes linger gives the
 directories it keeps sessions in and the files it writes there are fixed here too, since no value
 of the environment changes them, the umask included (`user_alone`), and so is how linger judges
-such a directory before it keeps anything there: only a directory of the user's own, closed to
-0700, through a link only where the person named it (`dirUse`). Each of these is a field of
+such a directory before it keeps anything there: only a directory of the user's own that no one
+else may enter, through a link and as it is only where the person named it, and closed to 0700
+where linger chose it (`dirUse`). Each of these is a field of
 one policy, `Linger.Os.env`, which `signals_standard` and `user_alone` state, and the runtime reads
 it through the names below, each its field.
 -/
@@ -62,7 +63,12 @@ def env : Env.Policy where
   fileMode := 0o600
   dirUse uid named
     | .directory owner mode =>
-      if owner == uid then (if mode == 0o700 then .use else .close) else .refuse (.owner owner)
+      if owner != uid then .refuse (.owner owner)
+      else
+        if !named then (if mode == 0o700 then .use else .close)
+        else
+          if mode &&& 0o077 != 0 then .refuse (.opened mode)
+          else if mode &&& 0o700 == 0o700 then .use else .refuse (.unusable mode)
     | .link => if named then .follow else .refuse .link
     | .missing => .make
     | .other => .refuse .notDirectory
@@ -149,12 +155,14 @@ def fileMode : UInt32 := env.fileMode
 
 /-- What linger does with a directory it would keep sockets or state in, running as the user `uid`,
 of whether the person named it, `named`, and of what it finds there: it makes one where nothing
-is; opens through a link where the person named the directory, as LINGER_DIR, XDG_STATE_HOME and
-HOME name one, and refuses one where linger chose it, as `/tmp/linger-$UID`, the state directory
-below it and `$XDG_RUNTIME_DIR/linger`, at which another user may have planted it; refuses
-anything else that is not a directory, and a directory another user owns; and gives one of the
-user's own exactly 0700 when it has another mode, which closes it to everyone else (`env`'s
-`dirUse`, which `user_alone` states). -/
+is; opens through a link where the person named the directory, as LINGER_DIR and a namespace a
+caller of the Lean API names one, and refuses one where linger chose it, as `/tmp/linger-$UID`, the
+state directory below it, `$XDG_RUNTIME_DIR/linger` and the state's `<host>` below XDG_STATE_HOME
+or HOME, at which another user may have planted it; refuses anything else that is not a directory,
+and a directory another user owns; refuses a directory of the user's own that the person named
+when its group or others may enter it or its owner may not read, write in or enter it, and uses
+any other as it is; and gives one of the user's own that linger chose exactly 0700 when it has
+another mode, which closes it to everyone else (`env`'s `dirUse`, which `user_alone` states). -/
 def dirUse : UInt32 → Bool → Env.Entry → Env.DirUse := env.dirUse
 
 end Env

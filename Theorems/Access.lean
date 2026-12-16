@@ -83,6 +83,30 @@ theorem user_alone_rejects_kept_bits :
   have shared := congrFun (congrFun (congrFun h.2.2.1 0) false) (.directory 0 0o755)
   simp [Os.Env.keepsBits, Os.Env.dirPolicy] at shared
 
+theorem user_alone_rejects_named_closed :
+    ¬((Os.Env.closesNamed Os.env).dirMode = 0o700 ∧
+        (Os.Env.closesNamed Os.env).fileMode = 0o600 ∧
+        (Os.Env.closesNamed Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
+  -- a policy that closed a directory the person named when others may enter it would close a
+  -- home of 0755 named as LINGER_DIR, which the policy refuses and leaves as it is
+  intro h
+  have home := congrFun (congrFun (congrFun h.2.2.1 0) true) (.directory 0 0o755)
+  simp [Os.Env.closesNamed, Os.Env.dirPolicy] at home
+
+theorem user_alone_rejects_named_unusable :
+    ¬((Os.Env.usesUnusable Os.env).dirMode = 0o700 ∧
+        (Os.Env.usesUnusable Os.env).fileMode = 0o600 ∧
+        (Os.Env.usesUnusable Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
+  -- a policy that used every directory the person named that no one else may enter would use one
+  -- of 0500, which its owner may not write in and the policy refuses
+  intro h
+  have unwritable := congrFun (congrFun (congrFun h.2.2.1 0) true) (.directory 0 0o500)
+  simp [Os.Env.usesUnusable, Os.Env.dirPolicy] at unwritable
+
 theorem user_alone_rejects_tcp :
     ¬(Os.env.dirMode = 0o700 ∧
         Os.env.fileMode = 0o600 ∧

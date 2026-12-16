@@ -96,13 +96,20 @@ theorem dirMode_eq : env.dirMode = 0o700 := rfl
 theorem fileMode_eq : env.fileMode = 0o600 := rfl
 
 /-- linger judges a directory it would keep sockets or state in as `Env.dirPolicy` does, closing
-one of the user's own to 0700 (`user_alone`). -/
+one of the user's own that it chose to 0700 and refusing one the person named that others may
+enter (`user_alone`). -/
 theorem dirUse_eq : env.dirUse = dirPolicy 0o700 := by
   funext uid named entry
   cases entry with
   | directory owner mode =>
-    by_cases mine : owner = uid <;> by_cases closed : mode = 0o700 <;>
-      simp [env, dirPolicy, mine, closed]
+    cases named with
+    | false =>
+      by_cases mine : owner = uid <;> by_cases closed : mode = 0o700 <;>
+        simp [env, dirPolicy, mine, closed]
+    | true =>
+      by_cases mine : owner = uid <;> by_cases shut : mode &&& 0o077 = 0 <;>
+        by_cases usable : mode &&& 0o700 = 0o700 <;>
+        simp [env, dirPolicy, mine, shut, usable]
   | _ => rfl
 
 /-- The program's `shellOf`, what SHELL means, is linger's environment policy's. -/

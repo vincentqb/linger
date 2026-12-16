@@ -400,7 +400,7 @@ nothing once it has loaded it: a FIFO holds the load until the command has answe
 directory of its own, beside the rest (`together`). -/
 private def lateChecks (e : Env) : IO Unit := do
   let a : Env := { e with dir := s!"{e.dir}/answer" }
-  IO.FS.createDirAll a.dir
+  makeClosed a.dir
   let fifo := s!"{a.dir}/late.ckpt"
   let source := s!"{a.dir}/late.src"
   IO.FS.writeBinFile source

@@ -897,6 +897,24 @@ theorem user_alone_rejects_kept_bits :
   sorry
 
 @[kills user_alone]
+theorem user_alone_rejects_named_closed :
+    ¬((Os.Env.closesNamed Os.env).dirMode = 0o700 ∧
+        (Os.Env.closesNamed Os.env).fileMode = 0o600 ∧
+        (Os.Env.closesNamed Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
+  sorry
+
+@[kills user_alone]
+theorem user_alone_rejects_named_unusable :
+    ¬((Os.Env.usesUnusable Os.env).dirMode = 0o700 ∧
+        (Os.Env.usesUnusable Os.env).fileMode = 0o600 ∧
+        (Os.Env.usesUnusable Os.env).dirUse = Os.Env.dirPolicy 0o700 ∧
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
+  sorry
+
+@[kills user_alone]
 theorem user_alone_rejects_tcp :
     ¬(Os.env.dirMode = 0o700 ∧
         Os.env.fileMode = 0o600 ∧

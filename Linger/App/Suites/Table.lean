@@ -899,8 +899,9 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let home := root / "home"
   let transport := root / "transport"
   let far : Env := { e with dir := (root / "far").toString }
-  for dir in [home / ".config" / "linger", transport, root / "far"] do
+  for dir in [home / ".config" / "linger", transport] do
     IO.FS.createDirAll dir
+  makeClosed far.dir
   let query := transport / "query"
   IO.FS.writeFile query
       (Linger.Target.Suites.Remote.fakeTransport e.bin (transport / "query.log").toString far.dir)

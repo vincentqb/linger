@@ -287,7 +287,7 @@ The actual session CLI stays fixed; this executable supplies the linked Client
 under test and the gated `fixtureSample`. -/
 private def sampleCase (base : Env) : IO Unit := do
   let e := { base with dir := s!"{base.dir}/sampler" }
-  IO.FS.createDirAll e.dir
+  makeClosed e.dir
   let name := "title-sampler"
   let self ← IO.appPath
   let attaching := { e with bin := self.toString }

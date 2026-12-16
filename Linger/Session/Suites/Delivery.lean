@@ -466,7 +466,7 @@ def serveProbe (dir : String) : IO UInt32 := do
 
 private def serveTail (dir : String) : IO Unit := do
   let dir := s!"{dir}/serve"
-  IO.FS.createDirAll dir
+  makeClosed dir
   let bin ← IO.appPath
   let server ←
     IO.Process.spawn

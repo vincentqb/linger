@@ -949,7 +949,7 @@ private def nativeRoundtrip (f : Fixture) : IO Bool := do
   unless ← f.exportFields "native" fields do
     return false
   let second := { f with env := { f.env with dir := (f.root / "second").toString } }
-  IO.FS.createDirAll second.env.dir
+  makeClosed second.env.dir
   for name in names do
     second.own name
   f.writeSave (← IO.FS.readFile (f.root / "out" / "native"))
@@ -1521,7 +1521,7 @@ run alone, one after another, before the suite's other cases start (`withVariabl
 private def nativeFallback (f : Fixture) (home : Option String) (mixed : Bool) : IO Bool := do
   let runtime := f.root / "runtime"
   let sockets := runtime / "linger"
-  IO.FS.createDirAll sockets
+  makeClosed sockets.toString
   let live := { f with env := { f.env with dir := sockets.toString } }
   if mixed then
     live.start "live.name" (f.root / "home")
@@ -1575,8 +1575,9 @@ private def nativeFallback (f : Fixture) (home : Option String) (mixed : Bool) :
 private def check (root : System.FilePath) (bin : String) (index : Nat) (label : String)
     (body : Fixture → IO Bool) : IO Unit := do
   let root := root / toString index
-  for dir in [root / "state", root / "home", root / "data", root / "out"] do
+  for dir in [root / "home", root / "data", root / "out"] do
     IO.FS.createDirAll dir
+  makeClosed (root / "state").toString
   let owned ← IO.mkRef []
   let saveDirs ← IO.mkRef []
   let notes ← IO.mkRef []

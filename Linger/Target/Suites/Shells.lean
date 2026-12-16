@@ -61,7 +61,7 @@ def run : IO UInt32 :=
     -- the real binary, through a shell, as a host's `serve`
     let far := root / "far"
     let real := root / "real"
-    IO.FS.createDirAll far
+    makeClosed far.toString
     IO.FS.createDirAll real
     IO.FS.writeFile (real / "linger")
         s!"#!/bin/sh\nLINGER_DIR={shellQuote far.toString} exec {shellQuote e.bin} \"$@\"\n"

@@ -346,7 +346,10 @@ private structure Fixture where
   env : Array (String × Option String)
 
 private def Fixture.make (e : Env) (slug : String) : IO Fixture := do
+  -- readable by its user alone, as linger takes a LINGER_DIR only when no one else may enter it;
+  -- `home`'s is the suite's home, which is already there
   let root := System.FilePath.mk e.dir / slug
+  makeClosed root.toString
   let bin := root / "bin"
   IO.FS.createDirAll bin
   let self := (← IO.appPath).toString
@@ -2703,6 +2706,7 @@ private def defaultChecks (e : Env) : IO Unit := do
         fun f => do
         IO.FS.writeFile (f.root / "linger-session") session
         if slug == "inside-session-renamed" then
+          makeClosed (f.root / "state").toString
           IO.FS.createDirAll (f.root / "state" / "names")
           IO.FS.writeFile (f.root / "state" / "names" / "Gamma") "Delta"
         let f := { f with env := f.env.push ("LINGER_DIR", some (f.root / "state").toString) }
@@ -3116,7 +3120,7 @@ private def colorChecks (e : Env) : IO Unit := do
       check e s!"color-{verb}-{slug}" s!"linger {verb} paints its listing {painted} ({slug})"
           fun f => do
           let state := f.root / "state"
-          IO.FS.createDirAll state
+          makeClosed state.toString
           if verb == "ls" then
             IO.FS.writeBinFile (state / "saved.ckpt")
                 (Linger.Session.Checkpoint.saveBytes ⟨Vt.init 20 2, f.root.toString, []⟩)

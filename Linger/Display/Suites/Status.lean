@@ -104,7 +104,7 @@ peer in turn would reach it only after four reply windows, and would end only af
 window would never count it, since the first takes the whole window. -/
 def deadlineRun (e : Env) (slug : String) : IO DeadlineRun := do
   let waiting := { e with dir := s!"{e.dir}/{slug}" }
-  IO.FS.createDirAll waiting.dir
+  makeClosed waiting.dir
   let unfinished := #["first", "second", "third", "fourth"]
   let ready := "zz-ready"
   -- `zz-ready` sorts before `zzz-…`, and after the four unfinished peers.
@@ -145,7 +145,7 @@ that is slow. A summary that connected blocking would wait until this check clos
 listener, past `hangMs`. -/
 def checkBacklog (e : Env) : IO Unit := do
   let waiting := { e with dir := s!"{e.dir}/backlog" }
-  IO.FS.createDirAll waiting.dir
+  makeClosed waiting.dir
   let path := s!"{waiting.dir}/full.sock"
   let listener ← Os.Shell.unixListen path
   let queued ← IO.mkRef (#[] : Array UInt32)

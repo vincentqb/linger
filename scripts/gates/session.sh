@@ -83,7 +83,7 @@ for tie in \
   'def pathVar [(]name : String[)] : IO [(]Option String[)] := valueAs Linger[.]Os[.]Env[.]pathOf name' \
   'def xdgVar [(]name : String[)] : IO [(]Option String[)] := valueAs Linger[.]Os[.]Env[.]xdgOf name' \
   'if let some d← pathVar "LINGER_DIR" then return [.]ofNamed d if let some d← xdgVar "XDG_RUNTIME_DIR" then return [{] base := d, named := false, chosen := [[]"linger"[]] [}] return [{] base := "[/]tmp", named := false, chosen := [[]s!"linger-[{]← Os[.]Shell[.]getuid[}]"[]] [}]' \
-  'if let some d← xdgVar "XDG_STATE_HOME" then return [.]ofNamed s!"[{]d[}]/linger/[{]host[}]" if let some home← pathVar "HOME" then unless home[.]isEmpty do return [.]ofNamed s!"[{]home[}]/[.]local/state/linger/[{]host[}]" return [{] base := "[/]tmp", named := false, chosen := [[]s!"linger-[{]← Os[.]Shell[.]getuid[}]", "state", host[]] [}]' \
+  'if let some d← xdgVar "XDG_STATE_HOME" then return [{] base := s!"[{]d[}]/linger", named := false, chosen := [[]host[]] [}] if let some home← pathVar "HOME" then unless home[.]isEmpty do return [{] base := s!"[{]home[}]/[.]local/state/linger", named := false, chosen := [[]host[]] [}] return [{] base := "[/]tmp", named := false, chosen := [[]s!"linger-[{]← Os[.]Shell[.]getuid[}]", "state", host[]] [}]' \
   'private def olderDirs [(]early : Bool[)] : IO Dirs := do if let some d← IO[.]getEnv "LINGER_DIR" then return [{] sockets := d, state := d [}] let uid ← Os[.]Shell[.]getuid let host := sanitize [(]← Os[.]Shell[.]gethostname[)] let runtime := [(]← IO[.]getEnv "XDG_RUNTIME_DIR"[)][.]filter fun d => early [|][|] !d[.]isEmpty let stateHome := [(]← IO[.]getEnv "XDG_STATE_HOME"[)][.]filter [(]!·[.]isEmpty[)] let home := [(]← IO[.]getEnv "HOME"[)][.]filter [(]!·[.]isEmpty[)]' \
   'def misreadByOlder : IO Bool := do let now ← dirs return [(]← olderDirs true[)] != now [|][|] [(]← olderDirs false[)] != now'; do
   flat_has "$paths_code" "$tie" \
@@ -160,9 +160,13 @@ done
     ':!Linger/*/WorldCode/Checks.lean' \
   || fail "the program makes a file or a directory, or sets a mode, other than through the os package's writers, which take the mode Linger.Os.Env gives (user_alone)"
 ! code_grep '(^|[^[:alnum:]_])0o[0-7]' 'Linger/*.lean' ':!Linger/Os/CoreCode/Env.lean' \
-    ':!Linger/Os/CoreSpec/Wrong.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/Os/CoreSpec.lean' ':!Linger/Os/CoreSpec/Wrong.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
   || fail "a mode is spelled outside Linger.Os.Env, whose modes user_alone states"
+# The spec spells the bits alone by which `Env.dirPolicy` judges a directory the person named and
+# `Env.ownerLacks` says what its owner may not do in it: three lines.
+[ "$(code_count '(^|[^[:alnum:]_])0o[0-7]' Linger/Os/CoreSpec.lean)" -eq 3 ] \
+  || fail "Linger/Os/CoreSpec.lean spells a mode other than the bits Env.dirPolicy and Env.ownerLacks judge a named directory by (user_alone)"
 [ "$(code_count '(^|[^[:alnum:]_])(unixListen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
   || fail "the program binds a socket other than the two of a session's daemon, which Session.listens lists (user_alone)"

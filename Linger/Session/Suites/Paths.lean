@@ -16,8 +16,11 @@ linger itself, with a LINGER_DIR that is not UTF-8, in a directory of its own. H
 directory it would keep sockets or state in runs on places planted in a scratch directory and at
 `/`, which root owns (`judged`), the fallback `/tmp/linger-$UID/state/<host>` by its shape alone,
 at a scratch path, since its own comes from the user's id; and linger itself refuses a LINGER_DIR
-root owns and a link where it chose its sockets' directory. As root, whose own `/` is, linger would
-close `/` to 0700, so neither check of `/` judges it or starts linger there: each fails. -/
+root owns and a link where it chose its sockets' directory. As root, who owns `/`, neither check of
+`/` has another user's directory to judge, so neither judges it or starts linger there: each fails.
+linger also refuses a LINGER_DIR others may enter and one its owner may not write in, leaving each
+as it was, and reaches HOME's state through a link at `.local/state/linger`, but not at the
+`<host>` it chose below it. -/
 
 namespace Linger.Session.Suites.Paths
 
@@ -134,11 +137,13 @@ private def namesIn (dir : System.FilePath) : IO (List String) := do
 /-- How linger judges a directory it would keep sockets or state in (`Paths.ensurePlace`), at
 places in the scratch directory `root` and at `/`, which another user owns: a link where linger
 chose the directory is refused, naming it, and what it leads to is left as it was; a directory of
-the user's own that others may enter is closed to 0700, whether the person named it, linger chose
-it or a link the person named leads to it; a missing one is made 0700, with each missing one above
-it; what is not a directory is refused, a link the person named to nothing included; and another
-user's directory is refused, named or reached through a link the person named. As root, whose own
-`/` is, linger would close `/` to 0700, so there the last check judges nothing and fails. -/
+the user's own that others may enter is closed to 0700 where linger chose it, and refused and left
+as it was where the person named it or a link the person named leads to it; one the person named
+that no one else may enter is used as it is, and refused when its owner may not write in it or
+enter it; a missing one is made 0700, with each missing one above it; what is not a directory is
+refused, a link the person named to nothing included; and another user's directory is refused,
+named or reached through a link the person named. As root, who owns `/`, the last check has no
+directory of another user's to judge, so there it judges nothing and fails. -/
 private def judged (root : System.FilePath) : IO Unit := do
   let chosen (base : System.FilePath) (names : List String) : Linger.Session.Shell.Paths.Place :=
     { base := base.toString, named := false, chosen := names }
@@ -170,20 +175,46 @@ private def judged (root : System.FilePath) : IO Unit := do
   -- directories of the user's own that others may enter
   dirAt (root / "open") 0o755
   dirAt (root / "named open") 0o755
+  dirAt (root / "group") 0o750
   dirAt (root / "linked") 0o755
   plant (root / "linked") (root / "named link")
   let chosenOpen ← judge (chosen root ["open"])
   let namedOpen ← judge (named (root / "named open"))
+  let namedGroup ← judge (named (root / "group"))
   let namedLink ← judge (named (root / "named link"))
+  let opened (path : System.FilePath) (mode : UInt32) :=
+    refusal path (Linger.Os.Env.Refusal.opened mode).words
   expect
-      (chosenOpen.isEmpty && namedOpen.isEmpty && namedLink.isEmpty &&
+      (chosenOpen.isEmpty && namedOpen == opened (root / "named open") 0o755 &&
+        namedGroup == opened (root / "group") 0o750 &&
+        namedLink == opened (root / "named link") 0o755 &&
         (← dirWithMode (root / "open") "700") &&
-        (← dirWithMode (root / "named open") "700") &&
-        (← dirWithMode (root / "linked") "700") &&
+        (← dirWithMode (root / "named open") "755") &&
+        (← dirWithMode (root / "group") "750") &&
+        (← dirWithMode (root / "linked") "755") &&
         (← isLink (root / "named link")))
-      s!"a directory of the user's own that others may enter is closed to 0700, chosen, named or \
-        reached through a link the person named (said {chosenOpen.quote}, {namedOpen.quote} and \
-        {namedLink.quote})"
+      s!"a directory of the user's own that others may enter is closed to 0700 where linger chose \
+        it, and refused and left as it was where the person named it, its group's bits included, \
+        or a link the person named leads to it (said {chosenOpen.quote}, {namedOpen.quote}, \
+        {namedGroup.quote} and {namedLink.quote})"
+  -- directories of the user's own that the person named and no one else may enter
+  dirAt (root / "sticky") 0o1700
+  dirAt (root / "unwritable") 0o500
+  dirAt (root / "unenterable") 0o600
+  let sticky ← judge (named (root / "sticky"))
+  let unwritable ← judge (named (root / "unwritable"))
+  let unenterable ← judge (named (root / "unenterable"))
+  let unusable (path : System.FilePath) (mode : UInt32) :=
+    refusal path (Linger.Os.Env.Refusal.unusable mode).words
+  expect
+      (sticky.isEmpty && unwritable == unusable (root / "unwritable") 0o500 &&
+        unenterable == unusable (root / "unenterable") 0o600 &&
+        (← dirWithMode (root / "sticky") "1700") &&
+        (← dirWithMode (root / "unwritable") "500") &&
+        (← dirWithMode (root / "unenterable") "600"))
+      s!"a directory the person named that no one else may enter is used as it is, whatever its \
+        other bits, and refused and left as it was when its owner may not write in it or enter it \
+        (said {sticky.quote}, {unwritable.quote} and {unenterable.quote})"
   -- missing directories, below missing ones
   let fresh ← judge (chosen (root / "fresh") ["linger-u", "state", "host"])
   let deep ← judge (named (root / "deep" / "er" / "est"))
@@ -209,9 +240,7 @@ private def judged (root : System.FilePath) : IO Unit := do
         nothing is made there (said {file.quote} and {dangling.quote})"
   -- another user's directory: `/`, which root owns, and which is root's own as root
   if (← Os.Shell.getuid) == 0 then
-    expect false
-        "another user's directory is refused: not checked as root, whose own `/` linger would \
-        close to 0700"
+    expect false "another user's directory is refused: not checked as root, who owns `/`"
     return
   plant (System.FilePath.mk "/") (root / "to root")
   let rootDir ← judge (named (System.FilePath.mk "/"))
@@ -223,13 +252,11 @@ private def judged (root : System.FilePath) : IO Unit := do
         (said {rootDir.quote} and {throughLink.quote})"
 
 /-- linger refuses a LINGER_DIR another user owns, `/`, which root owns, saying so on one line,
-and answers 1. As root, whose own `/` is, linger would close `/` to 0700, so there the check starts
-no linger and fails. -/
+and answers 1. As root, who owns `/`, there is no directory of another user's to name, so there the
+check starts no linger and fails. -/
 private def refusedRoot : IO Unit := do
   if (← Os.Shell.getuid) == 0 then
-    expect false
-        "linger refuses a LINGER_DIR another user owns: not checked as root, whose own `/` linger \
-        would close to 0700"
+    expect false "linger refuses a LINGER_DIR another user owns: not checked as root, who owns `/`"
     return
   IO.FS.withTempDir fun home => do
       let real ←
@@ -264,6 +291,97 @@ private def refusedLink : IO Unit :=
         s!"linger refuses a link where it chose its sockets' directory with one line, answers 1 \
           and leaves what it leads to as it was (rc={rc}, out={out.quote}, err={err.quote}, left \
           {left})"
+
+/-- linger refuses a LINGER_DIR others may enter, 0755, as `mkdir` makes one, saying so on one
+line, answers 1, and leaves its mode and its entries as they were: it never changes a directory
+the person named. -/
+private def refusedOpen : IO Unit :=
+  IO.FS.withTempDir fun root => do
+    let real ←
+      Env.at ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString root.toString
+          (root / "home").toString
+    let named := root / "named"
+    dirAt named 0o755
+    let (rc, out, err) ← real.cliEnv #[("LINGER_DIR", some named.toString)] #["ls"]
+    let left ← namesIn named
+    expect
+        (rc == 1 && out.isEmpty &&
+          err == s!"linger: refusing the directory {named}: open to others (mode 755)\n" &&
+          (← dirWithMode named "755") &&
+          left.isEmpty)
+        s!"linger refuses a LINGER_DIR others may enter with one line, answers 1 and leaves it as \
+          it was (rc={rc}, out={out.quote}, err={err.quote}, left {left})"
+
+/-- linger refuses to start a session in a LINGER_DIR its owner may not write in, 0500, saying so
+on one line before it makes anything, where taking it as it is would fail only as it first makes
+something there, in the system's words, answers 1, and leaves the directory as it was. -/
+private def refusedUnwritable : IO Unit :=
+  IO.FS.withTempDir fun root => do
+    let real ←
+      Env.at ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString root.toString
+          (root / "home").toString
+    let named := root / "unwritable"
+    dirAt named 0o500
+    try
+      let (rc, out, err) ←
+        real.cliEnv #[("LINGER_DIR", some named.toString)] #["start", "unwritable", "true"]
+      let left ← namesIn named
+      expect
+          (rc == 1 && out.isEmpty &&
+            err ==
+              s!"linger: refusing the directory {named}: its owner may not write in it \
+                (mode 500)\n" &&
+            (← dirWithMode named "500") &&
+            left.isEmpty)
+          s!"linger refuses to start a session in a LINGER_DIR its owner may not write in with one \
+            line, answers 1 and leaves it as it was (rc={rc}, out={out.quote}, err={err.quote}, \
+            left {left})"
+    finally
+      -- so that the scratch directory's removal may empty it, whatever a broken linger left there
+      Os.Shell.chmod named.toString 0o700
+
+/-- linger reaches HOME's state through a link at `.local/state/linger`, which it does not judge,
+and makes the `<host>` it chose below it 0700, leaving what the link leads to as it was otherwise;
+and it refuses a link at that `<host>`, saying so on one line, and answers 1. -/
+private def stateHome : IO Unit :=
+  IO.FS.withTempDir fun root => do
+    let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+    let bin := ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString
+    let ls (home : System.FilePath) : IO (UInt32 × String × String) := do
+      let real ← Env.at bin root.toString home.toString
+      real.cliEnv
+          #[("LINGER_DIR", none), ("XDG_STATE_HOME", none),
+            ("XDG_RUNTIME_DIR", some (root / "run").toString), ("HOME", some home.toString)]
+          #["ls"]
+    dirAt (root / "run") 0o700
+    -- `linger` below HOME's state directory is a link to a directory others may enter
+    let home := root / "home"
+    IO.FS.createDirAll (home / ".local" / "state")
+    dirAt (root / "elsewhere") 0o755
+    plant (root / "elsewhere") (home / ".local" / "state" / "linger")
+    let (rc, out, err) ← ls home
+    let made ← namesIn (root / "elsewhere")
+    expect
+        (rc == 0 && err.isEmpty && (← dirWithMode (root / "elsewhere") "755") &&
+          (← dirWithMode (root / "elsewhere" / host) "700") &&
+          made == [host] &&
+          (← isLink (home / ".local" / "state" / "linger")))
+        s!"linger reaches HOME's state through a link at .local/state/linger and makes its host's \
+          directory there 0700 (rc={rc}, out={out.quote}, err={err.quote}, made {made})"
+    -- the `<host>` below it is a link
+    let other := root / "other"
+    let link := other / ".local" / "state" / "linger" / host
+    IO.FS.createDirAll (other / ".local" / "state" / "linger")
+    dirAt (root / "led to") 0o700
+    plant (root / "led to") link
+    let (rc, out, err) ← ls other
+    let left ← namesIn (root / "led to")
+    expect
+        (rc == 1 && out.isEmpty && err == s!"linger: refusing the directory {link}: a link\n" &&
+          (← isLink link) &&
+          left.isEmpty)
+        s!"linger refuses a link at the host's directory below HOME's state with one line and \
+          answers 1 (rc={rc}, out={out.quote}, err={err.quote}, left {left})"
 
 /-- The directory fallbacks' probes, which `e` runs in its home: every probe overrides the
 harness's LINGER_DIR, and no fixture directory is used. -/
@@ -331,6 +449,9 @@ def run : IO UInt32 := do
   IO.FS.withTempDir judged
   refusedRoot
   refusedLink
+  refusedOpen
+  refusedUnwritable
+  stateHome
   -- The overview's verdict counts these checks' failures too.
   Linger.Display.Suites.Overview.run
 

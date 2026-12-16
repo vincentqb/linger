@@ -30,17 +30,19 @@ begins work in that namespace too (`childArgs`).
 
 linger keeps nothing in one of these directories before it has judged it as its environment
 policy does (`Linger.Os.Env.dirUse`, `user_alone`, `ensureDir`): it uses only a directory of the
-user's own, which it closes to everyone else, 0700, when it is open to anyone else, and makes 0700
-when it is missing. One the person named, `$LINGER_DIR`, `$XDG_STATE_HOME/linger/<host>` or
-`$HOME/.local/state/linger/<host>`, may be reached through a link, and one linger chose may not,
-`/tmp/linger-$UID`, the state below it, `$XDG_RUNTIME_DIR/linger` and the state's `.locks`, `logs`
-and `names`, since another user may plant a link where linger chose one (`Place`). A namespace a
-caller names is the person's, but where it is the environment's, as the command line's is, whose
-chosen directories stay chosen (`placeOf`). The owner and the kind come from the descriptor that
-holds the directory, and so does a mode linger gives it, so nothing can put another directory in
-its place between the look and the use; a daemon begun in a namespace the person named judges it
-again, after the command that began it, and under `/tmp`'s sticky bit no other user can move or
-replace an entry of the user's.
+user's own that no one else may enter, and makes 0700 one that is missing. One the person named,
+`$LINGER_DIR`, may be reached through a link, and linger never changes it: it refuses one its
+group or others may enter, or its owner may not read, write in or enter. One linger chose may not
+be a link, since another user may plant one where linger chose a directory, and linger closes it
+to everyone else, 0700, when it is open to anyone else: `/tmp/linger-$UID`, the state below it,
+`$XDG_RUNTIME_DIR/linger`, `<host>` below `$XDG_STATE_HOME/linger` or `$HOME/.local/state/linger`,
+and the state's `.locks`, `logs` and `names` (`Place`). A namespace a caller names is the
+person's, but where it is the environment's, as the command line's is, whose chosen directories
+stay chosen (`placeOf`). The owner and the kind come from the descriptor that holds the directory,
+and so does a mode linger gives it, so nothing can put another directory in its place between the
+look and the use; a daemon begun in a namespace the person named judges it again, after the
+command that began it, and under `/tmp`'s sticky bit no other user can move or replace an entry of
+the user's.
 
 Every path is keyed by a session's ID (`Linger.Session.Names`): a valid name, which is the ID of
 every session whose name was free when it was created, an older linger's sessions among them, or
@@ -95,14 +97,14 @@ def xdgVar (name : String) : IO (Option String) := valueAs Linger.Os.Env.xdgOf n
 
 /-- A directory linger keeps sockets or state in, as linger reaches it: below `base`, the names
 `chosen`, outermost first, each a directory linger chose, which must be a real one. `base` is the
-directory the person named when `named`, which may be reached through a link, and otherwise one the
-system keeps, `/tmp` or `$XDG_RUNTIME_DIR`, which linger makes when it is missing and never
-judges. -/
+directory the person named when `named`, which may be reached through a link and which linger
+never changes, and otherwise one the system or the person keeps that linger's go below, `/tmp`,
+`$XDG_RUNTIME_DIR`, `$XDG_STATE_HOME/linger` or `$HOME/.local/state/linger`, which linger makes
+when it is missing and never judges. -/
 structure Place where
-  /-- The directory the person named, or the one the system keeps that linger's go below. -/
+  /-- The directory the person named, or the one that linger's go below. -/
   base : String
-  /-- Whether the person named `base`: LINGER_DIR, XDG_STATE_HOME's or HOME's state directory or a
-  namespace a caller named (`withDirs`). -/
+  /-- Whether the person named `base`: LINGER_DIR or a namespace a caller named (`withDirs`). -/
   named : Bool
   /-- The names below `base` that linger chose, outermost first. -/
   chosen : List String
@@ -138,19 +140,19 @@ def socketDir : IO String := do
   return (← socketPlace).path
 
 /-- Where the environment keeps the state, as `stateDir` reads it without a named namespace
-(`Place`): `$LINGER_DIR` verbatim, else `$XDG_STATE_HOME/linger/<host>` when that is an absolute
-path, else `$HOME/.local/state/linger/<host>` when HOME is nonempty, each of which the person
-named, else `linger-$UID/state/<host>` below `/tmp`, names linger chose. A variable it reads whose
-bytes are not UTF-8 throws, naming it (`pathVar`, `xdgVar`). -/
+(`Place`): `$LINGER_DIR` verbatim, which the person named, else `<host>` below
+`$XDG_STATE_HOME/linger` when that is an absolute path, else below `$HOME/.local/state/linger` when
+HOME is nonempty, else `linger-$UID/state/<host>` below `/tmp`, names linger chose. A variable it
+reads whose bytes are not UTF-8 throws, naming it (`pathVar`, `xdgVar`). -/
 private def statePlace : IO Place := do
   if let some d← pathVar "LINGER_DIR" then
     return .ofNamed d
   let host := sanitize (← Os.Shell.gethostname)
   if let some d← xdgVar "XDG_STATE_HOME" then
-    return .ofNamed s!"{d}/linger/{host}"
+    return { base := s!"{d}/linger", named := false, chosen := [host] }
   if let some home← pathVar "HOME" then
     unless home.isEmpty do
-      return .ofNamed s!"{home}/.local/state/linger/{host}"
+      return { base := s!"{home}/.local/state/linger", named := false, chosen := [host] }
   return { base := "/tmp", named := false,
            chosen := [s!"linger-{← Os.Shell.getuid}", "state", host] }
 
@@ -244,10 +246,11 @@ private def makeAbove (path : String) : IO Unit := do
 (`Linger.Os.Env.dirUse`, `user_alone`), through a link at its last name only where the person named
 it, `named`, and do what it decides: where nothing is, make the directory, its owner's alone, with
 each missing one above it (`makeAbove`), and judge what is there then; open through a link the
-person named, and judge what it leads to; keep a directory of the user's own closed to everyone
-else, and give one open to anyone else exactly `Linger.Os.Env.dirMode`, through the descriptor that
-holds it, whatever its path names by then; and refuse anything else, saying why. The second look
-refuses what the policy would make or open through again, which changed as linger made it. -/
+person named, and judge what it leads to; use a directory the policy takes as it is, and give one
+linger chose that is open to anyone else exactly `Linger.Os.Env.dirMode`, through the descriptor
+that holds it, whatever its path names by then; and refuse anything else, saying why, a directory
+the person named that others may enter among them. The second look refuses what the policy would
+make or open through again, which changed as linger made it. -/
 private def settle (uid : UInt32) (named : Bool) (path : String) : IO Unit := do
   let first ← Os.Shell.openDir path false
   let decided := Linger.Os.Env.dirUse uid named (entryOf false first)
@@ -276,8 +279,8 @@ private def settle (uid : UInt32) (named : Bool) (path : String) : IO Unit := do
 
 /-- Make sure of each directory of the place `p`, outermost first, as `settle` judges it for the
 user linger runs as: its base, through a link there, when the person named it, and then each name
-linger chose below it, never through one. A base the person did not name is the system's, which
-linger does not judge. -/
+linger chose below it, never through one. A base the person did not name, the system's or the
+one the state's `<host>` goes below, linger does not judge. -/
 def ensurePlace (p : Place) : IO Unit := do
   let uid ← Os.Shell.getuid
   if p.named then

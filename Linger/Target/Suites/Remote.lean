@@ -405,7 +405,7 @@ private def discoverySetup (e : Env) (slug : String) (hosts : List String)
   let root := s!"{e.dir}/{slug}"
   let state := { e with dir := s!"{root}/state" }
   let bin := s!"{root}/bin"
-  IO.FS.createDirAll state.dir
+  makeClosed state.dir
   IO.FS.createDirAll bin
   IO.FS.createDirAll s!"{root}/.config/linger"
   IO.FS.writeFile s!"{root}/.config/linger/remotes" (String.intercalate "\n" hosts ++ "\n")
@@ -2152,8 +2152,9 @@ private def hostChecks (e : Env) : IO Unit := do
   let home := root / "home"
   let transport := root / "transport"
   let far : Env := { e with dir := (root / "far").toString }
-  for dir in [fakebin, home / ".config" / "linger", transport, root / "far"] do
+  for dir in [fakebin, home / ".config" / "linger", transport] do
     IO.FS.createDirAll dir
+  makeClosed far.dir
   let script (path : System.FilePath) (body : String) : IO String := do
     IO.FS.writeFile path body
     chmod path.toString 0o755
@@ -2170,6 +2171,7 @@ private def hostChecks (e : Env) : IO Unit := do
   let priorInput := root / "prior.in"
   let uncounted := root / "uncounted.json"
   let betweenDir := (root / "between").toString
+  makeClosed betweenDir
   let between ← Env.at (root / "linger-between").toString betweenDir s!"{betweenDir}/home"
   let betweenVia ←
     script (transport / "between")

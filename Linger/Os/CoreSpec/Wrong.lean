@@ -128,4 +128,27 @@ def Env.keepsBits (E : Env.Policy) : Env.Policy :=
         if owner = uid then .use else E.dirUse uid named (.directory owner mode)
       | uid, named, entry => E.dirUse uid named entry }
 
+/-- A policy that closes a directory of the user's own that the person named to 0700 when others may
+enter it, as linger did before it refused one, so that a LINGER_DIR of the person's home takes away
+every other user's way into the home: `user_alone` rejects it. -/
+@[expose]
+def Env.closesNamed (E : Env.Policy) : Env.Policy :=
+  { E with
+    dirUse := fun
+      | uid, true, .directory owner mode =>
+        if owner = uid ∧ mode &&& 0o077 ≠ 0 then .close
+        else E.dirUse uid true (.directory owner mode)
+      | uid, named, entry => E.dirUse uid named entry }
+
+/-- A policy that uses a directory of the user's own that the person named whenever no one else may
+enter it, so that linger takes one its owner may not write in, as 0500, and fails only as it first
+makes something there, in the system's words: `user_alone` rejects it. -/
+@[expose]
+def Env.usesUnusable (E : Env.Policy) : Env.Policy :=
+  { E with
+    dirUse := fun
+      | uid, true, .directory owner mode =>
+        if owner = uid ∧ mode &&& 0o077 = 0 then .use else E.dirUse uid true (.directory owner mode)
+      | uid, named, entry => E.dirUse uid named entry }
+
 end Linger.Os
