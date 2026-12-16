@@ -298,15 +298,18 @@ done
 # The daemon writes its report whole, to a temporary sibling it renames onto the report
 # (`writeReport`), and before it ends; the command looks for it as soon as it is there
 # (`awaitReport`), so it never reads half of one, and an attach looks first for a daemon that
-# answers on the name's socket. Once the daemon ended, the command looks at each once more, and
-# then takes the ticket, which a daemon that ended before its commit point left. An attach waits so
-# for the daemon it began, within `socketWaitCapMs` (`connectUpsert`).
+# answers on the name's socket. Each look asks first whether the daemon lives, so that the look
+# after its end sees all that came before it, and then the command takes the ticket, which a daemon
+# that ended before its commit point left; an attach that reaches another daemon once its own has
+# ended takes its own's ticket and removes its report. An attach waits so for the daemon it began,
+# within `socketWaitCapMs` (`connectUpsert`), and takes that daemon's ticket however it ends
+# (`cmdAttach`).
 for tie in \
   'private def writeReport [(]path : String[)] [(]report : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode s!"[{]path[}][.]tmp" [(]ByteArray[.]mk report[.]encode[.]toArray[)] IO[.]FS[.]rename s!"[{]path[}][.]tmp" path' \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
   'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
   'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try beginDaemon env log args catch err => discard <[|] takeTicket report throw err' \
-  'repeat if let some fd← answers then return [.]answered fd if let some told← takeReport report then return [.]told told if ![(]← alive pid[)] then if let some fd← answers then return [.]answered fd if let some told← takeReport report then return [.]told told return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
+  'repeat let ended := ![(]← alive pid[)] if let some fd← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered fd if let some told← takeReport report then return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
   'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd' \
   'match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
@@ -315,8 +318,8 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "start, resume or an attach answered without its request's ticket, or read half a report: $tie"
 done
-[ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
-  || fail "only the daemon's take-once, a failed begin and the command's wait take a request's ticket"
+[ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 6 ] \
+  || fail "only the daemon's take-once, a failed begin, the command's wait and an attach's end take a request's ticket"
 # The daemon an attach begins reports why it started nothing where the attach named, once `serve`
 # has returned or thrown, having let go of the name, its socket, its notify socket and its locks,
 # holding the request's ticket (`daemonRequest`), and reports no session it started, which the

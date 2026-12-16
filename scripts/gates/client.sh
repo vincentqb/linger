@@ -38,18 +38,27 @@ done
 # `socketWaitCapMs`, looking first for a daemon that answers on the name's socket: it says what the
 # daemon reported and finds of it what `start` finds of its own (`startStatus`), but of a name no
 # session holds, which it finds as `resume` does (`toldLine`), and of a daemon that ended without
-# saying, which left a checkpoint that does not decode as it is (`undecoded`).
+# saying, which left a checkpoint that does not decode as it is (`undecoded`); and of a daemon that
+# took the ticket and ended without saying, it looks at the name once more (`lookAgain`), showing a
+# session that ended there as an attach shows one, before it says `start`'s line. However the
+# attach ends, answering or failing, it takes the ticket of the daemon it began (`cmdAttach`), so
+# that one short of its commit point starts nothing once the attach has ended.
 # Linger.Session.Suites.Agent attaches to create a session whose program cannot start, and one
 # whose first save fails, and reads that its daemon's log says why once and that the attach says
 # it as `start` does, with `start`'s answer, and Linger.Session.Suites.Resume one whose daemon does
-# not answer within the cap, which answers as `start` does then.
+# not answer within the cap, which answers as `start` does then, one whose daemon runs its session
+# to its end before the attach looks again, two that reach another command's daemon once theirs
+# ended, one that gives up on a held name and one that fails, which leave no request behind.
 flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]isSome then refuseBeforeStart s cmd let report ← Paths[.]startReportPath s[.]id s!"[{]← getpid[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}]" began[.]set [(]some [(]← spawnDaemon env s report cwd cmd, report[)][)]' \
-  && flat_has "$cli_code" 'IO Found := do let mut heldSince : Option Nat := none let began ← IO[.]mkRef [(]none : Option [(]UInt32 × String[)][)] repeat' \
+  && flat_has "$cli_code" '[(]began : IO[.]Ref [(]Option [(]UInt32 × String[)][)][)] : IO Found := do let mut heldSince : Option Nat := none repeat' \
+  && flat_has "$cli_code" 'IO Found := do let began ← IO[.]mkRef [(]none : Option [(]UInt32 × String[)][)] try attachLooks env s mode cmd began finally if let some [(]_, report[)]← began[.]get then discard <[|] takeTicket report' \
   && flat_has "$cli_code" 'let some [(]pid, report[)] ← began[.]get [|] throw [(]IO[.]userError s!"daemon for .[{]s[.]name[}]. did not come up [(]see [{]log[}][)]"[)]' \
-  && flat_has "$cli_code" 'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd [|] [.]told [(]some [(][.]missing line[)][)] => return [.]error [(]← toldLine env line s!"no session .[{]s[.]name[}]." [.]missing[)] [|] waited => if waited matches [.]took false [|] [.]silent then if let some answer← undecoded s[.]id then return [.]error [(]← refused env s answer[)] return [.]error [(]← startStatus env s log waited socketWaitCapMs[)]' \
+  && flat_has "$cli_code" 'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd [|] [.]told [(]some [(][.]missing line[)][)] => return [.]error [(][.]error [(]← toldLine env line s!"no session .[{]s[.]name[}]." [.]missing[)][)] [|] waited => if waited matches [.]silent then if let some outcome← lookAgain then return [.]error [(][.]ok outcome[)] if waited matches [.]took false [|] [.]silent then if let some answer← undecoded s[.]id then return [.]error [(][.]error [(]← refused env s answer[)][)] return [.]error [(][.]error [(]← startStatus env s log waited socketWaitCapMs[)][)]' \
+  && flat_has "$cli_code" 'let lookAgain : IO [(]Option Client[.]Outcome[)] := do match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]ok [(][.]ok [(]some outcome[)][)][)] => pure [(]some outcome[)] [|] _ => pure none match ← connectUpsert env s cmd began lookAgain with [|] [.]ok fd => attachSpoken env s fd mode cmd [|] [.]error result => pure [(][.]ok result[)]' \
   && flat_has "$cli_code" 'beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]]' \
   && [ "$(code_count 'spawnDaemon env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'connectUpsert env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  && [ "$(code_count 'attachLooks env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'beginRequest env' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
   && [ "$(code_count 'beginDaemon env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   || fail "a command begins a daemon other than once at most: an attach as Linger.App.client.starts decides (starts_once), start and resume once each"

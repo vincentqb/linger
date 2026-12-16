@@ -428,23 +428,28 @@ is never half of one, and it writes it before it ends, so none appears once it h
 `capMs` has passed, the command takes the request's ticket, and the daemon then starts nothing;
 when the daemon took it first, the command waits on while the daemon lives, until it reports or
 ends, with no deadline (`pause`): what a daemon does past its commit point waits on no other
-process, but one that hangs there holds the command as long as it lives. A daemon that ended gets
-one last look at each, since another daemon may have taken the name, or it may have reported, just
-before. -/
+process, but one that hangs there holds the command as long as it lives. Each look asks first
+whether the daemon lives, so that a look after its end sees all that came before it: its report,
+or another daemon that took the name. A command that reaches another daemon once its own has ended
+takes its own's ticket and removes its report, which nothing else reads, so that nothing of its
+request is left; while its own lives, that daemon decides its ticket (`serveDaemon`). -/
 private def awaitReport (pid : UInt32) (report : String) (capMs : Nat := startWaitMs)
     (answers : IO (Option UInt32) := pure none) : IO Waited := do
   let deadline := (← monotonicMs) + capMs
   let mut bounded := true
   repeat
+    let ended := !(← alive pid)
     if let some fd← answers then
+      unless ← alive pid do
+        discard <| takeTicket report
+        try
+          IO.FS.removeFile report
+        catch _ =>
+          pure ()
       return .answered fd
     if let some told← takeReport report then
       return .told told
-    if !(← alive pid) then
-      if let some fd← answers then
-        return .answered fd
-      if let some told← takeReport report then
-        return .told told
+    if ended then
       return if ← takeTicket report then .took false else .silent
     if bounded then
       unless ← nap deadline 10 do
@@ -759,24 +764,30 @@ answers from what that daemon left and begins no other. The daemon it begins tak
 ticket at its commit point, as the daemon of `start` does (`spawnDaemon`). Without a socket, the
 attach waits as `start` waits for its daemon (`awaitReport`), for a daemon to answer on the socket
 as well as for the report: while the daemon it began lives, for `socketWaitCapMs` from this look,
-after which it takes the ticket, so that the daemon starts nothing, unless the daemon took it
-first, when it waits on while that daemon lives; once that daemon ended, it looks at each once
-more: a daemon that lost the name ends only once another answers on its socket (`claimRetry`), and
-one that waited for the name's locks the process's `claimWaitMs`, the hang bound (`patient`), gave
-up on a holder taken as hung. It takes a report as soon as it is there, whole (`writeReport`), and
-finds of its daemon what `start` finds of its own (`startStatus`): the line the daemon reported
-(`toldLine`), or, once it took the ticket, `late`, saying that nothing starts, but that it reads a
-report that no session holds the name as `resume` does, and that, of a daemon that ended without
-reporting, which it can then no longer do, it answers a checkpoint that does not decode with the
-refusal (`undecoded`). A daemon that finds another daemon answering for the session reports
-nothing and takes the ticket (`serveDaemon`), but one whose report comes once the attach reached
-another command's daemon, which took the name it let go, or once the attach gave the name up
-(`cmdAttach`), leaves its report, which nothing reads. What the daemon would refuse its session
-for, a HOME that is unset or empty where a resume's directory is gone, or a HOME or SHELL it would
-read whose bytes are not UTF-8, is refused before it begins one, on the line the daemon says it
-with (`refuseBeforeStart`). -/
+after which it takes the ticket, so that the daemon starts nothing, unless the daemon took it first,
+when it waits on while that daemon lives; once that daemon ended, it looks at each once more: a
+daemon that lost the name ends only once another answers on its socket (`claimRetry`), and one that
+waited for the name's locks the process's `claimWaitMs`, the hang bound (`patient`), gave up on a
+holder taken as hung. Reaching another daemon once its own has ended, it takes its own's ticket and
+removes its report, so that nothing of its request is left. It takes a report as soon as it is
+there, whole (`writeReport`), and finds of its daemon what `start` finds of its own (`startStatus`):
+the line the daemon reported (`toldLine`), or, once it took the ticket, `late`, saying that nothing
+starts, but that it reads a report that no session holds the name as `resume` does; that, of a
+daemon that took the ticket and ended without reporting, as one does whose session ended before the
+attach looked, it looks at the name once more (`lookAgain`), and finds the session that ended there
+as the attach shows one, saying `start`'s line only when there is none; and that, of a daemon that
+ended without reporting, which it can then no longer do, it answers a checkpoint that does not
+decode with the refusal (`undecoded`). Without a connection, it gives what the attach found, or the
+outcome of the session the second look showed. A daemon that finds another daemon answering for the
+session reports nothing and takes the ticket (`serveDaemon`), but one whose report comes once the
+attach answered, as when the attach reached another command's daemon, which took the name the
+attach's daemon let go, while that daemon still lived, leaves its report, which nothing reads. What
+the daemon would refuse its session for, a HOME that is unset or empty where a resume's directory is
+gone, or a HOME or SHELL it would read whose bytes are not UTF-8, is refused before it begins one,
+on the line the daemon says it with (`refuseBeforeStart`). -/
 private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String)
-    (began : IO.Ref (Option (UInt32 × String))) : IO (Except Found UInt32) := do
+    (began : IO.Ref (Option (UInt32 × String))) (lookAgain : IO (Option Client.Outcome)) :
+    IO (Except (Except Found Client.Outcome) UInt32) := do
   match ← Client.connect s.id with
   | some fd =>
     return .ok fd
@@ -799,12 +810,15 @@ private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String)
       sayMoved env s
       return .ok fd
     | .told (some (.missing line)) =>
-      return .error (← toldLine env line s!"no session '{s.name}'" .missing)
+      return .error (.error (← toldLine env line s!"no session '{s.name}'" .missing))
     | waited =>
+      if waited matches .silent then
+        if let some outcome← lookAgain then
+          return .error (.ok outcome)
       if waited matches .took false | .silent then
         if let some answer← undecoded s.id then
-          return .error (← refused env s answer)
-      return .error (← startStatus env s log waited socketWaitCapMs)
+          return .error (.error (← refused env s answer))
+      return .error (.error (← startStatus env s log waited socketWaitCapMs))
 
 /-- Reject an operand that is neither an exact name nor a well-formed `name@host` target: say the
 name rule; it is `invalid`. -/
@@ -1568,33 +1582,11 @@ private def heldWaits (s : Names.Ref) (deadline : Nat) : IO Bool := do
     | none =>
       return false
 
-/-- A live connection is authoritative, once its daemon says it speaks this version's protocol
-(`attachSpoken`), and the client attaches in `mode`. With no daemon, an offline checkpoint is loaded
-with its end record while owning both resources and displayed after releasing them, under the status
-the listing shows for it (`visitOffline`): a session whose program ended is a result, which either
-mode shows, then tells how it ended and discards once the viewer leaves, since it has been seen;
-read-only attachment views any other saved session, and writable attachment keeps the create/resume
-path for it, starting `cmd`. Either refuses a checkpoint that does not decode, which stays as it is
-(`Recovery.decide`), and the daemon that started nothing for an attach reports why, which the attach
-says, finding what `start` and `resume` find of it, and one that has not taken the request's ticket
-within `socketWaitCapMs` starts nothing, which the attach says, `late`, as `start` does, while the
-attach waits for one that took it first as long as that daemon lives (`connectUpsert`).
-A writable attach to a name no record names resumes the latest tmux-resurrect save's pane of that
-name (`adoptPane`), refusing first what its daemon would refuse to resume it with. A daemon that
-hangs up before it says what it is, as an ending one hangs up on the connections it has not
-answered, or that closes the attach before it lets it in, as an ending one closes the connections it
-has not let attach, and a name another process holds while no daemon answers, as an offline reader
-holds it while it reads, is looked at again once a daemon answers for the name or the name is free,
-for at most `Wait.heldNameMs`, so that an attach that came as its session ended, or as another
-process read it, shows the screen the program left and tells how it ended, and one whose own daemon
-hung up, as one whose program cannot start does, answers from what that daemon left, beginning no
-other daemon (`connectUpsert`, `starts_once`); past that, the attach is refused, saying why, and at
-once when a daemon that answers elsewhere holds the name (`heldWaits`), as one of another runtime
-directory does for its life. Live titles sample `attentionSample` in this process. -/
-private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (cmd : List String) :
-    IO Found := do
+/-- The looks of an attach to the session `s` in `mode` (`cmdAttach`), `began` holding the daemon
+it began, if any, and where that daemon reports (`connectUpsert`). -/
+private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (cmd : List String)
+    (began : IO.Ref (Option (UInt32 × String))) : IO Found := do
   let mut heldSince : Option Nat := none
-  let began ← IO.mkRef (none : Option (UInt32 × String))
   repeat
     let attached : Except String (Except Found Client.Outcome) ←
       if mode == .readOnly then
@@ -1626,11 +1618,19 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
           | .ok (.ok (.ok (some outcome))) =>
             pure (.ok (.ok outcome))
           | _ =>
-            match ← connectUpsert env s cmd began with
+            -- a daemon this attach began that ended without a word may have run its session to its
+            -- end before the attach looked: the name is looked at once more (`connectUpsert`)
+            let lookAgain : IO (Option Client.Outcome) := do
+              match ← (visitOffline env s false).toBaseIO with
+              | .ok (.ok (.ok (some outcome))) =>
+                pure (some outcome)
+              | _ =>
+                pure none
+            match ← connectUpsert env s cmd began lookAgain with
             | .ok fd =>
               attachSpoken env s fd mode cmd
-            | .error found =>
-              pure (.ok (.error found))
+            | .error result =>
+              pure (.ok result)
     -- a daemon that hung up before it said what it is, as an ending one hangs up on the
     -- connections it has not answered, or a name another process holds with no daemon answering,
     -- as an offline reader holds it while it reads: the name is looked at again once a daemon
@@ -1659,6 +1659,43 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
               say env why
               return ← attachEnded env s.name (.error .refused)
   return .refused
+
+/-- A live connection is authoritative, once its daemon says it speaks this version's protocol
+(`attachSpoken`), and the client attaches in `mode`. With no daemon, an offline checkpoint is loaded
+with its end record while owning both resources and displayed after releasing them, under the status
+the listing shows for it (`visitOffline`): a session whose program ended is a result, which either
+mode shows, then tells how it ended and discards once the viewer leaves, since it has been seen;
+read-only attachment views any other saved session, and writable attachment keeps the create/resume
+path for it, starting `cmd`. Either refuses a checkpoint that does not decode, which stays as it is
+(`Recovery.decide`), and the daemon that started nothing for an attach reports why, which the attach
+says, finding what `start` and `resume` find of it, and one that has not taken the request's ticket
+within `socketWaitCapMs` starts nothing, which the attach says, `late`, as `start` does, while the
+attach waits for one that took it first as long as that daemon lives (`connectUpsert`).
+One that took the ticket and ended without a word, as one does whose session ended before the
+attach looked, has the attach look at the name once more and show the session that ended there
+before it says `start`'s line. However the attach ends, answering or failing, it takes the ticket of
+the daemon it began, so that one that has not reached its commit point by then starts nothing
+after the attach has ended: one it gave up on past `Wait.heldNameMs`, and one whose wait failed.
+A writable attach to a name no record names resumes the latest tmux-resurrect save's pane of that
+name (`adoptPane`), refusing first what its daemon would refuse to resume it with. A daemon that
+hangs up before it says what it is, as an ending one hangs up on the connections it has not
+answered, or that closes the attach before it lets it in, as an ending one closes the connections it
+has not let attach, and a name another process holds while no daemon answers, as an offline reader
+holds it while it reads, is looked at again once a daemon answers for the name or the name is free,
+for at most `Wait.heldNameMs`, so that an attach that came as its session ended, or as another
+process read it, shows the screen the program left and tells how it ended, and one whose own daemon
+hung up, as one whose program cannot start does, answers from what that daemon left, beginning no
+other daemon (`connectUpsert`, `starts_once`); past that, the attach is refused, saying why, and at
+once when a daemon that answers elsewhere holds the name (`heldWaits`), as one of another runtime
+directory does for its life. Live titles sample `attentionSample` in this process. -/
+private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (cmd : List String) :
+    IO Found := do
+  let began ← IO.mkRef (none : Option (UInt32 × String))
+  try
+    attachLooks env s mode cmd began
+  finally
+    if let some (_, report)← began.get then
+      discard <| takeTicket report
 
 /-- What linger says of a host whose `serve` refused with a usage answer, as a linger without it
 does: the one refusal, which tells what to do. -/

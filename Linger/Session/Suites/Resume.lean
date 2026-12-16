@@ -491,6 +491,395 @@ private def attachLateChecks (e : Env) : IO Unit := do
         line, that nothing starts, and its daemon starts nothing once it could ({repr ended}, \
         {waitedMs} ms, settled={settled}, left {left.map (·.fileName)}: {told.quote})"
 
+/-- The files of the requests of the name `name` in the logs directory of `a`, by their names:
+reports and their tickets, `logs/<name>.start-…`. -/
+private def startFiles (a : Env) (name : String) : IO (List String) := do
+  let logs := s!"{a.dir}/logs"
+  unless ← System.FilePath.isDir logs do
+    return []
+  return (← System.FilePath.readDir logs).toList.filterMap fun entry =>
+      if entry.fileName.startsWith s!"{name}.start-" then some entry.fileName else none
+
+/-- The report of the request an attach of `name` in `a` made for the daemon it began, once the
+request's ticket is there, under the hang guard: the report's name in the logs directory, which
+the daemon's arguments name (`daemonAt`). -/
+private def requestOf (a : Env) (name : String) : IO (Option String) := do
+  let found ← IO.mkRef (none : Option String)
+  discard <|
+      await s!"the attach of {name} to make its request's ticket" do
+        for file in ← startFiles a name do
+          if let some report := file.dropSuffix? ".ticket" then
+            found.set (some report.toString)
+            return true
+        return false
+  found.get
+
+/-- The pid of the daemon whose arguments name the report `report` of a logs directory, as `ps`
+lists every process's, under the hang guard: the daemon a command began for that request, which
+`__daemon` runs (`serveDaemon`). -/
+private def daemonAt (report : String) : IO (Option UInt32) := do
+  let found ← IO.mkRef (none : Option UInt32)
+  discard <|
+      await s!"the daemon that reports at {report} to run" do
+        let listed ←
+          IO.Process.output { cmd := "ps", args := #["-ww", "-A", "-o", "pid=", "-o", "args="] }
+        for line in listed.stdout.splitOn "\n" do
+          if has line " __daemon " && has line s!"/logs/{report} " then
+            if let some pid := (line.trimAscii.toString.splitOn " ").head?.bind (·.toNat?) then
+              found.set (some pid.toUInt32)
+              return true
+        return false
+  found.get
+
+/-- The daemon an attach of `name` in `a` began, once it runs (`requestOf`, `daemonAt`). -/
+private def attachDaemon (a : Env) (name : String) : IO (Option UInt32) := do
+  match ← requestOf a name with
+  | some report =>
+    daemonAt report
+  | none =>
+    return none
+
+/-- Run `act` while the client `c` is stopped, SIGSTOP before it and SIGCONT after it, whatever it
+does: whether the client was seen stopped, and what `act` gave. -/
+private def whileStopped {α : Type} (c : Client) (act : IO α) : IO (Bool × α) := do
+  signalByName c.pid "STOP"
+  try
+    let held ← await s!"the client {c.pid} to stop" (stopped c.pid)
+    return (held, ← act)
+  finally
+    signalByName c.pid "CONT"
+
+/-- Write the bytes of the file `source` to the FIFO `fifo`, which a writer opens only once a reader
+opens it: the feeder's exit status, or `none` for one that got no reader within the hang guard. -/
+private def feedFifo (source fifo : String) : IO (Option UInt32) := do
+  let feed ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "sh", args := #["-c", s!"cat '{source}' > '{fifo}'"], stdin := .null,
+            stdout := .null, stderr := .null }
+  waitOrKill feed hangMs
+
+/-- Whether the daemon `pid` ended, once it has ended or listens at `socket`, under the hang
+guard: a daemon that starts nothing ends, and one that starts its session listens at its socket. -/
+private def endedUnheard (pid : UInt32) (socket : String) : IO Bool := do
+  discard <|
+      await s!"the daemon {pid} to end, or to listen at {socket}" do
+        return (← hasEnded pid) || (← System.FilePath.pathExists socket)
+  hasEnded pid
+
+/-- An attach whose daemon ran its session to its end before the attach looked again shows the
+screen the session's program left and says how it ended, as an attach to an ended session does,
+answering its program's status, and not `start`'s line that its daemon ended without saying
+whether it started: a daemon reports no session it started, and the attach looks at the name once
+more (`connectUpsert`). The attach is stopped once its daemon runs, which blocks on the name's
+checkpoint, a FIFO, and goes on once that daemon has resumed the session, whose program, the
+attach's `SHELL`, prints and exits 3, and has ended. It runs in a directory of its own, beside the
+rest (`together`). -/
+private def attachEndedChecks (e : Env) : IO Unit := do
+  let a ← e.apart "attach-ended"
+  let name := "atse"
+  let fifo := s!"{a.dir}/{name}.ckpt"
+  let source := s!"{a.dir}/{name}.src"
+  let shell := s!"{a.dir}/quick.sh"
+  IO.FS.writeBinFile source
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+  -- the marker is an expansion, so only the program's output, not an echo, can show it
+  IO.FS.writeFile shell s!"#!/bin/sh\nprintf '{name}-%s' $((6*7))\nexit 3\n"
+  Os.Shell.chmod shell 0o755
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  let out ← IO.mkRef ByteArray.empty
+  let client ← a.spawnEnv #[s!"SHELL={shell}"] #["attach", name]
+  let (found, held, fed, ended, showed, ending) ←
+    try
+      let daemon ← attachDaemon a name
+      let (held, fed, ended) ←
+        whileStopped client do
+            let fed ← feedFifo source fifo
+            let some pid := daemon | return (fed, false)
+            let ended ←
+              await s!"the daemon of {name} to end and let the name go" do
+                  return (← hasEnded pid) && (← lockFree s!"{a.dir}/{name}.lock")
+            return (fed, ended)
+      let showed ←
+        client.awaitText out (hasText · s!"{name}-42") (what :=
+            s!"the attach of {name} to show the screen its session's program left")
+      if showed then
+        client.detach
+      let rest ← drainToEnd client.fd s!"the attach of {name} to end its output"
+      out.modify (· ++ rest)
+      pure
+          (daemon.isSome, held, fed, ended, showed,
+            ← client.awaitEnding s!"the attach of {name} to end")
+    finally
+      client.bye (sendDetach := false)
+  let told := (String.fromUTF8? (← out.get)).getD ""
+  for file in [fifo, source, shell] do
+    try
+      IO.FS.removeFile file
+    catch _ =>
+      pure ()
+  a.endSessions
+  expect
+      (made.exitCode == 0 && found && held && fed == some 0 && ended && showed &&
+        has told s!"session '{name}' ended (status 3)" &&
+        !has told "without saying" &&
+        ending == some (.exited 3))
+      s!"an attach whose daemon ran its session to its end before the attach looked again shows \
+        the screen its program left and says how it ended, answering its status, not start's line \
+        ({repr ending}, daemon found={found}, stopped={held}, fed={fed}, ended={ended}: \
+        {told.quote})"
+
+/-- What an attach of `name` in `a` left of the request of the daemon it began, once it reached the
+daemon of a session `start` began after its own daemon had ended: the attach is stopped once its
+daemon runs, with the name's checkpoint a FIFO, `finish` ends that daemon, given its pid and the
+FIFO, and once it has ended and let the name go, the FIFO goes and `start` starts the session,
+whose program prints, before the attach goes on and attaches to it. Whether each step came, the
+attach then detached, exiting 0, and the files of the name's requests (`startFiles`) while the
+attach was attached and once it had ended. -/
+private def overtakenAttach (a : Env) (name : String) (finish : UInt32 → String → IO Unit) :
+    IO (Bool × List String × List String) := do
+  let fifo := s!"{a.dir}/{name}.ckpt"
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  let client ← a.spawn #["attach", name]
+  try
+    let daemon ← attachDaemon a name
+    let (held, gone, started) ←
+      whileStopped client do
+          let some pid := daemon | return (false, false)
+          finish pid fifo
+          let gone ←
+            await s!"the daemon of {name} to end and let the name go" do
+                return (← hasEnded pid) && (← lockFree s!"{a.dir}/{name}.lock")
+          try
+            IO.FS.removeFile fifo
+          catch _ =>
+            pure ()
+          -- the marker is an expansion, so only the program's output, not an echo, can show it
+          let (rc, _, _) ←
+            a.cli #["start", name, "/bin/sh", "-c", s!"printf '{name}-%s' $((6*7)); exec sleep 600"]
+          return (gone, rc == 0)
+    let showed ← client.awaitNeedle s!"{name}-42"
+    let attached ← startFiles a name
+    if showed then
+      client.detach
+    discard <| drainToEnd client.fd s!"the attach of {name} to end its output"
+    let ending ← client.awaitEnding s!"the attach of {name} to end"
+    pure
+        (made.exitCode == 0 && daemon.isSome && held && gone && started && showed &&
+            ending == some (.exited 0),
+          attached, ← startFiles a name)
+  finally
+    client.bye (sendDetach := false)
+    try
+      IO.FS.removeFile fifo
+    catch _ =>
+      pure ()
+
+/-- An attach that reaches a daemon another command began once the daemon it began has ended leaves
+nothing of its own request in the logs directory, as it attaches and after it detaches: the ticket
+of a daemon killed before its commit point, which it takes, and the report of one that refused,
+which it removes, since nothing else reads them (`awaitReport`). The attach is stopped once its
+daemon runs, blocked on the name's checkpoint, a FIFO, and that daemon is killed, or fed no bytes,
+which do not decode, so that it refuses them (`overtakenAttach`). It runs in a directory of its own,
+beside the rest (`together`). -/
+private def attachOvertakenChecks (e : Env) : IO Unit := do
+  let a ← e.apart "attach-overtaken"
+  let (killedRan, killedAttached, killedAfter) ←
+    overtakenAttach a "atsk" fun pid _ => signalByName pid "KILL"
+  let (refusedRan, refusedAttached, refusedAfter) ←
+    overtakenAttach a "atsr" fun _ fifo => discard <| feedFifo "/dev/null" fifo
+  a.endSessions
+  expect
+      (killedRan && refusedRan && killedAttached.isEmpty && killedAfter.isEmpty &&
+        refusedAttached.isEmpty &&
+        refusedAfter.isEmpty)
+      s!"an attach that reaches another command's daemon once its own daemon has ended leaves \
+        nothing of its request in the logs directory, as it attaches and after: the ticket of a \
+        daemon killed before its commit point and the report of one that refused (killed: \
+        ran={killedRan}, left {killedAttached} attached, {killedAfter} after; refused: \
+        ran={refusedRan}, left {refusedAttached} attached, {refusedAfter} after)"
+
+/-- Listen at `path` on a task of its own and hang up on every connection at once, as a daemon that
+ends hangs up on those it has not answered, until `stop` is set, or until `Wait.heldNameMs` and
+the hang guard have passed: the task gives how many it hung up on. The listener closes as the task
+ends, and its path stays. -/
+private def hangingUp (path : String) (stop : IO.Ref Bool) : IO (Task (Except IO.Error Nat)) := do
+  let lfd ← Os.Shell.unixListen path
+  Os.Shell.setNonblock lfd
+  let serve : IO Nat := do
+    try
+      let deadline := (← Os.Shell.monotonicMs) + Linger.App.client.heldNameMs + hangMs
+      let mut closed := 0
+      while !(← stop.get) && (← Os.Shell.monotonicMs) < deadline do
+        if let some fd← acceptWithin lfd 100 then
+          Os.Shell.close fd
+          closed := closed + 1
+      return closed
+    finally
+      Os.Shell.close lfd
+  serve.asTask .dedicated
+
+/-- An attach that gives up on a name held past `Wait.heldNameMs` takes the ticket of the daemon it
+began as it answers, so that the daemon, which has not reached its commit point by then, starts
+nothing once it could, and no session appears after the answer (`cmdAttach`). The daemon holds the
+name while it reads the name's checkpoint, a FIFO, which a feeder opens once the daemon does,
+past its look at the name's socket, and fills only once the attach has answered; while it reads, a
+listener at the name's socket hangs up on every connection, as an ending daemon hangs up on those
+it has not answered (`hangingUp`). It runs in a directory of its own, beside the rest
+(`together`). -/
+private def attachGaveUpChecks (e : Env) : IO Unit := do
+  let a ← e.apart "attach-gave-up"
+  let name := "atsg"
+  let fifo := s!"{a.dir}/{name}.ckpt"
+  let socket := s!"{a.dir}/{name}.sock"
+  let source := s!"{a.dir}/{name}.src"
+  let opened := s!"{a.dir}/{name}.opened"
+  IO.FS.writeBinFile source
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  -- it opens the FIFO, which it can once the daemon opens it to read it, says so, and fills it
+  -- once it reads a line
+  let feeder ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "sh",
+            args :=
+              #["-c", s!"exec 3>'{fifo}'; : >'{opened}'; read -r go; exec cat '{source}' >&3"],
+            stdin := .piped, stdout := .null, stderr := .null }
+  let (gate, feed) ← feeder.takeStdin
+  let client ← a.spawn #["attach", name]
+  let stop ← IO.mkRef false
+  let listener ← IO.mkRef (none : Option (Task (Except IO.Error Nat)))
+  let fed ← IO.mkRef (none : Option UInt32)
+  let (daemon, reading, told, ending, hungUp) ←
+    try
+      let daemon ← attachDaemon a name
+      let reading ←
+        await s!"the daemon of {name} to open its checkpoint" (System.FilePath.pathExists opened)
+      if reading then
+        listener.set (some (← hangingUp socket stop))
+      -- the attach's give-up, then only a hang
+      let shown ←
+        drainToEnd client.fd s!"the attach of {name} to give up"
+            (Linger.App.client.heldNameMs + hangMs)
+      let ending ← client.awaitEnding s!"the attach of {name} to end"
+      stop.set true
+      let hungUp ←
+        match ← listener.get with
+        | some task =>
+          pure ((← IO.wait task).toOption.getD 0)
+        | none =>
+          pure 0
+      pure (daemon, reading, (String.fromUTF8? shown).getD "", ending, hungUp)
+    finally
+      stop.set true
+      if let some task← listener.get then
+        discard <| IO.wait task
+      client.bye (sendDetach := false)
+      try
+        IO.FS.removeFile socket
+      catch _ =>
+        pure ()
+      -- the listener gone, the daemon may go on
+      try
+        gate.putStr "go\n"
+        gate.flush
+      catch _ =>
+        pure ()
+      fed.set (← waitOrKill feed hangMs)
+  let ended ←
+    match daemon with
+    | some pid =>
+      endedUnheard pid socket
+    | none =>
+      pure false
+  let listened := (← a.dirNames ".sock").contains s!"{name}.sock"
+  let freed ← await s!"the lock of {name} to be free" (lockFree s!"{a.dir}/{name}.lock")
+  let left ← startFiles a name
+  for file in [fifo, source, opened] do
+    try
+      IO.FS.removeFile file
+    catch _ =>
+      pure ()
+  a.endSessions
+  expect
+      (made.exitCode == 0 && daemon.isSome && reading && ending == some (.exited 1) && hungUp > 0 &&
+        (← fed.get) == some 0 &&
+        ended &&
+        !listened &&
+        freed &&
+        left.isEmpty)
+      s!"an attach that gives up on a name held past {Linger.App.client.heldNameMs / 1000} s \
+        takes its daemon's ticket as it answers, so that the daemon starts nothing once it could \
+        ({repr ending}, hung up on {hungUp}, fed={← fed.get}, daemon ended={ended}, \
+        listened={listened}, left {left}: {told.quote})"
+
+/-- An attach whose wait for the daemon it began fails takes that daemon's ticket as it fails, so
+that the daemon, which has not reached its commit point by then, starts nothing once it could, and
+no session appears after the failure (`cmdAttach`): the daemon holds the name while it reads the
+name's checkpoint, a FIFO, and a directory where it would report, which the attach cannot read,
+fails the attach's wait. It runs in a directory of its own, beside the rest (`together`). -/
+private def attachThrewChecks (e : Env) : IO Unit := do
+  let a ← e.apart "attach-threw"
+  let name := "atst"
+  let fifo := s!"{a.dir}/{name}.ckpt"
+  let socket := s!"{a.dir}/{name}.sock"
+  let source := s!"{a.dir}/{name}.src"
+  IO.FS.writeBinFile source
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  let client ← a.spawn #["attach", name]
+  let blocked ← IO.mkRef (none : Option String)
+  let (daemon, told, ending) ←
+    try
+      let report ← requestOf a name
+      let daemon ←
+        match report with
+        | some report =>
+          daemonAt report
+        | none =>
+          pure none
+      -- a report the attach cannot read
+      if let some report := report then
+        IO.FS.createDir s!"{a.dir}/logs/{report}"
+        blocked.set (some s!"{a.dir}/logs/{report}")
+      let shown ← drainToEnd client.fd s!"the attach of {name} to fail"
+      pure
+          (daemon, (String.fromUTF8? shown).getD "",
+            ← client.awaitEnding s!"the attach of {name} to end")
+    finally
+      client.bye (sendDetach := false)
+  let fed ← feedFifo source fifo
+  let ended ←
+    match daemon with
+    | some pid =>
+      endedUnheard pid socket
+    | none =>
+      pure false
+  let listened := (← a.dirNames ".sock").contains s!"{name}.sock"
+  let freed ← await s!"the lock of {name} to be free" (lockFree s!"{a.dir}/{name}.lock")
+  if let some dir← blocked.get then
+    IO.FS.removeDir dir
+  let left ← startFiles a name
+  for file in [fifo, source] do
+    try
+      IO.FS.removeFile file
+    catch _ =>
+      pure ()
+  a.endSessions
+  expect
+      (made.exitCode == 0 && daemon.isSome && (← blocked.get).isSome &&
+        ending == some (.exited 1) &&
+        has told "linger: " &&
+        fed == some 0 &&
+        ended &&
+        !listened &&
+        freed &&
+        left.isEmpty)
+      s!"an attach whose wait for its daemon fails takes the daemon's ticket as it fails, so that \
+        the daemon starts nothing once it could ({repr ending}, fed={fed}, daemon \
+        ended={ended}, listened={listened}, left {left}: {told.quote})"
+
 /-- A checkpoint whose bytes do not decode is never taken for no checkpoint: `resume` and
 `attach` refuse it, say why, start nothing and leave the file as it is, `start` refuses the name,
 saying that the checkpoint is damaged and kept and that `linger kill` discards it, and `kill`
@@ -1148,10 +1537,13 @@ private def silentChecks (e : Env) : IO Unit := do
   s.endSessions
 
 /-- The resume suite: checkpoint, crash and restore, and where a resume runs. The late resume and
-the late attach, which wait out their commands' 30 s, and the silent session's save run beside the
-rest (`together`). -/
+the late attach, which wait out their commands' 30 s, the attach that gives up on a held name,
+which waits out `Wait.heldNameMs`, the attaches whose daemon ends before they look again, or
+that fail, and the silent session's save run beside the rest (`together`). -/
 def run : IO UInt32 :=
   Env.suite "resume" fun e =>
-    together [lateChecks e, attachLateChecks e, silentChecks e, mainChecks e]
+    together
+      [lateChecks e, attachLateChecks e, attachEndedChecks e, attachOvertakenChecks e,
+        attachGaveUpChecks e, attachThrewChecks e, silentChecks e, mainChecks e]
 
 end Linger.Session.Suites.Resume
