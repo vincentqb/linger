@@ -142,12 +142,54 @@ tmp_want="$(printf '%s\n' \
 # verification executable's own (`processRootOf`), whose tmux keeps its sockets there.
 code_grep '^  socketRoot / s!"linger-process-[{]pid[}]"$' Verify/Environment.lean >/dev/null \
   || fail "Verify.Harness.processRootOf no longer roots a verification executable's own directory at Verify.Harness.socketRoot"
-code_grep '^[[:space:]]+[|] none => [(]socketRoot / s!"linger-[{]slug[}]-[{]pid[}]"[)][.]toString$' \
-  Verify/Harness.lean >/dev/null || fail "Env.make no longer roots each suite's state directory at Verify.Harness.socketRoot"
+code_grep '^  socketRoot / s!"linger-[{]slug[}]-[{]pid[}]"$' Verify/Harness.lean >/dev/null \
+  || fail "Env.dirOf no longer roots each suite's state directory at Verify.Harness.socketRoot"
 code_grep 'args := #[[]"-d", [(]socketRoot / s!"linger-i-[{]← Os[.]Shell[.]getpid[}]-XXXXXX"[)][.]toString[]]' \
   Linger/Import/Suites/Interop.lean >/dev/null || fail "Linger.Import.Suites.Interop no longer creates its fixture root under Verify.Harness.socketRoot"
-code_grep '^sentinel_dir="[$]socket_root/linger-verify-sentinel-[$][$]"$' scripts/verify.sh >/dev/null \
-  || fail "the verifier's sentinel directory is no longer under scripts/verify.sh's socket_root"
+code_grep '^sentinel_dir="[$][(]mktemp -d "[$]socket_root/linger-verify-sentinel[.]XXXXXX"[)]"$' scripts/verify.sh >/dev/null \
+  || fail "the verifier's sentinel directory is no longer made by mktemp under scripts/verify.sh's socket_root"
+# A scratch root at a name another user can predict, `linger-<slug>-<pid>` under the socket
+# root, is made with `mkdir` itself, which refuses whatever is there, a link included
+# (`Verify.Harness.makeOwn`, a shell's `mkdir`), and any other at a name nobody can predict
+# (`mktemp`, `IO.FS.createTempDir`): `IO.FS.createDirAll`, `Env.at` and linger itself take a
+# link planted at such a name for the directory it names, which a suite would fill and then
+# empty as it removed what it took for its own. So each line of the suites and the verifier
+# that names a root is one of these, a definition, a making with `makeOwn` or `mktemp`, or a
+# read, and a new one, `IO.FS.createDirAll` on a root among them, fails until it is read here.
+roots_re='(^|[^[:alnum:]_])(socketRoot|tempRoot|processRootOf|processRoot|makeOwn)([^[:alnum:]_]|$)|Env[.]dirOf([^[:alnum:]_]|$)'
+roots_got="$(code_grep "$roots_re" 'Verify/*.lean' 'Linger/*/Suites/*.lean' 'Linger/*/WorldCode/Checks.lean' \
+  | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /; s#[/]tmp#[/]tmp#g')"
+roots_want="$(printf '%s\n' \
+  'Linger/Import/Suites/Interop.lean: args := #["-d", (socketRoot / s!"linger-i-{← Os.Shell.getpid}-XXXXXX").toString] }' \
+  'Linger/Session/Suites/Paths.lean: let root ← makeOwn (socketRoot / s!"linger-paths-{← Os.Shell.getpid}")' \
+  'Verify/Ci.lean: let left ← makeOwn (socketRoot / s!"linger-leaky-{← Os.Shell.getpid}")' \
+  'Verify/Ci.lean: let root ← makeOwn (processRootOf (← Os.Shell.getpid))' \
+  'Verify/Ci.lean: let dir := (← makeOwn (socketRoot / s!"linger-leaks-{← Os.Shell.getpid}")).toString' \
+  'Verify/Ci.lean: let mut want := processSettings (← processRoot)' \
+  'Verify/Ci.lean: socketRoot.toString, (← IO.appPath).toString]' \
+  'Verify/Ci.lean: let root := processRootOf child.pid' \
+  'Verify/Ci.lean: let planted := Env.dirOf "planted" (← Os.Shell.getpid)' \
+  'Verify/Environment.lean: def socketRoot : System.FilePath := "[/]tmp"' \
+  'Verify/Environment.lean: def processRootOf (pid : UInt32) : System.FilePath :=' \
+  'Verify/Environment.lean: socketRoot / s!"linger-process-{pid}"' \
+  'Verify/Environment.lean: def processRoot : IO System.FilePath :=' \
+  'Verify/Environment.lean: return processRootOf (← getpid)' \
+  'Verify/Environment.lean: def makeOwn (dir : System.FilePath) : IO System.FilePath := do' \
+  'Verify/Environment.lean: let root ← makeOwn (← processRoot)' \
+  'Verify/Harness.lean: def tempRoot : IO System.FilePath := do' \
+  'Verify/Harness.lean: def Env.dirOf (slug : String) (pid : UInt32) : System.FilePath :=' \
+  'Verify/Harness.lean: socketRoot / s!"linger-{slug}-{pid}"' \
+  'Verify/Harness.lean: (·.toString) <$> makeOwn (Env.dirOf slug pid)' \
+  'Verify/Runner.lean: for root in [← Verify.Harness.tempRoot, Verify.Harness.socketRoot] do' \
+  'Verify/Runner.lean: let root := Verify.Harness.processRootOf child.pid')"
+[ "$roots_got" = "$roots_want" ] || {
+  printf '  lines that name a scratch root:\n%s\n' "$(printf '%s\n' "$roots_got" | sed 's/^/    /')" >&2
+  fail "a line names a scratch root that this gate has not read: make one at a name another user can predict with Verify.Harness.makeOwn, which refuses whatever is there, a link included, never with IO.FS.createDirAll or Env.at, which follow one"; }
+# The scripts make each of theirs with `mktemp`.
+script_roots="$(code_grep '([$]socket_root|[$][{]TMPDIR:-[/]tmp[}])/' 'scripts/*.sh' | awk '!/mktemp/')"
+[ -z "$script_roots" ] || {
+  printf '%s\n' "$script_roots" | sed 's/^/    /' >&2
+  fail "a script names a scratch path another user can predict: make it with mktemp"; }
 # `lean_lib Verify` has no glob (Verify/Coverage.lean reads the built program), so
 # `./lake build suites` is the only build of the suites suites, under Verify/ and each component's
 # Suites/, and it builds only the import closure of Verify/Main.lean, the suites root: a module

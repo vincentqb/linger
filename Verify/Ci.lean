@@ -130,13 +130,11 @@ def runnerProbe (dir name : String) : IO UInt32 := do
     IO.print (String.ofList (List.replicate 70000 'o') ++ "\n")
   if name == "leaky" then
     -- a scratch directory named as a suite names its own, which this suite never removes
-    let left := socketRoot / s!"linger-leaky-{← Os.Shell.getpid}"
-    IO.FS.createDirAll left
+    let left ← makeOwn (socketRoot / s!"linger-leaky-{← Os.Shell.getpid}")
     IO.FS.writeFile s!"{dir}/{name}.left" left.toString
   if name == "killed" then
     -- a suite a signal ends before its `onAllowlist` removes the directory it made
-    let root := processRootOf (← Os.Shell.getpid)
-    IO.FS.createDir root
+    let root ← makeOwn (processRootOf (← Os.Shell.getpid))
     IO.FS.writeFile s!"{dir}/{name}.left" root.toString
     Os.Shell.raiseSignal Os.Shell.sigkill.toUInt8
   if name == "bad-exit" then
@@ -210,8 +208,10 @@ def suiteRunner : IO Unit :=
     let leaky ←
       Verify.Runner.run binary #["--runner-probe", dir.toString] dir [("leaky", 1, 0)]
           (checkLeaks := true)
-    let left ← IO.FS.readFile (dir / "leaky.left")
-    let wasLeft ← System.FilePath.isDir left
+    -- the probe names its directory once it has made it (`makeOwn`), so that this removes only
+    -- a directory of its own
+    let left ← readText (dir / "leaky.left")
+    let wasLeft := !left.isEmpty && (← System.FilePath.isDir left)
     if wasLeft then
       IO.FS.removeDirAll left
     expect (leaky == 1 && wasLeft)
@@ -234,7 +234,7 @@ def leakLook : IO Unit := do
   let linger := ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString
   let ours := Verify.Runner.carries [← Os.Shell.getpid]
   let before ← Verify.Runner.Left.look linger ours
-  let dir := (socketRoot / s!"linger-leaks-{← Os.Shell.getpid}").toString
+  let dir := (← makeOwn (socketRoot / s!"linger-leaks-{← Os.Shell.getpid}")).toString
   let e ← Env.at linger dir s!"{dir}/home"
   let seen ← IO.mkRef false
   let gone ← IO.mkRef false
@@ -585,23 +585,61 @@ def startsOnAllowlist : IO Unit := do
 
 /-- A verification executable refuses a directory of its own that is already there, as one a
 signal ended leaves it, and leaves it there (`onAllowlist`): a shell makes the directory of its own
-pid, then becomes this executable, running a suite, which must stop before it runs anything. -/
+pid, says so, then becomes this executable, running a suite, which must stop before it runs
+anything. -/
 def refusesLeftRoot : IO Unit := do
   let child ←
     IO.Process.spawn
         { cmd := "sh"
           args :=
-            #["-c", "mkdir \"$0/linger-process-$$\" && exec \"$1\" delivery no-such-check",
+            #["-c",
+              "mkdir \"$0/linger-process-$$\" && echo made >&2 && \
+                exec \"$1\" delivery no-such-check",
               socketRoot.toString, (← IO.appPath).toString]
           stdout := .null, stderr := .piped }
   let root := processRootOf child.pid
   let err ← child.stderr.readToEnd
   let code ← child.wait
+  -- the shell made the directory, its own, only when it says so, so that this removes no other
+  let made := err.startsWith "made\n"
   let kept ← root.isDir
-  if kept then
+  if made && kept then
     IO.FS.removeDirAll root
-  expect (code == 1 && kept && has err s!"cannot make this process's own directory, {root}")
+  expect (code == 1 && made && kept && has err s!"cannot make this process's own directory, {root}")
       "a verification executable refuses a directory of its own already there and leaves it"
+
+/-- A suite's state directory, at a name another user can predict, `linger-<slug>-<pid>` under the
+socket root (`Env.dirOf`), is refused while anything is there, a link included (`Env.make`): a link
+planted there to a directory of the developer's, here a scratch one holding one file, makes the
+suite stop, naming its directory, and leaves the directory the link names as it was, which the
+suite would otherwise fill and then empty as it retired what it took for its own (`Env.retire`). -/
+def refusesPlanted : IO Unit :=
+  IO.FS.withTempDir fun target => do
+    IO.FS.writeFile (target / "kept") "kept"
+    let planted := Env.dirOf "planted" (← Os.Shell.getpid)
+    let linked ←
+      IO.Process.output { cmd := "ln", args := #["-s", target.toString, planted.toString] }
+    try
+      -- a suite's own run, without a directory of the caller's
+      let made ←
+        withVariables #[("LINGER_TEST_DIR", none)] do
+            let made ← (Env.make "planted").toBaseIO
+            if let .ok e := made then
+              e.retire false
+            return made
+      let refused :=
+        match made with
+        | .error err => has (toString err) s!"cannot make this process's own directory, {planted}"
+        | .ok _ => false
+      let left ← (← target.readDir).mapM fun entry => pure entry.fileName
+      let kept ← readText (target / "kept")
+      expect (linked.exitCode == 0 && refused && left == #["kept"] && kept == "kept")
+          s!"a suite refuses a link planted at the name of its state directory and leaves the \
+            directory it names as it was (refused {refused}, left {left.toList})"
+    finally
+      -- the link itself, which `removeFile` unlinks without following it
+      if let .ok _← planted.symlinkMetadata.toBaseIO then
+        IO.FS.removeFile planted
 
 def run : IO UInt32 := do
   -- No `Env`, following `Verify/Coverage.lean`: this is not a pty suite, so it has no
@@ -709,6 +747,7 @@ def run : IO UInt32 := do
   aloneVariables
   startsOnAllowlist
   refusesLeftRoot
+  refusesPlanted
   -- the Lake probes, the runner's and the rest, each in directories of its own, run beside one
   -- another (`together`), so that the suite takes as long as the longest, not as long as all
   together

@@ -200,7 +200,7 @@ say "2c. verifier regression tests (CI policy, caches and suite isolation)"
 # against a temporary project.
 # The same runner checks exit status, final verdict, every assertion and both
 # streams. Intentional failures inside these tests stay in their captured logs.
-./.lake/build/bin/suites --suites ci:67 hygiene:73 \
+./.lake/build/bin/suites --suites ci:68 hygiene:73 \
   || fail "verifier regression checks (see $logs/linger-ci.out and linger-hygiene.out)"
 
 say "2d. headline theorems (Challenge.lean against Theorems/Solution.lean)"
@@ -287,9 +287,10 @@ if [ -d /proc/self ]; then shim_want=130; else shim_want=124; fi
 # Unix sockets, whose paths must fit sun_path (packages/os/c/shim.c rejects longer ones), so they stay
 # under socket_root whatever TMPDIR is, as the suites' directories stay under
 # Verify.Harness.socketRoot, whose docstring records the measured path lengths. Only logs
-# and scratch files follow `${TMPDIR:-/tmp}`.
+# and scratch files follow `${TMPDIR:-/tmp}`. mktemp makes the directory, at a name nobody
+# can predict, since linger takes a link planted at its LINGER_DIR for the directory it names.
 socket_root=/tmp
-sentinel_dir="$socket_root/linger-verify-sentinel-$$"
+sentinel_dir="$(mktemp -d "$socket_root/linger-verify-sentinel.XXXXXX")"
 sentinel_name="sentinel-$$"
 cleanup_sentinel() {
   LINGER_DIR="$sentinel_dir" ./.lake/build/bin/linger kill "$sentinel_name" >/dev/null 2>&1 || true

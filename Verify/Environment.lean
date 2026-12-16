@@ -89,6 +89,25 @@ def processRootOf (pid : UInt32) : System.FilePath :=
 def processRoot : IO System.FilePath :=
   return processRootOf (← getpid)
 
+/-- Make `dir`, readable by its user alone, with `mkdir` itself (`Os.Shell.makeDir`), which refuses
+whatever is already there, a link included, saying so, and return it: a scratch root at a name
+another user can predict, under `socketRoot`, such as this process's own (`processRoot`) or a
+suite's state directory (`Verify.Harness.Env.dirOf`). Then nothing below it is another's, as `/tmp`
+is sticky, so that only an entry's owner renames or removes it, and a removal of it reaches only
+what this process made, where `IO.FS.createDirAll` would take a link planted there for the
+directory, and a suite would fill the directory the link names and then empty it. -/
+def makeOwn (dir : System.FilePath) : IO System.FilePath := do
+  let made ←
+    try
+      Os.Shell.makeDir 0o700 dir.toString
+    catch err =>
+      throw <| IO.userError s!"cannot make this process's own directory, {dir}: {err}"
+  unless made do
+    throw <|
+        IO.userError
+          s!"cannot make this process's own directory, {dir}: something is already there"
+  return dir
+
 /-- The settings of a verification executable whose directory is `root` (`processRoot`): a home,
 `home` there (`homeVariables`), a runtime directory, `run` (`XDG_RUNTIME_DIR`), and the directory
 a tmux keeps its servers in, `tmux` (`TMUX_TMPDIR`), since tmux names its default server by the
@@ -111,16 +130,10 @@ the environment before `act` starts any task, since a write races any read anoth
 `Verify.Harness.withVariables` changes it later, while no checks run at once. -/
 def onAllowlist (act : IO UInt32) : IO UInt32 := do
   started.set #[("HOME", ← IO.getEnv "HOME"), ("ELAN_HOME", ← IO.getEnv "ELAN_HOME")]
-  let root ← processRoot
-  -- `mkdir` itself, which fails on whatever is already there
-  try
-    IO.FS.createDir root
-  catch err =>
-    throw <| IO.userError s!"cannot make this process's own directory, {root}: {err}"
+  let root ← makeOwn (← processRoot)
   for dir in ["home", "run", "tmux"] do
     IO.FS.createDir (root / dir)
-  for dir in [root, root / "run"] do
-    chmod dir.toString 0o700
+  chmod (root / "run").toString 0o700
   for name in ← unpassedNames suiteControls do
     Std.Async.System.unsetEnvVar name
   for (key, value) in processSettings root do

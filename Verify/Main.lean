@@ -41,7 +41,7 @@ lakefile stanza.
 Each suite prints `PASS <name>` / `FAIL <name>` / `SKIP <name>` per check and `FAILURES: <n>`
 last; `scripts/verify.sh` supplies the exact recorded check and skip counts to the batch runner
 as `<suite>:<checks>` or `<suite>:<checks>:<skips>`, which starts them the longest first
-(`suites`), whose logs go to `LINGER_LOG_DIR` (default `Verify.Harness.tempRoot`), and which fails
+(`suites`), whose logs go to `LINGER_LOG_DIR` (by default one the run makes), and which fails
 a run that leaves a scratch directory its suites created, or a daemon, running when it ends
 (`Verify.Runner.run`). An unknown name is an error, not a silent success. -/
 
@@ -168,9 +168,15 @@ def main (args : List String) : IO UInt32 := do
     if specs.length != entries.length then
       IO.eprintln "suites: expected known-suite:check-count or known-suite:check-count:skip-count"
       return 2
-    -- `scripts/verify.sh` supplies a directory per run, so concurrent checkouts never share logs.
-    let logDir :=
-      ((← IO.getEnv "LINGER_LOG_DIR").filter (!·.isEmpty)).getD (← Verify.Harness.tempRoot).toString
+    -- `scripts/verify.sh` supplies a directory per run, so concurrent checkouts never share logs;
+    -- without one, the run makes its own, since another user can predict each log's name, and the
+    -- shell that writes a log follows a link planted there
+    let logDir ←
+      match (← IO.getEnv "LINGER_LOG_DIR").filter (!·.isEmpty) with
+      | some dir =>
+        pure dir
+      | none =>
+        (·.toString) <$> IO.FS.createTempDir
     IO.println s!"  suite logs: {logDir}/linger-<suite>.out"
     -- the longest first, in the order of `suites`, whatever the order given
     let rank (name : String) : Nat := (suites.findIdx? (·.1 == name)).getD suites.length

@@ -539,15 +539,24 @@ structure Env where
   unpassed : Array String
 
 /-- The `Env` of the binary `bin` and the state directory `dir`, with the home `home`, which it
-makes, and the names of this process's variables that `passedOn` does not name (`unpassedNames`):
-the suites' controls and the process's own settings (`onAllowlist`), and, in a process `onAllowlist`
-has not run in, each of the developer's own. -/
+makes below a directory its caller made of its own (`makeOwn`, `mktemp`, `IO.FS.withTempDir`) or
+chose, since `IO.FS.createDirAll` takes a link for the directory it names, and the names of this
+process's variables that `passedOn` does not name (`unpassedNames`): the suites' controls and the
+process's own settings (`onAllowlist`), and, in a process `onAllowlist` has not run in, each of the
+developer's own. -/
 def Env.at (bin dir home : String) : IO Env := do
   IO.FS.createDirAll (System.FilePath.mk home)
   return { bin, dir, home, unpassed := ← unpassedNames }
 
-/-- Resolve the binary next to the build and make a private state dir under `socketRoot`,
-or at `LINGER_TEST_DIR` when that is set, taken from this directory when it is relative, and its
+/-- The state directory `Env.make` makes for the suite `slug` in the process `pid` while
+`LINGER_TEST_DIR` is unset: `linger-<slug>-<pid>` under `socketRoot`, a name another user can
+predict, so that `makeOwn` makes it. -/
+def Env.dirOf (slug : String) (pid : UInt32) : System.FilePath :=
+  socketRoot / s!"linger-{slug}-{pid}"
+
+/-- Resolve the binary next to the build and make a private state dir under `socketRoot`
+(`Env.dirOf`), with `mkdir` itself, which refuses whatever is there, a link included (`makeOwn`),
+or take `LINGER_TEST_DIR` when that is set, from this directory when it is relative, and make its
 home, `home` there (`Env.at`): the XDG base directories a suite's nested linger falls back to are
 below it (`homeEnv`, `fallbackEnv`), and linger ignores a relative one, as the XDG Base Directory
 Specification says. -/
@@ -556,10 +565,12 @@ def Env.make (slug : String) : IO Env := do
   let bin := (cwd / ".lake" / "build" / "bin" / "linger").toString
   let pid ← getpid
   let envDir ← IO.getEnv "LINGER_TEST_DIR"
-  let dir : String :=
+  let dir ←
     match envDir with
-    | some d => if (System.FilePath.mk d).isAbsolute then d else (cwd / d).toString
-    | none => (socketRoot / s!"linger-{slug}-{pid}").toString
+    | some d =>
+      pure <| if (System.FilePath.mk d).isAbsolute then d else (cwd / d).toString
+    | none =>
+      (·.toString) <$> makeOwn (Env.dirOf slug pid)
   Env.at bin dir s!"{dir}/home"
 
 /-- A state directory of its own, `name` below this one, for checks that run beside the rest
@@ -1501,7 +1512,8 @@ def Env.endSessions (e : Env) : IO Unit := do
 
 /-- Retire the suite's state directory, whatever the run found: end every session whose socket
 is in it (`endSessions`), print its daemons' logs when the run is `red` (`printLogs`), and remove
-it. A directory supplied through `LINGER_TEST_DIR` is the caller's, and is left as it is. -/
+it, a directory `Env.make` made (`makeOwn`), so that the removal reaches only what this process
+made. A directory supplied through `LINGER_TEST_DIR` is the caller's, and is left as it is. -/
 def Env.retire (e : Env) (red : Bool) : IO Unit := do
   if (← IO.getEnv "LINGER_TEST_DIR").isSome then
     return

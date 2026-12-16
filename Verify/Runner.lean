@@ -69,7 +69,8 @@ checks it reports and how many of those say `SKIP`, which the platform could not
 measure (`Verify.Harness.expectMeasured`); the rest must say `PASS`. Each process keeps
 its combined output in its own log; ordinary `spawn` preserves inherited SIGINT.
 Wait for every started suite even when another fails, and remove the directory of one a signal
-ended (`Verify.Harness.processRootOf`), which its `Verify.Harness.onAllowlist` no longer can.
+ended (`Verify.Harness.processRootOf`), which its `Verify.Harness.onAllowlist` no longer can,
+once a rename has shown that it is the user's own.
 
 With `checkLeaks`, the run also fails when it leaves anything behind that it did not find: a
 scratch directory a suite created (`carries`, of its pid), or a daemon running this checkout's
@@ -110,13 +111,18 @@ def run (binary : String) (args : Array String) (logDir : System.FilePath)
     started.modify (child.pid :: ·)
     let code ← child.wait
     -- a signal ended the suite, as `wait` reports 128 and its number, before its `onAllowlist`
-    -- removed its directory: remove it, unless it is a link, since a later process of its pid
-    -- would refuse it
+    -- removed its directory, which a later process of its pid would refuse: `/tmp` is sticky, so
+    -- that a rename there moves only an entry of the user's own, the suite's directory, which
+    -- nobody else can change, and refuses another user's, whose entries that user could swap
+    -- for links as a removal reads them
     if code ≥ 128 then
       let root := Verify.Harness.processRootOf child.pid
-      if let .ok metadata← root.symlinkMetadata.toBaseIO then
-        if metadata.type == .dir then
-          IO.FS.removeDirAll root
+      let held := System.FilePath.mk s!"{root}-left"
+      if let .ok true← (Os.Shell.renameNew root.toString held.toString).toBaseIO then
+        if (← held.symlinkMetadata).type == .dir then
+          IO.FS.removeDirAll held
+        else
+          IO.FS.removeFile held
     let text ← IO.FS.readFile log
     let lines := Verify.Harness.lines text
     let count := (lines.filter (·.startsWith "PASS ")).length

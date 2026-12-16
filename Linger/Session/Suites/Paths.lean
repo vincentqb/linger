@@ -61,8 +61,7 @@ private def refused (name : String) : String := s!"linger: {Linger.Os.Env.unread
 directory: a read that took the bytes for U+FFFD would make one of another name, beside the one
 the variable names. -/
 private def unreadableStart : IO Unit := do
-  let root := socketRoot / s!"linger-paths-{← Os.Shell.getpid}"
-  IO.FS.createDirAll root
+  let root ← makeOwn (socketRoot / s!"linger-paths-{← Os.Shell.getpid}")
   -- its home is the root, whose entries the check counts, so that the home adds none
   let real ←
     Env.at ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString root.toString
