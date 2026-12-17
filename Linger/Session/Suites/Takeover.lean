@@ -5,8 +5,10 @@ import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.App.WorldCode.Api
 import Linger.Session.CoreCode.Build
+import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Wire
 import Linger.Session.WorldCode.Client
+import Linger.Session.WorldCode.Takeover
 import Linger.Session.Suites.Upgrade
 
 public section
@@ -23,7 +25,8 @@ continues it, and a command whose words every older linger reads as this one doe
 image that started that daemon in its own place, its words unchanged, and any other is refused. A
 takeover readies itself before it ends the daemon, so that one whose daemon lock cannot be taken,
 or whose session's name cannot be read, gives the session back to the daemon, leaving neither the
-daemon lock it took nor its file. -/
+daemon lock it took nor its file. A command killed as it waits for its takeover leaves nothing of
+it once the daemon that took the session over serves it. -/
 
 namespace Linger.Session.Suites.Takeover
 
@@ -422,6 +425,81 @@ private def readyChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
       discard <| (IO.FS.removeFile names).toBaseIO
       IO.FS.rename namesAside names
 
+/-- The files of the takeovers of the session `name` in the logs directory of `e`, by their names:
+reports, their temporary files and their wait locks, `logs/<name>.takeover-…`. -/
+private def takeoverFiles (e : Env) (name : String) : IO (List String) := do
+  let logs := s!"{e.dir}/logs"
+  unless ← System.FilePath.isDir logs do
+    return []
+  return (← System.FilePath.readDir logs).toList.filterMap fun entry =>
+      if entry.fileName.startsWith s!"{name}.takeover-" then some entry.fileName else none
+
+/-- The marks a takeover of the session `name` told in its report in the logs directory of `e`, the
+one file of its takeovers there that is neither a temporary file nor a wait lock: none while there
+is none (`Takeover.readMarks`). -/
+private def toldMarks (e : Env) (name : String) : IO (List Linger.Session.Shell.Takeover.Mark) := do
+  for file in ← takeoverFiles e name do
+    unless file.endsWith ".tmp" || file.endsWith ".wait" do
+      return ← Linger.Session.Shell.Takeover.readMarks s!"{e.dir}/logs/{file}"
+  return []
+
+/-- A takeover's report goes as its command does: a send killed as it waits for the daemon it began
+to take the session over, which the session's checkpoint, a FIFO, holds as it readies itself once
+it stopped the session's daemon, leaves nothing of the takeover once that daemon goes on and serves
+the session: it removes the report it told how far it went in, which no command reads once its own
+is gone, and the takeover's wait lock, which the kernel let go with the command (`settle`). Where a
+daemon may not take a descriptor from a process that is not its descendant, or with no pidfd, no
+takeover readies itself. -/
+private def killedChecks (e : Env) (takes : Bool) : IO Unit := do
+  let name := "killed"
+  let what :=
+    "a send killed as it waits for its takeover leaves nothing of the takeover once the daemon \
+      that took the session over serves it"
+  unless takes do
+    expectMeasured false true what
+    return
+  let fifo := s!"{e.dir}/{name}.ckpt"
+  let source := s!"{e.dir}/{name}.src"
+  IO.FS.writeBinFile source
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, []⟩)
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  try
+    besideAncient e name "taken" fun ancient ended => do
+        let fed ← IO.mkRef (none : Option UInt32)
+        let (told, killed, ending) ←
+          try
+            let client ← e.spawn #["send", name, "killed-probe"]
+            try
+              -- the takeover tells that it stops the daemon, and then readies itself on the FIFO
+              let told ←
+                await s!"the takeover of {name} to tell that it stops the session's daemon" do
+                    return (← toldMarks e name).contains .stopped
+              let killed := told && (← Os.Shell.signalChild client.pid 9)
+              pure (told, killed, ← client.awaitEnding s!"the send to {name} to end once killed")
+            finally
+              client.bye (sendDetach := false)
+          finally
+            fed.set (← feedFifo source fifo)
+        let served ←
+          await s!"a daemon of this build to serve {name}" do
+              return (← e.info name "build") == some (toString Linger.Session.Build.number)
+        let gone ← ended
+        let left ← takeoverFiles e name
+        let fedRc ← fed.get
+        discard <| e.cli #["kill", name]
+        discard <| await s!"the program of {name} to end" (hasEnded ancient.program)
+        expect
+            (made.exitCode == 0 && told && killed && ending == some (.signaled 9) &&
+              fedRc == some 0 &&
+              served &&
+              gone == some (128 + 9) &&
+              left.isEmpty)
+            s!"{what} (told={told}, killed={killed}, {repr ending}, fed={fedRc}, \
+            served={served}, the old daemon {gone}, left {left})"
+  finally
+    for file in [source, fifo] do
+      discard <| (IO.FS.removeFile file).toBaseIO
+
 /-- The takeover suite. -/
 def run : IO UInt32 :=
   Env.suite "takeover" fun e => do
@@ -432,6 +510,7 @@ def run : IO UInt32 :=
       foreignChecks e pidfds
       unlockedChecks e pidfds takes
       readyChecks e pidfds takes
+      killedChecks e takes
     finally
       e.endSessions
 

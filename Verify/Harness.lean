@@ -484,6 +484,16 @@ ptys through it, and, beside a group that launches ptys, each process that may o
 and waits for what it launched outside it. -/
 def launch {α : Type} (act : IO α) : IO α := launchMutex.atomically fun _ => act
 
+/-- Write the bytes of the file `source` to the FIFO `fifo`, which a writer opens only once a reader
+opens it: the feeder's exit status, or `none` for one that got no reader within the hang guard. -/
+def feedFifo (source fifo : String) : IO (Option UInt32) := do
+  let feed ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "sh", args := #["-c", s!"cat '{source}' > '{fifo}'"], stdin := .null,
+            stdout := .null, stderr := .null }
+  waitOrKill feed hangMs
+
 /-- Run the check groups `groups` at once, each on a thread of its own, and wait for all of them,
 so that groups that wait, each on sessions of its own, take as long as the longest, not as long
 as all. A group that throws stops none of the others; once all have ended, the first error is

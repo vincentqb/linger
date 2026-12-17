@@ -256,7 +256,7 @@ private def listed (e : Env) : IO (List String) := do
 /-- The files the session with ID `id` has: in the suite's directory and among its persistent locks,
 each `<id>.<suffix>`, its socket, notify socket, locks, checkpoint, record and final screen, and in
 its logs the files of the request of a command that began its daemon, each `<id>.start-<nonce>` or
-one of its siblings, its ticket and the report's temporary file, but not its log. -/
+one of its siblings, its ticket, its wait lock and the report's temporary file, but not its log. -/
 private def filesOf (e : Env) (id : String) : IO (List String) := do
   let mut found := []
   for (dir, pre) in
@@ -269,51 +269,65 @@ private def filesOf (e : Env) (id : String) : IO (List String) := do
 
 /-- What a daemon begun as `__handed` and `words` did, handed `entries` on its descriptor 3 as a
 command hands its environment (`Start.handEnvironment`), its request's report at `report`, whose
-ticket this makes: the report, once the daemon wrote one within the hang bound, whether the daemon
-had ended, and what it said on standard error, at `said`, by then. It waits until the daemon has
-reported, has ended or listens at `socket`, then, after a report that it started nothing, until it
-has ended, and leaves a daemon that started its session running. -/
+wait lock this holds and whose ticket it makes, as a command does, since a daemon removes a report
+no command waits for: the report, once the daemon wrote one within the hang bound, whether the
+daemon had ended, and what it said on standard error, at `said`, by then. It waits until the
+daemon has reported, has ended or listens at `socket`, then, after a report that it started
+nothing, until it has ended, and leaves a daemon that started its session running; its wait then
+ends as a command's does, deleting the lock's file as it holds it and letting the lock go. -/
 private def handed (e : Env) (report said socket : String) (entries : List (List UInt8))
     (words : Array String) : IO (Option (Option Linger.Session.Start.Report) × Bool × String) := do
-  IO.FS.writeFile s!"{report}.ticket" ""
-  let child ←
-    launch <|
-        IO.Process.spawn
-          { cmd := "/bin/sh",
-            args :=
-              #["-c", "exec 3<&0 </dev/null 2>\"$1\"; shift; exec \"$0\" __handed \"$@\"", e.bin,
-                  said] ++
-                words,
-            env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
-  -- the daemon reads the environment to its end, so the writer's end goes with its last use here
-  let child ←
-    do
-      let (input, child) ← child.takeStdin
-      input.write (Linger.Session.process.handEnvironment entries)
-      input.flush
-      pure child
-  -- a report that the program runs is written at once, and any other once the daemon ends; an
-  -- attach's daemon writes none of a session it started, which listens once it runs
-  let ended ← IO.mkRef false
-  let told ←
-    await s!"the daemon of {words} to report, listen or end" do
-        if (← child.tryWait).isSome then
-          ended.set true
-        return (← ended.get) || (← System.FilePath.pathExists report) ||
-            (← System.FilePath.pathExists socket)
-  let found ←
-    if told && (← System.FilePath.pathExists report) then
-      pure (some (Linger.Session.Start.Report.decode (← IO.FS.readBinFile report).toList))
-    else
-      pure none
-  -- a daemon writes a report that it started nothing once it has let go of the name, and ends
-  if found.any (!· matches some .started) && !(← ended.get) then
-    let _ ←
-      await s!"the daemon of {words} to end after its report" do
+  let lock := s!"{report}.wait"
+  let held ← Os.Shell.flock Linger.Os.Env.fileMode lock
+  if held < 0 then
+    throw (IO.userError s!"another process holds the wait lock {lock}")
+  let wait := held.toUInt64.toUInt32
+  try
+    IO.FS.writeFile s!"{report}.ticket" ""
+    let child ←
+      launch <|
+          IO.Process.spawn
+            { cmd := "/bin/sh",
+              args :=
+                #["-c", "exec 3<&0 </dev/null 2>\"$1\"; shift; exec \"$0\" __handed \"$@\"", e.bin,
+                    said] ++
+                  words,
+              env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
+    -- the daemon reads the environment to its end, so the writer's end goes with its last use here
+    let child ←
+      do
+        let (input, child) ← child.takeStdin
+        input.write (Linger.Session.process.handEnvironment entries)
+        input.flush
+        pure child
+    -- a report that the program runs is written at once, and any other once the daemon ends; an
+    -- attach's daemon writes none of a session it started, which listens once it runs
+    let ended ← IO.mkRef false
+    let told ←
+      await s!"the daemon of {words} to report, listen or end" do
           if (← child.tryWait).isSome then
             ended.set true
-          return ← ended.get
-  return (found, ← ended.get, ← IO.FS.readFile said)
+          return (← ended.get) || (← System.FilePath.pathExists report) ||
+              (← System.FilePath.pathExists socket)
+    let found ←
+      if told && (← System.FilePath.pathExists report) then
+        pure (some (Linger.Session.Start.Report.decode (← IO.FS.readBinFile report).toList))
+      else
+        pure none
+    -- a daemon writes a report that it started nothing once it has let go of the name, and ends
+    if found.any (!· matches some .started) && !(← ended.get) then
+      let _ ←
+        await s!"the daemon of {words} to end after its report" do
+            if (← child.tryWait).isSome then
+              ended.set true
+            return ← ended.get
+    return (found, ← ended.get, ← IO.FS.readFile said)
+  finally
+    try
+      Os.Shell.unlinkHeld wait lock
+    catch _ =>
+      pure ()
+    Os.Shell.close wait
 
 /-- A daemon reads SHELL and HOME of the entries its command handed it as linger reads a variable
 that names a path (`Start.varOf`): one whose bytes are not UTF-8 starts nothing, and the daemon

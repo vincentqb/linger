@@ -405,23 +405,44 @@ done
 # waits on while it lives at most `takenWaitMs` more, and then says that it cannot tell whether
 # the program started (`said` is `none`). An attach waits so for the daemon it began, within
 # `socketWaitCapMs` (`connectUpsert`), and takes that daemon's ticket however it ends
-# (`cmdAttach`).
+# (`cmdAttach`). The command holds the request's wait lock from before it makes the ticket
+# (`holdWait`) until its wait ends, when it lets it go and removes what the daemon reported, which
+# nothing reads then (`endWait`); a daemon that reported, and one that ends, removes its report and
+# the lock's file while no command holds the lock (`settle`), so that a report its command no
+# longer waits for, as one written once the command gave up or died, does not outlive it. A
+# takeover's command holds the wait lock of its report so, from before it begins the daemon that
+# takes the session over until it reads no more of the report (`takeOver`), and that daemon
+# settles the report after each mark it tells and as it ends (`serveTakeover`, `tellAt`).
 for tie in \
   'private def writeReport [(]path : String[)] [(]report : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode s!"[{]path[}][.]tmp" [(]ByteArray[.]mk report[.]encode[.]toArray[)] IO[.]FS[.]rename s!"[{]path[}][.]tmp" path' \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
-  'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
-  'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try beginDaemon env log args catch err => discard <[|] takeTicket report throw err' \
+  'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r settle report return [{] take, tell [}]' \
+  'IO [(]UInt32 × UInt32[)] := do let wait ← holdWait report try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] catch err => endWait report wait throw err try return [(]← beginDaemon env log args, wait[)] catch err => discard <[|] takeTicket report endWait report wait throw err' \
+  'private def holdWait [(]report : String[)] : IO UInt32 := do let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode [(]waitPath report[)] if fd < 0 then throw' \
+  'private def endWait [(]report : String[)] [(]fd : UInt32[)] : IO Unit := do try Os[.]Shell[.]unlinkHeld fd [(]waitPath report[)] catch _ => pure [(][)] close fd try IO[.]FS[.]removeFile report catch _ => pure [(][)]' \
+  'private def settle [(]report : String[)] : IO Unit := do try unless ← Os[.]Shell[.]lockHeld [(]waitPath report[)] do try IO[.]FS[.]removeFile report catch _ => pure [(][)] if ← System[.]FilePath[.]pathExists [(]waitPath report[)] then let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode [(]waitPath report[)] if fd ≥ 0 then let held := fd[.]toUInt64[.]toUInt32 try Os[.]Shell[.]unlinkHeld held [(]waitPath report[)] finally close held catch _ => pure [(][)]' \
   'repeat let ended := ![(]← alive pid[)] if let some fd← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered fd if let some told← takeReport report then return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else unless ← nap [(]deadline [+] takenWaitMs[)] 10 do return [.]untold return [.]silent' \
   'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd' \
   'let said := if waited matches [.]untold then none else some [(]waited matches [.]told [(]some [.]started[)][)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] let said := if waited matches [.]untold then none else some runs match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
-  'let pid ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] startStatus env s log [(]← awaitReport pid report[)]' \
-  'let pid ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] resumeStatus env s log [(]← awaitReport pid report[)]'; do
+  'let [(]pid, wait[)] ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] let waited ← try awaitReport pid report finally endWait report wait startStatus env s log waited' \
+  'let [(]pid, wait[)] ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] let waited ← try awaitReport pid report finally endWait report wait resumeStatus env s log waited'; do
   flat_has "$cli_code" "$tie" \
     || fail "start, resume or an attach answered without its request's ticket, or read half a report: $tie"
 done
 [ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 6 ] \
   || fail "only the daemon's take-once, a failed begin, the command's wait and an attach's end take a request's ticket"
+[ "$(code_count 'endWait report wait' Linger/App/WorldCode/Api.lean)" -eq 7 ] \
+  && [ "$(code_count 'holdWait report' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count 'settle report' Linger/App/WorldCode/Api.lean)" -eq 5 ] \
+  || fail "a request's or a takeover's wait lock is taken other than as the request's ticket is made or the takeover's daemon begins, or let go other than as a failed begin and the waits of start, resume, an attach and a takeover end, or a daemon settles its report other than once it reported and as it ends"
+takeover_told="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Takeover.lean)"
+flat_has "$cli_code" 'let wait ← try holdWait report catch err => unable s!"its daemon could not begin: [{]err[}]" return ← stranded env s fields [.]older false pin let taker ← try beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]] catch err => endWait report wait unable' \
+  && flat_has "$cli_code" 'finally if let some t := takerFd then t[.]close endWait report wait' \
+  && flat_has "$cli_code" '[(]settle report[)] [(]← Resume[.]saver Session[.]impl id[)] [(]Resume[.]dropCkpt id[)] [(]recordFile id[)] finally settle report' \
+  && flat_has "$takeover_told" 'pure false settle return wrote' \
+  && flat_has "$takeover_told" 'let tell := tellAt report told settle' \
+  || fail "a takeover's command holds its report's wait lock other than from before it begins the takeover's daemon until its wait ends, or that daemon tells a mark, or ends, without settling its report"
 # The daemon an attach begins reports why it started nothing where the attach named, once `serve`
 # has returned or thrown, having let go of the name, its socket, its notify socket and its locks,
 # holding the request's ticket (`daemonRequest`), and reports no session it started, which the
@@ -432,8 +453,8 @@ done
 # answered.
 for tie in \
   'let tells [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do told[.]set true unless r matches [.]started do held[.]set [(]some r[)]' \
-  'match ← Client[.]connect id with [|] some fd => close fd discard <[|] req[.]take [|] none => let verb := if ← resumes[.]get then "resume" else "start" tells [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r' \
-  'match ← Client[.]connect id with [|] some fd => close fd tell [.]running [|] none => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r'; do
+  'match ← Client[.]connect id with [|] some fd => close fd discard <[|] req[.]take [|] none => let verb := if ← resumes[.]get then "resume" else "start" tells [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r settle report' \
+  'match ← Client[.]connect id with [|] some fd => close fd tell [.]running [|] none => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r settle report'; do
   flat_has "$cli_code" "$tie" \
     || fail "a daemon reports other than once it let go of the name and logged why, or an attach's reports a session it started or one another daemon answers for, or leaves its ticket: $tie"
 done

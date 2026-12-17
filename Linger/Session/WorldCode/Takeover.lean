@@ -72,18 +72,22 @@ def readMarks (path : String) : IO (List Mark) := do
     return []
 
 /-- Tell `mark` at `path`, after the marks `told` holds: the whole report, which replaces the one
-there whole (`Os.Shell.replaceFile`), so that a reader reads it whole; `false` when it could not
-be written. -/
-private def tellAt (path : String) (told : IO.Ref (List Mark)) (mark : Mark) : IO Bool := do
+there whole (`Os.Shell.replaceFile`), so that a reader reads it whole, and then `settle`, which
+removes the report while no command waits for it; `false` when it could not be written. -/
+private def tellAt (path : String) (told : IO.Ref (List Mark)) (settle : IO Unit) (mark : Mark) :
+    IO Bool := do
   let marks := (← told.get) ++ [mark]
   told.set marks
-  try
-    let text := String.join (marks.map (·.line ++ "\n"))
-    Os.Shell.replaceFile Linger.Os.Env.fileMode path text.toUTF8
-    return true
-  catch err =>
-    Daemon.report s!"linger: telling the command how far the takeover went failed: {err}"
-    return false
+  let wrote ←
+    try
+      let text := String.join (marks.map (·.line ++ "\n"))
+      Os.Shell.replaceFile Linger.Os.Env.fileMode path text.toUTF8
+      pure true
+    catch err =>
+      Daemon.report s!"linger: telling the command how far the takeover went failed: {err}"
+      pure false
+  settle
+  return wrote
 
 /-- Why the system gave no descriptor or pidfd (`Os.Shell.Withheld`), in words. -/
 def withheldText : Withheld → String
@@ -362,15 +366,16 @@ checkpoint, which `recover` reads, or a blank one (`firstScreen`), and the sessi
 that a daemon lock it cannot take or a name it cannot read gives the session back to `D`, where,
 read once `D` had ended, it would leave the program with no daemon. Once every step passed, `D`
 has ended, and the session boots from that screen with the `info` fields `D`'s answer gave;
-`older` tells of an answer that this linger takes the session over from such a daemon. -/
+`older` tells of an answer that this linger takes the session over from such a daemon, and
+`settle` runs after each mark it tells. -/
 def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : UInt32)
-    (older : List (String × String) → Bool) (recover : IO Daemon.Recovered)
+    (older : List (String × String) → Bool) (recover : IO Daemon.Recovered) (settle : IO Unit)
     (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : Daemon.RecordFile M) : IO Unit :=
   do
   closeInherited
   ignoreSighup
   let told ← IO.mkRef ([] : List Mark)
-  let tell := tellAt report told
+  let tell := tellAt report told settle
   let refuse (why : String) : IO Unit := do
     Daemon.report s!"linger: session '{← Names.said id}' was not taken over: {why}"
     discard <| tell (.refused why)
