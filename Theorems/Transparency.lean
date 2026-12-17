@@ -172,6 +172,14 @@ theorem drops_counted_rejects_none : ¬CountsDrops.of (Session.Machine.infoNone 
 theorem drops_counted_rejects_info_cut : ¬CountsDrops.of (Session.Machine.infoCut Session.impl) :=
   Session.drops_counted_rejects_cut_holds Handoff.load
 
+theorem drops_counted_rejects_done_first :
+    ¬CountsDrops.of (Session.Machine.infoDoneFirst Session.impl) :=
+  Session.drops_counted_rejects_done_first_holds Handoff.load
+
+theorem drops_counted_rejects_elsewhere :
+    ¬CountsDrops.of (Session.Machine.infoElsewhere Session.impl) :=
+  Session.drops_counted_rejects_elsewhere_holds Handoff.load
+
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := Buf.queue_exact_holds reads delivers
 

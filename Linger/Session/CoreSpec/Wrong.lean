@@ -478,6 +478,39 @@ def infoCut {S Plan : Type} (infoText : S → List UInt8) (step : S → Event �
     else step s (.msg id .info)
   | ev => step s ev
 
+/-- A wrong transition: `step`, which answers an `info` with `done` ahead of the first frame of its
+record (`Effect.infoPayload`), its frames and its own `done` after it, as a daemon that ended its
+answer before its record would: a client reads an answer up to its first `done`, so it reads no
+field. The headline that a connection's `info` carries the session's record is shown to reject
+it. -/
+@[expose]
+def infoDoneFirst {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id .info =>
+    ((step s (.msg id .info)).1,
+      (step s (.msg id .info)).2.takeWhile (·.infoPayload.isNone) ++
+        .send id .done :: (step s (.msg id .info)).2.dropWhile (·.infoPayload.isNone))
+  | ev => step s ev
+
+/-- An effect as it is, except that a frame of an `info` answer's record goes to the connection
+`to` instead. -/
+@[expose]
+def recordTo {Plan : Type} (to : Nat) : Effect Plan → Effect Plan
+  | .send _ (.infoReply bytes) => .send to (.infoReply bytes)
+  | e => e
+
+/-- A wrong transition: `step`, which sends the frames of the record its answer to an `info`
+carries to the connection after the one that asked (`recordTo`), as a daemon that mixed its
+connections up would: the connection that asked reads no field, and another reads a record it did
+not ask for. The headline that a connection's `info` carries the session's record is shown to
+reject it. -/
+@[expose]
+def infoElsewhere {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id .info =>
+    ((step s (.msg id .info)).1, (step s (.msg id .info)).2.map (recordTo (id + 1)))
+  | ev => step s ev
+
 /-- `STATUS=`: a notification that sets its program's status text empty. -/
 @[expose]
 def clearStatus : List UInt8 := Notify.statusKey ++ [0x3D]
@@ -1949,6 +1982,20 @@ headline that a connection's `info` carries the session's record rejects it. -/
 @[expose]
 def infoCut {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.infoCut M.infoText M.step }
+
+/-- A wrong machine: `M`, which answers an `info` with `done` ahead of its record's frames
+(`Session.infoDoneFirst`). The headline that a connection's `info` carries the session's record
+rejects it. -/
+@[expose]
+def infoDoneFirst {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.infoDoneFirst M.step }
+
+/-- A wrong machine: `M`, which sends the record its answer to an `info` carries to the connection
+after the one that asked (`Session.infoElsewhere`). The headline that a connection's `info`
+carries the session's record rejects it. -/
+@[expose]
+def infoElsewhere {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.infoElsewhere M.step }
 
 /-- A wrong machine: `M`, whose record, `info` text and `info` answers are those of the state a
 notification that sets the status text empty (`Session.clearStatus`) leaves, though it steps to

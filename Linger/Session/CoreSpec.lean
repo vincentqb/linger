@@ -1949,10 +1949,11 @@ which admits another connection under it, while the session holds its record, th
 `info` it asks for tells first, as `Effect.dropsTold` does, the bytes of every frame of its input
 the trace says the daemon dropped since its admission, as many as `Peer.droppedCap` at most, and
 tells no other count; and when the state's text is at most `Wire.infoCap` bytes, the rest of the
-answer carries it whole, its record frames' payloads (`Effect.infoPayload`) joined in order, and
-when it is longer, the rest is the refusal `Wire.infoRefusal` alone, so that no answer carries a
-record cut short; and at every state the text is the record's, a line of each field in order
-(`Info.text`). A daemon feeds the drop of a frame back before it steps the connection's next
+answer is its record frames, sent to the connection, none empty, whose payloads joined in order
+are the text, then `done`, and nothing else, since a client reads an answer up to its `done`; and
+when the text is longer, the rest is the refusal `Wire.infoRefusal` alone, so that no answer
+carries a record cut short; and at every state the text is the record's, a line of each field in
+order (`Info.text`). A daemon feeds the drop of a frame back before it steps the connection's next
 message (`Driver.settle`), so the `info` after a connection's frames counts every byte of them it
 dropped. -/
 @[expose, reducible]
@@ -1971,7 +1972,10 @@ def CountsDrops {V S W Plan : Type} (boot : V → List (String × String) → Li
                 rest ∧
             (∀ bytes, Effect.send id (.dropped bytes) ∉ rest) ∧
             ((infoText s).length ≤ Wire.infoCap →
-              (rest.filterMap Effect.infoPayload).flatten = infoText s) ∧
+              ∃ frames : List (List UInt8),
+                rest =
+                    frames.map (fun p => Effect.send id (.infoReply p)) ++ [Effect.send id .done] ∧
+                  frames.flatten = infoText s ∧ ∀ p ∈ frames, p ≠ []) ∧
             (Wire.infoCap < (infoText s).length →
               rest = [Effect.send id (.err Wire.infoRefusal)])) ∧
     ∀ (s : S), infoText s = Info.text (record s)

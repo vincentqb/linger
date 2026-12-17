@@ -976,12 +976,21 @@ theorem trace_kept {id : Nat} :
     rw [sum]
     exact kept
 
+/-- Every state's record text has a line: its record always lists its clients, among other fields,
+so an `info` answer that carries it whole carries a frame of it at least. -/
+theorem infoText_ne_nil (s : State) : infoText s ≠ [] := by
+  have fields : (infoFields s).length ≠ 0 := by simp [infoFields]
+  intro empty
+  have lines := (infoText_records s).1
+  rw [empty, List.count_nil] at lines
+  exact fields lines.symm
+
 /-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
 session's record** (`CountsDrops`), booted or loaded from a handoff: a connection's record comes
 with no count, adds the bytes of every drop of its input, up to `Peer.droppedCap`, and keeps them
 through every other event, and its `info` answer tells them first, and then, when the text fits
-the cap, the whole text in frames (`infoMsgs`), which is the record's (`infoText_eq_text`), and
-else the refusal alone. -/
+the cap, the whole text in frames to the connection, none empty, then `done` (`infoMsgs`), the
+text being the record's (`infoText_eq_text`), and else the refusal alone. -/
 theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     CountsDrops State.boot load step State.client? infoFields infoText := by
   refine ⟨?_, infoText_eq_text⟩
@@ -1030,8 +1039,9 @@ theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W
     · intro fits
       have accepted : ¬(infoText s).length > infoReplyCap := Nat.not_lt.mpr fits
       simp only [accepted, ↓reduceIte]
-      rw [List.filterMap_append, List.filterMap_map]
-      simp [Function.comp_def, Effect.infoPayload, chunksOf_flatten]
+      exact
+        ⟨chunksOf outputChunk (infoText s), rfl, chunksOf_flatten _ _,
+          chunksOf_ne_nil _ _ (infoText_ne_nil s)⟩
     · intro over
       have refused : (infoText s).length > infoReplyCap := over
       simp only [refused, ↓reduceIte]
@@ -1144,13 +1154,30 @@ theorem admitted_fits : (infoText admitted).length ≤ Wire.infoCap := by
   show _ ≤ 1048576
   omega
 
-/-- That state's record text is not empty: it has a line for each of its fields. -/
-theorem admitted_text : infoText admitted ≠ [] := by
-  have fields : (infoFields admitted).length ≠ 0 := by decide +kernel
-  intro empty
-  have lines := (infoText_records admitted).1
-  rw [empty, List.count_nil] at lines
-  exact fields lines.symm
+/-- A connection none of whose input the daemon dropped is told no count. -/
+theorem dropsTold_none (id : Nat) :
+    Effect.dropsTold (Plan := Plan) id
+        (min (([] : List Event).map (Event.droppedOf id)).sum Peer.droppedCap) =
+      [] := rfl
+
+/-- The answer to the `info` of a fresh session's first connection: its record's frames, the
+first of them `c`, then `done`, since its record's text fits an answer and is not empty. -/
+theorem admitted_answer :
+    ∃ (c : List UInt8) (cs : List (List UInt8)),
+      (step admitted (.msg 1 .info)).2 =
+        Effect.send 1 (.infoReply c) ::
+          ((cs.map fun c => Effect.send 1 (.infoReply c)) ++ [Effect.send 1 .done]) := by
+  have found : State.client? admitted 1 = some { id := 1 } := rfl
+  cases chunks : chunksOf outputChunk (infoText admitted) with
+  | nil =>
+    have whole := chunksOf_flatten outputChunk (infoText admitted)
+    rw [chunks, List.flatten_nil] at whole
+    exact absurd whole.symm (infoText_ne_nil admitted)
+  | cons c cs =>
+    refine ⟨c, cs, ?_⟩
+    simp only [step, found, onMsg_info]
+    rw [infoMsgs_accepted 1 _ 0 admitted_fits, chunks]
+    simp [Effect.dropsTold]
 
 /-- A transition that keeps no frame of the record from its answer to an `info` (`infoBare`)
 answers the `info` of a fresh session's first connection with none of its record's text, which
@@ -1160,31 +1187,24 @@ theorem drops_counted_rejects_bare_holds {W : Type} (load : List UInt8 → Optio
   intro h
   obtain ⟨rest, told, -, carried, -⟩ :=
     h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
-  have found : State.client? admitted 1 = some { id := 1 } := rfl
-  have whole := carried admitted_fits
+  obtain ⟨frames, framed, whole, -⟩ := carried admitted_fits
   have answer :
     (infoBare step admitted (.msg 1 .info)).2 =
-      (infoMsgs 1 (infoText admitted) 0).filter (!·.rendered) := by
-    show (step admitted (.msg 1 .info)).2.filter _ = _
-    simp only [step, found, onMsg_info]
-  rw [answer] at told
-  have none :
-    Effect.dropsTold (Plan := Plan) 1
-        (min (([] : List Event).map (Event.droppedOf 1)).sum Peer.droppedCap) =
-      [] :=
+      (step admitted (.msg 1 .info)).2.filter (!·.rendered) :=
     rfl
-  rw [none, List.nil_append] at told
-  subst told
-  have accepted : ¬(infoText admitted).length > infoReplyCap := Nat.not_lt.mpr admitted_fits
-  unfold infoMsgs at whole
-  simp only [accepted, ↓reduceIte] at whole
-  simp [Effect.dropsTold, Effect.rendered, List.filter_append, List.filter_map, Function.comp_def,
-    Effect.infoPayload] at whole
-  have done : List.filterMap Effect.infoPayload [Effect.send (Plan := Plan) 1 Msg.done] = [] := rfl
-  have gone : ∀ l : List (List UInt8), l.filter (fun _ => false) = [] := fun l => by
-    induction l <;> simp_all
-  rw [gone, done] at whole
-  exact admitted_text (by simpa using whole.symm)
+  rw [answer, dropsTold_none, List.nil_append] at told
+  cases frames with
+  | nil =>
+    rw [List.flatten_nil] at whole
+    exact infoText_ne_nil admitted whole.symm
+  | cons p
+    ps =>
+    have mem : Effect.send (Plan := Plan) 1 (.infoReply p) ∈ rest := by
+      rw [framed]
+      simp
+    rw [← told] at mem
+    have kept := (List.mem_filter.mp mem).2
+    simp [Effect.rendered] at kept
 
 /-- A transition that keeps no frame of the record from its answer to an `info` (`infoBare`),
 whose `info` text is empty, tells a fresh session's first connection none of its record, though
@@ -1195,7 +1215,7 @@ theorem drops_counted_rejects_none_holds {W : Type} (load : List UInt8 → Optio
   intro h
   have empty := h.2 admitted
   rw [← infoText_eq_text] at empty
-  exact admitted_text empty.symm
+  exact infoText_ne_nil admitted empty.symm
 
 /-- The state a fresh boot of a one-cell terminal whose metadata is one field, `cmd` with the
 value `v`, reaches once it admits the connection 1. -/
@@ -1244,16 +1264,52 @@ theorem drops_counted_rejects_cut_holds {W : Type} (load : List UInt8 → Option
       (infoMsgs 1 (infoText (admittedWith v)) 0).dropLast ++
         [.send 1 (.infoReply ((infoText (admittedWith v)).take Wire.infoCap)), .send 1 .done] := by
     simp only [infoCut, over, ↓reduceIte, step, found, onMsg_info]
-  have none :
-    Effect.dropsTold (Plan := Plan) 1
-        (min (([] : List Event).map (Event.droppedOf 1)).sum Peer.droppedCap) =
-      [] :=
-    rfl
-  rw [answer, infoMsgs_refused 1 _ 0 over, none, List.nil_append] at told
+  rw [answer, infoMsgs_refused 1 _ 0 over, dropsTold_none, List.nil_append] at told
   have cut := refused over
   rw [← told] at cut
   generalize (infoText (admittedWith v)).take Wire.infoCap = bs at cut
   simp [Effect.dropsTold] at cut
+
+/-- A transition that answers an `info` with `done` ahead of its record's frames (`infoDoneFirst`)
+answers the `info` of a fresh session's first connection with `done` first, though its record's
+text fits an answer and is not empty, so that the answer's first message is a frame of it. -/
+theorem drops_counted_rejects_done_first_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬CountsDrops State.boot load (infoDoneFirst step) State.client? infoFields infoText := by
+  intro h
+  obtain ⟨rest, told, -, carried, -⟩ :=
+    h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
+  obtain ⟨frames, framed, -, -⟩ := carried admitted_fits
+  obtain ⟨c, cs, base⟩ := admitted_answer
+  have answer :
+    (infoDoneFirst step admitted (.msg 1 .info)).2 =
+      Effect.send (Plan := Plan) 1 .done :: (step admitted (.msg 1 .info)).2 := by
+    simp [infoDoneFirst, base, Effect.infoPayload]
+  rw [answer, base, dropsTold_none, List.nil_append] at told
+  subst told
+  cases frames with
+  | nil => simp at framed
+  | cons p ps => simp at framed
+
+/-- A transition that sends the frames of its answer to an `info` to the next connection
+(`infoElsewhere`) answers the `info` of a fresh session's first connection with a first frame to
+the connection 2, though its record's text fits an answer and is not empty, so that the answer's
+first message is a frame of it to the connection 1. -/
+theorem drops_counted_rejects_elsewhere_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬CountsDrops State.boot load (infoElsewhere step) State.client? infoFields infoText := by
+  intro h
+  obtain ⟨rest, told, -, carried, -⟩ :=
+    h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
+  obtain ⟨frames, framed, -, -⟩ := carried admitted_fits
+  obtain ⟨c, cs, base⟩ := admitted_answer
+  have answer :
+    (infoElsewhere step admitted (.msg 1 .info)).2 =
+      (step admitted (.msg 1 .info)).2.map (recordTo 2) :=
+    rfl
+  rw [answer, base, dropsTold_none, List.nil_append] at told
+  subst told
+  cases frames with
+  | nil => simp [recordTo] at framed
+  | cons p ps => simp [recordTo] at framed
 
 /-! ## What clients see of the screen -/
 
