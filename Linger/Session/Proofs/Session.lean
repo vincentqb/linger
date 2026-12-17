@@ -583,12 +583,10 @@ theorem onMsg_detachAll (s : State) (c : Peer) (control : c.mode = .writable) :
           [.send c.id .done]) := by
   simp [onMsg, control]
 
-/-- **A same-size reattach leaves the emulator untouched.** `Vt.resize` resets the
-scroll region and tab ruler (`top`/`bot`/`tabs`) unconditionally, so resizing at an
-unchanged size would wipe a child's `DECSTBM` and custom tab stops from the model — and
-the kernel sends no `SIGWINCH` at an unchanged winsize, so the child would never re-emit
-them. The attach handler resizes only on a genuine change, and this is why it is
-safe: the whole `vt`, region and ruler included, is preserved. -/
+/-- **A same-size reattach leaves the emulator untouched**, region and ruler included: the
+attach handler resizes only on a genuine change, and `Vt.resize` is the identity at the same
+size (`resize_same`), so a child's `DECSTBM` and custom tab stops survive a reattach, which
+the kernel answers with no `SIGWINCH` at an unchanged winsize. -/
 theorem onMsg_attach_same_size_vt (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (hc : s.vt.cols = cols.toNat) (hr : s.vt.rows = rows.toNat) :
     (onMsg s c (.attach mode cols rows)).1.vt = s.vt := by
@@ -1628,9 +1626,13 @@ theorem resize_agrees (s : State) (cols rows ec er : UInt32)
   · intro h
     simp only [List.mem_singleton, Effect.resizePty.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨hdc, hdr⟩ := Vt.resize_dims s.vt cols.toNat rows.toNat
     change
-      (UInt32.ofNat (Vt.clampDim cols.toNat)).toNat = Vt.clampDim cols.toNat ∧
-        (UInt32.ofNat (Vt.clampDim rows.toNat)).toNat = Vt.clampDim rows.toNat
+      (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).colCount).toNat =
+          (s.vt.resize cols.toNat rows.toNat).colCount ∧
+        (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).rowCount).toNat =
+          (s.vt.resize cols.toNat rows.toNat).rowCount
+    rw [hdc, hdr]
     have hc := (Vt.clampDim_range cols.toNat).2.1
     have hr := (Vt.clampDim_range rows.toNat).2.1
     constructor <;> apply UInt32.toNat_ofNat_of_lt' <;> simp only [UInt32.size] <;> omega
@@ -1704,9 +1706,9 @@ theorem controlResize_applies (s : State) (c : Peer) (cols rows : UInt32)
   rfl
 
 /-- The same-size branch is inert on purpose: the emulator — scroll region and
-tab ruler included — is untouched (`Vt.resize` would wipe both and no SIGWINCH
-re-establishes them at an unchanged winsize; the attach guard's reason), and
-the reply is still `.done`: idempotent success, the pty already IS that size. -/
+tab ruler included — is untouched, as `Vt.resize` leaves it at the same size, no pty
+resize is sent, and the reply is still `.done`: idempotent success, the pty already IS that
+size. -/
 theorem controlResize_same_size (s : State) (c : Peer) (cols rows : UInt32)
     (hown : (sizeOwner s).isSome = false) (hnz : (cols == 0 || rows == 0) = false)
     (hsame : (s.vt.colCount == cols.toNat && s.vt.rowCount == rows.toNat) = true) :
@@ -1794,7 +1796,10 @@ theorem resizeOwned_frame (s : State) (c : Peer) :
     (resizeOwned s c).1.clients = s.clients ∧ (resizeOwned s c).1.vt.getModes = s.vt.getModes := by
   unfold resizeOwned resize
   repeat' split
-  all_goals exact ⟨rfl, rfl⟩
+  all_goals
+    first
+    | exact ⟨rfl, rfl⟩
+    | exact ⟨rfl, (Vt.resize_observed _ _ _).2.2.1⟩
 
 /-- Attaching a record that can type, under an identifier the roster holds, focuses the session. -/
 theorem focused_setClient {s : State} {c c0 : Peer} (h : s.client? c.id = some c0)
@@ -3036,17 +3041,6 @@ theorem step_vt_sources (s : State) (ev : Event) :
   | notified d => exact .inr kept
   | dropped i n => exact .inr kept
 
-/-- Resizes keep a cursor at the origin there: the witness that the terminal's one source
-rejects a session that prints on its own. -/
-theorem foldl_resize_origin (v : Vt.Vt) (h : v.cursorPos = (0, 0)) (sizes : List (Nat × Nat)) :
-    (sizes.foldl (fun v (size : Nat × Nat) => v.resize size.1 size.2) v).cursorPos = (0, 0) := by
-  induction sizes generalizing v with
-  | nil => exact h
-  | cons size sizes ih =>
-    apply ih
-    simp only [Vt.Vt.cursorPos, Prod.mk.injEq] at h ⊢
-    simp [Vt.Vt.resize, h.1, h.2]
-
 /-! ## Rights follow the mode, and only a real size reaches the pty
 
 A connection's rights are the mode it attached with: an attach records the mode it asks for,
@@ -3083,7 +3077,8 @@ theorem resize_source (s : State) (cols rows ec er : UInt32)
   split
   · simp
   · intro _ agrees
-    exact agrees
+    obtain ⟨hdc, hdr⟩ := Vt.resize_dims s.vt cols.toNat rows.toNat
+    exact ⟨agrees.1.trans hdc, agrees.2.trans hdr⟩
 
 /-- The size owner's resize is its own size, clamped, and a real one. -/
 theorem resizeOwned_source (s : State) (c : Peer) (ec er : UInt32)
@@ -4170,7 +4165,12 @@ and no other event changes any. -/
 
 /-- A resize keeps the window's title. -/
 theorem windowTitle_resize (v : Vt.Vt) (cols rows : Nat) :
-    (v.resize cols rows).windowTitle = v.windowTitle := rfl
+    (v.resize cols rows).windowTitle = v.windowTitle := by
+  unfold Vt.Vt.resize
+  dsimp only
+  split
+  · rfl
+  · split <;> rfl
 
 /-- Replacing a client's record keeps what the program owns. -/
 theorem owned_setClient (s : State) (c : Peer) : (s.setClient c).owned = s.owned := rfl
@@ -4178,7 +4178,8 @@ theorem owned_setClient (s : State) (c : Peer) : (s.setClient c).owned = s.owned
 /-- Every message keeps the window's title. -/
 theorem onMsg_title (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.vt.windowTitle = s.vt.windowTitle :=
-  onMsg_vt_preserves (P := fun vt => vt.windowTitle = s.vt.windowTitle) (fun _ _ _ h => h) m rfl
+  onMsg_vt_preserves (P := fun vt => vt.windowTitle = s.vt.windowTitle)
+    (fun v cols rows h => (windowTitle_resize v cols rows).trans h) m rfl
 
 /-- Every message keeps the latest reading of the world. -/
 theorem onMsg_observed (s : State) (c : Peer) (m : Msg) :
@@ -4204,7 +4205,10 @@ theorem onMsg_progress (s : State) (c : Peer) (m : Msg) :
 theorem resizeOwned_owned (s : State) (c : Peer) : (resizeOwned s c).1.owned = s.owned := by
   unfold resizeOwned resize
   repeat' split
-  all_goals rfl
+  all_goals
+    first
+    | rfl
+    | simp only [State.owned, State.commands, windowTitle_resize]
 
 /-- Every message keeps what the program said through `sd_notify`. -/
 theorem onMsg_notified (s : State) (c : Peer) (m : Msg) :

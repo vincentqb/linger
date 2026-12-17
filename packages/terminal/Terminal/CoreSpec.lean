@@ -451,6 +451,68 @@ def Shows {S : Type} (colCount rowCount : S → Nat) (getRow : S → Nat → Row
     rowCount u = rowCount v ∧
     (∀ y < rowCount v, getRow u y = getRow v y) ∧ cursorPos u = cursorPos v ∧ stick u = stick v
 
+/-- A cell a resize keeps as it is: one column wide, a printable character of one column, and at
+most eight marks, each printable and of no width. -/
+@[expose]
+def Cell.Plain (c : Cell) : Prop :=
+  c.width = 1 ∧
+    Render.Printable c.base ∧
+    Ref.width c.base = 1 ∧ c.marks.length ≤ 8 ∧ ∀ m ∈ c.marks, Render.Printable m ∧ Ref.width m = 0
+
+/-- Row `u` keeps row `w` as a screen `cols` columns wide shows it: `u` has `cols` cells, each
+plain cell of `w` among them is in `u` as it was, and each column past `w`'s end holds a blank
+cell. It leaves open what `u` holds where `w` holds a cell that is not plain: a wide character,
+which `PairsKept` keeps whole where it fits, or a cell a repaint cannot reproduce, which the
+emulator repairs. -/
+@[expose]
+def RowKept (cols : Nat) (w u : Row) : Prop :=
+  u.size = cols ∧
+    ∀ x < cols,
+      (x < w.size → (w.getD x default).Plain → u.getD x default = w.getD x default) ∧
+        (w.size ≤ x → u.getD x default = {})
+
+/-- Row `u` keeps each whole wide character of row `w` within its first `cols` columns: a cell two
+columns wide followed by its shadow is in `u` as it was. -/
+@[expose]
+def PairsKept (cols : Nat) (w u : Row) : Prop :=
+  ∀ x,
+    x + 1 < cols →
+      (w.getD x default).width = 2 →
+      (w.getD (x + 1) default).width = 0 →
+      u.getD x default = w.getD x default ∧ u.getD (x + 1) default = w.getD (x + 1) default
+
+/-- What a resize from `v` to `u` keeps, as xterm 414's `ScreenResize` and tmux 3.8's
+`screen_resize_y` keep it of the main screen: the history, then the rows through the cursor's
+row, in order, less only the rows below the cursor that a shrink drops first. With `y` the
+cursor's row, `k` the rows above it that leave the top and `p` the history's newest rows that a
+grow takes back onto the top, the cursor's row becomes `y + p - k`; each row keeps the history
+row or the old row it now shows (`RowKept`), and an old row's whole wide characters
+(`PairsKept`); and the history becomes the old one less those `p` rows, followed by the `k` rows,
+of which it keeps the newest `cap`. The alternate screen keeps no history, as in tmux: it takes no
+rows back and drops the rows that leave it, while the main screen behind it may take back from
+the history as many rows as the screen grew. -/
+@[expose]
+def Resized {S : Type} (cap : Nat) (colCount rowCount : S → Nat) (getRow : S → Nat → Row)
+    (cursorPos : S → Nat × Nat) (scrollback : S → List Row) (stick : S → Sticky) (v u : S) : Prop :=
+  let y := (cursorPos v).2
+  let H := scrollback v
+  let k := y + 1 - rowCount u
+  let p := if (stick v).alt then 0 else min (rowCount u - rowCount v) H.length
+  (cursorPos u).2 = y + p - k ∧
+    (∀ i < rowCount u,
+      RowKept (colCount u)
+        (if i < p then H.getD (H.length - p + i) #[]
+        else if i - p + k < rowCount v then getRow v (i - p + k) else #[])
+        (getRow u i)) ∧
+    (∀ i < rowCount u,
+      p ≤ i → i - p + k < rowCount v → PairsKept (colCount u) (getRow v (i - p + k)) (getRow u i)) ∧
+    ((stick v).alt = false →
+      scrollback u = newest cap (H.take (H.length - p) ++ (List.range k).map (getRow v))) ∧
+    ((stick v).alt = true →
+      ∃ q added,
+        q ≤ min (rowCount u - rowCount v) H.length ∧
+          scrollback u = newest cap (H.take (H.length - q) ++ added))
+
 /-! ## A reference model of the core sequences
 
 What each sequence of a small standard set does to an abstract screen, written from the

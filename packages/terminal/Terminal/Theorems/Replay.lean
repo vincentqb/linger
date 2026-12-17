@@ -12,6 +12,7 @@ import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Resize
 import all Terminal.Proofs.Vt.Unfinished
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Pen
@@ -598,23 +599,30 @@ theorem rows_marks_joined_rejects_cha :
         {})
       (by decide +kernel)
 
-theorem history_grows (v : Vt.Vt)
+theorem history_kept (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
     (∀ bytes : List UInt8,
         v.atBoundary = true →
           Vt.mayErase bytes = false →
           ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
-      ∀ cols rows : Nat,
-        ∃ added,
-          (v.resize cols rows).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
-            ((Vt.stick v).alt = false →
-              added = (List.range (v.rowCount - (v.resize cols rows).rowCount)).map v.getRow) := by
+      (∀ cols rows : Nat,
+        Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+          Vt.Vt.scrollback Vt.stick v (v.resize cols rows)) ∧
+      ∀ (c : Char) (cols rows : Nat),
+        Render.Printable c →
+          Vt.Ref.width c = 1 →
+          v.atBoundary = true →
+          ((v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c))).resize
+                cols rows).cursorPos.1 =
+            if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   have good := Vt.good_of_liveReachable hv
+  have shaped := Vt.renderable_of_liveReachable hv
   exact
     ⟨fun bytes hb he => Vt.history_feed good hb bytes he, fun cols rows =>
-      Vt.history_resize good (Vt.renderable_of_liveReachable hv) cols rows⟩
+      Vt.resized_resize good shaped cols rows, fun c cols rows hc hw hb =>
+      Vt.resize_margin good hb c cols rows hc hw⟩
 
-theorem history_grows_rejects_lost :
+theorem history_kept_rejects_lost :
     ¬∀ (v : Vt.Vt),
         Vt.Live Vt.Vt.init (fun (_ : Vt.Vt) (_ : List UInt8) => Vt.Vt.init 1 1) Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -624,24 +632,27 @@ theorem history_grows_rejects_lost :
                 ∃ added,
                   ((fun (_ : Vt.Vt) (_ : List UInt8) => Vt.Vt.init 1 1) v bytes).scrollback =
                     Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
-            ∀ cols rows : Nat,
-              ∃ added,
-                (v.resize cols rows).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
-                  ((Vt.stick v).alt = false →
-                    added =
-                      (List.range (v.rowCount - (v.resize cols rows).rowCount)).map v.getRow) := by
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v (v.resize cols rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (((fun (_ : Vt.Vt) (_ : List UInt8) => Vt.Vt.init 1 1) v
+                          (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++
+                            Vt.Ref.Seq.bytes (.print c))).resize
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   intro h
-  -- A shrink from two rows to one leaves one row of history, which the lost output drops.
-  obtain ⟨added, history⟩ :=
-    (h ((Vt.Vt.init 1 2).resize 1 1) (.resize (.init 1 2) 1 1)).1 [] (by decide +kernel) rfl
-  have lengths := congrArg List.length history
-  have none : (Vt.Vt.init 1 1).scrollback.length = 0 := by decide +kernel
-  have one : ((Vt.Vt.init 1 2).resize 1 1).scrollback.length = 1 := by decide +kernel
-  have cap : Vt.sbCap = 10000 := rfl
-  simp only [Vt.newest, List.length_drop, List.length_append, none, one, cap] at lengths
-  omega
+  -- a fresh terminal of one cell, whose resize to two columns the lost output leaves at column 0
+  exact
+    absurd
+      ((h (Vt.Vt.init 1 1) (.init 1 1)).2.2 'A' 2 1 (by decide +kernel) (by decide +kernel)
+        (by decide +kernel))
+      (by decide +kernel)
 
-theorem history_grows_rejects_resize_erases :
+theorem history_kept_rejects_resize_erases :
     ¬∀ (v : Vt.Vt),
         Vt.Live Vt.Vt.init Vt.Vt.feed (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize) Vt.Vt.quiesce
             Vt.Vt.Decodable v →
@@ -649,28 +660,109 @@ theorem history_grows_rejects_resize_erases :
               v.atBoundary = true →
                 Vt.mayErase bytes = false →
                 ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
-            ∀ cols rows : Nat,
-              ∃ added,
-                (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).scrollback =
-                    Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
-                  ((Vt.stick v).alt = false →
-                    added =
-                      (List.range
-                            (v.rowCount -
-                              (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).rowCount)).map
-                        v.getRow) := by
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize
+                      (v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c)))
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   intro h
   -- a line feed on a terminal of one row keeps its row as history, which the erasing resize drops
-  obtain ⟨added, history, -⟩ := (h ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])).2 1 1
-  have lengths := congrArg List.length history
-  have none :
-    (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize ((Vt.Vt.init 1 1).feed [0x0A]) 1 1).scrollback.length =
-      0 := by
-    decide +kernel
-  have one : ((Vt.Vt.init 1 1).feed [0x0A]).scrollback.length = 1 := by decide +kernel
-  have cap : Vt.sbCap = 10000 := rfl
-  simp only [Vt.newest, List.length_drop, List.length_append, none, one, cap] at lengths
-  omega
+  have kept := (h ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])).2.1 1 1
+  dsimp only [Vt.Resized] at kept
+  exact absurd (kept.2.2.2.1 (by decide +kernel)) (by decide +kernel)
+
+theorem history_kept_rejects_bottom_kept :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed
+            (Vt.bottomKept Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos) Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v
+                (Vt.bottomKept Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos v cols
+                  rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (Vt.bottomKept Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos
+                      (v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c)))
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
+  intro h
+  -- `A` on the top row of a terminal of two rows, whose shrink to one keeping the bottom row moves
+  -- the cursor's row into history
+  have kept := (h ((Vt.Vt.init 1 2).feed [0x41]) (.feed (.init 1 2) [0x41])).2.1 1 1
+  dsimp only [Vt.Resized] at kept
+  exact absurd (kept.2.2.2.1 (by decide +kernel)) (by decide +kernel)
+
+theorem history_kept_rejects_padded :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed
+            (Vt.padded Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback)
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v
+                (Vt.padded Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback v
+                  cols rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (Vt.padded Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+                      (v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c)))
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
+  intro h
+  -- `A` and a line feed on a terminal of one cell, whose grow to two rows takes the row of history
+  -- back above the cursor, which the padding grow leaves on the top row
+  have kept := (h ((Vt.Vt.init 1 1).feed [0x41, 0x0A]) (.feed (.init 1 1) [0x41, 0x0A])).2.1 1 2
+  dsimp only [Vt.Resized] at kept
+  exact absurd kept.1 (by decide +kernel)
+
+theorem history_kept_rejects_wrap_dropped :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed (Vt.wrapDropped Vt.Vt.feed Vt.Vt.resize Vt.Vt.cursorPos)
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v
+                (Vt.wrapDropped Vt.Vt.feed Vt.Vt.resize Vt.Vt.cursorPos v cols rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (Vt.wrapDropped Vt.Vt.feed Vt.Vt.resize Vt.Vt.cursorPos
+                      (v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c)))
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
+  intro h
+  -- `A` in the last column of a terminal of two columns, whose grow to three moves the cursor past
+  -- it, where the wrap-dropping grow leaves it on the `A`
+  exact
+    absurd
+      ((h (Vt.Vt.init 2 1) (.init 2 1)).2.2 'A' 3 1 (by decide +kernel) (by decide +kernel)
+        (by decide +kernel))
+      (by decide +kernel)
 
 theorem live_shape (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
@@ -693,7 +785,7 @@ theorem live_shape (v : Vt.Vt)
   have shaped := Vt.renderable_of_liveReachable hv
   refine
     ⟨good.colsPos, good.colsLe, good.rowsPos, good.rowsLe, fun y hy => ?_, good.curX, good.curY, ?_,
-      fun _ _ => ⟨rfl, rfl⟩, fun _ _ => ⟨rfl, rfl, rfl, rfl⟩⟩
+      fun cols rows => Vt.resize_dims v cols rows, fun _ _ => ⟨rfl, rfl, rfl, rfl⟩⟩
   · have row := (shaped.main.2 y).size
     have inside : y < v.grid.size := by
       rw [shaped.main.1]; exact hy
@@ -841,9 +933,9 @@ theorem live_shape_rejects_historyless :
                 (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
                 (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
-  -- a shrink from two rows to one leaves one row of history, which no history holds
+  -- a line feed on a terminal of one row leaves one row of history, which no history holds
   exact
-    absurd (h ((Vt.Vt.init 1 2).resize 1 1) (.resize (.init 1 2) 1 1)).2.2.2.2.2.2.2.1
+    absurd (h ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])).2.2.2.2.2.2.2.1
       (by decide +kernel)
 
 theorem live_shape_rejects_unresized :

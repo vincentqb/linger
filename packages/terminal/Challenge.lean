@@ -382,21 +382,26 @@ theorem rows_marks_joined_rejects_cha :
         Render.MarksJoined (Render.chaPair Render.rowAnsi row pen).1 := by
   sorry
 
-theorem history_grows (v : Vt.Vt)
+theorem history_kept (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
     (∀ bytes : List UInt8,
         v.atBoundary = true →
           Vt.mayErase bytes = false →
           ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
-      ∀ cols rows : Nat,
-        ∃ added,
-          (v.resize cols rows).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
-            ((Vt.stick v).alt = false →
-              added = (List.range (v.rowCount - (v.resize cols rows).rowCount)).map v.getRow) := by
+      (∀ cols rows : Nat,
+        Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+          Vt.Vt.scrollback Vt.stick v (v.resize cols rows)) ∧
+      ∀ (c : Char) (cols rows : Nat),
+        Render.Printable c →
+          Vt.Ref.width c = 1 →
+          v.atBoundary = true →
+          ((v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c))).resize
+                cols rows).cursorPos.1 =
+            if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   sorry
 
-@[kills history_grows]
-theorem history_grows_rejects_lost :
+@[kills history_kept]
+theorem history_kept_rejects_lost :
     ¬∀ (v : Vt.Vt),
         Vt.Live Vt.Vt.init (fun (_ : Vt.Vt) (_ : List UInt8) => Vt.Vt.init 1 1) Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -406,16 +411,22 @@ theorem history_grows_rejects_lost :
                 ∃ added,
                   ((fun (_ : Vt.Vt) (_ : List UInt8) => Vt.Vt.init 1 1) v bytes).scrollback =
                     Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
-            ∀ cols rows : Nat,
-              ∃ added,
-                (v.resize cols rows).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
-                  ((Vt.stick v).alt = false →
-                    added =
-                      (List.range (v.rowCount - (v.resize cols rows).rowCount)).map v.getRow) := by
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v (v.resize cols rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (((fun (_ : Vt.Vt) (_ : List UInt8) => Vt.Vt.init 1 1) v
+                          (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++
+                            Vt.Ref.Seq.bytes (.print c))).resize
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   sorry
 
-@[kills history_grows]
-theorem history_grows_rejects_resize_erases :
+@[kills history_kept]
+theorem history_kept_rejects_resize_erases :
     ¬∀ (v : Vt.Vt),
         Vt.Live Vt.Vt.init Vt.Vt.feed (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize) Vt.Vt.quiesce
             Vt.Vt.Decodable v →
@@ -423,20 +434,94 @@ theorem history_grows_rejects_resize_erases :
               v.atBoundary = true →
                 Vt.mayErase bytes = false →
                 ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
-            ∀ cols rows : Nat,
-              ∃ added,
-                (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).scrollback =
-                    Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
-                  ((Vt.stick v).alt = false →
-                    added =
-                      (List.range
-                            (v.rowCount -
-                              (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).rowCount)).map
-                        v.getRow) := by
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize
+                      (v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c)))
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   sorry
 
-@[witness history_grows]
-theorem history_grows_applies :
+@[kills history_kept]
+theorem history_kept_rejects_bottom_kept :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed
+            (Vt.bottomKept Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos) Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v
+                (Vt.bottomKept Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos v cols
+                  rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (Vt.bottomKept Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos
+                      (v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c)))
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
+  sorry
+
+@[kills history_kept]
+theorem history_kept_rejects_padded :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed
+            (Vt.padded Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback)
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v
+                (Vt.padded Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback v
+                  cols rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (Vt.padded Vt.Vt.feed Vt.Vt.resize Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+                      (v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c)))
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
+  sorry
+
+@[kills history_kept]
+theorem history_kept_rejects_wrap_dropped :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed (Vt.wrapDropped Vt.Vt.feed Vt.Vt.resize Vt.Vt.cursorPos)
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            (∀ cols rows : Nat,
+              Vt.Resized Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                Vt.Vt.scrollback Vt.stick v
+                (Vt.wrapDropped Vt.Vt.feed Vt.Vt.resize Vt.Vt.cursorPos v cols rows)) ∧
+            ∀ (c : Char) (cols rows : Nat),
+              Render.Printable c →
+                Vt.Ref.width c = 1 →
+                v.atBoundary = true →
+                (Vt.wrapDropped Vt.Vt.feed Vt.Vt.resize Vt.Vt.cursorPos
+                      (v.feed (Vt.Ref.Seq.bytes (.cup 1 v.colCount) ++ Vt.Ref.Seq.bytes (.print c)))
+                      cols rows).cursorPos.1 =
+                  if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
+  sorry
+
+@[witness history_kept]
+theorem history_kept_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 

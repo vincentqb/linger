@@ -16,32 +16,6 @@ theorem printableChar_id_of_emittable {c : Char} (h : Emittable c) : printableCh
   unfold printableChar Render.scrub
   rw [ite_eq_left (show Render.Printable c from h)]
 
-/-- Every clause of `CellOk`, by construction and with **no** hypothesis on the
-cell: the base is `printableChar`'d, a non-shadow's width is `charWidth` of that
-base, the marks are filtered to zero-width printables and capped at eight. -/
-theorem cellOk_cellFit (c : Cell) : CellOk (cellFit c) := by
-  refine ⟨printableChar_emittable _, fun hw => ?_, ?_, fun m hm => ?_⟩
-  · show
-      charWidth (printableChar c.base) =
-        if c.width == 0 then 0 else charWidth (printableChar c.base)
-    by_cases hz : c.width = 0
-    · exact
-        absurd
-          (by
-            show (if c.width == 0 then 0 else charWidth (printableChar c.base)) = 0
-            rw [ite_eq_left (by simp [hz])])
-          hw
-    · rw [ite_eq_right (by simp [hz])]
-  · show ((c.marks.filter _).take 8).length ≤ 8
-    rw [List.length_take]
-    omega
-  · have hm' := List.mem_of_mem_take hm
-    have hp := (List.mem_filter.mp hm').2
-    simp only [Bool.and_eq_true, beq_iff_eq] at hp
-    exact
-      ⟨hp.1, by
-        rw [← hp.2]; exact printableChar_emittable m⟩
-
 /-- The fit is the **identity** on a cell a repaint could already reproduce. -/
 theorem cellFit_id {c : Cell} (h : CellOk c) : cellFit c = c := by
   have hbase : printableChar c.base = c.base := printableChar_id_of_emittable h.base

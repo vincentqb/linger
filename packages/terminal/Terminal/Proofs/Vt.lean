@@ -199,8 +199,10 @@ theorem u8Ok_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ok v := by
   induction h with
   | init c r => exact u8Ok_init c r
   | feed _ bytes ih => exact u8Ok_feed bytes ih
-  | resize _ c r ih =>
-    intro hz; rw [show (Vt.resize _ c r).u8acc = _ from rfl] at *; exact ih hz
+  | @resize w _ c r ih =>
+    obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    rw [hw]
+    exact ih
   | quiesce _ _ =>
     intro _; rfl
   | ofDecoded hd => exact ofDecoded_u8Ok hd
@@ -212,17 +214,17 @@ state a live session can hold, so a caller with reachability discharges it here.
 grid), which is why it has a layer of its own (the ruler section of
 `packages/terminal/Terminal/Proofs/Vt/Parser.lean`) rather than a clause on one of them.
 
-Note the two rungs that could have broken it and do not: `resize` reinstalls
-`defaultTabs` at the new width, and the `feed` rung covers `TBC 3`, which replaces
-the whole array — the invariant is *re-established* there rather than preserved,
-which is the shape `tabsOk_csiDispatch` records. The `ofDecoded` rung is a third
+Note the two rungs that could have broken it and do not: `resize` keeps the ruler at the
+same width and reinstalls `defaultTabs` at a new one, and the `feed` rung covers `TBC 3`,
+which replaces the whole array — the invariant is *re-established* there rather than
+preserved, which is the shape `tabsOk_csiDispatch` records. The `ofDecoded` rung is a third
 that could, were the door to accept a ruler of any length; `ofDecoded_tabsOk` is the
 claim that it does not. -/
 theorem tabsOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : TabsOk v := by
   induction h with
   | init c r => exact tabsOk_init c r
   | feed _ bytes ih => exact tabsOk_feed bytes ih
-  | resize _ c r ih => exact tabsOk_resize _ c r
+  | resize _ c r ih => exact tabsOk_resize c r ih
   | quiesce _ ih => exact tabsOk_quiesce ih
   | ofDecoded hd => exact ofDecoded_tabsOk hd
 
@@ -604,7 +606,10 @@ theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
   induction h with
   | init c r => exact csiOk_init c r
   | feed _ bytes ih => exact csiOk_feed bytes ih
-  | resize _ _ _ ih => exact ih
+  | @resize w _ c r ih =>
+    obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    rw [hw]
+    exact ih
   | quiesce _ _ => exact csiOk_of_plain (.inl rfl)
   | ofDecoded hd => exact ofDecoded_csiOk hd
 
@@ -1505,22 +1510,6 @@ theorem init_shape (cols rows : Nat) :
       (Vt.init cols rows).rows = clampDim rows ∧
       (Vt.init cols rows).grid.size = clampDim rows := ⟨rfl, rfl, by simp [Vt.init]⟩
 
-/-- A resize clears deferred wrap in every cursor slot, including the main
-screen cursor stashed while the alternate screen is active. -/
-theorem resize_clears_pending (v : Vt) (cols rows : Nat) :
-    (v.resize cols rows).cursor.pending = false ∧
-      (v.resize cols rows).saved.cur.pending = false ∧
-      ∀ g s, (v.resize cols rows).altGrid = some (g, s) → s.cur.pending = false := by
-  refine ⟨rfl, rfl, ?_⟩
-  intro g s h
-  cases hAlt : v.altGrid with
-  | none => simp [Vt.resize, hAlt] at h
-  | some value =>
-    obtain ⟨oldGrid, oldSaved⟩ := value
-    simp only [Vt.resize, hAlt, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
-    rcases h with ⟨_, hs⟩
-    rw [← hs]
-
 /-- **A 256-colour parameter saturates rather than wraps**, which is why `color256` takes a
 `min`: `UInt8.ofNat 256` is `0`, so without it `SGR 38;5;256` would silently select colour 0
 instead of 255. -/
@@ -1699,7 +1688,10 @@ theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v 
   induction h with
   | init c r => exact .inl rfl
   | feed _ bytes ih => exact u8Ground_feed bytes ih
-  | resize _ c r ih => exact ih
+  | @resize w _ c r ih =>
+    obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    rw [hw]
+    exact ih
   | quiesce _ _ => exact .inl rfl
   | ofDecoded hd => exact ofDecoded_u8Ground hd
 
@@ -2163,23 +2155,18 @@ theorem init_observed (cols rows : Nat) :
   refine ⟨rfl, rfl, fun y hy => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   simp [Vt.getRow, Vt.init, blankRow, Cell.erased, Array.getD, hy]
 
-/-- A resize sets the clamped size, keeps the cursor within it, resets the scroll region to the
-whole screen, and keeps the modes, pen, title, character sets, screen selection and parser
-state. What it does to the history is `history_resize`'s. -/
+/-- A resize sets the clamped size and keeps the modes, pen, title and parser state. What it does
+to the screen, the cursor and the history is `resized_resize`'s. -/
 theorem resize_observed (v : Vt) (cols rows : Nat) :
     (v.resize cols rows).colCount = clampDim cols ∧
       (v.resize cols rows).rowCount = clampDim rows ∧
-      (v.resize cols rows).cursorPos =
-        (min v.cursorPos.1 (clampDim cols - 1), min v.cursorPos.2 (clampDim rows - 1)) ∧
-      stick (v.resize cols rows) =
-        { stick v with
-          rows := clampDim rows, top := 0, bot := clampDim rows - 1 } ∧
       (v.resize cols rows).getModes = v.getModes ∧
       (v.resize cols rows).getPen = v.getPen ∧
       (v.resize cols rows).windowTitle = v.windowTitle ∧
       (v.resize cols rows).atBoundary = v.atBoundary := by
-  refine ⟨rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl⟩
-  simp only [stick, Vt.resize, Option.isSome_map]
+  obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  rw [hw]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Forgetting partial parser state puts the parser at a boundary and keeps everything the
 terminal shows. -/

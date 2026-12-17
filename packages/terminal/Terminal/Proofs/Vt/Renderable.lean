@@ -2478,13 +2478,13 @@ theorem renderable_quiesce {v : Vt} (h : Renderable v) : Renderable v.quiesce :=
 
 /-! #### Resize
 
-The last operation that writes cells. Both `resizeRow` and `Vt.resize`'s `fit`
+The last operation that writes cells. Both `resizeRow` and `Vt.resize`'s `reshape`
 are maps over their target range, so each needs one lemma about `getD` of a
 mapped `Array.range` and nothing about array splicing. -/
 
 /-- Reading a mapped `Array.range`: in range it is the function, out of range the
 default. Generic in the element type, because `resizeRow` maps over cells and
-`Vt.resize`'s `fit` maps over rows. -/
+`reshape` maps over rows. -/
 theorem getD_map_range {α : Type} (f : Nat → α) (n x : Nat) (d : α) :
     ((Array.range n).map f).getD x d = if x < n then f x else d := by
   simp only [Array.getD_eq_getD_getElem?, Array.getElem?_map, Array.getElem?_range]
@@ -2509,13 +2509,59 @@ theorem rowOk_resizeRow (row : Row) (c : Nat) (p : Pen) (h : ∀ x, CellOk (row.
   · rw [ite_eq_right hi]
     exact cellOk_erased p
 
-/-- A grid re-fitted to `c × r` is reproducible: each row is an old row at the
-new width, or a blank. -/
-theorem gridOk_fit {cols : Nat} {g : Array Row} (c r : Nat)
-    (h : ∀ y, RowOk cols (g.getD y (blankRow cols {}))) :
-    GridOk c r ((Array.range r).map (fun j =>
-      let src := if g.size ≥ r then g.size - r + j else j
-      if src < g.size then resizeRow (g.getD src #[]) c {} else blankRow c {})) := by
+/-- Every clause of `CellOk`, by construction and with **no** hypothesis on the
+cell: the base is `printableChar`'d, a non-shadow's width is `charWidth` of that
+base, the marks are filtered to zero-width printables and capped at eight. -/
+theorem cellOk_cellFit (c : Cell) : CellOk (cellFit c) := by
+  refine ⟨printableChar_emittable _, fun hw => ?_, ?_, fun m hm => ?_⟩
+  · show
+      charWidth (printableChar c.base) =
+        if c.width == 0 then 0 else charWidth (printableChar c.base)
+    by_cases hz : c.width = 0
+    · exact
+        absurd
+          (by
+            show (if c.width == 0 then 0 else charWidth (printableChar c.base)) = 0
+            rw [ite_eq_left (by simp [hz])])
+          hw
+    · rw [ite_eq_right (by simp [hz])]
+  · show ((c.marks.filter _).take 8).length ≤ 8
+    rw [List.length_take]
+    omega
+  · have hm' := List.mem_of_mem_take hm
+    have hp := (List.mem_filter.mp hm').2
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    exact
+      ⟨hp.1, by
+        rw [← hp.2]; exact printableChar_emittable m⟩
+
+/-- **Unconditional.** `Row.mend` supplies the pairs, `cells_map_range` the cells,
+and the `Array.range` the exact width. -/
+theorem rowOk_fitRow (row : Row) (cols : Nat) : RowOk cols (fitRow row cols) := by
+  unfold fitRow
+  exact rowOk_mend (by simp) (cells_map_range _ _ (fun i => cellOk_cellFit _))
+
+/-- Reading a reshaped screen: in range, a row taken from history, an old row cut or padded to
+the width, or a blank; out of range, the default. -/
+theorem getD_reshape (g : Array Row) (back : List Row) (k r c i : Nat) (d : Row) :
+    (reshape g back k r c).getD i d =
+      if i < r then
+        (if i < back.length then back.getD i #[]
+        else if i - back.length + k < g.size then resizeRow (g.getD (i - back.length + k) #[]) c {}
+        else blankRow c {})
+      else d := by
+  unfold reshape
+  rw [getD_map_range]
+
+theorem size_reshape (g : Array Row) (back : List Row) (k r c : Nat) :
+    (reshape g back k r c).size = r := by
+  simp [reshape]
+
+/-- A grid reshaped to `c × r` is reproducible: each row is a reproducible row of history, an old
+row at the new width, or a blank. -/
+theorem gridOk_reshape {cols : Nat} {g : Array Row} (back : List Row) (k r c : Nat)
+    (h : ∀ y, RowOk cols (g.getD y (blankRow cols {}))) (hb : ∀ row ∈ back, RowOk c row) :
+    GridOk c r (reshape g back k r c) := by
   -- a source row that exists is one of `g`'s, whatever default the read carries
   have hsrc : ∀ (j : Nat), j < g.size → ∀ x, CellOk (Row.at (g.getD j (#[] : Row)) x) := by
     intro j hj x
@@ -2523,23 +2569,20 @@ theorem gridOk_fit {cols : Nat} {g : Array Row} (c r : Nat)
     unfold Row.at at hc ⊢
     rw [getD_of_lt g j (blankRow cols {}) (#[] : Row) hj] at hc
     exact hc
-  refine ⟨by simp, fun y => ?_⟩
-  rw [getD_map_range]
+  refine ⟨size_reshape .., fun y => ?_⟩
+  rw [getD_reshape]
   by_cases hy : y < r
   · rw [ite_eq_left hy]
-    dsimp only
-    by_cases hge : g.size ≥ r
-    · rw [ite_eq_left hge]
-      by_cases hb : g.size - r + y < g.size
-      · rw [ite_eq_left hb]
-        exact rowOk_resizeRow _ _ _ (hsrc _ hb)
-      · rw [ite_eq_right hb]
-        exact rowOk_blankRow c {}
-    · rw [ite_eq_right hge]
-      by_cases hb : y < g.size
-      · rw [ite_eq_left hb]
-        exact rowOk_resizeRow _ _ _ (hsrc _ hb)
-      · rw [ite_eq_right hb]
+    by_cases hb' : y < back.length
+    · rw [ite_eq_left hb']
+      have : back.getD y #[] = back[y] := by simp [hb']
+      rw [this]
+      exact hb _ (List.getElem_mem hb')
+    · rw [ite_eq_right hb']
+      by_cases hs : y - back.length + k < g.size
+      · rw [ite_eq_left hs]
+        exact rowOk_resizeRow _ _ _ (hsrc _ hs)
+      · rw [ite_eq_right hs]
         exact rowOk_blankRow c {}
   · rw [ite_eq_right hy]
     exact rowOk_blankRow c {}
@@ -2547,15 +2590,27 @@ theorem gridOk_fit {cols : Nat} {g : Array Row} (c r : Nat)
 theorem renderable_resize {v : Vt} (h : Renderable v) (cols rows : Nat) :
     Renderable (v.resize cols rows) := by
   unfold Vt.resize
-  refine ⟨gridOk_fit _ _ h.main.2, fun g s hs => ?_⟩
-  dsimp only at hs
-  rcases hv : v.altGrid with - | x
-  · rw [hv] at hs; exact nomatch hs
-  · obtain ⟨g0, s0⟩ := x
-    rw [hv] at hs
-    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hs
-    obtain ⟨hg, -⟩ := hs
-    subst hg
-    exact gridOk_fit _ _ (h.alt g0 s0 hv).2
+  dsimp only
+  by_cases hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows
+  · rw [ite_eq_left hsame]; exact h
+  rw [ite_eq_right hsame]
+  have hb :
+      ∀ row ∈ ((v.sb.toList.drop
+            (v.sb.toList.length - min (clampDim rows - v.rows) v.sb.toList.length)).map
+          (fitRow · (clampDim cols))), RowOk (clampDim cols) row := by
+    intro row hrow
+    obtain ⟨w, -, rfl⟩ := List.mem_map.mp hrow
+    exact rowOk_fitRow w _
+  split
+  · next hv =>
+    refine ⟨gridOk_reshape _ _ _ _ h.main.2 hb, fun g s hs => ?_⟩
+    have hs' : v.altGrid = some (g, s) := hs
+    rw [hv] at hs'
+    exact nomatch hs'
+  · next g s hv =>
+    refine ⟨gridOk_reshape _ _ _ _ h.main.2 (fun _ hm => nomatch hm), fun g' s' hs => ?_⟩
+    simp only [Option.some.injEq, Prod.mk.injEq] at hs
+    obtain ⟨rfl, -⟩ := hs
+    exact gridOk_reshape _ _ _ _ (h.alt g s hv).2 hb
 
 end Terminal.Vt

@@ -86,8 +86,9 @@ def screen (cols rows : Nat) (s : String) : Vt := feedStr (Vt.init cols rows) s
 /-- The round trip under test. -/
 def roundtrips (v : Vt) : Bool := replayEq ((Vt.init v.cols v.rows).feed (restore v)) v
 
-/-- Geometry changes clear all three deferred-wrap slots. The main stash must
-not resurrect an old margin after leaving the alternate screen. -/
+/-- A wider screen resolves all three deferred-wrap slots: each cursor moves past the
+character that armed it (`Cursor.refit`). The main stash must not resurrect an old margin
+after leaving the alternate screen. -/
 example :
     let v := (screen 4 2 "abcd\x1b[?1049h").resize 6 2
     !v.cursor.pending && !v.saved.cur.pending &&
@@ -685,10 +686,11 @@ example :
 
 /-! #### The fit is mandatory, not hygiene
 
-`Vt.resize` re-fits the grid but not the history, so a resized session's ring
-rows are the *old* width, and the rows a shrink moves into it are too. `fitRow` is what makes the replayed rows the session's
-width, and `rowOk_fitRow` is unconditional — which is what keeps every hypothesis
-about the ring out of the screen theorems. -/
+`Vt.resize` re-fits the grid and the rows it takes back from the history, but not the rest of
+the history, so a resized session's ring rows are the *old* width, and the rows a shrink moves
+into it are too. `fitRow` is what makes the replayed rows the session's width, and
+`rowOk_fitRow` is unconditional — which is what keeps every hypothesis about the ring out of the
+screen theorems. -/
 
 def shrunk : Vt := (screen 8 2 "abcdefgh\r\n22\r\n33\r\n44").resize 4 2
 

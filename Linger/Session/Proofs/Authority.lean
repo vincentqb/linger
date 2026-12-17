@@ -250,13 +250,15 @@ theorem resize_rule (r : State) (cols rows : UInt32) (id : Nat) :
     have met : Size.next (r.vt.colCount, r.vt.rowCount) cols rows = none := ite_eq_left same
     rw [kept, met]
     exact ⟨rfl, rfl, rfl, rfl, List.not_mem_nil, List.not_mem_nil⟩
-  · have moved :
+  · obtain ⟨hdc, hdr⟩ := Vt.resize_dims r.vt cols.toNat rows.toNat
+    have moved :
       resize r cols rows =
         ({ r with
             vt := r.vt.resize cols.toNat rows.toNat, dirty := true },
-          [.resizePty (UInt32.ofNat (Vt.clampDim cols.toNat))
-              (UInt32.ofNat (Vt.clampDim rows.toNat))]) :=
+          [.resizePty (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).colCount)
+              (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).rowCount)]) :=
       ite_eq_right same
+    rw [hdc, hdr] at moved
     have unmet :
       Size.next (r.vt.colCount, r.vt.rowCount) cols rows =
         some (Vt.clampDim cols.toNat, Vt.clampDim rows.toNat) :=
@@ -272,7 +274,9 @@ theorem resize_rule (r : State) (cols rows : UInt32) (id : Nat) :
         (by
           simp only [UInt32.size]; omega)
     rw [moved, unmet]
-    refine ⟨?_, rfl, rfl, rfl, by simp, by simp⟩
+    refine
+      ⟨?_, by
+        simp only [Option.getD_some, Prod.mk.injEq]; exact ⟨hdc, hdr⟩, rfl, rfl, by simp, by simp⟩
     simp only [List.filterMap_cons, List.filterMap_nil, Effect.ptySize, uc, ur, Option.toList_some]
 
 /-- What a resize the size rule decides leaves, from the session at `r`: the pty asked the size

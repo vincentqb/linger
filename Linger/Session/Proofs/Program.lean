@@ -68,13 +68,15 @@ theorem resize_mediated (r : State) (cols rows : UInt32) :
   · have kept : resize r cols rows = (r, []) := ite_eq_left same
     rw [kept]
     exact ⟨rfl, rfl⟩
-  · have moved :
+  · obtain ⟨hdc, hdr⟩ := Vt.resize_dims r.vt cols.toNat rows.toNat
+    have moved :
       resize r cols rows =
         ({ r with
             vt := r.vt.resize cols.toNat rows.toNat, dirty := true },
-          [.resizePty (UInt32.ofNat (Vt.clampDim cols.toNat))
-              (UInt32.ofNat (Vt.clampDim rows.toNat))]) :=
+          [.resizePty (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).colCount)
+              (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).rowCount)]) :=
       ite_eq_right same
+    rw [hdc, hdr] at moved
     have lc := (Vt.clampDim_range cols.toNat).2.1
     have lr := (Vt.clampDim_range rows.toNat).2.1
     have uc : (UInt32.ofNat (Vt.clampDim cols.toNat)).toNat = Vt.clampDim cols.toNat :=
@@ -545,7 +547,8 @@ theorem onMsg_hears (t : ReadTracks roster id v fresh r real) (m : Msg) :
       have before : r.focused = Hears.others roster id :=
         focused_placed roster t.clients t.realId hra
       have modes : (onMsg r real (.attach mode cols rows)).1.vt.getModes = r.vt.getModes :=
-        onMsg_vt_preserves (P := fun vt => vt.getModes = r.vt.getModes) (fun _ _ _ h => h) _ rfl
+        onMsg_vt_preserves (P := fun vt => vt.getModes = r.vt.getModes)
+          (fun v cols rows h => (Vt.resize_observed v cols rows).2.2.1.trans h) _ rfl
       have clients' :
         (onMsg r real (.attach mode cols rows)).1.clients =
           Size.placed roster
@@ -603,7 +606,8 @@ theorem feedMsgs_hears (roster : List Peer) (id : Nat) (modes : Vt.Modes) :
       rw [hask] at answers
       obtain ⟨-, -, nclose, nexit, real', t'⟩ := answers
       have modes' : (onMsg r real m).1.vt.getModes = modes :=
-        onMsg_vt_preserves (P := fun vt => vt.getModes = modes) (fun _ _ _ h => h) m hm
+        onMsg_vt_preserves (P := fun vt => vt.getModes = modes)
+          (fun v cols rows h => (Vt.resize_observed v cols rows).2.2.1.trans h) m hm
       rw [feedMsgs_hears roster id modes rest v' fresh' (onMsg r real m).1
           (acc ++ (onMsg r real m).2) real' t' modes' (by simp [hclose, nclose])
           (by simp [hexit, nexit])]

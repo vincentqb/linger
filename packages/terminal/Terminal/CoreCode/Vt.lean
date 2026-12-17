@@ -145,7 +145,7 @@ private def Row.mendAtFast (r : Row) (x : Nat) : Row :=
 /-- The same sweep as compiled code runs it: no column list, and `mendAtFast` per column.
 `Row.at`, `halfPair`, `mendAt` and `mendAtFast` are inlined, so the loop makes no calls
 for a narrow row. Public, with its `@[csimp]` theorem, because a global `@[csimp]`
-theorem must be public and callers in other modules (`Render.fitRow`) need the replacement. -/
+theorem must be public. -/
 def Row.mendFast (row : Row) : Row := Nat.fold row.size (fun x _ r => r.mendAtFast x) row
 
 /-- Repair the four columns from one left of a write at `x`. A write of at most two cells
@@ -522,9 +522,9 @@ would satisfy `Good` while leaving `grid`'s rows at their decoded width, so the
 restored screen would be `Good` and **not** `Renderable` — and `Renderable` is what
 every `Render.restore` theorem needs. Establishing it by clamping means rebuilding
 the grid, i.e. `Vt.resize`, which the resume path deliberately refuses (it resets the
-scroll region and the tab ruler — see `Linger/Session/WorldCode/Daemon.lean`). Rejecting costs
-nothing new: `load` is already `Option`-valued and a checkpoint that fails to parse is
-already refused and kept, never resumed. One rule, uniformly — *a record that does not
+scroll region, and the tab ruler at a new width — see `Linger/Session/WorldCode/Daemon.lean`).
+Rejecting costs nothing new: `load` is already `Option`-valued and a checkpoint that fails to
+parse is already refused and kept, never resumed. One rule, uniformly — *a record that does not
 describe a `Good` and `Renderable` state is not a checkpoint*.
 
 `private`, which is the whole point: `Linger/Session/CoreCode/Checkpoint.lean` reaches it through
@@ -1239,46 +1239,104 @@ private def resizeRow (row : Row) (cols : Nat) (p : Pen) : Row :=
   Row.mend
     ((Array.range cols).map (fun i => if i < row.size then row.getD i default else Cell.erased p))
 
-/-- Resize to clamped dimensions without reflow: keep the bottom rows, truncate or pad
-cells, and reset the scroll region and tab ruler. A shrink moves the main screen's top rows,
-which leave it, into history, oldest first and as they were; an alternate screen's leave
-nothing. -/
+/-- A cell as a repaint can reproduce it. Every clause is one field of
+`CellOk` (`packages/terminal/Terminal/Proofs/Vt/Renderable.lean`), so `cellOk_cellFit` needs no
+hypothesis — which is the whole point: `sb` rows are the one place in a `Vt` that no stated
+invariant covers (`Vt.resize` re-fits the grid and the rows it takes back onto it, and leaves the
+rest of the ring alone), and a decoded checkpoint's ring is arbitrary bytes' worth of cells.
+
+**The width-0 branch is load-bearing.** A shadow must stay a shadow: collapsing
+it to `charWidth ' ' = 1` would shift every pair after it one column left. Same
+discipline as `Vt.printableChar` on store, one field further out. -/
+private def cellFit (c : Cell) : Cell :=
+  let base := printableChar c.base
+  { base := base, width := if c.width == 0 then 0 else charWidth base,
+    marks := (c.marks.filter (fun m => charWidth m == 0 && printableChar m == m)).take 8,
+    pen := c.pen }
+
+/-- A ring row at the session's width, reproducible unconditionally: the history a repaint
+sends, and a row a grow takes back from the history onto the screen.
+
+**Not** `resizeRow`: that copies cells verbatim, so its `RowOk` carries a
+`∀ x, CellOk (row.at x)` hypothesis — and the ring is exactly where that
+hypothesis is unavailable. `Row.mend` then repairs the pair a truncation can
+halve. -/
+private def fitRow (row : Row) (cols : Nat) : Row :=
+  Row.mend ((Array.range cols).map (fun i => cellFit (row.at i)))
+
+/-- The history without its newest `p` rows, oldest first: the rows a grow takes back onto the
+screen leave it. -/
+private def Ring.dropNewest (rg : Ring) (p : Nat) : Ring :=
+  if p = 0 then rg else { data := (rg.toList.take (rg.toList.length - p)).toArray }
+
+/-- A screen's rows at height `r` and width `c`: the rows `back` taken from history first, then
+the old rows from row `k` on, cut or padded to the width, then blank rows. A map over the target
+rows for the reason `resizeRow` is one: the result's height and each of its rows are one step
+from the definition (`getD_reshape`). -/
+private def reshape (g : Array Row) (back : List Row) (k r c : Nat) : Array Row :=
+  (Array.range r).map fun j =>
+    if j < back.length then back.getD j #[]
+    else
+      if j - back.length + k < g.size then resizeRow (g.getD (j - back.length + k) #[]) c {}
+      else blankRow c {}
+
+/-- A cursor moved to row `y` of a screen `c` columns wide from one `c0` wide, its column
+clamped. A pending wrap stays pending, at the last column, unless the screen widens, as xterm
+keeps it; on a wider screen the cursor moves past the character that armed it, as tmux places
+it, so that the next character lands after that one in both. -/
+private def Cursor.refit (cur : Cursor) (c0 c y : Nat) : Cursor :=
+  { x := if cur.pending && decide (c0 < c) then min (cur.x + 1) (c - 1) else min cur.x (c - 1), y,
+    pending := cur.pending && decide (c ≤ c0) }
+
+/-- Resize to clamped dimensions without reflow, keeping what xterm 414's `ScreenResize` and
+tmux 3.8's `screen_resize_y` (each in screen.c) keep of the main screen. The same size changes
+nothing. A shrink drops the rows below the cursor first, then moves into history, oldest first
+and as they were, only as many top rows as keep the cursor's row on the screen, and the cursor
+stays on its row. A grow takes back onto the top as many of the history's newest rows as it adds
+and the history holds, fitted to the width (`fitRow`); the rows and the cursor move down by as
+many, and blank rows fill the rest at the bottom. Cells are cut or padded to the width, and a
+wide character cut in half is mended, where tmux reflows the rows; a pending wrap moves as
+`Cursor.refit` says. The scroll region becomes the whole screen, as xterm resets it, where tmux
+keeps it when only the width changes. The tab stops stay at the same width, as in both, and are
+reset to every eighth column at another, as tmux resets them, where xterm keeps them.
+
+The alternate screen keeps no history, as in tmux: the rows that leave it are dropped, and a
+grow takes none back onto it. The main screen behind it is resized at once, by the same rule, at
+its saved cursor; tmux resizes it only when the alternate screen is left, and for 1047 and 47,
+which leave with the alternate screen's cursor, at that one. xterm 414 guards none of this by
+buffer (screen.c 2339): it saves the alternate screen's top rows into the history the screens
+share and takes history back onto it, and reallocates the main screen at the alternate cursor's
+row without saving any of its rows (2322-2331). The row DECSC saved is clamped here, where
+both clamp it when it is restored, and origin mode is kept, where xterm clears it (2461). -/
 def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
   let c := clampDim cols
   let r := clampDim rows
-  -- keep the bottom `r` rows, padding at the end when growing. A map over the
-  -- target rows for the same reason `resizeRow` is one: it makes the result's
-  -- height and per-row contents immediate (`gridOk_fit`).
-  let fit := fun (g : Array Row) =>
-    (Array.range r).map
-      (fun j =>
-        let src := if g.size ≥ r then g.size - r + j else j
-        if src < g.size then resizeRow (g.getD src #[]) c {} else blankRow c {})
-  let main :=
+  if c = v.cols ∧ r = v.rows then v
+  else
+    let H := v.sb.toList
+    let p := min (r - v.rows) H.length
+    let back := (H.drop (H.length - p)).map (fitRow · c)
+    let saved := { v.saved with cur := v.saved.cur.refit v.cols c (min v.saved.cur.y (r - 1)) }
+    let tabs := if c = v.cols then v.tabs else defaultTabs c
     match v.altGrid with
-    | some (g, _) => g
-    | none => v.grid
-  { v with
-    cols := c, rows := r, grid := fit v.grid,
-    sb := (main.toList.take (main.size - r)).foldl Ring.push v.sb,
-    altGrid :=
-      v.altGrid.map
-        (fun (g, s) =>
-          (fit g,
-            { s with
-              cur :=
-                { s.cur with
-                  x := min s.cur.x (c - 1), y := min s.cur.y (r - 1), pending := false } })),
-    cursor :=
-      { v.cursor with
-        x := min v.cursor.x (c - 1), y := min v.cursor.y (r - 1), pending := false },
-    -- the saved cursor must shrink too, or DECRC after a
-    -- shrink restores an out-of-bounds position, which `Good` forbids
-    saved :=
-      { v.saved with
-        cur :=
-          { x := min v.saved.cur.x (c - 1), y := min v.saved.cur.y (r - 1), pending := false } },
-    top := 0, bot := r - 1, tabs := defaultTabs c }
+    | none =>
+      let k := v.cursor.y + 1 - r
+      { v with
+        cols := c, rows := r, grid := reshape v.grid back k r c,
+        sb := (v.grid.toList.take k).foldl Ring.push (v.sb.dropNewest p),
+        cursor := v.cursor.refit v.cols c (min v.cursor.y (r - 1) + p), saved, top := 0,
+        bot := r - 1, tabs }
+    | some (g, s) =>
+      let k := s.cur.y + 1 - r
+      { v with
+        cols := c, rows := r, grid := reshape v.grid [] (v.cursor.y + 1 - r) r c,
+        sb := (g.toList.take k).foldl Ring.push (v.sb.dropNewest p),
+        altGrid :=
+          some
+            (reshape g back k r c,
+              { s with cur := s.cur.refit v.cols c (min s.cur.y (r - 1) + p) }),
+        cursor := v.cursor.refit v.cols c (min v.cursor.y (r - 1)), saved, top := 0, bot := r - 1,
+        tabs }
 
 /-! ## CSI dispatch -/
 

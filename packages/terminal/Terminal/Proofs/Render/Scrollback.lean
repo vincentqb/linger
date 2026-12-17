@@ -168,14 +168,8 @@ Because `rowOk_fitRow` is
 unconditional, no theorem about the *screen* ever needs a hypothesis about
 `v.sb`. A bare `Vt.resizeRow` here would have carried
 `∀ x, CellOk (row.at x)` — a hypothesis the ring is exactly the place that cannot
-supply it (`Vt.resize` re-fits the grid and leaves the ring alone, and a decoded
+supply it (`Vt.resize` leaves the ring's rows at the widths they had, and a decoded
 checkpoint's ring is arbitrary). -/
-
-/-- **Unconditional.** `Row.mend` supplies the pairs, `cells_map_range` the cells,
-and the `Array.range` the exact width. -/
-theorem rowOk_fitRow (row : Row) (cols : Nat) : RowOk cols (fitRow row cols) := by
-  unfold fitRow
-  exact rowOk_mend (by simp) (cells_map_range _ _ (fun i => cellOk_cellFit _))
 
 /-- **The anti-vacuity receipt.** On the rows a live session actually stores the
 fit changes nothing, so comparing a receiver's replayed ring against `sbRows v`

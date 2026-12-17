@@ -304,30 +304,6 @@ inside a literal. CR **then** LF, which is also why a full-width row does not
 push twice — `carriageReturn` clears the wrap-pending flag the last glyph set. -/
 def crlfB : Bytes := [0x0D, 0x0A]
 
-/-- A cell as a repaint can reproduce it. Every clause is one field of
-`CellOk` (`packages/terminal/Terminal/Proofs/Vt/Renderable.lean`), so `cellOk_cellFit` needs no hypothesis — which
-is the whole point: `sb` rows are the one place in a `Vt` that no stated
-invariant covers (`Vt.resize` re-fits the grid and leaves the ring alone), and a
-decoded checkpoint's ring is arbitrary bytes' worth of cells.
-
-**The width-0 branch is load-bearing.** A shadow must stay a shadow: collapsing
-it to `charWidth ' ' = 1` would shift every pair after it one column left. Same
-discipline as `Vt.printableChar` on store, one field further out. -/
-private def cellFit (c : Cell) : Cell :=
-  let base := printableChar c.base
-  { base := base, width := if c.width == 0 then 0 else charWidth base,
-    marks := (c.marks.filter (fun m => charWidth m == 0 && printableChar m == m)).take 8,
-    pen := c.pen }
-
-/-- A ring row at the session's width, reproducible unconditionally.
-
-**Not** `Vt.resizeRow`: that copies cells verbatim, so its `RowOk` carries a
-`∀ x, CellOk (row.at x)` hypothesis — and the ring is exactly where that
-hypothesis is unavailable. `Row.mend` then repairs the pair a truncation can
-halve. -/
-private def fitRow (row : Row) (cols : Nat) : Row :=
-  Row.mend ((Array.range cols).map (fun i => cellFit (row.at i)))
-
 /-- The replay budget, as a bound on Σ `sbRowCost` — **not** on emitted bytes.
 The emitted stage is bounded by `sbReplayBytes + 2 * v.rows + 19` and does
 exceed `sbReplayBytes` by up to that much (`scrollbackAnsi_le`; the 19 is `ED 3` +

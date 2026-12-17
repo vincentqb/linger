@@ -75,7 +75,7 @@ theorem replay_marks_joined_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
       Replay.Emits Replay.next budget (Replay.start v) bytes := replay_synchronized_applies
 
-theorem history_grows_applies :
+theorem history_kept_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 

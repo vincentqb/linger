@@ -699,10 +699,74 @@ example :
       true := by
   native_decide
 
-/-- Resize clamps the cursor and keeps content (truncate/pad). -/
+/-- A shrink keeps the cursor's row on the screen, moving the rows above it into history, and
+clamps its column. -/
 example : (let v := (screen 10 4 "hello\x1b[4;9H").resize 6 2
            v.cols == 6 && v.rows == 2
              && v.cursor.x == 5 && v.cursor.y == 1) = true := by native_decide
+
+/-- A shrink drops the rows below the cursor first: the rows through the cursor's stay where
+they are, and none goes into history. -/
+example :
+    (let v := (screen 4 4 "a\r\nb").resize 4 2
+     rowStr v 0 == "a" && rowStr v 1 == "b" && v.cursor.y == 1 && v.sb.toList.isEmpty) =
+      true := by
+  native_decide
+
+/-- A shrink past the cursor moves the rows above it into history, oldest first, and a grow takes
+them back onto the top, above the cursor's row. -/
+example :
+    (let v := (screen 4 3 "a\r\nb\r\nc").resize 4 1
+     let w := v.resize 4 3
+     rowStr v 0 == "c" && v.cursor.y == 0 && v.sb.toList.map plain == ["a", "b"] &&
+       rowStr w 0 == "a" && rowStr w 1 == "b" && rowStr w 2 == "c" && w.cursor.y == 2 &&
+       w.sb.toList.isEmpty) =
+      true := by
+  native_decide
+
+/-- A pending wrap stays pending on a narrower screen, at its last column, as in xterm, and on a
+wider one the cursor moves past the character that armed it, as in tmux: either way the next
+character lands after it. -/
+example :
+    (let v := screen 4 2 "abcd"
+     let narrow := v.resize 3 2
+      let wide := v.resize 6 2
+      narrow.cursor.x == 2 && narrow.cursor.pending && rowStr (feedStr narrow "e") 1 == "e" &&
+        wide.cursor.x == 4 &&
+        !wide.cursor.pending &&
+        rowStr (feedStr wide "e") 0 == "abcde") =
+      true := by
+  native_decide
+
+/-- A resize to the same size changes nothing: the scroll region and the tab stops stay. -/
+example :
+    (let v := screen 10 4 "\x1b[2;3r\x1b[3g"
+     let w := v.resize 10 4
+     w.top == 1 && w.bot == 2 && w.tabs == v.tabs && w.cursor == v.cursor) = true := by
+  native_decide
+
+/-- A change of height alone keeps the tab stops, as xterm and tmux do, and a change of width
+resets them to every eighth column, as tmux does; either resets the scroll region, as xterm
+does. -/
+example :
+    (let v := screen 20 4 "\x1b[2;3r\x1b[3g"
+     let taller := v.resize 20 6
+      let wider := v.resize 24 4
+      taller.tabs == v.tabs && taller.top == 0 && taller.bot == 5 && wider.tabs == defaultTabs 24 &&
+        wider.top == 0 &&
+        wider.bot == 3) =
+      true := by
+  native_decide
+
+/-- On the alternate screen a shrink drops the rows that leave it, keeping no history of them, as
+tmux does, and resizes the main screen behind it at its saved cursor, whose rows above that
+cursor's go into history; leaving shows the main screen at the new size. -/
+example :
+    (let v := (screen 4 3 "a\r\nb\r\nc\x1b[?1049h\x1b[3;1Hz").resize 4 1
+     rowStr v 0 == "z" && v.sb.toList.map plain == ["a", "b"] &&
+       rowStr (feedStr v "\x1b[?1049l") 0 == "c") =
+      true := by
+  native_decide
 
 /-- DECSCUSR keeps the cursor's shape, as xterm reads it: `CSI 6 SP q` sets a steady bar, an
 omitted parameter the terminal's own shape, 7 xterm's cursor as its resources set it, a steady

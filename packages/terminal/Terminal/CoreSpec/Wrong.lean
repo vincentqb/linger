@@ -275,11 +275,47 @@ end Ref
 /-! ### Wrong parts of a live terminal's history and shape -/
 
 /-- A wrong resize: `resize`, then `CSI 3 J`, the request to erase the history, so that a resize
-loses the rows of history it should keep. The headline that a history only grows
-rejects it at a terminal of one row after a line feed, whose row of history it erases. -/
+loses the rows of history it should keep. The headline about what a resize keeps rejects it
+at a terminal of one row after a line feed, whose row of history it erases. -/
 @[expose]
 def resizeErases {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (v : V)
     (cols rows : Nat) : V := feed (resize v cols rows) (Render.Write.csi false [3] [] 0x4A).bytes
+
+/-- A wrong resize that keeps the bottom rows: the cursor moved to the bottom row, `resize`, and
+the cursor moved back to its row, which `CUP` clamps to the screen, so that a shrink moves the
+cursor's row into history and leaves the cursor on a row it was not on. The headline about what a
+resize keeps rejects it at a terminal of one column and two rows that printed `A` on its top row,
+shrunk to one row, whose history gains the row with the cursor. -/
+@[expose]
+def bottomKept {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (rowCount : V → Nat) (cursorPos : V → Nat × Nat) (v : V) (cols rows : Nat) : V :=
+  feed (resize (feed v (Ref.Seq.bytes (.cup (rowCount v) ((cursorPos v).1 + 1)))) cols rows)
+    (Ref.Seq.bytes (.cup ((cursorPos v).2 + 1) ((cursorPos v).1 + 1)))
+
+/-- A wrong resize that pads a grow with blank rows and takes no row back from history: `resize`,
+then `SU` by the rows it took back and the cursor moved back to its row. The headline about what a
+resize keeps rejects it at a terminal of one cell after `A` and a line feed, grown to two rows,
+whose cursor stays on the top row, above the row of history a grow takes back. -/
+@[expose]
+def padded {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (rowCount : V → Nat)
+    (cursorPos : V → Nat × Nat) (scrollback : V → List Row) (v : V) (cols rows : Nat) : V :=
+  if min (clampDim rows - rowCount v) (scrollback v).length = 0 then resize v cols rows
+  else
+    feed
+      (feed (resize v cols rows)
+        (Ref.csi [min (clampDim rows - rowCount v) (scrollback v).length] 0x53))
+      (Ref.Seq.bytes (.cup ((cursorPos v).2 + 1) ((cursorPos v).1 + 1)))
+
+/-- A wrong resize that drops a pending wrap: `resize`, then the cursor moved back to its column on
+its new row, so that after a character printed into the last column a grow leaves the cursor on
+that column, where the next character overwrites it. The headline about what a resize keeps
+rejects it at a terminal of two columns and one row after `A` printed into its last column, grown
+to three columns, whose cursor stays on the `A`. -/
+@[expose]
+def wrapDropped {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (cursorPos : V → Nat × Nat) (v : V) (cols rows : Nat) : V :=
+  feed (resize v cols rows)
+    (Ref.Seq.bytes (.cup ((cursorPos (resize v cols rows)).2 + 1) ((cursorPos v).1 + 1)))
 
 /-- A wrong count of a terminal's columns or rows: `count`, one more, as if the screen had a
 column or a row past its edge. The headline about a live terminal's shape rejects it in place of
@@ -305,7 +341,7 @@ def fromOne {V : Type} (axis : Axis) (cursorPos : V → Nat × Nat) (v : V) : Na
   | .row => ((cursorPos v).1, (cursorPos v).2 + 1)
 
 /-- A wrong bound on a history: no row, as if a terminal kept none. The headline about a live
-terminal's shape rejects it at a terminal shrunk from two rows to one, which keeps the row the
+terminal's shape rejects it at a terminal of one row after a line feed, which keeps the row the
 screen lost. -/
 @[expose]
 def historyless : Nat := 0

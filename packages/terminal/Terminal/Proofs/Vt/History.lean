@@ -8,15 +8,15 @@ import all Terminal.Proofs.Render.Keeps
 
 /-! # History is the record of what left the screen
 
-A terminal's history only gains rows at its end, keeping its newest `sbCap` rows, until output
-asks to erase it. `Grows` is that relation between two states, and every operation of the
-emulator but the erase of `CSI 3 J` and the reset of `ESC c` moves along it. A scan of the
+Output only adds rows to a terminal's history, at its end, keeping its newest `sbCap` rows, until
+it asks to erase it. `Grows` is that relation between two states, and every step of the emulator
+but the erase of `CSI 3 J` and the reset of `ESC c` moves along it. A scan of the
 output (`EraseScan`) keeps up with the parser: whenever the parser could be completing `CSI 3 J`,
 the scan has seen a `[` and a `3` since, and whenever the parser waits after an ESC, so does the
 scan, so output in which the scan finds no such `J` and no such `c` (`mayErase`) keeps the
-history (`history_feed`). A resize keeps it too, adding the main screen's rows that leave its top
-(`history_resize`); `CSI 3 J` empties it (`history_erase`), and so does a reset (`ESC c`), as
-xterm's does (`history_reset`). -/
+history (`history_feed`). A resize keeps it but for the rows a grow takes back onto the screen,
+adding the rows that leave the main screen's top (`resized_resize`); `CSI 3 J` empties it
+(`history_erase`), and so does a reset (`ESC c`), as xterm's does (`history_reset`). -/
 
 namespace Terminal.Vt
 
@@ -1420,32 +1420,6 @@ theorem history_feed {v : Vt} (h : Good v) (hb : v.atBoundary = true) (bytes : L
     (he : mayErase bytes = false) :
     ∃ added : List Row, (v.feed bytes).scrollback = newest sbCap (v.scrollback ++ added) :=
   (feed_grows h (tracks_ground ((atBoundary_iff v).mp hb).1 .outside) bytes he).toList h.sbLe
-
-/-- **A shrink moves the rows that leave the top of the main screen into history.** A resize's
-history is the newest `sbCap` rows of the old history followed by the main screen's rows above
-the new height, oldest first; on the main screen, those are the screen's own top rows. -/
-theorem history_resize {v : Vt} (h : Good v) (hr : Renderable v) (cols rows : Nat) :
-    ∃ added : List Row,
-      (v.resize cols rows).scrollback = newest sbCap (v.scrollback ++ added) ∧
-        (v.inAlt = false →
-          added = (List.range (v.rowCount - (v.resize cols rows).rowCount)).map v.getRow) := by
-  refine ⟨_, ring_toList_pushAll v.sb _ h.sbLe, fun halt => ?_⟩
-  have hnone : v.altGrid = none := by
-    cases hg : v.altGrid with
-    | none => rfl
-    | some _ => simp [Vt.inAlt, hg] at halt
-  have hsize : v.grid.size = v.rows := hr.main.1
-  simp only [hnone]
-  show
-    v.grid.toList.take (v.grid.size - clampDim rows) =
-      (List.range (v.rows - clampDim rows)).map v.getRow
-  apply List.ext_getElem
-  · simp [hsize]
-  · intro i h1 h2
-    simp only [List.length_take, Array.length_toList] at h1
-    simp only [List.getElem_take, Array.getElem_toList, List.getElem_map, List.getElem_range,
-      Vt.getRow]
-    simp [Array.getD, show i < v.grid.size by omega]
 
 /-- **A reset erases history**: `ESC c` between control sequences and characters leaves none, as
 xterm's reset does. -/

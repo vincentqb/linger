@@ -1045,11 +1045,11 @@ Another instance of the invariance-layer recipe the `dims` section above set up,
 the one `Render.restore_tabs_any` needs: its premise `v.tabs.size = v.cols` holds of
 every reachable state (`tabsOk_of_liveReachable`).
 
-`tabs` is written in exactly five places in the whole emulator — `Vt.init` and
-`Vt.resize` install `defaultTabs`, `TBC 0`/`HTS` poke one stop with
-`setIfInBounds`, and `TBC 3` replaces the array with `Array.replicate v.cols` —
-and `cols` in exactly two, `init` and `resize`. So `tsz` is invariant everywhere
-except `TBC 3` and `RIS`, and at those two the new size is `cols` by
+`tabs` is written in exactly five places in the whole emulator — `Vt.init` installs
+`defaultTabs`, `Vt.resize` keeps the ruler at the same width and installs `defaultTabs` at a
+new one, `TBC 0`/`HTS` poke one stop with `setIfInBounds`, and `TBC 3` replaces the array
+with `Array.replicate v.cols` — and `cols` in exactly two, `init` and `resize`. So `tsz` is
+invariant everywhere except `TBC 3` and `RIS`, and at those two the new size is `cols` by
 construction. That is why this layer needs **no `Good`**, unlike `dims`: `RIS`
 re-clamps *both* sides through `Vt.init`, so the equation survives a clamp that
 moves the value.
@@ -1383,12 +1383,26 @@ theorem tabsOk_stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : TabsOk v) :
 
 /-! ### …and the stream
 
-`Vt.init` and `Vt.resize` both install `defaultTabs` beside the clamped width, so
-the two doors into a `Vt` establish the invariant and every byte preserves it. -/
+`Vt.init` installs `defaultTabs` beside the clamped width, and `Vt.resize` keeps the ruler
+where the width stays and installs `defaultTabs` at a new one, so the two doors into a `Vt`
+keep the invariant and every byte preserves it. -/
 
 theorem tabsOk_init (cols rows : Nat) : TabsOk (Vt.init cols rows) := size_defaultTabs _
 
-theorem tabsOk_resize (v : Vt) (cols rows : Nat) : TabsOk (v.resize cols rows) := size_defaultTabs _
+theorem tabsOk_resize {v : Vt} (cols rows : Nat) (h : TabsOk v) : TabsOk (v.resize cols rows) := by
+  unfold TabsOk at h ⊢
+  unfold Vt.resize
+  dsimp only
+  by_cases hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows
+  · rw [ite_eq_left hsame]; exact h
+  rw [ite_eq_right hsame]
+  have ht :
+    (if clampDim cols = v.cols then v.tabs else defaultTabs (clampDim cols)).size =
+      clampDim cols := by
+    by_cases hc : clampDim cols = v.cols
+    · rw [ite_eq_left hc, hc]; exact h
+    · rw [ite_eq_right hc]; exact size_defaultTabs _
+  split <;> exact ht
 
 theorem tabsOk_quiesce {v : Vt} (h : TabsOk v) : TabsOk v.quiesce := h
 

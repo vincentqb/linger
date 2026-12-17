@@ -376,6 +376,68 @@ theorem ring_pushAll_le {r : Ring} (rows : List Row) (h : r.size ≤ sbCap) :
   | nil => exact h
   | cons row rows ih => exact ih (ring_push_le row h)
 
+/-- A resize rewrites only the size, the screens, the history, the cursors, the scroll region and
+the tab ruler, and sets the clamped size: every other field is the old state's. -/
+theorem resize_with (v : Vt) (cols rows : Nat) :
+    ∃ (grid : Array Row) (sb : Ring) (altGrid : Option (Array Row × Saved)) (cursor : Cursor) (saved
+      : Saved) (top bot : Nat) (tabs : Array Bool),
+      v.resize cols rows =
+        { v with
+          cols := clampDim cols, rows := clampDim rows, grid, sb, altGrid, cursor, saved, top, bot,
+          tabs } := by
+  unfold Vt.resize
+  dsimp only
+  by_cases hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows
+  · rw [ite_eq_left hsame]
+    exact
+      ⟨v.grid, v.sb, v.altGrid, v.cursor, v.saved, v.top, v.bot, v.tabs, by rw [hsame.1, hsame.2]⟩
+  · rw [ite_eq_right hsame]
+    cases v.altGrid with
+    | none => exact ⟨_, _, _, _, _, _, _, _, rfl⟩
+    | some x => exact ⟨_, _, _, _, _, _, _, _, rfl⟩
+
+/-- A resize sets the clamped size. -/
+theorem resize_dims (v : Vt) (cols rows : Nat) :
+    (v.resize cols rows).colCount = clampDim cols ∧
+      (v.resize cols rows).rowCount = clampDim rows := by
+  obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  rw [hw]
+  exact ⟨rfl, rfl⟩
+
+theorem dropNewest_size (rg : Ring) (p : Nat) (h : rg.data.size ≤ sbCap) :
+    (rg.dropNewest p).data.size ≤ sbCap := by
+  unfold Ring.dropNewest
+  split
+  · exact h
+  · have hl : rg.toList.length = rg.data.size := by
+      simp only [Ring.toList, List.length_append, List.length_drop, List.length_take,
+        Array.length_toList]
+      omega
+    simp only [List.size_toArray, List.length_take]
+    omega
+
+theorem refit_x_lt (cur : Cursor) (c0 c y : Nat) (hc : 1 ≤ c) : (cur.refit c0 c y).x < c := by
+  unfold Cursor.refit
+  dsimp only
+  split <;> omega
+
+theorem refit_y (cur : Cursor) (c0 c y : Nat) : (cur.refit c0 c y).y = y := rfl
+
+/-- A cursor whose wrap is pending sits on the last column, and so does a refitted one. -/
+theorem refit_pendX (cur : Cursor) (c0 c y : Nat) (hc : 1 ≤ c)
+    (h : cur.pending = true → cur.x + 1 = c0) :
+    (cur.refit c0 c y).pending = true → (cur.refit c0 c y).x + 1 = c := by
+  unfold Cursor.refit
+  dsimp only
+  intro hp
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
+  obtain ⟨hp, hle⟩ := hp
+  have := h hp
+  rw [ite_eq_right
+      (by
+        simp [hp]; omega)]
+  omega
+
 theorem csiPush_le (s : CsiState) (sub : Bool) (hp : s.params.size ≤ 30) :
     (csiPush s sub).params.size ≤ 30 := by
   unfold csiPush
@@ -1395,34 +1457,45 @@ theorem feed {v : Vt} (bytes : List UInt8) (h : Good v) : Good (v.feed bytes) :=
 /-- Resize lands Good regardless of requested dimensions. -/
 theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols rows) := by
   unfold Vt.resize
-  refine
-    ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?altCur, ?_, ?_, ring_pushAll_le _ h.sbLe, h.u8Le, h.capped,
-      ?_, ?_, ?_, ?altPendX, ?_, h.lastOk⟩
-  case altCur =>
-    intro g s heq
-    simp only at heq
-    rcases hv : v.altGrid with - | x
-    · rw [hv] at heq
-      exact nomatch heq
-    · obtain ⟨g0, s0⟩ := x
-      rw [hv] at heq
-      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at heq
-      obtain ⟨-, hss⟩ := heq
-      subst hss
-      constructor <;> simp [clampDim] <;> omega
-  case altPendX =>
-    intro g s heq
-    simp only at heq
-    rcases hv : v.altGrid with - | x
-    · rw [hv] at heq
-      exact nomatch heq
-    · obtain ⟨g0, s0⟩ := x
-      rw [hv] at heq
-      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at heq
-      obtain ⟨-, hss⟩ := heq
-      subst hss
-      simp
-  all_goals simp [clampDim] <;> omega
+  dsimp only
+  by_cases hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows
+  · rw [ite_eq_left hsame]; exact h
+  rw [ite_eq_right hsame]
+  obtain ⟨hc1, hc2, -⟩ := clampDim_range cols
+  obtain ⟨hr1, hr2, -⟩ := clampDim_range rows
+  have hsb := dropNewest_size v.sb (min (clampDim rows - v.rows) v.sb.toList.length) h.sbLe
+  have hp := Nat.min_le_left (clampDim rows - v.rows) v.sb.toList.length
+  have hy := h.curY
+  have hsy := h.savY
+  split
+  · next hv =>
+    refine
+      ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_,
+        fun g s hs => ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
+        refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g s hs => ?_, ?_,
+        h.lastOk⟩
+    all_goals
+      first
+      | (have hs' : v.altGrid = some (g, s) := hs
+         rw [hv] at hs'
+         exact nomatch hs')
+      | (simp only [refit_y]; omega)
+  · next g s hv =>
+    have hac := h.altCur g s hv
+    refine
+      ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_,
+        fun g' s' hs => ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
+        refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g' s' hs => ?_,
+        ?_, h.lastOk⟩
+    all_goals first
+      | (simp only [refit_y]; omega)
+      | skip
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hs
+      obtain ⟨-, rfl⟩ := hs
+      exact ⟨refit_x_lt _ _ _ _ hc1, by simp only [refit_y]; omega⟩
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hs
+      obtain ⟨-, rfl⟩ := hs
+      exact refit_pendX _ _ _ _ hc1 (h.altPendX g s hv)
 
 end Terminal.Vt.Good
 

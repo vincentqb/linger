@@ -470,8 +470,8 @@ private def sizeOwner (s : State) : Option Peer :=
     none
 
 /-- One geometry transition for attach, attached resize and control resize.
-An exact or clamped same size preserves the whole emulator: resetting its
-region and tabs without a winsize change would leave the child unaware.
+An exact or clamped same size changes nothing: `Vt.resize` is the identity
+there (`resize_same`), and the pty already has that size, so nothing is dirty or sent.
 A genuine change marks the screen dirty and sends the pty the emulator's
 effective dimensions, never an unclamped wire value. -/
 private def resize (s : State) (cols rows : UInt32) : State × List (Effect Plan) :=
@@ -494,10 +494,8 @@ connection). The size-owner rule extends rather than
 bends: while an attached client sizes the session it always wins (refuse, loudly — a
 silent drop would let an agent believe a size it never got); with nobody
 sizing it there is nobody to fight, and the requested size applies. The
-same-size branch leaves the emulator alone for the attach guard's reason:
-`Vt.resize` resets the scroll region and tab ruler unconditionally, and at an
-unchanged winsize no SIGWINCH nudges the child to re-establish them. Zero is refused: a zero
-dimension is never a size. -/
+same-size branch leaves the emulator alone, as `Vt.resize` would, and sends no pty resize:
+the pty already is that size. Zero is refused: a zero dimension is never a size. -/
 private def controlResize (s : State) (c : Peer) (cols rows : UInt32) :
     State × List (Effect Plan) :=
   if (sizeOwner s).isSome then

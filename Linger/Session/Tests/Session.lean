@@ -695,10 +695,8 @@ example :
       true := by
   native_decide
 
-/-- A same-size reattach preserves the scroll region and tab ruler the child set:
-`Vt.resize` resets `top`/`bot`/`tabs`, so an unconditional resize on attach would
-wipe a child's `DECSTBM` and tab stops, and no `SIGWINCH` fires at an unchanged
-winsize to make it re-emit them. -/
+/-- A same-size reattach preserves the scroll region and tab ruler the child set, which no
+`SIGWINCH` at an unchanged winsize would make it re-emit. -/
 example :
     (let dirty := "\x1b[2;4r\x1b[3g".toUTF8.toList  -- DECSTBM top=1 bot=3, clear all tabs
      let (s, _) := run [.connected 1, .bytes 1 (encode (.attach .writable 20 5)),
@@ -707,8 +705,8 @@ example :
      s.vt.top == 1 && s.vt.bot == 3 && s.vt.tabs == Array.replicate 20 false) = true := by
   native_decide
 
-/-- Non-vacuity: a genuine size change still resets the region (it is size-relative),
-so the same-size guard is what preserves it above, not a dead resize. -/
+/-- Non-vacuity: a genuine size change still resets the region (it is size-relative), so
+what preserves it above is the size staying the same, not a dead resize. -/
 example :
     (let dirty := "\x1b[2;4r".toUTF8.toList
      let (s, _) := run [.connected 1, .bytes 1 (encode (.attach .writable 20 5)),
@@ -830,9 +828,8 @@ example :
       true := by
   native_decide
 
-/-- A same-size control resize is a `.done` no-op that preserves what
-`Vt.resize` would wipe: the child's scroll region and tab ruler (the attach
-guard's reason, applied to this path). -/
+/-- A same-size control resize is a `.done` no-op that keeps the child's scroll region and tab
+ruler and resizes no pty. -/
 example :
     (let dirty := "\x1b[2;4r\x1b[3g".toUTF8.toList  -- DECSTBM 2..4, clear all tabs
      let (s, effs) := run [.ptyOut dirty,
