@@ -15,8 +15,11 @@ and the title, and it must show what tmux 3.8 showed for the same bytes, capture
 `tmux capture-pane` on a 10×6 pane: an independent emulator, since no X server on the host runs
 xterm. The fixture keeps to what tmux and the reference agree on: it enters no alternate screen
 and runs no IL or DL, whose cursor tmux leaves where ECMA-48 moves it to the line home. Beside it,
-xterm's ED 3, Erase Saved Lines (`CSI 3 J`), which the reference leaves out: fed a screen with a
-row of history, it empties the history and leaves the rows and the cursor as they were. And
+DECSTBM with each parameter written 0 (`CSI 0 ; 0 r`), which the reference writes with none
+(`CSI r`): it makes the whole screen the scroll region and homes the cursor, as xterm reads it,
+where tmux 3.8 reads its bottom as 1 and keeps the region. Then xterm's ED 3, Erase Saved Lines
+(`CSI 3 J`), which the reference leaves out: fed a screen with a row of history, it empties the
+history and leaves the rows and the cursor as they were. And
 three sequences linger does not implement, which do nothing: xterm's XTSMGRAPHICS
 (`CSI ? 1 ; 1 ; 0 S`) and XTHIMOUSE (`CSI 2 ; 1 ; 1 ; 1 ; 2 T`), whose final bytes are SU's and
 SD's, scroll nothing, and a private marker after a sequence's first byte voids the sequence, as
@@ -245,9 +248,9 @@ def drawn : IO Unit := do
         marked.cursorPos == (2, 0))
       "malformed UTF-8 prints one U+FFFD for each maximal subpart, as Unicode §3.9 says, and a format character such as U+200E attaches to the character before it, taking no column, as xterm's tables make it zero width"
 
-/-- The checks: the emulator against the reference, cell by cell, and against tmux, its ED 3
-against xterm's, the sequences it does not implement, which do nothing, and what the advertised
-terminal draws (`drawn`). -/
+/-- The checks: the emulator against the reference, cell by cell, and against tmux, its DECSTBM
+of zeros and its ED 3 against xterm's, the sequences it does not implement, which do nothing, and
+what the advertised terminal draws (`drawn`). -/
 def checks : IO Unit := do
   let bytes := fixture.flatMap Seq.bytes
   let v := (Vt.init 10 6).feed bytes
@@ -265,6 +268,14 @@ def checks : IO Unit := do
         v.cursorPos == tmuxCursor &&
         v.windowTitle == "fixture")
       "the emulator shows what tmux 3.8 showed for the fixture's bytes"
+  let narrowed := (Vt.init 4 3).feed (Seq.bytes (.decstbm 2 3) ++ Seq.bytes (.cup 3 2))
+  let zeros := narrowed.feed (csi [0, 0] 0x72)
+  expect
+      ((stick narrowed).top == 1 && (stick narrowed).bot == 2 && (stick zeros).top == 0 &&
+        (stick zeros).bot == 2 &&
+        zeros.cursorPos == (0, 0) &&
+        Seq.bytes (.decstbm 0 0) == csi [] 0x72)
+      "CSI 0 ; 0 r, DECSTBM with each parameter 0, makes the whole screen the scroll region and homes the cursor, as xterm reads it, and the reference writes it CSI r, which tmux 3.8 reads so too"
   let scrolled :=
     (Vt.init 4 2).feed
       (([.print 'a', .print 'b', .cr, .lf, .print 'c', .print 'd', .cr, .lf, .print 'e',

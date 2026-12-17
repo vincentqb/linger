@@ -964,7 +964,7 @@ inductive Seq where
   | ech (n : Nat)
   /-- SGR: set attributes, in order; none resets. -/
   | sgr (attrs : List Sgr)
-  /-- DECSTBM: the scroll region, from 1, its bottom 0 for the last row. -/
+  /-- DECSTBM: the scroll region, from 1, its bottom 0 for the last row, as xterm reads it. -/
   | decstbm (top bot : Nat)
   /-- IND (`ESC D`). -/
   | ind
@@ -1014,7 +1014,9 @@ inductive Seq where
   /-- XTSAVE (`CSI ? ns s`): save the modes `ns`. -/
   | save (ns : List Nat)
 
-/-- The bytes of a sequence. -/
+/-- The bytes of a sequence. DECSTBM whose parameters are both 0, each the default, is written with
+none, `CSI r`, which every terminal reads as the whole screen, where tmux 3.8 reads an explicit
+bottom of 0 as 1 and refuses the region. -/
 @[expose]
 def Seq.bytes : Seq → List UInt8
   | .print c => String.utf8EncodeChar c
@@ -1038,7 +1040,7 @@ def Seq.bytes : Seq → List UInt8
   | .dch n => csi [n] 0x50
   | .ech n => csi [n] 0x58
   | .sgr attrs => csi (attrs.flatMap Sgr.params) 0x6D
-  | .decstbm t b => csi [t, b] 0x72
+  | .decstbm t b => if t = 0 ∧ b = 0 then csi [] 0x72 else csi [t, b] 0x72
   | .ind => [0x1B, 0x44]
   | .ri => [0x1B, 0x4D]
   | .decsc => [0x1B, 0x37]

@@ -1453,13 +1453,21 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
   · exact absurd hr ansi_never
   · exact absurd hr ansi_never
   · exact absurd rfl hf
-  · -- DECSTBM
+  · -- DECSTBM, written `CSI r` when both parameters are 0
     cases hr
-    exact seq_csi hb hbody h1 h2 rfl ⟨h0, h0'⟩ (by simp) (le_two h0 h0') (by decide) (by decide)
-      fun t hp hi hl => by
-        rw [d72 v (taken_plain hpc hic _) hpc, d72 v (taken_plain hp hi _) hp, harg, harg,
-          arg_of hl, arg_of hl]
-        rfl
+    by_cases hz : vs.getD 0 0 = 0 ∧ vs.getD 1 0 = 0
+    · exact
+        seq_csi hb hbody h1 h2 (codes := []) (by rw [Ref.Seq.bytes, ite_eq_left hz]) ⟨h0, h0'⟩
+          (by simp) (by simp) (by decide) (by decide) fun t hp hi hl => by
+          rw [d72 v (taken_plain hpc hic _) hpc, d72 v (taken_plain hp hi _) hp, harg, harg,
+            arg_of hl, arg_of hl, hz.1, hz.2]
+          rfl
+    · exact
+        seq_csi hb hbody h1 h2 (by rw [Ref.Seq.bytes, ite_eq_right hz]) ⟨h0, h0'⟩ (by simp)
+          (le_two h0 h0') (by decide) (by decide) fun t hp hi hl => by
+          rw [d72 v (taken_plain hpc hic _) hpc, d72 v (taken_plain hp hi _) hp, harg, harg,
+            arg_of hl, arg_of hl]
+          rfl
   · -- SCOSC
     split at hr
     · rename_i hvs0

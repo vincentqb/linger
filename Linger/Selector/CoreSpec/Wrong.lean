@@ -561,6 +561,21 @@ def regionKept (Sel : Machine) : Machine :=
             List Terminal.Vt.Ref.Seq).flatMap
         Terminal.Vt.Ref.Seq.bytes }
 
+/-- A wrong chooser: `Sel`, but it takes the terminal as linger did before it wrote the scroll
+region with no parameters: it makes the whole screen the region with `CSI 0 ; 0 r`, which xterm
+reads as the defaults and tmux 3.8 reads as a bottom of 1, refusing the region, so that there the
+chooser keeps a region a program left on the alternate screen. The headline that the chooser takes
+the terminal with the standard sequences that say so is shown to reject it. -/
+@[expose]
+def zeroRegion (Sel : Machine) : Machine :=
+  { Sel with
+    enterAnsi :=
+      Terminal.Vt.Ref.Seq.bytes (.set .alt true) ++ Terminal.Vt.Ref.csi [0, 0] 0x72 ++
+        ([.designate false false, .designate true false, .shift false, .set .cursor false,
+                .set .paste true] :
+              List Terminal.Vt.Ref.Seq).flatMap
+          Terminal.Vt.Ref.Seq.bytes }
+
 /-- A wrong chooser: `Sel`, but it gives the terminal back writing nothing, which leaves the
 terminal on the alternate screen, its cursor hidden and bracketed paste on. The headline that the
 chooser gives the terminal back with the standard sequences that say so is shown to reject it. -/

@@ -292,10 +292,15 @@ def onKey (s : State) : Key → Outcome
 
 /-- **What a chooser writes as it takes the terminal**, in the standard sequences that say it: the
 alternate screen, the cursor saved as DECSC saves it, with its character sets (DECSET 1049), the
-scroll region the whole screen (DECSTBM, `CSI 0 ; 0 r`, whose parameters 0 are each the default),
-ASCII designated in G0 and G1 (`ESC ( B`, `ESC ) B`) and G0 shifted in (SI), the cursor hidden
-(DECRST 25) and bracketed paste on (DECSET 2004). Its first byte, an ESC, abandons any sequence or
-string a program left open, as xterm reads it, so it begins with no CAN. -/
+scroll region the whole screen (DECSTBM with no parameters, `CSI r`, which every terminal reads as
+the whole screen, as `Terminal.Render.leaveAnsi` writes it, where tmux 3.8 reads the explicit
+bottom of `CSI 0 ; 0 r` as 1 and refuses the region), ASCII designated in G0 and G1 (`ESC ( B`,
+`ESC ) B`) and G0 shifted in (SI), the cursor hidden (DECRST 25) and bracketed paste on (DECSET
+2004). Its first byte, an ESC, abandons any sequence or string a program left open, as xterm reads
+it, so it begins with no CAN. tmux 3.8 ends a DCS only at ST, taking every other byte into it, CAN,
+SUB and ESC among them, so after a DCS a program left open it shows nothing of the takeover; a
+leading ST would end the DCS there, but xterm would then dispatch the string cut short, so the
+takeover leads with the ESC. -/
 @[expose]
 def takeover : List Terminal.Vt.Ref.Seq :=
   [.set .alt true, .decstbm 0 0, .designate false false, .designate true false, .shift false,

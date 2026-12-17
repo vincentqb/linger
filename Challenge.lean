@@ -6387,6 +6387,11 @@ theorem chooser_explicit_rejects_draws_over :
     ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing := by sorry
 
 @[kills chooser_explicit]
+theorem chooser_explicit_rejects_zero_region :
+    ¬Selector.Picker.Explicit (Selector.Machine.zeroRegion Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
 theorem chooser_explicit_rejects_unbound :
     ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by sorry
 

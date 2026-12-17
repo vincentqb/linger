@@ -2518,6 +2518,11 @@ theorem chooser_explicit_rejects_draws_over :
   -- a chooser that writes nothing as it takes the terminal draws over the shell's screen
   fun h => absurd h.2.2.1 (by decide +kernel)
 
+theorem chooser_explicit_rejects_zero_region :
+    ¬Selector.Picker.Explicit (Selector.Machine.zeroRegion Selector.impl) Display.listing :=
+  -- a chooser that writes the region as `CSI 0 ; 0 r` writes a bottom tmux reads as 1
+  fun h => absurd h.2.2.1 (by decide +kernel)
+
 theorem chooser_explicit_rejects_unbound :
     ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by
   -- a chooser that binds no key requests nothing on Enter, which accepts the selected row

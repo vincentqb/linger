@@ -196,41 +196,12 @@ private theorem mmap_enterAnsi :
       show (Vt.enterAlt { Vt.init 1 1 with modes := m } true).modes = m
       rw [modes_enterAlt]
   exact
-    (((((alt.comp (mmap_id_stbm2 0 0)).comp
+    (((((alt.comp mmap_id_stbm).comp
                       (mmap_id_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
                   (mmap_id_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
               mmap_id_si).comp
           (mmap_cursorVis false)).comp
       (mmap_bracketed true)
-
-/-- `CSI 0 ; 0 r`, DECSTBM whose parameters 0 are each the default, from a state between control
-sequences and characters, sets the scroll region from the first row to the last. -/
-private theorem smap_stbm_whole : SMap (fun s => stStbm 0 (s.rows - 1) s) (csiNum2 0 0 0x72) := by
-  intro v hg
-  rw [show csiNum2 0 0 0x72 = [0x1B, 0x5B] ++ ((digits 0 ++ [0x3B]) ++ (digits 0 ++ [0x72])) from by
-      simp [csiNum2, csiB, List.append_assoc]]
-  rw [feed_append, feed_append]
-  obtain ⟨hc, hcu, hcs⟩ := stick_csi_open hg
-  obtain ⟨sB, hpB, hcurB, -, hparB, hsubB, hintB, hignB, hprivB, huB, hsB⟩ :=
-    stick_csi_semi_open 0 (by decide) hc hcu
-  have hst :
-    ∀ (u : Vt) (t : CsiState),
-      t.priv = sB.priv →
-        t.ignore = false →
-        t.params = sB.params.push (0, sB.curSub) →
-        stick (u.csiDispatch t 0x72) = stStbm 0 ((stick u).rows - 1) (stick u) := by
-    intro u t hpv hig hpar
-    have hpar' : t.params = (#[(0, false)] : Array (Nat × Bool)).push (0, false) := by
-      rw [hpar, hparB, hsubB]
-    rw [stick_csiDispatch_stbm u t hig (hpv.trans hprivB), (arg_of_two_of 1 hpar').1,
-      (arg_of_two_of u.rows hpar').2]
-    rfl
-  rw [csi_digits_tail_eq 0 0x72 (by decide) (by decide) hpB huB hintB hcurB
-      (by
-        rw [hparB]; decide)]
-  refine ⟨rfl, ?_⟩
-  rw [← hcs, ← hsB]
-  exact hst _ _ rfl hignB rfl
 
 /-- DECSTBM from the first row to the last, on a screen of two rows or more, makes the whole
 screen the scroll region. -/
@@ -250,7 +221,7 @@ private theorem smap_enterAnsi :
         { stStbm 0 ((stAlt true s).rows - 1) (stAlt true s) with
           g0 := false, g1 := false, so := false })
       enterAnsi :=
-  (((((((smap_modeSet 1049 true (by decide) (by decide)).comp smap_stbm_whole).comp
+  (((((((smap_modeSet 1049 true (by decide) (by decide)).comp smap_stbm_plain).comp
                         (smap_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
                     (smap_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
                 smap_si).comp

@@ -292,13 +292,33 @@ theorem conf_sgr {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8nee
     rw [hd]
     exact same_pen (facts_pstate hf p) _ _ rfl rfl rfl rfl
 
+/-- DECSTBM's bytes, from a quiet ground state, are one dispatch of a sequence whose parameters
+read as its top and bottom, the bare `CSI r` of a top and a bottom of 0 among them. -/
+theorem stbm_feed {v : Vt} (a b : Nat) (ha : a ≤ 65535) (hb : b ≤ 65535) (hg : v.pstate = .ground)
+    (hu : v.u8need = 0) :
+    ∃ (t : CsiState) (p : PState),
+      t.priv = 0 ∧
+        t.ignore = false ∧
+        (∀ d, t.arg 0 d = if a = 0 then d else a) ∧
+        (∀ d, t.arg 1 d = if b = 0 then d else b) ∧
+        v.feed (Ref.Seq.decstbm a b).bytes =
+          { Vt.csiDispatch { v with pstate := p } t 0x72 with
+            pstate := .ground, last := none } := by
+  by_cases h0 : a = 0 ∧ b = 0
+  · obtain ⟨rfl, rfl⟩ := h0
+    exact
+      ⟨{}, .csi {}, rfl, rfl, fun _ => rfl, fun _ => rfl,
+        csi_bare_feed 0x72 (by decide) (by decide) hg hu⟩
+  · rw [Ref.Seq.bytes, ite_eq_right h0]
+    exact csi2 a b 0x72 ha hb (by decide) (by decide) hg hu
+
 theorem conf_decstbm {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (a b : Nat)
     (hs : (Ref.Seq.decstbm a b).Ok) :
     Ref.Same (screenOf (v.feed (Ref.Seq.decstbm a b).bytes))
       (Ref.Seq.apply (screenOf v) (.decstbm a b)) := by
   obtain ⟨h1, h2⟩ := hs
-  obtain ⟨t, p, hpv, hi, ha, hb2, he⟩ := csi2 a b 0x72 h1 h2 (by decide) (by decide) hg hu
-  rw [Ref.Seq.bytes, he]
+  obtain ⟨t, p, hpv, hi, ha, hb2, he⟩ := stbm_feed a b h1 h2 hg hu
+  rw [he]
   refine same_ground_last (by not_print) ?_
   have hd :
     Vt.csiDispatch { v with pstate := p } t 0x72 =

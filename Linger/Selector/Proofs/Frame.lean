@@ -635,8 +635,8 @@ theorem update_drawn (before after : List (List UInt8)) (h : ∀ row ∈ after, 
 /-- What the selector writes when it takes the terminal is clean. -/
 theorem enterAnsi_clean : Clean enterAnsi := by
   unfold enterAnsi
-  have region : Clean (Terminal.Render.csiNum2 0 0 0x72) := by
-    rw [csiNum2_bytes]
+  have region : Clean (Terminal.Render.csiPlain 0x72) := by
+    rw [csiPlain_bytes]
     exact clean_piece (by simp [Piece.Ok])
   have g0 : Clean (Terminal.Render.escCharset 0x28 0x42) := by
     rw [show Terminal.Render.escCharset 0x28 0x42 = (Piece.ascii false).bytes by decide +kernel]
