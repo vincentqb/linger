@@ -480,11 +480,20 @@ private def updateFrom : Nat → List (List UInt8) → List (List UInt8) → Lis
 paint, and nothing for a row that stays. -/
 def update (before after : List (List UInt8)) : List UInt8 := updateFrom 0 before after
 
-/-- What the picker writes when it takes the terminal: the alternate screen, the left and right
-margins off, the end of a hyperlink, the whole screen as the scroll region, with no parameters,
-ASCII in G0 and G1 with G0 shifted in, the cursor hidden, bracketed paste on. -/
+/-- What the picker writes when it takes the terminal: mouse reports off, every protocol and every
+encoding, as the replay of no protocol and no encoding writes them, focus reports off, the keypad's
+numeric mode and the keyboard quiet; the alternate screen, and kitty's keyboard flags popped there;
+the left and right margins off, the end of a hyperlink, the whole screen as the scroll region, with
+no parameters, ASCII in G0 and G1 with G0 shifted in, the cursor hidden, bracketed paste on. -/
 def enterAnsi : List UInt8 :=
-  Terminal.Render.modeSet 1049 true ++ Terminal.Render.modeSet 69 false ++
+  Terminal.Render.mouseAnsi 0 ++ Terminal.Render.encodingAnsi .none ++
+    Terminal.Render.modeSet 1004 false ++
+    Terminal.Render.escSeq 0x3E ++
+    Terminal.Keys.reset.bytes ++
+    Terminal.Keys.pop.bytes ++
+    Terminal.Render.modeSet 1049 true ++
+    Terminal.Keys.pop.bytes ++
+    Terminal.Render.modeSet 69 false ++
     Terminal.Render.Write.unlink.bytes ++
     Terminal.Render.csiPlain 0x72 ++
     Terminal.Render.escCharset 0x28 0x42 ++
@@ -505,10 +514,10 @@ end Linger.Selector.Picker
 namespace Linger.Selector
 
 /-- **linger's chooser**, the bundle `chooser_explicit`, `writes_clean`, `views_stable`,
-`chooser_shows` and `listing_exact` state: each field is the picker's function of its name, `fetch`
-the one of `Linger/Selector/CoreCode/Fetch.lean`, `row` the spec's `rowOf`, which the pure
-code calls by that name and the chooser's runtime through the bundle, and `keyOf` the spec's
-bindings, `Key.ofInput`. -/
+`chooser_shows`, `listing_exact` and `chooser_keys` state: each field is the picker's function of
+its name, `fetch` the one of `Linger/Selector/CoreCode/Fetch.lean`, `row` the spec's `rowOf`, which
+the pure code calls by that name and the chooser's runtime through the bundle, and `keyOf` the
+spec's bindings, `Key.ofInput`. -/
 @[expose]
 def impl : Machine where
   step := Picker.step

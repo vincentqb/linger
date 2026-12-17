@@ -597,7 +597,11 @@ def charsetsAround (s : Saved) (save : Bytes) : Bytes :=
   else save
 
 /-- The history, then the two screens: in alt, paint main, park the stashed
-cursor/pen, switch, then paint alt.
+cursor/pen, switch, pop the alternate screen's keyboard flags, then paint alt.
+
+The pop, `Keys.pop` (`CSI < 99 u`), follows the switch at once: kitty keeps keyboard flags for
+each screen, so a program that left the terminal on its alternate screen may have pushed flags
+there that the prologue's pop, on the main screen, does not reach.
 
 `scrollbackAnsi` goes here rather than being a new top-level stage in
 `restoreBody` because `screensAnsi v` is what the ladder names *opaquely*:
@@ -616,7 +620,8 @@ private def screensAnsi (v : Vt) : Bytes :=
     match v.altGrid with
     | none => gridAnsi v.grid
     | some (mainGrid, ms) =>
-      gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++ charsetsAround ms (csiPriv 1049 0x68) ++
+      gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++
+        charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
         originOffAnsi ms ++
         gridAnsi v.grid
 

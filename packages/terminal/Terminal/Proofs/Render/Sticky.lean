@@ -397,6 +397,27 @@ theorem smap_id_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ 
     (stick_step_of_esc b he (by rcases hb with h | h | h | h | h <;> rw [h] <;> decide)).trans
       (stick_step_of_ground 0x1B hg (by decide) (by decide))
 
+/-- A marked write with `<`, `=` or `>`, the keyboard quiet among them, writes no sticky field: its
+leading `ESC` ends a character half decoded, printing U+FFFD, and the rest does what DEL does. -/
+theorem smap_id_marked {k : UInt8} (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : List Nat) {final : UInt8}
+    (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) : SMap id (Write.marked k ps final).bytes := by
+  intro v hg
+  have hg' : (v.abortUtf8 0x1B).pstate = .ground := (ps_abortUtf8 v 0x1B).trans hg
+  have hlead :
+    v.feed (Write.marked k ps final).bytes =
+      (v.abortUtf8 0x1B).feed (Write.marked k ps final).bytes := by
+    simp only [Write.bytes, List.cons_append, feed_cons, step_esc_eq hg]
+  rw [hlead, Vt.Marked.feed_marked hg' (un_abortUtf8_esc v) hk1 hk2 ps h1 h2]
+  exact ⟨hg', stick_abortUtf8 v 0x1B⟩
+
+/-- xterm's modifyOtherKeys reset writes no sticky field (`smap_id_marked`). -/
+theorem smap_id_reset : SMap id Keys.reset.bytes :=
+  smap_id_marked (k := 0x3E) (final := 0x6D) (by decide) (by decide) [4] (by decide) (by decide)
+
+/-- The pop of kitty's keyboard flags writes no sticky field (`smap_id_marked`). -/
+theorem smap_id_pop : SMap id Keys.pop.bytes :=
+  smap_id_marked (k := 0x3C) (final := 0x75) (by decide) (by decide) [99] (by decide) (by decide)
+
 /-- A run of non-ESC, non-BEL bytes fed from an OSC state stays there and cannot
 move a sticky field — the shape `fixes_osc` walks for any projection. -/
 theorem stick_osc_run :
@@ -854,12 +875,16 @@ def stScreens : Option (Array Row × Saved) → Sticky → Sticky
 only when the session *is* on the alt screen, and the prologue's `?1049l` is what
 makes that switch land (`enterAlt` is a no-op when already there). The history
 stage sits ahead of both branches and is transparent, so the transform is
-unchanged. -/
+unchanged, and so is the pop of the keyboard flags after the switch (`smap_id_marked`). -/
 theorem smap_screensAnsi (v : Vt) : SMap (stScreens v.altGrid) (screensAnsi v) := by
-  have h1049 : SMap (stAlt true) (csiPriv 1049 0x68) := by
+  have h1049 : SMap (stAlt true) (csiPriv 1049 0x68 ++ Keys.pop.bytes) := by
     have h := smap_modeSet 1049 true (by decide) (by decide)
     rw [show modeSet 1049 true = csiPriv 1049 0x68 from rfl] at h
-    exact h.congr (fun s => stSetMode_of_screen true s)
+    exact
+      (h.comp
+            (smap_id_marked (k := 0x3C) (final := 0x75) (by decide) (by decide) [99] (by decide)
+              (by decide))).congr
+        (fun s => stSetMode_of_screen true s)
   have hf (t : Sticky) (a b c : Bool) :
     stAlt true
         { t with
@@ -1019,6 +1044,8 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   rw [show
       restoreBody v ++ cursorAnsi v =
         escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false ++ Write.unlink.bytes ++
+          Keys.reset.bytes ++
+          Keys.pop.bytes ++
           csiNum 4 0x6C ++
           modeSet 6 false ++
           modeSet 7 true ++
@@ -1047,7 +1074,8 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   have h0 :=
     sput_congr (sput_step h00 (smap_modeSet 69 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
-  -- the prologue: `?1049l`, the end of a hyperlink, IRM, DECOM, DECAWM, DECSTBM, both charsets, SI
+  -- the prologue: `?1049l`, the end of a hyperlink, keyboard quiet, IRM, DECOM, DECAWM, DECSTBM,
+  -- both charsets, SI
   obtain ⟨c0, c1, cso, h1''⟩ := sput_leave1049 h0
   obtain ⟨A, hA⟩ :
     ∃ y : Sticky,
@@ -1065,7 +1093,9 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   subst hArows hAalt
   have h1' := sput_congr h1'' hA
   have h1 := sput_congr (sput_step h1' smap_id_unlink) (id_eq _)
-  have h2 := sput_congr (sput_step h1 smap_id_irm_reset) (id_eq _)
+  have hq1 := sput_congr (sput_step h1 smap_id_reset) (id_eq _)
+  have hq2 := sput_congr (sput_step hq1 smap_id_pop) (id_eq _)
+  have h2 := sput_congr (sput_step hq2 smap_id_irm_reset) (id_eq _)
   have h3 :=
     sput_congr (sput_step h2 (smap_modeSet 6 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
@@ -1281,7 +1311,9 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
     sput_congr (sput_step la (smap_modeSet 1049 true (by decide) (by decide)))
       (stSetMode_of_screen true _)
   have l0 := sput_congr (sput_step lb smap_id_decst8c) (id_eq _)
-  obtain ⟨c0, c1, cso, l1'⟩ := sput_leave1049 l0
+  -- kitty's keyboard flags popped on the alternate screen, which writes no sticky field
+  have lp := sput_congr (sput_step l0 smap_id_pop) (id_eq _)
+  obtain ⟨c0, c1, cso, l1'⟩ := sput_leave1049 lp
   obtain ⟨B, hB⟩ :
     ∃ y : Sticky,
       { stAlt false (stAlt true (stick (w.feed (escSeq 0x5C)))) with
@@ -1352,8 +1384,11 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
     sput_congr (sput_step l17 (smap_modeSet 1 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l19 := sput_congr (sput_step l18 (smap_id_escSeq 0x3E (by decide))) (id_eq _)
+  -- keyboard quiet on the main screen, which writes no sticky field
+  have lq1 := sput_congr (sput_step l19 smap_id_reset) (id_eq _)
+  have lq2 := sput_congr (sput_step lq1 smap_id_pop) (id_eq _)
   have l20 :=
-    sput_congr (sput_step l19 (smap_modeSet 5 false (by decide) (by decide)))
+    sput_congr (sput_step lq2 (smap_modeSet 5 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l21 :=
     sput_congr (sput_step l20 (smap_modeSet 6 false (by decide) (by decide)))
@@ -1547,30 +1582,35 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
   obtain ⟨g2, u2, -⟩ := leave1049_modes g1' u1'
   obtain ⟨g2', u2'⟩ :=
     unlink_grounds ((((w.feed (escSeq 0x5C)).feed (modeSet 69 false))).feed (modeSet 1049 false))
-  obtain ⟨g3, -, m3⟩ := hm _ g2' u2'
+  -- keyboard quiet after it keeps the receiver grounded
+  obtain ⟨g2q, u2q⟩ := quiet_grounds g2' u2'
+  obtain ⟨g3, -, m3⟩ := hm _ g2q u2q
   rw [show
       restoreBody v =
         escSeq 0x5C ++
           (modeSet 69 false ++
             (modeSet 1049 false ++
               (Write.unlink.bytes ++
-                ((csiNum 4 0x6C ++ modeSet 6 false) ++
-                  (modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++ escCharset 0x28 0x42 ++
-                    escCharset 0x29 0x42 ++
-                    [0x0F] ++
-                    csiNum 0 0x6D ++
-                    csiNum 2 0x4A ++
-                    screensAnsi v ++
-                    savedAnsi v ++
-                    regionAnsi v ++
-                    tabsAnsi v ++
-                    titleAnsi v ++
-                    modesAnsi v ++
-                    charsetAnsi v ++
-                    penSgr v.pen)))))
+                (Keys.reset.bytes ++
+                  (Keys.pop.bytes ++
+                    ((csiNum 4 0x6C ++ modeSet 6 false) ++
+                      (modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++ escCharset 0x28 0x42 ++
+                        escCharset 0x29 0x42 ++
+                        [0x0F] ++
+                        csiNum 0 0x6D ++
+                        csiNum 2 0x4A ++
+                        screensAnsi v ++
+                        savedAnsi v ++
+                        regionAnsi v ++
+                        tabsAnsi v ++
+                        titleAnsi v ++
+                        modesAnsi v ++
+                        charsetAnsi v ++
+                        penSgr v.pen)))))))
       from by simp only [restoreBody, prologueAnsi, lead_eq, List.append_assoc],
     feed_append w (escSeq 0x5C), feed_append (w.feed (escSeq 0x5C)) (modeSet 69 false),
     feed_append _ (modeSet 1049 false), feed_append _ Write.unlink.bytes,
+    feed_append _ Keys.reset.bytes, feed_append _ Keys.pop.bytes,
     feed_append _ (csiNum 4 0x6C ++ modeSet 6 false)]
   exact (hq _ g3 (by rw [m3])).2
 

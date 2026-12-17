@@ -5,6 +5,7 @@ public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Wrong
 public import Terminal.CoreSpec.Controls
+public import Terminal.CoreSpec.Keys
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
@@ -36,6 +37,9 @@ import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
 import all Terminal.Proofs.Joined
+import all Terminal.Proofs.Keys
+import all Terminal.Proofs.Keys.Repaint
+import all Terminal.Proofs.Refit
 
 /-! # Part 1 of `Challenge.lean`: replay and the live terminal
 
@@ -487,6 +491,74 @@ theorem replay_leads_rejects_link_first :
         (Replay.Emits.firstChunks_prefix 3 emits) with
       lead | lead <;>
     exact absurd lead (by decide +kernel)
+
+theorem replay_keys (budget : Nat) (positive : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes)
+    (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    Keys.QuietsOn (Vt.stick v).alt bytes := by
+  have streamed : Replay.Emits Replay.next budget (Replay.start v) (Render.synced v) := by
+    rw [← Replay.start_faithful v]
+    exact Replay.emits_remaining budget positive (Replay.start v)
+  rw [Replay.Emits.unique emits streamed]
+  exact Keys.synced_quiets v
+
+theorem replay_keys_rejects_without_reset :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .keysReset) Replay.next) budget
+                  (Replay.start v) bytes →
+                Keys.QuietsOn (Vt.stick v).alt bytes := by
+  intro h
+  -- a repaint led without `CSI > 4 m`, after which xterm keeps sending keys with their modifiers
+  -- as a program set it to
+  obtain ⟨bytes, emits⟩ :=
+    Replay.emits_releading (Render.leadWithout .keysReset) 4096 (by decide)
+      (Replay.start (Vt.Vt.init 1 1))
+  have quiet := (h 4096 (by decide) _ bytes emits Keys.modified).2
+  rw [Replay.releading_refit] at emits
+  rw [Replay.refit_stream _ _ (Replay.relead_fixed _) _ 8 Replay.init_plan (by decide +kernel)
+      (by decide +kernel) emits] at quiet
+  exact absurd quiet (by decide +kernel)
+
+theorem replay_keys_rejects_without_pop :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .keysPop) Replay.next) budget
+                  (Replay.start v) bytes →
+                Keys.QuietsOn (Vt.stick v).alt bytes := by
+  intro h
+  -- a repaint led without `CSI < 99 u`, after which kitty keeps encoding keys on the main screen
+  -- with the flags a program pushed
+  obtain ⟨bytes, emits⟩ :=
+    Replay.emits_releading (Render.leadWithout .keysPop) 4096 (by decide)
+      (Replay.start (Vt.Vt.init 1 1))
+  have quiet := (h 4096 (by decide) _ bytes emits Keys.pushedMain).2
+  rw [Replay.releading_refit] at emits
+  rw [Replay.refit_stream _ _ (Replay.relead_fixed _) _ 8 Replay.init_plan (by decide +kernel)
+      (by decide +kernel) emits] at quiet
+  exact absurd quiet (by decide +kernel)
+
+theorem replay_keys_rejects_unpopped :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.unpopping Replay.next) budget (Replay.start v) bytes →
+                Keys.QuietsOn (Vt.stick v).alt bytes := by
+  intro h
+  -- a repaint of a session on its alternate screen without the pop after its `?1049h`, after which
+  -- kitty keeps encoding keys there with the flags a program pushed
+  obtain ⟨bytes, emits⟩ :=
+    Replay.emits_refit Render.unpopped 4096 (by decide) (Replay.start Replay.altCell)
+  rw [← Replay.unpopping_refit] at emits
+  have quiet := (h 4096 (by decide) _ bytes emits Keys.pushedAlt).2
+  rw [Replay.unpopping_refit] at emits
+  rw [Replay.refit_stream _ _ Replay.unpopped_fixed _ 13 Replay.altCell_plan (by decide +kernel)
+      (by decide +kernel) emits] at quiet
+  exact absurd quiet (by decide +kernel)
 
 theorem replay_marks_joined (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
     (bytes : Render.Bytes) (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :

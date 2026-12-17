@@ -360,12 +360,13 @@ theorem keepers_then {ts : List Stream.Token} {t : Stream.Token}
 /-! ## The handback -/
 
 /-- The token a write is, as its bytes write it: a title OSC 2 ended by BEL, a control sequence by
-its bytes, an escape sequence with intermediate bytes or none, a control, the end of a hyperlink
-OSC 8 ended by ST, and a reset of colours, an OSC of its code ended by ST. -/
+its bytes, a marked one among them, an escape sequence with intermediate bytes or none, a control,
+the end of a hyperlink OSC 8 ended by ST, and a reset of colours, an OSC of its code ended by ST. -/
 def Write.token : Write → Stream.Token
   | .title text => .osc ([0x32, 0x3B] ++ text.flatMap String.utf8EncodeChar) false
   | .csi priv params inter final =>
     .seq ((if priv then [0x3F] else []) ++ Vt.Ref.params params) inter final
+  | .marked marker params final => .seq (marker :: Vt.Ref.params params) [] final
   | .esc [] final => .esc final
   | .esc (i :: is) final => .escSeq (i :: is) final
   | .control byte => .control byte
@@ -376,6 +377,7 @@ def Write.token : Write → Stream.Token
 theorem Write.token_bytes : ∀ (w : Write), w.token.bytes = w.bytes
   | .title _ => rfl
   | .csi _ _ _ _ => rfl
+  | .marked _ _ _ => by simp [Write.token, Write.bytes, Stream.Token.bytes]
   | .esc [] _ => rfl
   | .esc (_ :: _) _ => rfl
   | .control _ => rfl

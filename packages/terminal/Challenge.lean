@@ -3,6 +3,7 @@ module
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Classes
 public import Terminal.CoreSpec.Controls
+public import Terminal.CoreSpec.Keys
 public import Terminal.CoreSpec.Wrong
 meta import SoftwareChallenge
 
@@ -306,6 +307,48 @@ theorem replay_leads_rejects_link_first :
 
 @[witness replay_leads]
 theorem replay_leads_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
+      Replay.Emits Replay.next budget (Replay.start v) bytes := by
+  sorry
+
+theorem replay_keys (budget : Nat) (positive : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes)
+    (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    Keys.QuietsOn (Vt.stick v).alt bytes := by sorry
+
+@[kills replay_keys]
+theorem replay_keys_rejects_without_reset :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .keysReset) Replay.next) budget
+                  (Replay.start v) bytes →
+                Keys.QuietsOn (Vt.stick v).alt bytes := by
+  sorry
+
+@[kills replay_keys]
+theorem replay_keys_rejects_without_pop :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .keysPop) Replay.next) budget
+                  (Replay.start v) bytes →
+                Keys.QuietsOn (Vt.stick v).alt bytes := by
+  sorry
+
+@[kills replay_keys]
+theorem replay_keys_rejects_unpopped :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.unpopping Replay.next) budget (Replay.start v) bytes →
+                Keys.QuietsOn (Vt.stick v).alt bytes := by
+  sorry
+
+@[witness replay_keys]
+theorem replay_keys_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
       Replay.Emits Replay.next budget (Replay.start v) bytes := by
   sorry
@@ -2446,6 +2489,20 @@ theorem leave_titles_last_rejects_st_first :
 theorem leave_titles_last_applies :
     ∃ (w : Vt.Vt) (width : Nat) (k : Nat), k < (Render.leaveFrom w.atBoundary width).length := by
   sorry
+
+theorem leave_keys (width : Nat) : Keys.QuietsBoth (Render.leaveAnsi width) := by sorry
+
+@[kills leave_keys]
+theorem leave_keys_rejects_without_reset :
+    ¬∀ (width : Nat), Keys.QuietsBoth (Render.leaveWithout .keysReset width) := by sorry
+
+@[kills leave_keys]
+theorem leave_keys_rejects_alt_flags_kept :
+    ¬∀ (width : Nat), Keys.QuietsBoth (Render.altFlagsKept width) := by sorry
+
+@[kills leave_keys]
+theorem leave_keys_rejects_main_flags_kept :
+    ¬∀ (width : Nat), Keys.QuietsBoth (Render.mainFlagsKept width) := by sorry
 
 theorem vt_conforms :
     ∃ screen : Vt.Vt → Vt.Ref.Screen,

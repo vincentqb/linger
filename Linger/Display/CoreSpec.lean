@@ -793,6 +793,9 @@ inductive Piece where
   /-- `ESC ]`, a number's digits, `ESC \`: OSC `code` with no parameters, xterm's reset of the
   colours `code` names to the terminal's own. -/
   | colourReset (code : Nat)
+  /-- A control sequence with a parameter marker other than `?`: `ESC [`, the marker, `<`, `=` or
+  `>`, numeric parameters separated by `;`, and a final byte. -/
+  | marked (marker : UInt8) (params : List Nat) (final : UInt8)
   deriving DecidableEq, Repr
 
 /-- A piece's bytes. -/
@@ -815,6 +818,8 @@ def Piece.bytes : Piece → List UInt8
   | .notify cs => [0x1B, 0x5D, 0x39, 0x3B] ++ cs.flatMap String.utf8EncodeChar ++ [0x1B, 0x5C]
   | .unlink => [0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C]
   | .colourReset code => [0x1B, 0x5D] ++ digits code ++ [0x1B, 0x5C]
+  | .marked marker params final =>
+    [0x1B, 0x5B, marker] ++ ((params.map digits).intersperse [0x3B]).flatten ++ [final]
 
 /-- The pieces linger may write. Text, titles and notifications are printable. A control sequence selects
 graphic rendition (`m`), moves the cursor (`H`) or to a column (`G`), sets the scroll region
@@ -825,9 +830,11 @@ every eight columns (DECST8C, `? 5 W`).
 An escape ends a string (`\`), selects the keypad's numeric mode (`>`) or sets a tab stop at the
 cursor (`H`), a hyperlink ends, the cursor's shape goes back to the terminal's own, and the
 palette (OSC 104), the default foreground (110), the default background (111) and the cursor's
-colour (112) go back to the terminal's own. No piece asks the terminal for a reply, resets it or
-erases its scrollback, and bracketed paste is the one mode a piece sets that changes what the
-terminal sends. -/
+colour (112) go back to the terminal's own. A marked control sequence returns xterm's
+modifyOtherKeys to the resource the person set (`CSI > 4 m`) or pops entries of kitty's keyboard
+flags (`CSI < n u`), so that keys arrive as the person set the terminal to send them. No piece asks
+the terminal for a reply, resets it or erases its scrollback, and bracketed paste is the one mode a
+piece sets that changes what the terminal sends. -/
 @[expose]
 def Piece.Ok : Piece → Prop
   | .text c => Printable c
@@ -843,6 +850,8 @@ def Piece.Ok : Piece → Prop
   | .title cs | .notify cs => ∀ c ∈ cs, Printable c
   | .esc final => final = 0x5C ∨ final = 0x3E ∨ final = 0x48
   | .colourReset code => code ∈ [104, 110, 111, 112]
+  | .marked marker params final =>
+    marker = 0x3E ∧ params = [4] ∧ final = 0x6D ∨ marker = 0x3C ∧ params.length = 1 ∧ final = 0x75
   | .lf | .cr | .tab | .ascii _ | .shiftIn | .shapeDefault | .shapeOwn | .unlink => True
 
 /-- Bytes made only of pieces linger may write. -/

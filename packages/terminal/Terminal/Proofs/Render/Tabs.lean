@@ -546,9 +546,11 @@ the ruler alone, so its ruler is the one the stops build: the clear, then a stop
 columns. -/
 
 /-- The hand-back's writes before its tab stops: ST, the margins off, the visit to the alternate
-screen, the end of a hyperlink and the four colours' resets (`leave_parts`). -/
+screen, with kitty's keyboard flags popped there, the end of a hyperlink and the four colours'
+resets (`leave_parts`). -/
 def leaveHead : Bytes :=
-  escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 true ++ csiPriv 5 0x57 ++ modeSet 1049 false ++
+  escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 true ++ csiPriv 5 0x57 ++ Keys.pop.bytes ++
+    modeSet 1049 false ++
     Write.unlink.bytes ++
     (Write.colourReset 104).bytes ++
     (Write.colourReset 110).bytes ++
@@ -572,6 +574,8 @@ def leaveTail : Bytes :=
     modeSet 1034 false ++
     modeSet 1 false ++
     escSeq 0x3E ++
+    Keys.reset.bytes ++
+    Keys.pop.bytes ++
     modeSet 5 false ++
     modeSet 6 false ++
     modeSet 7 true ++
@@ -634,6 +638,14 @@ theorem fixes_tabs_leaveTail : Fixes (fun v : Vt => v.tabs) leaveTail := by
   refine Fixes.append ?_ (fixes_tabs_modeSet 7 true)
   refine Fixes.append ?_ (fixes_tabs_modeSet 6 false)
   refine Fixes.append ?_ (fixes_tabs_modeSet 5 false)
+  refine
+    Fixes.append ?_
+      (Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3C) (final := 0x75) (by decide) (by decide)
+        [99] (by decide) (by decide))
+  refine
+    Fixes.append ?_
+      (Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3E) (final := 0x6D) (by decide) (by decide)
+        [4] (by decide) (by decide))
   refine Fixes.append ?_ (fixes_tabs_escSeq 0x3E (by decide))
   refine Fixes.append ?_ (fixes_tabs_modeSet 1 false)
   refine Fixes.append ?_ (fixes_tabs_modeSet 1034 false)

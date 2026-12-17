@@ -1166,6 +1166,8 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
   rw [show
       prologueAnsi v =
         escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false ++ Write.unlink.bytes ++
+          Keys.reset.bytes ++
+          Keys.pop.bytes ++
           csiNum 4 0x6C ++
           modeSet 6 false ++
           modeSet 7 true ++
@@ -1216,9 +1218,11 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
       exact ⟨ht0, hb0⟩
     exact ⟨(congrArg Sticky.top hA).symm.trans key.1, (congrArg Sticky.bot hA).symm.trans key.2⟩
   have h1' := sput_congr h1'' hA
-  -- the end of a hyperlink writes no sticky field
+  -- the end of a hyperlink and keyboard quiet write no sticky field
   have h1 := sput_congr (sput_step h1' smap_id_unlink) (id_eq _)
-  have h2s := sput_congr (sput_step h1 smap_id_irm_reset) (id_eq _)
+  have hq1 := sput_congr (sput_step h1 smap_id_reset) (id_eq _)
+  have hq2 := sput_congr (sput_step hq1 smap_id_pop) (id_eq _)
+  have h2s := sput_congr (sput_step hq2 smap_id_irm_reset) (id_eq _)
   have h3 :=
     sput_congr (sput_step h2s (smap_modeSet 6 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
@@ -1288,10 +1292,11 @@ theorem prologue_modes (v w : Vt) :
       (w.feed (prologueAnsi v)).modes.wrap = true ∧
       (w.feed (prologueAnsi v)).modes.origin = false := by
   -- `?1049l` restores whatever origin mode the receiver's stash held; the end of a hyperlink
-  -- after it grounds any receiver, and the rest of the chain sets the three paint modes
-  -- absolutely
-  obtain ⟨g2, u2⟩ :=
+  -- after it grounds any receiver, keyboard quiet keeps it grounded, and the rest of the chain
+  -- sets the three paint modes absolutely
+  obtain ⟨g2', u2'⟩ :=
     unlink_grounds (((w.feed (escSeq 0x5C)).feed (modeSet 69 false)).feed (modeSet 1049 false))
+  obtain ⟨g2, u2⟩ := quiet_grounds g2' u2'
   have hmm :
     MMap (fun m => smMod 7 true (smMod 6 false ({ m with insert := false })))
       (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
@@ -1313,13 +1318,16 @@ theorem prologue_modes (v w : Vt) :
           (modeSet 69 false ++
             (modeSet 1049 false ++
               (Write.unlink.bytes ++
-                (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
-                  escCharset 0x28 0x42 ++
-                  escCharset 0x29 0x42 ++
-                  [0x0F]))))
+                (Keys.reset.bytes ++
+                  (Keys.pop.bytes ++
+                    (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
+                      escCharset 0x28 0x42 ++
+                      escCharset 0x29 0x42 ++
+                      [0x0F]))))))
       from by simp only [prologueAnsi, lead_eq, List.append_assoc],
     feed_append w (escSeq 0x5C), feed_append (w.feed (escSeq 0x5C)) (modeSet 69 false),
-    feed_append _ (modeSet 1049 false), feed_append _ Write.unlink.bytes]
+    feed_append _ (modeSet 1049 false), feed_append _ Write.unlink.bytes,
+    feed_append _ Keys.reset.bytes, feed_append _ Keys.pop.bytes]
   obtain ⟨-, -, hmodes⟩ := hmm _ g2 u2
   rw [hmodes]
   dsimp only
@@ -1384,16 +1392,26 @@ theorem ascii_escSeq (f : UInt8) (hf : f < 0x80) : Ascii (escSeq f) := by
   rw [show escSeq f = escB ++ [f] from rfl]
   exact ascii_escB.append (Ascii.cons hf Ascii.nil)
 
-/-- What linger writes first, ST, the margins off, the main screen and the end of a hyperlink,
-is ASCII. -/
+/-- What linger writes first, ST, the margins off, the main screen, the end of a hyperlink and
+keyboard quiet, is ASCII. -/
 theorem ascii_lead : Ascii (lead.flatMap Write.bytes) := by
   rw [lead_eq]
+  have reset : Ascii Keys.reset.bytes := by
+    rw [show Keys.reset.bytes = [0x1B, 0x5B, 0x3E, 0x34, 0x6D] by decide +kernel]
+    show ∀ b ∈ ([0x1B, 0x5B, 0x3E, 0x34, 0x6D] : List UInt8), b < 0x80
+    decide
+  have pop : Ascii Keys.pop.bytes := by
+    rw [show Keys.pop.bytes = [0x1B, 0x5B, 0x3C, 0x39, 0x39, 0x75] by decide +kernel]
+    show ∀ b ∈ ([0x1B, 0x5B, 0x3C, 0x39, 0x39, 0x75] : List UInt8), b < 0x80
+    decide
   exact
-    (((ascii_escSeq 0x5C (by decide)).append (ascii_modeSet 69 false)).append
-          (ascii_modeSet 1049 false)).append
-      (by
-        show ∀ b ∈ ([0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C] : List UInt8), b < 0x80
-        decide)
+    (((((ascii_escSeq 0x5C (by decide)).append (ascii_modeSet 69 false)).append
+                  (ascii_modeSet 1049 false)).append
+              (by
+                show ∀ b ∈ ([0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C] : List UInt8), b < 0x80
+                decide)).append
+          reset).append
+      pop
 
 theorem ascii_escCharset (i x : UInt8) (hi : i < 0x80) (hx : x < 0x80) :
     Ascii (escCharset i x) := by
@@ -1798,13 +1816,48 @@ theorem ascii_feed_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
         g0Line := false, g1Line := false, last := none })
       hg hu
 
+/-- The pop of the keyboard flags after the switch changes nothing the switch leaves: `?1049h`
+forgets REP's character already. -/
+theorem switch_pop_feed {w : Vt} (hg : w.pstate = .ground) (hun : w.u8need = 0) :
+    (w.feed (csiPriv 1049 0x68)).feed Keys.pop.bytes = w.feed (csiPriv 1049 0x68) := by
+  rw [show csiPriv 1049 0x68 = modeSet 1049 true from rfl,
+    modeSet_feed_eq 1049 true (by decide) (by decide) hg hun]
+  exact Vt.Marked.feed_pop rfl ((un_setMode _ true 1049 true).trans hun)
+
+/-- **The pop after the switch changes nothing**, with the stashed character sets around both:
+the save feeds as the switch alone does. -/
+theorem charsets_switch_pop (ms : Saved) {u : Vt} (hg : u.pstate = .ground) (hun : u.u8need = 0) :
+    u.feed (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes)) =
+      u.feed (charsetsAround ms (csiPriv 1049 0x68)) := by
+  unfold charsetsAround
+  split
+  · obtain ⟨g0, g1, so, sv, l, hpre⟩ :=
+      ((CsFrame.ite (c := ms.g0Line = true)
+                (csFrame_escCharset 0x28 0x30 (Or.inl rfl) (by decide) (by decide))
+                CsFrame.nil).append
+            (CsFrame.ite (c := ms.g1Line = true)
+              (csFrame_escCharset 0x29 0x30 (Or.inr rfl) (by decide) (by decide))
+              CsFrame.nil)).append
+        (CsFrame.ite (c := ms.shiftOut = true) csFrame_so CsFrame.nil) u hg hun
+    generalize hR :
+      { u with
+        g0Line := g0, g1Line := g1, shiftOut := so, saved := sv, last := l } =
+      R at hpre
+    have hRg : R.pstate = .ground := hR ▸ hg
+    have hRu : R.u8need = 0 := hR ▸ hun
+    simp only [feed_append] at hpre
+    simp only [List.append_assoc, feed_append]
+    rw [hpre, switch_pop_feed hRg hRu]
+  · rw [feed_append, switch_pop_feed hg hun]
+
 /-- **The alt switch with the stashed character sets around it.** The designations before
-`?1049h` reach only the stash, and the reset after it leaves both sets ASCII, so the second
-paint's entry state is the one `alt_switch_entry` gives. -/
+`?1049h` reach only the stash, the pop of the keyboard flags after it changes nothing
+(`charsets_switch_pop`), and the reset after them leaves both sets ASCII, so the second paint's
+entry state is the one `alt_switch_entry` gives. -/
 theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
     (hg : u.pstate = .ground) (hun : u.u8need = 0) (h0 : u.g0Line = false) (h1 : u.g1Line = false)
     (htop : u.top = 0) (hbot : u.bot = u.rows - 1) :
-    let z := u.feed (charsetsAround ms (csiPriv 1049 0x68))
+    let z := u.feed (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes))
     z.cols = u.cols ∧
       z.rows = u.rows ∧
       z.top = 0 ∧
@@ -1838,7 +1891,8 @@ theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
               g0Line := g0, g1Line := g1, shiftOut := so, saved := sv, last := l }
             (csiPriv 1049 0x68) with
           g0Line := false, g1Line := false, shiftOut := false, last := none } := by
-      show u.feed (charsetsAround ms (csiPriv 1049 0x68)) = _
+      show u.feed (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes)) = _
+      rw [charsets_switch_pop ms hg hun]
       unfold charsetsAround
       rw [ite_eq_left hc,
         show
@@ -1849,7 +1903,8 @@ theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
     rw [hz]
     exact ⟨qc, qr, qt, qb, qg, qn, qa, qm, rfl, rfl, qgrid, qsb⟩
   · have hz : z = u.feed (csiPriv 1049 0x68) := by
-      show u.feed (charsetsAround ms (csiPriv 1049 0x68)) = _
+      show u.feed (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes)) = _
+      rw [charsets_switch_pop ms hg hun]
       unfold charsetsAround
       rw [ite_eq_right hc]
     obtain ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0, q1, qgrid, -, -, -, qsb⟩ :=
@@ -2009,7 +2064,8 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
         show s.bot = s.rows - 1
         rw [sbt, sr])
   generalize hz :
-    (s.feed (parkAnsi v.cols mainGrid ms)).feed (charsetsAround ms (csiPriv 1049 0x68)) =
+    (s.feed (parkAnsi v.cols mainGrid ms)).feed
+      (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes)) =
     z at hZcols hZrows hZtop hZbot hZg hZun hZua hZmodes hZg0 hZg1 hZgrid hZsb
   -- DECOM off again
   obtain ⟨oc, ol, hoff⟩ :=
@@ -2074,7 +2130,7 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     rw [show
         screensAnsi v =
           scrollbackAnsi v ++ gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++
-            charsetsAround ms (csiPriv 1049 0x68) ++
+            charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
             originOffAnsi ms ++
             gridAnsi v.grid
         from by

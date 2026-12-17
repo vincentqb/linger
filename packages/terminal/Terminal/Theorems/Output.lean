@@ -6,6 +6,7 @@ public import Terminal.CoreCode.Title
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Wrong
 public import Terminal.CoreSpec.Controls
+public import Terminal.CoreSpec.Keys
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
@@ -37,6 +38,7 @@ import all Terminal.Proofs.Held
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
+import all Terminal.Proofs.Keys
 
 /-! # Part 4 of `Challenge.lean`: bounded work, texts and writes
 
@@ -605,5 +607,30 @@ theorem leave_titles_last_rejects_st_first :
   exact
     absurd (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x41]) 0 2 (by decide +kernel))
       (by decide +kernel)
+
+theorem leave_keys (width : Nat) : Keys.QuietsBoth (Render.leaveAnsi width) := by
+  rw [Render.leave_stated width]
+  exact Keys.handback_quiets width
+
+theorem leave_keys_rejects_without_reset :
+    ¬∀ (width : Nat), Keys.QuietsBoth (Render.leaveWithout .keysReset width) := by
+  intro h
+  -- the handback without `CSI > 4 m`, after which xterm keeps sending keys with their modifiers
+  -- as a program set it to
+  exact absurd (h 0 Keys.modified).1 (by decide +kernel)
+
+theorem leave_keys_rejects_alt_flags_kept :
+    ¬∀ (width : Nat), Keys.QuietsBoth (Render.altFlagsKept width) := by
+  intro h
+  -- the handback without the pop of its visit to the alternate screen, after which kitty keeps
+  -- encoding keys there with the flags a program pushed
+  exact absurd (h 0 Keys.pushedAlt).2 (by decide +kernel)
+
+theorem leave_keys_rejects_main_flags_kept :
+    ¬∀ (width : Nat), Keys.QuietsBoth (Render.mainFlagsKept width) := by
+  intro h
+  -- the handback without its pop on the main screen, after which kitty keeps encoding keys for
+  -- the shell with the flags a program pushed
+  exact absurd (h 0 Keys.pushedMain).1 (by decide +kernel)
 
 end Terminal

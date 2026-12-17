@@ -1899,4 +1899,38 @@ theorem org_step_of_csi_pending {v : Vt} {s : CsiState} (b : UInt8) (hg : v.psta
     (h49 : fold b = 0x6C → min s.cur 65535 ≠ 1049) : (v.step b).modes.origin = v.modes.origin := by
   rw [step_of_csi b hg, org_stepCsi_pending _ _ _ hu hr hparams hhave hne h48 h49, org_abortUtf8]
 
+/-- A collector after whose marker the emulator takes no final byte leaves origin mode alone as it
+closes, whatever its final byte, `u` among them: its dispatch does nothing. -/
+theorem org_csiFinish_untaken (v : Vt) (s : CsiState) (final : UInt8)
+    (ht : ∀ t : CsiState, t.priv = s.priv → t.takes final = false) :
+    (v.csiFinish s final).modes.origin = v.modes.origin := by
+  have hd :
+    ∀ t : CsiState, t.priv = s.priv → (v.csiDispatch t final).modes.origin = v.modes.origin :=
+    fun t h => by rw [csiDispatch_untaken v (ht t h)]
+  unfold Vt.csiFinish
+  dsimp only
+  split
+  · split
+    · exact hd _ rfl
+    · exact hd _ rfl
+  · split
+    · exact hd _ rfl
+    · exact hd _ (priv_csiPush s false)
+
+/-- Inside a CSI after whose marker the emulator takes no final byte, `origin` survives every
+byte but the `p` of DECSTR. -/
+theorem org_stepCsi_untaken (v : Vt) (s : CsiState) (b : UInt8) (hr : fold b ≠ 0x70)
+    (ht : ∀ t : CsiState, t.priv = s.priv → t.takes (fold b) = false) :
+    (v.stepCsi s b).modes.origin = v.modes.origin := by
+  unfold Vt.stepCsi
+  simp only [apply_ite (fun w : Vt => w.modes.origin), org_csiFinish_untaken _ _ _ ht,
+    org_csiInterEnd _ _ _ hr, org_ctl, org_cancel, org_high, ite_self]
+
+/-- The companion of `org_step_of_csi` for a marker after which the emulator takes no final byte,
+`u` among them. -/
+theorem org_step_of_csi_untaken {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
+    (hr : fold b ≠ 0x70) (ht : ∀ t : CsiState, t.priv = s.priv → t.takes (fold b) = false) :
+    (v.step b).modes.origin = v.modes.origin := by
+  rw [step_of_csi b hg, org_stepCsi_untaken _ _ _ hr ht, org_abortUtf8]
+
 end Terminal.Vt

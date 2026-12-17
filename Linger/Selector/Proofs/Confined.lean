@@ -179,22 +179,36 @@ theorem confined_holds : Confined Terminal.ops Linger.Selector.impl := by
 /-! ## The takeover readies a terminal -/
 
 /-- What the chooser writes as it takes a terminal, from a state between control sequences and
-characters, ends between them, with the cursor hidden and bracketed paste on and every other mode
-as it was. -/
+characters, ends between them, with mouse and focus reports and the keypad's application mode off,
+the cursor hidden and bracketed paste on, and its insert mode and autowrap as they were. -/
 private theorem mmap_enterAnsi :
-    MMap (fun m => { { m with cursorVisible := false } with bracketedPaste := true })
-      enterAnsi := by
+    ∃ f : Modes → Modes, MMap f enterAnsi ∧ ∀ m, (f m).insert = m.insert ∧ (f m).wrap = m.wrap := by
   have alt : MMap id (modeSet 1049 true) :=
     (mmap_modeSet 1049 true (by decide) (by decide) (by decide)).congr fun m => by
       show (Vt.enterAlt { Vt.init 1 1 with modes := m } true).modes = m
       rw [modes_enterAlt]
+  have keypad : MMap (fun m => { m with appKeypad := false }) (escSeq 0x3E) := mmap_keypad false
+  have reset : MMap id Terminal.Keys.reset.bytes :=
+    mmap_id_marked (by decide) (by decide) [4] (by decide) (by decide)
+  have pop : MMap id Terminal.Keys.pop.bytes :=
+    mmap_id_marked (by decide) (by decide) [99] (by decide) (by decide)
   exact
-    (((((((alt.comp mmap_id_margins).comp mmap_id_unlink).comp mmap_id_stbm).comp
-                      (mmap_id_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
-                  (mmap_id_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
-              mmap_id_si).comp
-          (mmap_cursorVis false)).comp
-      (mmap_bracketed true)
+    ⟨_,
+      (((((((((((((((mmap_mouseAnsi 0).comp (mmap_encodingAnsi .none)).comp (mmap_focus false)).comp
+                                                        keypad).comp
+                                                    reset).comp
+                                                pop).comp
+                                            alt).comp
+                                        pop).comp
+                                    mmap_id_margins).comp
+                                mmap_id_unlink).comp
+                            mmap_id_stbm).comp
+                        (mmap_id_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
+                    (mmap_id_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
+                mmap_id_si).comp
+            (mmap_cursorVis false)).comp
+        (mmap_bracketed true),
+      fun _ => ⟨rfl, rfl⟩⟩
 
 /-- DECSTBM from the first row to the last, on a screen of two rows or more, makes the whole
 screen the scroll region. -/
@@ -208,14 +222,43 @@ private theorem stStbm_whole (s : Sticky) (h : 2 ≤ s.rows) :
 /-- What the chooser writes as it takes a terminal, from a state between control sequences and
 characters, switches it to the alternate screen, leaves its sticky fields as they were as it turns
 the left and right margins off and ends a hyperlink, makes the whole screen the scroll region, and
-designates ASCII in G0 and G1 and shifts G0 in. -/
+designates ASCII in G0 and G1 and shifts G0 in: its input quiet and kitty's keyboard flags popped
+on the alternate screen write no sticky field. -/
 private theorem smap_enterAnsi :
     SMap
       (fun s =>
         { stStbm 0 ((stAlt true s).rows - 1) (stAlt true s) with
           g0 := false, g1 := false, so := false })
       enterAnsi :=
-  (((((((((smap_modeSet 1049 true (by decide) (by decide)).comp
+  have safe :
+    ∀ n on,
+      (n = 9 ∨
+          n = 1000 ∨ n = 1001 ∨ n = 1002 ∨ n = 1003 ∨ n = 1005 ∨ n = 1006 ∨ n = 1015 ∨ n = 1016) →
+        SMap id (modeSet n on) :=
+    fun n on h =>
+    smap_id_modeSet_safe n on (by omega) (by omega) (by omega) (by omega) (by omega) (by omega)
+  have quiet :
+    SMap id
+      (Terminal.Render.mouseAnsi 0 ++ Terminal.Render.encodingAnsi .none ++ modeSet 1004 false ++
+        escSeq 0x3E ++
+        Terminal.Keys.reset.bytes ++
+        Terminal.Keys.pop.bytes) :=
+    SMap.append
+      (SMap.append
+        (SMap.append
+          (SMap.append
+            (SMap.append
+              (SMap.streamPred.mouseAnsi 0 (fun n on h => safe n on (by omega)) fun h =>
+                absurd h (by decide))
+              (SMap.streamPred.encodingAnsi .none fun n on h => safe n on (by omega)))
+            (smap_id_modeSet_safe 1004 false (by decide) (by decide) (by decide) (by decide)
+              (by decide) (by decide)))
+          (smap_id_escSeq 0x3E (by decide)))
+        (smap_id_marked (by decide) (by decide) [4] (by decide) (by decide)))
+      (smap_id_marked (by decide) (by decide) [99] (by decide) (by decide))
+  ((((((((((quiet.comp (smap_modeSet 1049 true (by decide) (by decide))).comp
+                                        (smap_id_marked (by decide) (by decide) [99] (by decide)
+                                          (by decide))).comp
                                     (smap_id_modeSet_safe 69 false (by decide) (by decide)
                                       (by decide) (by decide) (by decide) (by decide))).comp
                                 smap_id_unlink).comp
@@ -322,7 +365,8 @@ theorem readies_holds : Readies Terminal.ops Linger.Selector.impl := by
   have hfeed : v.feed enterAnsi = (v.step 0x1B).quiesce.feed enterAnsi := by
     rw [show enterAnsi = 0x1B :: 0x5B :: enterAnsi.drop 2 by decide +kernel]
     exact feed_esc_csi hv _
-  obtain ⟨hg', hu', hm⟩ := mmap_enterAnsi (v.step 0x1B).quiesce rfl rfl
+  obtain ⟨f, hmap, hf⟩ := mmap_enterAnsi
+  obtain ⟨hg', hu', hm⟩ := hmap (v.step 0x1B).quiesce rfl rfl
   have hs :
     stick ((v.step 0x1B).quiesce.feed enterAnsi) =
       {
@@ -362,10 +406,10 @@ theorem readies_holds : Readies Terminal.ops Linger.Selector.impl := by
     ⟨⟨Terminal.Vt.Live.feed hw enterAnsi, ?_, ?_⟩, (atBoundary_iff _).mpr ⟨hg', hu'⟩, hreg.1,
       hreg.2, ?_, ?_⟩
   · show ((v.step 0x1B).quiesce.feed enterAnsi).modes.insert = false
-    rw [hm, hmodes]
+    rw [hm, (hf _).1, hmodes]
     exact hins
   · show ((v.step 0x1B).quiesce.feed enterAnsi).modes.wrap = true
-    rw [hm, hmodes]
+    rw [hm, (hf _).2, hmodes]
     exact hwrap
   · show (stick ((v.step 0x1B).quiesce.feed enterAnsi)).g0 = false
     rw [hs]

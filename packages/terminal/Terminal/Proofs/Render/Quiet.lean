@@ -365,6 +365,29 @@ theorem csi_plain_feed : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .c
       csi_plain_feed xs hs1 hp1 (fun b hb => h b (by simp [hb]))
     exact ⟨s2, hs2, hp2, ho2.trans horg⟩
 
+/-- A parameter run keeps the collector's private marker, as `csi_plain_feed` does but for any
+marker other than `?`, and origin mode. -/
+theorem csi_plain_feed_priv : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .csi s →
+    (s.priv == 0x3F) = false → ParamBytes bs →
+    ∃ s', (v.feed bs).pstate = .csi s' ∧ s'.priv = s.priv
+      ∧ (v.feed bs).modes.origin = v.modes.origin
+  | [], _, s, hg, _, _ => ⟨s, hg, rfl, rfl⟩
+  | x :: xs, v, s, hg, hp, h => by
+    obtain ⟨s1, hs1, hpv1⟩ := csi_plain_step x hg (h x (by simp)).1 (h x (by simp)).2
+    have hp1 : (s1.priv == 0x3F) = false := by rw [hpv1]; exact hp
+    have hfx : fold x = x := (plain_of_bounds (h x (by simp)).1 (h x (by simp)).2).1
+    have horg := org_step_of_csi x hg
+      (by
+        have := (h x (by simp)).2
+        rw [hfx]; intro e; rw [e] at this; exact absurd this (by decide))
+      (by
+        have := (h x (by simp)).2
+        rw [hfx]; intro e; rw [e] at this; exact absurd this (by decide)) hp
+    rw [feed_cons]
+    obtain ⟨s2, hs2, hpv2, ho2⟩ :=
+      csi_plain_feed_priv xs hs1 hp1 (fun b hb => h b (by simp [hb]))
+    exact ⟨s2, hs2, hpv2.trans hpv1, ho2.trans horg⟩
+
 /-- **The `Quiet` CSI lemma.** A marker-free `CSI <params> <final>` cannot
 be DECOM whatever its final byte, because DECOM is a *private* mode and
 `ParamBytes` excludes the marker. Cursor addressing, SGR pens, the scroll
@@ -426,6 +449,36 @@ theorem csi_marker_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
   rw [Terminal.Vt.step_of_csi 0x3F hg]
   rfl
 
+/-- Any private marker, `<` to `?`, records itself or voids the sequence as `?` does
+(`csi_marker_step`), and does nothing else. -/
+theorem csi_mark_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
+    (h1 : 0x3C ≤ b) (h2 : b ≤ 0x3F) (hp : (s.priv == 0x3F) = false) :
+    (v.step b).pstate = .csi (s.mark b) ∧ (v.step b).modes.origin = v.modes.origin := by
+  obtain ⟨hf, hc, hh⟩ :=
+    plain_of_range (b := b)
+      (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2 ⊢; omega)
+      (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2 ⊢; omega)
+  have hu : fold b ≠ 0x75 := by
+    rw [hf]; intro e; rw [e] at h2; exact absurd h2 (by decide)
+  have hr : fold b ≠ 0x70 := by
+    rw [hf]; intro e; rw [e] at h2; exact absurd h2 (by decide)
+  refine ⟨?_, org_step_of_csi b hg hu hr hp⟩
+  rw [Terminal.Vt.step_of_csi b hg]
+  unfold Vt.stepCsi
+  dsimp only
+  rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
+  have n1 : ¬(b ≥ 0x30 && b ≤ 0x39) = true := by
+    simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, UInt8.reduceToNat]
+      at h1 ⊢
+    omega
+  have n2 : ¬(b == 0x3B) = true := by
+    simp only [beq_iff_eq]; rintro rfl; exact absurd h1 (by decide)
+  have n3 : ¬(b == 0x3A) = true := by
+    simp only [beq_iff_eq]; rintro rfl; exact absurd h1 (by decide)
+  have y4 : (b ≥ 0x3C && b ≤ 0x3F) = true := by
+    simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨h1, h2⟩
+  rw [ite_eq_right n1, ite_eq_right n2, ite_eq_right n3, ite_eq_left y4]
+
 /-- **A private mode replay is `Quiet` iff it is not DECOM** nor a reset of 1048 or 1049, which
 restore a saved cursor and its origin mode. The number is accumulated before the guard exists,
 so the digit run's innocence comes from the frame layer (`frame_csi_digits_feed`: a digit byte
@@ -462,6 +515,56 @@ theorem quiet_csiPriv (n : Nat) (final : UInt8) (hn : n ≠ 6)
   rw [show ((((v.step 0x1B).step 0x5B).step 0x3F).feed (digits n)).modes.origin
       = (((v.step 0x1B).step 0x5B).step 0x3F).modes.origin from congrArg (·.origin) hmodes]
   exact hom
+
+/-- **A marked sequence is `Quiet`** when its marker is `<`, `=` or `>`: the emulator takes no
+final byte after one (`CsiState.takes`), so that its dispatch does nothing, a `u` that would
+restore a saved cursor and its origin mode among them. -/
+theorem quiet_csi_marker_seq (marker : UInt8) (params : Bytes) (final : UInt8)
+    (hm1 : 0x3C ≤ marker) (hm2 : marker ≤ 0x3E) (hp : ParamBytes params) (h1 : 0x40 ≤ final)
+    (h2 : final ≤ 0x7E) (hr : final ≠ 0x70) : Quiet (csiB ++ (marker :: params) ++ [final]) := by
+  intro v hg ho
+  have hm3 : marker ≤ 0x3F := UInt8.le_trans hm2 (by decide)
+  refine ⟨ends_csi_marker_seq marker params final hm1 hm3 hp h1 h2 v hg, ?_⟩
+  rw [show (csiB ++ (marker :: params) ++ [final] : Bytes) =
+      0x1B :: 0x5B :: marker :: (params ++ [final]) from by simp [csiB]]
+  rw [feed_cons, feed_cons, feed_cons]
+  have he := esc_step hg
+  have hb := csi_open_step he
+  have hob : ((v.step 0x1B).step 0x5B).modes.origin = false :=
+    org_step_of_esc 0x5B he (by decide) (by rw [org_step_of_ground 0x1B hg]; exact ho)
+  obtain ⟨hm, hmo⟩ := csi_mark_step marker hb hm1 hm3 (by decide)
+  rw [CsiState.mark_fresh] at hm
+  have hq : ((({ priv := marker } : CsiState)).priv == 0x3F) = false := by
+    show (marker == 0x3F) = false
+    rw [beq_eq_false_iff_ne]; rintro rfl; exact absurd hm2 (by decide)
+  rw [show ∀ (w : Vt), w.feed (params ++ [final]) = (w.feed params).feed [final] from
+    fun w => by simp [Vt.feed, List.foldl_append]]
+  obtain ⟨s', hs', hpv', hor'⟩ := csi_plain_feed_priv params hm hq hp
+  rw [show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl]
+  have hff : fold final = final := fold_of_le_7e h2
+  have ht : ∀ t : CsiState, t.priv = s'.priv → t.takes (fold final) = false := by
+    intro t htp
+    unfold CsiState.takes
+    rw [htp, hpv']
+    have h0 : (marker == 0) = false := by
+      rw [beq_eq_false_iff_ne]; rintro rfl; exact absurd hm1 (by decide)
+    have h3 : (marker == 0x3F) = false := hq
+    show ((marker == 0) || (marker == 0x3F) && _) = false
+    rw [h0, h3]; rfl
+  rw [org_step_of_csi_untaken final hs' (by rw [hff]; exact hr) ht, hor', hmo]
+  exact hob
+
+/-- The pop of kitty's keyboard flags, `CSI < 99 u`, is `Quiet`. -/
+theorem quiet_keysPop : Quiet Keys.pop.bytes := by
+  rw [show Keys.pop.bytes = csiB ++ (0x3C :: digits 99) ++ [0x75] by decide +kernel]
+  exact quiet_csi_marker_seq _ _ _ (by decide) (by decide) (paramBytes_digits 99) (by decide)
+    (by decide) (by decide)
+
+/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`, is `Quiet`. -/
+theorem quiet_keysReset : Quiet Keys.reset.bytes := by
+  rw [show Keys.reset.bytes = csiB ++ (0x3E :: digits 4) ++ [0x6D] by decide +kernel]
+  exact quiet_csi_marker_seq _ _ _ (by decide) (by decide) (paramBytes_digits 4) (by decide)
+    (by decide) (by decide)
 
 /-! #### `ESC`-single, charset, and the OSC title -/
 
@@ -641,11 +744,12 @@ theorem quiet_screensAnsi (v : Vt) : Quiet (screensAnsi v) := by
   · exact quiet_gridAnsi _
   · rename_i _ mg ms _
     rw [show
-        gridAnsi mg ++ parkAnsi v.cols mg ms ++ charsetsAround ms (csiPriv 1049 0x68) ++
+        gridAnsi mg ++ parkAnsi v.cols mg ms ++
+                charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
               originOffAnsi ms ++
             gridAnsi v.grid =
           gridAnsi mg ++
-              (parkAnsi v.cols mg ms ++ charsetsAround ms (csiPriv 1049 0x68) ++
+              (parkAnsi v.cols mg ms ++ charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
                 originOffAnsi ms) ++
             gridAnsi v.grid
         from by simp only [List.append_assoc]]
@@ -653,9 +757,10 @@ theorem quiet_screensAnsi (v : Vt) : Quiet (screensAnsi v) := by
       ((quiet_gridAnsi _).append
           (quiet_park _ _ ms
             (quiet_charsetsAround ms
-              (quiet_csiPriv 1049 0x68 (by decide) (fun h => absurd h (by decide)) (by decide)
-                (by decide) (by decide) (by decide)))
-            (ends_charsetsAround ms (ends_csiPriv 1049 0x68 (by decide) (by decide))))).append
+              ((quiet_csiPriv 1049 0x68 (by decide) (fun h => absurd h (by decide)) (by decide)
+                (by decide) (by decide) (by decide)).append quiet_keysPop))
+            (ends_charsetsAround ms
+              ((ends_csiPriv 1049 0x68 (by decide) (by decide)).append ends_keysPop)))).append
         (quiet_gridAnsi _)
 
 theorem quiet_regionAnsi (v : Vt) : Quiet (regionAnsi v) :=

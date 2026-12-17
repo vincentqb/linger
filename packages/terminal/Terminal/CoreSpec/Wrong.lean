@@ -374,6 +374,10 @@ inductive Reset where
   | stops
   /-- The alternate screen (`?1049h`), which the handback visits to reset its tab stops. -/
   | alternateScreen
+  /-- xterm's modifyOtherKeys back to the resource the person set (`CSI > 4 m`). -/
+  | keysReset
+  /-- Every entry of kitty's keyboard flags on the screen shown popped (`CSI < 99 u`). -/
+  | keysPop
 
 /-- The write that makes the reset `r`. -/
 @[expose]
@@ -394,6 +398,8 @@ def Reset.write : Reset → Write
   | .ownShape => .csi false [7] [0x20] 0x71
   | .stops => .csi true [5] [] 0x57
   | .alternateScreen => .csi true [1049] [] 0x68
+  | .keysReset => Keys.reset
+  | .keysPop => Keys.pop
 
 /-- The writes `ws` without the write of the reset `r` (`Reset.write`). -/
 @[expose]
@@ -404,6 +410,11 @@ def Reset.without (r : Reset) (ws : List Write) : List Write :=
 @[expose]
 def Reset.withoutFirst (r : Reset) (ws : List Write) : List Write :=
   ws.eraseP fun w => w.bytes == r.write.bytes
+
+/-- The writes `ws` without the last write of the reset `r`, the earlier ones kept. -/
+@[expose]
+def Reset.withoutLast (r : Reset) (ws : List Write) : List Write :=
+  (ws.reverse.eraseP fun w => w.bytes == r.write.bytes).reverse
 
 /-- The writes `ws` with the write of the reset `a` taken from where it stands and written right
 before each write of the reset `b`. -/
@@ -416,8 +427,9 @@ def Reset.before (a b : Reset) (ws : List Write) : List Write :=
 that what that write resets outlasts the handback. The headline that the handback leaves the
 terminal at its defaults rejects each pick at a terminal of two rows on which a program set what
 the pick leaves: bracketed paste on, the alternate screen, a bold pen, a title and a steady bar for
-a cursor; and the headline that the handback writes the writes it states rejects the margins'
-reset, each colour's and the visit to the alternate screen. -/
+a cursor; the headline that the handback writes the writes it states rejects the margins' reset,
+each colour's and the visit to the alternate screen; and the headline that the handback leaves the
+keys legacy on both screens rejects modifyOtherKeys's reset. -/
 @[expose]
 def leaveWithout (r : Reset) (width : Nat) : Bytes :=
   (r.without (handback width)).flatMap Write.bytes
@@ -438,6 +450,21 @@ headline that the handback writes the writes it states rejects it. -/
 @[expose]
 def stopsLate (width : Nat) : Bytes :=
   (Reset.stops.withoutFirst (handback width)).flatMap Write.bytes
+
+/-- A wrong handback: the handback's writes for each width without its first `CSI < 99 u`, the one
+on the alternate screen it visits, so that kitty, which keeps each screen's keyboard flags apart and
+pops only the shown screen's, keeps the flags a program pushed on its alternate screen. The
+headline that the handback leaves the keys legacy on both screens rejects it. -/
+@[expose]
+def altFlagsKept (width : Nat) : Bytes :=
+  (Reset.keysPop.withoutFirst (handback width)).flatMap Write.bytes
+
+/-- A wrong handback: the handback's writes for each width without its last `CSI < 99 u`, the one
+on the main screen, so that kitty keeps the flags a program pushed there. The headline that the
+handback leaves the keys legacy on both screens rejects it. -/
+@[expose]
+def mainFlagsKept (width : Nat) : Bytes :=
+  (Reset.keysPop.withoutLast (handback width)).flatMap Write.bytes
 
 /-- A wrong handback: the one for a terminal whose width linger has not read, DECST8C alone for its
 tab stops, whatever the terminal's width, so that a terminal that ignores DECST8C, as tmux 3.8 and
@@ -463,6 +490,27 @@ def relead (wrong : List Write) (chunk : Bytes) : Bytes :=
   if (lead.flatMap Write.bytes).isPrefixOf chunk then
     wrong.flatMap Write.bytes ++ chunk.drop (lead.flatMap Write.bytes).length
   else chunk
+
+/-- The switch to the alternate screen that a repaint of a session there writes, then the pop of
+kitty's keyboard flags on that screen. -/
+@[expose]
+def switchPop : Bytes := (Write.csi true [1049] [] 0x68).bytes ++ Keys.pop.bytes
+
+/-- The bytes `bytes`, `skip` of them dropped first, with each switch to the alternate screen that
+the pop of its keyboard flags follows (`switchPop`) written without the pop. -/
+@[expose]
+def unpoppedFrom : Nat → Bytes → Bytes
+  | _, [] => []
+  | skip + 1, _ :: rest => unpoppedFrom skip rest
+  | 0, b :: rest =>
+    if switchPop.isPrefixOf (b :: rest) then
+      (Write.csi true [1049] [] 0x68).bytes ++ unpoppedFrom (switchPop.length - 1) rest
+    else b :: unpoppedFrom 0 rest
+
+/-- The bytes `bytes` with each switch to the alternate screen written without the pop of kitty's
+keyboard flags that follows it (`switchPop`). -/
+@[expose]
+def unpopped (bytes : Bytes) : Bytes := unpoppedFrom 0 bytes
 
 /-- A wrong handback: the handback, which begins with ST, wherever what the client was shown left
 its terminal, so that a string the session's program had begun ends there and applies: the title
@@ -592,12 +640,25 @@ def chaPaired {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budg
 written with the writes `wrong` in its place (`Render.relead`), when the chunk so written fits the
 budget. The headline that a repaint leads with `Render.lead` is shown to reject a lead without each
 of its writes (`Render.leadWithout`) and one with the end of a hyperlink before `?1049l`
-(`Render.leadMoved`). -/
+(`Render.leadMoved`), and the headline that a repaint leaves the keys legacy on the screen the
+session shows a lead without modifyOtherKeys's reset or without the pop of kitty's keyboard
+flags. -/
 @[expose]
 def releading {P : Type} (wrong : List Render.Write) (next : Nat → P → Option (Render.Bytes × P))
     (budget : Nat) (p : P) : Option (Render.Bytes × P) :=
   (next budget p).map fun r =>
     (if (Render.relead wrong r.1).length ≤ budget then Render.relead wrong r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with each switch to the alternate screen in a chunk written without the
+pop of kitty's keyboard flags that follows it (`Render.unpopped`), when the chunk so written fits
+the budget, so that a repaint of a session on its alternate screen keeps the flags a program
+pushed there. The headline that a repaint leaves the keys legacy on the screen the session shows
+rejects it. -/
+@[expose]
+def unpopping {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.unpopped r.1).length ≤ budget then Render.unpopped r.1 else r.1, r.2)
 
 end Terminal.Replay
 

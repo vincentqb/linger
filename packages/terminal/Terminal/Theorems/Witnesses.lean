@@ -67,6 +67,10 @@ theorem replay_leads_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
       Replay.Emits Replay.next budget (Replay.start v) bytes := replay_synchronized_applies
 
+theorem replay_keys_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
+      Replay.Emits Replay.next budget (Replay.start v) bytes := replay_synchronized_applies
+
 theorem replay_marks_joined_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
       Replay.Emits Replay.next budget (Replay.start v) bytes := replay_synchronized_applies

@@ -804,7 +804,7 @@ number is here rather than `sbReplayBytes` because the emitted stage is **not**
 bounded by the budget — only by the budget plus `2 * rows + 19`. -/
 example :
     (costSum heavyRing == 260844 && (scrollbackAnsi heavyRing).length == 260219 &&
-        (restore heavyRing).length == 261491 &&
+        (restore heavyRing).length == 261502 &&
         stageInBudget heavyRing) =
       true := by
   native_decide

@@ -94,6 +94,11 @@ theorem spared_modeSet (n : Nat) (on : Bool) : Spared (modeSet n on) :=
         (by rcases hf with rfl | rfl <;> decide) (by rcases hf with rfl | rfl <;> decide))
     on
 
+/-- The pop of kitty's keyboard flags, `CSI < 99 u`, keeps what XTSAVE saved. -/
+theorem spared_pop : Spared Keys.pop.bytes :=
+  Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3C) (final := 0x75) (by decide) (by decide) [99]
+    (by decide) (by decide)
+
 /-- The insert mode's set or reset keeps what XTSAVE saved. -/
 theorem spared_irm (on : Bool) : Spared (csiNum 4 (if on then 0x68 else 0x6C)) :=
   Spared.streamPred.irm
@@ -253,7 +258,9 @@ theorem spared_screensAnsi (v : Vt) : Spared (screensAnsi v) := by
     · exact
         Spared.streamPred.append
           (Spared.streamPred.append4 (spared_gridAnsi _) (spared_parkAnsi _ _ _)
-            (spared_charsetsAround _ (spared_csiPriv 1049 (by decide) (by decide) (by decide)))
+            (spared_charsetsAround _
+              (Spared.streamPred.append (spared_csiPriv 1049 (by decide) (by decide) (by decide))
+                spared_pop))
             (spared_originOffAnsi _))
           (spared_gridAnsi _)
 

@@ -8,11 +8,13 @@ public section
 
 The values a terminal shows (colours, pens, cells, rows, modes and the screen settings a
 repaint keeps), the bytes it is fed and the brackets of a synchronized update, the sequences
-linger itself writes to the terminal it runs on, its titles and its handback, the rows a history
+linger itself writes to the terminal it runs on, its titles, its handback and the input quiet
+that returns the keys to the person's own (`Terminal.Keys.quiet`), the rows a history
 keeps and the output that may ask to erase it, output that acts on nothing yet, the marks a shell
 sends around its prompt and its commands, and predicates over the emulator's operations, which
 they take as parameters;
-the wrong parts the kills put in place of the toolkit's are in `Terminal.CoreSpec.Wrong`.
+the wrong parts the kills put in place of the toolkit's are in `Terminal.CoreSpec.Wrong`, and the
+keys a terminal sends, as the sequences a program writes set them, in `Terminal.CoreSpec.Keys`.
 Bodies are exposed: each definition here is its own specification.
 
 `Live` is the least set of states containing a fresh emulator and closed under what a live
@@ -1426,6 +1428,9 @@ inductive Write where
   terminal's own, the palette's (104), the default foreground's (110), the default background's
   (111) and the cursor's (112). -/
   | colourReset (code : Nat)
+  /-- A control sequence with a parameter marker other than `?`: CSI, the marker, `<`, `=` or `>`,
+  the parameters and the final byte. -/
+  | marked (marker : UInt8) (params : List Nat) (final : UInt8)
 
 /-- The bytes of a write: a title's text in UTF-8, the parameters in decimal, separated by `;`. -/
 @[expose]
@@ -1437,15 +1442,46 @@ def Write.bytes : Write → Bytes
   | .control byte => [byte]
   | .unlink => [0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C]
   | .colourReset code => [0x1B, 0x5D] ++ Vt.Ref.dec code ++ [0x1B, 0x5C]
+  | .marked marker params final => [0x1B, 0x5B, marker] ++ Vt.Ref.params params ++ [final]
+
+end Terminal.Render
+
+namespace Terminal.Keys
+
+/-- `CSI > 4 m`: xterm's modifyOtherKeys back to the resource the person set, which kitty reads as
+nothing (`Terminal.Keys.csi`). Where a terminal drops the marker and reads it as SGR 4, an SGR 0
+after it undoes it. -/
+@[expose]
+def reset : Render.Write := .marked 0x3E [4] 0x6D
+
+/-- `CSI < 99 u`: every entry of kitty's keyboard flags on the screen shown popped, as 99 is more
+than kitty keeps (`Terminal.Keys.depth`), which xterm reads as nothing: xterm 414 ignores the whole
+of a control sequence that begins with `<` (VTPrsTbl.c 477 and 555, `CASE_CSI_IGNORE`). -/
+@[expose]
+def pop : Render.Write := .marked 0x3C [99] 0x75
+
+/-- **Keyboard quiet**, what linger writes on a screen so that keys arrive there as legacy bytes
+(`Terminal.Keys.Legacy`) whatever a previous occupant of the terminal left: modifyOtherKeys back to
+the person's own (`reset`), then every entry of the screen's keyboard flags popped (`pop`). -/
+@[expose]
+def quiet : List Render.Write := [reset, pop]
+
+end Terminal.Keys
+
+namespace Terminal.Render
 
 /-- What a repaint writes first, after its opening bracket: ST (`ESC \`), which ends a string a
 program left open; the left and right margins off (`?69l`), which the program the client runs, or
 a previous occupant of its terminal, may have left and which would confine the paint as a scroll
-region would; the main screen (`?1049l`); and the end of a hyperlink (`OSC 8 ; ; ST`), which would
+region would; the main screen (`?1049l`); the end of a hyperlink (`OSC 8 ; ; ST`), which would
 otherwise link what follows, after `?1049l`, since tmux 3.8 gives back at `?1049l` the pen it
-saved at `?1049h`, a hyperlink with it, even on the main screen (screen.c 742-751). -/
+saved at `?1049h`, a hyperlink with it, even on the main screen (screen.c 742-751); and keyboard
+quiet on the main screen (`Terminal.Keys.quiet`), xterm's modifyOtherKeys the person's own and
+kitty's keyboard flags popped there, so that keys arrive as legacy bytes whatever a previous
+occupant of the terminal left (`Terminal.Keys.Legacy`). -/
 @[expose]
-def lead : List Write := [.esc [] 0x5C, .csi true [69] [] 0x6C, .csi true [1049] [] 0x6C, .unlink]
+def lead : List Write :=
+  [.esc [] 0x5C, .csi true [69] [] 0x6C, .csi true [1049] [] 0x6C, .unlink, Keys.reset, Keys.pop]
 
 /-- The tab stops a terminal `width` columns wide starts with, one every eight columns, written
 over whatever stops a program left: every stop cleared (TBC 3, `CSI 3 g`); at each column `i` of
@@ -1472,10 +1508,11 @@ columns wide, the width the client last read, and nothing more: the reset of eac
 may have left that would hamper the shell after it. In order: ST (`ESC \`), which ends a string the
 program left open; the left and right margins off (`?69l`), since neither DECSC nor `?1049h` saves
 them, so `?1049l` cannot set them again, and under the origin mode xterm's `?1049l` restores, CHA
-counts from the left margin; a visit to the alternate screen, `?1049h`, DECST8C (`CSI ? 5 W`) and
-`?1049l`, the main screen, the handback's only `?1049l`, so that kitty, which keeps each screen's
-stops apart (screen.c 202-205) and whose DECST8C resets the shown screen's alone (vt-parser.c
-1422-1425, screen.c 5224-5226), resets its alternate screen's stops whichever screen the handback
+counts from the left margin; a visit to the alternate screen, `?1049h`, DECST8C (`CSI ? 5 W`),
+kitty's keyboard flags popped there (`Terminal.Keys.pop`) and `?1049l`, the main screen, the
+handback's only `?1049l`, so that kitty, which keeps each screen's stops (screen.c 202-205) and
+keyboard flags apart and whose DECST8C resets the shown screen's stops alone (vt-parser.c 1422-1425,
+screen.c 5224-5226), resets its alternate screen's stops and flags whichever screen the handback
 starts on: neither kitty, tmux nor xterm changes screens at `?1049h` on the alternate screen or at
 `?1049l` on the main one, though xterm 414's `?1049h` there still saves the cursor and clears the
 alternate screen it then leaves (charproc.c, `srm_OPT_ALTBUF_CURSOR`), which kitty and tmux leave;
@@ -1492,16 +1529,18 @@ DEC's blinking block and 7 as its cursor as its resources set it, a steady block
 tmux and VTE ignore and kitty reads as it reads 0; the cursor shown (`?25h`); bracketed paste off
 (`?2004l`); mouse reports off, every protocol (`?9l`, `?1000l`, `?1001l`, `?1002l`, `?1003l`) and
 every encoding (`?1005l`, `?1006l`, `?1015l`, `?1016l`), and focus reports off (`?1004l`); the
-meta key's eighth bit off (`?1034l`); normal cursor keys (`?1l`) and keypad (`ESC >`); reverse
-video off (`?5l`); origin mode off (`?6l`) and autowrap on (`?7h`); no synchronized update open
-(`?2026l`); the whole screen to scroll (`CSI r`); ASCII in G0 and G1 (`ESC ( B`, `ESC ) B`), with
-G0 shifted in (SI); the cursor at the bottom left (`CSI 999 ; 1 H`), wherever the visit and the
-tab stops' CHAs left it; the default pen (`SGR 0`); and the empty title. Under xterm's
-`cursorBlink` resource, 7 leaves the cursor steady, as xterm inverts there the blinking a sequence
-asks for (`cursorBlinkXOR`). -/
+meta key's eighth bit off (`?1034l`); normal cursor keys (`?1l`) and keypad (`ESC >`); keyboard
+quiet on the main screen (`Terminal.Keys.quiet`), xterm's modifyOtherKeys the person's own and
+kitty's keyboard flags popped there, so that keys reach the shell as legacy bytes on either screen
+whatever a program left (`Terminal.Keys.QuietsBoth`); reverse video off (`?5l`); origin mode off
+(`?6l`) and autowrap on (`?7h`); no synchronized update open (`?2026l`); the whole screen to scroll
+(`CSI r`); ASCII in G0 and G1 (`ESC ( B`, `ESC ) B`), with G0 shifted in (SI); the cursor at the
+bottom left (`CSI 999 ; 1 H`), wherever the visit and the tab stops' CHAs left it; the default pen
+(`SGR 0`); and the empty title. Under xterm's `cursorBlink` resource, 7 leaves the cursor steady,
+as xterm inverts there the blinking a sequence asks for (`cursorBlinkXOR`). -/
 @[expose]
 def handback (width : Nat) : List Write :=
-  [.esc [] 0x5C, .csi true [69] [] 0x6C, .csi true [1049] [] 0x68, .csi true [5] [] 0x57,
+  [.esc [] 0x5C, .csi true [69] [] 0x6C, .csi true [1049] [] 0x68, .csi true [5] [] 0x57, Keys.pop,
       .csi true [1049] [] 0x6C, .unlink, .colourReset 104, .colourReset 110, .colourReset 111,
       .colourReset 112] ++
     tabStops width ++
@@ -1511,9 +1550,9 @@ def handback (width : Nat) : List Write :=
       .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1005] [] 0x6C,
       .csi true [1006] [] 0x6C, .csi true [1015] [] 0x6C, .csi true [1016] [] 0x6C,
       .csi true [1004] [] 0x6C, .csi true [1034] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E,
-      .csi true [5] [] 0x6C, .csi true [6] [] 0x6C, .csi true [7] [] 0x68, .csi true [2026] [] 0x6C,
-      .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42, .control 0x0F,
-      .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
+      Keys.reset, Keys.pop, .csi true [5] [] 0x6C, .csi true [6] [] 0x6C, .csi true [7] [] 0x68,
+      .csi true [2026] [] 0x6C, .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42,
+      .control 0x0F, .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
 
 /-- What linger writes to hand the terminal back as a client detaches, for a terminal `width`
 columns wide, from where what the client was shown left its terminal: the handback for that width
@@ -1530,6 +1569,23 @@ to 199 draws ▒ (U+2592) at the cursor for this CAN, as a VT100 does for a sequ
 @[expose]
 def leaveWrites (atBoundary : Bool) (width : Nat) : List Write :=
   (if atBoundary then [] else [.control 0x18]) ++ handback width
+
+/-- The handback's resets of what a terminal sends but keys: every mouse protocol (`?9l`, `?1000l`,
+`?1001l`, `?1002l`, `?1003l`), every mouse encoding (`?1005l`, `?1006l`, `?1015l`, `?1016l`) and
+focus reports (`?1004l`) off, and the keypad's numeric mode (DECKPNM, `ESC >`). -/
+@[expose]
+def inputOff : List Write :=
+  [.csi true [9] [] 0x6C, .csi true [1000] [] 0x6C, .csi true [1001] [] 0x6C,
+    .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1005] [] 0x6C,
+    .csi true [1006] [] 0x6C, .csi true [1015] [] 0x6C, .csi true [1016] [] 0x6C,
+    .csi true [1004] [] 0x6C, .esc [] 0x3E]
+
+/-- **Input quiet**, what linger writes so that what a person types, presses and does with the
+mouse arrives as the bytes the person set the terminal to send, whatever a previous occupant left:
+the handback's resets of mouse and focus reports and of the keypad (`inputOff`), then keyboard
+quiet (`Terminal.Keys.quiet`). -/
+@[expose]
+def inputQuiet : List Write := inputOff ++ Keys.quiet
 
 end Terminal.Render
 

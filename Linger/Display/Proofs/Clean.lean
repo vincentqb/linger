@@ -631,19 +631,21 @@ theorem tabStops_clean (width : Nat) :
   · exact clean_csi_write (by simp [Piece.Ok])
 
 /-- The handback is clean, at every width: the end of a string, the margins off, the visit to the
-alternate screen with its stop every eight columns, the main screen, the end of a hyperlink and the
-colours back to the terminal's own; the tab stops; then the pieces that reset what an application
-may have left on, the terminal's own cursor shape among them, and an empty title. -/
+alternate screen with its stop every eight columns and kitty's keyboard flags popped there, the
+main screen, the end of a hyperlink and the colours back to the terminal's own; the tab stops; then
+the pieces that reset what an application may have left on, the terminal's own cursor shape and
+the keyboard quiet among them, and an empty title. -/
 theorem leaveAnsi_clean (width : Nat) : Clean (Terminal.Render.leaveAnsi width) := by
   unfold Terminal.Render.leaveAnsi Terminal.Render.handback
   rw [List.flatMap_append, List.flatMap_append]
   refine clean_append (clean_append ?_ (tabStops_clean width)) ?_
   · refine
       ⟨[.esc 0x5C, .csi true [69] 0x6C, .csi true [1049] 0x68, .csi true [5] 0x57,
-          .csi true [1049] 0x6C, .unlink, .colourReset 104, .colourReset 110, .colourReset 111,
-          .colourReset 112],
+          .marked 0x3C [99] 0x75, .csi true [1049] 0x6C, .unlink, .colourReset 104,
+          .colourReset 110, .colourReset 111, .colourReset 112],
         by simp [Piece.Ok], ?_⟩
-    simp only [List.flatMap_cons, List.flatMap_nil, Terminal.Render.Write.bytes, params_digits]
+    simp only [List.flatMap_cons, List.flatMap_nil, Terminal.Render.Write.bytes, Terminal.Keys.pop,
+      params_digits]
     simp [Piece.bytes, digits, render_digits, Terminal.Vt.Conform.dec_eq_digits]
   · refine
       ⟨[.csi false [4] 0x6C, .csi true [12] 0x6C, .shapeDefault, .shapeOwn, .csi true [25] 0x68,
@@ -651,11 +653,12 @@ theorem leaveAnsi_clean (width : Nat) : Clean (Terminal.Render.leaveAnsi width) 
           .csi true [1002] 0x6C, .csi true [1003] 0x6C, .csi true [1005] 0x6C,
           .csi true [1006] 0x6C, .csi true [1015] 0x6C, .csi true [1016] 0x6C,
           .csi true [1004] 0x6C, .csi true [1034] 0x6C, .csi true [1] 0x6C, .esc 0x3E,
-          .csi true [5] 0x6C, .csi true [6] 0x6C, .csi true [7] 0x68, .csi true [2026] 0x6C,
-          .csi false [] 0x72, .ascii false, .ascii true, .shiftIn, .csi false [999, 1] 0x48,
-          .csi false [0] 0x6D, .title []],
+          .marked 0x3E [4] 0x6D, .marked 0x3C [99] 0x75, .csi true [5] 0x6C, .csi true [6] 0x6C,
+          .csi true [7] 0x68, .csi true [2026] 0x6C, .csi false [] 0x72, .ascii false, .ascii true,
+          .shiftIn, .csi false [999, 1] 0x48, .csi false [0] 0x6D, .title []],
         by simp [Piece.Ok], ?_⟩
-    simp only [List.flatMap_cons, List.flatMap_nil, Terminal.Render.Write.bytes, params_digits]
+    simp only [List.flatMap_cons, List.flatMap_nil, Terminal.Render.Write.bytes,
+      Terminal.Keys.reset, Terminal.Keys.pop, params_digits]
     simp [Piece.bytes, digits, render_digits]
 
 /-- What a client writes to hand a terminal of any width back from between sequences and characters
@@ -722,6 +725,7 @@ theorem not_clean_reset_prefix (rest : List UInt8) : ¬Clean (0x1B :: 0x63 :: re
     | notify cs => simp [Piece.bytes] at eq
     | unlink => simp [Piece.bytes] at eq
     | colourReset code => simp [Piece.bytes] at eq
+    | marked marker params final => simp [Piece.bytes] at eq
 
 /-- `ESC c`, which resets a terminal, is not clean. -/
 theorem not_clean_reset : ¬Clean [0x1B, 0x63] := not_clean_reset_prefix []
@@ -829,5 +833,10 @@ theorem not_clean_erase_line_prefix (rest : List UInt8) :
     | notify cs => simp [Piece.bytes] at eq
     | unlink => simp [Piece.bytes] at eq
     | colourReset code => simp [Piece.bytes] at eq
+    | marked marker params final =>
+      -- the third byte is the marker, `>` or `<`, not `2`
+      simp only [List.flatMap_cons, Piece.bytes, List.cons_append, List.cons.injEq, true_and] at eq
+      simp only [Piece.Ok] at first
+      rcases first with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp at eq
 
 end Linger.Display

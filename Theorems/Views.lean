@@ -18,6 +18,7 @@ public import Linger.Selector.CoreSpec.Ops
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreCode.Ops
 public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Keys
 public import Fuzzy.CoreCode
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
@@ -84,6 +85,7 @@ import Linger.Selector.Proofs.Confined
 import Linger.Selector.Proofs.Draws
 import all Linger.App.Proofs.Listing
 import all Terminal.Proofs.Render.Ends
+import all Terminal.Proofs.Keys
 import all Linger.Selector.CoreCode.Picker
 import all Input.CoreCode
 import Std.Data.String.ToNat
@@ -2556,5 +2558,41 @@ theorem chooser_explicit_rejects_ctrl_d_cancels :
   intro h
   have pressed : some Selector.Key.cancel = some .deleteCharEof := congrFun h.2.2.2.2 (.control 4)
   simp at pressed
+
+theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by
+  -- the input quiet returns modifyOtherKeys to the person's own and pops the stack of the screen
+  -- the chooser took, DECSET 1049 shows the alternate screen, and the pop there empties its
+  -- stack, which the canvas after it leaves
+  rw [Selector.Picker.explicit_holds.enterAnsi_takeover]
+  intro k
+  have shown :
+    Terminal.Keys.effect (.csi true [1049] [] 0x68) = fun k => { k with onAlt := true } :=
+    Terminal.Keys.effect_screen true
+  rw [(Terminal.Keys.acts_writes (ws := Selector.Picker.takeover) (by decide)).after_eq k]
+  rcases k with ⟨main, alt, onAlt, level, resource⟩
+  cases onAlt <;>
+    simp [Selector.Picker.takeover, Selector.Picker.canvas, Terminal.Render.inputQuiet,
+      Terminal.Render.inputOff, Terminal.Keys.quiet, Terminal.Keys.effect_mode,
+      Terminal.Keys.effect_esc, Terminal.Keys.effect_reset, Terminal.Keys.effect_pop,
+      Terminal.Keys.effect_plain, Terminal.Keys.effect_control, Terminal.Keys.effect_unlink, shown,
+      Terminal.Keys.screenMode, Terminal.Keys.State.onShown, Terminal.Keys.Legacy,
+      Terminal.Keys.State.stack, Terminal.Keys.top_pop99]
+
+theorem chooser_keys_rejects_modify_kept :
+    ¬Terminal.Keys.Quiets (Selector.Machine.modifyKept Selector.impl).enterAnsi :=
+  -- modifyOtherKeys a program set stays set through a takeover that does not return it
+  fun h => absurd (h ⟨.empty, .empty, false, 2, 0⟩).1.2 (by decide +kernel)
+
+theorem chooser_keys_rejects_taken_flags_kept :
+    ¬Terminal.Keys.Quiets (Selector.Machine.takenFlagsKept Selector.impl).enterAnsi :=
+  -- flags a program pushed on the main screen stay there through a takeover from it that pops
+  -- only the alternate screen's
+  fun h => absurd (h ⟨⟨[1], by decide⟩, .empty, false, 0, 0⟩).2.1 (by decide +kernel)
+
+theorem chooser_keys_rejects_shown_flags_kept :
+    ¬Terminal.Keys.Quiets (Selector.Machine.shownFlagsKept Selector.impl).enterAnsi :=
+  -- flags a program left pushed on the alternate screen are in effect there once a takeover that
+  -- pops only the main screen's shows it
+  fun h => absurd (h ⟨.empty, ⟨[1], by decide⟩, false, 0, 0⟩).1.1 (by decide +kernel)
 
 end Linger

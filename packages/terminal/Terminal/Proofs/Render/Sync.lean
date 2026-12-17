@@ -302,13 +302,25 @@ theorem unlink_noBracket : NoBracket Write.unlink.bytes := by
   · rintro ⟨t, h⟩; simp [syncEnd] at h
   · rintro ⟨t, h⟩; simp [syncStem] at h
 
+/-- The pop of kitty's keyboard flags, `CSI < 99 u`, holds no bracket and no start of one. -/
+theorem pop_noBracket : NoBracket Keys.pop.bytes := by
+  rw [show Keys.pop.bytes = csiB ++ [0x3C, 0x39, 0x39] ++ [0x75] by decide +kernel]
+  exact params_noBracket (by decide) (by decide)
+
+/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`, holds no bracket and no start of one. -/
+theorem reset_noBracket : NoBracket Keys.reset.bytes := by
+  rw [show Keys.reset.bytes = csiB ++ [0x3E, 0x34] ++ [0x6D] by decide +kernel]
+  exact params_noBracket (by decide) (by decide)
+
 /-- What a repaint writes first holds no bracket and no start of one. -/
 theorem lead_noBracket : NoBracket (lead.flatMap Write.bytes) := by
   rw [lead_eq]
   exact
-    (((escSeq_noBracket 0x5C (by decide)).append (mode_noBracket 69 (by simp) false)).append
-          (mode_noBracket 1049 (by simp) false)).append
-      unlink_noBracket
+    (((((escSeq_noBracket 0x5C (by decide)).append (mode_noBracket 69 (by simp) false)).append
+                  (mode_noBracket 1049 (by simp) false)).append
+              unlink_noBracket).append
+          reset_noBracket).append
+      pop_noBracket
 
 /-- Splits a concatenation of emitters into its pieces and closes each one. -/
 macro "no_bracket" : tactic =>
@@ -501,7 +513,8 @@ theorem screensAnsi_noBracket (v : Vt) : NoBracket (screensAnsi v) := by
   · exact gridAnsi_noBracket _
   · exact
       ((((gridAnsi_noBracket _).append (parkAnsi_noBracket _ _ _)).append
-                (charsetsAround_noBracket _ (mode_noBracket 1049 (by simp) true))).append
+                (charsetsAround_noBracket _
+                  ((mode_noBracket 1049 (by simp) true).append pop_noBracket))).append
             (originOffAnsi_noBracket _)).append
         (gridAnsi_noBracket _)
 

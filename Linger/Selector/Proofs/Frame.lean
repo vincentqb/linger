@@ -636,32 +636,18 @@ theorem update_drawn (before after : List (List UInt8)) (h : ∀ row ∈ after, 
     · rw [csiNum2_bytes]
       exact drawn_append (drawn_piece_ok (by simp [Piece.Ok]) rfl) (hrows row (by simp))
 
-/-- What the selector writes when it takes the terminal is clean. -/
-theorem enterAnsi_clean : Clean enterAnsi := by
-  unfold enterAnsi
-  have link : Clean Terminal.Render.Write.unlink.bytes := clean_piece (p := .unlink) trivial
-  have region : Clean (Terminal.Render.csiPlain 0x72) := by
-    rw [csiPlain_bytes]
-    exact clean_piece (by simp [Piece.Ok])
-  have g0 : Clean (Terminal.Render.escCharset 0x28 0x42) := by
-    rw [show Terminal.Render.escCharset 0x28 0x42 = (Piece.ascii false).bytes by decide +kernel]
-    exact clean_piece (by simp [Piece.Ok])
-  have g1 : Clean (Terminal.Render.escCharset 0x29 0x42) := by
-    rw [show Terminal.Render.escCharset 0x29 0x42 = (Piece.ascii true).bytes by decide +kernel]
-    exact clean_piece (by simp [Piece.Ok])
-  have si : Clean [0x0F] := clean_piece (p := .shiftIn) (by simp [Piece.Ok])
-  have alt := clean_modeSet 1049 true (by decide)
-  have margins := clean_modeSet 69 false (by decide)
-  exact
-    clean_append
-      (clean_append
-        (clean_append
-          (clean_append
-            (clean_append (clean_append (clean_append (clean_append alt margins) link) region) g0)
-            g1)
-          si)
-        (clean_modeSet _ _ (by decide)))
-      (clean_modeSet _ _ (by decide))
+/-- What the selector writes when it takes the terminal is clean: mouse and focus reports off, the
+keypad's numeric mode, the keyboard quiet, the alternate screen, kitty's keyboard flags popped
+there, the left and right margins off, the end of a hyperlink, the whole screen as the scroll
+region, ASCII in G0 and G1 with G0 shifted in, the cursor hidden and bracketed paste on. -/
+theorem enterAnsi_clean : Clean enterAnsi :=
+  ⟨[.csi true [9] 0x6C, .csi true [1000] 0x6C, .csi true [1001] 0x6C, .csi true [1002] 0x6C,
+      .csi true [1003] 0x6C, .csi true [1005] 0x6C, .csi true [1006] 0x6C, .csi true [1015] 0x6C,
+      .csi true [1016] 0x6C, .csi true [1004] 0x6C, .esc 0x3E, .marked 0x3E [4] 0x6D,
+      .marked 0x3C [99] 0x75, .csi true [1049] 0x68, .marked 0x3C [99] 0x75, .csi true [69] 0x6C,
+      .unlink, .csi false [] 0x72, .ascii false, .ascii true, .shiftIn, .csi true [25] 0x6C,
+      .csi true [2004] 0x68],
+    by simp [Piece.Ok], by decide +kernel⟩
 
 /-- What the selector writes when it gives the terminal back is clean. -/
 theorem exitAnsi_clean : Clean exitAnsi := by
@@ -673,9 +659,9 @@ theorem exitAnsi_clean : Clean exitAnsi := by
       (clean_modeSet _ _ (by decide))
 
 /-- **What the selector writes when it takes the terminal is the standard sequences that say so**
-(`takeover`): the alternate screen, the cursor saved, the left and right margins off, the end of a
-hyperlink, the whole screen as the scroll region, ASCII in G0 and G1 with G0 shifted in, the cursor
-hidden and bracketed paste on. -/
+(`takeover`): input quiet, the alternate screen, the cursor saved, kitty's keyboard flags popped
+there, the left and right margins off, the end of a hyperlink, the whole screen as the scroll
+region, ASCII in G0 and G1 with G0 shifted in, the cursor hidden and bracketed paste on. -/
 theorem enterAnsi_takeover : enterAnsi = takeover.flatMap Terminal.Render.Write.bytes := by
   decide +kernel
 

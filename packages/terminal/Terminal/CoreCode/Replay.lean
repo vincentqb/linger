@@ -61,7 +61,7 @@ def start (v : Vt) : Plan :=
       [Part.rows mainGrid.toList {},
         .bytes
           (Render.parkAnsi v.cols mainGrid ms ++
-            Render.charsetsAround ms (Render.csiPriv 1049 0x68) ++
+            Render.charsetsAround ms (Render.csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
             Render.originOffAnsi ms ++
             header),
         .rows v.grid.toList {}]

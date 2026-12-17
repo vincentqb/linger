@@ -683,6 +683,34 @@ theorem ends_csiPriv (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
   rw [this]
   exact ends_csi_priv_seq _ final (paramBytes_digits n) h1 h2
 
+/-- `CSI`, a private marker from `<` to `?`, parameters and a final byte, as a marked write writes
+one, returns the parser to ground: `ends_csi_priv_seq` with any marker. -/
+theorem ends_csi_marker_seq (marker : UInt8) (params : Bytes) (final : UInt8)
+    (hm1 : 0x3C ≤ marker) (hm2 : marker ≤ 0x3F) (hp : ParamBytes params) (h1 : 0x40 ≤ final)
+    (h2 : final ≤ 0x7E) : Ends (csiB ++ (marker :: params) ++ [final]) := by
+  intro v hg
+  show (v.feed ([0x1B, 0x5B] ++ (marker :: params) ++ [final])).pstate = .ground
+  rw [show ([0x1B, 0x5B] ++ (marker :: params) ++ [final] : Bytes)
+        = 0x1B :: 0x5B :: marker :: (params ++ [final]) from rfl]
+  rw [feed_cons, feed_cons, feed_cons]
+  obtain ⟨sm, hsm⟩ :=
+    csi_param_step marker (csi_open_step (esc_step hg)) (UInt8.le_trans (by decide) hm1) hm2
+  rw [feed_append]
+  obtain ⟨s', hs'⟩ := csi_param_feed params hsm (paramBytes_le_3F hp)
+  exact csi_final_step final hs' h1 h2
+
+/-- The pop of kitty's keyboard flags, `CSI < 99 u`, returns the parser to ground. -/
+theorem ends_keysPop : Ends Keys.pop.bytes := by
+  rw [show Keys.pop.bytes = csiB ++ (0x3C :: digits 99) ++ [0x75] by decide +kernel]
+  exact ends_csi_marker_seq _ _ _ (by decide) (by decide) (paramBytes_digits 99) (by decide)
+    (by decide)
+
+/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`, returns the parser to ground. -/
+theorem ends_keysReset : Ends Keys.reset.bytes := by
+  rw [show Keys.reset.bytes = csiB ++ (0x3E :: digits 4) ++ [0x6D] by decide +kernel]
+  exact ends_csi_marker_seq _ _ _ (by decide) (by decide) (paramBytes_digits 4) (by decide)
+    (by decide)
+
 /-- The intermediate `SP` keeps a CSI open, its marker and parameters as they were. -/
 theorem csi_space_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) :
     (v.step 0x20).pstate = .csi (s.withInter 0x20) := by
@@ -990,7 +1018,8 @@ theorem ends_screensAnsi (v : Vt) : Ends (screensAnsi v) := by
   split
   · exact ends_gridAnsi _
   · exact ((((ends_gridAnsi _).append (ends_parkAnsi _ _ _)).append
-      (ends_charsetsAround _ (ends_csiPriv 1049 0x68 (by decide) (by decide)))).append
+      (ends_charsetsAround _
+        ((ends_csiPriv 1049 0x68 (by decide) (by decide)).append ends_keysPop))).append
         (ends_originOffAnsi _)).append
       (ends_gridAnsi _)
 

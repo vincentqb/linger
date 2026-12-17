@@ -16,10 +16,12 @@ Between `ESC [` and its final byte, a sequence's parameter and private-marker by
 move only the collector, one `bodyStep` each (`feed_body`), and the final byte dispatches the
 collector with the parameter being read closed (`closed`, `feed_csi_body`). The collector keeps
 its private marker through the parameters, so a marked sequence the gate does not take does what
-DEL does, ending where it began but for REP's character, which it clears (`marked_keeps`), and,
-with `?`, ED and EL erase as they do without it (`selective_feed`); a marker after the first byte
-sets `ignore`, which no later byte clears (`late_marked_keeps`); and SD's arm does nothing with
-XTHIMOUSE's second parameter (`himouse_keeps`). -/
+DEL does, ending where it began but for REP's character, which it clears (`marked_keeps`), as a
+marked write of linger's does (`feed_marked`, `feed_pop`), so that it fixes whatever does not read
+that character (`fixes_marked`), and, with `?`, ED and EL erase as they do without
+it (`selective_feed`); a marker after the first byte sets `ignore`, which no later byte clears
+(`late_marked_keeps`); and SD's arm does nothing with XTHIMOUSE's second parameter
+(`himouse_keeps`). -/
 
 namespace Terminal.Vt.Marked
 
@@ -394,6 +396,53 @@ theorem marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {k :
     rw [foldl_priv _ (params_bytes ps), bodyStep_marker _ hk1, CsiState.mark_fresh]
   rw [csiDispatch_untaken _ (takes_unimplemented hp hk1 hn)]
   exact ground_back hg hu _
+
+/-- **A marked write with `<`, `=` or `>` forgets REP's character and nothing else**, from a state
+between control sequences and characters: the gate takes none, so it does what DEL does, which
+there forgets REP's character alone. The keyboard quiet linger writes, `CSI > 4 m` and
+`CSI < 99 u`, is two of them. -/
+theorem feed_marked {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {k : UInt8}
+    (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : List Nat) {final : UInt8} (h1 : 0x40 ≤ final)
+    (h2 : final ≤ 0x7E) :
+    v.feed (Terminal.Render.Write.marked k ps final).bytes = { v with last := none } := by
+  have hb :
+    (Terminal.Render.Write.marked k ps final).bytes =
+      (Stream.Token.csi (some k) ps final).bytes := by
+    rw [csi_bytes]
+    simp [Terminal.Render.Write.bytes]
+  have hn :
+    ¬(k = 0x3F ∧
+        (final = 0x68 ∨
+          final = 0x6C ∨ final = 0x4A ∨ final = 0x4B ∨ final = 0x72 ∨ final = 0x73)) := by
+    rintro ⟨rfl, -⟩
+    exact absurd hk2 (by decide)
+  rw [hb, marked_keeps hg hu hk1 (UInt8.le_trans hk2 (by decide)) ps h1 h2 hn,
+    Conform.del_feed hg hu]
+
+/-- The pop of kitty's keyboard flags, `CSI < 99 u`, forgets REP's character and nothing else. -/
+theorem feed_pop {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    v.feed Terminal.Keys.pop.bytes = { v with last := none } :=
+  feed_marked (k := 0x3C) (final := 0x75) hg hu (by decide) (by decide) [99] (by decide) (by decide)
+
+/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`, forgets REP's character and nothing else. -/
+theorem feed_reset {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    v.feed Terminal.Keys.reset.bytes = { v with last := none } :=
+  feed_marked (k := 0x3E) (final := 0x6D) hg hu (by decide) (by decide) [4] (by decide) (by decide)
+
+/-- Keyboard quiet, its reset then its pop, forgets REP's character and nothing else. -/
+theorem feed_quiet {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    (v.feed Terminal.Keys.reset.bytes).feed Terminal.Keys.pop.bytes = { v with last := none } := by
+  rw [feed_reset hg hu]
+  exact feed_pop (v := { v with last := none }) hg hu
+
+/-- A marked write with `<`, `=` or `>` fixes whatever does not read REP's character. -/
+theorem fixes_marked {α : Type} (π : Vt → α) (hπ : ∀ v : Vt, π { v with last := none } = π v)
+    {k : UInt8} (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : List Nat) {final : UInt8}
+    (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
+    Fixes π (Terminal.Render.Write.marked k ps final).bytes := by
+  intro v hg hu
+  rw [feed_marked hg hu hk1 hk2 ps h1 h2]
+  exact ⟨hg, hu, hπ v⟩
 
 /-! ## XTHIMOUSE -/
 

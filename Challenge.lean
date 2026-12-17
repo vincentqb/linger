@@ -24,6 +24,7 @@ public import Terminal.CoreCode.Mediation
 public import Terminal.CoreCode.Render
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Keys
 public import Terminal.CoreCode.Title
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreCode.Ops
@@ -6424,5 +6425,19 @@ theorem chooser_explicit_rejects_ctrl_c_accepts :
 theorem chooser_explicit_rejects_ctrl_d_cancels :
     ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing := by
   sorry
+
+theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by sorry
+
+@[kills chooser_keys]
+theorem chooser_keys_rejects_modify_kept :
+    ¬Terminal.Keys.Quiets (Selector.Machine.modifyKept Selector.impl).enterAnsi := by sorry
+
+@[kills chooser_keys]
+theorem chooser_keys_rejects_taken_flags_kept :
+    ¬Terminal.Keys.Quiets (Selector.Machine.takenFlagsKept Selector.impl).enterAnsi := by sorry
+
+@[kills chooser_keys]
+theorem chooser_keys_rejects_shown_flags_kept :
+    ¬Terminal.Keys.Quiets (Selector.Machine.shownFlagsKept Selector.impl).enterAnsi := by sorry
 
 end Linger

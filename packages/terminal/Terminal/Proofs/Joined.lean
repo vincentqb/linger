@@ -324,6 +324,16 @@ theorem fine_csiPriv (n : Nat) (f : UInt8) (hf1 : 0x40 ≤ f) (hf2 : f ≤ 0x7E)
   unfold csiPriv
   simpa only [List.append_assoc] using h
 
+/-- The pop of kitty's keyboard flags, `CSI < 99 u`. -/
+theorem fine_pop : Fine Keys.pop.bytes := by
+  rw [show Keys.pop.bytes = csiB ++ [0x3C, 0x39, 0x39] ++ [0x75] by decide +kernel]
+  exact fine_csi _ _ (by decide) (by decide) (by decide)
+
+/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`. -/
+theorem fine_reset : Fine Keys.reset.bytes := by
+  rw [show Keys.reset.bytes = csiB ++ [0x3E, 0x34] ++ [0x6D] by decide +kernel]
+  exact fine_csi _ _ (by decide) (by decide) (by decide)
+
 theorem fine_modeSet (n : Nat) (on : Bool) : Fine (modeSet n on) := by
   unfold modeSet
   cases on
@@ -612,16 +622,21 @@ theorem fine_unlink : Fine Write.unlink.bytes := by
       (show (Reading.str true true).read (Char.ofNat (0x5C : UInt8).toNat) = some (.text false) from
         rfl)]
 
-/-- What a repaint writes first: ST, the margins off, the main screen and the end of a
-hyperlink. -/
+/-- What a repaint writes first: ST, the margins off, the main screen, the end of a hyperlink and
+keyboard quiet. -/
 theorem fine_lead : Fine (lead.flatMap Write.bytes) := by
   rw [lead_eq]
   exact
     Fine.append
       (Fine.append
-        (Fine.append (fine_escSeq 0x5C (by decide) (by decide) (by decide)) (fine_modeSet 69 false))
-        (fine_modeSet 1049 false))
-      fine_unlink
+        (Fine.append
+          (Fine.append
+            (Fine.append (fine_escSeq 0x5C (by decide) (by decide) (by decide))
+              (fine_modeSet 69 false))
+            (fine_modeSet 1049 false))
+          fine_unlink)
+        fine_reset)
+      fine_pop
 
 theorem fine_prologueAnsi (v : Vt) : Fine (prologueAnsi v) := by
   unfold prologueAnsi
@@ -663,7 +678,8 @@ theorem fine_screensAnsi (v : Vt) : Fine (screensAnsi v) := by
       Fine.append
         (Fine.append
           (Fine.append (Fine.append (fine_gridAnsi _) (fine_parkAnsi _ _ _))
-            (fine_charsetsAround _ (fine_csiPriv 1049 0x68 (by decide) (by decide))))
+            (fine_charsetsAround _
+              (Fine.append (fine_csiPriv 1049 0x68 (by decide) (by decide)) fine_pop)))
           (fine_originOffAnsi _))
         (fine_gridAnsi _)
 

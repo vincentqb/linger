@@ -309,12 +309,13 @@ theorem charsetsSave_feed (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu : X
     rw [h0, h1, hso, a0, a1, a2]
 
 /-- **The switch with the stashed character sets around it stashes them**: on a receiver on the
-main screen in ASCII with no shift, `?1049h` saves the stashed sets with the cursor, and the
-parser ends between sequences and characters. -/
+main screen in ASCII with no shift, `?1049h` saves the stashed sets with the cursor, the pop of
+the keyboard flags after it changes nothing (`charsets_switch_pop`), and the parser ends between
+sequences and characters. -/
 theorem charsetsSwitch_stash (s : Saved) {X : Vt} (halt : X.altGrid = none)
     (hg : X.pstate = .ground) (hu : X.u8need = 0) (h0 : X.g0Line = false) (h1 : X.g1Line = false)
     (hso : X.shiftOut = false) :
-    let z := X.feed (charsetsAround s (csiPriv 1049 0x68))
+    let z := X.feed (charsetsAround s (csiPriv 1049 0x68 ++ Keys.pop.bytes))
     z.altGrid = some (X.grid, ⟨X.cursor, X.pen, X.modes.origin, s.g0Line, s.g1Line, s.shiftOut⟩) ∧
       z.pstate = .ground ∧ z.u8need = 0 := by
   intro z
@@ -339,9 +340,10 @@ theorem charsetsSwitch_stash (s : Saved) {X : Vt} (halt : X.altGrid = none)
         (show ¬(Y.altGrid.isSome = true) from by
           rw [ha]; simp)]
   show
-    (X.feed (charsetsAround s (csiPriv 1049 0x68))).altGrid = _ ∧
-      (X.feed (charsetsAround s (csiPriv 1049 0x68))).pstate = .ground ∧
-      (X.feed (charsetsAround s (csiPriv 1049 0x68))).u8need = 0
+    (X.feed (charsetsAround s (csiPriv 1049 0x68 ++ Keys.pop.bytes))).altGrid = _ ∧
+      (X.feed (charsetsAround s (csiPriv 1049 0x68 ++ Keys.pop.bytes))).pstate = .ground ∧
+      (X.feed (charsetsAround s (csiPriv 1049 0x68 ++ Keys.pop.bytes))).u8need = 0
+  rw [charsets_switch_pop s hg hu]
   unfold charsetsAround
   by_cases hc : (s.g0Line || s.g1Line || s.shiftOut) = true
   · obtain ⟨l, hpre⟩ := charsets_pre_feed s hg hu
@@ -752,7 +754,7 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
       · rfl
     have hz :
       ((s.feed (parkAnsi v.cols mainGrid ms)).feed
-            (charsetsAround ms (csiPriv 1049 0x68))).altGrid =
+            (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes))).altGrid =
         some (mainGrid, ms) := by
       rw [hsw, hpark]
       show
@@ -766,7 +768,8 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
       rw [sgrid, hor]
     -- the rest of the paint keeps it
     generalize hzv :
-      (s.feed (parkAnsi v.cols mainGrid ms)).feed (charsetsAround ms (csiPriv 1049 0x68)) =
+      (s.feed (parkAnsi v.cols mainGrid ms)).feed
+        (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes)) =
       z at hz hzp hzn
     have hzg : z.pstate = .ground ∧ z.u8need = 0 := ⟨hzp, hzn⟩
     have hk :=
@@ -781,7 +784,7 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
       rw [show
           screensAnsi v =
             scrollbackAnsi v ++ gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++
-              charsetsAround ms (csiPriv 1049 0x68) ++
+              charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
               (originOffAnsi ms ++ gridAnsi v.grid)
           from by
           unfold screensAnsi; rw [halt]; simp only [List.append_assoc],

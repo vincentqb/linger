@@ -6,6 +6,7 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Conform.Parse
 import all Init.Data.String.Legacy
+import all Terminal.Proofs.Marked
 
 -- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
 
@@ -141,11 +142,14 @@ theorem st_grounds (w : Vt) :
   obtain ⟨hstate, hun⟩ := esc_lands w
   exact st_finish _ hun (hstate.elim Or.inl (fun h => Or.inr (Or.inr h)))
 
-/-- What a repaint writes first, as the four sequences it is: ST, the margins off, the main
-screen and the end of a hyperlink. -/
+/-- What a repaint writes first, as the six sequences it is: ST, the margins off, the main
+screen, the end of a hyperlink, then keyboard quiet, xterm's modifyOtherKeys reset and kitty's
+keyboard flags popped. -/
 theorem lead_eq :
     lead.flatMap Write.bytes =
-      escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false ++ Write.unlink.bytes := by
+      escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false ++ Write.unlink.bytes ++
+        Keys.reset.bytes ++
+        Keys.pop.bytes := by
   decide +kernel
 
 /-- The end of a hyperlink ends in ST, so it too grounds any receiver. -/
@@ -154,13 +158,23 @@ theorem unlink_grounds (w : Vt) :
   rw [show Write.unlink.bytes = [0x1B, 0x5D, 0x38, 0x3B, 0x3B] ++ escSeq 0x5C from rfl, feed_append]
   exact st_grounds _
 
-/-- What a repaint writes first grounds any receiver, with nothing half-decoded: its last write,
-the end of a hyperlink, ends in ST. -/
+/-- Keyboard quiet, two control sequences, keeps a grounded receiver grounded, with nothing
+half-decoded. -/
+theorem quiet_grounds {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    ((v.feed Keys.reset.bytes).feed Keys.pop.bytes).pstate = .ground ∧
+      ((v.feed Keys.reset.bytes).feed Keys.pop.bytes).u8need = 0 := by
+  rw [Vt.Marked.feed_quiet hg hu]
+  exact ⟨hg, hu⟩
+
+/-- What a repaint writes first grounds any receiver, with nothing half-decoded: the end of a
+hyperlink ends in ST, and keyboard quiet after it, two control sequences, forgets only REP's
+character. -/
 theorem lead_grounds (w : Vt) :
     (w.feed (lead.flatMap Write.bytes)).pstate = .ground ∧
       (w.feed (lead.flatMap Write.bytes)).u8need = 0 := by
-  rw [lead_eq, feed_append]
-  exact unlink_grounds _
+  rw [lead_eq, feed_append, feed_append, feed_append]
+  obtain ⟨g, u⟩ := unlink_grounds (w.feed (escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false))
+  exact quiet_grounds g u
 
 /-- The reset of a colour ends in ST, so it too grounds any receiver. -/
 theorem colourReset_grounds (w : Vt) (c : Nat) :
@@ -331,7 +345,7 @@ theorem ends_tabStops (width : Nat) : Ends ((tabStops width).flatMap Write.bytes
 order, with its tab stops one chunk (`tabStops_bytes`). -/
 theorem leave_chunks (width : Nat) :
     leaveAnsi width =
-      (escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 true ++ csiPriv 5 0x57 ++
+      (escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 true ++ csiPriv 5 0x57 ++ Keys.pop.bytes ++
           modeSet 1049 false ++
           Write.unlink.bytes ++
           (Write.colourReset 104).bytes ++
@@ -354,6 +368,8 @@ theorem leave_chunks (width : Nat) :
           modeSet 1034 false ++
           modeSet 1 false ++
           escSeq 0x3E ++
+          Keys.reset.bytes ++
+          Keys.pop.bytes ++
           modeSet 5 false ++
           modeSet 6 false ++
           modeSet 7 true ++
@@ -385,7 +401,8 @@ theorem leave_boundary_title (w : Vt) (width : Nat) :
   have e1 := ends_modeSet 69 false _ (st_grounds w).1
   have e2 := ends_modeSet 1049 true _ e1
   have e3 := ends_csiPriv 5 0x57 (by decide) (by decide) _ e2
-  have e4 := ends_modeSet 1049 false _ e3
+  have ep := ends_keysPop _ e3
+  have e4 := ends_modeSet 1049 false _ ep
   have e5 := hU _ e4
   have e6 := hC 104 _ e5
   have e7 := hC 110 _ e6
@@ -411,7 +428,9 @@ theorem leave_boundary_title (w : Vt) (width : Nat) :
   have e27 := ends_modeSet 1034 false _ e26
   have e28 := ends_modeSet 1 false _ e27
   have e29 := ends_escSeq 0x3E (by decide) _ e28
-  have e30 := ends_modeSet 5 false _ e29
+  have eq1 := ends_keysReset _ e29
+  have eq2 := ends_keysPop _ eq1
+  have e30 := ends_modeSet 5 false _ eq2
   have e31 := ends_modeSet 6 false _ e30
   have e32 := ends_modeSet 7 true _ e31
   have e33 := ends_modeSet 2026 false _ e32
@@ -729,6 +748,13 @@ theorem mmap_id_si : MMap id [0x0F] := fun v hg hu => by
     shift_feed_eq false hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
+/-- A marked write with `<`, `=` or `>`, the keyboard quiet among them: modes untouched. -/
+theorem mmap_id_marked {k : UInt8} (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : List Nat) {final : UInt8}
+    (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) : MMap id (Write.marked k ps final).bytes :=
+  fun v hg hu => by
+  rw [Vt.Marked.feed_marked hg hu hk1 hk2 ps h1 h2]
+  exact ⟨hg, hu, rfl⟩
+
 theorem mmap_id_stbm : MMap id (csiPlain 0x72) := by
   rw [show csiPlain 0x72 = csiB ++ [] ++ [0x72] from by simp [csiPlain]]
   exact
@@ -852,12 +878,15 @@ theorem leave_modes (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).modes = 
   -- and whatever encoding the four encoding resets met
   rw [leave_chunks]
   simp only [List.append_assoc]
-  rw [feed_append, feed_append, feed_append, feed_append, feed_append]
+  rw [feed_append, feed_append, feed_append, feed_append, feed_append, feed_append]
   obtain ⟨g0, u0⟩ := st_grounds w
   obtain ⟨g1, u1, -⟩ := mmap_id_margins _ g0 u0
   obtain ⟨g2, u2, -⟩ := mmap_id_enter1049 _ g1 u1
   obtain ⟨g3, u3, -⟩ := mmap_id_decst8c _ g2 u2
-  obtain ⟨hlg, hlu, -⟩ := leave1049_modes g3 u3
+  obtain ⟨gp, up, -⟩ :=
+    mmap_id_marked (k := 0x3C) (final := 0x75) (by decide) (by decide) [99] (by decide) (by decide)
+      _ g3 u3
+  obtain ⟨hlg, hlu, -⟩ := leave1049_modes gp up
   have c29 := mmap_id_defaultTitleAnsi
   have c28 := mmap_id_sgr.comp c29
   have c27 := (mmap_id_cup 999 1).comp c28
@@ -869,7 +898,15 @@ theorem leave_modes (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).modes = 
   have c21 := (mmap_modeSet 7 true (by decide) (by decide) (by simp)).comp c22
   have c20 := (mmap_modeSet 6 false (by decide) (by decide) (by simp)).comp c21
   have c19 := (mmap_modeSet 5 false (by decide) (by decide) (by simp)).comp c20
-  have c18 := (mmap_keypad false).comp c19
+  have cq2 :=
+    (mmap_id_marked (k := 0x3C) (final := 0x75) (by decide) (by decide) [99] (by decide)
+          (by decide)).comp
+      c19
+  have cq1 :=
+    (mmap_id_marked (k := 0x3E) (final := 0x6D) (by decide) (by decide) [4] (by decide)
+          (by decide)).comp
+      cq2
+  have c18 := (mmap_keypad false).comp cq1
   have c17 := (mmap_modeSet 1 false (by decide) (by decide) (by simp)).comp c18
   have c16 := (mmap_modeSet 1034 false (by decide) (by decide) (by simp)).comp c17
   have c15 := (mmap_modeSet 1004 false (by decide) (by decide) (by simp)).comp c16

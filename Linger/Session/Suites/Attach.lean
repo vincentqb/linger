@@ -110,7 +110,9 @@ colours (`OSC 104`, `110`, `111`, `112`); tab stops a program moved (DECST8C); a
 cannot see or that keeps the program's shape, pastes arriving wrapped in `ESC [ 200 ~`,
 clicks or focus changes arriving as garbage on the command line (`?25h`, `CSI 0 SP q`,
 `CSI 7 SP q`, `?2004l`, the mouse modes, `?1004l`); arrow and keypad keys sending application
-forms the line editor does not bind (`?1l`, `ESC >`); line-drawing ASCII (`( B`, `) B`, `SI`);
+forms the line editor does not bind (`?1l`, `ESC >`); keys with modifiers, or every key, arriving
+encoded as xterm's modifyOtherKeys or kitty's keyboard protocol encodes them (`CSI > 4 m`,
+`CSI < 99 u`); line-drawing ASCII (`( B`, `) B`, `SI`);
 a coloured prompt (`SGR 0`); the session's window title (empty `OSC 2 BEL`). termios restores
 none of it — that is the kernel's line discipline, not the terminal's state. -/
 def leaveCases : List (List (List UInt8) × String) :=
@@ -128,6 +130,7 @@ def leaveCases : List (List (List UInt8) × String) :=
       "clears mouse reporting"),
     ([modeSet 1004 false], "clears focus events"),
     ([modeSet 1 false, escSeq 0x3E], "restores normal cursor/keypad keys"),
+    ([Terminal.Keys.reset.bytes, Terminal.Keys.pop.bytes], "quiets the keys"),
     ([modeSet 6 false], "clears origin mode"), ([modeSet 7 true], "restores autowrap"),
     ([csiPlain 0x72], "restores the full scroll region"),
     ([escCharset 0x28 0x42, escCharset 0x29 0x42, [0x0F]], "restores the ASCII charset"),

@@ -587,6 +587,47 @@ def takesWithout (r : Terminal.Render.Reset) (Sel : Machine) : Machine :=
   { Sel with
     enterAnsi := (r.without Linger.Selector.Picker.takeover).flatMap Terminal.Render.Write.bytes }
 
+/-- A wrong chooser: `Sel`, but it takes the terminal without returning xterm's modifyOtherKeys to
+the resource the person set (`CSI > 4 m`), so that where a program set it, a key with a modifier
+arrives in the chooser, and in the shell it gives the terminal back to, as a sequence the person
+did not set the terminal to send. The headline that the chooser quiets the keys where it draws and
+where it took the terminal is shown to reject it. -/
+@[expose]
+def modifyKept (Sel : Machine) : Machine :=
+  { Sel with
+    enterAnsi :=
+      (Terminal.Render.inputOff ++
+              Terminal.Keys.pop :: .csi true [1049] [] 0x68 :: Terminal.Keys.pop :: Picker.canvas :
+            List Terminal.Render.Write).flatMap
+        Terminal.Render.Write.bytes }
+
+/-- A wrong chooser: `Sel`, but it takes the terminal without popping kitty's keyboard flags on the
+screen it took (`CSI < 99 u` before DECSET 1049), so that where a program left flags pushed there,
+the keys arrive encoded on that screen once the chooser gives it back. The headline that the
+chooser quiets the keys where it draws and where it took the terminal is shown to reject it. -/
+@[expose]
+def takenFlagsKept (Sel : Machine) : Machine :=
+  { Sel with
+    enterAnsi :=
+      (Terminal.Render.inputOff ++
+              Terminal.Keys.reset ::
+                .csi true [1049] [] 0x68 :: Terminal.Keys.pop :: Picker.canvas :
+            List Terminal.Render.Write).flatMap
+        Terminal.Render.Write.bytes }
+
+/-- A wrong chooser: `Sel`, but it takes the terminal without popping kitty's keyboard flags on the
+alternate screen it draws on (`CSI < 99 u` after DECSET 1049), where kitty keeps a stack of its
+own, so that where a program left flags pushed there, the keys arrive in the chooser encoded. The
+headline that the chooser quiets the keys where it draws and where it took the terminal is shown
+to reject it. -/
+@[expose]
+def shownFlagsKept (Sel : Machine) : Machine :=
+  { Sel with
+    enterAnsi :=
+      (Terminal.Render.inputQuiet ++ .csi true [1049] [] 0x68 :: Picker.canvas :
+            List Terminal.Render.Write).flatMap
+        Terminal.Render.Write.bytes }
+
 /-- A wrong chooser: `Sel`, but it gives the terminal back writing nothing, which leaves the
 terminal on the alternate screen, its cursor hidden and bracketed paste on. The headline that the
 chooser gives the terminal back with the standard sequences that say so is shown to reject it. -/
