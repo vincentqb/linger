@@ -3812,17 +3812,25 @@ theorem unsub_read {body : Bytes} (h : ∀ x ∈ body, x ≠ 0x3A) :
 
 /-! ## A control sequence's rewrites -/
 
-theorem subParams_low : ∀ ps : List (Nat × Bool), Low (Stream.subParams ps)
+theorem field_low : ∀ o : Option Nat, Low (o.elim [] Ref.dec)
+  | none => low_nil
+  | some n => dec_low n
+
+theorem subFields_low : ∀ fs : List (Option Nat × Bool), Low (Stream.subFields fs)
   | [] => low_nil
-  | (n, _) :: rest => by
-    simp only [Stream.subParams]
-    refine low_append.mpr ⟨dec_low n, fun x hx => ?_⟩
+  | (o, _) :: rest => by
+    simp only [Stream.subFields]
+    refine low_append.mpr ⟨field_low o, fun x hx => ?_⟩
     obtain ⟨p, -, hx⟩ := List.mem_flatMap.mp hx
     rcases List.mem_append.mp hx with hx | hx
     · simp only [List.mem_singleton] at hx
       subst hx
       split <;> decide
-    · exact dec_low p.1 x hx
+    · exact field_low p.1 x hx
+
+theorem subParams_low (ps : List (Nat × Bool)) : Low (Stream.subParams ps) := by
+  rw [← subFields_some]
+  exact subFields_low _
 
 theorem sgr_rewrites {body : Bytes} {ps : List (Nat × Bool)} {b : Bytes}
     (h : Stream.sgrVerdict body ps = .rewrites b) : b ≠ [0x1B, 0x5B] ++ body ++ [0x6D] ∧ Low b := by
@@ -3834,7 +3842,7 @@ theorem sgr_rewrites {body : Bytes} {ps : List (Nat × Bool)} {b : Bytes}
   injection h with h
   subst h
   refine ⟨fun heq => hw ⟨List.append_cancel_left (List.append_cancel_right heq), he⟩, ?_⟩
-  exact low_append.mpr ⟨low_append.mpr ⟨by decide, subParams_low _⟩, by decide⟩
+  exact low_append.mpr ⟨low_append.mpr ⟨by decide, subFields_low _⟩, by decide⟩
 
 theorem ite_rewrites {p : Bool} {R : Stream.Verdict} {X b : Bytes}
     (h : (if (p && R.written) = true then Stream.Verdict.rewrites X else R) = .rewrites b) :

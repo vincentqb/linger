@@ -139,7 +139,8 @@ def wide : List (Nat × Nat) :=
     (0x31350, 0x33479), (0x3D000, 0x3FC3F)]
 
 /-- The format characters: xterm 414's `formatting` table, 16 intervals, such as ZWJ, U+200E and
-the BOM, which xterm treats as controls of no width. -/
+the BOM, of no width, of which xterm ignores only those its `CNTRL` class holds, U+200B to U+200F,
+U+202A to U+202E, U+2060 to U+206F, the BOM and U+FFF9 to U+FFFB. -/
 @[expose]
 def formatting : List (Nat × Nat) :=
   [(0x890, 0x891), (0x8E2, 0x8E2), (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E),
@@ -155,7 +156,7 @@ def width (c : Char) : Nat :=
   else if inRanges zeroWidth c.toNat then 0 else if inRanges wide c.toNat then 2 else 1
 
 /-- A format character (`formatting`): it takes no column, and REP has nothing to repeat after
-it, as after a control. -/
+it, as after a control xterm ignores, where xterm ignores only those its `CNTRL` class holds. -/
 @[expose, reducible]
 def Format (c : Char) : Prop := inRanges formatting c.toNat = true
 

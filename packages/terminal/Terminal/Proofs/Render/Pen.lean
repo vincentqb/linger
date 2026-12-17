@@ -1,5 +1,6 @@
 module
 
+import all Terminal.CoreSpec
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Quiet
@@ -470,6 +471,34 @@ def penAfter (q : Pen) (ns : List Nat) : Pen := Vt.applySgr.go q (sgrParamsOf ns
 /-- `SGR 0` resets the pen, colours included. -/
 theorem sgrAttr_zero (p : Pen) : Vt.sgrAttr p 0 = {} := rfl
 
+/-- Codes with no colour among them, each of which `applySgr` reads alone. -/
+theorem penAfter_plain (q : Pen) :
+    ∀ ns : List Nat,
+      (ns.all fun n => !(n == 38 || n == 48 || n == 58)) = true →
+        penAfter q ns = ns.foldl Vt.sgrAttr q
+  | [], _ => rfl
+  | n :: ns, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    have ih := penAfter_plain (Vt.sgrAttr q n) ns h.2
+    simp only [penAfter, sgrParamsOf, List.map_cons, List.foldl_cons] at ih ⊢
+    rw [Vt.applySgr.go, ite_eq_right (by simpa using h.1)]
+    · exact ih
+    · intro k tail he
+      cases ns with
+      | nil => cases he
+      | cons m ms => cases he
+
+/-- Every pen's attribute codes, in the kernel: no colour among them, and from the default pen
+the pen's attributes. -/
+theorem attr_table :
+    ∀ b d i u bl r s c du : Bool,
+      let p : Pen :=
+        { bold := b, dim := d, italic := i, underline := u, blink := bl, reverse := r, strike := s,
+          conceal := c, doubleUnderline := du }
+      ((penAttrCodes p).all fun n => !(n == 38 || n == 48 || n == 58)) = true ∧
+        List.foldl Vt.sgrAttr {} (penAttrCodes p).tail = p := by
+  decide +kernel
+
 /-- **The attribute sequence resets, then re-establishes `p`'s attributes.**
 Both colours come out default because the leading `0` resets them and no
 attribute code touches a colour. -/
@@ -479,9 +508,8 @@ theorem penAfter_attrCodes (q : Pen) (p : Pen) :
         blink := p.blink, reverse := p.reverse, strike := p.strike, conceal := p.conceal,
         doubleUnderline := p.doubleUnderline } := by
   obtain ⟨fg, bg, b, d, i, u, bl, r, s, c, du⟩ := p
-  cases b <;> cases d <;> cases i <;> cases u <;> cases bl <;> cases r <;> cases s <;> cases c <;>
-    cases du <;>
-    simp [penAfter, sgrParamsOf, penAttrCodes, Vt.applySgr.go, Vt.sgrAttr]
+  have h := attr_table b d i u bl r s c du
+  exact (penAfter_plain q _ h.1).trans h.2
 
 /-- **A colour sequence writes exactly that colour**, in all four emitted
 forms (16-colour, bright, 256-colour, truecolour). -/

@@ -902,37 +902,62 @@ theorem fold_inters :
       fold_inters is _ fun x hx => hb x (List.mem_cons_of_mem b hx)]
     simp
 
-theorem subParams_bytes :
-    ∀ (qs : List (Nat × Bool)),
-      ∀ x ∈ Stream.subParams qs, (0x30 ≤ x ∧ x ≤ 0x39) ∨ x = 0x3A ∨ x = 0x3B
-  | [] => by simp [Stream.subParams]
-  | (n, _) :: rest => by
+theorem field_digit (o : Option Nat) : ∀ x ∈ o.elim [] Ref.dec, 0x30 ≤ x ∧ x ≤ 0x39 := by
+  cases o with
+  | none =>
+    intro x hx; cases hx
+  | some n => exact dec_digit n
+
+theorem subFields_bytes :
+    ∀ (fs : List (Option Nat × Bool)),
+      ∀ x ∈ Stream.subFields fs, (0x30 ≤ x ∧ x ≤ 0x39) ∨ x = 0x3A ∨ x = 0x3B
+  | [] => by simp [Stream.subFields]
+  | (o, _) :: rest => by
     intro x hx
-    simp only [Stream.subParams, List.mem_append, List.mem_flatMap] at hx
+    simp only [Stream.subFields, List.mem_append, List.mem_flatMap] at hx
     rcases hx with hx | ⟨p, -, hx | hx⟩
-    · exact .inl (dec_digit n x hx)
+    · exact .inl (field_digit o x hx)
     · simp only [List.mem_singleton] at hx
       subst hx
       split <;> decide
-    · exact .inl (dec_digit p.1 x hx)
+    · exact .inl (field_digit p.1 x hx)
+
+/-- Parameters as `subParams` writes them are fields with every value. -/
+theorem subFields_some :
+    ∀ qs : List (Nat × Bool),
+      Stream.subFields (qs.map fun p => (some p.1, p.2)) = Stream.subParams qs
+  | [] => rfl
+  | (n, _) :: rest => by
+    simp only [List.map_cons, Stream.subFields, Stream.subParams, List.flatMap_map,
+      Option.elim_some]
+
+theorem subParams_bytes (qs : List (Nat × Bool)) :
+    ∀ x ∈ Stream.subParams qs, (0x30 ≤ x ∧ x ≤ 0x39) ∨ x = 0x3A ∨ x = 0x3B := by
+  rw [← subFields_some]
+  exact subFields_bytes _
 
 theorem seps_sep (s : Bool) : seps [if s then (0x3A : UInt8) else 0x3B] = 1 := by cases s <;> decide
 
+theorem seps_field (o : Option Nat) : seps (o.elim [] Ref.dec) = 0 := by
+  cases o with
+  | none => rfl
+  | some n => exact seps_dec n
+
 theorem seps_tail :
-    ∀ rest : List (Nat × Bool),
-      seps (rest.flatMap fun p => [if p.2 then (0x3A : UInt8) else 0x3B] ++ Ref.dec p.1) =
+    ∀ rest : List (Option Nat × Bool),
+      seps (rest.flatMap fun p => [if p.2 then (0x3A : UInt8) else 0x3B] ++ p.1.elim [] Ref.dec) =
         rest.length
   | [] => rfl
   | p :: rest => by
-    rw [List.flatMap_cons, seps_append, seps_append, seps_sep, seps_dec, seps_tail rest,
+    rw [List.flatMap_cons, seps_append, seps_append, seps_sep, seps_field, seps_tail rest,
       List.length_cons]
     omega
 
-theorem seps_subParams : ∀ qs : List (Nat × Bool), seps (Stream.subParams qs) = qs.length - 1
+theorem seps_subFields : ∀ fs : List (Option Nat × Bool), seps (Stream.subFields fs) = fs.length - 1
   | [] => rfl
-  | (n, _) :: rest => by
-    simp only [Stream.subParams]
-    rw [seps_append, seps_dec, seps_tail, List.length_cons]
+  | (o, _) :: rest => by
+    simp only [Stream.subFields]
+    rw [seps_append, seps_field, seps_tail, List.length_cons]
     omega
 
 theorem params_subParams : ∀ ps : List Nat, Ref.params ps = Stream.subParams (ps.map (·, false))
@@ -944,23 +969,23 @@ theorem params_subParams : ∀ ps : List Nat, Ref.params ps = Stream.subParams (
     rw [ih]
     simp [Stream.subParams]
 
-/-- What the terminal reads in a private marker, parameters as linger writes them and
-intermediate bytes, at most 30 parameters: that marker and those intermediate bytes, in a sequence
-it acts on. -/
-theorem read_spelled {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {qs : List (Nat × Bool)}
-    (hq : qs.length ≤ 30) {is : Bytes} (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
-    (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).marker = m ∧
-      (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).inters = is ∧
-      (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).ignored = false := by
-  have hs := seps_subParams qs
-  have hl0 := fold_len (Stream.subParams qs) { marker := m }
+/-- What the terminal reads in a private marker, fields as linger writes them and intermediate
+bytes, at most 30 fields: that marker and those intermediate bytes, in a sequence it acts on. -/
+theorem read_fields {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F)
+    {fs : List (Option Nat × Bool)} (hq : fs.length ≤ 30) {is : Bytes}
+    (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
+    (Stream.Csi.read (m.toList ++ Stream.subFields fs ++ is)).marker = m ∧
+      (Stream.Csi.read (m.toList ++ Stream.subFields fs ++ is)).inters = is ∧
+      (Stream.Csi.read (m.toList ++ Stream.subFields fs ++ is)).ignored = false := by
+  have hs := seps_subFields fs
+  have hl0 := fold_len (Stream.subFields fs) { marker := m }
   obtain ⟨m1, i1, g1⟩ :=
-    fold_params (Stream.subParams qs) { marker := m } (subParams_bytes qs) rfl rfl
+    fold_params (Stream.subFields fs) { marker := m } (subFields_bytes fs) rfl rfl
       (by
         show 0 + _ ≤ 29; omega)
   simp only [Stream.Csi.read]
   rw [List.foldl_append, List.foldl_append, fold_marker hm, fold_inters is _ hi]
-  generalize (Stream.subParams qs).foldl Stream.Csi.Collect.step { marker := m } =
+  generalize (Stream.subFields fs).foldl Stream.Csi.Collect.step { marker := m } =
     d at m1 i1 g1 hl0 ⊢
   have hl : d.params.length < 30 := by
     have : ({ marker := m } : Stream.Csi.Collect).params.length = 0 := rfl
@@ -974,6 +999,17 @@ theorem read_spelled {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 
     rfl
   · rw [close_ignored (c := { d with inters := d.inters ++ is }) hl]
     exact g1
+
+/-- What the terminal reads in a private marker, parameters as linger writes them and
+intermediate bytes, at most 30 parameters: that marker and those intermediate bytes, in a sequence
+it acts on. -/
+theorem read_spelled {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {qs : List (Nat × Bool)}
+    (hq : qs.length ≤ 30) {is : Bytes} (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
+    (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).marker = m ∧
+      (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).inters = is ∧
+      (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).ignored = false := by
+  rw [← subFields_some]
+  exact read_fields hm (by simpa using hq) hi
 
 /-- What the terminal reads in what linger writes for what it read (`Stream.Csi.spelling`): the
 same private marker and intermediate bytes, in a sequence it acts on. -/
@@ -1201,30 +1237,46 @@ theorem params_length_le :
 theorem dec_five {n : Nat} (h : n ≤ 65535) : (Ref.dec n).length ≤ 5 :=
   dec_length_le 4 n (Nat.lt_of_le_of_lt h (by decide))
 
+theorem field_len {o : Option Nat} (h : ∀ n ∈ o, n ≤ 65535) : (o.elim [] Ref.dec).length ≤ 5 := by
+  cases o with
+  | none => simp
+  | some n => exact dec_five (h n rfl)
+
 theorem tail_len :
-    ∀ rest : List (Nat × Bool),
-      (∀ p ∈ rest, p.1 ≤ 65535) →
-        (rest.flatMap fun p => [if p.2 then (0x3A : UInt8) else 0x3B] ++ Ref.dec p.1).length ≤
+    ∀ rest : List (Option Nat × Bool),
+      (∀ p ∈ rest, ∀ n ∈ p.1, n ≤ 65535) →
+        (rest.flatMap fun p =>
+              [if p.2 then (0x3A : UInt8) else 0x3B] ++ p.1.elim [] Ref.dec).length ≤
           6 * rest.length
   | [], _ => by simp
   | p :: rest, h => by
-    have h1 := dec_five (h p List.mem_cons_self)
+    have h1 := field_len (h p List.mem_cons_self)
     have h2 := tail_len rest fun q hq => h q (List.mem_cons_of_mem _ hq)
     rw [List.flatMap_cons, List.length_append, List.length_append, List.length_singleton,
       List.length_cons]
     omega
 
-theorem subParams_len (qs : List (Nat × Bool)) (h : ∀ p ∈ qs, p.1 ≤ 65535) :
-    (Stream.subParams qs).length ≤ 6 * qs.length := by
-  cases qs with
-  | nil => simp [Stream.subParams]
+theorem subFields_len (fs : List (Option Nat × Bool)) (h : ∀ p ∈ fs, ∀ n ∈ p.1, n ≤ 65535) :
+    (Stream.subFields fs).length ≤ 6 * fs.length := by
+  cases fs with
+  | nil => simp [Stream.subFields]
   | cons p rest =>
-    obtain ⟨n, s⟩ := p
-    have h1 := dec_five (n := n) (h (n, s) List.mem_cons_self)
+    obtain ⟨o, s⟩ := p
+    have h1 := field_len (o := o) (h (o, s) List.mem_cons_self)
     have h2 := tail_len rest fun q hq => h q (List.mem_cons_of_mem _ hq)
-    simp only [Stream.subParams]
+    simp only [Stream.subFields]
     rw [List.length_append, List.length_cons]
     omega
+
+theorem subParams_len (qs : List (Nat × Bool)) (h : ∀ p ∈ qs, p.1 ≤ 65535) :
+    (Stream.subParams qs).length ≤ 6 * qs.length := by
+  have :=
+    subFields_len (qs.map fun p => (some p.1, p.2)) fun p hp n hn => by
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      simp only [Option.mem_def, Option.some.injEq] at hn
+      subst hn
+      exact h q hq
+  rwa [subFields_some, List.length_map] at this
 
 theorem spelling_len (c : Stream.Csi) (hl : c.params.length ≤ 30)
     (hv : ∀ p ∈ c.params, p.1 ≤ 65535) : c.spelling.length ≤ 181 + c.inters.length := by
@@ -1272,9 +1324,8 @@ theorem fits_ref (a : Ref.Sgr) : Fits (Stream.SgrEntry.ref a).params a.params.le
     obtain ⟨n, hn, rfl⟩ := hq
     exact sgr_params_le a n hn⟩
 
-theorem fits_departs {l r : List (Nat × Bool)} (h : ∀ p ∈ l ++ r, p.1 ≤ 65535) :
-    Fits (Stream.SgrEntry.departs l).params l.length :=
-  ⟨Nat.le_refl _, fun q hq => h q (List.mem_append_left r hq)⟩
+theorem fits_self {qs : List (Nat × Bool)} (h : ∀ q ∈ qs, q.1 ≤ 65535) : Fits qs qs.length :=
+  ⟨Nat.le_refl _, h⟩
 
 theorem sgrCode_fits {n : Nat} (h : n ≤ 65535) :
     Fits ((Stream.sgrCode n).flatMap Stream.SgrEntry.params) 1 := by
@@ -1292,68 +1343,38 @@ theorem sgr_fits (ps : List (Nat × Bool)) :
       Fits ((Stream.sgrEntries ps).flatMap Stream.SgrEntry.params)
         (ps.dropWhile fun p => p.2).length := by
   fun_induction Stream.sgrEntries ps
-  case case1 =>
+  case case1 | case10 =>
     intro; simp [Fits]
   case case2 fst rest ih =>
     intro h
     rw [List.dropWhile_cons_of_pos (by rfl)]
     exact ih fun p hp => h p (List.mem_cons_of_mem _ hp)
-  case case3 n _ s i t r ih =>
+  case case3 r ih | case4 r ih | case5 r ih | case6 r _ ih | case7 r _
+    ih =>
     intro h
     rw [List.flatMap_cons, List.dropWhile_cons_of_neg (by simp)]
     have := drop_le r
     refine fits_mono (fits_append (fits_ref _) (ih fun p hp => h p (by simp [hp]))) ?_
     split <;> simp [Ref.Sgr.params] <;> omega
-  case case4 n _ s x r1 g1 b1 r ih =>
-    intro h
-    rw [List.flatMap_cons, List.dropWhile_cons_of_neg (by simp)]
-    have := drop_le r
-    refine fits_mono (fits_append (fits_ref _) (ih fun p hp => h p (by simp [hp]))) ?_
-    split <;> simp [Ref.Sgr.params] <;> omega
-  case case5 n _ s r1 s1 g1 s2 b1 s3 r _ ih =>
-    intro h
-    rw [List.flatMap_cons, List.dropWhile_cons_of_neg (by simp)]
-    have := drop_le r
-    refine fits_mono (fits_append (fits_ref _) (ih fun p hp => h p (by simp [hp]))) ?_
-    split <;> simp [Ref.Sgr.params] <;> omega
-  case case6 n _ s r _ _ ih =>
+  case case8 r _ _ _ ih | case9 r _ ih | case16 r _ _ _ _ _ _
+    ih =>
     intro h
     rw [List.dropWhile_cons_of_neg (by simp)]
     have := drop_le r
     refine fits_mono (ih fun p hp => h p (by simp [hp])) ?_
     simp
     omega
-  case case7 =>
-    intro; simp [Fits]
-  case case8 s5 i si r _ ih =>
+  case case11 r _ ih | case12 r _ ih | case13 r _ ih | case14 r _ _ ih | case15 r _ _
+    ih =>
     intro h
     rw [List.flatMap_cons, List.dropWhile_cons_of_neg (by simp)]
     have := drop_le r
-    refine fits_mono (fits_append (fits_departs (r := r) h) (ih fun p hp => h p (by simp [hp]))) ?_
-    simp
-    omega
-  case case9 s2 cs r1 g1 b1 r _ ih =>
-    intro h
-    rw [List.flatMap_cons, List.dropWhile_cons_of_neg (by simp)]
-    have := drop_le r
-    refine fits_mono (fits_append (fits_departs (r := r) h) (ih fun p hp => h p (by simp [hp]))) ?_
-    simp
-    omega
-  case case10 s2 r1 sr g1 sg b1 sb r _ _ ih =>
-    intro h
-    rw [List.flatMap_cons, List.dropWhile_cons_of_neg (by simp)]
-    have := drop_le r
-    refine fits_mono (fits_append (fits_departs (r := r) h) (ih fun p hp => h p (by simp [hp]))) ?_
-    simp
-    omega
-  case case11 r _ _ _ _ ih =>
-    intro h
-    rw [List.dropWhile_cons_of_neg (by simp)]
-    have := drop_le r
-    refine fits_mono (ih fun p hp => h p (by simp [hp])) ?_
-    simp
-    omega
-  case case12 n rest _ _ ih =>
+    refine fits_mono (fits_append (fits_self fun q hq => ?_) (ih fun p hp => h p (by simp [hp]))) ?_
+    · simp only [Stream.SgrEntry.params, List.mem_cons, List.mem_nil_iff, or_false] at hq
+      rcases hq with rfl | rfl | rfl | rfl | rfl <;> simp_all
+    · simp only [Stream.SgrEntry.params, List.length_cons, List.length_nil]
+      omega
+  case case17 n rest _ _ ih =>
     intro h
     have hn : n ≤ 65535 := h (n, false) List.mem_cons_self
     have hr : ∀ p ∈ rest, p.1 ≤ 65535 := fun p hp => h p (List.mem_cons_of_mem _ hp)
@@ -1403,6 +1424,73 @@ theorem sgr_len {ps : List (Nat × Bool)} (h : ∀ p ∈ ps, p.1 ≤ 65535) :
     Fits ((Stream.sgrEntries ps).flatMap Stream.SgrEntry.params) ps.length :=
   fits_mono (sgr_fits ps h) (drop_le ps)
 
+/-- An entry's fields with no colour space are its parameters. -/
+theorem fields_false (e : Stream.SgrEntry) :
+    e.fields false = e.params.map fun p => (some p.1, p.2) := by
+  cases e <;> simp [Stream.SgrEntry.fields, Stream.SgrEntry.params]
+
+/-- A field linger writes for an entry is one of its parameters or an empty colour space. -/
+theorem fields_mem {e : Stream.SgrEntry} {space : Bool} {q : Option Nat × Bool}
+    (h : q ∈ e.fields space) : q ∈ e.fields false ∨ q = (none, true) := by
+  cases e with
+  | ref a => exact .inl h
+  | departs ps => exact .inl h
+  | underlineRgb r g b =>
+    cases space with
+    | false => exact .inl h
+    | true =>
+      simp [Stream.SgrEntry.fields] at h
+      rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [Stream.SgrEntry.fields]
+
+theorem fields_vals {es : List Stream.SgrEntry}
+    (h : ∀ p ∈ es.flatMap Stream.SgrEntry.params, p.1 ≤ 65535) (space : Bool) :
+    ∀ q ∈ es.flatMap (Stream.SgrEntry.fields space), ∀ n ∈ q.1, n ≤ 65535 := by
+  intro q hq n hn
+  obtain ⟨e, he, hq⟩ := List.mem_flatMap.mp hq
+  rcases fields_mem hq with hq | rfl
+  · rw [fields_false] at hq
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+    simp only [Option.mem_def, Option.some.injEq] at hn
+    subst hn
+    exact h p (List.mem_flatMap.mpr ⟨e, he, hp⟩)
+  · simp at hn
+
+theorem fields_false_len :
+    ∀ es : List Stream.SgrEntry,
+      (es.flatMap (Stream.SgrEntry.fields false)).length =
+        (es.flatMap Stream.SgrEntry.params).length
+  | [] => rfl
+  | e :: es => by
+    rw [List.flatMap_cons, List.flatMap_cons, List.length_append, List.length_append, fields_false,
+      List.length_map, fields_false_len es]
+
+/-- What linger writes for entries whose parameters are at most 30, each at most 65535: at most
+180 bytes, in at most 30 fields. -/
+theorem written_len {es : List Stream.SgrEntry} (h : Fits (es.flatMap Stream.SgrEntry.params) 30) :
+    (es.flatMap
+            (Stream.SgrEntry.fields
+              (decide ((es.flatMap (Stream.SgrEntry.fields true)).length ≤ 30)))).length ≤
+        30 ∧
+      (Stream.subFields
+            (es.flatMap
+              (Stream.SgrEntry.fields
+                (decide ((es.flatMap (Stream.SgrEntry.fields true)).length ≤ 30))))).length ≤
+        180 := by
+  have hf :
+    (es.flatMap
+          (Stream.SgrEntry.fields
+            (decide ((es.flatMap (Stream.SgrEntry.fields true)).length ≤ 30)))).length ≤
+      30 := by
+    by_cases hs : (es.flatMap (Stream.SgrEntry.fields true)).length ≤ 30
+    · rw [decide_eq_true hs]
+      exact hs
+    · rw [decide_eq_false hs, fields_false_len]
+      exact h.1
+  have :=
+    subFields_len _
+      (fields_vals h.2 (decide ((es.flatMap (Stream.SgrEntry.fields true)).length ≤ 30)))
+  exact ⟨hf, by omega⟩
+
 /-! ## How long a control sequence rewritten is -/
 
 theorem eraseSaved_eq : Ref.eraseSaved = [0x1B, 0x5B, 0x33, 0x4A] := by
@@ -1450,8 +1538,7 @@ theorem sgrVerdict_len {body : Bytes} {ps : List (Nat × Bool)} (hv : ∀ p ∈ 
   all_goals try (cases h; done)
   injection h with h
   subst h
-  obtain ⟨h1, h2⟩ := sgr_len hv
-  have := subParams_len _ h2
+  have := (written_len (fits_mono (sgr_len hv) hl)).2
   simp only [List.length_append, List.length_cons, List.length_nil]
   omega
 

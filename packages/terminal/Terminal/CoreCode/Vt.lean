@@ -49,7 +49,8 @@ any other. A wrong width mis-aligns a restore but can never crash anything: tota
 depend on the table. -/
 
 /-- Is the codepoint a format character (`Ref.formatting`), such as ZWJ, U+200E or the BOM, which
-xterm ignores, so that after one REP has nothing to repeat, though linger attaches it as a mark? -/
+linger ignores as xterm ignores those its `CNTRL` class holds, so that after one REP has nothing to
+repeat, though linger attaches it as a mark? -/
 private def isFormatter (c : Nat) : Bool := Ref.inRanges Ref.formatting c
 
 /-- Columns a glyph occupies: the spec's `Ref.width`. -/
@@ -980,8 +981,8 @@ private def Vt.printMark (v : Vt) (ch : Char) : Vt :=
 wide characters, insert mode, and combining marks. A character that takes a cell is then the one
 REP repeats, as it came, before its character set draws it, as xterm keeps it, when REP may repeat
 it (`Vt.repeatable`), as the door asks of a restored one and as every character that takes a cell
-is (`repeatable_print`); a mark leaves the one before it, and a format character xterm ignores
-leaves none (`isFormatter`). -/
+is (`repeatable_print`); a mark leaves the one before it, and a format character leaves none
+(`isFormatter`). -/
 private def Vt.print (v : Vt) (ch : Char) : Vt :=
   let c := v.printChar ch
   let w := charWidth c
@@ -1154,12 +1155,13 @@ private def Vt.sgrSub (p : Pen) (n k : Nat) : Pen :=
         else p
   else p
 
-/-- Apply an SGR parameter list; an empty one resets. `38`/`48` take `5;n` or `2;r;g;b`, either
-separator, or `2:id:r:g:b` with the colour-space id ignored; `58`, the underline's colour, which
-linger does not keep, takes its colour as they do and changes nothing, and with none is skipped
-alone, so that no value of its colour reads as a code of its own; a code with sub-parameters goes
-to `sgrSub` with the first, and the rest are skipped, so that no sub-parameter reads as a code of
-its own; other codes go to `sgrAttr`. -/
+/-- Apply an SGR parameter list; an empty one resets. `38`/`48` take `5;n` or `2;r;g;b`, or
+`2:id:r:g:b` with the colour-space id ignored, from their sub-parameters alone when a colon follows
+the code, skipped with them when they are too few, and otherwise from the parameters that follow,
+either separator; `58`, the underline's colour, which linger does not keep, takes its colour as
+they do and changes nothing, and with none is skipped alone, so that no value of its colour reads
+as a code of its own; a code with sub-parameters goes to `sgrSub` with the first, and the rest are
+skipped, so that no sub-parameter reads as a code of its own; other codes go to `sgrAttr`. -/
 private def Vt.applySgr (v : Vt) (params : List (Nat × Bool)) : Vt :=
   -- (value, isSubParam)
   let rec go (p : Pen) : List (Nat × Bool) → Pen
@@ -1171,10 +1173,11 @@ private def Vt.applySgr (v : Vt) (params : List (Nat × Bool)) : Vt :=
         let set := fun (c : Color) =>
           if n == 38 then { p with fg := c } else if n == 48 then { p with bg := c } else p
         match rest with
-        | (5, _) :: (idx, _) :: r => go (set (color256 idx)) r
+        | (5, true) :: (idx, true) :: r | (5, false) :: (idx, _) :: r => go (set (color256 idx)) r
         -- truecolour; four colon sub-arguments lead with a colour-space id, which is skipped
         | (2, _) :: (_, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r |
-          (2, _) :: (r1, _) :: (g1, _) :: (b1, _) :: r =>
+          (2, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r |
+          (2, false) :: (r1, _) :: (g1, _) :: (b1, _) :: r =>
           let c :=
             Color.rgb (UInt8.ofNat (min r1 255)) (UInt8.ofNat (min g1 255))
               (UInt8.ofNat (min b1 255))
@@ -1184,7 +1187,7 @@ private def Vt.applySgr (v : Vt) (params : List (Nat × Bool)) : Vt :=
           if n == 58 then go p r
           else
             match r with
-            | (2, _) :: r' => go p r'
+            | (2, _) :: r' | (5, true) :: r' => go p r'
             | _ => p
       else
         go

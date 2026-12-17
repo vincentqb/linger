@@ -4179,6 +4179,34 @@ theorem passes_listed_rejects_scorc_parameter :
               t.passes = true := by
   sorry
 
+@[kills passes_listed]
+theorem passes_listed_rejects_underline_semicolons :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x5B, 0x35, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D]
+                      Mediation.feed)
+                    v .ground t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  sorry
+
+@[kills passes_listed]
+theorem passes_listed_rejects_underline_space :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases
+                      [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x32, 0x3A, 0x30, 0x3A, 0x31, 0x3A, 0x32, 0x3A,
+                        0x33, 0x6D]
+                      Mediation.feed)
+                    v .ground t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  sorry
+
 @[witness passes_listed]
 theorem passes_listed_applies :
     ∃ (v : Vt.Vt) (_ : v.atBoundary = true) (t : Stream.Token) (_ : t.Ok),
@@ -4389,6 +4417,54 @@ theorem vt_rewrites_rejects_keypad_mode_ignored :
                 (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x36, 0x36, 0x68] [0x7F] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x36, 0x36, 0x68] [0x7F] Vt.Vt.feed) v
                     t.bytes)
+                  [0x7F] := by
+  sorry
+
+@[kills vt_rewrites]
+theorem vt_rewrites_rejects_underline_short :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] [] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] [] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] []
+                      Vt.Vt.feed)
+                    v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] []
+                    Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] []
+                      Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] := by
+  sorry
+
+@[kills vt_rewrites]
+theorem vt_rewrites_rejects_index_short :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+              [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+                    [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+                      [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+                    v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+                    [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+                      [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+                    v t.bytes)
                   [0x7F] := by
   sorry
 

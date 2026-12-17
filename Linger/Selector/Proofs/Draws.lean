@@ -12,6 +12,7 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Sent
+import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
 
 public section
@@ -463,10 +464,11 @@ private theorem tok_sgr (codes : List Nat) (hne : codes ≠ []) (hl : codes.leng
   have hrp := Terminal.Mediation.read_params (m := none) (by simp) hl hv
   simp only [Option.toList_none, List.nil_append] at hrc hrp
   have hok : (Token.csi none codes 0x6D).Ok := ⟨by simp, hl, hv, by decide, by decide⟩
-  have hw :
-    subParams ((sgrEntries (codes.map (·, false))).flatMap SgrEntry.params) =
+  have hw (space : Bool) :
+    subFields ((sgrEntries (codes.map (·, false))).flatMap (SgrEntry.fields space)) =
       Terminal.Vt.Ref.params codes := by
-    rw [hes, ← Terminal.Mediation.params_subParams]
+    rw [Terminal.Vt.Reads.entries_fields space hattr, Terminal.Mediation.subFields_some, hes, ←
+      Terminal.Mediation.params_subParams]
   have he : sgrEntries (codes.map (·, false)) ≠ [] := by
     intro he
     rw [he] at hes
@@ -479,7 +481,7 @@ private theorem tok_sgr (codes : List Nat) (hne : codes ≠ []) (hl : codes.leng
   unfold sgrVerdict at hverdict
   rw [ite_eq_right (show ¬codes.map (·, false) = [] by simpa using hne)] at hverdict
   simp only at hverdict
-  rw [ite_eq_left ⟨hw, he⟩] at hverdict
+  rw [ite_eq_left ⟨hw _, he⟩] at hverdict
   split at hverdict
   · exact drawTok_reads hok hverdict (by simp [Draws])
   · rename_i hn
@@ -1627,19 +1629,13 @@ private theorem cu_sgr0 (R : List UInt8) :
   rw [show csiNum 0 0x6D = [0x1B, 0x5B, 0x30, 0x6D] by decide +kernel]
   simp [colourUnderline]
 
-/-- Whether a verdict departs from the model for the pen. -/
-private def departsPen : Verdict → Bool
-  | .departs .pen => true
+/-- Whether a verdict rewrites a sequence. -/
+private def rewritten : Verdict → Bool
+  | .rewrites _ => true
   | _ => false
 
-/-- A verdict that departs for the pen is that departure. -/
-private theorem departsPen_eq {v : Verdict} (h : departsPen v = true) : v = .departs .pen := by
-  cases v <;> simp_all [departsPen]
-  rename_i w
-  cases w <;> simp_all
-
-/-- **Bytes that begin by setting the underline's colour (SGR 58) do not only draw**, whatever
-follows: the model states no underline colour. -/
+/-- **Bytes that begin by setting the underline's colour (SGR 58) with semicolons do not only
+draw**, whatever follows: the mediator rewrites it in its colon form. -/
 private theorem not_drawing_sgr58 (X : List UInt8) :
     ¬Drawing ([0x1B, 0x5B, 0x35, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] ++ X) := by
   intro hd
@@ -1647,10 +1643,14 @@ private theorem not_drawing_sgr58 (X : List UInt8) :
   have hv :=
     csi_head ht (B := [0x35, 0x38, 0x3B, 0x35, 0x3B, 0x31]) (F := 0x6D) (by decide) (by decide)
       (by decide) hb
+  have hw : rewritten t.verdict = true := by
+    rw [hv]; decide +kernel
   exact
-    refute ht (hv.trans (departsPen_eq (by decide +kernel))) (fun _ hs => by cases hs)
-      (by
-        intro e; cases e)
+    refute ht rfl
+      (fun _ e => by
+        rw [e] at hw; cases hw)
+      fun e => by
+      rw [e] at hw; cases hw
 
 /-- **An update from no rows to the chooser's rows, each setting the underline's colour after each
 SGR, does not only draw**: it sets it after the first row's pen reset. -/

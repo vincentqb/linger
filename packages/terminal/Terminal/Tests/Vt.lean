@@ -219,13 +219,16 @@ example :
       true := by
   native_decide
 
-/-- 58, the underline's colour, is read with its colour as one attribute, as the terminals that
-define it read it, and changes nothing linger draws: `58;5;9` sets neither blink nor strike, and a
-direct colour's values set no attribute either; 58 with no colour is skipped alone. -/
+/-- 58, the underline's colour, is read with its colour as one attribute, as kitty, VTE and tmux
+read it, and changes nothing linger draws: `58;5;9` sets neither blink nor strike, and a direct
+colour's values set no attribute either; with sub-parameters it takes its colour from them alone,
+and with too few is skipped with them, as xterm reads it too, so that `58:5;3` sets italic; and with
+no colour it is skipped alone, as xterm reads it. -/
 example :
     (let v := screen 10 2 "\x1b[1m"
      (feedStr v "\x1b[58;5;9m").pen == v.pen && (feedStr v "\x1b[58:5:9m").pen == v.pen &&
        (feedStr v "\x1b[58;2;1;2;3m").pen == v.pen && (feedStr v "\x1b[58:2::1:2:3m").pen == v.pen &&
+       (feedStr v "\x1b[58:5;3m").pen == { v.pen with italic := true } &&
        (feedStr v "\x1b[58;5;9;3m").pen == { v.pen with italic := true } &&
        (feedStr v "\x1b[58;3m").pen == { v.pen with italic := true }) =
       true := by

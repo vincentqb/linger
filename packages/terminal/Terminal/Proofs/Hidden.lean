@@ -589,7 +589,7 @@ theorem go_code_attr (p : Pen) {n : Nat} (hn : ¬(n = 38 ∨ n = 48 ∨ n = 58))
   · rfl
 
 theorem go_five (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48 ∨ n = 58) (s t : Bool) (i : Nat)
-    (r : List (Nat × Bool)) :
+    (r : List (Nat × Bool)) (hst : s = true → t = true) :
     Vt.applySgr.go p ((n, false) :: (5, s) :: (i, t) :: r) =
       Vt.applySgr.go
         (if n == 38 then { p with fg := color256 i }
@@ -601,7 +601,10 @@ theorem go_five (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48 ∨ n = 58) (s t : B
   rw [ite_eq_left
       (by
         simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
-  rfl
+  cases s
+  · rfl
+  · obtain rfl := hst rfl
+    rfl
 
 theorem go_colon (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48 ∨ n = 58) (s : Bool) (x r1 g1 b1 : Nat)
     (r : List (Nat × Bool)) :
@@ -629,12 +632,10 @@ theorem go_colon (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48 ∨ n = 58) (s : Bo
         simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
   rfl
 
-theorem go_semi (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48 ∨ n = 58) (s : Bool) (r1 : Nat)
-    (s1 : Bool) (g1 : Nat) (s2 : Bool) (b1 : Nat) (s3 : Bool) (r : List (Nat × Bool))
-    (hc :
-      ∀ (b : Nat) (r' : List (Nat × Bool)),
-        s1 = true → s2 = true → r = (b, true) :: r' → s3 = true → False) :
-    Vt.applySgr.go p ((n, false) :: (2, s) :: (r1, s1) :: (g1, s2) :: (b1, s3) :: r) =
+theorem go_four (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48 ∨ n = 58) (r1 g1 b1 : Nat)
+    (r : List (Nat × Bool))
+    (hr : ∀ (b : Nat) (r' : List (Nat × Bool)), r = (b, true) :: r' → False) :
+    Vt.applySgr.go p ((n, false) :: (2, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r) =
       Vt.applySgr.go
         (if n == 38 then
           { p with
@@ -656,25 +657,57 @@ theorem go_semi (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48 ∨ n = 58) (s : Boo
       (by
         simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
   split
-  · rename_i heq
-    simp at heq
-  · rename_i heq
-    simp only [List.cons.injEq, Prod.mk.injEq] at heq
-    obtain ⟨⟨-, -⟩, ⟨-, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩ := heq
-    exact (hc _ _ rfl rfl rfl rfl).elim
-  · rename_i heq
-    simp only [List.cons.injEq, Prod.mk.injEq] at heq
-    obtain ⟨⟨-, -⟩, ⟨rfl, -⟩, ⟨rfl, -⟩, ⟨rfl, -⟩, rfl⟩ := heq
-    rfl
-  · next _ _ _ h3 => exact (h3 s r1 s1 g1 s2 b1 s3 r rfl).elim
+  · rename_i heq; simp at heq
+  · rename_i heq; simp at heq
+  · rename_i heq; cases heq; exact (hr _ _ rfl).elim
+  · rename_i heq; cases heq; rfl
+  · rename_i heq; simp at heq
+  · rename_i _ _ _ h4 _; exact (h4 _ _ _ _ rfl).elim
+
+theorem go_semi (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48 ∨ n = 58) (r1 : Nat) (s1 : Bool)
+    (g1 : Nat) (s2 : Bool) (b1 : Nat) (s3 : Bool) (r : List (Nat × Bool))
+    (hc :
+      ∀ (b : Nat) (r' : List (Nat × Bool)),
+        s1 = true → s2 = true → r = (b, true) :: r' → s3 = true → False) :
+    Vt.applySgr.go p ((n, false) :: (2, false) :: (r1, s1) :: (g1, s2) :: (b1, s3) :: r) =
+      Vt.applySgr.go
+        (if n == 38 then
+          { p with
+            fg :=
+              .rgb (UInt8.ofNat (min r1 255)) (UInt8.ofNat (min g1 255))
+                (UInt8.ofNat (min b1 255)) }
+        else
+          if n == 48 then
+            { p with
+              bg :=
+                .rgb (UInt8.ofNat (min r1 255)) (UInt8.ofNat (min g1 255))
+                  (UInt8.ofNat (min b1 255)) }
+          else p)
+        r := by
+  conv =>
+    lhs; unfold Vt.applySgr.go
+  dsimp only
+  rw [ite_eq_left
+      (by
+        simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
+  split
+  · rename_i heq; simp at heq
+  · rename_i heq; simp at heq
+  · rename_i heq; cases heq; exact (hc _ _ rfl rfl rfl rfl).elim
+  · rename_i heq; simp at heq
+  · rename_i heq; cases heq; rfl
+  · rename_i _ _ _ _ h5; exact (h5 _ _ _ _ _ _ _ rfl).elim
 
 theorem go_two (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48) (s : Bool) {r : List (Nat × Bool)}
-    (h4 :
+    (h3 :
       ∀ (fst r1 g1 b1 : Nat) (r' : List (Nat × Bool)),
         r = (fst, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r' → False)
+    (h4 :
+      ∀ (r1 g1 b1 : Nat) (r' : List (Nat × Bool)),
+        r = (r1, true) :: (g1, true) :: (b1, true) :: r' → s = true → False)
     (h5 :
       ∀ (r1 : Nat) (s1 : Bool) (g1 : Nat) (s2 : Bool) (b1 : Nat) (s3 : Bool)
-        (r' : List (Nat × Bool)), r = (r1, s1) :: (g1, s2) :: (b1, s3) :: r' → False) :
+        (r' : List (Nat × Bool)), r = (r1, s1) :: (g1, s2) :: (b1, s3) :: r' → s = false → False) :
     Vt.applySgr.go p ((n, false) :: (2, s) :: r) = Vt.applySgr.go p r := by
   conv =>
     lhs; unfold Vt.applySgr.go
@@ -683,24 +716,40 @@ theorem go_two (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48) (s : Bool) {r : List
       (by
         simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
   split
-  · rename_i heq
-    simp at heq
-  · rename_i heq
-    simp only [List.cons.injEq, Prod.mk.injEq] at heq
-    exact (h4 _ _ _ _ _ heq.2).elim
-  · rename_i heq
-    simp only [List.cons.injEq, Prod.mk.injEq] at heq
-    exact (h5 _ _ _ _ _ _ _ heq.2).elim
+  · rename_i heq; simp at heq
+  · rename_i heq; simp at heq
+  · rename_i heq; cases heq; exact (h3 _ _ _ _ _ rfl).elim
+  · rename_i heq; cases heq; exact (h4 _ _ _ _ rfl rfl).elim
+  · rename_i heq; cases heq; exact (h5 _ _ _ _ _ _ _ rfl rfl).elim
+  · rw [ite_eq_right
+        (by
+          simp only [beq_iff_eq]; omega)]
+    rfl
+
+theorem go_five_skip (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48) {r : List (Nat × Bool)}
+    (hr : ∀ (i : Nat) (r' : List (Nat × Bool)), r = (i, true) :: r' → False) :
+    Vt.applySgr.go p ((n, false) :: (5, true) :: r) = Vt.applySgr.go p r := by
+  conv =>
+    lhs; unfold Vt.applySgr.go
+  dsimp only
+  rw [ite_eq_left
+      (by
+        simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
+  split
+  · rename_i heq; cases heq; exact (hr _ _ rfl).elim
+  · rename_i heq; simp at heq
+  · rename_i heq; simp at heq
+  · rename_i heq; simp at heq
+  · rename_i heq; simp at heq
   · rw [ite_eq_right
         (by
           simp only [beq_iff_eq]; omega)]
     rfl
 
 theorem go_ext_other (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48) {rest : List (Nat × Bool)}
-    (h5 :
-      ∀ (s : Bool) (i : Nat) (t : Bool) (r : List (Nat × Bool)),
-        rest = (5, s) :: (i, t) :: r → False)
-    (h2 : ∀ (s : Bool) (r : List (Nat × Bool)), rest = (2, s) :: r → False) :
+    (h5 : ∀ (i : Nat) (s : Bool) (r : List (Nat × Bool)), rest = (5, false) :: (i, s) :: r → False)
+    (h2 : ∀ (s : Bool) (r : List (Nat × Bool)), rest = (2, s) :: r → False)
+    (h5' : ∀ r : List (Nat × Bool), rest = (5, true) :: r → False) :
     Vt.applySgr.go p ((n, false) :: rest) = p := by
   conv =>
     lhs; unfold Vt.applySgr.go
@@ -709,7 +758,9 @@ theorem go_ext_other (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48) {rest : List (
       (by
         simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
   split
-  · exact (h5 _ _ _ _ rfl).elim
+  · exact (h5' _ rfl).elim
+  · exact (h5 _ _ _ rfl).elim
+  · exact (h2 _ _ rfl).elim
   · exact (h2 _ _ rfl).elim
   · exact (h2 _ _ rfl).elim
   · rw [ite_eq_right
@@ -717,27 +768,33 @@ theorem go_ext_other (p : Pen) {n : Nat} (hn : n = 38 ∨ n = 48) {rest : List (
           simp only [beq_iff_eq]; omega)]
     split
     · exact (h2 _ _ rfl).elim
+    · exact (h5' _ rfl).elim
     · rfl
 
 theorem go_58_rest (p : Pen) {rest : List (Nat × Bool)}
-    (h5 :
-      ∀ (s : Bool) (i : Nat) (t : Bool) (r : List (Nat × Bool)),
-        rest = (5, s) :: (i, t) :: r → False)
-    (hc :
+    (h1 : ∀ (i : Nat) (r : List (Nat × Bool)), rest = (5, true) :: (i, true) :: r → False)
+    (h2 : ∀ (i : Nat) (s : Bool) (r : List (Nat × Bool)), rest = (5, false) :: (i, s) :: r → False)
+    (h3 :
       ∀ (s : Bool) (x r1 g1 b1 : Nat) (r : List (Nat × Bool)),
         rest = (2, s) :: (x, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r → False)
-    (hs :
-      ∀ (s : Bool) (r1 : Nat) (s1 : Bool) (g1 : Nat) (s2 : Bool) (b1 : Nat) (s3 : Bool)
-        (r : List (Nat × Bool)), rest = (2, s) :: (r1, s1) :: (g1, s2) :: (b1, s3) :: r → False) :
+    (h4 :
+      ∀ (r1 g1 b1 : Nat) (r : List (Nat × Bool)),
+        rest = (2, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r → False)
+    (h5 :
+      ∀ (r1 : Nat) (s1 : Bool) (g1 : Nat) (s2 : Bool) (b1 : Nat) (s3 : Bool)
+        (r : List (Nat × Bool)),
+        rest = (2, false) :: (r1, s1) :: (g1, s2) :: (b1, s3) :: r → False) :
     Vt.applySgr.go p ((58, false) :: rest) = Vt.applySgr.go p rest := by
   conv =>
     lhs; unfold Vt.applySgr.go
   dsimp only
   rw [ite_eq_left (by decide)]
   split
-  · exact (h5 _ _ _ _ rfl).elim
-  · exact (hc _ _ _ _ _ _ rfl).elim
-  · exact (hs _ _ _ _ _ _ _ _ rfl).elim
+  · exact (h1 _ _ rfl).elim
+  · exact (h2 _ _ _ rfl).elim
+  · exact (h3 _ _ _ _ _ _ rfl).elim
+  · exact (h4 _ _ _ _ rfl).elim
+  · exact (h5 _ _ _ _ _ _ _ rfl).elim
   · rw [ite_eq_left (by decide)]
 
 theorem go_skip (p : Pen) :
@@ -835,44 +892,18 @@ theorem code_lead (n : Nat) : ∀ e ∈ Stream.sgrCode n, Lead e := by
 
 theorem entries_lead (ps : List (Nat × Bool)) : ∀ e ∈ Stream.sgrEntries ps, Lead e := by
   fun_induction Stream.sgrEntries ps
-  case case1 =>
+  case case1 | case10 =>
     intro e he; cases he
-  case case2 ih => exact ih
-  case case3 ih =>
+  case case2 ih | case8 ih | case9 ih | case16 ih => exact ih
+  case case3 ih | case4 ih | case5 ih | case6 ih | case7 ih | case11 ih | case12 ih | case13 ih |
+    case14 ih | case15 ih =>
     intro e he
     rcases List.mem_cons.1 he with rfl | he
-    · exact lead_ref _
+    · first
+      | exact lead_ref _
+      | exact ⟨_, _, rfl, rfl⟩
     · exact ih e he
-  case case4 ih =>
-    intro e he
-    rcases List.mem_cons.1 he with rfl | he
-    · exact lead_ref _
-    · exact ih e he
-  case case5 ih =>
-    intro e he
-    rcases List.mem_cons.1 he with rfl | he
-    · exact lead_ref _
-    · exact ih e he
-  case case6 ih => exact ih
-  case case7 =>
-    intro e he; cases he
-  case case8 ih =>
-    intro e he
-    rcases List.mem_cons.1 he with rfl | he
-    · exact ⟨_, _, rfl, rfl⟩
-    · exact ih e he
-  case case9 ih =>
-    intro e he
-    rcases List.mem_cons.1 he with rfl | he
-    · exact ⟨_, _, rfl, rfl⟩
-    · exact ih e he
-  case case10 ih =>
-    intro e he
-    rcases List.mem_cons.1 he with rfl | he
-    · exact ⟨_, _, rfl, rfl⟩
-    · exact ih e he
-  case case11 ih => exact ih
-  case case12 n rest _ _ ih =>
+  case case17 n rest _ _ ih =>
     intro e he
     rcases List.mem_append.1 he with he | he
     · split at he
@@ -882,22 +913,56 @@ theorem entries_lead (ps : List (Nat × Bool)) : ∀ e ∈ Stream.sgrEntries ps,
       · exact code_lead n e he
     · exact ih e he
 
-theorem flat_head (ps : List (Nat × Bool)) (b : Nat) (r : List (Nat × Bool))
-    (h : (Stream.sgrEntries ps).flatMap Stream.SgrEntry.params = (b, true) :: r) : False := by
-  have hl := entries_lead ps
+theorem fields_head {e : Stream.SgrEntry} {y : Nat × Bool} {ys : List (Nat × Bool)}
+    (h : e.params = y :: ys) (space : Bool) : ∃ zs, e.fields space = (some y.1, y.2) :: zs := by
+  cases e with
+  | ref a =>
+    show ∃ zs, (Stream.SgrEntry.ref a).fields false = _
+    rw [Mediation.fields_false, h]
+    exact ⟨_, rfl⟩
+  | departs l =>
+    show ∃ zs, (Stream.SgrEntry.departs l).fields false = _
+    rw [Mediation.fields_false, h]
+    exact ⟨_, rfl⟩
+  | underlineRgb r g b =>
+    simp only [Stream.SgrEntry.params, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact ⟨_, rfl⟩
+
+/-- What linger writes for an SGR sequence's entries begins with a value no colon introduces. -/
+theorem fields_lead (ps : List (Nat × Bool)) (space : Bool) :
+    ∀ p ∈ ((Stream.sgrEntries ps).flatMap (Stream.SgrEntry.fields space)).head?,
+      p.1.isSome ∧ p.2 = false := by
+  intro p hp
   cases he : Stream.sgrEntries ps with
   | nil =>
-    rw [he] at h; cases h
+    rw [he] at hp; cases hp
   | cons e
     es =>
     obtain ⟨y, ys, hy, hf⟩ :=
-      hl e
+      entries_lead ps e
         (by
           rw [he]; exact List.mem_cons_self)
-    rw [he, List.flatMap_cons, hy, List.cons_append] at h
-    injection h with h1
-    rw [h1] at hf
-    cases hf
+    obtain ⟨zs, hz⟩ := fields_head hy space
+    rw [he, List.flatMap_cons, hz, List.cons_append, List.head?_cons, Option.mem_def,
+      Option.some.injEq] at hp
+    subst hp
+    exact ⟨rfl, hf⟩
+
+theorem flat_head (ps : List (Nat × Bool)) (space : Bool) (b : Nat) (r : List (Nat × Bool))
+    (h :
+      ((Stream.sgrEntries ps).flatMap (Stream.SgrEntry.fields space)).map
+          (fun q => (q.1.getD 0, q.2)) =
+        (b, true) :: r) :
+    False := by
+  cases hf : (Stream.sgrEntries ps).flatMap (Stream.SgrEntry.fields space) with
+  | nil =>
+    rw [hf] at h; cases h
+  | cons q qs =>
+    have hq := (fields_lead ps space q (by simp [hf])).2
+    rw [hf, List.map_cons, List.cons.injEq, Prod.mk.injEq] at h
+    rw [h.1.2] at hq
+    cases hq
 
 theorem code_flat {n : Nat} (h : Stream.sgrCode n ≠ []) :
     (Stream.sgrCode n).flatMap Stream.SgrEntry.params = [(n, false)] := by
@@ -916,6 +981,31 @@ theorem code_flat {n : Nat} (h : Stream.sgrCode n ≠ []) :
   · intro; rfl
   · intro h; exact absurd rfl h
 
+theorem code_plain (n : Nat) : ∀ e ∈ Stream.sgrCode n, ∀ r g b, e ≠ .underlineRgb r g b := by
+  intro e he r g b hrgb
+  subst hrgb
+  unfold Stream.sgrCode at he
+  repeat' split at he
+  all_goals simp at he
+
+/-- The fields linger writes for entries other than the underline's direct colour, as the
+terminal reads them: the entries' parameters. -/
+theorem map_fields (space : Bool) {es : List Stream.SgrEntry}
+    (h : ∀ e ∈ es, ∀ r g b, e ≠ .underlineRgb r g b) :
+    (es.flatMap (Stream.SgrEntry.fields space)).map (fun q => (q.1.getD 0, q.2)) =
+      es.flatMap Stream.SgrEntry.params := by
+  induction es with
+  | nil => rfl
+  | cons e es
+    ih =>
+    rw [List.flatMap_cons, List.flatMap_cons, List.map_append,
+      ih fun e' he' => h e' (List.mem_cons_of_mem _ he')]
+    congr 1
+    cases e with
+    | ref a => simp [Stream.SgrEntry.fields, Stream.SgrEntry.params]
+    | departs l => simp [Stream.SgrEntry.fields, Stream.SgrEntry.params, Function.comp_def]
+    | underlineRgb r g b => exact absurd rfl (h _ List.mem_cons_self r g b)
+
 theorem u8_min' (i : UInt8) : UInt8.ofNat (min i.toNat 255) = i := by
   have h := i.toNat_lt
   rw [Nat.min_eq_left (by omega), UInt8.ofNat_toNat]
@@ -932,34 +1022,84 @@ theorem min_toNat (x : Nat) : min (UInt8.ofNat (min x 255)).toNat 255 = min x 25
   rw [ofNat_min]
   omega
 
-theorem go_entries (ps : List (Nat × Bool)) :
+/-- The underline's direct colour, as the terminal reads the fields linger writes for it, with or
+without its empty colour space: it changes nothing, and what follows is read as it was. -/
+theorem go_underline (p : Pen) (space : Bool) (r1 g1 b1 : Nat) (r : List (Nat × Bool)) :
+    Vt.applySgr.go p
+        (((Stream.sgrEntries r).flatMap (Stream.SgrEntry.fields space)).map fun q =>
+          (q.1.getD 0, q.2)) =
+      Vt.applySgr.go p
+        (((Stream.SgrEntry.underlineRgb r1 g1 b1).fields space).map (fun q => (q.1.getD 0, q.2)) ++
+          ((Stream.sgrEntries r).flatMap (Stream.SgrEntry.fields space)).map fun q =>
+            (q.1.getD 0, q.2)) := by
+  cases space
+  · show
+      _ =
+        Vt.applySgr.go p
+          ((58, false) ::
+            (2, true) ::
+            (r1, true) ::
+            (g1, true) ::
+            (b1, true) ::
+            ((Stream.sgrEntries r).flatMap (Stream.SgrEntry.fields false)).map fun q =>
+              (q.1.getD 0, q.2))
+    rw [go_four p (by omega) r1 g1 b1 _ (flat_head r false)]
+    rfl
+  · show
+      _ =
+        Vt.applySgr.go p
+          ((58, false) ::
+            (2, true) ::
+            (0, true) ::
+            (r1, true) ::
+            (g1, true) ::
+            (b1, true) ::
+            ((Stream.sgrEntries r).flatMap (Stream.SgrEntry.fields true)).map fun q =>
+              (q.1.getD 0, q.2))
+    rw [go_colon p (by omega) true 0 r1 g1 b1 _]
+    rfl
+
+/-- An SGR sequence's parameters, as the terminal reads them, and the fields linger writes for
+their entries, with or without the underline's direct colours' empty colour spaces, as it reads
+them, set the same pen. -/
+theorem go_entries (ps : List (Nat × Bool)) (space : Bool) :
     ∀ p : Pen,
       Vt.applySgr.go p ps =
-        Vt.applySgr.go p ((Stream.sgrEntries ps).flatMap Stream.SgrEntry.params) := by
+        Vt.applySgr.go p
+          (((Stream.sgrEntries ps).flatMap (Stream.SgrEntry.fields space)).map fun q =>
+            (q.1.getD 0, q.2)) := by
   fun_induction Stream.sgrEntries ps
   case case1 =>
     intro p; rfl
   case case2 fst rest ih =>
     intro p; rw [go_sub]; exact ih p
-  case case3 n hn s i t r ih =>
+  case case3 n hn i r ih | case4 n hn i _ r ih =>
     intro p
-    rw [go_five p (by omega) s t i r, ih, List.flatMap_cons]
+    first
+    | rw [go_five p (by omega) true true i r fun _ => rfl]
+    | rw [go_five p (by omega) false _ i r fun h => nomatch h]
+    rw [ih, List.flatMap_cons, List.map_append]
     rcases hn with rfl | rfl
     · show
         _ =
           Vt.applySgr.go p
             ((38, false) :: (5, false) :: ((UInt8.ofNat (min i 255)).toNat, false) :: _)
-      rw [go_five p (by omega), color_toNat]
+      rw [go_five p (by omega) false false _ _ id, color_toNat]
       rfl
     · show
         _ =
           Vt.applySgr.go p
             ((48, false) :: (5, false) :: ((UInt8.ofNat (min i 255)).toNat, false) :: _)
-      rw [go_five p (by omega), color_toNat]
+      rw [go_five p (by omega) false false _ _ id, color_toNat]
       rfl
-  case case4 n hn s x r1 g1 b1 r ih =>
+  case case5 n hn _ _ r1 g1 b1 r ih | case6 n hn r1 g1 b1 r _ ih | case7 n hn r1 _ g1 _ b1 _ r _
+    ih =>
     intro p
-    rw [go_colon p (by omega) s x r1 g1 b1 r, ih, List.flatMap_cons]
+    first
+    | rw [go_colon p (by omega) _ _ r1 g1 b1 r]
+    | rw [go_four p (by omega) r1 g1 b1 r ‹_›]
+    | rw [go_semi p (by omega) r1 _ g1 _ b1 _ r ‹_›]
+    rw [ih, List.flatMap_cons, List.map_append]
     rcases hn with rfl | rfl
     · show
         _ =
@@ -969,8 +1109,8 @@ theorem go_entries (ps : List (Nat × Bool)) :
               ((UInt8.ofNat (min r1 255)).toNat, false) ::
               ((UInt8.ofNat (min g1 255)).toNat, false) ::
               ((UInt8.ofNat (min b1 255)).toNat, false) :: _)
-      rw [go_semi p (by omega) false _ false _ false _ false _ (by simp), min_toNat, min_toNat,
-        min_toNat]
+      rw [go_semi p (by omega) _ false _ false _ false _ (fun _ _ h => nomatch h), min_toNat,
+        min_toNat, min_toNat]
       rfl
     · show
         _ =
@@ -980,122 +1120,104 @@ theorem go_entries (ps : List (Nat × Bool)) :
               ((UInt8.ofNat (min r1 255)).toNat, false) ::
               ((UInt8.ofNat (min g1 255)).toNat, false) ::
               ((UInt8.ofNat (min b1 255)).toNat, false) :: _)
-      rw [go_semi p (by omega) false _ false _ false _ false _ (by simp), min_toNat, min_toNat,
-        min_toNat]
+      rw [go_semi p (by omega) _ false _ false _ false _ (fun _ _ h => nomatch h), min_toNat,
+        min_toNat, min_toNat]
       rfl
-  case case5 n hn s r1 s1 g1 s2 b1 s3 r hc ih =>
+  case case8 n hn s r h3 h4 h5 ih =>
     intro p
-    rw [go_semi p (by omega) s r1 s1 g1 s2 b1 s3 r hc, ih, List.flatMap_cons]
-    rcases hn with rfl | rfl
-    · show
-        _ =
-          Vt.applySgr.go p
-            ((38, false) ::
-              (2, false) ::
-              ((UInt8.ofNat (min r1 255)).toNat, false) ::
-              ((UInt8.ofNat (min g1 255)).toNat, false) ::
-              ((UInt8.ofNat (min b1 255)).toNat, false) :: _)
-      rw [go_semi p (by omega) false _ false _ false _ false _ (by simp), min_toNat, min_toNat,
-        min_toNat]
-      rfl
-    · show
-        _ =
-          Vt.applySgr.go p
-            ((48, false) ::
-              (2, false) ::
-              ((UInt8.ofNat (min r1 255)).toNat, false) ::
-              ((UInt8.ofNat (min g1 255)).toNat, false) ::
-              ((UInt8.ofNat (min b1 255)).toNat, false) :: _)
-      rw [go_semi p (by omega) false _ false _ false _ false _ (by simp), min_toNat, min_toNat,
-        min_toNat]
-      rfl
-  case case6 n hn s r h4 h5 ih =>
-    intro p
-    rw [go_two p hn s h4 h5]
+    rw [go_two p hn s h3 h4 h5]
     exact ih p
-  case case7 n rest hn h5 hc hs h2 =>
+  case case9 n hn r hr ih =>
     intro p
-    rw [go_ext_other p hn (fun s i t r h => h5 s i t r h) (fun s r h => h2 s r h)]
-    rfl
-  case case8 s5 i si r _ ih =>
-    intro p
-    rw [go_five p (by omega) s5 si i r, ih, List.flatMap_cons]
-    show _ = Vt.applySgr.go p ((58, false) :: (5, s5) :: (i, si) :: _)
-    rw [go_five p (by omega)]
-    rfl
-  case case9 s2 cs r1 g1 b1 r _ ih =>
-    intro p
-    rw [go_colon p (by omega) s2 cs r1 g1 b1 r, ih, List.flatMap_cons]
-    show
-      _ =
-        Vt.applySgr.go p
-          ((58, false) :: (2, s2) :: (cs, true) :: (r1, true) :: (g1, true) :: (b1, true) :: _)
-    rw [go_colon p (by omega)]
-    rfl
-  case case10 s2 r1 sr g1 sg b1 sb r hc _ ih =>
-    intro p
-    rw [go_semi p (by omega) s2 r1 sr g1 sg b1 sb r hc, ih, List.flatMap_cons]
-    show
-      _ =
-        Vt.applySgr.go p
-          ((58, false) ::
-            (2, s2) ::
-            (r1, sr) ::
-            (g1, sg) :: (b1, sb) :: List.flatMap Stream.SgrEntry.params (Stream.sgrEntries r))
-    rw [go_semi (n := 58) p (by decide) s2 r1 sr g1 sg b1 sb _
-        (fun b r' _ _ h _ => flat_head r b r' h)]
-  case case11 r h5 hc hs _ ih =>
-    intro p
-    rw [go_58_rest p h5 hc hs]
+    rw [go_five_skip p hn hr]
     exact ih p
-  case case12 n rest h1 h2 ih =>
+  case case10 n rest hn _ h2 _ _ _ h6 h7 =>
+    intro p
+    rw [go_ext_other p hn h2 h6 h7]
+    rfl
+  case case11 i r _ ih | case12 i _ r _ ih =>
+    intro p
+    first
+    | rw [go_five p (by omega) true true i r fun _ => rfl]
+    | rw [go_five p (by omega) false _ i r fun h => nomatch h]
+    rw [ih, List.flatMap_cons, List.map_append]
+    show _ = Vt.applySgr.go p ((58, false) :: (5, true) :: (i, true) :: _)
+    rw [go_five p (by omega) true true _ _ (fun _ => rfl)]
+    rfl
+  case case13 r1 g1 b1 r _ ih | case14 r1 g1 b1 r _ _ ih | case15 r1 _ g1 _ b1 _ r _ _
+    ih =>
+    intro p
+    first
+    | rw [go_colon p (by omega) _ _ r1 g1 b1 r]
+    | rw [go_four p (by omega) r1 g1 b1 r ‹_›]
+    | rw [go_semi p (by omega) r1 _ g1 _ b1 _ r ‹_›]
+    rw [ih, List.flatMap_cons, List.map_append]
+    exact go_underline p space r1 g1 b1 r
+  case case16 r h1 h2 h3 h4 h5 _ ih =>
+    intro p
+    rw [go_58_rest p h1 h2 h3 h4 h5]
+    exact ih p
+  case case17 n rest h1 h2 ih =>
     intro p
     have hn : ¬(n = 38 ∨ n = 48 ∨ n = 58) := by omega
-    rw [List.flatMap_append]
-    rcases rest with _ | ⟨⟨k, _ | _⟩, tail⟩
-    · rw [go_code_attr p hn (fun _ _ h => by cases h), go_nil]
-      show _ = Vt.applySgr.go p ((Stream.sgrCode n).flatMap Stream.SgrEntry.params ++ [])
-      by_cases hc : Stream.sgrCode n = []
-      · rw [hc, attr_idle p hc]
-        rfl
-      · rw [code_flat hc, List.singleton_append, go_code_attr p hn (fun _ _ h => by cases h),
-          go_nil]
-    · rw [go_code_attr p hn (fun _ _ h => by cases h), ih]
-      show
-        _ =
-          Vt.applySgr.go p
-            ((Stream.sgrCode n).flatMap Stream.SgrEntry.params ++
-              (Stream.sgrEntries ((k, false) :: tail)).flatMap Stream.SgrEntry.params)
-      by_cases hc : Stream.sgrCode n = []
-      · rw [hc, attr_idle p hc]
-        rfl
-      · rw [code_flat hc, List.singleton_append,
-          go_code_attr p hn (fun b r h => flat_head ((k, false) :: tail) b r h)]
-    · rw [go_code_sub p hn k tail, ih]
-      show
-        _ =
-          Vt.applySgr.go p
-            ((if n = 4 ∧ k ≤ 5 then
-                    [Stream.SgrEntry.departs
-                        ((4, false) :: ((k, true) :: tail).takeWhile fun p => p.2)]
-                  else []).flatMap
-                Stream.SgrEntry.params ++
-              (Stream.sgrEntries ((k, true) :: tail)).flatMap Stream.SgrEntry.params)
-      by_cases h4 : n = 4 ∧ k ≤ 5
-      · obtain ⟨rfl, hk⟩ := h4
-        rw [ite_eq_left ⟨rfl, hk⟩, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-          List.takeWhile_cons_of_pos (by rfl)]
+    rw [List.flatMap_append, List.map_append, map_fields space]
+    · rcases rest with _ | ⟨⟨k, _ | _⟩, tail⟩
+      · rw [go_code_attr p hn (fun _ _ h => by cases h), go_nil]
+        show _ = Vt.applySgr.go p ((Stream.sgrCode n).flatMap Stream.SgrEntry.params ++ [])
+        by_cases hc : Stream.sgrCode n = []
+        · rw [hc, attr_idle p hc]
+          rfl
+        · rw [code_flat hc, List.singleton_append, go_code_attr p hn (fun _ _ h => by cases h),
+            go_nil]
+      · rw [go_code_attr p hn (fun _ _ h => by cases h), ih]
         show
           _ =
             Vt.applySgr.go p
-              ((4, false) ::
-                (k, true) ::
-                ((List.takeWhile (fun p => p.2) tail) ++
-                  (Stream.sgrEntries ((k, true) :: tail)).flatMap Stream.SgrEntry.params))
-        rw [go_code_sub p (by omega) k, go_sub,
-          go_skip _ _ _ (fun x hx => List.all_eq_true.1 List.all_takeWhile x hx)]
-      · rw [ite_eq_right h4, sub_idle p h4]
-        rfl
+              ((Stream.sgrCode n).flatMap Stream.SgrEntry.params ++
+                ((Stream.sgrEntries ((k, false) :: tail)).flatMap
+                      (Stream.SgrEntry.fields space)).map
+                  fun q => (q.1.getD 0, q.2))
+        by_cases hc : Stream.sgrCode n = []
+        · rw [hc, attr_idle p hc]
+          rfl
+        · rw [code_flat hc, List.singleton_append,
+            go_code_attr p hn (fun b r h => flat_head ((k, false) :: tail) space b r h)]
+      · rw [go_code_sub p hn k tail, ih]
+        show
+          _ =
+            Vt.applySgr.go p
+              ((if n = 4 ∧ k ≤ 5 then
+                      [Stream.SgrEntry.departs
+                          ((4, false) :: ((k, true) :: tail).takeWhile fun p => p.2)]
+                    else []).flatMap
+                  Stream.SgrEntry.params ++
+                ((Stream.sgrEntries ((k, true) :: tail)).flatMap (Stream.SgrEntry.fields space)).map
+                  fun q => (q.1.getD 0, q.2))
+        by_cases h4 : n = 4 ∧ k ≤ 5
+        · obtain ⟨rfl, hk⟩ := h4
+          rw [ite_eq_left ⟨rfl, hk⟩, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+            List.takeWhile_cons_of_pos (by rfl)]
+          show
+            _ =
+              Vt.applySgr.go p
+                ((4, false) ::
+                  (k, true) ::
+                  ((List.takeWhile (fun p => p.2) tail) ++
+                    ((Stream.sgrEntries ((k, true) :: tail)).flatMap
+                          (Stream.SgrEntry.fields space)).map
+                      fun q => (q.1.getD 0, q.2)))
+          rw [go_code_sub p (by omega) k, go_sub,
+            go_skip _ _ _ (fun x hx => List.all_eq_true.1 List.all_takeWhile x hx)]
+        · rw [ite_eq_right h4, sub_idle p h4]
+          rfl
+    · intro e he
+      split at he
+      · split at he
+        · rw [List.mem_singleton.1 he]
+          intro _ _ _ h
+          cases h
+        · cases he
+      · exact code_plain n e he
 
 theorem applySgr_idle (v : Vt) {ps : List (Nat × Bool)} (hne : ps ≠ [])
     (hes : Stream.sgrEntries ps = []) : v.applySgr ps = v := by
@@ -1105,7 +1227,7 @@ theorem applySgr_idle (v : Vt) {ps : List (Nat × Bool)} (hne : ps ≠ [])
     | nil => exact absurd rfl hne
     | cons _ _ => rfl
   simp only [he, Bool.false_eq_true, ↓reduceIte]
-  rw [go_entries, hes, List.flatMap_nil, go_nil]
+  rw [go_entries _ false, hes, List.flatMap_nil, List.map_nil, go_nil]
 
 /-! ## Withheld sequences with no intermediate byte -/
 
@@ -1615,32 +1737,37 @@ theorem headOk_fold :
 theorem read_head (body : List UInt8) : ∀ p ∈ (Stream.Csi.read body).params.head?, p.2 = false :=
   (headOk_close (headOk_fold body (c := {}) ⟨fun _ => rfl, fun _ h => by simp at h⟩)).2
 
-theorem fold_tail :
-    ∀ (rest : List (Nat × Bool)) (c : Stream.Csi.Collect),
+theorem fold_fields :
+    ∀ (rest : List (Option Nat × Bool)) (c : Stream.Csi.Collect),
       c.ignored = false →
         c.inters = [] →
-        c.haveCur = true →
+        (c.haveCur = true ∨ c.cur = 0 ∧ c.params ≠ []) →
         c.cur ≤ 65535 →
         c.params.length + rest.length ≤ 29 →
-        (∀ p ∈ rest, p.1 ≤ 65535) →
-        ((rest.flatMap fun p => [if p.2 then (0x3A : UInt8) else 0x3B] ++ Ref.dec p.1).foldl
+        (∀ p ∈ rest, ∀ n ∈ p.1, n ≤ 65535) →
+        ((rest.flatMap fun p => [if p.2 then (0x3A : UInt8) else 0x3B] ++ p.1.elim [] Ref.dec).foldl
               Stream.Csi.Collect.step c).close.params =
-          c.params ++ (c.cur, c.curSub) :: rest
+          c.params ++ (c.cur, c.curSub) :: rest.map fun p => (p.1.getD 0, p.2)
   | [], c, _, _, hh, hc, hl, _ => by
     have h30 : ¬30 ≤ c.params.length := by
       simp at hl; omega
-    simp only [List.flatMap_nil, List.foldl_nil]
+    simp only [List.flatMap_nil, List.foldl_nil, List.map_nil]
     unfold Stream.Csi.Collect.close
-    rw [ite_eq_left hh, ite_eq_right h30, Nat.min_eq_left hc]
-  | p :: rest, c, hig, hin, hh, hc, hl, hv => by
+    rcases hh with hh | ⟨-, hp⟩
+    · rw [ite_eq_left hh, ite_eq_right h30, Nat.min_eq_left hc]
+    · cases hcur : c.haveCur
+      · rw [ite_eq_right (by simp), ite_eq_right hp]
+        unfold Stream.Csi.Collect.push
+        rw [ite_eq_right h30, Nat.min_eq_left hc]
+      · rw [ite_eq_left rfl, ite_eq_right h30, Nat.min_eq_left hc]
+  | (o, s) :: rest, c, hig, hin, hh, hc, hl, hv => by
     have h30 : ¬30 ≤ c.params.length := by
       simp at hl; omega
     have hs :
-      c.step (if p.2 then 0x3A else 0x3B) =
+      c.step (if s then 0x3A else 0x3B) =
         { c with
-          params := c.params ++ [(c.cur, c.curSub)], cur := 0, curSub := p.2,
-          haveCur := false } := by
-      cases hb : p.2
+          params := c.params ++ [(c.cur, c.curSub)], cur := 0, curSub := s, haveCur := false } := by
+      cases s
       · show c.step 0x3B = _
         unfold Stream.Csi.Collect.step Stream.Csi.Collect.push
         dsimp only
@@ -1653,43 +1780,88 @@ theorem fold_tail :
         rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h30,
           hig, hin, Nat.min_eq_left hc]
         rfl
-    have hp1 := hv p List.mem_cons_self
+    have hl' : c.params.length + 1 + rest.length ≤ 29 := by
+      simp at hl; omega
+    have hv' : ∀ q ∈ rest, ∀ n ∈ q.1, n ≤ 65535 := fun q hq => hv q (List.mem_cons_of_mem _ hq)
     rw [List.flatMap_cons, List.foldl_append, List.foldl_append, List.foldl_cons, List.foldl_nil,
-      hs,
-      fold_dec p.1 hp1
-        { c with
-          params := c.params ++ [(c.cur, c.curSub)], cur := 0, curSub := p.2, haveCur := false }
-        hig hin rfl,
-      fold_tail rest
-        { c with
-          params := c.params ++ [(c.cur, c.curSub)], cur := p.1, curSub := p.2, haveCur := true }
-        hig hin rfl hp1
+      hs]
+    cases o with
+    | none =>
+      rw [Option.elim_none, List.foldl_nil,
+        fold_fields rest
+          { c with
+            params := c.params ++ [(c.cur, c.curSub)], cur := 0, curSub := s, haveCur := false }
+          hig hin (.inr ⟨rfl, by simp⟩) (Nat.zero_le _)
+          (by
+            simp only [List.length_append, List.length_singleton]; omega)
+          hv']
+      simp
+    | some n =>
+      have hn : n ≤ 65535 := hv (some n, s) List.mem_cons_self n rfl
+      rw [Option.elim_some,
+        fold_dec n hn
+          { c with
+            params := c.params ++ [(c.cur, c.curSub)], cur := 0, curSub := s, haveCur := false }
+          hig hin rfl,
+        fold_fields rest
+          { c with
+            params := c.params ++ [(c.cur, c.curSub)], cur := n, curSub := s, haveCur := true }
+          hig hin (.inl rfl) hn
+          (by
+            simp only [List.length_append, List.length_singleton]; omega)
+          hv']
+      simp
+
+/-- What the terminal reads in a private marker, fields as linger writes them, the first with a
+value and no colon, and intermediate bytes, at most 30 fields, each value at most 65535: those
+fields, an empty one as 0. -/
+theorem read_subFields {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F)
+    {fs : List (Option Nat × Bool)} (hq : fs.length ≤ 30) (hv : ∀ p ∈ fs, ∀ n ∈ p.1, n ≤ 65535)
+    (hh : ∀ p ∈ fs.head?, p.1.isSome ∧ p.2 = false) {is : List UInt8}
+    (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
+    (Stream.Csi.read (m.toList ++ Stream.subFields fs ++ is)).params =
+      fs.map fun p => (p.1.getD 0, p.2) := by
+  show ((m.toList ++ Stream.subFields fs ++ is).foldl Stream.Csi.Collect.step {}).close.params = _
+  rw [List.foldl_append, List.foldl_append, Mediation.fold_marker hm, Mediation.fold_inters is _ hi,
+    close_params]
+  cases fs with
+  | nil => rfl
+  | cons q rest =>
+    obtain ⟨o, b⟩ := q
+    obtain ⟨ho, hb⟩ := hh (o, b) (by simp)
+    subst hb
+    obtain ⟨n, rfl⟩ := Option.isSome_iff_exists.mp ho
+    simp only [Stream.subFields, Option.elim_some]
+    have hn := hv _ List.mem_cons_self n rfl
+    rw [List.foldl_append, fold_dec n hn { marker := m } rfl rfl rfl,
+      fold_fields rest { marker := m, cur := n, haveCur := true } rfl rfl (.inl rfl) hn
         (by
-          simp at hl ⊢; omega)
-        (fun q hq => hv q (List.mem_cons_of_mem _ hq))]
-    simp
+          simp at hq ⊢; omega)
+        (fun p hp => hv p (List.mem_cons_of_mem _ hp))]
+    rfl
 
 theorem read_subParams {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F)
     {qs : List (Nat × Bool)} (hq : qs.length ≤ 30) (hv : ∀ p ∈ qs, p.1 ≤ 65535)
     (hh : ∀ p ∈ qs.head?, p.2 = false) {is : List UInt8} (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
     (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).params = qs := by
-  show ((m.toList ++ Stream.subParams qs ++ is).foldl Stream.Csi.Collect.step {}).close.params = qs
-  rw [List.foldl_append, List.foldl_append, Mediation.fold_marker hm, Mediation.fold_inters is _ hi,
-    close_params]
-  cases qs with
-  | nil => rfl
-  | cons q rest =>
-    obtain ⟨n, b⟩ := q
-    have hb : b = false := hh (n, b) (by simp)
-    subst hb
-    simp only [Stream.subParams]
-    have hn := hv _ List.mem_cons_self
-    rw [List.foldl_append, fold_dec n hn { marker := m } rfl rfl rfl,
-      fold_tail rest { marker := m, cur := n, haveCur := true } rfl rfl rfl hn
-        (by
-          simp at hq ⊢; omega)
-        (fun p hp => hv p (List.mem_cons_of_mem _ hp))]
-    rfl
+  rw [← Mediation.subFields_some,
+    read_subFields hm (fs := qs.map fun p => (some p.1, p.2)) (by simpa using hq)
+      (fun p hp n hn => by
+        obtain ⟨q, hq', rfl⟩ := List.mem_map.mp hp
+        simp only [Option.mem_def, Option.some.injEq] at hn
+        subst hn
+        exact hv q hq')
+      (fun p hp => by
+        cases qs with
+        | nil => cases hp
+        | cons q
+          rest =>
+          simp only [List.map_cons, List.head?_cons, Option.mem_def, Option.some.injEq] at hp
+          subst hp
+          exact ⟨rfl, hh q (by simp)⟩)
+      hi,
+    List.map_map]
+  simp [Function.comp_def]
 
 theorem read_spell_params (body : List UInt8) :
     (Stream.Csi.read (Stream.Csi.read body).spelling).params = (Stream.Csi.read body).params :=
@@ -2224,13 +2396,18 @@ theorem refParams_bytes {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x �
     · subst h3
       decide
 
-theorem subParams_range (qs : List (Nat × Bool)) :
-    ∀ b ∈ Stream.subParams qs, 0x30 ≤ b ∧ b ≤ 0x3F := by
+theorem subFields_range (fs : List (Option Nat × Bool)) :
+    ∀ b ∈ Stream.subFields fs, 0x30 ≤ b ∧ b ≤ 0x3F := by
   intro b hb
-  rcases Mediation.subParams_bytes qs b hb with ⟨h1, h2⟩ | rfl | rfl
+  rcases Mediation.subFields_bytes fs b hb with ⟨h1, h2⟩ | rfl | rfl
   · exact ⟨h1, by u8⟩
   · decide
   · decide
+
+theorem subParams_range (qs : List (Nat × Bool)) :
+    ∀ b ∈ Stream.subParams qs, 0x30 ≤ b ∧ b ≤ 0x3F := by
+  rw [← Mediation.subFields_some]
+  exact subFields_range _
 
 theorem spelling_range {c : Stream.Csi} (hm : ∀ x ∈ c.marker, 0x3C ≤ x ∧ x ≤ 0x3F)
     (hi : ∀ x ∈ c.inters, 0x20 ≤ x ∧ x ≤ 0x2F) : ∀ b ∈ c.spelling, 0x20 ≤ b ∧ b ≤ 0x3F := by
@@ -3072,41 +3249,37 @@ theorem sgr_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
   rename_i hes
   injection h with h
   subst h
-  have hfits := Mediation.sgr_len hcap.2
-  generalize hfl : (Stream.sgrEntries (Stream.Csi.read ps).params).flatMap Stream.SgrEntry.params =
-    flat at hfits ⊢
-  have hhead : ∀ p ∈ flat.head?, p.2 = false := by
-    intro p hp
-    cases flat with
-    | nil => cases hp
-    | cons q r =>
-      simp only [List.head?_cons, Option.mem_def, Option.some.injEq] at hp
-      subst hp
-      cases hq : q.2 with
-      | false => rfl
-      | true =>
-        exfalso
-        obtain ⟨n, b⟩ := q
-        simp only at hq
-        subst hq
-        exact flat_head _ n r hfl
-  have hflne : flat ≠ [] := by
+  have hfits := Mediation.written_len (Mediation.fits_mono (Mediation.sgr_len hcap.2) hcap.1)
+  generalize
+    decide
+      (((Stream.sgrEntries (Stream.Csi.read ps).params).flatMap
+            (Stream.SgrEntry.fields true)).length ≤
+        30) =
+    space at hfits ⊢
+  have hvals := Mediation.fields_vals (Mediation.sgr_len hcap.2).2 space
+  have hhead := fields_lead (Stream.Csi.read ps).params space
+  have hflne :
+    (Stream.sgrEntries (Stream.Csi.read ps).params).flatMap (Stream.SgrEntry.fields space) ≠
+      [] := by
     intro he
-    rw [he] at hfl
     obtain ⟨e, es', hee⟩ := List.exists_cons_of_ne_nil hes
     obtain ⟨y, ys, hy, -⟩ :=
       entries_lead _ e
         (by
           rw [hee]; exact List.mem_cons_self)
-    rw [hee, List.flatMap_cons, hy] at hfl
-    cases hfl
-  have hl30 : flat.length ≤ 30 := Nat.le_trans hfits.1 hcap.1
-  have hrd : (Stream.Csi.read (Stream.subParams flat)).params = flat := by
-    have := read_subParams (m := none) (by simp) hl30 hfits.2 hhead (is := []) (by simp)
+    obtain ⟨zs, hz⟩ := fields_head hy space
+    rw [hee, List.flatMap_cons, hz] at he
+    cases he
+  generalize hfl :
+    (Stream.sgrEntries (Stream.Csi.read ps).params).flatMap (Stream.SgrEntry.fields space) =
+    flat at hfits hvals hhead hflne ⊢
+  have hrd :
+    (Stream.Csi.read (Stream.subFields flat)).params = flat.map fun q => (q.1.getD 0, q.2) := by
+    have := read_subFields (m := none) (by simp) hfits.1 hvals hhead (is := []) (by simp)
     simpa using this
-  have hsp := Mediation.read_spelled (m := none) (by simp) (qs := flat) hl30 (is := []) (by simp)
+  have hsp := Mediation.read_fields (m := none) (by simp) (fs := flat) hfits.1 (is := []) (by simp)
   simp only [Option.toList_none, List.nil_append, List.append_nil] at hsp
-  refine plain_feed_congr hb (subParams_range flat) hps (by decide) (by decide) ?_
+  refine plain_feed_congr hb (subFields_range flat) hps (by decide) (by decide) ?_
   rw [Reads.d6D v
       (Reads.taken_plain
         (by
@@ -3119,7 +3292,7 @@ theorem sgr_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
         (by rw [Reads.col_ignore, hig]) _),
     Reads.col_params, Reads.col_params, hrd]
   unfold Vt.applySgr
-  have he1 : flat.isEmpty = false := by
+  have he1 : (flat.map fun q => (q.1.getD 0, q.2)).isEmpty = false := by
     cases flat with
     | nil => exact absurd rfl hflne
     | cons _ _ => rfl
@@ -3128,7 +3301,7 @@ theorem sgr_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
     | nil => exact absurd hq hne
     | cons _ _ => rfl
   simp only [he1, he2, Bool.false_eq_true, ↓reduceIte]
-  rw [go_entries (Stream.Csi.read ps).params, hfl]
+  rw [go_entries (Stream.Csi.read ps).params space, hfl]
 
 theorem colon_rw {v : Vt} (hb : v.atBoundary = true) {a : List UInt8} {f : UInt8}
     (ha : ∀ b ∈ a, 0x20 ≤ b ∧ b ≤ 0x3F)

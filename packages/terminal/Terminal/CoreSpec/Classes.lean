@@ -308,25 +308,43 @@ def decModes (on : Bool) (ns : List Nat) (final : UInt8) : Verdict :=
 /-! ### SGR -/
 
 /-- An attribute of an SGR sequence, as the terminal reads it: one the model states, or one it
-does not, kept with its parameters as they were written. -/
+does not, kept with its parameters as linger writes them, or the underline's direct colour. -/
 inductive SgrEntry where
   /-- An attribute the model states. -/
   | ref (a : Vt.Ref.Sgr)
-  /-- An attribute the model does not state, with its parameters as written, each with whether a
-  colon introduced it. -/
+  /-- An attribute the model does not state, with its parameters as linger writes them, each with
+  whether a colon introduces it. -/
   | departs (ps : List (Nat × Bool))
+  /-- 58's direct colour, the underline's, which the model does not state, by its red, green and
+  blue values. -/
+  | underlineRgb (r g b : Nat)
 
 /-- The attribute of the model an entry is, if it is one. -/
 @[expose]
 def SgrEntry.attr : SgrEntry → Option Vt.Ref.Sgr
   | .ref a => some a
   | .departs _ => none
+  | .underlineRgb _ _ _ => none
 
-/-- An entry's parameters, as linger writes them, each with whether a colon introduces it. -/
+/-- An entry's parameters, each with whether a colon introduces it, the underline's direct colour's
+without a colour space. -/
 @[expose]
 def SgrEntry.params : SgrEntry → List (Nat × Bool)
   | .ref a => a.params.map fun n => (n, false)
   | .departs ps => ps
+  | .underlineRgb r g b => [(58, false), (2, true), (r, true), (g, true), (b, true)]
+
+/-- An entry's fields as linger writes them, each a value, or none for an empty one, with whether a
+colon introduces it: its parameters, the underline's direct colour's with an empty colour space,
+`58:2::r:g:b`, when `space` holds. -/
+@[expose]
+def SgrEntry.fields (space : Bool) : SgrEntry → List (Option Nat × Bool)
+  | .ref a => a.params.map fun n => (some n, false)
+  | .departs ps => ps.map fun p => (some p.1, p.2)
+  | .underlineRgb r g b =>
+    (some 58, false) ::
+      (some 2, true) ::
+      ((if space then [(none, true)] else []) ++ [(some r, true), (some g, true), (some b, true)])
 
 /-- A single SGR code's entries, as the terminal reads it alone: the attributes the model states,
 0 to 4, 7, 8, 21, 24, 28, 30 to 37, 39, 40 to 47 and 49; those the terminal reads and the model
@@ -364,13 +382,16 @@ def sgrCode (n : Nat) : List SgrEntry :=
         else []
 
 /-- An SGR sequence's parameters as the terminal reads them, attribute by attribute: a
-sub-parameter no code leads is skipped; 38 and 48 take a palette colour, `5;i`, or a direct one,
-`2;r;g;b` or `2::r:g:b` with its colour space, each value at most 255, skip `2` with fewer values,
-and with anything else end what the terminal reads of the sequence; 58, the underline's colour,
-takes its colour as a client reads it, and departs from the model, and is skipped with none; a
-code with sub-parameters is read as kitty's underline style when it is `4:k` with `k` at most 5,
-which departs from the model, and is skipped otherwise; and any other code is read alone
-(`sgrCode`). -/
+sub-parameter no code leads is skipped; 38, 48 and 58 take a palette colour, `5;i`, or a direct
+one, `2;r;g;b` or `2:cs:r:g:b` with its colour space, from their sub-parameters alone when a colon
+follows the code, and are skipped with them when they are too few for a colour, as xterm 414, kitty
+0.51.1, VTE 0.84.3 and tmux 3.8 read 38 and 48, and otherwise from the parameters that follow,
+whatever separates them, as kitty reads them where those clients part ways, so that linger writes
+the colour in a form they read alike (`sgrVerdict`); 38 and 48 take each value at most 255, skip
+`2` with fewer values, and with anything else end what the terminal reads of the sequence; 58, the
+underline's colour, departs from the model, and is skipped alone with no colour; a code with
+sub-parameters is read as kitty's underline style when it is `4:k` with `k` at most 5, which
+departs from the model, and is skipped otherwise; and any other code is read alone (`sgrCode`). -/
 @[expose]
 def sgrEntries : List (Nat × Bool) → List SgrEntry
   | [] => []
@@ -378,13 +399,14 @@ def sgrEntries : List (Nat × Bool) → List SgrEntry
   | (n, false) :: rest =>
     if n = 38 ∨ n = 48 then
       match rest with
-      | (5, _) :: (i, _) :: r =>
+      | (5, true) :: (i, true) :: r | (5, false) :: (i, _) :: r =>
         .ref
             (if n = 38 then .fg256 (UInt8.ofNat (min i 255))
             else .bg256 (UInt8.ofNat (min i 255))) ::
           sgrEntries r
       | (2, _) :: (_, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r |
-        (2, _) :: (r1, _) :: (g1, _) :: (b1, _) :: r =>
+        (2, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r |
+        (2, false) :: (r1, _) :: (g1, _) :: (b1, _) :: r =>
         .ref
             (if n = 38 then
               .fgRgb (UInt8.ofNat (min r1 255)) (UInt8.ofNat (min g1 255))
@@ -393,17 +415,16 @@ def sgrEntries : List (Nat × Bool) → List SgrEntry
               .bgRgb (UInt8.ofNat (min r1 255)) (UInt8.ofNat (min g1 255))
                 (UInt8.ofNat (min b1 255))) ::
           sgrEntries r
-      | (2, _) :: r => sgrEntries r
+      | (2, _) :: r | (5, true) :: r => sgrEntries r
       | _ => []
     else
       if n = 58 then
         match rest with
-        | (5, s5) :: (i, si) :: r => .departs [(58, false), (5, s5), (i, si)] :: sgrEntries r
-        | (2, s2) :: (cs, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r =>
-          .departs [(58, false), (2, s2), (cs, true), (r1, true), (g1, true), (b1, true)] ::
-            sgrEntries r
-        | (2, s2) :: (r1, sr) :: (g1, sg) :: (b1, sb) :: r =>
-          .departs [(58, false), (2, s2), (r1, sr), (g1, sg), (b1, sb)] :: sgrEntries r
+        | (5, true) :: (i, true) :: r | (5, false) :: (i, _) :: r =>
+          .departs [(58, false), (5, true), (i, true)] :: sgrEntries r
+        | (2, _) :: (_, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r |
+          (2, true) :: (r1, true) :: (g1, true) :: (b1, true) :: r |
+          (2, false) :: (r1, _) :: (g1, _) :: (b1, _) :: r => .underlineRgb r1 g1 b1 :: sgrEntries r
         | r => sgrEntries r
       else
         (match rest with
@@ -420,18 +441,29 @@ def subParams : List (Nat × Bool) → List UInt8
   | (n, _) :: rest =>
     Vt.Ref.dec n ++ rest.flatMap fun p => [if p.2 then 0x3A else 0x3B] ++ Vt.Ref.dec p.1
 
+/-- Fields with their separators, as `subParams` writes parameters, an empty field as nothing. -/
+@[expose]
+def subFields : List (Option Nat × Bool) → List UInt8
+  | [] => []
+  | (n, _) :: rest =>
+    n.elim [] Vt.Ref.dec ++
+      rest.flatMap fun p => [if p.2 then 0x3A else 0x3B] ++ p.1.elim [] Vt.Ref.dec
+
 /-- An SGR sequence's verdict, from the bytes between `CSI` and `m` and the parameters the
 terminal reads in them: with none it resets, as the model reads it; else, when the bytes are its
-entries' parameters as linger writes them (`sgrEntries`), it is read as the model reads it if the
-model states each entry, and departs from it otherwise; and when they are not, it is rewritten to
-what the terminal reads in it, its colours at most 255 and without what it ignores, or withheld
-when it reads nothing in it. -/
+entries' fields as linger writes them (`sgrEntries`), with the underline's direct colours' empty
+colour spaces unless they would take the sequence past 30 parameters, it is read as the model reads
+it if the model states each entry, and departs from it otherwise; and when they are not, it is
+rewritten to what the terminal reads in it, without what it ignores, 38 and 48 as the model writes
+them, each value at most 255, and 58 in its colon form, which xterm 414 skips and kitty 0.51.1, VTE
+0.84.3 and tmux 3.8 read as the same colour, or withheld when it reads nothing in it. -/
 @[expose]
 def sgrVerdict (body : List UInt8) (ps : List (Nat × Bool)) : Verdict :=
   if ps = [] then .reads [.sgr []]
   else
     let es := sgrEntries ps
-    let written := subParams (es.flatMap SgrEntry.params)
+    let space := decide ((es.flatMap (SgrEntry.fields true)).length ≤ 30)
+    let written := subFields (es.flatMap (SgrEntry.fields space))
     if written = body ∧ es ≠ [] then
       if es.all fun e => e.attr.isSome then .reads [.sgr (es.filterMap SgrEntry.attr)]
       else .departs .pen

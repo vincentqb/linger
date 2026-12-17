@@ -538,15 +538,18 @@ to the region's top under origin mode, where xterm keeps it, and clears it with 
 under origin mode, DECRC and leaving the alternate screen (1049) bring a row saved above the scroll
 region to the region's top, where xterm keeps the row and confines only one saved below the region,
 to its bottom, and tmux 3.8 and VTE 0.84.3 confine a saved row only to the screen; REP repeats its
-character at most a screenful of times, where xterm repeats it as often as it is asked; DECSTR
-resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 070 says, where xterm
-keeps faint, struck-through and doubly underlined text and the pending wrap; SGR's `4:` forms set an
-underline, which xterm ignores; DEC Special Graphics draws `_` as a space, where xterm leaves the
-cell empty; synchronized output (2026) changes nothing a screen shows but its mode; XTSAVE leaves
-the alternate screens unsaved, where xterm saves which is shown; SCORC with a parameter ends at its
-final byte, where xterm reads on past it as the same sequence; and a control sequence of more than
-30 parameters does nothing, where xterm acts on it, its 30th parameter's digits running on past
-further separators. Insert mode and wide characters are outside the model. -/
+character at most a screenful of times, where xterm repeats it as often as it is asked, and nothing
+after a format character xterm does not ignore, such as U+180E, where xterm repeats the one before
+it; DECSTR resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 070 says,
+where xterm keeps faint, struck-through and doubly underlined text and the pending wrap; SGR's `4:`
+forms set an underline, which xterm ignores; DEC Special Graphics draws `_` as a space, where xterm
+leaves the cell empty; synchronized output (2026) changes nothing a screen shows but its mode;
+XTSAVE leaves the alternate screens unsaved, where xterm saves which is shown; SCORC with a
+parameter ends at its final byte, where xterm reads on past it as the same sequence; and a control
+sequence of more than 30 parameters does nothing, where xterm acts on it, its 30th parameter's
+digits running on past further separators. Insert mode and wide characters are outside the model.
+The pen keeps no underline colour (SGR 58), so a repaint, as on a reattach, shows a coloured
+underline in the default colour. -/
 
 namespace Ref
 
@@ -1175,7 +1178,8 @@ cursor DEC's home position, with no wrap pending; it keeps autowrap on, as `xter
 implies, whose reset strings send DECSTR with no `CSI ? 7 h` and which declares automatic margins
 (`am`). It moves no cursor. RIS resets the terminal to its initial state: a blank screen, homed,
 every mode, the pen and the tab stops as a fresh one has them, on the main screen; it keeps the
-title, whether the bell rang and what XTSAVE saved, as xterm does where ECMA-48 is silent. Origin
+title and what XTSAVE saved, as xterm does where ECMA-48 is silent, and whether the bell rang,
+where xterm rings it, as its `bellOnReset` resource does by default. Origin
 mode, set or reset, homes the cursor, as xterm does. A mouse protocol's mode sets the protocol,
 replacing any other, and its reset, highlight tracking's (1001) among them, leaves none; an
 encoding's mode selects it, replacing any other, and its reset leaves none when it is the one

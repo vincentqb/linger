@@ -446,11 +446,54 @@ example :
   native_decide
 
 /-- An SGR rewritten to what the terminal reads in it, `58;5;38;5;300`: the underline's colour,
-entry 38 of the palette, blink, and 300, which is no attribute, shown as `58;5;38;5`; and the
+entry 38 of the palette, blink, and 300, which is no attribute, shown as `58:5:38;5`; and the
 terminal reads the two alike, 58 and its colour as one attribute. -/
 example :
-    seenAllSplits profileVt (csiOf "58;5;38;5;300m") (csiOf "58;5;38;5m", [], .ground) = true ∧
-      ((profileVt.feed (csiOf "58;5;38;5;300m")).pen == (profileVt.feed (csiOf "58;5;38;5m")).pen) =
+    seenAllSplits profileVt (csiOf "58;5;38;5;300m") (csiOf "58:5:38;5m", [], .ground) = true ∧
+      ((profileVt.feed (csiOf "58;5;38;5;300m")).pen == (profileVt.feed (csiOf "58:5:38;5m")).pen) =
+        true := by
+  native_decide
+
+/-- 58 reaches clients in its colon form, which xterm 414 skips and kitty, VTE and tmux read as the
+same colour, the rest of its SGR as linger writes it: `58;5;1` as `58:5:1`, and `58;2;255;0;0` as
+`58:2::255:0:0`, with its colour space empty, so that `1;58;2;255;0;0;4` is `1;58:2::255:0:0;4`;
+`58:2:0:1:2:3`, whose colour space VTE 0.84.3 rejects, and `58:2:1:2:3` as `58:2::1:2:3`; and its
+colon forms as written. The terminal reads each pair alike. -/
+example :
+    seenAllSplits profileVt (csiOf "58;5;1m") (csiOf "58:5:1m", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "58;2;255;0;0m") (csiOf "58:2::255:0:0m", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "1;58;2;255;0;0;4m")
+          (csiOf "1;58:2::255:0:0;4m", [], .ground) =
+        true ∧
+      seenAllSplits profileVt (csiOf "58:2:0:1:2:3m") (csiOf "58:2::1:2:3m", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "58:2:1:2:3m") (csiOf "58:2::1:2:3m", [], .ground) = true ∧
+      passthroughAllSplits profileVt (csiOf "58:5:1m") = true ∧
+      passthroughAllSplits profileVt (csiOf "58:2::255:0:0m") = true ∧
+      ((profileVt.feed (csiOf "1;58;2;255;0;0;4m")).pen ==
+          (profileVt.feed (csiOf "1;58:2::255:0:0;4m")).pen) =
+        true := by
+  native_decide
+
+/-- A colour with too few sub-parameters, `58:5;1`, `38:5;1` and `58:2;3;9;7`, is skipped with
+them, as xterm, kitty, VTE and tmux read it, and the rest is read as attributes, which clients are
+shown alone: bold, and italic, struck through and inverse. -/
+example :
+    seenAllSplits profileVt (csiOf "58:5;1m") (csiOf "1m", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "38:5;1m") (csiOf "1m", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "58:2;3;9;7m") (csiOf "3;9;7m", [], .ground) = true ∧
+      ((profileVt.feed (csiOf "58:5;1m")).pen == (profileVt.feed (csiOf "1m")).pen) = true ∧
+      ((profileVt.feed (csiOf "38:5;1m")).pen == (profileVt.feed (csiOf "1m")).pen) = true := by
+  native_decide
+
+/-- 25 bolds after `58;2;1;2;3`: 30 parameters, which an empty colour space would take to 31, past
+what the terminal reads, so 58's colour is written without one, `58:2:1:2:3`. -/
+def boldAfter58 (head : String) : Bytes :=
+  csiOf (head ++ String.join (List.replicate 25 ";1") ++ "m")
+
+example :
+    seenAllSplits profileVt (boldAfter58 "58;2;1;2;3") (boldAfter58 "58:2:1:2:3", [], .ground) =
+        true ∧
+      ((profileVt.feed (boldAfter58 "58;2;1;2;3")).pen == (profileVt.feed (csiOf "1m")).pen) =
         true := by
   native_decide
 

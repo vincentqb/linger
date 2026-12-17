@@ -508,6 +508,51 @@ theorem passes_listed_rejects_scorc_parameter :
       (by decide +kernel)
   exact absurd this (by decide +kernel)
 
+theorem passes_listed_rejects_underline_semicolons :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x5B, 0x35, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D]
+                      Mediation.feed)
+                    v .ground t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  intro h
+  -- `58;5;1`, the underline's palette colour written with semicolons, which xterm reads as
+  -- blinking and bold and the mediator rewrites in its colon form, where one that showed it as
+  -- written would have a client's xterm blink
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.csi none [58, 5, 1] 0x6D)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem passes_listed_rejects_underline_space :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases
+                      [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x32, 0x3A, 0x30, 0x3A, 0x31, 0x3A, 0x32, 0x3A,
+                        0x33, 0x6D]
+                      Mediation.feed)
+                    v .ground t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  intro h
+  -- `58:2:0:1:2:3`, the underline's direct colour with a colour space, which VTE ignores, since
+  -- the space is not empty, and the mediator rewrites with an empty one, where one that showed it
+  -- as written would leave a client's VTE without the colour
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel)
+      (.seq [0x35, 0x38, 0x3A, 0x32, 0x3A, 0x30, 0x3A, 0x31, 0x3A, 0x32, 0x3A, 0x33] [] 0x6D)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
 theorem listed_passes (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (listed : t.passes = true) : (Mediation.feed v .ground t.bytes).visible = t.bytes :=
   Mediation.visible_of_passes v between t ok listed
@@ -798,6 +843,94 @@ theorem vt_rewrites_rejects_keypad_mode_ignored :
   have :=
     congrArg (fun w : Vt.Vt => w.getModes.appKeypad)
       (h _ (.init 1 1) (by decide +kernel) (.seq [0x3F, 0x36, 0x36] [] 0x68) [0x1B, 0x3D] ok rfl)
+  exact absurd this (by decide +kernel)
+
+theorem vt_rewrites_rejects_underline_short :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] [] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] [] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] []
+                      Vt.Vt.feed)
+                    v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] []
+                    Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D] []
+                      Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- `58:5;1`, the underline's palette colour with too few sub-parameters, skipped with them, then
+  -- bold, which linger rewrites as bold, read as nothing: the pen then stays plain
+  have ok : (Stream.Token.seq [0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).Ok := by
+    unfold Stream.Token.Ok; decide
+  have hv :
+    (Stream.Token.seq [0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).verdict =
+      .rewrites [0x1B, 0x5B, 0x31, 0x6D] := by
+    have key :
+      (match (Stream.Token.seq [0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).verdict with
+        | .rewrites b => b == [0x1B, 0x5B, 0x31, 0x6D]
+        | _ => false) =
+        true := by
+      decide +kernel
+    revert key
+    generalize (Stream.Token.seq [0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).verdict = x
+    cases x <;> simp
+  have :=
+    congrArg (fun w : Vt.Vt => w.getPen)
+      (h _ (.init 2 1) (by decide +kernel) (.seq [0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D)
+        [0x1B, 0x5B, 0x31, 0x6D] ok hv)
+  exact absurd this (by decide +kernel)
+
+theorem vt_rewrites_rejects_index_short :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+              [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+                    [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+                      [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+                    v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+                    [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31, 0x6D]
+                      [0x1B, 0x5B, 0x33, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- `38:5;1`, a palette colour with too few sub-parameters, skipped with them, then bold, which
+  -- linger rewrites as bold, read as `38;5;1`, the palette's colour 1: the pen then is not bold
+  have ok : (Stream.Token.seq [0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).Ok := by
+    unfold Stream.Token.Ok; decide
+  have hv :
+    (Stream.Token.seq [0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).verdict =
+      .rewrites [0x1B, 0x5B, 0x31, 0x6D] := by
+    have key :
+      (match (Stream.Token.seq [0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).verdict with
+        | .rewrites b => b == [0x1B, 0x5B, 0x31, 0x6D]
+        | _ => false) =
+        true := by
+      decide +kernel
+    revert key
+    generalize (Stream.Token.seq [0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).verdict = x
+    cases x <;> simp
+  have :=
+    congrArg (fun w : Vt.Vt => w.getPen)
+      (h _ (.init 2 1) (by decide +kernel) (.seq [0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D)
+        [0x1B, 0x5B, 0x31, 0x6D] ok hv)
   exact absurd this (by decide +kernel)
 
 theorem vt_restates (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token)

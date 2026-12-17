@@ -1304,6 +1304,19 @@ theorem entries_params :
     rw [List.flatMap_cons, entries_params h.2]
     simp [Stream.SgrEntry.params, Stream.SgrEntry.attr]
   | .departs _ :: _, h => by simp [Stream.SgrEntry.attr] at h
+  | .underlineRgb _ _ _ :: _, h => by simp [Stream.SgrEntry.attr] at h
+
+theorem entries_fields :
+    ∀ {es : List Stream.SgrEntry} (space : Bool), es.all (fun e => e.attr.isSome) = true →
+      es.flatMap (Stream.SgrEntry.fields space) =
+        (es.flatMap Stream.SgrEntry.params).map fun p => (some p.1, p.2)
+  | [], _, _ => rfl
+  | .ref a :: es, space, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    rw [List.flatMap_cons, List.flatMap_cons, entries_fields space h.2, List.map_append]
+    simp [Stream.SgrEntry.fields, Stream.SgrEntry.params]
+  | .departs _ :: _, _, h => by simp [Stream.SgrEntry.attr] at h
+  | .underlineRgb _ _ _ :: _, _, h => by simp [Stream.SgrEntry.attr] at h
 
 /-- SGR that the model reads: with no parameter, or written as linger writes what the terminal
 reads of it, and then with each attribute one the model states. -/
@@ -1339,9 +1352,11 @@ theorem sgr_reads {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
         · have hbytes : [0x1B, 0x5B] ++ body ++ [0x6D] =
               [Ref.Seq.sgr ((Stream.sgrEntries (Stream.Csi.read body).params).filterMap
                 Stream.SgrEntry.attr)].flatMap Ref.Seq.bytes := by
+            have hw1 := hw.1
+            rw [entries_fields _ hall, Mediation.subFields_some] at hw1
             rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
             show _ = [0x1B, 0x5B] ++ Ref.params _ ++ [0x6D]
-            rw [Mediation.params_subParams, ← he, hw.1]
+            rw [Mediation.params_subParams, ← he, hw1]
           rw [hbytes]
       · cases hr
     · split at hr <;> cases hr
