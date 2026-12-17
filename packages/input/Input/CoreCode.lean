@@ -7,7 +7,8 @@ public section
 /-! Incremental terminal input, independent of application bindings.
 
 There is no growing control-sequence buffer. CSI parameters have a finite
-recognizer, and UTF-8 prefixes retain at most three bytes. Completed scalars use
+recognizer, a mouse report counts its values without keeping them, and UTF-8
+prefixes retain at most three bytes. Completed scalars use
 Lean's UTF-8 validator on at most four bytes. Paste suppression belongs to the
 outer state so a timeout or malformed sequence cannot turn it off. -/
 
@@ -81,6 +82,31 @@ private def utf8Step (state : State) (byte : UInt8) : State × Option Key :=
     | _ => ({ paste := state.paste }, (decode ((stored state.mode).push byte)).map .text)
   else idle state.paste byte
 
+/-- The state once a value of a mouse report has come, `left` more after it. -/
+private def valued (paste : Bool) (left : Fin 3) : State :=
+  match left with
+  | ⟨0, _⟩ => { paste }
+  | ⟨k + 1, h⟩ => { paste, mode := .mouse ⟨k, by omega⟩ }
+
+/-- A byte of a mouse report, `left` more values after the one it begins: ESC abandons the report
+and begins a sequence, a byte that leads a two-byte UTF-8 scalar may begin a value of two bytes
+(private mode 1005), and any other byte is a value. -/
+private def mouseStep (paste : Bool) (left : Fin 3) (byte : UInt8) : State :=
+  if byte == 0x1b then { paste, mode := .escape }
+  else if 0xc2 ≤ byte && byte ≤ 0xdf then { paste, mode := .mouseLead left } else valued paste left
+
+/-- A byte after the lead of a two-byte scalar in a mouse report, `left` more values after it: a
+continuation ends a value of two bytes (private mode 1005), and any other byte makes the lead a
+value of its own, and is then the next value, or ESC, which abandons the report and begins a
+sequence, as in `mouseStep`; once `left` is 0, the report is whole, and the byte is what follows
+it. -/
+private def leadStep (paste : Bool) (left : Fin 3) (byte : UInt8) : State × Option Key :=
+  if 0x80 ≤ byte && byte ≤ 0xbf then (valued paste left, none)
+  else
+    match left with
+    | ⟨0, _⟩ => idle paste byte
+    | ⟨k + 1, h⟩ => (mouseStep paste ⟨k, by omega⟩ byte, none)
+
 private def step (state : State) (byte : UInt8) : State × Option Key :=
   match state.mode with
   | .idle => idle state.paste byte
@@ -102,11 +128,16 @@ private def step (state : State) (byte : UInt8) : State × Option Key :=
         match parameter, byte with
         | .pasteStart, 0x7e => ({ paste := true }, none)
         | .pasteEnd, 0x7e => (init, none)
+        | .empty, 0x4d =>
+          if state.paste then ({ paste := state.paste }, none)
+          else ({ state with mode := .mouse 2 }, none)
         | .empty, _ => ({ paste := state.paste }, cursor byte)
         | .one, 0x7e | .seven, 0x7e => ({ paste := state.paste }, some .home)
         | .four, 0x7e | .eight, 0x7e => ({ paste := state.paste }, some .end)
         | _, _ => ({ paste := state.paste }, none)
       else ({ state with mode := .csi (advance parameter byte) }, none)
+  | .mouse left => (mouseStep state.paste left byte, none)
+  | .mouseLead left => leadStep state.paste left byte
   | _ => utf8Step state byte
 
 /-- Text excludes C0, DEL and C1 controls. -/

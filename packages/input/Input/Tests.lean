@@ -76,4 +76,46 @@ def decoded (state : State) (bytes : List UInt8) : State × List Key :=
     events.isEmpty && flushed.paste && !pending flushed &&
       (List.range 32).all (fun n => (feed flushed (UInt8.ofNat n)).2.isEmpty)
 
+-- A mouse report is no key: an X10 left press at column 10, row 5, and a wheel step.
+#guard (decoded init [0x1B, 0x5B, 0x4D, 32, 42, 37]).2 == []
+
+#guard (decoded init [0x1B, 0x5B, 0x4D, 32 + 64, 32 + 3, 32 + 2]).2 == []
+
+-- Private mode 1005: the column 200 as two bytes.
+#guard (decoded init [0x1B, 0x5B, 0x4D, 0x20, 0xC3, 0xA8, 0x25]).2 == []
+
+-- X10 with a column byte that leads a two-byte scalar, no continuation after it.
+#guard (decoded init [0x1B, 0x5B, 0x4D, 0x20, 0xC5, 0x25]).1 == init
+
+-- Typing goes on after a report.
+#guard
+  (decoded init ([0x1B, 0x5B, 0x4D, 32, 42, 37] ++ "ab".toUTF8.toList)).2 == [.text 'a', .text 'b']
+
+-- ESC is never a value: it abandons a report cut short, and begins a sequence, after a value,
+-- after a lead, which is a value of its own, and after a lead that is the last value.
+#guard (decoded init [0x1B, 0x5B, 0x4D, 32, 0x1B, 0x5B, 0x41]).2 == [.up]
+
+#guard (decoded init [0x1B, 0x5B, 0x4D, 0x20, 0xC5, 0x1B, 0x5B, 0x41]).2 == [.up]
+
+#guard decoded init [0x1B, 0x5B, 0x4D, 0x20, 0x20, 0xC5, 0x1B, 0x5B, 0x41] == (init, [.up])
+
+-- A C0 byte other than ESC is a value.
+#guard (decoded init ([0x1B, 0x5B, 0x4D, 0x03, 0x0D, 0x09] ++ "a".toUTF8.toList)).2 == [.text 'a']
+
+-- The end of the wait discards a report cut short.
+#guard pending (decoded init [0x1B, 0x5B, 0x4D, 32]).1
+
+#guard flush (decoded init [0x1B, 0x5B, 0x4D, 32]).1 == (init, [])
+
+-- Inside a paste, `CSI M` and the bytes after it are pasted.
+#guard (decoded { paste := true } [0x1B, 0x5B, 0x4D, 0x61]).2 == [.text 'a']
+
+-- SGR's reports (1006, 1016), urxvt's (1015), focus reports and replies to queries are no key.
+#guard
+  decoded init
+      ("\x1b[<0;10;5M\x1b[<0;10;5m\x1b[32;10;5M\x1b[I\x1b[O".toUTF8.toList ++
+        "\x1b[?62;22c\x1b[>41;400;0c\x1b[?2004;2$y".toUTF8.toList ++
+        "\x1b[?1u\x1b[>4;2m\x1b[?5;7;1R".toUTF8.toList) ==
+    (init, [])
+
 end Input.Tests

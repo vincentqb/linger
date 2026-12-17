@@ -24,4 +24,54 @@ def delDeletes (feed : State → UInt8 → State × List Key) (state : State) (b
     State × List Key :=
   if byte = 0x7F ∧ state.mode = .idle then (state, [.control 0x04]) else feed state byte
 
+/-- A wrong decoder that ends a mouse report at its `CSI M`, as a cursor key's final byte, so that
+the report's three values after it are typed. -/
+@[expose]
+def mouseTyped (feed : State → UInt8 → State × List Key) (state : State) (byte : UInt8) :
+    State × List Key :=
+  match state.mode with
+  | .csi .empty => if byte = 0x4D then ({ paste := state.paste }, []) else feed state byte
+  | _ => feed state byte
+
+/-- A wrong decoder that ends a control sequence at its private marker, as at a final byte, so that
+what follows the marker, SGR's digits among it, is typed. -/
+@[expose]
+def privateEnds (feed : State → UInt8 → State × List Key) (state : State) (byte : UInt8) :
+    State × List Key :=
+  match state.mode with
+  | .csi .empty =>
+    if 0x3C ≤ byte ∧ byte ≤ 0x3F then ({ paste := state.paste }, []) else feed state byte
+  | _ => feed state byte
+
+/-- A wrong decoder that begins a mouse report at the `M` of any control sequence, not only at
+`CSI M`, so that a report in urxvt's encoding (private mode 1015) holds it awaiting three values
+more. -/
+@[expose]
+def reportAnyM (feed : State → UInt8 → State × List Key) (state : State) (byte : UInt8) :
+    State × List Key :=
+  match state.mode with
+  | .csi _ =>
+    if byte = 0x4D ∧ state.paste = false then ({ state with mode := .mouse 2 }, [])
+    else feed state byte
+  | _ => feed state byte
+
+/-- A wrong decoder that reads `CSI I`, ECMA-48's cursor forward tabulation, as Tab, and so a focus
+report (private mode 1004) as a key. -/
+@[expose]
+def focusTab (feed : State → UInt8 → State × List Key) (state : State) (byte : UInt8) :
+    State × List Key :=
+  match state.mode with
+  | .csi .empty => if byte = 0x49 then ({ paste := state.paste }, [.tab]) else feed state byte
+  | _ => feed state byte
+
+/-- A wrong decoder that reads each byte of a mouse report as a value of its own, as X10's
+encoding sends them, and never a byte that leads a two-byte UTF-8 scalar as the start of a value of
+two bytes, as UTF-8's (private mode 1005) does. -/
+@[expose]
+def mouseNarrow (feed : State → UInt8 → State × List Key) (state : State) (byte : UInt8) :
+    State × List Key :=
+  match state.mode with
+  | .mouse _ => if 0xC2 ≤ byte ∧ byte ≤ 0xDF then feed state 0x20 else feed state byte
+  | _ => feed state byte
+
 end Input

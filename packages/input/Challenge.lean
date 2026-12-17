@@ -48,4 +48,39 @@ theorem decode_conforms_rejects_delete :
           ({ paste := s.pastes }, s.keys) := by
   sorry
 
+@[kills decode_conforms]
+theorem decode_conforms_rejects_mouse :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.mouseTyped Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  sorry
+
+@[kills decode_conforms]
+theorem decode_conforms_rejects_private :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.privateEnds Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  sorry
+
+@[kills decode_conforms]
+theorem decode_conforms_rejects_decimal :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.reportAnyM Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  sorry
+
+@[kills decode_conforms]
+theorem decode_conforms_rejects_focus :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.focusTab Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  sorry
+
+@[kills decode_conforms]
+theorem decode_conforms_rejects_narrow :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.mouseNarrow Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  sorry
+
 end Input

@@ -184,6 +184,11 @@ theorem decode_conforms (s : Input.Seq) :
   | escape =>
     simp [Input.reads, Input.run, Input.flush, Input.Seq.waits, Input.Seq.bytes, Input.Seq.pasting,
       Input.Seq.keys, Input.Seq.pastes, Input.feed, Input.step, Input.idle, Input.deliver]
+  | mouse b x y => exact Input.reads_mouse b x y
+  | mouseWide b x y => exact Input.reads_mouseWide b x y
+  | privateCsi m body f => exact Input.reads_privateCsi m body f
+  | mouseDecimal b x y => exact Input.reads_mouseDecimal b x y
+  | focus into => cases into <;> rfl
   | _ => rfl
 
 theorem decode_conforms_rejects_ss3 :
@@ -211,5 +216,64 @@ theorem decode_conforms_rejects_delete :
       (by
         simp [Input.reads, Input.run, Input.delDeletes, Input.Seq.bytes, Input.Seq.waits,
           Input.Seq.keys, Input.Seq.pasting])
+
+theorem decode_conforms_rejects_mouse :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.mouseTyped Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  -- an X10 left press at column 10, row 5, its values typed
+  intro h
+  exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.mouse 0 10 5)))
+
+theorem decode_conforms_rejects_private :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.privateEnds Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  -- SGR's `CSI < 0 ; 1 M`, its digits typed
+  intro h
+  exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.privateCsi 0 [16, 27, 17] 13)))
+
+theorem decode_conforms_rejects_decimal :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.reportAnyM Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  -- urxvt's `CSI 32 ; 10 ; 5 M`, which then awaits three values
+  intro h
+  have d32 : Seq.decimal 32 = [0x33, 0x32] := by
+    rw [Seq.decimal, Nat.toDigits_of_base_le (by decide) (by decide),
+      Nat.toDigits_of_lt_base (n := 32 / 10) (b := 10) (by decide),
+      show Nat.digitChar (32 / 10) = '3' from Nat.digitChar_eq_three.mpr rfl,
+      show Nat.digitChar (32 % 10) = '2' from Nat.digitChar_eq_two.mpr rfl]
+    rfl
+  have d10 : Seq.decimal 10 = [0x31, 0x30] := by
+    rw [Seq.decimal, Nat.toDigits_of_base_le (by decide) (by decide),
+      Nat.toDigits_of_lt_base (n := 10 / 10) (b := 10) (by decide),
+      show Nat.digitChar (10 / 10) = '1' from Nat.digitChar_eq_one.mpr rfl,
+      show Nat.digitChar (10 % 10) = '0' from Nat.digitChar_eq_zero.mpr rfl]
+    rfl
+  have d5 : Seq.decimal 5 = [0x35] := by
+    rw [Seq.decimal, Nat.toDigits_of_lt_base (n := 5) (b := 10) (by decide),
+      show Nat.digitChar 5 = '5' from Nat.digitChar_eq_five.mpr rfl]
+    rfl
+  have e := h (.mouseDecimal 32 10 5)
+  simp only [reads, Seq.waits, Seq.bytes, Seq.pasting, Bool.false_eq_true, ↓reduceIte, d32, d10,
+    d5] at e
+  exact Input.Mode.noConfusion (congrArg (fun r => r.1.mode) e)
+
+theorem decode_conforms_rejects_focus :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.focusTab Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  -- `CSI I`, read as Tab
+  intro h
+  exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.focus true)))
+
+theorem decode_conforms_rejects_narrow :
+    ¬∀ (s : Input.Seq),
+        Input.reads (Input.mouseNarrow Input.feed) Input.flush s =
+          ({ paste := s.pastes }, s.keys) := by
+  -- private mode 1005's column 200, its lead read as a value of its own
+  intro h
+  exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.mouseWide 200 0 0)))
 
 end Input

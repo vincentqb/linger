@@ -60,7 +60,8 @@ inductive Parameter where
   | other
   deriving BEq, Repr, DecidableEq
 
-/-- Progress through an escape, CSI, SS3 or UTF-8 sequence, retaining at most three bytes. -/
+/-- Progress through an escape, CSI, SS3 or UTF-8 sequence or a mouse report, retaining at most
+three bytes. -/
 inductive Mode where
   /-- Between sequences. -/
   | idle
@@ -82,6 +83,15 @@ inductive Mode where
   | utf4Next (first second : UInt8)
   /-- Three bytes of a four-byte scalar, awaiting the last. -/
   | utf4Last (first second third : UInt8)
+  /-- After `CSI M` outside paste: a mouse report, its next value awaited and `left` more after
+  it. -/
+  | mouse (left : Fin 3)
+  /-- After a byte of a mouse report that leads a two-byte UTF-8 scalar, `left` more values after
+  it: one that continues it ends a value of two bytes (private mode 1005), and any other byte
+  makes the lead a value of its own and is then read as in `mouse`, the next value or ESC, which
+  abandons the report and begins a sequence; once `left` is 0, the report is whole, and the byte
+  is what follows it. -/
+  | mouseLead (left : Fin 3)
   deriving BEq, Repr, DecidableEq
 
 /-- Decoder state between bytes. Paste suppression survives sequence resets. -/
@@ -102,7 +112,23 @@ paste's `CSI 200 ~` and `CSI 201 ~`), and ASCII for Enter (CR, or LF), Backspace
 and the Ctrl-letters, Ctrl-H, Ctrl-I, Ctrl-J and Ctrl-M being BS, HT, LF and CR. ESC alone is the
 Escape key once the wait for a sequence after it ends, which a caller reads as `flush`; an ESC
 that a sequence follows begins that sequence. The keys linger binds none of, Left, Right, Page Up
-and Page Down, decode to no key. -/
+and Page Down, decode to no key. So does a mouse report, which a terminal sends while a program's
+mouse tracking is on (xterm's private modes 9, 1000, 1002 and 1003): `CSI M` and three values, the
+button, the column and the row, each 32 and the value, as one byte (X10's encoding) or as one
+UTF-8 scalar (private mode 1005), or, in urxvt's encoding (private mode 1015), `CSI`, the three as
+decimal numbers with `;` between them, and `M`. So do a focus report (private mode 1004), `CSI I`
+or `CSI O`, and every control sequence with a private marker, `CSI` and a byte from `<` to `?`,
+which no key sends: SGR's mouse reports (private modes 1006 and 1016), `CSI <`, three decimal
+values and `M` or `m`, and the replies a terminal gives to queries, to DA1 and DA2, to DECRQM, to
+kitty's query of its keyboard flags, to XTQMODKEYS and to DECXCPR. In a mouse report ESC is never
+a value: it abandons the report, a lead before it being a value of its own, and begins a sequence,
+while every other byte, a C0 one among them, is a value, as every byte but ESC belongs to a CSI.
+That leaves three residuals: in X10's encoding a value byte from 0xC2 to 0xDF (a column or row
+from 162 to 191) followed by one from 0x80 to 0xBF (a next value from 96 to 159) is read as one
+value of private mode 1005, so the report takes one byte more, which can be the next byte a person
+types; SCO's F1 sends `CSI M`, so up to three bytes typed after it before the wait for more ends
+are read as its report's values (xterm's F1 sends `SS3 P`); and inside a paste `CSI M` and the
+bytes after it stay text. -/
 
 /-- A key sequence. -/
 inductive Seq where
@@ -138,6 +164,34 @@ inductive Seq where
   | pasteStart
   /-- Bracketed paste ends: `CSI 201 ~`, read while a paste is in progress. -/
   | pasteEnd
+  /-- A mouse report in X10's encoding: `CSI M` and the button, the column and the row, each 32
+  and the value as one byte, below 162 so that the byte leads no two-byte UTF-8 scalar. -/
+  | mouse (button column row : Fin 162)
+  /-- A mouse report in UTF-8 (private mode 1005): `CSI M` and the button, the column and the row,
+  each 32 and the value as one UTF-8 scalar (`Seq.wide`). -/
+  | mouseWide (button column row : Fin 2016)
+  /-- A control sequence with a private marker: `CSI`, the marker, a byte from `<` to `?` (0x3C to
+  0x3F), the bytes `body`, each from 0x20 to 0x3F, and a final byte from `@` to `~` (0x40 to 0x7E).
+  No key sends one: SGR's mouse reports (private modes 1006 and 1016) and the replies a terminal
+  gives to queries carry one. -/
+  | privateCsi (marker : Fin 4) (body : List (Fin 32)) (final : Fin 63)
+  /-- A mouse report in urxvt's encoding (private mode 1015): `CSI`, the button, the column and
+  the row as decimal numbers with `;` between them (`Seq.decimal`), and `M`. -/
+  | mouseDecimal (button column row : Nat)
+  /-- A focus report (private mode 1004): `CSI I` as the terminal gains focus, when `into`, and
+  `CSI O` as it loses it. -/
+  | focus (into : Bool)
+
+/-- The decimal digits of `n`, as ASCII bytes. -/
+@[expose]
+def Seq.decimal (n : Nat) : List UInt8 := (Nat.toDigits 10 n).map fun c => UInt8.ofNat c.toNat
+
+/-- A value of a mouse report in UTF-8 (private mode 1005): 32 and `v` as one UTF-8 scalar, one
+byte below 128 and two from there. -/
+@[expose]
+def Seq.wide (v : Nat) : List UInt8 :=
+  if 32 + v < 128 then [UInt8.ofNat (32 + v)]
+  else [UInt8.ofNat (0xC0 + (32 + v) / 64), UInt8.ofNat (0x80 + (32 + v) % 64)]
 
 /-- The bytes a terminal sends for a key sequence. -/
 @[expose]
@@ -164,6 +218,15 @@ def Seq.bytes : Seq → List UInt8
   | .text i => [UInt8.ofNat (0x20 + i.val)]
   | .pasteStart => [0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E]
   | .pasteEnd => [0x1B, 0x5B, 0x32, 0x30, 0x31, 0x7E]
+  | .mouse b x y =>
+    [0x1B, 0x5B, 0x4D, UInt8.ofNat (32 + b.val), UInt8.ofNat (32 + x.val), UInt8.ofNat (32 + y.val)]
+  | .mouseWide b x y => [0x1B, 0x5B, 0x4D] ++ Seq.wide b.val ++ Seq.wide x.val ++ Seq.wide y.val
+  | .privateCsi m body f =>
+    [0x1B, 0x5B, UInt8.ofNat (0x3C + m.val)] ++ body.map (fun b => UInt8.ofNat (0x20 + b.val)) ++
+      [UInt8.ofNat (0x40 + f.val)]
+  | .mouseDecimal b x y =>
+    [0x1B, 0x5B] ++ Seq.decimal b ++ [0x3B] ++ Seq.decimal x ++ [0x3B] ++ Seq.decimal y ++ [0x4D]
+  | .focus into => [0x1B, 0x5B, if into then 0x49 else 0x4F]
 
 /-- The keys a sequence is. -/
 @[expose]

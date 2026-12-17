@@ -97,13 +97,37 @@ private theorem utf8Step_completed (paste : Bool) (mode : Mode) (byte : UInt8)
     utf8Step { paste, mode } byte = ({ paste }, (decode ((stored mode).push byte)).map .text) := by
   rcases hmode with ⟨a, rfl⟩ | ⟨a, b, rfl⟩ | ⟨a, b, c, rfl⟩ <;> simp [utf8Step, hbyte]
 
+private theorem valued_paste (paste : Bool) (left : Fin 3) : (valued paste left).paste = paste := by
+  rcases left with ⟨_ | _ | _, h⟩ <;> rfl
+
+private theorem mouseStep_paste (paste : Bool) (left : Fin 3) (byte : UInt8) :
+    (mouseStep paste left byte).paste = paste := by
+  unfold mouseStep
+  split
+  · rfl
+  · split
+    · rfl
+    · exact valued_paste _ _
+
+private theorem leadStep_paste (paste : Bool) (left : Fin 3) (byte : UInt8) :
+    (leadStep paste left byte).1.paste = paste := by
+  unfold leadStep
+  split
+  · exact valued_paste _ _
+  · rcases left with ⟨_ | k, h⟩
+    · exact idle_paste _ _
+    · exact mouseStep_paste _ _ _
+
 /-- Only the final byte of a recognized bracket marker changes paste mode. -/
 private theorem step_paste (state : State) (byte : UInt8) :
     (step state byte).1.paste =
       if state.mode = .csi .pasteEnd ∧ byte = 0x7e then false
       else if state.mode = .csi .pasteStart ∧ byte = 0x7e then true else state.paste := by
   rcases state with ⟨paste, mode⟩
-  cases mode <;> simp only [step, idle_paste, utf8Step_paste, init, Mode.csi.injEq] <;> grind
+  cases mode <;>
+    simp only [step, idle_paste, utf8Step_paste, init, Mode.csi.injEq, mouseStep_paste,
+      leadStep_paste] <;>
+    grind
 
 theorem printable_iff (char : Char) :
     printable char = true ↔ 32 ≤ char.toNat ∧ (char.toNat < 127 ∨ 160 ≤ char.toNat) := by
@@ -334,5 +358,304 @@ theorem flush_no_enter (state : State) : .enter ∉ (flush state).2 := by
 
 theorem flush_idempotent (state : State) : flush (flush state).1 = ((flush state).1, []) := by
   simp [flush]
+
+/-! ## Mouse reports
+
+A mouse report is `CSI M` and three values, each one byte, or two as one UTF-8 scalar (private
+mode 1005); the decoder counts the values it awaits and keeps none of their bytes, and reports
+no key. -/
+
+/-- A decoder's steps over two lists of bytes are its steps over the first and then the second. -/
+theorem run_append (f : State → UInt8 → State × List Key) (s : State) (xs ys : List UInt8) :
+    run f s (xs ++ ys) =
+      ((run f (run f s xs).1 ys).1, (run f s xs).2 ++ (run f (run f s xs).1 ys).2) := by
+  induction xs generalizing s with
+  | nil => simp [run]
+  | cons b bs ih => simp [run, ih, List.append_assoc]
+
+/-- A byte of a mouse report that neither is ESC nor leads a two-byte scalar is a value. -/
+private theorem feed_mouse_value (left : Fin 3) (byte : UInt8) (h : 0x1b < byte ∧ byte < 0xc2) :
+    feed { mode := .mouse left } byte = (valued false left, []) := by
+  have h1 : byte ≠ 0x1b := by
+    intro e
+    subst e
+    simp at h
+  have h2 : (0xc2 ≤ byte) = False := by
+    simp [UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt] at *
+    omega
+  simp [feed, step, mouseStep, deliver, h1, h2]
+
+/-- A lead and a continuation are one value of a mouse report. -/
+private theorem run_mouse_two (left : Fin 3) (lead cont : UInt8) (hl : 0xc2 ≤ lead ∧ lead ≤ 0xdf)
+    (hc : 0x80 ≤ cont ∧ cont ≤ 0xbf) :
+    run feed { mode := .mouse left } [lead, cont] = (valued false left, []) := by
+  have h1 : lead ≠ 0x1b := by
+    intro e
+    subst e
+    simp at hl
+  simp [run, feed, step, mouseStep, leadStep, deliver, h1, hl, hc]
+
+/-- A value in UTF-8 (private mode 1005) is one value of a mouse report. -/
+private theorem run_wide (left : Fin 3) (v : Nat) (hv : v < 2016) :
+    run feed { mode := .mouse left } (Seq.wide v) = (valued false left, []) := by
+  unfold Seq.wide
+  split
+  · simp only [run]
+    rw [feed_mouse_value left _
+        (by
+          simp [UInt8.lt_iff_toNat_lt]; omega)]
+    simp
+  · apply run_mouse_two
+    · simp [UInt8.le_iff_toNat_le]
+      omega
+    · simp [UInt8.le_iff_toNat_le]
+      omega
+
+/-- `CSI M` outside paste begins a mouse report, its three values awaited. -/
+theorem run_csi_mouse : run feed {} [0x1B, 0x5B, 0x4D] = ({ mode := .mouse 2 }, []) := by rfl
+
+/-- A mouse report in X10's encoding is no key, and leaves the decoder idle. -/
+theorem reads_mouse (b x y : Fin 162) : reads feed flush (.mouse b x y) = ({}, []) := by
+  have hv : ∀ v : Fin 162, 0x1b < UInt8.ofNat (32 + v.val) ∧ UInt8.ofNat (32 + v.val) < 0xc2 := by
+    intro v
+    have := v.isLt
+    simp [UInt8.lt_iff_toNat_lt]
+    omega
+  simp only [reads, Seq.waits, Seq.pasting, Seq.bytes, Bool.false_eq_true, ↓reduceIte]
+  rw [show
+      ([0x1B, 0x5B, 0x4D, UInt8.ofNat (32 + b.val), UInt8.ofNat (32 + x.val),
+            UInt8.ofNat (32 + y.val)] :
+          List UInt8) =
+        [0x1B, 0x5B, 0x4D] ++
+          [UInt8.ofNat (32 + b.val), UInt8.ofNat (32 + x.val), UInt8.ofNat (32 + y.val)]
+      from rfl,
+    run_append, run_csi_mouse]
+  simp only [run]
+  rw [feed_mouse_value 2 _ (hv b)]
+  simp only [valued]
+  rw [feed_mouse_value ⟨1, by omega⟩ _ (hv x)]
+  simp only [valued]
+  rw [feed_mouse_value ⟨0, by omega⟩ _ (hv y)]
+  simp [valued]
+
+/-- A mouse report in UTF-8 (private mode 1005) is no key, and leaves the decoder idle. -/
+theorem reads_mouseWide (b x y : Fin 2016) : reads feed flush (.mouseWide b x y) = ({}, []) := by
+  simp only [reads, Seq.waits, Seq.pasting, Seq.bytes, Bool.false_eq_true, ↓reduceIte]
+  rw [List.append_assoc, List.append_assoc, run_append, run_csi_mouse, run_append,
+    run_wide 2 _ b.isLt]
+  simp only [valued]
+  rw [run_append, run_wide ⟨1, by omega⟩ _ x.isLt]
+  simp only [valued]
+  rw [run_wide ⟨0, by omega⟩ _ y.isLt]
+  simp [valued]
+
+/-- How many more bytes a mouse report can hold the decoder: two for each value it awaits, one
+less when the lead of the next has come, and none outside a report. -/
+def Mode.reportLeft : Mode → Nat
+  | .mouse k => 2 * k.val + 2
+  | .mouseLead k => 2 * k.val + 1
+  | _ => 0
+
+private theorem valued_left (paste : Bool) (k : Fin 3) :
+    (valued paste k).mode.reportLeft < 2 * k.val + 1 := by
+  rcases k with ⟨_ | _ | _ | _, h⟩
+  · simp [valued, Mode.reportLeft]
+  · simp [valued, Mode.reportLeft]
+  · simp [valued, Mode.reportLeft]
+  · omega
+
+private theorem mouseStep_left (paste : Bool) (k : Fin 3) (byte : UInt8) :
+    (mouseStep paste k byte).mode.reportLeft < 2 * k.val + 2 := by
+  unfold mouseStep
+  split
+  · simp [Mode.reportLeft]
+  · split
+    · simp [Mode.reportLeft]
+    · have := valued_left paste k
+      omega
+
+private theorem idle_left (paste : Bool) (byte : UInt8) :
+    (idle paste byte).1.mode.reportLeft = 0 := by
+  unfold idle
+  repeat'
+    (first
+      | rfl
+      | split)
+
+/-- **A mouse report holds the decoder at most six bytes after its `CSI M`**: each byte of one
+lowers `Mode.reportLeft`, which is 6 once `CSI M` has come and 0 outside a report. -/
+theorem feed_report_bounded (state : State) (byte : UInt8) (h : 0 < state.mode.reportLeft) :
+    (feed state byte).1.mode.reportLeft < state.mode.reportLeft := by
+  rcases state with ⟨paste, mode⟩
+  cases mode <;> simp [Mode.reportLeft] at h
+  case mouse k =>
+    have := mouseStep_left paste k byte
+    simpa [feed, step, Mode.reportLeft] using this
+  case mouseLead k =>
+    simp only [feed, step, leadStep]
+    split
+    · have := valued_left paste k
+      simpa [Mode.reportLeft] using this
+    · rcases k with ⟨_ | k, hk⟩
+      · dsimp only
+        rw [idle_left]
+        simp [Mode.reportLeft]
+      · have := mouseStep_left paste ⟨k, by omega⟩ byte
+        simp [Mode.reportLeft] at this ⊢
+        omega
+
+/-! ## Control sequences no key sends
+
+A control sequence with a private marker, a mouse report in urxvt's encoding and a focus report
+deliver no key and leave the decoder idle: their parameter and intermediate bytes keep a parameter
+it no longer recognizes unrecognized (`run_csi_other`). -/
+
+/-- A parameter or intermediate byte of a control sequence, 0x20 to 0x3F, advances its parameter
+and delivers no key. -/
+private theorem feed_csi_param (paste : Bool) (p : Parameter) (byte : UInt8)
+    (h : 0x20 ≤ byte ∧ byte ≤ 0x3F) :
+    feed { paste, mode := .csi p } byte = ({ paste, mode := .csi (advance p byte) }, []) := by
+  have h1 : byte ≠ 0x1b := by
+    intro e
+    subst e
+    simp at h
+  have h2 : ¬(0x40 ≤ byte ∧ byte ≤ 0x7e) := by
+    simp only [UInt8.le_iff_toNat_le] at *
+    simp only [UInt8.toNat_ofNat] at *
+    omega
+  simp [feed, step, deliver, h1, h2]
+
+/-- A run of parameter and intermediate bytes advances a control sequence's parameter over each
+and delivers no key. -/
+private theorem run_csi_params (paste : Bool) (p : Parameter) (bytes : List UInt8)
+    (h : ∀ b ∈ bytes, 0x20 ≤ b ∧ b ≤ 0x3F) :
+    run feed { paste, mode := .csi p } bytes =
+      ({ paste, mode := .csi (bytes.foldl advance p) }, []) := by
+  induction bytes generalizing p with
+  | nil => rfl
+  | cons b bs ih =>
+    have hb := h b (by simp)
+    simp only [run, feed_csi_param paste p b hb, List.foldl_cons]
+    rw [ih (advance p b) fun x hx => h x (by simp [hx])]
+    simp
+
+private theorem foldl_advance_other (bytes : List UInt8) : bytes.foldl advance .other = .other := by
+  induction bytes with
+  | nil => rfl
+  | cons b bs ih => simp [List.foldl_cons, advance_other, ih]
+
+/-- **A control sequence's parameter and intermediate bytes, 0x20 to 0x3F, keep a parameter it no
+longer recognizes unrecognized**: from `.csi .other`, any run of them stays there and delivers no
+key. -/
+theorem run_csi_other (paste : Bool) (bytes : List UInt8) (h : ∀ b ∈ bytes, 0x20 ≤ b ∧ b ≤ 0x3F) :
+    run feed { paste, mode := .csi .other } bytes = ({ paste, mode := .csi .other }, []) := by
+  rw [run_csi_params paste .other bytes h, foldl_advance_other]
+
+/-- `;` makes any parameter unrecognized. -/
+private theorem advance_semicolon (p : Parameter) : advance p 0x3B = .other := by cases p <;> rfl
+
+/-- A final byte, `@` to `~`, ends a control sequence whose parameter is unrecognized and delivers
+no key. -/
+private theorem feed_csi_other_final (paste : Bool) (byte : UInt8) (h : 0x40 ≤ byte ∧ byte ≤ 0x7e) :
+    feed { paste, mode := .csi .other } byte = ({ paste }, []) := by
+  have h1 : byte ≠ 0x1b := by
+    intro e
+    subst e
+    simp at h
+  simp [feed, step, deliver, h1, h]
+
+/-- The bytes of a decimal number are digits, parameter bytes of a control sequence. -/
+private theorem decimal_params (n : Nat) : ∀ b ∈ Seq.decimal n, 0x20 ≤ b ∧ b ≤ 0x3F := by
+  intro b hb
+  simp only [Seq.decimal, List.mem_map] at hb
+  obtain ⟨c, hc, rfl⟩ := hb
+  have hd := Nat.isDigit_of_mem_toDigits (by decide) (by decide) hc
+  simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at hd
+  have h48 : 48 ≤ c.toNat := hd.1
+  have h57 : c.toNat ≤ 57 := hd.2
+  simp only [UInt8.le_iff_toNat_le, UInt8.toNat_ofNat, UInt8.toNat_ofNat', Nat.reducePow]
+  omega
+
+/-- A run of steps that delivers no key, followed by more bytes. -/
+private theorem run_append_quiet (s s' : State) (xs ys : List UInt8)
+    (h : run feed s xs = (s', [])) : run feed s (xs ++ ys) = run feed s' ys := by
+  rw [run_append, h]
+  simp
+
+/-- A control sequence with a private marker is no key, and leaves the decoder idle. -/
+theorem reads_privateCsi (m : Fin 4) (body : List (Fin 32)) (f : Fin 63) :
+    reads feed flush (.privateCsi m body f) = ({}, []) := by
+  simp only [reads, Seq.waits, Seq.pasting, Seq.bytes, Bool.false_eq_true, ↓reduceIte]
+  have hm : 0x20 ≤ UInt8.ofNat (0x3C + m.val) ∧ UInt8.ofNat (0x3C + m.val) ≤ 0x3F := by
+    have := m.isLt
+    simp only [UInt8.le_iff_toNat_le, UInt8.toNat_ofNat, UInt8.toNat_ofNat', Nat.reducePow]
+    omega
+  have hbody : ∀ b ∈ body.map (fun b => UInt8.ofNat (0x20 + b.val)), 0x20 ≤ b ∧ b ≤ 0x3F := by
+    intro b hb
+    simp only [List.mem_map] at hb
+    obtain ⟨v, _, rfl⟩ := hb
+    have := v.isLt
+    simp only [UInt8.le_iff_toNat_le, UInt8.toNat_ofNat, UInt8.toNat_ofNat', Nat.reducePow]
+    omega
+  have hf : 0x40 ≤ UInt8.ofNat (0x40 + f.val) ∧ UInt8.ofNat (0x40 + f.val) ≤ 0x7e := by
+    have := f.isLt
+    simp only [UInt8.le_iff_toNat_le, UInt8.toNat_ofNat, UInt8.toNat_ofNat', Nat.reducePow]
+    omega
+  have hmarker : advance .empty (UInt8.ofNat (0x3C + m.val)) = .other := by
+    rcases m with ⟨_ | _ | _ | _ | _, h⟩ <;>
+      first
+      | rfl
+      | omega
+  rw [show
+      ([0x1B, 0x5B, UInt8.ofNat (0x3C + m.val)] ++ body.map (fun b => UInt8.ofNat (0x20 + b.val)) ++
+            [UInt8.ofNat (0x40 + f.val)] :
+          List UInt8) =
+        [0x1B, 0x5B] ++
+          ((UInt8.ofNat (0x3C + m.val) :: body.map (fun b => UInt8.ofNat (0x20 + b.val))) ++
+            [UInt8.ofNat (0x40 + f.val)])
+      by simp]
+  rw [run_append_quiet {} { mode := .csi .empty } _ _ (by rfl)]
+  rw [run_append_quiet _ { mode := .csi .other } _ _
+      (by
+        rw [run_csi_params false .empty _
+            (by
+              intro b hb
+              simp only [List.mem_cons] at hb
+              rcases hb with rfl | hb
+              · exact hm
+              · exact hbody b hb)]
+        simp only [List.foldl_cons, hmarker, foldl_advance_other])]
+  simp only [run, feed_csi_other_final false _ hf]
+  rfl
+
+/-- A mouse report in urxvt's encoding (private mode 1015) is no key, and leaves the decoder
+idle. -/
+theorem reads_mouseDecimal (b x y : Nat) : reads feed flush (.mouseDecimal b x y) = ({}, []) := by
+  simp only [reads, Seq.waits, Seq.pasting, Seq.bytes, Bool.false_eq_true, ↓reduceIte]
+  have hmid :
+    ∀ v ∈ Seq.decimal b ++ [0x3B] ++ Seq.decimal x ++ [0x3B] ++ Seq.decimal y,
+      0x20 ≤ v ∧ v ≤ 0x3F := by
+    intro v hv
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hv
+    rcases hv with (((hv | rfl) | hv) | rfl) | hv
+    · exact decimal_params b v hv
+    · decide
+    · exact decimal_params x v hv
+    · decide
+    · exact decimal_params y v hv
+  rw [show
+      ([0x1B, 0x5B] ++ Seq.decimal b ++ [0x3B] ++ Seq.decimal x ++ [0x3B] ++ Seq.decimal y ++
+            [0x4D] :
+          List UInt8) =
+        [0x1B, 0x5B] ++
+          ((Seq.decimal b ++ [0x3B] ++ Seq.decimal x ++ [0x3B] ++ Seq.decimal y) ++ [0x4D])
+      by simp]
+  rw [run_append_quiet {} { mode := .csi .empty } _ _ (by rfl)]
+  rw [run_append_quiet _ { mode := .csi .other } _ _
+      (by
+        rw [run_csi_params false .empty _ hmid]
+        simp [List.foldl_append, advance_semicolon, foldl_advance_other])]
+  simp only [run, feed_csi_other_final false 0x4D (by decide)]
+  rfl
 
 end Input
