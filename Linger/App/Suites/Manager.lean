@@ -675,6 +675,74 @@ private def check (e : Env) (slug label : String) (body : Fixture → IO Bool) :
     explain (System.FilePath.mk e.dir / slug) slug
   expect ok label
 
+/-- Whether two parts of a key or of a marker that a check wrote `ns` nanoseconds apart, from the
+start of the first write to the end of the second, came within the chooser's wait for the rest of
+a sequence (`Linger.Selector.Shell.escapeMs`): the chooser reads the first part no earlier than the
+first write began and can read the second once the second write has ended, and it reads its clock
+in whole milliseconds, so it may take what it holds as it stands once more than the wait less one
+millisecond has passed since it read the first. -/
+private def inTime (ns : Nat) : Bool := ns ≤ (Linger.Selector.Shell.escapeMs - 1) * 1000000
+
+/-- `ns` nanoseconds as milliseconds, to a tenth. -/
+private def msText (ns : Nat) : String := s!"{ns / 1000000}.{ns / 100000 % 10} ms"
+
+/-- Write `first`, read the terminal for `pause` milliseconds, so that the chooser reads it alone,
+then write `second`; record how far apart, on the suite's monotonic clock, the first write began
+and the second ended, and say whether that came in time (`inTime`). -/
+private def Session.split (s : Session) (gaps : IO.Ref (Array Nat)) (first second : ByteArray)
+    (pause : Nat := 50) : IO Bool := do
+  let start ← IO.monoNanosNow
+  s.send first
+  s.observe pause
+  s.send second
+  let gap := (← IO.monoNanosNow) - start
+  gaps.modify (·.push gap)
+  return inTime gap
+
+/-- How many attempts a check whose premise bounds time from above makes (`checkTimed`). -/
+private def timedAttempts : Nat := 3
+
+/-- `check` for a check whose premise bounds time from above: the parts of a key or of a marker
+that it writes apart come within the chooser's wait for the rest of a sequence (`inTime`), which a
+busy host may not give. Each attempt runs in a fixture of its own and records how far apart it
+wrote the parts of each pair (`Session.split`). The first attempt that wrote every pair in time is
+the check's verdict; one that wrote a pair too far apart is not judged, whatever it found, and the
+next one runs, up to `timedAttempts`. When no attempt wrote its pairs in time, the check fails and
+says that the host held a write past the wait in each: it never passes on an attempt it did not
+judge. -/
+private def checkTimed (e : Env) (slug label : String)
+    (body : Fixture → IO.Ref (Array Nat) → IO Bool) : IO Unit := do
+  let mut verdict : Option Bool := none
+  for attempt in List.range timedAttempts do
+    let f ← Fixture.make e s!"{slug}-{attempt + 1}"
+    let gaps ← IO.mkRef #[]
+    let ok ←
+      try
+        body f gaps
+      catch err =>
+        IO.println s!"note: manager {slug}: attempt {attempt + 1}: {err}"
+        pure false
+    let spans ← gaps.get
+    if spans.all inTime then
+      unless ok do
+        explain f.root slug
+      verdict := some ok
+      break
+    IO.println
+        s!"note: manager {slug}: attempt {attempt + 1} wrote the parts of its splits \
+        {", ".intercalate (spans.map msText).toList} apart, which the chooser's \
+        {Linger.Selector.Shell.escapeMs} ms wait for the rest of a sequence does not cover \
+        (`inTime`), and is not judged"
+  match verdict with
+  | some ok =>
+    expect ok label
+  | none =>
+    IO.println
+        s!"note: manager {slug}: the host held a write past the chooser's \
+        {Linger.Selector.Shell.escapeMs} ms wait for the rest of a sequence in each of its \
+        {timedAttempts} attempts, so none was judged"
+    expect false label
+
 private def sequenceCount (out : ByteArray) (seq : List UInt8) : Nat :=
   let text := String.fromUTF8? out |>.getD ""
   let needle := String.fromUTF8? (ByteArray.mk seq.toArray) |>.getD ""
@@ -1423,49 +1491,47 @@ private def inputChecks (e : Env) : IO Unit := do
           unless ← f.signal (← numberFile (f.root / "manager-pid")) sig do
             return false
           return ← restored s (128 + sig.toNat)
-  check e "split-arrow" "picker probe decodes an arrow split between reads" fun f => do
+  checkTimed e "split-arrow" "picker probe decodes an arrow split between reads" fun f gaps => do
       -- the arrow down reaches the second row, which the letter it ends with does not find
       f.listing (namesListing ["Alpha", "Gamma", "Beta"])
       withPrompt f.picker #[] fun s => do
-          s.text "\x1b["
-          -- a claim about time: the arrow's two parts come within the escape deadline, `Input`'s
-          -- 150 ms, of each other, as a key split between reads does; a host that held the second
-          -- past it fails the check, the picker having dropped the first (`Input.flush`) and found
-          -- `Beta` by the letter
-          s.observe 50
-          return (← acceptThenCancel s "B\r") && (← f.visits) == attachVisit ["Gamma"]
-  check e "split-utf8" "picker probe retains split UTF-8 query characters" fun f => do
+          -- the arrow's two parts come within the chooser's wait for the rest of a sequence, as a
+          -- key split between reads does (`inTime`); an attempt that wrote them further apart,
+          -- which the chooser may read as an unfinished sequence it drops (`Input.flush`) and the
+          -- letter that finds `Beta`, is not judged
+          unless ← s.split gaps "\x1b[".toUTF8 "B".toUTF8 do
+            return false
+          return (← acceptThenCancel s) && (← f.visits) == attachVisit ["Gamma"]
+  checkTimed e "split-utf8" "picker probe retains split UTF-8 query characters" fun f gaps => do
       let target := "work@界é"
       f.listing (namesListing ["other", target])
       withPrompt f.picker #[] fun s => do
-          -- a claim about time: each character's bytes come within the escape deadline, `Input`'s
-          -- 150 ms, of each other; a host that held the rest past it fails the check, the picker
-          -- having dropped the byte it held (`Input.flush`) and then the rest, which follow no
-          -- first byte. The check waits for the first character only once its bytes are in, so
-          -- that no deadline runs while the picker paints it and the check reads it.
+          -- each character's bytes come within the chooser's wait for the rest of a sequence
+          -- (`inTime`); an attempt that wrote them further apart, which the chooser may read as a
+          -- first byte it drops (`Input.flush`) and then the rest, which follow no first byte, is
+          -- not judged. The check waits for the first character only once its bytes are in, so
+          -- that no wait runs while the picker paints it and the check reads it.
           let start ← s.mark
-          s.send (ByteArray.mk #[0xE7])
-          s.observe 50
-          s.send (ByteArray.mk #[0x95, 0x8C])
+          unless ← s.split gaps (ByteArray.mk #[0xE7]) (ByteArray.mk #[0x95, 0x8C]) do
+            return false
           unless ← s.prompt "界" start do
             return false
           let next ← s.mark
-          s.send (ByteArray.mk #[0xC3])
-          s.observe 50
-          s.send (ByteArray.mk #[0xA9])
+          unless ← s.split gaps (ByteArray.mk #[0xC3]) (ByteArray.mk #[0xA9]) do
+            return false
           unless ← s.prompt "界é" next do
             return false
           return (← acceptThenCancel s) && (← f.visits) == attachVisit [target]
-  check e "paste"
+  checkTimed e "paste"
       "picker probe paste survives idle, suppresses newlines and handles a split end marker"
-      fun f => do
+      fun f gaps => do
       f.listing (namesListing ["alphabeta", "other"])
       withPrompt f.picker #[] fun s => do
           unless ← s.typeQuery "\x1b[200~alpha" "alpha" do
             return false
-          -- a claim about time, a lower bound: the paste outlasts an idle longer than the escape
-          -- deadline, which a busy host only lengthens
-          s.observe 350
+          -- a claim about time, a lower bound: the paste outlasts an idle longer than the
+          -- chooser's wait for the rest of a sequence, which a busy host only lengthens
+          s.observe (Linger.Selector.Shell.escapeMs + 200)
           -- the picker reads keys in order: once the text after the newlines shows, it has read
           -- them and kept the chooser open, which it leaves to attach, and has not left by the
           -- second listing after (`Session.idle`)
@@ -1475,11 +1541,14 @@ private def inputChecks (e : Env) : IO Unit := do
             return false
           let waiting := !(← (f.root / "result").pathExists)
           let noAttach := (← f.visits) == listed
-          -- a claim about time: the end marker's parts come within the escape deadline of each
-          -- other; a host that held the second past it fails the check, the paste going on
-          s.text "\x1b[20"
-          s.observe 50
-          s.text "1~"
+          -- the end marker's parts come within the chooser's wait for the rest of a sequence
+          -- (`inTime`); an attempt that wrote them further apart, which the chooser may read as an
+          -- unfinished sequence it drops (`Input.flush`) with the paste going on, is not judged;
+          -- it ends the paste first, since inside one the Ctrl-C that retires the chooser cancels
+          -- nothing
+          unless ← s.split gaps "\x1b[20".toUTF8 "1~".toUTF8 do
+            s.text "\x1b[201~"
+            return false
           unless ← s.typeQuery "\x15BETA" "BETA" do
             return false
           return waiting && noAttach && (← acceptThenCancel s) &&

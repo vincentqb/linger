@@ -58,6 +58,12 @@ private def statusesOf (snapshot : Linger.Selector.Picker.Snapshot) :
                   Linger.Display.status.ofAttentionName ((record.lookup "attention").getD "") }
     return statuses
 
+/-- How long, in milliseconds, the chooser waits for the rest of a key's sequence, as readline and
+fzf wait: once this has passed since its last read with no byte after, it takes what the decoder
+holds as it stands (`Input.flush`), an ESC alone outside a paste as the Escape key and any other
+unfinished sequence as nothing. -/
+def escapeMs : Nat := 150
+
 /-- Own raw mode and at most one listing for one selection visit. Keys always
 act on the displayed snapshot, which is returned on acceptance; a completed
 replacement is applied afterward and rendered before polling again. A listing runs the words
@@ -172,7 +178,7 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
             let (next, emitted) := Input.feed decoder byte
             decoder := next
             keys := keys ++ (emitted.filterMap Linger.Selector.impl.keyOf).toArray
-      else if Input.pending decoder && (← monotonicMs) - lastInput ≥ 150 then
+      else if Input.pending decoder && (← monotonicMs) - lastInput ≥ escapeMs then
         let (next, emitted) := Input.flush decoder
         decoder := next
         keys := (emitted.filterMap Linger.Selector.impl.keyOf).toArray
