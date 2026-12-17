@@ -463,12 +463,16 @@ theorem eraseScreen_pstate (v : Vt) (p : PState) (m : Nat) :
   · rfl
 
 theorem csiDispatch_ed (v : Vt) {s : CsiState} (h : (s.ignore || !s.takes 0x4A) = false) :
-    v.csiDispatch s 0x4A = v.eraseScreen (s.arg 0 0) := by
+    v.csiDispatch s 0x4A =
+      if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
+      else v.eraseScreen (s.arg 0 0) := by
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
 theorem csiDispatch_el (v : Vt) {s : CsiState} (h : (s.ignore || !s.takes 0x4B) = false) :
-    v.csiDispatch s 0x4B = v.eraseLine (s.arg 0 0) := by
+    v.csiDispatch s 0x4B =
+      if s.arg 0 0 ≤ 2 then (v.eraseLine (s.arg 0 0)).clearPending
+      else v.eraseLine (s.arg 0 0) := by
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
@@ -544,9 +548,11 @@ theorem selective_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (p
     · rw [csiDispatch_ed _ (s := { closed S with priv := 0x3F }) (by simp [CsiState.takes, hi]),
         csiDispatch_ed _ (CsiState.gate_unmarked hi hp 0x4A), harg, eraseScreen_pstate v (.csi S),
         eraseScreen_pstate]
+      split <;> rfl
     · rw [csiDispatch_el _ (s := { closed S with priv := 0x3F }) (by simp [CsiState.takes, hi]),
         csiDispatch_el _ (CsiState.gate_unmarked hi hp 0x4B), harg, eraseLine_pstate v (.csi S),
         eraseLine_pstate]
+      split <;> rfl
   · rw [csiDispatch_ignored _ _ (s := { closed S with priv := 0x3F }) hi,
       csiDispatch_ignored _ _ hi]
 

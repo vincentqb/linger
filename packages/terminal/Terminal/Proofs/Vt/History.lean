@@ -432,7 +432,10 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
       dsimp only
       split
       -- `ED`, the eleventh final, is the one dispatch that may erase the history
-      case h_11 => exact eraseScreen h _ (hsafe rfl hi')
+      case h_11 =>
+        split
+        · exact (eraseScreen h _ (hsafe rfl hi')).trans (clearPending (Good.eraseScreen _ h))
+        · exact eraseScreen h _ (hsafe rfl hi')
       all_goals
         repeat' split
         all_goals
@@ -452,6 +455,10 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
             | exact deleteLines h _
             | exact deleteChars h _
             | exact eraseChars h _
+            | exact (insertChars h _).trans (clearPending (Good.insertChars _ h))
+            | exact (deleteChars h _).trans (clearPending (Good.deleteChars _ h))
+            | exact (eraseChars h _).trans (clearPending (Good.eraseChars _ h))
+            | exact (eraseLine h _).trans (clearPending (Good.eraseLine _ h))
             | exact setModes h _ _ _
             | exact applySgr h _
             | exact repeatAtMost h _ _ (fun _ hw => print hw _) (fun _ hw => Good.print _ hw)

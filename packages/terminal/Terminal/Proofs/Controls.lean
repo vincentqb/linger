@@ -365,10 +365,7 @@ theorem step_cancel_off {w : Vt} {k : UInt8} (hn : w.pstate ≠ .ground) (hc : �
 
 /-- A backspace runs alike in any parser state, -/
 theorem backspace_ps (w : Vt) (p : PState) :
-    Vt.backspace { w with pstate := p } = { w.backspace with pstate := p } := by
-  unfold Vt.backspace Vt.clearPending
-  dsimp only
-  split <;> rfl
+    Vt.backspace { w with pstate := p } = { w.backspace with pstate := p } := rfl
 
 /-- …and so does a line feed, -/
 theorem lineFeed_ps (w : Vt) (p : PState) :

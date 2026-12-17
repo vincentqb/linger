@@ -2231,6 +2231,122 @@ theorem vt_conforms_rejects_eagerWrap :
   sorry
 
 @[kills vt_conforms]
+theorem vt_conforms_rejects_bsHolds :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.bsHolds Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.bsHolds Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_tabUnwraps :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.tabUnwraps Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.tabUnwraps Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_erase_keeps_wrap :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.wrapKept (.el 0) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.wrapKept (.el 0) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_edit_keeps_wrap :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.wrapKept (.dch 1) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.wrapKept (.dch 1) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_unarmed :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.unarmed Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.unarmed Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_unarmedPrint :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.unarmedPrint Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.repeats)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.unarmedPrint Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes Vt.Vt.repeats)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
 theorem vt_conforms_rejects_resetKeepsBold :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,

@@ -822,17 +822,21 @@ private def Vt.setCol (v : Vt) (x : Nat) : Vt :=
       { v.cursor with
         x := min x (v.cols - 1), pending := false } }
 
+/-- BS: back a column, from the last column with a wrap pending as from any other, dropping the
+wrap, as xterm does without reverse wraparound; in the first column it stays. -/
 private def Vt.backspace (v : Vt) : Vt :=
-  if v.cursor.pending then v.clearPending
-  else { v with cursor := { v.cursor with x := v.cursor.x - 1 } }
+  { v with
+    cursor :=
+      { v.cursor with
+        x := v.cursor.x - 1, pending := false } }
 
 /-- The first tab stop at or after column `i`, capped at the last column. -/
 private def nextTabStop (tabs : Array Bool) (cols i : Nat) : Nat :=
   if i + 1 < cols then if tabs.getD i false then i else nextTabStop tabs cols (i + 1) else cols - 1
 termination_by cols - i
 
+/-- HT: to the next tab stop, or the last column, keeping a pending wrap, as xterm does. -/
 private def Vt.tab (v : Vt) : Vt :=
-  let v := v.clearPending
   { v with
     cursor := { v.cursor with x := min (nextTabStop v.tabs v.cols (v.cursor.x + 1)) (v.cols - 1) } }
 
@@ -841,6 +845,8 @@ private def prevTabStop (tabs : Array Bool) : Nat → Nat
   | 0 => 0
   | x + 1 => if tabs.getD x false then x else prevTabStop tabs x
 
+/-- CBT: to the previous tab stop, or the first column, dropping a pending wrap, as VTE does,
+where xterm keeps it, its TabToPrevStop setting only the column. -/
 private def Vt.backTab (v : Vt) : Vt :=
   -- the found stop is < cursor.x < cols already; the clamp makes the
   -- bound local so preserving `Good` needs no invariant
@@ -926,14 +932,15 @@ private def Vt.printPut (v : Vt) (ch : Char) (w : Nat) : Vt :=
       (v'.putCell (x + 1) y { base := ' ', marks := [], width := 0, pen := v.pen }).mendRow x y
     else v'.mendRow x y
 
-/-- Advance the cursor by `w`, arming wrap-pending at the margin. -/
+/-- Advance the cursor by `w`, arming wrap-pending at the margin, under autowrap or not, as xterm
+arms it. -/
 private def Vt.printAdvance (v : Vt) (w : Nat) : Vt :=
   let nx := v.cursor.x + w
   if nx ≥ v.cols then
     { v with
       cursor :=
         { v.cursor with
-          x := v.cols - 1, pending := v.modes.wrap } }
+          x := v.cols - 1, pending := true } }
   else
     { v with
       cursor :=
@@ -1378,7 +1385,7 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     -- tmux, SU therefore pushes at most one region of history. REP stops at a screenful,
     -- where xterm goes on, and SCOSC and SCORC act only without a parameter, as xterm's.
     match final with
-    | 0x40 => v.insertChars a1 -- @ ICH
+    | 0x40 => (v.insertChars a1).clearPending -- @ ICH
     | 0x41 => v.moveRel 0 (-(Int.ofNat a1)) -- A CUU
     | 0x42 => v.moveRel 0 (Int.ofNat a1) -- B CUD
     | 0x43 => v.moveRel (Int.ofNat a1) 0 -- C CUF
@@ -1388,15 +1395,17 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     | 0x47 => v.setCol (a1 - 1) -- G CHA
     | 0x48 => v.moveTo (s.arg 1 1 - 1) (a1 - 1) -- H CUP
     | 0x49 => v.repeatAtMost v.cols a1 Vt.tab -- I CHT
-    | 0x4A => v.eraseScreen (s.arg 0 0) -- J ED
-    | 0x4B => v.eraseLine (s.arg 0 0) -- K EL
+    | 0x4A => -- J ED: its modes 0 to 2 drop a pending wrap, as xterm's erases do
+      if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending else v.eraseScreen (s.arg 0 0)
+    | 0x4B => -- K EL, likewise
+      if s.arg 0 0 ≤ 2 then (v.eraseLine (s.arg 0 0)).clearPending else v.eraseLine (s.arg 0 0)
     | 0x4C => v.insertLines a1 -- L IL
     | 0x4D => v.deleteLines a1 -- M DL
-    | 0x50 => v.deleteChars a1 -- P DCH
+    | 0x50 => (v.deleteChars a1).clearPending -- P DCH
     | 0x53 => v.repeatAtMost (v.bot - v.top + 1) a1 Vt.scrollUp -- S SU
     | 0x54 => -- T SD, or with more parameters xterm's XTHIMOUSE, which linger does not implement
       if s.params.size ≤ 1 then v.repeatAtMost (v.bot - v.top + 1) a1 Vt.scrollDown else v
-    | 0x58 => v.eraseChars a1 -- X ECH
+    | 0x58 => (v.eraseChars a1).clearPending -- X ECH
     | 0x5A => v.repeatAtMost v.cols a1 Vt.backTab -- Z CBT
     | 0x60 => v.setCol (a1 - 1) -- ` HPA
     | 0x61 => v.moveRel (Int.ofNat a1) 0 -- a HPR

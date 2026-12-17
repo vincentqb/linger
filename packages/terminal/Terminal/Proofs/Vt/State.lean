@@ -625,19 +625,18 @@ theorem carriageReturn {v : Vt} (h : Good v) : Good v.carriageReturn :=
   set_cursor v _ (by have := h.colsPos; dsimp only; omega) h.curY h.originIn (pend_of_false rfl) h
 
 theorem backspace {v : Vt} (h : Good v) : Good v.backspace := by
-  unfold Vt.backspace Vt.clearPending
-  split
-  · exact set_cursor v _ h.curX h.curY h.originIn (pend_of_false rfl) h
-  · rename_i hp
-    exact
-      set_cursor v _ (by have := h.curX; dsimp only; omega) h.curY h.originIn
-        (pend_of_false (by simpa using hp)) h
+  unfold Vt.backspace
+  exact
+    set_cursor v _ (by have := h.curX; dsimp only; omega) h.curY h.originIn (pend_of_false rfl) h
 
 theorem tab {v : Vt} (h : Good v) : Good v.tab := by
-  unfold Vt.tab Vt.clearPending
-  exact
-    set_cursor v _ (by have := h.colsPos; dsimp only; omega) h.curY h.originIn
-      (pend_of_false rfl) h
+  unfold Vt.tab
+  refine
+    set_cursor v _ (by have := h.colsPos; dsimp only; omega) h.curY h.originIn (fun hp => ?_) h
+  have hx := h.pendX hp
+  dsimp only
+  rw [nextTabStop, ite_eq_right (by omega)]
+  omega
 
 theorem backTab {v : Vt} (h : Good v) : Good v.backTab := by
   unfold Vt.backTab
@@ -998,7 +997,16 @@ theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
         | exact good_foldl (fun v' i hh => scrollUp hh) _ h
         | exact good_foldl (fun v' i hh => scrollDown hh) _ h
         | exact good_foldl (fun v' i hh => backTab hh) _ h
-        | exact insertChars _ h
+        | exact clearPending (insertChars _ h)
+        | exact clearPending (deleteChars _ h)
+        | exact clearPending (eraseChars _ h)
+        |
+          ( split <;>
+              first
+              | exact clearPending (eraseScreen _ h)
+              | exact eraseScreen _ h
+              | exact clearPending (eraseLine _ h)
+              | exact eraseLine _ h)
         | exact moveRel _ _ h
         | exact carriageReturn (moveRel _ _ h)
         | exact setCol _ h
@@ -1590,11 +1598,9 @@ theorem saveModes_keeps {α : Type} (π : Vt → α) (hπ : ∀ w n, π (w.saveM
 
 theorem frame_backTab (v : Vt) : v.backTab = { v with cursor := v.backTab.cursor } := by rfl
 
-theorem frame_backspace (v : Vt) : v.backspace = { v with cursor := v.backspace.cursor } := by
-  unfold Vt.backspace; split <;> rfl
+theorem frame_backspace (v : Vt) : v.backspace = { v with cursor := v.backspace.cursor } := by rfl
 
-theorem frame_tab (v : Vt) : v.tab = { v with cursor := v.tab.cursor } := by
-  unfold Vt.tab Vt.clearPending; dsimp only
+theorem frame_tab (v : Vt) : v.tab = { v with cursor := v.tab.cursor } := by rfl
 
 theorem frame_eraseLine (v : Vt) (m : Nat) :
     v.eraseLine m = { v with grid := (v.eraseLine m).grid } := by
@@ -1962,11 +1968,9 @@ theorem ps_setCol (v : Vt) (x : Nat) : (v.setCol x).pstate = v.pstate := by rfl
 
 theorem ps_lineFeed (v : Vt) : v.lineFeed.pstate = v.pstate := by rw [frame_lineFeed]
 
-theorem ps_backspace (v : Vt) : v.backspace.pstate = v.pstate := by
-  unfold Vt.backspace; split <;> rfl
+theorem ps_backspace (v : Vt) : v.backspace.pstate = v.pstate := by rfl
 
-theorem ps_tab (v : Vt) : v.tab.pstate = v.pstate := by
-  unfold Vt.tab; dsimp only; exact ps_clearPending v
+theorem ps_tab (v : Vt) : v.tab.pstate = v.pstate := by rfl
 
 theorem ps_print (v : Vt) (c : Char) : (v.print c).pstate = v.pstate :=
   congrArg OffScreen.pstate (off_print v c)

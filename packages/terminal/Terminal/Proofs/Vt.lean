@@ -899,7 +899,7 @@ theorem cursor_printAdvance_lt (v : Vt) (n : Nat) (h : v.cursor.x + n < v.cols) 
 theorem cursor_printAdvance_ge (v : Vt) (n : Nat) (h : v.cols ≤ v.cursor.x + n) :
     (v.printAdvance n).cursor =
       { v.cursor with
-        x := v.cols - 1, pending := v.modes.wrap } := by
+        x := v.cols - 1, pending := true } := by
   unfold Vt.printAdvance
   rw [ite_eq_left (by omega)]
 
@@ -941,9 +941,9 @@ theorem cursor_print_narrow_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = 
     (hmar : v.cols ≤ v.cursor.x + 1) :
     (v.print ch).cursor =
       { v.cursor with
-        x := v.cols - 1, pending := v.modes.wrap } := by
+        x := v.cols - 1, pending := true } := by
   rw [print_narrow_eq hpc hw hins hpend]
-  obtain ⟨hcur, hcol, hmod⟩ :=
+  obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
       (fun u =>
         (u.putCell v.cursor.x v.cursor.y
@@ -955,7 +955,7 @@ theorem cursor_print_narrow_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = 
   rw [cursor_printAdvance_ge _ 1
       (by
         rw [hcur, hcol]; exact hmar),
-    hcur, hcol, hmod]
+    hcur, hcol]
 
 theorem cursor_print_wide_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
     (hw : charWidth ch = 2) (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
@@ -988,9 +988,9 @@ theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch
     (hfit : v.cursor.x + 1 < v.cols) (hmar : v.cols ≤ v.cursor.x + 2) :
     (v.print ch).cursor =
       { v.cursor with
-        x := v.cols - 1, pending := v.modes.wrap } := by
+        x := v.cols - 1, pending := true } := by
   rw [print_wide_eq hpc hw hins hpend hfit]
-  obtain ⟨hcur, hcol, hmod⟩ :=
+  obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
       (fun u =>
         ((u.putCell v.cursor.x v.cursor.y
@@ -1004,7 +1004,7 @@ theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch
   rw [cursor_printAdvance_ge _ 2
       (by
         rw [hcur, hcol]; exact hmar),
-    hcur, hcol, hmod]
+    hcur, hcol]
 
 /-- A combining mark moves nothing: `print_mark_eq` is a write and a mend. -/
 theorem cursor_print_mark {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWidth m = 0)
@@ -1355,7 +1355,13 @@ theorem stick_csiDispatch_sgr (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0
 theorem stick_csiDispatch_ed (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0x4A) = stick v := by
   by_cases hi : (s.ignore || !s.takes 0x4A) = true
   · rw [csiDispatch_skipped v hi]
-  · unfold Vt.csiDispatch; rw [ite_eq_right hi]; exact stick_eraseScreen _ _
+  · unfold Vt.csiDispatch; rw [ite_eq_right hi]
+    show
+      stick
+          (if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
+          else v.eraseScreen (s.arg 0 0)) =
+        stick v
+    split <;> exact stick_eraseScreen _ _
 
 theorem stick_csiDispatch_tbc (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0x67) = stick v := by
   rw [frame_csiDispatch_tbc]; rfl

@@ -334,8 +334,7 @@ theorem ctl_last (w : Vt) {c : UInt8} (hc : c ≠ 0x1A) : (w.ctl c).last = w.las
   unfold Vt.ctl
   split
   · rfl
-  · unfold Vt.backspace Vt.clearPending
-    split <;> rfl
+  · rfl
   · rfl
   all_goals
     first

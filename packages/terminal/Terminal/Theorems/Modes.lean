@@ -144,6 +144,327 @@ theorem vt_conforms_rejects_eagerWrap :
     (hR _).2.2.2.1] at h
   exact absurd h (by decide +kernel)
 
+theorem vt_conforms_rejects_bsHolds :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.bsHolds Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.bsHolds Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- after `abc` on three columns a wrap is pending, and BS goes back a column, to the second,
+  -- where dropping the wrap alone leaves the cursor in the last
+  rintro ⟨scr, hR, hS⟩
+  have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
+  have h :=
+    (hS _ .bs (.feed (.init 3 2) [0x61, 0x62, 0x63]) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.backspace, hx] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_tabUnwraps :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.tabUnwraps Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.tabUnwraps Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- after `ab` on two columns a wrap is pending, which HT keeps, so `X` wraps to the second row,
+  -- where dropping it leaves `X` on the first
+  rintro ⟨scr, hR, hS⟩
+  have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
+  have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
+  have hc : ∀ w, (scr w).cols = w.colCount := fun w => (hR w).1
+  have hr : ∀ w, (scr w).rows = w.rowCount := fun w => (hR w).2.1
+  have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
+  have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
+  have h0 :=
+    (hS _ (.print 'a') (.init 2 2) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h1 :=
+    (hS _ (.print 'b') (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h2 :=
+    (hS _ .ht
+        (.feed (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (Vt.Ref.Seq.bytes (.print 'b')))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h3 :=
+    (hS _ (.print 'X')
+        (.feed
+          (.feed (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a')))
+            (Vt.Ref.Seq.bytes (.print 'b')))
+          (Vt.Ref.Seq.bytes .ht))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply] at h0 h1 h3
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.tab] at h2
+  rw [Vt.Conform.print_pending _ _
+      (by
+        rw [hx, hc]; decide +kernel)] at h0
+  rw [Vt.Conform.print_arms _ _
+      (by
+        rw [h0]; simp)
+      (by
+        rw [hx, hc]; decide +kernel)] at h1
+  rw [h1] at h2
+  rw [Vt.Conform.print_wrap_y _ _ h2
+      (by
+        rw [hm]; decide +kernel)
+      (by
+        rw [hy, hb]; decide +kernel)
+      (by
+        rw [hy, hr]; decide +kernel),
+    hy, hy] at h3
+  exact absurd h3 (by decide +kernel)
+
+theorem vt_conforms_rejects_erase_keeps_wrap :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.wrapKept (.el 0) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.wrapKept (.el 0) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `A` in the last column arms a wrap, which EL drops, so `B` overwrites `A` on the first row,
+  -- where keeping it wraps `B` to the second
+  rintro ⟨scr, hR, hS⟩
+  have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
+  have h2 :=
+    (hS _ (.el 0) (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41])) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h3 :=
+    (hS _ (.print 'B')
+        (.feed (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41]))
+          (Vt.Ref.Seq.bytes (.el 0)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.erase] at h2
+  simp only [Vt.Ref.Seq.apply] at h3
+  rw [Vt.Conform.print_y _ _
+      (by
+        rw [h2]; simp),
+    hy, hy] at h3
+  exact absurd h3 (by decide +kernel)
+
+theorem vt_conforms_rejects_edit_keeps_wrap :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.wrapKept (.dch 1) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.wrapKept (.dch 1) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `A` in the last column arms a wrap, which DCH drops, so `B` overwrites the blank DCH left on
+  -- the first row, where keeping it wraps `B` to the second
+  rintro ⟨scr, hR, hS⟩
+  have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
+  have h2 :=
+    (hS _ (.dch 1) (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41])) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h3 :=
+    (hS _ (.print 'B')
+        (.feed (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41]))
+          (Vt.Ref.Seq.bytes (.dch 1)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2
+  simp only [Vt.Ref.Seq.apply] at h3
+  rw [Vt.Conform.print_y _ _
+      (by
+        rw [h2]; simp),
+    hy, hy] at h3
+  exact absurd h3 (by decide +kernel)
+
+theorem vt_conforms_rejects_unarmed :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.unarmed Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.unarmed Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes) v
+                    s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- with autowrap off, `A` in the last column arms a wrap, which setting autowrap keeps, so `B`
+  -- wraps to the second row, where dropping it there leaves `B` over `A`
+  rintro ⟨scr, hR, hS⟩
+  have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
+  have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
+  have hc : ∀ w, (scr w).cols = w.colCount := fun w => (hR w).1
+  have hr : ∀ w, (scr w).rows = w.rowCount := fun w => (hR w).2.1
+  have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
+  have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
+  have h1 :=
+    (hS _ (.print 'A')
+        (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.cup 1 10)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h2 :=
+    (hS _ (.set .wrap true)
+        (.feed
+          (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.cup 1 10)))
+          (Vt.Ref.Seq.bytes (.print 'A')))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h3 :=
+    (hS _ (.print 'B')
+        (.feed
+          (.feed
+            (.feed (.init 10 3)
+              (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.cup 1 10)))
+            (Vt.Ref.Seq.bytes (.print 'A')))
+          (Vt.Ref.Seq.bytes (.set .wrap true)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply] at h1 h3
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2
+  rw [Vt.Conform.print_arms _ _
+      (fun h =>
+        absurd h.2
+          (by
+            rw [hm]; decide +kernel))
+      (by
+        rw [hx, hc]; decide +kernel)] at h1
+  rw [h1] at h2
+  rw [Vt.Conform.print_wrap_y _ _ h2
+      (by
+        rw [hm]; decide +kernel)
+      (by
+        rw [hy, hb]; decide +kernel)
+      (by
+        rw [hy, hr]; decide +kernel),
+    hy, hy] at h3
+  exact absurd h3 (by decide +kernel)
+
+theorem vt_conforms_rejects_unarmedPrint :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.unarmedPrint Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.repeats)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.unarmedPrint Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes Vt.Vt.repeats)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- with autowrap off, `A` in the last column arms a wrap, which setting autowrap keeps, so `B`
+  -- wraps to the second row, where a print that arms none leaves `B` over `A`
+  rintro ⟨scr, hR, hS⟩
+  have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
+  have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
+  have hc : ∀ w, (scr w).cols = w.colCount := fun w => (hR w).1
+  have hr : ∀ w, (scr w).rows = w.rowCount := fun w => (hR w).2.1
+  have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
+  have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
+  have h1 :=
+    (hS _ (.print 'A')
+        (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h2 :=
+    (hS _ (.set .wrap true)
+        (.feed
+          (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
+          (Vt.Ref.Seq.bytes (.print 'A')))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+  have h3 :=
+    (hS _ (.print 'B')
+        (.feed
+          (.feed
+            (.feed (.init 2 2)
+              (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
+            (Vt.Ref.Seq.bytes (.print 'A')))
+          (Vt.Ref.Seq.bytes (.set .wrap true)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply] at h1 h3
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2
+  rw [Vt.Conform.print_arms _ _
+      (fun h =>
+        absurd h.2
+          (by
+            rw [hm]; decide +kernel))
+      (by
+        rw [hx, hc]; decide +kernel)] at h1
+  rw [h1] at h2
+  rw [Vt.Conform.print_wrap_y _ _ h2
+      (by
+        rw [hm]; decide +kernel)
+      (by
+        rw [hy, hb]; decide +kernel)
+      (by
+        rw [hy, hr]; decide +kernel),
+    hy, hy] at h3
+  exact absurd h3 (by decide +kernel)
+
 theorem vt_conforms_rejects_resetKeepsBold :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,

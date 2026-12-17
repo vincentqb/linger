@@ -80,6 +80,74 @@ def eagerWrap {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat)
   if bytes.length = 1 ∧ (cursorPos v).1 + 1 = colCount v then feed (feed v bytes) [0x0D, 0x0A]
   else feed v bytes
 
+/-- Whether a terminal of three columns or more holds a wrap pending: a space after autowrap is set
+then moves the cursor left, to the second column of the next row. -/
+@[expose]
+def wrapPending {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat) (v : V) : Bool :=
+  decide ((cursorPos (feed v (Seq.bytes (.set .wrap true) ++ [0x20]))).1 < (cursorPos v).1)
+
+/-- An emulator whose BS with a wrap pending only drops the wrap, leaving the cursor in the last
+column, as tmux does, where xterm moves it back a column: on three columns or more, CHA to the
+cursor's own column does that (`wrapPending`). -/
+@[expose]
+def bsHolds {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat) (v : V)
+    (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes .bs ∧ wrapPending feed cursorPos v = true then
+    feed v (Seq.bytes (.cha ((cursorPos v).1 + 1)))
+  else feed v bytes
+
+/-- An emulator whose HT drops a pending wrap, so that the next print overwrites the last column,
+where xterm keeps the wrap and the next print wraps: CHA to the column HT reached drops it. -/
+@[expose]
+def tabUnwraps {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat) (v : V)
+    (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes .ht then
+    feed (feed v bytes) (Seq.bytes (.cha ((cursorPos (feed v bytes)).1 + 1)))
+  else feed v bytes
+
+/-- An emulator that keeps a wrap pending through `seq`, as tmux does, where xterm drops it: with
+the default pen, on three columns or more (`wrapPending`), a space after `seq` in the last column,
+which draws the blank `seq` left there, arms the wrap again, and DEL leaves REP nothing, as `seq`
+does. -/
+@[expose]
+def wrapKept {V : Type} (seq : Seq) (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat)
+    (getPen : V → Pen) (v : V) (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes seq ∧ wrapPending feed cursorPos v = true ∧ getPen v = {} then
+    feed v (bytes ++ [0x20, 0x7F])
+  else feed v bytes
+
+/-- An emulator that drops a pending wrap when autowrap is set (`CSI ? 7 h`) in the last column
+with autowrap off, through a CUF first, which moves nowhere there: the wrap a print there armed,
+which an emulator that arms one only under autowrap never holds. -/
+@[expose]
+def unarmed {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat) (cursorPos : V → Nat × Nat)
+    (getModes : V → Modes) (v : V) (bytes : List UInt8) : V :=
+  if
+      bytes = Seq.bytes (.set .wrap true) ∧
+        (cursorPos v).1 + 1 = colCount v ∧ (getModes v).wrap = false then
+    feed v (Seq.bytes (.cuf 1) ++ bytes)
+  else feed v bytes
+
+/-- An emulator whose print into the last column with autowrap off arms no wrap, and which is
+otherwise the right one: after a chunk that is one print, of a character one column wide that REP
+then repeats, from the last column with autowrap off, it moves back a column and prints the chunk
+again, which leaves the cursor in the last column with no wrap pending, and only where the column
+before the last already holds what the print drew in the last, so that the reprint changes no
+cell. -/
+@[expose]
+def unarmedPrint {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat)
+    (getRow : V → Nat → Row) (cursorPos : V → Nat × Nat) (getModes : V → Modes)
+    (repeats : V → Option Char) (v : V) (bytes : List UInt8) : V :=
+  if
+      (repeats (feed v bytes)).any (fun c => bytes == Seq.bytes (.print c) && width c == 1) = true ∧
+        (getModes v).wrap = false ∧
+        (cursorPos v).1 + 1 = colCount v ∧
+        2 ≤ colCount v ∧
+        (getRow (feed v bytes) (cursorPos v).2).getD (colCount v - 2) default =
+          (getRow (feed v bytes) (cursorPos v).2).getD (colCount v - 1) default then
+    feed (feed v bytes) (Seq.bytes .bs ++ bytes)
+  else feed v bytes
+
 /-- An emulator whose SGR 0 keeps bold. -/
 @[expose]
 def resetKeepsBold {V : Type} (feed : V → List UInt8 → V) (getPen : V → Pen) (v : V)

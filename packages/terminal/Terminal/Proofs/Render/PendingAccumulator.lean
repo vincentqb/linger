@@ -94,8 +94,8 @@ theorem cellText_ground_need_any_acc (w : Vt) (c : Cell) (hps : w.pstate = .grou
 /-- The complete margin cursor guarantee requires no initial accumulator value,
 receiver grid invariant, or storage bound. -/
 theorem cellText_cursor_margin_any_acc (w : Vt) (c : Cell) (hc : CellOk c) (h0 : w.g0Line = false)
-    (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false)
-    (hpend : w.cursor.pending = false) (hx : w.cursor.x < w.cols) (hwidth : charWidth c.base ≠ 0)
+    (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
+    (hx : w.cursor.x < w.cols) (hwidth : charWidth c.base ≠ 0)
     (hmargin : w.cursor.x + charWidth c.base = w.cols) (hps : w.pstate = .ground)
     (hun : w.u8need = 0) :
     (w.feed (cellText c)).cursor =
@@ -136,15 +136,13 @@ theorem cellText_cursor_margin_any_acc (w : Vt) (c : Cell) (hc : CellOk c) (h0 :
     · rw [cursor_print_narrow_margin hpc hw hins hpend
           (by
             change w.cols ≤ w.cursor.x + 1
-            omega),
-        hwrap]
+            omega)]
     · have hfit : w.cursor.x + 1 < w.cols :=
         (Nat.lt_or_eq_of_le (Nat.succ_le_of_lt hx)).resolve_right (by omega)
       rw [cursor_print_wide_margin hpc hw hins hpend hfit
           (by
             change w.cols ≤ w.cursor.x + 2
-            omega),
-        hwrap]
+            omega)]
   split
   · exact hp w.u8acc
   · exact hp 0

@@ -113,6 +113,8 @@ theorem sb_moveTo (w : Vt) (x y : Nat) : (w.moveTo x y).sb = w.sb := by rw [fram
 
 theorem sb_eraseLine (w : Vt) (m : Nat) : (w.eraseLine m).sb = w.sb := by rw [frame_eraseLine]
 
+theorem sb_clearPending (w : Vt) : w.clearPending.sb = w.sb := rfl
+
 theorem sb_insertLines (w : Vt) (n : Nat) : (w.insertLines n).sb = w.sb := by rw [frame_insertLines]
 
 theorem sb_deleteLines (w : Vt) (n : Nat) : (w.deleteLines n).sb = w.sb := by rw [frame_deleteLines]
@@ -458,7 +460,7 @@ theorem printAdvance_reach (u : Vt) (w : Nat) : reach (u.printAdvance w) ≤ u.c
   have hcol : (u.printAdvance w).cols = u.cols := congrArg OffScreen.cols (off_printAdvance u w)
   by_cases hc : u.cols ≤ u.cursor.x + w
   · have e := cursor_printAdvance_ge u w hc
-    have h1 : (u.printAdvance w).cursor.pending = u.modes.wrap := congrArg Cursor.pending e
+    have h1 : (u.printAdvance w).cursor.pending = true := congrArg Cursor.pending e
     have h2 : (u.printAdvance w).cursor.x = u.cols - 1 := congrArg Cursor.x e
     unfold reach
     rw [h1, h2, hcol]
@@ -605,7 +607,9 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
       -- `ED`, the eleventh final, is the one dispatch that may erase the history, and `SU`, the
       -- sixteenth, and `REP`, the twenty-second, the ones that push
       case h_11 =>
-        exact Pushed.none (sb_eraseScreen _ _ (hsafe rfl hi')) (sb_eraseScreen _ _ (hsafe rfl hi'))
+        split <;>
+          exact
+            Pushed.none (sb_eraseScreen _ _ (hsafe rfl hi')) (sb_eraseScreen _ _ (hsafe rfl hi'))
       case h_16 =>
         have := h.botLt
         have := h.rowsLe
@@ -627,6 +631,15 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
             | exact Pushed.none (sb_insertLines _ _) (sb_insertLines _ _)
             | exact Pushed.none (sb_deleteLines _ _) (sb_deleteLines _ _)
             | exact Pushed.none (sb_eraseChars _ _) (sb_eraseChars _ _)
+            |
+              exact
+                Pushed.none ((sb_clearPending _).trans (sb_eraseLine _ _))
+                  ((sb_clearPending _).trans (sb_eraseLine _ _))
+            |
+              exact
+                Pushed.none ((sb_clearPending _).trans (sb_eraseChars _ _))
+                  ((sb_clearPending _).trans (sb_eraseChars _ _))
+            | exact Pushed.none ((sb_clearPending _).trans rfl) ((sb_clearPending _).trans rfl)
             | exact Pushed.none (sb_applySgr _ _) (sb_applySgr _ _)
             | exact Pushed.none (sb_setModes _ _ _ _) (sb_setModes _ _ _ _)
             | exact Pushed.none (sb_repeatAtMost _ _ _ sb_tab) (sb_repeatAtMost _ _ _ sb_tab)

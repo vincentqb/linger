@@ -149,10 +149,7 @@ theorem parsed_reverseIndex : Parsed Vt.reverseIndex := by
   dsimp only
   split <;> rfl
 
-theorem parsed_backspace : Parsed Vt.backspace := by
-  intro v
-  unfold Vt.backspace
-  split <;> rfl
+theorem parsed_backspace : Parsed Vt.backspace := fun _ => rfl
 
 theorem parsed_printWrap : Parsed Vt.printWrap := by
   intro v
@@ -332,6 +329,11 @@ theorem parsed_csiDispatch (s : CsiState) (final : UInt8) : Parsed (·.csiDispat
       | exact parsed_deleteLines _ v
       | exact parsed_deleteChars _ v
       | exact parsed_eraseChars _ v
+      | exact (parsed_insertChars _).comp parsed_clearPending v
+      | exact (parsed_deleteChars _).comp parsed_clearPending v
+      | exact (parsed_eraseChars _).comp parsed_clearPending v
+      | exact (parsed_eraseScreen _).comp parsed_clearPending v
+      | exact (parsed_eraseLine _).comp parsed_clearPending v
       | exact parsed_setModes _ _ _ v
       | exact parsed_applySgr _ v
       | exact parsed_saveCursor v
@@ -613,7 +615,7 @@ abbrev Taken (s : CsiState) (f : UInt8) : Prop := (s.ignore || !s.takes f) = fal
 def dflt (d n : Nat) : Nat := if n = 0 then d else n
 
 theorem d40 (v : Vt) {s : CsiState} (h : Taken s 0x40) :
-    v.csiDispatch s 0x40 = v.insertChars (s.arg 0 1) := by
+    v.csiDispatch s 0x40 = (v.insertChars (s.arg 0 1)).clearPending := by
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
@@ -663,12 +665,14 @@ theorem d49 (v : Vt) {s : CsiState} (h : Taken s 0x49) :
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
 theorem d4A (v : Vt) {s : CsiState} (h : Taken s 0x4A) :
-    v.csiDispatch s 0x4A = v.eraseScreen (s.arg 0 0) := by
+    v.csiDispatch s 0x4A =
+      if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending else v.eraseScreen (s.arg 0 0) := by
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
 theorem d4B (v : Vt) {s : CsiState} (h : Taken s 0x4B) :
-    v.csiDispatch s 0x4B = v.eraseLine (s.arg 0 0) := by
+    v.csiDispatch s 0x4B =
+      if s.arg 0 0 ≤ 2 then (v.eraseLine (s.arg 0 0)).clearPending else v.eraseLine (s.arg 0 0) := by
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
@@ -683,12 +687,12 @@ theorem d4D (v : Vt) {s : CsiState} (h : Taken s 0x4D) :
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
 theorem d50 (v : Vt) {s : CsiState} (h : Taken s 0x50) :
-    v.csiDispatch s 0x50 = v.deleteChars (s.arg 0 1) := by
+    v.csiDispatch s 0x50 = (v.deleteChars (s.arg 0 1)).clearPending := by
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
 theorem d58 (v : Vt) {s : CsiState} (h : Taken s 0x58) :
-    v.csiDispatch s 0x58 = v.eraseChars (s.arg 0 1) := by
+    v.csiDispatch s 0x58 = (v.eraseChars (s.arg 0 1)).clearPending := by
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
@@ -907,19 +911,15 @@ theorem le_two {a b : Nat} (ha : a ≤ 65535) (hb : b ≤ 65535) : ∀ n ∈ [a,
 
 theorem tab_cols (w : Vt) : (Vt.tab w).cols = w.cols := rfl
 
-theorem tab_pending (w : Vt) : (Vt.tab w).cursor.pending = false := rfl
-
 theorem tab_x (w : Vt) :
     (Vt.tab w).cursor.x = min (nextTabStop w.tabs w.cols (w.cursor.x + 1)) (w.cols - 1) := rfl
 
-theorem tab_fix (w : Vt) (hx : w.cursor.x = w.cols - 1) (hp : w.cursor.pending = false) :
-    Vt.tab w = w := by
+theorem tab_fix (w : Vt) (hx : w.cursor.x = w.cols - 1) : Vt.tab w = w := by
   have hn : min (nextTabStop w.tabs w.cols (w.cursor.x + 1)) (w.cols - 1) = w.cursor.x := by
     obtain ⟨h1, h2, -⟩ := nextTabStop_spec w.tabs w.cols (w.cursor.x + 1)
     omega
-  unfold Vt.tab Vt.clearPending
-  dsimp only
-  rw [hn, ← hp]
+  unfold Vt.tab
+  rw [hn]
 
 theorem rep_tab_cols (v : Vt) : ∀ k, (Nat.repeat Vt.tab k v).cols = v.cols
   | 0 => rfl
@@ -959,9 +959,6 @@ theorem rep_tab_fix (v : Vt) (hc : 1 ≤ v.cols) :
       rw [rep_tab_cols]
       have := h2 hc
       omega
-    · obtain ⟨k, hk⟩ : ∃ k, v.cols = k + 1 := ⟨v.cols - 1, by omega⟩
-      rw [hk]
-      exact tab_pending _
 
 theorem tabs_min (v : Vt) (hc : 1 ≤ v.cols) (n : Nat) :
     Nat.repeat Vt.tab (min n v.cols) v = Nat.repeat Vt.tab n v := by

@@ -786,7 +786,11 @@ theorem mmap_id_ed (n : Nat) : MMap id (csiNum n 0x4A) :=
     dsimp only
     split
     · rfl
-    · exact modes_eraseScreen w _
+    · show
+        (if t.arg 0 0 ≤ 2 then (w.eraseScreen (t.arg 0 0)).clearPending
+            else w.eraseScreen (t.arg 0 0)).modes =
+          w.modes
+      split <;> exact modes_eraseScreen w _
 
 theorem mmap_id_penSgr (p : Pen) : MMap id (penSgr p) :=
   fixes_penSgr psBlind_modes p modes_csiDispatch_sgr

@@ -1652,17 +1652,14 @@ theorem restore_grid_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).grid = v.grid)
     (hins :
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).modes.insert =
-        false)
-    (hwrap :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).modes.wrap =
-        true) :
+        false) :
     (w.feed (restore v)).grid = v.grid := by
   let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
   obtain ⟨uc, ur, ut, ub, u0, u1, uo⟩ := restore_paint_canonical v w hgood hren hcols hrows hua hun
   have ua : u.u8acc = 0 := u8Ok_feed _ (fun _ => hua) hn
   have hf :=
     pending_tail_frames v u (Good.feed _ hgood) (renderable_feed hren _) uc ur hgrid ut ub u0 u1
-      hwrap hins uo hps hn ua
+      hins uo hps hn ua
   let a := u.feed (savedAnsi v)
   let c :=
     a.feed
@@ -1981,7 +1978,7 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
       (gridAnsi mainGrid) =
     s at sc sr st sbt salt sg sn sa sins swrap sorg s0 s1 sgrid ssb hgs hrs
   -- the park: cursor, pen and origin mode only
-  obtain ⟨pc, pp, hpk⟩ := parkAnsi_frame s ms hgs hrs s0 s1 swrap sins st (by rw [sbt, sr]) sg sn sa
+  obtain ⟨pc, pp, hpk⟩ := parkAnsi_frame s ms hgs hrs s0 s1 sins st (by rw [sbt, sr]) sg sn sa
   have hpark :
     s.feed (parkAnsi v.cols mainGrid ms) =
       { s with
@@ -2113,8 +2110,8 @@ and for the same reason. -/
 theorem restore_grid_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) (hvren : Renderable v) :
     (w.feed (restore v)).grid = v.grid := by
-  obtain ⟨hps, hn, hgrid, hins, hwrap, -⟩ := screens_paint v w hgood hren hcols hrows hua hun hvren
-  exact restore_grid_of_paint v w hgood hren hcols hrows hua hun hps hn hgrid hins hwrap
+  obtain ⟨hps, hn, hgrid, hins, -, -⟩ := screens_paint v w hgood hren hcols hrows hua hun hvren
+  exact restore_grid_of_paint v w hgood hren hcols hrows hua hun hps hn hgrid hins
 
 /-! ### The receiver's decoder is not a hypothesis — the stream's own first byte settles it
 

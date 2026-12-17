@@ -464,9 +464,10 @@ saved, the main screen the alternate one stashes, the title, whether the bell ra
 REP repeats, the character sets and what XTSAVE saved of the modes.
 
 The deferred wrap is DEC's: a print in the last column leaves the cursor there with a wrap
-pending, which the next print resolves by wrapping first, under autowrap (DECAWM). Every cursor
-movement drops it, as does a backspace, which then stays in the last column, and an erase or an
-insertion or deletion of characters, which moves no cursor, keeps it, as tmux does.
+pending, under autowrap or not, which the next print resolves by wrapping first when autowrap
+(DECAWM) is on. A tab keeps it; every other cursor movement drops it, a backspace moving back a
+column from the last as from any other, and so do an erase and an insertion or deletion of
+characters or lines, as xterm does.
 
 Where linger departs from xterm it says so: entering the alternate screen (1049) homes the cursor
 and makes the whole screen the scroll region, as leaving it does, where xterm keeps both, and
@@ -660,8 +661,8 @@ def reverseIndex (s : Screen) : Screen :=
 /-- A printable character: a pending wrap wraps first under autowrap, the character takes the
 cursor's cell with the pen, drawn from the character set in use, G1 after Shift Out and else G0,
 as DEC Special Graphics draws it when that is the set (`decGraphic`), it becomes the character REP
-repeats, and the cursor advances, holding at the last column with a wrap pending under autowrap
-(DECAWM). -/
+repeats, and the cursor advances, holding at the last column with a wrap pending, under autowrap
+(DECAWM) or not, as xterm arms it. -/
 @[expose]
 def print (s : Screen) (c : Char) : Screen :=
   let drawn := if (s.so && s.g1) || (!s.so && s.g0) then decGraphic c else c
@@ -669,7 +670,7 @@ def print (s : Screen) (c : Char) : Screen :=
   let s : Screen := { s.put s.x s.y { base := drawn, pen := s.pen } with last := some c }
   if s.cols ≤ s.x + 1 then
     { s with
-      x := s.cols - 1, pending := s.modes.wrap }
+      x := s.cols - 1, pending := true }
   else { s with x := s.x + 1 }
 
 /-- A format character, which takes no column: an invisible mark on the cell before the cursor, or
@@ -681,17 +682,18 @@ def attach (s : Screen) (c : Char) : Screen :=
   if 8 ≤ (s.cell x s.y).marks.length then s
   else s.put x s.y { s.cell x s.y with marks := (s.cell x s.y).marks ++ [c] }
 
-/-- BS: back a column (ECMA-48 8.3.5); with a wrap pending, the wrap is dropped and the cursor
-stays in the last column, as tmux does. -/
+/-- BS: back a column (ECMA-48 8.3.5), from the last column with a wrap pending as from any other,
+dropping the wrap, as xterm does without reverse wraparound, its default; in the first column it
+stays. -/
 @[expose]
-def backspace (s : Screen) : Screen :=
-  if s.pending then { s with pending := false } else { s with x := s.x - 1 }
+def backspace (s : Screen) :
+    Screen := { s with
+    x := s.x - 1, pending := false }
 
-/-- HT: to the next tab stop, or the last column (ECMA-48 8.3.60). -/
+/-- HT: to the next tab stop, or the last column (ECMA-48 8.3.60); a pending wrap stays pending, as
+xterm keeps it, so the next print still wraps. -/
 @[expose]
-def tab (s : Screen) : Screen :=
-  { s with
-    x := min (nextStop s.tabs s.cols (s.x + 1)) (s.cols - 1), pending := false }
+def tab (s : Screen) : Screen := { s with x := min (nextStop s.tabs s.cols (s.x + 1)) (s.cols - 1) }
 
 /-- The row a CUP or VPA parameter names: from the region's top under origin mode, and confined
 to it (DECOM), else from the screen's top. -/
@@ -705,10 +707,12 @@ def home (s : Screen) :
     Screen := { s with
     x := 0, y := s.rowAt 1, pending := false }
 
-/-- Erase the cells `erases` picks, in the pen's background. -/
+/-- Erase the cells `erases` picks, in the pen's background, dropping a pending wrap, as xterm's
+erases do. -/
 @[expose]
 def erase (s : Screen) (erases : Nat → Nat → Bool) : Screen :=
-  { s with cell := fun x y => if erases x y then blank s.pen else s.cell x y }
+  { s with
+    cell := fun x y => if erases x y then blank s.pen else s.cell x y, pending := false }
 
 /-- Switch to the alternate screen, unless it is shown: save the cursor as DECSC does, stash
 the main screen with it, and show a cleared screen, homed, with the whole screen as the region. -/
@@ -1167,13 +1171,15 @@ def Seq.act (s : Screen) : Seq → Screen
     { s with
       cell := fun x y =>
         if y = s.y ∧ s.x ≤ x then if s.x + count n ≤ x then s.cell (x - count n) y else blank s.pen
-        else s.cell x y }
+        else s.cell x y,
+      pending := false }
   | .dch n =>
     { s with
       cell := fun x y =>
         if y = s.y ∧ s.x ≤ x then
           if x + count n < s.cols then s.cell (x + count n) y else blank s.pen
-        else s.cell x y }
+        else s.cell x y,
+      pending := false }
   | .ech n => s.erase fun x y => y == s.y && decide (s.x ≤ x) && decide (x < s.x + count n)
   | .sgr attrs =>
     { s with pen := (if attrs.isEmpty then [Sgr.reset] else attrs).foldl Sgr.apply s.pen }

@@ -193,8 +193,7 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
             rw [hx]; exact hmar)]
       exact
         ⟨by
-          show w.cols - 1 = P'.x; omega, rfl, by
-          show w.modes.wrap = P'.pending; rw [hp']; exact hm.wrap⟩
+          show w.cols - 1 = P'.x; omega, rfl, hp'.symm⟩
   have hgs : w.cursor.y < w.clearPending.grid.size := by
     show w.cursor.y < w.grid.size
     rw [hm.curY]; exact hm.inGrid
@@ -343,9 +342,7 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
     · rw [cursor_print_wide_margin hpc hcw hm.ins hpd hfitc
           (by
             rw [hx]; exact hmar)]
-      exact
-        ⟨hx'.symm, rfl, by
-          show w.modes.wrap = P'.pending; rw [hp']; exact hm.wrap⟩
+      exact ⟨hx'.symm, rfl, hp'.symm⟩
   have hgs : w.cursor.y < w.clearPending.grid.size := by
     show w.cursor.y < w.grid.size
     rw [hm.curY]; exact hm.inGrid

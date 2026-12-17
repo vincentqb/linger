@@ -2228,6 +2228,17 @@ theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final
       | exact renderable_deleteLines h _
       | exact renderable_deleteChars h _
       | exact renderable_eraseChars h _
+      | exact renderable_clearPending (renderable_insertChars h _)
+      | exact renderable_clearPending (renderable_deleteChars h _)
+      | exact renderable_clearPending (renderable_eraseChars h _)
+      |
+        (split <;>
+          with_reducible
+            first
+            | exact renderable_clearPending (renderable_eraseScreen h _)
+            | exact renderable_eraseScreen h _
+            | exact renderable_clearPending (renderable_eraseLine h _)
+            | exact renderable_eraseLine h _)
       | exact renderable_setModes h _ _ _
       | exact renderable_applySgr h _
       | (split <;> with_reducible first

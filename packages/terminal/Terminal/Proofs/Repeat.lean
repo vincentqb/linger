@@ -124,10 +124,7 @@ theorem blind_reverseIndex : Blind Vt.reverseIndex := by
   dsimp only
   split <;> rfl
 
-theorem blind_backspace : Blind Vt.backspace := by
-  intro v
-  unfold Vt.backspace
-  split <;> rfl
+theorem blind_backspace : Blind Vt.backspace := fun _ => rfl
 
 theorem blind_printWrap : Blind Vt.printWrap := by
   intro v
@@ -316,6 +313,11 @@ theorem blind_csiDispatch (s : CsiState) (final : UInt8)
       | exact blind_deleteLines _ v
       | exact blind_deleteChars _ v
       | exact blind_eraseChars _ v
+      | exact (blind_insertChars _).comp blind_clearPending v
+      | exact (blind_deleteChars _).comp blind_clearPending v
+      | exact (blind_eraseChars _).comp blind_clearPending v
+      | exact (blind_eraseScreen _).comp blind_clearPending v
+      | exact (blind_eraseLine _).comp blind_clearPending v
       | exact blind_setModes _ _ _ v
       | exact blind_applySgr _ v
       | exact blind_saveCursor v

@@ -60,6 +60,8 @@ theorem tt_setMode (v : Vt) (p : Bool) (n : Nat) (on : Bool) :
 
 theorem tt_tab (v : Vt) : v.tab.title = v.title := rfl
 
+theorem tt_clearPending (v : Vt) : v.clearPending.title = v.title := rfl
+
 theorem tt_scrollDown (v : Vt) : v.scrollDown.title = v.title := rfl
 
 theorem tt_backTab (v : Vt) : v.backTab.title = v.title := rfl
@@ -83,7 +85,7 @@ theorem tt_print (w : Vt) (c : Char) : (w.print c).title = w.title :=
 theorem tt_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiDispatch s final).title = v.title := by
   fun_cases Vt.csiDispatch v s final
-  all_goals try simp only [Vt.repeatAtMost]
+  all_goals try simp only [Vt.repeatAtMost, tt_clearPending]
   all_goals
     first
     | with_reducible exact tt_foldl _ (fun w _ => tt_print w _) _ _
@@ -122,7 +124,6 @@ theorem tt_ctl (v : Vt) (b : UInt8) : (v.ctl b).title = v.title := by
     | rfl
     | exact tt_lineFeed v
     | exact tt_print v _
-    | (unfold Vt.backspace; split <;> rfl)
 
 /-- A CSI with a private marker, `<` to `?`, and parameters, from a quiet ground state, is one
 dispatch. -/

@@ -197,8 +197,8 @@ theorem base_width {c : Cell} (hc : CellOk c) (hn : c.width ≠ 0) : c.width = 1
   all_goals omega
 
 theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
-    (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false)
-    (hpend : w.cursor.pending = false) (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
+    (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
+    (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
     (hwidth : (w.getCell w.cursor.x w.cursor.y).width ≠ 0)
     (hmargin : w.cursor.x + charWidth (w.getCell w.cursor.x w.cursor.y).base = w.cols) :
     w.print (w.getCell w.cursor.x w.cursor.y).base =
@@ -233,7 +233,7 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
             { w.cursor with
               x := w.cols - 1, pending := true } }
         w.cursor.x w.cursor.y [] := by
-    simp [Vt.printAdvance, markState, Vt.putCell, Vt.getCell, Vt.getRow, hwrap, hmar]
+    simp [Vt.printAdvance, markState, Vt.putCell, Vt.getCell, Vt.getRow, hmar]
   rcases base_width hc hwidth with hw | hw
   · have hcell :
       ({ base := c.base, marks := [], width := 1, pen := w.pen } : Cell) = { c with marks := [] } :=
@@ -278,8 +278,8 @@ end PendingGlyph
 only the cursor to the margin with wrap pending, and the character REP repeats. The equation
 preserves every other field, including both grids, saved state, parser state and scrollback. -/
 theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
-    (h1 : w.g1Line = false) (hwrap : w.modes.wrap = true) (hins : w.modes.insert = false)
-    (hpend : w.cursor.pending = false) (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
+    (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
+    (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
     (hwidth : (w.getCell w.cursor.x w.cursor.y).width ≠ 0)
     (hmargin : w.cursor.x + charWidth (w.getCell w.cursor.x w.cursor.y).base = w.cols) :
     ∃ l : Option Char,
@@ -333,7 +333,7 @@ theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line
       hc.marks
   simp only [List.nil_append] at hmarks
   refine ⟨l', ?_⟩
-  rw [PendingGlyph.print_base w hg hr h0 h1 hwrap hins hpend hp hwidth hmargin]
+  rw [PendingGlyph.print_base w hg hr h0 h1 hins hpend hp hwidth hmargin]
   rw [hmarks]
   exact PendingGlyph.markState_self { t with last := l' } w.cursor.x t.cursor.y
 

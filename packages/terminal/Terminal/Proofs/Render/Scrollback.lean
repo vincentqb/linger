@@ -545,8 +545,12 @@ theorem sb_csiDispatch_ed2 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 2) :
   · rw [csiDispatch_skipped _ hi]
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
-    show (v.eraseScreen (s.arg 0 0)).sb = v.sb
-    rw [ha, sb_eraseScreen_two]
+    show
+      (if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
+          else v.eraseScreen (s.arg 0 0)).sb =
+        v.sb
+    rw [ha, ite_eq_left (show 2 ≤ 2 by decide)]
+    exact sb_eraseScreen_two v
 
 theorem fixes_sb_ed2 : Fixes (fun v : Vt => v.sb) (csiNum 2 0x4A) :=
   fixes_csiNum_arg psBlind_sb 2 0x4A (by decide) (by decide) (by omega) fun w t sub ha =>
@@ -574,8 +578,11 @@ theorem sb_csiDispatch_ed3 (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha :
     (hp : s.priv = 0) : (v.csiDispatch s 0x4A).sb = ({} : Ring) := by
   unfold Vt.csiDispatch
   rw [ite_eq_right (Bool.ne_true_of_eq_false (CsiState.gate_unmarked hi hp 0x4A))]
-  show (v.eraseScreen (s.arg 0 0)).sb = ({} : Ring)
-  rw [ha]
+  show
+    (if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
+        else v.eraseScreen (s.arg 0 0)).sb =
+      ({} : Ring)
+  rw [ha, ite_eq_right (show ¬3 ≤ 2 by decide)]
   exact sb_eraseScreen_three v
 
 /-- `CSI 3 J` empties the ring and leaves a quiescent parser. The exact collector
@@ -1427,10 +1434,7 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).grid = v.grid)
     (hins :
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).modes.insert =
-        false)
-    (hwrap :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).modes.wrap =
-        true) :
+        false) :
     (w.feed (restore v)).sb =
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb := by
   let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
@@ -1438,7 +1442,7 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
   have ua : u.u8acc = 0 := u8Ok_feed _ (fun _ => hua) hn
   have hf :=
     pending_tail_frames v u (Good.feed _ hgood) (renderable_feed hren _) uc ur hgrid ut ub u0 u1
-      hwrap hins uo hps hn ua
+      hins uo hps hn ua
   let a := u.feed (savedAnsi v)
   let c :=
     a.feed
@@ -1475,9 +1479,8 @@ theorem restore_sb_of_stage (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hvren : Renderable v) :
     (w.feed (restore v)).sb =
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb := by
-  obtain ⟨hps, hn, hgrid, hins, hwrap, hsb⟩ :=
-    screens_paint v w hgood hren hcols hrows hua hun hvren
-  exact restore_sb_of_paint v w hgood hren hcols hrows hua hun hps hn hsb hgrid hins hwrap
+  obtain ⟨hps, hn, hgrid, hins, -, hsb⟩ := screens_paint v w hgood hren hcols hrows hua hun hvren
+  exact restore_sb_of_paint v w hgood hren hcols hrows hua hun hps hn hsb hgrid hins
 
 /-! ### The claim, and the two branches the guarded `ED 3` forces -/
 

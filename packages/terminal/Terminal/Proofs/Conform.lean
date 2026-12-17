@@ -583,6 +583,8 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
     refine same_ground_last (by not_print) ?_
     unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 0, show (if m.val = 0 then 0 else m.val) = m.val by split <;> omega]
+    show Ref.Same (screenOf (if m.val ≤ 2 then _ else _)) _
+    rw [ite_eq_left (show m.val ≤ 2 by omega)]
     exact eraseScreen_ok (facts_pstate hf p) m
   | el
     m =>
@@ -591,6 +593,8 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
     refine same_ground_last (by not_print) ?_
     unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 0, show (if m.val = 0 then 0 else m.val) = m.val by split <;> omega]
+    show Ref.Same (screenOf (if m.val ≤ 2 then _ else _)) _
+    rw [ite_eq_left (show m.val ≤ 2 by omega)]
     exact eraseLine_ok (facts_pstate hf p) m
   | cha n =>
     obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x47 hs (by decide) (by decide) hg hu
@@ -920,6 +924,34 @@ theorem print_x (s : Ref.Screen) (c : Char) (hc : s.cols = 2) (hx : s.x = 1) :
     simp [Ref.Screen.cr, hc]
   · rw [ite_eq_right hp]
     simp [hc, hx]
+
+/-- A print that does not wrap first, with no wrap pending or autowrap off, keeps the cursor's
+row. -/
+theorem print_y (s : Ref.Screen) (c : Char) (h : ¬(s.pending = true ∧ s.modes.wrap = true)) :
+    (s.print c).y = s.y := by
+  unfold Ref.Screen.print
+  dsimp only [Ref.Screen.put]
+  rw [ite_eq_right h]
+  split <;> rfl
+
+/-- A print from the last column that does not wrap first leaves a wrap pending there, with
+autowrap on or off. -/
+theorem print_arms (s : Ref.Screen) (c : Char) (h : ¬(s.pending = true ∧ s.modes.wrap = true))
+    (hx : s.x + 1 = s.cols) : (s.print c).pending = true := by
+  unfold Ref.Screen.print
+  dsimp only [Ref.Screen.put]
+  rw [ite_eq_right h]
+  simp [hx]
+
+/-- A print with a wrap pending under autowrap, off the region's bottom and above the screen's last
+row, wraps to the next row first. -/
+theorem print_wrap_y (s : Ref.Screen) (c : Char) (hp : s.pending = true) (hw : s.modes.wrap = true)
+    (hb : s.y ≠ s.bot) (hr : s.y + 1 < s.rows) : (s.print c).y = s.y + 1 := by
+  have hl : s.cr.lineFeed.y = s.y + 1 := by simp [Ref.Screen.lineFeed, Ref.Screen.cr, hb, hr]
+  unfold Ref.Screen.print
+  dsimp only [Ref.Screen.put]
+  rw [ite_eq_left (show s.pending = true ∧ s.modes.wrap = true from ⟨hp, hw⟩)]
+  split <;> exact hl
 
 /-- IL inside the region moves the cursor to the first column. -/
 theorem il_x (s : Ref.Screen) (n : Nat) (h : ¬(s.y < s.top ∨ s.bot < s.y)) :

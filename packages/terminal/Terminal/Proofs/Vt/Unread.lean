@@ -113,10 +113,7 @@ theorem respects_reverseIndex : Respects Vt.reverseIndex := by
   dsimp only
   split <;> rfl
 
-theorem respects_backspace : Respects Vt.backspace := by
-  intro v
-  unfold Vt.backspace
-  split <;> rfl
+theorem respects_backspace : Respects Vt.backspace := fun _ => rfl
 
 theorem respects_printWrap : Respects Vt.printWrap := by
   intro v
@@ -307,6 +304,11 @@ theorem respects_csiDispatch (s : CsiState) (final : UInt8) : Respects (·.csiDi
       | exact respects_deleteLines _ v
       | exact respects_deleteChars _ v
       | exact respects_eraseChars _ v
+      | exact (respects_insertChars _).comp respects_clearPending v
+      | exact (respects_deleteChars _).comp respects_clearPending v
+      | exact (respects_eraseChars _).comp respects_clearPending v
+      | exact (respects_eraseScreen _).comp respects_clearPending v
+      | exact (respects_eraseLine _).comp respects_clearPending v
       | exact respects_setModes _ _ _ v
       | exact respects_applySgr _ v
       | exact respects_saveCursor v

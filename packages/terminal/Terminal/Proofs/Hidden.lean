@@ -1137,11 +1137,13 @@ theorem plain_idle (v : Vt) {s : CsiState} (hp : s.priv = 0) (hi : s.ignore = fa
       · cases h
       · split at h
         · split at h <;> cases h
-        · exact eraseScreen_idle v (by omega)
+        · rw [ite_eq_right (by omega)]
+          exact eraseScreen_idle v (by omega)
     | rw [Reads.d4B v (ht _), ha]
       split at h
       · cases h
-      · exact eraseLine_idle v (by omega)
+      · rw [ite_eq_right (by omega)]
+        exact eraseLine_idle v (by omega)
     | rw [Reads.d68 v (ht _), hp]
       exact
         setModes_idle false true _ v
@@ -1191,11 +1193,13 @@ theorem dec_idle (v : Vt) {s : CsiState} (hp : s.priv = 0x3F) (hi : s.ignore = f
       · cases h
       · split at h
         · cases h
-        · exact eraseScreen_idle v (by omega)
+        · rw [ite_eq_right (by omega)]
+          exact eraseScreen_idle v (by omega)
     | rw [Reads.d4B v (Reads.taken_dec hp hi (by decide)), ha]
       split at h
       · cases h
-      · exact eraseLine_idle v (by omega)
+      · rw [ite_eq_right (by omega)]
+        exact eraseLine_idle v (by omega)
     | refine csiDispatch_untaken v ?_
       unfold CsiState.takes
       rw [hp]

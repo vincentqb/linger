@@ -427,10 +427,24 @@ theorem same_cells (b : Ref.Screen) (c c' : Ref.Grid)
 theorem screenOf_grid (v : Vt) (g : Array Row) :
     screenOf { v with grid := g } = { screenOf v with cell := gridOf g v.cols v.pen } := rfl
 
+theorem same_pending {a b : Ref.Screen} (h : Ref.Same a b) (p : Bool) :
+    Ref.Same { a with pending := p } { b with pending := p } := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, _, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+
+/-- An erase as the emulator does it: the cells it erases, then the pending wrap it drops. -/
+theorem same_erase {u : Vt} {s : Ref.Screen} {f : Nat → Nat → Bool}
+    (h :
+      Ref.Same (screenOf u)
+        { s with cell := fun x y => if f x y then Ref.blank s.pen else s.cell x y }) :
+    Ref.Same (screenOf u.clearPending) (s.erase f) := same_pending h false
+
 theorem span_ok {w : Vt} (h : Facts w) (a b : Nat) (f : Nat → Nat → Bool)
     (hf :
       ∀ x < w.cols, ∀ y < w.rows, f x y = (y == w.cursor.y && decide (a ≤ x) && decide (x < b))) :
-    Ref.Same (screenOf (w.eraseRowSpan w.cursor.y a b)) ((screenOf w).erase f) := by
+    Ref.Same (screenOf (w.eraseRowSpan w.cursor.y a b).clearPending) ((screenOf w).erase f) := by
+  refine same_erase ?_
   rw [eraseRowSpan_fields, screenOf_grid]
   refine same_cells _ _ _ fun y hy x hx => ?_
   show ((w.eraseRowSpan _ a b).getRow y).getD x default = _
@@ -444,7 +458,7 @@ theorem span_ok {w : Vt} (h : Facts w) (a b : Nat) (f : Nat → Nat → Bool)
     rfl
 
 theorem eraseLine_ok {w : Vt} (h : Facts w) (m : Fin 3) :
-    Ref.Same (screenOf (w.eraseLine m.val)) (Ref.Seq.act (screenOf w) (.el m)) := by
+    Ref.Same (screenOf (w.eraseLine m.val).clearPending) (Ref.Seq.act (screenOf w) (.el m)) := by
   have hx := h.curX
   rcases m with ⟨_ | _ | _ | m, hm⟩
   all_goals
@@ -482,7 +496,9 @@ theorem rows_ok {w : Vt} (g : Array Row) (hsu : Shape { w with grid := g }) (bas
             (if f x y && !(decide (base ≤ y) && decide (y < base + k)) then Cell.erased w.pen
             else (w.getRow y).getD x default))
     (hf' : ∀ x < w.cols, ∀ y < w.rows, decide (base ≤ y) && decide (y < base + k) → f x y) :
-    Ref.Same (screenOf (eraseRows { w with grid := g } base k)) ((screenOf w).erase f) := by
+    Ref.Same (screenOf (eraseRows { w with grid := g } base k).clearPending)
+      ((screenOf w).erase f) := by
+  refine same_erase ?_
   have hsh := (eraseRows_cell hsu base k).1
   have hfr := eraseRows_fields { w with grid := g } base k
   refine same_of_frame _ hfr (by rw [hsh.size, hfr]) fun y hy x hx => ?_
@@ -503,7 +519,7 @@ theorem rows_ok {w : Vt} (g : Array Row) (hsu : Shape { w with grid := g }) (bas
     · rw [ite_eq_right (by simp [hfx]), ite_eq_right hfx]; rfl
 
 theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
-    Ref.Same (screenOf (w.eraseScreen m.val)) (Ref.Seq.act (screenOf w) (.ed m)) := by
+    Ref.Same (screenOf (w.eraseScreen m.val).clearPending) (Ref.Seq.act (screenOf w) (.ed m)) := by
   have hs := h.shape
   have hx := h.curX
   rcases m with ⟨_ | _ | _ | m, hm⟩
@@ -511,7 +527,7 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
       Ref.Same
         (screenOf
           (eraseRows (w.eraseRowSpan w.cursor.y w.cursor.x w.cols) (w.cursor.y + 1)
-            (w.rows - w.cursor.y - 1)))
+              (w.rows - w.cursor.y - 1)).clearPending)
         _
     refine
       rows_ok (w.eraseRowSpan w.cursor.y w.cursor.x w.cols).grid (shape_eraseRowSpan hs _ _ _) _ _ _
@@ -533,7 +549,7 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
       Ref.Same
         (screenOf
           ((List.range w.cursor.y).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols)
-            (w.eraseRowSpan w.cursor.y 0 (w.cursor.x + 1))))
+              (w.eraseRowSpan w.cursor.y 0 (w.cursor.x + 1))).clearPending)
         _
     rw [show
         (fun (v' : Vt) (y : Nat) => v'.eraseRowSpan y 0 v'.cols) =
@@ -556,7 +572,10 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
           (by
             simp; omega)]
   · show
-      Ref.Same (screenOf ((List.range w.rows).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) w)) _
+      Ref.Same
+        (screenOf
+          ((List.range w.rows).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) w).clearPending)
+        _
     rw [show
         (fun (v' : Vt) (y : Nat) => v'.eraseRowSpan y 0 v'.cols) =
           (fun (v' : Vt) (i : Nat) => v'.eraseRowSpan (0 + i) 0 v'.cols)
@@ -572,8 +591,8 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
   · omega
 
 theorem eraseChars_ok {w : Vt} (h : Facts w) (n : Nat) :
-    Ref.Same (screenOf (w.eraseChars (Ref.count n))) (Ref.Seq.act (screenOf w) (.ech n)) :=
-  span_ok h _ _ _ fun x hx y _ => by bool_omega
+    Ref.Same (screenOf (w.eraseChars (Ref.count n)).clearPending)
+      (Ref.Seq.act (screenOf w) (.ech n)) := span_ok h _ _ _ fun x hx y _ => by bool_omega
 
 /-! ## Scrolling -/
 
@@ -733,12 +752,6 @@ theorem scrollDown_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb : w.bo
   refine same_of_cells _ rfl hsz fun y hy x hx => ?_
   rw [Vt.scrollDown, cell_scrollDownIn hs _ _ htb hb x y hx hy]
   rfl
-
-theorem same_pending {a b : Ref.Screen} (h : Ref.Same a b) (p : Bool) :
-    Ref.Same { a with pending := p } { b with pending := p } := by
-  obtain
-    ⟨h1, h2, h3, h4, h5, _, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
 
 theorem same_trans {a b d : Ref.Screen} (h : Ref.Same a b) (h' : Ref.Same b d) : Ref.Same a d := by
   obtain
@@ -1067,13 +1080,15 @@ theorem cell_setRow {v : Vt} (hs : Shape v) (R : Row) (hR : Narrow R) (x j : Nat
   · rw [ite_eq_right (fun h => hjy h.1), ite_eq_right hjy]; rfl
 
 theorem insertChars_ok {w : Vt} (h : Facts w) (n : Nat) :
-    Ref.Same (screenOf (w.insertChars (Ref.count n))) (Ref.Seq.act (screenOf w) (.ich n)) := by
+    Ref.Same (screenOf (w.insertChars (Ref.count n)).clearPending)
+      (Ref.Seq.act (screenOf w) (.ich n)) := by
   have hs := h.shape
   have hx := h.curX
   have hy := h.curY
   have hp := count_pos n
   simp only [Ref.Seq.act]
-  refine same_on (screenOf w) _ _ rfl fun j hj x' hx' => ?_
+  refine same_on { screenOf w with pending := false } _ _ rfl fun j hj x' hx' => ?_
+  change ((w.insertChars (Ref.count n)).getRow j).getD x' default = _
   unfold Vt.insertChars
   change j < w.rows at hj
   change x' < w.cols at hx'
@@ -1099,13 +1114,15 @@ theorem insertChars_ok {w : Vt} (h : Facts w) (n : Nat) :
   · rw [ite_eq_right hjy, ite_eq_right (fun h => hjy h.1)]; rfl
 
 theorem deleteChars_ok {w : Vt} (h : Facts w) (n : Nat) :
-    Ref.Same (screenOf (w.deleteChars (Ref.count n))) (Ref.Seq.act (screenOf w) (.dch n)) := by
+    Ref.Same (screenOf (w.deleteChars (Ref.count n)).clearPending)
+      (Ref.Seq.act (screenOf w) (.dch n)) := by
   have hs := h.shape
   have hx := h.curX
   have hy := h.curY
   have hp := count_pos n
   simp only [Ref.Seq.act]
-  refine same_on (screenOf w) _ _ rfl fun j hj x' hx' => ?_
+  refine same_on { screenOf w with pending := false } _ _ rfl fun j hj x' hx' => ?_
+  change ((w.deleteChars (Ref.count n)).getRow j).getD x' default = _
   unfold Vt.deleteChars
   change j < w.rows at hj
   change x' < w.cols at hx'
@@ -1360,7 +1377,7 @@ theorem putAdvance_ok {u : Vt} (hs : Shape u) (hx : u.cursor.x < u.cols) (hy : u
       (let s : Ref.Screen := { R.put R.x R.y { base := d, pen := R.pen } with last := some c }
        if s.cols ≤ s.x + 1 then
         { s with
-          x := s.cols - 1, pending := s.modes.wrap }
+          x := s.cols - 1, pending := true }
       else { s with x := s.x + 1 }) := by
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, -, h18, h19, h20⟩ := hR
@@ -1387,8 +1404,8 @@ theorem putAdvance_ok {u : Vt} (hs : Shape u) (hx : u.cursor.x < u.cols) (hy : u
   · have hm' : R.cols ≤ R.x + 1 := hm2 ▸ hm
     simp only [hm', ↓reduceIte, Vt.putCell, Vt.mendRow, hm]
     exact
-      ⟨h1, h2, fun j hj x' hx' => hcells j hj x' hx', by rw [h1], h5, by rw [h8], h7, h8, h9, h10,
-        h11, h12, h13, h14, h15, h16, rfl, h18, h19, h20⟩
+      ⟨h1, h2, fun j hj x' hx' => hcells j hj x' hx', by rw [h1], h5, rfl, h7, h8, h9, h10, h11,
+        h12, h13, h14, h15, h16, rfl, h18, h19, h20⟩
   · have hm' : ¬R.cols ≤ R.x + 1 := hm2 ▸ hm
     simp only [hm', ↓reduceIte, Vt.putCell, Vt.mendRow, hm]
     exact
@@ -1659,11 +1676,7 @@ theorem rep_ok {w : Vt} (h : Facts w)
 
 /-! ## The cursor, the pen, the modes and the title -/
 
-theorem backspace_ok (w : Vt) : screenOf w.backspace = (screenOf w).backspace := by
-  unfold Vt.backspace Vt.clearPending Ref.Screen.backspace
-  by_cases hp : w.cursor.pending = true
-  · rw [ite_eq_left hp, ite_eq_left hp]
-  · rw [ite_eq_right hp, ite_eq_right hp]
+theorem backspace_ok (w : Vt) : screenOf w.backspace = (screenOf w).backspace := rfl
 
 theorem nextStop_eq (tabs : Array Bool) (cols i : Nat) :
     Ref.nextStop (fun j => tabs.getD j false) cols i = nextTabStop tabs cols i := by
@@ -1686,7 +1699,7 @@ theorem nextStop_eq (tabs : Array Bool) (cols i : Nat) :
     · rw [show cols - i = 0 by omega]; rfl
 
 theorem tab_ok (w : Vt) : screenOf w.tab = (screenOf w).tab := by
-  unfold Vt.tab Vt.clearPending Ref.Screen.tab
+  unfold Vt.tab Ref.Screen.tab
   simp only [screenOf, nextStop_eq]
 
 theorem saveCursor_ok (w : Vt) : screenOf w.saveCursor = Ref.Seq.act (screenOf w) .decsc := rfl

@@ -63,11 +63,9 @@ theorem un_lineFeed (v : Vt) : v.lineFeed.u8need = v.u8need := by rw [frame_line
 
 theorem un_reverseIndex (v : Vt) : v.reverseIndex.u8need = v.u8need := by rw [frame_reverseIndex]
 
-theorem un_backspace (v : Vt) : v.backspace.u8need = v.u8need := by
-  unfold Vt.backspace; split <;> rfl
+theorem un_backspace (v : Vt) : v.backspace.u8need = v.u8need := by rfl
 
-theorem un_tab (v : Vt) : v.tab.u8need = v.u8need := by
-  unfold Vt.tab; dsimp only; exact un_clearPending v
+theorem un_tab (v : Vt) : v.tab.u8need = v.u8need := by rfl
 
 theorem un_eraseChars (v : Vt) (n : Nat) : (v.eraseChars n).u8need = v.u8need :=
   un_eraseRowSpan _ _ _ _
@@ -158,7 +156,7 @@ theorem un_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     try
       simp only [un_insertChars, un_moveRel, un_carriageReturn, un_setCol, un_moveTo,
         un_eraseScreen, un_eraseLine, un_insertLines, un_deleteLines, un_deleteChars, un_eraseChars,
-        un_setModes, un_applySgr, un_saveCursor, un_restoreCursor, Vt.repeatAtMost]
+        un_clearPending, un_setModes, un_applySgr, un_saveCursor, un_restoreCursor, Vt.repeatAtMost]
   all_goals
     with_reducible
       first
@@ -325,11 +323,9 @@ theorem ua_lineFeed (v : Vt) : v.lineFeed.u8acc = v.u8acc := by rw [frame_lineFe
 
 theorem ua_reverseIndex (v : Vt) : v.reverseIndex.u8acc = v.u8acc := by rw [frame_reverseIndex]
 
-theorem ua_backspace (v : Vt) : v.backspace.u8acc = v.u8acc := by
-  unfold Vt.backspace; split <;> rfl
+theorem ua_backspace (v : Vt) : v.backspace.u8acc = v.u8acc := by rfl
 
-theorem ua_tab (v : Vt) : v.tab.u8acc = v.u8acc := by
-  unfold Vt.tab; dsimp only; exact ua_clearPending v
+theorem ua_tab (v : Vt) : v.tab.u8acc = v.u8acc := by rfl
 
 theorem ua_eraseChars (v : Vt) (n : Nat) : (v.eraseChars n).u8acc = v.u8acc :=
   ua_eraseRowSpan _ _ _ _
@@ -397,7 +393,7 @@ theorem ua_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     try
       simp only [ua_insertChars, ua_moveRel, ua_carriageReturn, ua_setCol, ua_moveTo,
         ua_eraseScreen, ua_eraseLine, ua_insertLines, ua_deleteLines, ua_deleteChars, ua_eraseChars,
-        ua_setModes, ua_applySgr, ua_saveCursor, ua_restoreCursor, Vt.repeatAtMost]
+        ua_clearPending, ua_setModes, ua_applySgr, ua_saveCursor, ua_restoreCursor, Vt.repeatAtMost]
   all_goals
     with_reducible
       first
@@ -713,11 +709,9 @@ theorem dims_reverseIndex (v : Vt) : dims v.reverseIndex = dims v := by
   rw [frame_reverseIndex]
   rfl
 
-theorem dims_backspace (v : Vt) : dims v.backspace = dims v := by
-  unfold Vt.backspace; split <;> rfl
+theorem dims_backspace (v : Vt) : dims v.backspace = dims v := by rfl
 
-theorem dims_tab (v : Vt) : dims v.tab = dims v := by
-  unfold Vt.tab; dsimp only; exact dims_clearPending v
+theorem dims_tab (v : Vt) : dims v.tab = dims v := by rfl
 
 theorem dims_eraseChars (v : Vt) (n : Nat) : dims (v.eraseChars n) = dims v :=
   dims_eraseRowSpan _ _ _ _
@@ -798,7 +792,7 @@ theorem dims_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     try
       simp only [dims_insertChars, dims_moveRel, dims_carriageReturn, dims_setCol, dims_moveTo,
         dims_eraseScreen, dims_eraseLine, dims_insertLines, dims_deleteLines, dims_deleteChars,
-        dims_eraseChars, dims_setModes, dims_applySgr]
+        dims_eraseChars, dims_clearPending, dims_setModes, dims_applySgr]
   all_goals
     first
     | with_reducible exact dims_foldl _ (fun w _ => dims_print w _) _ _
@@ -1123,11 +1117,9 @@ theorem tsz_reverseIndex (v : Vt) : tsz v.reverseIndex = tsz v := by
   rw [frame_reverseIndex]
   rfl
 
-theorem tsz_backspace (v : Vt) : tsz v.backspace = tsz v := by
-  unfold Vt.backspace; split <;> rfl
+theorem tsz_backspace (v : Vt) : tsz v.backspace = tsz v := by rfl
 
-theorem tsz_tab (v : Vt) : tsz v.tab = tsz v := by
-  unfold Vt.tab; dsimp only; exact tsz_clearPending v
+theorem tsz_tab (v : Vt) : tsz v.tab = tsz v := by rfl
 
 theorem tsz_eraseChars (v : Vt) (n : Nat) : tsz (v.eraseChars n) = tsz v := tsz_eraseRowSpan _ _ _ _
 
@@ -1234,7 +1226,7 @@ theorem tsz_csiDispatch_ne_tbc {v : Vt} (s : CsiState) (final : UInt8) (h : fina
     try
       simp only [tsz_insertChars, tsz_moveRel, tsz_carriageReturn, tsz_setCol, tsz_moveTo,
         tsz_eraseScreen, tsz_eraseLine, tsz_insertLines, tsz_deleteLines, tsz_deleteChars,
-        tsz_eraseChars, tsz_setModes, tsz_applySgr]
+        tsz_eraseChars, tsz_clearPending, tsz_setModes, tsz_applySgr]
   all_goals
     first
     | with_reducible exact tsz_foldl _ (fun w _ => tsz_print w _) _ _
@@ -1486,11 +1478,9 @@ theorem org_lineFeed (v : Vt) : v.lineFeed.modes.origin = v.modes.origin := by r
 theorem org_reverseIndex (v : Vt) : v.reverseIndex.modes.origin = v.modes.origin := by
   rw [frame_reverseIndex]
 
-theorem org_backspace (v : Vt) : v.backspace.modes.origin = v.modes.origin := by
-  unfold Vt.backspace; split <;> rfl
+theorem org_backspace (v : Vt) : v.backspace.modes.origin = v.modes.origin := by rfl
 
-theorem org_tab (v : Vt) : v.tab.modes.origin = v.modes.origin := by
-  unfold Vt.tab; dsimp only; exact org_clearPending v
+theorem org_tab (v : Vt) : v.tab.modes.origin = v.modes.origin := by rfl
 
 theorem org_eraseChars (v : Vt) (n : Nat) :
     (v.eraseChars n).modes.origin = v.modes.origin := org_eraseRowSpan _ _ _ _
@@ -1633,7 +1623,7 @@ theorem org_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) (hu : final ≠ 
     try
       simp only [org_insertChars, org_moveRel, org_carriageReturn, org_setCol, org_moveTo,
         org_eraseScreen, org_eraseLine, org_insertLines, org_deleteLines, org_deleteChars,
-        org_eraseChars, org_applySgr, org_saveCursor]
+        org_eraseChars, org_clearPending, org_applySgr, org_saveCursor]
   all_goals
     with_reducible
       first

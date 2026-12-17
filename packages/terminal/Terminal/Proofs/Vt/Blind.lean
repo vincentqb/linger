@@ -126,10 +126,7 @@ theorem bare_reverseIndex : Bare Vt.reverseIndex := by
   dsimp only
   split <;> exact ⟨rfl, rfl⟩
 
-theorem bare_backspace : Bare Vt.backspace := by
-  intro v
-  unfold Vt.backspace
-  split <;> exact ⟨rfl, rfl⟩
+theorem bare_backspace : Bare Vt.backspace := fun _ => ⟨rfl, rfl⟩
 
 theorem bare_printWrap : Bare Vt.printWrap := by
   intro v
@@ -380,6 +377,11 @@ theorem bare_csiDispatch (s : CsiState) (final : UInt8) (h : Tame s final) (hi :
         | exact bare_deleteLines _ v
         | exact bare_deleteChars _ v
         | exact bare_eraseChars _ v
+        | exact (bare_insertChars _).comp bare_clearPending v
+        | exact (bare_deleteChars _).comp bare_clearPending v
+        | exact (bare_eraseChars _).comp bare_clearPending v
+        | exact (bare_eraseScreen _).comp bare_clearPending v
+        | exact (bare_eraseLine _).comp bare_clearPending v
         | exact bare_setModes _ _ _ v
         | exact bare_applySgr _ v
         | exact bare_saveCursor v
@@ -492,6 +494,11 @@ theorem slots_csiDispatch (s : CsiState) (final : UInt8) (h : Spares s final) (h
         | exact (bare_deleteLines _).keeps v
         | exact (bare_deleteChars _).keeps v
         | exact (bare_eraseChars _).keeps v
+        | exact ((bare_insertChars _).comp bare_clearPending).keeps v
+        | exact ((bare_deleteChars _).comp bare_clearPending).keeps v
+        | exact ((bare_eraseChars _).comp bare_clearPending).keeps v
+        | exact ((bare_eraseScreen _).comp bare_clearPending).keeps v
+        | exact ((bare_eraseLine _).comp bare_clearPending).keeps v
         | exact (bare_setModes _ _ _).keeps v
         | exact (bare_applySgr _).keeps v
         | exact bare_saveCursor.keeps v
