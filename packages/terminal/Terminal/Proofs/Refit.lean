@@ -10,13 +10,13 @@ import all Terminal.Proofs.Joined
 /-! # A stream with its chunks respelled
 
 A wrong step that respells each chunk of the replay's, within the budget, and leaves its plans
-(`Replay.refit`), such as `Replay.releading` (`releading_refit`) and `Replay.unpopping`
-(`unpopping_refit`), streams from a plan to its end (`emits_refit`). Its stream is its first
-chunks, which the kernel computes, then the replay's from the plan they leave (`Emits.peel`,
-`planAfter_refit`), which is the plan's remaining bytes when no chunk there is respelled
-(`refit_tail`): when they hold no pattern the respelling looks for (`relead_fixed`,
-`unpopped_fixed`). For a repaint of an empty title, that is its first chunks up to the title's
-text, then its last stage (`refit_stream`). -/
+(`Replay.refit`), such as `Replay.releading` (`releading_refit`), `Replay.unpopping`
+(`unpopping_refit`) and `Replay.erasingWhole` (`erasingWhole_refit`), streams from a plan to its
+end (`emits_refit`). Its stream is its first chunks, which the kernel computes, then the replay's
+from the plan they leave (`Emits.peel`, `planAfter_refit`), which is the plan's remaining bytes
+when no chunk there is respelled (`refit_tail`): when they hold no pattern the respelling looks
+for (`relead_fixed`, `unpopped_fixed`, `wholeErased_fixed`). For a repaint of an empty title, that
+is its first chunks up to the title's text, then its last stage (`refit_stream`). -/
 
 namespace Terminal.Replay
 
@@ -173,5 +173,23 @@ theorem unpopped_fixed :
     have ih := unpopped_fixed hr
     simp only [Render.unpopped] at ih ⊢
     simp only [Render.unpoppedFrom, hp, Bool.false_eq_true, ite_false, ih]
+
+/-- A clean slate written as ED 2 is a respelling of each chunk (`Render.wholeErased`). -/
+theorem erasingWhole_refit : erasingWhole next = refit Render.wholeErased next := rfl
+
+/-- Bytes that hold no clean slate (`Render.slate`) keep their bytes when each slate is written as
+ED 2. -/
+theorem wholeErased_fixed :
+    ∀ {bytes : Render.Bytes}, ¬Render.slate <:+: bytes → Render.wholeErased bytes = bytes
+  | [], _ => rfl
+  | b :: rest, h => by
+    have hp : Render.slate.isPrefixOf (b :: rest) = false := by
+      cases hq : Render.slate.isPrefixOf (b :: rest)
+      · rfl
+      · exact absurd (List.isPrefixOf_iff_prefix.mp hq).isInfix h
+    have hr : ¬Render.slate <:+: rest := fun hi => h (hi.trans (List.suffix_cons b rest).isInfix)
+    have ih := wholeErased_fixed hr
+    simp only [Render.wholeErased] at ih ⊢
+    simp only [Render.wholeFrom, hp, Bool.false_eq_true, ite_false, ih]
 
 end Terminal.Replay

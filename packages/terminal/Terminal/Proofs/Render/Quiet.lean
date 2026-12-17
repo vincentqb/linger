@@ -426,6 +426,14 @@ theorem quiet_csiNum2 (a b : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
       (ParamBytes.cons (by decide) (by decide) ParamBytes.nil)).append
       (paramBytes_digits b)) h1 h2 hu hr
 
+/-- The clean slate sets no mode, DECOM least of all. -/
+theorem quiet_cleanAnsi : Quiet cleanAnsi := by
+  unfold cleanAnsi
+  refine ((quiet_csiNum2 9999 9999 0x48 (by decide) (by decide) (by decide) (by decide)).append
+    (quiet_csiNum 1 0x4A (by decide) (by decide) (by decide) (by decide))).append ?_
+  simpa [csiPlain] using
+    quiet_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide) (by decide) (by decide)
+
 theorem quiet_sgrOf (codes : List Nat) : Quiet (sgrOf codes) :=
   quiet_csi_seq _ 0x6D (paramBytes_joinSemi codes) (by decide) (by decide) (by decide) (by decide)
 

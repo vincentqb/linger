@@ -184,6 +184,13 @@ theorem spared_home : Spared (csiB ++ [0x48]) := by
       slots_ne w t (by decide)
   rwa [List.append_nil] at h
 
+/-- The clean slate, `CUP 9999;9999`, `ED 1` and `CUP`, keeps what XTSAVE saved. -/
+theorem spared_cleanAnsi : Spared cleanAnsi := by
+  unfold cleanAnsi csiPlain
+  exact
+    Spared.streamPred.append3 (spared_csiNum2 9999 9999 (by decide) (by decide) (by decide))
+      (spared_csiNum 1 (by decide) (by decide) (by decide)) spared_home
+
 /-- A grid's paint keeps what XTSAVE saved. -/
 theorem spared_gridAnsi (g : Array Row) : Spared (gridAnsi g) :=
   Spared.streamPred.gridAnsi (spared_csiNum 0 (by decide) (by decide) (by decide)) spared_home
@@ -290,7 +297,7 @@ theorem restore_lead (v : Vt) :
           escCharset 0x29 0x42 ++
           [0x0F] ++
           csiNum 0 0x6D ++
-          csiNum 2 0x4A ++
+          cleanAnsi ++
           screensAnsi v ++
           savedAnsi v ++
           regionAnsi v ++
@@ -311,7 +318,7 @@ theorem spared_after_lead (v : Vt) :
         escCharset 0x29 0x42 ++
         [0x0F] ++
         csiNum 0 0x6D ++
-        csiNum 2 0x4A ++
+        cleanAnsi ++
         screensAnsi v ++
         savedAnsi v ++
         regionAnsi v ++
@@ -339,7 +346,7 @@ theorem spared_after_lead (v : Vt) :
         (fun a b => spared_csiNum2 a b (by decide) (by decide) (by decide)) v)
   refine Spared.streamPred.append ?_ (spared_savedAnsi v)
   refine Spared.streamPred.append ?_ (spared_screensAnsi v)
-  refine Spared.streamPred.append ?_ (spared_csiNum 2 (by decide) (by decide) (by decide))
+  refine Spared.streamPred.append ?_ spared_cleanAnsi
   refine Spared.streamPred.append ?_ (spared_csiNum 0 (by decide) (by decide) (by decide))
   refine Spared.streamPred.append ?_ (spared_shift false)
   refine

@@ -182,6 +182,11 @@ theorem smap_id_ed (n : Nat) : SMap id (csiNum n 0x4A) := by
     smap_id_csi_seq _ 0x4A (paramBytes_digits n) (by decide) (by decide)
       (fun w t => stick_csiDispatch_ed w t)
 
+/-- The clean slate moves the cursor and erases cells, and sticks nothing. -/
+theorem smap_id_cleanAnsi : SMap id cleanAnsi := by
+  unfold cleanAnsi csiPlain
+  exact ((smap_id_cup 9999 9999).append (smap_id_ed 1)).append smap_id_home
+
 theorem smap_id_tbc (n : Nat) : SMap id (csiNum n 0x67) := by
   exact
     smap_id_csi_seq _ 0x67 (paramBytes_digits n) (by decide) (by decide)
@@ -1054,7 +1059,7 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
           escCharset 0x29 0x42 ++
           [0x0F] ++
           csiNum 0 0x6D ++
-          csiNum 2 0x4A ++
+          cleanAnsi ++
           screensAnsi v ++
           savedAnsi v ++
           regionAnsi v ++
@@ -1134,7 +1139,7 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
         from rfl)
   -- the repaint and the alt switch
   have h9 := sput_congr (sput_step h8 (smap_id_sgrNum 0)) (id_eq _)
-  have h10 := sput_congr (sput_step h9 (smap_id_ed 2)) (id_eq _)
+  have h10 := sput_congr (sput_step h9 smap_id_cleanAnsi) (id_eq _)
   have h11 := sput_congr (sput_step h10 (smap_screensAnsi v)) (stScreens_canonical v.altGrid v.rows)
   -- the DECSC slot, then the scroll region
   have h11s := sput_congr (sput_step h11 (smap_savedAnsi v)) (stAscii_of rfl rfl rfl)
@@ -1223,16 +1228,14 @@ half-decoded (`restore_u8_zero`), but this **prefix** ends in glyph bytes. So th
 hypothesis belongs with the cell induction, where the UTF-8 completeness of what
 `rowAnsi` emits is in scope anyway. -/
 theorem paint_grounds (v w : Vt) :
-    (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).pstate =
-      .ground := by
+    (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).pstate = .ground := by
   rw [show
-      prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v =
-        prologueAnsi v ++ (csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+      prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v =
+        prologueAnsi v ++ (csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
       from by simp only [List.append_assoc],
     feed_append]
   exact
-    (((ends_csiNum 0 0x6D (by decide) (by decide)).append
-            (ends_csiNum 2 0x4A (by decide) (by decide))).append
+    (((ends_csiNum 0 0x6D (by decide) (by decide)).append ends_cleanAnsi).append
         (ends_screensAnsi v))
       _ (prologue_grounds v w)
 
@@ -1549,7 +1552,7 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
       (modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++
         [0x0F] ++
         csiNum 0 0x6D ++
-        csiNum 2 0x4A ++
+        cleanAnsi ++
         screensAnsi v ++
         savedAnsi v ++
         regionAnsi v ++
@@ -1566,7 +1569,7 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
     refine Quiet.append ?_ (quiet_regionAnsi v)
     refine Quiet.append ?_ (quiet_savedAnsi v)
     refine Quiet.append ?_ (quiet_screensAnsi v)
-    refine Quiet.append ?_ (quiet_csiNum 2 0x4A (by decide) (by decide) (by decide) (by decide))
+    refine Quiet.append ?_ quiet_cleanAnsi
     refine Quiet.append ?_ (quiet_csiNum 0 0x6D (by decide) (by decide) (by decide) (by decide))
     refine Quiet.append ?_ (Quiet.text (bs := [0x0F]) (by decide))
     refine Quiet.append ?_ (quiet_escCharset 0x29 0x42 (by decide) (by decide) (by decide))
@@ -1598,7 +1601,7 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
                         escCharset 0x29 0x42 ++
                         [0x0F] ++
                         csiNum 0 0x6D ++
-                        csiNum 2 0x4A ++
+                        cleanAnsi ++
                         screensAnsi v ++
                         savedAnsi v ++
                         regionAnsi v ++

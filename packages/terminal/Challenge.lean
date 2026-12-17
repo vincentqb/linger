@@ -220,6 +220,47 @@ theorem replay_history_applies :
       (Render.sbRows v).isEmpty = false := by
   sorry
 
+theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
+    (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt)
+    (above : keeps (Stream.Csi.read [0x31]) = false)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (hw : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w)
+    (between : w.atBoundary = true) (hcols : w.colCount = v.colCount)
+    (hrows : w.rowCount = v.rowCount) (empty : (Render.sbRows v).isEmpty = true) :
+    ∃ bytes,
+      Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+        (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = w.scrollback ∧
+        (w.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback = [] := by
+  sorry
+
+@[kills replay_keeps]
+theorem replay_keeps_rejects_whole :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.atBoundary = true →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = true →
+              ∃ bytes,
+                Replay.Emits (Replay.erasingWhole Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = w.scrollback ∧
+                  (w.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback = [] := by
+  sorry
+
+@[witness replay_keeps]
+theorem replay_keeps_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (w : Vt.Vt) (keeps : Stream.Csi → Bool) (_ :
+      Vt.Vt → Vt.Vt) (_ : keeps (Stream.Csi.read [0x31]) = false) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w) (_ :
+      w.atBoundary = true) (_ : w.colCount = v.colCount) (_ : w.rowCount = v.rowCount),
+      (Render.sbRows v).isEmpty = true := by
+  sorry
+
 theorem replay_synchronized (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
     (bytes : Render.Bytes) (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
     ∃ body,

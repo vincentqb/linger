@@ -212,7 +212,7 @@ theorem restoreBody_grounds (v w : Vt) : (w.feed (restoreBody v)).pstate = .grou
               (ends_regionAnsi v _
                 (ends_savedAnsi v _
                   (ends_screensAnsi v _
-                    (ends_csiNum 2 0x4A (by decide) (by decide) _
+                    (ends_cleanAnsi _
                       (ends_csiNum 0 0x6D (by decide) (by decide) _ (prologue_grounds v w))))))))))
 
 /-- **`restore` grounds any receiver**: this prefix, through the final `CUP`, and the
@@ -971,6 +971,17 @@ theorem mmap_id_ed (n : Nat) : MMap id (csiNum n 0x4A) :=
           w.modes
       split <;> exact modes_eraseScreen w _
 
+/-- `CUP` home sets no mode. -/
+theorem mmap_id_home : MMap id (csiPlain 0x48) := by
+  rw [show csiPlain 0x48 = csiB ++ [] ++ [0x48] from by simp [csiPlain]]
+  exact
+    fixes_csi_seq psBlind_modes [] 0x48 ParamBytes.nil (by decide) (by decide) modes_csiDispatch_cup
+
+/-- The clean slate sets no mode. -/
+theorem mmap_id_cleanAnsi : MMap id cleanAnsi := by
+  unfold cleanAnsi
+  exact mmap_id_append (mmap_id_append (mmap_id_cup 9999 9999) (mmap_id_ed 1)) mmap_id_home
+
 theorem mmap_id_penSgr (p : Pen) : MMap id (penSgr p) :=
   fixes_penSgr psBlind_modes p modes_csiDispatch_sgr
 
@@ -1345,7 +1356,7 @@ theorem restore_modes_placed (v w : Vt) :
       (ends_regionAnsi v _
         (ends_savedAnsi v _
           (ends_screensAnsi v _
-            (ends_csiNum 2 0x4A (by decide) (by decide) _
+            (ends_cleanAnsi _
               (ends_csiNum 0 0x6D (by decide) (by decide) _ (prologue_grounds v w))))))
   obtain ⟨g1, u1, m1⟩ := mmap_modesAnsi v _ (ends_titleAnsi v _ hg) (uz_titleAnsi v hg)
   obtain ⟨g2, u2, m2⟩ := mmap_id_charsetAnsi v _ g1 u1
@@ -1420,7 +1431,7 @@ theorem restore_pen_placed (v w : Vt) : (w.feed (restoreBody v ++ cursorAnsi v))
           (ends_regionAnsi v _
             (ends_savedAnsi v _
               (ends_screensAnsi v _
-                (ends_csiNum 2 0x4A (by decide) (by decide) _
+                (ends_cleanAnsi _
                   (ends_csiNum 0 0x6D (by decide) (by decide) _ (prologue_grounds v w))))))))
   obtain ⟨hg', hu', -⟩ := mmap_id_charsetAnsi v _ hg (un_modesAnsi v _)
   rw [penSgr_feed v.pen hg' hu']

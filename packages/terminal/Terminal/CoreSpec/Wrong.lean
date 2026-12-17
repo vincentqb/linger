@@ -548,6 +548,26 @@ keyboard flags that follows it (`switchPop`). -/
 @[expose]
 def unpopped (bytes : Bytes) : Bytes := unpoppedFrom 0 bytes
 
+/-- The clean slate a repaint writes after its prologue: CUP to the last row and column, ED 1,
+Erase in Display above the cursor, and CUP home. -/
+@[expose]
+def slate : Bytes := Vt.Ref.csi [9999, 9999] 0x48 ++ Vt.Ref.csi [1] 0x4A ++ Vt.Ref.csi [] 0x48
+
+/-- The bytes `bytes`, `skip` of them dropped first, with each clean slate (`slate`) written as
+ED 2, Erase in Display of the whole display (`CSI 2 J`). -/
+@[expose]
+def wholeFrom : Nat → Bytes → Bytes
+  | _, [] => []
+  | skip + 1, _ :: rest => wholeFrom skip rest
+  | 0, b :: rest =>
+    if slate.isPrefixOf (b :: rest) then Vt.Ref.csi [2] 0x4A ++ wholeFrom (slate.length - 1) rest
+    else b :: wholeFrom 0 rest
+
+/-- The bytes `bytes` with each clean slate written as ED 2 (`wholeFrom`), as a repaint that
+cleared the client's screen with ED 2 sent them. -/
+@[expose]
+def wholeErased (bytes : Bytes) : Bytes := wholeFrom 0 bytes
+
 /-- A wrong handback: the handback, which begins with ST, wherever what the client was shown left
 its terminal, so that a string the session's program had begun ends there and applies: the title
 of an OSC 2 cut short shows until the handback's own empty title. -/
@@ -695,6 +715,17 @@ def unpopping {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budg
     Option (Render.Bytes × P) :=
   (next budget p).map fun r =>
     (if (Render.unpopped r.1).length ≤ budget then Render.unpopped r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with each clean slate in a chunk written as ED 2 (`Render.wholeErased`),
+when the chunk so written fits the budget, as a repaint that cleared the client's screen with ED 2
+would send it. The headline that a repaint of a session with no history keeps the client's
+history rejects it on a client that moves its screen into its history at ED 2, as VTE does
+(`Vt.vteKeeps`). -/
+@[expose]
+def erasingWhole {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.wholeErased r.1).length ≤ budget then Render.wholeErased r.1 else r.1, r.2)
 
 end Terminal.Replay
 

@@ -56,6 +56,16 @@ theorem replay_history_applies :
     .feed (.init 2 1) [0x41, 0x0A], .feed (.init 2 1) [0x41, 0x0A], rfl, rfl, by
     rw [Render.sbRows_observed]; rfl⟩
 
+theorem replay_keeps_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (w : Vt.Vt) (keeps : Stream.Csi → Bool) (_ :
+      Vt.Vt → Vt.Vt) (_ : keeps (Stream.Csi.read [0x31]) = false) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w) (_ :
+      w.atBoundary = true) (_ : w.colCount = v.colCount) (_ : w.rowCount = v.rowCount),
+      (Render.sbRows v).isEmpty = true :=
+  ⟨1, Nat.one_pos, Vt.Vt.init 1 1, Vt.Vt.init 1 1, fun _ => false, id, rfl, .init 1 1, .init 1 1, by
+    decide +kernel, rfl, rfl, by decide +kernel⟩
+
 theorem replay_synchronized_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
       Replay.Emits Replay.next budget (Replay.start v) bytes :=

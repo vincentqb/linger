@@ -676,6 +676,13 @@ theorem ends_csiNum2 (a b : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
   rw [this]
   exact ends_csi_seq _ final (paramBytes_digits2 a b) h1 h2
 
+/-- The clean slate, `CUP 9999;9999`, `ED 1` and `CUP`, returns the parser to ground. -/
+theorem ends_cleanAnsi : Ends cleanAnsi := by
+  unfold cleanAnsi
+  refine ((ends_csiNum2 9999 9999 0x48 (by decide) (by decide)).append
+    (ends_csiNum 1 0x4A (by decide) (by decide))).append ?_
+  simpa [csiPlain] using ends_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide)
+
 theorem ends_csiPriv (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) : Ends (csiPriv n final) := by
   have : csiPriv n final = csiB ++ (0x3F :: digits n) ++ [final] := by

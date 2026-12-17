@@ -82,6 +82,14 @@ theorem acts_csiNum2 (a b : Nat) {final : UInt8} (h1 : 0x40 ≤ final) (h2 : fin
   rw [this]
   exact acts_params (paramBytes_digits2 a b) h1 h2
 
+/-- The clean slate, `CUP 9999;9999`, `ED 1` and `CUP`, leaves the keys. -/
+theorem acts_cleanAnsi : Acts id cleanAnsi := by
+  unfold cleanAnsi csiPlain
+  exact
+    ((acts_csiNum2 9999 9999 (final := 0x48) (by decide) (by decide)).join
+          (acts_csiNum 1 (final := 0x4A) (by decide) (by decide))).join
+      (acts_params (final := 0x48) ParamBytes.nil (by decide) (by decide))
+
 /-- No mode but 47, 1047 and 1049 switches the screen. -/
 theorem screenMode_some {n : Nat} (h47 : n ≠ 47) (h1047 : n ≠ 1047) (h1049 : n ≠ 1049) :
     screenMode (some n) = false := by simp [screenMode, h47, h1047, h1049]
@@ -344,7 +352,7 @@ theorem acts_restore (v : Vt.Vt) :
   unfold restore restoreBody
   refine
     (((((((((((((acts_prologue v).append (acts_csiNum 0 (by decide) (by decide))).append
-                                                  (acts_csiNum 2 (by decide) (by decide))).append
+                                                  acts_cleanAnsi).append
                                               (acts_screensAnsi v)).append
                                           (acts_savedAnsi v)).append
                                       (acts_regionAnsi v)).append

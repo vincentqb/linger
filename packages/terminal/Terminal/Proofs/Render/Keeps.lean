@@ -990,7 +990,8 @@ theorem keeps_csiPriv_arg (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
     ite_eq_right (by decide), ite_eq_left (by decide)]
   exact fixes_csi_digits_tail psBlind_grid n final h1 h2 hlt hgrid rfl (by simpa using hu) rfl rfl rfl
 
-/-- …and the non-private form, for `modesAnsi`'s one ANSI emit (`CSI 4 h`, IRM) and `ED 2`. -/
+/-- …and the non-private form, for `modesAnsi`'s one ANSI emit (`CSI 4 h`, IRM) and the slate's
+`ED 1`. -/
 theorem fixes_csiNum_arg {α : Type} {π : Vt → α} (hb : PsBlind π) (n : Nat) (final : UInt8)
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) (hlt : n < 65535)
     (hπ : ∀ (w : Vt) (t : CsiState) (sub : Bool), t.params = #[(n, sub)] →
@@ -1042,22 +1043,6 @@ theorem keeps_park (y x : Nat) (p : Pen) : Keeps (penSgr p ++ csiNum2 y x 0x48) 
   (keeps_penSgr p).append
     (keeps_csiNum2 _ _ 0x48 (by decide) (by decide) grid_csiDispatch_cup)
 
-end Terminal.Render
-
-namespace Terminal.Vt
-
-/-- `ED 2` is the `_` arm of the match, so this is definitional. Having the equation
-as a lemma keeps the match out of callers' proofs, where an in-tactic split leaves an
-unreduced `match 2 with …` that `rw` cannot see through. -/
-theorem eraseScreen_two_eq (v : Vt) : v.eraseScreen 2
-    = (List.range v.rows).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v := by rfl
-
-end Terminal.Vt
-
-namespace Terminal.Render
-
-open Terminal.Vt
-
 /-! ### The paint and its continuation tail
 
 The control stages are framed by their `keeps_*` lemmas. The saved and active
@@ -1067,7 +1052,7 @@ frames with the complete-state equations in `PendingWrap.lean`. -/
 /-- Re-associate the clear-and-paint prefix and the nine tail stages, including
 the saved and active deferred-wrap repairs. -/
 theorem restore_split (v : Vt) :
-    restore v = (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+    restore v = (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
       ++ (savedAnsi v ++ regionAnsi v ++ tabsAnsi v ++ titleAnsi v ++ modesAnsi v
           ++ charsetAnsi v ++ penSgr v.pen ++ cursorAnsi v ++ cursorPendingAnsi v) := by
   unfold restore restoreBody

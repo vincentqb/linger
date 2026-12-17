@@ -477,7 +477,7 @@ theorem hts_run :
 the stops, and the tail that leaves the ruler alone. -/
 theorem restore_tabs_split (v : Vt) :
     restore v =
-      (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v ++ savedAnsi v ++
+      (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v ++ savedAnsi v ++
           regionAnsi v) ++
         (csiNum 3 0x67 ++
           ((((List.range v.cols).filter (fun i => v.tabs.getD i false)).flatMap
@@ -507,14 +507,14 @@ theorem restore_tabs_any (v w : Vt) (hgood : Good w) (hcols : w.cols = v.cols)
   -- the head grounds any receiver and cannot change its width
   have hhg :
     (w.feed
-          (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v ++ savedAnsi v ++
+          (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v ++ savedAnsi v ++
             regionAnsi v)).pstate =
       .ground := by
     rw [feed_append, feed_append]
     exact ends_regionAnsi v _ (ends_savedAnsi v _ (paint_grounds v w))
   have hhc :
     (w.feed
-          (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v ++ savedAnsi v ++
+          (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v ++ savedAnsi v ++
             regionAnsi v)).cols =
       v.cols := by
     rw [← dims_fst, dims_feed _ hgood, dims_fst]; exact hcols

@@ -224,6 +224,14 @@ theorem csiNum2_noBracket (a b : Nat) (f : UInt8) (hf : f ≠ 0x1B ∧ f ≠ 0x3
   · decide
   · exact digit_quiet hx
 
+/-- The clean slate holds no bracket. -/
+theorem cleanAnsi_noBracket : NoBracket cleanAnsi := by
+  unfold cleanAnsi csiPlain
+  exact
+    ((csiNum2_noBracket 9999 9999 0x48 (by decide)).append
+          (csiNum_noBracket 1 0x4A (by decide))).append
+      (NoBracket.esc (by decide) (by decide) (by decide) (by decide) : NoBracket (csiB ++ [0x48]))
+
 theorem shapeAnsi_noBracket (n : Nat) : NoBracket (shapeAnsi n) := by
   unfold shapeAnsi
   rw [List.append_assoc]
@@ -545,7 +553,7 @@ theorem restore_noBracket (v : Vt) : NoBracket (restore v) := by
   refine (NoBracket.append ?_ (screensAnsi_noBracket v))
   exact
     ((prologueAnsi_noBracket v).append (csiNum_noBracket 0 0x6D (by decide))).append
-      (csiNum_noBracket 2 0x4A (by decide))
+      cleanAnsi_noBracket
 
 /-- **The closing bracket closes the synchronized update and leaves its terminal as it was but for
 REP's character.** Between control sequences and characters, `CSI ? 2026 l` resets the mode it

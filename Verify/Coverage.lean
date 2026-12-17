@@ -25,6 +25,7 @@ def emitters : List (String × String) :=
     ("Replay.Plan", "type abbreviation"),
     ("Render.charsetAnsi", "component of Replay.start_faithful / drain_start"),
     ("Render.charsetsAround", "smap_charsetsAround / Replay.start_faithful / drain_start"),
+    ("Render.cleanAnsi", "component of Replay.start_faithful / replay_keeps"),
     ("Render.crlfB", "Display.clean_crlf / Picker.frame_clean"),
     ("Render.csiB", "component of Replay.start_faithful / drain_start"),
     ("Render.csiNum", "component of Replay.start_faithful / drain_start"),

@@ -43,8 +43,7 @@ synchronized update: its first step sends `Render.syncBegin` alone, and its last
 def start (v : Vt) : Plan :=
   let header := Render.csiNum 0 0x6D ++ (Render.csiB ++ [0x48])
   let before :=
-    Render.prologueAnsi v ++ Render.csiNum 0 0x6D ++ Render.csiNum 2 0x4A ++
-      Render.scrollbackAnsi v ++
+    Render.prologueAnsi v ++ Render.csiNum 0 0x6D ++ Render.cleanAnsi ++ Render.scrollbackAnsi v ++
       header
   let title :=
     Render.savedAnsi v ++ Render.regionAnsi v ++ Render.tabsAnsi v ++ Render.escB ++

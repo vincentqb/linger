@@ -15,6 +15,7 @@ public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfol
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Wire
 import Linger.Target.CoreCode.Name
+import Terminal.CoreSpec.Wrong
 public import Linger.Session.CoreSpec
 
 public section
@@ -1844,8 +1845,9 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   --     session's ring first and scrolls it off, so the reattach burst carries lines
   --     that are no longer on the screen at all — and the client's wheel-scroll,
   --     search and selection find them. The `ED 3` that stops a second attach
-  --     stacking a second copy is emitted AFTER the `ED 2` (the order ncurses
-  --     `clear(1)` sends), because `restoreBody` already clears before `screensAnsi`.
+  --     stacking a second copy is emitted AFTER the clean slate, as ncurses
+  --     `clear(1)` sends it after its `ED 2`, because `restoreBody` already clears
+  --     before `screensAnsi`.
   let s1 ← e.spawn #["attach", "sb"] cols rows
   let _ ← s1.awaitFrame "the attach to sb to draw its first frame"
   s1.type "i=1; while [ $i -le 60 ]; do echo sbline-$i; i=$((i+1)); done\r"
@@ -1872,16 +1874,18 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   expect ((findText burst "sbline-1").isSome)
       "scrollback: a line that scrolled off the screen is replayed on reattach"
   expect ((findText burst "sbline-60").isSome) "scrollback: the screen is still replayed too"
-  -- ED 2 is `restoreBody`'s clean slate, ED 3 is `scrollbackAnsi`'s ring clear:
+  -- `cleanAnsi` is `restoreBody`'s clean slate, ED 3 is `scrollbackAnsi`'s ring clear:
   -- the needles are those two emitters, so the check is about the ORDER of the
   -- implementation's own writes and not about two byte literals.
-  let i2 := findBytes burst (csiNum 2 0x4A)
+  let iSlate := findBytes burst Render.cleanAnsi
   let i3 := findBytes burst (csiNum 3 0x4A)
   let edOk :=
-    match i2, i3 with
+    match iSlate, i3 with
     | some a, some b => a < b
     | _, _ => false
-  expect edOk s!"scrollback: ED 3 present and after ED 2 (2J at {idxStr i2}, 3J at {idxStr i3})"
+  expect edOk
+      s!"scrollback: ED 3 present and after the clean slate (slate at {idxStr iSlate}, 3J at \
+      {idxStr i3})"
   expect (burst.size < outputChunk)
       s!"scrollback: the reattach burst fits one outputChunk ({burst.size} bytes, \
       cap {outputChunk}; outbufCap is {outbufCap} and disconnects)"
@@ -1915,6 +1919,35 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   expect (← s3.awaitText tcAlive (hasText · "tc-alive-42"))
       "scrollback: the client survives the truecolour burst"
   s3.bye (sendDetach := false)
+
+/-- A repaint of a session with no history keeps the client's own history, on a client that moves
+its screen into its history at ED 2, as VTE does (`Vt.vteKeeps`): here linger's terminal, which
+there scrolls its screen's rows into its history with line feeds from home, where the repaint's
+prologue leaves the cursor. The same burst with its clean slate written as ED 2
+(`Render.wholeErased`), as linger repainted before, moves that client's screen into its history,
+so the check tells the two apart. -/
+private def keptHistoryChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  -- 11b. `cat` prints nothing, so the session's screen never scrolls and it has no history
+  let (startRc, _, _) ← e.cli #["start", "kh", "cat"]
+  let k ← e.spawn #["attach", "kh"] cols rows
+  let seen ← IO.mkRef ByteArray.empty
+  let _ ← k.awaitText seen (hasBytes · Render.syncEnd) (what := "the repaint of kh to close")
+  let burst := (← seen.get).toList
+  e.killAll #["kh"]
+  k.bye (sendDetach := false)
+  -- the client's own history: lines printed before the attach, scrolled off its screen
+  let own :=
+    (Vt.init cols.toNat rows.toNat).feed
+      (String.join (List.replicate (rows.toNat + 3) "own\r\n")).toUTF8.toList
+  let push := fun u : Vt => u.feed (List.replicate (2 * u.rowCount - 1) 0x0A)
+  let kept := Vt.keeping Vt.vteKeeps push Vt.feed own burst
+  let erased := Vt.keeping Vt.vteKeeps push Vt.feed own (Render.wholeErased burst)
+  expect (startRc == 0 && !own.scrollback.isEmpty && kept.scrollback == own.scrollback)
+      s!"attach: a repaint of a session with no history keeps the client's own \
+        ({own.scrollback.length} rows of history before it, {kept.scrollback.length} after)"
+  expect (erased.scrollback != own.scrollback)
+      s!"attach: the repaint with its clean slate as ED 2 moves the client's screen into its \
+        history ({erased.scrollback.length} rows after it)"
 
 /-- Attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a client's death, the
 look again at a daemon that closes the attach before it lets it in, and that nothing of an ended
@@ -2038,6 +2071,7 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   keyRequestChecks e cols rows
   detachFormChecks e cols rows
   scrollbackChecks e cols rows
+  keptHistoryChecks e cols rows
 
 /-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a
 client's death, that input reaches no record, the alerts of another session's ask, the refusal of

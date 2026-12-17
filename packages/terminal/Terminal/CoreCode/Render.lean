@@ -388,7 +388,9 @@ unconditional `ED 3` would discard the history of any window a session is
 attached in, including the common case of a session with no history to put there.
 Guarded, the anti-stacking property is untouched (nothing is pushed when the ring
 is empty, so nothing can stack) and the price is stated where it belongs: what
-`restore` promises about a receiver's ring is two branches, not one.
+`restore` promises about a receiver's ring is two branches, not one. Nothing is pushed
+before it either: the clean slate is not ED 2, which VTE and tmux read as a push of the
+screen into the history (`cleanAnsi`).
 
 The trailing `4l ?6l ?7h` re-establish what `paint_entry` needs — `insert`,
 `wrap`, `origin` — and are **proof-load-bearing ordering**, not cosmetics: an
@@ -439,7 +441,7 @@ The first four are `Render.lead`, which the repaint writes first. It **leads** w
 client caught mid-OSC or mid-DCS may take what follows into the string: tmux 3.8 ends a
 DCS only at ST, taking every other byte into it. `ST` closes both, and from any other state
 (`ground`, `esc`, `escInter`, `csi`) it lands in `ground` with nothing written that the
-`ED 2` after the prologue does not erase.
+clean slate after the prologue (`cleanAnsi`) does not erase.
 
 It resets no colour: the palette departs from the model, a client draws in its own colours,
 and a repaint, which a resize brings too, cannot restore a palette the model does not keep,
@@ -584,8 +586,8 @@ there that the prologue's pop, on the main screen, does not reach.
 `restore_split`, `restore_grid_of_paint` and `restore_tabs_split` all quote it as
 an atom, so this placement costs five `unfold screensAnsi` repairs instead of
 fifty-five rewrites of the `prologueAnsi v ++ csiNum 0 0x6D` prefix. It also
-means the flush's evicted rows are the blanks the preceding `ED 2` left rather
-than the receiver's junk.
+means the flush's evicted rows are the blanks the preceding clean slate (`cleanAnsi`)
+left rather than the receiver's junk.
 
 Emitted **identically on both screens**, and before the discarded main paint:
 `Vt.sb` is main-screen-only (`scrollUpIn` pushes only when `altGrid.isNone`), the
@@ -611,7 +613,7 @@ one `HTS` per stop the session holds.
 It is emitted even when the session's ruler is the default, because a client is **not** a
 reset terminal. Its previous occupant may have run `CSI 3 g` and set its own stops,
 and nothing else in a restore stream clears a tab stop: the prologue has no `TBC`,
-`ED 2` does not touch the ruler, and linger emits no `RIS` anywhere. Skipping a default
+the clean slate does not touch the ruler, and linger emits no `RIS` anywhere. Skipping a default
 ruler would leave the previous occupant's in place, and a `\t` from the session would land
 on the wrong column. The `dirtyTabs` fixture of `packages/terminal/Terminal/Tests/Render.lean`
 moves the *receiver's* ruler, setting stops every four columns, and `roundtripsFrom` on it
@@ -639,10 +641,8 @@ def charsetAnsi (v : Vt) : Bytes :=
     (if v.shiftOut then [0x0E] else [])
 
 /-- Window title as an OSC 2, BEL-terminated. The payload goes through `utf8s`, which replaces
-each C0 control and DEL with U+FFFD, so it holds neither ESC nor BEL and cannot terminate or
-extend its own sequence. C1 code points, U+0080 to U+009F, pass as the program wrote them, as they
-do live, where the program's OSC 2 passes through; a title linger composes is scrubbed of them too
-(`Title.payload`, through `textChar`).
+each C0 control, DEL and C1 control with U+FFFD, so it holds neither ESC nor BEL, nor CSI
+(U+009B), and cannot terminate or extend its own sequence or begin another.
 
 Emitted **unconditionally**, including with an empty payload: skipping it for an empty
 title was the same set-only bug as the modes had, leaving the client showing whatever
@@ -675,6 +675,25 @@ def cursorPendingAnsi (v : Vt) : Bytes :=
       penSgr v.pen
   else []
 
+/-- **The clean slate**: CUP to the last row and column, ED 1, then CUP home. ED 1 from the last
+cell erases every cell of the screen, its own too, and the second CUP puts the cursor where
+`screensAnsi` starts.
+
+Not ED 2, which some terminals read as more than an erase. VTE's ED 2 (`clear_screen`,
+vteseq.cc) first scrolls every row of the screen into the history, tmux 3.8's, with
+`scroll-on-clear` on as it is by default, the lines in use, as does its ED 0 from the top left
+(`screen_write_clearscreen`, `screen_write_clearendofscreen`, screen-write.c), and Ghostty 1.4's
+the screen when its last row in use holds a prompt (`eraseDisplay`, src/terminal/Terminal.zig):
+every attach there would add a screen to the client's own history, which a session with no
+history must leave as it was (`scrollbackAnsi`). ED 1 moves nothing into the history in any of
+them (`Vt.keeping`).
+
+Every line goes back to single width too: xterm reads ED 1 from the last cell as ED 2
+(`do_erase_display`, util.c), whose erase resets each line's width, Konsole resets each line ED 1
+erases whole, and VTE, tmux and kitty keep no line width. The first CUP clamps to the last cell,
+origin mode being off after the prologue. -/
+def cleanAnsi : Bytes := csiNum2 9999 9999 0x48 ++ csiNum 1 0x4A ++ csiPlain 0x48
+
 /-- Everything a re-attaching client's terminal needs except the final
 cursor placement. Emission order is load-bearing:
 
@@ -701,7 +720,7 @@ model it rather than legislate it away. -/
 private def restoreBody (v : Vt) : Bytes :=
   prologueAnsi v -- establish the receiver's state
     ++ csiNum 0 0x6D ++
-    csiNum 2 0x4A -- clean slate
+    cleanAnsi -- clean slate
     ++ screensAnsi v ++
     savedAnsi v ++
     regionAnsi v ++

@@ -665,7 +665,7 @@ screen the main screen with its cursor, pen and origin mode, parked and switched
 theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) (hgv : Good v)
     (hvren : Renderable v) :
-    (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).altGrid =
+    (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).altGrid =
       v.altGrid := by
   have hpos : 0 < v.cols := by
     rw [← hcols]; exact hgood.colsPos
@@ -676,7 +676,7 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
     have hs := (smap_screensAnsi v _ e5).2
     rw [est, halt] at hs
     have hns :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).altGrid.isSome =
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).altGrid.isSome =
         false := by
       rw [← stick_alt, feed_append, hs]; rfl
     exact
@@ -686,37 +686,35 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
   | some (mainGrid, ms) =>
     obtain ⟨hmsz, hmok⟩ := hvren.alt mainGrid ms halt
     obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, falt, fst⟩ :=
-      scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)) (v := v)
+      scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)) (v := v)
         (Good.feed _ hgood) (renderable_feed hren _) e1 e2 e5 e7 est
     have sso :
-      (((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)).feed
+      (((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
             (gridAnsi mainGrid)).shiftOut =
         false := by
       have hst :
         stick
-            (((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed
-                  (scrollbackAnsi v)).feed
+            (((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
               (gridAnsi mainGrid)) =
-          stick
-            ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) :=
+          stick ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)) :=
         (smap_id_gridAnsi mainGrid _ f5).2
       exact congrArg Sticky.so (hst.trans fst)
     have hgz :
-      Good ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) :=
+      Good ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)) :=
       Good.feed _ (Good.feed _ hgood)
     obtain ⟨sc, sr, st, sbt, salt, sg, sn, sa, sins, -, sorg, s0, s1, sgrid, -⟩ :=
       alt_pre_park (z :=
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) (mg :=
+        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)) (mg :=
         mainGrid) (cols := v.cols) (rows := v.rows) f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14
         falt hgz hpos hmok hmsz
     have hgs := Good.feed (gridAnsi mainGrid) hgz
     have hrs :=
       renderable_feed
-        (renderable_feed (renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A))
+        (renderable_feed (renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi))
           (scrollbackAnsi v))
         (gridAnsi mainGrid)
     generalize hs :
-      ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)).feed
+      ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
         (gridAnsi mainGrid) =
       s at sc sr st sbt salt sg sn sa sins sorg s0 s1 sgrid hgs hrs sso
     obtain ⟨hmx, hmy⟩ := hgv.altCur mainGrid ms halt
@@ -779,7 +777,7 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
           (stays_gridAnsi v.grid))
         z hzg.1 hzg.2
     have hpeel :
-      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v) =
+      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v) =
         z.feed (originOffAnsi ms ++ gridAnsi v.grid) := by
       rw [show
           screensAnsi v =
@@ -1117,7 +1115,7 @@ theorem restore_bare_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReach
   obtain ⟨uc, ur, ut, ub, u0, u1, uo⟩ := restore_paint_canonical v w0 hgood hren hc0 hr0 hua hun
   have ualt := screens_stash v w0 hgood hren hc0 hr0 hua hun hgv hvren
   have uso :
-    (Vt.feed w0 (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).shiftOut =
+    (Vt.feed w0 (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).shiftOut =
       false := by
     obtain ⟨-, -, -, -, ep, -, -, -, -, -, -, -, -, -, -, es⟩ :=
       paint_entry v w0 hgood hren hc0 hr0 hua hun
@@ -1126,16 +1124,15 @@ theorem restore_bare_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReach
     have h := congrArg Sticky.so hs
     rw [stick_so, ← feed_append] at h
     exact h
-  have ugood := Good.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v) hgood
-  have uren :=
-    renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+  have ugood := Good.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v) hgood
+  have uren := renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
   have uua :=
-    u8Ok_feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v) (fun _ => hua) un
+    u8Ok_feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v) (fun _ => hua) un
   obtain ⟨dcur, dtop, dbot, dalt, dsaved, d0, d1, dso, -⟩ :=
     tail_shows v _ hgv hvren ugood uren uc ur ugrid ut ub u0 u1 uso uins uo ups un uua ualt
   have hrest :
     Vt.feed w0 (restore v) =
-      (Vt.feed w0 (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).feed
+      (Vt.feed w0 (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).feed
         (savedAnsi v ++ regionAnsi v ++ tabsAnsi v ++ titleAnsi v ++ modesAnsi v ++ charsetAnsi v ++
           penSgr v.pen ++
           cursorAnsi v ++

@@ -9,13 +9,15 @@ public section
 
 What the headlines of CAN and SUB, of the bytes from 0x80 inside a sequence, of an ESC, a DEL or a
 control inside a sequence or a string, of UTF-8's ill-formed sequences, of what a terminal holds
-of unfinished output and of the marks a repaint writes are stated in: an escape or control sequence
-still open, an OSC or a string still open, a DCS, PM or APC string still open, the escape sequences
-a control may interrupt, the output after which a terminal folds the next byte, a UTF-8 decoder as
-Unicode §3.9 defines one, the bytes of an OSC a terminal keeps and what it holds of unfinished
-output, the scanner states that hold a string's ESC, and how a terminal reads output for whether a
-combining mark joins the character before it (`Render.MarksJoined`). Bodies are exposed: each
-definition here is its own specification. -/
+of unfinished output, of the marks a repaint writes and of the history a repaint keeps are stated
+in: an escape or control sequence still open, an OSC or a string still open, a DCS, PM or APC
+string still open, the escape sequences a control may interrupt, the output after which a terminal
+folds the next byte, a UTF-8 decoder as Unicode §3.9 defines one, the bytes of an OSC a terminal
+keeps and what it holds of unfinished output, the scanner states that hold a string's ESC, how a
+terminal reads output for whether a combining mark joins the character before it
+(`Render.MarksJoined`), and a client that moves its screen into its history at an erase in
+display, with the terminals that do (`Vt.keeping`). Bodies are exposed: each definition here is
+its own specification. -/
 
 namespace Terminal.Vt
 
@@ -284,3 +286,132 @@ def MarksJoined (bytes : Bytes) : Prop :=
   ((Reading.text false).run (Vt.Ref.decode bytes)).isSome = true
 
 end Terminal.Render
+
+namespace Terminal.Vt
+
+/-- Where a terminal's reading of output stands, for the erases in display it finds
+(`Erasing.keeping`): in text; after an ESC, with intermediate bytes (`inter`) or alone; inside a
+control sequence; or after `C2`, the lead byte of a character from U+0080 to U+00BF, U+009B, CSI,
+among them. -/
+inductive Erasing where
+  /-- In text, an OSC's or a string's data among it. -/
+  | text
+  /-- After an ESC, with intermediate bytes (`inter`) or alone. -/
+  | esc (inter : Bool)
+  /-- Inside a control sequence, with the bytes read since its CSI, the latest first. -/
+  | csi (rev : List UInt8)
+  /-- After `C2`, with where the reading stood before it (`was`). -/
+  | lead (was : Erasing)
+  deriving DecidableEq
+
+/-- Where the reading stands after one more byte from a state but `lead`, and the bytes between
+CSI and the final byte of an erase in display, ED (`CSI … J`), that the byte ends, as DEC's parser
+reads output but for its strings. CAN and SUB cancel a sequence and ESC begins one afresh. After
+an ESC an intermediate byte, `0x20` to `0x2F`, continues the sequence, `[` with none before it
+begins a control sequence and any other final byte ends it. A control sequence collects its
+parameter and intermediate bytes, `0x20` to `0x3F`, to its final byte. Inside either a C0
+control runs, DEL is ignored and a byte from `0x80` stays. `C2` begins a character from U+0080
+to U+00BF, which may be U+009B, CSI (`Erasing.step`). An OSC or a DCS, SOS, PM or APC string is
+read as text, so that an erase written inside one, which a terminal would not execute, is found
+too. -/
+@[expose]
+def Erasing.plain (s : Erasing) (b : UInt8) : Erasing × Option (List UInt8) :=
+  if b = 0x18 ∨ b = 0x1A then (.text, none)
+  else
+    if b = 0x1B then (.esc false, none)
+    else
+      if b = 0xC2 then (.lead s, none)
+      else
+        match s with
+        | .esc inter =>
+          if b < 0x20 ∨ b = 0x7F ∨ 0x80 ≤ b then (s, none)
+          else
+            if b < 0x30 then (.esc true, none)
+            else if b = 0x5B ∧ inter = false then (.csi [], none) else (.text, none)
+        | .csi rev =>
+          if b < 0x20 ∨ b = 0x7F ∨ 0x80 ≤ b then (s, none)
+          else
+            if b < 0x40 then (.csi (b :: rev), none)
+            else (.text, if b = 0x4A then some rev.reverse else none)
+        | _ => (.text, none)
+
+/-- Where the reading stands after one more byte, and the bytes of the erase it ends
+(`Erasing.plain`), a byte after `C2` ending the character: `9B` begins a control sequence, any
+other byte to `9F` a C1 control, ends a sequence, one to `BF` leaves the reading where it stood
+before `C2`, and any other byte is read afresh there, after a character cut short. -/
+@[expose]
+def Erasing.step (s : Erasing) (b : UInt8) : Erasing × Option (List UInt8) :=
+  match s with
+  | .lead was =>
+    if b = 0x9B then (.csi [], none)
+    else
+      if 0x80 ≤ b ∧ b < 0xA0 then (.text, none)
+      else if 0xA0 ≤ b ∧ b < 0xC0 then (was, none) else was.plain b
+  | _ => s.plain b
+
+/-- A client fed `bytes`, one at a time, from where its reading stands, that before it feeds the
+final byte of each erase in display `keeps` takes, its parameters read as linger's terminal
+collects them (`Stream.Csi.read`), applies `keep`: what such a client does there, such as moving
+its screen into its history. -/
+@[expose]
+def Erasing.keeping {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V)
+    (feed : V → List UInt8 → V) : Erasing → V → List UInt8 → V
+  | _, v, [] => v
+  | s, v, b :: bs =>
+    Erasing.keeping keeps keep feed (s.step b).1
+      (feed (if (s.step b).2.any fun ps => keeps (Stream.Csi.read ps) then keep v else v) [b]) bs
+
+/-- A client fed `bytes` between characters and sequences (`Erasing.keeping`), as a terminal is
+that moves its screen into its history at the erases in display `keeps` takes. Each of these does,
+at the erases its predicate here takes, and none at ED 1, which erases above the cursor: VTE
+(`vteKeeps`), tmux (`tmuxKeeps`), Ghostty (`ghosttyKeeps`) and kitty (`kittyKeeps`).
+
+What `keep` adds is only what an erase moves into a history. Like linger's terminal, each of
+these and xterm also moves into its history a line scrolled off the top of a region of the whole
+screen, at a line feed on its last row or an autowrap past its last cell, and kitty, Ghostty and
+xterm at SU too. xterm (`xtermScroll`, util.c), kitty (`screen_index`, `screen_scroll`,
+kitty/screen.c) and Ghostty (`index`, `scrollUp`, `cursorScrollAbove`, src/terminal/Terminal.zig
+and Screen.zig) do so in a region whose top margin is the screen's first row and which stops above
+its last too, where linger's terminal moves nothing into its history, and xterm moves into its
+history the lines DL deletes with the cursor on the first row (`DeleteLine`, util.c).
+
+A repaint of a session with no history (`Replay.start`) writes no such scroll to a client of the
+session's size, the size the daemon takes, as it attaches, from the client that sizes the session.
+It paints each screen's rows from the first row down, one CRLF between two, under a region of the
+whole screen, which its prologue sets, so that none is written on the last row. After it sets the
+session's own region, it writes the tab stops, the title, the modes, the character sets, the pen and
+the cursor, with no line feed of any kind (LF, VT, FF, IND, NEL), SU or DL among them, and the one
+glyph it may print there, which leaves a wrap pending, is printed after a CUP to the cell from which
+it fills its row to the last column, so it does not wrap. -/
+@[expose]
+def keeping {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V) (feed : V → List UInt8 → V)
+    (v : V) (bytes : List UInt8) : V := Erasing.text.keeping keeps keep feed v bytes
+
+/-- The erase in display VTE moves its screen into its history at: ED 2, the whole display, before
+which it scrolls every row of the screen into the history (`clear_screen`, src/vteseq.cc). -/
+@[expose]
+def vteKeeps (c : Stream.Csi) : Bool := c.marker.isNone && c.inters.isEmpty && c.value 0 == 2
+
+/-- The erases in display tmux 3.8 moves the lines in use into its history at, with
+`scroll-on-clear` on, as it is by default: ED 2, and ED 0 from the top left corner, which this
+takes from anywhere (`screen_write_clearscreen`, `screen_write_clearendofscreen`,
+screen-write.c). -/
+@[expose]
+def tmuxKeeps (c : Stream.Csi) : Bool :=
+  c.marker.isNone && c.inters.isEmpty && (c.value 0 == 0 || c.value 0 == 2)
+
+/-- The erases in display Ghostty 1.4 moves its screen into its history at, as ED or as DECSED:
+ED 2 when the last row in use holds a prompt, which this takes wherever the prompt is, and ED 22
+(`eraseDisplay`, `scrollClear`, src/terminal/Terminal.zig). -/
+@[expose]
+def ghosttyKeeps (c : Stream.Csi) : Bool :=
+  (c.marker.isNone || c.marker == some 0x3F) && c.inters.isEmpty &&
+    (c.value 0 == 2 || c.value 0 == 22)
+
+/-- The erase in display kitty 0.51 moves its screen into its history at: ED 22, its own, which
+then erases as ED 2 does (`screen_erase_in_display`, `screen_move_into_scrollback`,
+kitty/screen.c). This takes it with any private marker. -/
+@[expose]
+def kittyKeeps (c : Stream.Csi) : Bool := c.inters.isEmpty && c.value 0 == 22
+
+end Terminal.Vt

@@ -345,6 +345,13 @@ theorem fine_csiPlain (f : UInt8) (hf1 : 0x40 ≤ f) (hf2 : f ≤ 0x7E) : Fine (
   unfold csiPlain
   simpa only [List.append_nil] using h
 
+theorem fine_cleanAnsi : Fine cleanAnsi := by
+  unfold cleanAnsi
+  exact
+    ((fine_csiNum2 9999 9999 0x48 (by decide) (by decide)).append
+          (fine_csiNum 1 0x4A (by decide) (by decide))).append
+      (fine_csiPlain 0x48 (by decide) (by decide))
+
 theorem fine_shapeAnsi (n : Nat) : Fine (shapeAnsi n) := by
   have h :=
     fine_csi (digits n ++ [0x20]) 0x71
@@ -747,7 +754,7 @@ theorem fine_restore (v : Vt) : Fine (restore v) := by
   refine Fine.append ?_ (fine_screensAnsi v)
   exact
     Fine.append (Fine.append (fine_prologueAnsi v) (fine_csiNum 0 0x6D (by decide) (by decide)))
-      (fine_csiNum 2 0x4A (by decide) (by decide))
+      fine_cleanAnsi
 
 theorem fine_synced (v : Vt) : Fine (synced v) := by
   unfold synced

@@ -502,11 +502,12 @@ theorem crlf_scroll_sb {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
 
 end Terminal.Render
 
-/-! ## `ED 2` keeps the ring — and why the generic CSI walk cannot say so
+/-! ## The clean slate keeps the ring — and why the generic CSI walk cannot say so
 
 `fixes_csiNum`'s dispatch obligation is quantified over **every** `CsiState`, and at
-`final = 0x4A` that obligation is false: `eraseScreen 3` sets `sb := {}`. So `ED 2` needs the
-emitted parameter identified with the parsed one — the digit bridge, `fixes_csiNum_arg`. -/
+`final = 0x4A` that obligation is false: `eraseScreen 3` sets `sb := {}`. So the slate's `ED 1`
+needs the emitted parameter identified with the parsed one — the digit bridge,
+`fixes_csiNum_arg`. -/
 
 namespace Terminal.Vt
 
@@ -520,12 +521,22 @@ theorem foldl_eraseRowSpan_sb :
   | i :: is, v => by
     rw [List.foldl_cons, foldl_eraseRowSpan_sb is (v.eraseRowSpan i 0 v.cols), sb_eraseRowSpan]
 
-/-- **`ED 2` clears cells and keeps history**, which is the whole difference between it and
+/-- `ED 1` is the `1` arm of the match, so this is definitional. Having the equation as a lemma
+keeps the match out of callers' proofs, where an in-tactic split leaves an unreduced
+`match 1 with …` that `rw` cannot see through. -/
+theorem eraseScreen_one_eq (v : Vt) :
+    v.eraseScreen 1 =
+      (List.range (v.eraseLine 1).cursor.y).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols)
+        (v.eraseLine 1) := by
+  rfl
+
+/-- **`ED 1` clears cells and keeps history**, which is the whole difference between it and
 `ED 3` and the reason `restore` can start with a clean slate without discarding the ring it
 is about to replay. -/
-theorem sb_eraseScreen_two (v : Vt) : (v.eraseScreen 2).sb = v.sb := by
-  rw [eraseScreen_two_eq]
-  exact foldl_eraseRowSpan_sb _ v
+theorem sb_eraseScreen_one (v : Vt) : (v.eraseScreen 1).sb = v.sb := by
+  rw [eraseScreen_one_eq, foldl_eraseRowSpan_sb]
+  show (v.eraseRowSpan v.cursor.y 0 (v.cursor.x + 1)).sb = v.sb
+  exact sb_eraseRowSpan v v.cursor.y 0 (v.cursor.x + 1)
 
 end Terminal.Vt
 
@@ -533,7 +544,7 @@ namespace Terminal.Render
 
 open Terminal.Vt
 
-theorem sb_csiDispatch_ed2 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 2) :
+theorem sb_csiDispatch_ed1 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 1) :
     (v.csiDispatch s 0x4A).sb = v.sb := by
   by_cases hi : (s.ignore || !s.takes 0x4A) = true
   · rw [csiDispatch_skipped _ hi]
@@ -543,14 +554,24 @@ theorem sb_csiDispatch_ed2 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 2) :
       (if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
           else v.eraseScreen (s.arg 0 0)).sb =
         v.sb
-    rw [ha, ite_eq_left (show 2 ≤ 2 by decide)]
-    exact sb_eraseScreen_two v
+    rw [ha, ite_eq_left (show 1 ≤ 2 by decide)]
+    exact sb_eraseScreen_one v
 
-theorem fixes_sb_ed2 : Fixes (fun v : Vt => v.sb) (csiNum 2 0x4A) :=
-  fixes_csiNum_arg psBlind_sb 2 0x4A (by decide) (by decide) (by omega) fun w t sub ha =>
-    sb_csiDispatch_ed2 w t
+theorem fixes_sb_ed1 : Fixes (fun v : Vt => v.sb) (csiNum 1 0x4A) :=
+  fixes_csiNum_arg psBlind_sb 1 0x4A (by decide) (by decide) (by omega) fun w t sub ha =>
+    sb_csiDispatch_ed1 w t
       (by
         rw [arg_of_one_of 0 (by simpa using ha)]; rfl)
+
+/-- **The clean slate keeps the ring**: its CUPs move the cursor and its `ED 1` erases cells. -/
+theorem fixes_sb_cleanAnsi : Fixes (fun v : Vt => v.sb) cleanAnsi := by
+  unfold cleanAnsi
+  refine
+    ((fixes_csiNum2 psBlind_sb 9999 9999 0x48 (by decide) (by decide) sb_csiDispatch_cup).append
+          fixes_sb_ed1).append
+      ?_
+  rw [show csiPlain 0x48 = csiB ++ [] ++ [0x48] from by simp [csiPlain]]
+  exact fixes_csi_seq psBlind_sb [] 0x48 ParamBytes.nil (by decide) (by decide) sb_csiDispatch_cup
 
 /-! ### `ED 3` — the erase that is not a `Fixes` lemma because it is not invariance
 
@@ -563,9 +584,9 @@ record update naming `sb` alone, so the whole claim is one `rfl` for an arbitrar
 `match 3 with`, so reach for `rfl` (or a `show`) and not for them. -/
 theorem sb_eraseScreen_three (v : Vt) : (v.eraseScreen 3).sb = ({} : Ring) := by rfl
 
-/-- **`ED 3` at the dispatch.** Unlike its `ED 2` twin this needs `s.ignore = false`:
+/-- **`ED 3` at the dispatch.** Unlike its `ED 1` twin this needs `s.ignore = false`:
 `csiDispatch` opens with `if s.ignore then v`, so on the ignore branch the claim collapses to
-`v.sb = {}`, which is false for any `v` that has history. `sb_csiDispatch_ed2` closes that
+`v.sb = {}`, which is false for any `v` that has history. `sb_csiDispatch_ed1` closes that
 branch with `v.sb = v.sb` and can therefore quantify over every collector; this one cannot, and
 the hypothesis is where the difference is paid. -/
 theorem sb_csiDispatch_ed3 (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha : s.arg 0 0 = 3)
@@ -630,10 +651,10 @@ theorem fixes_sb_prologueAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (prologueAns
 /-- **The whole clear-and-paint prefix keeps the ring** — the prefix `ascii_paint_prefix`
 quotes, which is what lets `restore_sb_keeps_of_empty` walk past it in one rewrite. -/
 theorem fixes_sb_paint_prefix (v : Vt) :
-    Fixes (fun v : Vt => v.sb) (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A) :=
+    Fixes (fun v : Vt => v.sb) (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) :=
   ((fixes_sb_prologueAnsi v).append
         (fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr)).append
-    fixes_sb_ed2
+    fixes_sb_cleanAnsi
 
 /-- The history walk's byte stream, one unit per row: paint the row, then a `CRLF`. -/
 def pushBytes : List Row → Pen → Bytes
@@ -1402,7 +1423,7 @@ states it any more. -/
 theorem restore_sb_stage (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hne : (sbRows v).isEmpty = false) :
-    (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb.toList =
+    (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb.toList =
       (sbRows v).toList := by
   obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, -, -, e15, -⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
@@ -1424,19 +1445,18 @@ intervening control sequences preserve it independently of cell contents. -/
 theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hps :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).pstate = .ground)
-    (hn : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).u8need = 0)
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).pstate = .ground)
+    (hn : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).u8need = 0)
     (hsb :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).sb =
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb)
-    (hgrid :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).grid = v.grid)
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).sb =
+        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb)
+    (hgrid : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).grid = v.grid)
     (hins :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).modes.insert =
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).modes.insert =
         false) :
     (w.feed (restore v)).sb =
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb := by
-  let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
+  let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
   obtain ⟨uc, ur, ut, ub, u0, u1, uo⟩ := restore_paint_canonical v w hgood hren hcols hrows hua hun
   have ua : u.u8acc = 0 := u8Ok_feed _ (fun _ => hua) hn
   have hf :=
@@ -1455,7 +1475,7 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
       (fixes_sb_cursorAnsi v) a hf.1 hf.2.1
   have he :
     (c.feed (cursorPendingAnsi v)).sb =
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb :=
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb :=
     hf.2.2.2.2.2.2.2.trans (hc.2.2.trans (hf.2.2.2.1.trans hsb))
   simpa only [restore_split, u, a, c, feed_append] using he
 
@@ -1477,7 +1497,7 @@ theorem restore_sb_of_stage (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hvren : Renderable v) :
     (w.feed (restore v)).sb =
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb := by
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   obtain ⟨hps, hn, hgrid, hins, -, hsb⟩ := screens_paint v w hgood hren hcols hrows hua hun hvren
   exact restore_sb_of_paint v w hgood hren hcols hrows hua hun hps hn hsb hgrid hins
 
@@ -1513,11 +1533,11 @@ hypothesis openly. -/
 theorem restore_sb_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (hvren : Renderable v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hne : (sbRows v).isEmpty = true) :
-    (w.feed (restore v)).sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).sb := by
+    (w.feed (restore v)).sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).sb := by
   rw [restore_sb_of_stage v w hgood hren hcols hrows hua hun hvren,
     show
-      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v) =
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)
+      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v) =
+        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)
       from by simp only [feed_append]]
   exact
     scrollback_sb_empty (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.1

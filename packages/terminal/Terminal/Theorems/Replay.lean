@@ -41,6 +41,7 @@ import all Terminal.Proofs.Joined
 import all Terminal.Proofs.Keys
 import all Terminal.Proofs.Keys.Repaint
 import all Terminal.Proofs.Refit
+import all Terminal.Proofs.Erasing
 
 /-! # Part 1 of `Challenge.lean`: replay and the live terminal
 
@@ -346,6 +347,63 @@ theorem replay_history_rejects_silence :
   | done =>
     rw [Render.sbRows_observed] at history
     exact absurd (congrArg List.length history) (by decide +kernel)
+
+theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
+    (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt)
+    (above : keeps (Stream.Csi.read [0x31]) = false)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (hw : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w)
+    (between : w.atBoundary = true) (hcols : w.colCount = v.colCount)
+    (hrows : w.rowCount = v.rowCount) (empty : (Render.sbRows v).isEmpty = true) :
+    ∃ bytes,
+      Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+        (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = w.scrollback ∧
+        (w.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback = [] := by
+  have erased := Vt.Conform.feed_eraseSaved between
+  refine ⟨Render.synced v, ?_, ?_, ?_⟩
+  · rw [← Replay.start_faithful v]
+    exact Replay.emits_remaining budget positive (Replay.start v)
+  · rw [Render.keeping_synced v w keeps keep above empty, Vt.scrollback_eq, Vt.scrollback_eq,
+      Render.synced_sb_keeps v w hw hv between hcols hrows empty]
+  · -- from an empty history, the repaint scrolls nothing into linger's terminal's
+    have kept :=
+      Render.synced_sb_keeps v (w.feed Vt.Ref.eraseSaved) (.feed hw _) hv
+        (by
+          rw [erased]; exact between)
+        (by
+          rw [erased]; exact hcols)
+        (by
+          rw [erased]; exact hrows)
+        empty
+    rw [Vt.feed_append, Vt.scrollback_eq, kept, erased]
+    rfl
+
+theorem replay_keeps_rejects_whole :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.atBoundary = true →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = true →
+              ∃ bytes,
+                Replay.Emits (Replay.erasingWhole Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = w.scrollback ∧
+                  (w.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback = [] := by
+  intro h
+  -- a fresh cell's repaint with its clean slate written as ED 2, fed to a cell that moves its
+  -- screen into its history there, as VTE does: the line feed it writes there scrolls the cell's
+  -- one row into its history
+  obtain ⟨bytes, emits, kept, -⟩ :=
+    h 4096 (by decide) (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) Vt.vteKeeps (fun u => u.feed [0x0A])
+      (by decide +kernel) (.init 1 1) (.init 1 1) (by decide +kernel) rfl rfl (by decide +kernel)
+  rw [Replay.erasingWhole_refit] at emits
+  rw [Replay.refit_stream _ _ Replay.wholeErased_fixed _ 8 Replay.init_plan (by decide +kernel)
+      (by decide +kernel) emits] at kept
+  exact absurd (congrArg List.length kept) (by decide +kernel)
 
 theorem replay_synchronized (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
     (bytes : Render.Bytes) (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :

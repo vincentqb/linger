@@ -1337,7 +1337,7 @@ theorem prologue_modes (v w : Vt) :
 /-! ### The paint's entry state, assembled
 
 `gridAnsi_writes_grid` asks for a receiver already established. `restore` establishes it with
-`prologueAnsi ++ SGR 0 ++ ED 2`, and every fact it needs is now available: the sticky bundle
+`prologueAnsi ++ SGR 0 ++ cleanAnsi`, and every fact it needs is now available: the sticky bundle
 and the modes from the prologue, the dimensions from `dims_feed`, the reproducible rows from
 `renderable_feed`, and the decoder from `uaz_feed` — the last being the one that needed its
 own argument, since a CSI final byte zeroes `u8need` but not `u8acc`. -/
@@ -1377,6 +1377,12 @@ theorem ascii_csiNum2 (a b : Nat) (f : UInt8) (hf : f < 0x80) : Ascii (csiNum2 a
     (((ascii_csiB.append (ascii_digits a)).append (Ascii.cons (by decide) Ascii.nil)).append
           (ascii_digits b)).append
       (Ascii.cons hf Ascii.nil)
+
+theorem ascii_cleanAnsi : Ascii cleanAnsi := by
+  unfold cleanAnsi csiPlain
+  exact
+    ((ascii_csiNum2 9999 9999 0x48 (by decide)).append (ascii_csiNum 1 0x4A (by decide))).append
+      (ascii_csiB.append (Ascii.cons (by decide) Ascii.nil))
 
 theorem ascii_csiPriv (n : Nat) (f : UInt8) (hf : f < 0x80) : Ascii (csiPriv n f) := by
   rw [show csiPriv n f = csiB ++ [0x3F] ++ digits n ++ [f] from rfl]
@@ -1442,9 +1448,8 @@ theorem ascii_penSgr (p : Pen) : Ascii (penSgr p) := by
   exact ((ascii_sgrOf _).append (ascii_sgrColorSeq _ _)).append (ascii_sgrColorSeq _ _)
 
 /-- The establishing prefix — prologue, SGR reset, clear — is all ASCII. -/
-theorem ascii_paint_prefix (v : Vt) : Ascii (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A) := by
-  refine
-    (Ascii.append ?_ (ascii_csiNum 0 0x6D (by decide))).append (ascii_csiNum 2 0x4A (by decide))
+theorem ascii_paint_prefix (v : Vt) : Ascii (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) := by
+  refine (Ascii.append ?_ (ascii_csiNum 0 0x6D (by decide))).append ascii_cleanAnsi
   unfold prologueAnsi
   exact
     ((((((ascii_lead.append (ascii_csiNum 4 0x6C (by decide))).append
@@ -1460,7 +1465,7 @@ of the session's dimensions — whose decoder is quiesced, which is the `u8acc` 
 satisfies every hypothesis `gridAnsi_writes_grid` asks for. -/
 theorem paint_entry (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) :
-    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)
+    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)
     u.cols = v.cols ∧
       u.rows = v.rows ∧
       u.top = 0 ∧
@@ -1486,16 +1491,16 @@ theorem paint_entry (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w
   -- reproducible rows survive any stream
   have hurend : Renderable u := renderable_feed hren _
   obtain ⟨hgsz, hrok⟩ := hurend.main
-  -- the sticky bundle and the modes, from the prologue, then through `SGR 0` and `ED 2`
+  -- the sticky bundle and the modes, from the prologue, then through `SGR 0` and the slate
   have hpro := prologue_sticky v w hgood hrows
   have hst :
     (u.pstate = .ground ∧ stick u = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩) := by
     have e1 := sput_congr (sput_step hpro (smap_id_sgrNum 0)) (id_eq _)
-    have e2 := sput_congr (sput_step e1 (smap_id_ed 2)) (id_eq _)
+    have e2 := sput_congr (sput_step e1 smap_id_cleanAnsi) (id_eq _)
     exact e2
   have hmod : u.modes.insert = false ∧ u.modes.wrap = true ∧ u.modes.origin = false := by
     obtain ⟨hi, hw, ho⟩ := prologue_modes v w
-    have hm : MMap id (csiNum 0 0x6D ++ csiNum 2 0x4A) := mmap_id_append mmap_id_sgr (mmap_id_ed 2)
+    have hm : MMap id (csiNum 0 0x6D ++ cleanAnsi) := mmap_id_append mmap_id_sgr mmap_id_cleanAnsi
     have hpg : (w.feed (prologueAnsi v)).pstate = .ground := prologue_grounds v w
     have hpu : (w.feed (prologueAnsi v)).u8need = 0 :=
       (uaz_feed (prologueAnsi v)
@@ -1504,10 +1509,10 @@ theorem paint_entry (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w
           hun hua).1
     obtain ⟨-, -, hmm⟩ := hm (w.feed (prologueAnsi v)) hpg hpu
     have : u.modes = (w.feed (prologueAnsi v)).modes := by
-      show (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).modes = _
+      show (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).modes = _
       rw [show
-          prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A =
-            prologueAnsi v ++ (csiNum 0 0x6D ++ csiNum 2 0x4A)
+          prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi =
+            prologueAnsi v ++ (csiNum 0 0x6D ++ cleanAnsi)
           from by simp only [List.append_assoc],
         feed_append, hmm, id_eq]
     rw [this]
@@ -1632,7 +1637,7 @@ theorem scrollback_entry {u v : Vt} (hgood : Good u) (hren : Renderable u) (hcol
 translation. The alt branch resets the same full-screen region at its switch. -/
 theorem restore_paint_canonical (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) :
-    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
     u.cols = v.cols ∧
       u.rows = v.rows ∧
       u.top = 0 ∧
@@ -1660,15 +1665,14 @@ tail. All receiver facts are supplied by the original paint proof. -/
 theorem restore_grid_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hps :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).pstate = .ground)
-    (hn : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).u8need = 0)
-    (hgrid :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).grid = v.grid)
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).pstate = .ground)
+    (hn : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).u8need = 0)
+    (hgrid : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).grid = v.grid)
     (hins :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)).modes.insert =
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).modes.insert =
         false) :
     (w.feed (restore v)).grid = v.grid := by
-  let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+  let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
   obtain ⟨uc, ur, ut, ub, u0, u1, uo⟩ := restore_paint_canonical v w hgood hren hcols hrows hua hun
   have ua : u.u8acc = 0 := u8Ok_feed _ (fun _ => hua) hn
   have hf :=
@@ -1705,26 +1709,25 @@ paint's last `CRLF` does not scroll because `hvren.main.1` pins the row count. -
 theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (halt : v.altGrid = none) (hpos : 0 < v.cols) (hvren : Renderable v) :
-    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
     u.pstate = .ground ∧
       u.u8need = 0 ∧
       u.grid = v.grid ∧
       u.modes.insert = false ∧
       u.modes.wrap = true ∧
-      u.sb =
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb := by
+      u.sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   intro u
   obtain ⟨e1, e2, -, -, e5, -, e7, -, -, -, -, -, -, -, -, est⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
   obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8, f9, -, f11, f12, f13, f14, -, -⟩ :=
-    scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)) (v := v)
+    scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)) (v := v)
       (Good.feed _ hgood) (renderable_feed hren _) e1 e2 e5 e7 est
   have hw :=
     gridAnsi_writes_grid f1 f2 hpos f3 f4 f5 f6 f7 f8 f9 f11 f12 (by rw [f13]) f14 hvren.main.2
       hvren.main.1
   have hpeel :
     u =
-      ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)).feed
+      ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
         (gridAnsi v.grid) := by
     dsimp only [u]
     rw [show screensAnsi v = scrollbackAnsi v ++ gridAnsi v.grid from by
@@ -1732,8 +1735,8 @@ theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
     simp only [feed_append]
   rw [hpeel,
     show
-      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v) =
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)
+      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v) =
+        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)
       from by simp only [feed_append]]
   exact ⟨hw.2.1, hw.2.2.1, hw.1, hw.2.2.2.2.1, hw.2.2.2.2.2.1, hw.2.2.2.2.2.2⟩
 
@@ -2000,39 +2003,38 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     {mainGrid : Array Row} {ms : Saved} (halt : v.altGrid = some (mainGrid, ms)) (hpos : 0 < v.cols)
     (hvren : Renderable v) :
-    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
     u.pstate = .ground ∧
       u.u8need = 0 ∧
       u.grid = v.grid ∧
       u.modes.insert = false ∧
       u.modes.wrap = true ∧
-      u.sb =
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb := by
+      u.sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   intro u
   obtain ⟨e1, e2, -, -, e5, -, e7, -, -, -, -, -, -, -, -, est⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
   obtain ⟨hmsz, hmok⟩ := hvren.alt mainGrid ms halt
   obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, falt, -⟩ :=
-    scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)) (v := v)
+    scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)) (v := v)
       (Good.feed _ hgood) (renderable_feed hren _) e1 e2 e5 e7 est
   have hgz :
-    Good ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) :=
+    Good ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)) :=
     Good.feed _ (Good.feed _ hgood)
   obtain ⟨sc, sr, st, sbt, salt, sg, sn, sa, sins, swrap, sorg, s0, s1, sgrid, ssb⟩ :=
     alt_pre_park (z :=
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) (mg :=
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)) (mg :=
       mainGrid) (cols := v.cols) (rows := v.rows) f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14
       falt hgz hpos hmok hmsz
   have hgs := Good.feed (gridAnsi mainGrid) hgz
   have hrs :=
     renderable_feed
-      (renderable_feed (renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A))
+      (renderable_feed (renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi))
         (scrollbackAnsi v))
       (gridAnsi mainGrid)
   -- an opaque name for the painted state: a `let` makes every hypothesis about it a defeq check
   -- that unfolds `Vt.feed`
   generalize hs :
-    ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)).feed
+    ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
       (gridAnsi mainGrid) =
     s at sc sr st sbt salt sg sn sa sins swrap sorg s0 s1 sgrid ssb hgs hrs
   -- the park: cursor, pen and origin mode only
@@ -2139,8 +2141,8 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     simp only [feed_append]
   rw [hpeel,
     show
-      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v) =
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)
+      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v) =
+        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)
       from by simp only [feed_append]]
   have hoffsb : (z.feed (originOffAnsi ms)).sb = z.sb := by rw [hoff]
   exact
@@ -2151,14 +2153,13 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
 through `hcols`. -/
 theorem screens_paint (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) (hvren : Renderable v) :
-    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
+    let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
     u.pstate = .ground ∧
       u.u8need = 0 ∧
       u.grid = v.grid ∧
       u.modes.insert = false ∧
       u.modes.wrap = true ∧
-      u.sb =
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb := by
+      u.sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   have hpos : 0 < v.cols := by
     rw [← hcols]; exact hgood.colsPos
   match halt : v.altGrid with

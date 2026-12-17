@@ -3,7 +3,9 @@ module
 -- The round-trip fixtures compare fields on both sides and run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
+import Terminal.CoreSpec.Wrong
 meta import Terminal.CoreCode.Render
+meta import Terminal.CoreSpec.Wrong
 
 /-! # Replay round-trip tests — restore fidelity, executable form
 
@@ -459,11 +461,10 @@ the byte range the old guard skipped. -/
 example : (tabsAnsi (screen 20 3 "hi")).isEmpty = false := by native_decide
 
 /-- Non-vacuity, part two: **nothing before `tabsAnsi` clears a tab stop** — no
-`TBC` in the prologue, and `ED 2` does not touch the ruler — so the emit is the only
+`TBC` in the prologue, and the clean slate does not touch the ruler — so the emit is the only
 thing standing between a client's ruler and the session's. -/
 example :
-    (((dirtyTabs 20 3).feed
-            (prologueAnsi (screen 20 3 "hi") ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).tabs ==
+    (((dirtyTabs 20 3).feed (prologueAnsi (screen 20 3 "hi") ++ csiNum 0 0x6D ++ cleanAnsi)).tabs ==
         (dirtyTabs 20 3).tabs) =
       true := by
   native_decide
@@ -640,6 +641,22 @@ example :
       true := by
   native_decide
 
+/-- …and so it does on a client that moves its screen into its history at ED 2, as VTE does
+(`vteKeeps`): here linger's terminal, which there scrolls its two rows into its history with
+three line feeds from home, where the prologue leaves the cursor. The clean slate erases with
+ED 1, at which none of the terminals `Vt.keeping` names moves anything; written as ED 2
+(`wholeErased`), it moves the client's screen into its history. -/
+example :
+    (let push := fun u : Vt => u.feed (List.replicate (2 * u.rowCount - 1) 0x0A)
+     let shown := synced (screen 6 2 "hi")
+     (Vt.keeping vteKeeps push Vt.feed (dirtySb 6 2) shown).sb.toList ==
+         (dirtySb 6 2).sb.toList &&
+       ((Vt.keeping vteKeeps push Vt.feed (dirtySb 6 2) (wholeErased shown)).sb.toList.map
+           rowStr ==
+         ["OLD1", "OLD2", "OLD3", "JUNK"])) =
+      true := by
+  native_decide
+
 example : ((sbRows (screen 6 2 "hi")).isEmpty && (sbRows (screen 6 4 "hi")).isEmpty) = true := by
   native_decide
 
@@ -652,15 +669,14 @@ example :
       true := by
   native_decide
 
-/-- `ED 3` is emitted **after** the `ED 2`, which is the order ncurses `clear(1)`
-sends (`CSI H CSI 2 J CSI 3 J`): the `ED 2` clears the receiver's screen and the
-`ED 3`, xterm's Erase Saved Lines, its history, which leaves the screen as it was
-(`Vt.eraseScreen`). -/
+/-- `ED 3` is emitted **after** the clean slate, as ncurses `clear(1)` sends it after its
+`ED 2` (`CSI H CSI 2 J CSI 3 J`): the slate clears the receiver's screen and the `ED 3`, xterm's
+Erase Saved Lines, its history, which leaves the screen as it was (`Vt.eraseScreen`). -/
 example : (let r := restore scrolled
            let idx := fun (needle : Bytes) =>
              (List.range (r.length + 1 - needle.length)).find?
                (fun i => (r.drop i).take needle.length == needle)
-           match idx (csiNum 2 0x4A), idx (csiNum 3 0x4A) with
+           match idx cleanAnsi, idx (csiNum 3 0x4A) with
            | some a, some b => decide (a < b)
            | _, _ => false) = true := by native_decide
 
@@ -806,7 +822,7 @@ number is here rather than `sbReplayBytes` because the emitted stage is **not**
 bounded by the budget — only by the budget plus `2 * rows + 19`. -/
 example :
     (costSum heavyRing == 260844 && (scrollbackAnsi heavyRing).length == 260219 &&
-        (restore heavyRing).length == 261502 &&
+        (restore heavyRing).length == 261517 &&
         stageInBudget heavyRing) =
       true := by
   native_decide
