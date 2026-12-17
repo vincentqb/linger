@@ -2285,7 +2285,7 @@ private def endedChecks (e : Env) : IO Unit := do
   let q ← Peer.ready e "ended-suite"
   let watched := "ended-watched"
   let asked := "ended-asked"
-  let daemon ← IO.mkRef (none : Option UInt32)
+  let daemon ← IO.mkRef (none : Option Os.Shell.Pin)
   let message? (id : Nat) : IO (Option Json) := do
     return (← q.lines.get).findSome? fun line =>
         (Json.parse line).toOption.filter fun message =>
@@ -2302,13 +2302,14 @@ private def endedChecks (e : Env) : IO Unit := do
     q.say (request 3 "session/history" (named watched))
     let screen ← q.answer 2
     let history ← q.answer 3
-    daemon.set (← e.daemonPid asked)
-    if let some pid← daemon.get then
-      signalByName pid "STOP"
+    daemon.set (← e.daemon asked)
     let halted ←
       match ← daemon.get with
-      | some pid =>
-        await s!"the daemon of {asked} to stop" (stopped pid)
+      | some held =>
+        if ← held.signal Os.Shell.sigstop then
+          await s!"the daemon of {asked} to stop" (stopped held.pid)
+        else
+          pure false
       | none =>
         pure false
     q.say (request 4 "session/attach" (named asked))
@@ -2317,8 +2318,8 @@ private def endedChecks (e : Env) : IO Unit := do
     -- cannot answer it stopped
     discard <| Os.Shell.nap ((← Os.Shell.monotonicMs) + 1000) 1000
     let owed := (← message? 4).isNone && (← q.child.tryWait).isNone
-    if let some pid← daemon.get then
-      signalByName pid "CONT"
+    if let some held← daemon.get then
+      discard <| held.signal Os.Shell.sigcont
     let rc ← waitOrKill q.child hangMs
     let _ ← await "the output of serve to end" q.ended.get
     let attached ← message? 4
@@ -2337,8 +2338,12 @@ private def endedChecks (e : Env) : IO Unit := do
           rc == some 0)
         s!"once its input ends, serve answers an attach that waited on its daemon, sends the last update of the attach, a screen and a history, each with closed, then exits 0 ({answerOf screen}, {answerOf history}, {halted}, {owed}, {answerOf attached}, {attachClosed}, {screenClosed}, {historyClosed}, {rc})"
   finally
-    if let some pid← daemon.get then
-      signalByName pid "CONT"
+    if let some held← daemon.get then
+      try
+        discard <| held.signal Os.Shell.sigcont
+      catch _ =>
+        pure ()
+      held.close
     e.killAll #[watched, asked]
     reapOrKill q.child 1000
 

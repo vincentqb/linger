@@ -283,13 +283,14 @@ private def killChecks (e : Env) : IO Unit := do
     let paused ← IO.mkRef false
     let asked ←
       newer.serveKill do
-          signalByName newer.killer.pid "STOP"
-          paused.set (← await "the kill, sent SIGSTOP, to stop" (stopped newer.killer.pid))
+          -- the kill is this process's child, signalled only while it is not reaped
+          if ← signalChild newer.killer.pid sigstop then
+            paused.set (← await "the kill, sent SIGSTOP, to stop" (stopped newer.killer.pid))
     newer.stopListening
     newer.release
     let (startRc, _, _) ← e.cli #["start", "kill-newer", "/bin/sh"]
     let owner ← e.info "kill-newer" "pid"
-    signalByName newer.killer.pid "CONT"
+    discard <| signalChild newer.killer.pid sigcont
     let code ← waitOrKill newer.killer hangMs
     let said ← newer.killer.stderr.readToEnd
     let kept ← e.info "kill-newer" "pid"

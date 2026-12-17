@@ -539,15 +539,16 @@ private def attachDaemon (a : Env) (name : String) : IO (Option UInt32) := do
   | none =>
     return none
 
-/-- Run `act` while the client `c` is stopped, SIGSTOP before it and SIGCONT after it, whatever it
-does: whether the client was seen stopped, and what `act` gave. -/
+/-- Run `act` while the client `c`, this process's child, is stopped, SIGSTOP before it and SIGCONT
+after it, whatever it does, each only while the child is not reaped (`Os.Shell.signalChild`):
+whether the client was seen stopped, and what `act` gave. -/
 private def whileStopped {α : Type} (c : Client) (act : IO α) : IO (Bool × α) := do
-  signalByName c.pid "STOP"
+  let sent ← Os.Shell.signalChild c.pid Os.Shell.sigstop
   try
-    let held ← await s!"the client {c.pid} to stop" (stopped c.pid)
+    let held ← await s!"the client {c.pid} to stop" (return sent && (← stopped c.pid))
     return (held, ← act)
   finally
-    signalByName c.pid "CONT"
+    discard <| Os.Shell.signalChild c.pid Os.Shell.sigcont
 
 /-- Write the bytes of the file `source` to the FIFO `fifo`, which a writer opens only once a reader
 opens it: the feeder's exit status, or `none` for one that got no reader within the hang guard. -/
@@ -816,7 +817,8 @@ beside the rest (`together`). -/
 private def attachOvertakenChecks (e : Env) : IO Unit := do
   let a ← e.apart "attach-overtaken"
   let (killedRan, killedAttached, killedAfter) ←
-    overtakenAttach a "atsk" fun pid _ => signalByName pid "KILL"
+    overtakenAttach a "atsk" fun pid _ =>
+        discard <| Os.Shell.withPin pid (a.owns pid) (·.signal Os.Shell.sigkill)
   let (refusedRan, refusedAttached, refusedAfter) ←
     overtakenAttach a "atsr" fun _ fifo => discard <| feedFifo "/dev/null" fifo
   a.endSessions

@@ -349,16 +349,21 @@ private def finalChecks (e : Env) : IO Unit := do
   let batch ← e.spawn #["attach", "fin-batch"] 80 24
   let watched ← e.awaitClients "fin-batch" 1
   let program := ((← e.field "fin-batch" "pid").bind String.toNat?).map UInt32.ofNat
-  let daemon ← e.daemonPid "fin-batch"
+  let daemon ← e.daemon "fin-batch"
   let mut ordered := false
-  if let (some pid, some dpid) := (program, daemon) then
-    signalByName dpid "STOP"
-    let paused ← await "the daemon of fin-batch to stop" (stopped dpid)
+  if let (some pid, some held) := (program, daemon) then
+    let paused ←
+      if ← held.signal Os.Shell.sigstop then
+        await "the daemon of fin-batch to stop" (stopped held.pid)
+      else
+        pure false
     -- the program opens the fifo to read it, so this write ends once the program has read it
     let _ ← IO.asTask (prio := .dedicated) (IO.FS.writeFile fifo "go\n")
     let ended ← await "the program of fin-batch to end while its daemon is stopped" (hasEnded pid)
-    signalByName dpid "CONT"
+    discard <| held.signal Os.Shell.sigcont
     ordered := paused && ended
+  if let some held := daemon then
+    held.close
   let _ ← batch.awaitExit "the client of fin-batch to exit as its program ends"
   batch.bye (sendDetach := false)
   let (lastRc, last, _) ← e.cli #["capture", "fin-batch"]

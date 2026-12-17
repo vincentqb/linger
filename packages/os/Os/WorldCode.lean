@@ -789,6 +789,18 @@ def reapNohang (pid : UInt32) : IO Reaped := waitNohang "reapNohang" pid false
 the id of the session it leads, from every other process until a reap. -/
 def peekNohang (pid : UInt32) : IO Reaped := waitNohang "peekNohang" pid true
 
+/-- Send `sig` to `pid` only while it is a child of this process that has not been reaped, which a
+peek tells without reaping it (`peekNohang`), and say whether it was sent. A child that has ended
+and is not reaped is a zombie, which keeps its pid from every other process and which the signal
+reaches harmlessly; a pid that is not this process's child, or no longer is one, gets no signal.
+It holds while this process reaps the child only after this returns, as a caller that reaps the
+child on another thread meanwhile would let the pid go between the peek and the signal. -/
+def signalChild (pid sig : UInt32) : IO Bool := do
+  if (← peekNohang pid) == .unreapable then
+    return false
+  kill pid sig
+  return true
+
 /-- A pipe that becomes readable whenever a child of this process ends or the process hears
 SIGHUP, SIGINT, SIGQUIT or SIGTERM, so a poll loop can wait for its program's end, and hear the
 system stop it, instead of asking on a timer: its read end, then its write end. It carries one
@@ -1585,6 +1597,94 @@ def sigcont : UInt32 := if System.Platform.isOSX then 19 else 18
 /-- The number of SIGKILL, which ends a process and which no process can catch, ignore or block: 9
 on Linux and macOS. -/
 def sigkill : UInt32 := 9
+
+/-- A process held for signals once it was judged to be the one meant (`pin`): with a pidfd opened
+before the judgement, where the host has pidfds, so that a signal reaches the process judged or
+none, whatever process holds its id later; elsewhere with the judgement, made again before each
+signal (`Pin.signal`). -/
+structure Pin where
+  /-- The id the process had when it was pinned. -/
+  pid : UInt32
+  /-- The pidfd opened before the judgement, where the host has pidfds. -/
+  pidfd : Option Pidfd
+  /-- The judgement: whether the process that holds `pid` now is the one meant. -/
+  judge : IO Bool
+
+/-- Whether `action` answered `true`, a throw counting as `false`. -/
+private def holds (action : IO Bool) : IO Bool := do
+  try
+    action
+  catch _ =>
+    return false
+
+/-- Whether `first` answered `true` and then `next` did, `next` asked only once `first` has, a throw
+counting as `false`. -/
+private def holdsThen (first next : IO Bool) : IO Bool := do
+  try
+    if ← first then
+      next
+    else
+      return false
+  catch _ =>
+    return false
+
+/-- Pin the process `pid` once `judge` says it is the one meant: open a pidfd of it first, then
+judge it, then ask through the pidfd whether its process has not been reaped yet (`Pidfd.alive`),
+since until it is no other process holds the id, so that what the judgement read was of the pinned
+process. `none`, with nothing left open, when the judgement refuses or throws, or the process has
+been reaped, before the judgement or during it. A host without pidfds (`unsupported`: macOS, Linux
+before 5.3) gives a pin without one, once the judgement holds and kill(2)'s signal 0 then finds the
+pid (`alive`), between which another process could take the id. -/
+def pin (pid : UInt32) (judge : IO Bool) : IO (Option Pin) := do
+  match ← pidfdOpen pid with
+  | .ok fd =>
+    if ← holdsThen judge fd.alive then
+      return some { pid, pidfd := some fd, judge }
+    fd.close
+    return none
+  | .error .unsupported =>
+    if ← holdsThen judge (alive pid) then
+      return some { pid, pidfd := none, judge }
+    return none
+  | .error _ =>
+    return none
+
+/-- Send `sig` to the pinned process, and say whether it was sent: through its pidfd, which reaches
+it alone, and nothing once it has been reaped (`Pidfd.signal`); without one, by kill(2) of its pid
+once its judgement holds again, between which another process could take the id, the window a host
+without pidfds leaves. -/
+def Pin.signal (p : Pin) (sig : UInt32) : IO Bool := do
+  match p.pidfd with
+  | some fd =>
+    fd.signal sig
+  | none =>
+    unless ← holds p.judge do
+      return false
+    kill p.pid sig
+    return true
+
+/-- Whether the pinned process has not been reaped yet: signal 0 through its pidfd, or, without
+one, its judgement and then kill(2)'s signal 0 (`alive`). -/
+def Pin.alive (p : Pin) : IO Bool := do
+  match p.pidfd with
+  | some fd =>
+    holds fd.alive
+  | none =>
+    holdsThen p.judge (Os.Shell.alive p.pid)
+
+/-- Close the pin's pidfd, if it has one. -/
+def Pin.close (p : Pin) : IO Unit := do
+  if let some fd := p.pidfd then
+    fd.close
+
+/-- `f` with the process `pid` pinned (`pin`), the pin closed once `f` returns or throws: `none`
+when `pin` gives none, and then `f` does not run. -/
+def withPin {α : Type} (pid : UInt32) (judge : IO Bool) (f : Pin → IO α) : IO (Option α) := do
+  let some p ← pin pid judge | return none
+  try
+    return some (← f p)
+  finally
+    p.close
 
 /-- A read-only descriptor, which closes on exec, of the file the process `pid` runs, by its link
 `/proc/<pid>/exe`, which opens that file even once a path names another file or none in its place:

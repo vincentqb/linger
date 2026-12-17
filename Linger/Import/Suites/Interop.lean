@@ -1100,8 +1100,9 @@ private def stoppedExport (f : Fixture) : IO Bool := do
   let dir := f.root / "home"
   let name := "stopped.name"
   f.start name dir
-  let some pid ← f.env.daemonPid name | f.holds false s!"no daemon answered for {name}"
-  let held ← whileStopped pid stopMs (f.cli #["ls", "--resurrect"])
+  let some held ←
+    f.env.whileDaemonStopped name stopMs
+        (f.cli #["ls", "--resurrect"]) | f.holds false s!"no daemon answered for {name}"
   let (code, out, err) := held.result
   let fields := commonFields (f.root / "home").toString out
   return (← f.holds held.taken s!"the daemon of {name} did not stop") &&

@@ -706,7 +706,7 @@ private def lateOnce (e : Env) (runs : Nat) : IO (Option LateRun) := do
   -- until the listing is continued, which a later reap could hand to another process
   let continued ← IO.mkRef false
   let resume : IO (Option UInt32) := do
-    signalByName listing.pid "CONT"
+    discard <| Os.Shell.signalChild listing.pid Os.Shell.sigcont
     continued.set true
     awaitProcess listing "the continued listing to end"
   try
@@ -741,7 +741,7 @@ private def lateOnce (e : Env) (runs : Nat) : IO (Option LateRun) := do
     return some { held := true, answered, passed, code, names := listedNames output, runs }
   finally
     unless ← continued.get do
-      signalByName listing.pid "CONT"
+      discard <| Os.Shell.signalChild listing.pid Os.Shell.sigcont
     reapOrKill listing 0
     cleanupDiscovery root
 
@@ -1008,7 +1008,7 @@ private def heldOnce (e : Env) (env : Array (String × Option String)) (args : A
       if pid > 0 then
         let ended ← await "the listing's holder to answer and end" (hasEnded (UInt32.ofNat pid))
         held := ended && (← (dir / "answered").pathExists)
-      signalByName listing.pid "CONT"
+      discard <| Os.Shell.signalChild listing.pid Os.Shell.sigcont
     let code ← awaitProcess listing "the listing to end"
     reaped.set true
     let out := (← IO.wait out).toOption.getD ""
@@ -1016,7 +1016,7 @@ private def heldOnce (e : Env) (env : Array (String × Option String)) (args : A
     return { args, held, code, out, err, dir, runs }
   finally
     unless ← reaped.get do
-      signalByName listing.pid "CONT"
+      discard <| Os.Shell.signalChild listing.pid Os.Shell.sigcont
       reapOrKill listing 0
 
 /-- `heldOnce` until a listing is held and what it printed is not `late`, a new one starting only

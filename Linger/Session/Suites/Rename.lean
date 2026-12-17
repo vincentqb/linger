@@ -348,8 +348,9 @@ private def stoppedChecks (e : Env) : IO Unit := do
   try
     let (startRc, _, _) ← e.cli #["start", "slow-a", "/bin/cat"]
     let pid ← e.info "slow-a" "pid"
-    let some daemon ← e.daemonPid "slow-a" | expect false "no daemon answered for slow-a"
-    let held ← whileStopped daemon stopMs (e.cli #["rename", "slow-a", "slow-b"])
+    let some held ←
+      e.whileDaemonStopped "slow-a" stopMs
+          (e.cli #["rename", "slow-a", "slow-b"]) | expect false "no daemon answered for slow-a"
     let (rc, _, err) := held.result
     expect
         (startRc == 0 && held.taken && held.released && held.outlasted && rc == 0 && pid.isSome &&

@@ -23,16 +23,14 @@ its locks free, a capture whose reader does not read, which holds no lock,
 one into a nonblocking pipe, which waits for its reader, and two requests in one write, which
 are both answered. Two premises are not optional:
 
-* **SIGSTOP and SIGCONT are sent by NAME, not by number.** On Linux SIGSTOP is 19
+* **SIGSTOP and SIGCONT are sent by this platform's numbers.** On Linux SIGSTOP is 19
   and SIGCONT is 18; on macOS/BSD SIGSTOP is **17**, SIGCONT is **19** and 18 is
   SIGTSTP — so a hardcoded `kill dpid 19` would send SIGCONT to a running daemon
   (check 1 fails, nothing was ever stopped) and a hardcoded `18` would then send
-  SIGTSTP and wedge the rest of the suite. AGENTS.md's rule to avoid numeric errno
-  values in Lean guards the same kind of platform split, so these numbers stay out
-  of Lean too: `kill -s STOP` / `kill -s CONT` through `/bin/sh`
-  (`Verify.Harness.signalByName`), the same "one command, both platforms" move
-  `Env.daemonPid` makes with `ps -o ppid=`.
-  `Env.crashDaemon`'s `kill dpid 9` needs no such care — 9 is fixed by POSIX;
+  SIGTSTP and wedge the rest of the suite. `Os.Shell.sigstop` and `Os.Shell.sigcont`
+  hold each platform's numbers in one place, and each goes through the daemon's pin
+  (`Env.daemon`), so that it reaches that daemon or nothing.
+  `Env.crashDaemon`'s SIGKILL needs no such care — 9 is fixed by POSIX;
 * **crash simulation leaves the socket behind.** A SIGKILLed daemon cannot
   unlink it; `Env.crashDaemon` preserves that premise so listing and ownership
   tests exercise production cleanup rather than test-harness cleanup.
@@ -967,17 +965,18 @@ what was sent to it once it runs again: the only session of its directory. -/
 private def busyChecks (e : Env) : IO Unit := do
   -- ── 1. busy daemon still lists correctly ──────────────────────────────────
   let _ ← e.typeIn "busy" #["echo hi"]
-  -- captured while the daemon is still HEALTHY, before the SIGSTOP: `info` has to
-  -- be answered for `Env.daemonPid` to work. Aborts rather than printing a check:
-  -- with no pid there is nothing below this line left to mean anything.
-  let some dpid ←
-    e.daemonPid "busy" | throw (IO.userError "no daemon answered for 'busy' — nothing to SIGSTOP")
-  signalByName dpid "STOP"
+  -- pinned while the daemon is still HEALTHY, before the SIGSTOP: `info` has to
+  -- be answered for `Env.daemon` to work. Aborts rather than printing a check:
+  -- with no pin there is nothing below this line left to mean anything.
+  let some held ←
+    e.daemon "busy" | throw (IO.userError "no daemon answered for 'busy' — nothing to SIGSTOP")
+  discard <| held.signal Os.Shell.sigstop
   let out ← e.out #["ls"]
   let porc ← e.out #["ls", "--porcelain"]
   let socks ← e.dirNames ".sock"
   let stopped ← sendStopped e "busy"
-  signalByName dpid "CONT"
+  discard <| held.signal Os.Shell.sigcont
+  held.close
   -- the leading glyph is the status column: a daemon that did not answer within
   -- the reply window is reported as unknown (`Status.icon .unknown`), which is the
   -- designed state for it — so this pins that a row is named by its socket

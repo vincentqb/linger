@@ -780,7 +780,7 @@ private def endChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
     s!"printf 'part-ready'; read a; printf 'napping'; while [ ! -e '{go}' ]; do sleep 0.05; done; printf 'last-words'; exit 5"
   let parted ← started e "parting" script "part-ready"
   let program := ((← e.info "parting" "pid").bind (·.toNat?)).map UInt32.ofNat
-  let daemon ← e.daemonPid "parting"
+  let daemon ← e.daemon "parting"
   let q ← Pane.start panes e #["parting"]
   try
     let _ ← awaitShown q "part-ready"
@@ -789,13 +789,16 @@ private def endChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
     let (paused, gone) ←
       match daemon, program with
       | some daemon, some program =>
-        signalByName daemon "STOP"
-        let paused ← await "the daemon of parting to stop" (stopped daemon)
+        let paused ←
+          if ← daemon.signal Os.Shell.sigstop then
+            await "the daemon of parting to stop" (stopped daemon.pid)
+          else
+            pure false
         -- the path: the program still runs once its daemon has stopped
         let running := !(← hasEnded program)
         IO.FS.writeFile go ""
         let gone ← await "the program of parting to end" (hasEnded program)
-        signalByName daemon "CONT"
+        discard <| daemon.signal Os.Shell.sigcont
         pure (paused && running, gone)
       | _, _ =>
         IO.FS.writeFile go ""
@@ -811,7 +814,11 @@ private def endChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
         s!"output that comes with the session's ending, its daemon stopped meanwhile, is in the last frame, and serve-table exits 5 ({code})"
   finally
     if let some daemon := daemon then
-      signalByName daemon "CONT"
+      try
+        discard <| daemon.signal Os.Shell.sigcont
+      catch _ =>
+        pure ()
+      daemon.close
     reapOrKill q.child 1000
   let stays ← started e "stays" "printf 'stay-ready'; read a; read b" "stay-ready"
   let q ← Pane.start panes e #["stays"]

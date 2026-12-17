@@ -297,10 +297,12 @@ def suiteRunner : IO Unit :=
         pure []
       else
         Verify.Runner.naming [heldRoot, s!"{heldRoot}-left"]
-    -- the runner ended none of them, which never end of themselves, so this does
+    -- the runner ended none of them, which never end of themselves, so this does, through a pin
+    -- judged as the runner judges them, so that a pid one of them left is signalled no more
     for pid in heldPids do
-      if ← Os.Shell.alive pid then
-        Os.Shell.kill pid Os.Shell.sigkill
+      discard <|
+          Os.Shell.withPin pid (Verify.Runner.startedAs [heldRoot] pid) fun held =>
+            held.signal Os.Shell.sigkill
     let heldKept := !heldRoot.isEmpty && (← System.FilePath.isDir heldRoot)
     if heldKept then
       IO.FS.removeDirAll heldRoot

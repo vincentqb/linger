@@ -6,6 +6,8 @@ public section
 
 namespace Verify.Runner
 
+open Verify.Harness (below setsIn ownIn)
+
 /-- The words a linger process serves a session under, after its program, any `__handed` and any
 `__dirs`: its daemon's, whatever started it, and the image an upgrade carries it over to. -/
 def daemonVerbs : List String := ["__daemon", "__start", "__resume", "__upgraded"]
@@ -70,9 +72,6 @@ def Left.since (before after : Left) (ours : String → Bool) : Left :=
         !before.dirs.contains dir && ours ((System.FilePath.mk dir).fileName.getD ""),
     daemons := after.daemons.filter fun (pid, _) => !before.daemons.any (·.1 == pid) }
 
-/-- Whether `path` is the directory `dir` or a path below it. -/
-def below (dir path : String) : Bool := path == dir || path.startsWith (dir ++ "/")
-
 /-- Whether the command line `line`, as `ps` prints it, or the directory `cwd` names the directory
 `dir` or a path below it (`below`): `cwd`, or a word of `line`, split at blanks, quotes, `=` and
 `:`, as a shell's script and a variable's setting spell paths. -/
@@ -101,20 +100,6 @@ def naming (dirs : List String) : IO (List (Nat × String)) := do
     if dirs.any (names · line cwd) then
       found := (pid, line.trimAscii.toString) :: found
   return found.reverse
-
-/-- The variables the harness sets, for each program a suite starts, to a directory of the suite's
-own: its home (`Verify.Harness.homeVariables`), its runtime and tmux directories
-(`Verify.Harness.processSettings`, `Verify.Harness.Env.fallbackEnv`,
-`Verify.Harness.Env.sourceEnv`) and its state directory (`Verify.Harness.Env.procEnv`). -/
-def settings : List String := ["HOME", "XDG_RUNTIME_DIR", "TMUX_TMPDIR", "LINGER_DIR"]
-
-/-- Whether an environment, its entries each ended by a NUL, as `/proc/<pid>/environ` holds them,
-sets one of `settings` to one of `dirs` or a path below it (`below`). -/
-def setsIn (dirs : List String) (entries : ByteArray) : Bool :=
-  (entries.toList.splitOn 0).any fun entry =>
-    match (String.fromUTF8? (ByteArray.mk entry.toArray)).map (·.splitOn "=") with
-    | some (key :: value) => settings.contains key && dirs.any (below · ("=".intercalate value))
-    | _ => false
 
 /-- The processes a suite whose directories are `dirs` started and left running, but this one,
 each its pid and command line, from one `ps` read. Where the host tells a process's environment
@@ -148,11 +133,26 @@ def startedIn (dirs : List String) : IO (List (Nat × String)) := do
       found := (pid, line.trimAscii.toString) :: found
   return found.reverse
 
+/-- Whether the process `pid` is one that `startedIn` tells a suite whose directories are `dirs`
+started, asked of it alone: where `/proc` tells its environment, whether that sets one of the
+settings there (`Verify.Harness.ownIn`); elsewhere, whether `init` took it over and its words name
+one of them (`names`). The judgement of the pin through which `endStarted` signals it. -/
+def startedAs (dirs : List String) (pid : UInt32) : IO Bool := do
+  if ← Os.Shell.procfs then
+    return ← ownIn dirs pid
+  let out ← IO.Process.output { cmd := "ps", args := #["-o", "ppid=,args=", "-p", toString pid] }
+  let line := out.stdout.trimAscii.toString
+  let words := (line.split Char.isWhitespace).toStringList.filter (· != "")
+  return out.exitCode == 0 && words.head? == some "1" && dirs.any (names · line "")
+
 /-- End each process a suite whose directories are `dirs` started and left running (`startedIn`),
-with SIGKILL, again under the hang guard (`Verify.Harness.hangMs`) until none is left: what a suite
-a signal ended left that its own cleanup would have ended, as a daemon held in the open of a FIFO a
-check made, which nothing opens once the check is gone, a helper that feeds one, or a command that
-waits for a daemon, so that no process the suite started outlives it. -/
+with SIGKILL through a pin (`Os.Shell.pin`) judged as `startedIn` judged it (`startedAs`), again
+under the hang guard (`Verify.Harness.hangMs`) until none is left: what a suite a signal ended left
+that its own cleanup would have ended, as a daemon held in the open of a FIFO a check made, which
+nothing opens once the check is gone, a helper that feeds one, or a command that waits for a
+daemon, so that no process the suite started outlives it. A process that ended, whose pid another
+process may then hold, is signalled no more: where the host has pidfds the pin was opened before
+the judgement, and elsewhere the judgement is made again just before kill(2). -/
 def endStarted (dirs : List String) : IO Unit := do
   if dirs.isEmpty then
     return
@@ -161,7 +161,9 @@ def endStarted (dirs : List String) : IO Unit := do
         let left ← startedIn dirs
         for (pid, _) in left do
           try
-            Os.Shell.kill pid.toUInt32 Os.Shell.sigkill
+            discard <|
+                Os.Shell.withPin pid.toUInt32 (startedAs dirs pid.toUInt32) fun held =>
+                  held.signal Os.Shell.sigkill
           catch _ =>
             pure ()
         return left.isEmpty

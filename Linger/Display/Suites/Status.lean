@@ -468,17 +468,22 @@ def checkDeclared (e : Env) : IO Unit := do
   let during ← sampleStatus e "decl" 6000
   -- a listing taken while the daemon is stopped comes back without its answer, honestly unknown,
   -- and a reading takes listings until one has it, once the daemon goes on
-  let daemon ← e.daemonPid "decl"
+  let daemon ← e.daemon "decl"
   let mut held := (0, none)
-  if let some pid := daemon then
-    signalByName pid "STOP"
+  if let some pinned := daemon then
     try
-      if ← await "the daemon of decl to stop" (stopped pid) then
-        let reading ←
-          e.reading "decl" #["ls", "--porcelain", "--", "decl"] (onLate := signalByName pid "CONT")
-        held := (reading.unanswered, ← reading.field "decl" "progress")
+      if ← pinned.signal Os.Shell.sigstop then
+        if ← await "the daemon of decl to stop" (stopped pinned.pid) then
+          let reading ←
+            e.reading "decl" #["ls", "--porcelain", "--", "decl"] (onLate :=
+                discard <| pinned.signal Os.Shell.sigcont)
+          held := (reading.unanswered, ← reading.field "decl" "progress")
     finally
-      signalByName pid "CONT"
+      try
+        discard <| pinned.signal Os.Shell.sigcont
+      catch _ =>
+        pure ()
+      pinned.close
   IO.FS.writeFile read ""
   expect (busy && progress == some "indeterminate" && during.all (·.state == .working))
       s!"a program that declared itself busy reads working while it holds: {progress} \
@@ -648,7 +653,7 @@ def checkLate (e : Env) : IO Unit := do
   -- samples finds it new
   let published ← summaryBecomes e (one ++ "\n")
   let shown := String.ofList [Linger.Display.Status.mark .asked, ' ', icon .idle]
-  let daemon ← e.daemonPid "late-b"
+  let daemon ← e.daemon "late-b"
   let attached ← e.spawn #["attach", "late-d"] 80 24
   let chooser ←
     e.spawnEnv #[s!"XDG_CONFIG_HOME={e.dir}/config", "NO_COLOR=1"] #["attach", "--read-only"] 100 24
@@ -675,10 +680,14 @@ def checkLate (e : Env) : IO Unit := do
     let mut again := false
     let mut rung := false
     let mut resumed := false
-    if let some pid := daemon then
-      signalByName pid "STOP"
+    if let some pinned := daemon then
+      let sent ← pinned.signal Os.Shell.sigstop
       try
-        let halted ← await "late-b's daemon to stop" (stopped pid)
+        let halted ←
+          if sent then
+            await "late-b's daemon to stop" (stopped pinned.pid)
+          else
+            pure false
         -- its end record no longer says what its daemon saw, so each sample from now on asks the
         -- daemon, which does not answer, rather than read the record
         IO.FS.writeFile s!"{e.dir}/late-b.end" "unreadable"
@@ -692,8 +701,11 @@ def checkLate (e : Env) : IO Unit := do
         -- a sample that began once late-b's daemon had stopped
         rung ← bell "late-e"
       finally
-        signalByName pid "CONT"
-      resumed ← await "late-b's daemon to run again" (return !(← stopped pid))
+        try
+          discard <| pinned.signal Os.Shell.sigcont
+        catch _ =>
+          pure ()
+      resumed ← await "late-b's daemon to run again" (return !(← stopped pinned.pid))
       let captioned ← caption "late-mark-3"
       let recaptioned ← caption "late-mark-4"
       again := captioned && recaptioned && first (← painted.get)
@@ -717,6 +729,8 @@ def checkLate (e : Env) : IO Unit := do
           answer, and tells it no second time once its daemon answers again: {summaries}, \
           {occurrences osc9 bytes} notifications"
   finally
+    if let some pinned := daemon then
+      pinned.close
     try
       chooser.type "\x1b"
     catch _ =>
@@ -736,11 +750,11 @@ def checkLateSummary (e : Env) : IO Unit := do
     let rang ← printed e name "sum-2"
     let one := Linger.Display.Status.summary [.asked] ++ "\n"
     let published ← summaryBecomes e one
-    let some daemon ← e.daemonPid name | expect false s!"no daemon answered for {name}"
-    let held ←
-      whileStopped daemon stopMs do
+    let stoppedRun ←
+      e.whileDaemonStopped name stopMs do
           IO.FS.writeFile s!"{e.dir}/{name}.end" "unreadable"
           e.cli #["ls", "--summary"]
+    let some held := stoppedRun | expect false s!"no daemon answered for {name}"
     let (code, text, _) := held.result
     expect
         (rang && published && held.taken && held.released && held.outlasted && code == 0 &&

@@ -433,6 +433,88 @@ def testSignalSession : IO Unit := do
     kill leader 9
     discard <| reap leader
 
+/-- How the child `pid` ended, once `reapNohang` reaps it or the hang guard passes. -/
+def ending (pid : UInt32) : IO Reaped := do
+  let deadline := (← monotonicMs) + hangMs
+  let mut got ← reapNohang pid
+  while got == .running && (← monotonicMs) < deadline do
+    IO.sleep 20
+    got ← reapNohang pid
+  return got
+
+/-- Whether the child `pid` is still running once `ms` have passed, or ended before. -/
+def runsFor (pid : UInt32) (ms : Nat) : IO Bool := do
+  let deadline := (← monotonicMs) + ms
+  while (← monotonicMs) < deadline do
+    if (← peekNohang pid) != .running then
+      return false
+    IO.sleep 20
+  return (← peekNohang pid) == .running
+
+/-- `signalChild` signals this process's own child until it is reaped, and no process that is not
+its child: the job of a shell this process started, its grandchild, gets no signal, so the shell
+still waits for it a second later; the shell takes the signal; and once the shell is reaped its pid
+gets none. -/
+def testSignalChild : IO Unit := do
+  let (leader, master) ← spawnPty 80 24 "" "sh" #["-c", "sleep 60 & echo job=$!; wait"]
+  try
+    let job ← readJob master
+    let refused ←
+      match job with
+      | some pid =>
+        do
+          pure (!(← signalChild pid 9) && (← runsFor leader 1000))
+      | none =>
+        pure false
+    let sent ← signalChild leader 9
+    -- the job, whose session the unreaped leader keeps, ends with it
+    discard <| signalSession leader 9
+    let ended ← ending leader
+    let after ← signalChild leader 0
+    check "signalChild signals this process's own child until it is reaped, and no other process"
+        (job.isSome && refused && sent && ended == .signaled 9 && !after)
+  finally
+    Os.Shell.close master
+    -- only while the leader is not reaped is its session's id its own
+    if (← peekNohang leader) != .unreapable then
+      discard <| signalSession leader 9
+      discard <| signalChild leader 9
+      discard <| ending leader
+
+/-- A pin (`pin`) signals the process its judgement accepted until that process is reaped, and
+never after, and gives none for a process its judgement refuses or one reaped while it was judged,
+as one whose pid another process takes then would be. -/
+def testPin : IO Unit := do
+  let (pid, master) ← spawnPty 80 24 "" "sleep" #["60"]
+  let (other, otherMaster) ← spawnPty 80 24 "" "sleep" #["60"]
+  try
+    let refused := (← pin pid (pure false)).isNone
+    let vanished ←
+      pin other do
+          discard <| signalChild other 9
+          return (← ending other) == .signaled 9
+    let ours : IO Bool := do
+      return (← peekNohang pid) != .unreapable
+    let (sent, ended, after, gone) ←
+      match ← pin pid ours with
+      | some held =>
+        try
+          let sent ← held.signal 9
+          let ended ← ending pid
+          pure (sent, ended, ← held.signal 0, !(← held.alive))
+        finally
+          held.close
+      | none =>
+        pure (false, Reaped.running, true, false)
+    check "a pin signals the process its judgement accepted until it is reaped, and none it refuses"
+        (refused && vanished.isNone && sent && ended == .signaled 9 && !after && gone)
+  finally
+    Os.Shell.close master
+    Os.Shell.close otherMaster
+    for child in [pid, other] do
+      discard <| signalChild child 9
+      discard <| ending child
+
 /-- What `/bin/stty -g` prints of the terminal on this process's standard input, through Lean's
 spawn rather than the code under test: `""` when it fails. -/
 def sttySettings : IO String := do
@@ -1874,6 +1956,8 @@ def allChecks : IO UInt32 := do
   testReapEnding
   testPeekKeepsChild
   testSignalSession
+  testSignalChild
+  testPin
   testZeroLengthRead
   testSpawnFailures
   testTalk

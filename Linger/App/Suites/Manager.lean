@@ -578,8 +578,23 @@ private def Session.result (s : Session) : IO (Option Nat) := do
   let _ ← s.client.reap
   return (← readText (s.fixture.root / "result")).toNat?
 
-/-- End the command a check left running, as a failed check may: Ctrl-C, then SIGTERM, each given
-a second before the next, since the check has failed already, and no wait of a check. -/
+/-- Send `sig` to the process `pid` a file of the fixture `f` names, through a pin
+(`Os.Shell.withPin`) judged one of the fixture's own (`ownIn`), whose environment sets its home,
+the fixture's root, as each process the probe starts has it: a process that ended, whose pid
+another process may hold by then, is signalled no more. -/
+private def Fixture.signal (f : Fixture) (pid : Nat) (sig : UInt32) : IO Unit := do
+  if 0 < pid && pid ≤ 0x7FFFFFFF then
+    try
+      discard <|
+          withPin (UInt32.ofNat pid) (ownIn [f.root.toString] (UInt32.ofNat pid)) (·.signal sig)
+    catch _ =>
+      pure ()
+
+/-- End the command a check left running, as a failed check may: Ctrl-C, then, once the probe has
+not reported the manager's end within the hang guard, SIGTERM through a pin (`Fixture.signal`). The
+probe reaps the manager before it writes `result` and then says `MANAGER-EXIT:`, so the wait reads
+the terminal until it says so, and a manager that takes longer than a second to end, as a slow
+picker under load does, ends as Ctrl-C ends it, not by the SIGTERM. -/
 private def Session.retire (s : Session) : IO Unit := do
   IO.FS.writeFile (s.fixture.root / "release-all-listings") ""
   let exited := fun (tail : ByteArray) => hasText tail "MANAGER-EXIT:"
@@ -588,26 +603,17 @@ private def Session.retire (s : Session) : IO Unit := do
       s.text "\x03"
     catch _ =>
       pure ()
-    let _ ← s.client.readUntil s.output exited 0 1000
+    let _ ← s.client.readUntil s.output exited 0 hangMs
     unless ← (s.fixture.root / "result").pathExists do
-      let pid ← numberFile (s.fixture.root / "manager-pid")
-      if pid > 0 then
-        try
-          kill (UInt32.ofNat pid) 15
-        catch _ =>
-          pure ()
-      let _ ← s.client.readUntil s.output exited 0 1000
+      s.fixture.signal (← numberFile (s.fixture.root / "manager-pid")) 15
+      let _ ← s.client.readUntil s.output exited 0 hangMs
   IO.FS.writeBinFile (s.fixture.root / "terminal.bin") (← s.output.get)
   s.client.bye (sendDetach := false)
   for record in lines (← readText (s.fixture.root / "list-starts")) do
     if let [_, pid, _] := record.splitOn "\t" then
       if let some pid := pid.toNat? then
         if pid > 0 && !(← (s.fixture.root / s!"list-ended-{pid}").pathExists) then
-          try
-            if ← alive (UInt32.ofNat pid) then
-              kill (UInt32.ofNat pid) 9
-          catch _ =>
-            pure ()
+          s.fixture.signal pid 9
 
 /-- Wait, under the hang guard, until session `name` in `owned` reports `count` attached
 clients. -/

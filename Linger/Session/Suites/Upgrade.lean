@@ -330,8 +330,9 @@ def stoppedHandover (e : Env) : IO Unit := do
     let older := s!"{e.dir}/linger-older"
     let stamped ← copyAsBuild e.bin older 0
     let started ← runAs e older #["start", name, "/bin/cat"]
-    let some pid ← e.daemonPid name | expect false s!"no daemon answered for {name}"
-    let held ← whileStopped pid stopMs (e.cli #["send", name, "carried\n"])
+    let some held ←
+      e.whileDaemonStopped name stopMs
+          (e.cli #["send", name, "carried\n"]) | expect false s!"no daemon answered for {name}"
     let (rc, _, err) := held.result
     let built := toString Linger.Session.Build.number
     let handed ←

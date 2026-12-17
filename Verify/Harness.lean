@@ -267,13 +267,47 @@ def awaitProcess {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg) (
     hung what ms
   return code
 
-/-- Send a signal by NAME. The numbers for SIGSTOP and SIGCONT differ between Linux and macOS (19
-and 18 on Linux; 17 and 19 on macOS, where 18 is SIGTSTP), so they never enter Lean, as AGENTS.md
-keeps numeric errno values out of it: `kill -s` through `/bin/sh`, since on a minimal system
-`kill` is only a shell builtin. -/
-def signalByName (pid : UInt32) (sig : String) : IO Unit := do
-  let _ ← IO.Process.output { cmd := "/bin/sh", args := #["-c", s!"kill -s {sig} {pid}"] }
-  pure ()
+/-- Whether `path` is the directory `dir` or a path below it. -/
+def below (dir path : String) : Bool := path == dir || path.startsWith (dir ++ "/")
+
+/-- The variables the harness sets, for each program a suite starts, to a directory of the suite's
+own: its home (`homeVariables`), its runtime and tmux directories (`processSettings`,
+`Env.fallbackEnv`, `Env.sourceEnv`) and its state directory (`Env.procEnv`). -/
+def settings : List String := ["HOME", "XDG_RUNTIME_DIR", "TMUX_TMPDIR", "LINGER_DIR"]
+
+/-- Whether an environment, its entries each ended by a NUL, as `/proc/<pid>/environ` holds them,
+sets one of `settings` to one of `dirs` or a path below it (`below`). -/
+def setsIn (dirs : List String) (entries : ByteArray) : Bool :=
+  (entries.toList.splitOn 0).any fun entry =>
+    match (String.fromUTF8? (ByteArray.mk entry.toArray)).map (·.splitOn "=") with
+    | some (key :: value) => settings.contains key && dirs.any (below · ("=".intercalate value))
+    | _ => false
+
+/-- The environment of the process `pid`, its entries each ended by a NUL: `/proc/<pid>/environ`
+where the host tells it there, as Linux does, and elsewhere, as on macOS, the words `ps -E` prints
+after its command, of which a value with a blank in it makes two, as none of a suite's directories
+has. Empty where neither tells it, as of another user's process or one that has ended. -/
+def environOf (pid : UInt32) : IO ByteArray := do
+  try
+    if ← procfs then
+      return ← IO.FS.readBinFile s!"/proc/{pid}/environ"
+    let out ←
+      IO.Process.output
+          { cmd := "ps", args := #["-E", "-ww", "-o", "command=", "-p", toString pid] }
+    if out.exitCode != 0 then
+      return .empty
+    let words := (out.stdout.split Char.isWhitespace).toStringList.filter (· != "")
+    return (String.join (words.map (· ++ "\x00"))).toUTF8
+  catch _ =>
+    return .empty
+
+/-- Whether the process `pid` is one a suite whose directories are `dirs` started: whether its
+environment (`environOf`) sets one of `settings` to one of them or a path below one (`setsIn`), as
+the harness gives every program a suite starts (`onAllowlist`, `Env.procEnv`, `Env.homeEnv`). A
+person's own process sets none of them so, whatever its command line or directory names. The
+judgement of a pin a check signals a process it did not start through (`Os.Shell.pin`). -/
+def ownIn (dirs : List String) (pid : UInt32) : IO Bool := do
+  return setsIn dirs (← environOf pid)
 
 /-- Whether the process `pid` is stopped, as `ps` reports it on Linux and macOS alike: its state
 begins with `T`. -/
@@ -325,16 +359,19 @@ def whileHeld {α : Type} (hold release : IO Bool) (ms : Nat) (action : IO α) :
       released.set (← release)
   return { result := ← IO.ofExcept (← IO.wait task), taken, outlasted, released := ← released.get }
 
-/-- `whileHeld` with the process `pid` stopped: SIGSTOP, held once `ps` reports it stopped, and
-SIGCONT, let go once `ps` reports it running again, each sent by name (`signalByName`). -/
-def whileStopped {α : Type} (pid : UInt32) (ms : Nat) (action : IO α) : IO (Hold α) :=
+/-- `whileHeld` with the pinned process `held` stopped: SIGSTOP, held once `ps` reports it stopped,
+and SIGCONT, let go once `ps` reports it running again, each sent through the pin
+(`Os.Shell.Pin.signal`) by its number on this platform (`sigstop`, `sigcont`). A pin that no longer
+reaches its process throws at the stop. -/
+def whileStopped {α : Type} (held : Pin) (ms : Nat) (action : IO α) : IO (Hold α) :=
   whileHeld
     (do
-      signalByName pid "STOP"
-      await s!"process {pid} to stop" (stopped pid))
+      unless ← held.signal sigstop do
+        throw (IO.userError s!"process {held.pid} had ended before it could be stopped")
+      await s!"process {held.pid} to stop" (stopped held.pid))
     (do
-      signalByName pid "CONT"
-      await s!"process {pid} to run again" (return !(← stopped pid)))
+      discard <| held.signal sigcont
+      await s!"process {held.pid} to run again" (return !(← stopped held.pid)))
     ms action
 
 /-- A hold, for `whileHeld`, of both locks of the session with ID `id` in the state directory
@@ -1359,19 +1396,62 @@ def Env.state (e : Env) (name : String) : IO Linger.Display.Status.State := do
 def Env.attention (e : Env) (name : String) : IO Linger.Display.Status.Attention := do
   return (← e.status name).attention
 
-/-- The pid of the daemon behind `name`. `linger ls` is answered over
-`<LINGER_DIR>/<name>.sock`, so the reply comes from this directory's daemon. Its `pid` is
-the shell's and the daemon is the shell's parent, read with `ps -o ppid=` (the same on
-Linux and macOS). `getcwdOf` cannot identify it: `spawnDetached` does not chdir. -/
-def Env.daemonPid (e : Env) (name : String) : IO (Option UInt32) := do
-  match (← e.info name "pid").bind (·.toNat?) with
-  | none =>
+/-- Whether the process `pid` is one of this suite's own (`ownIn`): whether its environment sets
+the suite's state directory or its home, or a path below one, as each daemon and each program the
+suite's checks start does. -/
+def Env.owns (e : Env) (pid : UInt32) : IO Bool := ownIn [e.dir, e.home] pid
+
+/-- The daemon behind `name`, pinned (`Os.Shell.pin`) once judged one of this suite's own
+(`Env.owns`), which the caller closes. `linger ls` is answered over `<LINGER_DIR>/<name>.sock`, so
+the reply comes from this directory's daemon. Its `pid` is the program's, and the daemon is the
+program's parent, read with `ps -o ppid=` (the same on Linux and macOS) while the program is pinned
+and owned, and taken only once the pin still reaches it, so that the parent read is that program's,
+whose id no other process holds until it is reaped. `none` when no daemon answers, or when the
+program or its parent is not the suite's own. `getcwdOf` cannot identify it: `spawnDetached` does
+not chdir. -/
+def Env.daemon (e : Env) (name : String) : IO (Option Pin) := do
+  let some program := (← e.info name "pid").bind (·.toNat?) | return none
+  if program == 0 || program > 0x7FFFFFFF then
     return none
-  | some child =>
-    let out ← IO.Process.output { cmd := "ps", args := #["-o", "ppid=", "-p", toString child] }
-    if out.exitCode != 0 then
+  let some held ← pin program.toUInt32 (e.owns program.toUInt32) | return none
+  try
+    let out ← IO.Process.output { cmd := "ps", args := #["-o", "ppid=", "-p", toString program] }
+    let some parent := out.stdout.trimAscii.toString.toNat? | return none
+    unless out.exitCode == 0 && 1 < parent && parent ≤ 0x7FFFFFFF && (← held.alive) do
       return none
-    return (out.stdout.trimAscii.toString.toNat?).map UInt32.ofNat
+    pin parent.toUInt32 (e.owns parent.toUInt32)
+  finally
+    held.close
+
+/-- The pid of the daemon behind `name`, judged one of this suite's own while pinned
+(`Env.daemon`): for a check that compares it, as an upgrade keeps it, or names it. A check that
+signals the daemon or reads what the system tells of it does so through the pin. -/
+def Env.daemonPid (e : Env) (name : String) : IO (Option UInt32) := do
+  let some held ← e.daemon name | return none
+  held.close
+  return some held.pid
+
+/-- What `/proc/<pid>/<file>` holds of the daemon behind `name`, read while it is pinned
+(`Env.daemon`) and kept only once the pin still reaches it, so that it is that daemon's. -/
+def Env.daemonRecord (e : Env) (name file : String) : IO String := do
+  let some held ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+  try
+    let record ← IO.FS.readFile s!"/proc/{held.pid}/{file}"
+    unless ← held.alive do
+      throw (IO.userError s!"the daemon of '{name}' ended while its {file} was read")
+    return record
+  finally
+    held.close
+
+/-- `whileStopped` with the daemon behind `name` pinned (`Env.daemon`), the pin closed after: `none`
+when no daemon of the suite's own answers. -/
+def Env.whileDaemonStopped {α : Type} (e : Env) (name : String) (ms : Nat) (action : IO α) :
+    IO (Option (Hold α)) := do
+  let some held ← e.daemon name | return none
+  try
+    return some (← whileStopped held ms action)
+  finally
+    held.close
 
 /-- The peak resident set of the daemon behind `name`, in KiB: `VmHWM` from `/proc`.
 `none` on a platform without `/proc`; where it exists, a daemon or field that cannot
@@ -1379,8 +1459,7 @@ be read is an error rather than an unmeasured pass. -/
 def Env.daemonPeakKb (e : Env) (name : String) : IO (Option Nat) := do
   unless ← System.FilePath.pathExists "/proc/self/status" do
     return none
-  let some pid ← e.daemonPid name | throw (IO.userError s!"no daemon answered for '{name}'")
-  let status ← IO.FS.readFile s!"/proc/{pid}/status"
+  let status ← e.daemonRecord name "status"
   let peak :=
     (lines status).findSome? fun line =>
       (line.dropPrefix? "VmHWM:").bind fun rest =>
@@ -1390,7 +1469,7 @@ def Env.daemonPeakKb (e : Env) (name : String) : IO (Option Nat) := do
   | some kb =>
     return some kb
   | none =>
-    throw (IO.userError s!"no VmHWM line for daemon {pid}")
+    throw (IO.userError s!"no VmHWM line for the daemon of '{name}'")
 
 /-- The daemon behind `name`'s write(2) calls so far: `syscw` from `/proc/<pid>/io`.
 `none` where `/proc/self/io` is absent, as without `/proc` or without per-task I/O
@@ -1398,15 +1477,14 @@ accounting; where it exists, an unreadable record is an error. -/
 def Env.daemonWrites (e : Env) (name : String) : IO (Option Nat) := do
   unless ← System.FilePath.pathExists "/proc/self/io" do
     return none
-  let some pid ← e.daemonPid name | throw (IO.userError s!"no daemon answered for '{name}'")
-  let io ← IO.FS.readFile s!"/proc/{pid}/io"
+  let io ← e.daemonRecord name "io"
   match
     (lines io).findSome? fun line =>
       (line.dropPrefix? "syscw:").bind (·.toString.trimAscii.toString.toNat?) with
   | some n =>
     return some n
   | none =>
-    throw (IO.userError s!"no syscw line for daemon {pid}")
+    throw (IO.userError s!"no syscw line for the daemon of '{name}'")
 
 /-- What process `pid` and the children it has reaped have used, from one read of
 `/proc/<pid>/stat`: its CPU milliseconds and theirs, in USER_HZ ticks of 10 ms, and their minor
@@ -1425,21 +1503,20 @@ def processUsage (pid : UInt32) : IO (Option (Nat × Nat × Nat)) := do
   | _, _ =>
     throw (IO.userError s!"unreadable /proc/{pid}/stat")
 
-/-- SIGKILL the daemon behind `name`, leaving its socket as a real crash does.
-`true` iff a daemon was found, was alive first, and is gone after. The listing
-path—not the test harness—must classify and safely clean the stale socket. -/
+/-- SIGKILL the daemon behind `name` through its pin (`Env.daemon`), leaving its socket as a real
+crash does. `true` iff a daemon was found, pinned as the suite's own, signalled, and is gone after.
+The listing path—not the test harness—must classify and safely clean the stale socket. -/
 def Env.crashDaemon (e : Env) (name : String) : IO Bool := do
-  match ← e.daemonPid name with
-  | none =>
-    return false
-  | some dpid =>
-    if !(← alive dpid) then
+  let some held ← e.daemon name | return false
+  try
+    -- SIGKILL: no cleanup, no checkpoint drop — a crash, not an exit
+    unless ← held.signal sigkill do
       return false
-    kill dpid 9 -- SIGKILL: no cleanup, no checkpoint drop — a crash, not an exit
-    -- the daemon is the job of a shell that has ended (init's child, not ours), so a SIGKILLed
-    -- one is reaped by init and `kill(pid, 0)` genuinely goes ESRCH — no zombie to make
-    -- `alive` lie the way it would for one of our own unreaped children
-    await s!"the daemon of '{name}', killed, to be gone" (return !(← alive dpid))
+    -- the daemon is the job of a shell that has ended (init's child, not ours), so init reaps a
+    -- SIGKILLed one, which the pin then no longer reaches
+    await s!"the daemon of '{name}', killed, to be gone" (return !(← held.alive))
+  finally
+    held.close
 
 /-- Kill every session named here, ignoring "no such session": each after `--`, which ends the
 options, so that a name that starts with `-` is a name. -/
