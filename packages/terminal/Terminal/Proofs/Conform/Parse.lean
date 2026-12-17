@@ -107,6 +107,61 @@ theorem csi_priv_feed {v : Vt} (n : Nat) (final : UInt8) (hn : n ≤ 65535) (h1 
       (s := ({ priv := 0x3F } : CsiState)) rfl hu rfl rfl (by simp)]
   refine ⟨_, _, rfl, rfl, by simp [show min n 65535 = n from by omega], rfl⟩
 
+/-- A private CSI with parameters, from a quiet ground state, is one dispatch of them. -/
+theorem csi_priv_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hne : codes ≠ [])
+    (hcap : codes.length ≤ 16) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ final)
+    (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    ∃ (t : CsiState) (p : PState),
+      t.priv = 0x3F ∧
+        t.ignore = false ∧
+        t.params.toList = codes.map (fun n => (n, false)) ∧
+        v.feed ([0x1B, 0x5B, 0x3F] ++ Ref.params codes ++ [final]) =
+          { Vt.csiDispatch { v with pstate := p } t final with
+            pstate := .ground, last := none } := by
+  rw [params_eq_joinSemi, List.append_assoc, feed_append, csi_priv_open_eq hg hu, feed_append]
+  obtain ⟨s1, hframe⟩ :=
+    csi_param_run_frame (joinSemi codes) (v :=
+      { v with pstate := .csi ({ priv := 0x3F } : CsiState) }) rfl hu (paramBytes_joinSemi codes)
+  obtain ⟨s', hs', hhave, hsub, hpriv, hinter, hign, hsize, hpush⟩ :=
+    csi_joinSemi_feed codes (v := { v with pstate := .csi ({ priv := 0x3F } : CsiState) }) rfl rfl
+      rfl rfl hne (by simpa using hcap)
+  have hid : s1 = s' := by
+    rw [hframe] at hs'
+    exact PState.csi.inj hs'
+  rw [hid] at hframe
+  rw [hframe, show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl]
+  rw [csi_final_step_eq (v := { v with pstate := .csi s' }) (s := s') final rfl hu
+      (by simpa using hinter) h1 h2]
+  unfold Vt.csiFinish
+  dsimp only
+  rw [ite_eq_left hhave,
+    ite_eq_right
+      (by
+        simp; omega)]
+  refine ⟨_, _, by simpa using hpriv, by simpa using hign, ?_, rfl⟩
+  rw [hpush]
+  simp only [List.nil_append]
+  exact
+    List.map_congr_left
+      (fun n hn => by
+        rw [show min n 65535 = n from by
+            have := hle n hn; omega])
+
+/-- A private CSI with no parameter, from a quiet ground state, dispatches the marker alone. -/
+theorem csi_priv_bare_feed {v : Vt} (final : UInt8) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
+    (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    v.feed ([0x1B, 0x5B, 0x3F] ++ Ref.params [] ++ [final]) =
+      {
+        Vt.csiDispatch { v with pstate := .csi ({ priv := 0x3F } : CsiState) }
+          ({ priv := 0x3F } : CsiState) final with
+        pstate := .ground, last := none } := by
+  rw [show [0x1B, 0x5B, 0x3F] ++ Ref.params [] ++ [final] = [0x1B, 0x5B, 0x3F] ++ [final] from rfl,
+    feed_append, csi_priv_open_eq hg hu,
+    show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl,
+    csi_final_step_eq (v := { v with pstate := .csi ({ priv := 0x3F } : CsiState) }) (s :=
+      ({ priv := 0x3F } : CsiState)) final rfl hu rfl h1 h2]
+  rfl
+
 /-- An ESC sequence with a final byte, from a quiet ground state, is one `stepEsc`, settled:
 REP's character is cleared when the sequence ends there. -/
 theorem esc_feed {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hu : v.u8need = 0) :

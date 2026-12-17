@@ -385,7 +385,8 @@ above: every door establishes the invariants and every transformer preserves the
 is what breaks the claim — and only a reader can see that, which is why the list is here
 and not in a `Prop`.
 
-**What the door establishes.** `Vt.decodedOk` decides `Good`'s content and
+**What the door establishes.** `Vt.decodedOk` decides `Good`'s content but REP's character,
+which the door keeps only when REP may repeat it (`Vt.repeatable`), and
 `Vt.decodedRenderable` decides `Renderable`'s two clauses plus the ruler's length, so a
 decoded checkpoint is `Good`, `Renderable` and `TabsOk` — `Linger/Session/Proofs/Resume.lean`'s
 `resume_grid`/`resume_sb`/`resume_tabs` are reachable from an arbitrary byte string
@@ -428,6 +429,7 @@ structure VtRec where
   private u8acc : Nat := 0 -- accumulated codepoint bits
   private bell : Bool := false -- sticky until the runtime clears it (activity signal)
   private last : Option Char := none -- the character REP repeats, xterm's lastchar
+  private slots : Slots := {} -- what XTSAVE saved of the modes, for XTRESTORE
 
 /-- The emulator state, as the headline theorems name it: a definition, because `Challenge.lean`
 declares the type as a hole the program fills, over the sealed record `VtRec`. -/
@@ -489,6 +491,9 @@ def Vt.atBoundary (v : Vt) : Bool := v.pstate == .ground && v.u8need == 0
 
 /-- The terminal modes in effect. -/
 def Vt.getModes (v : Vt) : Modes := v.modes
+
+/-- What XTSAVE (`CSI ? Pm s`) saved of the modes, which XTRESTORE (`CSI ? Pm r`) restores. -/
+def Vt.getSlots (v : Vt) : Slots := v.slots
 
 /-- The pen new text is drawn with. -/
 def Vt.getPen (v : Vt) : Pen := v.pen
@@ -654,6 +659,13 @@ private def Vt.decodedRenderable (cols rows : Nat) (grid : Array Row) (tabs : Ar
     | none => true
     | some (g, _) => Vt.decodedGridOk cols rows g)
 
+/-- A character REP may repeat: a printable one (`Render.Printable`) that takes a cell in either
+character set, as `Vt.print` draws it. `print` keeps only such a character for REP, and the door
+keeps a restored one only when it is one (`Vt.ofDecoded`), so that what an emulator with other
+widths wrote, or a damaged record, loads with none, as a fresh terminal holds. -/
+def Vt.repeatable (c : Char) : Bool :=
+  decide (Render.Printable c) && charWidth c != 0 && charWidth (Ref.decGraphic c) != 0
+
 /-- A cell as this emulator holds one: a base that is not printable (`Render.Printable`), or whose
 width is not the table's, a blank of its pen, and of its marks the printable ones of no width. A
 shadow, of width 0, keeps its base, which `Row.mend` then settles. -/
@@ -673,10 +685,13 @@ def Vt.fit (v : Vt) : Vt :=
     grid := v.grid.map Row.fit, altGrid := v.altGrid.map fun p => (p.1.map Row.fit, p.2) }
 
 /-- The decoder's door itself: the grids fitted (`Vt.fit`), then `Good`'s decidable content **and**
-`Renderable`'s, then the record. Three of `Good`'s clauses need no check because this constructor
-*fixes* the fields they are about — `pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0`
-forces `u8Le`. Parser state is deliberately not persisted (`Checkpoint.wVt`), so there is
-nothing on disk to validate.
+`Renderable`'s, then the record, with REP's character kept only when REP may repeat it
+(`Vt.repeatable`), which is `Good`'s one clause the door establishes rather than checks: a record
+that holds another, which only an older width table or a damaged file writes, loads with none, as
+a fresh terminal holds, rather than being refused. Three of `Good`'s clauses need no check
+because this constructor *fixes* the fields they are about — `pstate := .ground` forces
+`csiLe`/`oscLe` and `u8need := 0` forces `u8Le`. Parser state is deliberately not persisted
+(`Checkpoint.wVt`), so there is nothing on disk to validate.
 
 Claimed by `Vt.ofDecoded_good` and `Vt.ofDecoded_renderable`/`Vt.ofDecoded_tabsOk`
 (nothing bad comes out), `Vt.ofDecoded_of_good` (nothing good is rejected) and
@@ -685,7 +700,7 @@ junk records are refused) in `packages/terminal/Terminal/Proofs/Vt/`. -/
 private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) (pen : Pen)
     (modes : Modes) (top bot : Nat) (tabs : Array Bool) (sb : Ring)
     (altGrid : Option (Array Row × Saved)) (saved : Saved) (title : String)
-    (g0Line g1Line shiftOut bell : Bool) (last : Option Char) : Option Vt :=
+    (g0Line g1Line shiftOut bell : Bool) (last : Option Char) (slots : Slots) : Option Vt :=
   let grid := grid.map Row.fit
   let altGrid := altGrid.map fun p => (p.1.map Row.fit, p.2)
   if
@@ -693,14 +708,15 @@ private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) 
         Vt.decodedRenderable cols rows grid tabs altGrid then
     some
       { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
-        g1Line, shiftOut, bell, last, pstate := .ground, u8need := 0, u8acc := 0 }
+        g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, pstate := .ground,
+        u8need := 0, u8acc := 0 }
   else none
 
 /-- `v` is a state the decoder's door admits: `Vt.ofDecoded` of its own record returns it.
 Every state the door returns is one (`Vt.decodable_of_ofDecoded`). -/
 def Vt.Decodable (v : Vt) : Prop :=
   Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid v.saved
-      v.title v.g0Line v.g1Line v.shiftOut v.bell v.last =
+      v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots =
     some v
 
 /-! ## Grid primitives (all total) -/
@@ -955,8 +971,10 @@ private def Vt.printMark (v : Vt) (ch : Char) : Vt :=
 
 /-- Place one printable character at the cursor, handling wrap-pending,
 wide characters, insert mode, and combining marks. A character that takes a cell is then the one
-REP repeats, as it came, before its character set draws it, as xterm keeps it; a mark leaves the
-one before it, and a format character xterm ignores leaves none (`isFormatter`). -/
+REP repeats, as it came, before its character set draws it, as xterm keeps it, when REP may repeat
+it (`Vt.repeatable`), as the door asks of a restored one and as every character that takes a cell
+is (`repeatable_print`); a mark leaves the one before it, and a format character xterm ignores
+leaves none (`isFormatter`). -/
 private def Vt.print (v : Vt) (ch : Char) : Vt :=
   let c := v.printChar ch
   let w := charWidth c
@@ -964,8 +982,9 @@ private def Vt.print (v : Vt) (ch : Char) : Vt :=
     let v := v.printMark c
     if isFormatter c.toNat then { v with last := none } else v
   else
+    let r := printableChar ch
     { ((((v.printWrap).printWideWrap w).printShift w).printPut c w).printAdvance w with
-      last := some (printableChar ch) }
+      last := if Vt.repeatable r then some r else none }
 
 /-! ## Erase / insert / delete -/
 
@@ -1256,28 +1275,83 @@ private def CsiState.arg (s : CsiState) (i default_ : Nat) : Nat :=
   | 0 => default_
   | n => n
 
+/-- The mouse encoding after the mode of encoding `e` is set when `on`, else reset, from `old`:
+`e` when set; none when reset and `e` is the one selected; else `old`, as xterm resets only the
+encoding selected. -/
+private def encodingAfter (e : Encoding) (on : Bool) (old : Encoding) : Encoding :=
+  if on then e else if old = e then .none else old
+
 private def Vt.setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) : Vt :=
   if priv then
     match n with
     | 1 => { v with modes := { v.modes with appCursor := on } }
+    | 5 => { v with modes := { v.modes with reverseVideo := on } }
     | 6 => let v' : Vt := { v with modes := { v.modes with origin := on } }
            v'.moveTo 0 0
     | 7 => { v with modes := { v.modes with wrap := on } }
+    | 9 => { v with modes := { v.modes with mouse := if on then 9 else 0 } }
+    | 12 => { v with modes := { v.modes with cursorBlink := on } }
     | 25 => { v with modes := { v.modes with cursorVisible := on } }
     | 47 => if on then v.enterAlt false else v.leaveAlt false
+    | 66 => { v with modes := { v.modes with appKeypad := on } }
     | 1000 | 1002 | 1003 =>
       { v with modes := { v.modes with mouse := if on then n else 0 } }
-    | 1006 => { v with modes := { v.modes with mouseSgr := on } }
+    | 1001 => if on then v else { v with modes := { v.modes with mouse := 0 } }
     | 1004 => { v with modes := { v.modes with focusEvents := on } }
+    | 1005 =>
+      { v with
+        modes := { v.modes with mouseEncoding := encodingAfter .utf8 on v.modes.mouseEncoding } }
+    | 1006 =>
+      { v with
+        modes := { v.modes with mouseEncoding := encodingAfter .sgr on v.modes.mouseEncoding } }
+    | 1015 =>
+      { v with
+        modes := { v.modes with mouseEncoding := encodingAfter .urxvt on v.modes.mouseEncoding } }
+    | 1016 =>
+      { v with
+        modes := { v.modes with mouseEncoding := encodingAfter .pixels on v.modes.mouseEncoding } }
+    | 1034 => { v with modes := { v.modes with metaBit := on } }
     | 1047 => if on then v.enterAlt false else v.leaveAlt false
     | 1048 => if on then v.saveCursor else v.restoreCursor
     | 1049 => if on then v.enterAlt true else v.leaveAlt true
     | 2004 => { v with modes := { v.modes with bracketedPaste := on } }
+    | 2026 => { v with modes := { v.modes with synchronized := on } }
     | _ => v
   else
     match n with
     | 4 => { v with modes := { v.modes with insert := on } }
     | _ => v
+
+/-- XTSAVE of mode `n`: its slot takes what the modes hold of it (`Vt.Ref.saveSlot`). -/
+private def Vt.saveMode (v : Vt) (n : Nat) : Vt :=
+  { v with slots := Ref.saveSlot v.modes v.slots n }
+
+/-- The mouse protocol a slot restores, `p`, when a program sets it, X10's (9), 1000, 1002 or
+1003, and none for any other, which no sequence sets. -/
+private def protocolOf (p : Nat) : Nat := if p = 9 ∨ p = 1000 ∨ p = 1002 ∨ p = 1003 then p else 0
+
+/-- XTRESTORE of mode `n` (`Stream.restoreSeqs`): the mode set or reset as XTSAVE saved it, the
+keypad's (66) among them, origin mode's homing the cursor as its setting does; the mouse
+protocol X10's mode (9) or 1000 to 1003 saved, when a program sets it, and none otherwise; the
+encoding saved; and nothing for any other mode. -/
+private def Vt.restoreMode (v : Vt) (n : Nat) : Vt :=
+  match n with
+  | 1 => v.setMode true 1 v.slots.appCursor
+  | 5 => v.setMode true 5 v.slots.reverseVideo
+  | 6 => v.setMode true 6 v.slots.origin
+  | 7 => v.setMode true 7 v.slots.wrap
+  | 12 => v.setMode true 12 v.slots.cursorBlink
+  | 25 => v.setMode true 25 v.slots.cursorVisible
+  | 66 => v.setMode true 66 v.slots.appKeypad
+  | 1004 => v.setMode true 1004 v.slots.focusEvents
+  | 1034 => v.setMode true 1034 v.slots.metaBit
+  | 2004 => v.setMode true 2004 v.slots.bracketedPaste
+  | 9 => { v with modes := { v.modes with mouse := protocolOf v.slots.x10 } }
+  | 1000 | 1001 | 1002 | 1003 =>
+    { v with modes := { v.modes with mouse := protocolOf v.slots.mouse } }
+  | 1005 | 1006 | 1015 | 1016 =>
+    { v with modes := { v.modes with mouseEncoding := v.slots.mouseEncoding } }
+  | _ => v
 
 /-- SM/RM apply collected mode numbers in order, retaining each mode's existing
 side effects. Unknown numbers (including omitted zero parameters) are no-ops. -/
@@ -1285,13 +1359,15 @@ private def Vt.setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : B
   ps.foldl (fun w p => w.setMode priv p.1 on) v
 
 /-- Whether the final byte takes the collector's private marker: none, or `?` with DECSET and
-DECRST (`h`, `l`) and with DECSED and DECSEL (`J`, `K`), which erase as ED and EL do, as in xterm,
-since nothing is ever protected. Linger implements no other marked sequence, so one ends with no
-effect: XTSMGRAPHICS (`CSI ? Pi ; Pa ; Pv S`), XTSAVE (`CSI ? Pm s`) and XTRMTITLE (`CSI > Pm T`)
-among them. -/
+DECRST (`h`, `l`), with DECSED and DECSEL (`J`, `K`), which erase as ED and EL do, as in xterm,
+since nothing is ever protected, and with XTRESTORE and XTSAVE (`r`, `s`). Linger implements no
+other marked sequence, so one ends with no effect: XTSMGRAPHICS (`CSI ? Pi ; Pa ; Pv S`) and
+XTRMTITLE (`CSI > Pm T`) among them. -/
 private def CsiState.takes (s : CsiState) (final : UInt8) : Bool :=
   s.priv == 0 ||
-    s.priv == 0x3F && (final == 0x68 || final == 0x6C || final == 0x4A || final == 0x4B)
+    s.priv == 0x3F &&
+      (final == 0x68 || final == 0x6C || final == 0x4A || final == 0x4B || final == 0x72 ||
+        final == 0x73)
 
 private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
   if s.ignore || !s.takes final then v
@@ -1339,16 +1415,20 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     | 0x68 => v.setModes (s.priv == 0x3F) s.params.toList true -- h SM
     | 0x6C => v.setModes (s.priv == 0x3F) s.params.toList false -- l RM
     | 0x6D => v.applySgr s.params.toList -- m SGR
-    | 0x72 => -- r DECSTBM
-      let t := s.arg 0 1 - 1
-      let b := s.arg 1 v.rows - 1
-      if t < b && b < v.rows then
-        Vt.moveTo
-          { v with
-            top := t, bot := b }
-          0 0
-      else v
-    | 0x73 => if s.params.isEmpty then v.saveCursor else v -- s SCOSC, with no parameter
+    | 0x72 => -- r DECSTBM, or with `?` XTRESTORE
+      if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
+      else
+        let t := s.arg 0 1 - 1
+        let b := s.arg 1 v.rows - 1
+        if t < b && b < v.rows then
+          Vt.moveTo
+            { v with
+              top := t, bot := b }
+            0 0
+        else v
+    | 0x73 => -- s SCOSC, with no parameter, or with `?` XTSAVE
+      if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.saveMode p.1) v
+      else if s.params.isEmpty then v.saveCursor else v
     | 0x75 => if s.params.isEmpty then v.restoreCursor else v -- u SCORC, with no parameter
     | _ => v -- DA/DSR/CPR/… : queries we don't act on
 
@@ -1499,9 +1579,10 @@ private def Vt.stepEsc (v : Vt) (b : UInt8) : Vt :=
           tabs := v.tabs.setIfInBounds v.cursor.x true, -- H HTS
           pstate := .ground }
       | 0x4D => { v.reverseIndex with pstate := .ground } -- M RI
-      | 0x63 => -- c RIS: resets the terminal and erases its history, as xterm does; keeps the title
+      | 0x63 => -- c RIS: resets the terminal and erases its history, as xterm does; keeps the
+        -- title and what XTSAVE saved
         { Vt.init v.cols v.rows with
-          title := v.title, bell := v.bell }
+          title := v.title, bell := v.bell, slots := v.slots }
       | 0x6C => -- l HP memory lock: the rows above the cursor leave the region, as in xterm
         { v with
           top := if v.cursor.y < v.bot then v.cursor.y else v.top, pstate := .ground }
@@ -1556,6 +1637,14 @@ private def CsiState.shape (s : CsiState) (final : UInt8) (old : Fin 7) : Fin 7 
     if h : s.first < 7 then ⟨s.first, h⟩ else old
   else old
 
+/-- Whether the cursor blinks after a sequence with an intermediate byte ends with `final`, from
+`old`: DECSCUSR of a shape it sets (`CsiState.shape`) makes it blink for 0 and the odd shapes, as
+xterm does, and steady for the even ones; every other such sequence leaves it. -/
+private def CsiState.blink (s : CsiState) (final : UInt8) (old : Bool) : Bool :=
+  if final == 0x71 && s.inter == 0x20 && s.priv == 0 && !s.ignore && s.first < 7 then
+    s.first == 0 || s.first % 2 == 1
+  else old
+
 /-- The collector after a private marker: the marker when it is the sequence's first byte, else
 one with no effect (`ignore`), as xterm's parser ignores a marker anywhere else. -/
 private def CsiState.mark (s : CsiState) (b : UInt8) : CsiState :=
@@ -1573,8 +1662,8 @@ private def CsiState.late (s : CsiState) : CsiState :=
   if s.inter != 0 then { s with ignore := true } else s
 
 /-- DECSTR, the soft reset (`CSI ! p`), as DEC STD 070 resets the terminal: the cursor shown,
-insert, origin, cursor-key and keypad modes off and the cursor's shape the default, the pen SGR
-0's, the whole screen the region, the saved cursor DEC's home with nothing saved, and the
+insert, origin, cursor-key and keypad modes off and the cursor's shape the default, steady, the
+pen SGR 0's, the whole screen the region, the saved cursor DEC's home with nothing saved, and the
 character sets ASCII, G0 shifted in; autowrap on, as the terminfo entry linger advertises declares
 (`am`) and resets it (`rs2`, DECSTR with no DECAWM); the cursor and the screen as they are. -/
 private def Vt.softReset (v : Vt) : Vt :=
@@ -1582,7 +1671,7 @@ private def Vt.softReset (v : Vt) : Vt :=
     modes :=
       { v.modes with
         cursorVisible := true, insert := false, origin := false, appCursor := false,
-        appKeypad := false, cursorShape := 0, wrap := true },
+        appKeypad := false, cursorShape := 0, cursorBlink := false, wrap := true },
     pen := {}, top := 0, bot := v.rows - 1, saved := {}, g0Line := false, g1Line := false,
     shiftOut := false }
 
@@ -1593,14 +1682,17 @@ private def CsiState.softResets (s : CsiState) (final : UInt8) : Bool :=
 
 /-- A sequence with an intermediate byte ends with `final`, back in ground, its collector closed as
 `csiFinish` closes it (`CsiState.close`), so that one with more than 16 parameters has no effect:
-DECSCUSR sets the cursor's shape (`CsiState.shape`), DECSTR resets the terminal softly
-(`Vt.softReset`), and no other such sequence has an effect. -/
+DECSCUSR sets the cursor's shape and blinking (`CsiState.shape`, `CsiState.blink`), DECSTR resets
+the terminal softly (`Vt.softReset`), and no other such sequence has an effect. -/
 private def Vt.csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
   let s := s.close
   let w : Vt :=
     { v with
       pstate := .ground,
-      modes := { v.modes with cursorShape := s.shape final v.modes.cursorShape } }
+      modes :=
+        { v.modes with
+          cursorShape := s.shape final v.modes.cursorShape,
+          cursorBlink := s.blink final v.modes.cursorBlink } }
   if s.softResets final then w.softReset else w
 
 /-- Inside CSI, reading each byte folded (`fold`): CAN and SUB cancel it, a C1 byte or FF

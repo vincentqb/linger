@@ -19,14 +19,15 @@ import all Terminal.Proofs.Conform.Parse
 
 /-! # What the terminal does with a token the mediator shows as written
 
-From a boundary, a token the model reads (`Stream.Token.reads`) leaves the terminal as the
-sequences it reads as do, each as a program writes it (`reads_feed`), and REP, however it is
+From a boundary, a token the model reads (`Stream.Token.reads`) leaves the terminal as the sequences
+it reads as do, each as a program writes it (`reads_feed`, which `Hidden` closes, since DECSCUSR's
+case needs what it proves of a control sequence with an intermediate byte), and REP, however it is
 written, as the model's REP of its count does (`repeats_feed`). Most tokens are the bytes of what
 they read as. The rest differ only in what a dispatch of the terminal does not tell apart: an
-operation leaves what it leaves whatever parser state it runs in (`Parsed`), so NEL reads as CR
-then LF, a control sequence as what the terminal collects of it (`feed_csi`), CHT as its count of
-tabs, at most the screen's width of them (`tabs_min`), a mode set or reset as each private mode
-it names in turn (`modes_run`), and a title's OSC as the title it sets (`title_reads`). -/
+operation leaves what it leaves whatever parser state it runs in (`Parsed`), so NEL reads as CR then
+LF, a control sequence as what the terminal collects of it (`feed_csi`), CHT as its count of tabs,
+at most the screen's width of them (`tabs_min`), a mode set or reset as each private mode it names
+in turn (`modes_run`), and a title's OSC as the title it sets (`title_reads`). -/
 
 namespace Terminal.Vt.Reads
 
@@ -293,6 +294,19 @@ theorem parsed_setModes (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
   Parsed.foldl (f := fun w (p : Nat × Bool) => w.setMode priv p.1 on)
     (fun _ => parsed_setMode _ _ _) ps
 
+theorem parsed_saveMode (n : Nat) : Parsed (·.saveMode n) := fun _ => rfl
+
+theorem parsed_restoreMode (n : Nat) : Parsed (·.restoreMode n) := by
+  intro v
+  unfold Vt.restoreMode
+  dsimp only
+  repeat' split
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | exact parsed_setMode _ _ _ v
+
 /-- A dispatch is blind to the parser state. -/
 theorem parsed_csiDispatch (s : CsiState) (final : UInt8) : Parsed (·.csiDispatch s final) := by
   intro v
@@ -323,6 +337,14 @@ theorem parsed_csiDispatch (s : CsiState) (final : UInt8) : Parsed (·.csiDispat
       | exact parsed_saveCursor v
       | exact parsed_restoreCursor v
       | exact parsed_repeatAtMost _ _ (parsed_print _) v
+      |
+        exact
+          Parsed.foldl (f := fun w (p : Nat × Bool) => w.restoreMode p.1)
+            (fun _ => parsed_restoreMode _) _ v
+      |
+        exact
+          Parsed.foldl (f := fun w (p : Nat × Bool) => w.saveMode p.1) (fun _ => parsed_saveMode _)
+            _ v
 
 /-- A parameter byte leaves the collector's intermediate bytes. -/
 theorem step_inters (c : Stream.Csi.Collect) {b : UInt8} (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) :
@@ -710,17 +732,31 @@ theorem d6D (v : Vt) {s : CsiState} (h : Taken s 0x6D) :
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
-theorem d72 (v : Vt) {s : CsiState} (h : Taken s 0x72) :
+theorem d72 (v : Vt) {s : CsiState} (h : Taken s 0x72) (hp : s.priv = 0) :
     v.csiDispatch s 0x72 = (if (s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows) = true then
         Vt.moveTo { v with top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 } 0 0
       else v) := by
   unfold Vt.csiDispatch
-  exact ite_eq_right (Bool.ne_true_of_eq_false h)
+  rw [ite_eq_right (Bool.ne_true_of_eq_false h)]
+  show (if s.priv == 0x3F then _ else _) = _
+  rw [hp]
+  rfl
 
-theorem d73 (v : Vt) {s : CsiState} (h : Taken s 0x73) :
+theorem d73 (v : Vt) {s : CsiState} (h : Taken s 0x73) (hp : s.priv = 0) :
     v.csiDispatch s 0x73 = (if s.params.isEmpty then v.saveCursor else v) := by
   unfold Vt.csiDispatch
-  exact ite_eq_right (Bool.ne_true_of_eq_false h)
+  rw [ite_eq_right (Bool.ne_true_of_eq_false h)]
+  show (if s.priv == 0x3F then _ else _) = _
+  rw [hp]
+  rfl
+
+theorem d73q (v : Vt) {s : CsiState} (h : Taken s 0x73) (hp : s.priv = 0x3F) :
+    v.csiDispatch s 0x73 = s.params.toList.foldl (fun w p => w.saveMode p.1) v := by
+  unfold Vt.csiDispatch
+  rw [ite_eq_right (Bool.ne_true_of_eq_false h)]
+  show (if s.priv == 0x3F then _ else _) = _
+  rw [hp]
+  rfl
 
 theorem d75 (v : Vt) {s : CsiState} (h : Taken s 0x75) :
     v.csiDispatch s 0x75 = (if s.params.isEmpty then v.restoreCursor else v) := by
@@ -734,10 +770,10 @@ theorem taken_plain {s : CsiState} (hp : s.priv = 0) (hi : s.ignore = false) (f 
   rfl
 
 theorem taken_dec {s : CsiState} (hp : s.priv = 0x3F) (hi : s.ignore = false) {f : UInt8}
-    (hf : f = 0x68 ∨ f = 0x6C ∨ f = 0x4A ∨ f = 0x4B) : Taken s f := by
+    (hf : f = 0x68 ∨ f = 0x6C ∨ f = 0x4A ∨ f = 0x4B ∨ f = 0x72 ∨ f = 0x73) : Taken s f := by
   unfold Taken CsiState.takes
   rw [hi, hp]
-  rcases hf with rfl | rfl | rfl | rfl <;> rfl
+  rcases hf with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 theorem arg_of {s : CsiState} {l : List (Nat × Bool)} (h : s.params.toList = l) (i d : Nat) :
     s.arg i d = dflt d ((l.map (·.1)).getD i 0) := by
@@ -1008,28 +1044,27 @@ theorem mode_of {on : Bool} {n : Nat} (hs : (Stream.decMode on n).isSome = true)
 
 theorem decMode_reads {on : Bool} {n : Nat} {ss : List Ref.Seq}
     (h : Stream.decMode on n = some (.reads ss)) :
-    (n = 25 ∧ ss = [.set .cursor on]) ∨ (n = 7 ∧ ss = [.set .wrap on]) ∨
-      (n = 2004 ∧ ss = [.set .paste on]) ∨ (n = 2026 ∧ ss = [.set .sync on]) ∨
-        (n = 1048 ∧ ss = [if on then .decsc else .decrc]) := by
+    (∃ m : Ref.Mode, ss = [.set m on] ∧ m.number = n ∧ n ≤ 65535 ∧ (Ref.Seq.set m on).Ok) ∨
+      (n = 1048 ∧ ss = [if on then .decsc else .decrc]) := by
   unfold Stream.decMode at h
-  split at h <;> (try split at h) <;> simp_all
+  split at h
+  all_goals
+    first
+    | (cases h; done)
+    | (cases h; exact Or.inl ⟨_, rfl, rfl, by decide, True.intro⟩)
+    | (cases h; exact Or.inr ⟨rfl, rfl⟩)
+    | (split at h <;> cases h)
 
 theorem piece_feed {w : Vt} (hb : w.atBoundary = true) {on : Bool} {n : Nat} {ss : List Ref.Seq}
     (h : Stream.decMode on n = some (.reads ss)) :
     (∀ s ∈ ss, s.Ok) ∧ w.feed (ss.flatMap Ref.Seq.bytes) = calm (w.setMode true n on) := by
-  rcases decMode_reads h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · refine ⟨by simp [Ref.Seq.Ok], ?_⟩
-    rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-    exact set_feed (n := 25) hb (by decide) on
-  · refine ⟨by simp [Ref.Seq.Ok], ?_⟩
-    rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-    exact set_feed (n := 7) hb (by decide) on
-  · refine ⟨by simp [Ref.Seq.Ok], ?_⟩
-    rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-    exact set_feed (n := 2004) hb (by decide) on
-  · refine ⟨by simp [Ref.Seq.Ok], ?_⟩
-    rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-    exact set_feed (n := 2026) hb (by decide) on
+  rcases decMode_reads h with ⟨m, rfl, rfl, hn, hok⟩ | ⟨rfl, rfl⟩
+  · refine ⟨fun s hs => ?_, ?_⟩
+    · rw [List.mem_singleton] at hs
+      subst hs
+      exact hok
+    · rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+      exact set_feed hb hn on
   · cases on
     · exact ⟨by simp [Ref.Seq.Ok], decrc_feed hb⟩
     · exact ⟨by simp [Ref.Seq.Ok], decsc_feed hb⟩
@@ -1070,6 +1105,25 @@ theorem d_modes (v : Vt) {s : CsiState} (hp : s.priv = 0x3F) (hi : s.ignore = fa
   · show v.csiDispatch s 0x68 = _
     rw [d68 v (taken_dec hp hi (by decide)), hp]
     rfl
+
+theorem ite3_reads {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.Restate}
+    {B : Stream.Verdict} {X : List UInt8} {ss : List Ref.Seq}
+    (h : (if c1 then Stream.Verdict.restates R else if c2 then B else .rewrites X) = .reads ss) :
+    B = .reads ss := by
+  split at h
+  · cases h
+  · split at h
+    · exact h
+    · cases h
+
+/-- DECSET and DECRST read are read as `Stream.modesVerdict` reads them: `Stream.decModes` restates
+or rewrites each other. -/
+theorem decModes_reads {on : Bool} {ns : List Nat} {final : UInt8} {ss : List Ref.Seq}
+    (h : Stream.decModes on ns final = .reads ss) :
+    Stream.modesVerdict true on ns final = .reads ss := by
+  unfold Stream.decModes at h
+  dsimp only at h
+  exact ite3_reads h
 
 /-- DECSET and DECRST that the model reads: each mode in turn, as the model sets it. -/
 theorem dec_modes {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
@@ -1403,8 +1457,8 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     cases hr
     exact seq_csi hb hbody h1 h2 rfl ⟨h0, h0'⟩ (by simp) (le_two h0 h0') (by decide) (by decide)
       fun t hp hi hl => by
-        rw [d72 v (taken_plain hpc hic _), d72 v (taken_plain hp hi _), harg, harg, arg_of hl,
-          arg_of hl]
+        rw [d72 v (taken_plain hpc hic _) hpc, d72 v (taken_plain hp hi _) hp, harg, harg,
+          arg_of hl, arg_of hl]
         rfl
   · -- SCOSC
     split at hr
@@ -1439,8 +1493,8 @@ theorem dec_reads {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
   unfold Stream.decVerdict at hr
   dsimp only at hr
   split at hr
-  · exact dec_modes hb hbody true hpc hic hn hr
-  · exact dec_modes hb hbody false hpc hic hn hr
+  · exact dec_modes hb hbody true hpc hic hn (decModes_reads hr)
+  · exact dec_modes hb hbody false hpc hic hn (decModes_reads hr)
   · split at hr
     · cases hr
       exact seq_csi hb hbody h1 h2 rfl trivial (by simp) (le_one h0) (by decide) (by decide)
@@ -1504,12 +1558,15 @@ theorem csi_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
 /-! ## Tokens the model reads -/
 
 theorem verdict_of_reads {t : Stream.Token} {ss : List Ref.Seq} (h : t.reads = some ss) :
-    t.verdict = .reads ss := by
+    t.verdict = .reads ss ∨ t.verdict = .saves ss := by
   unfold Stream.Token.reads at h
   split at h
   · rename_i ss' heq
     cases h
-    exact heq
+    exact Or.inl heq
+  · rename_i ss' heq
+    cases h
+    exact Or.inr heq
   · cases h
 
 theorem ascii_bytes {c : Char} (h : c.toNat < 0x80) :
@@ -1592,6 +1649,8 @@ theorem esc_reads {v : Vt} (hb : v.atBoundary = true) {f : UInt8} {ss : List Ref
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], nel_feed hb⟩
+  · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
+  · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
@@ -1787,25 +1846,39 @@ theorem osc_reads {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Boo
     | (unfold Stream.itermVerdict at hr'; refute hr')
     | refute hr'
 
-/-- A control sequence the model reads has no intermediate byte. -/
+/-- A control sequence the model reads has no intermediate byte, but DECSCUSR (`CSI Ps SP q`),
+which it reads as the cursor's shape its first parameter names. -/
 theorem reads_inters {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
-    (hr : Stream.csiVerdict body f = .reads ss) : (Stream.Csi.read body).inters = [] := by
+    (hr : Stream.csiVerdict body f = .reads ss) :
+    (Stream.Csi.read body).inters = [] ∨
+      (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).inters = [0x20] ∧
+        f = 0x71 ∧ (Stream.Csi.read body).ignored = false ∧
+        ∃ h : (Stream.Csi.read body).values.getD 0 0 < 7,
+          ss = [.shape ⟨(Stream.Csi.read body).values.getD 0 0, h⟩] := by
   unfold Stream.csiVerdict at hr
   dsimp only at hr
   split at hr
   · cases hr
-  · split at hr
+  · rename_i hig'
+    split at hr
     · rename_i hs
-      exact hs.2.1
+      exact Or.inl hs.2.1
     · split at hr
       · rename_i _ hin
-        exact hin
+        exact Or.inl hin
       · rename_i _ hin
-        exact hin
+        exact Or.inl hin
       · split at hr
         · cases hr
         · unfold Stream.interVerdict at hr
-          refute hr
+          split at hr
+          · split at hr
+            · rename_i h
+              injection hr with hr
+              exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', h, hr.symm⟩
+            · cases hr
+          · cases hr
+          · cases hr
       · split at hr <;> cases hr
 
 theorem csi_tok_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
@@ -1827,51 +1900,5 @@ theorem csi_tok_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = tru
   show v.feed ([0x1B, 0x5B] ++ m.toList ++ Ref.params ps ++ [f]) = _
   rw [List.append_assoc [0x1B, 0x5B] m.toList (Ref.params ps)]
   exact h.2
-
-theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
-    {ps is : List UInt8} {f : UInt8} (ok : (Stream.Token.seq ps is f).Ok) {ss : List Ref.Seq}
-    (hr : (Stream.Token.seq ps is f).unowned = .reads ss) :
-    (∀ s ∈ ss, s.Ok) ∧ v.feed (Stream.Token.seq ps is f).bytes = v.feed (ss.flatMap Ref.Seq.bytes) := by
-  obtain ⟨hps, hi1, -, h1, h2⟩ := ok
-  have hr' : (if 2 + ps.length + is.length ≤ Mediation.csiCap then Stream.csiVerdict (ps ++ is) f
-      else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) = .reads ss := hr
-  split at hr'
-  · have hnil : is = [] := by
-      cases is with
-      | nil => rfl
-      | cons b is' =>
-        exact absurd (reads_inters hr') (read_inters_ne (List.cons_ne_nil b is') hi1)
-    subst hnil
-    rw [List.append_nil] at hr'
-    show (∀ s ∈ ss, s.Ok) ∧ v.feed ([0x1B, 0x5B] ++ ps ++ [] ++ [f]) = _
-    rw [List.append_nil]
-    exact csi_reads hv hb hps h1 h2 hr'
-  · have := Mediation.longVerdict_unwritten (Stream.Csi.read (ps ++ is)) f
-    rw [hr'] at this
-    cases this
-
-/-- A token the model reads, but whether the terminal owns it, read as it reads it. -/
-theorem reads_flat {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
-    (t : Stream.Token) (ok : t.Ok) {ss : List Ref.Seq} (hr : t.unowned = .reads ss) :
-    (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Ref.Seq.bytes) := by
-  cases t with
-  | text c => exact text_reads v ok hr
-  | control b => exact control_reads hb hr
-  | csi m ps f => exact csi_tok_reads hv hb ok hr
-  | osc p st => exact osc_reads hb ok hr
-  | str i d => exact absurd hr (str_never i d)
-  | esc f => exact esc_reads hb hr
-  | raised t' i => exact absurd hr lowered_ne
-  | seq ps is f => exact seq_reads hv hb ok hr
-  | escSeq is f => exact escSeq_reads v hr
-  | char c => exact char_reads v hr
-  | stray b => cases hr
-
-/-- A token the model reads, from a boundary: the sequences it reads as, each as a program writes
-it, which the terminal reads the same. -/
-theorem reads_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
-    (t : Stream.Token) (ss : List Ref.Seq) (ok : t.Ok) (hr : t.reads = some ss) :
-    (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Ref.Seq.bytes) :=
-  reads_flat hv hb t ok (unowned_of (verdict_of_reads hr) (fun h => nomatch h))
 
 end Terminal.Vt.Reads

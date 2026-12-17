@@ -313,15 +313,15 @@ theorem unimplemented_keeps_rejects_cursor_save :
     ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
         v.atBoundary = true →
           Vt.Unimplemented marker params final →
-          Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [1] 0x73).bytes (Vt.Ref.csi [] 0x73)
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [1] 0x73).bytes (Vt.Ref.csi [] 0x73)
               Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
-            Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [1] 0x73).bytes (Vt.Ref.csi [] 0x73)
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [1] 0x73).bytes (Vt.Ref.csi [] 0x73)
               Vt.Vt.feed v [0x7F] := by
   intro h
   have same :=
     congrArg (fun w : Vt.Vt => (w.feed [0x1B, 0x38]).cursorPos)
-      (h ((Vt.Vt.init 2 1).feed [0x41]) (some 0x3F) [1] 0x73 (by decide +kernel)
-        ⟨by decide, by decide, Or.inl ⟨0x3F, rfl, by decide, by decide, by decide⟩⟩)
+      (h ((Vt.Vt.init 2 1).feed [0x41]) (some 0x3E) [1] 0x73 (by decide +kernel)
+        ⟨by decide, by decide, Or.inl ⟨0x3E, rfl, by decide, by decide, by decide⟩⟩)
   exact absurd same (by decide +kernel)
 
 theorem unimplemented_keeps_rejects_margins_down :

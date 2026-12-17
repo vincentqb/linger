@@ -54,10 +54,10 @@ returns it, so the resume rung admits exactly the door's outputs. -/
 theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last =
+          shiftOut bell last slots =
         some v) :
     v.Decodable := by
   have hq : v.quiesce = v := by
@@ -181,10 +181,10 @@ v.u8need ≤ 3, equality expected`. -/
 theorem ofDecoded_u8Ok {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last =
+          shiftOut bell last slots =
         some v) :
     U8Ok v := by
   unfold Vt.ofDecoded at h
@@ -585,10 +585,10 @@ theorem csiOk_feed : ∀ (bs : List UInt8) {v : Vt}, CsiOk v → CsiOk (v.feed b
 theorem ofDecoded_csiOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last =
+          shiftOut bell last slots =
         some v) :
     CsiOk v := by
   unfold Vt.ofDecoded at h
@@ -1300,6 +1300,8 @@ theorem csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s
   rw [ite_eq_right
       (by
         rw [CsiState.gate_unmarked hi hp]; simp)]
+  show (if s.priv == 0x3F then _ else _) = _
+  rewrite [ite_eq_right (by simp [hp])]
   rfl
 
 theorem stick_csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
@@ -1498,19 +1500,6 @@ theorem resize_clears_pending (v : Vt) (cols rows : Nat) :
 instead of 255. -/
 theorem color256_saturates : color256 256 = color256 255 := by rfl
 
-/-- **Line drawing is geometry-neutral.** Every source is a one-column ASCII glyph and so
-is every box character it maps to, so a charset designation cannot change a row's column
-accounting — the thing `CellOk.width` ties stored cells to. A mapping added into the wide
-or zero-width tables falsifies this. -/
-theorem charWidth_decGraphic (c : Char) : charWidth (Ref.decGraphic c) = charWidth c := by
-  unfold Ref.decGraphic
-  repeat' split
-  all_goals
-    with_reducible
-      first
-      | rfl
-      | (subst_vars; decide +kernel)
-
 /-- **The `ByteArray` convenience is the same machine.** `feedBytes` is the adapter the
 `Tests/` and `Verify/` fixtures call (the daemon feeds `List UInt8` through `Mediation.feed`), and
 this says it adds nothing — so every theorem stated over `feed` covers those fixtures. -/
@@ -1666,10 +1655,10 @@ theorem u8Ground_feed : ∀ (bs : List UInt8) {v : Vt}, U8Ground v → U8Ground 
 theorem ofDecoded_u8Ground {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last =
+          shiftOut bell last slots =
         some v) :
     U8Ground v := by
   unfold Vt.ofDecoded at h

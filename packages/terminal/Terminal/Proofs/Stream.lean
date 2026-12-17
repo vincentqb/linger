@@ -69,6 +69,14 @@ theorem tt_setModes (v : Vt) (p : Bool) (ps : List (Nat × Bool)) (on : Bool) :
   unfold Vt.setModes
   exact tt_foldl _ (fun w (q : Nat × Bool) => tt_setMode w _ q.1 _) _ _
 
+theorem tt_restoreMode (v : Vt) (n : Nat) : (v.restoreMode n).title = v.title := by
+  unfold Vt.restoreMode
+  split
+  all_goals
+    first
+    | exact tt_setMode _ _ _ _
+    | rfl
+
 theorem tt_print (w : Vt) (c : Char) : (w.print c).title = w.title :=
   congrArg OffScreen.title (off_print w c)
 
@@ -89,6 +97,8 @@ theorem tt_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     | exact tt_foldl _ (fun w _ => tt_scrollDown w) _ _
     | exact tt_foldl _ (fun w _ => tt_backTab w) _ _
     | exact tt_setModes _ _ _ _
+    | exact tt_foldl _ (fun w (q : Nat × Bool) => tt_restoreMode w q.1) _ _
+    | exact tt_foldl (fun w (q : Nat × Bool) => w.saveMode q.1) (fun _ _ => rfl) _ _
 
 theorem atBoundary_of {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.atBoundary = true := by
@@ -453,6 +463,7 @@ theorem print_last (w : Vt) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0
   dsimp only
   rw [printChar_width w c ⟨h1, by omega, by omega⟩ (charWidth_low c (by omega))]
   simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
-  rw [printableChar_of c ⟨h1, by omega, by omega⟩]
+  rw [printableChar_of c ⟨h1, by omega, by omega⟩,
+    ite_eq_left (repeatable_one ⟨h1, by omega, by omega⟩ (charWidth_low c (by omega)))]
 
 end Terminal.Vt.Conform

@@ -383,18 +383,49 @@ theorem savedAnsi {P : Bytes → Prop} (hP : StreamPred P)
     P (Terminal.Render.savedAnsi v) :=
   hP.append3 (hpark _ _ _) (hsc _) (hoff _)
 
-/-- The mode replay, from the modes it names: the fixed set, the guarded mouse mode, the
-session's DECOM, both keypad escapes, IRM either way and the cursor's shape. The chain is
+/-- The mouse protocol's replay: every protocol's reset, then the protocol set, when it is one
+a client tracks. -/
+theorem mouseAnsi {P : Bytes → Prop} (hP : StreamPred P) (p : Nat)
+    (hset :
+      ∀ n on, (n = 9 ∨ n = 1000 ∨ n = 1001 ∨ n = 1002 ∨ n = 1003) →
+        P (Terminal.Render.modeSet n on))
+    (hmouse :
+      (p == 9 || p == 1000 || p == 1002 || p == 1003) = true → P (Terminal.Render.modeSet p true)) :
+    P (Terminal.Render.mouseAnsi p) := by
+  unfold Terminal.Render.mouseAnsi
+  refine hP.append ?_ (hP.ite hmouse fun _ => hP.nil)
+  refine hP.append ?_ (hset 1003 _ (by decide))
+  refine hP.append ?_ (hset 1002 _ (by decide))
+  refine hP.append ?_ (hset 1001 _ (by decide))
+  exact hP.append (hset 9 _ (by decide)) (hset 1000 _ (by decide))
+
+/-- The mouse encoding's replay: every encoding's reset, then the encoding selected, when one
+is. -/
+theorem encodingAnsi {P : Bytes → Prop} (hP : StreamPred P) (e : Encoding)
+    (hset :
+      ∀ n on, (n = 1005 ∨ n = 1006 ∨ n = 1015 ∨ n = 1016) → P (Terminal.Render.modeSet n on)) :
+    P (Terminal.Render.encodingAnsi e) := by
+  unfold Terminal.Render.encodingAnsi
+  refine hP.append ?_ (hP.ite (fun _ => hP.nil) fun hne => hset _ _ ?_)
+  · refine hP.append ?_ (hset 1016 _ (by decide))
+    refine hP.append ?_ (hset 1015 _ (by decide))
+    exact hP.append (hset 1005 _ (by decide)) (hset 1006 _ (by decide))
+  · cases e <;> first | exact absurd rfl hne | decide
+
+/-- The mode replay, from the modes it names: the fixed set, the mouse's protocol and encoding,
+the session's DECOM, both keypad escapes, IRM either way and the cursor's shape. The chain is
 **right**-associated to match `++`; left-associating it makes the elaborator reconcile the two
 shapes by unfolding `List.append`, which at a dozen chunks exhausts the heartbeat budget. -/
 theorem modesAnsi {P : Bytes → Prop} (hP : StreamPred P) (v : Vt)
     (hset :
       ∀ n on,
-        (n = 7 ∨ n = 1 ∨ n = 25 ∨ n = 2004 ∨ n = 1000 ∨ n = 1002 ∨ n = 1003 ∨ n = 1006 ∨
-            n = 1004) →
+        (n = 7 ∨ n = 1 ∨ n = 5 ∨ n = 25 ∨ n = 12 ∨ n = 2004 ∨ n = 9 ∨ n = 1000 ∨ n = 1001 ∨
+            n = 1002 ∨ n = 1003 ∨ n = 1005 ∨ n = 1006 ∨ n = 1015 ∨ n = 1016 ∨ n = 1004 ∨
+            n = 1034) →
           P (Terminal.Render.modeSet n on))
     (hmouse :
-      (v.modes.mouse == 1000 || v.modes.mouse == 1002 || v.modes.mouse == 1003) = true →
+      (v.modes.mouse == 9 || v.modes.mouse == 1000 || v.modes.mouse == 1002 ||
+          v.modes.mouse == 1003) = true →
         P (Terminal.Render.modeSet v.modes.mouse true))
     (hdecom : P (Terminal.Render.modeSet 6 v.modes.origin)) (hkpam : P (escSeq 0x3D))
     (hkpnm : P (escSeq 0x3E))
@@ -404,15 +435,15 @@ theorem modesAnsi {P : Bytes → Prop} (hP : StreamPred P) (v : Vt)
   unfold Terminal.Render.modesAnsi
   refine hP.append ?_ (hirm _)
   refine hP.append ?_ hdecom
+  refine hP.append ?_ (hset 1034 _ (by decide))
   refine hP.append ?_ (hset 1004 _ (by decide))
-  refine hP.append ?_ (hset 1006 _ (by decide))
-  refine hP.append ?_ (hP.ite hmouse fun _ => hP.nil)
-  refine hP.append ?_ (hset 1003 _ (by decide))
-  refine hP.append ?_ (hset 1002 _ (by decide))
-  refine hP.append ?_ (hset 1000 _ (by decide))
+  refine hP.append ?_ (hP.encodingAnsi _ fun n on h => hset n on (by omega))
+  refine hP.append ?_ (hP.mouseAnsi _ (fun n on h => hset n on (by omega)) hmouse)
   refine hP.append ?_ (hset 2004 _ (by decide))
+  refine hP.append ?_ (hset 12 _ (by decide))
   refine hP.append ?_ hshape
   refine hP.append ?_ (hset 25 _ (by decide))
+  refine hP.append ?_ (hset 5 _ (by decide))
   refine hP.append ?_ (hP.ite (fun _ => hkpam) fun _ => hkpnm)
   exact hP.append (hset 7 _ (by decide)) (hset 1 _ (by decide))
 

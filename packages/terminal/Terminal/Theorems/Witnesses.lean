@@ -176,7 +176,7 @@ theorem leave_canonical_all_applies :
     ∃ (w : Vt.Vt), 2 ≤ w.rowCount := ⟨Vt.Vt.init 1 2, by decide +kernel⟩
 
 theorem vt_keeps_applies : ∃ (v : Vt.Vt) (_ : Vt.Ref.Kept), v.atBoundary = true :=
-  ⟨Vt.Vt.init 1 1, .shape 0, by decide +kernel⟩
+  ⟨Vt.Vt.init 1 1, .apc [], by decide +kernel⟩
 
 theorem erase_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩
@@ -206,6 +206,9 @@ theorem vt_repeats_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
 theorem vt_rewrites_applies :
     ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
       v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩
+
+theorem vt_restates_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
 
 theorem vt_ignores_applies :
     ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),

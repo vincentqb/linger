@@ -1278,16 +1278,17 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
   have hpos1 : 1 ≤ v.rows := hrows ▸ hgood.rowsPos
   rw [show
       prologueAnsi v =
-        escSeq 0x5C ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
+        opening ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
           csiNum2 1 v.rows 0x72 ++
           escCharset 0x28 0x42 ++
           escCharset 0x29 0x42 ++
           [0x0F]
       from by simp only [prologueAnsi]]
+  -- the end of a hyperlink after the lead-in writes no sticky field
   have h0 :
-    (w.feed (escSeq 0x5C)).pstate = .ground ∧
-      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
-    ⟨(st_grounds w).1, rfl⟩
+    (w.feed opening).pstate = .ground ∧ stick (w.feed opening) = stick (w.feed (escSeq 0x5C)) := by
+    rw [opening_eq]
+    exact sput_step ⟨(st_grounds w).1, rfl⟩ smap_id_unlink
   -- `?1049l` restores the stash's character sets, which the prologue then overwrites
   obtain ⟨c0, c1, cso, h1'⟩ := sput_leave1049 h0
   obtain ⟨A, hA⟩ :
@@ -1379,8 +1380,8 @@ theorem mmap_id_stbm2 (a b : Nat) : MMap id (csiNum2 a b 0x72) := by
   rw [show csiNum2 a b 0x72 = csiB ++ (digits a ++ [0x3B] ++ digits b) ++ [0x72] from by
       simp [csiNum2, csiB, List.append_assoc]]
   exact
-    mmap_id_csi_seq _ 0x72 (paramBytes_digits2 a b) (by decide) (by decide)
-      (fun w t => modes_csiDispatch_stbm w t)
+    fixes_csi_seq_plain psBlind_modes _ 0x72 (paramBytes_digits2 a b) (by decide) (by decide)
+      (fun w t hp => modes_csiDispatch_stbm w t hp)
 
 /-- `DECAWM`/`DECOM` on the abstract modes: each sets exactly its field. `DECOM` goes
 through `moveTo`, which frames away. -/
@@ -1401,7 +1402,7 @@ theorem prologue_modes (v w : Vt) :
       (w.feed (prologueAnsi v)).modes.origin = false := by
   rw [show
       prologueAnsi v =
-        escSeq 0x5C ++
+        opening ++
           (modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
             csiNum2 1 v.rows 0x72 ++
             escCharset 0x28 0x42 ++
@@ -1409,7 +1410,7 @@ theorem prologue_modes (v w : Vt) :
             [0x0F])
       from by simp only [prologueAnsi, List.append_assoc],
     feed_append]
-  obtain ⟨hlg, hlu⟩ := st_grounds w
+  obtain ⟨hlg, hlu⟩ := opening_grounds w
   -- `?1049l` restores whatever origin mode the receiver's stash held; the rest of the chain
   -- sets the three paint modes absolutely
   obtain ⟨h2g, h2u, -⟩ := leave1049_modes hlg hlu
@@ -1441,7 +1442,7 @@ theorem prologue_modes (v w : Vt) :
             [0x0F])
       from by simp only [List.append_assoc],
     feed_append]
-  obtain ⟨-, -, hmodes⟩ := hmm ((w.feed (escSeq 0x5C)).feed (modeSet 1049 false)) h2g h2u
+  obtain ⟨-, -, hmodes⟩ := hmm ((w.feed opening).feed (modeSet 1049 false)) h2g h2u
   rw [hmodes]
   dsimp only
   rw [smMod_daw7, smMod_dom6]
@@ -1505,6 +1506,11 @@ theorem ascii_escSeq (f : UInt8) (hf : f < 0x80) : Ascii (escSeq f) := by
   rw [show escSeq f = escB ++ [f] from rfl]
   exact ascii_escB.append (Ascii.cons hf Ascii.nil)
 
+/-- What linger writes first, ST and the end of a hyperlink, is ASCII. -/
+theorem ascii_opening : Ascii opening := by
+  show ∀ b ∈ ([0x1B, 0x5C, 0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C] : List UInt8), b < 0x80
+  decide
+
 theorem ascii_escCharset (i x : UInt8) (hi : i < 0x80) (hx : x < 0x80) :
     Ascii (escCharset i x) := by
   rw [show escCharset i x = escB ++ [i, x] from rfl]
@@ -1539,7 +1545,7 @@ theorem ascii_paint_prefix (v : Vt) : Ascii (prologueAnsi v ++ csiNum 0 0x6D ++ 
     (Ascii.append ?_ (ascii_csiNum 0 0x6D (by decide))).append (ascii_csiNum 2 0x4A (by decide))
   unfold prologueAnsi
   exact
-    ((((((((ascii_escSeq 0x5C (by decide)).append (ascii_modeSet 1049 false)).append
+    (((((((ascii_opening.append (ascii_modeSet 1049 false)).append
                               (ascii_csiNum 4 0x6C (by decide))).append
                           (ascii_modeSet 6 false)).append
                       (ascii_modeSet 7 true)).append
@@ -2239,9 +2245,7 @@ Both come free from reachability (`u8Ground_of_liveReachable`, `u8Ok_of_liveReac
 the difference between an assumption about a cooperative client and a fact about every client
 there is. -/
 
-theorem restore_cons (v : Vt) : restore v = 0x1B :: (restore v).tail := by
-  simp only [restore, restoreBody, prologueAnsi, escSeq, escB, List.cons_append, List.nil_append,
-    List.tail_cons]
+theorem restore_cons (v : Vt) : restore v = 0x1B :: (restore v).tail := rfl
 
 /-- **A `restore` replay reads the receiver as its first byte's decoder leaves it.** -/
 theorem feed_restore_aborted (v w : Vt) (hw : U8Ground w) :

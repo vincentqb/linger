@@ -785,6 +785,8 @@ inductive Piece where
   | shapeDefault
   /-- `ESC ] 9 ;`, a desktop notification's text, `ESC \`. -/
   | notify (cs : List Char)
+  /-- `ESC ] 8 ; ; ESC \`: the end of a hyperlink, OSC 8 with no parameters and no URI. -/
+  | unlink
   deriving DecidableEq, Repr
 
 /-- A piece's bytes. -/
@@ -804,16 +806,17 @@ def Piece.bytes : Piece → List UInt8
   | .shiftIn => [0x0F]
   | .shapeDefault => [0x1B, 0x5B, 0x30, 0x20, 0x71]
   | .notify cs => [0x1B, 0x5D, 0x39, 0x3B] ++ cs.flatMap String.utf8EncodeChar ++ [0x1B, 0x5C]
+  | .unlink => [0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C]
 
 /-- The pieces linger may write. Text, titles and notifications are printable. A control sequence selects
 graphic rendition (`m`), moves the cursor (`H`), sets the scroll region (`r`), erases the screen
 but not its scrollback (`J` with parameters at most 2), resets a mode (`l`), or sets DEC private
 mode 7 (autowrap), 25 (cursor shown), 1049 (alternate screen), 2004 (bracketed paste) or 2026
 (synchronized update) (`h`).
-An escape ends a string (`\`) or selects the keypad's numeric mode (`>`), and the cursor's shape
-goes back to the terminal's own. No piece asks the terminal for a reply, resets it or erases its
-scrollback, and bracketed paste is the one mode a piece sets that changes what the terminal
-sends. -/
+An escape ends a string (`\`) or selects the keypad's numeric mode (`>`), a hyperlink ends, and
+the cursor's shape goes back to the terminal's own. No piece asks the terminal for a reply,
+resets it or erases its scrollback, and bracketed paste is the one mode a piece sets that
+changes what the terminal sends. -/
 @[expose]
 def Piece.Ok : Piece → Prop
   | .text c => Printable c
@@ -823,7 +826,7 @@ def Piece.Ok : Piece → Prop
       final = 0x6C ∨ (final = 0x68 ∧ priv = true ∧ ∀ n ∈ params, n ∈ [7, 25, 1049, 2004, 2026])
   | .title cs | .notify cs => ∀ c ∈ cs, Printable c
   | .esc final => final = 0x5C ∨ final = 0x3E
-  | .lf | .cr | .tab | .ascii _ | .shiftIn | .shapeDefault => True
+  | .lf | .cr | .tab | .ascii _ | .shiftIn | .shapeDefault | .unlink => True
 
 /-- Bytes made only of pieces linger may write. -/
 @[expose]

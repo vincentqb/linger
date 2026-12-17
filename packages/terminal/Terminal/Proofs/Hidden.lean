@@ -27,7 +27,10 @@ control sequence, is one the terminal does nothing with (`hidden_feed`). A token
 rewrites leaves the terminal, up to the same character, as the bytes it is rewritten to do
 (`rewrites_feed`): SUB as CAN then `␦`, a stray byte as U+FFFD, a designation of a set the
 terminal shows as ASCII as one of ASCII, and a control sequence as one the terminal reads the
-same parameters, modes or SGR entries of (`csi_rw`, `long_rw`). -/
+same parameters, modes or SGR entries of (`csi_rw`, `long_rw`). It closes `Reads` too: a token the
+model reads, DECSCUSR among them, whose control sequence with an intermediate byte the terminal
+reads as `inter_feed_congr` says, and XTSAVE, which it reads as the model's save (`save_feed`),
+leaves the terminal as the sequences it reads as do (`reads_feed`). -/
 
 namespace Terminal.Vt.Hidden
 
@@ -50,6 +53,8 @@ local macro "refute " h:ident : tactic =>
       (first
         | (cases $h:ident; done)
         | split at $h:ident))
+
+theorem values_eq (c : Stream.Csi) : c.values = c.params.map (·.1) := rfl
 
 theorem ignores_of {v : Vt} (hb : v.atBoundary = true) {bytes : List UInt8}
     (h : v.feed bytes = { v with last := none }) : (v.feed bytes).feed [0x7F] = v.feed [0x7F] := by
@@ -346,16 +351,6 @@ theorem setMode_ansi_idle (v : Vt) {n : Nat} (hn : Stream.ansiMode n = none) (on
   · cases hn
   · rfl
 
-theorem setMode_dec_idle (v : Vt) {n : Nat} {on : Bool} (hn : Stream.decMode on n = none) :
-    v.setMode true n on = v := by
-  unfold Vt.setMode
-  simp only [↓reduceIte]
-  split
-  all_goals
-    first
-    | (exfalso; cases hn)
-    | rfl
-
 theorem setModes_idle (priv on : Bool) :
     ∀ (ps : List (Nat × Bool)) (v : Vt),
       (∀ p ∈ ps, ∀ w : Vt, w.setMode priv p.1 on = w) → v.setModes priv ps on = v
@@ -390,6 +385,174 @@ theorem dec_withheld {on : Bool} {ns : List Nat} {final : UInt8}
   · split at h
     · split at h <;> cases h
     · cases h
+
+/-! ## DECSET and DECRST of the mouse, the keypad and the encodings -/
+
+/-- The DEC private modes of the mouse's protocols, the keypad and the encodings, which
+`Stream.decModes` rewrites apart from those `Stream.decMode` keeps. -/
+def Mke (n : Nat) : Bool :=
+  n == 9 || n == 66 || n == 1000 || n == 1001 || n == 1002 || n == 1003 || n == 1005 || n == 1006 ||
+    n == 1015 ||
+    n == 1016
+
+/-- A mouse protocol's mode a program sets. -/
+def isM (n : Nat) : Bool := n == 9 || n == 1000 || n == 1002 || n == 1003
+
+/-- The mouse's sequences `Stream.decModes` writes for the modes `ns`, set when `on`. -/
+def mouseOf (on : Bool) (ns : List Nat) : List Ref.Seq :=
+  if on then
+    match (ns.filter isM).getLast? with
+    | some p => Ref.mouseTo p
+    | none => []
+  else if ns.any fun n => n == 9 || (1000 ≤ n && n ≤ 1003) then Ref.mouseOff else []
+
+/-- The keypad's sequences. -/
+def keypadOf (on : Bool) (ns : List Nat) : List Ref.Seq :=
+  if ns.contains 66 then [.keypad on] else []
+
+/-- The encodings the modes `ns` select. -/
+def encsOf (ns : List Nat) : List Encoding := ns.filterMap Encoding.ofMode
+
+/-- The encoding's sequences. -/
+def encOf (on : Bool) (ns : List Nat) : List Ref.Seq :=
+  match (encsOf ns).getLast? with
+  | some e => if on then Ref.encodingTo e else []
+  | none => []
+
+/-- The modes `Stream.decMode` keeps. -/
+def plainOf (on : Bool) (ns : List Nat) : List Nat :=
+  ns.filter fun n => (Stream.decMode on n).isSome
+
+/-- The sequence that sets or resets them, if any. -/
+def headOf (on : Bool) (ns : List Nat) (final : UInt8) : List UInt8 :=
+  if plainOf on ns = [] then [] else [0x1B, 0x5B, 0x3F] ++ Ref.params (plainOf on ns) ++ [final]
+
+theorem decModes_split (on : Bool) (ns : List Nat) (final : UInt8) :
+    Stream.decModes on ns final =
+      if on = false ∧ encsOf ns ≠ [] then
+        .restates
+          (.resets (headOf on ns final ++ (mouseOf on ns ++ keypadOf on ns).flatMap Ref.Seq.bytes)
+            (encsOf ns))
+      else
+        if mouseOf on ns ++ keypadOf on ns ++ encOf on ns = [] then
+          Stream.modesVerdict true on ns final
+        else
+          .rewrites
+            (headOf on ns final ++
+              (mouseOf on ns ++ keypadOf on ns ++ encOf on ns).flatMap Ref.Seq.bytes) := rfl
+
+theorem ite3_eq {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.Restate}
+    {B V : Stream.Verdict} {X : List UInt8}
+    (h : (if c1 then Stream.Verdict.restates R else if c2 then B else .rewrites X) = V)
+    (h1 : ∀ R, V ≠ .restates R) (h2 : ∀ X, V ≠ .rewrites X) : ¬c1 ∧ c2 ∧ B = V := by
+  by_cases e1 : c1
+  · rw [ite_eq_left e1] at h
+    exact absurd h.symm (h1 R)
+  · rw [ite_eq_right e1] at h
+    by_cases e2 : c2
+    · rw [ite_eq_left e2] at h
+      exact ⟨e1, e2, h⟩
+    · rw [ite_eq_right e2] at h
+      exact absurd h.symm (h2 X)
+
+theorem ite3_rw {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.Restate}
+    {B : Stream.Verdict} {X b : List UInt8}
+    (h : (if c1 then Stream.Verdict.restates R else if c2 then B else .rewrites X) = .rewrites b) :
+    ¬c1 ∧ (c2 ∧ B = .rewrites b ∨ ¬c2 ∧ X = b) := by
+  by_cases e1 : c1
+  · rw [ite_eq_left e1] at h
+    cases h
+  · rw [ite_eq_right e1] at h
+    by_cases e2 : c2
+    · rw [ite_eq_left e2] at h
+      exact ⟨e1, Or.inl ⟨e2, h⟩⟩
+    · rw [ite_eq_right e2] at h
+      injection h with h
+      exact ⟨e1, Or.inr ⟨e2, h⟩⟩
+
+theorem setMode_quiet (w : Vt) {n : Nat} {on : Bool} (hd : Stream.decMode on n = none)
+    (hq : Mke n = false ∨ (n = 1001 ∧ on = true)) : w.setMode true n on = w := by
+  rcases hq with hk | ⟨rfl, rfl⟩
+  · unfold Vt.setMode
+    simp only [↓reduceIte]
+    split
+    all_goals
+      first
+      | (cases hd; done)
+      | (cases hk; done)
+      | rfl
+  · rfl
+
+theorem mouse_nil {on : Bool} {ns : List Nat} (h : mouseOf on ns = []) {n : Nat} (hn : n ∈ ns) :
+    isM n = false ∧ (on = false → n ≠ 1001) := by
+  unfold mouseOf at h
+  cases on
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    by_cases ha : (ns.any fun n => n == 9 || (1000 ≤ n && n ≤ 1003)) = true
+    · rw [ite_eq_left ha] at h
+      cases h
+    · rw [ite_eq_right ha] at h
+      have hx := List.any_eq_false.1 (Bool.eq_false_iff.2 ha) n hn
+      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq, not_or, not_and,
+        Nat.not_le] at hx
+      refine ⟨?_, fun _ => by omega⟩
+      simp only [isM, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+      omega
+  · simp only [↓reduceIte] at h
+    cases hl : (ns.filter isM).getLast? with
+    | none =>
+      have he := List.getLast?_eq_none_iff.1 hl
+      refine ⟨?_, fun e => absurd e (by decide)⟩
+      simpa using List.filter_eq_nil_iff.1 he n hn
+    | some _ =>
+      rw [hl] at h
+      cases h
+
+theorem keypad_nil {on : Bool} {ns : List Nat} (h : keypadOf on ns = []) : 66 ∉ ns := by
+  unfold keypadOf at h
+  intro hn
+  rw [ite_eq_left (List.contains_iff_mem.2 hn)] at h
+  cases h
+
+theorem enc_nil {on : Bool} {ns : List Nat} (h1 : ¬(on = false ∧ encsOf ns ≠ []))
+    (h : encOf on ns = []) : encsOf ns = [] := by
+  cases on
+  · exact Decidable.byContradiction fun hne => h1 ⟨rfl, hne⟩
+  · unfold encOf at h
+    cases hl : (encsOf ns).getLast? with
+    | none => exact List.getLast?_eq_none_iff.1 hl
+    | some _ =>
+      rw [hl] at h
+      cases h
+
+theorem quiet_of {on : Bool} {ns : List Nat} (h1 : ¬(on = false ∧ encsOf ns ≠ []))
+    (h2 : mouseOf on ns ++ keypadOf on ns ++ encOf on ns = []) {n : Nat} (hn : n ∈ ns) :
+    Mke n = false ∨ (n = 1001 ∧ on = true) := by
+  rw [List.append_eq_nil_iff, List.append_eq_nil_iff] at h2
+  obtain ⟨⟨hm, hk⟩, he⟩ := h2
+  cases hM : Mke n with
+  | false => exact Or.inl rfl
+  | true =>
+    obtain ⟨hi, h1001⟩ := mouse_nil hm hn
+    have h66 : n ≠ 66 := fun e => keypad_nil hk (e ▸ hn)
+    have hof : Encoding.ofMode n = none := List.filterMap_eq_nil_iff.1 (enc_nil h1 he) n hn
+    simp only [Mke, Bool.or_eq_true, beq_iff_eq, or_assoc] at hM
+    simp only [isM, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at hi
+    rcases hM with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    all_goals
+      first
+      | (exfalso; omega)
+      | (cases hof; done)
+      | ( cases on
+          · exact absurd rfl (h1001 rfl)
+          · exact Or.inr ⟨rfl, rfl⟩)
+
+theorem decModes_idle {on : Bool} {ns : List Nat} {final : UInt8}
+    (h : Stream.decModes on ns final = .withheld) (w : Vt) {n : Nat} (hn : n ∈ ns) :
+    w.setMode true n on = w := by
+  rw [decModes_split] at h
+  obtain ⟨h1, h2, h3⟩ := ite3_eq h (fun _ e => nomatch e) (fun _ e => nomatch e)
+  exact setMode_quiet w (dec_withheld h3 n hn) (quiet_of h1 h2 hn)
 
 theorem go_nil (p : Pen) : Vt.applySgr.go p [] = p := by
   conv =>
@@ -1019,13 +1182,10 @@ theorem dec_idle (v : Vt) {s : CsiState} (hp : s.priv = 0x3F) (hi : s.ignore = f
     first
     | cases h; done
     | rw [Reads.d68 v (Reads.taken_dec hp hi (by decide)), hp]
-      exact
-        setModes_idle true true _ v
-          (fun p hp' w => setMode_dec_idle w (dec_withheld h p.1 (List.mem_map_of_mem hp')))
+      exact setModes_idle true true _ v (fun p hp' w => decModes_idle h w (List.mem_map_of_mem hp'))
     | rw [Reads.d6C v (Reads.taken_dec hp hi (by decide)), hp]
       exact
-        setModes_idle true false _ v
-          (fun p hp' w => setMode_dec_idle w (dec_withheld h p.1 (List.mem_map_of_mem hp')))
+        setModes_idle true false _ v (fun p hp' w => decModes_idle h w (List.mem_map_of_mem hp'))
     | rw [Reads.d4A v (Reads.taken_dec hp hi (by decide)), ha]
       split at h
       · cases h
@@ -1164,11 +1324,13 @@ theorem owned_dispatch (v : Vt) {body : List UInt8} {f : UInt8}
     v.csiDispatch (Reads.col body) f = v := by
   unfold Stream.csiOwned at h
   simp only [Bool.or_eq_true] at h
-  rcases h with h | h
+  rcases h with (h | h) | h
   · rcases requests_final h with hf | ⟨rfl, rfl⟩
     · exact d_other v _ hf
     · exact csiDispatch_untaken v (by decide)
   · exact asks_dispatch v hin h
+  · simp only [Stream.Csi.modeAsked, Bool.and_eq_true, beq_iff_eq] at h
+    exact absurd (h.1.2.symm.trans hin) (List.cons_ne_nil _ _)
 
 theorem csi_hidden {v : Vt} (hb : v.atBoundary = true) {body : List UInt8} {f : UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E)
@@ -1194,6 +1356,12 @@ theorem modes_ne_owned (priv on : Bool) (ns : List Nat) (final : UInt8) :
   dsimp only at h
   refute h
 
+theorem decModes_ne_owned (on : Bool) (ns : List Nat) (final : UInt8) :
+    Stream.decModes on ns final ≠ .owned := by
+  intro h
+  rw [decModes_split] at h
+  exact modes_ne_owned _ _ _ _ (ite3_eq h (fun _ e => nomatch e) (fun _ e => nomatch e)).2.2
+
 theorem sgr_ne_owned (body : List UInt8) (ps : List (Nat × Bool)) :
     Stream.sgrVerdict body ps ≠ .owned := by
   intro h
@@ -1217,9 +1385,10 @@ theorem dec_ne_owned (vs : List Nat) (f : UInt8) : Stream.decVerdict vs f ≠ .o
   unfold Stream.decVerdict at h
   dsimp only at h
   refute h
-  all_goals exact modes_ne_owned _ _ _ _ h
+  all_goals exact decModes_ne_owned _ _ _ h
 
-theorem inter_ne_owned (m : Option UInt8) (i f : UInt8) : Stream.interVerdict m i f ≠ .owned := by
+theorem inter_ne_owned (vs : List Nat) (m : Option UInt8) (i f : UInt8) :
+    Stream.interVerdict vs m i f ≠ .owned := by
   intro h
   unfold Stream.interVerdict at h
   refute h
@@ -1235,7 +1404,7 @@ theorem csiVerdict_ne_owned (body : List UInt8) (f : UInt8) :
     | exact sgr_ne_owned _ _ h
     | exact plain_ne_owned _ _ _ h
     | exact dec_ne_owned _ _ h
-    | exact inter_ne_owned _ _ _ h
+    | exact inter_ne_owned _ _ _ _ h
 
 theorem long_ne_owned (c : Stream.Csi) (f : UInt8) : Stream.longVerdict c f ≠ .owned := by
   intro h
@@ -1571,8 +1740,50 @@ theorem interOf_ne {is : List UInt8} (hk : ∀ i ∈ is, 0x20 ≤ i ∧ i ≤ 0x
     rw [← Mediation.interOf_zero hk, h0]; rfl
   exact h (List.isEmpty_iff.mp he)
 
+theorem close_haveCur (c : Stream.Csi.Collect) (h : c.close.params = []) :
+    c.close.haveCur = false := by
+  unfold Stream.Csi.Collect.close at h ⊢
+  by_cases hh : c.haveCur = true
+  · exfalso
+    rw [ite_eq_left hh] at h
+    by_cases hl : 16 ≤ c.params.length
+    · rw [ite_eq_left hl] at h
+      have h' : c.params = [] := h
+      rw [h'] at hl
+      simp at hl
+    · rw [ite_eq_right hl] at h
+      simp at h
+  · rw [ite_eq_right hh] at h ⊢
+    by_cases hz : c.params = []
+    · rw [ite_eq_left hz]
+      simpa using hh
+    · rw [ite_eq_right hz] at h ⊢
+      unfold Stream.Csi.Collect.push at h ⊢
+      by_cases hl : 16 ≤ c.params.length
+      · rw [ite_eq_left hl] at h
+        exact absurd h hz
+      · rw [ite_eq_right hl] at h
+        simp at h
+
+theorem first_close (c : Stream.Csi.Collect) :
+    (Mediation.toVt c.close).first = (c.close.params.map (·.1)).getD 0 0 := by
+  unfold CsiState.first
+  have hp : (Mediation.toVt c.close).params.toList = c.close.params := by simp [Mediation.toVt]
+  rw [hp]
+  cases h : c.close.params with
+  | cons p ps => rfl
+  | nil =>
+    have hc := close_haveCur c h
+    show (if c.close.haveCur = true then min c.close.cur 65535 else 0) = 0
+    rw [hc]
+    rfl
+
 theorem interEnd_idle (v : Vt) {c : Stream.Csi.Collect} (hk : Mediation.Kept c.close) {f : UInt8}
-    (hq : ¬(f = 0x71 ∧ c.close.inters = [0x20] ∧ c.close.marker = none ∧ c.close.ignored = false))
+    (hq :
+      ¬(f = 0x71 ∧
+          c.close.inters = [0x20] ∧
+          c.close.marker = none ∧
+          c.close.ignored = false ∧ (c.close.params.map (·.1)).getD 0 0 < 7))
     (hr : ¬(f = 0x70 ∧ c.close.inters = [0x21] ∧ c.close.marker = none ∧ c.close.ignored = false)) :
     v.csiInterEnd (Mediation.toVt c) f = { v with pstate := .ground } := by
   unfold Vt.csiInterEnd
@@ -1592,12 +1803,28 @@ theorem interEnd_idle (v : Vt) {c : Stream.Csi.Collect} (hk : Mediation.Kept c.c
     unfold CsiState.shape
     split
     · rename_i h
-      exfalso
       simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
       obtain ⟨⟨⟨hf, hi⟩, hp⟩, hg⟩ := h
-      exact hq ⟨hf, interOf_single hi (by decide) (by decide), getD_none hk.1 hp, hg⟩
+      have hi' : c.close.inters = [0x20] := interOf_single hi (by decide) (by decide)
+      split
+      · rename_i h7
+        refine (hq ⟨hf, hi', getD_none hk.1 hp, hg, ?_⟩).elim
+        rw [← first_close c]
+        exact h7
+      · rfl
     · rfl
-  rw [hs, hsh]
+  have hbl : (Mediation.toVt c.close).blink f v.modes.cursorBlink = v.modes.cursorBlink := by
+    unfold CsiState.blink
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨hf, hi⟩, hp⟩, hg⟩, h7⟩ := h
+      have hi' : c.close.inters = [0x20] := interOf_single hi (by decide) (by decide)
+      refine (hq ⟨hf, hi', getD_none hk.1 hp, hg, ?_⟩).elim
+      rw [← first_close c]
+      exact h7
+    · rfl
+  rw [hs, hsh, hbl]
   rfl
 
 theorem inter_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8} {f : UInt8}
@@ -1624,15 +1851,19 @@ theorem inter_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8} {f : 
 theorem verdict_inter {body : List UInt8} {f : UInt8} (h : Stream.csiVerdict body f = .withheld) :
     ¬(f = 0x71 ∧
           (Stream.Csi.read body).inters = [0x20] ∧
-          (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).ignored = false) ∧
+          (Stream.Csi.read body).marker = none ∧
+          (Stream.Csi.read body).ignored = false ∧ (Stream.Csi.read body).values.getD 0 0 < 7) ∧
       ¬(f = 0x70 ∧
           (Stream.Csi.read body).inters = [0x21] ∧
           (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).ignored = false) := by
   constructor
-  · rintro ⟨rfl, hi, hm, hg⟩
+  · rintro ⟨rfl, hi, hm, hg, h7⟩
     unfold Stream.csiVerdict at h
     simp only [hi, hm, hg, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, false_and, and_false] at h
     refute h
+    simp [Stream.interVerdict] at h
+    rw [List.getD_eq_getElem?_getD] at h7
+    omega
   · rintro ⟨rfl, hi, hm, hg⟩
     unfold Stream.csiVerdict at h
     simp only [hi, hm, hg, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, false_and, and_false] at h
@@ -1643,7 +1874,7 @@ theorem owned_inter {body : List UInt8} {f x : UInt8} (hx : x ∈ body) (hx1 : 0
     (Stream.Csi.read body).inters ≠ [0x20] ∧ (Stream.Csi.read body).inters ≠ [0x21] := by
   unfold Stream.csiOwned at h
   simp only [Bool.or_eq_true] at h
-  rcases h with h | h
+  rcases h with (h | h) | h
   · exfalso
     have hm : [0x1B, 0x5B] ++ body ++ [f] ∈ Stream.csiRequests := by simpa using h
     have key : ∀ r ∈ Stream.csiRequests, ∀ y ∈ r, ¬(0x20 ≤ y ∧ y ≤ 0x2F) := by decide
@@ -1656,12 +1887,16 @@ theorem owned_inter {body : List UInt8} {f x : UInt8} (hx : x ∈ body) (hx1 : 0
       first
       | cases h; done
       | constructor <;> (intro e; simp_all)
+  · simp only [Stream.Csi.modeAsked, Bool.and_eq_true, beq_iff_eq] at h
+    rw [h.1.2]
+    exact ⟨by decide, by decide⟩
 
 theorem long_inter {body : List UInt8} {f : UInt8}
     (h : Stream.longVerdict (Stream.Csi.read body) f = .withheld) :
     ¬(f = 0x71 ∧
           (Stream.Csi.read body).inters = [0x20] ∧
-          (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).ignored = false) ∧
+          (Stream.Csi.read body).marker = none ∧
+          (Stream.Csi.read body).ignored = false ∧ (Stream.Csi.read body).values.getD 0 0 < 7) ∧
       ¬(f = 0x70 ∧
           (Stream.Csi.read body).inters = [0x21] ∧
           (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).ignored = false) := by
@@ -1669,7 +1904,7 @@ theorem long_inter {body : List UInt8} {f : UInt8}
   split at h
   · rename_i hig
     exact
-      ⟨fun ⟨_, _, _, hg⟩ =>
+      ⟨fun ⟨_, _, _, hg, _⟩ =>
         absurd hig
           (by
             rw [hg]; decide),
@@ -1681,8 +1916,9 @@ theorem long_inter {body : List UInt8} {f : UInt8}
     · cases h
     · obtain ⟨hm, hi, hg⟩ := Mediation.read_spelling body
       obtain ⟨h1, h2⟩ := verdict_inter h
-      rw [hm, hi, hg] at h1 h2
-      exact ⟨fun ⟨a, b, c, _⟩ => h1 ⟨a, b, c, rfl⟩, fun ⟨a, b, c, _⟩ => h2 ⟨a, b, c, rfl⟩⟩
+      rw [hm, hi, hg] at h2
+      rw [hm, hi, hg, values_eq, read_spell_params, ← values_eq] at h1
+      exact ⟨fun ⟨a, b, c, _, e⟩ => h1 ⟨a, b, c, rfl, e⟩, fun ⟨a, b, c, _⟩ => h2 ⟨a, b, c, rfl⟩⟩
 
 /-! ## Each token the terminal keeps from its clients -/
 
@@ -1745,14 +1981,15 @@ theorem seq_hidden {v : Vt} (hb : v.atBoundary = true) {ps is : List UInt8} {f :
       ¬(f = 0x71 ∧
             (Stream.Csi.read (ps ++ x :: is')).inters = [0x20] ∧
             (Stream.Csi.read (ps ++ x :: is')).marker = none ∧
-            (Stream.Csi.read (ps ++ x :: is')).ignored = false) ∧
+            (Stream.Csi.read (ps ++ x :: is')).ignored = false ∧
+            (Stream.Csi.read (ps ++ x :: is')).values.getD 0 0 < 7) ∧
         ¬(f = 0x70 ∧
             (Stream.Csi.read (ps ++ x :: is')).inters = [0x21] ∧
             (Stream.Csi.read (ps ++ x :: is')).marker = none ∧
             (Stream.Csi.read (ps ++ x :: is')).ignored = false) := by
       rcases h' with h' | h'
       · obtain ⟨a, b⟩ := owned_inter (x := x) (by simp) hx1 hx2 h'
-        exact ⟨fun ⟨_, e, _, _⟩ => a e, fun ⟨_, e, _, _⟩ => b e⟩
+        exact ⟨fun ⟨_, e, _, _, _⟩ => a e, fun ⟨_, e, _, _⟩ => b e⟩
       · split at h'
         · exact verdict_inter h'
         · exact long_inter h'
@@ -1820,25 +2057,26 @@ theorem setModes_map (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool
   unfold Vt.setModes
   rw [List.foldl_map]
 
-theorem foldl_filter_idle {α β : Type} (g : β → α → β) (P : α → Bool)
-    (hg : ∀ a b, P a = false → g b a = b) :
-    ∀ (l : List α) (b : β), l.foldl g b = (l.filter P).foldl g b
-  | [], _ => rfl
-  | a :: l, b => by
+theorem foldl_filter_mem {α β : Type} (g : β → α → β) (P : α → Bool) :
+    ∀ (l : List α),
+      (∀ a ∈ l, ∀ b, P a = false → g b a = b) → ∀ b : β, l.foldl g b = (l.filter P).foldl g b
+  | [], _, _ => rfl
+  | a :: l, hg, b => by
+    have hl : ∀ x ∈ l, ∀ b, P x = false → g b x = b := fun x hx => hg x (List.mem_cons_of_mem a hx)
     cases ha : P a with
     | true =>
       rw [List.filter_cons_of_pos ha, List.foldl_cons, List.foldl_cons]
-      exact foldl_filter_idle g P hg l _
+      exact foldl_filter_mem g P l hl _
     | false =>
-      rw [List.filter_cons_of_neg (by simp [ha]), List.foldl_cons, hg a b ha]
-      exact foldl_filter_idle g P hg l b
+      rw [List.filter_cons_of_neg (by simp [ha]), List.foldl_cons, hg a List.mem_cons_self b ha]
+      exact foldl_filter_mem g P l hl b
 
-theorem setModes_filter (v : Vt) (priv on : Bool) (P : Nat → Bool)
-    (hidle : ∀ n (w : Vt), P n = false → w.setMode priv n on = w) {ps qs : List (Nat × Bool)}
+theorem setModes_filter (v : Vt) (priv on : Bool) (P : Nat → Bool) {ps qs : List (Nat × Bool)}
+    (hidle : ∀ n ∈ ps.map (·.1), ∀ w : Vt, P n = false → w.setMode priv n on = w)
     (hq : qs.map (·.1) = (ps.map (·.1)).filter P) :
     v.setModes priv ps on = v.setModes priv qs on := by
   rw [setModes_map, setModes_map, hq]
-  exact foldl_filter_idle (fun w n => w.setMode priv n on) P (fun a b ha => hidle a b ha) _ v
+  exact foldl_filter_mem (fun w n => w.setMode priv n on) P _ (fun a ha b hb => hidle a ha b hb) v
 
 theorem dispatch_values (v : Vt) {s t : CsiState} (hi : s.ignore = t.ignore) (hp : s.priv = t.priv)
     (hv : s.params.toList.map (·.1) = t.params.toList.map (·.1)) {f : UInt8}
@@ -1854,6 +2092,16 @@ theorem dispatch_values (v : Vt) {s t : CsiState} (hi : s.ignore = t.ignore) (hp
       v.setModes (s.priv == 0x3F) s.params.toList on =
         v.setModes (t.priv == 0x3F) t.params.toList on :=
     fun on => by rw [setModes_map, setModes_map, hv, hp]
+  have hrest :
+    s.params.toList.foldl (fun w p => w.restoreMode p.1) v =
+      t.params.toList.foldl (fun w p => w.restoreMode p.1) v := by
+    have e := congrArg (fun l : List Nat => l.foldl (fun w n => w.restoreMode n) v) hv
+    simpa only [List.foldl_map] using e
+  have hsave :
+    s.params.toList.foldl (fun w p => w.saveMode p.1) v =
+      t.params.toList.foldl (fun w p => w.saveMode p.1) v := by
+    have e := congrArg (fun l : List Nat => l.foldl (fun w n => w.saveMode n) v) hv
+    simpa only [List.foldl_map] using e
   have htk : s.takes f = t.takes f := by
     unfold CsiState.takes
     rw [hp]
@@ -1869,55 +2117,24 @@ theorem dispatch_values (v : Vt) {s t : CsiState} (hi : s.ignore = t.ignore) (hp
     rw [hi, htk]
     split
     · rfl
-    · simp only [harg, hsize, hempty, hmodes]
+    · simp only [harg, hsize, hempty, hmodes, hrest, hsave]
+      simp only [hp]
       split
       all_goals
         first
         | rfl
         | exact absurd rfl h6
 
-theorem close_haveCur (c : Stream.Csi.Collect) (h : c.close.params = []) :
-    c.close.haveCur = false := by
-  unfold Stream.Csi.Collect.close at h ⊢
-  by_cases hh : c.haveCur = true
-  · exfalso
-    rw [ite_eq_left hh] at h
-    by_cases hl : 16 ≤ c.params.length
-    · rw [ite_eq_left hl] at h
-      have h' : c.params = [] := h
-      rw [h'] at hl
-      simp at hl
-    · rw [ite_eq_right hl] at h
-      simp at h
-  · rw [ite_eq_right hh] at h ⊢
-    by_cases hz : c.params = []
-    · rw [ite_eq_left hz]
-      simpa using hh
-    · rw [ite_eq_right hz] at h ⊢
-      unfold Stream.Csi.Collect.push at h ⊢
-      by_cases hl : 16 ≤ c.params.length
-      · rw [ite_eq_left hl] at h
-        exact absurd h hz
-      · rw [ite_eq_right hl] at h
-        simp at h
-
-theorem first_close (c : Stream.Csi.Collect) :
-    (Mediation.toVt c.close).first = (c.close.params.map (·.1)).getD 0 0 := by
-  unfold CsiState.first
-  have hp : (Mediation.toVt c.close).params.toList = c.close.params := by simp [Mediation.toVt]
-  rw [hp]
-  cases h : c.close.params with
-  | cons p ps => rfl
-  | nil =>
-    have hc := close_haveCur c h
-    show (if c.close.haveCur = true then min c.close.cur 65535 else 0) = 0
-    rw [hc]
-    rfl
-
 theorem shape_congr {s t : CsiState} (h1 : s.inter = t.inter) (h2 : s.priv = t.priv)
     (h3 : s.ignore = t.ignore) (h4 : s.first = t.first) (f : UInt8) (o : Fin 7) :
     s.shape f o = t.shape f o := by
   unfold CsiState.shape
+  simp only [h1, h2, h3, h4]
+
+theorem blink_congr {s t : CsiState} (h1 : s.inter = t.inter) (h2 : s.priv = t.priv)
+    (h3 : s.ignore = t.ignore) (h4 : s.first = t.first) (f : UInt8) (o : Bool) :
+    s.blink f o = t.blink f o := by
+  unfold CsiState.blink
   simp only [h1, h2, h3, h4]
 
 theorem softResets_congr {s t : CsiState} (h1 : s.inter = t.inter) (h2 : s.priv = t.priv)
@@ -1940,7 +2157,7 @@ theorem interEnd_congr (v : Vt) {c d : Stream.Csi.Collect} (f : UInt8)
   unfold Vt.csiInterEnd
   dsimp only
   rw [Mediation.collect_close, Mediation.collect_close, softResets_congr e1 e2 e3,
-    shape_congr e1 e2 e3 e4]
+    shape_congr e1 e2 e3 e4, blink_congr e1 e2 e3 e4]
 
 theorem plain_feed_congr {v : Vt} (hb : v.atBoundary = true) {a b : List UInt8} {f : UInt8}
     (ha : ∀ x ∈ a, 0x30 ≤ x ∧ x ≤ 0x3F) (hb' : ∀ x ∈ b, 0x30 ≤ x ∧ x ≤ 0x3F) (h1 : 0x40 ≤ f)
@@ -2047,7 +2264,9 @@ theorem modes_feed {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UI
     {m : Option UInt8} (hmk : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read ps).marker = m)
     (hig : (Stream.Csi.read ps).ignored = false)
     (htk : ∀ s : CsiState, s.priv = m.getD 0 → s.ignore = false → Reads.Taken s f) (P : Nat → Bool)
-    (hidle : ∀ n (w : Vt), P n = false → w.setMode (m.getD 0 == 0x3F) n on = w) :
+    (hidle :
+      ∀ n ∈ (Stream.Csi.read ps).values,
+        ∀ w : Vt, P n = false → w.setMode (m.getD 0 == 0x3F) n on = w) :
     v.feed ([0x1B, 0x5B] ++ m.toList ++ Ref.params ((Stream.Csi.read ps).values.filter P) ++ [f]) =
       v.feed ([0x1B, 0x5B] ++ ps ++ [f]) := by
   have hcap := Mediation.read_capped ps
@@ -2133,18 +2352,658 @@ theorem plain_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UInt
     exact
       modes_feed hb hps h1 h2 (fun s hs => Reads.d68 v hs) (m := none) (by simp) hm hig
         (fun s hs hi => Reads.taken_plain hs hi _) (fun n => (Stream.ansiMode n).isSome)
-        (fun n w hn => setMode_ansi_idle w (by simpa using hn) true)
+        (fun n _ w hn => setMode_ansi_idle w (by simpa using hn) true)
   · rw [ansi_rewrites h]
     exact
       modes_feed hb hps h1 h2 (fun s hs => Reads.d6C v hs) (m := none) (by simp) hm hig
         (fun s hs hi => Reads.taken_plain hs hi _) (fun n => (Stream.ansiMode n).isSome)
-        (fun n w hn => setMode_ansi_idle w (by simpa using hn) false)
+        (fun n _ w hn => setMode_ansi_idle w (by simpa using hn) false)
   · exact absurd rfl h6
 
+/-! ## A DECSET or DECRST the mediator rewrites -/
+
+/-- A screen with the mouse's protocol `m`, the keypad `k` and the mouse's encoding `e`. -/
+def withMke (w : Vt) (m : Nat) (k : Bool) (e : Encoding) : Vt :=
+  { w with
+    modes :=
+      { w.modes with
+        mouse := m, appKeypad := k, mouseEncoding := e } }
+
+/-- The mouse's protocol after DECSET (`on`) or DECRST of the mode `n`, from `m`. -/
+def mouseStep (on : Bool) (m n : Nat) : Nat :=
+  if isM n then (if on then n else 0) else if n == 1001 then (if on then m else 0) else m
+
+/-- The keypad after DECSET (`on`) or DECRST of the mode `n`, from `k`. -/
+def keypadStep (on k : Bool) (n : Nat) : Bool := if n = 66 then on else k
+
+/-- The mouse's encoding after DECSET (`on`) or DECRST of the mode `n`, from `e`. -/
+def encStep (on : Bool) (e : Encoding) (n : Nat) : Encoding :=
+  match Encoding.ofMode n with
+  | some x => if on then x else if e = x then .none else e
+  | none => e
+
+/-- The mode and the setting of a sequence of the mouse, the keypad or an encoding. -/
+def pairOf : Ref.Seq → Nat × Bool
+  | .set m b => (m.number, b)
+  | .keypad b => (66, b)
+  | _ => (0, false)
+
+/-- The DEC private modes `Vt.setMode` acts on apart from the mouse, the keypad and the
+encodings. -/
+def Acts (n : Nat) : Bool :=
+  n == 1 || n == 5 || n == 6 || n == 7 || n == 12 || n == 25 || n == 47 || n == 1004 || n == 1034 ||
+    n == 1047 ||
+    n == 1048 ||
+    n == 1049 ||
+    n == 2004 ||
+    n == 2026
+
+theorem setMode_idle (w : Vt) {n : Nat} (ha : Acts n = false) (hk : Mke n = false) (on : Bool) :
+    w.setMode true n on = w := by
+  unfold Vt.setMode
+  simp only [↓reduceIte]
+  split
+  all_goals
+    first
+    | (cases ha; done)
+    | (cases hk; done)
+    | rfl
+
+theorem withMke_enterAlt (w : Vt) (sc : Bool) (m : Nat) (k : Bool) (e : Encoding) :
+    (withMke w m k e).enterAlt sc = withMke (w.enterAlt sc) m k e := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _⟩ := w
+  rcases ag with _ | ⟨_, _⟩ <;> cases sc <;> rfl
+
+theorem withMke_leaveAlt (w : Vt) (sc : Bool) (m : Nat) (k : Bool) (e : Encoding) :
+    (withMke w m k e).leaveAlt sc = withMke (w.leaveAlt sc) m k e := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _⟩ := w
+  rcases ag with _ | ⟨_, _⟩ <;> cases sc <;> rfl
+
+theorem withMke_setMode (w : Vt) {n : Nat} (hn : Mke n = false) (on : Bool) (m : Nat) (k : Bool)
+    (e : Encoding) : (withMke w m k e).setMode true n on = withMke (w.setMode true n on) m k e := by
+  cases ha : Acts n with
+  | false => rw [setMode_idle (withMke w m k e) ha hn, setMode_idle w ha hn]
+  | true =>
+    simp only [Acts, Bool.or_eq_true, beq_iff_eq, or_assoc] at ha
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · rfl
+    · rfl
+    · rfl
+    · rfl
+    · rfl
+    · rfl
+    · cases on
+      · exact withMke_leaveAlt w false m k e
+      · exact withMke_enterAlt w false m k e
+    · rfl
+    · rfl
+    · cases on
+      · exact withMke_leaveAlt w false m k e
+      · exact withMke_enterAlt w false m k e
+    · cases on <;> rfl
+    · cases on
+      · exact withMke_leaveAlt w true m k e
+      · exact withMke_enterAlt w true m k e
+    · rfl
+    · rfl
+
+theorem setMode_mke (w : Vt) (m : Nat) (k : Bool) (e : Encoding) {n : Nat} (hn : Mke n = true)
+    (on : Bool) :
+    (withMke w m k e).setMode true n on =
+      withMke w (mouseStep on m n) (keypadStep on k n) (encStep on e n) := by
+  simp only [Mke, Bool.or_eq_true, beq_iff_eq, or_assoc] at hn
+  rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals cases on <;> rfl
+
+theorem ofMode_none {n : Nat} (h1 : n ≠ 1005) (h2 : n ≠ 1006) (h3 : n ≠ 1015) (h4 : n ≠ 1016) :
+    Encoding.ofMode n = none := by
+  unfold Encoding.ofMode
+  split
+  all_goals
+    first
+    | (exfalso; omega)
+    | rfl
+
+theorem ofMode_ne {n : Nat} {x : Encoding} (h : Encoding.ofMode n = some x) : x ≠ .none := by
+  unfold Encoding.ofMode at h
+  split at h
+  all_goals
+    first
+    | (cases h; done)
+    | (cases h; decide)
+
+theorem enc_ne {vs : List Nat} {x : Encoding} (h : (encsOf vs).getLast? = some x) : x ≠ .none := by
+  obtain ⟨_, -, hn⟩ := List.mem_filterMap.1 (List.mem_of_getLast? h)
+  exact ofMode_ne hn
+
+theorem steps_idle (on : Bool) {n : Nat} (hn : Mke n = false) (m : Nat) (k : Bool) (e : Encoding) :
+    mouseStep on m n = m ∧ keypadStep on k n = k ∧ encStep on e n = e := by
+  simp only [Mke, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at hn
+  have h1 : ¬isM n = true := by
+    rw [Bool.not_eq_true]
+    simp only [isM, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+    omega
+  have h2 : ¬(n == 1001) = true := by
+    simp only [beq_iff_eq]
+    omega
+  refine ⟨?_, ite_eq_right (by omega), ?_⟩
+  · unfold mouseStep
+    rw [ite_eq_right h1, ite_eq_right h2]
+  · simp only [encStep, ofMode_none (n := n) (by omega) (by omega) (by omega) (by omega)]
+
+theorem setMode_keeps (w : Vt) {n : Nat} (hn : Mke n = false) (on : Bool) :
+    (w.setMode true n on).modes.mouse = w.modes.mouse ∧
+      (w.setMode true n on).modes.appKeypad = w.modes.appKeypad ∧
+      (w.setMode true n on).modes.mouseEncoding = w.modes.mouseEncoding := by
+  have e := withMke_setMode w hn on w.modes.mouse w.modes.appKeypad w.modes.mouseEncoding
+  have e1 := congrArg (fun x : Vt => x.modes.mouse) e
+  have e2 := congrArg (fun x : Vt => x.modes.appKeypad) e
+  have e3 := congrArg (fun x : Vt => x.modes.mouseEncoding) e
+  exact ⟨e1, e2, e3⟩
+
+theorem foldl_withMke (on : Bool) (m : Nat) (k : Bool) (e : Encoding) :
+    ∀ l : List Nat,
+      (∀ n ∈ l, Mke n = false) →
+        ∀ x : Vt,
+          l.foldl (fun w n => w.setMode true n on) (withMke x m k e) =
+            withMke (l.foldl (fun w n => w.setMode true n on) x) m k e
+  | [], _, _ => rfl
+  | n :: l, h, x => by
+    simp only [List.foldl_cons]
+    rw [withMke_setMode x (h n List.mem_cons_self) on m k e]
+    exact foldl_withMke on m k e l (fun a ha => h a (List.mem_cons_of_mem n ha)) _
+
+theorem keeps_fold (on : Bool) {l : List Nat} (hl : ∀ n ∈ l, Mke n = false) (v : Vt) :
+    (l.foldl (fun w n => w.setMode true n on) v).modes.mouse = v.modes.mouse ∧
+      (l.foldl (fun w n => w.setMode true n on) v).modes.appKeypad = v.modes.appKeypad ∧
+      (l.foldl (fun w n => w.setMode true n on) v).modes.mouseEncoding = v.modes.mouseEncoding := by
+  have e := foldl_withMke on v.modes.mouse v.modes.appKeypad v.modes.mouseEncoding l hl v
+  have e1 := congrArg (fun x : Vt => x.modes.mouse) e
+  have e2 := congrArg (fun x : Vt => x.modes.appKeypad) e
+  have e3 := congrArg (fun x : Vt => x.modes.mouseEncoding) e
+  exact ⟨e1, e2, e3⟩
+
+theorem filter_nMke (vs : List Nat) : ∀ n ∈ vs.filter (fun n => !Mke n), Mke n = false := by
+  intro n hn
+  simpa using (List.mem_filter.1 hn).2
+
+theorem plain_mke {on : Bool} {n : Nat} (h : (Stream.decMode on n).isSome = true) :
+    Mke n = false := by
+  cases hM : Mke n with
+  | false => rfl
+  | true =>
+    simp only [Mke, Bool.or_eq_true, beq_iff_eq, or_assoc] at hM
+    rcases hM with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    all_goals cases h
+
+theorem plain_fold (on : Bool) (vs : List Nat) (v : Vt) :
+    (vs.filter fun n => !Mke n).foldl (fun w n => w.setMode true n on) v =
+      (plainOf on vs).foldl (fun w n => w.setMode true n on) v := by
+  have hidle :
+    ∀ a ∈ vs.filter (fun n => !Mke n),
+      ∀ b : Vt, (Stream.decMode on a).isSome = false → b.setMode true a on = b :=
+    fun a ha b hd => setMode_quiet b (by simpa using hd) (Or.inl (filter_nMke vs a ha))
+  rw [foldl_filter_mem (fun w n => w.setMode true n on) (fun n => (Stream.decMode on n).isSome) _
+      hidle v,
+    List.filter_filter]
+  unfold plainOf
+  congr 1
+  apply List.filter_congr
+  intro n _
+  cases hd : (Stream.decMode on n).isSome with
+  | false => simp
+  | true => simp [plain_mke hd]
+
+theorem setModes_split (on : Bool) :
+    ∀ (vs : List Nat) (v : Vt),
+      vs.foldl (fun w n => w.setMode true n on) v =
+        withMke ((vs.filter fun n => !Mke n).foldl (fun w n => w.setMode true n on) v)
+          (vs.foldl (mouseStep on) v.modes.mouse) (vs.foldl (keypadStep on) v.modes.appKeypad)
+          (vs.foldl (encStep on) v.modes.mouseEncoding)
+  | [], _ => rfl
+  | n :: vs, v => by
+    cases hk : Mke n with
+    | true =>
+      rw [List.filter_cons_of_neg (by simp [hk])]
+      simp only [List.foldl_cons]
+      rw [show
+          v.setMode true n on =
+            withMke v (mouseStep on v.modes.mouse n) (keypadStep on v.modes.appKeypad n)
+              (encStep on v.modes.mouseEncoding n)
+          from setMode_mke v v.modes.mouse v.modes.appKeypad v.modes.mouseEncoding hk on,
+        setModes_split on vs, foldl_withMke on _ _ _ _ (filter_nMke vs)]
+      rfl
+    | false =>
+      obtain ⟨k1, k2, k3⟩ := setMode_keeps v hk on
+      obtain ⟨s1, s2, s3⟩ := steps_idle on hk v.modes.mouse v.modes.appKeypad v.modes.mouseEncoding
+      rw [List.filter_cons_of_pos (by simp [hk])]
+      simp only [List.foldl_cons]
+      rw [s1, s2, s3, setModes_split on vs (v.setMode true n on), k1, k2, k3]
+
+theorem pairs_mke (w : Vt) :
+    ∀ (m : Nat) (k : Bool) (e : Encoding) (ps : List (Nat × Bool)),
+      (∀ p ∈ ps, Mke p.1 = true) →
+        ps.foldl (fun x p => x.setMode true p.1 p.2) (withMke w m k e) =
+          withMke w (ps.foldl (fun m p => mouseStep p.2 m p.1) m)
+            (ps.foldl (fun k p => keypadStep p.2 k p.1) k)
+            (ps.foldl (fun e p => encStep p.2 e p.1) e)
+  | _, _, _, [], _ => rfl
+  | m, k, e, p :: ps, hP => by
+    simp only [List.foldl_cons]
+    rw [setMode_mke w m k e (hP p List.mem_cons_self) p.2]
+    exact pairs_mke w _ _ _ ps fun q hq => hP q (List.mem_cons_of_mem p hq)
+
+theorem foldl_fix {α β : Type} (f : β → α → β) :
+    ∀ l : List α, (∀ a ∈ l, ∀ b, f b a = b) → ∀ b, l.foldl f b = b
+  | [], _, _ => rfl
+  | a :: l, h, b => by
+    rw [List.foldl_cons, h a List.mem_cons_self]
+    exact foldl_fix f l (fun x hx => h x (List.mem_cons_of_mem a hx)) b
+
+theorem mfold_on :
+    ∀ (vs : List Nat) (m : Nat), vs.foldl (mouseStep true) m = ((vs.filter isM).getLast?).getD m
+  | [], _ => rfl
+  | n :: vs, m => by
+    rw [List.foldl_cons, mfold_on vs]
+    cases hn : isM n with
+    | true =>
+      rw [List.filter_cons_of_pos hn, List.getLast?_cons, Option.getD_some]
+      simp only [mouseStep, hn, ↓reduceIte]
+    | false =>
+      rw [List.filter_cons_of_neg (by simp [hn])]
+      simp only [mouseStep, hn, Bool.false_eq_true, ↓reduceIte, ite_self]
+
+theorem ms_off (m n : Nat) :
+    mouseStep false m n = if (n == 9 || (1000 ≤ n && n ≤ 1003)) = true then 0 else m := by
+  by_cases h : n = 9 ∨ n = 1000 ∨ n = 1001 ∨ n = 1002 ∨ n = 1003
+  · rcases h with rfl | rfl | rfl | rfl | rfl <;> rfl
+  · have h1 : ¬isM n = true := by
+      rw [Bool.not_eq_true]
+      simp only [isM, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+      omega
+    have h2 : ¬(n == 1001) = true := by
+      simp only [beq_iff_eq]
+      omega
+    have h3 : ¬(n == 9 || (1000 ≤ n && n ≤ 1003)) = true := by
+      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq]
+      omega
+    unfold mouseStep
+    rw [ite_eq_right h1, ite_eq_right h2, ite_eq_right h3]
+
+theorem mfold_off :
+    ∀ (vs : List Nat) (m : Nat),
+      vs.foldl (mouseStep false) m =
+        if (vs.any fun n => n == 9 || (1000 ≤ n && n ≤ 1003)) = true then 0 else m
+  | [], _ => rfl
+  | n :: vs, m => by
+    rw [List.foldl_cons, mfold_off vs, ms_off, List.any_cons]
+    by_cases hn : (n == 9 || (1000 ≤ n && n ≤ 1003)) = true
+    · rw [ite_eq_left hn, ite_self, hn, Bool.true_or, ite_eq_left (rfl : true = true)]
+    · rw [ite_eq_right hn, Bool.eq_false_iff.2 hn, Bool.false_or]
+
+theorem kfold (on : Bool) :
+    ∀ (vs : List Nat) (k : Bool),
+      vs.foldl (keypadStep on) k = if vs.contains 66 = true then on else k
+  | [], _ => rfl
+  | n :: vs, k => by
+    rw [List.foldl_cons, kfold on vs, List.contains_cons]
+    by_cases h : n = 66
+    · subst h
+      rw [show keypadStep on k 66 = on from rfl, ite_self, beq_self_eq_true, Bool.true_or,
+        ite_eq_left (rfl : true = true)]
+    · rw [show keypadStep on k n = k from ite_eq_right h, beq_eq_false_iff_ne.2 (Ne.symm h),
+        Bool.false_or]
+
+theorem efold_on :
+    ∀ (vs : List Nat) (e : Encoding), vs.foldl (encStep true) e = ((encsOf vs).getLast?).getD e
+  | [], _ => rfl
+  | n :: vs, e => by
+    rw [List.foldl_cons, efold_on vs]
+    unfold encsOf
+    cases ho : Encoding.ofMode n with
+    | none =>
+      rw [List.filterMap_cons_none ho]
+      simp only [encStep, ho]
+    | some x =>
+      rw [List.filterMap_cons_some ho, List.getLast?_cons, Option.getD_some]
+      simp only [encStep, ho, ↓reduceIte]
+
+theorem mouseTo_fold {p : Nat} (hp : isM p = true) (m : Nat) :
+    ((Ref.mouseTo p).map pairOf).foldl (fun m q => mouseStep q.2 m q.1) m = p := by
+  simp only [isM, Bool.or_eq_true, beq_iff_eq, or_assoc] at hp
+  rcases hp with rfl | rfl | rfl | rfl <;> rfl
+
+theorem encTo_fold {e : Encoding} (he : e ≠ .none) (x : Encoding) :
+    ((Ref.encodingTo e).map pairOf).foldl (fun x q => encStep q.2 x q.1) x = e := by
+  cases e
+  · exact absurd rfl he
+  all_goals rfl
+
+theorem mouse_value (on : Bool) (vs : List Nat) (m : Nat) :
+    ((mouseOf on vs).map pairOf).foldl (fun m q => mouseStep q.2 m q.1) m =
+      vs.foldl (mouseStep on) m := by
+  cases on
+  · rw [mfold_off]
+    unfold mouseOf
+    rw [ite_eq_right Bool.false_ne_true]
+    by_cases hc : (vs.any fun n => n == 9 || (1000 ≤ n && n ≤ 1003)) = true
+    · rw [ite_eq_left hc, ite_eq_left hc]
+      rfl
+    · rw [ite_eq_right hc, ite_eq_right hc, List.map_nil, List.foldl_nil]
+  · rw [mfold_on]
+    unfold mouseOf
+    rw [ite_eq_left (rfl : true = true)]
+    cases hl : (vs.filter isM).getLast? with
+    | none => rfl
+    | some _ => exact mouseTo_fold (List.mem_filter.1 (List.mem_of_getLast? hl)).2 m
+
+theorem kp_value (on : Bool) (vs : List Nat) (k : Bool) :
+    ((keypadOf on vs).map pairOf).foldl (fun k q => keypadStep q.2 k q.1) k =
+      vs.foldl (keypadStep on) k := by
+  rw [kfold]
+  unfold keypadOf
+  by_cases hc : vs.contains 66 = true
+  · rw [ite_eq_left hc, ite_eq_left hc]
+    rfl
+  · rw [ite_eq_right hc, ite_eq_right hc, List.map_nil, List.foldl_nil]
+
+theorem enc_value {on : Bool} {vs : List Nat} (h1 : ¬(on = false ∧ encsOf vs ≠ [])) (e : Encoding) :
+    ((encOf on vs).map pairOf).foldl (fun x q => encStep q.2 x q.1) e =
+      vs.foldl (encStep on) e := by
+  cases on
+  · have he : encsOf vs = [] := Decidable.byContradiction fun hne => h1 ⟨rfl, hne⟩
+    have hn : ∀ n ∈ vs, Encoding.ofMode n = none := List.filterMap_eq_nil_iff.1 he
+    rw [foldl_fix (encStep false) vs (fun n hn' y => by simp only [encStep, hn n hn'])]
+    unfold encOf
+    rw [he]
+    rfl
+  · rw [efold_on]
+    unfold encOf
+    cases hl : (encsOf vs).getLast? with
+    | none => rfl
+    | some _ => exact encTo_fold (enc_ne hl) e
+
+theorem mem_off {s : Ref.Seq} (hs : s ∈ Ref.mouseOff) :
+    ∃ n b, s = .set (.mouse n) b ∧ (n = 9 ∨ n = 1000 ∨ n = 1001 ∨ n = 1002 ∨ n = 1003) := by
+  obtain ⟨n, hn, rfl⟩ := List.mem_map.1 hs
+  exact ⟨n, false, rfl, by simpa using hn⟩
+
+theorem mem_mouse {on : Bool} {vs : List Nat} {s : Ref.Seq} (hs : s ∈ mouseOf on vs) :
+    ∃ n b, s = .set (.mouse n) b ∧ (n = 9 ∨ n = 1000 ∨ n = 1001 ∨ n = 1002 ∨ n = 1003) := by
+  unfold mouseOf at hs
+  cases on
+  · simp only [Bool.false_eq_true, ↓reduceIte] at hs
+    split at hs
+    · exact mem_off hs
+    · simp at hs
+  · simp only [↓reduceIte] at hs
+    cases hl : (vs.filter isM).getLast? with
+    | none => simp [hl] at hs
+    | some p =>
+      simp only [hl] at hs
+      unfold Ref.mouseTo at hs
+      rcases List.mem_append.1 hs with hs | hs
+      · exact mem_off hs
+      · have hp := (List.mem_filter.1 (List.mem_of_getLast? hl)).2
+        simp only [isM, Bool.or_eq_true, beq_iff_eq] at hp
+        split at hs
+        · exact ⟨p, true, List.mem_singleton.1 hs, by omega⟩
+        · simp at hs
+
+theorem mem_kp {on : Bool} {vs : List Nat} {s : Ref.Seq} (hs : s ∈ keypadOf on vs) :
+    s = .keypad on := by
+  unfold keypadOf at hs
+  split at hs
+  · exact List.mem_singleton.1 hs
+  · simp at hs
+
+theorem mem_enc {on : Bool} {vs : List Nat} {s : Ref.Seq} (hs : s ∈ encOf on vs) :
+    ∃ e b, s = .set (.encoding e) b ∧ e ≠ .none := by
+  unfold encOf at hs
+  cases hl : (encsOf vs).getLast? with
+  | none => simp [hl] at hs
+  | some x =>
+    simp only [hl] at hs
+    split at hs
+    · unfold Ref.encodingTo at hs
+      rcases List.mem_append.1 hs with hs | hs
+      · obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hs
+        exact
+          ⟨a, false, rfl, fun he => by
+            subst he; simp at ha⟩
+      · split at hs
+        · simp at hs
+        · rename_i hne
+          exact ⟨x, true, List.mem_singleton.1 hs, hne⟩
+    · simp at hs
+
+theorem keypad_feed {w : Vt} (hb : w.atBoundary = true) (b : Bool) :
+    w.feed (Ref.Seq.keypad b).bytes = Reads.calm (w.setMode true 66 b) := by
+  obtain ⟨hg, hu⟩ := (atBoundary_iff w).1 hb
+  cases b
+  · rw [show (Ref.Seq.keypad false).bytes = [0x1B, 0x3E] from rfl,
+      Conform.esc_feed_ground 0x3E hg hu rfl hu]
+    rfl
+  · rw [show (Ref.Seq.keypad true).bytes = [0x1B, 0x3D] from rfl,
+      Conform.esc_feed_ground 0x3D hg hu rfl hu]
+    rfl
+
+theorem small_of {on : Bool} {vs : List Nat} {s : Ref.Seq}
+    (hs : s ∈ mouseOf on vs ++ keypadOf on vs ++ encOf on vs) :
+    Mke (pairOf s).1 = true ∧
+      ∀ x : Vt,
+        x.atBoundary = true →
+          x.feed s.bytes = Reads.calm (x.setMode true (pairOf s).1 (pairOf s).2) := by
+  rcases List.mem_append.1 hs with hs | hs
+  · rcases List.mem_append.1 hs with hs | hs
+    · obtain ⟨n, b, rfl, hn⟩ := mem_mouse hs
+      refine ⟨?_, fun x hx => Reads.set_feed hx (n := n) (by omega) b⟩
+      rcases hn with rfl | rfl | rfl | rfl | rfl <;> rfl
+    · obtain rfl := mem_kp hs
+      exact ⟨rfl, fun x hx => keypad_feed hx on⟩
+  · obtain ⟨e, b, rfl, he⟩ := mem_enc hs
+    refine ⟨?_, fun x hx => Reads.set_feed hx (n := e.mode) ?_ b⟩
+    · cases e
+      · exact absurd rfl he
+      all_goals rfl
+    · cases e <;> decide
+
+theorem seqs_feed :
+    ∀ (ss : List Ref.Seq) (w : Vt),
+      w.atBoundary = true →
+        ss ≠ [] →
+        (∀ s ∈ ss,
+          ∀ x : Vt,
+            x.atBoundary = true →
+              x.feed s.bytes = Reads.calm (x.setMode true (pairOf s).1 (pairOf s).2)) →
+        w.feed (ss.flatMap Ref.Seq.bytes) =
+          Reads.calm ((ss.map pairOf).foldl (fun x p => x.setMode true p.1 p.2) w)
+  | [], _, _, h, _ => absurd rfl h
+  | [s], w, hb, _, hall => by
+    rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    exact hall s List.mem_cons_self w hb
+  | s :: t :: rest, w, hb, _, hall => by
+    have hb' : (Reads.calm (w.setMode true (pairOf s).1 (pairOf s).2)).atBoundary = true :=
+      (atBoundary_iff _).2
+        ⟨rfl, (un_setMode w true (pairOf s).1 (pairOf s).2).trans ((atBoundary_iff w).1 hb).2⟩
+    rw [List.flatMap_cons, Vt.feed_append, hall s List.mem_cons_self w hb, List.map_cons,
+      List.foldl_cons,
+      seqs_feed (t :: rest) _ hb' (List.cons_ne_nil _ _) fun x hx =>
+        hall x (List.mem_cons_of_mem s hx)]
+    exact
+      Reads.calm_of (f := fun v =>
+        ((t :: rest).map pairOf).foldl (fun x p => x.setMode true p.1 p.2) v)
+        (Reads.Parsed.foldl (fun (p : Nat × Bool) => Reads.parsed_setMode true p.1 p.2) _)
+        (Blind.foldl (fun (p : Nat × Bool) => blind_setMode true p.1 p.2) _) _
+
+theorem mouse_fold (on : Bool) (vs : List Nat) (m : Nat) :
+    ((mouseOf on vs ++ keypadOf on vs ++ encOf on vs).map pairOf).foldl
+        (fun m p => mouseStep p.2 m p.1) m =
+      vs.foldl (mouseStep on) m := by
+  have hK : ∀ p ∈ (keypadOf on vs).map pairOf, ∀ y, mouseStep p.2 y p.1 = y := by
+    intro p hp y
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hp
+    obtain rfl := mem_kp hs
+    rfl
+  have hE : ∀ p ∈ (encOf on vs).map pairOf, ∀ y, mouseStep p.2 y p.1 = y := by
+    intro p hp y
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hp
+    obtain ⟨e, b, rfl, -⟩ := mem_enc hs
+    cases e <;> rfl
+  rw [List.map_append, List.map_append, List.foldl_append, List.foldl_append, foldl_fix _ _ hE,
+    foldl_fix _ _ hK, mouse_value]
+
+theorem kp_fold (on : Bool) (vs : List Nat) (k : Bool) :
+    ((mouseOf on vs ++ keypadOf on vs ++ encOf on vs).map pairOf).foldl
+        (fun k p => keypadStep p.2 k p.1) k =
+      vs.foldl (keypadStep on) k := by
+  have hM : ∀ p ∈ (mouseOf on vs).map pairOf, ∀ y, keypadStep p.2 y p.1 = y := by
+    intro p hp y
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hp
+    obtain ⟨n, b, rfl, hn⟩ := mem_mouse hs
+    exact ite_eq_right (show n ≠ 66 by omega)
+  have hE : ∀ p ∈ (encOf on vs).map pairOf, ∀ y, keypadStep p.2 y p.1 = y := by
+    intro p hp y
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hp
+    obtain ⟨e, b, rfl, -⟩ := mem_enc hs
+    cases e <;> rfl
+  rw [List.map_append, List.map_append, List.foldl_append, List.foldl_append, foldl_fix _ _ hE,
+    foldl_fix _ _ hM, kp_value]
+
+theorem enc_fold {on : Bool} {vs : List Nat} (h1 : ¬(on = false ∧ encsOf vs ≠ [])) (e : Encoding) :
+    ((mouseOf on vs ++ keypadOf on vs ++ encOf on vs).map pairOf).foldl
+        (fun x p => encStep p.2 x p.1) e =
+      vs.foldl (encStep on) e := by
+  have hM : ∀ p ∈ (mouseOf on vs).map pairOf, ∀ y, encStep p.2 y p.1 = y := by
+    intro p hp y
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hp
+    obtain ⟨n, b, rfl, hn⟩ := mem_mouse hs
+    show encStep b y n = y
+    simp only [encStep, ofMode_none (n := n) (by omega) (by omega) (by omega) (by omega)]
+  have hK : ∀ p ∈ (keypadOf on vs).map pairOf, ∀ y, encStep p.2 y p.1 = y := by
+    intro p hp y
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hp
+    obtain rfl := mem_kp hs
+    rfl
+  rw [List.map_append, List.map_append, List.foldl_append, List.foldl_append, foldl_fix _ _ hK,
+    foldl_fix _ _ hM, enc_value h1]
+
+theorem tail_feed {on : Bool} {vs : List Nat} (h1 : ¬(on = false ∧ encsOf vs ≠ []))
+    (h2 : mouseOf on vs ++ keypadOf on vs ++ encOf on vs ≠ []) {H : Vt} (hH : H.atBoundary = true)
+    {m : Nat} {k : Bool} {e : Encoding} (hm : H.modes.mouse = m) (hk : H.modes.appKeypad = k)
+    (he : H.modes.mouseEncoding = e) :
+    H.feed ((mouseOf on vs ++ keypadOf on vs ++ encOf on vs).flatMap Ref.Seq.bytes) =
+      Reads.calm
+        (withMke H (vs.foldl (mouseStep on) m) (vs.foldl (keypadStep on) k)
+          (vs.foldl (encStep on) e)) := by
+  have hP : ∀ p ∈ (mouseOf on vs ++ keypadOf on vs ++ encOf on vs).map pairOf, Mke p.1 = true := by
+    intro p hp
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hp
+    exact (small_of hs).1
+  subst hm hk he
+  rw [seqs_feed _ H hH h2 (fun s hs => (small_of hs).2), ← mouse_fold on vs, ← kp_fold on vs, ←
+    enc_fold h1]
+  exact congrArg Reads.calm (pairs_mke H H.modes.mouse H.modes.appKeypad H.modes.mouseEncoding _ hP)
+
+theorem head_feed {w : Vt} (hb : w.atBoundary = true) (on : Bool) {L : List Nat}
+    (hl : L.length ≤ 16) (hv : ∀ n ∈ L, n ≤ 65535) :
+    w.feed ([0x1B, 0x5B, 0x3F] ++ Ref.params L ++ [if on then 0x68 else 0x6C]) =
+      Reads.calm (L.foldl (fun x n => x.setMode true n on) w) := by
+  have hmk : ∀ x ∈ (some (0x3F : UInt8)), 0x3C ≤ x ∧ x ≤ 0x3F := by simp
+  have hrd := read_refParams hmk hl hv (is := []) (by simp)
+  simp only [List.append_nil] at hrd
+  have hsp := Mediation.read_csi hmk hl
+  have hp : (Reads.col ((some (0x3F : UInt8)).toList ++ Ref.params L)).priv = 0x3F := by
+    rw [Reads.col_priv, hsp.1]
+    rfl
+  have hi : (Reads.col ((some (0x3F : UInt8)).toList ++ Ref.params L)).ignore = false := by
+    rw [Reads.col_ignore, hsp.2.2]
+  have e :=
+    Reads.feed_csi hb (refParams_bytes hmk L) (f := if on then 0x68 else 0x6C)
+      (by cases on <;> decide) (by cases on <;> decide)
+  refine e.trans ?_
+  show Reads.calm (w.csiDispatch (Reads.col ((some (0x3F : UInt8)).toList ++ Ref.params L)) _) = _
+  have hL : (L.map (·, false)).map (·.1) = L := by
+    rw [List.map_map]
+    exact List.map_id' L
+  rw [Reads.d_modes w hp hi on, setModes_map, Reads.col_params, hrd, hL]
+
+theorem orig_feed {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
+    (hps : ∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) (hm : (Stream.Csi.read ps).marker = some 0x3F)
+    (hig : (Stream.Csi.read ps).ignored = false) (on : Bool) :
+    v.feed ([0x1B, 0x5B] ++ ps ++ [if on then 0x68 else 0x6C]) =
+      Reads.calm ((Stream.Csi.read ps).values.foldl (fun w n => w.setMode true n on) v) := by
+  have hp : (Reads.col ps).priv = 0x3F := by
+    rw [Reads.col_priv, hm]
+    rfl
+  have hi : (Reads.col ps).ignore = false := by rw [Reads.col_ignore, hig]
+  rw [Reads.feed_csi hb hps (by cases on <;> decide) (by cases on <;> decide)]
+  show Reads.calm (v.csiDispatch (Reads.col ps) _) = _
+  rw [Reads.d_modes v hp hi on, setModes_map, Reads.col_params, ← values_eq]
+
+theorem rw_feed {v : Vt} (hb : v.atBoundary = true) (on : Bool) {vs : List Nat}
+    (hlen : vs.length ≤ 16) (hle : ∀ n ∈ vs, n ≤ 65535) (h1 : ¬(on = false ∧ encsOf vs ≠ []))
+    (h2 : mouseOf on vs ++ keypadOf on vs ++ encOf on vs ≠ []) :
+    v.feed
+        (headOf on vs (if on then 0x68 else 0x6C) ++
+          (mouseOf on vs ++ keypadOf on vs ++ encOf on vs).flatMap Ref.Seq.bytes) =
+      Reads.calm (vs.foldl (fun w n => w.setMode true n on) v) := by
+  have hk : ∀ n ∈ plainOf on vs, Mke n = false := fun n hn => plain_mke (List.mem_filter.1 hn).2
+  obtain ⟨k1, k2, k3⟩ := keeps_fold on hk v
+  rw [setModes_split on vs v, plain_fold on vs v, Vt.feed_append]
+  unfold headOf
+  by_cases hP : plainOf on vs = []
+  · rw [ite_eq_left hP, feed_nil, hP]
+    exact tail_feed h1 h2 hb rfl rfl rfl
+  · have hL : (plainOf on vs).length ≤ 16 := Nat.le_trans (List.length_filter_le _ _) hlen
+    have hV : ∀ n ∈ plainOf on vs, n ≤ 65535 := fun n hn => hle n (List.mem_filter.1 hn).1
+    have hX :
+      (Reads.calm ((plainOf on vs).foldl (fun w n => w.setMode true n on) v)).atBoundary = true :=
+      (atBoundary_iff _).2
+        ⟨rfl,
+          (un_foldl (fun w n => w.setMode true n on) (fun w n => un_setMode w true n on)
+                (plainOf on vs) v).trans
+            ((atBoundary_iff v).1 hb).2⟩
+    rw [ite_eq_right hP, head_feed hb on hL hV]
+    exact tail_feed h1 h2 hX k1 k2 k3
+
+theorem decModes_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
+    (hps : ∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) (hm : (Stream.Csi.read ps).marker = some 0x3F)
+    (hig : (Stream.Csi.read ps).ignored = false) {on : Bool} {bytes : List UInt8}
+    (h :
+      Stream.decModes on (Stream.Csi.read ps).values (if on then 0x68 else 0x6C) =
+        .rewrites bytes) :
+    v.feed bytes = v.feed ([0x1B, 0x5B] ++ ps ++ [if on then 0x68 else 0x6C]) := by
+  rw [decModes_split] at h
+  rcases ite3_rw h with ⟨h1, ⟨h2, h3⟩ | ⟨h2, h3⟩⟩
+  · rw [decm_rewrites h3]
+    exact
+      modes_feed (on := on) hb hps (by cases on <;> decide) (by cases on <;> decide)
+        (fun s hs => by
+          cases on with
+          | false => exact Reads.d6C v hs
+          | true => exact Reads.d68 v hs)
+        (m := some 0x3F) (by simp) hm hig
+        (fun s hs hi => Reads.taken_dec hs hi (by cases on <;> decide))
+        (fun n => (Stream.decMode on n).isSome)
+        (fun n hn w hd => setMode_quiet w (by simpa using hd) (quiet_of h1 h2 hn))
+  · subst h3
+    have hcap := Mediation.read_capped ps
+    have hlen : (Stream.Csi.read ps).values.length ≤ 16 := by
+      rw [values_eq, List.length_map]
+      exact hcap.1
+    have hle : ∀ n ∈ (Stream.Csi.read ps).values, n ≤ 65535 := by
+      intro n hn
+      rw [values_eq] at hn
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hn
+      exact hcap.2 p hp
+    rw [orig_feed hb hps hm hig on]
+    exact rw_feed hb on hlen hle h1 h2
+
 theorem dec_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UInt8}
-    (hps : ∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E)
-    (hm : (Stream.Csi.read ps).marker = some 0x3F) (hig : (Stream.Csi.read ps).ignored = false)
-    {bytes : List UInt8} (h : Stream.decVerdict (Stream.Csi.read ps).values f = .rewrites bytes) :
+    (hps : ∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) (hm : (Stream.Csi.read ps).marker = some 0x3F)
+    (hig : (Stream.Csi.read ps).ignored = false) {bytes : List UInt8}
+    (h : Stream.decVerdict (Stream.Csi.read ps).values f = .rewrites bytes) :
     v.feed bytes = v.feed ([0x1B, 0x5B] ++ ps ++ [f]) := by
   have hp : (Reads.col ps).priv = 0x3F := by
     rw [Reads.col_priv, hm]; rfl
@@ -2154,17 +3013,8 @@ theorem dec_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UInt8}
   split at h
   all_goals try (cases h; done)
   all_goals try (split at h <;> cases h; done)
-  · rw [decm_rewrites h]
-    exact
-      modes_feed hb hps h1 h2 (fun s hs => Reads.d68 v hs) (m := some 0x3F) (by simp) hm hig
-        (fun s hs hi => Reads.taken_dec hs hi (by decide)) (fun n => (Stream.decMode true n).isSome)
-        (fun n w hn => setMode_dec_idle w (by simpa using hn))
-  · rw [decm_rewrites h]
-    exact
-      modes_feed hb hps h1 h2 (fun s hs => Reads.d6C v hs) (m := some 0x3F) (by simp) hm hig
-        (fun s hs hi => Reads.taken_dec hs hi (by decide))
-        (fun n => (Stream.decMode false n).isSome)
-        (fun n w hn => setMode_dec_idle w (by simpa using hn))
+  · exact decModes_rw hb hps hm hig (on := true) h
+  · exact decModes_rw hb hps hm hig (on := false) h
   · have key : bytes = Ref.eraseSaved ∧ ((Stream.Csi.read ps).values).getD 0 0 = 3 := by
       revert h
       split
@@ -2258,8 +3108,6 @@ theorem sgr_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
     | cons _ _ => rfl
   simp only [he1, he2, Bool.false_eq_true, ↓reduceIte]
   rw [go_entries (Stream.Csi.read ps).params, hfl]
-
-theorem values_eq (c : Stream.Csi) : c.values = c.params.map (·.1) := rfl
 
 theorem colon_rw {v : Vt} (hb : v.atBoundary = true) {a : List UInt8} {f : UInt8}
     (ha : ∀ b ∈ a, 0x20 ≤ b ∧ b ≤ 0x3F)
@@ -2377,7 +3225,7 @@ theorem csi_rw {v : Vt} (hb : v.atBoundary = true) {ps is : List UInt8} {f : UIn
   · rename_i hm hin
     obtain rfl := hnil hin
     simp only [List.append_nil] at h hm hig ⊢
-    exact dec_rw hb hps h1 h2 hm hig h
+    exact dec_rw hb hps hm hig h
   · exact (Mediation.inter_rewrites h).elim
   · cases h
 
@@ -2612,3 +3460,380 @@ theorem rewrites_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = tru
   · exact unowned_feed hv hb t ok bytes h
 
 end Terminal.Vt.Hidden
+
+/-! ## Tokens the model reads, DECSCUSR among them -/
+
+namespace Terminal.Vt.Reads
+
+/-- DECSCUSR (`CSI Ps SP q`) of a shape the model reads, from a boundary, leaves the terminal as
+the shape's sequence, as a program writes it, does. -/
+theorem shape_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
+    (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
+    (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
+    (n : Nat) (hk : (Stream.Csi.read body).values.getD 0 0 = n) (h : n < 7) :
+    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) = v.feed (Ref.Seq.shape ⟨n, h⟩).bytes := by
+  have hn : n ≤ 65535 := by omega
+  have hsp :=
+    Mediation.read_spelled (m := none) (qs := [n].map (·, false)) (by simp) (by simp) (is := [0x20])
+      (by decide)
+  rw [← Mediation.params_subParams] at hsp
+  have hpar :=
+    Hidden.read_refParams (m := none) (by simp) (ns := [n]) (by simp) (by simpa using hn) (is :=
+      [0x20]) (by decide)
+  have hb' :
+    ∀ x ∈ (none : Option UInt8).toList ++ Ref.params [n] ++ [0x20], 0x20 ≤ x ∧ x ≤ 0x3F := by
+    intro x hx
+    rcases List.mem_append.1 hx with hx | hx
+    · have := Hidden.refParams_bytes (m := none) (by simp) [n] x hx
+      exact ⟨UInt8.le_trans (by decide) this.1, this.2⟩
+    · rw [List.mem_singleton] at hx
+      subst hx
+      decide
+  refine
+    (Hidden.inter_feed_congr hb hbody hb'
+          (by
+            rw [hin]; decide)
+          (hin.trans hsp.2.1.symm) (hm.trans hsp.1.symm) (hig.trans hsp.2.2.symm) ?_ (by decide)
+          (by decide)).trans
+      (congrArg v.feed ?_)
+  · rw [hk]
+    exact (congrArg (fun l : List (Nat × Bool) => (l.map (·.1)).getD 0 0) hpar).symm
+  · show
+      [0x1B, 0x5B] ++ ([] ++ Ref.dec n ++ [0x20]) ++ [0x71] =
+        [0x1B, 0x5B] ++ Ref.dec n ++ [0x20, 0x71]
+    simp only [List.append_assoc, List.cons_append, List.nil_append]
+
+theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {ps is : List UInt8}
+    {f : UInt8} (ok : (Stream.Token.seq ps is f).Ok) {ss : List Ref.Seq}
+    (hr : (Stream.Token.seq ps is f).unowned = .reads ss) :
+    (∀ s ∈ ss, s.Ok) ∧
+      v.feed (Stream.Token.seq ps is f).bytes = v.feed (ss.flatMap Ref.Seq.bytes) := by
+  have hbody := Mediation.seq_body ok
+  obtain ⟨hps, hi1, -, h1, h2⟩ := ok
+  have hr' :
+    (if 2 + ps.length + is.length ≤ Mediation.csiCap then Stream.csiVerdict (ps ++ is) f
+      else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) =
+      .reads ss :=
+    hr
+  split at hr'
+  · cases is with
+    | nil =>
+      rw [List.append_nil] at hr'
+      show (∀ s ∈ ss, s.Ok) ∧ v.feed ([0x1B, 0x5B] ++ ps ++ [] ++ [f]) = _
+      rw [List.append_nil]
+      exact csi_reads hv hb hps h1 h2 hr'
+    | cons b is' =>
+      rcases reads_inters hr' with hin | ⟨hm, hin, rfl, hig, hlt, rfl⟩
+      · exact absurd hin (read_inters_ne (List.cons_ne_nil b is') hi1)
+      · refine ⟨fun s hs => ?_, ?_⟩
+        · rw [List.mem_singleton] at hs
+          subst hs
+          exact True.intro
+        · rw [Mediation.seq_bytes, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+          exact shape_feed hb hbody hm hin hig _ rfl hlt
+  · have := Mediation.longVerdict_unwritten (Stream.Csi.read (ps ++ is)) f
+    rw [hr'] at this
+    cases this
+
+/-- A token the model reads, but whether the terminal owns it, read as it reads it. -/
+theorem reads_flat {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (t : Stream.Token)
+    (ok : t.Ok) {ss : List Ref.Seq} (hr : t.unowned = .reads ss) :
+    (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Ref.Seq.bytes) := by
+  cases t with
+  | text c => exact text_reads v ok hr
+  | control b => exact control_reads hb hr
+  | csi m ps f => exact csi_tok_reads hv hb ok hr
+  | osc p st => exact osc_reads hb ok hr
+  | str i d => exact absurd hr (str_never i d)
+  | esc f => exact esc_reads hb hr
+  | raised t' i => exact absurd hr lowered_ne
+  | seq ps is f => exact seq_reads hv hb ok hr
+  | escSeq is f => exact escSeq_reads v hr
+  | char c => exact char_reads v hr
+  | stray b => cases hr
+
+/-! ### XTSAVE, which the terminal reads as the model's save -/
+
+theorem control_ne_saves (b : UInt8) (ss : List Ref.Seq) : Stream.controlVerdict b ≠ .saves ss := by
+  intro h
+  unfold Stream.controlVerdict at h
+  split at h <;> cases h
+
+theorem esc_ne_saves (f : UInt8) (ss : List Ref.Seq) : Stream.escVerdict f ≠ .saves ss := by
+  intro h
+  unfold Stream.escVerdict at h
+  split at h <;> cases h
+
+theorem escSeq_ne_saves (is : List UInt8) (f : UInt8) (ss : List Ref.Seq) :
+    Stream.escSeqVerdict is f ≠ .saves ss := by
+  intro h
+  unfold Stream.escSeqVerdict at h
+  split at h <;> cases h
+
+theorem char_ne_saves (c : Char) (ss : List Ref.Seq) : Stream.charVerdict c ≠ .saves ss := by
+  intro h
+  unfold Stream.charVerdict at h
+  repeat' split at h
+  all_goals cases h
+
+theorem osc_ne_saves (p : List UInt8) (ss : List Ref.Seq) : Stream.oscVerdict p ≠ .saves ss := by
+  intro h
+  unfold Stream.oscVerdict Stream.titleVerdict Stream.itermVerdict at h
+  repeat' split at h
+  all_goals cases h
+
+theorem str_ne_saves (i : UInt8) (d : List UInt8) (ss : List Ref.Seq) :
+    Stream.strVerdict i d ≠ .saves ss := by
+  intro h
+  unfold Stream.strVerdict at h
+  repeat' split at h
+  all_goals cases h
+
+theorem modes_ne_saves (priv on : Bool) (ns : List Nat) (final : UInt8) (ss : List Ref.Seq) :
+    Stream.modesVerdict priv on ns final ≠ .saves ss := by
+  unfold Stream.modesVerdict
+  dsimp only
+  repeat' split
+  all_goals intro h; cases h
+
+theorem sgr_ne_saves (body : List UInt8) (ps : List (Nat × Bool)) (ss : List Ref.Seq) :
+    Stream.sgrVerdict body ps ≠ .saves ss := by
+  unfold Stream.sgrVerdict
+  dsimp only
+  repeat' split
+  all_goals intro h; cases h
+
+theorem plain_ne_saves (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8)
+    (ss : List Ref.Seq) : Stream.plainVerdict body ps f ≠ .saves ss := by
+  intro h
+  unfold Stream.plainVerdict at h
+  dsimp only at h
+  split at h
+  all_goals
+    first
+    | exact absurd h (modes_ne_saves _ _ _ _ _)
+    | exact absurd h (sgr_ne_saves _ _ _)
+    | ((repeat' split at h) <;> cases h)
+
+theorem inter_ne_saves (vs : List Nat) (m : Option UInt8) (i f : UInt8) (ss : List Ref.Seq) :
+    Stream.interVerdict vs m i f ≠ .saves ss := by
+  unfold Stream.interVerdict
+  (repeat' split) <;> intro h <;> cases h
+
+theorem decModes_ne_saves (on : Bool) (ns : List Nat) (final : UInt8) (ss : List Ref.Seq) :
+    Stream.decModes on ns final ≠ .saves ss := by
+  intro h
+  rw [Hidden.decModes_split] at h
+  exact
+    modes_ne_saves _ _ _ _ _ (Hidden.ite3_eq h (fun _ e => nomatch e) (fun _ e => nomatch e)).2.2
+
+/-- A control sequence saved is XTSAVE, with the marker `?` and no intermediate byte, which saves
+the modes the terminal reads in it. -/
+theorem csiVerdict_saves {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
+    (h : Stream.csiVerdict body f = .saves ss) :
+    f = 0x73 ∧
+      (Stream.Csi.read body).marker = some 0x3F ∧
+      (Stream.Csi.read body).inters = [] ∧
+      (Stream.Csi.read body).ignored = false ∧ ss = [.save (Stream.Csi.read body).values] := by
+  unfold Stream.csiVerdict at h
+  dsimp only at h
+  split at h
+  · cases h
+  · rename_i hig'
+    split at h
+    · exact absurd h (sgr_ne_saves _ _ _)
+    · split at h
+      · split at h
+        · cases h
+        · exact absurd h (plain_ne_saves _ _ _ _)
+      · split at h
+        · cases h
+        · unfold Stream.decVerdict at h
+          dsimp only at h
+          split at h
+          all_goals
+            first
+            | (cases h; done)
+            | exact absurd h (decModes_ne_saves _ _ _ _)
+            | ( injection h with h
+                exact ⟨rfl, ‹_›, ‹_›, by simpa using hig', h.symm⟩)
+            | ( repeat' split at h
+                all_goals cases h)
+      · split at h
+        · cases h
+        · exact absurd h (inter_ne_saves _ _ _ _ _)
+      · split at h <;> cases h
+
+/-- A token XTSAVE is one save. -/
+theorem saves_one :
+    ∀ (t : Stream.Token) {ss : List Ref.Seq}, t.unowned = .saves ss → ∃ vs, ss = [.save vs]
+  | .text _, _, h => by cases h
+  | .control b, ss, h => absurd h (control_ne_saves b ss)
+  | .csi _ _ _, _, h => ⟨_, (csiVerdict_saves h).2.2.2.2⟩
+  | .osc p _, ss, h => absurd h (osc_ne_saves p ss)
+  | .str i d, ss, h => absurd h (str_ne_saves i d ss)
+  | .esc f, ss, h => absurd h (esc_ne_saves f ss)
+  | .raised t _, _, h => by
+    have h' : t.unowned.lowered t.bytes = _ := h
+    unfold Stream.Verdict.lowered at h'
+    split at h'
+    · cases h'
+    · exact saves_one t h'
+  | .seq ps is f, ss, h => by
+    have h' :
+      (if 2 + ps.length + is.length ≤ Mediation.csiCap then Stream.csiVerdict (ps ++ is) f
+        else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) =
+        .saves ss :=
+      h
+    split at h'
+    · exact ⟨_, (csiVerdict_saves h').2.2.2.2⟩
+    · unfold Stream.longVerdict at h'
+      split at h'
+      · cases h'
+      split at h'
+      · cases h'
+      · exact ⟨_, (csiVerdict_saves h').2.2.2.2⟩
+  | .escSeq is f, ss, h => absurd h (escSeq_ne_saves is f ss)
+  | .char c, ss, h => absurd h (char_ne_saves c ss)
+  | .stray _, _, h => by cases h
+
+theorem saves_fold (v : Vt) (l : List (Nat × Bool)) :
+    l.foldl (fun w p => w.saveMode p.1) v =
+      ((l.map (·.1)).map (·, false)).foldl (fun w p => w.saveMode p.1) v := by
+  induction l generalizing v with
+  | nil => rfl
+  | cons p l ih => exact ih (v.saveMode p.1)
+
+theorem save_ok (body : List UInt8) : ∀ s ∈ [Ref.Seq.save (Stream.Csi.read body).values], s.Ok := by
+  intro s hs
+  rw [List.mem_singleton] at hs
+  subst hs
+  obtain ⟨hl, hc⟩ := Mediation.read_capped body
+  refine
+    ⟨by
+      rw [Stream.Csi.values, List.length_map]; exact hl, fun n hn => ?_⟩
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hn
+  exact hc p hp
+
+/-- XTSAVE, from a boundary, leaves the terminal as the model's save of the modes it reads in it,
+as a program writes it, does. -/
+theorem save_feed {v : Vt} (hb : v.atBoundary = true) {a : List UInt8}
+    (ha : ∀ x ∈ a, 0x30 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read a).marker = some 0x3F)
+    (hig : (Stream.Csi.read a).ignored = false) :
+    v.feed ([0x1B, 0x5B] ++ a ++ [0x73]) =
+      v.feed (Ref.Seq.save (Stream.Csi.read a).values).bytes := by
+  obtain ⟨hl, hc⟩ := Mediation.read_capped a
+  have hl' : (Stream.Csi.read a).values.length ≤ 16 := by
+    rw [Stream.Csi.values, List.length_map]
+    exact hl
+  have hv : ∀ n ∈ (Stream.Csi.read a).values, n ≤ 65535 := fun n hn => by
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hn
+    exact hc p hp
+  have hsp :=
+    Mediation.read_spelled (m := some 0x3F) (qs := (Stream.Csi.read a).values.map (·, false))
+      (by simp) (by simpa using hl') (is := []) (by simp)
+  rw [← Mediation.params_subParams, List.append_nil] at hsp
+  have hpar := Hidden.read_refParams (m := some 0x3F) (by simp) hl' hv (is := []) (by simp)
+  rw [List.append_nil] at hpar
+  have hpa : (col a).priv = 0x3F := by
+    rw [col_priv, hm]
+    rfl
+  have hpb : (col ((some 0x3F).toList ++ Ref.params (Stream.Csi.read a).values)).priv = 0x3F := by
+    rw [col_priv, hsp.1]
+    rfl
+  have hib : (col ((some 0x3F).toList ++ Ref.params (Stream.Csi.read a).values)).ignore = false :=
+    hsp.2.2
+  show
+    v.feed ([0x1B, 0x5B] ++ a ++ [0x73]) =
+      v.feed
+        ([0x1B, 0x5B] ++ ((some 0x3F).toList ++ Ref.params (Stream.Csi.read a).values) ++ [0x73])
+  refine
+    Hidden.plain_feed_congr hb ha (Hidden.refParams_bytes (m := some 0x3F) (by simp) _) (by decide)
+      (by decide) ?_
+  rw [d73q v (taken_dec hpa hig (by decide)) hpa, d73q v (taken_dec hpb hib (by decide)) hpb,
+    col_params, col_params, hpar]
+  exact saves_fold v _
+
+/-- A token saved, from a boundary: the model's save, as a program writes it, which the terminal
+reads the same. -/
+theorem saves_flat {v : Vt} (hb : v.atBoundary = true) :
+    ∀ (t : Stream.Token),
+      t.Ok →
+        ∀ {ss : List Ref.Seq},
+          t.unowned = .saves ss →
+            (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Ref.Seq.bytes)
+  | .text _, _, _, h => by cases h
+  | .control b, _, ss, h => absurd h (control_ne_saves b ss)
+  | .csi m ps f, ok, _, h => by
+    obtain ⟨hm, -, -, -, -⟩ := ok
+    have hbody := Hidden.refParams_bytes hm ps
+    obtain ⟨rfl, hmk, -, hig, rfl⟩ := csiVerdict_saves h
+    refine ⟨save_ok _, ?_⟩
+    show v.feed ([0x1B, 0x5B] ++ m.toList ++ Ref.params ps ++ [0x73]) = _
+    rw [List.append_assoc [0x1B, 0x5B] m.toList (Ref.params ps), List.flatMap_cons,
+      List.flatMap_nil, List.append_nil]
+    exact save_feed hb hbody hmk hig
+  | .osc p _, _, ss, h => absurd h (osc_ne_saves p ss)
+  | .str i d, _, ss, h => absurd h (str_ne_saves i d ss)
+  | .esc f, _, ss, h => absurd h (esc_ne_saves f ss)
+  | .raised t i, ok, _, h => by
+    change t.unowned.lowered t.bytes = _ at h
+    unfold Stream.Verdict.lowered at h
+    split at h
+    · cases h
+    · rw [Mediation.raised_feed v t i ok]
+      exact saves_flat hb t ok.1 h
+  | .seq ps is f, ok, ss, h => by
+    obtain ⟨hps, hi1, his, h1, h2⟩ := ok
+    have h' :
+      (if 2 + ps.length + is.length ≤ Mediation.csiCap then Stream.csiVerdict (ps ++ is) f
+        else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) =
+        .saves ss :=
+      h
+    rw [Mediation.seq_bytes]
+    split at h'
+    · obtain ⟨rfl, hmk, hin, hig, rfl⟩ := csiVerdict_saves h'
+      cases is with
+      | nil =>
+        rw [List.append_nil] at hmk hig ⊢
+        refine ⟨save_ok _, ?_⟩
+        rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+        exact save_feed hb hps hmk hig
+      | cons b is' => exact absurd hin (read_inters_ne (List.cons_ne_nil b is') hi1)
+    · unfold Stream.longVerdict at h'
+      split at h'
+      · cases h'
+      rename_i hig
+      replace hig : (Stream.Csi.read (ps ++ is)).ignored = false := by simpa using hig
+      split at h'
+      · cases h'
+      obtain ⟨rfl, hmk, hin, hig', rfl⟩ := csiVerdict_saves h'
+      refine ⟨save_ok _, ?_⟩
+      rw [← Hidden.spell_feed hb hps hi1 his h1 h2 hig, List.flatMap_cons, List.flatMap_nil,
+        List.append_nil]
+      refine save_feed hb ?_ hmk hig'
+      obtain ⟨-, hi, -⟩ := Mediation.read_spelling (ps ++ is)
+      have hk := Mediation.kept_read (ps ++ is)
+      have hkm : ∀ x ∈ (Stream.Csi.read (ps ++ is)).marker, 0x3C ≤ x ∧ x ≤ 0x3F := hk.1
+      have hin' : (Stream.Csi.read (ps ++ is)).inters = [] := hi.symm.trans hin
+      intro x hx
+      unfold Stream.Csi.spelling at hx
+      rw [hin', List.append_nil] at hx
+      rcases List.mem_append.1 hx with hx | hx
+      · have := hkm x (by simpa using hx)
+        exact ⟨UInt8.le_trans (by decide) this.1, this.2⟩
+      · exact Hidden.subParams_range _ x hx
+  | .escSeq is f, _, ss, h => absurd h (escSeq_ne_saves is f ss)
+  | .char c, _, ss, h => absurd h (char_ne_saves c ss)
+  | .stray _, _, _, h => by cases h
+
+/-- A token the model reads, from a boundary: the sequences it reads as, each as a program writes
+it, which the terminal reads the same, XTSAVE's as the model's save. -/
+theorem reads_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (t : Stream.Token)
+    (ss : List Ref.Seq) (ok : t.Ok) (hr : t.reads = some ss) :
+    (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Ref.Seq.bytes) := by
+  rcases verdict_of_reads hr with h | h
+  · exact reads_flat hv hb t ok (unowned_of h (fun h => nomatch h))
+  · exact saves_flat hb t ok (unowned_of h (fun h => nomatch h))
+
+end Terminal.Vt.Reads

@@ -145,6 +145,12 @@ theorem un_high (v : Vt) (p : PState) (b : UInt8) : (v.high p b).u8need = v.u8ne
 theorem un_resume (v : Vt) (b : UInt8) : (v.resume b).u8need = v.u8need := by
   unfold Vt.resume; split <;> rfl
 
+theorem un_restoreMode (v : Vt) (n : Nat) : (v.restoreMode n).u8need = v.u8need := by
+  unfold Vt.restoreMode
+  split <;> rfl
+
+theorem un_saveMode (v : Vt) (n : Nat) : (v.saveMode n).u8need = v.u8need := rfl
+
 theorem un_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiDispatch s final).u8need = v.u8need := by
   fun_cases Vt.csiDispatch v s final
@@ -162,6 +168,8 @@ theorem un_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
       | exact un_foldl _ (fun w _ => un_scrollDown w) _ _
       | exact un_foldl _ (fun w _ => un_backTab w) _ _
       | exact un_foldl _ (fun w _ => un_print w _) _ _
+      | exact un_foldl _ (fun w (p : Nat × Bool) => un_restoreMode w p.1) _ _
+      | exact un_foldl _ (fun w (p : Nat × Bool) => un_saveMode w p.1) _ _
 
 theorem un_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiFinish s final).u8need = v.u8need := by
@@ -376,6 +384,12 @@ theorem ua_high (v : Vt) (p : PState) (b : UInt8) : (v.high p b).u8acc = v.u8acc
 theorem ua_resume (v : Vt) (b : UInt8) : (v.resume b).u8acc = v.u8acc := by
   unfold Vt.resume; split <;> rfl
 
+theorem ua_restoreMode (v : Vt) (n : Nat) : (v.restoreMode n).u8acc = v.u8acc := by
+  unfold Vt.restoreMode
+  split <;> rfl
+
+theorem ua_saveMode (v : Vt) (n : Nat) : (v.saveMode n).u8acc = v.u8acc := rfl
+
 theorem ua_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiDispatch s final).u8acc = v.u8acc := by
   fun_cases Vt.csiDispatch v s final
@@ -393,6 +407,8 @@ theorem ua_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
       | exact ua_foldl _ (fun w _ => ua_scrollDown w) _ _
       | exact ua_foldl _ (fun w _ => ua_backTab w) _ _
       | exact ua_foldl _ (fun w _ => ua_print w _) _ _
+      | exact ua_foldl _ (fun w (p : Nat × Bool) => ua_restoreMode w p.1) _ _
+      | exact ua_foldl _ (fun w (p : Nat × Bool) => ua_saveMode w p.1) _ _
 
 theorem ua_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
     (v.csiFinish s final).u8acc = v.u8acc := by
@@ -767,6 +783,12 @@ theorem dims_high (v : Vt) (p : PState) (b : UInt8) : dims (v.high p b) = dims v
 theorem dims_resume (v : Vt) (b : UInt8) : dims (v.resume b) = dims v := by
   unfold Vt.resume; split <;> rfl
 
+theorem dims_restoreMode (v : Vt) (n : Nat) : dims (v.restoreMode n) = dims v := by
+  unfold Vt.restoreMode
+  split <;> rfl
+
+theorem dims_saveMode (v : Vt) (n : Nat) : dims (v.saveMode n) = dims v := rfl
+
 theorem dims_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     dims (v.csiDispatch s final) = dims v := by
   unfold Vt.csiDispatch Vt.repeatAtMost
@@ -785,6 +807,8 @@ theorem dims_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
     | exact dims_foldl _ (fun w _ => dims_scrollUp w) _ _
     | exact dims_foldl _ (fun w _ => dims_scrollDown w) _ _
     | exact dims_foldl _ (fun w _ => dims_backTab w) _ _
+    | exact dims_foldl _ (fun w (p : Nat × Bool) => dims_restoreMode w p.1) _ _
+    | exact dims_foldl _ (fun w (p : Nat × Bool) => dims_saveMode w p.1) _ _
 
 theorem dims_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
     dims (v.csiFinish s final) = dims v := by
@@ -1195,6 +1219,12 @@ theorem tsz_stepGround (v : Vt) (b : UInt8) : tsz (v.stepGround b) = tsz v := by
 the sweep above, so each of these gets the honest treatment and nothing else has
 to. -/
 
+theorem tsz_restoreMode (v : Vt) (n : Nat) : tsz (v.restoreMode n) = tsz v := by
+  unfold Vt.restoreMode
+  split <;> rfl
+
+theorem tsz_saveMode (v : Vt) (n : Nat) : tsz (v.saveMode n) = tsz v := rfl
+
 theorem tsz_csiDispatch_ne_tbc {v : Vt} (s : CsiState) (final : UInt8) (h : final ≠ 0x67) :
     tsz (v.csiDispatch s final) = tsz v := by
   unfold Vt.csiDispatch Vt.repeatAtMost
@@ -1213,6 +1243,8 @@ theorem tsz_csiDispatch_ne_tbc {v : Vt} (s : CsiState) (final : UInt8) (h : fina
     | exact tsz_foldl _ (fun w _ => tsz_scrollUp w) _ _
     | exact tsz_foldl _ (fun w _ => tsz_scrollDown w) _ _
     | exact tsz_foldl _ (fun w _ => tsz_backTab w) _ _
+    | exact tsz_foldl _ (fun w (p : Nat × Bool) => tsz_restoreMode w p.1) _ _
+    | exact tsz_foldl _ (fun w (p : Nat × Bool) => tsz_saveMode w p.1) _ _
     | exact absurd rfl h
 
 /-- **`TBC` keeps the ruler as wide as the screen.** `TBC 0` pokes one stop with
@@ -1536,6 +1568,29 @@ theorem org_setMode_eq (v : Vt) (priv : Bool) (n : Nat) (on : Bool)
     · exact h6 ⟨hp, h6'⟩
     · exact h ⟨hp, hr⟩
 
+/-- XTRESTORE of a mode but origin mode's keeps origin mode. -/
+theorem org_restoreMode (v : Vt) (n : Nat) (h : n ≠ 6) :
+    (v.restoreMode n).modes.origin = v.modes.origin := by
+  unfold Vt.restoreMode
+  split
+  all_goals
+    first
+    | rfl
+    | exact absurd rfl h
+
+/-- XTRESTORE of modes none of which is origin mode's keeps origin mode. -/
+theorem org_restoreModes (v : Vt) (ps : List (Nat × Bool)) (b : Bool) (hb : b = true)
+    (h : ∀ p ∈ ps, ¬(b = true ∧ p.1 = 6)) :
+    (ps.foldl (fun w p => w.restoreMode p.1) v).modes.origin = v.modes.origin := by
+  induction ps generalizing v with
+  | nil => rfl
+  | cons p ps ih =>
+    rw [List.foldl_cons, ih _ (fun q hq => h q (by simp [hq]))]
+    exact org_restoreMode v p.1 (fun h' => h p (by simp) ⟨hb, h'⟩)
+
+/-- XTSAVE keeps origin mode. -/
+theorem org_saveMode (v : Vt) (n : Nat) : (v.saveMode n).modes.origin = v.modes.origin := rfl
+
 /-- Any occurrence of private mode 6 sets origin to the batch's requested value, in a batch
 that restores no saved cursor. This covers repeated DECOM and DECOM after other modes, without
 a frame premise. -/
@@ -1591,6 +1646,8 @@ theorem org_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) (hu : final ≠ 
       | exact org_foldl _ (fun w _ => org_scrollDown w) _ _
       | exact org_foldl _ (fun w _ => org_backTab w) _ _
       | exact org_foldl _ (fun w _ => org_print w _) _ _
+      | exact org_restoreModes _ _ _ ‹_› h6
+      | exact org_foldl _ (fun w (p : Nat × Bool) => org_saveMode w p.1) _ _
 
 theorem priv_csiPush (s : CsiState) (sub : Bool) : (csiPush s sub).priv = s.priv := by
   unfold csiPush

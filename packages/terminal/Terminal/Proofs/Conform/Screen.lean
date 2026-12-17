@@ -33,7 +33,8 @@ abbrev screenOf (v : Vt) : Ref.Screen :=
     y := v.cursor.y, pending := v.cursor.pending, pen := v.pen, modes := v.modes, top := v.top,
     bot := v.bot, tabs := fun i => v.tabs.getD i false, saved := savedOf v.saved,
     main := v.altGrid.map fun gs => (gridOf gs.1 v.cols {}, savedOf gs.2), title := v.title,
-    bell := v.bell, last := v.last, g0 := v.g0Line, g1 := v.g1Line, so := v.shiftOut }
+    bell := v.bell, last := v.last, g0 := v.g0Line, g1 := v.g1Line, so := v.shiftOut,
+    slots := v.slots }
 
 /-- A `Bool` predicate of the reference against its emulator form: both as propositions, then
 arithmetic. -/
@@ -114,7 +115,7 @@ theorem same_refl (a : Ref.Screen) : Ref.Same a a := by
   unfold Ref.Same
   refine
     ⟨rfl, rfl, fun _ _ _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
-      fun g c h => ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      fun g c h => ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem same_of_eq {a b : Ref.Screen} (h : a = b) : Ref.Same a b := h ▸ same_refl a
 
@@ -124,7 +125,7 @@ theorem same_cell (b : Ref.Screen) (c : Ref.Grid)
   unfold Ref.Same
   refine
     ⟨rfl, rfl, h, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c h =>
-      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ## Cursor motion -/
 
@@ -421,7 +422,7 @@ theorem same_cells (b : Ref.Screen) (c c' : Ref.Grid)
   unfold Ref.Same
   refine
     ⟨rfl, rfl, h, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c h =>
-      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem screenOf_grid (v : Vt) (g : Array Row) :
     screenOf { v with grid := g } = { screenOf v with cell := gridOf g v.cols v.pen } := rfl
@@ -741,16 +742,19 @@ theorem same_pending {a b : Ref.Screen} (h : Ref.Same a b) (p : Bool) :
 
 theorem same_trans {a b d : Ref.Screen} (h : Ref.Same a b) (h' : Ref.Same b d) : Ref.Same a d := by
   obtain
-    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
+      h21⟩ :=
+    h
   obtain
-    ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20⟩ :=
+    ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20,
+      k21⟩ :=
     h'
   refine
     ⟨h1.trans k1, h2.trans k2, fun y hy x hx => (h3 y hy x hx).trans (k3 y (by omega) x (by omega)),
       h4.trans k4, h5.trans k5, h6.trans k6, h7.trans k7, h8.trans k8, h9.trans k9, h10.trans k10,
       fun x hx => (h11 x hx).trans (k11 x (by omega)), h12.trans k12, fun g c hg => ?_, fun hn =>
       k14 (h14 hn), h15.trans k15, h16.trans k16, h17.trans k17, h18.trans k18, h19.trans k19,
-      h20.trans k20⟩
+      h20.trans k20, h21.trans k21⟩
   obtain ⟨g', hg', hgg⟩ := h13 g c hg
   obtain ⟨g'', hg'', hgg'⟩ := k13 g' c hg'
   exact ⟨g'', hg'', fun y hy x hx => (hgg y hy x hx).trans (hgg' y (by omega) x (by omega))⟩
@@ -1463,15 +1467,11 @@ theorem printableChar_of (d : Char) (h : Render.Printable d) : printableChar d =
   unfold printableChar Render.scrub
   rw [ite_eq_left h]
 
-theorem decGraphic_ok (c : Char) (h : Render.Printable c) :
-    Render.Printable (Ref.decGraphic c) := by
-  unfold Ref.decGraphic
-  repeat' split
-  all_goals
-    first
-    | decide
-    | (subst_vars; decide)
-    | exact h
+/-- A printable character one column wide is one REP may repeat. -/
+theorem repeatable_one {c : Char} (hc : Render.Printable c) (hw : Ref.width c = 1) :
+    Vt.repeatable c = true := (repeatable_iff c).mpr
+    ⟨hc, by
+      unfold charWidth; omega⟩
 
 theorem printChar_charset (w : Vt) (c : Char) (hc : Render.Printable c) :
     w.printChar c =
@@ -1524,15 +1524,6 @@ theorem format_width {c : Char} (h : Ref.Format c) : Ref.width c = 0 := by
   unfold Ref.width
   rw [ite_eq_right (by omega), ite_eq_left hz]
 
-/-- DEC Special Graphics draws only ASCII anew. -/
-theorem decGraphic_high (c : Char) (h : 0x7F ≤ c.toNat) : Ref.decGraphic c = c := by
-  unfold Ref.decGraphic
-  repeat' split
-  all_goals
-    first
-    | rfl
-    | (subst_vars; revert h; decide)
-
 /-- A character above ASCII is drawn as itself in either character set. -/
 theorem printChar_high (w : Vt) (c : Char) (hc : Render.Printable c) (h : 0x7F ≤ c.toNat) :
     w.printChar c = c := by
@@ -1554,7 +1545,7 @@ theorem print_format {u : Vt} {c : Char} (h : Ref.Format c) :
 theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw : Ref.width c = 1)
     {R : Ref.Screen} (hR : Ref.Same (screenOf w) R) :
     Ref.Same (screenOf (w.print c)) (R.print c) := by
-  obtain ⟨-, -, -, -, -, e6, -, e8, -, -, -, -, -, -, -, -, -, e18, e19, e20⟩ := id hR
+  obtain ⟨-, -, -, -, -, e6, -, e8, -, -, -, -, -, -, -, -, -, e18, e19, e20, -⟩ := id hR
   replace e6 : w.cursor.pending = R.pending := e6
   replace e8 : w.modes = R.modes := e8
   replace e18 : w.g0Line = R.g0 := e18
@@ -1566,7 +1557,7 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw
   dsimp only
   rw [printChar_width w c hc hw]
   simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
-  rw [printableChar_of c hc, printWideWrap_one,
+  rw [printableChar_of c hc, ite_eq_left (repeatable_one hc hw), printWideWrap_one,
     printShift_off (v := w.printWrap)
       (by
         rw [printWrap_modes]; exact h.insertOff)]
@@ -1611,7 +1602,7 @@ theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c)
   dsimp only
   rw [printChar_width w c hc hw]
   simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
-  rw [printableChar_of c hc, printWideWrap_one,
+  rw [printableChar_of c hc, ite_eq_left (repeatable_one hc hw), printWideWrap_one,
     printShift_off (v := w.printWrap)
       (by
         rw [printWrap_modes]; exact h.insertOff)]
@@ -1730,13 +1721,13 @@ theorem ris_ok {w : Vt} (h : Facts w) :
     Ref.Same
       (screenOf
         { Vt.init w.cols w.rows with
-          title := w.title, bell := w.bell })
+          title := w.title, bell := w.bell, slots := w.slots })
       (Ref.Seq.act (screenOf w) .ris) := by
   have hc : clampDim w.cols = w.cols := (clampDim_eq_self_iff _).2 ⟨h.colsPos, h.colsLe⟩
   have hr : clampDim w.rows = w.rows := (clampDim_eq_self_iff _).2 ⟨h.rowsPos, h.rowsLe⟩
   refine
     ⟨hc, hr, fun y hy x hx => ?_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun x hx => ?_, rfl,
-      fun _ _ hg => ?_, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      fun _ _ hg => ?_, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · change y < clampDim w.rows at hy
     change x < clampDim w.cols at hx
     show
@@ -1864,7 +1855,7 @@ theorem enterAlt_ok {w : Vt} (h : Facts w) :
     simp only [Option.map_none]
     refine
       ⟨rfl, rfl, fun y hy x hx => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
-        fun g c hgc => ?_, fun hn => by simp at hn, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        fun g c hgc => ?_, fun hn => by simp at hn, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · simp only [gridOf] at hy hx ⊢
       rw [show
           (Array.replicate w.rows (blankRow w.cols {})).getD y (blankRow w.cols w.pen) =
@@ -1899,6 +1890,6 @@ theorem leaveAlt_ok {w : Vt} (h : Facts w) :
           (by
             rw [hg]; exact hy),
         rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c hgc => by simp at hgc,
-        fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Terminal.Vt.Conform

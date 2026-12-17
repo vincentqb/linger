@@ -269,6 +269,19 @@ theorem blind_setModes (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
   Blind.foldl (f := fun w (p : Nat × Bool) => w.setMode priv p.1 on) (fun _ => blind_setMode _ _ _)
     ps
 
+theorem blind_saveMode (n : Nat) : Blind (·.saveMode n) := fun _ => rfl
+
+theorem blind_restoreMode (n : Nat) : Blind (·.restoreMode n) := by
+  intro v
+  unfold Vt.restoreMode
+  dsimp only
+  repeat' split
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | exact blind_setMode _ _ _ v
+
 /-- A dispatch is blind to REP's character unless it is a REP that acts, the one dispatch that
 reads it. -/
 theorem blind_csiDispatch (s : CsiState) (final : UInt8)
@@ -307,6 +320,14 @@ theorem blind_csiDispatch (s : CsiState) (final : UInt8)
       | exact blind_applySgr _ v
       | exact blind_saveCursor v
       | exact blind_restoreCursor v
+      |
+        exact
+          Blind.foldl (f := fun w (p : Nat × Bool) => w.restoreMode p.1)
+            (fun _ => blind_restoreMode _) _ v
+      |
+        exact
+          Blind.foldl (f := fun w (p : Nat × Bool) => w.saveMode p.1) (fun _ => blind_saveMode _) _
+            v
       | exact absurd rfl hb
 
 /-- …and so is a final byte, with the collector closed as the dispatch reads it. -/

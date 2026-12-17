@@ -259,10 +259,15 @@ theorem modeSet_noBracket (n : Nat) (on : Bool)
   exact NoBracket.esc hr h1 h2 h3
 
 /-- The private modes the renderer writes, each set or reset. -/
-theorem mode_noBracket (n : Nat) (hn : n ∈ [1, 6, 7, 25, 1000, 1002, 1003, 1004, 1006, 1049, 2004])
+theorem mode_noBracket (n : Nat)
+    (hn :
+      n ∈
+        [1, 5, 6, 7, 9, 12, 25, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1034, 1049,
+          2004])
     (on : Bool) : NoBracket (modeSet n on) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
-  rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl <;>
     exact modeSet_noBracket _ on (by decide +kernel)
 
 theorem escSeq_noBracket (f : UInt8) (hf : f ≠ 0x1B ∧ f ≠ 0x5B) : NoBracket (escSeq f) := by
@@ -287,6 +292,19 @@ theorem escCharset_noBracket (i x : UInt8) (hi : i ≠ 0x1B ∧ i ≠ 0x5B) (hx 
     exact hi.2 h.2.1
 
 theorem noEsc_noBracket {b : Bytes} (h : 0x1B ∉ b) : NoBracket b := NoBracket.of_noEsc h
+
+/-- The end of a hyperlink, `OSC 8 ; ;` and ST, holds no bracket and no start of one. -/
+theorem unlink_noBracket : NoBracket Write.unlink.bytes := by
+  rw [show Write.unlink.bytes = [0x1B, 0x5D, 0x38, 0x3B, 0x3B] ++ escSeq 0x5C from rfl]
+  refine NoBracket.append ?_ (escSeq_noBracket 0x5C (by decide))
+  refine NoBracket.esc (by decide) ?_ ?_ ?_
+  · rintro ⟨t, h⟩; simp [syncBegin] at h
+  · rintro ⟨t, h⟩; simp [syncEnd] at h
+  · rintro ⟨t, h⟩; simp [syncStem] at h
+
+/-- What linger writes first holds no bracket and no start of one. -/
+theorem opening_noBracket : NoBracket opening :=
+  (escSeq_noBracket 0x5C (by decide)).append unlink_noBracket
 
 /-- Splits a concatenation of emitters into its pieces and closes each one. -/
 macro "no_bracket" : tactic =>
@@ -397,22 +415,37 @@ theorem scrollbackAnsi_noBracket (v : Vt) : NoBracket (scrollbackAnsi v) := by
 theorem prologueAnsi_noBracket (v : Vt) : NoBracket (prologueAnsi v) := by
   unfold prologueAnsi
   no_bracket
+  exact opening_noBracket
+
+/-- The mouse's resets and the protocol it sets hold no bracket and no start of one. -/
+theorem mouseAnsi_noBracket (p : Nat) : NoBracket (mouseAnsi p) := by
+  unfold mouseAnsi
+  refine NoBracket.append ?_ ?_
+  · no_bracket
+  · split
+    · rename_i h
+      simp only [Bool.or_eq_true, beq_iff_eq] at h
+      rcases h with ((h | h) | h) | h <;> rw [h] <;> exact mode_noBracket _ (by simp) _
+    · exact NoBracket.nil
+
+/-- The encodings' resets and the encoding set hold no bracket and no start of one. -/
+theorem encodingAnsi_noBracket (e : Encoding) : NoBracket (encodingAnsi e) := by
+  unfold encodingAnsi
+  refine NoBracket.append ?_ ?_
+  · no_bracket
+  · split
+    · exact NoBracket.nil
+    · rename_i h
+      cases e
+      · exact absurd rfl h
+      all_goals exact mode_noBracket _ (by simp [Encoding.mode]) _
 
 theorem modesAnsi_noBracket (v : Vt) : NoBracket (modesAnsi v) := by
   unfold modesAnsi
-  have mouse :
-    NoBracket
-      (if v.modes.mouse == 1000 || v.modes.mouse == 1002 || v.modes.mouse == 1003 then
-        modeSet v.modes.mouse true
-      else []) := by
-    split
-    · rename_i h
-      simp only [Bool.or_eq_true, beq_iff_eq] at h
-      rcases h with (h | h) | h <;> rw [h] <;> exact mode_noBracket _ (by simp) _
-    · exact NoBracket.nil
   repeat'
     first
-    | exact mouse
+    | with_reducible exact mouseAnsi_noBracket _
+    | with_reducible exact encodingAnsi_noBracket _
     | with_reducible apply NoBracket.append
     | with_reducible apply NoBracket.ite
     | (with_reducible apply csiNum_noBracket); decide
@@ -502,18 +535,21 @@ theorem restore_noBracket (v : Vt) : NoBracket (restore v) := by
     ((prologueAnsi_noBracket v).append (csiNum_noBracket 0 0x6D (by decide))).append
       (csiNum_noBracket 2 0x4A (by decide))
 
-/-- **The closing bracket leaves its terminal as it was but for REP's character.** Between
-control sequences and characters, `CSI ? 2026 l` resets a mode the emulator does not keep and
-returns to where it started, and, a sequence, leaves no character for REP. -/
+/-- **The closing bracket closes the synchronized update and leaves its terminal as it was but for
+REP's character.** Between control sequences and characters, `CSI ? 2026 l` resets the mode it
+names and returns to where it started, and, a sequence, leaves no character for REP. -/
 theorem feed_syncEnd {u : Vt} (h : u.atBoundary = true) :
-    u.feed syncEnd = { u with last := none } := by
+    u.feed syncEnd =
+      { u with
+        modes := { u.modes with synchronized := false }, last := none } := by
   have hp : u.pstate = .ground ∧ u.u8need = 0 := by
     unfold Vt.atBoundary at h
     simpa using h
   obtain ⟨hg, hn⟩ := hp
   rw [show syncEnd = modeSet 2026 false from by simp [syncEnd, modeSet, csiPriv, csiB, digits],
     modeSet_feed_eq 2026 false (by decide) (by decide) hg hn,
-    show u.setMode true 2026 false = u from rfl]
+    show u.setMode true 2026 false = { u with modes := { u.modes with synchronized := false } } from
+      rfl]
   cases u
   simp only at hg
   subst hg

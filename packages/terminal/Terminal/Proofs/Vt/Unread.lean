@@ -5,8 +5,9 @@ import all Terminal.Proofs.Vt.State
 
 /-! # What later output reads of a terminal
 
-`step` writes the history, the window title, the bell and the mouse mode and never reads them:
-no cell, cursor, mode it acts on or parser state depends on them. `readable` blanks those four,
+`step` writes the history, the window title, the bell, the mouse mode and the mouse protocols
+XTSAVE saved and never reads them: no cell, cursor, mode it acts on or parser state depends on
+them, and the mouse mode reaches only those slots, and they only it. `readable` blanks them,
 and `readable_feed` says that two terminals that read the same keep reading the same under any
 output. A repaint that reproduces everything else therefore keeps showing what its source shows
 (`Terminal.Proofs.Render.Shows`).
@@ -18,11 +19,15 @@ bottom up from the record updates to `step`. `readable` and `Respects` are reduc
 
 namespace Terminal.Vt
 
-/-- What later output can read of a terminal: everything but its history, its title, its bell
-and its mouse mode, which `step` only writes. -/
+/-- What later output can read of a terminal: everything but its history, its title, its bell,
+its mouse mode and the mouse protocols XTSAVE saved, which `step` only writes, the protocols only
+from the mouse mode and the mouse mode only from them. -/
 abbrev readable (v : Vt) : Vt :=
   { v with
-    sb := {}, title := "", bell := false, modes := { v.modes with mouse := 0 } }
+    sb := {}, title := "", bell := false, modes := { v.modes with mouse := 0 },
+    slots :=
+      { v.slots with
+        mouse := 0, x10 := 0 } }
 
 /-- `f` respects what later bytes read: what they read of its result depends only on what they
 read of its argument. -/
@@ -254,6 +259,25 @@ theorem respects_setMode (priv : Bool) (n : Nat) (on : Bool) : Respects (·.setM
       | exact respects_restoreCursor v
       | exact respects_moveTo 0 0 _
 
+/-- XTRESTORE of one mode: a mode set from a slot later output reads, or the mouse mode from one
+it does not. -/
+theorem respects_restoreMode (n : Nat) : Respects (·.restoreMode n) := by
+  intro v
+  unfold Vt.restoreMode
+  dsimp only
+  split
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | exact respects_setMode _ _ _ v
+
+/-- XTSAVE of one mode: a slot later output reads from a mode it reads, or one it does not. -/
+theorem respects_saveMode (n : Nat) : Respects (·.saveMode n) := by
+  intro v
+  unfold Vt.saveMode Ref.saveSlot
+  split <;> rfl
+
 theorem respects_setModes (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
     Respects (·.setModes priv ps on) :=
   Respects.foldl (f := fun w (p : Nat × Bool) => w.setMode priv p.1 on)
@@ -288,6 +312,14 @@ theorem respects_csiDispatch (s : CsiState) (final : UInt8) : Respects (·.csiDi
       | exact respects_saveCursor v
       | exact respects_restoreCursor v
       | exact respects_repeatAtMost _ _ (respects_print _) v
+      |
+        exact
+          Respects.foldl (f := fun w (p : Nat × Bool) => w.restoreMode p.1)
+            (fun p => respects_restoreMode p.1) _ v
+      |
+        exact
+          Respects.foldl (f := fun w (p : Nat × Bool) => w.saveMode p.1)
+            (fun p => respects_saveMode p.1) _ v
 
 theorem respects_csiFinish (s : CsiState) (final : UInt8) : Respects (·.csiFinish s final) := by
   intro v

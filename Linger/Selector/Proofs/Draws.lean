@@ -12,6 +12,7 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Sent
+import all Terminal.Proofs.Hidden
 
 public section
 
@@ -175,13 +176,28 @@ private theorem drawing_intersperse {sep : List UInt8} {xs : List (List UInt8)} 
 
 /-! ## A token's verdict -/
 
-private theorem reads_eq {t : Token} {ss : List Terminal.Vt.Ref.Seq} (h : t.reads = some ss) :
-    t.verdict = .reads ss := by
+/-- XTSAVE, which the terminal reads as one save, reads no sequence that draws. -/
+private theorem saves_not {t : Token} {ss : List Terminal.Vt.Ref.Seq} (h : t.verdict = .saves ss) :
+    ∃ s ∈ ss, ¬Draws s := by
+  unfold Token.verdict at h
+  split at h
+  · cases h
+  · obtain ⟨vs, rfl⟩ := Terminal.Vt.Reads.saves_one t h
+    exact ⟨_, List.mem_singleton_self _, fun h => h⟩
+
+/-- A token the terminal reads as sequences that draw is shown to clients as written: it is not
+XTSAVE, which clients are shown nothing of. -/
+private theorem reads_eq {t : Token} {ss : List Terminal.Vt.Ref.Seq} (h : t.reads = some ss)
+    (hd : ∀ s ∈ ss, Draws s) : t.verdict = .reads ss := by
   unfold Token.reads at h
   split at h
   · rename_i ss' hv
     cases h
     exact hv
+  · rename_i ss' hv
+    cases h
+    obtain ⟨s, hs, hn⟩ := saves_not hv
+    exact absurd (hd s hs) hn
   · cases h
 
 private theorem drawTok_reads {t : Token} (hok : t.Ok) {ss : List Terminal.Vt.Ref.Seq}
@@ -189,8 +205,8 @@ private theorem drawTok_reads {t : Token} (hok : t.Ok) {ss : List Terminal.Vt.Re
   ⟨hok, .inl ⟨ss, by simp only [Token.reads, hv], hd⟩⟩
 
 private theorem written_of {t : Token} (h : DrawTok t) : t.verdict.written = true := by
-  obtain ⟨-, ⟨ss, hr, -⟩ | ⟨c, -, hc⟩⟩ := h
-  · rw [reads_eq hr]; rfl
+  obtain ⟨-, ⟨ss, hr, hd⟩ | ⟨c, -, hc⟩⟩ := h
+  · rw [reads_eq hr hd]; rfl
   · rw [hc]; rfl
 
 private theorem raised_unwritten (u : Token) (i : Nat) :
@@ -215,7 +231,7 @@ drawing admits does not only draw. -/
 private theorem refute {t : Token} (h : DrawTok t) {v : Verdict} (hv : t.verdict = v)
     (hr : ∀ ss, v = .reads ss → ∃ s ∈ ss, ¬Draws s) (hc : v ≠ .departs .text) : False := by
   obtain ⟨-, ⟨ss, hrd, hd⟩ | ⟨c, -, htext⟩⟩ := h
-  · obtain ⟨s, hs, hn⟩ := hr ss (hv ▸ reads_eq hrd)
+  · obtain ⟨s, hs, hn⟩ := hr ss (hv ▸ reads_eq hrd hd)
     exact hn (hd s hs)
   · exact hc (hv ▸ htext)
 
@@ -243,8 +259,9 @@ private theorem plain_verdict {ps : List Nat} {f : UInt8} (hl : ps.length ≤ 16
     show csiOwned ((none : Option UInt8).toList ++ Terminal.Vt.Ref.params ps) f = false
     simp only [Option.toList_none, List.nil_append]
     unfold csiOwned
-    rw [unlisted _ hf, Bool.false_or]
-    exact ha _ hrc.1 hrc.2.1
+    rw [unlisted _ hf, Bool.false_or, Bool.or_eq_false_iff]
+    refine ⟨ha _ hrc.1 hrc.2.1, ?_⟩
+    simp [Csi.modeAsked, hrc.2.1]
   rw [hown]
   rfl
 
@@ -1149,7 +1166,9 @@ theorem not_drawing_unblinked (X : List UInt8) :
   have hv :=
     csi_head ht (B := [0x3F, 0x31, 0x32]) (F := 0x6C) (by decide) (by decide) (by decide) hb
   exact
-    refute ht (hv.trans rfl : t.verdict = .departs .modes) (fun _ hs => by cases hs)
+    refute ht (hv.trans rfl : t.verdict = .reads [.set .blink false])
+      (fun _ hs => by
+        cases hs; exact ⟨_, List.mem_singleton_self _, fun h => h⟩)
       (by
         intro e; cases e)
 
@@ -1371,7 +1390,7 @@ private theorem osc_reads (p : List UInt8) (ss : List Terminal.Vt.Ref.Seq)
 /-- No OSC only draws. -/
 private theorem osc_not (p : List UInt8) (st : Bool) : ¬DrawTok (.osc p st) := by
   rintro ⟨-, ⟨ss, hr, hd⟩ | ⟨c, hc, -⟩⟩
-  · have hv := reads_eq hr
+  · have hv := reads_eq hr hd
     unfold Token.verdict at hv
     split at hv
     · cases hv
@@ -1381,8 +1400,8 @@ private theorem osc_not (p : List UInt8) (st : Bool) : ¬DrawTok (.osc p st) := 
 
 /-- No string only draws: the model reads none. -/
 private theorem str_not (i : UInt8) (d : List UInt8) : ¬DrawTok (.str i d) := by
-  rintro ⟨-, ⟨ss, hr, -⟩ | ⟨c, hc, -⟩⟩
-  · have hv := reads_eq hr
+  rintro ⟨-, ⟨ss, hr, hd⟩ | ⟨c, hc, -⟩⟩
+  · have hv := reads_eq hr hd
     unfold Token.verdict at hv
     split at hv
     · cases hv

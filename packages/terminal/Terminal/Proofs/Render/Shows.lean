@@ -4,6 +4,7 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.Unread
+import all Terminal.Proofs.Vt.Blind
 import all Terminal.Proofs.Render.PendingGlyph
 import all Terminal.Proofs.Render.PendingWrap
 import all Terminal.Proofs.Render.Grid
@@ -13,23 +14,24 @@ import all Terminal.Proofs.Render.Sync
 
 /-! # A repaint restores its terminal
 
-`step` reads every field of a terminal but four (`Terminal.Proofs.Vt.Unread`): the cells, the
-cursor with its deferred wrap, the pen, the modes but the mouse mode, the scroll region, the tab
-ruler, the stashed main screen with its cursor, the DECSC slot, the charsets and the shift state,
-the parser state, the UTF-8 decoder and the character REP repeats. `restore_readable_quiesce` says
-that a live receiver of the repaint of a live terminal of its size holds each of them as the
-terminal does once its partial parser state and REP's character are forgotten, which between control
-sequences and characters is the terminal after a DEL (`restore_readable`). `restores` reads that
-through the emulator's accessors, as `Terminal.Vt.Restores` states it, and later output keeps the
-two reading the same by `readable_feed`.
+A repaint restores every field of a terminal `bare` keeps (`Terminal.Proofs.Vt.Blind`): the cells,
+the cursor with its deferred wrap, the pen, the modes but the mouse protocol and a synchronized
+update, the scroll region, the tab ruler, the stashed main screen with its cursor, the DECSC slot,
+the charsets and the shift state, the parser state and the UTF-8 decoder.
+`restore_bare_quiesce` says that a live receiver of the repaint of a live terminal of its size
+holds each of them as the terminal does once its partial parser state is forgotten, which between
+control sequences and characters is the terminal itself (`restore_bare`).
+`Terminal.Proofs.Later` reads that through the emulator's accessors, as
+`Terminal.Vt.Restores` states it, and carries it through what clients are shown of later output.
 
 The paint's lemmas give the grid, the pen, the modes and the ruler (`restore_grid_any`,
 `restore_pen_any`, `restore_modes_any`, `restore_tabs_any`). This module adds the rest: the stash
 the paint leaves (`screens_stash`), the parked cursors and the DECSC slot exactly (`parkAnsi_eq`,
 `savedAnsi_eq`), a frame that keeps the stash and the slot through the tail (`Stays`), and the
-cursor, region and charsets the tail installs (`tail_shows`). Of the four fields `readable`
-blanks, the history and the title differ in general, the bell is the receiver's, and a decoded
-mouse mode outside the three a program can set is not replayed. -/
+cursor, region and charsets the tail installs (`tail_shows`). Of the fields `bare` blanks, the
+history and the title differ in general, the bell, a synchronized update and what XTSAVE saved
+are the receiver's, a decoded mouse protocol outside those a program can set is not replayed, and
+the repaint leaves no character for REP (`restore_last_any`). -/
 
 namespace Terminal.Render
 
@@ -464,7 +466,9 @@ theorem stash_tbc (w : Vt) (t : CsiState) : stash (w.csiDispatch t 0x67) = stash
   rw [frame_csiDispatch_tbc]; rfl
 
 theorem stash_stbm (w : Vt) (t : CsiState) : stash (w.csiDispatch t 0x72) = stash w := by
-  rw [frame_csiDispatch_stbm]; rfl
+  cases hp : t.priv == 0x3F
+  · rw [frame_csiDispatch_stbm w t hp]; rfl
+  · rw [frame_csiDispatch_restore w t hp]; rfl
 
 theorem stash_print (w : Vt) (c : Char) : stash (w.print c) = stash w := by
   have h := off_print w c
@@ -552,6 +556,7 @@ theorem stash_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) (h47 : n ≠ 
     all_goals
       first
       | rfl
+      | (cases on <;> rfl)
       | rw [frame_moveTo]
       | exact absurd rfl h47
       | exact absurd rfl h1047
@@ -1054,45 +1059,46 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
     cases v.cursor
     simp
 
-/-- **The repaint replays every mode but the mouse mode as the session holds it**, and the mouse
-mode too unless it is one a decoded checkpoint holds that no program could set: `modesAnsi`
-reads that field only through its allowlist. -/
+/-- **The repaint replays every mode but the mouse protocol and a synchronized update as the
+session holds them** (`restore_modes_any`). -/
 theorem restore_modes_unmoused (v w : Vt) :
-    ({ (w.feed (restore v)).modes with mouse := 0 } : Modes) = { v.modes with mouse := 0 } := by
-  by_cases hm :
-    v.modes.mouse = 0 ∨ v.modes.mouse = 1000 ∨ v.modes.mouse = 1002 ∨ v.modes.mouse = 1003
-  · rw [restore_modes_any v w hm]
-  · have hn : v.modes.mouse ≠ 1000 ∧ v.modes.mouse ≠ 1002 ∧ v.modes.mouse ≠ 1003 := by
-      simp only [not_or] at hm
-      exact hm.2
-    have he : restore v = restore { v with modes := { v.modes with mouse := 0 } } := by
-      have hma : modesAnsi v = modesAnsi { v with modes := { v.modes with mouse := 0 } } := by
-        simp [modesAnsi, hn.1, hn.2.1, hn.2.2]
-      unfold restore restoreBody
-      rw [hma]
-      rfl
-    rw [he, restore_modes_any _ w (Or.inl rfl)]
+    ({ (w.feed (restore v)).modes with
+          mouse := 0, synchronized := false } :
+        Modes) =
+      { v.modes with
+        mouse := 0, synchronized := false } :=
+  (congrArg
+        (fun m : Modes =>
+          ({ m with
+              mouse := 0, synchronized := false } :
+            Modes))
+        (restore_modes_any v w)).trans
+    rfl
 
-/-- Two terminals read the same when they agree on every field `step` reads. -/
-theorem readable_eq {r v : Vt} (hc : r.cols = v.cols) (hr : r.rows = v.rows) (hg : r.grid = v.grid)
+/-- Two terminals are bare alike when they agree on every field `bare` keeps. -/
+theorem bare_eq {r v : Vt} (hc : r.cols = v.cols) (hr : r.rows = v.rows) (hg : r.grid = v.grid)
     (hcur : r.cursor = v.cursor) (hp : r.pen = v.pen)
-    (hm : ({ r.modes with mouse := 0 } : Modes) = { v.modes with mouse := 0 }) (ht : r.top = v.top)
-    (hb : r.bot = v.bot) (htabs : r.tabs = v.tabs) (halt : r.altGrid = v.altGrid)
-    (hs : r.saved = v.saved) (h0 : r.g0Line = v.g0Line) (h1 : r.g1Line = v.g1Line)
-    (hso : r.shiftOut = v.shiftOut) (hps : r.pstate = v.pstate) (hun : r.u8need = v.u8need)
-    (hua : r.u8acc = v.u8acc) (hl : r.last = v.last) : readable r = readable v := by
-  unfold readable
-  rw [hc, hr, hg, hcur, hp, hm, ht, hb, htabs, halt, hs, h0, h1, hso, hps, hun, hua, hl]
+    (hm :
+      ({ r.modes with
+            mouse := 0, synchronized := false } :
+          Modes) =
+        { v.modes with
+          mouse := 0, synchronized := false })
+    (ht : r.top = v.top) (hb : r.bot = v.bot) (htabs : r.tabs = v.tabs)
+    (halt : r.altGrid = v.altGrid) (hs : r.saved = v.saved) (h0 : r.g0Line = v.g0Line)
+    (h1 : r.g1Line = v.g1Line) (hso : r.shiftOut = v.shiftOut) (hps : r.pstate = v.pstate)
+    (hun : r.u8need = v.u8need) (hua : r.u8acc = v.u8acc) : bare r = bare v := by
+  unfold bare
+  rw [hc, hr, hg, hcur, hp, hm, ht, hb, htabs, halt, hs, h0, h1, hso, hps, hun, hua]
 
-/-- **The repaint reproduces everything later output reads but a partial sequence and REP's
-character.** A live receiver of a live terminal's size that has parsed the terminal's repaint
-reads the same as the terminal with its partial parser state and REP's character forgotten: the
-grid and the stashed main screen, the cursor with its deferred wrap, the DECSC slot, the pen, the
-modes but the mouse mode, the scroll region, the tab ruler, the charsets and shift state, a quiet
-decoder, and no character for REP, as the repaint ends in a sequence. -/
-theorem restore_readable_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
+/-- **The repaint reproduces everything `bare` keeps but a partial sequence.** A live receiver of
+a live terminal's size that has parsed the terminal's repaint is bare alike with the terminal with
+its partial parser state forgotten: the grid and the stashed main screen, the cursor with its
+deferred wrap, the DECSC slot, the pen, the modes but the mouse protocol and a synchronized update,
+the scroll region, the tab ruler, the charsets and shift state, and a quiet decoder. -/
+theorem restore_bare_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) :
-    readable (w.feed (restore v)) = readable { v.quiesce with last := none } := by
+    bare (w.feed (restore v)) = bare v.quiesce := by
   rw [feed_restore_aborted v w (u8Ground_of_liveReachable hw)]
   have hgood : Good (w.abortUtf8 0x1B) := Good.abortUtf8 0x1B (good_of_liveReachable hw)
   have hren : Renderable (w.abortUtf8 0x1B) :=
@@ -1126,7 +1132,7 @@ theorem restore_readable_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveR
     renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
   have uua :=
     u8Ok_feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v) (fun _ => hua) un
-  obtain ⟨dcur, dtop, dbot, dalt, dsaved, d0, d1, dso, dlast⟩ :=
+  obtain ⟨dcur, dtop, dbot, dalt, dsaved, d0, d1, dso, -⟩ :=
     tail_shows v _ hgv hvren ugood uren uc ur ugrid ut ub u0 u1 uso uwrap uins uo ups un uua ualt
   have hrest :
     Vt.feed w0 (restore v) =
@@ -1137,7 +1143,7 @@ theorem restore_readable_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveR
           cursorPendingAnsi v) := by
     rw [restore_split, feed_append]
   obtain ⟨qp, qn⟩ := restore_quiesced_any v w0
-  apply readable_eq
+  apply bare_eq
   · rw [← dims_fst, dims_feed _ hgood, dims_fst]; exact hc0
   · rw [← dims_snd, dims_feed _ hgood, dims_snd]; exact hr0
   · exact restore_grid_any v w0 hgood hren hc0 hr0 hua hun hvren
@@ -1155,7 +1161,6 @@ theorem restore_readable_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveR
   · exact qp
   · exact qn
   · exact u8Ok_feed (restore v) (fun _ => hua) qn
-  · rw [hrest]; exact dlast
 
 /-- A terminal between control sequences and characters, whose decoder keeps no bits once it
 expects no byte, has no partial parser state to forget. -/
@@ -1179,50 +1184,20 @@ theorem feed_del_quiet {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
   rw [h, settle_false hg hu]
 
-/-- **The repaint reproduces everything later output reads.** Taken between control sequences
-and characters, the terminal has no partial parser state, and its live receiver reads the same
-as the terminal after a DEL, which forgets REP's character as the repaint's last sequence does. -/
-theorem restore_readable (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
+/-- **The repaint reproduces everything `bare` keeps.** Taken between control sequences and
+characters, the terminal has no partial parser state, and its live receiver is bare alike with
+it. -/
+theorem restore_bare (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hb : v.atBoundary = true) :
-    readable (w.feed (restore v)) = readable (v.feed [0x7F]) := by
-  have hvb : v.pstate = .ground ∧ v.u8need = 0 := by
-    unfold Vt.atBoundary at hb
-    simpa using hb
-  rw [restore_readable_quiesce v w hv hw hcols hrows,
-    quiesce_of_atBoundary (u8Ok_of_liveReachable hv) hb, feed_del_quiet hvb.1 hvb.2]
+    bare (w.feed (restore v)) = bare v := by
+  rw [restore_bare_quiesce v w hv hw hcols hrows,
+    quiesce_of_atBoundary (u8Ok_of_liveReachable hv) hb]
 
-/-- Two terminals later output reads the same of show the same screen. -/
-theorem shows_readable {u v : Vt} (h : readable u = readable v) :
+/-- Two terminals bare alike show the same screen. -/
+theorem shows_bare {u v : Vt} (h : bare u = bare v) :
     Shows Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos stick v u :=
   ⟨(congrArg Vt.colCount h :), (congrArg Vt.rowCount h :), fun y _ =>
     (congrArg (Vt.getRow · y) h :), (congrArg Vt.cursorPos h :), (congrArg stick h :)⟩
-
-/-- **A repaint restores its terminal.** Any receiver of the repaint of any terminal holds the
-terminal's pen and every mode but the mouse mode (`restore_pen_any`, `restore_modes_unmoused`), the mouse mode too when a program could have set
-it (`restore_modes_any`), and sits between control sequences and characters
-(`restore_quiesced_any`); one as tall as the terminal holds its sticky fields when DECSTBM could
-have set its region (`restore_sticky_any`). A live receiver of a live terminal's size shows the
-terminal's screen, since it reads as the terminal does once the terminal's partial parser state
-is forgotten (`restore_readable_quiesce`). When the terminal sits between control sequences and
-characters too, the receiver reads the same as the terminal (`restore_readable`), and later
-output cannot tell apart two terminals it reads the same of (`readable_feed`). -/
-theorem restore_restores (v w : Vt) :
-    Restores LiveReachableVt Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen
-      Vt.getModes stick Vt.atBoundary v w (w.feed (restore v)) := by
-  refine
-    ⟨restore_pen_any v w, ?_, fun mouse => congrArg Modes.mouse (restore_modes_any v w mouse), ?_,
-      fun height region inside fits => restore_sticky_any v w height region inside fits,
-      fun hv hw hcols hrows =>
-      ⟨(shows_readable (restore_readable_quiesce v w hv hw hcols hrows) :), fun hb later => ?_⟩⟩
-  · -- stated through `modes` itself, so no check unfolds the receiver's feed
-    unfold Vt.getModes
-    exact restore_modes_unmoused v w
-  · obtain ⟨hp, hn⟩ := restore_quiesced_any v w
-    simp [Vt.atBoundary, hp, hn]
-  · have h := readable_feed (restore_readable v w hv hw hcols hrows hb) later
-    exact
-      ⟨shows_readable h, (congrArg Vt.getPen h :), (congrArg Vt.getModes h :),
-        (congrArg Vt.atBoundary h :)⟩
 
 /-- A pen replay from ground leaves no character for REP, whatever is half-decoded: its leading
 `ESC` abandons that. -/
@@ -1284,14 +1259,23 @@ theorem with_last_none {u : Vt} (h : u.last = none) : ({ u with last := none } :
   rfl
 
 /-- The repaint as one synchronized update: the closing bracket finds the receiver between
-control sequences and characters with no character for REP, where it changes nothing
+control sequences and characters with no character for REP, and only ends the update
 (`feed_syncEnd`, `restore_last_any`). -/
-theorem feed_synced (v w : Vt) : w.feed (synced v) = (w.feed syncBegin).feed (restore v) := by
+theorem feed_synced (v w : Vt) :
+    w.feed (synced v) =
+      { (w.feed syncBegin).feed (restore v) with
+        modes := { ((w.feed syncBegin).feed (restore v)).modes with synchronized := false } } := by
   unfold synced
   obtain ⟨hp, hn⟩ := restore_quiesced_any v (w.feed syncBegin)
-  rw [feed_append, feed_append, feed_syncEnd ?hb,
-    with_last_none (restore_last_any v (w.feed syncBegin))]
-  simp [Vt.atBoundary, hp, hn]
+  have hb : ((w.feed syncBegin).feed (restore v)).atBoundary = true := by
+    simp [Vt.atBoundary, hp, hn]
+  have hl := restore_last_any v (w.feed syncBegin)
+  rw [feed_append, feed_append, feed_syncEnd hb]
+  generalize (w.feed syncBegin).feed (restore v) = u at hl ⊢
+  cases u
+  simp only at hl
+  subst hl
+  rfl
 
 /-- The opening bracket keeps what `Restores` asks of the receiver: its size, and that a session
 holds it. -/
@@ -1302,26 +1286,5 @@ theorem syncBegin_keeps (w : Vt) :
   have h := dims_feed_ne_ris syncBegin (v := w) (by decide)
   simp only [dims, Prod.mk.injEq] at h
   exact ⟨h.1, h.2, fun hw => .feed hw syncBegin⟩
-
-/-- **A repaint restores its terminal**, streamed at any positive budget as one synchronized
-update: the receiver the repaint meets is the one the opening bracket left, of the same size and
-held by a session when the first is (`syncBegin_keeps`), and the closing bracket changes nothing
-(`feed_synced`), so `restore_restores` carries over. -/
-theorem restores (budget : Nat) (positive : 0 < budget) (v w : Vt) :
-    ∃ bytes,
-      Replay.Emits Replay.next budget (Replay.start v) bytes ∧
-        Restores LiveReachableVt Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen
-          Vt.getModes stick Vt.atBoundary v w (w.feed bytes) := by
-  refine ⟨synced v, ?_, ?_⟩
-  · rw [← Replay.start_faithful v]
-    exact Replay.emits_remaining budget positive (Replay.start v)
-  · obtain ⟨hcols, hrows, hlive⟩ := syncBegin_keeps w
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := restore_restores v (w.feed syncBegin)
-    rw [feed_synced]
-    refine
-      ⟨h1, h2, h3, h4, fun height => h5 (by simpa [stick, hrows] using height), fun hv hw hc hr =>
-        h6 hv (hlive hw) ?_ ?_⟩
-    · simpa [Vt.colCount, hcols] using hc
-    · simpa [Vt.rowCount, hrows] using hr
 
 end Terminal.Render

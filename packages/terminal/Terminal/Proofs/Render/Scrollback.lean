@@ -407,7 +407,9 @@ theorem sb_csiDispatch_tbc (v : Vt) (s : CsiState) : (v.csiDispatch s 0x67).sb =
   rw [frame_csiDispatch_tbc]
 
 theorem sb_csiDispatch_stbm (v : Vt) (s : CsiState) : (v.csiDispatch s 0x72).sb = v.sb := by
-  rw [frame_csiDispatch_stbm]
+  cases hp : s.priv == 0x3F
+  · rw [frame_csiDispatch_stbm v s hp]
+  · rw [frame_csiDispatch_restore v s hp]
 
 /-- `ESC x` for the singles `restore` emits, plus `0x48` (`HTS`) — see the header for why
 this family is broader than the ruler's and which bytes stay out of it. -/
@@ -630,7 +632,10 @@ theorem fixes_sb_prologueAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (prologueAns
   refine Fixes.append ?_ (fixes_sb_modeSet 7 true)
   refine Fixes.append ?_ (fixes_sb_modeSet 6 false)
   refine Fixes.append ?_ (fixes_csiNum psBlind_sb 4 0x6C (by decide) (by decide) sb_csiDispatch_rm)
-  exact (fixes_sb_escSeq 0x5C (by decide)).append (fixes_sb_modeSet 1049 false)
+  rw [opening_eq]
+  exact
+    ((fixes_sb_escSeq 0x5C (by decide)).append (fixes_unlink psBlind_sb)).append
+      (fixes_sb_modeSet 1049 false)
 
 /-- **The whole clear-and-paint prefix keeps the ring** — the prefix `ascii_paint_prefix`
 quotes, which is what lets `restore_sb_keeps_of_empty` walk past it in one rewrite. -/

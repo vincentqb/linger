@@ -172,9 +172,9 @@ def osc (payload : String) (st : Bool) : Bytes :=
 /-- `ESC [` and the text of a control sequence. -/
 def csiOf (body : String) : Bytes := [ESC, 0x5B] ++ body.toUTF8.toList
 
-/-- Read as the model reads them: a cursor motion, a title and a dynamic erase; no terminal draws
-anything for a shell's current directory; and a mode and a pen attribute depart from the model,
-for the reasons `Departure.modes` and `Departure.pen` name, as a clipboard write does below
+/-- Read as the model reads them: a cursor motion, a title, a dynamic erase and the cursor keys'
+mode; no terminal draws anything for a shell's current directory; and a pen attribute departs
+from the model, for the reason `Departure.pen` names, as a clipboard write does below
 (`Departure.clipboard`). -/
 example :
     passthroughAllSplits profileVt (csiOf "A") = true ∧

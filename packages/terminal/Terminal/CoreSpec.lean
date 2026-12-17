@@ -23,12 +23,13 @@ can hold satisfies it: a fresh screen and the decoder are the only doors, and th
 transformers the only ways forward (`packages/terminal/Terminal/CoreCode/Vt.lean` lists them). It does not say a
 scrollback row is the screen's width: a resize leaves the scrollback at its old width.
 
-`Shows` and `Restores` say what a repaint leaves its receiver holding, through the emulator's
-accessors and its feed, so no definition here names how the emulator stores a state. `Shows`
-compares the screens two terminals show. `Restores` says what any receiver holds, what one as
-tall as the terminal holds, and what a live receiver of a live terminal's size holds: the screen,
-and, between control sequences, that no later output tells the two apart, which reaches what
-the emulator reads and no accessor shows, such as a tab stop or the cursor DECSC saved.
+`Shows` compares the screens two terminals show, through the emulator's accessors, so no
+definition here names how the emulator stores a state. What else a repaint leaves its receiver
+holding, `Restores`, reads what clients are shown of later output, and is stated with it in
+`Terminal.CoreSpec.Classes`: what any receiver holds, what one as tall as the terminal holds, and
+what a live receiver of a live terminal's size holds: the screen, and, between control
+sequences, that no later output tells the two apart, which reaches what the emulator reads and no
+accessor shows, such as a tab stop or the cursor DECSC saved.
 
 `Replay.Emits` is the output of streaming a repaint plan one bounded step at a time. -/
 
@@ -87,6 +88,39 @@ structure Cell where
 /-- One screen row of cells. -/
 abbrev Row := Array Cell
 
+/-- A mouse report's encoding, as a DEC private mode selects it (xterm's `ctlseqs`): none, X10's
+bytes, or UTF-8 (1005), SGR's (1006), urxvt's (1015) or SGR's in pixels (1016). -/
+inductive Encoding where
+  /-- No mode selects one: X10's bytes. -/
+  | none
+  /-- 1005: UTF-8. -/
+  | utf8
+  /-- 1006: SGR's. -/
+  | sgr
+  /-- 1015: urxvt's. -/
+  | urxvt
+  /-- 1016: SGR's, in pixels. -/
+  | pixels
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The DEC private mode that selects an encoding, and 0 for none. -/
+@[expose]
+def Encoding.mode : Encoding → Nat
+  | .none => 0
+  | .utf8 => 1005
+  | .sgr => 1006
+  | .urxvt => 1015
+  | .pixels => 1016
+
+/-- The encoding a DEC private mode selects, if it selects one. -/
+@[expose]
+def Encoding.ofMode : Nat → Option Encoding
+  | 1005 => some .utf8
+  | 1006 => some .sgr
+  | 1015 => some .urxvt
+  | 1016 => some .pixels
+  | _ => Option.none
+
 /-- Modes we track: the settings a program makes on its terminal, the cursor's shape among
 them. Stored-but-uninterpreted ones exist so a restore can replay them (`Render.modesAnsi`). -/
 structure Modes where
@@ -104,16 +138,59 @@ structure Modes where
   appKeypad : Bool := false
   /-- Bracketed paste (private mode 2004). -/
   bracketedPaste : Bool := false
-  /-- Mouse tracking: 0 when off, else the last enabled of private modes 1000, 1002 and
+  /-- Mouse tracking: 0 when off, else the last enabled of private modes 9, 1000, 1002 and
   1003. A loaded checkpoint can hold any number here. -/
   mouse : Nat := 0
-  /-- SGR mouse encoding (private mode 1006). -/
-  mouseSgr : Bool := false
+  /-- The mouse reports' encoding, the last selected (private modes 1005, 1006, 1015, 1016). -/
+  mouseEncoding : Encoding := .none
   /-- Focus reporting (private mode 1004). -/
   focusEvents : Bool := false
   /-- The cursor's shape, as DECSCUSR (`CSI Ps SP q`) sets it: 0 for the terminal's own
   default, then a blinking or steady block (1, 2), underline (3, 4) or bar (5, 6). -/
   cursorShape : Fin 7 := 0
+  /-- The cursor blinks (private mode 12, and DECSCUSR's odd shapes and 0). -/
+  cursorBlink : Bool := false
+  /-- Reverse video, the whole screen's (DECSCNM, private mode 5). -/
+  reverseVideo : Bool := false
+  /-- A meta key sets the eighth bit of what it sends (private mode 1034). -/
+  metaBit : Bool := false
+  /-- A synchronized update is open (private mode 2026). -/
+  synchronized : Bool := false
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What XTSAVE (`CSI ? Pm s`) keeps of the modes for XTRESTORE (`CSI ? Pm r`), one slot for each
+mode xterm saves, every one off until a save: the cursor keys (1), reverse video (5), origin mode
+(6), autowrap (7), the cursor's blinking (12) and its visibility (25), the keypad (66), focus
+reports (1004), the meta key's eighth bit (1034) and bracketed paste (2004); the mouse protocol as
+X10's mode saves it (9) and as 1000 to 1003 save it, apart, each the protocol on when it was
+saved; and the encoding (1005, 1006, 1015 and 1016 alike). -/
+structure Slots where
+  /-- DECCKM's slot (1). -/
+  appCursor : Bool := false
+  /-- DECSCNM's slot (5). -/
+  reverseVideo : Bool := false
+  /-- DECOM's slot (6). -/
+  origin : Bool := false
+  /-- DECAWM's slot (7). -/
+  wrap : Bool := false
+  /-- The blinking cursor's slot (12). -/
+  cursorBlink : Bool := false
+  /-- DECTCEM's slot (25). -/
+  cursorVisible : Bool := false
+  /-- The keypad's slot (66). -/
+  appKeypad : Bool := false
+  /-- Focus reports' slot (1004). -/
+  focusEvents : Bool := false
+  /-- The meta key's slot (1034). -/
+  metaBit : Bool := false
+  /-- Bracketed paste's slot (2004). -/
+  bracketedPaste : Bool := false
+  /-- The mouse protocol X10's mode saved (9). -/
+  x10 : Nat := 0
+  /-- The mouse protocol 1000 to 1003 saved. -/
+  mouse : Nat := 0
+  /-- The encoding 1005, 1006, 1015 or 1016 saved. -/
+  mouseEncoding : Encoding := .none
   deriving Repr, DecidableEq, Inhabited
 
 /-- Clamp a requested dimension to [1, 1000]. -/
@@ -294,10 +371,11 @@ def Unfinished (pre : List UInt8) : Prop :=
 
 /-- A control sequence the emulator does not implement, by its private marker, its parameters and
 its final byte, `@` to `~`: one with a private marker, `<` to `?`, but `?` with DECSET and DECRST
-(`h`, `l`) and with DECSED and DECSEL (`J`, `K`), such as xterm's XTSMGRAPHICS
-(`CSI ? 1 ; 1 ; 0 S`), XTSAVE (`CSI ? Pm s`), XTRMTITLE (`CSI > Pm T`) and XTQFMTKEYS
-(`CSI > Pp g`), whose final bytes are those of SU, DECSC, SD and TBC; or one with none, the final
-byte `T` and more than one parameter, xterm's XTHIMOUSE, whose final byte is SD's. -/
+(`h`, `l`), with DECSED and DECSEL (`J`, `K`) and with XTRESTORE and XTSAVE (`r`, `s`), such as
+xterm's XTSMGRAPHICS (`CSI ? 1 ; 1 ; 0 S`), XTSHIFTESCAPE (`CSI > Ps s`), XTRMTITLE (`CSI > Pm T`)
+and XTQFMTKEYS (`CSI > Pp g`), whose final bytes are those of SU, DECSC, SD and TBC; or one with
+none, the final byte `T` and more than one parameter, xterm's XTHIMOUSE, whose final byte is
+SD's. -/
 @[expose]
 def Unimplemented (marker : Option UInt8) (params : List Nat) (final : UInt8) : Prop :=
   0x40 ≤ final ∧
@@ -305,7 +383,10 @@ def Unimplemented (marker : Option UInt8) (params : List Nat) (final : UInt8) : 
     ((∃ k,
         marker = some k ∧
           0x3C ≤ k ∧
-          k ≤ 0x3F ∧ ¬(k = 0x3F ∧ (final = 0x68 ∨ final = 0x6C ∨ final = 0x4A ∨ final = 0x4B))) ∨
+          k ≤ 0x3F ∧
+          ¬(k = 0x3F ∧
+              (final = 0x68 ∨
+                final = 0x6C ∨ final = 0x4A ∨ final = 0x4B ∨ final = 0x72 ∨ final = 0x73))) ∨
       marker = none ∧ final = 0x54 ∧ 2 ≤ params.length)
 
 /-- A control sequence's parameter and private-marker bytes, `0` to `?`, with a private marker,
@@ -368,44 +449,6 @@ def Shows {S : Type} (colCount rowCount : S → Nat) (getRow : S → Nat → Row
     rowCount u = rowCount v ∧
     (∀ y < rowCount v, getRow u y = getRow v y) ∧ cursorPos u = cursorPos v ∧ stick u = stick v
 
-/-- `u`, what a receiver `w` holds once it has parsed a repaint of the terminal `v`, restores `v`
-as far as `w` can show it. Whatever `w` is, `u` has `v`'s pen and every mode of `v`'s but the
-mouse mode, the cursor's shape among them, has the mouse mode too when that is off or one a
-program enables (1000, 1002 or 1003), and sits between control sequences and characters. When
-`w` is as tall as `v` and `v`'s scroll region is one DECSTBM sets, two rows or more on a screen
-under 65535 rows, `u` has `v`'s `Sticky` fields. When `v` and `w` are `live` and of one size, `u`
-shows the screen `v` shows (`Shows`), and, when `v` sits between control sequences and characters
-too, no output fed to both tells the two apart by the screens they show, their pens, their modes
-but the mouse mode or whether they sit between them, once a DEL has dropped the character `v`
-holds for REP: a repaint ends with a control sequence, which leaves its receiver none. A terminal
-inside a sequence or a character holds a partial one its receiver does not. The history and the
-window title are not compared, nor the mouse mode once output follows. -/
-@[expose]
-def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (colCount rowCount : S → Nat)
-    (getRow : S → Nat → Row) (cursorPos : S → Nat × Nat) (getPen : S → Pen) (getModes : S → Modes)
-    (stick : S → Sticky) (atBoundary : S → Bool) (v w u : S) : Prop :=
-  getPen u = getPen v ∧
-    ({ getModes u with mouse := 0 } : Modes) = { getModes v with mouse := 0 } ∧
-    ((getModes v).mouse = 0 ∨
-        (getModes v).mouse = 1000 ∨ (getModes v).mouse = 1002 ∨ (getModes v).mouse = 1003 →
-      (getModes u).mouse = (getModes v).mouse) ∧
-    atBoundary u = true ∧
-    ((stick w).rows = (stick v).rows →
-      (stick v).top < (stick v).bot →
-      (stick v).bot < (stick v).rows → (stick v).rows < 65535 → stick u = stick v) ∧
-    (live v →
-      live w →
-      colCount w = colCount v →
-      rowCount w = rowCount v →
-      Shows colCount rowCount getRow cursorPos stick v u ∧
-        (atBoundary v = true →
-          ∀ later : List UInt8,
-            Shows colCount rowCount getRow cursorPos stick (feed v (0x7F :: later)) (feed u later) ∧
-              getPen (feed u later) = getPen (feed v (0x7F :: later)) ∧
-              ({ getModes (feed u later) with mouse := 0 } : Modes) =
-                { getModes (feed v (0x7F :: later)) with mouse := 0 } ∧
-              atBoundary (feed u later) = atBoundary (feed v (0x7F :: later))))
-
 /-! ## A reference model of the core sequences
 
 What each sequence of a small standard set does to an abstract screen, written from the
@@ -418,7 +461,7 @@ and the VT510 manual for the margins, DECSC, the character sets and DECSTR, xter
 styles for SGR's `4:` forms. A screen is its cells, as a function of column and row, the
 cursor and its deferred wrap, the pen, the modes, the scroll region, the tab stops, what DECSC
 saved, the main screen the alternate one stashes, the title, whether the bell rang, the character
-REP repeats and the character sets.
+REP repeats, the character sets and what XTSAVE saved of the modes.
 
 The deferred wrap is DEC's: a print in the last column leaves the cursor there with a wrap
 pending, which the next print resolves by wrapping first, under autowrap (DECAWM). Every cursor
@@ -432,7 +475,8 @@ xterm repeats it as often as it is asked; DECSTR resets the whole pen and saves 
 with no wrap pending, as DEC STD 070 says, where xterm keeps faint, struck-through and doubly
 underlined text and the pending wrap; SGR's `4:` forms set an underline, which xterm ignores; DEC
 Special Graphics draws `_` as a space, where xterm leaves the cell empty; synchronized output
-(2026) changes no state a screen holds. Insert mode and wide characters are outside the model. -/
+(2026) changes nothing a screen shows but its mode; XTSAVE leaves the alternate screens unsaved,
+where xterm saves which is shown. Insert mode and wide characters are outside the model. -/
 
 namespace Ref
 
@@ -500,6 +544,8 @@ structure Screen where
   g1 : Bool := false
   /-- Shift Out selected G1, Shift In G0. -/
   so : Bool := false
+  /-- What XTSAVE saved of the modes. -/
+  slots : Slots := {}
 
 /-- What DEC Special Graphics (`ESC ( 0`) draws for a character, as xterm draws it: for `_` a
 space, for `` ` `` to `~` the diamond, the checkerboard, the pictures of HT, FF, CR and LF, the
@@ -796,6 +842,23 @@ inductive Mode where
   | paste
   /-- 2026: synchronized output. -/
   | sync
+  /-- 1: the cursor keys' application mode (DECCKM). -/
+  | keys
+  /-- 5: reverse video (DECSCNM). -/
+  | reverse
+  /-- 6: origin mode (DECOM). -/
+  | origin
+  /-- 12: the cursor blinks. -/
+  | blink
+  /-- 1004: focus reports. -/
+  | focus
+  /-- 1034: a meta key sets the eighth bit. -/
+  | metaBit
+  /-- A mouse protocol by its number: X10's (9), the normal tracking (1000), highlight tracking
+  (1001), the button-event tracking (1002) or the any-event tracking (1003). -/
+  | mouse (n : Nat)
+  /-- A mouse encoding's mode (`Encoding.mode`). -/
+  | encoding (e : Encoding)
 
 /-- A mode's number. -/
 @[expose]
@@ -805,6 +868,34 @@ def Mode.number : Mode → Nat
   | .alt => 1049
   | .paste => 2004
   | .sync => 2026
+  | .keys => 1
+  | .reverse => 5
+  | .origin => 6
+  | .blink => 12
+  | .focus => 1004
+  | .metaBit => 1034
+  | .mouse n => n
+  | .encoding e => e.mode
+
+/-- What XTSAVE keeps of mode `n` of the modes `m` in the slots `sl`, as xterm keeps it: the
+mode's own slot takes its value, the slot of X10's mode or of 1000 to 1003 the mouse protocol on,
+the encodings' slot the encoding, and any other mode changes none. -/
+@[expose]
+def saveSlot (m : Modes) (sl : Slots) : Nat → Slots
+  | 1 => { sl with appCursor := m.appCursor }
+  | 5 => { sl with reverseVideo := m.reverseVideo }
+  | 6 => { sl with origin := m.origin }
+  | 7 => { sl with wrap := m.wrap }
+  | 9 => { sl with x10 := m.mouse }
+  | 12 => { sl with cursorBlink := m.cursorBlink }
+  | 25 => { sl with cursorVisible := m.cursorVisible }
+  | 66 => { sl with appKeypad := m.appKeypad }
+  | 1000 | 1001 | 1002 | 1003 => { sl with mouse := m.mouse }
+  | 1004 => { sl with focusEvents := m.focusEvents }
+  | 1005 | 1006 | 1015 | 1016 => { sl with mouseEncoding := m.mouseEncoding }
+  | 1034 => { sl with metaBit := m.metaBit }
+  | 2004 => { sl with bracketedPaste := m.bracketedPaste }
+  | _ => sl
 
 /-- A number in decimal ASCII digits. -/
 @[expose]
@@ -915,6 +1006,13 @@ inductive Seq where
   | sub
   /-- A format character (`Format`), such as ZWJ or U+200E, written as UTF-8. -/
   | format (c : Char)
+  /-- The keypad's application mode when `on`, DECKPAM (`ESC =`), else its numeric mode, DECKPNM
+  (`ESC >`). -/
+  | keypad (on : Bool)
+  /-- DECSCUSR (`CSI k SP q`): the cursor's shape `k`. -/
+  | shape (k : Fin 7)
+  /-- XTSAVE (`CSI ? ns s`): save the modes `ns`. -/
+  | save (ns : List Nat)
 
 /-- The bytes of a sequence. -/
 @[expose]
@@ -960,17 +1058,23 @@ def Seq.bytes : Seq → List UInt8
   | .underlineStyle k => [0x1B, 0x5B, 0x34, 0x3A] ++ dec k ++ [0x6D]
   | .sub => [0x1A]
   | .format c => String.utf8EncodeChar c
+  | .keypad on => [0x1B, if on then 0x3D else 0x3E]
+  | .shape k => [0x1B, 0x5B] ++ dec k.val ++ [0x20, 0x71]
+  | .save ns => [0x1B, 0x5B, 0x3F] ++ params ns ++ [0x73]
 
 /-- A sequence of the set as a program writes it: a printable character takes one column, a
-parameter is at most 65535, the largest xterm reads, an SGR, SCOSC or SCORC has at most 16
-parameters, a title holds no BEL, ESC, CAN or SUB and fits the 2048 bytes an OSC payload keeps,
-`0;` or `2;` included, and a format character is one. -/
+parameter is at most 65535, the largest xterm reads, an SGR, SCOSC, SCORC or XTSAVE has at most
+16 parameters, a title holds no BEL, ESC, CAN or SUB and fits the 2048 bytes an OSC payload keeps,
+`0;` or `2;` included, a format character is one, a mouse mode is a protocol, highlight tracking
+(1001) only reset, which linger does not track, and an encoding's mode selects one. -/
 @[expose]
 def Seq.Ok : Seq → Prop
   | .print c => Render.Printable c ∧ width c = 1
   | .cuu n | .cud n | .cuf n | .cub n | .cha n | .vpa n | .il n | .dl n | .ich n | .dch n | .ech n |
     .rep n | .underlineStyle n => n ≤ 65535
-  | .scosc ps | .scorc ps => ps.length ≤ 16 ∧ ∀ n ∈ ps, n ≤ 65535
+  | .scosc ps | .scorc ps | .save ps => ps.length ≤ 16 ∧ ∀ n ∈ ps, n ≤ 65535
+  | .set (.mouse n) on => n = 9 ∨ n = 1000 ∨ n = 1002 ∨ n = 1003 ∨ n = 1001 ∧ on = false
+  | .set (.encoding e) _ => e ≠ .none
   | .cup a b | .decstbm a b => a ≤ 65535 ∧ b ≤ 65535
   | .sgr attrs => (attrs.flatMap Sgr.params).length ≤ 16
   | .title _ text =>
@@ -984,19 +1088,24 @@ def Seq.Ok : Seq → Prop
 REP prints the character its screen holds for it, `n` times, at most a screenful, the bound where
 linger stops and xterm does not, and nothing when it holds none. DECSTR resets what DEC STD 070
 lists: the cursor shown, insert, origin and the keypad's and cursor keys' application modes off,
-the cursor's shape the terminal's own, the whole screen the scroll region, the pen SGR 0's, the
-character sets ASCII in G0 and G1 with G0 selected, and the saved cursor DEC's home position, with
-no wrap pending; it keeps autowrap on, as `xterm-256color` implies, whose reset strings send
-DECSTR with no `CSI ? 7 h` and which declares automatic margins (`am`). It moves no cursor. RIS
-resets the terminal to its initial state: a blank screen, homed, every mode, the pen and the tab
-stops as a fresh one has them, on the main screen; it keeps the title and whether the bell rang,
-as xterm does where ECMA-48 is silent. SCOSC and SCORC save and restore the cursor as DECSC and
-DECRC do, and only with no parameter, as xterm reads them. HP's memory lock makes the cursor's
-row the scroll region's top, when it is above the bottom, and memory unlock the screen's top;
-neither moves the cursor, as xterm does. The underline styles: 0 none, 2 double, and 1 and the
-curly, dotted and dashed 3 to 5 single, as linger draws no curly underline; any other leaves the
-pen as it was. SUB prints `␦`, as xterm draws it, and a format character attaches to the cell
-before the cursor (`Screen.attach`). -/
+the cursor's shape the terminal's own, steady, as xterm resets it, the whole screen the scroll
+region, the pen SGR 0's, the character sets ASCII in G0 and G1 with G0 selected, and the saved
+cursor DEC's home position, with no wrap pending; it keeps autowrap on, as `xterm-256color`
+implies, whose reset strings send DECSTR with no `CSI ? 7 h` and which declares automatic margins
+(`am`). It moves no cursor. RIS resets the terminal to its initial state: a blank screen, homed,
+every mode, the pen and the tab stops as a fresh one has them, on the main screen; it keeps the
+title, whether the bell rang and what XTSAVE saved, as xterm does where ECMA-48 is silent. Origin
+mode, set or reset, homes the cursor, as xterm does. A mouse protocol's mode sets the protocol,
+replacing any other, and its reset, highlight tracking's (1001) among them, leaves none; an
+encoding's mode selects it, replacing any other, and its reset leaves none when it is the one
+selected, as xterm does. DECSCUSR sets the cursor's shape and makes it blink for 0 and the odd
+shapes, as xterm does. XTSAVE saves each mode it names (`saveSlot`). SCOSC and SCORC save and
+restore the cursor as DECSC and DECRC do, and only with no parameter, as xterm reads them. HP's
+memory lock makes the cursor's row the scroll region's top, when it is above the bottom, and
+memory unlock the screen's top; neither moves the cursor, as xterm does. The underline styles: 0
+none, 2 double, and 1 and the curly, dotted and dashed 3 to 5 single, as linger draws no curly
+underline; any other leaves the pen as it was. SUB prints `␦`, as xterm draws it, and a format
+character attaches to the cell before the cursor (`Screen.attach`). -/
 @[expose]
 def Seq.act (s : Screen) : Seq → Screen
   | .print c => s.print c
@@ -1079,8 +1188,21 @@ def Seq.act (s : Screen) : Seq → Screen
   | .set .cursor on => { s with modes := { s.modes with cursorVisible := on } }
   | .set .wrap on => { s with modes := { s.modes with wrap := on } }
   | .set .paste on => { s with modes := { s.modes with bracketedPaste := on } }
-  | .set .sync _ => s
+  | .set .sync on => { s with modes := { s.modes with synchronized := on } }
   | .set .alt on => if on then s.enterAlt else s.leaveAlt
+  | .set .keys on => { s with modes := { s.modes with appCursor := on } }
+  | .set .reverse on => { s with modes := { s.modes with reverseVideo := on } }
+  | .set .origin on => { s with modes := { s.modes with origin := on } }.home
+  | .set .blink on => { s with modes := { s.modes with cursorBlink := on } }
+  | .set .focus on => { s with modes := { s.modes with focusEvents := on } }
+  | .set .metaBit on => { s with modes := { s.modes with metaBit := on } }
+  | .set (.mouse n) on => { s with modes := { s.modes with mouse := if on then n else 0 } }
+  | .set (.encoding e) on =>
+    { s with
+      modes :=
+        { s.modes with
+          mouseEncoding :=
+            if on then e else if s.modes.mouseEncoding = e then .none else s.modes.mouseEncoding } }
   | .title _ text => { s with title := text }
   | .rep n =>
     match s.last with
@@ -1092,12 +1214,12 @@ def Seq.act (s : Screen) : Seq → Screen
       modes :=
         { s.modes with
           wrap := true, origin := false, insert := false, cursorVisible := true, appCursor := false,
-          appKeypad := false, cursorShape := 0 },
+          appKeypad := false, cursorShape := 0, cursorBlink := false },
       top := 0, bot := s.rows - 1, saved := {}, g0 := false, g1 := false, so := false }
   | .ris =>
     { cols := s.cols, rows := s.rows, cell := fun _ _ => {}, x := 0, y := 0, pending := false,
       pen := {}, modes := {}, top := 0, bot := s.rows - 1, tabs := fun i => i % 8 == 0 && i != 0,
-      saved := {}, main := none, title := s.title, bell := s.bell }
+      saved := {}, main := none, title := s.title, bell := s.bell, slots := s.slots }
   | .designate g1 graphics => if g1 then { s with g1 := graphics } else { s with g0 := graphics }
   | .shift out => { s with so := out }
   | .scosc ps => if ps = [] then { s with saved := s.cursor } else s
@@ -1121,6 +1243,13 @@ def Seq.act (s : Screen) : Seq → Screen
             else s.pen }
   | .sub => s.print '\u2426'
   | .format c => s.attach c
+  | .keypad on => { s with modes := { s.modes with appKeypad := on } }
+  | .shape k =>
+    { s with
+      modes :=
+        { s.modes with
+          cursorShape := k, cursorBlink := k.val == 0 || k.val % 2 == 1 } }
+  | .save ns => { s with slots := ns.foldl (saveSlot s.modes) s.slots }
 
 /-- What a sequence does to a screen: a character becomes the one REP repeats, and any other
 sequence leaves none, as xterm forgets it once a control or a sequence ends. -/
@@ -1131,11 +1260,12 @@ def Seq.apply (s : Screen) : Seq → Screen
 
 /-- `s` is what a terminal shows through its accessors: its size, each cell on the screen, the
 cursor, the pen, the modes, the scroll region, which screen is shown, the title, the character
-REP repeats and the character sets. -/
+REP repeats, the character sets and what XTSAVE saved. -/
 @[expose]
 def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
-    (cursorPos : V → Nat × Nat) (getPen : V → Pen) (getModes : V → Modes) (stick : V → Sticky)
-    (windowTitle : V → String) (repeats : V → Option Char) (v : V) (s : Screen) : Prop :=
+    (cursorPos : V → Nat × Nat) (getPen : V → Pen) (getModes : V → Modes) (getSlots : V → Slots)
+    (stick : V → Sticky) (windowTitle : V → String) (repeats : V → Option Char) (v : V)
+    (s : Screen) : Prop :=
   s.cols = colCount v ∧
     s.rows = rowCount v ∧
     (∀ y < s.rows, ∀ x < s.cols, s.cell x y = (getRow v y).getD x default) ∧
@@ -1147,7 +1277,8 @@ def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
     s.bot = (stick v).bot ∧
     s.main.isSome = (stick v).alt ∧
     s.title = windowTitle v ∧
-    s.last = repeats v ∧ s.g0 = (stick v).g0 ∧ s.g1 = (stick v).g1 ∧ s.so = (stick v).so
+    s.last = repeats v ∧
+    s.g0 = (stick v).g0 ∧ s.g1 = (stick v).g1 ∧ s.so = (stick v).so ∧ s.slots = getSlots v
 
 /-- Two screens agree on everything a screen holds, each grid on the screen's cells. -/
 @[expose]
@@ -1168,7 +1299,8 @@ def Same (a b : Screen) : Prop :=
       a.main = some (g, c) →
         ∃ g', b.main = some (g', c) ∧ ∀ y < a.rows, ∀ x < a.cols, g x y = g' x y) ∧
     (a.main = none → b.main = none) ∧
-    a.title = b.title ∧ a.bell = b.bell ∧ a.last = b.last ∧ a.g0 = b.g0 ∧ a.g1 = b.g1 ∧ a.so = b.so
+    a.title = b.title ∧
+    a.bell = b.bell ∧ a.last = b.last ∧ a.g0 = b.g0 ∧ a.g1 = b.g1 ∧ a.so = b.so ∧ a.slots = b.slots
 
 /-- A terminal and a sequence the model covers, through the terminal's accessors: every cell on
 its screen is one column wide, insert mode is off and, when the sequence is a REP, which alone of
@@ -1181,15 +1313,36 @@ def Plain {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
     (getModes v).insert = false ∧
     ((∀ c, repeats v = some c → Render.Printable c ∧ width c = 1) ∨ ∀ n, s ≠ .rep n)
 
-/-! ### What linger keeps without drawing, and what it skips -/
+/-- The resets of every mouse protocol, X10's (9), 1000, highlight tracking (1001), 1002 and
+1003, which leave a terminal tracking none, whichever it tracked. -/
+@[expose]
+def mouseOff : List Seq := [9, 1000, 1001, 1002, 1003].map fun n => .set (.mouse n) false
 
-/-- A sequence outside the model that linger keeps or skips: DECSCUSR (`CSI Ps SP q`) sets the
-cursor's shape, which a repaint replays, and changes nothing a screen shows; a sixel image (`DCS
-q … ST`), an APC string such as a kitty graphics command (`APC … ST`) and an OSC 8 hyperlink
-(`OSC 8 ; params ; uri BEL`) are skipped as strings, so they change nothing a terminal shows. -/
+/-- The resets of every mouse encoding, 1005, 1006, 1015 and 1016, which leave a terminal with
+none, whichever it had. -/
+@[expose]
+def encodingOff : List Seq :=
+  [Encoding.utf8, .sgr, .urxvt, .pixels].map fun e => .set (.encoding e) false
+
+/-- What leaves a terminal tracking the mouse protocol `p`, whichever it tracked: every protocol's
+reset (`mouseOff`), then `p` set when it is one a program sets, X10's (9), 1000, 1002 or 1003,
+and nothing more for any other, which leaves none. -/
+@[expose]
+def mouseTo (p : Nat) : List Seq :=
+  mouseOff ++ if p = 9 ∨ p = 1000 ∨ p = 1002 ∨ p = 1003 then [.set (.mouse p) true] else []
+
+/-- What leaves a terminal with the mouse encoding `e`, whichever it had: every encoding's reset
+(`encodingOff`), then `e` set when it is one. -/
+@[expose]
+def encodingTo (e : Encoding) : List Seq :=
+  encodingOff ++ if e = .none then [] else [.set (.encoding e) true]
+
+/-! ### What linger skips -/
+
+/-- A sequence outside the model that linger skips: a sixel image (`DCS q … ST`), an APC string
+such as a kitty graphics command (`APC … ST`) and an OSC 8 hyperlink (`OSC 8 ; params ; uri BEL`)
+are skipped as strings, so they change nothing a terminal shows. -/
 inductive Kept where
-  /-- DECSCUSR with shape `k`. -/
-  | shape (k : Fin 7)
   /-- A sixel image's data. -/
   | sixel (data : List UInt8)
   /-- An APC string's data. -/
@@ -1197,10 +1350,9 @@ inductive Kept where
   /-- A hyperlink's parameters and URI. -/
   | hyperlink (params uri : List UInt8)
 
-/-- The bytes of a kept or skipped sequence. -/
+/-- The bytes of a skipped sequence. -/
 @[expose]
 def Kept.bytes : Kept → List UInt8
-  | .shape k => [0x1B, 0x5B] ++ dec k.val ++ [0x20, 0x71]
   | .sixel d => [0x1B, 0x50, 0x71] ++ d ++ [0x1B, 0x5C]
   | .apc d => [0x1B, 0x5F] ++ d ++ [0x1B, 0x5C]
   | .hyperlink p u => [0x1B, 0x5D, 0x38, 0x3B] ++ p ++ [0x3B] ++ u ++ [0x07]
@@ -1209,15 +1361,8 @@ def Kept.bytes : Kept → List UInt8
 BEL, which rings in a DCS or APC string and ends a hyperlink. -/
 @[expose]
 def Kept.Ok : Kept → Prop
-  | .shape _ => True
   | .sixel d | .apc d => ∀ b ∈ d, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
   | .hyperlink p u => ∀ b ∈ p ++ u, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
-
-/-- The modes after a kept sequence: DECSCUSR sets the cursor's shape, and the others none. -/
-@[expose]
-def Kept.modes (m : Modes) : Kept → Modes
-  | .shape k => { m with cursorShape := k }
-  | _ => m
 
 end Ref
 
@@ -1257,6 +1402,8 @@ inductive Write where
   | esc (inter : List UInt8) (final : UInt8)
   /-- A control function of one byte. -/
   | control (byte : UInt8)
+  /-- OSC 8 with no parameters and no URI, ended by ST: the end of a hyperlink. -/
+  | unlink
 
 /-- The bytes of a write: a title's text in UTF-8, the parameters in decimal, separated by `;`. -/
 @[expose]
@@ -1266,24 +1413,36 @@ def Write.bytes : Write → Bytes
     [0x1B, 0x5B] ++ (if priv then [0x3F] else []) ++ Vt.Ref.params params ++ inter ++ [final]
   | .esc inter final => 0x1B :: inter ++ [final]
   | .control byte => [byte]
+  | .unlink => [0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C]
+
+/-- What linger writes first to a terminal it repaints or hands back: ST (`ESC \`), which ends a
+string a program left open, then the end of a hyperlink (`Write.unlink`), which would otherwise
+link what follows. -/
+@[expose]
+def opening : Bytes := [0x1B, 0x5C] ++ Write.unlink.bytes
 
 /-- What linger writes to hand the terminal back as a client detaches, and nothing more: the reset
 of each setting a program may have left that would hamper the shell after it. In order: ST
-(`ESC \`), which ends a string the program left open; the main screen (`?1049l`); replace mode
-(`4l`); the cursor shown (`?25h`) and in the terminal's own shape (`0 SP q`); bracketed paste off
-(`?2004l`); mouse reports off (`?1000l`, `?1002l`, `?1003l` and their encoding, `?1006l`) and
-focus reports off (`?1004l`); normal cursor keys (`?1l`) and keypad (`ESC >`); origin mode off
-(`?6l`) and autowrap on (`?7h`); the whole screen to scroll (`CSI r`); ASCII in G0 and G1
-(`ESC ( B`, `ESC ) B`), with G0 shifted in (SI); the cursor at the bottom left
-(`CSI 999 ; 1 H`); the default pen (`SGR 0`); and the empty title. -/
+(`ESC \`), which ends a string the program left open, and the end of a hyperlink (`OSC 8 ; ;
+ST`); the main screen (`?1049l`); replace mode (`4l`); the cursor in the terminal's own shape
+(`0 SP q`), steady (`?12l`) and shown (`?25h`); bracketed paste off (`?2004l`); mouse reports off,
+every protocol (`?9l`, `?1000l`, `?1001l`, `?1002l`, `?1003l`) and every encoding (`?1005l`,
+`?1006l`, `?1015l`, `?1016l`), and focus reports off (`?1004l`); the meta key's eighth bit off
+(`?1034l`); normal cursor keys (`?1l`) and keypad (`ESC >`); reverse video off (`?5l`); origin mode
+off (`?6l`) and autowrap on (`?7h`); no synchronized update open (`?2026l`); the whole screen to
+scroll (`CSI r`); ASCII in G0 and G1 (`ESC ( B`, `ESC ) B`), with G0 shifted in (SI); the cursor
+at the bottom left (`CSI 999 ; 1 H`); the default pen (`SGR 0`); and the empty title. -/
 @[expose]
 def handback : List Write :=
-  [.esc [] 0x5C, .csi true [1049] [] 0x6C, .csi false [4] [] 0x6C, .csi true [25] [] 0x68,
-    .csi false [0] [0x20] 0x71, .csi true [2004] [] 0x6C, .csi true [1000] [] 0x6C,
-    .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1006] [] 0x6C,
-    .csi true [1004] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E, .csi true [6] [] 0x6C,
-    .csi true [7] [] 0x68, .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42, .control 0x0F,
-    .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
+  [.esc [] 0x5C, .unlink, .csi true [1049] [] 0x6C, .csi false [4] [] 0x6C,
+    .csi false [0] [0x20] 0x71, .csi true [12] [] 0x6C, .csi true [25] [] 0x68,
+    .csi true [2004] [] 0x6C, .csi true [9] [] 0x6C, .csi true [1000] [] 0x6C,
+    .csi true [1001] [] 0x6C, .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C,
+    .csi true [1005] [] 0x6C, .csi true [1006] [] 0x6C, .csi true [1015] [] 0x6C,
+    .csi true [1016] [] 0x6C, .csi true [1004] [] 0x6C, .csi true [1034] [] 0x6C,
+    .csi true [1] [] 0x6C, .esc [] 0x3E, .csi true [5] [] 0x6C, .csi true [6] [] 0x6C,
+    .csi true [7] [] 0x68, .csi true [2026] [] 0x6C, .csi false [] [] 0x72, .esc [0x28] 0x42,
+    .esc [0x29] 0x42, .control 0x0F, .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
 
 end Terminal.Render
 
@@ -1913,8 +2072,8 @@ mediator answers the requests below from linger's terminal, withholds them from 
 terminal would answer too, and lets every other token through, each as its standard says. -/
 
 /-- What a reply reads of the terminal once the request it answers has been fed: the cursor's
-column and row, from 0, whether origin mode is set, the top row of the scroll region, from 0, and
-the screen's width and height. -/
+column and row, from 0, whether origin mode is set, the top row of the scroll region, from 0, the
+screen's width and height, the modes and whether the alternate screen is shown. -/
 structure Seen where
   /-- The cursor's column and row, from 0. -/
   cursor : Nat × Nat
@@ -1926,13 +2085,17 @@ structure Seen where
   cols : Nat
   /-- The screen's height, in rows. -/
   rows : Nat
+  /-- The modes. -/
+  modes : Vt.Modes
+  /-- Whether the alternate screen is shown. -/
+  alt : Bool
 
 /-- What a reply reads of a terminal, through the emulator's accessors. -/
 @[expose]
 def seenOf {V : Type} (colCount rowCount : V → Nat) (cursorPos : V → Nat × Nat)
     (getModes : V → Vt.Modes) (stick : V → Vt.Sticky) (v : V) : Seen :=
   { cursor := cursorPos v, origin := (getModes v).origin, top := (stick v).top, cols := colCount v,
-    rows := rowCount v }
+    rows := rowCount v, modes := getModes v, alt := (stick v).alt }
 
 /-- The row a cursor position report gives, from 1: under origin mode from the scroll region's
 top, a cursor above the region on its first row, and otherwise from the screen's top. -/
@@ -2189,12 +2352,66 @@ def Csi.asks (c : Csi) (final : UInt8) : Bool :=
     | none, [0x23], 0x53 => true
     | _, _, _ => false
 
+/-- Whether a control sequence, by what it reads as and its final byte, is DECRQM, the request
+for a mode's state: `CSI Ps $ p` for an ANSI mode and `CSI ? Ps $ p` for a DEC private one. -/
+@[expose]
+def Csi.modeAsked (c : Csi) (final : UInt8) : Bool :=
+  !c.ignored && final == 0x70 && c.inters == [0x24] && (c.marker == none || c.marker == some 0x3F)
+
+/-- A mode's state as DECRPM reports it, from what the terminal shows once the request has been
+fed, a DEC private mode when `dec`, else an ANSI one: 1 when set and 2 when reset, for the modes
+the terminal keeps: the cursor keys (1), reverse video (5), origin mode (6), autowrap (7), the
+cursor's blinking (12) and visibility (25), the keypad (66), focus reports (1004), the meta key's
+eighth bit (1034), bracketed paste (2004) and a synchronized update (2026); a mouse protocol (9,
+1000, 1002, 1003) set when it is the one tracked and an encoding (1005, 1006, 1015, 1016) when it
+is the one selected; the alternate screens (47, 1047, 1049) set when the alternate screen is
+shown; and insert mode (4). Every other mode, 1001 and 1048, which the terminal does not keep, and
+the modes it lets through to its clients unread, among them, is not recognized, 0. -/
+@[expose]
+def modeState (s : Seen) (dec : Bool) (n : Nat) : Nat :=
+  if dec then
+    match n with
+    | 1 => if s.modes.appCursor then 1 else 2
+    | 5 => if s.modes.reverseVideo then 1 else 2
+    | 6 => if s.modes.origin then 1 else 2
+    | 7 => if s.modes.wrap then 1 else 2
+    | 12 => if s.modes.cursorBlink then 1 else 2
+    | 25 => if s.modes.cursorVisible then 1 else 2
+    | 66 => if s.modes.appKeypad then 1 else 2
+    | 1004 => if s.modes.focusEvents then 1 else 2
+    | 1034 => if s.modes.metaBit then 1 else 2
+    | 2004 => if s.modes.bracketedPaste then 1 else 2
+    | 2026 => if s.modes.synchronized then 1 else 2
+    | 9 | 1000 | 1002 | 1003 => if s.modes.mouse = n then 1 else 2
+    | 1005 | 1006 | 1015 | 1016 => if s.modes.mouseEncoding.mode = n then 1 else 2
+    | 47 | 1047 | 1049 => if s.alt then 1 else 2
+    | _ => 0
+  else if n = 4 then if s.modes.insert then 1 else 2 else 0
+
+/-- The reply to DECRQM, `c`, which asks for the mode its first parameter names, 0 when it has
+none: DECRPM, `CSI ? Ps ; Pm $ y` for a DEC private mode and `CSI Ps ; Pm $ y` for an ANSI one,
+`Pm` the mode's state (`modeState`). -/
+@[expose]
+def modeReply (s : Seen) (c : Csi) : List UInt8 :=
+  [0x1B, 0x5B] ++ c.marker.toList ++ Vt.Ref.dec (c.value 0) ++ [0x3B] ++
+    Vt.Ref.dec (modeState s (c.marker == some 0x3F) (c.value 0)) ++
+    [0x24, 0x79]
+
+/-- The reply to a control sequence, by the bytes between `CSI` and its final byte and that byte:
+DECRQM's, as the terminal reads it (`modeReply`), and any other's by its bytes (`csiReply`). -/
+@[expose]
+def csiAnswer (version : String) (s : Seen) (body : List UInt8) (final : UInt8) : List UInt8 :=
+  if (Csi.read body).modeAsked final then modeReply s (Csi.read body)
+  else csiReply version s ([0x1B, 0x5B] ++ body ++ [final])
+
 /-- Whether the terminal owns a control sequence, by the bytes between `CSI` and its final byte
-and that byte: one `csiRequests` lists, as it spells it, or a request it answers with nothing
-(`Csi.asks`), as it reads it. -/
+and that byte: one `csiRequests` lists, as it spells it, a request it answers with nothing
+(`Csi.asks`), as it reads it, or DECRQM (`Csi.modeAsked`), which it answers from the modes it
+keeps, as it reads it. -/
 @[expose]
 def csiOwned (body : List UInt8) (final : UInt8) : Bool :=
-  csiRequests.contains ([0x1B, 0x5B] ++ body ++ [final]) || (Csi.read body).asks final
+  csiRequests.contains ([0x1B, 0x5B] ++ body ++ [final]) || (Csi.read body).asks final ||
+    (Csi.read body).modeAsked final
 
 /-- An OSC's number, the decimal digits its payload begins with, up to its first `;` or its end,
 written as a number is, with no leading zero. -/
@@ -2231,14 +2448,17 @@ def Token.owned : Token → Bool
   | _ => false
 
 /-- The reply the terminal writes to the program for a token, from the terminal's version and
-what it shows once the token has been fed: a control sequence's (`csiReply`), whether its numbers
-or its bytes write it, an OSC query's (`oscReply`), a DCS request's the terminal owns
-(`dcsReply`), DECID's, which is DA1's, a raised token's as it reads, and nothing for any other
-token. -/
+what it shows once the token has been fed: a control sequence's (`csiAnswer`), whether its
+numbers or its bytes write it, but one longer than the scanner holds of one, `Mediation.csiCap`
+bytes with its `ESC [` but not its final byte, by its bytes, so that a DECRQM so long has none; an
+OSC query's (`oscReply`), a DCS request's the terminal owns (`dcsReply`), DECID's, which is DA1's,
+a raised token's as it reads, and nothing for any other token. -/
 @[expose]
 def Token.reply (version : String) (s : Seen) : Token → List UInt8
-  | .csi m ps f => csiReply version s (Token.csi m ps f).bytes
-  | .seq ps is f => csiReply version s (Token.seq ps is f).bytes
+  | .csi m ps f => csiAnswer version s (m.toList ++ Vt.Ref.params ps) f
+  | .seq ps is f =>
+    if 2 + ps.length + is.length ≤ Mediation.csiCap then csiAnswer version s (ps ++ is) f
+    else csiReply version s (Token.seq ps is f).bytes
   | .osc p _ => oscReply p
   | .str 0x50 (k :: 0x71 :: payload) =>
     if (k == 0x2B || k == 0x24) && decide (payload.length + 5 ≤ Mediation.dcsCap) then

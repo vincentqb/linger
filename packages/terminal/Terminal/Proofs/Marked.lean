@@ -358,7 +358,10 @@ theorem late_marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
 /-- With a private marker, `<` to `?`, but `?` with `h`, `l`, `J` and `K`, the gate takes no
 final byte. -/
 theorem takes_unimplemented {t : CsiState} {k final : UInt8} (hp : t.priv = k) (hk : 0x3C ≤ k)
-    (hn : ¬(k = 0x3F ∧ (final = 0x68 ∨ final = 0x6C ∨ final = 0x4A ∨ final = 0x4B))) :
+    (hn :
+      ¬(k = 0x3F ∧
+          (final = 0x68 ∨
+            final = 0x6C ∨ final = 0x4A ∨ final = 0x4B ∨ final = 0x72 ∨ final = 0x73))) :
     t.takes final = false := by
   unfold CsiState.takes
   rw [hp]
@@ -368,16 +371,21 @@ theorem takes_unimplemented {t : CsiState} {k final : UInt8} (hp : t.priv = k) (
     exact absurd hk (by decide)
   rw [hk0, Bool.false_or]
   by_cases hq : k = 0x3F
-  · have hf : ¬(final = 0x68 ∨ final = 0x6C ∨ final = 0x4A ∨ final = 0x4B) := fun h => hn ⟨hq, h⟩
+  · have hf :
+      ¬(final = 0x68 ∨ final = 0x6C ∨ final = 0x4A ∨ final = 0x4B ∨ final = 0x72 ∨ final = 0x73) :=
+      fun h => hn ⟨hq, h⟩
     simp only [not_or] at hf
-    simp [hf.1, hf.2.1, hf.2.2.1, hf.2.2.2]
+    simp [hq, hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2.1, hf.2.2.2.2.2]
   · simp [hq]
 
 /-- **A marked sequence the gate does not take does what DEL does.** -/
 theorem marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {k : UInt8}
     (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3F) (ps : List Nat) {final : UInt8} (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E)
-    (hn : ¬(k = 0x3F ∧ (final = 0x68 ∨ final = 0x6C ∨ final = 0x4A ∨ final = 0x4B))) :
+    (hn :
+      ¬(k = 0x3F ∧
+          (final = 0x68 ∨
+            final = 0x6C ∨ final = 0x4A ∨ final = 0x4B ∨ final = 0x72 ∨ final = 0x73))) :
     v.feed (Stream.Token.csi (some k) ps final).bytes = v.feed [0x7F] := by
   rw [csi_bytes, feed_csi_body hg hu (body_marked hk1 hk2 ps) h1 h2]
   have hp : (closed (((some k).toList ++ Ref.params ps).foldl bodyStep {})).priv = k := by

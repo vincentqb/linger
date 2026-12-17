@@ -22,8 +22,10 @@ marker, the parameters, the one being read, the intermediate byte, 0xFF for more
 whether it acts on nothing for the sequence (`toVt`). So what the mediator reads of the collector
 at a final byte, for a sequence longer than it holds (`csiLongEnd`) and for REP (`repRelease`), is
 what `Stream.Csi.read` states (`reading_read`, `inter_ff`, `rep_shaped`, `arg_count`). Beside it:
-when a control sequence is REP (`csiVerdict_repeated`, `longVerdict_repeated`), and what the
-terminal reads in what linger writes for a reading (`read_spelling`). -/
+when a control sequence is REP (`csiVerdict_repeated`, `longVerdict_repeated`), what the
+terminal reads in what linger writes for a reading (`read_spelling`), and when a control sequence
+is restated (`csiVerdict_restates`): XTRESTORE, shown as sequences none of whose bytes is raised
+or `r` (`restore_byte`), or a DECRST of mouse encodings. -/
 
 namespace Terminal.Mediation
 
@@ -545,18 +547,36 @@ theorem modes_ne_rep (priv on : Bool) (ns : List Nat) (final : UInt8) :
   repeat' split
   all_goals intro h; cases h
 
+theorem ite3_ne {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.Restate}
+    {B : Stream.Verdict} {X : Bytes} (hB : B ≠ .repeated) :
+    (if c1 then Stream.Verdict.restates R else if c2 then B else .rewrites X) ≠ .repeated := by
+  split
+  · intro h
+    cases h
+  · split
+    · exact hB
+    · intro h
+      cases h
+
+theorem decModes_ne_rep (on : Bool) (ns : List Nat) (final : UInt8) :
+    Stream.decModes on ns final ≠ .repeated := by
+  unfold Stream.decModes
+  dsimp only
+  exact ite3_ne (modes_ne_rep _ _ _ _)
+
 theorem dec_ne_rep (vs : List Nat) (f : UInt8) : Stream.decVerdict vs f ≠ .repeated := by
   unfold Stream.decVerdict
   dsimp only
   split
   all_goals
     first
-    | exact modes_ne_rep _ _ _ _
+    | exact decModes_ne_rep _ _ _
     | ((repeat' split) <;> intro h <;> cases h)
 
-theorem inter_ne_rep (m : Option UInt8) (i f : UInt8) : Stream.interVerdict m i f ≠ .repeated := by
+theorem inter_ne_rep (vs : List Nat) (m : Option UInt8) (i f : UInt8) :
+    Stream.interVerdict vs m i f ≠ .repeated := by
   unfold Stream.interVerdict
-  split <;> intro h <;> cases h
+  (repeat' split) <;> intro h <;> cases h
 
 theorem plain_rep {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8}
     (h : Stream.plainVerdict body ps f = .repeated) : f = 0x62 := by
@@ -603,7 +623,7 @@ theorem csiVerdict_repeated (body : Bytes) (f : UInt8) :
     refine ⟨fun h => absurd h (dec_ne_rep _ _), fun ⟨_, h⟩ => ?_⟩
     simp [repShaped, hm] at h
   · rename_i hi
-    refine ⟨fun h => absurd h (inter_ne_rep _ _ _), fun ⟨_, h⟩ => ?_⟩
+    refine ⟨fun h => absurd h (inter_ne_rep _ _ _ _), fun ⟨_, h⟩ => ?_⟩
     simp [repShaped, hi] at h
   · refine ⟨fun h => (nomatch h), fun ⟨_, h⟩ => ?_⟩
     simp_all [repShaped]
@@ -1080,6 +1100,22 @@ theorem asks_inters {c : Stream.Csi} (h : 2 ≤ c.inters.length) (f : UInt8) : c
   unfold Stream.Csi.asks
   split <;> simp_all
 
+/-- DECRQM ends with `p`, so that no REP is one… -/
+theorem modeAsked_rep (c : Stream.Csi) : c.modeAsked 0x62 = false := by
+  unfold Stream.Csi.modeAsked
+  cases c.ignored <;> rfl
+
+/-- …and has one intermediate byte. -/
+theorem modeAsked_inters {c : Stream.Csi} (h : 2 ≤ c.inters.length) (f : UInt8) :
+    c.modeAsked f = false := by
+  have hne : (c.inters == [0x24]) = false := by
+    refine Bool.eq_false_iff.mpr fun h' => ?_
+    rw [beq_iff_eq.mp h'] at h
+    simp at h
+  unfold Stream.Csi.modeAsked
+  rw [hne]
+  simp
+
 /-- A long control sequence with more than one intermediate byte is one no terminal acts on. -/
 theorem longVerdict_inters (body : Bytes) (f : UInt8)
     (h : 2 ≤ (Stream.Csi.read body).inters.length) :
@@ -1115,6 +1151,11 @@ theorem rep_unlisted_bytes (body : Bytes) :
   have hn : ([0x1B, 0x5B] ++ body ++ [0x62] : Bytes) ∉ Stream.csiRequests := fun hm =>
     hl _ hm List.getLast?_concat
   simpa using hn
+
+/-- No REP is a request the terminal owns. -/
+theorem csiOwned_rep (body : Bytes) : Stream.csiOwned body 0x62 = false := by
+  unfold Stream.csiOwned
+  simp only [rep_unlisted_bytes, asks_rep, modeAsked_rep, Bool.or_false]
 
 /-- A sequence longer than every request `csiRequests` lists is none of them. -/
 theorem long_unlisted {bs : Bytes} (h : 5 < bs.length) :
@@ -1437,15 +1478,136 @@ theorem plainVerdict_len {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8} {b
   · exact modesVerdict_len hl' hv' h
   · exact absurd rfl h6
 
+/-- Sequences each a set or reset of a DEC private mode whose number xterm reads, or the keypad's
+mode: what `Stream.decModes` adds to the modes it keeps. -/
+def Sets (L : List Ref.Seq) : Prop :=
+  ∀ s ∈ L, (∃ m o, s = .set m o ∧ m.number ≤ 65535) ∨ ∃ o, s = .keypad o
+
+theorem sets_append {L M : List Ref.Seq} (hL : Sets L) (hM : Sets M) : Sets (L ++ M) := by
+  intro s hs
+  rcases List.mem_append.1 hs with h | h
+  · exact hL s h
+  · exact hM s h
+
+theorem sets_nil : Sets [] := fun _ h => nomatch h
+
+theorem sets_mouseOff : Sets Ref.mouseOff := by
+  intro s hs
+  simp only [Ref.mouseOff, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    or_false] at hs
+  rcases hs with rfl | rfl | rfl | rfl | rfl <;> exact .inl ⟨_, _, rfl, by decide⟩
+
+theorem sets_mouseTo (p : Nat) : Sets (Ref.mouseTo p) := by
+  unfold Ref.mouseTo
+  refine sets_append sets_mouseOff ?_
+  split
+  · rename_i hp
+    intro s hs
+    rw [List.mem_singleton] at hs
+    subst hs
+    exact
+      .inl
+        ⟨_, _, rfl, by
+          simp only [Ref.Mode.number]; omega⟩
+  · exact sets_nil
+
+theorem sets_encodingOff : Sets Ref.encodingOff := by
+  intro s hs
+  simp only [Ref.encodingOff, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    or_false] at hs
+  rcases hs with rfl | rfl | rfl | rfl <;> exact .inl ⟨_, _, rfl, by decide⟩
+
+theorem sets_encodingTo (e : Encoding) : Sets (Ref.encodingTo e) := by
+  unfold Ref.encodingTo
+  refine sets_append sets_encodingOff ?_
+  split
+  · exact sets_nil
+  · intro s hs
+    rw [List.mem_singleton] at hs
+    subst hs
+    exact .inl ⟨_, _, rfl, by cases e <;> decide⟩
+
+theorem sets_bytes {L : List Ref.Seq} (hL : Sets L) {s : Ref.Seq} (hs : s ∈ L) :
+    ∃ t, s.bytes = 0x1B :: t ∧ t.length ≤ 8 := by
+  rcases hL s hs with ⟨m, o, rfl, hm⟩ | ⟨o, rfl⟩
+  · refine ⟨[0x5B, 0x3F] ++ Ref.dec m.number ++ [if o then 0x68 else 0x6C], rfl, ?_⟩
+    have := dec_length_le 4 m.number (Nat.lt_of_le_of_lt hm (by decide))
+    simp only [List.length_append, List.length_cons, List.length_nil]
+    omega
+  · exact ⟨[if o then 0x3D else 0x3E], rfl, by simp⟩
+
+theorem ite3_rewrites {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.Restate}
+    {B : Stream.Verdict} {X b : Bytes}
+    (h : (if c1 then Stream.Verdict.restates R else if c2 then B else .rewrites X) = .rewrites b) :
+    B = .rewrites b ∨ ¬c2 ∧ X = b := by
+  split at h
+  · cases h
+  · split at h
+    · exact .inl h
+    · rename_i hc
+      exact .inr ⟨hc, Stream.Verdict.rewrites.inj h⟩
+
+/-- Bytes followed by sequences of `Sets`, at least one: at most 100 bytes, or with an ESC past
+the first byte. -/
+theorem sets_tail {head : Bytes} {L : List Ref.Seq} (hL : Sets L) (hne : L ≠ []) :
+    (head ++ L.flatMap Ref.Seq.bytes).length ≤ 100 ∨
+      0x1B ∈ (head ++ L.flatMap Ref.Seq.bytes).tail := by
+  obtain ⟨s, rest, rfl⟩ := List.exists_cons_of_ne_nil hne
+  obtain ⟨t, hst, htl⟩ := sets_bytes hL List.mem_cons_self
+  rw [List.flatMap_cons, hst]
+  cases head with
+  | cons x hs => exact .inr (by simp)
+  | nil =>
+    cases rest with
+    | nil =>
+      refine .inl ?_
+      simp only [List.flatMap_nil, List.append_nil, List.nil_append, List.length_cons]
+      omega
+    | cons s'
+      rest' =>
+      obtain ⟨t', hst', -⟩ := sets_bytes hL (List.mem_cons_of_mem _ List.mem_cons_self)
+      rw [List.flatMap_cons, hst']
+      exact .inr (by simp)
+
+/-- What clients are shown for a DEC private mode set or reset rewritten: at most 100 bytes, or
+more than one sequence, with an ESC past the first byte. -/
+theorem decModes_len {on : Bool} {ns : List Nat} {final : UInt8} {b : Bytes} (hl : ns.length ≤ 16)
+    (hv : ∀ n ∈ ns, n ≤ 65535) (h : Stream.decModes on ns final = .rewrites b) :
+    b.length ≤ 100 ∨ 0x1B ∈ b.tail := by
+  unfold Stream.decModes at h
+  dsimp only at h
+  rcases ite3_rewrites h with h | ⟨hne, rfl⟩
+  · exact .inl (modesVerdict_len hl hv h)
+  refine sets_tail (sets_append (sets_append ?_ ?_) ?_) hne
+  · split
+    · split
+      · exact sets_mouseTo _
+      · exact sets_nil
+    · split
+      · exact sets_mouseOff
+      · exact sets_nil
+  · split
+    · intro s hs
+      rw [List.mem_singleton] at hs
+      exact .inr ⟨_, hs⟩
+    · exact sets_nil
+  · split
+    · split
+      · exact sets_encodingTo _
+      · exact sets_nil
+    · exact sets_nil
+
 theorem decVerdict_len {vs : List Nat} {f : UInt8} {b : Bytes} (hl : vs.length ≤ 16)
-    (hv : ∀ n ∈ vs, n ≤ 65535) (h : Stream.decVerdict vs f = .rewrites b) : b.length ≤ 100 := by
+    (hv : ∀ n ∈ vs, n ≤ 65535) (h : Stream.decVerdict vs f = .rewrites b) :
+    b.length ≤ 100 ∨ 0x1B ∈ b.tail := by
   unfold Stream.decVerdict at h
   dsimp only at h
   split at h
   all_goals try (cases h; done)
-  · exact modesVerdict_len hl hv h
-  · exact modesVerdict_len hl hv h
-  · repeat' split at h
+  · exact decModes_len hl hv h
+  · exact decModes_len hl hv h
+  · refine .inl ?_
+    repeat' split at h
     all_goals try (cases h; done)
     injection h with h
     subst h
@@ -1461,15 +1623,15 @@ theorem ite_written {p : Bool} {R : Stream.Verdict} {X b : Bytes}
     exact .inl ⟨((Bool.and_eq_true _ _).mp hp).2, Stream.Verdict.rewrites.inj h⟩
   · exact .inr h
 
-theorem interVerdict_rewrites {m : Option UInt8} {i f : UInt8} {b : Bytes}
-    (h : Stream.interVerdict m i f = .rewrites b) : False := by
+theorem interVerdict_rewrites {vs : List Nat} {m : Option UInt8} {i f : UInt8} {b : Bytes}
+    (h : Stream.interVerdict vs m i f = .rewrites b) : False := by
   unfold Stream.interVerdict at h
-  split at h <;> cases h
+  (repeat' split at h) <;> cases h
 
 /-- What clients are shown for a control sequence rewritten, whatever its bytes: at most 101
-bytes. -/
+bytes, or more than one sequence, with an ESC past the first byte. -/
 theorem csiVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
-    (h : Stream.csiVerdict body f = .rewrites b) : b.length ≤ 101 := by
+    (h : Stream.csiVerdict body f = .rewrites b) : b.length ≤ 101 ∨ 0x1B ∈ b.tail := by
   have hcap := read_capped body
   unfold Stream.csiVerdict at h
   dsimp only at h
@@ -1488,24 +1650,27 @@ theorem csiVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
   split at h
   · cases h
   split at h
-  · exact Nat.le_trans (sgrVerdict_len hv hl h) (by decide)
+  · exact .inl (Nat.le_trans (sgrVerdict_len hv hl h) (by decide))
   rename_i hs
   rcases ite_written h with ⟨hw, rfl⟩ | h
-  · have hi : c.inters.length ≤ 1 := by split at hw <;> simp_all [Stream.Verdict.written]
+  · refine .inl ?_
+    have hi : c.inters.length ≤ 1 := by split at hw <;> simp_all [Stream.Verdict.written]
     have hp := params_length_le c.values hvv
     have hm : c.marker.toList.length ≤ 1 := by cases c.marker <;> simp
     simp only [List.length_append, List.length_cons, List.length_nil]
     omega
   split at h
   · rename_i hm hi
-    exact Nat.le_trans (plainVerdict_len hfl hfv (fun h6 => hs ⟨hm, hi, h6⟩) h) (by decide)
-  · exact Nat.le_trans (decVerdict_len hvl hvv h) (by decide)
+    exact .inl (Nat.le_trans (plainVerdict_len hfl hfv (fun h6 => hs ⟨hm, hi, h6⟩) h) (by decide))
+  · exact (decVerdict_len hvl hvv h).imp_left fun h => Nat.le_trans h (by decide)
   · exact (interVerdict_rewrites h).elim
   · cases h
 
-/-- What clients are shown for a long control sequence rewritten: at most 101 bytes. -/
+/-- What clients are shown for a long control sequence rewritten: at most 101 bytes, or more than
+one sequence, with an ESC past the first byte. -/
 theorem longVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
-    (h : Stream.longVerdict (Stream.Csi.read body) f = .rewrites b) : b.length ≤ 101 := by
+    (h : Stream.longVerdict (Stream.Csi.read body) f = .rewrites b) :
+    b.length ≤ 101 ∨ 0x1B ∈ b.tail := by
   unfold Stream.longVerdict at h
   split at h
   · cases h
@@ -1513,6 +1678,7 @@ theorem longVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
   · rename_i hw
     injection h with h
     subst h
+    refine .inl ?_
     have hi : (Stream.Csi.read body).inters.length ≤ 1 := by
       refine Nat.le_of_not_lt fun hn => ?_
       rw [csiVerdict_inters f
@@ -1524,5 +1690,274 @@ theorem longVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
     simp only [List.length_append, List.length_cons, List.length_nil]
     omega
   · exact csiVerdict_len _ f h
+
+/-! ## Restated control sequences -/
+
+/-- Bytes with an ESC past the first are no control sequence with no ESC between its `ESC [` and
+its final byte, which is no ESC. -/
+theorem tail_esc_ne {b body : Bytes} {final : UInt8} (hb : (0x1B : UInt8) ∈ b.tail)
+    (hesc : ∀ x ∈ body, x ≠ 0x1B) (hfe : final ≠ 0x1B) : b ≠ [0x1B, 0x5B] ++ body ++ [final] := by
+  rintro rfl
+  have h : (0x1B : UInt8) ∈ [0x5B] ++ body ++ [final] := hb
+  rcases List.mem_append.mp h with h | h
+  · rcases List.mem_append.mp h with h | h
+    · exact absurd (List.mem_singleton.mp h) (by decide)
+    · exact hesc _ h rfl
+  · exact hfe (List.mem_singleton.mp h).symm
+
+/-- Sequences of `Sets` are written in bytes none raised and none `r`, XTRESTORE's final byte. -/
+theorem sets_byte {L : List Ref.Seq} (hL : Sets L) :
+    ∀ x ∈ L.flatMap Ref.Seq.bytes, x < 0x80 ∧ x ≠ 0x72 := by
+  intro x hx
+  obtain ⟨s, hs, hx⟩ := List.mem_flatMap.mp hx
+  rcases hL s hs with ⟨m, o, rfl, -⟩ | ⟨o, rfl⟩
+  · change x ∈ [0x1B, 0x5B, 0x3F] ++ Ref.dec m.number ++ [if o then 0x68 else 0x6C] at hx
+    rcases List.mem_append.mp hx with hx | hx
+    · rcases List.mem_append.mp hx with hx | hx
+      · exact (by decide : ∀ y ∈ ([0x1B, 0x5B, 0x3F] : Bytes), y < 0x80 ∧ y ≠ 0x72) x hx
+      · obtain ⟨-, h2⟩ := dec_digit _ x hx
+        refine ⟨UInt8.lt_of_le_of_lt h2 (by decide), ?_⟩
+        rintro rfl
+        exact absurd h2 (by decide)
+    · rw [List.mem_singleton] at hx
+      subst hx
+      split <;> decide
+  · change x ∈ [0x1B, if o then 0x3D else 0x3E] at hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · decide
+    · rw [List.mem_singleton] at hx
+      subst hx
+      split <;> decide
+
+/-- What XTRESTORE restores of a mode is sequences of `Sets`. -/
+theorem sets_restoreSeqs (sl : Vt.Slots) (n : Nat) : Sets (Stream.restoreSeqs sl n) := by
+  unfold Stream.restoreSeqs
+  split
+  all_goals
+    first
+    | exact sets_mouseTo _
+    | exact sets_encodingTo _
+    | exact sets_nil
+    | ( intro s hs
+        rw [List.mem_singleton] at hs
+        subst hs
+        first
+        | exact .inr ⟨_, rfl⟩
+        | exact .inl ⟨_, _, rfl, by decide⟩)
+
+/-- XTRESTORE restated is shown as bytes none raised and none `r`. -/
+theorem restore_byte (sl : Vt.Slots) (ns : List Nat) :
+    ∀ x ∈ ns.flatMap (fun n => (Stream.restoreSeqs sl n).flatMap Ref.Seq.bytes),
+      x < 0x80 ∧ x ≠ 0x72 := by
+  intro x hx
+  obtain ⟨n, -, hx⟩ := List.mem_flatMap.mp hx
+  exact sets_byte (sets_restoreSeqs sl n) x hx
+
+/-- No sequence, or at least two of `Sets`: what `Stream.decModes` adds for the mouse's protocols
+and for its encodings. -/
+def Several (L : List Ref.Seq) : Prop := L = [] ∨ Sets L ∧ 2 ≤ L.length
+
+/-- No sequence, or the keypad's mode alone: what `Stream.decModes` adds for the keypad. -/
+def Lone (L : List Ref.Seq) : Prop := L = [] ∨ ∃ o, L = [.keypad o]
+
+theorem several_nil : Several [] := Or.inl rfl
+
+theorem several_of {L : List Ref.Seq} (hL : Sets L) (h2 : 2 ≤ L.length) : Several L :=
+  Or.inr ⟨hL, h2⟩
+
+theorem mouseTo_len (p : Nat) : 5 ≤ (Ref.mouseTo p).length := by
+  unfold Ref.mouseTo
+  rw [List.length_append]
+  have : Ref.mouseOff.length = 5 := rfl
+  omega
+
+theorem encodingTo_len (e : Encoding) : 4 ≤ (Ref.encodingTo e).length := by
+  unfold Ref.encodingTo
+  rw [List.length_append]
+  have : Ref.encodingOff.length = 4 := rfl
+  omega
+
+/-- What `Stream.decModes` adds to the modes it keeps: sequences of `Sets`, none, at least two or
+the keypad's mode alone. -/
+theorem adds_kinds {M K E : List Ref.Seq} (hM : Several M) (hK : Lone K) (hE : Several E) :
+    Sets (M ++ K ++ E) ∧
+      (M ++ K ++ E = [] ∨ 2 ≤ (M ++ K ++ E).length ∨ ∃ o, M ++ K ++ E = [.keypad o]) := by
+  have sM : Sets M := by
+    rcases hM with rfl | ⟨h, -⟩
+    · exact sets_nil
+    · exact h
+  have sK : Sets K := by
+    rcases hK with rfl | ⟨o, rfl⟩
+    · exact sets_nil
+    · intro s hs
+      exact .inr ⟨o, List.mem_singleton.mp hs⟩
+  have sE : Sets E := by
+    rcases hE with rfl | ⟨h, -⟩
+    · exact sets_nil
+    · exact h
+  refine ⟨sets_append (sets_append sM sK) sE, ?_⟩
+  rcases hM with rfl | ⟨-, hm⟩
+  · rcases hK with rfl | ⟨o, rfl⟩
+    · rcases hE with rfl | ⟨-, he⟩
+      · exact .inl rfl
+      · exact .inr (.inl he)
+    · rcases hE with rfl | ⟨-, he⟩
+      · exact .inr (.inr ⟨o, rfl⟩)
+      · refine .inr (.inl ?_)
+        rw [List.length_append, List.length_append, List.length_nil, List.length_singleton]
+        omega
+  · refine .inr (.inl ?_)
+    rw [List.length_append, List.length_append]
+    omega
+
+/-- Bytes then sequences of `Sets`, at least two of them or the keypad's mode alone, are no
+control sequence with no ESC between its `ESC [` and its final byte, which is no ESC. -/
+theorem adds_ne {head : Bytes} {L : List Ref.Seq} (hL : Sets L)
+    (hk : 2 ≤ L.length ∨ ∃ o, L = [.keypad o]) {body : Bytes} {final : UInt8}
+    (hesc : ∀ x ∈ body, x ≠ 0x1B) (hfe : final ≠ 0x1B) :
+    head ++ L.flatMap Ref.Seq.bytes ≠ [0x1B, 0x5B] ++ body ++ [final] := by
+  rcases hk with hk | ⟨o, rfl⟩
+  · have hne : L ≠ [] := by
+      rintro rfl
+      simp at hk
+    obtain ⟨s, L', rfl⟩ := List.exists_cons_of_ne_nil hne
+    have hne' : L' ≠ [] := by
+      rintro rfl
+      simp at hk
+    obtain ⟨s', rest, rfl⟩ := List.exists_cons_of_ne_nil hne'
+    obtain ⟨t, hst, -⟩ := sets_bytes hL List.mem_cons_self
+    obtain ⟨t', hst', -⟩ := sets_bytes hL (List.mem_cons_of_mem _ List.mem_cons_self)
+    refine tail_esc_ne ?_ hesc hfe
+    rw [List.flatMap_cons, List.flatMap_cons, hst, hst']
+    cases head <;> simp
+  · cases head with
+    | nil =>
+      intro h
+      have h' : [0x1B, if o then (0x3D : UInt8) else 0x3E] = [0x1B, 0x5B] ++ body ++ [final] := h
+      have := congrArg List.length h'
+      simp only [List.length_append, List.length_cons, List.length_nil] at this
+      omega
+    | cons x hs =>
+      refine tail_esc_ne ?_ hesc hfe
+      simp [Ref.Seq.bytes]
+
+theorem modes_ne_restates (priv on : Bool) (ns : List Nat) (final : UInt8) (r : Stream.Restate) :
+    Stream.modesVerdict priv on ns final ≠ .restates r := by
+  unfold Stream.modesVerdict
+  dsimp only
+  repeat' split
+  all_goals intro h; cases h
+
+theorem sgr_ne_restates (body : Bytes) (ps : List (Nat × Bool)) (r : Stream.Restate) :
+    Stream.sgrVerdict body ps ≠ .restates r := by
+  unfold Stream.sgrVerdict
+  dsimp only
+  repeat' split
+  all_goals intro h; cases h
+
+theorem plain_ne_restates (body : Bytes) (ps : List (Nat × Bool)) (f : UInt8) (r : Stream.Restate) :
+    Stream.plainVerdict body ps f ≠ .restates r := by
+  intro h
+  unfold Stream.plainVerdict at h
+  dsimp only at h
+  split at h
+  all_goals
+    first
+    | exact absurd h (modes_ne_restates _ _ _ _ _)
+    | exact absurd h (sgr_ne_restates _ _ _)
+    | ((repeat' split at h) <;> cases h)
+
+theorem inter_ne_restates (vs : List Nat) (m : Option UInt8) (i f : UInt8) (r : Stream.Restate) :
+    Stream.interVerdict vs m i f ≠ .restates r := by
+  unfold Stream.interVerdict
+  (repeat' split) <;> intro h <;> cases h
+
+theorem ite_restates {p : Bool} {R : Stream.Verdict} {X : Bytes} {r : Stream.Restate}
+    (h : (if (p && R.written) = true then Stream.Verdict.rewrites X else R) = .restates r) :
+    R = .restates r := by
+  split at h
+  · cases h
+  · exact h
+
+theorem ite3_restates {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.Restate}
+    {B : Stream.Verdict} {X : Bytes} {r : Stream.Restate} (hB : ∀ r, B ≠ .restates r)
+    (h : (if c1 then Stream.Verdict.restates R else if c2 then B else .rewrites X) = .restates r) :
+    c1 ∧ R = r := by
+  split at h
+  · rename_i hc
+    exact ⟨hc, Stream.Verdict.restates.inj h⟩
+  · split at h
+    · exact absurd h (hB r)
+    · cases h
+
+/-- A DEC private mode set or reset with the marker `?` and no intermediate byte is restated as
+XTRESTORE, with the final byte `r`, or by `Stream.decModes`. -/
+theorem dec_restates {vs : List Nat} {f : UInt8} {r : Stream.Restate}
+    (h : Stream.decVerdict vs f = .restates r) :
+    (f = 0x72 ∧ r = .restore vs) ∨ ∃ on, Stream.decModes on vs f = .restates r := by
+  unfold Stream.decVerdict at h
+  dsimp only at h
+  split at h
+  · exact .inr ⟨true, h⟩
+  · exact .inr ⟨false, h⟩
+  · (repeat' split at h) <;> cases h
+  · split at h <;> cases h
+  · exact .inl ⟨rfl, (Stream.Verdict.restates.inj h).symm⟩
+  · cases h
+  · cases h
+  · cases h
+
+/-- **A control sequence is restated only as XTRESTORE**, `CSI ? Pm r`, **or by
+`Stream.decModes`**, a DECSET or DECRST: what the terminal reads in it gives the modes. -/
+theorem csiVerdict_restates {body : Bytes} {f : UInt8} {r : Stream.Restate}
+    (h : Stream.csiVerdict body f = .restates r) :
+    (f = 0x72 ∧ r = .restore (Stream.Csi.read body).values) ∨
+      ∃ on, Stream.decModes on (Stream.Csi.read body).values f = .restates r := by
+  unfold Stream.csiVerdict at h
+  dsimp only at h
+  generalize Stream.Csi.read body = c at h ⊢
+  split at h
+  · cases h
+  split at h
+  · exact absurd h (sgr_ne_restates _ _ _)
+  replace h := ite_restates h
+  split at h
+  · exact absurd h (plain_ne_restates _ _ _ _)
+  · exact dec_restates h
+  · exact absurd h (inter_ne_restates _ _ _ _ _)
+  · cases h
+
+/-- A long control sequence is restated as what linger writes for what the terminal reads in it
+would be. -/
+theorem long_restates {c : Stream.Csi} {f : UInt8} {r : Stream.Restate}
+    (h : Stream.longVerdict c f = .restates r) : Stream.csiVerdict c.spelling f = .restates r := by
+  unfold Stream.longVerdict at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  · exact h
+
+/-- An encoding's mode is none `Stream.decMode` reads. -/
+theorem ofMode_decMode {n : Nat} {e : Encoding} (h : Encoding.ofMode n = some e) (on : Bool) :
+    Stream.decMode on n = none := by
+  have : n = 1005 ∨ n = 1006 ∨ n = 1015 ∨ n = 1016 := by
+    unfold Encoding.ofMode at h
+    split at h <;> simp_all
+  rcases this with rfl | rfl | rfl | rfl <;> rfl
+
+/-- The bytes a control sequence's parameters are read from are no `?` then fewer parameters. -/
+theorem plain_short (body : Bytes) (plain : List Nat) (hne : plain ≠ [])
+    (hlt : plain.length < (Stream.Csi.read body).values.length) :
+    body ≠ [0x3F] ++ Ref.params plain := by
+  rintro rfl
+  have hl := read_len ([0x3F] ++ Ref.params plain)
+  rw [Stream.Csi.values, List.length_map] at hlt
+  obtain ⟨k, ks, rfl⟩ := List.exists_cons_of_ne_nil hne
+  have h1 := seps_params k ks
+  have h2 := seps_append [0x3F] (Ref.params (k :: ks))
+  have h3 : seps [(0x3F : UInt8)] = 0 := by decide
+  simp only [List.length_cons] at hlt
+  omega
 
 end Terminal.Mediation

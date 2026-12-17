@@ -8,11 +8,11 @@ public import Linger.Session.CoreCode.Record
 -- Two things the import buys, and the difference between them is the
 -- whole design decision:
 --
--- * **`wVt`'s 18 field reads.** The seal blocks reads as well as writes. The
+-- * **`wVt`'s 19 field reads.** The seal blocks reads as well as writes. The
 --   alternative was 15 new public accessors on `Vt` (13 fields have none; `cursorPos`
 --   drops `pending` and `inAlt` drops the stashed screen, so neither serves the
 --   codec) — 15 permanent public defs, 15 new claims for the coverage check, and
---   read-hiding surrendered on 15 of 21 fields to buy nothing the
+--   read-hiding surrendered on 15 of 22 fields to buy nothing the
 --   no-forge property needs. A `Vt` written *out* cannot create a bad one.
 -- * **`Vt.ofDecoded`, which is `private`.** That is what makes this line the cheaper
 --   trade rather than the lazier one: dropping the import would force the smart
@@ -45,7 +45,7 @@ part 4):
   expansion using validated dimensions. History row widths remain unrestricted:
   a resize legitimately preserves rows wider than the current screen.
 
-Format: `magic "LNGR" ++ version 6 ++ payload`. Bump the version on
+Format: `magic "LNGR" ++ version 7 ++ payload`. Bump the version on
 any layout change, and on any change in what a record's fields mean; old daemons refuse newer
 files (load = none), and a command then starts nothing over the file and keeps it
 (`Linger.App.Recovery.decide`), so a session is never lost to a format. A checkpoint is the
@@ -82,6 +82,16 @@ saved origin mode's for a saved cursor (`wOriginTail`) and the bell's for the ch
 (`wBellTail`). A record of a terminal that holds none of them is version 5's byte for byte but the
 tag, and every version 5 record reads as version 6 reads it, with none of them
 (`formats_round_trip`).
+
+Version 7 keeps version 6's layout, as a conservative extension of it, and adds what the terminal
+gained: the mouse reports' encoding, whichever of private modes 1005, 1006, 1015 and 1016 selected
+it, the cursor's blinking, reverse video, the meta key's eighth bit and an open synchronized update,
+and what XTSAVE saved of the modes for XTRESTORE. The encoding and the four modes follow the flag
+version 6 wrote for SGR's encoding as a byte of 0 or 1, in whose bit 1 version 7 says that they
+follow (`wEncodingTail`), and what XTSAVE saved follows the bell's byte, in whose bit 2 version 7
+says that it follows (`wBellTail`). A record of a terminal that holds none of them is version 6's
+byte for byte but the tag, and every version 6 record reads as version 7 reads it, with none of
+them (`formats_round_trip`).
 -/
 
 namespace Linger.Session.Checkpoint
@@ -326,14 +336,62 @@ def rCursor : R Cursor := fun l => do
   let (pending, l) ← rBool l
   some ({ x, y, pending }, l)
 
-/-- Every mode in field order: a flag each, the mouse mode number through `wNat`, and, with
-`shape`, as format version 3 writes them, the cursor's shape through `wNat`. -/
+/-- The byte a checkpoint writes of the mouse reports' encoding: 0 for none, then 1 to 4 for
+UTF-8's, SGR's, urxvt's and SGR's in pixels. -/
+def encodingByte : Encoding → UInt8
+  | .none => 0
+  | .utf8 => 1
+  | .sgr => 2
+  | .urxvt => 3
+  | .pixels => 4
+
+/-- Inverse of `encodingByte` (`encodingOf_encodingByte`): a byte past 4 names no encoding. -/
+def encodingOf (b : UInt8) : Option Encoding :=
+  if b = 0 then some .none
+  else
+    if b = 1 then some .utf8
+    else
+      if b = 2 then some .sgr
+      else if b = 3 then some .urxvt else if b = 4 then some .pixels else none
+
+/-- The flag format version 6 wrote for SGR's encoding, in bit 0 of a byte, with, when the
+encoding is another or the cursor blinks, the screen is reversed, the meta key sets the eighth bit
+or a synchronized update is open, bit 1 set and a byte after it of the encoding (`encodingByte`) in
+its bits 0 to 2, the blinking in bit 3, reverse video in bit 4, the meta key's bit in bit 5 and the
+update in bit 6: one byte of 0 or 1, as version 6 wrote its flag, when none of them holds. -/
+def wEncodingTail (e : Encoding) (blink reversed eighth synced : Bool) : List UInt8 :=
+  if (e == .none || e == .sgr) && !(blink || reversed || eighth || synced) then wBool (e == .sgr)
+  else
+    [(if e == .sgr then 1 else 0) + 2,
+      encodingByte e + (if blink then 8 else 0) + (if reversed then 16 else 0) +
+        (if eighth then 32 else 0) +
+        (if synced then 64 else 0)]
+
+/-- Inverse of `wEncodingTail` (`rt_encodingTail`): bit 0 of a byte, SGR's encoding or none, and,
+when its bit 1 is set, the encoding in bits 0 to 2 of the byte after it, which fails past the last,
+and the four modes in its bits 3 to 6. -/
+def rEncodingTail : R (Encoding × Bool × Bool × Bool × Bool) := fun l =>
+  match l with
+  | [] => none
+  | b :: rest =>
+    if b &&& 2 != 0 then
+      match rest with
+      | [] => none
+      | x :: rest => do
+        let e ← encodingOf (x &&& 7)
+        some ((e, x &&& 8 != 0, x &&& 16 != 0, x &&& 32 != 0, x &&& 64 != 0), rest)
+    else some ((if b &&& 1 != 0 then .sgr else .none, false, false, false, false), rest)
+
+/-- Every mode in field order: a flag each, the mouse mode number through `wNat`, the encoding with
+the cursor's blinking, reverse video, the meta key's bit and a synchronized update after it when
+one is not as format version 6 wrote it (`wEncodingTail`), and, with `shape`, as format version 3
+writes them, the cursor's shape through `wNat`. -/
 def wModes (m : Modes) (shape : Bool := true) : List UInt8 :=
   wBool m.wrap ++ wBool m.origin ++ wBool m.insert ++ wBool m.cursorVisible ++ wBool m.appCursor ++
     wBool m.appKeypad ++
     wBool m.bracketedPaste ++
     wNat m.mouse ++
-    wBool m.mouseSgr ++
+    wEncodingTail m.mouseEncoding m.cursorBlink m.reverseVideo m.metaBit m.synchronized ++
     wBool m.focusEvents ++
     if shape then wNat m.cursorShape.val else []
 
@@ -348,21 +406,22 @@ def rModes (shape : Bool) : R Modes := fun l => do
   let (appKeypad, l) ← rBool l
   let (bracketedPaste, l) ← rBool l
   let (mouse, l) ← rNat l
-  let (mouseSgr, l) ← rBool l
+  let ((mouseEncoding, cursorBlink, reverseVideo, metaBit, synchronized), l) ← rEncodingTail l
   let (focusEvents, l) ← rBool l
   if shape then
     let (n, l) ← rNat l
     if h : n < 7 then
       some
           ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-             mouseSgr, focusEvents, cursorShape := ⟨n, h⟩ },
+             mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo, metaBit,
+             synchronized },
             l)
     else
       none
   else
     some
-        ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad,
-            bracketedPaste, mouse, mouseSgr, focusEvents },
+        ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
+           mouseEncoding, focusEvents, cursorBlink, reverseVideo, metaBit, synchronized },
           l)
 
 /-- The saved cursor, then the saved pen: what format version 1 wrote of a saved cursor. -/
@@ -435,24 +494,78 @@ def rAlt (l : List UInt8) (maxCols : Option Nat := none) (maxRows : Option Nat :
       some ((rows.toArray, s), l))
     l
 
-/-- The flag `bell` in bit 0 of a byte, with, when the terminal holds a character for REP to
-repeat, bit 1 set and the character after it: one byte of 0 or 1, as `wBool` writes `bell`, when
-it holds none. -/
-def wBellTail (bell : Bool) (last : Option Char) : List UInt8 :=
-  match last with
-  | some c => [(if bell then 1 else 0) + 2] ++ wChar c
-  | none => wBool bell
+/-- The mouse reports' encoding, as its byte (`encodingByte`). -/
+def wEncoding (e : Encoding) : List UInt8 := [encodingByte e]
 
-/-- Inverse of `wBellTail` (`rt_bellTail`): bit 0 of a byte, and, when its bit 1 is set, the
-character after it. -/
-def rBellTail : R (Bool × Option Char) := fun l =>
+/-- Inverse of `wEncoding` (`rt_encoding`): one byte, which fails when it names no encoding. -/
+def rEncoding : R Encoding := fun l =>
   match l with
   | [] => none
-  | b :: rest =>
-    if b &&& 2 != 0 then do
-      let (c, rest) ← rChar rest
-      some ((b &&& 1 != 0, some c), rest)
-    else some ((b &&& 1 != 0, none), rest)
+  | b :: rest => (encodingOf b).map (·, rest)
+
+/-- What XTSAVE saved of the modes: each flag's slot in the order `Slots` declares them, then the
+mouse protocols X10's mode and 1000 to 1003 saved, through `wNat`, then the encoding
+(`encodingByte`). -/
+def wSlots (s : Slots) : List UInt8 :=
+  wBool s.appCursor ++ wBool s.reverseVideo ++ wBool s.origin ++ wBool s.wrap ++
+    wBool s.cursorBlink ++
+    wBool s.cursorVisible ++
+    wBool s.appKeypad ++
+    wBool s.focusEvents ++
+    wBool s.metaBit ++
+    wBool s.bracketedPaste ++
+    wNat s.x10 ++
+    wNat s.mouse ++
+    wEncoding s.mouseEncoding
+
+/-- Inverse of `wSlots` (`rt_slots`); a byte that names no encoding fails. -/
+def rSlots : R Slots := fun l => do
+  let (appCursor, l) ← rBool l
+  let (reverseVideo, l) ← rBool l
+  let (origin, l) ← rBool l
+  let (wrap, l) ← rBool l
+  let (cursorBlink, l) ← rBool l
+  let (cursorVisible, l) ← rBool l
+  let (appKeypad, l) ← rBool l
+  let (focusEvents, l) ← rBool l
+  let (metaBit, l) ← rBool l
+  let (bracketedPaste, l) ← rBool l
+  let (x10, l) ← rNat l
+  let (mouse, l) ← rNat l
+  let (mouseEncoding, l) ← rEncoding l
+  some
+      ({ appCursor, reverseVideo, origin, wrap, cursorBlink, cursorVisible, appKeypad,
+         focusEvents, metaBit, bracketedPaste, x10, mouse, mouseEncoding },
+        l)
+
+/-- The flag `bell` in bit 0 of a byte, with, when the terminal holds a character for REP to
+repeat, bit 1 set and the character after it, and, when XTSAVE saved any mode, bit 2 set and what
+it saved after that (`wSlots`): one byte of 0 or 1, as `wBool` writes `bell`, when it holds
+neither. -/
+def wBellTail (bell : Bool) (last : Option Char) (slots : Slots) : List UInt8 :=
+  [(if bell then 1 else 0) + (if last.isSome then 2 else 0) + (if slots == {} then 0 else 4)] ++
+    (match last with
+    | some c => wChar c
+    | none => []) ++
+    if slots == {} then [] else wSlots slots
+
+/-- Inverse of `wBellTail` (`rt_bellTail`): bit 0 of a byte, then, when its bit 1 is set, the
+character after it, and, when its bit 2 is set, what XTSAVE saved after that. -/
+def rBellTail : R (Bool × Option Char × Slots) := fun l =>
+  match l with
+  | [] => none
+  | b :: rest => do
+    let (last, rest) ←
+      if b &&& 2 != 0 then
+        (rChar rest).map fun (c, rest) => (some c, rest)
+      else
+        some (none, rest)
+    let (slots, rest) ←
+      if b &&& 4 != 0 then
+        rSlots rest
+      else
+        some ({}, rest)
+    some ((b &&& 1 != 0, last, slots), rest)
 
 /-- The parser state is deliberately not persisted. A poll boundary can bisect
 an escape sequence or a UTF-8 character; loading discards that partial parser
@@ -473,7 +586,7 @@ def wVt (v : Vt) (version : Nat := 4) : List UInt8 :=
     wBool v.g0Line ++
     wBool v.g1Line ++
     wBool v.shiftOut ++
-    wBellTail v.bell v.last
+    wBellTail v.bell v.last v.slots
 
 /-- **The decoder, which forges nothing.** `rNat` accepts whatever the file says, so a `Vt`
 built field by field out of decoded bytes would let a corrupt or hostile on-disk record
@@ -517,16 +630,19 @@ def rVt (version : Nat) : R Vt := fun l => do
       let (g0Line, l) ← rBool l
       let (g1Line, l) ← rBool l
       let (shiftOut, l) ← rBool l
-      let ((bell, last), l) ← rBellTail l
+      let ((bell, last, slots), l) ← rBellTail l
       let v ←
         Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray sb altGrid saved
-            title g0Line g1Line shiftOut bell last
+            title g0Line g1Line shiftOut bell last slots
       some (v, l)
 
 /-! ## The checkpoint record -/
 
 /-- On-disk magic: `"LNGR"` and the format version. What `save` writes. -/
-public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 6] -- "LNGR" v6
+public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 7] -- "LNGR" v7
+
+/-- Format version 6's tag, which `load` still reads and `save` never writes. -/
+def magicV6 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 6] -- "LNGR" v6
 
 /-- Format version 5's tag, which `load` still reads and `save` never writes. -/
 def magicV5 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 5] -- "LNGR" v5
@@ -548,18 +664,24 @@ Loading the record of a live state returns it with its parser quiesced (`load_sa
 def save (c : Ckpt Vt.Vt) : List UInt8 :=
   magic ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 5 wrote: version 6's layout under its own tag, which a terminal
-that holds none of version 6's additions writes as version 5 did. Never written; it states what
-an old checkpoint is (`load_saveV5_live`). -/
+/-- The record format version 6 wrote: version 7's layout under its own tag, which a terminal
+that holds none of version 7's additions writes as version 6 did. Never written; it states what
+an old checkpoint is (`load_saveV6_live`). -/
+def saveV6 (c : Ckpt Vt.Vt) : List UInt8 :=
+  magicV6 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
+
+/-- The record format version 5 wrote: version 7's layout under its own tag, which a terminal
+that holds none of version 6's and 7's additions writes as version 5 did. Never written; it states
+what an old checkpoint is (`load_saveV5_live`). -/
 def saveV5 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV5 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 4 wrote: version 6's layout under its own tag. Never written; it
+/-- The record format version 4 wrote: version 7's layout under its own tag. Never written; it
 states what an old checkpoint is (`load_saveV4_live`). -/
 def saveV4 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV4 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 3 wrote: version 6's layout under its own tag. Never written; it
+/-- The record format version 3 wrote: version 7's layout under its own tag. Never written; it
 states what an old checkpoint is (`load_saveV3_live`). -/
 def saveV3 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV3 ++ wVt c.vt 3 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
@@ -574,31 +696,33 @@ the stashed screen. Never written; it states what an old checkpoint is (`load_sa
 def saveV1 (c : Ckpt Vt.Vt) : List UInt8 :=
   legacyMagic ++ wVt c.vt 1 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- Strip the format tag, and say which format version it is: 6, 5, 4, 3, 2 or 1. A **named stage**
-rather than the check inlined in `load`: with the decision inline, `load_save`'s round-trip
-proof carries it through the whole parser chain and times out at two million heartbeats,
-where naming it gives the round trip one rewrite (`stripMagic_magic`) and needs no raise at
-all. Measured both ways — the AGENTS.md rule to design code for provability, on the smallest
-possible thing. -/
+/-- Strip the format tag, and say which format version it is: 7, 6, 5, 4, 3, 2 or 1. A **named
+stage** rather than the check inlined in `load`: with the decision inline, `load_save`'s round-trip
+proof carries it through the whole parser chain and times out at two million heartbeats, where
+naming it gives the round trip one rewrite (`stripMagic_magic`) and needs no raise at all. Measured
+both ways — the AGENTS.md rule to design code for provability, on the smallest possible thing. -/
 def stripMagic (l : List UInt8) : Option (Nat × List UInt8) :=
   match magic.isPrefixOf? l with
-  | some rest => some (6, rest)
+  | some rest => some (7, rest)
   | none =>
-    match magicV5.isPrefixOf? l with
-    | some rest => some (5, rest)
+    match magicV6.isPrefixOf? l with
+    | some rest => some (6, rest)
     | none =>
-      match magicV4.isPrefixOf? l with
-      | some rest => some (4, rest)
+      match magicV5.isPrefixOf? l with
+      | some rest => some (5, rest)
       | none =>
-        match magicV3.isPrefixOf? l with
-        | some rest => some (3, rest)
+        match magicV4.isPrefixOf? l with
+        | some rest => some (4, rest)
         | none =>
-          match magicV2.isPrefixOf? l with
-          | some rest => some (2, rest)
-          | none => (legacyMagic.isPrefixOf? l).map (1, ·)
+          match magicV3.isPrefixOf? l with
+          | some rest => some (3, rest)
+          | none =>
+            match magicV2.isPrefixOf? l with
+            | some rest => some (2, rest)
+            | none => (legacyMagic.isPrefixOf? l).map (1, ·)
 
 /-- The fields a record of format `version` holds, as they meant when it was written. Versions 5
-and 6 record them as the session last had them, its starter among them. A record before version 5
+to 7 record them as the session last had them, its starter among them. A record before version 5
 holds no starter: a label `started_by` there is one a person set while labels were generic, and it
 reads as no field. A record before version 4 that has no description reads with the description that
 the tmux import gives its labels, none for a session no import made: an import before a row had
@@ -700,7 +824,7 @@ public def saveBytes (c : Ckpt Vt.Vt) : ByteArray :=
     | some (screen, s) => listB rowB (acc.push 1) screen.toList ++ (wSaved s).toByteArray
   acc ++
     (wSaved v.saved ++ wStr v.title ++ wBool v.g0Line ++ wBool v.g1Line ++ wBool v.shiftOut ++
-        wBellTail v.bell v.last ++
+        wBellTail v.bell v.last v.slots ++
         wStr c.cwd ++
         wList (wPair wStr wStr) c.fields).toByteArray
 
@@ -878,6 +1002,20 @@ def rCursorB : RB Cursor := fun b i => do
   let (pending, i) ← rBoolB b i
   some ({ x, y, pending }, i)
 
+/-- `rEncodingTail` at a position. -/
+def rEncodingTailB : RB (Encoding × Bool × Bool × Bool × Bool) := fun b i =>
+  if h : i < b.size then
+    if b[i] &&& 2 != 0 then
+      if h1 : i + 1 < b.size then do
+        let e ← encodingOf (b[i + 1] &&& 7)
+        some
+            ((e, b[i + 1] &&& 8 != 0, b[i + 1] &&& 16 != 0, b[i + 1] &&& 32 != 0,
+                b[i + 1] &&& 64 != 0),
+              i + 2)
+      else none
+    else some ((if b[i] &&& 1 != 0 then .sgr else .none, false, false, false, false), i + 1)
+  else none
+
 /-- `rModes` at a position. -/
 def rModesB (shape : Bool) : RB Modes := fun b i => do
   let (wrap, i) ← rBoolB b i
@@ -888,21 +1026,22 @@ def rModesB (shape : Bool) : RB Modes := fun b i => do
   let (appKeypad, i) ← rBoolB b i
   let (bracketedPaste, i) ← rBoolB b i
   let (mouse, i) ← rNatB b i
-  let (mouseSgr, i) ← rBoolB b i
+  let ((mouseEncoding, cursorBlink, reverseVideo, metaBit, synchronized), i) ← rEncodingTailB b i
   let (focusEvents, i) ← rBoolB b i
   if shape then
     let (n, i) ← rNatB b i
     if h : n < 7 then
       some
           ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-             mouseSgr, focusEvents, cursorShape := ⟨n, h⟩ },
+             mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo, metaBit,
+             synchronized },
             i)
     else
       none
   else
     some
-        ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad,
-            bracketedPaste, mouse, mouseSgr, focusEvents },
+        ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
+           mouseEncoding, focusEvents, cursorBlink, reverseVideo, metaBit, synchronized },
           i)
 
 /-- `rOriginTail` at a position. -/
@@ -942,13 +1081,44 @@ def rAltB (b : ByteArray) (i : Nat) (maxCols : Option Nat := none) (maxRows : Op
       some ((rows.toArray, s), j))
     b i
 
+/-- `rEncoding` at a position. -/
+def rEncodingB : RB Encoding := fun b i =>
+  if h : i < b.size then (encodingOf b[i]).map (·, i + 1) else none
+
+/-- `rSlots` at a position. -/
+def rSlotsB : RB Slots := fun b i => do
+  let (appCursor, i) ← rBoolB b i
+  let (reverseVideo, i) ← rBoolB b i
+  let (origin, i) ← rBoolB b i
+  let (wrap, i) ← rBoolB b i
+  let (cursorBlink, i) ← rBoolB b i
+  let (cursorVisible, i) ← rBoolB b i
+  let (appKeypad, i) ← rBoolB b i
+  let (focusEvents, i) ← rBoolB b i
+  let (metaBit, i) ← rBoolB b i
+  let (bracketedPaste, i) ← rBoolB b i
+  let (x10, i) ← rNatB b i
+  let (mouse, i) ← rNatB b i
+  let (mouseEncoding, i) ← rEncodingB b i
+  some
+      ({ appCursor, reverseVideo, origin, wrap, cursorBlink, cursorVisible, appKeypad,
+         focusEvents, metaBit, bracketedPaste, x10, mouse, mouseEncoding },
+        i)
+
 /-- `rBellTail` at a position. -/
-def rBellTailB : RB (Bool × Option Char) := fun b i =>
-  if h : i < b.size then
-    if b[i] &&& 2 != 0 then do
-      let (c, j) ← rCharB b (i + 1)
-      some ((b[i] &&& 1 != 0, some c), j)
-    else some ((b[i] &&& 1 != 0, none), i + 1)
+def rBellTailB : RB (Bool × Option Char × Slots) := fun b i =>
+  if h : i < b.size then do
+    let (last, j) ←
+      if b[i] &&& 2 != 0 then
+        (rCharB b (i + 1)).map fun (c, j) => (some c, j)
+      else
+        some (none, i + 1)
+    let (slots, j) ←
+      if b[i] &&& 4 != 0 then
+        rSlotsB b j
+      else
+        some ({}, j)
+    some ((b[i] &&& 1 != 0, last, slots), j)
   else none
 
 /-- `rVt` at a position: the same dimension check before reading any row, the same bounds on
@@ -974,10 +1144,10 @@ def rVtB (version : Nat) : RB Vt := fun b i => do
       let (g0Line, i) ← rBoolB b i
       let (g1Line, i) ← rBoolB b i
       let (shiftOut, i) ← rBoolB b i
-      let ((bell, last), i) ← rBellTailB b i
+      let ((bell, last, slots), i) ← rBellTailB b i
       let v ←
         Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray sb altGrid saved
-            title g0Line g1Line shiftOut bell last
+            title g0Line g1Line shiftOut bell last slots
       some (v, i)
 
 /-- `List.isPrefixOf?` at a position: when the array's bytes from the given position start
@@ -989,20 +1159,23 @@ def prefixB : List UInt8 → ByteArray → Nat → Option Nat
 /-- `stripMagic` on a byte array: the position after the tag, and which format version it is. -/
 def stripMagicB (b : ByteArray) : Option (Nat × Nat) :=
   match prefixB magic b 0 with
-  | some i => some (6, i)
+  | some i => some (7, i)
   | none =>
-    match prefixB magicV5 b 0 with
-    | some i => some (5, i)
+    match prefixB magicV6 b 0 with
+    | some i => some (6, i)
     | none =>
-      match prefixB magicV4 b 0 with
-      | some i => some (4, i)
+      match prefixB magicV5 b 0 with
+      | some i => some (5, i)
       | none =>
-        match prefixB magicV3 b 0 with
-        | some i => some (3, i)
+        match prefixB magicV4 b 0 with
+        | some i => some (4, i)
         | none =>
-          match prefixB magicV2 b 0 with
-          | some i => some (2, i)
-          | none => (prefixB legacyMagic b 0).map (1, ·)
+          match prefixB magicV3 b 0 with
+          | some i => some (3, i)
+          | none =>
+            match prefixB magicV2 b 0 with
+            | some i => some (2, i)
+            | none => (prefixB legacyMagic b 0).map (1, ·)
 
 /-- `load` on a byte array (`loadBytes_eq`): the same tag check, the same reader chain, and
 the same refusal of unread trailing bytes. -/

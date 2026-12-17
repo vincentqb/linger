@@ -190,8 +190,8 @@ theorem scoParams_none {v : Vt} {t : CsiState} {p : PState} (ps : List Nat) (fin
   rcases hf with rfl | rfl
   · unfold Vt.csiDispatch
     rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
-    show (if t.params.isEmpty = true then _ else _) = _
-    rw [ite_eq_right (by simp [hne])]
+    show (if (t.priv == 0x3F) = true then _ else if t.params.isEmpty = true then _ else _) = _
+    rw [ite_eq_right (by simp [hpv]), ite_eq_right (by simp [hne])]
   · unfold Vt.csiDispatch
     rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
     show (if t.params.isEmpty = true then _ else _) = _
@@ -204,11 +204,20 @@ theorem sco_bare (w : Vt) :
   ⟨rfl, rfl⟩
 
 theorem conf_set {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8need = 0)
-    (m : Ref.Mode) (on : Bool) :
+    (m : Ref.Mode) (on : Bool) (hs : (Ref.Seq.set m on).Ok) :
     Ref.Same (screenOf (v.feed (Ref.Seq.set m on).bytes))
       (Ref.Seq.apply (screenOf v) (.set m on)) := by
+  have hn : m.number ≤ 65535 := by
+    cases m with
+    | mouse n => rcases hs with h | h | h | h | ⟨h, -⟩ <;> (subst h; decide)
+    | encoding e =>
+      cases e <;>
+        first
+        | exact absurd rfl hs
+        | decide
+    | _ => decide
   obtain ⟨t, p, hpv, hi, hpar, he⟩ :=
-    csi_priv_feed m.number (if on then 0x68 else 0x6C) (by cases m <;> decide) (by split <;> decide)
+    csi_priv_feed m.number (if on then 0x68 else 0x6C) hn (by split <;> decide)
       (by split <;> decide) hg hu
   rw [Ref.Seq.bytes, he]
   refine same_ground_last (by not_print) ?_
@@ -228,6 +237,21 @@ theorem conf_set {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8nee
   | wrap => exact same_refl _
   | paste => exact same_refl _
   | sync => exact same_refl _
+  | keys => exact same_refl _
+  | reverse => exact same_refl _
+  | blink => exact same_refl _
+  | focus => exact same_refl _
+  | metaBit => exact same_refl _
+  | origin =>
+    refine same_of_eq ((moveTo_eq _ _ _).trans ?_)
+    cases on <;> rfl
+  | mouse n =>
+    rcases hs with rfl | rfl | rfl | rfl | ⟨rfl, rfl⟩
+    all_goals exact same_refl _
+  | encoding e =>
+    cases e
+    · exact absurd rfl hs
+    all_goals exact same_refl _
   | alt =>
     cases on
     · exact leaveAlt_ok (facts_pstate hf p)
@@ -376,6 +400,41 @@ theorem conf_scorc {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8n
     refine same_ground_last (by not_print) ?_
     rw [scoParams_none ps 0x75 (Or.inr rfl) hps hi hpv hpar,
       show Ref.Seq.act (screenOf v) (.scorc ps) = screenOf v from ite_eq_right hps]
+    exact same_refl _
+
+/-- XTSAVE's dispatch of parameters `ns` saves each in turn, from the modes it leaves alone. -/
+theorem foldl_saveMode (ns : List Nat) (w : Vt) :
+    (ns.map fun n => (n, false)).foldl (fun w (p : Nat × Bool) => w.saveMode p.1) w =
+      { w with slots := ns.foldl (Ref.saveSlot w.modes) w.slots } := by
+  induction ns generalizing w with
+  | nil => rfl
+  | cons n ns ih =>
+    rw [List.map_cons, List.foldl_cons, ih]
+    rfl
+
+theorem conf_save {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ns : List Nat)
+    (hs : (Ref.Seq.save ns).Ok) :
+    Ref.Same (screenOf (v.feed (Ref.Seq.save ns).bytes))
+      (Ref.Seq.apply (screenOf v) (.save ns)) := by
+  obtain ⟨hlen, hle⟩ := hs
+  by_cases hps : ns = []
+  · subst hps
+    rw [Ref.Seq.bytes, csi_priv_bare_feed 0x73 (by decide) (by decide) hg hu]
+    refine same_ground_last (by not_print) ?_
+    exact same_refl _
+  · obtain ⟨t, p, hpv, hi, hpar, he⟩ :=
+      csi_priv_codes_feed ns 0x73 hps hlen hle (by decide) (by decide) hg hu
+    rw [Ref.Seq.bytes, he]
+    refine same_ground_last (by not_print) ?_
+    have hd :
+      Vt.csiDispatch { v with pstate := p } t 0x73 =
+        { v with
+          pstate := p, slots := ns.foldl (Ref.saveSlot v.modes) v.slots } := by
+      unfold Vt.csiDispatch
+      rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
+      show (if (t.priv == 0x3F) = true then _ else _) = _
+      rw [ite_eq_left (by simp [hpv]), hpar, foldl_saveMode]
+    rw [hd]
     exact same_refl _
 
 theorem conf_memLock {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
@@ -561,7 +620,7 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
     text =>
     rw [title_feed hg hu both text hs, apply_of_ne (q := .title both text) _ (by not_print)]
     exact same_refl _
-  | set m on => exact conf_set hf hg hu m on
+  | set m on => exact conf_set hf hg hu m on hs
   | sgr attrs => exact conf_sgr hf hg hu attrs hs
   | decstbm a b => exact conf_decstbm hg hu a b hs
   | rep n => exact conf_rep hf (hp.2.2.resolve_right fun h => h n rfl) hg hu n hs
@@ -590,6 +649,31 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
     refine same_last (by not_print) ?_
     have hf' : Facts { v with u8acc := 0 } := { hf with }
     exact printMark_ok hf' c (same_refl (screenOf v))
+  | keypad on =>
+    cases on
+    · rw [show (Ref.Seq.keypad false).bytes = [0x1B, 0x3E] from rfl,
+        esc_feed_ground 0x3E hg hu rfl hu]
+      refine same_last (by not_print) ?_
+      exact same_refl _
+    · rw [show (Ref.Seq.keypad true).bytes = [0x1B, 0x3D] from rfl,
+        esc_feed_ground 0x3D hg hu rfl hu]
+      refine same_last (by not_print) ?_
+      exact same_refl _
+  | shape
+    k =>
+    rw [Ref.Seq.bytes, dec_eq_digits,
+      show [0x1B, 0x5B] ++ digits k.val ++ [0x20, 0x71] = shapeAnsi k.val from by
+        simp [shapeAnsi, csiB],
+      shape_feed_eq k hg hu]
+    refine
+      same_last (w :=
+        { v with
+          modes :=
+            { v.modes with
+              cursorShape := k, cursorBlink := k.val == 0 || k.val % 2 == 1 } })
+        (by not_print) ?_
+    exact same_refl _
+  | save ns => exact conf_save hg hu ns hs
 
 /-- A terminal whose cells are one column wide, with insert mode off and printable ASCII, if any,
 for REP to repeat, is plain with every sequence. -/
@@ -611,8 +695,8 @@ theorem conforms_old
     (h :
       ∃ screen : Vt → Ref.Screen,
         (∀ v,
-            Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen Vt.getModes stick
-              Vt.windowTitle Vt.repeats v (screen v)) ∧
+            Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen Vt.getModes
+              Vt.getSlots stick Vt.windowTitle Vt.repeats v (screen v)) ∧
           ∀ (v : Vt) (s : Ref.Seq),
             Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v →
               v.atBoundary = true →
@@ -620,8 +704,8 @@ theorem conforms_old
               s.Ok → Ref.Same (screen (v.feed s.bytes)) (Ref.Seq.apply (screen v) s)) :
     ∃ screen : Vt → Ref.Screen,
       (∀ v,
-          Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen Vt.getModes stick
-            Vt.windowTitle Vt.repeats v (screen v)) ∧
+          Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen Vt.getModes Vt.getSlots
+            stick Vt.windowTitle Vt.repeats v (screen v)) ∧
         ∀ (v : Vt) (s : Ref.Seq),
           Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v →
             v.atBoundary = true →
@@ -702,21 +786,11 @@ theorem osc_any :
         rw [he]; simp⟩
 
 theorem keeps {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
-    v.feed k.bytes =
-      { v with
-        modes := Ref.Kept.modes v.modes k, last := none } := by
+    v.feed k.bytes = { v with last := none } := by
   obtain ⟨hg, hu⟩ := boundary hb
   cases k with
-  | shape
-    k =>
-    rw [Ref.Kept.bytes, dec_eq_digits,
-      show [0x1B, 0x5B] ++ digits k.val ++ [0x20, 0x71] = shapeAnsi k.val from by
-        simp [shapeAnsi, csiB],
-      shape_feed_eq k hg hu]
-    rfl
   | sixel d =>
     rw [Ref.Kept.bytes, str_feed _ d hg hu hk]
-    · rfl
     · rw [feed_cons, esc_step_eq hg hu, feed_cons,
         step_of_esc_quiet (v := { v with pstate := .esc }) 0x50 rfl hu,
         show Vt.stepEsc { v with pstate := .esc } 0x50 = { v with pstate := .str false false } from
@@ -729,7 +803,6 @@ theorem keeps {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
         ite_eq_right (by decide), settle_of_ps _ (by simp)]
   | apc d =>
     rw [Ref.Kept.bytes, str_feed _ d hg hu hk]
-    · rfl
     · rw [feed_cons, esc_step_eq hg hu, feed_cons, feed_nil,
         step_of_esc_quiet (v := { v with pstate := .esc }) 0x5F rfl hu,
         show Vt.stepEsc { v with pstate := .esc } 0x5F = { v with pstate := .str false false } from
@@ -772,25 +845,26 @@ theorem keeps {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
           rw [un_oscFinish]; exact hu)]
     unfold Vt.oscFinish
     simp
-    exact ⟨rfl, hg.symm⟩
+    exact hg.symm
 
 /-! ## The headline's parts -/
 
 theorem reads_screenOf (v : Vt) :
-    Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen Vt.getModes stick
+    Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen Vt.getModes Vt.getSlots stick
       Vt.windowTitle Vt.repeats v (screenOf v) :=
   ⟨rfl, rfl, fun _ _ _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [stick], rfl, rfl, rfl, rfl,
-    rfl⟩
+    rfl, rfl⟩
 
 theorem keeps_all {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
     (∀ y, (v.feed k.bytes).getRow y = v.getRow y) ∧
       (v.feed k.bytes).cursorPos = v.cursorPos ∧
       (v.feed k.bytes).getPen = v.getPen ∧
-      (v.feed k.bytes).getModes = Ref.Kept.modes v.getModes k ∧
+      (v.feed k.bytes).getModes = v.getModes ∧
+      (v.feed k.bytes).getSlots = v.getSlots ∧
       stick (v.feed k.bytes) = stick v ∧
       (v.feed k.bytes).windowTitle = v.windowTitle ∧ (v.feed k.bytes).atBoundary = true := by
   rw [keeps hb k hk]
-  exact ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, hb⟩
+  exact ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, hb⟩
 
 /-- A cell two agreeing screens share. -/
 theorem Same.cell_at {a b : Ref.Screen} (h : Ref.Same a b) {x y : Nat} (hy : y < a.rows)
@@ -798,9 +872,12 @@ theorem Same.cell_at {a b : Ref.Screen} (h : Ref.Same a b) {x y : Nat} (hy : y <
 
 /-- A cell a screen reads from its terminal. -/
 theorem Reads.cell_at {V : Type} {colCount rowCount : V → Nat} {getRow : V → Nat → Row}
-    {cursorPos : V → Nat × Nat} {getPen : V → Pen} {getModes : V → Modes} {stick : V → Sticky}
-    {windowTitle : V → String} {repeats : V → Option Char} {v : V} {s : Ref.Screen}
-    (h : Ref.Reads colCount rowCount getRow cursorPos getPen getModes stick windowTitle repeats v s)
+    {cursorPos : V → Nat × Nat} {getPen : V → Pen} {getModes : V → Modes} {getSlots : V → Slots}
+    {stick : V → Sticky} {windowTitle : V → String} {repeats : V → Option Char} {v : V}
+    {s : Ref.Screen}
+    (h :
+      Ref.Reads colCount rowCount getRow cursorPos getPen getModes getSlots stick windowTitle
+        repeats v s)
     {x y : Nat} (hy : y < rowCount v) (hx : x < colCount v) :
     s.cell x y = (getRow v y).getD x default := h.2.2.1 y (h.2.1 ▸ hy) x (h.1 ▸ hx)
 

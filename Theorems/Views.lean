@@ -1433,10 +1433,10 @@ theorem chooser_shows_rejects_shaped :
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
       Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
-  have live := Vt.Live.feed init (Vt.Ref.Kept.shape 2).bytes
+  have live := Vt.Live.feed init (Vt.Ref.Seq.shape 2).bytes
   have kept :=
     (h { candidates := [] } {} (fun _ => default) false .attributes false none
-        ((Vt.Vt.init 4 1).feed (Vt.Ref.Kept.shape 2).bytes)
+        ((Vt.Vt.init 4 1).feed (Vt.Ref.Seq.shape 2).bytes)
         ⟨⟨live, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
           decide +kernel, by decide +kernel, by decide +kernel⟩).1
   have shape := congrArg (fun r => r.2.2.1.cursorShape) kept

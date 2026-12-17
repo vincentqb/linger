@@ -462,67 +462,84 @@ below removes one hazard:
 * `(B`, `)B`, `SI` — a leftover DEC line-drawing charset would translate the
   ASCII the painter emits into box glyphs.
 
-It **leads** with `ESC \\` (ST), because a receiver's parser state is part of the
-state being assumed. A client caught mid-OSC or mid-DCS swallows every byte until its
+It **leads** with `Render.opening`: `ESC \\` (ST), because a receiver's parser state is part
+of the state being assumed. A client caught mid-OSC or mid-DCS swallows every byte until its
 terminator — `Vt.stepOsc` accumulates our `ESC` and then our `[`, so the whole restore
 stream would vanish into a window title. `ST` closes both, and from any other state
 (`ground`, `esc`, `escInter`, `csi`) it lands in `ground` with nothing written that
-the `ED 2` two lines later does not erase.
+the `ED 2` two lines later does not erase. Then the end of a hyperlink (`OSC 8 ; ; ST`), since a
+hyperlink a previous occupant left open would link every cell painted after it.
 
 `charsetAnsi` re-emits the charset state afterwards, since the session's own
 value may differ from the ASCII default this establishes. -/
 def prologueAnsi (v : Vt) : Bytes :=
-  escSeq 0x5C ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
+  opening ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
     csiNum2 1 v.rows 0x72 ++
     escCharset 0x28 0x42 ++
     escCharset 0x29 0x42 ++
     [0x0F]
+
+/-- The resets of every mouse protocol, X10's (9), 1000, highlight tracking's (1001), 1002 and
+1003, then the protocol `p` set when it is one a program sets: what leaves a receiver tracking `p`,
+whichever it tracked (`Vt.Ref.mouseTo`). -/
+def mouseAnsi (p : Nat) : Bytes :=
+  modeSet 9 false ++ modeSet 1000 false ++ modeSet 1001 false ++ modeSet 1002 false ++
+    modeSet 1003 false ++
+    (if p == 9 || p == 1000 || p == 1002 || p == 1003 then modeSet p true else [])
+
+/-- The resets of every mouse encoding, 1005, 1006, 1015 and 1016, then the encoding `e` set when
+it is one: what leaves a receiver with `e`, whichever it had (`Vt.Ref.encodingTo`). -/
+def encodingAnsi (e : Encoding) : Bytes :=
+  modeSet 1005 false ++ modeSet 1006 false ++ modeSet 1015 false ++ modeSet 1016 false ++
+    (if e = .none then [] else modeSet e.mode true)
 
 /-- Mode replay: what a fresh terminal must be told so the application
 keeps working after reattach. DECOM and IRM are included: origin mode
 changes how the final cursor address must be
 computed, and insert mode would corrupt the *next* app output if lost.
 Emitted after the repaint (insert mode during the repaint would shift
-cells) and before the final cursor (setting DECOM homes the cursor).
+cells, and reverse video would flash it) and before the final cursor (setting DECOM homes the
+cursor).
 
 Every mode is emitted **both ways**. A mode that is only ever *set* leaks the
 client's previous state: attaching a session with the mouse off to a terminal that
 a crashed program left reporting leaves the mouse on, and the same held for IRM,
-DECOM, bracketed paste, focus events, SGR mouse, application cursor and keypad.
+DECOM, bracketed paste, focus events, the mouse's encoding, application cursor and keypad,
+reverse video, the cursor's blinking and the meta key's eighth bit.
 The cursor's shape is emitted always, the default included, for the same reason: an
-editor's bar left on a client by another session would otherwise stay.
-The three mouse modes are mutually exclusive, so all three are cleared before the
-live one is set.
+editor's bar left on a client by another session would otherwise stay. It comes before the
+cursor's blinking (`?12`), since DECSCUSR sets that too.
+The mouse protocols are mutually exclusive, so all five are cleared before the
+live one is set (`mouseAnsi`), and so are the four encodings (`encodingAnsi`).
+A synchronized update (`?2026`) is not replayed: the repaint is one, which ends with it.
 `prologueAnsi` already neutralizes the subset that would corrupt the *paint*; this
 is the same discipline for the ones that only affect what happens afterwards.
 
 The mouse guard is an **allowlist**, not a denylist, and that is the whole point.
-`setMode` only ever stores 1000/1002/1003 in that field, but a `Vt` does not only
+`setMode` only ever stores 9, 1000, 1002 and 1003 in that field, but a `Vt` does not only
 come from `setMode`: `Checkpoint.load` reads `mouse` as an arbitrary `Nat` and is
 deliberately total on arbitrary bytes, so a corrupt or foreign checkpoint can put
 anything there — and this line replays it verbatim. A denylist got the first case
 right and the rest wrong: `!= 6` was there because private mode 6 is DECOM, so
 replaying a `mouse` of 6 would silently turn origin mode on
 (`quiet_modesAnsi`), but 47, 1047 and 1049 **switch screens**, which would corrupt
-the very grid the restore is rebuilding. Naming the three modes the emulator can
-legitimately hold closes both holes at once and cannot grow a third.
+the very grid the restore is rebuilding. Naming the four modes the emulator can
+legitimately hold closes both holes at once and cannot grow a fifth.
 
 The alternative was a reachability invariant on `Vt`; one guarded emit is still
 cheaper than a field every constructor must maintain. -/
 def modesAnsi (v : Vt) : Bytes :=
   modeSet 7 v.modes.wrap ++ modeSet 1 v.modes.appCursor ++
     (if v.modes.appKeypad then escSeq 0x3D else escSeq 0x3E) ++
+    modeSet 5 v.modes.reverseVideo ++
     modeSet 25 v.modes.cursorVisible ++
     shapeAnsi v.modes.cursorShape.val ++
+    modeSet 12 v.modes.cursorBlink ++
     modeSet 2004 v.modes.bracketedPaste ++
-    modeSet 1000 false ++
-    modeSet 1002 false ++
-    modeSet 1003 false ++
-    (if v.modes.mouse == 1000 || v.modes.mouse == 1002 || v.modes.mouse == 1003 then
-      modeSet v.modes.mouse true
-    else []) ++
-    modeSet 1006 v.modes.mouseSgr ++
+    mouseAnsi v.modes.mouse ++
+    encodingAnsi v.modes.mouseEncoding ++
     modeSet 1004 v.modes.focusEvents ++
+    modeSet 1034 v.modes.metaBit ++
     modeSet 6 v.modes.origin ++
     csiNum 4 (if v.modes.insert then 0x68 else 0x6C)
 
@@ -728,7 +745,7 @@ The caller must first neutralize any pending control sequence. -/
 def defaultTitleAnsi : Bytes := escB ++ [0x5D, 0x32, 0x3B, 0x07]
 
 /-- **Hand the terminal back.** The bytes a detaching client writes to the
-user's terminal before it goes.
+user's terminal before it goes: `Render.handback`, which lists them.
 
 `prologueAnsi` exists because a *client* is whatever its previous occupant left
 behind. The mirror image: the user's **shell** is whatever the
@@ -743,23 +760,26 @@ character rendered as a box glyph) and a bold red pen.
 
 So this is the same discipline as the prologue, pointed the other way, and it is
 a **constant**: what linger hands back does not depend on what the session was
-doing. Each line is a hazard for the next program to use the terminal:
+doing. Each reset is a hazard for the next program to use the terminal:
 
 * `ESC \` (ST) — a program that died mid-OSC/DCS (a crashed sixel writer, a
   truncated title) leaves the parser in a string state that would swallow this
-  entire stream, exactly as it would swallow a `restore` with no lead-in;
+  entire stream, exactly as it would swallow a `restore` with no lead-in; then
+  `OSC 8 ; ; ST`, since an open hyperlink would link the shell's every line;
 * `?1049l` — leave the alt screen, which also hands back the screen the terminal
   itself saved when the application switched;
 * `4l` (IRM), `?6l` (DECOM), `?7h` (DECAWM), `CSI r` (DECSTBM) — a shell that
   inserts instead of overwriting, addresses relative to a stale region, does not
   wrap, or scrolls inside six lines;
-* `?25h`, `?2004l`, the three mouse modes, `?1006l`, `?1004l` — a cursor you
+* `?25h`, `?2004l`, the five mouse protocols, the four encodings, `?1004l` — a cursor you
   cannot see, pastes arriving wrapped in `ESC [ 200 ~`, and clicks or window
   focus changes arriving as garbage on the shell's command line;
-* `CSI 0 SP q` — the program's cursor shape, such as an editor's insert-mode bar,
-  left on the shell's prompt instead of the terminal's own;
-* `?1l` (DECCKM), `ESC >` (DECKPNM) — arrow and keypad keys sending application
-  forms the shell's line editor does not bind;
+* `CSI 0 SP q`, `?12l` — the program's cursor shape, such as an editor's insert-mode bar,
+  or its blinking, left on the shell's prompt instead of the terminal's own;
+* `?1l` (DECCKM), `ESC >` (DECKPNM), `?1034l` — arrow and keypad keys sending application
+  forms the shell's line editor does not bind, and a meta key sending eight-bit bytes;
+* `?5l` — the whole screen in reverse video;
+* `?2026l` — an open synchronized update, which would freeze the terminal's display;
 * `( B`, `) B`, `SI` — line-drawing ASCII;
 * `SGR 0` — a coloured prompt;
 * empty `OSC 2 BEL` — the session's title still labelling the detached terminal.
@@ -776,25 +796,7 @@ guarantees, and the next shell prompt can supply its usual title.
 
 Not `DECSTR` (`CSI ! p`): its reset list varies by terminal, and we would be
 trusting bytes we do not parse. -/
-def leaveAnsi : Bytes :=
-  escSeq 0x5C ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 25 true ++ shapeAnsi 0 ++
-    modeSet 2004 false ++
-    modeSet 1000 false ++
-    modeSet 1002 false ++
-    modeSet 1003 false ++
-    modeSet 1006 false ++
-    modeSet 1004 false ++
-    modeSet 1 false ++
-    escSeq 0x3E ++
-    modeSet 6 false ++
-    modeSet 7 true ++
-    csiPlain 0x72 ++
-    escCharset 0x28 0x42 ++
-    escCharset 0x29 0x42 ++
-    [0x0F] ++
-    csiNum2 999 1 0x48 ++
-    csiNum 0 0x6D ++
-    defaultTitleAnsi
+def leaveAnsi : Bytes := handback.flatMap Write.bytes
 
 /-! ## History (text) -/
 

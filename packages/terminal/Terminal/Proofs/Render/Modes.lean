@@ -140,11 +140,26 @@ theorem st_grounds (w : Vt) :
   obtain ⟨hstate, hun⟩ := esc_lands w
   exact st_finish _ hun (hstate.elim Or.inl (fun h => Or.inr (Or.inr h)))
 
+/-- What linger writes first, as the two sequences it is: ST, then the end of a hyperlink. -/
+theorem opening_eq : opening = escSeq 0x5C ++ Write.unlink.bytes := rfl
+
+/-- The end of a hyperlink ends in ST, so it too grounds any receiver. -/
+theorem unlink_grounds (w : Vt) :
+    (w.feed Write.unlink.bytes).pstate = .ground ∧ (w.feed Write.unlink.bytes).u8need = 0 := by
+  rw [show Write.unlink.bytes = [0x1B, 0x5D, 0x38, 0x3B, 0x3B] ++ escSeq 0x5C from rfl, feed_append]
+  exact st_grounds _
+
+/-- What linger writes first grounds any receiver, with nothing half-decoded. -/
+theorem opening_grounds (w : Vt) :
+    (w.feed opening).pstate = .ground ∧ (w.feed opening).u8need = 0 := by
+  rw [opening_eq, feed_append]
+  exact unlink_grounds _
+
 /-- **The prologue grounds any receiver**, since `Ends` carries the rest. This is what
 lets a claim with no hypothesis on the receiver at all be composed from the chunk
 lemmas, which all assume `ground`. -/
 theorem prologue_grounds (v w : Vt) : (w.feed (prologueAnsi v)).pstate = .ground := by
-  simp only [prologueAnsi, feed_append]
+  simp only [prologueAnsi, opening, feed_append]
   exact
     Ends.text (bs := [0x0F]) (by decide) _
       (ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide) _
@@ -153,7 +168,7 @@ theorem prologue_grounds (v w : Vt) : (w.feed (prologueAnsi v)).pstate = .ground
             (ends_modeSet 7 true _
               (ends_modeSet 6 false _
                 (ends_csiNum 4 0x6C (by decide) (by decide) _
-                  (ends_modeSet 1049 false _ (st_grounds w).1)))))))
+                  (ends_modeSet 1049 false _ (unlink_grounds _).1)))))))
 
 /-- **The body grounds any receiver**: every stage `restoreBody` emits after the prologue
 is `Ends`, so the chain starts from `prologue_grounds`. -/
@@ -262,35 +277,80 @@ theorem defaultTitleAnsi_pen {v : Vt} (hg : v.pstate = .ground) :
   · exact pen_print _ _
   · rfl
 
+/-- The hand-back, as the chunks the proofs below fold, in order. -/
+theorem leave_chunks :
+    leaveAnsi =
+      escSeq 0x5C ++ Write.unlink.bytes ++ modeSet 1049 false ++ csiNum 4 0x6C ++ shapeAnsi 0 ++
+        modeSet 12 false ++
+        modeSet 25 true ++
+        modeSet 2004 false ++
+        modeSet 9 false ++
+        modeSet 1000 false ++
+        modeSet 1001 false ++
+        modeSet 1002 false ++
+        modeSet 1003 false ++
+        modeSet 1005 false ++
+        modeSet 1006 false ++
+        modeSet 1015 false ++
+        modeSet 1016 false ++
+        modeSet 1004 false ++
+        modeSet 1034 false ++
+        modeSet 1 false ++
+        escSeq 0x3E ++
+        modeSet 5 false ++
+        modeSet 6 false ++
+        modeSet 7 true ++
+        modeSet 2026 false ++
+        csiPlain 0x72 ++
+        escCharset 0x28 0x42 ++
+        escCharset 0x29 0x42 ++
+        [0x0F] ++
+        csiNum2 999 1 0x48 ++
+        csiNum 0 0x6D ++
+        defaultTitleAnsi := by
+  simp only [leaveAnsi, handback, Write.bytes, List.flatMap_cons, List.flatMap_nil, Ref.params,
+    escSeq, modeSet, csiPriv, csiNum, csiPlain, csiB, escB, shapeAnsi, escCharset, csiNum2,
+    defaultTitleAnsi]
+  decide +kernel
+
 /-- **Hand-back establishes a parser boundary and an empty title for every
 receiver.** Pending OSC, DCS, CSI, escapes, UTF-8 and alternate-screen state are
 all admitted, with no restriction on the old title. -/
 theorem leave_boundary_title (w : Vt) :
     (w.feed leaveAnsi).pstate = .ground ∧
       (w.feed leaveAnsi).u8need = 0 ∧ (w.feed leaveAnsi).title = "" := by
-  simp only [leaveAnsi, feed_append]
-  rw [defaultTitleAnsi_feed
-      (ends_csiNum 0 0x6D (by decide) (by decide) _
-        (ends_csiNum2 999 1 0x48 (by decide) (by decide) _
-          (Ends.text (bs := [0x0F]) (by decide) _
-            (ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide) _
-              (ends_escCharset 0x28 0x42 (by decide) (by decide) (by decide) _
-                (ends_csiPlain 0x72 (by decide) (by decide) _
-                  (ends_modeSet 7 true _
-                    (ends_modeSet 6 false _
-                      (ends_escSeq 0x3E (by decide) _
-                        (ends_modeSet 1 false _
-                          (ends_modeSet 1004 false _
-                            (ends_modeSet 1006 false _
-                              (ends_modeSet 1003 false _
-                                (ends_modeSet 1002 false _
-                                  (ends_modeSet 1000 false _
-                                    (ends_modeSet 2004 false _
-                                      (ends_shapeAnsi 0 _
-                                        (ends_modeSet 25 true _
-                                          (ends_csiNum 4 0x6C (by decide) (by decide) _
-                                            (ends_modeSet 1049 false _
-                                              (st_grounds w).1))))))))))))))))))))]
+  rw [leave_chunks]
+  simp only [feed_append]
+  have e1 := ends_modeSet 1049 false _ (unlink_grounds (w.feed (escSeq 0x5C))).1
+  have e2 := ends_csiNum 4 0x6C (by decide) (by decide) _ e1
+  have e3 := ends_shapeAnsi 0 _ e2
+  have e4 := ends_modeSet 12 false _ e3
+  have e5 := ends_modeSet 25 true _ e4
+  have e6 := ends_modeSet 2004 false _ e5
+  have e7 := ends_modeSet 9 false _ e6
+  have e8 := ends_modeSet 1000 false _ e7
+  have e9 := ends_modeSet 1001 false _ e8
+  have e10 := ends_modeSet 1002 false _ e9
+  have e11 := ends_modeSet 1003 false _ e10
+  have e12 := ends_modeSet 1005 false _ e11
+  have e13 := ends_modeSet 1006 false _ e12
+  have e14 := ends_modeSet 1015 false _ e13
+  have e15 := ends_modeSet 1016 false _ e14
+  have e16 := ends_modeSet 1004 false _ e15
+  have e17 := ends_modeSet 1034 false _ e16
+  have e18 := ends_modeSet 1 false _ e17
+  have e19 := ends_escSeq 0x3E (by decide) _ e18
+  have e20 := ends_modeSet 5 false _ e19
+  have e21 := ends_modeSet 6 false _ e20
+  have e22 := ends_modeSet 7 true _ e21
+  have e23 := ends_modeSet 2026 false _ e22
+  have e24 := ends_csiPlain 0x72 (by decide) (by decide) _ e23
+  have e25 := ends_escCharset 0x28 0x42 (by decide) (by decide) (by decide) _ e24
+  have e26 := ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide) _ e25
+  have e27 := Ends.text (bs := [0x0F]) (by decide) _ e26
+  have e28 := ends_csiNum2 999 1 0x48 (by decide) (by decide) _ e27
+  have e29 := ends_csiNum 0 0x6D (by decide) (by decide) _ e28
+  rw [defaultTitleAnsi_feed e29]
   exact ⟨rfl, un_abortUtf8_esc _, rfl⟩
 
 /-- **The hand-back grounds any receiver.** No hypothesis on its parser,
@@ -521,8 +581,8 @@ theorem mmap_id_csi_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params
 
 /-! ### per-final dispatch-modes facts for the preservers -/
 
-theorem modes_csiDispatch_stbm (v : Vt) (s : CsiState) :
-    (v.csiDispatch s 0x72).modes = v.modes := by rw [frame_csiDispatch_stbm]
+theorem modes_csiDispatch_stbm (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = false) :
+    (v.csiDispatch s 0x72).modes = v.modes := by rw [frame_csiDispatch_stbm v s hp]
 
 theorem modes_csiDispatch_cup (v : Vt) (s : CsiState) : (v.csiDispatch s 0x48).modes = v.modes := by
   rw [frame_csiDispatch_cup]
@@ -600,8 +660,8 @@ theorem mmap_id_si : MMap id [0x0F] := fun v hg hu => by
 theorem mmap_id_stbm : MMap id (csiPlain 0x72) := by
   rw [show csiPlain 0x72 = csiB ++ [] ++ [0x72] from by simp [csiPlain]]
   exact
-    mmap_id_csi_seq [] 0x72 ParamBytes.nil (by decide) (by decide)
-      (fun w t => modes_csiDispatch_stbm w t)
+    fixes_csi_seq_plain psBlind_modes [] 0x72 ParamBytes.nil (by decide) (by decide)
+      (fun w t hp => modes_csiDispatch_stbm w t hp)
 
 theorem mmap_id_cup (a b : Nat) : MMap id (csiNum2 a b 0x48) :=
   fixes_csiNum2 psBlind_modes a b 0x48 (by decide) (by decide) modes_csiDispatch_cup
@@ -617,48 +677,72 @@ theorem mmap_id_defaultTitleAnsi : MMap id defaultTitleAnsi := by
   exact ⟨rfl, hu, rfl⟩
 
 /-- DECSCUSR sets the cursor's shape, from ground with nothing half-decoded. -/
-theorem mmap_shape (k : Fin 7) : MMap (fun m => { m with cursorShape := k }) (shapeAnsi k.val) := by
+theorem mmap_shape (k : Fin 7) :
+    MMap
+      (fun m =>
+        { m with
+          cursorShape := k, cursorBlink := k.val == 0 || k.val % 2 == 1 })
+      (shapeAnsi k.val) := by
   intro v hg hu
   rw [shape_feed_eq k hg hu]
   exact ⟨hg, hu, rfl⟩
 
 /-- …and `CSI 0 SP q`, the hand-back's, the terminal's own shape. -/
-theorem mmap_shape_zero : MMap (fun m => { m with cursorShape := 0 }) (shapeAnsi 0) := mmap_shape 0
+theorem mmap_shape_zero :
+    MMap
+      (fun m =>
+        { m with
+          cursorShape := 0, cursorBlink := true })
+      (shapeAnsi 0) := mmap_shape 0
 
 /-- **The hand-back leaves the modes canonical, for any receiver.** `leaveAnsi`'s
 lead-in grounds `w`, then each mode chunk sets its field absolutely and the non-mode
 chunks leave modes alone, so the composite is the default record regardless of what
 the session left behind. -/
 theorem leave_modes (w : Vt) : (w.feed leaveAnsi).modes = ({} : Modes) := by
-  -- after the `ESC \` lead-in and `?1049l` each mode chunk sets its field absolutely and every
-  -- other chunk leaves the modes alone, so the composite transform is constant, whatever origin
-  -- mode leaving the alternate screen restored
-  simp only [leaveAnsi, List.append_assoc]
-  rw [feed_append, feed_append]
-  obtain ⟨hlg, hlu, -⟩ := leave1049_modes (st_grounds w).1 (st_grounds w).2
+  -- after the `ESC \` lead-in, the end of a hyperlink and `?1049l` each mode chunk sets its field
+  -- absolutely and every other chunk leaves the modes alone, so the composite transform is
+  -- constant, whatever origin mode leaving the alternate screen restored and whatever encoding the
+  -- four encoding resets met
+  rw [leave_chunks]
+  simp only [List.append_assoc]
+  rw [feed_append, feed_append, feed_append, unlink_feed_eq (st_grounds w).1 (st_grounds w).2]
+  obtain ⟨hlg, hlu, -⟩ :=
+    leave1049_modes (v := { w.feed (escSeq 0x5C) with last := none }) (st_grounds w).1
+      (st_grounds w).2
+  have c29 := mmap_id_defaultTitleAnsi
+  have c28 := mmap_id_sgr.comp c29
+  have c27 := (mmap_id_cup 999 1).comp c28
+  have c26 := mmap_id_si.comp c27
+  have c25 := (mmap_id_charset 0x29 0x42 (Or.inr rfl) (by decide) (by decide)).comp c26
+  have c24 := (mmap_id_charset 0x28 0x42 (Or.inl rfl) (by decide) (by decide)).comp c25
+  have c23 := mmap_id_stbm.comp c24
+  have c22 := (mmap_modeSet 2026 false (by decide) (by decide) (by simp)).comp c23
+  have c21 := (mmap_modeSet 7 true (by decide) (by decide) (by simp)).comp c22
+  have c20 := (mmap_modeSet 6 false (by decide) (by decide) (by simp)).comp c21
+  have c19 := (mmap_modeSet 5 false (by decide) (by decide) (by simp)).comp c20
+  have c18 := (mmap_keypad false).comp c19
+  have c17 := (mmap_modeSet 1 false (by decide) (by decide) (by simp)).comp c18
+  have c16 := (mmap_modeSet 1034 false (by decide) (by decide) (by simp)).comp c17
+  have c15 := (mmap_modeSet 1004 false (by decide) (by decide) (by simp)).comp c16
+  have c14 := (mmap_modeSet 1016 false (by decide) (by decide) (by simp)).comp c15
+  have c13 := (mmap_modeSet 1015 false (by decide) (by decide) (by simp)).comp c14
+  have c12 := (mmap_modeSet 1006 false (by decide) (by decide) (by simp)).comp c13
+  have c11 := (mmap_modeSet 1005 false (by decide) (by decide) (by simp)).comp c12
+  have c10 := (mmap_modeSet 1003 false (by decide) (by decide) (by simp)).comp c11
+  have c9 := (mmap_modeSet 1002 false (by decide) (by decide) (by simp)).comp c10
+  have c8 := (mmap_modeSet 1001 false (by decide) (by decide) (by simp)).comp c9
+  have c7 := (mmap_modeSet 1000 false (by decide) (by decide) (by simp)).comp c8
+  have c6 := (mmap_modeSet 9 false (by decide) (by decide) (by simp)).comp c7
+  have c5 := (mmap_modeSet 2004 false (by decide) (by decide) (by simp)).comp c6
+  have c4 := (mmap_modeSet 25 true (by decide) (by decide) (by simp)).comp c5
+  have c3 := (mmap_modeSet 12 false (by decide) (by decide) (by simp)).comp c4
+  have c2 := mmap_shape_zero.comp c3
+  have c1 := (mmap_irm false).comp c2
   exact
-    (((mmap_irm false).comp
-          ((mmap_modeSet 25 true (by decide) (by decide) (by simp)).comp
-            (mmap_shape_zero.comp
-              ((mmap_modeSet 2004 false (by decide) (by decide) (by simp)).comp
-                ((mmap_modeSet 1000 false (by decide) (by decide) (by simp)).comp
-                  ((mmap_modeSet 1002 false (by decide) (by decide) (by simp)).comp
-                    ((mmap_modeSet 1003 false (by decide) (by decide) (by simp)).comp
-                      ((mmap_modeSet 1006 false (by decide) (by decide) (by simp)).comp
-                        ((mmap_modeSet 1004 false (by decide) (by decide) (by simp)).comp
-                          ((mmap_modeSet 1 false (by decide) (by decide) (by simp)).comp
-                            ((mmap_keypad false).comp
-                              ((mmap_modeSet 6 false (by decide) (by decide) (by simp)).comp
-                                ((mmap_modeSet 7 true (by decide) (by decide) (by simp)).comp
-                                  (mmap_id_stbm.comp
-                                    ((mmap_id_charset 0x28 0x42 (Or.inl rfl) (by decide)
-                                          (by decide)).comp
-                                      ((mmap_id_charset 0x29 0x42 (Or.inr rfl) (by decide)
-                                            (by decide)).comp
-                                        (mmap_id_si.comp
-                                          ((mmap_id_cup 999 1).comp
-                                            (mmap_id_sgr.comp
-                                              mmap_id_defaultTitleAnsi)))))))))))))))))))
+    ((c1.congr (g := fun _ => ({} : Modes)) fun m => by
+          obtain ⟨_, _, _, _, _, _, _, _, e, _, _, _, _, _, _⟩ := m
+          cases e <;> rfl)
         _ hlg hlu).2.2
 
 /-- **The hand-back, parser and modes.** The hand-back returns the parser to ground
@@ -669,11 +753,7 @@ theorem leave_canonical (w : Vt) :
   ⟨leave_grounds w, leave_modes w⟩
 
 /-- **The hand-back writes the sequences the specification states, and no others.** -/
-theorem leave_stated : leaveAnsi = handback.flatMap Write.bytes := by
-  simp only [leaveAnsi, handback, Write.bytes, List.flatMap_cons, List.flatMap_nil, Ref.params,
-    escSeq, modeSet, csiPriv, csiNum, csiPlain, csiB, escB, shapeAnsi, escCharset, csiNum2,
-    defaultTitleAnsi]
-  decide +kernel
+theorem leave_stated : leaveAnsi = handback.flatMap Write.bytes := rfl
 
 /-! ## Restore installs the session's modes
 
@@ -875,20 +955,92 @@ theorem mmap_bracketed (b : Bool) :
     MMap (fun m => { m with bracketedPaste := b }) (modeSet 2004 b) :=
   (mmap_modeSet 2004 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
 
-theorem mmap_mouse0 (n : Nat) (hn : n = 1000 ∨ n = 1002 ∨ n = 1003) :
+theorem mmap_mouse0 (n : Nat) (hn : n = 9 ∨ n = 1000 ∨ n = 1001 ∨ n = 1002 ∨ n = 1003) :
     MMap (fun m => { m with mouse := 0 }) (modeSet n false) :=
   (mmap_modeSet n false (by omega) (by omega) (fun h => by rcases h.2 with h' | h' <;> omega)).congr
-    (fun m => by rcases hn with h | h | h <;> subst h <;> rfl)
+    (fun m => by rcases hn with h | h | h | h | h <;> subst h <;> rfl)
 
-theorem mmap_mouseSet (n : Nat) (hn : (n == 1000 || n == 1002 || n == 1003) = true) :
+theorem mmap_mouseSet (n : Nat) (hn : (n == 9 || n == 1000 || n == 1002 || n == 1003) = true) :
     MMap (fun m => { m with mouse := n }) (modeSet n true) := by
-  have hn' : n = 1000 ∨ n = 1002 ∨ n = 1003 := by simpa [or_assoc] using hn
+  have hn' : n = 9 ∨ n = 1000 ∨ n = 1002 ∨ n = 1003 := by simpa [or_assoc] using hn
   exact
     (mmap_modeSet n true (by omega) (by omega) (by simp)).congr
-      (fun m => by rcases hn' with h | h | h <;> subst h <;> rfl)
+      (fun m => by rcases hn' with h | h | h | h <;> subst h <;> rfl)
 
-theorem mmap_mouseSgr (b : Bool) : MMap (fun m => { m with mouseSgr := b }) (modeSet 1006 b) :=
-  (mmap_modeSet 1006 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
+/-- The mouse's resets, every protocol's, then the protocol set when a program sets it: the
+mouse tracks `p` after, when a program sets `p`, and nothing otherwise. -/
+theorem mmap_mouseAnsi (p : Nat) :
+    MMap
+      (fun m =>
+        { m with mouse := if (p == 9 || p == 1000 || p == 1002 || p == 1003) = true then p else 0 })
+      (mouseAnsi p) := by
+  unfold mouseAnsi
+  have hset :
+    MMap
+      (if (p == 9 || p == 1000 || p == 1002 || p == 1003) = true then fun m => { m with mouse := p }
+      else id)
+      (if p == 9 || p == 1000 || p == 1002 || p == 1003 then modeSet p true else []) :=
+    MMap.ite (c := (p == 9 || p == 1000 || p == 1002 || p == 1003) = true)
+      (fun hc => mmap_mouseSet p hc) (fun _ => MMap.nil)
+  refine
+    (((((((mmap_mouse0 9 (Or.inl rfl)).comp (mmap_mouse0 1000 (by omega))).comp
+                      (mmap_mouse0 1001 (by omega))).comp
+                  (mmap_mouse0 1002 (by omega))).comp
+              (mmap_mouse0 1003 (by omega))).comp
+          hset).congr
+      ?_)
+  intro m
+  by_cases hc : (p == 9 || p == 1000 || p == 1002 || p == 1003) = true
+  · simp only [hc, ↓reduceIte]
+  · simp only [hc, ↓reduceIte, Bool.false_eq_true]
+    rfl
+
+/-- A reset of the mode of encoding `e`: the encoding is none after when it was `e`, and stays
+otherwise. -/
+theorem mmap_encodingOff (e : Encoding) (he : e ≠ .none) :
+    MMap
+      (fun m => { m with mouseEncoding := if m.mouseEncoding = e then .none else m.mouseEncoding })
+      (modeSet e.mode false) := by
+  cases e
+  · exact absurd rfl he
+  all_goals
+    exact
+      (mmap_modeSet _ false (by decide) (by decide) (by simp [Encoding.mode])).congr (fun m => rfl)
+
+/-- A set of the mode of encoding `e` selects it. -/
+theorem mmap_encodingSet (e : Encoding) (he : e ≠ .none) :
+    MMap (fun m => { m with mouseEncoding := e }) (modeSet e.mode true) := by
+  cases e
+  · exact absurd rfl he
+  all_goals exact (mmap_modeSet _ true (by decide) (by decide) (by simp)).congr (fun m => rfl)
+
+/-- The encodings' resets, then the encoding set when there is one: the reports are in `e`
+after, whichever encoding they were in. -/
+theorem mmap_encodingAnsi (e : Encoding) :
+    MMap (fun m => { m with mouseEncoding := e }) (encodingAnsi e) := by
+  unfold encodingAnsi
+  have hset :
+    MMap (if e = .none then id else fun m => { m with mouseEncoding := e })
+      (if e = .none then [] else modeSet e.mode true) :=
+    MMap.ite (fun _ => MMap.nil) (fun hne => mmap_encodingSet e hne)
+  refine
+    (((((mmap_encodingOff .utf8 (by decide)).comp (mmap_encodingOff .sgr (by decide))).comp
+                  (mmap_encodingOff .urxvt (by decide))).comp
+              (mmap_encodingOff .pixels (by decide))).comp
+          hset).congr
+      ?_
+  intro m
+  obtain ⟨_, _, _, _, _, _, _, _, old, _, _, _, _, _, _⟩ := m
+  cases e <;> cases old <;> rfl
+
+theorem mmap_blink (b : Bool) : MMap (fun m => { m with cursorBlink := b }) (modeSet 12 b) :=
+  (mmap_modeSet 12 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
+
+theorem mmap_reverse (b : Bool) : MMap (fun m => { m with reverseVideo := b }) (modeSet 5 b) :=
+  (mmap_modeSet 5 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
+
+theorem mmap_meta (b : Bool) : MMap (fun m => { m with metaBit := b }) (modeSet 1034 b) :=
+  (mmap_modeSet 1034 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
 
 theorem mmap_focus (b : Bool) : MMap (fun m => { m with focusEvents := b }) (modeSet 1004 b) :=
   (mmap_modeSet 1004 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
@@ -896,8 +1048,11 @@ theorem mmap_focus (b : Bool) : MMap (fun m => { m with focusEvents := b }) (mod
 theorem mmap_origin (b : Bool) : MMap (fun m => { m with origin := b }) (modeSet 6 b) :=
   (mmap_modeSet 6 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
 
-theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0)
-    (hm : w.modes = v.modes) : (w.feed (cursorPendingAnsi v)).modes = v.modes := by
+/-- The pending-wrap fix-up leaves modes `M` as they were, when autowrap and insert mode are the
+session's there: it writes those two and restores them. -/
+theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) {M : Modes}
+    (hm : w.modes = M) (hw : M.wrap = v.modes.wrap) (hi : M.insert = v.modes.insert) :
+    (w.feed (cursorPendingAnsi v)).modes = M := by
   unfold cursorPendingAnsi
   split
   · have hstart :=
@@ -913,8 +1068,12 @@ theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8n
       (((hpaint.comp (mmap_wrap v.modes.wrap)).comp (mmap_irm v.modes.insert)).comp
             (mmap_id_charsetAnsi v)).comp
         (mmap_id_penSgr v.pen)
-    have h := (htail w hg hu).2.2
-    simpa [hm] using h
+    refine (htail w hg hu).2.2.trans ?_
+    rw [hm]
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := M
+    simp only at hw hi
+    subst hw hi
+    rfl
   · exact hm
 
 /-- **The scrollback stage's mode tail, from a receiver whose decoder may be
@@ -957,45 +1116,44 @@ theorem sbTail_modes {y : Vt} (hg : y.pstate = .ground) :
 
 attribute [ext] Modes
 
-theorem mmap_modesAnsi (v : Vt)
-    (hmouse :
-      v.modes.mouse = 0 ∨ v.modes.mouse = 1000 ∨ v.modes.mouse = 1002 ∨ v.modes.mouse = 1003) :
-    MMap (fun _ => v.modes) (modesAnsi v) := by
-  unfold modesAnsi
-  have hmite :
+/-- The mouse protocol `modesAnsi` leaves a receiver tracking: the session's when a program sets
+it, and none for any other number a loaded checkpoint holds. -/
+def keptMouse (p : Nat) : Nat :=
+  if (p == 9 || p == 1000 || p == 1002 || p == 1003) = true then p else 0
+
+/-- **`modesAnsi` sets every mode to the session's**, the mouse to the protocol it keeps
+(`keptMouse`), and leaves the receiver's synchronized update alone, which it does not write. -/
+theorem mmap_modesAnsi (v : Vt) :
     MMap
-      (if (v.modes.mouse == 1000 || v.modes.mouse == 1002 || v.modes.mouse == 1003) = true then
-        (fun m => { m with mouse := v.modes.mouse })
-      else id)
-      (if v.modes.mouse == 1000 || v.modes.mouse == 1002 || v.modes.mouse == 1003 then
-        modeSet v.modes.mouse true
-      else []) :=
-    MMap.ite (c := (v.modes.mouse == 1000 || v.modes.mouse == 1002 || v.modes.mouse == 1003) = true)
-      (fun hc => mmap_mouseSet v.modes.mouse hc) (fun _ => MMap.nil)
+      (fun m =>
+        { v.modes with
+          mouse := keptMouse v.modes.mouse, synchronized := m.synchronized })
+      (modesAnsi v) := by
+  unfold modesAnsi
   have h1 := (mmap_wrap v.modes.wrap).comp (mmap_appCursor v.modes.appCursor)
   have h2 := h1.comp (mmap_keypad v.modes.appKeypad)
-  have h3 := h2.comp (mmap_cursorVis v.modes.cursorVisible)
-  have h3' := h3.comp (mmap_shape v.modes.cursorShape)
-  have h4 := h3'.comp (mmap_bracketed v.modes.bracketedPaste)
-  have h5 := h4.comp (mmap_mouse0 1000 (Or.inl rfl))
-  have h6 := h5.comp (mmap_mouse0 1002 (Or.inr (Or.inl rfl)))
-  have h7 := h6.comp (mmap_mouse0 1003 (Or.inr (Or.inr rfl)))
-  have h8 := h7.comp hmite
-  have h9 := h8.comp (mmap_mouseSgr v.modes.mouseSgr)
+  have h3 := h2.comp (mmap_reverse v.modes.reverseVideo)
+  have h4 := h3.comp (mmap_cursorVis v.modes.cursorVisible)
+  have h5 := h4.comp (mmap_shape v.modes.cursorShape)
+  have h6 := h5.comp (mmap_blink v.modes.cursorBlink)
+  have h7 := h6.comp (mmap_bracketed v.modes.bracketedPaste)
+  have h8 := h7.comp (mmap_mouseAnsi v.modes.mouse)
+  have h9 := h8.comp (mmap_encodingAnsi v.modes.mouseEncoding)
   have h10 := h9.comp (mmap_focus v.modes.focusEvents)
-  have h11 := h10.comp (mmap_origin v.modes.origin)
-  have h12 := h11.comp (mmap_irm v.modes.insert)
-  refine h12.congr ?_
-  intro m
-  refine Modes.ext ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
-    (rcases hmouse with h | h | h | h <;> simp [h])
+  have h11 := h10.comp (mmap_meta v.modes.metaBit)
+  have h12 := h11.comp (mmap_origin v.modes.origin)
+  have h13 := h12.comp (mmap_irm v.modes.insert)
+  exact h13.congr (fun m => rfl)
 
 /-! ### The value claim for the modes -/
 
-theorem restore_modes_placed (v w : Vt)
-    (hmouse :
-      v.modes.mouse = 0 ∨ v.modes.mouse = 1000 ∨ v.modes.mouse = 1002 ∨ v.modes.mouse = 1003) :
-    (w.feed (restoreBody v ++ cursorAnsi v)).modes = v.modes := by
+/-- Through the final `CUP`, the restore leaves the session's modes, but the mouse at the protocol
+`modesAnsi` keeps and the synchronized update the receiver had. -/
+theorem restore_modes_placed (v w : Vt) :
+    (w.feed (restoreBody v ++ cursorAnsi v)).modes =
+      { v.modes with
+        mouse := keptMouse v.modes.mouse,
+        synchronized := (w.feed (restoreBody v ++ cursorAnsi v)).modes.synchronized } := by
   simp only [restoreBody, feed_append]
   -- through the DECSC slot the parser is ground; the title's leading `ESC` clears `u8need`
   have hg :=
@@ -1005,10 +1163,10 @@ theorem restore_modes_placed (v w : Vt)
           (ends_screensAnsi v _
             (ends_csiNum 2 0x4A (by decide) (by decide) _
               (ends_csiNum 0 0x6D (by decide) (by decide) _ (prologue_grounds v w))))))
-  obtain ⟨g1, u1, m1⟩ := mmap_modesAnsi v hmouse _ (ends_titleAnsi v _ hg) (uz_titleAnsi v hg)
+  obtain ⟨g1, u1, m1⟩ := mmap_modesAnsi v _ (ends_titleAnsi v _ hg) (uz_titleAnsi v hg)
   obtain ⟨g2, u2, m2⟩ := mmap_id_charsetAnsi v _ g1 u1
   obtain ⟨g3, u3, m3⟩ := mmap_id_penSgr v.pen _ g2 u2
-  exact ((mmap_id_cursorAnsi v _ g3 u3).2.2.trans m3).trans (m2.trans m1)
+  rw [((mmap_id_cursorAnsi v _ g3 u3).2.2.trans m3).trans (m2.trans m1)]
 
 /-- `cursorAnsi` is one `CUP`, and a CSI final leaves nothing half-decoded from any state. -/
 theorem u8_zero_after_cursorAnsi (v w : Vt) : (w.feed (cursorAnsi v)).u8need = 0 := by
@@ -1021,16 +1179,21 @@ theorem u8_zero_after_cursorAnsi (v w : Vt) : (w.feed (cursorAnsi v)).u8need = 0
           (paramBytes_digits _))
         (by decide) _
 
-theorem restore_modes_any (v w : Vt)
-    (hmouse :
-      v.modes.mouse = 0 ∨ v.modes.mouse = 1000 ∨ v.modes.mouse = 1002 ∨ v.modes.mouse = 1003) :
-    (w.feed (restore v)).modes = v.modes := by
+/-- **The modes, restored.** For any receiver, `restore` leaves the session's modes, but the mouse
+at the protocol `modesAnsi` keeps (`keptMouse`) and the synchronized update the receiver had
+through the final `CUP`. -/
+theorem restore_modes_any (v w : Vt) :
+    (w.feed (restore v)).modes =
+      { v.modes with
+        mouse := keptMouse v.modes.mouse,
+        synchronized := (w.feed (restoreBody v ++ cursorAnsi v)).modes.synchronized } := by
   unfold restore
-  rw [feed_append]
-  apply modes_cursorPendingAnsi
-  · exact restore_placed_grounds v w
-  · rw [feed_append]; exact u8_zero_after_cursorAnsi v _
-  · exact restore_modes_placed v w hmouse
+  rw [feed_append w (restoreBody v ++ cursorAnsi v) (cursorPendingAnsi v)]
+  exact
+    modes_cursorPendingAnsi v _ (restore_placed_grounds v w)
+      (by
+        rw [feed_append]; exact u8_zero_after_cursorAnsi v _)
+      (restore_modes_placed v w) rfl rfl
 
 /-! ### Restore installs the pen too (a restored field outside the modes)
 

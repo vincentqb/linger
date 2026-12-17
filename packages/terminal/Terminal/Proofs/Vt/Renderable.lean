@@ -866,6 +866,74 @@ theorem getCell_mark_off (u : Vt) (x y : Nat) (c : Cell) (x' y' : Nat) (hne : y'
     (((u.putCell x y c).mendRow x y).getCell x' y') = u.getCell x' y' :=
   getCell_write_mendRow_other u x y c x' y' hne
 
+/-- **Line drawing is geometry-neutral.** Every source is a one-column ASCII glyph and so
+is every box character it maps to, so a charset designation cannot change a row's column
+accounting — the thing `CellOk.width` ties stored cells to. A mapping added into the wide
+or zero-width tables falsifies this. -/
+theorem charWidth_decGraphic (c : Char) : charWidth (Ref.decGraphic c) = charWidth c := by
+  unfold Ref.decGraphic
+  repeat' split
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | (subst_vars; decide +kernel)
+
+/-- DEC Special Graphics draws a printable character as a printable one, -/
+theorem decGraphic_ok (c : Char) (h : Render.Printable c) :
+    Render.Printable (Ref.decGraphic c) := by
+  unfold Ref.decGraphic
+  repeat' split
+  all_goals
+    first
+    | decide
+    | (subst_vars; decide)
+    | exact h
+
+/-- …and only ASCII anew. -/
+theorem decGraphic_high (c : Char) (h : 0x7F ≤ c.toNat) : Ref.decGraphic c = c := by
+  unfold Ref.decGraphic
+  repeat' split
+  all_goals
+    first
+    | rfl
+    | (subst_vars; revert h; decide)
+
+/-- A character REP may repeat is a printable one of a cell: DEC Special Graphics draws it in as
+many columns (`charWidth_decGraphic`). -/
+theorem repeatable_iff (c : Char) :
+    Vt.repeatable c = true ↔ Render.Printable c ∧ charWidth c ≠ 0 := by
+  unfold Vt.repeatable
+  rw [charWidth_decGraphic]
+  simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq]
+  exact ⟨fun h => ⟨h.1.1, h.2⟩, fun h => ⟨⟨h.1, h.2⟩, h.2⟩⟩
+
+/-- **A character that takes a cell is one REP may repeat**, as `print` keeps it: as it came,
+made printable, whichever character set draws it. -/
+theorem repeatable_print (v : Vt) (ch : Char) (hw : charWidth (v.printChar ch) ≠ 0) :
+    Vt.repeatable (printableChar ch) = true := by
+  rw [repeatable_iff]
+  unfold Vt.printChar at hw
+  by_cases hp : Render.Printable ch
+  · have e : printableChar ch = ch := by
+      unfold printableChar Render.scrub
+      rw [ite_eq_left hp]
+    rw [e]
+    refine ⟨hp, ?_⟩
+    split at hw
+    · have e' : printableChar (Ref.decGraphic ch) = Ref.decGraphic ch := by
+        unfold printableChar Render.scrub
+        rw [ite_eq_left (decGraphic_ok ch hp)]
+      rwa [e', charWidth_decGraphic] at hw
+    · rwa [e] at hw
+  · have e : printableChar ch = '\uFFFD' := by
+      unfold printableChar Render.scrub
+      rw [ite_eq_right hp]
+    rw [e]
+    refine ⟨by decide, ?_⟩
+    unfold charWidth
+    decide +kernel
+
 theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
     (hins : v.modes.insert = false) (hpend : v.cursor.pending = false) :
     v.print ch =
@@ -898,7 +966,11 @@ theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : c
     h3 _
       (by
         rw [frame_clearPending]; exact hins),
-    h4]
+    h4,
+    ite_eq_left
+      (repeatable_print v ch
+        (by
+          rw [hpc, hw]; decide))]
   rfl
 
 theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : charWidth ch = 2)
@@ -958,7 +1030,11 @@ theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : cha
         with_reducible
           first
           | (simp [hcp]; done)
-          | (simp [hcp]; omega))]
+          | (simp [hcp]; omega)),
+    ite_eq_left
+      (repeatable_print v ch
+        (by
+          rw [hpc, hw]; decide))]
   rfl
 
 theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWidth m = 0)
@@ -1344,10 +1420,10 @@ the real path, for *arbitrary bytes*. -/
 theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last =
+          shiftOut bell last slots =
         some v) :
     Renderable v := by
   unfold Vt.ofDecoded at h
@@ -1366,10 +1442,10 @@ because `TabsOk` is not one of `Renderable`'s clauses and the claims that consum
 theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last =
+          shiftOut bell last slots =
         some v) :
     TabsOk v := by
   unfold Vt.ofDecoded at h
@@ -1401,7 +1477,7 @@ is what "validate, not clamp" means, and establishing `Renderable` from a bad re
 would mean rebuilding the grid, which is `Vt.resize`, which the resume path refuses. -/
 theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last =
+        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots =
       some v.quiesce := by
   unfold Vt.ofDecoded
   dsimp only
@@ -1415,6 +1491,11 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
                 h.botLt, h.sbLe, h.originIn, h.pendX, h.savPendX, h.region, fun g s e =>
                 ⟨(h.altCur g s e).1, (h.altCur g s e).2, h.altPendX g s e⟩⟩,
             decodedRenderable_iff.mpr ⟨hren.main, htabs, hren.alt⟩⟩)]
+  have hl : v.last.filter Vt.repeatable = v.last := by
+    cases e : v.last with
+    | none => rfl
+    | some c => exact Option.filter_some_pos (h.lastOk c e)
+  rw [hl]
   cases v
   rfl
 
@@ -1428,9 +1509,10 @@ decoder to be handed the grid. `Linger/Session/Tests/Checkpoint.lean` pins the b
 theorem ofDecoded_none_of_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
     {pen : Pen} {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} (hne : grid.size ≠ rows) :
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots}
+    (hne : grid.size ≠ rows) :
     Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell last =
+        shiftOut bell last slots =
       none := by
   have hno :
     (Vt.decodedOk cols rows cursor modes.origin top bot sb
@@ -2049,12 +2131,25 @@ theorem renderable_setMode {v : Vt} (h : Renderable v) (priv : Bool) (n : Nat) (
         | exact renderable_leaveAlt h _
         | exact renderable_congr h rfl rfl rfl rfl)
 
+/-- XTRESTORE of one mode: a mode set, or the mouse's protocol or encoding put back. -/
+theorem renderable_restoreMode {v : Vt} (h : Renderable v) (n : Nat) :
+    Renderable (v.restoreMode n) := by
+  unfold Vt.restoreMode
+  split
+  all_goals with_reducible first
+    | exact renderable_setMode h _ _ _
+    | exact renderable_congr h rfl rfl rfl rfl
+
 theorem renderable_setModes {v : Vt} (h : Renderable v) (priv : Bool)
     (ps : List (Nat × Bool)) (on : Bool) : Renderable (v.setModes priv ps on) :=
   setModes_invariant Renderable priv on ps
     (fun _ p _ hh => renderable_setMode hh priv p.1 on) v h
 
 /-! #### Dispatch, and the parser -/
+
+theorem renderable_saveMode {v : Vt} (h : Renderable v) (n : Nat) :
+    Renderable (v.saveMode n) :=
+  renderable_congr h rfl rfl rfl rfl
 
 theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final : UInt8) :
     Renderable (v.csiDispatch s final) := by
@@ -2083,6 +2178,18 @@ theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final
           | exact renderable_congr h rfl rfl rfl rfl
           | exact h
           | exact renderable_foldl (fun u i hu => renderable_print hu _) _ _ h)
+      | (dsimp only
+         split
+         · exact renderable_foldl (fun u p hu => renderable_restoreMode hu p.1) _ _ h
+         · split
+           · exact renderable_congr h rfl rfl rfl rfl
+           · exact h)
+      | (dsimp only
+         split
+         · exact renderable_foldl (fun u (p : Nat × Bool) hu => renderable_saveMode hu p.1) _ _ h
+         · split
+           · exact renderable_congr h rfl rfl rfl rfl
+           · exact h)
       | (dsimp only
          split <;> with_reducible first
           | exact renderable_congr h rfl rfl rfl rfl

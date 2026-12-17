@@ -21,6 +21,7 @@ import all Terminal.Proofs.Render.Grid
 import all Terminal.Proofs.Render.PendingWrap
 import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Shows
+import all Terminal.Proofs.Later
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Title
 import all Terminal.Proofs.Conform
@@ -50,8 +51,8 @@ theorem replay_restores (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt) :
       Replay.Emits Replay.next budget (Replay.start v) bytes ∧
         Vt.Restores (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
           Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-          Vt.Vt.getModes Vt.stick Vt.Vt.atBoundary v w (w.feed bytes) :=
-  Render.restores budget positive v w
+          Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+          (w.feed bytes) := Render.restores budget positive v w
 
 theorem replay_restores_rejects_resaved :
     ¬∀ (budget : Nat),
@@ -63,12 +64,13 @@ theorem replay_restores_rejects_resaved :
                 Vt.Restores
                   (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
                   Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.stick Vt.Vt.atBoundary v w (w.feed bytes) := by
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+                  (w.feed bytes) := by
   intro h
   -- DECSC at the start of a row, then `A`: a repaint that saves the cursor with DECSC itself, as
   -- the repaint of the terminal after another DECSC does, shows the same row and cursor, and DECRC
   -- then puts `B` over the `A` on the terminal but beside it on the receiver
-  obtain ⟨bytes, emits, -, -, -, -, -, live⟩ :=
+  obtain ⟨bytes, emits, -, -, -, -, -, -, -, live⟩ :=
     h 1 Nat.one_pos ((Vt.Vt.init 2 1).feed [0x1B, 0x37, 0x41]) (Vt.Vt.init 2 1)
   have streamed :
     Replay.Emits Replay.next 1
@@ -78,11 +80,223 @@ theorem replay_restores_rejects_resaved :
     exact Replay.emits_remaining 1 Nat.one_pos _
   have same := Replay.Emits.unique emits streamed
   subst same
+  have ok : ∀ t ∈ [Stream.Token.esc 0x38, .text 'B'], t.Ok := by
+    intro t ht; simp at ht; rcases ht with rfl | rfl <;> unfold Stream.Token.Ok <;> decide
   have row :=
     ((live (.feed (.init 2 1) _) (.init 2 1) (by decide +kernel) (by decide +kernel)).2
-          (by decide +kernel) [0x1B, 0x38, 0x42]).1.2.2.1
+          (by decide +kernel) [.esc 0x38, .text 'B'] ok).1.2.2.1
       0 (by decide +kernel)
   exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).base) row) (by decide +kernel)
+
+theorem replay_restores_rejects_unreversed :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            ∃ bytes,
+              Replay.Emits Replay.next budget
+                  ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x35, 0x6C])) v)
+                  bytes ∧
+                Vt.Restores
+                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+                  (w.feed bytes) := by
+  intro h
+  -- reverse video on: a repaint of the terminal with it reset leaves the receiver's off
+  obtain ⟨bytes, emits, -, modes, -⟩ :=
+    h 1 Nat.one_pos ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x35, 0x68]) (Vt.Vt.init 1 1)
+  have streamed :
+    Replay.Emits Replay.next 1
+      (Replay.start
+        (((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x35, 0x68]).feed
+          [0x1B, 0x5B, 0x3F, 0x35, 0x6C]))
+      (Render.synced
+        (((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x35, 0x68]).feed
+          [0x1B, 0x5B, 0x3F, 0x35, 0x6C])) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 1 Nat.one_pos _
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  exact absurd (congrArg Vt.Modes.reverseVideo modes) (by decide +kernel)
+
+theorem replay_restores_rejects_steady :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            ∃ bytes,
+              Replay.Emits Replay.next budget
+                  ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C]))
+                    v)
+                  bytes ∧
+                Vt.Restores
+                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+                  (w.feed bytes) := by
+  intro h
+  -- the cursor blinking: a repaint of the terminal with it steady leaves the receiver's steady
+  obtain ⟨bytes, emits, -, modes, -⟩ :=
+    h 1 Nat.one_pos ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x68]) (Vt.Vt.init 1 1)
+  have streamed :
+    Replay.Emits Replay.next 1
+      (Replay.start
+        (((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x68]).feed
+          [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C]))
+      (Render.synced
+        (((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x68]).feed
+          [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C])) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 1 Nat.one_pos _
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  exact absurd (congrArg Vt.Modes.cursorBlink modes) (by decide +kernel)
+
+theorem replay_restores_rejects_x10_dropped :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            ∃ bytes,
+              Replay.Emits Replay.next budget
+                  ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x39, 0x6C])) v)
+                  bytes ∧
+                Vt.Restores
+                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+                  (w.feed bytes) := by
+  intro h
+  -- X10's mouse reports on: a repaint of the terminal with them off leaves the receiver's off
+  obtain ⟨bytes, emits, -, -, mouse, -⟩ :=
+    h 1 Nat.one_pos ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x39, 0x68]) (Vt.Vt.init 1 1)
+  have streamed :
+    Replay.Emits Replay.next 1
+      (Replay.start
+        (((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x39, 0x68]).feed
+          [0x1B, 0x5B, 0x3F, 0x39, 0x6C]))
+      (Render.synced
+        (((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x39, 0x68]).feed
+          [0x1B, 0x5B, 0x3F, 0x39, 0x6C])) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 1 Nat.one_pos _
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  exact absurd (mouse (by decide +kernel)) (by decide +kernel)
+
+theorem replay_restores_rejects_saving :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            ∃ bytes,
+              Replay.Emits (Replay.trailed [0x1B, 0x5B, 0x3F, 0x37, 0x73] Replay.next) budget
+                  (Replay.start v) bytes ∧
+                Vt.Restores
+                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+                  (w.feed bytes) := by
+  intro h
+  -- autowrap on, as on a fresh screen, and saved off: a repaint that ends with XTSAVE of autowrap
+  -- saves it on in the receiver
+  have trailedOf :
+    ∀ {P : Type} {next : Nat → P → Option (Render.Bytes × P)} {B : Nat} {extra : Render.Bytes}
+      {p : P} {raw : Render.Bytes},
+      Replay.Emits next B p raw →
+        (next B p).isSome = true →
+        raw.length + extra.length ≤ B →
+        Replay.Emits (Replay.trailed extra next) B p (raw ++ extra) := by
+    intro P next B extra p raw he
+    induction he with
+    | done h =>
+      intro hs; rw [h] at hs; cases hs
+    | @step p q chunk rest h bounded more ih =>
+      intro _ hlen
+      have hlen' : chunk.length + extra.length ≤ B := by
+        simp only [List.length_append] at hlen; omega
+      cases hq : next B q
+      · have hr : rest = [] := by
+          cases more with
+          | done _ => rfl
+          | step h' _ _ =>
+            rw [h'] at hq; cases hq
+        subst hr
+        have ht : Replay.trailed extra next B p = some (chunk ++ extra, q) := by
+          simp [Replay.trailed, h, hq, hlen']
+        have hd : Replay.trailed extra next B q = none := by simp [Replay.trailed, hq]
+        have e := Replay.Emits.step ht (by simpa using hlen') (Replay.Emits.done hd)
+        simpa using e
+      · have going : (next B q).isSome = true := by
+          rw [hq]; rfl
+        have fits : rest.length + extra.length ≤ B := by
+          simp only [List.length_append] at hlen; omega
+        have ht : Replay.trailed extra next B p = some (chunk, q) := by simp [Replay.trailed, h, hq]
+        simpa [List.append_assoc] using Replay.Emits.step ht bounded (ih going fits)
+  obtain ⟨bytes, emits, -, -, -, -, slots, -⟩ :=
+    h 65536 (by decide) (Vt.Vt.init 1 1) (Vt.Vt.init 1 1)
+  have raw :
+    Replay.Emits Replay.next 65536 (Replay.start (Vt.Vt.init 1 1))
+      (Render.synced (Vt.Vt.init 1 1)) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 65536 (by decide) _
+  have streamed :=
+    trailedOf (extra := [0x1B, 0x5B, 0x3F, 0x37, 0x73]) raw (by decide +kernel) (by decide +kernel)
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  exact absurd slots (by decide +kernel)
+
+theorem replay_restores_rejects_any_repeat :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            ∃ bytes,
+              Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+                Vt.Restores
+                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+                    (fun (v : Vt.Vt) => Vt.Vt.Decodable (v.feed [0x7F])))
+                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+                  (w.feed bytes) := by
+  intro h
+  -- `a`, holding U+0301 for REP, which takes no column: a door that admits any character there
+  -- admits it, and REP twice marks `a` twice on the terminal but once on a client shown it
+  have relast :
+    ∀ (v : Vt.Vt) (l : Option Char),
+      v.pstate = Vt.PState.ground →
+        v.u8need = 0 → Vt.Vt.feed ({ v with last := l } : Vt.Vt) [0x7F] = v.feed [0x7F] := by
+    intro v l hg hu
+    cases v
+    dsimp only at hg hu
+    subst hg hu
+    rfl
+  have reached : Vt.LiveReachableVt (((Vt.Vt.init 3 1).feed [0x61]).feed [0x7F]) :=
+    .feed (.feed (.init 3 1) _) _
+  have decoded := Vt.quiesce_decodable reached
+  rw [Render.quiesce_of_atBoundary (Vt.u8Ok_of_liveReachable reached)
+      (by decide +kernel)] at decoded
+  have door :
+    Vt.Vt.Decodable
+      (Vt.Vt.feed ({ (Vt.Vt.init 3 1).feed [0x61] with last := some '\u0301' } : Vt.Vt)
+        [0x7F]) := by
+    rw [relast ((Vt.Vt.init 3 1).feed [0x61]) (some '\u0301') (by decide +kernel)
+        (by decide +kernel)]
+    exact decoded
+  obtain ⟨bytes, emits, -, -, -, -, -, -, -, live⟩ :=
+    h 1 Nat.one_pos ({ (Vt.Vt.init 3 1).feed [0x61] with last := some '\u0301' } : Vt.Vt)
+      (Vt.Vt.init 3 1)
+  have streamed :
+    Replay.Emits Replay.next 1
+      (Replay.start ({ (Vt.Vt.init 3 1).feed [0x61] with last := some '\u0301' } : Vt.Vt))
+      (Render.synced ({ (Vt.Vt.init 3 1).feed [0x61] with last := some '\u0301' } : Vt.Vt)) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 1 Nat.one_pos _
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  have row :=
+    ((live (.ofDecoded door) (.init 3 1) (by decide +kernel) (by decide +kernel)).2
+          (by decide +kernel) [.csi none [2] 0x62]
+          (by
+            intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1.2.2.1
+      0 (by decide +kernel)
+  exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).marks.length) row) (by decide +kernel)
 
 theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
@@ -96,10 +310,12 @@ theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
   refine ⟨Render.synced v, ?_, ?_⟩
   · rw [← Replay.start_faithful v]
     exact Replay.emits_remaining budget positive (Replay.start v)
-  · rw [Render.feed_synced]
-    exact
+  · have h :=
       Render.restore_sb_reachable v (w.feed Render.syncBegin) (hlive hw) hv (hc.trans hcols)
         (hr.trans hrows) retained
+    rw [Render.feed_synced]
+    generalize (w.feed Render.syncBegin).feed (Render.restore v) = U at h ⊢
+    exact h
 
 theorem replay_history_rejects_silence :
     ¬∀ (budget : Nat),

@@ -10,32 +10,47 @@ import all Terminal.Proofs.Vt.Unread
 
 A step of the emulator pushes rows onto the history and never reads it, so the rows it pushes
 depend only on what later output reads of the terminal (`readable`): fed to a terminal and to one
-`alike` it, which differs only in its history, title, bell and mouse mode, a step pushes the same
-rows onto both histories (`Pushes`). One byte pushes at most 4004, the most REP's screenful of
-prints may (`Pushes.rep`) after the U+FFFD that ends a character cut short, fewer than the ring
-holds, so a byte added rows to the history exactly when it pushed some, at the cap too. Each
-operation is shown to push its rows, bottom up from the record updates to `step`, as `Grows` is
-shown in `Terminal/Proofs/Vt/History.lean`; `Pushed` is opaque so that `split` takes both sides
-of one down the same branch.
+`alike` it, which differs only in its history, title, bell, mouse mode and saved mouse protocols, a
+step pushes the same rows onto both histories (`Pushes`). One byte pushes at most 4004, the most
+REP's screenful of prints may (`Pushes.rep`) after the U+FFFD that ends a character cut short,
+fewer than the ring holds, so a byte added rows to the history exactly when it pushed some, at the
+cap too. Each operation is shown to push its rows, bottom up from the record updates to `step`, as
+`Grows` is shown in `Terminal/Proofs/Vt/History.lean`; `Pushed` is opaque so that `split` takes
+both sides of one down the same branch.
 
 A terminal of one cell to which line feeds fill the history (`feed_lineFeeds_cell`) is the
 history at its cap the kill of `lines_pushed` that counts rows needs. -/
 
 namespace Terminal.Vt
 
-/-- `v` with another history, title, bell and mouse mode: a terminal later output reads the same
-of (`eq_alike`). -/
-abbrev alike (v : Vt) (r : Ring) (t : String) (bl : Bool) (m : Nat) : Vt :=
+/-- A terminal's mouse mode and the mouse protocols XTSAVE saved, which only each other read. -/
+abbrev mice (v : Vt) : Nat × Nat × Nat := (v.modes.mouse, v.slots.mouse, v.slots.x10)
+
+/-- What XTSAVE saved, `sl`, with the mouse protocols `a` and `b` saved for 1000 to 1003 and for
+X10's mode (9). It is not reducible, so that a goal over a terminal `alike` another stays small
+enough for `split`. -/
+def withMice (sl : Slots) (a b : Nat) :
+    Slots := { sl with
+    mouse := a, x10 := b }
+
+/-- `v` with another history, title, bell, mouse mode and saved mouse protocols: a terminal later
+output reads the same of (`eq_alike`). -/
+abbrev alike (v : Vt) (r : Ring) (t : String) (bl : Bool) (m : Nat × Nat × Nat) : Vt :=
   { v with
-    sb := r, title := t, bell := bl, modes := { v.modes with mouse := m } }
+    sb := r, title := t, bell := bl, modes := { v.modes with mouse := m.1 },
+    slots := withMice v.slots m.2.1 m.2.2 }
+
+/-- A terminal alike another reads as it does. -/
+theorem readable_alike (v : Vt) (r : Ring) (t : String) (bl : Bool) (m : Nat × Nat × Nat) :
+    readable (alike v r t bl m) = readable v := rfl
 
 /-- Two terminals later output reads the same of are alike. -/
 theorem eq_alike {x y : Vt} (h : readable x = readable y) :
-    x = alike y x.sb x.title x.bell x.modes.mouse :=
+    x = alike y x.sb x.title x.bell (mice x) :=
   calc
-    x = alike (readable x) x.sb x.title x.bell x.modes.mouse := rfl
-    _ = alike (readable y) x.sb x.title x.bell x.modes.mouse := by rw [h]
-    _ = alike y x.sb x.title x.bell x.modes.mouse := rfl
+    x = alike (readable x) x.sb x.title x.bell (mice x) := rfl
+    _ = alike (readable y) x.sb x.title x.bell (mice x) := by rw [h]
+    _ = alike y x.sb x.title x.bell (mice x) := rfl
 
 /-- `x` holds `v`'s history and `y` the history `r`, each with the same at most `n` rows pushed
 onto it. -/
@@ -71,11 +86,11 @@ theorem comp {f g : Vt → Vt} {m n : Nat} {v : Vt} (hf : Pushes f m v) (hr : Re
   have he :
     f (alike v r t bl k) =
       alike (f v) (f (alike v r t bl k)).sb (f (alike v r t bl k)).title (f (alike v r t bl k)).bell
-        (f (alike v r t bl k)).modes.mouse :=
-    eq_alike (by rw [hr (alike v r t bl k), ← hr v])
+        (mice (f (alike v r t bl k))) :=
+    eq_alike (by rw [hr (alike v r t bl k), readable_alike, ← hr v])
   obtain ⟨rg, lg, eg, ag⟩ :=
     hg (f (alike v r t bl k)).sb (f (alike v r t bl k)).title (f (alike v r t bl k)).bell
-      (f (alike v r t bl k)).modes.mouse
+      (mice (f (alike v r t bl k)))
   have hl : (rf ++ rg).length ≤ m + n := by
     rw [List.length_append]
     omega
@@ -139,6 +154,12 @@ theorem sb_setModes (w : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool)
   sb_foldl (f := fun w (p : Nat × Bool) => w.setMode priv p.1 on) (fun w _ => sb_setMode w _ _ _) ps
     w
 
+theorem sb_restoreMode (w : Vt) (n : Nat) : (w.restoreMode n).sb = w.sb := by
+  unfold Vt.restoreMode
+  split <;> rfl
+
+theorem sb_saveMode (w : Vt) (n : Nat) : (w.saveMode n).sb = w.sb := rfl
+
 theorem sb_repeatAtMost (w : Vt) (cap count : Nat) {f : Vt → Vt} (hf : ∀ x, (f x).sb = x.sb) :
     (w.repeatAtMost cap count f).sb = w.sb :=
   sb_foldl (f := fun x (_ : Nat) => f x) (fun x _ => hf x) _ w
@@ -172,8 +193,8 @@ theorem sb_resume (w : Vt) (b : UInt8) : (w.resume b).sb = w.sb := by
 theorem resume (v : Vt) (b : UInt8) : Pushes (·.resume b) 0 v := keep fun w => sb_resume w b
 
 /-- …and reads only the parser, the same of a terminal alike. -/
-theorem resume_alike (v : Vt) (b : UInt8) (r : Ring) (t : String) (bl : Bool) (m : Nat) :
-    (alike v r t bl m).resume b = alike (v.resume b) r t bl m := by
+theorem resume_alike (v : Vt) (b : UInt8) (r : Ring) (t : String) (bl : Bool)
+    (m : Nat × Nat × Nat) : (alike v r t bl m).resume b = alike (v.resume b) r t bl m := by
   unfold Vt.resume
   have hp : (alike v r t bl m).pstate = v.pstate := rfl
   rw [hp]
@@ -454,7 +475,7 @@ theorem print_eq {u : Vt} {ch c : Char} (hc : u.printChar ch = c) (hw : charWidt
         ((((u.printWrap).printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
               (charWidth c)).printAdvance
           (charWidth c) with
-        last := some (printableChar ch) } := by
+        last := if Vt.repeatable (printableChar ch) then some (printableChar ch) else none } := by
   unfold Vt.print
   rw [hc]
   dsimp only
@@ -616,6 +637,14 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
               exact
                 Pushed.none (sb_repeatAtMost _ _ _ sb_scrollDown)
                   (sb_repeatAtMost _ _ _ sb_scrollDown)
+            |
+              exact
+                Pushed.none (sb_foldl (fun w (p : Nat × Bool) => sb_restoreMode w p.1) _ _)
+                  (sb_foldl (fun w (p : Nat × Bool) => sb_restoreMode w p.1) _ _)
+            |
+              exact
+                Pushed.none (sb_foldl (fun w (p : Nat × Bool) => sb_saveMode w p.1) _ _)
+                  (sb_foldl (fun w (p : Nat × Bool) => sb_saveMode w p.1) _ _)
 
 /-- A final byte dispatches the first parameter its collector held. -/
 theorem csiFinish {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
@@ -735,19 +764,25 @@ theorem stepEscInter (v : Vt) (i b : UInt8) : Pushes (·.stepEscInter i b) 2 v :
 theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8)
     (hsafe : fold b = 0x4A → ¬Grows.Dangerous s) : Pushes (·.stepCsi s b) 4002 v := by
   intro r t bl m
+  -- the terminal alike stays a variable while `split` runs, which a goal of both terminals'
+  -- fields written out takes `simp` past its step limit
+  generalize hw : alike v r t bl m = w
   unfold Vt.stepCsi
   dsimp only
   generalize fold b = c at hsafe ⊢
   by_cases h1 : (c == 0x18 || c == 0x1A) = true
   · rw [ite_eq_left h1, ite_eq_left h1]
+    subst hw
     exact (cancel v c).mono (by omega) r t bl m
   rw [ite_eq_right h1, ite_eq_right h1]
   by_cases h2 : 0x80 ≤ c
   · rw [ite_eq_left h2, ite_eq_left h2]
+    subst hw
     exact Pushed.none rfl rfl
   rw [ite_eq_right h2, ite_eq_right h2]
   repeat' split
   all_goals
+    subst hw
     with_reducible
       first
       | exact Pushed.none rfl rfl

@@ -65,7 +65,7 @@ example :
 example :
     (let v := screen 10 6 "\x1b[2;5r\x1b[?7;25l\x1b[?9999;;1;7;25;1004;1006;2004;6h"
      v.modes.appCursor && v.modes.wrap && v.modes.cursorVisible &&
-       v.modes.focusEvents && v.modes.mouseSgr && v.modes.bracketedPaste &&
+       v.modes.focusEvents && v.modes.mouseEncoding == .sgr && v.modes.bracketedPaste &&
        v.modes.origin && v.cursor.y == 1) = true := by
   native_decide
 
@@ -544,6 +544,18 @@ example :
 /-- REP after a format character has nothing to repeat. -/
 example : (screen 10 2 "a\u200D\x1b[b").cursor.x = 1 := by native_decide
 
+/-- The door keeps REP's character only when REP may repeat it: a mark (U+0301) or a control
+(BEL), which only an older width table or a damaged record holds, loads as none, as a fresh
+terminal holds, and `a` loads kept. -/
+example :
+    (let v := (Vt.init 4 2).feed [0x61]
+     let door := fun (l : Option Char) =>
+       (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb
+           v.altGrid v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell l v.slots).map (·.last)
+     door (some '\u0301') == some none && door (some '\x07') == some none &&
+       door (some 'a') == some (some 'a')) = true := by
+  native_decide
+
 /-- UTF-8 split across feeds decodes identically (re-chunking invariance in action). -/
 example :
           (let bytes := "é".toUTF8.toList
@@ -747,7 +759,7 @@ example :
 /-- Bracketed paste + mouse modes recorded for restore. -/
 example : (let v := screen 10 2 "\x1b[?2004h\x1b[?1002h\x1b[?1006h"
            v.modes.bracketedPaste && v.modes.mouse == 1002
-             && v.modes.mouseSgr) = true := by native_decide
+             && v.modes.mouseEncoding == .sgr) = true := by native_decide
 
 /-- Bell is sticky until cleared (the runtime's activity signal). -/
 example :

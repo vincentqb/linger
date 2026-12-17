@@ -14,19 +14,18 @@ terminal answers it itself (`Token.owned`); it reaches clients as written when t
 it as the model of `Terminal.Vt.Ref` does (`Token.reads`), when it is ED 3, when no terminal draws
 anything for it, or when it departs from the model for a reason a constructor of `Departure`
 names; it is rewritten to what the terminal reads it as when a client would read the written
-bytes otherwise, or when the scanner holds too little of it to show it as written; and it is
-withheld when none of these holds. Bodies are exposed: each definition here is its own
-specification. -/
+bytes otherwise, or when the scanner holds too little of it to show it as written; it is restated
+as what the terminal reads it as from what it holds as the token comes when that depends on it
+(`Verdict.restates`): XTRESTORE, which restores what XTSAVE saved in the terminal, and a mouse
+encoding's reset; XTSAVE is withheld, read as the model reads it, so that a client keeps what it
+saved itself; and it is withheld when none of these holds. What a repaint leaves its receiver
+holding, and what the receiver then holds of what clients are shown, is `Terminal.Vt.Restores`.
+Bodies are exposed: each definition here is its own specification. -/
 
 namespace Terminal.Stream
 
 /-- Why a token the model does not state as a client reads it reaches clients as written. -/
 inductive Departure where
-  /-- A mode, a cursor style or a mode's report the model does not state: the cursor keys' and
-  the keypad's modes, reverse video, origin mode, the cursor's blinking and shape, mouse reports
-  and their encodings, focus reports, xterm's saved modes (XTSAVE, XTRESTORE) and a mode's report
-  (DECRQM). -/
-  | modes
   /-- The alternate screens, `?47`, `?1047` and `?1049`, which the model switches otherwise than
   xterm does. -/
   | screens
@@ -54,8 +53,6 @@ inductive Departure where
   | images
   /-- The printer, MC 0, 4 and 5, which xterm drives only when it has a printer command. -/
   | printer
-  /-- The eighth bit of a meta key, `?1034`, with which a client sends linger its input. -/
-  | metaBit
   /-- A reset of 132-column mode or smooth scrolling, `?3 l` and `?4 l`, which `xterm-256color`'s
   reset strings send: neither changes what a client draws unless it was set. -/
   | columns
@@ -64,6 +61,49 @@ inductive Departure where
   /-- The icon's name, OSC 1, which the terminal does not keep. -/
   | iconName
   deriving Repr, DecidableEq
+
+/-- The model's sequences that restore the DEC private mode `n` from what XTSAVE saved, `sl`, as
+XTRESTORE does in xterm: the mode's own slot set or reset, but the keypad's (66), which `ESC =` or
+`ESC >` sets, which every terminal reads; the mouse protocol X10's mode (9) or 1000 to 1003 saved
+(`Vt.Ref.mouseTo`); the encoding 1005, 1006, 1015 or 1016 saved (`Vt.Ref.encodingTo`); and nothing
+for any other mode, the alternate screens, 1048, 132 columns, smooth scrolling, the left and right
+margins and a synchronized update among them, which xterm restores and the terminal does not. -/
+@[expose]
+def restoreSeqs (sl : Vt.Slots) : Nat → List Vt.Ref.Seq
+  | 1 => [.set .keys sl.appCursor]
+  | 5 => [.set .reverse sl.reverseVideo]
+  | 6 => [.set .origin sl.origin]
+  | 7 => [.set .wrap sl.wrap]
+  | 12 => [.set .blink sl.cursorBlink]
+  | 25 => [.set .cursor sl.cursorVisible]
+  | 66 => [.keypad sl.appKeypad]
+  | 1004 => [.set .focus sl.focusEvents]
+  | 1034 => [.set .metaBit sl.metaBit]
+  | 2004 => [.set .paste sl.bracketedPaste]
+  | 9 => Vt.Ref.mouseTo sl.x10
+  | 1000 | 1001 | 1002 | 1003 => Vt.Ref.mouseTo sl.mouse
+  | 1005 | 1006 | 1015 | 1016 => Vt.Ref.encodingTo sl.mouseEncoding
+  | _ => []
+
+/-- A token clients are shown as what the terminal reads it as from the modes it holds and what
+XTSAVE saved as the token comes (`Restate.bytes`), since each client holds its own. -/
+inductive Restate where
+  /-- DECRST of mouse encodings, `encodings`, with what else it resets, `before`: xterm resets an
+  encoding only when it is the one selected, where other terminals reset whichever is. -/
+  | resets (before : List UInt8) (encodings : List Vt.Encoding)
+  /-- XTRESTORE (`CSI ? Pm r`) of the modes `ns`, which restores what XTSAVE saved in the
+  terminal, where a client would restore what it saved itself. -/
+  | restore (ns : List Nat)
+
+/-- What clients are shown of a restated token, from the terminal's modes `m` and what XTSAVE saved
+in it, `sl`, as the token comes: an encodings' reset as `before`, then every encoding's reset
+(`Vt.Ref.encodingOff`) when the encoding selected is one of `encodings`, and nothing more when it
+is not; and XTRESTORE as the sequences that restore each mode in turn (`restoreSeqs`). -/
+@[expose]
+def Restate.bytes (m : Vt.Modes) (sl : Vt.Slots) : Restate → List UInt8
+  | .resets before es =>
+    before ++ if m.mouseEncoding ∈ es then Vt.Ref.encodingOff.flatMap Vt.Ref.Seq.bytes else []
+  | .restore ns => ns.flatMap fun n => (restoreSeqs sl n).flatMap Vt.Ref.Seq.bytes
 
 /-- What the mediator does with a token. -/
 inductive Verdict where
@@ -81,6 +121,12 @@ inductive Verdict where
   | rewrites (bytes : List UInt8)
   /-- REP, which clients are shown as the character the terminal repeats (`visible`). -/
   | repeated
+  /-- Clients are shown what the terminal reads it as from what it holds as the token comes
+  (`Restate.bytes`, `visible`). -/
+  | restates (r : Restate)
+  /-- XTSAVE (`CSI ? Pm s`), which the terminal reads as it reads the model's sequences `ss`, and
+  of which clients are shown nothing: each keeps what it saved itself. -/
+  | saves (ss : List Vt.Ref.Seq)
   /-- Clients are shown nothing of it. -/
   | withheld
   /-- The terminal answers it itself, and clients are shown nothing of it (`Token.owned`). -/
@@ -120,8 +166,8 @@ def controlVerdict : UInt8 → Verdict
   | _ => .withheld
 
 /-- An escape sequence's verdict by its final byte: DECSC, DECRC, IND, NEL (as CR then LF), RI,
-RIS and HP's memory lock and unlock are read as the model reads them; the keypad's modes (`ESC =`,
-`ESC >`) and HTS depart from it; and every other, which the terminal ignores, is withheld: the
+RIS, the keypad's modes (`ESC =`, `ESC >`) and HP's memory lock and unlock are read as the model
+reads them; HTS departs from it; and every other, which the terminal ignores, is withheld: the
 single shifts, the locking shifts of G2 and G3, DECBI, DECFI, `ESC F` and `ESC k` among them. -/
 @[expose]
 def escVerdict : UInt8 → Verdict
@@ -133,7 +179,8 @@ def escVerdict : UInt8 → Verdict
   | 0x63 => .reads [.ris]
   | 0x6C => .reads [.memLock]
   | 0x6D => .reads [.memUnlock]
-  | 0x3D | 0x3E => .departs .modes
+  | 0x3D => .reads [.keypad true]
+  | 0x3E => .reads [.keypad false]
   | 0x48 => .departs .unmodelled
   | _ => .withheld
 
@@ -165,27 +212,32 @@ def charVerdict (c : Char) : Verdict :=
 
 /-! ## Control sequences -/
 
-/-- A DEC private mode's verdict when set (`on`) or reset: the model's own modes, the cursor
-(25), autowrap (7), bracketed paste (2004) and synchronized output (2026), are read as it reads
-them, and so is 1048, DECSC when set and DECRC when reset; a mode the model does not state as a
-client reads it departs from it for the reason `Departure` gives; and every other is none, which
-the terminal ignores: 132 columns (3) and smooth scrolling (4) when set, X10 mouse reports with
-xterm's highlight tracking (1001), win32 input (9001), theme reports (2031) and the other modes
+/-- A DEC private mode's verdict when set (`on`) or reset, but a mouse protocol's or encoding's and
+the keypad's (`decModes`): the model's own modes, the cursor keys (1), reverse video (5), origin
+mode (6), autowrap (7), the cursor's blinking (12) and visibility (25), focus reports (1004), the
+meta key's eighth bit (1034), bracketed paste (2004) and synchronized output (2026), are read as
+it reads them, and so is 1048, DECSC when set and DECRC when reset; a mode the model does not
+state as a client reads it departs from it for the reason `Departure` gives; and every other is
+none, which the terminal ignores: 132 columns (3) and smooth scrolling (4) when set, xterm's
+highlight tracking (1001) when set, win32 input (9001), theme reports (2031) and the other modes
 xterm reads, among them. -/
 @[expose]
 def decMode (on : Bool) : Nat → Option Verdict
-  | 25 => some (.reads [.set .cursor on])
+  | 1 => some (.reads [.set .keys on])
+  | 5 => some (.reads [.set .reverse on])
+  | 6 => some (.reads [.set .origin on])
   | 7 => some (.reads [.set .wrap on])
+  | 12 => some (.reads [.set .blink on])
+  | 25 => some (.reads [.set .cursor on])
+  | 1004 => some (.reads [.set .focus on])
+  | 1034 => some (.reads [.set .metaBit on])
   | 2004 => some (.reads [.set .paste on])
   | 2026 => some (.reads [.set .sync on])
   | 1048 => some (.reads [if on then .decsc else .decrc])
   | 47 | 1047 | 1049 => some (.departs .screens)
   | 69 => some (.departs .margins)
-  | 1034 => some (.departs .metaBit)
   | 3 | 4 => if on then none else some (.departs .columns)
   | 80 | 1070 | 8452 => some (.departs .images)
-  | 1 | 5 | 6 | 9 | 12 | 66 | 1000 | 1002 | 1003 | 1004 | 1005 | 1006 | 1015 | 1016 =>
-    some (.departs .modes)
   | _ => none
 
 /-- An ANSI mode's verdict when set or reset: insert mode (4) departs from the model, and every
@@ -196,9 +248,10 @@ def ansiMode : Nat → Option Verdict
   | _ => none
 
 /-- The verdict of DECSET or DECRST when `priv`, else of SM or RM, with the modes `ns`, ending
-with `final`, `h` or `l`, which sets them when `on`: read as the model reads them when it reads
-each mode; as written when each is one it reads or departs from, for the first departure's
-reason; else rewritten to the modes kept, in order, or withheld when none is. -/
+with `final`, `h` or `l`, which sets them when `on`, each mode's verdict by `decMode` or
+`ansiMode`: read as the model reads them when it reads each mode; as written when each is one it
+reads or departs from, for the first departure's reason; else rewritten to the modes kept, in
+order, or withheld when none is. -/
 @[expose]
 def modesVerdict (priv on : Bool) (ns : List Nat) (final : UInt8) : Verdict :=
   let each := fun n => if priv then decMode on n else ansiMode n
@@ -220,6 +273,37 @@ def modesVerdict (priv on : Bool) (ns : List Nat) (final : UInt8) : Verdict :=
             | some (.reads ss) => ss
             | _ => [])
     else .rewrites ([0x1B, 0x5B] ++ (if priv then [0x3F] else []) ++ Vt.Ref.params kept ++ [final])
+
+/-- The verdict of DECSET when `on`, else of DECRST, with the DEC private modes `ns`, ending with
+`final`: `modesVerdict`'s when none is a mouse protocol's, highlight tracking's (1001) when reset,
+an encoding's or the keypad's (66); else rewritten so that a client tracks the mouse, its
+encoding and the keypad as the terminal does whatever it tracked: to the modes `decMode` keeps,
+in order, then, when set, the protocol set last (`Vt.Ref.mouseTo`) and, when reset, every
+protocol's reset (`Vt.Ref.mouseOff`), as xterm's reset of any protocol leaves none, then the
+keypad's mode as `ESC =` or `ESC >`, and, when set, the encoding set last (`Vt.Ref.encodingTo`);
+and an encodings' reset restated with them (`Restate.resets`). -/
+@[expose]
+def decModes (on : Bool) (ns : List Nat) (final : UInt8) : Verdict :=
+  let plain := ns.filter fun n => (decMode on n).isSome
+  let head : List UInt8 :=
+    if plain = [] then [] else [0x1B, 0x5B, 0x3F] ++ Vt.Ref.params plain ++ [final]
+  let mouse : List Vt.Ref.Seq :=
+    if on then
+      match (ns.filter fun n => n == 9 || n == 1000 || n == 1002 || n == 1003).getLast? with
+      | some p => Vt.Ref.mouseTo p
+      | none => []
+    else if ns.any fun n => n == 9 || (1000 ≤ n && n ≤ 1003) then Vt.Ref.mouseOff else []
+  let keypad : List Vt.Ref.Seq := if ns.contains 66 then [.keypad on] else []
+  let encs := ns.filterMap Vt.Encoding.ofMode
+  let enc : List Vt.Ref.Seq :=
+    match encs.getLast? with
+    | some e => if on then Vt.Ref.encodingTo e else []
+    | none => []
+  if on = false ∧ encs ≠ [] then
+    .restates (.resets (head ++ (mouse ++ keypad).flatMap Vt.Ref.Seq.bytes) encs)
+  else
+    if mouse ++ keypad ++ enc = [] then modesVerdict true on ns final
+    else .rewrites (head ++ (mouse ++ keypad ++ enc).flatMap Vt.Ref.Seq.bytes)
 
 /-! ### SGR -/
 
@@ -415,34 +499,37 @@ def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Ver
   | _ => .withheld
 
 /-- The verdict of a control sequence with the private marker `?`, no intermediate byte and the
-parameter values `vs`, by its final byte: DECSET and DECRST (`modesVerdict`); DECSED and DECSEL
-as ED and EL, which the terminal reads them as, an erasure of the history included, and withheld
-past their last values, which it ignores as it ignores ED's and EL's; xterm's saved
-modes (XTSAVE, XTRESTORE) and its graphics' attributes (XTSMGRAPHICS), which depart from the
-model; and every other withheld, DECST8C and DEC's media copy among them. -/
+parameter values `vs`, by its final byte: DECSET and DECRST (`decModes`); DECSED and DECSEL as ED
+and EL, which the terminal reads them as, an erasure of the history included, and withheld past
+their last values, which it ignores as it ignores ED's and EL's; XTRESTORE, restated
+(`Restate.restore`); XTSAVE, which saves the modes in the terminal alone (`Verdict.saves`); xterm's
+graphics' attributes (XTSMGRAPHICS), which depart from the model; and every other withheld,
+DECST8C and DEC's media copy among them. -/
 @[expose]
 def decVerdict (vs : List Nat) (f : UInt8) : Verdict :=
   let v0 := vs.getD 0 0
   match f with
-  | 0x68 => modesVerdict true true vs 0x68
-  | 0x6C => modesVerdict true false vs 0x6C
+  | 0x68 => decModes true vs 0x68
+  | 0x6C => decModes false vs 0x6C
   | 0x4A =>
     if h : v0 < 3 then .reads [.ed ⟨v0, h⟩]
     else if v0 = 3 then .rewrites Vt.Ref.eraseSaved else .withheld
   | 0x4B => if h : v0 < 3 then .reads [.el ⟨v0, h⟩] else .withheld
-  | 0x72 | 0x73 => .departs .modes
+  | 0x72 => .restates (.restore vs)
+  | 0x73 => .saves [.save vs]
   | 0x53 => .departs .images
   | _ => .withheld
 
-/-- The verdict of a control sequence with the private marker `marker`, one intermediate byte and
-the final byte, by those bytes: DECSCUSR (`CSI Ps SP q`), DECRQM (`CSI Ps $ p`, `CSI ? Ps $ p`)
-and DECSTR (`CSI ! p`), which depart from the model; and every other withheld: the rectangle
-operations, the pen and colour stacks, the protection, the bell's volume and the locator's
-settings among them. -/
+/-- The verdict of a control sequence with the private marker `marker`, one intermediate byte, the
+final byte and the parameter values `vs`, by those bytes: DECSCUSR (`CSI Ps SP q`) of a shape
+xterm draws, 0 to 6, read as the model reads it, and of any other, which xterm and the terminal
+ignore, withheld; DECSTR (`CSI ! p`), which departs from the model; and every other withheld: the
+rectangle operations, the pen and colour stacks, the protection, the bell's volume and the
+locator's settings among them. DECRQM (`CSI Ps $ p`, `CSI ? Ps $ p`) the terminal owns
+(`Csi.modeAsked`). -/
 @[expose]
-def interVerdict : Option UInt8 → UInt8 → UInt8 → Verdict
-  | none, 0x20, 0x71 => .departs .modes
-  | none, 0x24, 0x70 | some 0x3F, 0x24, 0x70 => .departs .modes
+def interVerdict (vs : List Nat) : Option UInt8 → UInt8 → UInt8 → Verdict
+  | none, 0x20, 0x71 => if h : vs.getD 0 0 < 7 then .reads [.shape ⟨vs.getD 0 0, h⟩] else .withheld
   | none, 0x21, 0x70 => .departs .unmodelled
   | _, _, _ => .withheld
 
@@ -463,7 +550,7 @@ def csiVerdict (body : List UInt8) (f : UInt8) : Verdict :=
     match c.marker, c.inters with
     | none, [] => plainVerdict body flat f
     | some 0x3F, [] => decVerdict c.values f
-    | m, [i] => interVerdict m i f
+    | m, [i] => interVerdict c.values m i f
     | _, _ => .withheld
   if c.ignored then .withheld
   else
@@ -626,11 +713,12 @@ byte. -/
 @[expose]
 def Token.verdict (t : Token) : Verdict := if t.owned then .owned else t.unowned
 
-/-- The sequences of the model a token reads as, when the mediator shows it as written for that. -/
+/-- The sequences of the model a token reads as, when the mediator shows it as written for that
+or withholds it as XTSAVE (`Verdict.saves`). -/
 @[expose]
 def Token.reads (t : Token) : Option (List Vt.Ref.Seq) :=
   match t.verdict with
-  | .reads ss => some ss
+  | .reads ss | .saves ss => some ss
   | _ => none
 
 /-- Whether clients are shown a token as written: the terminal reads it as the model does, it is
@@ -639,8 +727,9 @@ names. -/
 @[expose]
 def Token.passes (t : Token) : Bool := t.verdict.written
 
-/-- What clients are shown of a token but REP (`visible`): the token as written when it passes,
-what the terminal reads it as when it is rewritten, and nothing when it is withheld or owned. -/
+/-- What clients are shown of a token but REP and a token restated (`visible`): the token as
+written when it passes, what the terminal reads it as when it is rewritten, and nothing when it is
+withheld, owned or XTSAVE. -/
 @[expose]
 def Token.shown (t : Token) : List UInt8 :=
   match t.verdict with
@@ -663,12 +752,13 @@ def Token.leaves (last : Option Char) : Token → Option Char
   | _ => none
 
 /-- A token clients are shown the same of whatever state the terminal is in before it: any but
-REP (`Verdict.repeated`), however it is written, which repeats the terminal's character, a
-character from U+0080 and a byte that begins none, which the terminal may read as part of a
-character or a sequence it holds. -/
+REP (`Verdict.repeated`), however it is written, which repeats the terminal's character, a token
+restated (`Verdict.restates`), which shows what the terminal holds, a character from U+0080 and a
+byte that begins none, which the terminal may read as part of a character or a sequence it
+holds. -/
 @[expose]
 def Token.Standalone (t : Token) : Prop :=
-  t.verdict ≠ .repeated ∧ (∀ c, t ≠ .char c) ∧ ∀ b, t ≠ .stray b
+  t.verdict ≠ .repeated ∧ (∀ r, t.verdict ≠ .restates r) ∧ (∀ c, t ≠ .char c) ∧ ∀ b, t ≠ .stray b
 
 /-- How many times REP repeats its character, as the terminal reads its first parameter, whether
 its numbers or its bytes write it, and with a byte raised as without, which the terminal reads
@@ -684,11 +774,13 @@ def Token.repCount : Token → Nat
 token as `Token.shown` gives it, but REP (`Verdict.repeated`), however it is written, which they
 see as the character the terminal repeats, then a REP of one fewer, so that each draws what the
 terminal draws whatever character it holds itself: that character, at most as many times as the
-terminal has cells as the REP comes (`Token.repCount`), and nothing when the terminal holds none.
-A token leaves the character the next REP repeats as `Token.leaves` says. -/
+terminal has cells as the REP comes (`Token.repCount`), and nothing when the terminal holds none;
+and a token restated (`Verdict.restates`), which they see as what the terminal reads it as from the
+modes it holds and what XTSAVE saved in it as the token comes (`Restate.bytes`). A token leaves the
+character the next REP repeats as `Token.leaves` says. -/
 @[expose]
-def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat) :
-    V → Option Char → List Token → List UInt8
+def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
+    (getModes : V → Vt.Modes) (getSlots : V → Vt.Slots) : V → Option Char → List Token → List UInt8
   | _, _, [] => []
   | v, last, t :: ts =>
     (match t.verdict, last with
@@ -698,7 +790,82 @@ def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V �
             Vt.Ref.csi [min t.repCount (colCount v * rowCount v) - 1] 0x62
           else [])
       | .repeated, none => []
+      | .restates r, _ => r.bytes (getModes v) (getSlots v)
       | _, _ => t.shown) ++
-      visible feed colCount rowCount (feed v t.bytes) (t.leaves last) ts
+      visible feed colCount rowCount getModes getSlots (feed v t.bytes) (t.leaves last) ts
 
 end Terminal.Stream
+
+namespace Terminal.Vt
+
+/-- `u`, what a receiver `w` holds once it has parsed a repaint of the terminal `v`, restores `v`
+as far as `w` can show it, and leaves what XTSAVE saved in `w` as it was. Whatever `w` is, `u` has
+`v`'s pen and every mode of `v`'s but the mouse protocol and a synchronized update, the cursor's
+shape among them, has the mouse protocol too when that is off or one a program sets (9, 1000, 1002
+or 1003), sits between control sequences and characters and holds what XTSAVE saved in `w`
+(`Slots`), as it does once it has parsed what clients are shown of any output fed to `v`
+(`Stream.visible`), from the character `v` holds for REP: neither a repaint nor what clients are
+shown saves or restores a client's modes. When `w` is as tall as `v`
+and `v`'s scroll region is one DECSTBM sets, two rows or more on a screen under 65535 rows, `u` has
+`v`'s `Sticky` fields. When `v` and `w` are `live` and of one size, `u` shows the screen `v` shows
+(`Shows`), and, when `v` sits between control sequences and characters, any output fed to `v`, and
+to `u` as clients are shown it, leaves the two showing the same screen, with the same pen, the same
+modes but the mouse protocol and a synchronized update, and both between sequences and characters
+or neither. A terminal inside a sequence or a character holds a partial one its receiver does not.
+The history and the window title are not compared, nor the mouse protocol once output follows. -/
+@[expose]
+def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (colCount rowCount : S → Nat)
+    (getRow : S → Nat → Row) (cursorPos : S → Nat × Nat) (getPen : S → Pen) (getModes : S → Modes)
+    (getSlots : S → Slots) (stick : S → Sticky) (atBoundary : S → Bool) (repeats : S → Option Char)
+    (v w u : S) : Prop :=
+  getPen u = getPen v ∧
+    ({ getModes u with
+          mouse := 0, synchronized := false } :
+        Modes) =
+      { getModes v with
+        mouse := 0, synchronized := false } ∧
+    ((getModes v).mouse = 0 ∨
+        (getModes v).mouse = 9 ∨
+        (getModes v).mouse = 1000 ∨ (getModes v).mouse = 1002 ∨ (getModes v).mouse = 1003 →
+      (getModes u).mouse = (getModes v).mouse) ∧
+    atBoundary u = true ∧
+    getSlots u = getSlots w ∧
+    (∀ ts : List Stream.Token,
+      (∀ t ∈ ts, t.Ok) →
+        getSlots
+            (feed u (Stream.visible feed colCount rowCount getModes getSlots v (repeats v) ts)) =
+          getSlots w) ∧
+    ((stick w).rows = (stick v).rows →
+      (stick v).top < (stick v).bot →
+      (stick v).bot < (stick v).rows → (stick v).rows < 65535 → stick u = stick v) ∧
+    (live v →
+      live w →
+      colCount w = colCount v →
+      rowCount w = rowCount v →
+      Shows colCount rowCount getRow cursorPos stick v u ∧
+        (atBoundary v = true →
+          ∀ ts : List Stream.Token,
+            (∀ t ∈ ts, t.Ok) →
+              Shows colCount rowCount getRow cursorPos stick
+                  (feed v (ts.flatMap Stream.Token.bytes))
+                  (feed u
+                    (Stream.visible feed colCount rowCount getModes getSlots v (repeats v) ts)) ∧
+                getPen
+                    (feed u
+                      (Stream.visible feed colCount rowCount getModes getSlots v (repeats v) ts)) =
+                  getPen (feed v (ts.flatMap Stream.Token.bytes)) ∧
+                ({
+                      getModes
+                        (feed u
+                          (Stream.visible feed colCount rowCount getModes getSlots v (repeats v)
+                            ts)) with
+                      mouse := 0, synchronized := false } :
+                    Modes) =
+                  { getModes (feed v (ts.flatMap Stream.Token.bytes)) with
+                    mouse := 0, synchronized := false } ∧
+                atBoundary
+                    (feed u
+                      (Stream.visible feed colCount rowCount getModes getSlots v (repeats v) ts)) =
+                  atBoundary (feed v (ts.flatMap Stream.Token.bytes))))
+
+end Terminal.Vt

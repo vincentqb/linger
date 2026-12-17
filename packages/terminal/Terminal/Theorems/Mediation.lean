@@ -290,25 +290,24 @@ theorem lines_pushed (v : Vt.Vt) (bytes : List UInt8)
   obtain ⟨rows, hl, hsb⟩ :=
     Mediation.feed_pushes (Vt.good_of_liveReachable hv)
       (Vt.tracks_ground ((Vt.atBoundary_iff v).mp between).1 .outside) .ground bytes kept {} v.title
-      v.bell v.modes.mouse
+      v.bell (Vt.mice v)
   have e :
     (Vt.Vt.feed
           { v with
             sb := {}, last := none }
           bytes).sb =
-      ((Vt.alike v {} v.title v.bell v.modes.mouse).feed bytes).sb := by
+      ((Vt.alike v {} v.title v.bell (Vt.mice v)).feed bytes).sb := by
     rcases lead with hr | hr
     · rw [Vt.eq_of_unrep (x :=
           { v with
             sb := {}, last := none })
-          (y := Vt.alike v {} v.title v.bell v.modes.mouse) rfl hr.symm]
+          (y := Vt.alike v {} v.title v.bell (Vt.mice v)) rfl hr.symm]
     · exact
         Vt.sb_of_unrep
           (Vt.feed_unrep bytes .ground
             { v with
               sb := {}, last := none }
-            (Vt.alike v {} v.title v.bell v.modes.mouse) ((Vt.atBoundary_iff v).mp between).1 rfl
-            hr)
+            (Vt.alike v {} v.title v.bell (Vt.mice v)) ((Vt.atBoundary_iff v).mp between).1 rfl hr)
   rw [hl, Vt.feed_append, Vt.Conform.feed_eraseSaved between, Vt.scrollback_eq, e, hsb,
     Vt.ring_toList_pushAll {} rows (by decide)]
   exact decide_eq_decide.mpr (Vt.newest_ne_nil rows).symm

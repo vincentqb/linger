@@ -130,7 +130,7 @@ theorem reprintAnsi_feed_eq (w : Vt) (x y row : Nat) (pen : Pen) (hg : Good w) (
   have hcell : u.getCell u.cursor.x u.cursor.y = w.getCell x y := by
     rw [hux, huy]
     exact getCell_set_pen (w.moveTo x (row - 1)) _ x y (by simpa [Vt.moveTo, hr.main.1] using hy)
-  have hgu : Good u := Good.set_last none (Good.set_pen (w.getCell x y).pen (Good.moveTo _ _ hg))
+  have hgu : Good u := Good.set_last_none (Good.set_pen (w.getCell x y).pen (Good.moveTo _ _ hg))
   obtain ⟨l, hrep⟩ :=
     cellText_reprint_margin u hgu
       (renderable_congr (v := w.moveTo x (row - 1)) (renderable_moveTo hr x (row - 1)) rfl rfl rfl
@@ -881,7 +881,8 @@ theorem savedAnsi_frame (v w : Vt) (hg : Good w) (hr : Renderable w) (hcols : w.
 
 theorem mmap_id_regionAnsi (v : Vt) : MMap id (regionAnsi v) :=
   mmap_id_streamPred.regionAnsi
-    (fun _ _ => fixes_csiNum2 psBlind_modes _ _ 0x72 (by decide) (by decide) modes_csiDispatch_stbm)
+    (fun _ _ =>
+      fixes_csiNum2_plain psBlind_modes _ _ 0x72 (by decide) (by decide) modes_csiDispatch_stbm)
     v
 
 theorem mmap_id_tabsAnsi (v : Vt) : MMap id (tabsAnsi v) := by
@@ -916,20 +917,9 @@ theorem mmap_id_tabsAnsi (v : Vt) : MMap id (tabsAnsi v) := by
     | cons i is ih => exact mmap_id_append (mmap_id_append (hcha i) mmap_id_hts) ih
   exact mmap_id_append htbc (hrun _)
 
-/-- Origin is replayed even for a decoded mouse value outside the allowlist. -/
+/-- Origin is replayed whatever the mouse mode. -/
 theorem modesAnsi_origin (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
-    (w.feed (modesAnsi v)).modes.origin = v.modes.origin := by
-  by_cases hm :
-    v.modes.mouse = 0 ∨ v.modes.mouse = 1000 ∨ v.modes.mouse = 1002 ∨ v.modes.mouse = 1003
-  · exact congrArg Modes.origin (mmap_modesAnsi v hm w hg hu).2.2
-  · let z : Vt := { v with modes := { v.modes with mouse := 0 } }
-    have hn : v.modes.mouse ≠ 1000 ∧ v.modes.mouse ≠ 1002 ∧ v.modes.mouse ≠ 1003 := by
-      simp only [not_or] at hm
-      exact hm.2
-    have he : modesAnsi v = modesAnsi z := by simp [modesAnsi, z, hn.1, hn.2.1, hn.2.2]
-    rw [he]
-    have ho := congrArg Modes.origin (mmap_modesAnsi z (Or.inl rfl) w hg hu).2.2
-    exact ho
+    (w.feed (modesAnsi v)).modes.origin = v.modes.origin := by rw [(mmap_modesAnsi v w hg hu).2.2]
 
 /-- The active repair's cursor equation is independent of grid canonicality and
 the inactive UTF-8 accumulator. -/
@@ -1094,7 +1084,16 @@ theorem regionAnsi_charsets (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need 
         split <;>
           first
           | (rename_i he; exact absurd he (by decide))
-          | ((repeat' split) <;> rfl)
+          |
+            ((repeat' split) <;>
+                first
+                | rfl
+                |
+                  exact
+                    restoreModes_keeps (fun u => (u.g0Line, u.g1Line))
+                      (fun w n => by
+                        unfold Vt.restoreMode; split <;> rfl)
+                      _ _)
     rw [show
         csiNum2 (v.top + 1) (v.bot + 1) 0x72 =
           [0x1B, 0x5B] ++ (joinSemi [v.top + 1, v.bot + 1] ++ [0x72])

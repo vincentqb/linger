@@ -681,15 +681,23 @@ bytes name, as a reader that never looked at the version would. The headline tha
 reads back is shown to reject it. -/
 @[expose]
 def versionBlind {V : Type} (S : Store V) : Store V :=
-  { S with load := fun b => S.load (b.set! 4 6) }
+  { S with load := fun b => S.load (b.set! 4 7) }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 5, as a reader that dropped the
-format version 6 extends would. The headline that every format reads back is shown to reject it.
--/
+format versions 6 and 7 extend would. The headline that every format reads back is shown to reject
+it. -/
 @[expose]
 def refusesFive {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 5] then none else S.load b }
+
+/-- A wrong store: `S`, refusing every checkpoint of format 6, as a reader that dropped the
+format version 7 extends would. The headline that every format reads back is shown to reject it.
+-/
+@[expose]
+def refusesSix {V : Type} (S : Store V) : Store V :=
+  { S with
+    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 6] then none else S.load b }
 
 /-- A wrong store: `S`, saving each checkpoint's terminal as it is once `feed` gave it DEL, which
 leaves it no character for REP to repeat, as format version 5's writer, which had no place for

@@ -941,6 +941,16 @@ the chain below starts from an unknown sticky value rather than from `stick w`. 
 theorem rows_st_lead (w : Vt) : (w.feed (escSeq 0x5C)).rows = w.rows :=
   congrArg (·.2) (dims_feed_ne_ris (escSeq 0x5C) (by decide))
 
+/-- The end of a hyperlink writes no sticky field: from ground its `ESC` abandons a partial
+character, and the rest forgets only REP's character. -/
+theorem smap_id_unlink : SMap id Write.unlink.bytes := by
+  intro v hg
+  rw [show Write.unlink.bytes = (0x1B : UInt8) :: [0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C] from rfl,
+    feed_esc_of_abort v _ hg, ←
+    show Write.unlink.bytes = (0x1B : UInt8) :: [0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C] from rfl,
+    unlink_feed_eq ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)]
+  exact ⟨(ps_abortUtf8 _ _).trans hg, stick_abortUtf8 v 0x1B⟩
+
 /-- **The sticky fields, restored.** For any receiver of the session's height,
 `restore` installs the session's scroll region, both charset designations, the
 shift state and which screen is current — the last group of restored fields, and
@@ -965,7 +975,7 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   have hpos : 1 ≤ v.rows := by omega
   rw [show
       restoreBody v ++ cursorAnsi v =
-        escSeq 0x5C ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
+        opening ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
           csiNum2 1 v.rows 0x72 ++
           escCharset 0x28 0x42 ++
           escCharset 0x29 0x42 ++
@@ -985,9 +995,9 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   -- the lead-in leaves an unknown sticky state, and `?1049l` the stash's character sets; only
   -- the height is known, and the prologue overwrites every other field absolutely
   have h0 :
-    (w.feed (escSeq 0x5C)).pstate = .ground ∧
-      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
-    ⟨(st_grounds w).1, rfl⟩
+    (w.feed opening).pstate = .ground ∧ stick (w.feed opening) = stick (w.feed (escSeq 0x5C)) := by
+    rw [opening_eq]
+    exact sput_step ⟨(st_grounds w).1, rfl⟩ smap_id_unlink
   -- the prologue: `?1049l`, IRM, DECOM, DECAWM, DECSTBM, both charsets, SI
   obtain ⟨c0, c1, cso, h1'⟩ := sput_leave1049 h0
   obtain ⟨A, hA⟩ :
@@ -1197,10 +1207,15 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) :
       (w.feed leaveAnsi).modes = ({} : Modes) ∧
       stick (w.feed leaveAnsi) = ⟨w.rows, 0, w.rows - 1, false, false, false, false⟩ ∧
       (w.feed leaveAnsi).pen = ({} : Pen) ∧ (w.feed leaveAnsi).title = "" := by
-  have l0 :
+  have hg := leave_grounds w
+  have hm := leave_modes w
+  have ht := (leave_boundary_title w).2.2
+  rw [leave_chunks] at hg hm ht ⊢
+  have l0' :
     (w.feed (escSeq 0x5C)).pstate = .ground ∧
       stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
     ⟨(st_grounds w).1, rfl⟩
+  have l0 := sput_congr (sput_step l0' smap_id_unlink) (id_eq _)
   obtain ⟨c0, c1, cso, l1'⟩ := sput_leave1049 l0
   obtain ⟨B, hB⟩ :
     ∃ y : Sticky,
@@ -1217,40 +1232,67 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) :
   subst hBrows hBalt
   have l1 := sput_congr l1' hB
   have l2 := sput_congr (sput_step l1 smap_id_irm_reset) (id_eq _)
-  have l3 :=
-    sput_congr (sput_step l2 (smap_modeSet 25 true (by decide) (by decide)))
-      (stSetMode_of_not_screen true _)
-  have l3s := sput_congr (sput_step l3 smap_id_shapeAnsi_zero) (id_eq _)
+  have l3 := sput_congr (sput_step l2 smap_id_shapeAnsi_zero) (id_eq _)
   have l4 :=
-    sput_congr (sput_step l3s (smap_modeSet 2004 false (by decide) (by decide)))
+    sput_congr (sput_step l3 (smap_modeSet 12 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l5 :=
-    sput_congr (sput_step l4 (smap_modeSet 1000 false (by decide) (by decide)))
-      (stSetMode_of_not_screen false _)
+    sput_congr (sput_step l4 (smap_modeSet 25 true (by decide) (by decide)))
+      (stSetMode_of_not_screen true _)
   have l6 :=
-    sput_congr (sput_step l5 (smap_modeSet 1002 false (by decide) (by decide)))
+    sput_congr (sput_step l5 (smap_modeSet 2004 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l7 :=
-    sput_congr (sput_step l6 (smap_modeSet 1003 false (by decide) (by decide)))
+    sput_congr (sput_step l6 (smap_modeSet 9 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l8 :=
-    sput_congr (sput_step l7 (smap_modeSet 1006 false (by decide) (by decide)))
+    sput_congr (sput_step l7 (smap_modeSet 1000 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l9 :=
-    sput_congr (sput_step l8 (smap_modeSet 1004 false (by decide) (by decide)))
+    sput_congr (sput_step l8 (smap_modeSet 1001 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l10 :=
-    sput_congr (sput_step l9 (smap_modeSet 1 false (by decide) (by decide)))
+    sput_congr (sput_step l9 (smap_modeSet 1002 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
-  have l11 := sput_congr (sput_step l10 (smap_id_escSeq 0x3E (by decide))) (id_eq _)
+  have l11 :=
+    sput_congr (sput_step l10 (smap_modeSet 1003 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
   have l12 :=
-    sput_congr (sput_step l11 (smap_modeSet 6 false (by decide) (by decide)))
+    sput_congr (sput_step l11 (smap_modeSet 1005 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l13 :=
-    sput_congr (sput_step l12 (smap_modeSet 7 true (by decide) (by decide)))
-      (stSetMode_of_not_screen true _)
+    sput_congr (sput_step l12 (smap_modeSet 1006 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
   have l14 :=
-    sput_congr (sput_step l13 smap_stbm_plain)
+    sput_congr (sput_step l13 (smap_modeSet 1015 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have l15 :=
+    sput_congr (sput_step l14 (smap_modeSet 1016 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have l16 :=
+    sput_congr (sput_step l15 (smap_modeSet 1004 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have l17 :=
+    sput_congr (sput_step l16 (smap_modeSet 1034 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have l18 :=
+    sput_congr (sput_step l17 (smap_modeSet 1 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have l19 := sput_congr (sput_step l18 (smap_id_escSeq 0x3E (by decide))) (id_eq _)
+  have l20 :=
+    sput_congr (sput_step l19 (smap_modeSet 5 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have l21 :=
+    sput_congr (sput_step l20 (smap_modeSet 6 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have l22 :=
+    sput_congr (sput_step l21 (smap_modeSet 7 true (by decide) (by decide)))
+      (stSetMode_of_not_screen true _)
+  have l23 :=
+    sput_congr (sput_step l22 (smap_modeSet 2026 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have l24 :=
+    sput_congr (sput_step l23 smap_stbm_plain)
       (show
         stStbm 0 ((⟨w.rows, Bt, Bb, Bg0, Bg1, Bso, false⟩ : Sticky).rows - 1)
             (⟨w.rows, Bt, Bb, Bg0, Bg1, Bso, false⟩ : Sticky) =
@@ -1261,59 +1303,36 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) :
               simp only; omega)
             (by
               simp only; omega)])
-  have l15 :=
-    sput_congr (sput_step l14 (smap_charset 0x28 0x42 (Or.inl rfl) (by decide) (by decide)))
+  have l25 :=
+    sput_congr (sput_step l24 (smap_charset 0x28 0x42 (Or.inl rfl) (by decide) (by decide)))
       (show
         stCharset 0x28 0x42 (⟨w.rows, 0, w.rows - 1, Bg0, Bg1, Bso, false⟩ : Sticky) =
           ⟨w.rows, 0, w.rows - 1, false, Bg1, Bso, false⟩
         from by
         unfold stCharset; rw [ite_eq_left (by decide)]; rfl)
-  have l16 :=
-    sput_congr (sput_step l15 (smap_charset 0x29 0x42 (Or.inr rfl) (by decide) (by decide)))
+  have l26 :=
+    sput_congr (sput_step l25 (smap_charset 0x29 0x42 (Or.inr rfl) (by decide) (by decide)))
       (show
         stCharset 0x29 0x42 (⟨w.rows, 0, w.rows - 1, false, Bg1, Bso, false⟩ : Sticky) =
           ⟨w.rows, 0, w.rows - 1, false, false, Bso, false⟩
         from by
         unfold stCharset; rw [ite_eq_right (by decide), ite_eq_left (by decide)]; rfl)
-  have l17 :=
-    sput_congr (sput_step l16 smap_si)
+  have l27 :=
+    sput_congr (sput_step l26 smap_si)
       (show
         ({ (⟨w.rows, 0, w.rows - 1, false, false, Bso, false⟩ : Sticky) with so := false }) =
           ⟨w.rows, 0, w.rows - 1, false, false, false, false⟩
         from rfl)
-  have l18 := sput_congr (sput_step l17 (smap_id_cup 999 1)) (id_eq _)
-  have l19 := sput_congr (sput_step l18 (smap_id_sgrNum 0)) (id_eq _)
-  have l20 := sput_congr (sput_step l19 smap_id_defaultTitleAnsi) (id_eq _)
-  -- The pen reset is `penSgr {}`; the final title leaves that pen untouched.
+  have l28 := sput_congr (sput_step l27 (smap_id_cup 999 1)) (id_eq _)
+  have l29 := sput_congr (sput_step l28 (smap_id_sgrNum 0)) (id_eq _)
+  have l30 := sput_congr (sput_step l29 smap_id_defaultTitleAnsi) (id_eq _)
+  -- the pen reset is `penSgr {}`; the final title leaves that pen untouched
   have hps : penSgr ({} : Pen) = csiNum 0 0x6D := by
     show csiNum 0 0x6D ++ [] ++ [] = csiNum 0 0x6D
     simp
-  have hpen : (w.feed leaveAnsi).pen = ({} : Pen) := by
-    rw [show
-        leaveAnsi =
-          (escSeq 0x5C ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 25 true ++ shapeAnsi 0 ++
-              modeSet 2004 false ++
-              modeSet 1000 false ++
-              modeSet 1002 false ++
-              modeSet 1003 false ++
-              modeSet 1006 false ++
-              modeSet 1004 false ++
-              modeSet 1 false ++
-              escSeq 0x3E ++
-              modeSet 6 false ++
-              modeSet 7 true ++
-              csiPlain 0x72 ++
-              escCharset 0x28 0x42 ++
-              escCharset 0x29 0x42 ++
-              [0x0F] ++
-              csiNum2 999 1 0x48) ++
-            penSgr ({} : Pen) ++
-            defaultTitleAnsi
-        from by
-        rw [hps]; simp only [leaveAnsi]]
-    rw [feed_append, defaultTitleAnsi_pen (by simpa only [hps] using l19.1)]
-    rw [feed_append]; exact pen_penSgr_of_ground _ l18.1
-  exact ⟨leave_grounds w, leave_modes w, l20.2, hpen, (leave_boundary_title w).2.2⟩
+  refine ⟨hg, hm, l30.2, ?_, ht⟩
+  rw [feed_append, defaultTitleAnsi_pen l29.1, feed_append, ← hps]
+  exact pen_penSgr_of_ground _ l28.1
 
 /-! ## The two byte→cursor bridges the paint needs
 
@@ -1467,28 +1486,31 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
   -- insert mode and DECOM off, whatever they were
   have hm : MMap _ (csiNum 4 0x6C ++ modeSet 6 false) := (mmap_irm false).comp (mmap_origin false)
   obtain ⟨g1, u1⟩ := st_grounds w
-  obtain ⟨g2, u2, -⟩ := leave1049_modes g1 u1
+  obtain ⟨g2, u2, -⟩ := leave1049_modes (v := { w.feed (escSeq 0x5C) with last := none }) g1 u1
   obtain ⟨g3, -, m3⟩ := hm _ g2 u2
   rw [show
       restoreBody v =
         escSeq 0x5C ++
-          (modeSet 1049 false ++
-            ((csiNum 4 0x6C ++ modeSet 6 false) ++
-              (modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++ escCharset 0x28 0x42 ++
-                escCharset 0x29 0x42 ++
-                [0x0F] ++
-                csiNum 0 0x6D ++
-                csiNum 2 0x4A ++
-                screensAnsi v ++
-                savedAnsi v ++
-                regionAnsi v ++
-                tabsAnsi v ++
-                titleAnsi v ++
-                modesAnsi v ++
-                charsetAnsi v ++
-                penSgr v.pen)))
-      from by simp only [restoreBody, prologueAnsi, List.append_assoc],
-    feed_append w (escSeq 0x5C), feed_append (w.feed (escSeq 0x5C)), feed_append]
+          (Write.unlink.bytes ++
+            (modeSet 1049 false ++
+              ((csiNum 4 0x6C ++ modeSet 6 false) ++
+                (modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++ escCharset 0x28 0x42 ++
+                  escCharset 0x29 0x42 ++
+                  [0x0F] ++
+                  csiNum 0 0x6D ++
+                  csiNum 2 0x4A ++
+                  screensAnsi v ++
+                  savedAnsi v ++
+                  regionAnsi v ++
+                  tabsAnsi v ++
+                  titleAnsi v ++
+                  modesAnsi v ++
+                  charsetAnsi v ++
+                  penSgr v.pen))))
+      from by simp only [restoreBody, prologueAnsi, opening_eq, List.append_assoc],
+    feed_append w (escSeq 0x5C), feed_append (w.feed (escSeq 0x5C)) Write.unlink.bytes,
+    unlink_feed_eq g1 u1, feed_append _ (modeSet 1049 false),
+    feed_append _ (csiNum 4 0x6C ++ modeSet 6 false)]
   exact (hq _ g3 (by rw [m3])).2
 
 /-- **The cursor, receiver-quantified.** The final `CUP` lands where the session

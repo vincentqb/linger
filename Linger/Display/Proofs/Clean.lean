@@ -599,21 +599,22 @@ theorem title_update_drawn (v : Terminal.Vt.Vt) (title : String)
   · exact title_ansi_drawn title free
   · exact drawn_nil
 
-/-- The handback is clean: the pieces that reset what an application may have left on, the
-terminal's own cursor shape among them, then an empty title. -/
+/-- The handback is clean: the end of a string and of a hyperlink, the pieces that reset what an
+application may have left on, the terminal's own cursor shape among them, then an empty title. -/
 theorem leaveAnsi_clean : Clean Terminal.Render.leaveAnsi := by
   refine
-    ⟨[.esc 0x5C, .csi true [1049] 0x6C, .csi false [4] 0x6C, .csi true [25] 0x68, .shapeDefault,
-        .csi true [2004] 0x6C, .csi true [1000] 0x6C, .csi true [1002] 0x6C, .csi true [1003] 0x6C,
-        .csi true [1006] 0x6C, .csi true [1004] 0x6C, .csi true [1] 0x6C, .esc 0x3E,
-        .csi true [6] 0x6C, .csi true [7] 0x68, .csi false [] 0x72, .ascii false, .ascii true,
-        .shiftIn, .csi false [999, 1] 0x48, .csi false [0] 0x6D, .title []],
+    ⟨[.esc 0x5C, .unlink, .csi true [1049] 0x6C, .csi false [4] 0x6C, .shapeDefault,
+        .csi true [12] 0x6C, .csi true [25] 0x68, .csi true [2004] 0x6C, .csi true [9] 0x6C,
+        .csi true [1000] 0x6C, .csi true [1001] 0x6C, .csi true [1002] 0x6C, .csi true [1003] 0x6C,
+        .csi true [1005] 0x6C, .csi true [1006] 0x6C, .csi true [1015] 0x6C, .csi true [1016] 0x6C,
+        .csi true [1004] 0x6C, .csi true [1034] 0x6C, .csi true [1] 0x6C, .esc 0x3E,
+        .csi true [5] 0x6C, .csi true [6] 0x6C, .csi true [7] 0x68, .csi true [2026] 0x6C,
+        .csi false [] 0x72, .ascii false, .ascii true, .shiftIn, .csi false [999, 1] 0x48,
+        .csi false [0] 0x6D, .title []],
       by simp [Piece.Ok], ?_⟩
-  simp only [Terminal.Render.leaveAnsi, Terminal.Render.modeSet, Terminal.Render.csiPriv,
-    Terminal.Render.csiNum, Terminal.Render.csiNum2, Terminal.Render.csiPlain,
-    Terminal.Render.escSeq, Terminal.Render.escCharset, Terminal.Render.csiB, Terminal.Render.escB,
-    Terminal.Render.defaultTitleAnsi, Terminal.Render.shapeAnsi, render_digits]
-  simp [Piece.bytes, digits]
+  simp only [Terminal.Render.leaveAnsi, Terminal.Render.handback, List.flatMap_cons,
+    List.flatMap_nil, Terminal.Render.Write.bytes, params_digits]
+  simp [Piece.bytes, digits, render_digits]
 
 /-- The screen `capture` prints is clean: printable characters and line feeds. -/
 theorem screenText_clean (v : Terminal.Vt.Vt) : Clean (Terminal.Render.screenText v) := by
@@ -660,6 +661,7 @@ theorem not_clean_reset_prefix (rest : List UInt8) : ¬Clean (0x1B :: 0x63 :: re
     | shiftIn => simp [Piece.bytes] at eq
     | shapeDefault => simp [Piece.bytes] at eq
     | notify cs => simp [Piece.bytes] at eq
+    | unlink => simp [Piece.bytes] at eq
 
 /-- `ESC c`, which resets a terminal, is not clean. -/
 theorem not_clean_reset : ¬Clean [0x1B, 0x63] := not_clean_reset_prefix []
@@ -764,5 +766,6 @@ theorem not_clean_erase_line_prefix (rest : List UInt8) :
     | shiftIn => simp [Piece.bytes] at eq
     | shapeDefault => simp [Piece.bytes] at eq
     | notify cs => simp [Piece.bytes] at eq
+    | unlink => simp [Piece.bytes] at eq
 
 end Linger.Display

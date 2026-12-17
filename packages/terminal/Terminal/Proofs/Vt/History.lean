@@ -344,6 +344,18 @@ theorem foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, Good w → Grows
   | nil => exact refl
   | cons a l ih => exact (hf v a h).trans (ih (hg v a h))
 
+/-- XTRESTORE of one mode sets it, or the mouse or its encoding, and keeps the history. -/
+theorem restoreMode {v : Vt} (h : Good v) (n : Nat) : Grows v (v.restoreMode n) := by
+  unfold Vt.restoreMode
+  split
+  all_goals
+    first
+    | exact setMode h _ _ _
+    | exact frame h rfl
+
+/-- XTSAVE of one mode writes only its slot. -/
+theorem saveMode {v : Vt} (h : Good v) (n : Nat) : Grows v (v.saveMode n) := frame h rfl
+
 theorem repeatAtMost {v : Vt} (h : Good v) (cap count : Nat) {f : Vt → Vt}
     (hf : ∀ w, Good w → Grows w (f w)) (hg : ∀ w, Good w → Good (f w)) :
     Grows v (v.repeatAtMost cap count f) :=
@@ -445,6 +457,14 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
             | exact repeatAtMost h _ _ (fun _ hw => print hw _) (fun _ hw => Good.print _ hw)
             | exact frame h (by rw [frame_moveTo])
             | exact frame h rfl
+            |
+              exact
+                foldl (fun w (p : Nat × Bool) hw => restoreMode hw p.1)
+                  (fun w (p : Nat × Bool) hw => Good.restoreMode p.1 hw) _ h
+            |
+              exact
+                foldl (fun w (p : Nat × Bool) hw => saveMode hw p.1)
+                  (fun w (p : Nat × Bool) hw => Good.saveMode p.1 hw) _ h
 
 theorem ctl {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.ctl b) := by
   unfold Vt.ctl

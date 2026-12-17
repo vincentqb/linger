@@ -143,11 +143,19 @@ theorem handoff_eight :
   rw [rTerminal_eq]
   decide +kernel
 
+/-- The handoff of format 9 loads as its reference says. -/
+theorem handoff_nine :
+    impl.loaded store (Handoff.references[8]).bytes = some (Handoff.references[8]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
 /-- **Every handoff reference loads as it says.** -/
 theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes = some r.loaded := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Handoff.references.length = 8 := rfl
+  have length : Handoff.references.length = 9 := rfl
   match i, h with
   | 0, _ => exact handoff_one
   | 1, _ => exact handoff_two
@@ -157,7 +165,8 @@ theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes 
   | 5, _ => exact handoff_six
   | 6, _ => exact handoff_seven
   | 7, _ => exact handoff_eight
-  | _ + 8, h => omega
+  | 8, _ => exact handoff_nine
+  | _ + 9, h => omega
 
 /-- Every format of a checkpoint this version reads has a reference, headed as that format. -/
 theorem checkpoints_covered :
@@ -199,11 +208,16 @@ theorem checkpoint_six : Resaves Checkpoint.references[5] := by
   simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
   decide +kernel
 
+/-- The checkpoint of format 7 loads as its reference says. -/
+theorem checkpoint_seven : Resaves Checkpoint.references[6] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
 /-- **Every checkpoint reference loads as it says.** -/
 theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Checkpoint.references.length = 6 := rfl
+  have length : Checkpoint.references.length = 7 := rfl
   match i, h with
   | 0, _ => exact checkpoint_one
   | 1, _ => exact checkpoint_two
@@ -211,7 +225,8 @@ theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
   | 3, _ => exact checkpoint_four
   | 4, _ => exact checkpoint_five
   | 5, _ => exact checkpoint_six
-  | _ + 6, h => omega
+  | 6, _ => exact checkpoint_seven
+  | _ + 7, h => omega
 
 /-- **Every checkpoint this version saves is headed as the format it writes.** -/
 theorem saves_headed (c : Checkpoint.Ckpt Vt.Vt) :

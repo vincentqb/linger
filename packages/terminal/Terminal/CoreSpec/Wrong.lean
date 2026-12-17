@@ -31,8 +31,6 @@ inductive Unkept where
   | sixelMoves
   /-- A hyperlink underlines the text after it, as a terminal that marks a link may. -/
   | linkUnderlines
-  /-- DECSCUSR is dropped, so the cursor keeps its shape. -/
-  | shapeDropped
   /-- An APC string's C0 controls run, as if the string's data were output. -/
   | dataRuns
   /-- A hyperlink, OSC 8, is read as a title, OSC 2. -/
@@ -51,9 +49,6 @@ def unkept {V : Type} (u : Unkept) (feed : V → List UInt8 → V) (v : V) (byte
   | .linkUnderlines =>
     if bytes.take 4 = [0x1B, 0x5D, 0x38, 0x3B] then
       feed (feed v bytes) (Seq.bytes (.sgr [.underline]))
-    else feed v bytes
-  | .shapeDropped =>
-    if bytes.take 2 = [0x1B, 0x5B] ∧ bytes.drop (bytes.length - 2) = [0x20, 0x71] then v
     else feed v bytes
   | .dataRuns =>
     if bytes.take 2 = [0x1B, 0x5F] then
@@ -247,6 +242,21 @@ history's text are plain text are shown to reject it. -/
 @[expose]
 def escape {V : Type} (_ : V) : Bytes := [0x1B]
 
+/-- A wrong handback: the one linger wrote before it ended a hyperlink and reset reverse video,
+the cursor's blinking, X10's mouse reports and highlight tracking, the mouse encodings but SGR's,
+the meta key's eighth bit and a synchronized update, so that a program's setting of any of these
+outlasts it. -/
+@[expose]
+def earlier : Bytes :=
+  ([.esc [] 0x5C, .csi true [1049] [] 0x6C, .csi false [4] [] 0x6C, .csi true [25] [] 0x68,
+          .csi false [0] [0x20] 0x71, .csi true [2004] [] 0x6C, .csi true [1000] [] 0x6C,
+          .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1006] [] 0x6C,
+          .csi true [1004] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E, .csi true [6] [] 0x6C,
+          .csi true [7] [] 0x68, .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42,
+          .control 0x0F, .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []] :
+        List Write).flatMap
+    Write.bytes
+
 /-- A wrong handback: `handback`, then DECSTR (`CSI ! p`), a soft reset it does not state, whose
 resets vary by terminal. -/
 @[expose]
@@ -318,6 +328,20 @@ namespace Terminal.Replay
 step of a repaint fits its budget is shown to reject it. -/
 @[expose]
 def overrun {P : Type} (_ : Nat) (p : P) : Option (Render.Bytes × P) := some ([0], p)
+
+/-- A wrong step: `next`, but the last chunk of a repaint ends with `extra` too when the budget
+holds both, as a repaint that wrote `extra` after its update would. With `extra` an XTSAVE
+(`Vt.Ref.Seq.save`), it is a repaint that saves the modes it restores in its receiver, so that a
+later XTRESTORE there restores what the terminal showed as the repaint came, not what the receiver
+saved: the headline that a repaint leaves what its receiver saved as it was is shown to reject
+it. -/
+@[expose]
+def trailed {P : Type} (extra : Render.Bytes) (next : Nat → P → Option (Render.Bytes × P))
+    (budget : Nat) (p : P) : Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (next budget r.2).isNone = true ∧ r.1.length + extra.length ≤ budget then r.1 ++ extra
+      else r.1,
+      r.2)
 
 /-- A wrong start: the plan `start` makes, past its first step of `Render.syncBegin`'s width, which
 for a plan that sends the opening bracket first is the repaint without it. The headline that a
@@ -429,6 +453,19 @@ def readsAs {V : Type} (seq alt : Render.Bytes)
     (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
     (bytes : Render.Bytes) : Mediation.Result V :=
   if bytes = seq then feed v s alt else feed v s bytes
+
+/-- A wrong mediator that releases output that begins with `pre` and ends with `final` as it came:
+DECRQM (`CSI ? Ps $ p`) that the terminal answers, XTRESTORE (`CSI ? Pm r`), which would restore
+in a client what it saved itself, or an encoding's reset, which a client may read as a reset of
+the one it has, among them. -/
+@[expose]
+def asWritten {V : Type} (pre : Render.Bytes) (final : UInt8)
+    (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
+    (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    visible :=
+      if bytes.take pre.length = pre ∧ bytes.getLast? = some final then bytes
+      else (feed v s bytes).visible }
 
 /-- A wrong mediator that releases CAN alone where it cancels: clients never see the bytes it
 held. -/

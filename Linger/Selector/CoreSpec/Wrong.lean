@@ -715,14 +715,14 @@ def underlinesAll (Sel : Machine) : Machine :=
         Picker.underlineAll }
 
 /-- A wrong chooser: `Sel`, but each frame first gives the cursor the terminal's default shape
-(DECSCUSR 0, `Terminal.Vt.Ref.Kept.shape`), so that a visit forgets the shape a program chose. The
+(DECSCUSR 0, `Terminal.Vt.Ref.Seq.shape`), so that a visit forgets the shape a program chose. The
 headline that each frame shows what the chooser's state says and keeps the rest of the terminal is
 shown to reject it. -/
 @[expose]
 def shaped (Sel : Machine) : Machine :=
   { Sel with
     frame := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
-      (Terminal.Vt.Ref.Kept.shape 0).bytes ++
+      (Terminal.Vt.Ref.Seq.shape 0).bytes ++
         Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge cols rows }
 
 /-- A wrong chooser: `Sel`, but each frame first names the window `linger` (OSC 2), so that a frame

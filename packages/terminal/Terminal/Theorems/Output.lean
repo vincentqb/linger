@@ -232,6 +232,17 @@ theorem writes_stated_rejects_soft_reset :
   rw [Render.softReset, Render.leave_stated, List.length_append] at same
   simp [Render.Write.bytes] at same
 
+theorem writes_stated_rejects_earlier :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.earlier = Render.handback.flatMap Render.Write.bytes := by
+  intro h
+  -- the handback linger wrote before it reset reverse video, the cursor's blinking, X10's mouse
+  -- reports, the meta key's eighth bit and a synchronized update
+  exact absurd (h (Vt.Vt.init 1 1) "").2.2 (by decide +kernel)
+
 theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) :
     (w.feed Render.leaveAnsi).atBoundary = true ∧
       (w.feed Render.leaveAnsi).getModes = ({} : Vt.Modes) ∧
@@ -324,5 +335,20 @@ theorem leave_canonical_all_rejects_without_title :
     absurd
       (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07]) (by decide +kernel)).2.2.2.2
       (by decide +kernel)
+
+theorem leave_canonical_all_rejects_earlier :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed Render.earlier).atBoundary = true ∧
+            (w.feed Render.earlier).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed Render.earlier) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed Render.earlier).getPen = ({} : Vt.Pen) ∧
+            (w.feed Render.earlier).windowTitle = "" := by
+  intro h
+  -- reverse video, which the earlier handback leaves on
+  have modes := (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x3F, 0x35, 0x68]) (by decide +kernel)).2.1
+  exact absurd (congrArg Vt.Modes.reverseVideo modes) (by decide +kernel)
 
 end Terminal

@@ -29,7 +29,7 @@ theorem da1Reply_eq (s : Stream.Seen) :
   simp [Stream.csiReply, da1Reply, ESC]
 
 /-- A control sequence's end returns the scanner to ground. -/
-theorem csiEnd_scan (v : Vt) (rev : Bytes) (f : UInt8) : (csiEnd v rev f).scan = .ground := by
+theorem csiEnd_scan (u v : Vt) (rev : Bytes) (f : UInt8) : (csiEnd u v rev f).scan = .ground := by
   unfold csiEnd
   split <;> rfl
 
@@ -255,6 +255,27 @@ theorem noNl_csiReply (s : Stream.Seen) (seq : Bytes) :
     | exact noNl_dec _
     | exact noNl_lit (by decide)
 
+/-- …and so is every answer to a control sequence, DECRPM's among them, -/
+theorem noNl_csiAnswer (s : Stream.Seen) (body : Bytes) (f : UInt8) :
+    NoNl (Stream.csiAnswer versionNumber s body f) := by
+  unfold Stream.csiAnswer
+  split
+  · next
+      h =>
+      have hm :
+        (Stream.Csi.read body).marker = none ∨ (Stream.Csi.read body).marker = some 0x3F := by
+        unfold Stream.Csi.modeAsked at h
+        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+        exact h.2
+      unfold Stream.modeReply
+      repeat' apply NoNl.append
+      all_goals
+        first
+        | exact noNl_dec _
+        | exact noNl_lit (by decide)
+        | rcases hm with h | h <;> rw [h] <;> exact noNl_lit (by decide)
+  · exact noNl_csiReply _ _
+
 /-- …and so is every reply to an OSC query, -/
 theorem noNl_oscReply (p : Bytes) : NoNl (Stream.oscReply p) := by
   unfold Stream.oscReply Stream.colourReply
@@ -281,11 +302,11 @@ theorem escStep_noNl (b : UInt8) : NoNl (escStep b).replies := by
     | exact NoNl.nil
     | exact noNl_lit (by decide)
 
-/-- A control sequence's end replies as `Stream.csiReply` does, or not at all. -/
-theorem csiEnd_noNl (v : Vt) (rev : Bytes) (f : UInt8) : NoNl (csiEnd v rev f).replies := by
+/-- A control sequence's end replies as `Stream.csiAnswer` does, or not at all. -/
+theorem csiEnd_noNl (u v : Vt) (rev : Bytes) (f : UInt8) : NoNl (csiEnd u v rev f).replies := by
   unfold csiEnd
   split
-  · exact noNl_csiReply _ _
+  · exact noNl_csiAnswer _ _ _
   · exact NoNl.nil
 
 /-- An OSC's end replies as `Stream.oscReply` does, or not at all. -/
@@ -317,7 +338,7 @@ theorem stepLow_reply_noNl (s : Scan) (u v : Vt) (b : UInt8) : NoNl (s.stepLow u
     first
     | exact NoNl.nil
     | exact escStep_noNl _
-    | exact csiEnd_noNl _ _ _
+    | exact csiEnd_noNl _ _ _ _
     | exact oscEnd_noNl _ _
     | exact noNl_dcsReply _ _
 
@@ -490,7 +511,7 @@ theorem groundStep_bounded (idle : Bool) (b : UInt8) : (groundStep idle b).scan.
     | simp [Scan.Bounded]
 
 /-- …a control sequence's end, -/
-theorem csiEnd_bounded (v : Vt) (rev : Bytes) (f : UInt8) : (csiEnd v rev f).scan.Bounded := by
+theorem csiEnd_bounded (u v : Vt) (rev : Bytes) (f : UInt8) : (csiEnd u v rev f).scan.Bounded := by
   rw [csiEnd_scan]
   trivial
 
@@ -520,7 +541,7 @@ theorem Scan.Bounded.stepLow {s : Scan} {u v : Vt} {b : UInt8} (h : s.Bounded) :
     first
     | exact escStep_bounded _
     | exact groundStep_bounded _ _
-    | exact csiEnd_bounded _ _ _
+    | exact csiEnd_bounded _ _ _ _
     | exact csiLongEnd_bounded _ _
     | exact oscEnd_bounded _ _
     | exact dcsHeadEnd_bounded _ _

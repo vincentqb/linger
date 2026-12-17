@@ -12,8 +12,8 @@ The target theorem:
     (Vt.init v.cols v.rows).feed (Render.restore v) ≃ v
 
 The grid, tab ruler, scrollback, pen, and mode proofs generalize beyond
-these fixtures, and for a live terminal `restore_readable`
-(`Terminal/Proofs/Render/Shows.lean`) proves every field later output reads,
+these fixtures, and for a live terminal `restore_bare`
+(`Terminal/Proofs/Render/Shows.lean`) proves every field `bare` keeps,
 the cursor with its deferred wrap, the DECSC slot and the stash among them;
 title fidelity still depends on fixtures. `replayEq` compares the listed
 observations, including all three deferred-wrap flags. The fixtures complement
@@ -809,7 +809,7 @@ number is here rather than `sbReplayBytes` because the emitted stage is **not**
 bounded by the budget — only by the budget plus `2 * rows + 19`. -/
 example :
     (costSum heavyRing == 260844 && (scrollbackAnsi heavyRing).length == 260219 &&
-        (restore heavyRing).length == 261422 &&
+        (restore heavyRing).length == 261485 &&
         stageInBudget heavyRing) =
       true := by
   native_decide

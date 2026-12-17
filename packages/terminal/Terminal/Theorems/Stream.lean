@@ -20,6 +20,7 @@ import all Terminal.Proofs.Render.Grid
 import all Terminal.Proofs.Render.PendingWrap
 import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Shows
+import all Terminal.Proofs.Later
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Title
 import all Terminal.Proofs.Conform
@@ -203,7 +204,8 @@ theorem progress_source_rejects_title :
 theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
         (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
-          Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+          Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes Vt.Vt.getSlots v
+            v.repeats ts) ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
         Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
           Vt.stick Mediation.versionNumber v ts ∧
@@ -215,7 +217,8 @@ theorem stream_exact_rejects_silent :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -233,7 +236,8 @@ theorem stream_exact_rejects_mute :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -251,7 +255,8 @@ theorem stream_exact_rejects_unmarked :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -269,7 +274,8 @@ theorem stream_exact_rejects_unversioned :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick "" v ts ∧
@@ -288,7 +294,8 @@ theorem stream_exact_rejects_unrepeated :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unrepeated Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             ((Stream.unrepeated Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -310,7 +317,8 @@ theorem stream_exact_rejects_sub_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.subPassed Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -329,7 +337,8 @@ theorem stream_exact_rejects_unfolded :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -350,7 +359,8 @@ theorem stream_exact_rejects_capped :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -370,7 +380,8 @@ theorem stream_exact_rejects_respelled :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.respelled Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
             ((Stream.respelled Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -383,6 +394,75 @@ theorem stream_exact_rejects_respelled :
   have ok :
     ∀ t ∈ [Stream.Token.seq ([0x3E] ++ List.replicate 130 0x30 ++ [0x34, 0x3B, 0x32]) [] 0x6D],
       t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_mode_report_passed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x70 Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
+            ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x70 Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x70 Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- DECRQM, which the terminal answers itself, where a mediator that passed it on would have each
+  -- client answer it too
+  have ok : ∀ t ∈ [Stream.Token.seq [0x3F, 0x31] [0x24] 0x70], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_restore_passed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x72 Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
+            ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x72 Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x72 Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- XTRESTORE, which clients are shown as the modes it restores in the terminal, where a mediator
+  -- that passed it on would have each client restore what it saved itself
+  have ok : ∀ t ∈ [Stream.Token.seq [0x3F, 0x31] [] 0x72], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_encoding_reset_passed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x6C Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getModes
+                  Vt.Vt.getSlots v v.repeats ts) ∧
+            ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x6C Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x6C Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- DECRST 1006 with no encoding selected, which clients are shown as nothing, where a mediator
+  -- that passed it on would reset a client's own encoding
+  have ok : ∀ t ∈ [Stream.Token.seq [0x3F, 0x31, 0x30, 0x30, 0x36] [] 0x6C], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
@@ -650,6 +730,122 @@ theorem vt_rewrites_rejects_padding_dropped :
     congrArg (fun w : Vt.Vt => (w.feed [0x41]).getRow 0)
       (h _ (.init 2 1) (by decide +kernel) (.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43)
         [0x1B, 0x5B, 0x31, 0x43] ok hv)
+  exact absurd this (by decide +kernel)
+
+theorem vt_rewrites_rejects_keypad_mode_ignored :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x36, 0x36, 0x68] [0x7F] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x36, 0x36, 0x68] [0x7F] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x36, 0x36, 0x68] [0x7F] Vt.Vt.feed) v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x36, 0x36, 0x68] [0x7F] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x36, 0x36, 0x68] [0x7F] Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] := by
+  intro h
+  -- DECNKM (`CSI ? 66 h`), which linger rewrites as DECKPAM (`ESC =`), read as DEL: the keypad
+  -- then stays numeric
+  have ok : (Stream.Token.seq [0x3F, 0x36, 0x36] [] 0x68).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getModes.appKeypad)
+      (h _ (.init 1 1) (by decide +kernel) (.seq [0x3F, 0x36, 0x36] [] 0x68) [0x1B, 0x3D] ok rfl)
+  exact absurd this (by decide +kernel)
+
+theorem vt_restates (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token)
+    (r : Stream.Restate) (ok : t.Ok) (restates : t.verdict = .restates r) :
+    (v.feed (r.bytes v.getModes v.getSlots)).feed [0x7F] = (v.feed t.bytes).feed [0x7F] :=
+  Render.restates_del between t ok (Mediation.unowned_restates restates)
+
+theorem vt_restates_rejects_restore_resets :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token) (r : Stream.Restate),
+            t.Ok →
+              t.verdict = .restates r →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x1B, 0x5B, 0x3F, 0x31, 0x6C]
+                    Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x1B, 0x5B, 0x3F, 0x31, 0x6C]
+                      Vt.Vt.feed)
+                    v (r.bytes v.getModes v.getSlots))
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x1B, 0x5B, 0x3F, 0x31, 0x6C]
+                    Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x1B, 0x5B, 0x3F, 0x31, 0x6C]
+                      Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- application cursor keys set and saved by XTSAVE: XTRESTORE keeps them set, where a terminal
+  -- that reads it as their reset clears them
+  have ok : (Stream.Token.seq [0x3F, 0x31] [] 0x72).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getModes.appCursor)
+      (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x68, 0x1B, 0x5B, 0x3F, 0x31, 0x73])
+        (by decide +kernel) (.seq [0x3F, 0x31] [] 0x72) (.restore [1]) ok rfl)
+  exact absurd this (by decide +kernel)
+
+theorem vt_restates_rejects_restore_ignored :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token) (r : Stream.Restate),
+            t.Ok →
+              t.verdict = .restates r →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x7F] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x7F] Vt.Vt.feed) v
+                    (r.bytes v.getModes v.getSlots))
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x7F] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x7F] Vt.Vt.feed) v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- application cursor keys set, saved by XTSAVE and reset: XTRESTORE sets them again, where a
+  -- terminal that ignores it leaves them reset
+  have ok : (Stream.Token.seq [0x3F, 0x31] [] 0x72).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getModes.appCursor)
+      (h
+        ((Vt.Vt.init 1 1).feed
+          [0x1B, 0x5B, 0x3F, 0x31, 0x68, 0x1B, 0x5B, 0x3F, 0x31, 0x73, 0x1B, 0x5B, 0x3F, 0x31,
+            0x6C])
+        (by decide +kernel) (.seq [0x3F, 0x31] [] 0x72) (.restore [1]) ok rfl)
+  exact absurd this (by decide +kernel)
+
+theorem vt_restates_rejects_reset_any_encoding :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token) (r : Stream.Restate),
+            t.Ok →
+              t.verdict = .restates r →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x36, 0x6C]
+                    (Vt.Ref.encodingOff.flatMap Vt.Ref.Seq.bytes) Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x36, 0x6C]
+                      (Vt.Ref.encodingOff.flatMap Vt.Ref.Seq.bytes) Vt.Vt.feed)
+                    v (r.bytes v.getModes v.getSlots))
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x36, 0x6C]
+                    (Vt.Ref.encodingOff.flatMap Vt.Ref.Seq.bytes) Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x36, 0x6C]
+                      (Vt.Ref.encodingOff.flatMap Vt.Ref.Seq.bytes) Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] := by
+  intro h
+  -- urxvt's encoding (1015) selected: DECRST 1006 keeps it, as xterm resets an encoding only
+  -- when it is the one selected, where a terminal that resets any encoding drops it
+  have ok : (Stream.Token.seq [0x3F, 0x31, 0x30, 0x30, 0x36] [] 0x6C).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getModes.mouseEncoding)
+      (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x31, 0x35, 0x68])
+        (by decide +kernel) (.seq [0x3F, 0x31, 0x30, 0x30, 0x36] [] 0x6C) (.resets [] [.sgr]) ok
+        rfl)
   exact absurd this (by decide +kernel)
 
 theorem vt_ignores (v : Vt.Vt)

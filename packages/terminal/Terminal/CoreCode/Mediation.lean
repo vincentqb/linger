@@ -67,6 +67,15 @@ def release (verdict : Stream.Verdict) (bytes : Bytes) : Bytes :=
   | .rewrites bs => bs
   | verdict => if verdict.written then bytes else []
 
+/-- What clients are shown of a whole control sequence, `bytes` as the terminal reads them, by its
+verdict `verdict`, from `u`, the terminal before its final byte: what the verdict restates of the
+modes and what XTSAVE saved that `u` keeps (`Stream.Restate.bytes`), and otherwise as `release`
+shows it. -/
+def csiRelease (u : Vt) (verdict : Stream.Verdict) (bytes : Bytes) : Bytes :=
+  match verdict with
+  | .restates r => r.bytes u.getModes u.getSlots
+  | verdict => release verdict bytes
+
 /-- What clients are shown of a C0 control or DEL `b` where the terminal executes or ignores it:
 what its verdict shows of it (`Stream.controlVerdict`), so that a control the terminal ignores,
 ENQ and DEL among them, reaches no client. -/
@@ -146,15 +155,15 @@ private def escStep (b : UInt8) : ScanStep :=
                   else { scan := .ground, visible := release (Stream.escVerdict b) [ESC, b] }
 
 /-- A control sequence's final byte `f` after the bytes `rev` held, reversed, from `ESC [`, with
-`v` the terminal after it: a request the terminal owns (`Stream.csiOwned`) is answered as
-`Stream.csiReply` answers it and shown to no client, and any other sequence is shown as its verdict
-has it (`Stream.csiVerdict`). -/
-private def csiEnd (v : Vt) (rev : Bytes) (f : UInt8) : ScanStep :=
+`u` the terminal before it and `v` the terminal after it: a request the terminal owns
+(`Stream.csiOwned`) is answered as `Stream.csiAnswer` answers it and shown to no client, and any
+other sequence is shown as its verdict has it (`Stream.csiVerdict`, `csiRelease`). -/
+private def csiEnd (u v : Vt) (rev : Bytes) (f : UInt8) : ScanStep :=
   if Stream.csiOwned (rev.reverse.drop 2) f then
-    { scan := .ground, replies := Stream.csiReply versionNumber (seen v) (f :: rev).reverse }
+    { scan := .ground, replies := Stream.csiAnswer versionNumber (seen v) (rev.reverse.drop 2) f }
   else
     { scan := .ground,
-      visible := release (Stream.csiVerdict (rev.reverse.drop 2) f) (f :: rev).reverse }
+      visible := csiRelease u (Stream.csiVerdict (rev.reverse.drop 2) f) (f :: rev).reverse }
 
 /-- What the terminal read in a control sequence with at most one intermediate byte, from its
 collector `c` once closed (`CsiState.close`), as `Stream.Csi.read` states it: the private marker,
@@ -165,15 +174,15 @@ def reading (c : CsiState) : Stream.Csi :=
 
 /-- A control sequence longer than `csiCap` bytes, of which the scanner holds nothing, ends with
 `f`, from `u`, the terminal before it, whose collector tells what it read: a request the terminal
-owns (`Stream.Csi.asks`), which it answers with nothing, and a sequence with more than one
-intermediate byte, which no terminal acts on, reach no client, and any other is shown as
-`Stream.longVerdict` has it, which needs none of its bytes. -/
+owns (`Stream.Csi.asks`, `Stream.Csi.modeAsked`), which it answers with nothing, and a sequence
+with more than one intermediate byte, which no terminal acts on, reach no client, and any other is
+shown as `Stream.longVerdict` has it (`csiRelease`), which needs none of its bytes. -/
 private def csiLongEnd (u : Vt) (f : UInt8) : ScanStep :=
   match (u.resume f).pstate with
   | .csi s =>
     let c := s.close
-    if c.inter == 0xFF || (reading c).asks f then { scan := .ground }
-    else { scan := .ground, visible := release (Stream.longVerdict (reading c) f) [] }
+    if c.inter == 0xFF || (reading c).asks f || (reading c).modeAsked f then { scan := .ground }
+    else { scan := .ground, visible := csiRelease u (Stream.longVerdict (reading c) f) [] }
   | _ => { scan := .ground }
 
 /-- An OSC's end, `seq` as the terminal reads it with its payload `p`: a query the terminal owns
@@ -239,7 +248,7 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
       if b == ESC then { scan := .esc, visible := if cancels then [0x18] else [] }
       else if b < 0x20 then { scan := s, visible := ctlShown b } else { scan := s }
   | .csi rev =>
-    if 0x40 ≤ b && b ≤ 0x7E then csiEnd v rev b
+    if 0x40 ≤ b && b ≤ 0x7E then csiEnd u v rev b
     else
       if b == ESC then { scan := .esc }
       else

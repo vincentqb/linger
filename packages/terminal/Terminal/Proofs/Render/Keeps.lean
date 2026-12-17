@@ -221,6 +221,80 @@ theorem csi_tail_proj {α : Type} {π : Vt → α} (hb : PsBlind π) (params : B
       rw [un_csiDispatch]; simpa using hu⟩
   rw [hb _ PState.ground, hπ, hb v (PState.csi s')]
 
+/-- A parameter run leaves the intermediate slot and the private marker alone. -/
+theorem csi_param_run_marks : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .csi s →
+    v.u8need = 0 → ParamBytes bs →
+    ∃ s', v.feed bs = { v with pstate := .csi s' } ∧ s'.inter = s.inter ∧ s'.priv = s.priv
+  | [], v, s, hg, _, _ => ⟨s, by rw [feed_nil, ← hg], rfl, rfl⟩
+  | x :: xs, v, s, hg, hu, hp => by
+    obtain ⟨hx1, hx2⟩ := hp x (by simp)
+    have hstep :
+        ∃ t, v.step x = { v with pstate := .csi t } ∧ t.inter = s.inter ∧ t.priv = s.priv := by
+      obtain ⟨hf, hc, hh⟩ := plain_of_bounds hx1 hx2
+      rw [step_of_csi_quiet x hg hu]
+      unfold Vt.stepCsi
+      dsimp only
+      rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
+      by_cases hd : (x ≥ 0x30 && x ≤ 0x39) = true
+      · rw [ite_eq_left hd]
+        exact ⟨_, rfl, CsiState.late_inter _, CsiState.late_priv _⟩
+      · rw [ite_eq_right hd]
+        by_cases hsemi : (x == 0x3B) = true
+        · rw [ite_eq_left hsemi]
+          exact
+            ⟨_, rfl, (CsiState.late_inter _).trans (inter_csiPush s false),
+              (CsiState.late_priv _).trans (Terminal.Vt.priv_csiPush s false)⟩
+        · rw [ite_eq_right hsemi]
+          by_cases hcolon : (x == 0x3A) = true
+          · rw [ite_eq_left hcolon]
+            exact
+              ⟨_, rfl, (CsiState.late_inter _).trans (inter_csiPush s true),
+                (CsiState.late_priv _).trans (Terminal.Vt.priv_csiPush s true)⟩
+          · grind
+    obtain ⟨t, hxs, hti, htp⟩ := hstep
+    rw [feed_cons, hxs]
+    obtain ⟨s', hs', hsi, hsp⟩ := csi_param_run_marks xs (v := { v with pstate := .csi t })
+      (s := t) rfl hu (fun b hb => hp b (by simp [hb]))
+    exact ⟨s', by rw [hs'], hsi.trans hti, hsp.trans htp⟩
+
+/-- What `csiFinish` dispatches carries the collector's private marker. -/
+theorem csiFinish_marked (v : Vt) (s : CsiState) (final : UInt8) :
+    ∃ t : CsiState, t.priv = s.priv ∧
+      v.csiFinish s final = { v.csiDispatch t final with pstate := .ground } := by
+  unfold Vt.csiFinish
+  dsimp only
+  split
+  · split
+    · exact ⟨{ s with ignore := true }, rfl, rfl⟩
+    · exact ⟨{ s with params := s.params.push (min s.cur 65535, s.curSub) }, rfl, rfl⟩
+  · split
+    · exact ⟨s, rfl, rfl⟩
+    · exact ⟨csiPush s false, Terminal.Vt.priv_csiPush s false, rfl⟩
+
+/-- `csi_tail_proj` for a final byte whose dispatch preserves `π` when the sequence has no `?`
+marker, from a collector without one: DECSTBM's `r`, which with `?` is XTRESTORE's. -/
+theorem csi_tail_proj_plain {α : Type} {π : Vt → α} (hb : PsBlind π) (params : Bytes)
+    (final : UInt8) (hp : ParamBytes params) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
+    (hπ : ∀ (w : Vt) (t : CsiState), (t.priv == 0x3F) = false → π (w.csiDispatch t final) = π w)
+    {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) (hu : v.u8need = 0) (hi : s.inter = 0)
+    (hq : (s.priv == 0x3F) = false) :
+    π (v.feed (params ++ [final])) = π v ∧
+      (v.feed (params ++ [final])).pstate = .ground ∧ (v.feed (params ++ [final])).u8need = 0 := by
+  obtain ⟨s', hs', hsi, hsp⟩ := csi_param_run_marks params hg hu hp
+  rw [feed_append]
+  rw [hs', show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl]
+  rw [csi_final_step_eq final (v := { v with pstate := .csi s' }) (s := s') rfl (by simpa using hu)
+      (by
+        rw [hsi]; exact hi)
+      h1 h2]
+  obtain ⟨t, htp, hfin⟩ := csiFinish_marked { v with pstate := .csi s' } s' final
+  rw [hfin]
+  dsimp only
+  refine
+    ⟨?_, rfl, by
+      rw [un_csiDispatch]; simpa using hu⟩
+  rw [hb _ PState.ground, hπ _ t (by rw [htp, hsp]; exact hq), hb v (PState.csi s')]
+
 /-- The CSI walk, for any projection: `csi_tail_proj` does the work, this adds the
 `ESC [` opener. -/
 theorem fixes_csi_seq {α : Type} {π : Vt → α} (hb : PsBlind π) (params : Bytes) (final : UInt8)
@@ -235,6 +309,22 @@ theorem fixes_csi_seq {α : Type} {π : Vt → α} (hb : PsBlind π) (params : B
   obtain ⟨hπ', hp', hu'⟩ :=
     csi_tail_proj hb params final hp h1 h2 hπ (v := { v with pstate := .csi {} }) rfl
       (by simpa using hu) rfl
+  exact ⟨hp', hu', by rw [hπ', hb v (PState.csi {})]⟩
+
+/-- The CSI walk without the `?` marker, for a projection its final byte's dispatch preserves
+there: `csi_tail_proj_plain` does the work, this adds the `ESC [` opener. -/
+theorem fixes_csi_seq_plain {α : Type} {π : Vt → α} (hb : PsBlind π) (params : Bytes)
+    (final : UInt8) (hp : ParamBytes params) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
+    (hπ : ∀ (w : Vt) (t : CsiState), (t.priv == 0x3F) = false → π (w.csiDispatch t final) = π w) :
+    Fixes π (csiB ++ params ++ [final]) := by
+  intro v hg hu
+  rw [show (csiB ++ params ++ [final] : Bytes) = [0x1B, 0x5B] ++ (params ++ [final]) from by
+      unfold csiB; simp]
+  rw [feed_append]
+  rw [keeps_csi_open hg hu]
+  obtain ⟨hπ', hp', hu'⟩ :=
+    csi_tail_proj_plain hb params final hp h1 h2 hπ (v := { v with pstate := .csi {} }) rfl
+      (by simpa using hu) rfl (by decide)
   exact ⟨hp', hu', by rw [hπ', hb v (PState.csi {})]⟩
 
 /-- The private form (`CSI ? n h/l`), which is what a mode replay is made of. -/
@@ -266,6 +356,14 @@ theorem fixes_csiNum2 {α : Type} {π : Vt → α} (hb : PsBlind π) (a b : Nat)
   rw [show csiNum2 a b final = csiB ++ (digits a ++ [0x3B] ++ digits b) ++ [final] from by
       unfold csiNum2; simp]
   exact fixes_csi_seq hb _ _ (paramBytes_digits2 a b) h1 h2 hπ
+
+theorem fixes_csiNum2_plain {α : Type} {π : Vt → α} (hb : PsBlind π) (a b : Nat) (final : UInt8)
+    (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
+    (hπ : ∀ (w : Vt) (t : CsiState), (t.priv == 0x3F) = false → π (w.csiDispatch t final) = π w) :
+    Fixes π (csiNum2 a b final) := by
+  rw [show csiNum2 a b final = csiB ++ (digits a ++ [0x3B] ++ digits b) ++ [final] from by
+      unfold csiNum2; simp]
+  exact fixes_csi_seq_plain hb _ _ (paramBytes_digits2 a b) h1 h2 hπ
 
 theorem fixes_csiPriv {α : Type} {π : Vt → α} (hb : PsBlind π) (n : Nat) (final : UInt8)
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
@@ -310,7 +408,9 @@ theorem grid_csiDispatch_tbc (v : Vt) (s : CsiState) : (v.csiDispatch s 0x67).gr
   rw [frame_csiDispatch_tbc]
 
 theorem grid_csiDispatch_stbm (v : Vt) (s : CsiState) : (v.csiDispatch s 0x72).grid = v.grid := by
-  rw [frame_csiDispatch_stbm]
+  cases hp : s.priv == 0x3F
+  · rw [frame_csiDispatch_stbm v s hp]
+  · rw [frame_csiDispatch_restore v s hp]
 
 /-! ### The CSI-shaped constructs in the tail -/
 
@@ -486,6 +586,17 @@ theorem osc_accum_eq {v : Vt} {acc : Array UInt8} (b : UInt8)
   · exact ⟨acc, rfl⟩
   · exact ⟨acc.push b, rfl⟩
 
+/-- A payload byte under the cap grows the accumulator by itself. -/
+theorem osc_push_eq {v : Vt} {acc : Array UInt8} (b : UInt8)
+    (hg : v.pstate = .osc acc false) (hu : v.u8need = 0) (h1 : b ≠ 0x1B) (h2 : b ≠ 0x07)
+    (h3 : b ≠ 0x18) (h4 : b ≠ 0x1A) (hs : acc.size < 2048) :
+    v.step b = { v with pstate := .osc (acc.push b) false } := by
+  rw [step_of_osc_quiet b hg hu]
+  unfold Vt.stepOsc
+  rewrite [ite_eq_right (by simp [h3, h4]), ite_eq_right (by simp), ite_eq_right (by simp [h2]),
+    ite_eq_right (by simp [h1]), ite_eq_right (by omega)]
+  rfl
+
 theorem osc_accum_run : ∀ (bs : Bytes) {v : Vt} {acc : Array UInt8},
     v.pstate = .osc acc false → v.u8need = 0 →
       (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
@@ -550,6 +661,56 @@ theorem keeps_osc (payload : List Char) :
 theorem keeps_titleAnsi (v : Vt) : Keeps (titleAnsi v) := by
   unfold titleAnsi
   exact keeps_osc _
+
+/-- **The end of a hyperlink**, `OSC 8 ; ; ST`, from ground with nothing half-decoded, changes
+nothing but REP's character, which it forgets: the string names no title. -/
+theorem unlink_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    v.feed Write.unlink.bytes = { v with last := none } := by
+  have e0 : (v.step 0x1B).step 0x5D = { v with pstate := .osc #[] false } := by
+    rw [esc_step_eq hg hu, step_of_esc_quiet 0x5D rfl (by simpa using hu)]
+    unfold Vt.stepEsc
+    rfl
+  have e1 :
+      Vt.step { v with pstate := .osc #[] false } 0x38 = { v with pstate := .osc #[0x38] false } :=
+    osc_push_eq (v := { v with pstate := .osc #[] false }) (acc := #[]) 0x38 rfl hu (by decide)
+      (by decide) (by decide) (by decide) (by decide)
+  have e2 :
+      Vt.step { v with pstate := .osc #[0x38] false } 0x3B =
+        { v with pstate := .osc #[0x38, 0x3B] false } :=
+    osc_push_eq (v := { v with pstate := .osc #[0x38] false }) (acc := #[0x38]) 0x3B rfl hu
+      (by decide) (by decide) (by decide) (by decide) (by decide)
+  have e3 :
+      Vt.step { v with pstate := .osc #[0x38, 0x3B] false } 0x3B =
+        { v with pstate := .osc #[0x38, 0x3B, 0x3B] false } :=
+    osc_push_eq (v := { v with pstate := .osc #[0x38, 0x3B] false }) (acc := #[0x38, 0x3B]) 0x3B
+      rfl hu (by decide) (by decide) (by decide) (by decide) (by decide)
+  have e4 :
+      Vt.step { v with pstate := .osc #[0x38, 0x3B, 0x3B] false } 0x1B =
+        { v with pstate := .osc #[0x38, 0x3B, 0x3B] true } := by
+    rw [step_of_osc_quiet (v := { v with pstate := .osc #[0x38, 0x3B, 0x3B] false }) (0x1B : UInt8)
+      rfl hu]
+    rfl
+  have e5 :
+      Vt.step { v with pstate := .osc #[0x38, 0x3B, 0x3B] true } 0x5C =
+        { v with last := none } := by
+    rw [step_of_osc_quiet (v := { v with pstate := .osc #[0x38, 0x3B, 0x3B] true }) (0x5C : UInt8)
+      rfl hu]
+    cases v
+    simp only at hg hu
+    subst hg hu
+    rfl
+  show (((((((v.step 0x1B).step 0x5D).step 0x38).step 0x3B).step 0x3B).step 0x1B).step 0x5C) = _
+  rw [e0, e1, e2, e3, e4, e5]
+
+/-- The end of a hyperlink fixes whatever a projection blind to the parser state reads. -/
+theorem fixes_unlink {α : Type} {π : Vt → α} (hb : PsBlind π) : Fixes π Write.unlink.bytes := by
+  intro v hg hu
+  rw [unlink_feed_eq hg hu]
+  exact ⟨hg, hu, by
+    rw [show ({ v with last := none } : Vt) = { v with pstate := v.pstate, last := none } from rfl,
+      hb]⟩
+
+theorem keeps_unlink : Keeps Write.unlink.bytes := fixes_unlink psBlind_grid
 
 /-! ### The digit bridge, and the last tail stage
 
@@ -633,10 +794,13 @@ theorem space_q_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w
     exact hu
 
 /-- **DECSCUSR, as a state equation.** From ground with nothing half-decoded, `CSI k SP q` for
-a shape `k` sets the cursor's shape and nothing else. -/
+a shape `k` sets the cursor's shape, and whether it blinks, as the shape says, and nothing
+else. -/
 theorem shape_feed_eq (k : Fin 7) {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (shapeAnsi k.val) =
-      { v with modes := { v.modes with cursorShape := k }, last := none } := by
+      { v with
+        modes := { v.modes with cursorShape := k, cursorBlink := k.val == 0 || k.val % 2 == 1 },
+        last := none } := by
   have hk : min k.val 65535 = k.val := Nat.min_eq_left (by omega)
   rw [show shapeAnsi k.val = [0x1B, 0x5B] ++ (digits k.val ++ [0x20, 0x71]) from by
       simp [shapeAnsi, csiB],
@@ -644,8 +808,8 @@ theorem shape_feed_eq (k : Fin 7) {v : Vt} (hg : v.pstate = .ground) (hu : v.u8n
     csi_digits_feed_eq k.val (v := { v with pstate := .csi {} }) (s := ({} : CsiState)) rfl
       (by simpa using hu) rfl rfl,
     space_q_feed_eq rfl (by simpa using hu)]
-  simp [Vt.csiInterEnd, CsiState.close, CsiState.shape, CsiState.first, CsiState.withInter,
-    CsiState.softResets, hk, ← hg]
+  simp [Vt.csiInterEnd, CsiState.close, CsiState.shape, CsiState.blink, CsiState.first,
+    CsiState.withInter, CsiState.softResets, hk, k.isLt, ← hg]
 
 /-- DECSCUSR leaves alone every projection blind to the modes: it returns to ground, decodes
 nothing and writes only the cursor's shape. -/

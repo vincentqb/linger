@@ -152,6 +152,8 @@ structure Good (v : Vt) : Prop where
   altPendX : ∀ g s, v.altGrid = some (g, s) → s.cur.pending = true → s.cur.x + 1 = v.cols
   /-- The scroll region is the whole screen or spans two rows, as `DECSTBM` sets it. -/
   region : v.top < v.bot ∨ v.rows = 1
+  /-- REP's character, when there is one, is one REP may repeat (`Vt.repeatable`). -/
+  lastOk : ∀ c, v.last = some c → Vt.repeatable c = true
 
 /-- A pending CSI collects at most 16 parameters. -/
 theorem Good.csiLe {v : Vt} (h : Good v) (s : CsiState) (hs : v.pstate = .csi s) :
@@ -183,7 +185,7 @@ theorem clampDim_eq_self_iff (n : Nat) : clampDim n = n ↔ 1 ≤ n ∧ n ≤ 10
 
 /-- The state a fresh session starts in is Good. -/
 theorem good_init (cols rows : Nat) : Good (Vt.init cols rows) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [Vt.init, clampDim, Ring.size, sbCap, PState.Capped] <;>
     omega
 
@@ -249,10 +251,10 @@ emulator's own theorems are all false of. -/
 theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last =
+          shiftOut bell last slots =
         some v) :
     Good v := by
   unfold Vt.ofDecoded at h
@@ -265,7 +267,8 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
     cases h
     exact
       ⟨h1, h3, h2, h4, h5, h6, h7, h8, fun g s e => ⟨(halt g s e).1, (halt g s e).2.1⟩, h9, h10,
-        h11, Nat.zero_le 3, trivial, hor, hpe, hspe, fun g s e => (halt g s e).2.2, hreg⟩
+        h11, Nat.zero_le 3, trivial, hor, hpe, hspe, fun g s e => (halt g s e).2.2, hreg, fun _ e =>
+        (Option.filter_eq_some_iff.mp e).2⟩
   · exact absurd h (by simp)
 
 /-! **The other half of the door's claim — "nothing good is rejected" — is
@@ -291,9 +294,9 @@ never resumed. -/
 theorem ofDecoded_none_of_cols_zero {rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} :
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} :
     Vt.ofDecoded 0 rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell last =
+        shiftOut bell last slots =
       none := by
   have hno (g : Array Row) (a : Option (Array Row × Saved)) :
     (Vt.decodedOk 0 rows cursor modes.origin top bot sb a saved &&
@@ -533,7 +536,10 @@ theorem csiInterEnd {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
     Good
       { v with
         pstate := .ground,
-        modes := { v.modes with cursorShape := s.close.shape final v.modes.cursorShape } } :=
+        modes :=
+          { v.modes with
+            cursorShape := s.close.shape final v.modes.cursorShape,
+            cursorBlink := s.close.blink final v.modes.cursorBlink } } :=
     { h with capped := trivial }
   unfold Vt.csiInterEnd
   dsimp only
@@ -543,8 +549,22 @@ theorem csiInterEnd {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
 
 theorem set_tabs {v : Vt} (t : Array Bool) (h : Good v) : Good { v with tabs := t } := { h with }
 
-/-- REP's character is no field Good watches. -/
-theorem set_last {v : Vt} (l : Option Char) (h : Good v) : Good { v with last := l } := { h with }
+/-- REP's character keeps every invariant when it is one REP may repeat, -/
+theorem set_last {v : Vt} (l : Option Char) (hl : ∀ c, l = some c → Vt.repeatable c = true)
+    (h : Good v) : Good { v with last := l } := { h with lastOk := hl }
+
+/-- …as none is. -/
+theorem set_last_none {v : Vt} (h : Good v) : Good { v with last := none } :=
+  set_last none (fun _ e => nomatch e) h
+
+/-- A character kept for REP only when REP may repeat it is one REP may repeat. -/
+theorem repeatable_kept (r : Char) :
+    ∀ c, (if Vt.repeatable r = true then some r else none) = some c → Vt.repeatable c = true := by
+  intro c hc
+  split at hc
+  · cases hc
+    assumption
+  · cases hc
 
 /-! ## Cursor-writing primitives -/
 
@@ -841,10 +861,22 @@ theorem setMode {v : Vt} (priv : Bool) (n : Nat) (on : Bool) (h : Good v) :
         (split <;>
             with_reducible
               first
+              | exact h
+              | exact set_modes _ rfl h
               | exact enterAlt _ h
               | exact leaveAlt _ h
               | exact saveCursor h
               | exact restoreCursor h)
+
+/-- XTRESTORE of one mode: a mode set, or a mouse protocol or encoding put back, neither of which
+Good watches. -/
+theorem restoreMode {v : Vt} (n : Nat) (h : Good v) : Good (v.restoreMode n) := by
+  unfold Vt.restoreMode
+  split
+  all_goals first | exact setMode _ _ _ h | exact set_modes _ rfl h
+
+/-- XTSAVE of one mode, which only what XTSAVE saved holds. -/
+theorem saveMode {v : Vt} (n : Nat) (h : Good v) : Good (v.saveMode n) := { h with }
 
 theorem setModes {v : Vt} (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) (h : Good v) :
     Good (v.setModes priv ps on) :=
@@ -920,9 +952,9 @@ theorem print {v : Vt} (ch : Char) (h : Good v) : Good (v.print ch) := by
   dsimp only
   split
   · split
-    · exact set_last _ hm
+    · exact set_last_none hm
     · exact hm
-  · exact set_last _ ha
+  · exact set_last _ (repeatable_kept _) ha
 
 theorem acceptChar {v : Vt} (n : Nat) (h : Good v) : Good (v.acceptChar n) := by
   unfold Vt.acceptChar
@@ -982,6 +1014,22 @@ theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
         | exact applySgr _ h
         | exact restoreCursor h
         |
+          ( dsimp only
+            split
+            · exact good_foldl (fun v' p hh => restoreMode p.1 hh) _ h
+            · split
+              · rename_i hg
+                simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
+                exact stbm _ _ hg.1 hg.2 h
+              · exact h)
+        |
+          ( dsimp only
+            split
+            · exact good_foldl (fun v' p hh => saveMode p.1 hh) _ h
+            · split
+              · exact saveCursor h
+              · exact h)
+        |
           ( split <;>
               with_reducible
                 first
@@ -996,10 +1044,7 @@ theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
                 first
                 | exact set_tabs _ h
                 | exact h
-                | exact good_foldl (fun v' i hh => scrollDown hh) _ h
-                | ( rename_i hg
-                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
-                    exact stbm _ _ hg.1 hg.2 h))
+                | exact good_foldl (fun v' i hh => scrollDown hh) _ h)
 
 /-! ## Control bytes and parser transitions -/
 
@@ -1290,8 +1335,14 @@ theorem abortUtf8 {v : Vt} (b : UInt8) (h : Good v) : Good (v.abortUtf8 b) := by
   · exact print _ (set_u8 0 0 (by omega) h)
   · exact h
 
-/-- REP's character, the one field a step settles after its arm, is no field Good watches. -/
-theorem settle {w : Vt} (p : Bool) (h : Good w) : Good (Vt.settle p w) := { h with }
+/-- REP's character, the one field a step settles after its arm, is kept or dropped. -/
+theorem settle {w : Vt} (p : Bool) (h : Good w) : Good (Vt.settle p w) :=
+  { h with
+    lastOk := fun c e => by
+      simp only at e
+      split at e
+      · exact nomatch e
+      · exact h.lastOk c e }
 
 /-- `step` preserves the composite invariant for ANY byte: the cursor
 and every stashed cursor stay in bounds, and no buffer exceeds its cap.
@@ -1324,7 +1375,7 @@ theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols row
   unfold Vt.resize
   refine
     ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?altCur, ?_, ?_, ring_pushAll_le _ h.sbLe, h.u8Le, h.capped,
-      ?_, ?_, ?_, ?altPendX, ?_⟩
+      ?_, ?_, ?_, ?altPendX, ?_, h.lastOk⟩
   case altCur =>
     intro g s heq
     simp only at heq
@@ -1525,6 +1576,18 @@ theorem frame_scrollDownIn (v : Vt) (t b : Nat) :
 theorem frame_applySgr (v : Vt) (ps : List (Nat × Bool)) :
     v.applySgr ps = { v with pen := (v.applySgr ps).pen } := by rfl
 
+/-- A projection XTRESTORE of each mode keeps, XTRESTORE of modes keeps. -/
+theorem restoreModes_keeps {α : Type} (π : Vt → α) (hπ : ∀ w n, π (w.restoreMode n) = π w) :
+    ∀ (ps : List (Nat × Bool)) (v : Vt), π (ps.foldl (fun w p => w.restoreMode p.1) v) = π v
+  | [], _ => rfl
+  | p :: ps, v => (restoreModes_keeps π hπ ps (v.restoreMode p.1)).trans (hπ v p.1)
+
+/-- A projection XTSAVE of each mode keeps, XTSAVE of modes keeps. -/
+theorem saveModes_keeps {α : Type} (π : Vt → α) (hπ : ∀ w n, π (w.saveMode n) = π w) :
+    ∀ (ps : List (Nat × Bool)) (v : Vt), π (ps.foldl (fun w p => w.saveMode p.1) v) = π v
+  | [], _ => rfl
+  | p :: ps, v => (saveModes_keeps π hπ ps (v.saveMode p.1)).trans (hπ v p.1)
+
 theorem frame_backTab (v : Vt) : v.backTab = { v with cursor := v.backTab.cursor } := by rfl
 
 theorem frame_backspace (v : Vt) : v.backspace = { v with cursor := v.backspace.cursor } := by
@@ -1720,7 +1783,9 @@ theorem frame_csiDispatch_tbc (v : Vt) (s : CsiState) :
     subst hw
     split <;> rfl
 
-theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) :
+/-- DECSTBM, `r` with no private marker: the scroll region and the cursor. With `?` the final
+byte is XTRESTORE's (`frame_csiDispatch_restore`). -/
+theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = false) :
     v.csiDispatch s 0x72 =
       { v with
         top := (v.csiDispatch s 0x72).top, bot := (v.csiDispatch s 0x72).bot,
@@ -1730,15 +1795,52 @@ theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) :
   · rw [csiDispatch_skipped v hi] at hw; subst hw; rfl
   · unfold Vt.csiDispatch at hw; rw [ite_eq_right hi] at hw
     change
-      (if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
-          Vt.moveTo
-            { v with
-              top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
-            0 0
-        else v) =
+      (if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
+        else
+          if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
+            Vt.moveTo
+              { v with
+                top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
+              0 0
+          else v) =
         w at hw
+    rw [ite_eq_right (by simp [hp])] at hw
     subst hw
     split <;> rfl
+
+/-- XTRESTORE of one mode: the modes and the cursor, which origin mode homes. -/
+theorem frame_restoreMode (v : Vt) (n : Nat) :
+    v.restoreMode n =
+      { v with modes := (v.restoreMode n).modes, cursor := (v.restoreMode n).cursor } := by
+  unfold Vt.restoreMode Vt.setMode
+  split <;> (try split) <;> rfl
+
+/-- XTRESTORE, `r` with `?`: the modes and the cursor, which origin mode homes. -/
+theorem frame_csiDispatch_restore (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = true) :
+    v.csiDispatch s 0x72 =
+      { v with
+        modes := (v.csiDispatch s 0x72).modes, cursor := (v.csiDispatch s 0x72).cursor } := by
+  generalize hw : v.csiDispatch s 0x72 = w
+  by_cases hi : (s.ignore || !s.takes 0x72) = true
+  · rw [csiDispatch_skipped v hi] at hw; subst hw; rfl
+  · unfold Vt.csiDispatch at hw; rw [ite_eq_right hi] at hw
+    change
+      (if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
+        else
+          if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
+            Vt.moveTo
+              { v with
+                top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
+              0 0
+          else v) =
+        w at hw
+    rw [ite_eq_left hp] at hw
+    subst hw
+    generalize s.params.toList = l
+    induction l generalizing v with
+    | nil => rfl
+    | cons p ps ih =>
+      rw [List.foldl_cons, ih (v.restoreMode p.1), frame_restoreMode v p.1]
 
 /-! ### The cut `print` induces — everything it does not write
 
