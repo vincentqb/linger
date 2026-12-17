@@ -283,9 +283,10 @@ inductive Outcome where
   | stopped (signal : UInt8)
   deriving Repr, Inhabited
 
-/-- A fixed checkpoint view. Redraw from the original snapshot on resize;
-discard input except the detach key. The title shows the glyph of `status`'s state, the saved
-session's.
+/-- A fixed checkpoint view. Redraw from the original snapshot on each resize SIGWINCH tells, one
+that ended at the size it began at too, or, where SIGWINCH is not heard, on a change of the
+terminal's size (`Os.Shell.Resizes`); discard input except the detach key. The title shows the
+glyph of `status`'s state, the saved session's.
 Ownership was released after loading, so this viewer cannot block another process from
 resuming the session. A signal of `handbackSignals` ends it as the detach key does, and it answers
 `stopped` with the first that came, even during the handback (`watching`). -/
@@ -293,13 +294,18 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
     IO Outcome :=
   watching handbackSignals Outcome.stopped fun stops => do
     let saved ← termRaw stdinFd
+    let sizes ← resizes
     try
       let fds := #[stdinFd]
       let events := #[POLLIN]
+      -- each resize SIGWINCH tells redraws the view at the size the terminal has by then, one that
+      -- ended at the size it began at too; where SIGWINCH is not heard, a change of the terminal's
+      -- size does
       let mut lastSize : Option (UInt32 × UInt32) := none
       while true do
+        let resized ← sizes.came
         let size ← winsizeGet stdinFd
-        if lastSize != some size then
+        if lastSize.isNone || resized || !sizes.heard && lastSize != some size then
           let cols := if size.1 == 0 then snapshot.colCount else size.1.toNat
           let rows := if size.2 == 0 then snapshot.rowCount else size.2.toNat
           let view :=
@@ -333,6 +339,7 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
               return .detached
       return .detached
     finally
+      sizes.stop
       try
         writeAll stdoutFd (ByteArray.mk Terminal.Render.leaveAnsi.toArray)
       finally

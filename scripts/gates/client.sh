@@ -263,7 +263,7 @@ done
 for tie in \
   'IO Outcome := do try watching handbackSignals Outcome[.]stopped fun stops => do let detachEnabled' \
   'let revs ← poll #[[]stdinFd, fd[]] #[[]POLLIN, POLLIN[]] 200 if let some signal[[:space:]]*← stops[.]came then result := [.]stopped signal leaving := true continue' \
-  'IO Outcome := watching handbackSignals Outcome[.]stopped fun stops => do let saved ← termRaw stdinFd try' \
+  'IO Outcome := watching handbackSignals Outcome[.]stopped fun stops => do let saved ← termRaw stdinFd let sizes ← resizes try' \
   'let ready ← poll fds events 200 if let some signal[[:space:]]*← stops[.]came then return [.]stopped signal'; do
   flat_has "$client_code" "$tie" \
     || fail "an attached client ends on a signal other than as a detach does: $tie"

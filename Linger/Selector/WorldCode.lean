@@ -69,8 +69,11 @@ it opens, and at once after the refresh key, or once the listing running then en
 listings, one each second, list local rows alone and keep the remote rows the last remote query
 reported, and the header says how long before the latest listing that query started
 (`Picker.ageParts`), so the age changes as those listings repaint, with no timer of its own. The
-first frame, the first after a resize and the first after the refresh key, which clears and
-redraws the screen as Ctrl-L does in a line editor, paint every row; after that a change writes
+first frame, the first after each resize SIGWINCH tells, one that ended at the size it began at
+too, since the terminal may have changed its screen as it resized, or, where SIGWINCH is not
+heard, after a change of the terminal's size (`Os.Shell.Resizes`), and the first after the
+refresh key, which clears and redraws the screen as Ctrl-L does in a line editor, paint every
+row; after that a change writes
 only the rows it changed (`Picker.update`). The rows are in `View.sort`'s order when the visit
 opens, at once on the refresh key and again after the listing it starts; any other listing keeps
 the rows shown where they are, a new row last (`Picker.relist`). A row whose daemon did not answer a
@@ -95,6 +98,7 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
       (Linger.Os.Env.withColor terminal (← IO.getEnv "NO_COLOR") term)
   let home ← accountHome
   let saved ← termRaw stdinFd
+  let sizes ← resizes
   try
     writeAll stdoutFd (ByteArray.mk Linger.Selector.impl.enterAnsi.toArray)
     writeAll stdoutFd (ByteArray.mk (Terminal.Title.ansi "linger").toArray)
@@ -123,9 +127,15 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
     -- whether the next listing to start, and the running one, sort the rows again
     let mut sortNext := false
     let mut sorting := false
+    -- each resize SIGWINCH tells paints every row again, at the size the terminal has by then, one
+    -- that ended at the size it began at too; where SIGWINCH is not heard, a change of the
+    -- terminal's size does
     while true do
+      if ← sizes.came then
+        shown := none
+        dirty := true
       let current ← winsizeGet stdoutFd
-      if dirty || current != size then
+      if dirty || !sizes.heard && current != size then
         let rows :=
           Linger.Selector.impl.frameRows state snapshot (statuses.getD · default) loaded paint false
             remoteAge current.1.toNat current.2.toNat
@@ -232,6 +242,7 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
         pending.set (some (← Os.Shell.Command.start executable args))
     return .cancel
   finally
+    sizes.stop
     try
       try
         writeAll stdoutFd (ByteArray.mk Linger.Selector.impl.exitAnsi.toArray)

@@ -2609,7 +2609,7 @@ private def refreshFailureChecks (e : Env) : IO Unit := do
           return displayed && (← acceptThenCancel s) && (← f.visits) == attachVisit ["gamma.x"]
 
 /-- The refresh checks of a slow listing, which a key cancels, and of what a resized or a short
-terminal shows. -/
+terminal shows, a resize that SIGWINCH alone tells among them. -/
 private def refreshSlowChecks (e : Env) : IO Unit := do
   for (phase, serial) in [("initial", 1), ("refresh", 2)] do
     for (slug, key) in [("ctrl-c", "\x03"), ("escape", "\x1b")] do
@@ -2677,6 +2677,49 @@ private def refreshSlowChecks (e : Env) : IO Unit := do
               return false
             return fits && (← acceptThenCancel s) && (← f.visits) == attachVisit [target])
           "both" 80 12
+  check e "sigwinch"
+      "picker paints every row again for a resize SIGWINCH tells, one that ends at the size it began at too, and none for a stop and a continue alone"
+      fun f =>
+      withPrompt f.picker #[] fun s => do
+        let pid ← numberFile (f.root / "manager-pid")
+        -- stopped, the picker sees none of the sizes its terminal passes through, so that only the
+        -- SIGWINCH the kernel holds for it until it continues tells it of a resize
+        let paused (between : IO Unit) : IO Bool := do
+          unless ← f.signal pid sigstop do
+            return false
+          unless ← await s!"the picker {pid} to stop" (stopped (UInt32.ofNat pid)) do
+            return false
+          between
+          unless ← f.signal pid sigcont do
+            return false
+          await s!"the picker {pid} to run again" (return !(← stopped (UInt32.ofNat pid)))
+        let start ← s.mark
+        unless ← paused (pure ()) do
+          return false
+        -- a claim about time: a picker that painted every row for SIGCONT would within this
+        -- second, and a host slower to run it could pass such a picker, a miss, never a failure
+        s.observe 1000
+        let output ← s.output.get
+        let alone := !hasBytes (output.extract start output.size) fullFrame
+        let start ← s.mark
+        let resize : IO Unit := do
+          s.client.resize 40 6
+          s.client.resize 80 12
+        unless ← paused resize do
+          return false
+        let told ← s.untilOutput (hasBytes · fullFrame) start "the frame a resize paints"
+        let vt ← s.capture "sigwinch-frame"
+        let output ← s.output.get
+        -- over a screen something else covered with `X`, what the picker wrote once it continued
+        -- shows exactly what the picker shows: it painted every row again
+        let covered :=
+          (Vt.init 80 12).feedBytes (ByteArray.mk (List.replicate (80 * 12) 0x58).toArray)
+        let redrawn :=
+          screenText (covered.feedBytes (output.extract start output.size)) == screenText vt
+        IO.FS.writeFile (f.root / "sigwinch-observation")
+            s!"alone={alone}\ntold={told}\nredrawn={redrawn}\n"
+        s.text "\x03"
+        return alone && told && redrawn && (← restored s 130) && (← f.visits) == listed
   for (slug, description, rows) in [("one-row", "one-row", 1), ("two-rows", "two-row", 2)] do
     check e slug s!"picker probe keeps its current candidate visible in a {description} terminal"
         fun f =>

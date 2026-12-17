@@ -1339,6 +1339,55 @@ def watching {α : Type} (signals : List Std.Async.Signal) (stopped : UInt8 → 
     return stopped signal
   IO.ofExcept result
 
+/-- The resizes of this process's terminal, as SIGWINCH tells them: the signal a terminal's driver
+sends its foreground process group once its size has changed, which takes no action by default,
+and which a program that paints a screen reads as a sign to paint all of it again, at the size the
+terminal has by then, even after a resize that ended at the size it began at, since the terminal
+may have changed its screen as it resized (`Resizes.came`). -/
+structure Resizes where
+  /-- SIGWINCH's waiter, which goes on listening once it has heard one, and the task that the first
+  SIGWINCH not yet told resolves: `none` where SIGWINCH cannot be heard. -/
+  waiter : Option (Std.Async.Signal.Waiter × IO.Ref (Std.Async.AsyncTask Int)) := none
+
+/-- Whether this process hears SIGWINCH, so that `Resizes.came` tells each resize: where it does
+not, a caller sees a resize only as a change of its terminal's size. -/
+def Resizes.heard (r : Resizes) : Bool := r.waiter.isSome
+
+/-- Hear SIGWINCH until `Resizes.stop`: each that comes is told by `Resizes.came` instead of taking
+its default action, none. A process that cannot hear it hears none (`Resizes.heard`). Never
+throws. -/
+def resizes : IO Resizes := do
+  match ← (watchOne .sigwinch).toBaseIO with
+  | .ok (waiter, task) =>
+    return { waiter := some (waiter, ← IO.mkRef task) }
+  | .error _ =>
+    return {}
+
+/-- Whether SIGWINCH came since the last call, or since `resizes` began to hear it: however many
+came meanwhile are told once, so a caller paints its screen once for them, at the size it reads of
+its terminal after the call, the size the last of them left. Always `false` where SIGWINCH is not
+heard (`Resizes.heard`). -/
+def Resizes.came (r : Resizes) : IO Bool := do
+  let some (waiter, task) := r.waiter | return false
+  if (← (← task.get).getState) != IO.TaskState.finished then
+    return false
+  -- the next task, which a SIGWINCH that came once the last task had resolved resolves at once:
+  -- told with the last, it gives way to the task of the next SIGWINCH to come
+  let mut next ← waiter.wait
+  if (← next.getState) == IO.TaskState.finished then
+    next ← waiter.wait
+  task.set next
+  return true
+
+/-- Stop hearing SIGWINCH, which takes its default action, none, again. Never throws, so a cleanup
+that ends with it cannot lose what follows. -/
+def Resizes.stop (r : Resizes) : IO Unit := do
+  if let some (waiter, _) := r.waiter then
+    try
+      waiter.stop
+    catch _ =>
+      pure ()
+
 /-- End this process as `signal` ends a program that does not catch it, once nothing in it catches
 the signal any more, as after `Watched.stop`: flush standard output and standard error, then send
 the signal to this process, so that whoever waits for the process sees the signal itself, as a

@@ -95,6 +95,25 @@ def checkpointChecks (e : Env) : IO Unit := do
           !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
         s!"saved viewing discards input without changing the checkpoint or starting a daemon \
           ({drawn.length} bytes drawn)"
+    -- stopped, the viewer sees none of the sizes its terminal passes through, so that only the
+    -- SIGWINCH the kernel holds for it until it continues tells it of a resize, here one that ends
+    -- at the size it began at
+    let resizeStopped : IO Bool := do
+      unless ← Os.Shell.signalChild viewer.pid Os.Shell.sigstop do
+        return false
+      unless ← await s!"the viewer {viewer.pid} to stop" (stopped viewer.pid) do
+        return false
+      viewer.resize 12 2
+      viewer.resize 40 4
+      unless ← Os.Shell.signalChild viewer.pid Os.Shell.sigcont do
+        return false
+      await s!"the viewer {viewer.pid} to run again" (return !(← stopped viewer.pid))
+    let resumed ← resizeStopped
+    let told ← IO.mkRef ByteArray.empty
+    let redrawnAgain ← viewer.awaitText told (hasBytes · wideFrame)
+    expect (resumed && redrawnAgain)
+        "a saved view redraws from its snapshot for a resize SIGWINCH tells, one that ends at the \
+          size it began at too"
     viewer.detach
     -- the viewer exits, so this reads to its end of file
     let back ← drain viewer.fd hangMs
