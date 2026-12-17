@@ -1088,6 +1088,62 @@ theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw 
   rw [ite_eq_right (show ¬((v.getCell v.cursor.x v.cursor.y).marks.length ≥ 8) from by omega)]
   split <;> rfl
 
+/-- A mark aimed at a wide glyph's **shadow**, from one column past it: `printMark` follows the
+shadow back and writes the glyph's cell. The row painter reaches this state on every marked wide
+glyph in a row's interior, since it writes the marks right after the glyph, whose advance passed
+the shadow. -/
+theorem print_mark_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWidth m = 0)
+    (hpend : v.cursor.pending = false) (hsh : (v.getCell (v.cursor.x - 1) v.cursor.y).width = 0)
+    (hne : v.cursor.x - 1 ≠ 0)
+    (hcap : (v.getCell (v.cursor.x - 1 - 1) v.cursor.y).marks.length < 8) :
+    v.print m =
+      {
+        (v.putCell (v.cursor.x - 1 - 1) v.cursor.y
+              { v.getCell (v.cursor.x - 1 - 1) v.cursor.y with
+                marks := (v.getCell (v.cursor.x - 1 - 1) v.cursor.y).marks ++ [m] }).mendRow
+          (v.cursor.x - 1 - 1) v.cursor.y with
+        last := if isFormatter m.toNat then none else v.last } := by
+  unfold Vt.print
+  simp only [hpc, hw]
+  rw [ite_eq_left (by decide)]
+  unfold Vt.printMark
+  simp only [hpend, ite_false, Bool.false_eq_true]
+  rw [ite_eq_left
+      (show ((v.getCell (v.cursor.x - 1) v.cursor.y).width == 0 && v.cursor.x - 1 != 0) = true from
+        by
+        rw [hsh]
+        simp only [Bool.and_eq_true, bne_iff_ne]
+        exact ⟨rfl, hne⟩)]
+  rw [ite_eq_right
+      (show ¬((v.getCell (v.cursor.x - 1 - 1) v.cursor.y).marks.length ≥ 8) from by omega)]
+  split <;> rfl
+
+/-- The same, **on** the shadow with wrap pending: a wide glyph whose shadow is the final
+column leaves the cursor there, and `printMark` follows the shadow back to the glyph. -/
+theorem print_mark_pending_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
+    (hw : charWidth m = 0) (hpend : v.cursor.pending = true)
+    (hsh : (v.getCell v.cursor.x v.cursor.y).width = 0) (hne : v.cursor.x ≠ 0)
+    (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
+    v.print m =
+      {
+        (v.putCell (v.cursor.x - 1) v.cursor.y
+              { v.getCell (v.cursor.x - 1) v.cursor.y with
+                marks := (v.getCell (v.cursor.x - 1) v.cursor.y).marks ++ [m] }).mendRow
+          (v.cursor.x - 1) v.cursor.y with
+        last := if isFormatter m.toNat then none else v.last } := by
+  unfold Vt.print
+  simp only [hpc, hw]
+  rw [ite_eq_left (by decide)]
+  unfold Vt.printMark
+  simp only [hpend, ite_true]
+  rw [ite_eq_left
+      (show ((v.getCell v.cursor.x v.cursor.y).width == 0 && v.cursor.x != 0) = true from by
+        rw [hsh]
+        simp only [Bool.and_eq_true, bne_iff_ne]
+        exact ⟨rfl, hne⟩)]
+  rw [ite_eq_right (show ¬((v.getCell (v.cursor.x - 1) v.cursor.y).marks.length ≥ 8) from by omega)]
+  split <;> rfl
+
 /-! ## The emulator only reaches grids a repaint can reproduce
 
 `Good` bounds the emulator; this bounds what it *stores*. `Render.restore`

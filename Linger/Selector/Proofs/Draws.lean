@@ -563,37 +563,35 @@ private theorem drawing_penSgr (p : Pen) (hp : Plain p) : Drawing (Terminal.Rend
 
 /-! ## A frame and an update -/
 
-private theorem drawing_rowSlot (acc : List UInt8 × Pen × Nat) (c : Cell) (hacc : Drawing acc.1)
+private theorem drawing_rowSlot (acc : List UInt8 × Pen) (c : Cell) (hacc : Drawing acc.1)
     (hc : Fit c) (hp : Plain c.pen) : Drawing (Terminal.Render.rowSlot acc c).1 := by
-  obtain ⟨s, pen, x⟩ := acc
-  obtain ⟨-, hmarks, hlen, hbase, hw⟩ := hc
+  obtain ⟨s, pen⟩ := acc
+  obtain ⟨-, hmarks, hlen, hbase, -⟩ := hc
   unfold Terminal.Render.rowSlot
   dsimp only
   split
-  · rename_i h0
-    have h0' : c.width = 0 := by simpa using h0
-    rw [hw (by omega)]
-    simpa [Terminal.Render.utf8s] using hacc
+  · exact hacc
   · rename_i h0
     have h0' : c.width ≠ 0 := by simpa using h0
     refine drawing_append ?_ ?_
     · split
       · exact hacc
       · exact drawing_append hacc (drawing_penSgr _ hp)
-    · split
-      · rename_i h2
-        simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h2
-        exact absurd (hw (by omega)) h2.2
-      · have hb : Terminal.Vt.Ref.width c.base ≠ 0 := by
-          have := hbase h0'
-          show Terminal.Vt.charWidth c.base ≠ 0
-          omega
-        exact drawing_cell c.base c.marks hb (fun m hm => (hmarks m hm).2) hlen
+    · have hb : Terminal.Vt.Ref.width c.base ≠ 0 := by
+        have := hbase h0'
+        show Terminal.Vt.charWidth c.base ≠ 0
+        omega
+      show
+        Drawing
+          (Terminal.Render.utf8 (Terminal.Render.safeChar (Terminal.Render.baseGlyph c.base)) ++
+            Terminal.Render.utf8s c.marks)
+      rw [Terminal.Render.baseGlyph_of_width hb]
+      exact drawing_cell c.base c.marks hb (fun m hm => (hmarks m hm).2) hlen
 
 private theorem drawing_rowAnsi (row : Terminal.Vt.Row) (pen : Pen) (h : ∀ c ∈ row.toList, Fit c)
     (hp : ∀ c ∈ row.toList, Plain c.pen) : Drawing (Terminal.Render.rowAnsi row pen).1 := by
   have key :
-    ∀ (cells : List Cell) (acc : List UInt8 × Pen × Nat),
+    ∀ (cells : List Cell) (acc : List UInt8 × Pen),
       Drawing acc.1 →
         (∀ c ∈ cells, Fit c) →
         (∀ c ∈ cells, Plain c.pen) → Drawing (cells.foldl Terminal.Render.rowSlot acc).1 := by

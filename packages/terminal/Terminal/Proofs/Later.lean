@@ -153,7 +153,7 @@ theorem spared_utf8s (cs : List Char) : Spared (utf8s cs) := by
 
 /-- …and so does a cell's text. -/
 theorem spared_cellText (c : Cell) : Spared (cellText c) :=
-  Spared.streamPred.append (spared_utf8_safe c.base) (spared_utf8s c.marks)
+  Spared.streamPred.append (spared_utf8_safe (baseGlyph c.base)) (spared_utf8s c.marks)
 
 /-- A line break keeps what XTSAVE saved, -/
 theorem spared_crlf : Spared [0x0D, 0x0A] := by
@@ -183,10 +183,7 @@ theorem spared_home : Spared (csiB ++ [0x48]) := by
 theorem spared_gridAnsi (g : Array Row) : Spared (gridAnsi g) :=
   Spared.streamPred.gridAnsi (spared_csiNum 0 (by decide) (by decide) (by decide)) spared_home
     spared_crlf
-    (fun row p =>
-      Spared.streamPred.rowAnsi spared_penSgr spared_utf8_safe spared_utf8s
-        (fun n => spared_csiNum n (by decide) (by decide) (by decide)) row p)
-    g
+    (fun row p => Spared.streamPred.rowAnsi spared_penSgr spared_utf8_safe spared_utf8s row p) g
 
 /-- The title's replay keeps what XTSAVE saved. -/
 theorem spared_titleAnsi (v : Vt) : Spared (titleAnsi v) := by

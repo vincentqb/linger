@@ -28,7 +28,7 @@ public section
 
 A frame is a repaint of its picture (`gridAnsi`), and an update moves the cursor to each row that
 differs and paints it from the default pen. Each piece they write, a reset, a pen's SGR, a
-character, CR and LF, CUP and CHA, leaves the fields of the rest as it found them, and so does
+character, CR and LF and CUP, leaves the fields of the rest as it found them, and so does
 every stream of those pieces (`Fixes`, of `Terminal.Proofs.Render.Keeps`). Over a terminal between
 control sequences and characters, the rest is those fields, so the chooser's frames and updates
 keep it; and those pieces are tokens that only draw (`Linger.Selector.Proofs.Draws`), so the
@@ -57,18 +57,12 @@ private theorem vtRest_sgr (w : Vt) (t : CsiState) : vtRest (w.csiDispatch t 0x6
 private theorem vtRest_cup (w : Vt) (t : CsiState) : vtRest (w.csiDispatch t 0x48) = vtRest w := by
   rw [frame_csiDispatch_cup]; rfl
 
-private theorem vtRest_cha (w : Vt) (t : CsiState) : vtRest (w.csiDispatch t 0x47) = vtRest w := by
-  rw [frame_csiDispatch_cha]; rfl
-
 /-- Bytes that keep the fields of the rest, from a state between control sequences and
 characters to another. -/
 private abbrev KeepsRest (bs : Bytes) : Prop := Fixes vtRest bs
 
 private theorem keepsRest_penSgr (p : Pen) : KeepsRest (penSgr p) :=
   fixes_penSgr psBlind_vtRest p vtRest_sgr
-
-private theorem keepsRest_cha (n : Nat) : KeepsRest (csiNum n 0x47) :=
-  fixes_csiNum psBlind_vtRest n 0x47 (by decide) (by decide) vtRest_cha
 
 private theorem keepsRest_sgr0 : KeepsRest (csiNum 0 0x6D) :=
   fixes_csiNum psBlind_vtRest 0 0x6D (by decide) (by decide) vtRest_sgr
@@ -106,8 +100,7 @@ private theorem keepsRest_home : KeepsRest (csiB ++ [0x48]) := by
   rwa [List.append_nil] at h
 
 private theorem keepsRest_rowAnsi (row : Row) (p : Pen) : KeepsRest (rowAnsi row p).1 :=
-  (Fixes.streamPred vtRest).rowAnsi keepsRest_penSgr keepsRest_utf8_safe keepsRest_utf8s
-    keepsRest_cha row p
+  (Fixes.streamPred vtRest).rowAnsi keepsRest_penSgr keepsRest_utf8_safe keepsRest_utf8s row p
 
 private theorem keepsRest_gridAnsi (g : Array Row) : KeepsRest (gridAnsi g) :=
   (Fixes.streamPred vtRest).gridAnsi keepsRest_sgr0 keepsRest_home keepsRest_crlf keepsRest_rowAnsi

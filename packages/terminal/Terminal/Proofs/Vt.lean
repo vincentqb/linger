@@ -1022,6 +1022,23 @@ theorem cursor_print_mark_pending {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (v.print m).cursor = v.cursor := by
   rw [print_mark_pending_eq hpc hw hpend hnw hcap, cursor_mendRow, cursor_putCell]
 
+/-- A mark aimed at a wide glyph's shadow moves nothing either: `print_mark_shadow_eq` is a
+write on the glyph and a mend. -/
+theorem cursor_print_mark_shadow {v : Vt} {m : Char} (hpc : v.printChar m = m)
+    (hw : charWidth m = 0) (hpend : v.cursor.pending = false)
+    (hsh : (v.getCell (v.cursor.x - 1) v.cursor.y).width = 0) (hne : v.cursor.x - 1 ≠ 0)
+    (hcap : (v.getCell (v.cursor.x - 1 - 1) v.cursor.y).marks.length < 8) :
+    (v.print m).cursor = v.cursor := by
+  rw [print_mark_shadow_eq hpc hw hpend hsh hne hcap, cursor_mendRow, cursor_putCell]
+
+/-- …nor one on the shadow with wrap pending, which it leaves armed. -/
+theorem cursor_print_mark_pending_shadow {v : Vt} {m : Char} (hpc : v.printChar m = m)
+    (hw : charWidth m = 0) (hpend : v.cursor.pending = true)
+    (hsh : (v.getCell v.cursor.x v.cursor.y).width = 0) (hne : v.cursor.x ≠ 0)
+    (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
+    (v.print m).cursor = v.cursor := by
+  rw [print_mark_pending_shadow_eq hpc hw hpend hsh hne hcap, cursor_mendRow, cursor_putCell]
+
 /-! ### Sticky projections of a print
 
 The complete print projects `off_print`. -/

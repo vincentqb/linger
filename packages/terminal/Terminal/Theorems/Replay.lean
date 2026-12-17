@@ -35,6 +35,7 @@ import all Terminal.Proofs.Held
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
+import all Terminal.Proofs.Joined
 
 /-! # Part 1 of `Challenge.lean`: replay and the live terminal
 
@@ -376,6 +377,44 @@ theorem replay_synchronized_rejects_bare :
     decide +kernel
   rw [bare] at lead
   simp [Render.syncBegin] at lead
+
+theorem replay_marks_joined (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
+    (bytes : Render.Bytes) (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    Render.MarksJoined bytes := by
+  have streamed : Replay.Emits Replay.next budget (Replay.start v) (Render.synced v) := by
+    rw [← Replay.start_faithful v]
+    exact Replay.emits_remaining budget positive (Replay.start v)
+  rw [Replay.Emits.unique emits streamed]
+  exact Render.marksJoined_synced v
+
+theorem replay_marks_joined_rejects_cha :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.chaPaired Replay.next) budget (Replay.start v) bytes →
+                Render.MarksJoined bytes := by
+  intro h
+  -- on a screen of three columns, a wide glyph and a combining mark: the wrong step writes the
+  -- mark after a CHA to the glyph's second column, where the reading joins it to nothing
+  obtain ⟨bytes, emits⟩ := Replay.emits_chaPaired 4096 (by decide) (Replay.start Replay.wideMarked)
+  exact
+    Render.not_marksJoined_of_prefix (Replay.Emits.firstChunks_prefix 5 emits)
+      Replay.wideMarked_encoded Replay.wideMarked_refused (h 4096 (by decide) _ bytes emits)
+
+theorem rows_marks_joined (row : Vt.Row) (pen : Vt.Pen) :
+    Render.MarksJoined (Render.rowAnsi row pen).1 := Render.marksJoined_rowAnsi row pen
+
+theorem rows_marks_joined_rejects_cha :
+    ¬∀ (row : Vt.Row) (pen : Vt.Pen),
+        Render.MarksJoined (Render.chaPair Render.rowAnsi row pen).1 := by
+  intro h
+  -- a wide glyph with a combining mark, its shadow and a blank
+  exact
+    absurd
+      (h #[{ base := '\u6F22', width := 2, marks := ['\u0301'] }, { base := ' ', width := 0 }, {}]
+        {})
+      (by decide +kernel)
 
 theorem history_grows (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :

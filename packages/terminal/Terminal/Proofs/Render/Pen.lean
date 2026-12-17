@@ -378,18 +378,30 @@ theorem utf8s_feed :
     rw [utf8s_feed cs h1 h2 h3]
     rfl
 
+/-- A base that takes a column is written as itself. -/
+theorem baseGlyph_of_width {c : Char} (h : charWidth c ≠ 0) : baseGlyph c = c := by
+  simp [baseGlyph, h]
+
 /-- **A painted cell is a chain of prints**: its base glyph, then each of
 its combining marks. Where those land is `Vt.print`'s business: `Vt.printMark` moves a
 mark aimed at a wide glyph's shadow onto the glyph. -/
 theorem cellText_feed {v : Vt} (c : Cell) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (ha : v.u8acc = 0) :
     v.feed (cellText c) =
-      c.marks.foldl (fun w m => w.print (safeChar m)) (v.print (safeChar c.base)) := by
-  have hb := safeChar_printable c.base
+      c.marks.foldl (fun w m => w.print (safeChar m)) (v.print (safeChar (baseGlyph c.base))) := by
+  have hb := safeChar_printable (baseGlyph c.base)
   unfold cellText
-  rw [feed_append, utf8_feed (safeChar c.base) hb hg hu ha]
-  obtain ⟨h1, h2, h3⟩ := print_quiet (safeChar c.base) hg hu ha
+  rw [feed_append, utf8_feed (safeChar (baseGlyph c.base)) hb hg hu ha]
+  obtain ⟨h1, h2, h3⟩ := print_quiet (safeChar (baseGlyph c.base)) hg hu ha
   exact utf8s_feed c.marks h1 h2 h3
+
+/-- `cellText_feed` for a base that takes a column, the one every cell of a renderable grid
+holds. -/
+theorem cellText_feed_of_width {v : Vt} (c : Cell) (hw : charWidth c.base ≠ 0)
+    (hg : v.pstate = .ground) (hu : v.u8need = 0) (ha : v.u8acc = 0) :
+    v.feed (cellText c) =
+      c.marks.foldl (fun w m => w.print (safeChar m)) (v.print (safeChar c.base)) := by
+  rw [cellText_feed c hg hu ha, baseGlyph_of_width hw]
 
 /-- The row separator is a carriage return and a line feed, nothing more.
 `joinCRLF` emits no trailing one, which is what keeps the last row from

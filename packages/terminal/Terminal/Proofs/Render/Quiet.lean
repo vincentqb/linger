@@ -534,11 +534,10 @@ theorem quiet_utf8_safe (ch : Char) : Quiet (utf8 (safeChar ch)) :=
 
 theorem quiet_cellText (c : Cell) : Quiet (cellText c) := by
   unfold cellText
-  exact (quiet_utf8_safe c.base).append (quiet_utf8s c.marks)
+  exact (quiet_utf8_safe _).append (quiet_utf8s c.marks)
 
 theorem quiet_rowAnsi (row : Row) (p : Pen) : Quiet (rowAnsi row p).1 :=
-  Quiet.streamPred.rowAnsi quiet_penSgr quiet_utf8_safe quiet_utf8s
-    (fun n => quiet_csiNum n 0x47 (by decide) (by decide) (by decide) (by decide)) row p
+  Quiet.streamPred.rowAnsi quiet_penSgr quiet_utf8_safe quiet_utf8s row p
 
 theorem quiet_gridAnsi (grid : Array Row) : Quiet (gridAnsi grid) := by
   refine

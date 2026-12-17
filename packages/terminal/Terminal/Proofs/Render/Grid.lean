@@ -28,7 +28,7 @@ against stated positively. -/
 
 /-- **What a row's paint owes the grid walk**: it changes no cell outside row `y`, resizes
 no row, and changes neither dimension. Composable by `trans`, which is the whole point —
-the row's bytes arrive in pieces (a pen prefix, a glyph, a `CHA`, marks) and each piece
+the row's bytes arrive in pieces (a pen prefix, a glyph, its marks) and each piece
 must be transparent off row `y`. -/
 structure OffRow (y : Nat) (u u' : Vt) : Prop where
   /-- Bounded to rows the grid actually has, and that bound is load-bearing: out of range
@@ -61,7 +61,7 @@ theorem OffRow.trans {y : Nat} {u u' u'' : Vt} (h1 : OffRow y u u') (h2 : OffRow
     h2.cols.trans h1.cols, h2.sb.trans h1.sb⟩
 
 /-- A stream that writes no cell at all is transparent off every row. Covers the pen
-prefix and both `CHA`s. -/
+prefix. -/
 theorem OffRow.of_grid_eq {y : Nat} {u u' : Vt} (hg : u'.grid = u.grid) (hc : u'.cols = u.cols)
     (hsb : u'.sb = u.sb) : OffRow y u u' := by
   refine ⟨fun i y' _ hlt => ?_, fun y' => ?_, by rw [hg], hc, hsb⟩
@@ -91,12 +91,6 @@ theorem offRow_pen_prefix {w : Vt} (y : Nat) (c : Cell) (p : Pen) (hg : w.pstate
   · rw [ite_eq_left hpe]; exact OffRow.refl y w
   · rw [ite_eq_right hpe]; exact offRow_penSgr y c.pen hg hu
 
-theorem offRow_cha {w : Vt} (y n : Nat) (hg : w.pstate = .ground) (hu : w.u8need = 0) (hn : 0 < n)
-    (hlt : n < 65535) : OffRow y w (w.feed (csiNum n 0x47)) :=
-  OffRow.of_grid_eq (by rw [cha_feed_eq n hg hu hn hlt, frame_setCol])
-    (by rw [cha_feed_eq n hg hu hn hlt, frame_setCol])
-    (by rw [cha_feed_eq n hg hu hn hlt, frame_setCol])
-
 /-! ### `OffRow` for the cell rungs
 
 Each mirrors a rung's hypotheses, because each needs the same reduction of the print to
@@ -118,7 +112,8 @@ theorem offRow_narrow {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowO
       hwid]
   have hpd : w.cursor.pending = false := by rw [hm.pend, hpend]
   have hfeed : w.feed (cellText (g.at k)) = w.print (g.at k).base := by
-    rw [cellText_feed (g.at k) hm.ground hm.u8need hm.u8acc, hmk, safeChar_of_emittable hem]
+    rw [cellText_feed_of_width (g.at k) (by omega) hm.ground hm.u8need hm.u8acc, hmk,
+      safeChar_of_emittable hem]
     rfl
   have hgs : w.cursor.y < w.clearPending.grid.size := by
     show w.cursor.y < w.grid.size
@@ -158,7 +153,8 @@ theorem offRow_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk 
   have hfitc : w.cursor.x + 1 < w.cols := by
     rw [hx]; exact hfit
   have hfeed : w.feed (cellText (g.at k)) = w.print (g.at k).base := by
-    rw [cellText_feed (g.at k) hm.ground hm.u8need hm.u8acc, hmk, safeChar_of_emittable hem]
+    rw [cellText_feed_of_width (g.at k) (by omega) hm.ground hm.u8need hm.u8acc, hmk,
+      safeChar_of_emittable hem]
     rfl
   have hgs : w.cursor.y < w.clearPending.grid.size := by
     show w.cursor.y < w.grid.size
@@ -182,14 +178,13 @@ theorem offRow_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk 
   · rw [frame_printAdvance]; dsimp only; rw [frame_mendRow]; dsimp only
     rw [frame_putCell]; dsimp only; rw [frame_putCell]; dsimp only; rw [frame_clearPending]
 
-/-- **A combining mark's bytes touch no other row.** Mirrors `mark_step`, including its
-interior/margin disjunction, since the two use different `printMark` equations. -/
+/-- **A combining mark's bytes touch no other row.** Mirrors `mark_step`, including its four
+cases (`Aims`), since each uses its own `printMark` equation. -/
 theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat}
     {done : List Char} (hrow : RowOk cols g) (hwid : (g.at wcol).width ≠ 0) (hwcol : wcol < cols)
-    (hlt : wcol < kf)
-    (hdisj : (Q.x = wcol + 1 ∧ Q.pending = false) ∨ (Q.x = wcol ∧ Q.pending = true))
-    (hcap : done.length < 8) (hm : Matches w Q (withMarks g wcol done) kf) (m : Char)
-    (hmw : charWidth m = 0) (hme : Emittable m) : OffRow Q.y w (w.print (safeChar m)) := by
+    (hlt : wcol < kf) (hdisj : Aims g wcol kf Q) (hcap : done.length < 8)
+    (hm : Matches w Q (withMarks g wcol done) kf) (m : Char) (hmw : charWidth m = 0)
+    (hme : Emittable m) : OffRow Q.y w (w.print (safeChar m)) := by
   have hsafe : safeChar m = m := safeChar_of_emittable hme
   have hcw : charWidth (safeChar m) = 0 := by
     rw [hsafe]; exact hmw
@@ -215,7 +210,7 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
                 marks := (w.getCell wcol Q.y).marks ++ [safeChar m] }).mendRow
           wcol Q.y with
         last := if isFormatter (safeChar m).toNat then none else w.last } := by
-    rcases hdisj with ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩
+    rcases hdisj with ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩ | ⟨hsw, hsk, ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩⟩
     · have hx : w.cursor.x = wcol + 1 := by rw [hm.curX, hQx]
       have hpd : w.cursor.pending = false := by rw [hm.pend, hQp]
       have hx1 : w.cursor.x - 1 = wcol := by omega
@@ -231,6 +226,25 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
       have hcapp : (w.getCell w.cursor.x w.cursor.y).marks.length < 8 := by
         rw [hx, hyk]; exact hcapk
       rw [print_mark_pending_eq hpc hcw hpd hnw hcapp, hx, hyk]
+    · have hx : w.cursor.x = wcol + 2 := by rw [hm.curX, hQx]
+      have hpd : w.cursor.pending = false := by rw [hm.pend, hQp]
+      have hx1 : w.cursor.x - 1 = wcol + 1 := by omega
+      have hx2 : w.cursor.x - 1 - 1 = wcol := by omega
+      have hsh : (w.getCell (w.cursor.x - 1) w.cursor.y).width = 0 := by
+        rw [hx1, hyk, hm.cells (wcol + 1) hsk, at_withMarks_ne g wcol done (wcol + 1) (by omega)]
+        exact hsw
+      have hcapp : (w.getCell (w.cursor.x - 1 - 1) w.cursor.y).marks.length < 8 := by
+        rw [hx2, hyk]; exact hcapk
+      rw [print_mark_shadow_eq hpc hcw hpd hsh (by omega) hcapp, hx2, hyk]
+    · have hx : w.cursor.x = wcol + 1 := by rw [hm.curX, hQx]
+      have hpd : w.cursor.pending = true := by rw [hm.pend, hQp]
+      have hx1 : w.cursor.x - 1 = wcol := by omega
+      have hsh : (w.getCell w.cursor.x w.cursor.y).width = 0 := by
+        rw [hx, hyk, hm.cells (wcol + 1) hsk, at_withMarks_ne g wcol done (wcol + 1) (by omega)]
+        exact hsw
+      have hcapp : (w.getCell (w.cursor.x - 1) w.cursor.y).marks.length < 8 := by
+        rw [hx1, hyk]; exact hcapk
+      rw [print_mark_pending_shadow_eq hpc hcw hpd hsh (by omega) hcapp, hx1, hyk]
   rw [hpm]
   refine OffRow.set_last _ ?_
   refine ⟨fun i y' hne _ => getCell_mark_off w wcol Q.y _ i y' hne, fun y' => ?_, ?_, ?_, ?_⟩
@@ -247,7 +261,7 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
 carrying `Matches` alongside so each step's `offRow_mark` has its hypotheses. -/
 theorem offRow_marks_fold {cols : Nat} {Q : PaintState} {g : Row} {wcol kf : Nat}
     (hrow : RowOk cols g) (hwid : (g.at wcol).width ≠ 0) (hwcol : wcol < cols) (hlt : wcol < kf)
-    (hdisj : (Q.x = wcol + 1 ∧ Q.pending = false) ∨ (Q.x = wcol ∧ Q.pending = true)) :
+    (hdisj : Aims g wcol kf Q) :
     ∀ (rest : List Char) (u : Vt) (acc : List Char),
       (∀ x ∈ acc, charWidth x = 0 ∧ Emittable x) →
         (∀ x ∈ rest, charWidth x = 0 ∧ Emittable x) →
@@ -321,9 +335,11 @@ theorem offRow_narrow_marks_of {w : Vt} {P : PaintState} {g : Row} {k : Nat} (xb
       hrow
       (by
         rw [hwid]; decide)
-      hk (by omega : k < k + 1) hdisj (g.at k).marks (w.feed (utf8 (safeChar (g.at k).base))) []
-      (by simp) hmks (by simpa using hmle) hucols hbase
-  rw [show cellText (g.at k) = utf8 (safeChar (g.at k).base) ++ utf8s (g.at k).marks from rfl,
+      hk (by omega : k < k + 1) (hdisj.elim Or.inl fun h => Or.inr (Or.inl h)) (g.at k).marks
+      (w.feed (utf8 (safeChar (g.at k).base))) [] (by simp) hmks (by simpa using hmle) hucols hbase
+  rw [cellText_of_width hrow
+      (by
+        rw [hwid]; decide),
     feed_append, utf8s_feed (g.at k).marks hbase.ground hbase.u8need hbase.u8acc]
   exact hoffbase.trans hoffmarks
 
@@ -342,14 +358,14 @@ theorem offRow_narrow_margin_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat}
   offRow_narrow_marks_of P.x true hrow hm hpend hk hwid hpen (Or.inr ⟨hPx, rfl⟩)
     (fun hr hm' hw hmk hp => step_narrow_margin hr hm' hPx hpend hk hmar hw hmk hp)
 
-/-- **A wide glyph carrying marks is transparent off its row**, for either base step.
-Four pieces — glyph, `CHA`, marks, `CHA` — composed by `trans`. The two `CHA`s write no
-cell at all, so they cost `OffRow.of_grid_eq`; the base print and the mark loop are the
-real work. -/
+/-- **A wide glyph carrying marks is transparent off its row**, for either base step: the base
+glyph and its shadow (`offRow_wide`) then the loop (`offRow_marks_fold`), composed by `trans`.
+`hdisj` is where the base step leaves the cursor, past the shadow or on it under wrap-pending:
+the marks aim at the shadow, which `printMark` follows back to the glyph. -/
 theorem offRow_wide_marks_of {w : Vt} {P : PaintState} {g : Row} {k : Nat} (xb : Nat) (pb : Bool)
     (hrow : RowOk w.cols g) (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false)
-    (hfit : k + 1 < w.cols) (hcb : k + 3 < 65535) (hwid : (g.at k).width = 2)
-    (hpen : (g.at k).pen = P.pen)
+    (hfit : k + 1 < w.cols) (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen)
+    (hdisj : (xb = k + 2 ∧ pb = false) ∨ (xb = k + 1 ∧ pb = true))
     (hstep :
       ∀ {g' : Row},
         RowOk w.cols g' →
@@ -361,133 +377,75 @@ theorem offRow_wide_marks_of {w : Vt} {P : PaintState} {g : Row} {k : Nat} (xb :
             { P with
               x := xb, pending := pb }
             g' (k + 2)) :
-    OffRow P.y w
-      (w.feed
-        (utf8 (safeChar (g.at k).base) ++ csiNum (k + 2) 0x47 ++ utf8s (g.at k).marks ++
-          csiNum (k + 3) 0x47)) := by
-  have hkg : k < g.size := by
-    rw [hrow.size]; omega
+    OffRow P.y w (w.feed (cellText (g.at k))) := by
   have hmks := (hrow.cells k).marks
   have hmle := (hrow.cells k).marksLe
   obtain ⟨hrow0, hwid0, hmk0, hpen0, hm0, hbtext⟩ :=
     strip_marks hrow hm (by omega) hwid (by decide) hpen
-  have hoffbase : OffRow P.y w (w.feed (utf8 (safeChar (g.at k).base))) := by
-    have := offRow_wide hrow0 hm0 hPx hpend hfit hwid0 hmk0
-    rwa [hbtext] at this
+  have hoffbase : OffRow P.y w (w.feed (cellText ((withMarks g k []).at k))) :=
+    offRow_wide hrow0 hm0 hPx hpend hfit hwid0 hmk0
   have hbase := hstep hrow0 hm0 hwid0 hmk0 hpen0
-  rw [hbtext] at hbase
-  have hw1cols : (w.feed (utf8 (safeChar (g.at k).base))).cols = w.cols := by
+  rw [hbtext] at hoffbase hbase
+  have hucols : (w.feed (utf8 (safeChar (g.at k).base))).cols = w.cols := by
     rw [utf8_feed (safeChar (g.at k).base) (safeChar_printable (g.at k).base) hm.ground hm.u8need
         hm.u8acc]
     exact cols_print w (safeChar (g.at k).base)
-  have hoffcha1 :
-    OffRow P.y (w.feed (utf8 (safeChar (g.at k).base)))
-      ((w.feed (utf8 (safeChar (g.at k).base))).feed (csiNum (k + 2) 0x47)) :=
-    offRow_cha P.y (k + 2) hbase.ground hbase.u8need (by omega) (by omega)
-  have hcha1 :=
-    cha_matches_lt (n := k + 2) hbase (by omega) (by omega)
-      (by
-        rw [hw1cols]; omega)
-  rw [show k + 2 - 1 = k + 1 from by omega] at hcha1
-  have hu2cols :
-    ((w.feed (utf8 (safeChar (g.at k).base))).feed (csiNum (k + 2) 0x47)).cols = w.cols := by
-    rw [cha_cols (k + 2) hbase.ground hbase.u8need (by omega) (by omega)]; exact hw1cols
+  have hsh : (g.at (k + 1)).width = 0 := by
+    rw [(hrow.pairs k).1 hwid]; rfl
   have hoffmarks :=
     offRow_marks_fold (Q :=
-      {
-        { P with
-          x := xb, pending := pb } with
-        x := k + 1, pending := false })
+      { P with
+        x := xb, pending := pb })
       hrow
       (by
         rw [hwid]; decide)
-      (by omega : k < w.cols) (by omega : k < k + 2) (Or.inl ⟨rfl, rfl⟩) (g.at k).marks
-      ((w.feed (utf8 (safeChar (g.at k).base))).feed (csiNum (k + 2) 0x47)) [] (by simp) hmks
-      (by simpa using hmle) hu2cols hcha1
-  have hmg :=
-    matches_row_congr (g := g) (withMarks_own g hkg)
+      (by omega : k < w.cols) (by omega : k < k + 2) (Or.inr (Or.inr ⟨hsh, by omega, hdisj⟩))
+      (g.at k).marks (w.feed (utf8 (safeChar (g.at k).base))) [] (by simp) hmks
+      (by simpa using hmle) hucols hbase
+  rw [cellText_of_width hrow
       (by
-        have h :=
-          marks_fold (Q :=
-            {
-              { P with
-                x := xb, pending := pb } with
-              x := k + 1, pending := false })
-            hrow
-            (by
-              rw [hwid]; decide)
-            (by omega : k < w.cols) (by omega : k < k + 2) (Or.inl ⟨rfl, rfl⟩) (g.at k).marks
-            ((w.feed (utf8 (safeChar (g.at k).base))).feed (csiNum (k + 2) 0x47)) [] (by simp) hmks
-            (by simpa using hmle) hu2cols hcha1
-        rw [map_safeChar_id (g.at k).marks (fun x hx => (hmks x hx).2)] at h
-        simpa using h)
-  have hoffcha2 :
-    OffRow P.y
-      ((g.at k).marks.foldl (fun w c => w.print (safeChar c))
-        ((w.feed (utf8 (safeChar (g.at k).base))).feed (csiNum (k + 2) 0x47)))
-      (((g.at k).marks.foldl (fun w c => w.print (safeChar c))
-            ((w.feed (utf8 (safeChar (g.at k).base))).feed (csiNum (k + 2) 0x47))).feed
-        (csiNum (k + 3) 0x47)) :=
-    offRow_cha P.y (k + 3) hmg.ground hmg.u8need (by omega) (by omega)
-  rw [feed_append, feed_append, feed_append,
-    utf8s_feed (g.at k).marks hcha1.ground hcha1.u8need hcha1.u8acc]
-  exact ((hoffbase.trans hoffcha1).trans hoffmarks).trans hoffcha2
+        rw [hwid]; decide),
+    feed_append, utf8s_feed (g.at k).marks hbase.ground hbase.u8need hbase.u8acc]
+  exact hoffbase.trans hoffmarks
 
 theorem offRow_wide_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
-    (hfit2 : k + 2 < w.cols) (hcb : k + 3 < 65535) (hwid : (g.at k).width = 2)
-    (hpen : (g.at k).pen = P.pen) :
-    OffRow P.y w
-      (w.feed
-        (utf8 (safeChar (g.at k).base) ++ csiNum (k + 2) 0x47 ++ utf8s (g.at k).marks ++
-          csiNum (k + 3) 0x47)) :=
-  offRow_wide_marks_of (k + 2) false hrow hm hPx hpend hfit hcb hwid hpen
+    (hfit2 : k + 2 < w.cols) (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen) :
+    OffRow P.y w (w.feed (cellText (g.at k))) :=
+  offRow_wide_marks_of (k + 2) false hrow hm hPx hpend hfit hwid hpen (Or.inl ⟨rfl, rfl⟩)
     (fun hr hm' hw hmk hp => step_wide hr hm' hPx hpend hfit hfit2 hw hmk hp)
 
 theorem offRow_wide_margin_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat}
     (hrow : RowOk w.cols g) (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false)
-    (hfit : k + 1 < w.cols) (hmar : w.cols ≤ k + 2) (hcb : k + 3 < 65535)
-    (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen) :
-    OffRow P.y w
-      (w.feed
-        (utf8 (safeChar (g.at k).base) ++ csiNum (k + 2) 0x47 ++ utf8s (g.at k).marks ++
-          csiNum (k + 3) 0x47)) :=
-  offRow_wide_marks_of (w.cols - 1) true hrow hm hPx hpend hfit hcb hwid hpen
+    (hfit : k + 1 < w.cols) (hmar : w.cols ≤ k + 2) (hwid : (g.at k).width = 2)
+    (hpen : (g.at k).pen = P.pen) : OffRow P.y w (w.feed (cellText (g.at k))) :=
+  offRow_wide_marks_of (w.cols - 1) true hrow hm hPx hpend hfit hwid hpen (Or.inr ⟨by omega, rfl⟩)
     (fun hr hm' hw hmk hp => step_wide_margin hr hm' hPx hpend hfit hmar hw hmk hp)
 
 /-- **The row walk.** Feeding `rowSlot` folded over the cells from column `n` onward carries
 the receiver from frontier `n` to the full row. Peels a narrow cell (advance one) or a wide
 pair (advance two) each step; `Matches.frontier` rules out ever landing on a shadow. The
 final pen is `rowAnsi`'s returned pen, so a grid can thread it into the next row. -/
-theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hcb : cols < 65533) :
+theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) :
     ∀ (m n : Nat) (w : Vt) (pen : Pen),
       w.cols = cols →
         n + m = cols →
         0 < m →
         Matches w { x := n, y := Y, pen := pen, pending := false } g n →
         ∃ pd : Bool,
-          Matches
-              (w.feed (((List.range m).map (fun i => g.at (n + i))).foldl rowSlot ([], pen, n)).1)
+          Matches (w.feed (((List.range m).map (fun i => g.at (n + i))).foldl rowSlot ([], pen)).1)
               { x := cols - 1, y := Y,
-                pen :=
-                  (((List.range m).map (fun i => g.at (n + i))).foldl rowSlot ([], pen, n)).2.1,
+                pen := (((List.range m).map (fun i => g.at (n + i))).foldl rowSlot ([], pen)).2,
                 pending := pd }
               g cols ∧
             OffRow Y w
               (w.feed
-                (((List.range m).map (fun i => g.at (n + i))).foldl rowSlot ([], pen, n)).1) := by
+                (((List.range m).map (fun i => g.at (n + i))).foldl rowSlot ([], pen)).1) := by
   intro m
   induction m using Nat.strongRecOn with
   | ind m ih =>
     intro n w pen hcols hsum hm0 hmatch
     have hncols : n < cols := by omega
-    have hwle : (g.at n).width ≤ 2 := by
-      by_cases hz : (g.at n).width = 0
-      · omega
-      · have := (hrow.cells n).width hz
-        rw [← this]; unfold charWidth Ref.width
-        repeat' split
-        all_goals omega
     rw [range_map_cons g n m hm0, List.foldl_cons]
     by_cases hw0 : (g.at n).width = 0
     · exfalso
@@ -495,212 +453,146 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hcb 
       rcases hmatch.frontier with hz | hne
       · exact hne0 hz
       · exact hne hprev
-    · by_cases hw1 : (g.at n).width = 1
-      · -- NARROW
-        rw [rowSlot_eq_narrow (g.at n) pen n hw1]
-        have hm1 := pen_prefix_matches hmatch (g.at n)
-        have hw1c :
-          (w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).cols =
-            cols := by
-          rw [pen_prefix_cols (g.at n) pen hmatch.ground hmatch.u8need]; exact hcols
-        by_cases hmar : n + 1 < cols
-        · -- interior narrow
-          obtain ⟨hs1, hs2⟩ :=
-            rowSlot_fold_split ((List.range (m - 1)).map (fun i => g.at (n + 1 + i)))
-              ((if (g.at n).pen == pen then [] else penSgr (g.at n).pen) ++ cellText (g.at n))
-              (g.at n).pen (n + 1)
-          rw [hs1, hs2, feed_append, feed_append]
-          have hstep :=
-            step_narrow_marks (hw1c ▸ hrow) hm1 rfl rfl
-              (by
-                rw [hw1c]; exact hmar)
-              hw1 rfl
-          obtain ⟨pd, hM, hO⟩ :=
-            ih (m - 1) (by omega) (n + 1) _ (g.at n).pen
-              (by
-                rw [cellText_cols (g.at n) hm1.ground hm1.u8need hm1.u8acc]; exact hw1c)
-              (by omega) (by omega) hstep
-          exact
-            ⟨pd, hM,
-              ((offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
-                    (offRow_narrow_marks (hw1c ▸ hrow) hm1 rfl rfl
-                      (by
-                        rw [hw1c]; exact hmar)
-                      hw1 rfl)).trans
-                hO⟩
-        · -- margin narrow (n + 1 = cols)
-          have hmeq : n + 1 = cols := by omega
-          have hm2 : m = 1 := by omega
-          subst hm2
-          simp only [Nat.sub_self, List.range_zero, List.map_nil, List.foldl_nil]
-          rw [feed_append]
-          have hcell :
-            OffRow Y w
-              ((w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).feed
-                (cellText (g.at n))) :=
-            (offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
-              (offRow_narrow_margin_marks (hw1c ▸ hrow) hm1 rfl rfl
-                (by
-                  rw [hw1c]; exact hncols)
-                (by
-                  rw [hw1c]; omega)
-                hw1 rfl)
-          refine ⟨true, ?_, hcell⟩
-          have hstep :=
-            step_narrow_margin_marks (hw1c ▸ hrow) hm1 rfl rfl
+    have hwle : (g.at n).width ≤ 2 := by
+      have := (hrow.cells n).width hw0
+      rw [← this]; unfold charWidth Ref.width
+      repeat' split
+      all_goals omega
+    rw [rowSlot_eq_glyph (g.at n) pen hw0]
+    have hm1 := pen_prefix_matches hmatch (g.at n)
+    have hw1c :
+      (w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).cols = cols := by
+      rw [pen_prefix_cols (g.at n) pen hmatch.ground hmatch.u8need]; exact hcols
+    by_cases hw1 : (g.at n).width = 1
+    · -- NARROW
+      by_cases hmar : n + 1 < cols
+      · -- interior narrow
+        obtain ⟨hs1, hs2⟩ :=
+          rowSlot_fold_split ((List.range (m - 1)).map (fun i => g.at (n + 1 + i)))
+            ((if (g.at n).pen == pen then [] else penSgr (g.at n).pen) ++ cellText (g.at n))
+            (g.at n).pen
+        rw [hs1, hs2, feed_append, feed_append]
+        have hstep :=
+          step_narrow_marks (hw1c ▸ hrow) hm1 rfl rfl
+            (by
+              rw [hw1c]; exact hmar)
+            hw1 rfl
+        obtain ⟨pd, hM, hO⟩ :=
+          ih (m - 1) (by omega) (n + 1) _ (g.at n).pen
+            (by
+              rw [cellText_cols (g.at n) hm1.ground hm1.u8need hm1.u8acc]; exact hw1c)
+            (by omega) (by omega) hstep
+        exact
+          ⟨pd, hM,
+            ((offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
+                  (offRow_narrow_marks (hw1c ▸ hrow) hm1 rfl rfl
+                    (by
+                      rw [hw1c]; exact hmar)
+                    hw1 rfl)).trans
+              hO⟩
+      · -- margin narrow (n + 1 = cols)
+        have hmeq : n + 1 = cols := by omega
+        have hm2 : m = 1 := by omega
+        subst hm2
+        simp only [Nat.sub_self, List.range_zero, List.map_nil, List.foldl_nil]
+        rw [feed_append]
+        have hcell :
+          OffRow Y w
+            ((w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).feed
+              (cellText (g.at n))) :=
+          (offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
+            (offRow_narrow_margin_marks (hw1c ▸ hrow) hm1 rfl rfl
               (by
                 rw [hw1c]; exact hncols)
               (by
                 rw [hw1c]; omega)
-              hw1 rfl
-          rw [show cols - 1 = n from by omega, ← hmeq]
-          exact hstep
-      · -- WIDE: (g.at n).width = 2
-        have hw2 : (g.at n).width = 2 := by omega
-        have hshadow : g.at (n + 1) = Cell.shadow (g.at n) := (hrow.pairs n).1 hw2
-        have hn1 : n + 1 < cols := by
-          rcases Nat.lt_or_ge (n + 1) cols with h | h
-          · exact h
-          · exfalso
-            have hd : g.at (n + 1) = default :=
-              at_of_size_le g (n + 1)
-                (by
-                  rw [hrow.size]; omega)
-            rw [hd] at hshadow
-            have hcw := congrArg Cell.width hshadow
-            rw [show (default : Cell).width = 1 from rfl,
-              show (Cell.shadow (g.at n)).width = 0 from rfl] at hcw
-            exact absurd hcw (by decide)
-        have hrs : RowOk g.size g := by
-          rw [hrow.size]; exact hrow
-        have hsm : utf8s (g.at (n + 1)).marks = [] := shadow_emits_nothing hrs hw2
-        have hshw0 : (g.at (n + 1)).width = 0 := by
-          rw [hshadow]; rfl
-        have hm1 := pen_prefix_matches hmatch (g.at n)
-        have hw1c :
-          (w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).cols =
-            cols := by
-          rw [pen_prefix_cols (g.at n) pen hmatch.ground hmatch.u8need]; exact hcols
-        -- peel the shadow cell too
-        rw [range_map_cons g (n + 1) (m - 1) (by omega), List.foldl_cons]
-        by_cases hmk : (g.at n).marks = []
-        · -- wide, no marks: base body is `cellText`
-          rw [rowSlot_eq_wide_nomarks (g.at n) pen n hw2 hmk,
-            rowSlot_eq_shadow (g.at (n + 1)) _ (g.at n).pen (n + 1) hshw0, hsm, List.append_nil]
-          obtain ⟨hs1, hs2⟩ :=
-            rowSlot_fold_split ((List.range (m - 1 - 1)).map (fun i => g.at (n + 1 + 1 + i)))
-              ((if (g.at n).pen == pen then [] else penSgr (g.at n).pen) ++ cellText (g.at n))
-              (g.at n).pen (n + 2)
-          rw [hs1, hs2, feed_append, feed_append]
-          by_cases hmar2 : n + 2 < cols
-          · -- interior wide
-            have hstep :=
-              step_wide (hw1c ▸ hrow) hm1 rfl rfl
-                (by
-                  rw [hw1c]; exact hn1)
-                (by
-                  rw [hw1c]; exact hmar2)
-                hw2 hmk rfl
-            obtain ⟨pd, hM, hO⟩ :=
-              ih (m - 2) (by omega) (n + 2) _ (g.at n).pen
-                (by
-                  rw [cellText_cols (g.at n) hm1.ground hm1.u8need hm1.u8acc]; exact hw1c)
-                (by omega) (by omega) hstep
-            exact
-              ⟨pd, hM,
-                ((offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
-                      (offRow_wide (hw1c ▸ hrow) hm1 rfl rfl
-                        (by
-                          rw [hw1c]; exact hn1)
-                        hw2 hmk)).trans
-                  hO⟩
-          · -- margin wide (n + 2 = cols)
-            have hmeq2 : n + 2 = cols := by omega
-            rw [show m - 1 - 1 = 0 from by omega]
-            simp only [List.range_zero, List.map_nil, List.foldl_nil, feed_nil]
-            have hcell :
-              OffRow Y w
-                ((w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).feed
-                  (cellText (g.at n))) :=
-              (offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
-                (offRow_wide (hw1c ▸ hrow) hm1 rfl rfl
-                  (by
-                    rw [hw1c]; exact hn1)
-                  hw2 hmk)
-            refine ⟨true, ?_, hcell⟩
-            have hstep :=
-              step_wide_margin (hw1c ▸ hrow) hm1 rfl rfl
-                (by
-                  rw [hw1c]; exact hn1)
-                (by
-                  rw [hw1c]; omega)
-                hw2 hmk rfl
-            rw [hw1c] at hstep
-            rw [← hmeq2, show n + 2 - 1 = cols - 1 from by omega]
-            exact hstep
-        · -- wide, marks: base body is the CHA dance
-          rw [rowSlot_eq_wide_marks (g.at n) pen n hw2 hmk,
-            rowSlot_eq_shadow (g.at (n + 1)) _ (g.at n).pen (n + 1) hshw0, hsm, List.append_nil]
-          obtain ⟨hs1, hs2⟩ :=
-            rowSlot_fold_split ((List.range (m - 1 - 1)).map (fun i => g.at (n + 1 + 1 + i)))
-              ((if (g.at n).pen == pen then [] else penSgr (g.at n).pen) ++
-                (utf8 (safeChar (g.at n).base) ++ csiNum (n + 2) 0x47 ++ utf8s (g.at n).marks ++
-                  csiNum (n + 3) 0x47))
-              (g.at n).pen (n + 2)
-          rw [hs1, hs2, feed_append, feed_append]
-          by_cases hmar2 : n + 2 < cols
-          · -- interior wide with marks
-            have hstep :=
-              step_wide_marks (hw1c ▸ hrow) hm1 rfl rfl
-                (by
-                  rw [hw1c]; exact hn1)
-                (by
-                  rw [hw1c]; exact hmar2)
-                (by omega) hw2 rfl
-            obtain ⟨pd, hM, hO⟩ :=
-              ih (m - 2) (by omega) (n + 2) _ (g.at n).pen
-                (by
-                  rw [dance_cols (g.at n).base (g.at n).marks (n + 2) (n + 3) hm1.ground hm1.u8need
-                      hm1.u8acc (by omega) (by omega) (by omega) (by omega)]
-                  exact hw1c)
-                (by omega) (by omega) hstep
-            exact
-              ⟨pd, hM,
-                ((offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
-                      (offRow_wide_marks (hw1c ▸ hrow) hm1 rfl rfl
-                        (by
-                          rw [hw1c]; exact hn1)
-                        (by
-                          rw [hw1c]; exact hmar2)
-                        (by omega) hw2 rfl)).trans
-                  hO⟩
-          · -- margin wide with marks (n + 2 = cols)
-            have hmeq2 : n + 2 = cols := by omega
-            rw [show m - 1 - 1 = 0 from by omega]
-            simp only [List.range_zero, List.map_nil, List.foldl_nil, feed_nil]
-            have hcell :
-              OffRow Y w
-                ((w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).feed
-                  (utf8 (safeChar (g.at n).base) ++ csiNum (n + 2) 0x47 ++ utf8s (g.at n).marks ++
-                    csiNum (n + 3) 0x47)) :=
-              (offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
-                (offRow_wide_margin_marks (hw1c ▸ hrow) hm1 rfl rfl
-                  (by
-                    rw [hw1c]; exact hn1)
-                  (by
-                    rw [hw1c]; omega)
-                  (by omega) hw2 rfl)
-            refine ⟨false, ?_, hcell⟩
-            have hstep :=
-              step_wide_margin_marks (hw1c ▸ hrow) hm1 rfl rfl
-                (by
-                  rw [hw1c]; exact hn1)
-                (by
-                  rw [hw1c]; omega)
-                (by omega) hw2 rfl
-            rw [hw1c] at hstep
-            rw [← hmeq2, show n + 2 - 1 = cols - 1 from by omega]
-            exact hstep
+              hw1 rfl)
+        refine ⟨true, ?_, hcell⟩
+        have hstep :=
+          step_narrow_margin_marks (hw1c ▸ hrow) hm1 rfl rfl
+            (by
+              rw [hw1c]; exact hncols)
+            (by
+              rw [hw1c]; omega)
+            hw1 rfl
+        rw [show cols - 1 = n from by omega, ← hmeq]
+        exact hstep
+    · -- WIDE: (g.at n).width = 2
+      have hw2 : (g.at n).width = 2 := by omega
+      have hshadow : g.at (n + 1) = Cell.shadow (g.at n) := (hrow.pairs n).1 hw2
+      have hn1 : n + 1 < cols := by
+        rcases Nat.lt_or_ge (n + 1) cols with h | h
+        · exact h
+        · exfalso
+          have hd : g.at (n + 1) = default :=
+            at_of_size_le g (n + 1)
+              (by
+                rw [hrow.size]; omega)
+          rw [hd] at hshadow
+          have hcw := congrArg Cell.width hshadow
+          rw [show (default : Cell).width = 1 from rfl,
+            show (Cell.shadow (g.at n)).width = 0 from rfl] at hcw
+          exact absurd hcw (by decide)
+      have hshw0 : (g.at (n + 1)).width = 0 := by
+        rw [hshadow]; rfl
+      -- peel the shadow cell too: it writes nothing
+      rw [range_map_cons g (n + 1) (m - 1) (by omega), List.foldl_cons,
+        rowSlot_eq_shadow (g.at (n + 1)) _ (g.at n).pen hshw0]
+      obtain ⟨hs1, hs2⟩ :=
+        rowSlot_fold_split ((List.range (m - 1 - 1)).map (fun i => g.at (n + 1 + 1 + i)))
+          ((if (g.at n).pen == pen then [] else penSgr (g.at n).pen) ++ cellText (g.at n))
+          (g.at n).pen
+      rw [hs1, hs2, feed_append, feed_append]
+      by_cases hmar2 : n + 2 < cols
+      · -- interior wide
+        have hstep :=
+          step_wide_marks (hw1c ▸ hrow) hm1 rfl rfl
+            (by
+              rw [hw1c]; exact hn1)
+            (by
+              rw [hw1c]; exact hmar2)
+            hw2 rfl
+        obtain ⟨pd, hM, hO⟩ :=
+          ih (m - 2) (by omega) (n + 2) _ (g.at n).pen
+            (by
+              rw [cellText_cols (g.at n) hm1.ground hm1.u8need hm1.u8acc]; exact hw1c)
+            (by omega) (by omega) hstep
+        exact
+          ⟨pd, hM,
+            ((offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
+                  (offRow_wide_marks (hw1c ▸ hrow) hm1 rfl rfl
+                    (by
+                      rw [hw1c]; exact hn1)
+                    (by
+                      rw [hw1c]; exact hmar2)
+                    hw2 rfl)).trans
+              hO⟩
+      · -- margin wide (n + 2 = cols)
+        have hmeq2 : n + 2 = cols := by omega
+        rw [show m - 1 - 1 = 0 from by omega]
+        simp only [List.range_zero, List.map_nil, List.foldl_nil, feed_nil]
+        have hcell :
+          OffRow Y w
+            ((w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).feed
+              (cellText (g.at n))) :=
+          (offRow_pen_prefix Y (g.at n) pen hmatch.ground hmatch.u8need).trans
+            (offRow_wide_margin_marks (hw1c ▸ hrow) hm1 rfl rfl
+              (by
+                rw [hw1c]; exact hn1)
+              (by
+                rw [hw1c]; omega)
+              hw2 rfl)
+        refine ⟨true, ?_, hcell⟩
+        have hstep :=
+          step_wide_margin_marks (hw1c ▸ hrow) hm1 rfl rfl
+            (by
+              rw [hw1c]; exact hn1)
+            (by
+              rw [hw1c]; omega)
+            hw2 rfl
+        rw [hw1c] at hstep
+        rw [← hmeq2, show n + 2 - 1 = cols - 1 from by omega]
+        exact hstep
 
 /-- **A painted row lands, for any receiver.** Feeding `rowAnsi g startPen` into a receiver
 that matches `g` on nothing yet (frontier 0), with `startPen` in effect, paints the whole
@@ -708,24 +600,22 @@ row: the receiver ends matching `g` at every column, with `rowAnsi`'s returned p
 effect so a grid can thread it into the next row. `pending` is left existential — it depends
 on the last cell's shape and the joining `CR` discards it. -/
 theorem rowAnsi_writes_row {w : Vt} {g : Row} {startPen : Pen} {Y : Nat} (hrow : RowOk w.cols g)
-    (hcb : w.cols < 65533) (hpos : 0 < w.cols)
-    (hm : Matches w { x := 0, y := Y, pen := startPen, pending := false } g 0) :
+    (hpos : 0 < w.cols) (hm : Matches w { x := 0, y := Y, pen := startPen, pending := false } g 0) :
     ∃ pd : Bool,
       Matches (w.feed (rowAnsi g startPen).1)
           { x := w.cols - 1, y := Y, pen := (rowAnsi g startPen).2, pending := pd } g w.cols ∧
         OffRow Y w (w.feed (rowAnsi g startPen).1) := by
-  have key := paint_range (cols := w.cols) hrow hcb w.cols 0 w startPen rfl (by omega) hpos hm
+  have key := paint_range (cols := w.cols) hrow w.cols 0 w startPen rfl (by omega) hpos hm
   have hlist :
-    ((List.range w.cols).map (fun i => g.at (0 + i))).foldl rowSlot ([], startPen, 0) =
-      g.foldl rowSlot ([], startPen, 0) := by
-    rw [foldl_rowSlot_range g ([], startPen, 0), hrow.size]
+    ((List.range w.cols).map (fun i => g.at (0 + i))).foldl rowSlot ([], startPen) =
+      g.foldl rowSlot ([], startPen) := by
+    rw [foldl_rowSlot_range g ([], startPen), hrow.size]
     congr 1
     apply List.map_congr_left
     intro i _
     rw [Nat.zero_add]
   rw [hlist] at key
-  rw [show (rowAnsi g startPen).1 = (g.foldl rowSlot ([], startPen, 0)).1 from rfl,
-    show (rowAnsi g startPen).2 = (g.foldl rowSlot ([], startPen, 0)).2.1 from rfl]
+  rw [show rowAnsi g startPen = g.foldl rowSlot ([], startPen) from rfl]
   exact key
 
 /-! ### The grid walk — `joinCRLF` over the rows
@@ -910,7 +800,7 @@ receiver to a grid that matches `tg` on every row: rows below `Y` were already r
 left alone (`OffRow`), row `Y` is painted (`rowAnsi_writes_row`), and the `CRLF` between rows
 moves down without scrolling (`crlf_step`, since `Y < bot`). `joinCRLF`'s missing trailing
 separator is why the last row's line feed — the only one that could scroll — never fires. -/
-theorem paint_rows {cols rows : Nat} {tg : Array Row} (hcb : cols < 65533) (hpos : 0 < cols) :
+theorem paint_rows {cols rows : Nat} {tg : Array Row} (hpos : 0 < cols) :
     ∀ (rs : List Row) (Y : Nat) (w : Vt) (p : Pen),
       Walking cols rows tg w Y p →
         Y + rs.length = rows →
@@ -959,8 +849,6 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hcb : cols < 65533) (hpos
       rw [hw.colsEq]; exact hrok0
     obtain ⟨pd, hM, hO⟩ :=
       rowAnsi_writes_row hrow_w
-        (by
-          rw [hw.colsEq]; exact hcb)
         (by
           rw [hw.colsEq]; exact hpos)
         hm0
@@ -1050,7 +938,7 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hcb : cols < 65533) (hpos
                   rw [hw.gsz]; omega)]
             exact hw.done y' x (by omega)
       obtain ⟨hcellR, hgszR, hrlR, hgrR, hunR, huaR, hinsR, hwrapR, hsbR⟩ :=
-        paint_rows hcb hpos (r' :: rest') (Y + 1)
+        paint_rows hpos (r' :: rest') (Y + 1)
           { (w.feed (rowAnsi r p).1) with
             cursor := { x := 0, y := Y + 1, pending := false }, last := none }
           (rowAnsi r p).2 hwalk
@@ -1119,11 +1007,10 @@ therefore conditional on the row count, which this hypothesis list already carri
 the load-bearing one, and the claim is false without it (a target taller than the receiver
 pushes exactly `v.grid.size - v.rows` rows). -/
 theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.rows = v.rows)
-    (hpos : 0 < v.cols) (hub : v.cols < 65533) (htop : u.top = 0) (hbot : u.bot = v.rows - 1)
-    (hg : u.pstate = .ground) (hun : u.u8need = 0) (hua : u.u8acc = 0)
-    (hins : u.modes.insert = false) (hwrap : u.modes.wrap = true) (hg0 : u.g0Line = false)
-    (hg1 : u.g1Line = false) (hgsz : u.grid.size = v.rows)
-    (hrlens : ∀ y', (u.getRow y').size = v.cols)
+    (hpos : 0 < v.cols) (htop : u.top = 0) (hbot : u.bot = v.rows - 1) (hg : u.pstate = .ground)
+    (hun : u.u8need = 0) (hua : u.u8acc = 0) (hins : u.modes.insert = false)
+    (hwrap : u.modes.wrap = true) (hg0 : u.g0Line = false) (hg1 : u.g1Line = false)
+    (hgsz : u.grid.size = v.rows) (hrlens : ∀ y', (u.getRow y').size = v.cols)
     (hvok : ∀ y', RowOk v.cols (v.grid.getD y' (blankRow v.cols {})))
     (hvsz : v.grid.size = v.rows) :
     (u.feed (gridAnsi v.grid)).grid = v.grid ∧
@@ -1221,7 +1108,7 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
     fun i hi => by
     rw [Array.getElem_toList, getD_lt' v.grid i (blankRow v.cols {}) (by simpa using hi)]
   obtain ⟨hcell, hgsz', hrl', hpg', hpu', hpa', hpi', hpw', hpsb⟩ :=
-    paint_rows hub hpos v.grid.toList 0
+    paint_rows hpos v.grid.toList 0
       ((Vt.moveTo
         { u with
           pen := ({} : Pen), last := none }
@@ -1244,8 +1131,8 @@ over an explicit `tg : Array Row` and its `cols`/`rows`. Threading them through 
 record whose own dimensions are set to `cols`/`rows` makes every hypothesis line up
 definitionally. -/
 theorem gridAnsi_writes_rows {u : Vt} {tg : Array Row} {cols rows : Nat} (hcols : u.cols = cols)
-    (hrows : u.rows = rows) (hpos : 0 < cols) (hub : cols < 65533) (htop : u.top = 0)
-    (hbot : u.bot = rows - 1) (hg : u.pstate = .ground) (hun : u.u8need = 0) (hua : u.u8acc = 0)
+    (hrows : u.rows = rows) (hpos : 0 < cols) (htop : u.top = 0) (hbot : u.bot = rows - 1)
+    (hg : u.pstate = .ground) (hun : u.u8need = 0) (hua : u.u8acc = 0)
     (hins : u.modes.insert = false) (hwrap : u.modes.wrap = true) (hg0 : u.g0Line = false)
     (hg1 : u.g1Line = false) (hgsz : u.grid.size = rows) (hrlens : ∀ y', (u.getRow y').size = cols)
     (hvok : ∀ y', RowOk cols (tg.getD y' (blankRow cols {}))) (hvsz : tg.size = rows) :
@@ -1258,7 +1145,7 @@ theorem gridAnsi_writes_rows {u : Vt} {tg : Array Row} {cols rows : Nat} (hcols 
   gridAnsi_writes_grid (u := u) (v :=
     { u with
       grid := tg, cols := cols, rows := rows })
-    hcols hrows hpos hub htop hbot hg hun hua hins hwrap hg0 hg1 hgsz hrlens hvok hvsz
+    hcols hrows hpos htop hbot hg hun hua hins hwrap hg0 hg1 hgsz hrlens hvok hvsz
 
 /-! ### The prologue's canonical mid-stream state — the entry `gridAnsi_writes_grid` assumes
 
@@ -1806,7 +1693,7 @@ quiesced, holds `v.grid` in the paint modes, and holds the ring the history stag
 paint's last `CRLF` does not scroll because `hvren.main.1` pins the row count. -/
 theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
-    (halt : v.altGrid = none) (hpos : 0 < v.cols) (hub : v.cols < 65533) (hvren : Renderable v) :
+    (halt : v.altGrid = none) (hpos : 0 < v.cols) (hvren : Renderable v) :
     let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
     u.pstate = .ground ∧
       u.u8need = 0 ∧
@@ -1822,7 +1709,7 @@ theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
     scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)) (v := v)
       (Good.feed _ hgood) (renderable_feed hren _) e1 e2 e5 e7 est
   have hw :=
-    gridAnsi_writes_grid f1 f2 hpos hub f3 f4 f5 f6 f7 f8 f9 f11 f12 (by rw [f13]) f14 hvren.main.2
+    gridAnsi_writes_grid f1 f2 hpos f3 f4 f5 f6 f7 f8 f9 f11 f12 (by rw [f13]) f14 hvren.main.2
       hvren.main.1
   have hpeel :
     u =
@@ -1994,7 +1881,7 @@ theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols
     (hun : z.u8need = 0) (hua : z.u8acc = 0) (hins : z.modes.insert = false)
     (hwrap : z.modes.wrap = true) (horg : z.modes.origin = false) (hg0 : z.g0Line = false)
     (hg1 : z.g1Line = false) (hgsz : z.grid.size = rows) (hrlens : ∀ y', (z.getRow y').size = cols)
-    (halt : z.altGrid = none) (hgood : Good z) (hpos : 0 < cols) (hub : cols < 65533)
+    (halt : z.altGrid = none) (hgood : Good z) (hpos : 0 < cols)
     (hmok : ∀ y', RowOk cols (mg.getD y' (blankRow cols {}))) (hmsz : mg.size = rows) :
     let s := z.feed (gridAnsi mg)
     s.cols = cols ∧
@@ -2010,8 +1897,8 @@ theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols
       s.modes.origin = false ∧ s.g0Line = false ∧ s.g1Line = false ∧ s.grid = mg ∧ s.sb = z.sb := by
   intro s
   obtain ⟨hAgrid, -, hAun, hAua, hAins, hAwrap, hAsb⟩ :=
-    gridAnsi_writes_rows (u := z) (tg := mg) hcols hrows hpos hub htop hbot hg hun hua hins hwrap
-      hg0 hg1 hgsz hrlens hmok hmsz
+    gridAnsi_writes_rows (u := z) (tg := mg) hcols hrows hpos htop hbot hg hun hua hins hwrap hg0
+      hg1 hgsz hrlens hmok hmsz
   have hAg : s.pstate = .ground := (quiet_gridAnsi mg z hg horg).1
   have hAorg : s.modes.origin = false := (quiet_gridAnsi mg z hg horg).2
   have hAstick : stick s = stick z := (smap_id_gridAnsi mg z hg).2
@@ -2057,7 +1944,7 @@ runs, so `hvren.alt`'s `mainGrid.size = v.rows` is needed. -/
 theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     {mainGrid : Array Row} {ms : Saved} (halt : v.altGrid = some (mainGrid, ms)) (hpos : 0 < v.cols)
-    (hub : v.cols < 65533) (hvren : Renderable v) :
+    (hvren : Renderable v) :
     let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ screensAnsi v)
     u.pstate = .ground ∧
       u.u8need = 0 ∧
@@ -2080,7 +1967,7 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     alt_pre_park (z :=
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) (mg :=
       mainGrid) (cols := v.cols) (rows := v.rows) f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14
-      falt hgz hpos hub hmok hmsz
+      falt hgz hpos hmok hmsz
   have hgs := Good.feed (gridAnsi mainGrid) hgz
   have hrs :=
     renderable_feed
@@ -2148,7 +2035,7 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
         rw [hoff]; exact hZcols.trans hpc)
       (by
         rw [hoff]; exact hZrows.trans hpr)
-      hpos hub
+      hpos
       (by
         rw [hoff]; exact hZtop)
       (by
@@ -2212,12 +2099,10 @@ theorem screens_paint (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
         (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A ++ scrollbackAnsi v)).sb := by
   have hpos : 0 < v.cols := by
     rw [← hcols]; exact hgood.colsPos
-  have hub : v.cols < 65533 := by
-    have := hgood.colsLe; rw [hcols] at this; omega
   match halt : v.altGrid with
-  | none => exact screens_paint_main v w hgood hren hcols hrows hua hun halt hpos hub hvren
+  | none => exact screens_paint_main v w hgood hren hcols hrows hua hun halt hpos hvren
   | some (mainGrid, ms) =>
-    exact screens_paint_alt v w hgood hren hcols hrows hua hun halt hpos hub hvren
+    exact screens_paint_alt v w hgood hren hcols hrows hua hun halt hpos hvren
 
 /-- **The grid, restored into any client — both screens.** The
 screens are painted by `screens_paint`; the tail after them leaves the grid alone.

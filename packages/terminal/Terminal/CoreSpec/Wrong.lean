@@ -9,10 +9,11 @@ public section
 /-! # The VT toolkit's wrong parts
 
 The wrong emulators, resizes, fits, readings of a terminal's size and cursor, bound on its history,
-rendering, handbacks, titles, repaint steps and mediators the kills put in place of the toolkit's,
-over `Terminal.CoreSpec`, what clients are shown of each token (`Terminal.CoreSpec.Classes`) and
-what a terminal holds of unfinished output (`Terminal.CoreSpec.Controls`). `Challenge.lean` imports
-this module for its kills. Bodies are exposed: each definition here is its own specification. -/
+rendering, row painter, handbacks, titles, repaint steps and mediators the kills put in place of the
+toolkit's, over `Terminal.CoreSpec`, what clients are shown of each token
+(`Terminal.CoreSpec.Classes`) and what a terminal holds of unfinished output and how it joins marks
+(`Terminal.CoreSpec.Controls`). `Challenge.lean` imports this module for its kills. Bodies are
+exposed: each definition here is its own specification. -/
 
 namespace Terminal.Vt
 
@@ -289,6 +290,51 @@ the pick leaves: bracketed paste on, the alternate screen, a bold pen and a titl
 def leaveWithout (r : Reset) : Bytes :=
   (handback.filter fun w => w.bytes != r.write.bytes).flatMap Write.bytes
 
+/-- `CHA`, cursor character absolute, to column `n`, counted from 1, as the characters it decodes
+to. -/
+@[expose]
+def cha (n : Nat) : List Char := (Vt.Ref.csi [n] 0x47).map fun b => Char.ofNat b.toNat
+
+/-- The characters `chars` with each wide glyph's marks between two CHAs, as linger's row painter
+once wrote them: a run of marks that follows a wide glyph read in text at column `wide` of its
+row, counted from 0, comes after `CHA` to the glyph's second column and before `CHA` to the column
+after the glyph. `r` is where the terminal's reading stands (`Reading`), `col` the column the next
+character takes, which a carriage return sets back to 0, and `inMarks` whether a mark of the glyph
+was read. -/
+@[expose]
+def chaMarks : Reading → Nat → Option Nat → Bool → List Char → List Char
+  | _, _, some x, true, [] => cha (x + 3)
+  | _, _, _, _, [] => []
+  | .text j, col, wide, inMarks, c :: cs =>
+    if Vt.Ref.width c = 0 ∧ Printable c then
+      match wide with
+      | some x =>
+        (if inMarks then [c] else cha (x + 2) ++ [c]) ++ chaMarks (.text j) col wide true cs
+      | none => c :: chaMarks (.text j) col none false cs
+    else
+      (match wide with
+        | some x => if inMarks then cha (x + 3) else []
+        | none => []) ++
+        c ::
+          chaMarks (((Reading.text j).read c).getD (.text false))
+            (if c.toNat = 0x0D then 0 else col + if Printable c then Vt.Ref.width c else 0)
+            (if Printable c ∧ Vt.Ref.width c = 2 then some col else none) false cs
+  | r, col, _, _, c :: cs => c :: chaMarks ((r.read c).getD (.text false)) col none false cs
+
+/-- `bytes` with each wide glyph's marks between two CHAs (`chaMarks`), read and written back as
+UTF-8. -/
+@[expose]
+def chaRespell (bytes : Bytes) : Bytes :=
+  (chaMarks (.text false) 0 none false (Vt.Ref.decode bytes)).flatMap String.utf8EncodeChar
+
+/-- A wrong row painter: `paint`'s bytes, each wide glyph's marks between two CHAs (`chaRespell`),
+as linger's row painter once wrote them, and `paint`'s pen. tmux 3.8 joins no mark written so: it
+shows か for が and splits 한 into its jamo. The headlines that a row's paint and a repaint join
+every mark to its glyph are shown to reject it. -/
+@[expose]
+def chaPair (paint : Vt.Row → Vt.Pen → Bytes × Vt.Pen) (row : Vt.Row) (pen : Vt.Pen) :
+    Bytes × Vt.Pen := (chaRespell (paint row pen).1, (paint row pen).2)
+
 end Terminal.Render
 
 namespace Terminal.Title
@@ -351,6 +397,16 @@ def unbracketed {V P : Type} (start : V → P) (next : Nat → P → Option (Ren
     P := match next Render.syncBegin.length (start v) with
   | some (_, q) => q
   | none => start v
+
+/-- A wrong step: `next`, each chunk with each wide glyph's marks between two CHAs
+(`Render.chaRespell`) when the chunk so written fits the budget, as a repaint whose rows
+`Render.chaPair` paints would send them. The headline that a repaint joins every mark to its glyph
+is shown to reject it. -/
+@[expose]
+def chaPaired {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.chaRespell r.1).length ≤ budget then Render.chaRespell r.1 else r.1, r.2)
 
 end Terminal.Replay
 

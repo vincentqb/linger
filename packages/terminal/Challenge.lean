@@ -54,6 +54,8 @@ def Terminal.Vt.Vt.repeatAtMost : Vt.Vt → (cap count : Nat) → (Vt.Vt → Vt.
 
 def Terminal.Render.sbRows : Vt.Vt → Array Vt.Row := sorry
 
+def Terminal.Render.rowAnsi : Vt.Row → Vt.Pen → Render.Bytes × Vt.Pen := sorry
+
 def Terminal.Render.screenText : Vt.Vt → Render.Bytes := sorry
 
 def Terminal.Render.history : Vt.Vt → Render.Bytes := sorry
@@ -239,6 +241,35 @@ theorem replay_synchronized_rejects_bare :
 theorem replay_synchronized_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
       Replay.Emits Replay.next budget (Replay.start v) bytes := by
+  sorry
+
+theorem replay_marks_joined (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
+    (bytes : Render.Bytes) (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    Render.MarksJoined bytes := by sorry
+
+@[kills replay_marks_joined]
+theorem replay_marks_joined_rejects_cha :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.chaPaired Replay.next) budget (Replay.start v) bytes →
+                Render.MarksJoined bytes := by
+  sorry
+
+@[witness replay_marks_joined]
+theorem replay_marks_joined_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
+      Replay.Emits Replay.next budget (Replay.start v) bytes := by
+  sorry
+
+theorem rows_marks_joined (row : Vt.Row) (pen : Vt.Pen) :
+    Render.MarksJoined (Render.rowAnsi row pen).1 := by sorry
+
+@[kills rows_marks_joined]
+theorem rows_marks_joined_rejects_cha :
+    ¬∀ (row : Vt.Row) (pen : Vt.Pen),
+        Render.MarksJoined (Render.chaPair Render.rowAnsi row pen).1 := by
   sorry
 
 theorem history_grows (v : Vt.Vt)

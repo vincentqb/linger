@@ -105,7 +105,7 @@ theorem smap_utf8_safe (ch : Char) : SMap id (utf8 (safeChar ch)) :=
 
 theorem smap_cellText (c : Cell) : SMap id (cellText c) := by
   unfold cellText
-  exact (smap_utf8_safe c.base).append (smap_utf8s c.marks)
+  exact (smap_utf8_safe _).append (smap_utf8s c.marks)
 
 theorem smap_crlf : SMap id [0x0D, 0x0A] := SMap.text (by decide)
 
@@ -558,7 +558,7 @@ reads the charsets (translation) and the screen selection (scrollback eligibilit
 and writes neither, which is `stick_print`. -/
 
 theorem smap_id_rowAnsi (row : Row) (p : Pen) : SMap id (rowAnsi row p).1 :=
-  SMap.streamPred.rowAnsi smap_id_penSgr smap_utf8_safe smap_utf8s smap_id_cha row p
+  SMap.streamPred.rowAnsi smap_id_penSgr smap_utf8_safe smap_utf8s row p
 
 theorem smap_id_gridAnsi (grid : Array Row) : SMap id (gridAnsi grid) :=
   SMap.streamPred.gridAnsi (smap_id_sgrNum 0) smap_id_home smap_crlf smap_id_rowAnsi grid
@@ -1337,14 +1337,11 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) :
 /-! ## The two byte→cursor bridges the paint needs
 
 `cup_feed_eq` says a two-argument `CUP` is `moveTo`. The repaint uses two *other*
-addressing forms, and the row induction needs a bridge for each to say where it is
-writing:
+addressing forms, and its proofs need a bridge for each to say where the cursor goes:
 
 * `gridAnsi` homes with a bare `CSI H` — both arguments defaulted — which is what
   establishes column 0, row 0 for the first cell (`home_feed_eq`, in `Grid.lean`);
-* `rowAnsi`'s wide-with-marks branch parks the cursor with `CHA` (`CSI n G`), twice,
-  because a mark on a wide glyph must land between the glyph and its shadow and no
-  relative move can express that.
+* `tabsAnsi` moves to each tab stop with `CHA` (`CSI n G`) before it sets one there.
 
 Both are the same walk as `cup_feed_eq`, one parameter shorter. -/
 
@@ -1387,9 +1384,9 @@ theorem cup_feed_eq (row col : Nat) (hr : 0 < row) (hc : 0 < col) (hrcap : row �
   rw [← hg]
 
 /-- **`CHA` as a state equation**: feeding it *is* `setCol (n-1)`. `csiFinish` returns to
-ground and `setCol` keeps the ground `pstate` a `Matches` receiver already has, so every
-non-cursor field frames through `setCol` at once — which is what a `Matches`-across-`CHA`
-step needs, rather than one preservation lemma per field. -/
+ground and `setCol` keeps the ground `pstate` the receiver already has, so every
+non-cursor field frames through `setCol` at once, rather than one preservation lemma per
+field. -/
 theorem cha_feed_eq {v : Vt} (n : Nat) (hg : v.pstate = .ground) (hu : v.u8need = 0) (hn : 0 < n)
     (hlt : n < 65535) : v.feed (csiNum n 0x47) = { v.setCol (n - 1) with last := none } := by
   rw [show csiNum n 0x47 = [0x1B, 0x5B] ++ (digits n ++ [(0x47 : UInt8)]) from by
@@ -1407,24 +1404,6 @@ theorem cha_feed_eq {v : Vt} (n : Nat) (hg : v.pstate = .ground) (hu : v.u8need 
   rw [arg_of_one_of 1 rfl, ite_eq_right (by omega)]
   unfold Vt.setCol
   rw [hg]
-
-/-- **`CHA` places the column.** `CSI n G` is `setCol (n-1)`: the row is untouched and
-wrap-pending is cleared, which is exactly what the wide-with-marks branch needs of
-it — the mark must attach to the base at `n-2`, and `printMark` steps one left from
-a cursor that is *not* wrap-pending.
-
-The `min` is not decoration. The branch's *trailing* `CHA` addresses the column after
-the pair, and for a pair that ends at the margin that column does not exist — so it
-clamps, and the row exits with the cursor on the last column and wrap-pending
-**clear**. An in-range-only statement would leave that case unprovable rather than
-false. -/
-theorem cha_places_cursor {v : Vt} (n : Nat) (hg : v.pstate = .ground) (hu : v.u8need = 0)
-    (hn : 0 < n) (hlt : n < 65535) :
-    (v.feed (csiNum n 0x47)).cursor.x = min (n - 1) (v.cols - 1) ∧
-      (v.feed (csiNum n 0x47)).cursor.y = v.cursor.y ∧
-      (v.feed (csiNum n 0x47)).cursor.pending = false := by
-  rw [cha_feed_eq n hg hu hn hlt]
-  exact ⟨rfl, rfl, rfl⟩
 
 /-! ## The cursor, for any receiver
 

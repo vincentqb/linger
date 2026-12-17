@@ -185,25 +185,20 @@ example : roundtrips (screen 10 3 "\x1b[1;2;3;4;5;7;9m\x1b[38;5;123m\x1b[48;5;20
 /-- A combining mark on a **wide** cell's own position, not on
 its shadow. Reachable: print 漢 (cursor lands past the shadow), step back
 with `CSI 2 G`, print the mark — `print` attaches at `cursor.x - 1`, the
-wide cell itself. `rowAnsi` emitted base-then-marks, and the 2-column
-advance made the marks re-attach to the *shadow*: the mark moved one cell
-right on every reattach. Found while designing the grid induction, not by
-testing. -/
+wide cell itself. `rowAnsi` writes the base, then its marks, which aim at
+the shadow the base's 2-column advance passed, and `Vt.printMark` moves
+them onto the glyph. -/
 example : roundtrips (screen 12 3 "\u6f22\x1b[2G\u0301") = true := by native_decide
 
 /-- The same path at the **right margin**: a wide char ending in the last
 column leaves the cursor clamped there with wrap-pending, so the mark's target
-is the shadow, which is exactly the case the redirect has to catch — a mark on
-the final column is the one position an absolute `CHA` cannot reach. -/
+is the shadow, which is exactly the case the redirect has to catch. -/
 example : roundtrips (screen 4 2 "ab\u6f22\u0301") = true := by native_decide
 
-/-- Two marked wide glyphs in one row. The emitted `CHA` column is a **cell
-index**, and a width-2 base used to advance it by two while its shadow advanced
-it by one — so the second glyph's mark address was a column too far right, the
-rest of the row drifted, and its last cell wrapped into a line feed that
-scrolled the whole grid. Latent until marks were normalized onto the base made
-this branch fire for an ordinary marked `漢`; the fuzzer found it in the same
-pass, at two independent seeds. -/
+/-- Two marked wide glyphs in one row: each glyph's marks join it, and the
+second glyph lands right after the first one's shadow, so the rest of the row
+stays in place and its last cell does not wrap into a line feed that scrolls
+the whole grid. -/
 example : roundtrips (screen 6 3 "\u6f22\u0301\u6f22\u0301") = true := by native_decide
 
 /-- …and with a line-insert after it, which is how the fuzzer first showed the

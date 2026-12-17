@@ -324,31 +324,26 @@ macro "no_bracket" : tactic =>
       | (with_reducible apply noEsc_noBracket); decide)
 
 theorem cellText_noBracket (c : Cell) : NoBracket (cellText c) :=
-  (NoBracket.of_noEsc (utf8_noEsc c.base)).append (NoBracket.of_noEsc (utf8s_noEsc c.marks))
+  (NoBracket.of_noEsc (utf8_noEsc (baseGlyph c.base))).append
+    (NoBracket.of_noEsc (utf8s_noEsc c.marks))
 
-theorem rowSlot_noBracket (acc : Bytes × Pen × Nat) (c : Cell) (h : NoBracket acc.1) :
+theorem rowSlot_noBracket (acc : Bytes × Pen) (c : Cell) (h : NoBracket acc.1) :
     NoBracket (rowSlot acc c).1 := by
-  obtain ⟨s, pen, x⟩ := acc
+  obtain ⟨s, pen⟩ := acc
   unfold rowSlot
   dsimp only at h ⊢
   split
-  · exact h.append (NoBracket.of_noEsc (utf8s_noEsc _))
-  · refine NoBracket.append (NoBracket.ite h (h.append (penSgr_noBracket _))) ?_
-    refine NoBracket.ite ?_ (cellText_noBracket c)
-    exact
-      (((NoBracket.of_noEsc (utf8_noEsc _)).append (csiNum_noBracket _ _ (by decide))).append
-            (NoBracket.of_noEsc (utf8s_noEsc _))).append
-        (csiNum_noBracket _ _ (by decide))
+  · exact h
+  · exact NoBracket.append (NoBracket.ite h (h.append (penSgr_noBracket _))) (cellText_noBracket c)
 
 theorem rowAnsi_noBracket (row : Row) (pen : Pen) : NoBracket (rowAnsi row pen).1 := by
   have fold :
-    ∀ (l : List Cell) (acc : Bytes × Pen × Nat),
-      NoBracket acc.1 → NoBracket (l.foldl rowSlot acc).1 := by
+    ∀ (l : List Cell) (acc : Bytes × Pen), NoBracket acc.1 → NoBracket (l.foldl rowSlot acc).1 := by
     intro l
     induction l with
     | nil => exact fun _ h => h
     | cons c cs ih => exact fun acc h => ih _ (rowSlot_noBracket acc c h)
-  have h := fold row.toList ([], pen, 0) NoBracket.nil
+  have h := fold row.toList ([], pen) NoBracket.nil
   rw [Array.foldl_toList] at h
   unfold rowAnsi
   exact h

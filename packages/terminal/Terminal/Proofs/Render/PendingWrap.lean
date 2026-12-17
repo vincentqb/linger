@@ -64,11 +64,16 @@ theorem cellFit_id {c : Cell} (h : CellOk c) : cellFit c = c := by
       c
   rw [hbase, hmarks, hwidth]
 
-/-- Safe UTF-8 emission is the original glyph and marks on a canonical cell. -/
-theorem cellText_feed_of_cellOk {w : Vt} {c : Cell} (hc : CellOk c) (hg : w.pstate = .ground)
-    (hu : w.u8need = 0) (ha : w.u8acc = 0) :
+/-- Safe UTF-8 emission is the original glyph and marks on a canonical cell that takes a
+column. -/
+theorem cellText_feed_of_cellOk {w : Vt} {c : Cell} (hc : CellOk c) (hw : c.width ≠ 0)
+    (hg : w.pstate = .ground) (hu : w.u8need = 0) (ha : w.u8acc = 0) :
     w.feed (cellText c) = c.marks.foldl (fun v m => v.print m) (w.print c.base) := by
-  rw [cellText_feed c hg hu ha, safeChar_of_emittable hc.base]
+  rw [cellText_feed_of_width c
+      (by
+        rw [hc.width hw]; exact hw)
+      hg hu ha,
+    safeChar_of_emittable hc.base]
   have hfold :
     ∀ (ms : List Char) (v : Vt),
       (∀ m ∈ ms, Emittable m) →
@@ -98,7 +103,7 @@ theorem cellText_reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 :
             { w.cursor with
               x := w.cols - 1, pending := true },
           last := l } := by
-  rw [cellText_feed_of_cellOk (cellOk_getCell hr _ _) hps hun hua]
+  rw [cellText_feed_of_cellOk (cellOk_getCell hr _ _) hwidth hps hun hua]
   exact reprint_margin w hg hr h0 h1 hwrap hins hpend hp hwidth hmargin
 
 /-- Changing the current pen does not change an existing row's cells. -/

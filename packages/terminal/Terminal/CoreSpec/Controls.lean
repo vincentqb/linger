@@ -8,12 +8,14 @@ public section
 /-! # The controls a terminal reads inside sequences and strings
 
 What the headlines of CAN and SUB, of the bytes from 0x80 inside a sequence, of an ESC, a DEL or a
-control inside a sequence or a string, of UTF-8's ill-formed sequences and of what a terminal holds
-of unfinished output are stated in: an escape or control sequence still open, an OSC or a string
-still open, a DCS, PM or APC string still open, the escape sequences a control may interrupt, the
-output after which a terminal folds the next byte, a UTF-8 decoder as Unicode §3.9 defines one, the
-bytes of an OSC a terminal keeps and what it holds of unfinished output, and the scanner states
-that hold a string's ESC. Bodies are exposed: each definition here is its own specification. -/
+control inside a sequence or a string, of UTF-8's ill-formed sequences, of what a terminal holds
+of unfinished output and of the marks a repaint writes are stated in: an escape or control sequence
+still open, an OSC or a string still open, a DCS, PM or APC string still open, the escape sequences
+a control may interrupt, the output after which a terminal folds the next byte, a UTF-8 decoder as
+Unicode §3.9 defines one, the bytes of an OSC a terminal keeps and what it holds of unfinished
+output, the scanner states that hold a string's ESC, and how a terminal reads output for whether a
+combining mark joins the character before it (`Render.MarksJoined`). Bodies are exposed: each
+definition here is its own specification. -/
 
 namespace Terminal.Vt
 
@@ -170,3 +172,114 @@ def EscapedString : Scan → Prop
   | _ => False
 
 end Terminal.Mediation
+
+namespace Terminal.Render
+
+/-- Where a terminal's reading of output stands, for whether a combining mark written next joins a
+character: in text, after a character a mark joins or after anything else; after an ESC, alone or
+with intermediate bytes; inside a control sequence; or inside an OSC or a DCS, SOS, PM or APC
+string. -/
+inductive Reading where
+  /-- In text: `joins` when the last character read is a printable one of some width, or a mark
+  that joined one, so that a mark read now joins it too. -/
+  | text (joins : Bool)
+  /-- After an ESC. -/
+  | esc
+  /-- After an ESC and intermediate bytes. -/
+  | escInter
+  /-- Inside a control sequence, after `ESC [`. -/
+  | csi
+  /-- Inside an OSC (`osc`) or a DCS, SOS, PM or APC string, just after an ESC that may begin its
+  ST (`escSeen`). -/
+  | str (osc : Bool) (escSeen : Bool)
+  deriving DecidableEq
+
+/-- What follows an ESC, alone or after intermediate bytes (`inter`): CAN and SUB cancel the
+sequence, another ESC begins one afresh, a C0 control or DEL runs inside it, an intermediate byte
+continues it, and a final byte ends it, where `[`, `]`, `P`, `X`, `^` and `_` without intermediate
+bytes begin a control sequence, an OSC or a string instead. A character from U+0080 has no place
+in it. -/
+@[expose]
+def Reading.afterEsc (inter : Bool) (c : Char) : Option Reading :=
+  if c.toNat = 0x18 ∨ c.toNat = 0x1A then some (.text false)
+  else
+    if c.toNat = 0x1B then some .esc
+    else
+      if c.toNat < 0x20 ∨ c.toNat = 0x7F then some (if inter then .escInter else .esc)
+      else
+        if c.toNat < 0x30 then some .escInter
+        else
+          if 0x80 ≤ c.toNat then none
+          else
+            if inter then some (.text false)
+            else
+              if c.toNat = 0x5B then some .csi
+              else
+                if c.toNat = 0x5D then some (.str true false)
+                else
+                  if c.toNat = 0x50 ∨ c.toNat = 0x58 ∨ c.toNat = 0x5E ∨ c.toNat = 0x5F then
+                    some (.str false false)
+                  else some (.text false)
+
+/-- Where the reading stands after one more character, or `none` where a terminal could join a mark
+to nothing or execute a C1 control, or where a character from U+0080 comes inside an escape or
+control sequence, which has no place for one. In text, ESC begins a sequence, a C0 control or DEL
+leaves no character for a mark to join, a character of no width (`Vt.Ref.width`) is a mark that
+joins the character before it only when nothing came between them, and any other character is one
+a mark joins. A control sequence runs to its final byte, CAN or SUB, and an OSC or a string to its
+ST, an OSC also to BEL; inside an OSC or a string every character but a C1 control and ESC is data,
+a mark too. -/
+@[expose]
+def Reading.read : Reading → Char → Option Reading
+  | .text joins, c =>
+    if c.toNat = 0x1B then some .esc
+    else
+      if c.toNat < 0x20 ∨ c.toNat = 0x7F then some (.text false)
+      else
+        if 0x80 ≤ c.toNat ∧ c.toNat < 0xA0 then none
+        else
+          if Vt.Ref.width c = 0 then if joins then some (.text true) else none
+          else some (.text true)
+  | .esc, c => Reading.afterEsc false c
+  | .escInter, c => Reading.afterEsc true c
+  | .csi, c =>
+    if c.toNat = 0x18 ∨ c.toNat = 0x1A then some (.text false)
+    else
+      if c.toNat = 0x1B then some .esc
+      else
+        if c.toNat < 0x40 ∨ c.toNat = 0x7F then some .csi
+        else if c.toNat < 0x7F then some (.text false) else none
+  | .str osc escSeen, c =>
+    if c.toNat = 0x18 ∨ c.toNat = 0x1A then some (.text false)
+    else
+      if escSeen ∧ c.toNat = 0x5C then some (.text false)
+      else
+        if osc ∧ c.toNat = 0x07 then some (.text false)
+        else
+          if c.toNat = 0x1B then some (.str osc true)
+          else
+            if 0x80 ≤ c.toNat ∧ c.toNat < 0xA0 then none
+            else
+              if escSeen then
+                if c.toNat < 0x20 ∨ c.toNat = 0x7F then some (.str osc true)
+                else if 0x80 ≤ c.toNat then none else Reading.afterEsc false c
+              else some (.str osc false)
+
+/-- Where the reading stands after `chars`, read in turn from `r`, or `none` at the first that
+`Reading.read` refuses. -/
+@[expose]
+def Reading.run : Reading → List Char → Option Reading
+  | r, [] => some r
+  | r, c :: cs => (r.read c).bind fun r => r.run cs
+
+/-- Every combining mark in `bytes` is written right after the printable character it joins, or
+after another mark that joined it, with no control or sequence between them, and `bytes` hold no
+C1 control and, inside an escape or control sequence, no character from U+0080: read in text as
+Unicode §3.9 decodes them (`Vt.Ref.decode`), no mark comes where a terminal would join it to
+nothing or to a character it moved away from (`Reading.run`). A mark in an OSC or a string is its
+data and joins nothing. -/
+@[expose, reducible]
+def MarksJoined (bytes : Bytes) : Prop :=
+  ((Reading.text false).run (Vt.Ref.decode bytes)).isSome = true
+
+end Terminal.Render

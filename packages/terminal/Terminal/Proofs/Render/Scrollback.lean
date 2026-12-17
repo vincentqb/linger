@@ -41,17 +41,11 @@ at most one `SGR`, and exactly four bytes: `rowSlot`'s width-0 branch returns th
 pen accumulator untouched, so the two folds diverge only at the first non-shadow
 cell and agree from that cell on. -/
 
-/-- `rowSlot`'s non-shadow branch, as an explicit triple. The shadow branch is
-`rowSlot_eq_shadow`; this is its complement, generic in the width (the
-`rowSlot_eq_*` family in `packages/terminal/Terminal/Proofs/Render/Row.lean` splits it further by shape,
-which a length argument does not need). -/
-theorem rowSlot_eq_nonzero (B : Bytes) (p : Pen) (x : Nat) (c : Cell) (hw : ¬c.width = 0) :
-    rowSlot (B, p, x) c =
-      ((if c.pen == p then B else B ++ penSgr c.pen) ++
-          (if c.width == 2 && !c.marks.isEmpty then
-            utf8 (safeChar c.base) ++ csiNum (x + 2) 0x47 ++ utf8s c.marks ++ csiNum (x + 3) 0x47
-          else cellText c),
-        c.pen, x + 1) := by
+/-- `rowSlot`'s non-shadow branch, from any accumulator. The shadow branch is
+`rowSlot_eq_shadow`; `rowSlot_eq_glyph` in `packages/terminal/Terminal/Proofs/Render/Row.lean`
+is this branch from an empty one. -/
+theorem rowSlot_eq_nonzero (B : Bytes) (p : Pen) (c : Cell) (hw : ¬c.width = 0) :
+    rowSlot (B, p) c = ((if c.pen == p then B else B ++ penSgr c.pen) ++ cellText c, c.pen) := by
   unfold rowSlot
   dsimp only
   rw [ite_eq_right (by simp [hw] : ¬(c.width == 0))]
@@ -63,31 +57,22 @@ induction's invariant — either the two folds have converged (same pen, bounded
 byte excess) or they have not yet diverged (`p2` is still the seed `q`, equal
 lengths). -/
 theorem foldl_rowSlot_seed (q : Pen) :
-    ∀ (cs : List Cell) (B1 B2 : Bytes) (p1 p2 : Pen) (x : Nat),
+    ∀ (cs : List Cell) (B1 B2 : Bytes) (p1 p2 : Pen),
       ((p1 = p2 ∧ B1.length ≤ B2.length + (penSgr q).length) ∨ (p2 = q ∧ B1.length = B2.length)) →
-        (cs.foldl rowSlot (B1, p1, x)).1.length ≤
-          (cs.foldl rowSlot (B2, p2, x)).1.length + (penSgr q).length
-  | [], B1, B2, p1, p2, x, h => by
+        (cs.foldl rowSlot (B1, p1)).1.length ≤
+          (cs.foldl rowSlot (B2, p2)).1.length + (penSgr q).length
+  | [], B1, B2, p1, p2, h => by
     simp only [List.foldl_nil]
     rcases h with ⟨_, hle⟩ | ⟨_, he⟩
     · exact hle
     · omega
-  | c :: cs, B1, B2, p1, p2, x, h => by
+  | c :: cs, B1, B2, p1, p2, h => by
     rw [List.foldl_cons, List.foldl_cons]
     by_cases hw : c.width = 0
-    · rw [rowSlot_eq_shadow c B1 p1 x hw, rowSlot_eq_shadow c B2 p2 x hw]
-      refine foldl_rowSlot_seed q cs _ _ _ _ _ ?_
-      rcases h with ⟨hp, hle⟩ | ⟨hp, he⟩
-      · exact
-          Or.inl
-            ⟨hp, by
-              simp only [List.length_append]; omega⟩
-      · exact
-          Or.inr
-            ⟨hp, by
-              simp only [List.length_append]; omega⟩
-    · rw [rowSlot_eq_nonzero B1 p1 x c hw, rowSlot_eq_nonzero B2 p2 x c hw]
-      refine foldl_rowSlot_seed q cs _ _ _ _ _ (Or.inl ⟨rfl, ?_⟩)
+    · rw [rowSlot_eq_shadow c B1 p1 hw, rowSlot_eq_shadow c B2 p2 hw]
+      exact foldl_rowSlot_seed q cs B1 B2 p1 p2 h
+    · rw [rowSlot_eq_nonzero B1 p1 c hw, rowSlot_eq_nonzero B2 p2 c hw]
+      refine foldl_rowSlot_seed q cs _ _ _ _ (Or.inl ⟨rfl, ?_⟩)
       have key :
         (if c.pen == p1 then B1 else B1 ++ penSgr c.pen).length ≤
           (if c.pen == p2 then B2 else B2 ++ penSgr c.pen).length + (penSgr q).length := by
@@ -113,9 +98,8 @@ theorem foldl_rowSlot_seed (q : Pen) :
 theorem rowAnsi_len_seed (row : Row) (p q : Pen) :
     (rowAnsi row p).1.length ≤ (rowAnsi row q).1.length + (penSgr q).length := by
   unfold rowAnsi
-  dsimp only
-  rw [foldl_rowSlot_range row ([], p, 0), foldl_rowSlot_range row ([], q, 0)]
-  exact foldl_rowSlot_seed q _ [] [] p q 0 (Or.inr ⟨rfl, rfl⟩)
+  rw [foldl_rowSlot_range row ([], p), foldl_rowSlot_range row ([], q)]
+  exact foldl_rowSlot_seed q _ [] [] p q (Or.inr ⟨rfl, rfl⟩)
 
 /-- A single decimal digit. `digits` is well-founded recursion, so `decide` and `rfl` get
 stuck on it and unfolding it inside `simp` loops; this is the rewrite to use instead. -/
@@ -722,8 +706,8 @@ theorem row_eq_of_offRow {y y' : Nat} {u u' : Vt} (hO : OffRow y u u') (hne : y'
 with `L[off + Y]`; the row walk's `OffRow`/`SMap` layers carry every other field, the ring
 included (`OffRow.sb`). -/
 theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen} {u : Vt} {r : Row}
-    (hcb : cols < 65533) (hpos : 0 < cols) (hP : Pushing cols rows L B off Y Y p u)
-    (hrok : RowOk cols r) (hval : r = L.getD (off + Y) default) (hsum : off + (Y + 1) ≤ L.length) :
+    (hpos : 0 < cols) (hP : Pushing cols rows L B off Y Y p u) (hrok : RowOk cols r)
+    (hval : r = L.getD (off + Y) default) (hsum : off + (Y + 1) ≤ L.length) :
     Painted cols rows L B off (Y + 1) Y (rowAnsi r p).2 (u.feed (rowAnsi r p).1) := by
   have hrow_u : RowOk u.cols r := by
     rw [hP.colsEq]; exact hrok
@@ -734,8 +718,6 @@ theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen}
       hP.g1 (by rw [hP.rlens Y, hP.colsEq]) hgsY
   obtain ⟨pd, hM, hO⟩ :=
     rowAnsi_writes_row hrow_u
-      (by
-        rw [hP.colsEq]; exact hcb)
       (by
         rw [hP.colsEq]; exact hpos)
       hm0
@@ -916,7 +898,7 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
 `CRLF` either descends (`Y < bot`, `off` and `D` unchanged) or scrolls (`Y = bot`, one row
 evicted). Either way the frontier invariant `D = Y` comes back, so the two phases are one
 induction and no height is special. -/
-theorem push_units {cols rows : Nat} {L B : List Row} (hcb : cols < 65533) (hpos : 0 < cols)
+theorem push_units {cols rows : Nat} {L B : List Row} (hpos : 0 < cols)
     (hroom : B.length + L.length ≤ sbCap) :
     ∀ (rs : List Row) (off Y : Nat) (p : Pen) (u : Vt),
       Pushing cols rows L B off Y Y p u →
@@ -941,14 +923,14 @@ theorem push_units {cols rows : Nat} {L B : List Row} (hcb : cols < 65533) (hpos
       have := hrok 0 (by simp)
       simpa using this
     have hpaint : Painted cols rows L B off (Y + 1) Y (rowAnsi r p).2 (u.feed (rowAnsi r p).1) :=
-      pushing_paint hcb hpos hP hrok0 hr0 (by omega)
+      pushing_paint hpos hP hrok0 hr0 (by omega)
     rw [show pushBytes (r :: rs) p = (rowAnsi r p).1 ++ crlfB ++ pushBytes rs (rowAnsi r p).2 from
         rfl,
       feed_append, feed_append]
     rcases Nat.lt_or_ge Y (rows - 1) with hlt | hge
     · have hstep := painted_crlf_down hpaint hlt
       exact
-        push_units hcb hpos hroom rs off (Y + 1) (rowAnsi r p).2 _ hstep (by omega)
+        push_units hpos hroom rs off (Y + 1) (rowAnsi r p).2 _ hstep (by omega)
           (fun i hi => by
             have :=
               hrok (i + 1)
@@ -966,7 +948,7 @@ theorem push_units {cols rows : Nat} {L B : List Row} (hcb : cols < 65533) (hpos
       have hstep := painted_crlf_push hroom hpaint hYb (by omega)
       rw [show Y + 1 - 1 = Y from by omega] at hstep
       exact
-        push_units hcb hpos hroom rs (off + 1) Y (rowAnsi r p).2 _ hstep (by omega)
+        push_units hpos hroom rs (off + 1) Y (rowAnsi r p).2 _ hstep (by omega)
           (fun i hi => by
             have :=
               hrok (i + 1)
@@ -1040,12 +1022,12 @@ theorem rowOk_mem_sbRows (v : Vt) : ∀ r ∈ (sbRows v).toList, RowOk v.cols r 
 /-- **The walk, from the stage's entry state.** The row units push `L` into the ring one row
 at a time and the `rows - 1` remaining flush `CRLF`s drain whatever is still on screen; the
 two together evict exactly `L`, oldest first. -/
-theorem push_run {cols rows : Nat} {L B : List Row} {u : Vt} (hcb : cols < 65533) (hpos : 0 < cols)
+theorem push_run {cols rows : Nat} {L B : List Row} {u : Vt} (hpos : 0 < cols)
     (hroom : B.length + L.length ≤ sbCap) (hP : Pushing cols rows L B 0 0 0 {} u)
     (hrok : ∀ i (hi : i < L.length), RowOk cols L[i]) :
     (u.feed (pushBytes L {} ++ (List.replicate (rows - 1) crlfB).flatten)).sb.toList = B ++ L := by
   obtain ⟨off', Y', p', hP', hsum'⟩ :=
-    push_units hcb hpos hroom L 0 0 {} u hP (by simp) hrok
+    push_units hpos hroom L 0 0 {} u hP (by simp) hrok
       (fun i hi => by simp [List.getElem?_eq_getElem hi])
   have hylt := hP'.ylt
   have hd := push_descend ((rows - 1) - Y') off' Y' Y' p' _ hP' (by omega)
@@ -1081,8 +1063,6 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
       w.sb.toList ++ (sbRows v).toList := by
   have hposc : 0 < v.cols := by
     rw [← hcols]; exact hw.colsPos
-  have hcb : v.cols < 65533 := by
-    have := hw.colsLe; rw [hcols] at this; omega
   have hposr : 0 < v.rows := by
     rw [← hrows]; exact hw.rowsPos
   have hLne : (sbRows v).toList ≠ [] := by
@@ -1206,7 +1186,7 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
       show ((sbRows v).toList).length = (sbRows v).size from by simp]
     exact hroom
   rw [hbytes, feed_append,
-    push_run (cols := v.cols) (rows := v.rows) hcb hposc hroom' hP
+    push_run (cols := v.cols) (rows := v.rows) hposc hroom' hP
       (fun i hi => rowOk_mem_sbRows v _ (List.getElem_mem hi)),
     ring_toList_of_start_zero hstart]
 
@@ -1486,8 +1466,8 @@ touches it.
 `Renderable v` is the load-bearing hypothesis: its `.1` pins `v.grid.size = v.rows`, and a
 target taller than the receiver keeps emitting separators past the last row, each of which
 pushes — which is why `gridAnsi` gets no `Fixes` lemma. `hcols`/`hrows` are the same fact from
-the other side: a receiver shorter than the target scrolls. The paint's two column bounds
-(`0 < v.cols`, `v.cols < 65533`) are **not** hypotheses — they follow from `Good w`'s
+the other side: a receiver shorter than the target scrolls. The paint's column bound
+(`0 < v.cols`) is **not** a hypothesis — it follows from `Good w`'s
 `1 ≤ cols ≤ 1000` through `hcols`; the row bound `v.rows < 65535` is not stated anywhere in
 the chain any more, since `prologue_sticky` derives it the same way. -/
 theorem restore_sb_of_stage (v w : Vt) (hgood : Good w) (hren : Renderable w)

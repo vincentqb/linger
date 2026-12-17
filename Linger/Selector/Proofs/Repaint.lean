@@ -192,8 +192,7 @@ private theorem getRow_eq_of_cells {u w : Vt} {y : Nat} (hs : (w.getRow y).size 
 pen and painting a reproducible row writes exactly that row and no other, and leaves the
 receiver as the next paint needs it. -/
 private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g : Row}
-    (hg : RowOk cols g) (hpos : 0 < cols) (hcb : cols < 65533) {y : Nat} (hy : y < rows)
-    (hcap : y + 1 ≤ 65535) :
+    (hg : RowOk cols g) (hpos : 0 < cols) {y : Nat} (hy : y < rows) (hcap : y + 1 ≤ 65535) :
     Canon cols rows (u.feed (csiNum2 (y + 1) 1 0x48 ++ (csiNum 0 0x6D ++ (rowAnsi g {}).1))) ∧
       (u.feed (csiNum2 (y + 1) 1 0x48 ++ (csiNum 0 0x6D ++ (rowAnsi g {}).1))).getRow y = g ∧
       ∀ y',
@@ -257,8 +256,6 @@ private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g 
   obtain ⟨pd, hM, hO⟩ :=
     rowAnsi_writes_row hrow
       (by
-        rw [hwc]; exact hcb)
-      (by
         rw [hwc]; exact hpos)
       hm
   have hwground : w.pstate = .ground := by
@@ -298,8 +295,7 @@ private def seg (g : Row) : List UInt8 := csiNum 0 0x6D ++ (rowAnsi g {}).1
 
 /-- **The update, row by row.** From row `y` on, each row whose paint differs from the row
 `before` holds there is painted, and every other row is left as it was. -/
-private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcb : cols < 65533)
-    (hcap : rows ≤ 65535) :
+private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcap : rows ≤ 65535) :
     ∀ (after : List Row) (y : Nat) (before : List (List UInt8)) (u : Vt),
       Canon cols rows u →
         y + after.length ≤ rows →
@@ -342,7 +338,7 @@ private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcb : cols 
         exact hout y' hy' (by omega)
     · simp only [hsame, ↓reduceIte]
       rw [feed_append]
-      obtain ⟨hc1, hrow1, hoff1⟩ := paint_at hu hg hpos hcb (y := y) (by omega) (by omega)
+      obtain ⟨hc1, hrow1, hoff1⟩ := paint_at hu hg hpos (y := y) (by omega) (by omega)
       have hseg :
         csiNum2 (y + 1) 1 0x48 ++ seg g =
           csiNum2 (y + 1) 1 0x48 ++ (csiNum 0 0x6D ++ (rowAnsi g {}).1) :=
@@ -371,8 +367,6 @@ private theorem paint_full {v : Vt} (good : Good v) (hc : Canon v.cols v.rows v)
     Canon v.cols v.rows (v.feed (gridAnsi p.toArray)) ∧
       ∀ y (hy : y < v.rows), (v.feed (gridAnsi p.toArray)).getRow y = p[y]'(by omega) := by
   have hpos : 0 < v.cols := good.colsPos
-  have hcb : v.cols < 65533 := by
-    have := good.colsLe; omega
   have hvok : ∀ y', RowOk v.cols (p.toArray.getD y' (blankRow v.cols {})) := by
     intro y'
     by_cases hy : y' < p.toArray.size
@@ -381,8 +375,8 @@ private theorem paint_full {v : Vt} (good : Good v) (hc : Canon v.cols v.rows v)
     · rw [Array.getD, dite_eq_right hy]
       exact rowOk_blankRow _ _
   obtain ⟨hgrid, hg, hun, hua, hins, hwrap, -⟩ :=
-    gridAnsi_writes_rows (u := v) (tg := p.toArray) rfl rfl hpos hcb hc.top hc.bot hc.ground
-      hc.u8need hc.u8acc hc.ins hc.wrap hc.g0 hc.g1 hc.gsz hc.rlens hvok (by simp [hlen])
+    gridAnsi_writes_rows (u := v) (tg := p.toArray) rfl rfl hpos hc.top hc.bot hc.ground hc.u8need
+      hc.u8acc hc.ins hc.wrap hc.g0 hc.g1 hc.gsz hc.rlens hvok (by simp [hlen])
   have hd : dims (v.feed (gridAnsi p.toArray)) = dims v := dims_feed _ good
   have hcols : (v.feed (gridAnsi p.toArray)).cols = v.cols := by rw [← dims_fst, hd, dims_fst]
   have hrows : (v.feed (gridAnsi p.toArray)).rows = v.rows := by rw [← dims_snd, hd, dims_snd]
@@ -509,8 +503,6 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
   have hc : Canon v.cols v.rows v :=
     canon_of_live hv between replacing wraps top bottom ascii0 ascii1
   have hpos : 0 < v.cols := good.colsPos
-  have hcb : v.cols < 65533 := by
-    have := good.colsLe; omega
   have hR : 1 ≤ v.rows := good.rowsPos
   have hRle : v.rows ≤ 1000 := good.rowsLe
   have hlen :
@@ -549,8 +541,7 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
   obtain ⟨-, hshowB⟩ := paint_full good hc pb hlb hokb
   refine ⟨fun y hy => ?_, fun y hy hshared => ?_, ?_⟩
   · have hy' : y < v.rows := hy
-    obtain ⟨-, hin, -⟩ :=
-      updateFrom_rows hpos hcb (by omega) pb 0 (pa.map seg) _ hcu (by omega) hokb
+    obtain ⟨-, hin, -⟩ := updateFrom_rows hpos (by omega) pb 0 (pa.map seg) _ hcu (by omega) hokb
     have := hin y (by omega)
     rw [Nat.zero_add] at this
     show
@@ -564,10 +555,10 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
       have hsegs : seg (pa[y]'(by omega)) = seg (pb[y]'(by omega)) := by
         simpa [List.getElem?_map, List.getElem?_eq_getElem (show y < pa.length by omega)] using heq
       have e1 :=
-        (paint_at hcu (hoka _ (List.getElem_mem (show y < pa.length by omega))) hpos hcb hy'
+        (paint_at hcu (hoka _ (List.getElem_mem (show y < pa.length by omega))) hpos hy'
             (by omega)).2.1
       have e2 :=
-        (paint_at hcu (hokb _ (List.getElem_mem (show y < pb.length by omega))) hpos hcb hy'
+        (paint_at hcu (hokb _ (List.getElem_mem (show y < pb.length by omega))) hpos hy'
             (by omega)).2.1
       have hseg' :
         csiNum 0 0x6D ++ (rowAnsi (pa[y]'(by omega)) {}).1 =
@@ -576,7 +567,7 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
       rw [hseg'] at e1
       exact e1.symm.trans e2
     · rfl
-  · obtain ⟨-, hin, -⟩ := updateFrom_rows hpos hcb (by omega) pb 0 (pa.map seg) v hc (by omega) hokb
+  · obtain ⟨-, hin, -⟩ := updateFrom_rows hpos (by omega) pb 0 (pa.map seg) v hc (by omega) hokb
     have :=
       hin y
         (by

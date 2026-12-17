@@ -887,7 +887,8 @@ theorem proj_cellText {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.prin
   apply proj_glyph_run hprint hu8 hlast _ _ hg
   intro b hb
   rcases List.mem_append.mp hb with hb | hb
-  · exact (utf8_no_ctl _ (safeChar_ge c.base).1 (safeChar_ge c.base).2 b hb).1
+  · exact
+      (utf8_no_ctl _ (safeChar_ge (baseGlyph c.base)).1 (safeChar_ge (baseGlyph c.base)).2 b hb).1
   · exact (utf8s_no_ctl _ b hb).1
 
 theorem modes_cellText (c : Cell) {v : Vt} (hg : v.pstate = .ground) :

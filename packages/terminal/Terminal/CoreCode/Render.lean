@@ -174,85 +174,75 @@ def penSgr (p : Pen) : Bytes :=
 
 /-! ## Grid -/
 
-/-- One cell's text: its scrubbed base glyph, then its scrubbed combining marks. -/
-private def cellText (c : Cell) : Bytes := utf8 (safeChar c.base) ++ utf8s c.marks
+/-- A cell's base glyph as a repaint writes it: itself when it takes a column, else U+FFFD, the
+replacement character, which does. A terminal joins a base of no width to the glyph before it, as
+it joins a mark. The screens of linger's terminals hold none (`Vt.CellOk`), and their scrollback's
+rows are fitted before they are painted (`cellFit`), but `rowAnsi` paints any row. -/
+private def baseGlyph (c : Char) : Char := if charWidth c == 0 then '\uFFFD' else c
 
-/-- One cell's slot in the row painter's fold, over
-`(bytes so far, the pen already in effect, the next cell index)`.
+/-- One cell's text: its scrubbed base glyph (`baseGlyph`), then its scrubbed combining marks. -/
+private def cellText (c : Cell) : Bytes := utf8 (safeChar (baseGlyph c.base)) ++ utf8s c.marks
 
-A width-0 cell is the shadow of the wide char to its left: for a grid the
-emulator produced it paints nothing, because `Vt.printMark` keeps marks off
-shadows and `Row.mend` and `Row.mendNear` canonicalize them, so a repaint of the
-base re-creates it (`Vt.Cell.shadow`). The branch still emits any marks it finds
-there, which is dead code for a live grid and the defensive path for a decoded
-checkpoint, whose rows carry no such guarantee.
+/-- One cell's slot in the row painter's fold, over `(bytes so far, the pen already in effect)`.
 
-A wide cell's **own** marks need the cursor parked *between* the glyph and
-its shadow, or they attach to the shadow instead: `print` puts a mark at
-`cursor.x - 1`, and a 2-column advance leaves the cursor two past the glyph.
-`CHA` puts it there by absolute column, which is why the fold carries the column.
+A width-0 cell is the shadow of the wide char to its left and paints nothing: the base's advance
+covers it, and a repaint of the base re-creates it (`Vt.Cell.shadow`). In the rows linger paints it
+holds no marks either: `Vt.printMark` keeps marks off shadows, `Row.mend` and `Row.mendNear`
+canonicalize them, the scrollback's fit among them, and the checkpoint door admits only the shadow
+a repaint re-creates. Marks on the shadow of any other row are dropped: nothing written in the
+shadow's place would join them.
 
-The fold's column is a **cell index**, so every cell advances it by one. A
-width-2 base advancing it by two double-counted the pair — its shadow advances
-it as well — and the emitted `CHA` for the *second* marked wide glyph in a row
-then addressed one column too far right, which drifted the rest of the row and
-wrapped its last cell into a spurious line feed that scrolled the whole grid.
-Latent until marks were normalized onto the base (`Vt.print`), which is what
-made this branch fire for an ordinary `漢` plus a combining mark; the fuzzer
-found it in the same pass.
+Any other cell writes its pen's SGR when the pen changes, then its text: the base glyph and its
+marks, nothing between them, so that a terminal joins each mark to the glyph it follows
+(`Render.MarksJoined`). The glyph's advance leaves the cursor past the cell, a wide glyph's past
+its shadow, or at the right margin on the cell with wrap pending. A mark aims at the cell before
+the cursor, or at the cursor's own under wrap pending, and `Vt.printMark` follows a shadow back to
+its glyph, so every mark lands on the glyph it follows. tmux 3.8 joins them so, and joins none
+written after a CHA between glyph and marks: か and U+3099 so written show as か, not が.
 
 Named rather than left as a lambda inside `rowAnsi`, for the reason in `modeSet`'s
 docstring: the row-replay theorem has to *mention* the fold body in its own
 statement, which is impossible for a lambda, and each branch is then reached by
-`rw` on a named equation instead of by reducing a four-way beta-redex per
-cell. -/
-private def rowSlot (acc : Bytes × Pen × Nat) (c : Cell) : Bytes × Pen × Nat :=
-  let (s, pen, x) := acc
-  if c.width == 0 then (s ++ utf8s c.marks, pen, x + 1)
-  else
-    let s := if c.pen == pen then s else s ++ penSgr c.pen
-    let body :=
-      if c.width == 2 && !c.marks.isEmpty then
-        utf8 (safeChar c.base) ++ csiNum (x + 2) 0x47 ++ utf8s c.marks ++ csiNum (x + 3) 0x47
-      else cellText c
-    (s ++ body, c.pen, x + 1)
+`rw` on a named equation instead of by reducing a beta-redex per cell. -/
+private def rowSlot (acc : Bytes × Pen) (c : Cell) : Bytes × Pen :=
+  let (s, pen) := acc
+  if c.width == 0 then (s, pen)
+  else ((if c.pen == pen then s else s ++ penSgr c.pen) ++ cellText c, c.pen)
 
 /-- One row as SGR-colored bytes: `rowSlot` folded over the cells, keeping the
 bytes and the pen the row leaves in effect. -/
-def rowAnsi (row : Row) (startPen : Pen) : Bytes × Pen :=
-  let (bs, pen, _) := row.foldl rowSlot ([], startPen, 0)
-  (bs, pen)
+def rowAnsi (row : Row) (startPen : Pen) : Bytes × Pen := row.foldl rowSlot ([], startPen)
 
 /-- Accumulate each `rowSlot` emission in reverse, avoiding a copy of the growing
 row prefix per cell. The compiler substitution below preserves bytes and pen. Public, with
 that theorem, because a global `@[csimp]` theorem must be public and `Replay.next` needs the
 replacement. -/
 def rowAnsiLinear (row : Row) (startPen : Pen) : Bytes × Pen :=
-  let (bs, pen, _) :=
+  let (bs, pen) :=
     row.foldl
-      (fun (acc : Bytes × Pen × Nat) c =>
-        let (chunk, pen, x) := rowSlot ([], acc.2.1, acc.2.2) c
-        (chunk.reverseAux acc.1, pen, x))
-      ([], startPen, 0)
+      (fun (acc : Bytes × Pen) c =>
+        let (chunk, pen) := rowSlot ([], acc.2) c
+        (chunk.reverseAux acc.1, pen))
+      ([], startPen)
   (bs.reverse, pen)
 
 @[csimp]
 theorem rowAnsi_eq_rowAnsiLinear : rowAnsi = rowAnsiLinear := by
   funext row startPen
-  let rev := fun (acc : Bytes × Pen × Nat) => (acc.1.reverse, acc.2)
-  let step := fun (acc : Bytes × Pen × Nat) c =>
-    let (chunk, pen, x) := rowSlot ([], acc.2.1, acc.2.2) c
-    (chunk.reverseAux acc.1, pen, x)
+  let rev := fun (acc : Bytes × Pen) => (acc.1.reverse, acc.2)
+  let step := fun (acc : Bytes × Pen) c =>
+    let (chunk, pen) := rowSlot ([], acc.2) c
+    (chunk.reverseAux acc.1, pen)
   have h :=
-    Array.foldl_hom rev (g₁ := rowSlot) (g₂ := step) (xs := row) (init := ([], startPen, 0))
+    Array.foldl_hom rev (g₁ := rowSlot) (g₂ := step) (xs := row) (init := ([], startPen))
       (by
-        rintro ⟨bs, pen, x⟩ c
+        rintro ⟨bs, pen⟩ c
         by_cases hw : c.width = 0 <;> by_cases hp : c.pen = pen <;>
           simp [rev, step, rowSlot, hw, hp, List.reverse_append, List.append_assoc])
   simp only [rev, List.reverse_nil] at h
   change
-    ((row.foldl rowSlot ([], startPen, 0)).1, (row.foldl rowSlot ([], startPen, 0)).2.1) =
-      ((row.foldl step ([], startPen, 0)).1.reverse, (row.foldl step ([], startPen, 0)).2.1)
+    ((row.foldl rowSlot ([], startPen)).1, (row.foldl rowSlot ([], startPen)).2) =
+      ((row.foldl step ([], startPen)).1.reverse, (row.foldl step ([], startPen)).2)
   rw [h]
   simp
 

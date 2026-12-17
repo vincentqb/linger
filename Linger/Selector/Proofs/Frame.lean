@@ -435,34 +435,38 @@ private theorem drawn_sgrColorSeq (c : Terminal.Vt.Color) (isFg : Bool) :
 private theorem drawn_penSgr (p : Pen) : Drawn (Terminal.Render.penSgr p) :=
   drawn_append (drawn_append (drawn_sgrOf _) (drawn_sgrColorSeq _ _)) (drawn_sgrColorSeq _ _)
 
-private theorem drawn_rowSlot (acc : List UInt8 × Pen × Nat) (c : Cell) (hacc : Drawn acc.1)
-    (hc : Fit c) (hd : Bidiless c) : Drawn (Terminal.Render.rowSlot acc c).1 := by
-  obtain ⟨s, pen, x⟩ := acc
-  obtain ⟨hb, hm, -, -, hw⟩ := hc
+private theorem drawn_rowSlot (acc : List UInt8 × Pen) (c : Cell) (hacc : Drawn acc.1) (hc : Fit c)
+    (hd : Bidiless c) : Drawn (Terminal.Render.rowSlot acc c).1 := by
+  obtain ⟨s, pen⟩ := acc
+  obtain ⟨hb, hm, -, hwid, -⟩ := hc
   obtain ⟨db, dm⟩ := hd
   have marks : Drawn (Terminal.Render.utf8s c.marks) := drawn_utf8s fun m h => ⟨(hm m h).1, dm m h⟩
   unfold Terminal.Render.rowSlot
   dsimp only
   split
-  · exact drawn_append hacc marks
+  · exact hacc
   · rename_i h0
-    have body : Drawn (Terminal.Render.cellText c) := drawn_append (drawn_utf8 ⟨hb, db⟩) marks
-    refine drawn_append ?_ ?_
-    · split
-      · exact hacc
-      · exact drawn_append hacc (drawn_penSgr _)
-    · split
-      · rename_i h2
-        simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h2
-        exact absurd (hw (by omega)) h2.2
-      · exact body
+    have h0' : c.width ≠ 0 := by simpa using h0
+    have body : Drawn (Terminal.Render.cellText c) := by
+      show
+        Drawn
+          (Terminal.Render.utf8 (Terminal.Render.safeChar (Terminal.Render.baseGlyph c.base)) ++
+            Terminal.Render.utf8s c.marks)
+      rw [Terminal.Render.baseGlyph_of_width
+          (by
+            rw [hwid h0']; exact h0')]
+      exact drawn_append (drawn_utf8 ⟨hb, db⟩) marks
+    refine drawn_append ?_ body
+    split
+    · exact hacc
+    · exact drawn_append hacc (drawn_penSgr _)
 
 /-- A row's paint is drawn as written when its cells are `Fit` and hold no bidirectional
 control (`Bidiless`). -/
 theorem drawn_rowAnsi (row : Terminal.Vt.Row) (pen : Pen)
     (h : ∀ c ∈ row.toList, Fit c ∧ Bidiless c) : Drawn (Terminal.Render.rowAnsi row pen).1 := by
   have key :
-    ∀ (cells : List Cell) (acc : List UInt8 × Pen × Nat),
+    ∀ (cells : List Cell) (acc : List UInt8 × Pen),
       Drawn acc.1 →
         (∀ c ∈ cells, Fit c ∧ Bidiless c) → Drawn (cells.foldl Terminal.Render.rowSlot acc).1 := by
     intro cells

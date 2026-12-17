@@ -87,7 +87,8 @@ theorem cellText_ground_need_any_acc (w : Vt) (c : Cell) (hps : w.pstate = .grou
     (w.feed (cellText c)).pstate = .ground ∧ (w.feed (cellText c)).u8need = 0 := by
   unfold cellText
   rw [feed_append]
-  obtain ⟨hg, hu⟩ := utf8_feed_ground_need (safeChar c.base) (safeChar_printable c.base) hps hun
+  obtain ⟨hg, hu⟩ :=
+    utf8_feed_ground_need (safeChar (baseGlyph c.base)) (safeChar_printable _) hps hun
   exact utf8s_feed_ground_need c.marks hg hu
 
 /-- The complete margin cursor guarantee requires no initial accumulator value,
@@ -101,6 +102,7 @@ theorem cellText_cursor_margin_any_acc (w : Vt) (c : Cell) (hc : CellOk c) (h0 :
       { w.cursor with
         x := w.cols - 1, pending := true } := by
   unfold cellText
+  rw [baseGlyph_of_width hwidth]
   rw [feed_append]
   have hd := utf8_feed_any_acc (v := w) (safeChar c.base) (safeChar_printable c.base) hps hun
   have h0' : (w.feed (utf8 (safeChar c.base))).g0Line = false := by

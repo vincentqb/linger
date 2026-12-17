@@ -660,8 +660,7 @@ theorem stays_home : Stays (csiB ++ [0x48]) := by
 theorem stays_gridAnsi (g : Array Row) : Stays (gridAnsi g) :=
   Stays.streamPred.gridAnsi (fixes_csiNum psBlind_stash 0 0x6D (by decide) (by decide) stash_sgr)
     stays_home stays_crlf
-    (fun row p => Stays.streamPred.rowAnsi stays_penSgr stays_utf8_safe stays_utf8s stays_cha row p)
-    g
+    (fun row p => Stays.streamPred.rowAnsi stays_penSgr stays_utf8_safe stays_utf8s row p) g
 
 /-- **The paint leaves the session's stash**: nothing on the main screen, and on the alternate
 screen the main screen with its cursor, pen and origin mode, parked and switched with `?1049h`. -/
@@ -672,8 +671,6 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
       v.altGrid := by
   have hpos : 0 < v.cols := by
     rw [← hcols]; exact hgood.colsPos
-  have hub : v.cols < 65533 := by
-    have := hgood.colsLe; rw [hcols] at this; omega
   obtain ⟨e1, e2, -, -, e5, -, e7, -, -, -, -, -, -, -, -, est⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
   match halt : v.altGrid with
@@ -713,7 +710,7 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
       alt_pre_park (z :=
         (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ csiNum 2 0x4A)).feed (scrollbackAnsi v)) (mg :=
         mainGrid) (cols := v.cols) (rows := v.rows) f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14
-        falt hgz hpos hub hmok hmsz
+        falt hgz hpos hmok hmsz
     have hgs := Good.feed (gridAnsi mainGrid) hgz
     have hrs :=
       renderable_feed
