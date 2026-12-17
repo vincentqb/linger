@@ -33,9 +33,8 @@ private def editor : ByteArray := "\x1b]2;editor\x07".toUTF8
 /-- At the full title budget, Unicode makes byte-based clipping observable too. -/
 private def longEditor : String := String.ofList (List.replicate maxChars '😀')
 
-/-- The mediator holds an OSC until it can tell what it is, up to its cap. Exceed that public cap
-with a hyperlink, OSC 8, which clients are shown as it streams, so that the client actually
-receives an unfinished OSC. -/
+/-- An unfinished hyperlink, OSC 8, longer than the mediator's cap, `oscCap`: the mediator holds it
+whole until it ends (`Scan.oscHeld`), so that no client is shown it unfinished. -/
 private def openOsc : ByteArray :=
   ("\x1b]8;;" ++ String.ofList (List.replicate (Terminal.Mediation.oscCap + 1) 'x')).toUTF8
 
@@ -255,26 +254,28 @@ private def splitCase (e : Env) (c : Client) (seen : IO.Ref Receiver)
           s!" (send status {closeCode}, pending title shown {completed}, title " ++
             s!"{after.vt.windowTitle.quote}; bytes since the start, {codes (since after start)})"
 
-/-- A partial UTF-8 character reaches no client: the mediator holds a character's bytes until its
-last, so the client stays at a boundary and its attention refresh goes ahead at once, and the last
-byte shows the whole character together. -/
-private def heldCharCase (e : Env) (c : Client) (seen : IO.Ref Receiver) (unread : Bool) :
-    IO Unit := do
+/-- A sequence the mediator holds until its end reaches no client unfinished: a partial UTF-8
+character, held until its last byte, and an OSC longer than `oscCap`, held whole
+(`Scan.oscHeld`). So the client stays at a boundary and its attention refresh goes ahead at once,
+and the end shows the whole sequence together. `startKey` has the probe begin the sequence, whose
+first bytes are `lead`, and `endKey` end it, all of it `whole`; `what` names it unfinished. -/
+private def heldCase (e : Env) (c : Client) (seen : IO.Ref Receiver)
+    (label what startKey endKey : String) (lead whole : List UInt8) (unread : Bool) : IO Unit := do
   let start := (← seen.get).bytes.size
-  let (openCode, _, _) ← e.cli #["send", "title-main", "u"]
+  let (openCode, _, _) ← e.cli #["send", "title-main", startKey]
   let changed ← attention e unread
   let refreshed ← awaitOutput c seen (titleIs (expectedTitle unread))
   let held ← seen.get
-  let alone := hasBytes (since held start) [0xE2]
+  let alone := hasBytes (since held start) lead
   expect (openCode == 0 && changed && refreshed && held.vt.atBoundary && !alone) <|
-      "UTF-8: a partial character reaches no client, so the attention refresh goes ahead at once" ++
+      s!"{label}: {what} reaches no client, so the attention refresh goes ahead at once" ++
         s!" (send status {openCode}, attention changed {changed}, title shown {refreshed}, lead \
           shown {alone}; bytes since the start, {codes (since held start)})"
-  let (closeCode, _, _) ← e.cli #["send", "title-main", "U"]
-  let completed ← awaitOutput c seen fun s => hasBytes (since s start) [0xE2, 0x82, 0xAC]
+  let (closeCode, _, _) ← e.cli #["send", "title-main", endKey]
+  let completed ← awaitOutput c seen fun s => hasBytes (since s start) whole
   let after ← seen.get
   expect (closeCode == 0 && completed && after.vt.atBoundary) <|
-      "UTF-8: the character's last byte shows it whole" ++
+      s!"{label}: its end shows it whole" ++
         s!" (send status {closeCode}, shown {completed}; bytes since the start, \
           {codes (since after start)})"
 
@@ -386,9 +387,10 @@ def run (binary : Option String := none) : IO UInt32 :=
             (infoCode == 0 && before.isSome && before.getD 0 > 0 && after == before &&
               (← e.attention "title-other") == .unread)
             "info and asynchronous title sampling leave the unread count intact"
-        splitCase e c seen "OSC" "o" "O" openOsc (ByteArray.mk #[0x07]) false
+        heldCase e c seen "OSC" "an OSC longer than the mediator's cap" "o" "O"
+            (openOsc.toList.take 4) (openOsc.toList ++ [0x07]) false
         splitCase e c seen "DCS" "d" "D" openDcs "\x1b\\".toUTF8 true
-        heldCharCase e c seen false
+        heldCase e c seen "UTF-8" "a partial character" "u" "U" [0xE2] [0xE2, 0x82, 0xAC] false
         let unread ← attention e true
         let prefixed ← awaitOutput c seen (titleIs (expectedTitle true))
         let repeatStart := (← seen.get).bytes.size

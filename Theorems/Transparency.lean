@@ -120,6 +120,11 @@ theorem clients_see_screen_rejects_bare_history :
         Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_bare_history_holds Handoff.load
 
+theorem clients_see_screen_rejects_even :
+    ¬ClientsSeeScreen.of (Session.Machine.cutsEvenly Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_even_holds Handoff.load
+
 theorem screen_is_output : ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_holds Handoff.load
 

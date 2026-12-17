@@ -2047,9 +2047,27 @@ def Output.released {V : Type}
   | .msg _ _ | .malformed _ => none
   | _ => some []
 
+/-- **A cut within what a terminal reads as one**: the cut of `bytes` after their first `k` falls
+within a UTF-8 character, which a terminal that wrote the bytes before the cut alone would draw as
+U+FFFD, or within a whole OSC of at most 64 KiB, from its `ESC ]` to the BEL or ST that ends it, its
+payload without BEL, ESC, CAN or SUB, inside which a client that left between the two frames would
+leave its terminal. -/
+@[expose]
+def Output.Splits (bytes : List UInt8) (k : Nat) : Prop :=
+  ∃ i unit,
+    i < k ∧
+      k < i + unit.length ∧
+      unit <+: bytes.drop i ∧
+      ((∃ c : Char, unit = String.utf8EncodeChar c) ∨
+        ∃ p t,
+          unit = [0x1B, 0x5D] ++ p ++ t ∧
+            unit.length ≤ 65536 ∧
+            (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) ∧ (t = [0x07] ∨ t = [0x1B, 0x5C]))
+
 /-- **Bytes sent to the attached connections** among the records `roster`, as the effects `effs`:
 the same output frames to each attached connection, in roster order, whose payloads give the
-bytes, in order, each nonempty and at most 64 KiB. -/
+bytes, in order, each nonempty and at most 64 KiB, and no cut between two of them within a UTF-8
+character or a whole OSC that fits one frame (`Output.Splits`). -/
 @[expose]
 def Output.Sent {Plan : Type} (roster : List Peer) (bytes : List UInt8)
     (effs : List (Effect Plan)) : Prop :=
@@ -2057,7 +2075,9 @@ def Output.Sent {Plan : Type} (roster : List Peer) (bytes : List UInt8)
     effs =
         (roster.filter (·.attached)).flatMap
           (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
-      frames.flatten = bytes ∧ ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536
+      frames.flatten = bytes ∧
+      (∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536) ∧
+      ∀ n, 0 < n → n < frames.length → ¬Output.Splits bytes (frames.take n).flatten.length
 
 /-- **Clients see the screen** (`clients_see_screen`), of a machine, how it boots, how it loads a
 handoff and its transition, whose records `client?` finds and whose connections are `roster`,
@@ -2072,7 +2092,9 @@ resize and the focus-in report, in that order (`Repaint.leads`); a chunk of outp
 but writes to the program's terminal and output frames; at every event but a connection's message
 or bytes its framer cannot read, the output frames are the bytes the event releases
 (`Output.released`), the same frames to each attached connection, in roster order, in frames that
-fit (`Output.Sent`); the output frames of a message, and of bytes a framer cannot read, go to its
+fit and that cut no UTF-8 character and no whole OSC that fits a frame (`Output.Sent`), so that a
+client that leaves between two frames leaves its terminal outside both; the output frames of a
+message, and of bytes a framer cannot read, go to its
 connection alone; a capture of the screen, from a connection the state holds a record of,
 carries the screen's text, its output frames' payloads (`Effect.outputPayload`) joined in order;
 and a capture of the history, from such a connection, carries the history's text likewise. -/

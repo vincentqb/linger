@@ -832,6 +832,38 @@ def escapeUncancelled {V : Type} (feed : V → Mediation.Scan → Render.Bytes �
     (v : V) (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with visible := (feed v s bytes).visible.filter (· != 0x18) }
 
+/-- A wrong mediator that shows clients a CAN where an escape abandons an OSC it held whole
+(`Mediation.Scan.oscHeld`), of which they were shown nothing: their terminal, in ground, meets a
+CAN with nothing to cancel. -/
+@[expose]
+def heldCancelled {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  match s with
+  | .oscHeld _ _ _ true => { feed v s bytes with visible := 0x18 :: (feed v s bytes).visible }
+  | _ => feed v s bytes
+
+/-- A wrong mediator that shows clients a CAN where an escape abandons a string it withholds and
+showed them nothing of (`Mediation.Scan.strDrop`, `Mediation.Scan.oscDrop`, not `cancels`): their
+terminal, in ground, meets a CAN with nothing to cancel. -/
+@[expose]
+def withheldCancelled {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V)
+    (v : V) (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  match s with
+  | .strDrop _ true false _ | .oscDrop true false =>
+    { feed v s bytes with visible := 0x18 :: (feed v s bytes).visible }
+  | _ => feed v s bytes
+
+/-- A wrong mediator that shows clients an OSC longer than `Mediation.oscCap` as it comes, as an
+older linger streamed one: a client then holds part of it, and its terminal stays inside it should
+the rest never come. -/
+@[expose]
+def streamsLong {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    visible :=
+      if bytes.take 2 = [0x1B, 0x5D] ∧ Mediation.oscCap < bytes.length then bytes
+      else (feed v s bytes).visible }
+
 /-- A wrong mediator that releases output holding a byte from A0 to FE as it came, which within a
 sequence a client that does not fold it (`Vt.fold`) reads otherwise than the terminal does. -/
 @[expose]
@@ -889,9 +921,9 @@ def releases {V : Type} (seq : Render.Bytes)
     (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with visible := if bytes = seq then bytes else (feed v s bytes).visible }
 
-/-- A wrong mediator whose scanner holds an OSC of more than `Mediation.oscCap` bytes whole, as a
-scanner that held every byte of a sequence until its end would: what a session keeps of the output
-then grows with it. -/
+/-- A wrong mediator whose scanner holds an OSC of more than `Mediation.oscCap` bytes in the state
+that holds one within it (`Mediation.Scan.osc`), as a scanner that held every byte of a sequence
+until its end, whatever its length, would: what a session keeps of the output then grows with it. -/
 @[expose]
 def hoarding {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=

@@ -744,7 +744,7 @@ depends on nothing but the width: what linger hands back does not depend on what
 session was doing. Each reset is a hazard for the next program to use the terminal:
 
 * `ESC \` (ST) — a program that died mid-OSC/DCS (a crashed sixel writer, a
-  truncated title) leaves the parser in a string state that would swallow this
+  clipboard's set cut short) leaves the parser in a string state that would swallow this
   entire stream, exactly as it would swallow a `restore` with no lead-in;
 * `?69l` (DECLRMM) — left and right margins, inside which the shell would print and
   wrap, and under which xterm reads `CSI s` as DECSLRM, not as a save of the cursor;
@@ -793,7 +793,7 @@ def leaveAnsi (width : Nat) : Bytes := (handback width).flatMap Write.bytes
 `leaveAnsi width` when that output left the terminal between sequences and characters
 (`atBoundary`), and else CAN, then `leaveAnsi width`. CAN cancels the sequence or string the
 terminal is inside, so that the handback's ST does not end it and apply what the session's program
-had begun, such as a title cut short; the handback then changes the title only with its last byte
+had begun, such as an image cut short; the handback then changes the title only with its last byte
 (`leave_titles_last`). -/
 def leaveFrom (atBoundary : Bool) (width : Nat) : Bytes :=
   (if atBoundary then [] else [0x18]) ++ leaveAnsi width

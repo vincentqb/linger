@@ -33,6 +33,7 @@ import all Terminal.Proofs.Held
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
+import all Terminal.Proofs.Whole
 
 /-! # Part 7 of `Challenge.lean`: reads and the mediator's scanner
 
@@ -184,7 +185,8 @@ theorem escape_released (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8)
     (escape : 0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C) :
     Mediation.feed v s [b] =
       Mediation.Result.append
-        { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed, replies := [] }
+        { vt := v, scan := .esc,
+          visible := s.held.dropLast ++ (if s.inside then [0x18] else []) ++ s.owed, replies := [] }
         (Mediation.feed v .esc [b]) := Vt.Controls.escape_released v s b escaped escape
 
 theorem escape_released_rejects_uncancelled :
@@ -193,7 +195,8 @@ theorem escape_released_rejects_uncancelled :
           0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C →
           (Stream.escapeUncancelled Mediation.feed) v s [b] =
             Mediation.Result.append
-              { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed,
+              { vt := v, scan := .esc,
+                visible := s.held.dropLast ++ (if s.inside then [0x18] else []) ++ s.owed,
                 replies := [] }
               ((Stream.escapeUncancelled Mediation.feed) v .esc [b]) := by
   intro h
@@ -210,7 +213,8 @@ theorem escape_released_rejects_terminated :
           0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C →
           (Stream.readsAs [0x37] [0x5C] Mediation.feed) v s [b] =
             Mediation.Result.append
-              { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed,
+              { vt := v, scan := .esc,
+                visible := s.held.dropLast ++ (if s.inside then [0x18] else []) ++ s.owed,
                 replies := [] }
               ((Stream.readsAs [0x37] [0x5C] Mediation.feed) v .esc [b]) := by
   intro h
@@ -219,6 +223,42 @@ theorem escape_released_rejects_terminated :
   have :=
     congrArg Mediation.Result.visible
       (h (Vt.Vt.init 2 1) (.oscPass true) 0x37 rfl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem escape_released_rejects_held_cancelled :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8),
+        Mediation.EscapedString s →
+          0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C →
+          (Stream.heldCancelled Mediation.feed) v s [b] =
+            Mediation.Result.append
+              { vt := v, scan := .esc,
+                visible := s.held.dropLast ++ (if s.inside then [0x18] else []) ++ s.owed,
+                replies := [] }
+              ((Stream.heldCancelled Mediation.feed) v .esc [b]) := by
+  intro h
+  -- an OSC held whole with its ESC, then `7`: clients were shown nothing of it, and the mediator
+  -- shows them `ESC 7` alone, where one that wrote CAN first would show them a CAN in ground
+  have :=
+    congrArg Mediation.Result.visible
+      (h (Vt.Vt.init 2 1) (.oscHeld .control [0x1B, 0x5D] 2 true) 0x37 rfl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
+theorem escape_released_rejects_withheld_cancelled :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8),
+        Mediation.EscapedString s →
+          0x20 ≤ Vt.fold b ∧ Vt.fold b ≤ 0x7E ∧ Vt.fold b ≠ 0x5C →
+          (Stream.withheldCancelled Mediation.feed) v s [b] =
+            Mediation.Result.append
+              { vt := v, scan := .esc,
+                visible := s.held.dropLast ++ (if s.inside then [0x18] else []) ++ s.owed,
+                replies := [] }
+              ((Stream.withheldCancelled Mediation.feed) v .esc [b]) := by
+  intro h
+  -- a withheld APC with its ESC, then `7`: clients were shown nothing of it, and the mediator
+  -- shows them `ESC 7` alone, where one that wrote CAN first would show them a CAN in ground
+  have :=
+    congrArg Mediation.Result.visible
+      (h (Vt.Vt.init 2 1) (.strDrop false true false false) 0x37 rfl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
 theorem scan_capped (v : Vt.Vt) (s : Mediation.Scan) (bytes : Render.Bytes)
@@ -232,8 +272,9 @@ theorem scan_capped_rejects_hoarding :
           (Stream.hoarding Mediation.feed v s bytes).scan.capped =
             (Stream.hoarding Mediation.feed v s bytes).scan := by
   intro h
-  -- an OSC of 255 payload bytes, one more than the scanner holds of one with its `ESC ]`: a
-  -- scanner that held it whole would hold more than its cap
+  -- an OSC of 255 payload bytes, one more than the scanner holds of one with its `ESC ]` in the
+  -- state that holds one within `oscCap`: a scanner that held it there would hold more than that
+  -- state's cap
   have same := h (Vt.Vt.init 1 1) .ground ([0x1B, 0x5D] ++ List.replicate 255 0x41) rfl
   exact absurd same (by decide +kernel)
 
@@ -247,6 +288,47 @@ theorem scan_capped_rejects_nested :
   -- that held it within another would hold two
   have same := h (Vt.Vt.init 1 1) .ground [0x1B, 0x9B] rfl
   exact absurd same (by decide +kernel)
+
+theorem osc_whole (v : Vt.Vt) (p t : List UInt8)
+    (plain : ∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A)
+    (ends : t = [0x07] ∨ t = [0x1B, 0x5C])
+    (fits : p.length + t.length + 2 ≤ Mediation.holdCap + 1) :
+    (∀ k,
+        k < p.length + t.length + 2 →
+          (Mediation.feed v .ground (([0x1B, 0x5D] ++ p ++ t).take k)).visible = []) ∧
+      (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ t)).visible =
+        if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
+          if (Stream.oscVerdict (p.take Vt.oscKept)).written then
+            [0x1B, 0x5D] ++ p.take Vt.oscKept ++ t
+          else []
+        else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] :=
+  Mediation.Whole.osc_whole_of v p t plain ends fits
+
+theorem osc_whole_rejects_streaming :
+    ¬∀ (v : Vt.Vt) (p t : List UInt8),
+        (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+          (t = [0x07] ∨ t = [0x1B, 0x5C]) →
+          p.length + t.length + 2 ≤ Mediation.holdCap + 1 →
+          (∀ k,
+              k < p.length + t.length + 2 →
+                ((Stream.streamsLong Mediation.feed) v .ground
+                      (([0x1B, 0x5D] ++ p ++ t).take k)).visible =
+                  []) ∧
+            ((Stream.streamsLong Mediation.feed) v .ground ([0x1B, 0x5D] ++ p ++ t)).visible =
+              if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
+                if (Stream.oscVerdict (p.take Vt.oscKept)).written then
+                  [0x1B, 0x5D] ++ p.take Vt.oscKept ++ t
+                else []
+              else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
+  intro h
+  -- a clipboard's set of 300 bytes, `52;c;` and 300 `A`s, then BEL: the mediator shows clients
+  -- nothing of it before its end, where one that streamed an OSC longer than `oscCap` would show
+  -- them its first 258 bytes before the rest came
+  have :=
+    (h (Vt.Vt.init 1 1) ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate 300 0x41) [0x07]
+          (by decide +kernel) (.inl rfl) (by decide +kernel)).1
+      258 (by decide +kernel)
+  exact absurd this (by decide +kernel)
 
 theorem lines_exact (v : Vt.Vt) (bytes : List UInt8)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)

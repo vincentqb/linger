@@ -15,6 +15,7 @@ import all Linger.Session.Proofs.Wire
 -- "Resume at the daemon", below), and `Checkpoint.loadBytes_saveBytes_live` gives a resumed
 -- session's checkpoint round trip (`run_resume_load_save`).
 import all Linger.Session.Proofs.Checkpoint
+import all Linger.Session.Proofs.Frames
 import Std.Data.String.ToNat
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
@@ -288,7 +289,7 @@ theorem step_ptyOut_scan (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.scan = (Terminal.Mediation.feed s.vt s.scan chunk).scan := rfl
 
 /-- **No empty output frame.** A chunk that is entirely an owned query leaves no
-visible bytes, and `chunksOf n [] = [[]]` — so without `broadcast`'s guard every
+visible bytes, and `frames [] = [[]]` — so without `broadcast`'s guard every
 terminal query would push a zero-length `output` frame to every attached client.
 Stated for an arbitrary roster, since that is where the frames would come from. -/
 theorem broadcast_empty (s : State) : broadcast s [] = [] := rfl
@@ -2056,7 +2057,8 @@ The wire's round trip composed with re-chunking invariance (`decode_encode_chunk
 *transport* is invisible:
 any re-chunking of an encoded stream decodes to exactly that stream. The session does its own
 framing on top of that — `outputMsgs` splits a payload into ≤ 64 KiB `output` frames, with
-`chunksOf`.
+`frames`, which cuts no UTF-8 character and no OSC that fits a frame
+(`Linger/Session/Proofs/Frames.lean`).
 
 Two claims, and they are the two properties the runtime depends on: the split loses
 nothing (so program output, a capture and a history export arrive whole) and no frame exceeds
@@ -2103,11 +2105,11 @@ theorem chunksOf_ne_nil {α : Type} (n : Nat) (l : List α) (hl : l ≠ []) :
         omega
       exact ih hrest c hc
 
-/-- The payloads of the frames `outputMsgs` produces are exactly its chunks.
+/-- The payloads of the frames `outputMsgs` produces are exactly its bytes' `frames`.
 
 Factored out because *both* claims below have to be stated about `outputMsgs` rather
-than about `chunksOf`, and the break-verify is what showed why: a bound stated on
-`chunksOf outputChunk bs` does not notice `outputMsgs` changing its chunk size —
+than about its chunker, and the break-verify is what showed why: a bound stated on
+the chunker does not notice `outputMsgs` changing its chunk size —
 doubling it left such a claim green. That is the difference between a claim about the
 code and a claim sitting next to it. -/
 theorem outputMsgs_payloads (id : Nat) (bs : List UInt8) :
@@ -2116,7 +2118,7 @@ theorem outputMsgs_payloads (id : Nat) (bs : List UInt8) :
           match e with
           | .send _ (.output c) => some c
           | _ => none) =
-      chunksOf outputChunk bs := by
+      frames bs := by
   simp [outputMsgs, List.filterMap_map, Function.comp_def]
 
 /-- **The session's framing loses nothing.** Concatenating the payloads of the frames
@@ -2130,7 +2132,7 @@ theorem outputMsgs_faithful (id : Nat) (bs : List UInt8) :
             | _ => none)).flatten =
       bs := by
   rw [outputMsgs_payloads id bs]
-  exact chunksOf_flatten outputChunk bs
+  exact Frames.frames_flatten bs
 
 /-- **…and no frame exceeds the cap**, which is what makes every `output` message the
 daemon sends well-formed by `Msg.WF`'s payload bound. -/
@@ -2144,13 +2146,14 @@ theorem outputMsgs_bounded (id : Nat) (bs : List UInt8) :
             | _ => none),
       c.length ≤ outputChunk := by
   rw [outputMsgs_payloads id bs]
-  exact chunksOf_le outputChunk (by decide) bs
+  exact Frames.frames_le bs
 
 /-- **Output reaches the terminal and every attached client, exactly**: a chunk of program output
 feeds the session's terminal exactly that chunk, writes the program the replies its queries ask,
 then sends every client attached to the session, writable or read-only, in roster order, the same
 frames, whose payloads are, in order, exactly the bytes the mediator releases, each nonempty and
-at most `outputChunk` bytes, 64 KiB, and asks for nothing else. -/
+at most `outputChunk` bytes, 64 KiB, with no cut between two within a UTF-8 character or an OSC that
+fits one (`Output.Splits`), and asks for nothing else. -/
 theorem step_ptyOut_delivered (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.terminal = s.terminal.feed chunk ∧
       ∃ answers frames : List (List UInt8),
@@ -2160,30 +2163,39 @@ theorem step_ptyOut_delivered (s : State) (chunk : List UInt8) :
                 (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
           answers.flatten = (Mediation.feed s.terminal s.scanner chunk).replies ∧
           frames.flatten = (Mediation.feed s.terminal s.scanner chunk).visible ∧
-          ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536 := by
+          (∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536) ∧
+          ∀ n,
+            0 < n →
+              n < frames.length →
+              ¬Output.Splits (Mediation.feed s.terminal s.scanner chunk).visible
+                  (frames.take n).flatten.length := by
   refine ⟨step_ptyOut_vt s chunk, ?_⟩
   rw [step_ptyOut_effects]
   simp only [State.terminal, State.scanner, State.peers]
   generalize Mediation.feed s.vt s.scan chunk = r
   refine
     ⟨if r.replies.isEmpty then [] else [r.replies],
-      if r.visible.isEmpty then [] else chunksOf outputChunk r.visible, ?_, ?_, ?_, ?_⟩
+      if r.visible.isEmpty then [] else frames r.visible, ?_, ?_, ?_, ?_, ?_⟩
   · unfold broadcast outputMsgs
     cases hr : r.replies.isEmpty <;> cases hv : r.visible.isEmpty <;> simp
   · cases hr : r.replies.isEmpty
     · simp
     · simp [List.isEmpty_iff.mp hr]
   · cases hv : r.visible.isEmpty
-    · simpa using chunksOf_flatten outputChunk r.visible
+    · simpa using Frames.frames_flatten r.visible
     · simp [List.isEmpty_iff.mp hv]
   · intro frame hframe
     cases hv : r.visible.isEmpty
     · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hframe
       have hne : r.visible ≠ [] := fun he => by simp [he] at hv
-      exact
-        ⟨chunksOf_ne_nil outputChunk r.visible hne frame hframe,
-          chunksOf_le outputChunk (by decide) r.visible frame hframe⟩
+      exact Frames.frames_fit hne frame hframe
     · simp [hv] at hframe
+  · cases hv : r.visible.isEmpty
+    · intro n hn hlt
+      simp only [Bool.false_eq_true, ↓reduceIte] at hlt ⊢
+      exact Frames.frames_whole r.visible n hn hlt
+    · intro n _ hlt
+      simp at hlt
 
 /-- The cap is inclusive, with exactly one completion after all info chunks, and the count of
 the connection's dropped input, when there is one, before them. -/
@@ -3276,6 +3288,20 @@ theorem attached_client_witness :
   simp only [step, connected_client_witness.1]
   exact onMsg_attach_record _ _ .writable 80 24 connected_client_witness.1 rfl
 
+/-- A booted session's first connection, once its attach at 80×24 is stepped, leaves the scanner
+idle. -/
+theorem attached_witness_ground :
+    (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+          [.connected 1, .msg 1 (.attach .writable 80 24)]).1.scanner =
+      .ground := by
+  change
+    (step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
+          (.msg 1 (.attach .writable 80 24))).1.scan =
+      .ground
+  simp only [step, connected_client_witness.1]
+  rw [onMsg_scan]
+  rfl
+
 /-- A booted session's first connection, once its attach at 80×24 is stepped, is attached, and the
 scanner idle, so a plain byte of program output is released as it is: the witness the kill of a
 step that drops output starts from. -/
@@ -3301,17 +3327,37 @@ theorem attached_output_witness :
     simp only [step, connected_client_witness.1]
     exact onMsg_attach_record _ _ .writable 80 24 connected_client_witness.1 rfl
   refine ⟨⟨_, client?_mem attached, rfl⟩, ?_⟩
-  have hscan : s.scanner = .ground := by
-    change
-      (step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
-            (.msg 1 (.attach .writable 80 24))).1.scan =
-        .ground
-    simp only [step, connected_client_witness.1]
-    rw [onMsg_scan]
-    rfl
+  have hscan : s.scanner = .ground := attached_witness_ground
   rw [hscan]
   simp [Mediation.feed, Mediation.Scan.advance, Mediation.Scan.resumed, Mediation.Scan.step,
     Mediation.Scan.folds, Mediation.Scan.stepLow, Mediation.groundStep, Mediation.ESC]
+
+/-- A booted session's first connection, once its attach at 80×24 is stepped, is its one
+connection, and attached. -/
+theorem attached_alone :
+    ∃ c,
+      (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+              [.connected 1, .msg 1 (.attach .writable 80 24)]).1.peers =
+          [c] ∧
+        c.attached = true := by
+  have roster :
+    ((trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.connected 1, .msg 1 (.attach .writable 80 24)]).1.peers.map
+        fun c => (c.id, c.attached)) =
+      [(1, true)] := by
+    decide +kernel
+  generalize
+    (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+        [.connected 1, .msg 1 (.attach .writable 80 24)]).1.peers =
+    peers at roster ⊢
+  cases peers with
+  | nil => simp at roster
+  | cons c rest =>
+    cases rest with
+    | nil =>
+      simp at roster
+      exact ⟨c, rfl, roster.2⟩
+    | cons _ _ => simp at roster
 
 /-! ## How a session's processes end -/
 

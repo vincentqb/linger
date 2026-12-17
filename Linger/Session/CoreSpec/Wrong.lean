@@ -619,6 +619,29 @@ def noticesDrops {S Plan : Type} (peers : S → List Peer) (step : S → Event �
           .send c.id (.output "linger: dropped a connection\r\n".toUTF8.toList))
   | ev => step s ev
 
+/-- `bytes` cut every 64 KiB, the last piece shorter, wherever the cuts fall. -/
+@[expose]
+def evenly (bytes : List UInt8) : List (List UInt8) :=
+  (List.range ((bytes.length + 65535) / 65536)).map fun i => (bytes.drop (i * 65536)).take 65536
+
+/-- A wrong transition: `step`, which at a chunk of output sends each connection attached among
+`peers` the bytes `step` sends it, cut every 64 KiB (`evenly`), as a daemon that cut its frames by
+size alone would: a cut may fall within a UTF-8 character or a whole OSC, and a client that leaves
+between the two frames leaves its terminal inside it. The headline that clients see the screen is
+shown to reject it. -/
+@[expose]
+def cutsEvenly {S Plan : Type} (peers : S → List Peer) (step : S → Event → S × List (Effect Plan))
+    (s : S) : Event → S × List (Effect Plan)
+  | .ptyOut chunk =>
+    ((step s (.ptyOut chunk)).1,
+      (step s (.ptyOut chunk)).2.filter (!·.isOutput) ++
+        ((peers s).filter (·.attached)).flatMap fun c =>
+          (evenly
+                (((step s (.ptyOut chunk)).2.filter (Effect.only c.id)).filterMap
+                    Effect.outputPayload).flatten).map
+            fun frame => .send c.id (.output frame))
+  | ev => step s ev
+
 /-- A wrong load: `load`, as a new image that takes the old image's exec for its program's exit
 would run it: it loads a handoff as the state that exit, of an outcome it does not know
 (`.childExited .unknown`), leaves under `step`, so that it resumes a session that ended. The
@@ -2108,6 +2131,13 @@ clients see the screen rejects it. -/
 @[expose]
 def noticesDrops {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.noticesDrops M.peers M.step }
+
+/-- A wrong machine: `M`, which cuts the bytes a chunk of output sends each attached connection
+every 64 KiB, wherever the cuts fall (`Session.cutsEvenly`). The headline that clients see the
+screen rejects it. -/
+@[expose]
+def cutsEvenly {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.cutsEvenly M.peers M.step }
 
 /-- A wrong machine: `M`, which asks for its closes before every other effect
 (`Session.closesFirst`). The headline that an ending is told as the protocol says rejects it. -/

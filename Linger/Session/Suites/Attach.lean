@@ -136,18 +136,26 @@ def leaveCases : List (List (List UInt8) × String) :=
     ([escCharset 0x28 0x42, escCharset 0x29 0x42, [0x0F]], "restores the ASCII charset"),
     ([csiNum 0 0x6D], "resets the pen"), ([titleAnsi (Vt.init 1 1)], "clears the window title")]
 
+/-- An unfinished sixel image, `DCS q`, as the shell's `printf` writes it: clients are shown it as
+it streams, so it reaches a client before its end, which never comes. Literal `\033` for `printf`
+to interpret, into the bytes of `openSixel`. -/
+def openSixelCmd : String := "\\033Pq#0;2;0;0;0#0~~~~~~~~"
+
+/-- The bytes `openSixelCmd` has `printf` write. -/
+def openSixel : String := "\x1bPq#0;2;0;0;0#0~~~~~~~~"
+
 /-- A full-screen application's opening sequences, as the shell's `printf` writes
 them: alt screen, mouse reporting (1000 + SGR 1006), cursor hidden, an editor's
 insert-mode bar cursor (`CSI 6 SP q`, as leanvim writes it), bracketed
 paste, autowrap off, a six-line scroll region, DEC line drawing, a bold red pen,
-application cursor keys, application keypad, a nonempty title followed by a
-truncated title. The unfinished title exceeds the mediator's candidate cap so
-it reaches the client before detach. Literal `\033` for `printf` to interpret. -/
+application cursor keys, application keypad, a nonempty title followed by an
+unfinished image (`openSixelCmd`), which reaches the client before detach. Literal `\033` for
+`printf` to interpret. -/
 def appStateCmd : String :=
   "printf '\\033[?1049h\\033[?1000h\\033[?1006h\\033[?25l\\033[6 q\\033[?2004h" ++
     "\\033[?7l\\033[5;10r\\033(0\\033[1;31;4m\\033[?1h\\033=X" ++
-    "\\033]2;hostile-detach\\007\\033]2;truncated-detach" ++
-    String.ofList (List.replicate Terminal.Mediation.oscCap 'x') ++
+    "\\033]2;hostile-detach\\007" ++
+    openSixelCmd ++
     "'; exec sleep 600\r"
 
 /-- A ring of per-cell truecolour rows — the shape whose bytes the scrollback
@@ -1374,22 +1382,19 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
   -- A transport loss is neither a detach nor a successful wait.
   let lost ← e.spawn #["attach", "attach-lost"] cols rows
   let _ ← e.awaitClients "attach-lost" 1
-  -- Exceed the mediator's buffer so the unfinished OSC reaches the terminal;
+  -- An unfinished image reaches the terminal as it streams (`openSixelCmd`);
   -- keep the child quiet afterwards so nothing completes it before handback.
-  lost.type
-      ("printf '\\033]2;hostile-lost\\007\\033]2;truncated-lost" ++
-        String.ofList (List.replicate Terminal.Mediation.oscCap 'x') ++
-        "'; exec sleep 600\r")
+  lost.type ("printf '\\033]2;hostile-lost\\007" ++ openSixelCmd ++ "'; exec sleep 600\r")
   let lostSeen ← IO.mkRef ByteArray.empty
   let _ ←
     lost.awaitText lostSeen
         (fun bytes =>
           let seen := receiver.feed bytes.toList
           has seen.windowTitle "hostile-lost" && !seen.atBoundary)
-        (what := "the client of attach-lost to show the title and the truncated OSC")
+        (what := "the client of attach-lost to show the title and the unfinished image")
   let lostReceiver := receiver.feed (← lostSeen.get).toList
   expect (has lostReceiver.windowTitle "hostile-lost" && !lostReceiver.atBoundary)
-      "connection loss: the receiver holds a nonempty title before a truncated OSC"
+      "connection loss: the receiver holds a nonempty title before an unfinished image"
   unless (← e.crashDaemon "attach-lost") do
     throw (IO.userError "attach-lost daemon did not crash")
   -- the client exits once its daemon is gone, so this reads to its end of file
@@ -1400,7 +1405,7 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
   expect (lostCode == 1 && has lostOut "connection lost")
       "attach exits 1 when its daemon disappears"
   expect (hasBytes lostBytes emptyTitle && lostHanded.windowTitle.isEmpty && lostHanded.atBoundary)
-      "connection loss clears the title after a truncated OSC"
+      "connection loss clears the title after an unfinished image"
   lost.bye (sendDetach := false)
   let _ ← e.typeIn "wait-lost" #["sleep", "600"]
   let waiter ←
@@ -1476,7 +1481,8 @@ private def chooserChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     m.bye (sendDetach := false)
     defaults.killAll #[defaultName]
 
-/-- A detach, and a signal that ends the client, hand the terminal back (`Render.leaveFrom`). -/
+/-- A detach, inside an unfinished image or a held title, and a signal that ends the client, hand
+the terminal back (`Render.leaveFrom`). -/
 private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO Unit := do
   -- 9. detach hands the terminal back (`Render.leaveFrom`). A full-screen app's
   --    opening sequences are set from inside the session; after ctrl-\ the client
@@ -1486,12 +1492,10 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
   let h ← e.spawn #["attach", "hyg"] cols rows
   let _ ← e.awaitClients "hyg" 1
   h.type appStateCmd
-  -- The truncated title is the application's last output; once all of it has
+  -- The unfinished image is the application's last output; once all of it has
   -- arrived the stream is quiet, so the handback below is the next thing read.
-  let truncated :=
-    ("\x1b]2;truncated-detach" ++ String.ofList (List.replicate Terminal.Mediation.oscCap 'x'))
   let app ← IO.mkRef ByteArray.empty
-  let _ ← h.awaitText app (hasText · truncated)
+  let _ ← h.awaitText app (hasText · openSixel)
   let dirty ← app.get
   -- non-vacuity for the checks below: the app state really got out to the
   -- client's terminal, so there is something to undo. These two needles are the
@@ -1503,7 +1507,7 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
   expect
       (dirtyReceiver.inAlt && has dirtyReceiver.windowTitle "hostile-detach" &&
         !dirtyReceiver.atBoundary)
-      "detach: the alternate-screen receiver holds a nonempty title before a truncated OSC"
+      "detach: the alternate-screen receiver holds a nonempty title before an unfinished image"
   h.detach
   -- the client exits once it has handed the terminal back, so this reads to its end of file
   let back ← drainToEnd h.fd "the detached client of hyg to end its output"
@@ -1511,24 +1515,24 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
   for (seqs, what) in leaveCases do
     expect (seqs.all (fun s => hasBytes back s)) ("detach " ++ what)
   expect (!handedBack.inAlt && handedBack.windowTitle.isEmpty && handedBack.atBoundary)
-      "detach clears the title after neutralizing a truncated OSC"
-  -- CAN, then ST, then the whole constant verbatim. A program that died mid-OSC/DCS (a crashed
-  -- sixel writer, a truncated title) leaves the receiver's parser in a string state that would
+      "detach clears the title after neutralizing an unfinished image"
+  -- CAN, then ST, then the whole constant verbatim. A program that died mid-DCS (a crashed
+  -- sixel writer, as here) leaves the receiver's parser in a string state that would
   -- swallow this entire stream, exactly as it swallowed `restore` before cd7c17b; ST alone would
-  -- end that string as the program meant it, here setting the title it cut short, where CAN
+  -- end that string as the program meant it, here drawing the image it cut short, where CAN
   -- cancels it (ECMA-48 8.3.6). The comparison with `leaveFrom` is needed because the groups
   -- above can all be present in the wrong order or with bytes wedged between them, and
   -- `leave_canonical_all` proves the CONTENTS while no theorem can see that the client actually
   -- writes them.
   let leave := Render.leaveFrom dirtyReceiver.atBoundary cols.toNat
   expect (startsWithBytes back leave && back.toList.take 2 == [0x18, 0x1B])
-      "detach inside a truncated OSC leads with CAN, then ST, then the handback verbatim"
+      "detach inside an unfinished image leads with CAN, then ST, then the handback verbatim"
   -- and so no strict prefix of what the client writes changes the title, which only the
-  -- handback's last byte clears (`leave_titles_last`): ST first would show the cut title
+  -- handback's last byte clears (`leave_titles_last`)
   expect
       ((List.range leave.length).all fun k =>
         (dirtyReceiver.feed (back.toList.take k)).windowTitle == dirtyReceiver.windowTitle)
-      "detach changes the title only with the handback's last byte, never to the one cut short"
+      "detach changes the title only with the handback's last byte"
   h.bye (sendDetach := false)
   e.killAll #["hyg"]
   -- 9b. A signal that ends the client hands the terminal back as a detach does, and then the
@@ -1551,6 +1555,62 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
         s!"{what} hands the terminal back and then ends the client ({repr ended})"
     c.bye (sendDetach := false)
     e.killAll #[name]
+  -- 9c. A title longer than `oscCap` is held whole until it ends (`Scan.oscHeld`), so a client
+  --    that detaches while the program is inside one was never inside it: it was never shown the
+  --    title cut short, and it hands back at a boundary, without a CAN. The program ends the
+  --    title once that client has gone, and the client attached then is shown it whole, so the
+  --    daemon held it. No shell echoes into the title: the program begins it and ends it when
+  --    the suite's files say, and writes nothing else.
+  let heldTitle := "held-detach" ++ String.ofList (List.replicate Terminal.Mediation.oscCap 'x')
+  let heldBegin := s!"{e.dir}/held-begin"
+  let heldEnd := s!"{e.dir}/held-end"
+  let gate (path : String) : String := s!"while [ ! -e {shellQuote path} ]; do sleep 0.1; done; "
+  let (heldRc, _, _) ←
+    e.cli
+        #["start", "held", "/bin/sh", "-c",
+          gate heldBegin ++ "printf 'held-mark\\033]2;" ++ heldTitle ++ "'; " ++ gate heldEnd ++
+            "printf '\\007'; exec sleep 600"]
+  let held ← e.spawn #["attach", "held"] cols rows
+  let _ ← e.awaitClients "held" 1
+  IO.FS.writeFile heldBegin ""
+  let heldSeen ← IO.mkRef ByteArray.empty
+  let marked ← held.awaitText heldSeen (hasText · "held-mark")
+  held.detach
+  let heldBack ← drainToEnd held.fd "the detached client of held to end its output"
+  let heldShown ← heldSeen.get
+  let heldReceiver := receiver.feed heldShown.toList
+  let heldHanded := heldReceiver.feed heldBack.toList
+  expect (heldRc == 0 && marked && !hasText (heldShown ++ heldBack) "held-detach")
+      "detach inside a held title: the client was never shown the title"
+  -- the handback's bytes, not the first ones back: a title the client composes may come first
+  let atBoundary :=
+    heldReceiver.atBoundary && hasBytes heldBack (Render.leaveFrom true cols.toNat) &&
+      !hasBytes heldBack [0x18] &&
+      heldHanded.windowTitle.isEmpty &&
+      heldHanded.atBoundary
+  expect atBoundary <|
+      "detach inside a held title hands back at a boundary, without a CAN" ++
+        if atBoundary then ""
+        else
+          s!" (at a boundary {heldReceiver.atBoundary} and then {heldHanded.atBoundary}, title " ++
+            s!"{heldHanded.windowTitle.quote}, the first bytes back {heldBack.toList.take 40})"
+  held.bye (sendDetach := false)
+  let again ← e.spawn #["attach", "held"] cols rows
+  let _ ← e.awaitClients "held" 1
+  IO.FS.writeFile heldEnd ""
+  let againSeen ← IO.mkRef ByteArray.empty
+  let whole ←
+    again.awaitText againSeen (hasText · ("\x1b]2;" ++ heldTitle ++ "\x07")) (what :=
+        "the client attached to held to be shown the title whole")
+  let shownAgain ← againSeen.get
+  expect whole <|
+      "a held title, once it ends, is shown whole to the client attached" ++
+        if whole then ""
+        else
+          s!" (the last bytes shown " ++
+            s!"{(shownAgain.extract (shownAgain.size - 160) shownAgain.size).toList})"
+  again.bye
+  e.killAll #["held"]
 
 /-- A hand-back write that fails still restores the terminal's mode. -/
 private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do

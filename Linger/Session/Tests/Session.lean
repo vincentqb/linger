@@ -68,6 +68,36 @@ example :
        && ((s1.vt.getRow 0).toList.take 5 == (s2.vt.getRow 0).toList.take 5)) = true := by
   native_decide
 
+/-- The output frames effects send client `id`, in order. -/
+def framesTo (id : Nat) (effs : List (Effect Plan)) : List (List UInt8) :=
+  effs.filterMap
+    (fun e =>
+      match e with
+      | .send to (.output bs) => if to == id then some bs else none
+      | _ => none)
+
+/-- The output frames an attached client is sent for one read of the session's program's bytes. -/
+def sentAttached (bytes : List UInt8) : List (List UInt8) :=
+  let (s, _) := run [.connected 1, .bytes 1 (encode (.attach .writable 80 24))]
+  framesTo 1 (run [.ptyOut bytes] s).2
+
+/-- Output longer than a frame is cut before an OSC that would straddle the cut: 60 KiB of text
+and then a 10 KiB OSC 52 go as two frames, the text and the whole OSC, where a cut every 64 KiB
+would end the first frame inside the OSC (`Output.Splits`). -/
+example :
+    (let text := List.replicate 61440 0x41
+     let osc := [0x1B, 0x5D] ++ "52;c;".toUTF8.toList ++ List.replicate 10232 0x41 ++ [0x07]
+     sentAttached (text ++ osc) == [text, osc]) = true := by
+  native_decide
+
+/-- Nor is a frame cut inside a UTF-8 character: 65535 bytes of text and then `é`, two bytes, go
+as the text and then the character. -/
+example :
+    (let text := List.replicate 65535 0x61
+     sentAttached (text ++ "é".toUTF8.toList) == [text, "é".toUTF8.toList]) =
+      true := by
+  native_decide
+
 def ptyWrites (effs : List (Effect Plan)) : List (List UInt8) :=
   effs.filterMap
     (fun e =>

@@ -5,8 +5,12 @@ import all Linger.Session.CoreCode.Build
 import all Linger.Session.Proofs.Authority
 import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Session
+import all Linger.Session.Proofs.Frames
 import Linger.Session.Proofs.Machine
+import all Terminal.CoreCode.Mediation
 import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Mediation
+import all Terminal.Proofs.Whole
 import Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Render.History
 import Terminal.Proofs.Render.Ends
@@ -1695,27 +1699,32 @@ theorem ptyOut_writes_frames (s : State) (chunk : List UInt8) :
     rfl
 
 /-- **A presentation broadcast sends its bytes to the attached connections** (`Output.Sent`): the
-same frames to each, in roster order, each nonempty and at most 64 KiB. -/
+same frames to each, in roster order, each nonempty and at most 64 KiB, and none cut within a
+UTF-8 character or an OSC that fits one. -/
 theorem broadcast_sent (s : State) (bytes : List UInt8) :
     Output.Sent s.clients bytes (broadcast s bytes) := by
-  refine ⟨if bytes.isEmpty then [] else chunksOf outputChunk bytes, ?_, ?_, ?_⟩
+  refine ⟨if bytes.isEmpty then [] else frames bytes, ?_, ?_, ?_, ?_⟩
   · unfold broadcast outputMsgs
     cases hv : bytes.isEmpty <;> simp
   · cases hv : bytes.isEmpty
-    · simpa using chunksOf_flatten outputChunk bytes
+    · simpa using Frames.frames_flatten bytes
     · simp [List.isEmpty_iff.mp hv]
   · intro frame hframe
     cases hv : bytes.isEmpty
     · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hframe
       have hne : bytes ≠ [] := fun he => by simp [he] at hv
-      exact
-        ⟨chunksOf_ne_nil outputChunk bytes hne frame hframe,
-          chunksOf_le outputChunk (by decide) bytes frame hframe⟩
+      exact Frames.frames_fit hne frame hframe
     · simp [hv] at hframe
+  · cases hv : bytes.isEmpty
+    · intro n hn hlt
+      simp only [Bool.false_eq_true, ↓reduceIte] at hlt ⊢
+      exact Frames.frames_whole bytes n hn hlt
+    · intro n _ hlt
+      simp at hlt
 
 /-- No output frames send no bytes. -/
 theorem Output.sent_none {roster : List Peer} {effs : List (Effect Plan)} (h : effs = []) :
-    Output.Sent roster [] effs := ⟨[], by simp [h], rfl, by simp⟩
+    Output.Sent roster [] effs := ⟨[], by simp [h], rfl, by simp, by simp⟩
 
 /-- **An ending sends the attached connections the bytes the scanner held**, which `finish`
 releases, and no other output frame. -/
@@ -1868,7 +1877,7 @@ theorem step_screen_text (s : State) (id : Nat) (found : (State.client? s id).is
   have done : List.filterMap Effect.outputPayload [Effect.send (Plan := Plan) c.id Msg.done] = [] :=
     rfl
   rw [done]
-  simp [Function.comp_def, Effect.outputPayload, chunksOf_flatten, State.terminal]
+  simp [Function.comp_def, Effect.outputPayload, Frames.frames_flatten, State.terminal]
 
 /-- **A capture of the history carries the history's text**: from a connection the session holds
 a record of, its output frames' payloads, joined in order, are the history's text, the scrollback
@@ -1885,7 +1894,7 @@ theorem step_history_text (s : State) (id : Nat) (found : (State.client? s id).i
   have done : List.filterMap Effect.outputPayload [Effect.send (Plan := Plan) c.id Msg.done] = [] :=
     rfl
   rw [done]
-  simp [Function.comp_def, Effect.outputPayload, chunksOf_flatten, State.terminal]
+  simp [Function.comp_def, Effect.outputPayload, Frames.frames_flatten, State.terminal]
 
 /-- **Clients see the screen** (`ClientsSeeScreen`), booted or loaded from a handoff that holds its
 connections as a boot's trace holds them (`Held`), as `Handoff.load` asks. -/
@@ -2102,5 +2111,201 @@ theorem clients_see_screen_rejects_bare_history_holds {W : Type}
   rw [← shown, List.count_nil] at lines
   revert lines
   decide +kernel
+
+/-! ### A cut by size alone
+
+What the kill of `cutsEvenly` sends: 60 KiB of text, which clients are shown as it is, and an
+OSC 52 of 10 KiB, which they are shown whole (`feed_clip`), so that the first 64 KiB end within
+the OSC (`clip_splits`). -/
+
+/-- A letter from ground is shown as it is and leaves the scanner at ground. -/
+theorem ground_letter (u w : Vt.Vt) :
+    Mediation.Scan.ground.advance u w 0x41 = { scan := .ground, visible := [0x41] } := rfl
+
+/-- Letters from ground are shown as they are and leave the scanner at ground. -/
+theorem feed_letters (v : Vt.Vt) (n : Nat) :
+    (Mediation.feed v .ground (List.replicate n 0x41)).visible = List.replicate n 0x41 ∧
+      (Mediation.feed v .ground (List.replicate n 0x41)).scan = .ground := by
+  induction n generalizing v with
+  | zero => exact ⟨rfl, rfl⟩
+  | succ n
+    ih =>
+    rw [List.replicate_succ, Mediation.Whole.feed_cons_visible, Mediation.Whole.feed_cons_scan,
+      ground_letter]
+    exact ⟨congrArg (0x41 :: ·) (ih _).1, (ih _).2⟩
+
+/-- The payload of an OSC 52 that sets the clipboard to `n` letters holds no byte that ends or
+cancels it. -/
+theorem clip_plain (n : Nat) :
+    ∀ b ∈ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41 : List UInt8),
+      b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
+  intro b hb
+  rw [List.mem_append, List.mem_replicate] at hb
+  rcases hb with hb | ⟨-, rfl⟩
+  · revert b
+    decide
+  · decide
+
+/-- An OSC 52 that sets the clipboard to `n` letters, from ground and within `holdCap`, is shown
+whole. -/
+theorem feed_clip (v : Vt.Vt) (n : Nat) (hn : n + 8 ≤ Mediation.holdCap) :
+    (Mediation.feed v .ground
+          ([0x1B, 0x5D] ++ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41) ++
+            [0x07])).visible =
+      [0x1B, 0x5D] ++ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41) ++ [0x07] := by
+  have hnum :
+    Stream.oscNumber ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41) = some 52 := rfl
+  have whole :=
+    (Mediation.Whole.osc_whole_of v _ [Mediation.BEL] (clip_plain n) (Or.inl rfl)
+        (by
+          simp only [List.length_append, List.length_cons, List.length_nil, List.length_replicate]
+          omega)).2
+  rw [Mediation.Whole.shownWhole_other _ fun h => by
+      have := (Mediation.Whole.kind_title _).mp h
+      rw [hnum] at this
+      simp at this] at whole
+  have shown :
+    (Stream.oscVerdict ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41)).written =
+      true := by
+    have head : ([0x35, 0x32, 0x3B, 0x63, 0x3B] : List UInt8).contains 0x3F = false := rfl
+    have letter : ((0x3F : UInt8) == 0x41) = false := rfl
+    simp only [Stream.oscVerdict, hnum, List.contains_append, List.contains_replicate, head, letter,
+      Bool.false_and, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
+    rfl
+  rw [ite_eq_left shown] at whole
+  exact whole
+
+/-- A transition that cuts the bytes a chunk of output sends every 64 KiB (`cutsEvenly`), at a
+state with one connection, attached, and a chunk whose bytes are all released, more than one frame
+and at most two, with a unit across the first cut, sends them with that cut. -/
+theorem evenly_splits {s : State} {c : Peer} (alone : s.peers = [c]) (attached : c.attached = true)
+    {chunk : List UInt8}
+    (released : (Mediation.feed (State.terminal s) (State.scanner s) chunk).visible = chunk)
+    (long : 65536 < chunk.length) (short : chunk.length ≤ 131072)
+    (splits : Output.Splits chunk 65536) :
+    ¬Output.Sent (State.peers s) (Mediation.feed (State.terminal s) (State.scanner s) chunk).visible
+        ((cutsEvenly State.peers step s (.ptyOut chunk)).2.filter Effect.isOutput) := by
+  rintro ⟨frames', effects, -, -, cuts⟩
+  have shown : (Mediation.feed s.vt s.scan chunk).visible = chunk := released
+  have sentTo :
+    (((step s (.ptyOut chunk)).2.filter (Effect.only c.id)).filterMap
+          Effect.outputPayload).flatten =
+      chunk := by
+    rw [step_ptyOut_effects]
+    dsimp only
+    rw [shown, List.filter_append]
+    have quiet :
+      (if (Mediation.feed s.vt s.scan chunk).replies.isEmpty then []
+            else [Effect.writePty (Plan := Plan) (Mediation.feed s.vt s.scan chunk).replies]).filter
+          (Effect.only c.id) =
+        [] := by
+      split <;> rfl
+    have full : chunk.isEmpty = false := by
+      cases chunk with
+      | nil => simp at long
+      | cons _ _ => rfl
+    have clients : s.clients = [c] := alone
+    rw [quiet, List.nil_append]
+    unfold broadcast outputMsgs
+    have keep : ∀ l : List (List UInt8), l.filter (fun _ => true) = l := fun _ =>
+      List.filter_eq_self.mpr fun _ _ => rfl
+    simp [full, clients, attached, Effect.only, Effect.outputPayload, List.filter_map,
+      List.filterMap_map, Function.comp_def, keep, Frames.frames_flatten]
+  have wrong :
+    (cutsEvenly State.peers step s (.ptyOut chunk)).2.filter Effect.isOutput =
+      (evenly chunk).map fun frame => Effect.send c.id (.output frame) := by
+    simp only [cutsEvenly, alone, List.filter_cons_of_pos attached, List.filter_nil,
+      List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    rw [sentTo, List.filter_append, List.filter_filter]
+    have keep : ∀ l : List (List UInt8), l.filter (fun _ => true) = l := fun _ =>
+      List.filter_eq_self.mpr fun _ _ => rfl
+    have drop : ∀ l : List (Effect Plan), l.filter (fun _ => false) = [] := fun _ =>
+      List.filter_eq_nil_iff.mpr fun _ _ => Bool.false_ne_true
+    simp [Effect.isOutput, List.filter_map, Function.comp_def, keep, drop]
+  rw [wrong, alone, List.filter_cons_of_pos attached, List.filter_nil, List.flatMap_cons,
+    List.flatMap_nil, List.append_nil] at effects
+  have same : evenly chunk = frames' :=
+    (List.map_inj_right fun x y h => by simpa using h).mp effects
+  rw [released, ← same] at cuts
+  have two : (evenly chunk).length = 2 := by
+    simp only [evenly, List.length_map, List.length_range]
+    omega
+  have first : ((evenly chunk).take 1).flatten.length = 65536 := by
+    simp only [evenly, ← List.map_take, List.take_range]
+    rw [Nat.min_eq_left (by omega)]
+    simp only [List.range_one, List.map_cons, List.map_nil, List.flatten_cons, List.flatten_nil,
+      List.append_nil, Nat.zero_mul, List.drop_zero, List.length_take]
+    omega
+  exact
+    cuts 1 (by decide)
+      (by
+        rw [two]; decide)
+      (first ▸ splits)
+
+/-- Text of `a` letters and then an OSC 52 that sets the clipboard to `n` letters are
+`a + n + 8` bytes. -/
+theorem clip_length (a n : Nat) :
+    (List.replicate a (0x41 : UInt8) ++
+          ([0x1B, 0x5D] ++ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41) ++
+            [0x07])).length =
+      a + n + 8 := by
+  simp only [List.length_append, List.length_replicate, List.length_cons, List.length_nil]
+  omega
+
+/-- Text of `a` letters and then an OSC 52 that sets the clipboard to `n` letters, within
+64 KiB, are cut within the OSC by a cut past the text and before the OSC's end. -/
+theorem clip_splits {a n k : Nat} (past : a < k) (before : k < a + n + 8) (fits : n + 8 ≤ 65536) :
+    Output.Splits
+      (List.replicate a 0x41 ++
+        ([0x1B, 0x5D] ++ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41) ++ [0x07]))
+      k := by
+  have osc :
+    ([0x1B, 0x5D] ++ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n (0x41 : UInt8)) ++
+          [0x07]).length =
+      n + 8 := by
+    simp only [List.length_append, List.length_replicate, List.length_cons, List.length_nil]
+    omega
+  refine
+    ⟨a, [0x1B, 0x5D] ++ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41) ++ [0x07], past,
+      by
+      rw [osc]; omega, ?_,
+      Or.inr
+        ⟨_, [0x07], rfl, by
+          rw [osc]; omega, clip_plain n, Or.inl rfl⟩⟩
+  rw [List.drop_left' List.length_replicate]
+  exact List.prefix_refl _
+
+/-- A transition that cuts the bytes a chunk of output sends every 64 KiB (`cutsEvenly`) sends a
+booted session's one connection, attached, 60 KiB of text and a 10 KiB OSC 52 in two frames, the
+cut between them 4 KiB into the OSC. -/
+theorem clients_see_screen_rejects_even_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load (cutsEvenly State.peers step) State.client? State.peers
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start Render.screenText Render.history := by
+  intro h
+  have reached :
+    reach State.boot load (cutsEvenly State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
+        [.connected 1, .msg 1 (.attach .writable 80 24)] =
+      some
+        (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.connected 1, .msg 1 (.attach .writable 80 24)]).1 := by
+    rw [reach_boot, trace_states step (cutsEvenly State.peers step) fun _ ev => by cases ev <;> rfl]
+  obtain ⟨c, alone, attached⟩ := attached_alone
+  refine
+    evenly_splits alone attached ?_
+      (by
+        rw [clip_length]; decide)
+      (by
+        rw [clip_length]; decide)
+      (clip_splits (by decide) (by decide) (by decide))
+      ((h _ _ _ reached
+            (.ptyOut
+              (List.replicate 61440 0x41 ++
+                ([0x1B, 0x5D] ++ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate 10232 0x41) ++
+                  [0x07])))
+            0 .info []).2.2.2.1
+        _ rfl)
+  rw [attached_witness_ground, Mediation.Whole.feed_append_visible, (feed_letters _ _).1,
+    (feed_letters _ _).2, feed_clip _ _ (by decide)]
 
 end Linger.Session

@@ -1702,18 +1702,38 @@ def oscCap : Nat := 256
 @[expose]
 def dcsCap : Nat := 2048
 
+/-- Maximum bytes the scanner holds of an OSC clients are shown, from its `ESC ]`: it releases one
+whole, with its terminator's last byte, in at most 65536 bytes, which one 64 KiB output frame
+carries, so that a client receives it in one frame and its terminal never holds part of it. -/
+@[expose]
+def holdCap : Nat := 65535
+
+/-- What an OSC clients are shown is, as the scanner holds one longer than `oscCap` whole
+(`Scan.oscHeld`): a title, whose text the terminal reads from the bytes it keeps of it
+(`Vt.oscKept`); a data string, which has no small natural size: a clipboard's set or an iTerm2
+file; or a control string, any other OSC clients are shown: an icon's name, a hyperlink, a colour,
+a notification, a mark or a working directory. -/
+inductive Held where
+  /-- A title: held to what the terminal keeps of it and released as the terminal read it. -/
+  | title
+  /-- A data string: held within `holdCap` bytes, past which it streams. -/
+  | data
+  /-- A control string: held within `holdCap` bytes, past which it is withheld whole. -/
+  | control
+  deriving Repr, DecidableEq, Inhabited
+
 /-- The state of the scanner between the pty and the presentation clients. Candidate buffers
 are reversed, making byte-at-a-time accumulation O(1). A sequence is held until the scanner can
 tell what it is: an escape sequence until its final byte, a control sequence within `csiCap`
 bytes, and past them followed, as the terminal collects it, to its final byte, an OSC within
-`oscCap` bytes, a DCS's head within `csiCap` bytes and an XTGETTCAP or DECRQSS request within
-`dcsCap`, an APC until its first byte, and a UTF-8 character until its last byte, so that clients
-are shown it whole, or the U+FFFD the terminal draws for it when a byte cuts it short; it is then
-released, rewritten or withheld, and a string that passes streams its payload. Passthrough states
-retain no payload, but the ESC that may begin a string's ST. A state that withholds the rest of a
-sequence keeps whether clients are inside it (`cancels`), as they are when an older linger released
-its start: clients are then owed a CAN, released when the sequence ends, is cancelled or is
-abandoned. -/
+`oscCap` bytes, and one clients are shown within `holdCap`, a DCS's head within `csiCap` bytes and
+an XTGETTCAP or DECRQSS request within `dcsCap`, an APC until its first byte, and a UTF-8 character
+until its last byte, so that clients are shown it whole, or the U+FFFD the terminal draws for it
+when a byte cuts it short; it is then released, rewritten or withheld, and a string that passes
+streams its payload. Passthrough states retain no payload, but the ESC that may begin a string's
+ST. A state that withholds the rest of a sequence keeps whether clients are inside it (`cancels`),
+as they are when an older linger released its start: clients are then owed a CAN, released when
+the sequence ends, is cancelled or is abandoned. -/
 inductive Scan where
   /-- Outside any sequence and character: every byte but ESC and a UTF-8 lead byte is released at
   once, or withheld or rewritten when the terminal reads it otherwise than a client would. -/
@@ -1739,7 +1759,13 @@ inductive Scan where
   | csiLong
   /-- An OSC sequence, held within `oscCap` bytes; `escSeen` marks a trailing ESC. -/
   | osc (rev : Bytes) (escSeen : Bool)
-  /-- An OSC longer than `oscCap` that clients are shown, released byte by byte until BEL or ST;
+  /-- An OSC longer than `oscCap` that clients are shown, of the kind `kind`, held whole within
+  `holdCap` bytes until BEL or ST, of which clients have been shown nothing: its bytes so far,
+  reversed, from its `ESC ]`, a title's but those past the text the terminal keeps of it
+  (`Vt.oscKept`), and `count`, how many they are; `escSeen` marks a trailing ESC, which may begin
+  ST. -/
+  | oscHeld (kind : Held) (rev : Bytes) (count : Nat) (escSeen : Bool)
+  /-- A data string clients are shown past `holdCap` bytes, released byte by byte until BEL or ST;
   `escSeen` marks an ESC held, which may begin ST. -/
   | oscPass (escSeen : Bool)
   /-- An OSC withheld until BEL or ST; `escSeen` marks an ESC, which may begin ST, and `cancels`
@@ -1770,9 +1796,10 @@ inductive Scan where
 /-- What clients are owed of the bytes the scanner holds, which no client has seen yet, should the
 sequence end with them: those bytes, in the order they came, an ESC, an escape sequence's first
 intermediate byte, a candidate request, the head of a DCS, the start of an APC, or the ESC that may
-begin the ST of a string clients are shown; and for a UTF-8 character cut short, the one U+FFFD the
+begin the ST of a string clients are shown; for a UTF-8 character cut short, the one U+FFFD the
 terminal draws for its bytes, as Unicode §3.9 has a decoder replace a maximal subpart
-(`Vt.Ref.decode`). -/
+(`Vt.Ref.decode`); and nothing of an OSC held whole (`oscHeld`), which clients are shown only as
+it ends. -/
 @[expose]
 def Scan.held : Scan → Bytes
   | .lead _ => [0xEF, 0xBF, 0xBD]
@@ -1787,7 +1814,8 @@ def Scan.held : Scan → Bytes
   | .apcIntro => [ESC, 0x5F]
   | .strPass escSeen _ => if escSeen then [ESC] else []
   | .c1 inner => inner.held
-  | .ground | .escDrop _ | .csiDrop _ | .csiLong | .oscDrop _ _ | .strDrop _ _ _ _ => []
+  | .ground | .escDrop _ | .csiDrop _ | .csiLong | .oscHeld .. | .oscDrop _ _ | .strDrop _ _ _ _ =>
+    []
 
 /-- The bell the scanner owes clients: a BEL within a DCS, PM or APC string that clients were
 inside, which rang the terminal and reaches clients once the string ends. -/
@@ -1805,12 +1833,26 @@ def Scan.cancels : Scan → Bool
   | .c1 inner => inner.cancels
   | _ => false
 
+/-- Whether clients are inside the sequence the scanner is in once they are shown what it holds
+(`Scan.held`), and so are owed the CAN that cancels it should it be cut short: inside a sequence
+it holds the start of or passes, and inside one it withholds the rest of where they were inside it
+before (`Scan.cancels`); not inside a character, a control sequence longer than `csiCap`, an OSC
+held whole or a sequence withheld, of which they were shown nothing, so that their terminal is in
+ground, where a CAN would be a signal with nothing to mean. -/
+@[expose]
+def Scan.inside : Scan → Bool
+  | .ground | .lead _ | .csiLong | .oscHeld .. => false
+  | .escDrop cancels | .csiDrop cancels | .oscDrop _ cancels | .strDrop _ _ cancels _ => cancels
+  | .c1 inner => inner.inside
+  | _ => true
+
 /-- The scanner retains at most its caps: the memory bound a session state keeps. -/
 @[expose]
 def Scan.Bounded : Scan → Prop
   | .lead rev => rev.length ≤ 3
   | .csi rev => rev.length ≤ csiCap
   | .osc rev _ => rev.length ≤ oscCap
+  | .oscHeld _ rev count _ => count = rev.length ∧ rev.length ≤ holdCap
   | .dcsHead rev => rev.length ≤ csiCap
   | .dcs kind payloadRev escSeen =>
     ([ESC, 0x50, kind, 0x71] ++ payloadRev.reverse ++ (if escSeen then [ESC] else [])).length ≤
@@ -1820,15 +1862,18 @@ def Scan.Bounded : Scan → Prop
 
 /-- A scanner state cut to what its caps let it hold (`Scan.Bounded`), its newest bytes kept:
 three of a UTF-8 character, `csiCap` of a control sequence and of a DCS's head, `oscCap` of an
-OSC, and of a held DCS what `dcsCap` leaves of its payload; and within a C1 byte's sequence the
-same, where a second C1 byte, which the scanner never holds, cuts it to nothing (`ground`). A state
-is its own cut exactly when it holds no more than its caps let it and no C1 byte within a C1
-byte's sequence. -/
+OSC, `holdCap` of one held whole, with its count what it then holds, and of a held DCS what
+`dcsCap` leaves of its payload; and within a C1 byte's sequence the same, where a second C1 byte,
+which the scanner never holds, cuts it to nothing (`ground`). A state is its own cut exactly when it
+holds no more than its caps let it, counts what it holds and holds no C1 byte within a C1 byte's
+sequence. -/
 @[expose]
 def Scan.capped : Scan → Scan
   | .lead rev => .lead (rev.take 3)
   | .csi rev => .csi (rev.take csiCap)
   | .osc rev escSeen => .osc (rev.take oscCap) escSeen
+  | .oscHeld kind rev _ escSeen =>
+    .oscHeld kind (rev.take holdCap) (rev.take holdCap).length escSeen
   | .dcsHead rev => .dcsHead (rev.take csiCap)
   | .dcs kind payloadRev escSeen =>
     .dcs kind (payloadRev.take (dcsCap - 4 - if escSeen then 1 else 0)) escSeen
@@ -1837,8 +1882,9 @@ def Scan.capped : Scan → Scan
   | s => s
 
 /-- The command line a shell gives with a `C` mark, as the mediator read it: the bytes it
-decoded, and whether they are all of it. A mark longer than `oscCap`, which the scanner releases
-before it ends, or a value that stops decoding, gives the bytes read before that, not whole. -/
+decoded, and whether they are all of it. A mark longer than `oscCap`, of which the mediator keeps
+the bytes within its first `oscCap`, or a value that stops decoding, gives the bytes read before
+that, not whole. -/
 structure Cmdline where
   /-- The bytes of the command line, decoded, in order: empty when the mark gives none. -/
   bytes : Bytes := []

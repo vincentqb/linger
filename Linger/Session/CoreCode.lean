@@ -216,6 +216,56 @@ private def chunksOf {α : Type} (n : Nat) (l : List α) : List (List α) :=
 termination_by l.length
 decreasing_by simp only [List.length_drop]; omega
 
+/-- The length of the whole OSC whose payload and end `l` begins with, `n` the bytes before them,
+its `ESC ]` among them: up to the BEL or ST that ends it, its payload without BEL, ESC, CAN or
+SUB, when the whole OSC fits one frame, `outputChunk` bytes; `none` for any other bytes, past a
+frame's bytes unread. -/
+private def oscRun : List UInt8 → Nat → Option Nat
+  | [], _ => none
+  | b :: rest, n =>
+    if b == 0x07 then if n + 1 ≤ outputChunk then some (n + 1) else none
+    else
+      if b == 0x1B then
+        if rest.head? == some 0x5C && n + 2 ≤ outputChunk then some (n + 2) else none
+      else if b == 0x18 || b == 0x1A || outputChunk < n + 1 then none else oscRun rest (n + 1)
+
+/-- How many bytes after its first the unit `l` begins with holds, which no frame cuts
+(`Output.Splits`): the rest of a whole OSC that fits one frame, from its `ESC ]`; the continuation
+bytes, `80` to `BF`, at most three, after a UTF-8 lead byte, `C0` or above; and none after any
+other byte. -/
+private def unitRest (l : List UInt8) : Nat :=
+  match l with
+  | 0x1B :: 0x5D :: rest => (oscRun rest 2).getD 1 - 1
+  | b :: rest =>
+    if 0xC0 ≤ b then ((rest.take 3).takeWhile fun x => 0x80 ≤ x && x ≤ 0xBF).length else 0
+  | [] => 0
+
+/-- `taken` and the bytes of `l` a frame of at most `budget` more takes: the whole units `unitRest`
+reads, one after another, as many as fit. -/
+private def frameLen (l : List UInt8) (budget taken : Nat) : Nat :=
+  match l with
+  | [] => taken
+  | b :: rest =>
+    if 1 + unitRest (b :: rest) ≤ budget then
+      frameLen ((b :: rest).drop (1 + unitRest (b :: rest))) (budget - (1 + unitRest (b :: rest)))
+        (taken + (1 + unitRest (b :: rest)))
+    else taken
+termination_by l.length
+decreasing_by simp only [List.length_drop, List.length_cons]; omega
+
+/-- Output bytes as the frames that carry them, each at most `outputChunk` bytes: bytes that fit
+one frame are one, as `[]` is, and longer ones are cut after the whole units that fit the first
+frame (`frameLen`), so that no cut falls within a UTF-8 character or a whole OSC that fits a
+frame (`Output.Sent`): a client that leaves between two frames, as a detach does, leaves its
+terminal outside both. -/
+private def frames (bytes : List UInt8) : List (List UInt8) :=
+  if bytes.length ≤ outputChunk then [bytes]
+  else
+    bytes.take (max 1 (frameLen bytes outputChunk 0)) ::
+      frames (bytes.drop (max 1 (frameLen bytes outputChunk 0)))
+termination_by bytes.length
+decreasing_by simp only [List.length_drop]; omega
+
 /-- The record of the connection with this identifier, if it is connected: the first of the
 state's peers with it, as the headlines find one (`Machine.client?`). -/
 @[expose]
@@ -506,9 +556,10 @@ private def controlResize (s : State) (c : Peer) (cols rows : UInt32) :
       let r := resize s cols rows
       (r.1, r.2 ++ [.send c.id .done])
 
-/-- Send a byte payload as ≤ 64 KiB `output` frames (`Msg.WF`). -/
+/-- Send a byte payload as ≤ 64 KiB `output` frames (`Msg.WF`), cut between whole units
+(`frames`). -/
 private def outputMsgs (id : Nat) (bytes : List UInt8) : List (Effect Plan) :=
-  (chunksOf outputChunk bytes).map (fun c => .send id (.output c))
+  (frames bytes).map (fun c => .send id (.output c))
 
 /-- Preflight the whole info answer before emitting any bytes. An answer tells first how many
 bytes of the connection's input the daemon dropped, `dropped`, when it dropped any

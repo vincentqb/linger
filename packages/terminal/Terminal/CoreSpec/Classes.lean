@@ -658,6 +658,20 @@ def oscVerdict (p : List UInt8) : Verdict :=
       if p.contains 0x3F then .withheld else .departs .palette
     else if n = 104 ∨ n = 105 ∨ n = 106 ∨ (110 ≤ n ∧ n ≤ 119) then .departs .palette else .withheld
 
+/-- What an OSC clients are shown is, by its payload `p`, as the scanner holds one longer than
+`Mediation.oscCap` whole (`Mediation.Held`): a title, OSC 0 or OSC 2, by its number, since the
+bytes of its text so far may not decode; a data string, whose verdict departs from the model for a
+clipboard's set or for an image, an iTerm2 file; a control string, any other whose verdict shows it
+as written; and none, an OSC clients are not shown. A file iTerm2 sends in parts, `MultipartFile`,
+`FilePart` and `FileEnd`, is as many data strings, each held on its own. -/
+@[expose]
+def oscKind (p : List UInt8) : Option Mediation.Held :=
+  if oscNumber p = some 0 ∨ oscNumber p = some 2 then some .title
+  else
+    match oscVerdict p with
+    | .departs .clipboard | .departs .images => some .data
+    | verdict => if verdict.written then some .control else none
+
 /-- A DCS's head, the parameter bytes, `0` to `?`, then the intermediate bytes, ` ` to `/`, its
 data begins with, and its final byte, `@` to `~`, when that comes within `Mediation.csiCap` bytes
 of the `ESC P`. -/

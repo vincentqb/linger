@@ -289,8 +289,8 @@ def sixel : Bytes := [ESC, 0x50, 0x71] ++ sixelPayload ++ [ESC, STFinal]
 that look like an owned query. -/
 example : passthroughWhole profileVt sixel = true := by native_decide
 
-/-- A sequence that crosses its cap: a hyperlink streams, and an OSC of no number and a control
-sequence are withheld. -/
+/-- A sequence that crosses its cap: a hyperlink is held whole and released as it ends, and an OSC
+of no number and a control sequence are withheld. -/
 def longOsc : Bytes := osc ("8;;" ++ String.ofList (List.replicate oscCap 'a')) false
 
 def longUnknownOsc : Bytes := [ESC, 0x5D] ++ List.replicate oscCap 0x41 ++ [BEL]
@@ -299,9 +299,125 @@ def longCsi : Bytes := [ESC, 0x5B] ++ List.replicate csiCap 0x30 ++ [0x7A]
 
 example : passthroughWhole profileVt longOsc = true := by native_decide
 
+/-- Whether the prefixes of `seq` of the lengths `is` show clients nothing, nor leave them anything
+as the program's output ends past `oscCap` bytes: the scanner holds them whole. -/
+def heldAt (v : Vt) (seq : Bytes) (is : List Nat) : Bool :=
+  is.all fun i =>
+    let r := feed v .ground (seq.take i)
+    r.visible == [] && (i ≤ oscCap || (finish r.scan).1 == [])
+
+/-- Whether no proper prefix of `seq` shows clients anything (`heldAt`). -/
+def heldWhole (v : Vt) (seq : Bytes) : Bool := heldAt v seq (List.range seq.length)
+
+example : heldWhole profileVt longOsc = true := by native_decide
+
 example : withheldWhole profileVt longUnknownOsc = true := by native_decide
 
 example : withheldWhole profileVt longCsi = true := by native_decide
+
+/-! ### OSCs held whole
+
+An OSC clients are shown is held whole past `oscCap` (`Scan.oscHeld`), of the kind its payload
+gives (`Stream.oscKind`): a title by its number, a clipboard's set or an iTerm2 file as a data
+string, and any other OSC clients are shown as a control string. A title is released as the
+terminal read it, from the bytes it keeps (`Vt.oscKept`), or withheld when they do not decode;
+past `holdCap` a data string streams and a control string is withheld whole, and neither asks. -/
+
+example :
+    Stream.oscKind "2;x".toUTF8.toList = some .title ∧
+      Stream.oscKind "0;x".toUTF8.toList = some .title ∧
+      Stream.oscKind "52;c;aGk=".toUTF8.toList = some .data ∧
+      Stream.oscKind "1337;File=inline=1:aGk=".toUTF8.toList = some .data ∧
+      Stream.oscKind "1337;MultipartFile=inline=1".toUTF8.toList = some .data ∧
+      Stream.oscKind "1337;FilePart=aGk=".toUTF8.toList = some .data ∧
+      Stream.oscKind "1337;FileEnd".toUTF8.toList = some .data ∧
+      Stream.oscKind "8;;https://x".toUTF8.toList = some .control ∧
+      Stream.oscKind "9;done".toUTF8.toList = some .control ∧
+      Stream.oscKind "133;C;cmdline=ls".toUTF8.toList = some .control ∧
+      Stream.oscKind "4;1;rgb:f/0/0".toUTF8.toList = some .control ∧
+      Stream.oscKind "52;c;?".toUTF8.toList = none ∧
+      Stream.oscKind "50;font".toUTF8.toList = none ∧ Stream.oscKind "x".toUTF8.toList = none := by
+  native_decide
+
+/-- The results of feeding `seq` from `v` in ground in chunks of `k` bytes, in order. -/
+def fedChunks (v : Vt) (seq : Bytes) (k : Nat) : List (Result Vt) :=
+  ((List.range ((seq.length + k - 1) / k)).foldl
+          (fun (acc : Vt × Scan × List (Result Vt)) i =>
+            let r := feed acc.1 acc.2.1 ((seq.drop (i * k)).take k)
+            (r.vt, r.scan, r :: acc.2.2))
+          (v, .ground, [])).2.2.reverse
+
+/-- What clients are shown of `seq` fed in chunks of `k` bytes, whether it asks, and the scanner
+after it. -/
+def seenChunked (v : Vt) (seq : Bytes) (k : Nat) : Bytes × Bool × Scan :=
+  let rs := fedChunks v seq k
+  (rs.flatMap (·.visible), rs.any (·.asks), (rs.getLast?.map (·.scan)).getD .ground)
+
+/-- A title longer than the terminal keeps is released as the terminal read it, its first
+`Vt.oscKept` payload bytes, and the same title the terminal shows is a client's once it reads
+them. -/
+def longTitle : Bytes := osc ("2;" ++ String.ofList (List.replicate 3000 'x')) false
+
+def keptTitle : String := String.ofList (List.replicate (Vt.oscKept - 2) 'x')
+
+example :
+    seenAtSplit profileVt longTitle 0 = (osc ("2;" ++ keptTitle) false, [], .ground) ∧
+      seenAtSplit profileVt longTitle 300 = (osc ("2;" ++ keptTitle) false, [], .ground) ∧
+      seenAtSplit profileVt longTitle 3003 = (osc ("2;" ++ keptTitle) false, [], .ground) ∧
+      (feed profileVt .ground longTitle).vt.windowTitle = keptTitle ∧
+      ((Vt.init 80 24).feed (osc ("2;" ++ keptTitle) false)).windowTitle = keptTitle := by
+  native_decide
+
+example :
+    heldAt profileVt longTitle [0, 3, 256, 257, 258, 1000, 2049, 2050, 2051, 2052, 3000, 3004] =
+      true := by
+  native_decide
+
+/-- A title whose kept bytes cut a character short is withheld, and the terminal shows no title
+for it. -/
+def cutTitle : Bytes :=
+  osc
+    ("2;" ++ String.ofList (List.replicate (Vt.oscKept - 3) 'x') ++ "é" ++
+      String.ofList (List.replicate 100 'x'))
+    false
+
+example :
+    withheldWhole profileVt cutTitle = true ∧
+      (feed profileVt .ground cutTitle).vt.windowTitle = profileVt.windowTitle := by
+  native_decide
+
+/-- A clipboard's set within `holdCap` is held whole and passes whole at its end, with BEL or ST;
+past `holdCap` it streams, as an iTerm2 file does; and a hyperlink and a notification past it are
+withheld whole, the notification asking nothing. -/
+def clipOf (n : Nat) (st : Bool) : Bytes := osc ("52;c;" ++ String.ofList (List.replicate n 'A')) st
+
+example :
+    heldWhole profileVt (clipOf 300 true) = true ∧
+      passthroughWhole profileVt (clipOf 300 true) = true ∧
+      passthroughWhole profileVt (clipOf 300 false) = true := by
+  native_decide
+
+def bigClip : Bytes := clipOf 70000 false
+
+def bigFile : Bytes := osc ("1337;File=inline=1:" ++ String.ofList (List.replicate 70000 'A')) true
+
+def bigLink : Bytes := osc ("8;;" ++ String.ofList (List.replicate 70000 'a')) false
+
+def bigNotice : Bytes := osc ("9;" ++ String.ofList (List.replicate 70000 'a')) true
+
+example :
+    seenChunked profileVt bigClip 4096 = (bigClip, false, .ground) ∧
+      seenChunked profileVt bigFile 4096 = (bigFile, false, .ground) ∧
+      seenChunked profileVt bigLink 4096 = ([], false, .ground) ∧
+      seenChunked profileVt bigNotice 4096 = ([], false, .ground) := by
+  native_decide
+
+/-- The first `holdCap` bytes of a clipboard's set show clients nothing; the next byte releases
+them with it. -/
+example :
+    (seenChunked profileVt (bigClip.take holdCap) 4096).1 = [] ∧
+      (seenChunked profileVt (bigClip.take (holdCap + 1)) 4096).1 = bigClip.take (holdCap + 1) := by
+  native_decide
 
 /-! ### Rewrites
 
@@ -522,8 +638,8 @@ What a chunk hears, split at every byte: a bell rings in ground, after ESC, insi
 sequence and inside a DCS, PM or APC string, and nowhere else, not inside SOS, whose content is
 data; the BEL that ends an OSC rings nothing; a notification asks with its
 text, ended by BEL or ST; a ConEmu sub-command asks nothing; and a notification past the cap is
-heard as the scanner releases it, its text cut to what the scanner held. A notification still
-passes through unchanged. -/
+heard as it ends, as the scanner releases it whole, its text cut to its first `oscCap` bytes. A
+notification still passes through unchanged. -/
 
 /-- Whether the chunk split at `i` asks, and the last notification it posts. -/
 def heardAtSplit (v : Vt) (seq : Bytes) (i : Nat) : Bool × Option Bytes :=
@@ -606,10 +722,10 @@ example : passthroughAllSplits profileVt (osc "9;edit src/Foo.lean?" false) = tr
 /-- A notification longer than the scanner holds: `ESC ] 9 ;` and 300 letters. -/
 def longNotice : Bytes := osc ("9;" ++ String.ofList (List.replicate 300 'a')) false
 
-/-- It still asks, with the letters the scanner held, `oscCap` bytes less `ESC ] 9 ;` plus the
-one byte it released them with, and passes through whole. -/
+/-- It still asks as it ends, with the letters within its first `oscCap` bytes, `oscCap` bytes less
+`ESC ] 9 ;`, and passes through whole. -/
 example :
-    heardAllSplits profileVt longNotice (true, some (List.replicate (oscCap - 3) 0x61)) = true := by
+    heardAllSplits profileVt longNotice (true, some (List.replicate (oscCap - 4) 0x61)) = true := by
   native_decide
 
 example : passthroughWhole profileVt longNotice = true := by native_decide
@@ -830,12 +946,12 @@ example : passthroughAllSplits profileVt (osc "133;C;cmdline_url=true" false) = 
 /-- A mark longer than the scanner holds: `ESC ] 133;C;cmdline_url=` and 300 letters. -/
 def longMark : Bytes := osc ("133;C;cmdline_url=" ++ String.ofList (List.replicate 300 'a')) false
 
-/-- It is still heard, as the scanner releases it, with the letters the scanner held, `oscCap`
-bytes less `ESC ]` and the 18 bytes before the line, plus the one byte it released them with, not
-whole; and passes through whole. -/
+/-- It is still heard as it ends, as the scanner releases it whole, with the letters within its
+first `oscCap` bytes, `oscCap` bytes less `ESC ]` and the 18 bytes before the line, not whole; and
+passes through whole. -/
 example :
     marksAllSplits profileVt longMark
-        [.runs { bytes := List.replicate (oscCap - 19) 0x61, whole := false }] =
+        [.runs { bytes := List.replicate (oscCap - 20) 0x61, whole := false }] =
       true := by
   native_decide
 
@@ -846,10 +962,12 @@ example : passthroughWhole profileVt longMark = true := by native_decide
 What clients see and the child is answered, split at every byte, as the terminal reads CAN and
 SUB, an ESC inside a string and the bytes from 0x80 inside a sequence: a cancelled sequence
 reaches clients as the bytes the scanner held and CAN, and SUB as CAN and `␦`; a string's ESC
-followed by a byte from 20 to 7E but `\` abandons the string, which clients see cancelled before
-the escape sequence that byte begins, and a C0 control after it executes; a byte from A0 to FE
-inside a sequence is folded to the byte 0x80 below it, and a C1 byte is ignored before a byte from
-21 to 7F and otherwise drops the sequence; a BEL inside a passed DCS, PM or APC string reaches
+followed by a byte from 20 to 7E but `\` abandons the string, and a C0 control after it executes;
+a byte from A0 to FE inside a sequence is folded to the byte 0x80 below it, a C1 byte is ignored
+before a byte from 21 to 7F and otherwise drops the sequence, and FF drops it; clients see a
+sequence abandoned or dropped cancelled before what follows when they are inside it
+(`Scan.inside`), and nothing of it when they were shown nothing of it: a string or a sequence
+withheld, an OSC held whole or a control sequence past `csiCap`; a BEL inside a passed DCS, PM or APC string reaches
 clients once the string ends, one inside a withheld string reaches them at once, and one inside
 SOS, which is data, reaches none. -/
 
@@ -892,6 +1010,48 @@ example :
 example :
     seenAllSplits profileVt [ESC, 0x5D, 0x32, 0x3B, 0x78, ESC, 0x37]
         ([ESC, 0x5D, 0x32, 0x3B, 0x78, 0x18, ESC, 0x37], [], .ground) =
+      true := by
+  native_decide
+
+/-- A sequence abandoned that clients were shown nothing of shows them no CAN, only the escape
+that abandons it: a withheld APC, an OSC withheld past `oscCap` and a title held whole past it. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x37] ([ESC, 0x37], [], .ground) = true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt ([ESC, 0x5D] ++ List.replicate oscCap 0x41 ++ [ESC, 0x37])
+        ([ESC, 0x37], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt ([ESC, 0x5D, 0x32, 0x3B] ++ List.replicate oscCap 0x78 ++ [ESC, 0x37])
+        ([ESC, 0x37], [], .ground) =
+      true := by
+  native_decide
+
+/-- FF after a withheld string's ESC drops the string, and a C1 byte after it before a control:
+clients see no CAN, only what follows. -/
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0xFF, 0x62] ([0x62], [], .ground) = true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt [ESC, 0x5F, 0x61, ESC, 0x85, 0x0D] ([0x0D], [], .ground) = true := by
+  native_decide
+
+/-- So does FF within a control sequence past `csiCap` and after a held title's ESC. -/
+example :
+    seenAllSplits profileVt ([ESC, 0x5B] ++ List.replicate csiCap 0x30 ++ [0xFF, 0x62])
+        ([0x62], [], .ground) =
+      true := by
+  native_decide
+
+example :
+    seenAllSplits profileVt
+        ([ESC, 0x5D, 0x32, 0x3B] ++ List.replicate oscCap 0x78 ++ [ESC, 0xFF, 0x62])
+        ([0x62], [], .ground) =
       true := by
   native_decide
 

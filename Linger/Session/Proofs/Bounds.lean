@@ -2,6 +2,7 @@ module
 
 import all Linger.Session.CoreCode
 import all Linger.Session.Proofs.Session
+import all Linger.Session.Proofs.Frames
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreSpec
 
@@ -53,7 +54,7 @@ theorem outputMsgs_fits (id : Nat) (bs : List UInt8) : ∀ e ∈ outputMsgs id b
   intro e he
   unfold outputMsgs at he
   obtain ⟨c, hc, rfl⟩ := List.mem_map.mp he
-  exact Nat.le_trans (chunksOf_le outputChunk (by decide) bs c hc) (by decide)
+  exact Nat.le_trans (Frames.frames_le bs c hc) (by decide)
 
 /-- An `info` reply's frames and its refusal are at most `outputChunk` bytes. -/
 theorem infoMsgs_fits (id : Nat) (bs : List UInt8) (dropped : Nat) :

@@ -3,6 +3,7 @@ module
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreSpec.Classes
 import Terminal.CoreCode.Render
+import Terminal.CoreSpec.Controls
 -- `Vt`'s fields are `private` (the seal). Mediation
 -- is a toolkit module and reads cursor, decoder and mode state to answer owned queries and to
 -- tell a byte that begins no character, so it is a friend by construction, not an escape hatch.
@@ -25,10 +26,13 @@ terminal's own collector, whose parameters are numbers within its caps, telling 
 what it read, an OSC within `oscCap`, a DCS's head within `csiCap` and an XTGETTCAP or DECRQSS
 request within `dcsCap`, an APC until its first byte, and a UTF-8 character until its last byte,
 released whole, or as the U+FFFD the terminal draws when a byte cuts it short, so that every
-client draws as many as the terminal, whatever its own decoder would draw for the bytes. A string
-clients are shown, an image or an OSC longer than `oscCap` that streams, then passes byte by
-byte, and one they are not shown passes nothing, so kitty APC and sixel DCS payloads take
-constant scanner memory and linear time.
+client draws as many as the terminal, whatever its own decoder would draw for the bytes. An OSC
+clients are shown that outgrows `oscCap` is held whole to its end within `holdCap` bytes, a title
+to the bytes the terminal keeps of it, and clients are shown it whole or not at all, as its whole
+payload's verdict has it, so that a client is never left inside an OSC whose end never comes. A
+string clients are shown, an image or a clipboard's set longer than `holdCap`, then passes byte by
+byte, and one they are not shown passes nothing, so kitty APC and sixel DCS payloads take constant
+scanner memory and linear time.
 -/
 
 namespace Terminal.Mediation
@@ -81,17 +85,15 @@ what its verdict shows of it (`Stream.controlVerdict`), so that a control the te
 ENQ and DEL among them, reaches no client. -/
 def ctlShown (b : UInt8) : Bytes := release (Stream.controlVerdict b) [b]
 
-/-- Whether clients are shown an OSC longer than `oscCap` as it streams, by the payload the scanner
-held of it: a title, OSC 0 or OSC 2, whose text the terminal reads to its own cap, or an OSC whose
-verdict, read from what the scanner held, shows it as written. -/
-def oscStreams (p : Bytes) : Bool :=
-  Stream.oscNumber p == some 0 || Stream.oscNumber p == some 2 || (Stream.oscVerdict p).written
-
 /-! ## Bounded scanner -/
 
 /-- The payload of an OSC the scanner holds, from its reversed buffer: the bytes after `ESC ]`,
 without an ESC that may begin its terminator. -/
 def heldPayload (rev : Bytes) : Bytes := (rev.dropWhile (· == ESC)).reverse.drop 2
+
+/-- What the mediator keeps of the payload of an OSC the scanner holds whole, to hear what it tells,
+from its reversed buffer: the bytes within the OSC's first `oscCap`. -/
+def keptPayload (rev : Bytes) : Bytes := (heldPayload rev).take (oscCap - 2)
 
 /-- One scanner step: the next state, bytes released to clients and replies to the child. -/
 structure ScanStep where
@@ -213,13 +215,17 @@ control's, which the terminal ignores; a byte that does not continue it, as the 
 reads it (`Vt.fits`), cuts it short, and clients are shown the U+FFFD the terminal draws for it
 before the byte, read afresh in ground. A control or DEL the terminal executes or ignores where it
 meets it is released as `ctlShown` gives it, the sequence still held. A string's ESC is held: `\`
-ends the string, and BEL
-an OSC's too; a control after it reaches clients at once, after a CAN when clients are inside the
-string, which they then are not; and any other byte abandons the string, which clients see
-cancelled before the escape that byte begins. A sequence withheld to its end, `cancels` when
-clients are inside it, ends for them with a CAN, and a BEL within a string clients are shown is
-owed to them until the string ends. A control sequence that outgrows `csiCap` bytes is followed to
-its final byte holding nothing (`csiLongEnd`). -/
+ends the string, and BEL an OSC's too; a control after it reaches clients at once, after a CAN
+when clients are inside the string, which they then are not; and any other byte abandons the
+string, which clients are shown cancelled before the escape that byte begins when they are inside
+it (`Scan.inside`), and are shown nothing of when they are not. A sequence withheld to its end,
+`cancels` when clients are inside it, ends for them with a CAN, and a BEL within a string clients
+are shown is owed to them until the string ends. An OSC clients are shown is held past `oscCap`
+whole (`Stream.oscKind`): to its end within `holdCap` bytes, and released then as `oscEnd` releases
+a shorter one, a title to the bytes the terminal keeps of it (`Vt.oscKept`), whatever its length,
+and past `holdCap` a data string is released as it stands and then streams, and any other OSC is
+withheld whole. A control sequence that outgrows `csiCap` bytes is followed to its final byte
+holding nothing (`csiLongEnd`). -/
 private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
   match s with
   | .ground => groundStep (u.u8need == 0 || !u.fits b) b
@@ -281,7 +287,25 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
       else
         if rev.length < oscCap then { scan := .osc (b :: rev) (b == ESC) }
         else
-          if oscStreams (rev.reverse.drop 2) then
+          match Stream.oscKind (rev.reverse.drop 2) with
+          | some kind => { scan := .oscHeld kind (b :: rev) (rev.length + 1) (b == ESC) }
+          | none => { scan := .oscDrop (b == ESC) false }
+  | .oscHeld kind rev count escSeen =>
+    if escSeen then
+      if b == STFinal || b == BEL then oscEnd (rev.reverse ++ [STFinal]) (heldPayload rev)
+      else
+        if b == ESC || b == 0x7F then { scan := s }
+        else if b < 0x20 then { scan := s, visible := ctlShown b } else escStep b
+    else
+      if b == BEL then oscEnd (b :: rev).reverse (rev.reverse.drop 2)
+      else
+        if count < holdCap then
+          if kind == .title && Vt.oscKept + 2 ≤ count then
+            if b == ESC then { scan := .oscHeld kind (b :: rev) (count + 1) true }
+            else { scan := s }
+          else { scan := .oscHeld kind (b :: rev) (count + 1) (b == ESC) }
+        else
+          if kind == .data then
             if b == ESC then { scan := .oscPass true, visible := rev.reverse }
             else { scan := .oscPass false, visible := (b :: rev).reverse }
           else { scan := .oscDrop (b == ESC) false }
@@ -310,7 +334,7 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
               visible := (if cancels then [0x18] else []) ++ ctlShown b }
           else
             let e := escStep b
-            { e with visible := 0x18 :: e.visible }
+            { e with visible := (if cancels then [0x18] else []) ++ e.visible }
     else
       if b == BEL then { scan := .ground, visible := if cancels then [0x18] else [] }
       else if b == ESC then { scan := .oscDrop true cancels } else { scan := s }
@@ -383,7 +407,7 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
                 visible := (if cancels then [0x18] else []) ++ s.owed ++ ctlShown b }
             else
               let e := escStep b
-              { e with visible := [0x18] ++ s.owed ++ e.visible }
+              { e with visible := (if cancels then [0x18] else []) ++ s.owed ++ e.visible }
     else
       if b == ESC then { scan := .strDrop sos true cancels rang }
       else
@@ -397,15 +421,16 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
 with intermediate bytes or within a string, and within a control sequence. -/
 private def Scan.folds : Scan → Bool
   | .esc | .escInter _ | .escDrop _ | .csi _ | .csiLong | .csiDrop _ => true
-  | .osc _ escSeen | .oscPass escSeen | .oscDrop escSeen _ | .dcs _ _ escSeen | .strPass escSeen _ |
-    .strDrop _ escSeen _ _ => escSeen
+  | .osc _ escSeen | .oscHeld _ _ _ escSeen | .oscPass escSeen | .oscDrop escSeen _ |
+    .dcs _ _ escSeen | .strPass escSeen _ | .strDrop _ escSeen _ _ => escSeen
   | _ => false
 
 /-- One scanner step from `u`, the terminal before byte `b`, to `v`, the terminal after it. CAN
 and SUB cancel (`Scan.cancel`). Within a sequence a byte from A0 to FE is read folded (`fold`), a
-C1 byte is held for the byte after it, and FF drops the sequence, which clients see cancelled, as
-the terminal reads them; a held C1 byte before a byte from 21 to 7F reaches no client, and before
-any other drops the sequence, which clients see cancelled, the byte then read in ground. -/
+C1 byte is held for the byte after it, and FF drops the sequence, as the terminal reads them; a
+held C1 byte before a byte from 21 to 7F reaches no client, and before any other drops the
+sequence, the byte then read in ground. Clients are shown a sequence dropped cancelled when they
+are inside it (`Scan.inside`), and nothing of it when they are not. -/
 private def Scan.step (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
   if b == 0x18 || b == 0x1A then s.cancel b
   else
@@ -414,12 +439,14 @@ private def Scan.step (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
       if 0x21 ≤ b && b ≤ 0x7F then inner.stepLow u v b
       else
         let g := groundStep true b
-        { g with visible := inner.held ++ [0x18] ++ inner.owed ++ g.visible }
+        { g with
+          visible :=
+            inner.held ++ (if inner.inside then [0x18] else []) ++ inner.owed ++ g.visible }
     | s =>
       if s.folds then
         if 0x80 ≤ fold b then
           if b < 0xA0 then { scan := .c1 s }
-          else { scan := .ground, visible := s.held ++ [0x18] ++ s.owed }
+          else { scan := .ground, visible := s.held ++ (if s.inside then [0x18] else []) ++ s.owed }
         else s.stepLow u v (fold b)
       else s.stepLow u v b
 
@@ -481,9 +508,11 @@ progress report, ConEmu's OSC `9;4` with a state from 0 to 4 (`progressOf`), is 
 as BEL or ST completes it, and reaches every client unchanged too, so a terminal such as Ghostty
 still shows the program's progress.
 
-A notification longer than `oscCap`, which the scanner streams, is heard as the scanner reaches
-its cap, with the text the scanner held: every buffer input fills has a cap, and this one bounds
-the text kept, never whether a notification is heard. -/
+A notification longer than `oscCap`, which the scanner holds whole (`Scan.oscHeld`), is heard as it
+ends, as clients are shown it, with the text within its first `oscCap` bytes (`keptPayload`):
+every buffer input fills has a cap, and this one bounds the text kept, never whether a
+notification is heard. One the scanner withholds whole past `holdCap` is not heard, as clients are
+not shown it. -/
 
 /-- What one byte of the program's output tells of it asking for someone. -/
 structure Heard where
@@ -504,8 +533,8 @@ def heardOsc (payload : Bytes) : Heard :=
 
 /-- What scanning `b` from `s` hears of the program asking for someone: a bell, a BEL the terminal
 executes, outside every string, within a DCS, PM or APC string and after a string's ESC, or the
-notification an OSC posts, as BEL or ST completes it, or, past `oscCap`, as the scanner reaches
-its cap. -/
+notification an OSC posts, as BEL or ST completes it, from the bytes within its first `oscCap`
+when the scanner held it whole. -/
 def Scan.hears (s : Scan) (b : UInt8) : Heard :=
   if b == 0x18 || b == 0x1A then {}
   else
@@ -516,11 +545,10 @@ def Scan.hears (s : Scan) (b : UInt8) : Heard :=
     | .c1 inner => if 0x21 ≤ b && b ≤ 0x7F then inner.hears b else { asks := b == BEL }
     | .osc rev escSeen =>
       if escSeen then if fold b == BEL || fold b == STFinal then heardOsc (heldPayload rev) else {}
-      else
-        if b == BEL then heardOsc (heldPayload rev)
-        else
-          if rev.length < oscCap then {}
-          else heardOsc (heldPayload (if b == ESC then rev else b :: rev))
+      else if b == BEL then heardOsc (heldPayload rev) else {}
+    | .oscHeld _ rev _ escSeen =>
+      if escSeen then if fold b == BEL || fold b == STFinal then heardOsc (keptPayload rev) else {}
+      else if b == BEL then heardOsc (keptPayload rev) else {}
     | .oscPass _ | .oscDrop _ _ => {}
 
 /-! ## A shell's marks
@@ -536,14 +564,15 @@ that completes it (`Scan.mark`), beside the scanner, whose decisions it leaves a
 mark still reaches every client unchanged. What a mark says is read as the terminal's spec reads
 it (`markOf`).
 
-A mark longer than `oscCap`, which the scanner streams, is heard as the scanner reaches its cap,
-from the bytes it held: the cap bounds the command line kept, never whether a mark is heard, and a
-command line it cuts is not whole. A value that stops decoding gives the bytes read before it, not
+A mark longer than `oscCap`, which the scanner holds whole (`Scan.oscHeld`), is heard as it ends,
+from the bytes within its first `oscCap` (`keptPayload`): the cap bounds the command line kept,
+never whether a mark is heard, and a command line it cuts is not whole. One the scanner withholds
+whole past `holdCap` is not heard. A value that stops decoding gives the bytes read before it, not
 whole either, so a command line tells less than the shell said, never something else. -/
 
 /-- The mark scanning `b` from `s` completes: the mark an OSC string is, as BEL or ST completes
-it, or, past `oscCap`, as the scanner reaches its cap, from the bytes it held, which are then not
-the whole payload. -/
+it, from the bytes within its first `oscCap` when the scanner held it whole, which are then not the
+whole payload. -/
 def Scan.mark (s : Scan) (b : UInt8) : Option Mark :=
   if b == 0x18 || b == 0x1A then none
   else
@@ -551,11 +580,11 @@ def Scan.mark (s : Scan) (b : UInt8) : Option Mark :=
     | .osc rev escSeen =>
       if escSeen then
         if fold b == BEL || fold b == STFinal then markOf (heldPayload rev) true else none
-      else
-        if b == BEL then markOf (heldPayload rev) true
-        else
-          if rev.length < oscCap then none
-          else markOf (heldPayload (if b == ESC then rev else b :: rev)) false
+      else if b == BEL then markOf (heldPayload rev) true else none
+    | .oscHeld _ rev _ escSeen =>
+      if escSeen then
+        if fold b == BEL || fold b == STFinal then markOf (keptPayload rev) false else none
+      else if b == BEL then markOf (keptPayload rev) false else none
     | .c1 inner => if 0x21 ≤ b && b ≤ 0x7F then inner.mark b else none
     | _ => none
 

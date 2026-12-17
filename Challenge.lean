@@ -143,6 +143,13 @@ theorem clients_see_screen_rejects_bare_history :
         Render.history := by
   sorry
 
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_even :
+    ¬ClientsSeeScreen.of (Session.Machine.cutsEvenly Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
+  sorry
+
 theorem screen_is_output :
     ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed := by sorry
 

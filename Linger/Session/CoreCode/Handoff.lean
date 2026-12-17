@@ -388,6 +388,7 @@ def scanFits : Mediation.Scan → Bool
   | .lead rev => decide (rev.length ≤ 3)
   | .csi rev => decide (rev.length ≤ Mediation.csiCap)
   | .osc rev _ => decide (rev.length ≤ Mediation.oscCap)
+  | .oscHeld _ rev count _ => decide (count = rev.length ∧ rev.length ≤ Mediation.holdCap)
   | .dcsHead rev => decide (rev.length ≤ Mediation.csiCap)
   | .dcs kind payloadRev escSeen =>
     decide

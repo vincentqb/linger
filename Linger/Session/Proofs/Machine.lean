@@ -1754,7 +1754,8 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
 `step_ptyOut_delivered` proves of the session's machine**: at every state the machine reaches, a
 chunk of output feeds the screen exactly that chunk, writes the program the answers its queries
 ask, then sends every attached connection, in roster order, the same frames, whose payloads are
-the bytes the mediation releases, each nonempty and at most 64 KiB, and asks nothing else. -/
+the bytes the mediation releases, each nonempty and at most 64 KiB, with no cut between two within a
+UTF-8 character or an OSC that fits one (`Output.Splits`), and asks nothing else. -/
 theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Terminal.Vt.Modes}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
     (hears : HearsExactly boot load step client? roster screen scanner modes mediate)
@@ -1772,17 +1773,22 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
           answers.all (·.pty?.isSome) = true ∧
           (answers.filterMap Effect.pty?).flatten = (mediate (screen s) (scanner s) chunk).replies ∧
           frames.flatten = (mediate (screen s) (scanner s) chunk).visible ∧
-          ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536 := by
+          (∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536) ∧
+          ∀ n,
+            0 < n →
+              n < frames.length →
+              ¬Output.Splits (mediate (screen s) (scanner s) chunk).visible
+                  (frames.take n).flatten.length := by
   refine ⟨congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.ptyOut chunk)), ?_⟩
   obtain ⟨-, -, only, sent, -, -⟩ := h o pre s reached (.ptyOut chunk) 0 .info chunk
-  obtain ⟨frames, delivered, whole, fit⟩ := sent _ rfl
+  obtain ⟨frames, delivered, whole, fit, cuts⟩ := sent _ rfl
   have writes := HearsExactly.at_state hears reached (.ptyOut chunk)
   have leads : Effect.ptyLeads (step s (.ptyOut chunk)).2 = true := by
     have k := (hears o pre (.ptyOut chunk) 0 chunk).2
     rw [reached] at k
     simp only [Option.all_some, Bool.and_eq_true] at k
     exact k.1
-  refine ⟨(step s (.ptyOut chunk)).2.filter (·.pty?.isSome), frames, ?_, ?_, ?_, whole, fit⟩
+  refine ⟨(step s (.ptyOut chunk)).2.filter (·.pty?.isSome), frames, ?_, ?_, ?_, whole, fit, cuts⟩
   · conv =>
       lhs; rw [Effect.leads_split leads only]
     rw [delivered]

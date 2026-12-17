@@ -48,7 +48,7 @@ abbrev PsIn : Scan → PState → Prop
   | .esc, p => p = .esc
   | .escInter _, p | .escDrop _, p => ∃ i, p = .escInter i
   | .csi _, p | .csiLong, p | .csiDrop _, p => ∃ s, p = .csi s
-  | .osc _ e, p | .oscPass e, p | .oscDrop e _, p => ∃ acc, p = .osc acc e
+  | .osc _ e, p | .oscHeld _ _ _ e, p | .oscPass e, p | .oscDrop e _, p => ∃ acc, p = .osc acc e
   | .dcsHead _, p | .apcIntro, p => p = .str false false
   | .dcs _ _ e, p | .strPass e _, p => p = .str false e
   | .strDrop sos e _ _, p => p = .str sos e
@@ -140,6 +140,7 @@ theorem folding_of {s : Scan} {v : Vt} (hs : s.folds = true) (h : Abreast s v) :
   | csiLong
   | csiDrop _ => exact .inl ⟨hn, .inr (.inr (.inr hp))⟩
   | osc _ e
+  | oscHeld _ _ _ e
   | oscPass e
   | oscDrop e _ =>
     cases e
@@ -629,10 +630,42 @@ theorem Abreast.low {s : Scan} {u x y : Vt} {c : UInt8} (h : Abreast s u) (hn : 
         split
         · exact ⟨⟨a, ha⟩, hz⟩
         split
-        · split
-          · next he => exact ⟨⟨a, by rw [ha, he]⟩, hz⟩
-          · next he => exact ⟨⟨a, by rw [ha, show (c == ESC) = false by simpa using he]⟩, hz⟩
         · exact ⟨⟨a, ha⟩, hz⟩
+        · exact ⟨⟨a, ha⟩, hz⟩
+  | oscHeld kind rev count e =>
+    obtain ⟨⟨acc, hg⟩, hu⟩ := h
+    cases e with
+    | true =>
+      have hc := hf rfl
+      obtain ⟨hz, hend, hkeep, hlike⟩ := osc_esc_next hg hu hc hk
+      simp only [Scan.stepLow, ↓reduceIte]
+      split
+      · rw [oscEnd_scan]
+        exact hend (by u8)
+      split
+      · exact ⟨⟨acc, hkeep (by u8)⟩, hz⟩
+      split
+      · exact ⟨⟨acc, hkeep (by u8)⟩, hz⟩
+      · rw [hlike (by u8) (by u8) (by u8)]
+        exact esc_lock (u := { u with pstate := .esc }) rfl hu hc hk
+    | false =>
+      obtain ⟨hz, hbel, hopen⟩ := osc_open_next hg hu hk
+      simp only [Scan.stepLow, ↓reduceIte, Bool.false_eq_true]
+      split
+      · rw [oscEnd_scan]
+        exact hbel (by u8)
+      · obtain ⟨a, ha⟩ := hopen (by u8)
+        split
+        · split
+          · split
+            · next he => exact ⟨⟨a, by rw [ha, he]⟩, hz⟩
+            · next he => exact ⟨⟨a, by rw [ha, show (c == ESC) = false by simpa using he]⟩, hz⟩
+          · exact ⟨⟨a, ha⟩, hz⟩
+        · split
+          · split
+            · next he => exact ⟨⟨a, by rw [ha, he]⟩, hz⟩
+            · next he => exact ⟨⟨a, by rw [ha, show (c == ESC) = false by simpa using he]⟩, hz⟩
+          · exact ⟨⟨a, ha⟩, hz⟩
   | oscPass e =>
     obtain ⟨⟨acc, hg⟩, hu⟩ := h
     cases e with

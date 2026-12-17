@@ -16,6 +16,7 @@ import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Mediation
 import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Repeat
+public import Terminal.CoreSpec
 
 -- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
 
@@ -933,15 +934,16 @@ section Mediator
 
 open Terminal.Mediation
 
-/-- A string's ESC the scanner holds: within an OSC, held, passed or withheld, or a DCS, SOS, PM
-or APC string, held, passed or withheld. -/
+/-- A string's ESC the scanner holds: within an OSC, held within `oscCap`, passed or withheld, or a
+DCS, SOS, PM or APC string, held, passed or withheld, or an OSC held whole. -/
 theorem escaped_cases {s : Mediation.Scan} (h : Mediation.EscapedString s) :
     (∃ rev, s = .osc rev true) ∨
       s = .oscPass true ∨
       (∃ cancels, s = .oscDrop true cancels) ∨
       (∃ kind p, s = .dcs kind p true) ∨
       (∃ rang, s = .strPass true rang) ∨
-      ∃ sos cancels rang, s = .strDrop sos true cancels rang := by
+      (∃ sos cancels rang, s = .strDrop sos true cancels rang) ∨
+      ∃ kind rev count, s = .oscHeld kind rev count true := by
   cases s with
   | osc rev e =>
     obtain rfl : e = true := h
@@ -960,7 +962,10 @@ theorem escaped_cases {s : Mediation.Scan} (h : Mediation.EscapedString s) :
     exact .inr (.inr (.inr (.inr (.inl ⟨rang, rfl⟩))))
   | strDrop sos e c rang =>
     obtain rfl : e = true := h
-    exact .inr (.inr (.inr (.inr (.inr ⟨sos, c, rang, rfl⟩))))
+    exact .inr (.inr (.inr (.inr (.inr (.inl ⟨sos, c, rang, rfl⟩)))))
+  | oscHeld kind rev count e =>
+    obtain rfl : e = true := h
+    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨kind, rev, count, rfl⟩)))))
   | _ => exact (h : False).elim
 
 /-- Where the scanner folds, a byte that neither cancels nor folds to 0x80 or above steps it as
@@ -975,12 +980,15 @@ theorem step_of_folds (u v : Vt) {s : Mediation.Scan} (hc : ∀ inner, s ≠ .c1
   · rw [ite_eq_left hs, ite_eq_right hh]
 
 /-- After a string's ESC, a byte from space to `~` but `\` abandons the string: clients see what
-the scanner held of it but the ESC, then CAN, then the bell the string owed, and then what the
-escape that byte begins releases. -/
+the scanner held of it but the ESC, then CAN when they are inside it (`Scan.inside`), then the
+bell the string owed, and then what the escape that byte begins releases. -/
 theorem string_escape_step (u v : Vt) {s : Mediation.Scan} (hs : Mediation.EscapedString s)
     {f : UInt8} (e1 : 0x20 ≤ f) (e2 : f ≤ 0x7E) (e3 : f ≠ 0x5C) :
     s.stepLow u v f =
-      { escStep f with visible := s.held.dropLast ++ [0x18] ++ s.owed ++ (escStep f).visible } := by
+      { escStep f with
+        visible :=
+          s.held.dropLast ++ (if s.inside then [0x18] else []) ++ s.owed ++
+            (escStep f).visible } := by
   have c4 : ¬((f == Mediation.STFinal) = true) := by
     rw [beq_iff_eq]
     exact e3
@@ -1002,31 +1010,37 @@ theorem string_escape_step (u v : Vt) {s : Mediation.Scan} (hs : Mediation.Escap
     simp only [UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le, UInt8.reduceToNat] at e1 ⊢
     omega
   rcases escaped_cases hs with ⟨rev, rfl⟩ | rfl | ⟨cancels, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
-    ⟨sos, cancels, rang, rfl⟩
+    ⟨sos, cancels, rang, rfl⟩ | ⟨kind, rev, count, rfl⟩
   · unfold Scan.stepLow
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c1, ite_eq_right c2, ite_eq_right c3]
-    simp [Scan.held, Scan.owed]
+    simp [Scan.held, Scan.owed, Scan.inside]
   · unfold Scan.stepLow
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c1, ite_eq_right c2, ite_eq_right c3]
-    simp [Scan.held, Scan.owed]
+    simp [Scan.held, Scan.owed, Scan.inside]
   · unfold Scan.stepLow
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c1, ite_eq_right c2, ite_eq_right c3]
-    simp [Scan.held, Scan.owed]
+    simp [Scan.held, Scan.owed, Scan.inside]
+    rfl
   · unfold Scan.stepLow
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c4, ite_eq_right c2, ite_eq_right c3]
-    simp [Scan.held, Scan.owed, List.dropLast_cons_of_ne_nil]
+    simp [Scan.held, Scan.owed, Scan.inside, List.dropLast_cons_of_ne_nil]
   · unfold Scan.stepLow
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c4, ite_eq_right c5, ite_eq_right c2, ite_eq_right c3]
-    simp [Scan.held, Scan.owed]
+    simp [Scan.held, Scan.owed, Scan.inside]
   · unfold Scan.stepLow
     dsimp only
     rw [ite_eq_left rfl, ite_eq_right c4, ite_eq_right c5, ite_eq_right c2, ite_eq_right c3]
-    simp [Scan.held, Scan.owed]
+    simp [Scan.held, Scan.owed, Scan.inside]
+    rfl
+  · unfold Scan.stepLow
+    dsimp only
+    rw [ite_eq_left rfl, ite_eq_right c1, ite_eq_right c2, ite_eq_right c3]
+    simp [Scan.held, Scan.owed, Scan.inside]
 
 /-- **CAN and SUB end whatever the scanner holds**, as the terminal ends the sequence or the
 string: clients see what it held, then CAN, then `␦` for SUB, then the bell a string owed, and
@@ -1061,13 +1075,15 @@ theorem cancel_released (v : Vt) (s : Mediation.Scan) (k : UInt8) (cancels : k =
   · simp [Mediation.feed, hh]
 
 /-- **After a string's ESC, a byte from space to `~` but `\`, as the terminal folds it, abandons
-the string**: clients see what the scanner held of it but the ESC, then CAN, then the bell the
-string owed, and the byte then reads as it would after an ESC alone. -/
+the string**: clients see what the scanner held of it but the ESC, then CAN when they are inside it
+(`Scan.inside`), and none when they were shown nothing of it, then the bell the string owed, and
+the byte then reads as it would after an ESC alone. -/
 theorem escape_released (v : Vt) (s : Mediation.Scan) (b : UInt8)
     (escaped : Mediation.EscapedString s) (escape : 0x20 ≤ fold b ∧ fold b ≤ 0x7E ∧ fold b ≠ 0x5C) :
     Mediation.feed v s [b] =
       Mediation.Result.append
-        { vt := v, scan := .esc, visible := s.held.dropLast ++ [0x18] ++ s.owed, replies := [] }
+        { vt := v, scan := .esc,
+          visible := s.held.dropLast ++ (if s.inside then [0x18] else []) ++ s.owed, replies := [] }
         (Mediation.feed v .esc [b]) := by
   obtain ⟨e1, e2, e3⟩ := escape
   have n1 : 0x20 ≤ (fold b).toNat := UInt8.le_iff_toNat_le.mp e1
@@ -1091,24 +1107,26 @@ theorem escape_released (v : Vt) (s : Mediation.Scan) (b : UInt8)
     omega
   have hc1 : ∀ inner, s ≠ .c1 inner := by
     rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
-        ⟨sos, c, rang, rfl⟩ <;>
+        ⟨sos, c, rang, rfl⟩ | ⟨kind, rev, count, rfl⟩ <;>
       exact fun _ e => nomatch e
   have hcsi : ∀ rev, s ≠ .csi rev := by
     rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
-        ⟨sos, c, rang, rfl⟩ <;>
+        ⟨sos, c, rang, rfl⟩ | ⟨kind, rev, count, rfl⟩ <;>
       exact fun _ e => nomatch e
   have hlong : s ≠ .csiLong := by
     rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
-        ⟨sos, c, rang, rfl⟩ <;>
+        ⟨sos, c, rang, rfl⟩ | ⟨kind, rev, count, rfl⟩ <;>
       exact fun e => nomatch e
   have hfolds : s.folds = true := by
     rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
-        ⟨sos, c, rang, rfl⟩ <;>
+        ⟨sos, c, rang, rfl⟩ | ⟨kind, rev, count, rfl⟩ <;>
       rfl
   have hadv :
     s.advance v (v.step b) b =
       { escStep (fold b) with
-        visible := s.held.dropLast ++ [0x18] ++ s.owed ++ (escStep (fold b)).visible } := by
+        visible :=
+          s.held.dropLast ++ (if s.inside then [0x18] else []) ++ s.owed ++
+            (escStep (fold b)).visible } := by
     rw [Mediation.advance_of_ne v (v.step b) b hcsi hc1 hlong,
       step_of_folds v (v.step b) hc1 hfolds hcan hh,
       string_escape_step v (v.step b) escaped e1 e2 e3]
@@ -1119,23 +1137,25 @@ theorem escape_released (v : Vt) (s : Mediation.Scan) (b : UInt8)
     rfl
   have hhear : s.hears b = {} := by
     rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
-      ⟨sos, c, rang, rfl⟩
+      ⟨sos, c, rang, rfl⟩ | ⟨kind, rev, count, rfl⟩
     · simp [Scan.hears, hcan, hfb, hfs]
     · simp [Scan.hears, hcan]
     · simp [Scan.hears, hcan]
     · simp [Scan.hears, hcan, hbel]
     · simp [Scan.hears, hcan, hbel]
     · simp [Scan.hears, hcan, hbel]
+    · simp [Scan.hears, hcan, hfb, hfs]
   have heh : Scan.esc.hears b = {} := by simp [Scan.hears, hcan, hbel]
   have hm : s.mark b = none := by
     rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
-      ⟨sos, c, rang, rfl⟩
+      ⟨sos, c, rang, rfl⟩ | ⟨kind, rev, count, rfl⟩
     · simp [Scan.mark, hcan, hfb, hfs]
     · simp [Scan.mark, hcan]
     · simp [Scan.mark, hcan]
     · simp [Scan.mark, hcan]
     · simp [Scan.mark, hcan]
     · simp [Scan.mark, hcan]
+    · simp [Scan.mark, hcan, hfb, hfs]
   have hem : Scan.esc.mark b = none := by simp [Scan.mark, hcan]
   simp [Mediation.feed, hadv, hadv', hhear, heh, hm, hem, Mediation.Result.append]
 

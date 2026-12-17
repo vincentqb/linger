@@ -546,7 +546,8 @@ theorem Scan.Bounded.stepLow {s : Scan} {u v : Vt} {b : UInt8} (h : s.Bounded) :
     | exact oscEnd_bounded _ _
     | exact dcsHeadEnd_bounded _ _
     | trivial
-    | simp_all [Scan.Bounded, dcsCap]
+    | (simp_all [Scan.Bounded, dcsCap]; done)
+    | (simp_all [Scan.Bounded, oscCap, holdCap]; omega)
 
 /-- One byte preserves the candidate-buffer caps. -/
 theorem Scan.Bounded.step {s : Scan} {u v : Vt} {b : UInt8} (h : s.Bounded) :
@@ -614,6 +615,8 @@ theorem take_eq_self {α : Type} (l : List α) (k : Nat) : l.take k = l ↔ l.le
 theorem capped_eq_low {s : Scan} (h : s.isC1 = false) : s.capped = s ↔ s.Bounded := by
   cases s <;> simp_all [Scan.isC1, Scan.capped, Scan.Bounded, take_eq_self]
   case dcs kind payloadRev escSeen => cases escSeen <;> simp [dcsCap]
+  case oscHeld kind rev count escSeen =>
+    constructor <;> rintro ⟨h1, h2⟩ <;> exact ⟨by omega, by omega⟩
 
 /-- A state is its own cut exactly when it is within its caps and holds no C1 byte within a C1
 byte's sequence. -/
@@ -780,8 +783,8 @@ theorem hears_outside (b : UInt8) (h : b ≠ BEL) (rev : Bytes) (cancels : Bool)
       (Scan.csi rev).hears b = {} ∧ (Scan.csiDrop cancels).hears b = {} := by
   simp [Scan.hears, h]
 
-/-- A byte within a DCS, SOS, PM or APC string, or within an OSC string past its cap, asks
-nothing but a BEL. -/
+/-- A byte within a DCS, SOS, PM or APC string, or within an OSC string the scanner streams or
+withholds, asks nothing but a BEL. -/
 theorem hears_string (sos escSeen cancels rang : Bool) (kind : UInt8) (rev payloadRev : Bytes)
     (b : UInt8) (h : b ≠ BEL) :
     (Scan.strPass escSeen rang).hears b = {} ∧
@@ -793,8 +796,8 @@ theorem hears_string (sos escSeen cancels rang : Bool) (kind : UInt8) (rev paylo
   simp [Scan.hears, h]
 
 /-- A BEL rings within a DCS, PM or APC string, and after a string's ESC, where a terminal
-executes it; it asks nothing within SOS, whose data it is, nor where it ends an OSC past its
-cap. -/
+executes it; it asks nothing within SOS, whose data it is, nor where it ends an OSC the scanner
+streams, a data string past `holdCap`. -/
 theorem hears_string_bell (escSeen cancels rang : Bool) (kind : UInt8) (payloadRev : Bytes) :
     (Scan.strPass escSeen rang).hears BEL = { asks := true } ∧
       (Scan.strDrop false escSeen cancels rang).hears BEL = { asks := true } ∧
@@ -951,7 +954,7 @@ theorem feed_osc_plain (v : Vt) (rev payload : Bytes) (h : Plain payload)
     have hfit : rev.length < oscCap := by omega
     have hstep : ((Scan.osc rev false).step v (v.step b) b).scan = .osc (b :: rev) false := by
       simp [Scan.step, Scan.folds, Scan.stepLow, hbel, hfit, hesc, hcan, hsub]
-    have hheard : (Scan.osc rev false).hears b = {} := by simp [Scan.hears, hbel, hfit, hcan, hsub]
+    have hheard : (Scan.osc rev false).hears b = {} := by simp [Scan.hears, hbel, hcan, hsub]
     have hrest :=
       ih (v.step b) (b :: rev) (fun c hc => h c (List.mem_cons_of_mem b hc))
         (by
@@ -1024,7 +1027,7 @@ theorem feed_osc_notice (v : Vt) (payload : Bytes) (h : Plain payload)
     rw [e1, e2, hears_osc_end, (heldPayload_plain payload h).1, heardOsc_eq]
     simp
   · have hesc : (Scan.osc (payload.reverse ++ [0x5D, ESC]) false).hears ESC = {} := by
-      simp [Scan.hears, hfit, ESC, BEL]
+      simp [Scan.hears, ESC, BEL]
     have hstep :
       ((Scan.osc (payload.reverse ++ [0x5D, ESC]) false).step u (u.step ESC) ESC).scan =
         .osc (ESC :: (payload.reverse ++ [0x5D, ESC])) true := by
@@ -1098,17 +1101,29 @@ theorem hears_notice_le {s : Scan} (hs : s.Bounded) (b : UInt8) (text : Bytes)
           have := noticeOf_length _ _ h
           have := heldPayload_length rev
           omega
-        · split at h
-          · simp at h
-          · rw [heardOsc_eq] at h
-            split at h
-            · have := noticeOf_length _ _ h
-              have := heldPayload_length rev
-              omega
-            · have := noticeOf_length _ _ h
-              have := heldPayload_length (b :: rev)
-              simp only [List.length_cons] at this
-              omega
+        · simp at h
+  | oscHeld kind rev count
+    escSeen =>
+    have hkept : ∀ t, noticeOf (keptPayload rev) = some t → t.length ≤ oscCap := fun t ht => by
+      have := noticeOf_length _ _ ht
+      have : (keptPayload rev).length ≤ oscCap - 2 := by
+        unfold keptPayload
+        simp only [List.length_take]
+        omega
+      omega
+    unfold Scan.hears at h
+    split at h
+    · simp at h
+    · dsimp only at h
+      split at h
+      · split at h
+        · rw [heardOsc_eq] at h
+          exact hkept _ h
+        · simp at h
+      · split at h
+        · rw [heardOsc_eq] at h
+          exact hkept _ h
+        · simp at h
   | c1 inner ih =>
     unfold Scan.hears at h
     split at h
@@ -1138,11 +1153,11 @@ theorem feed_notice_le (v : Vt) (s : Scan) (bs : Bytes) (hs : s.Bounded) (text :
 
 /-! ## A shell's marks
 
-What `Scan.mark` hears, byte by byte: a mark only where the scanner lets go of an OSC, as BEL or
-ST completes it or as the scanner releases one past its cap. Over a whole stream: an OSC within
-the cap, with a plain payload and ended by BEL or ST, completes exactly the mark its payload is,
-whatever the chunks; and the command line a mark gives is never longer than the OSC buffer's
-cap. -/
+What `Scan.mark` hears, byte by byte: a mark only where an OSC the scanner holds ends, as BEL
+or ST completes it, read from its first `oscCap` bytes when the scanner held it whole
+(`Scan.oscHeld`). Over a whole stream: an OSC within the cap, with a plain payload and ended by
+BEL or ST, completes exactly the mark its payload is, whatever the chunks; and the command line a
+mark gives is never longer than the OSC buffer's cap. -/
 
 /-- Feeding a byte, then the rest, completes the byte's mark, then the rest's. -/
 theorem marks_feed_cons (v : Vt) (s : Scan) (b : UInt8) (bs : Bytes) :
@@ -1175,7 +1190,7 @@ theorem feed_osc_plain_marks (v : Vt) (rev payload : Bytes) (h : Plain payload)
     have hfit : rev.length < oscCap := by omega
     have hstep : ((Scan.osc rev false).step v (v.step b) b).scan = .osc (b :: rev) false := by
       simp [Scan.step, Scan.folds, Scan.stepLow, hbel, hfit, hesc, hcan, hsub]
-    have hmark : (Scan.osc rev false).mark b = none := by simp [Scan.mark, hbel, hfit, hcan, hsub]
+    have hmark : (Scan.osc rev false).mark b = none := by simp [Scan.mark, hbel, hcan, hsub]
     rw [marks_feed_cons, hstep, hmark,
       ih (v.step b) (b :: rev) (fun c hc => h c (List.mem_cons_of_mem b hc))
         (by
@@ -1206,7 +1221,7 @@ theorem feed_osc_mark (v : Vt) (payload : Bytes) (h : Plain payload)
   · rw [feed_single_mark]
     simp [Scan.mark, BEL, (heldPayload_plain payload h).1]
   · have hesc : (Scan.osc (payload.reverse ++ [0x5D, ESC]) false).mark ESC = none := by
-      simp [Scan.mark, hfit, ESC, BEL]
+      simp [Scan.mark, ESC, BEL]
     have hstep :
       ((Scan.osc (payload.reverse ++ [0x5D, ESC]) false).step u (u.step ESC) ESC).scan =
         .osc (ESC :: (payload.reverse ++ [0x5D, ESC])) true := by
@@ -1275,16 +1290,26 @@ theorem mark_cmdline_le {s : Scan} (hs : s.Bounded) (b : UInt8) (cmdline : Cmdli
         · have := markOf_cmdline_le _ _ _ h
           have := heldPayload_length rev
           omega
-        · split at h
-          · simp at h
-          · split at h
-            · have := markOf_cmdline_le _ _ _ h
-              have := heldPayload_length rev
-              omega
-            · have := markOf_cmdline_le _ _ _ h
-              have := heldPayload_length (b :: rev)
-              simp only [List.length_cons] at this
-              omega
+        · simp at h
+  | oscHeld kind rev count
+    escSeen =>
+    have hkept : (keptPayload rev).length ≤ oscCap - 2 := by
+      unfold keptPayload
+      simp only [List.length_take]
+      omega
+    unfold Scan.mark at h
+    split at h
+    · simp at h
+    · dsimp only at h
+      split at h
+      · split at h
+        · have := markOf_cmdline_le _ _ _ h
+          omega
+        · simp at h
+      · split at h
+        · have := markOf_cmdline_le _ _ _ h
+          omega
+        · simp at h
   | c1 inner ih =>
     unfold Scan.mark at h
     split at h
@@ -1345,7 +1370,7 @@ theorem feed_osc_plain_progress (v : Vt) (rev payload : Bytes) (h : Plain payloa
     have hfit : rev.length < oscCap := by omega
     have hstep : ((Scan.osc rev false).step v (v.step b) b).scan = .osc (b :: rev) false := by
       simp [Scan.step, Scan.folds, Scan.stepLow, hbel, hfit, hesc, hcan, hsub]
-    have hheard : (Scan.osc rev false).hears b = {} := by simp [Scan.hears, hbel, hfit, hcan, hsub]
+    have hheard : (Scan.osc rev false).hears b = {} := by simp [Scan.hears, hbel, hcan, hsub]
     rw [progress_feed_cons, hstep, hheard,
       ih (v.step b) (b :: rev) (fun c hc => h c (List.mem_cons_of_mem b hc))
         (by
@@ -1375,7 +1400,7 @@ theorem feed_osc_progress (v : Vt) (payload : Bytes) (h : Plain payload)
   rcases ends with rfl | rfl
   · rw [feed_single_progress, hears_osc_end, (heldPayload_plain payload h).1, heardOsc_eq]
   · have hesc : (Scan.osc (payload.reverse ++ [0x5D, ESC]) false).hears ESC = {} := by
-      simp [Scan.hears, hfit, ESC, BEL]
+      simp [Scan.hears, ESC, BEL]
     have hstep :
       ((Scan.osc (payload.reverse ++ [0x5D, ESC]) false).step u (u.step ESC) ESC).scan =
         .osc (ESC :: (payload.reverse ++ [0x5D, ESC])) true := by
