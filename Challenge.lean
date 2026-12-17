@@ -6400,6 +6400,18 @@ theorem chooser_explicit_rejects_zero_region :
   sorry
 
 @[kills chooser_explicit]
+theorem chooser_explicit_rejects_without_unlink :
+    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .link Selector.impl)
+        Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_without_margins :
+    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .margins Selector.impl)
+        Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
 theorem chooser_explicit_rejects_unbound :
     ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by sorry
 

@@ -84,16 +84,17 @@ theorem Explicit.hidden_adds_up (h : Explicit Sel L) (targets : List String) :
   h.2.1 targets
 
 /-- Of any chooser that does only what one asks of it, what it writes as it takes the terminal is
-the standard sequences that switch to the alternate screen, saving the cursor, hide the cursor and
-turn bracketed paste on (`takeover`). -/
+the standard sequences that switch to the alternate screen, saving the cursor, turn the left and
+right margins off, end a hyperlink there, make the whole screen the scroll region, designate ASCII
+in G0 and G1 and shift G0 in, hide the cursor and turn bracketed paste on (`takeover`). -/
 theorem Explicit.enterAnsi_takeover (h : Explicit Sel L) :
-    Sel.enterAnsi = takeover.flatMap Terminal.Vt.Ref.Seq.bytes := h.2.2.1
+    Sel.enterAnsi = takeover.flatMap Terminal.Render.Write.bytes := h.2.2.1
 
 /-- Of any chooser that does only what one asks of it, what it writes as it gives the terminal back
 is the standard sequences that turn every attribute and bracketed paste off, show the cursor and
 return to the main screen (`handback`). -/
 theorem Explicit.exitAnsi_handback (h : Explicit Sel L) :
-    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes := h.2.2.2.1
+    Sel.exitAnsi = handback.flatMap Terminal.Render.Write.bytes := h.2.2.2.1
 
 /-- Of any chooser that does only what one asks of it, each key a person presses requests the
 action a line editor and fzf bind it to (`Key.ofInput`). -/

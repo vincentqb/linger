@@ -585,6 +585,44 @@ theorem fine_scrollbackAnsi (v : Vt) : Fine (scrollbackAnsi v) := by
     exact fine_crlf
   · exact fine_csiNum 4 0x6C (by decide) (by decide)
 
+/-- The end of a hyperlink, `OSC 8 ; ;` and ST: an OSC, ended by its ST. -/
+theorem fine_unlink : Fine Write.unlink.bytes := by
+  intro j ys
+  refine ⟨false, ?_⟩
+  rw [show Write.unlink.bytes ++ ys = 0x1B :: 0x5D :: 0x38 :: 0x3B :: 0x3B :: 0x1B :: 0x5C :: ys
+      from rfl,
+    decode_ascii (by decide), decode_ascii (by decide), decode_ascii (by decide),
+    decode_ascii (by decide), decode_ascii (by decide), decode_ascii (by decide),
+    decode_ascii (by decide), run_step (read_text_esc j),
+    run_step
+      (show Reading.esc.read (Char.ofNat (0x5D : UInt8).toNat) = some (.str true false) from rfl),
+    run_step
+      (show (Reading.str true false).read (Char.ofNat (0x38 : UInt8).toNat) = some (.str true false)
+        from rfl),
+    run_step
+      (show (Reading.str true false).read (Char.ofNat (0x3B : UInt8).toNat) = some (.str true false)
+        from rfl),
+    run_step
+      (show (Reading.str true false).read (Char.ofNat (0x3B : UInt8).toNat) = some (.str true false)
+        from rfl),
+    run_step
+      (show (Reading.str true false).read (Char.ofNat (0x1B : UInt8).toNat) = some (.str true true)
+        from rfl),
+    run_step
+      (show (Reading.str true true).read (Char.ofNat (0x5C : UInt8).toNat) = some (.text false) from
+        rfl)]
+
+/-- What a repaint writes first: ST, the margins off, the main screen and the end of a
+hyperlink. -/
+theorem fine_lead : Fine (lead.flatMap Write.bytes) := by
+  rw [lead_eq]
+  exact
+    Fine.append
+      (Fine.append
+        (Fine.append (fine_escSeq 0x5C (by decide) (by decide) (by decide)) (fine_modeSet 69 false))
+        (fine_modeSet 1049 false))
+      fine_unlink
+
 theorem fine_prologueAnsi (v : Vt) : Fine (prologueAnsi v) := by
   unfold prologueAnsi
   refine
@@ -593,11 +631,7 @@ theorem fine_prologueAnsi (v : Vt) : Fine (prologueAnsi v) := by
         (Fine.append
           (Fine.append
             (Fine.append
-              (Fine.append
-                (Fine.append
-                  (Fine.append (fine_escSeq 0x5C (by decide) (by decide) (by decide))
-                    (fine_modeSet _ _))
-                  (fine_csiNum 4 0x6C (by decide) (by decide)))
+              (Fine.append (Fine.append fine_lead (fine_csiNum 4 0x6C (by decide) (by decide)))
                 (fine_modeSet _ _))
               (fine_modeSet _ _))
             (fine_csiNum2 _ _ _ (by decide) (by decide)))
@@ -787,6 +821,28 @@ theorem emits_chaPaired (budget : Nat) (positive : 0 < budget) (p : Plan) :
           (if (Render.chaRespell bytes).length ≤ budget then Render.chaRespell bytes else bytes,
             q) := by
       simp [chaPaired, h]
+    refine ⟨_, .step hstep ?_ hrest⟩
+    split
+    · assumption
+    · exact next_bounded h
+termination_by work p
+decreasing_by exact next_progress positive h
+
+/-- A wrong step's stream ends where the replay's does: `Replay.releading` changes a chunk's
+bytes, within the budget, and never the plan the step leaves. -/
+theorem emits_releading (wrong : List Render.Write) (budget : Nat) (positive : 0 < budget)
+    (p : Plan) : ∃ bytes, Emits (releading wrong next) budget p bytes := by
+  match h : next budget p with
+  | none => exact ⟨[], .done (by simp [releading, h])⟩
+  |
+  some (bytes, q) =>
+    obtain ⟨rest, hrest⟩ := emits_releading wrong budget positive q
+    have hstep :
+      releading wrong next budget p =
+        some
+          (if (Render.relead wrong bytes).length ≤ budget then Render.relead wrong bytes else bytes,
+            q) := by
+      simp [releading, h]
     refine ⟨_, .step hstep ?_ hrest⟩
     split
     · assumption

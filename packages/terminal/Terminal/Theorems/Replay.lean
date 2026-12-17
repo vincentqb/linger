@@ -378,6 +378,116 @@ theorem replay_synchronized_rejects_bare :
   rw [bare] at lead
   simp [Render.syncBegin] at lead
 
+theorem replay_leads (budget : Nat) (positive : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes)
+    (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  have streamed : Replay.Emits Replay.next budget (Replay.start v) (Render.synced v) := by
+    rw [← Replay.start_faithful v]
+    exact Replay.emits_remaining budget positive (Replay.start v)
+  rw [Replay.Emits.unique emits streamed, Render.synced, Render.restore_lead v]
+  exact
+    ((List.prefix_append_right_inj Render.syncBegin).mpr (List.prefix_append _ _)).trans
+      (List.prefix_append _ _)
+
+theorem replay_leads_rejects_without_st :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .stringEnd) Replay.next) budget
+                  (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  intro h
+  -- a repaint led without ST, which a receiver a program left in a string would take into it
+  obtain ⟨bytes, emits⟩ :=
+    Replay.emits_releading (Render.leadWithout .stringEnd) 4096 (by decide)
+      (Replay.start (Vt.Vt.init 1 1))
+  rcases
+      List.prefix_or_prefix_of_prefix (h 4096 (by decide) _ bytes emits)
+        (Replay.Emits.firstChunks_prefix 3 emits) with
+      lead | lead <;>
+    exact absurd lead (by decide +kernel)
+
+theorem replay_leads_rejects_without_margins :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .margins) Replay.next) budget
+                  (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  intro h
+  -- a repaint led without `?69l`, after which a program's left and right margins would hold the
+  -- repaint's rows
+  obtain ⟨bytes, emits⟩ :=
+    Replay.emits_releading (Render.leadWithout .margins) 4096 (by decide)
+      (Replay.start (Vt.Vt.init 1 1))
+  rcases
+      List.prefix_or_prefix_of_prefix (h 4096 (by decide) _ bytes emits)
+        (Replay.Emits.firstChunks_prefix 3 emits) with
+      lead | lead <;>
+    exact absurd lead (by decide +kernel)
+
+theorem replay_leads_rejects_without_main_screen :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .mainScreen) Replay.next) budget
+                  (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  intro h
+  -- a repaint led without `?1049l`, which would paint the main screen on a program's alternate
+  -- screen
+  obtain ⟨bytes, emits⟩ :=
+    Replay.emits_releading (Render.leadWithout .mainScreen) 4096 (by decide)
+      (Replay.start (Vt.Vt.init 1 1))
+  rcases
+      List.prefix_or_prefix_of_prefix (h 4096 (by decide) _ bytes emits)
+        (Replay.Emits.firstChunks_prefix 3 emits) with
+      lead | lead <;>
+    exact absurd lead (by decide +kernel)
+
+theorem replay_leads_rejects_without_unlink :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .link) Replay.next) budget
+                  (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  intro h
+  -- a repaint led without the end of a hyperlink, which would link the repaint's text to a
+  -- program's target
+  obtain ⟨bytes, emits⟩ :=
+    Replay.emits_releading (Render.leadWithout .link) 4096 (by decide)
+      (Replay.start (Vt.Vt.init 1 1))
+  rcases
+      List.prefix_or_prefix_of_prefix (h 4096 (by decide) _ bytes emits)
+        (Replay.Emits.firstChunks_prefix 3 emits) with
+      lead | lead <;>
+    exact absurd lead (by decide +kernel)
+
+theorem replay_leads_rejects_link_first :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadMoved .link .mainScreen) Replay.next)
+                  budget (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  intro h
+  -- a repaint led with the end of a hyperlink before `?1049l`, at which tmux gives back the
+  -- hyperlink it saved at `?1049h`
+  obtain ⟨bytes, emits⟩ :=
+    Replay.emits_releading (Render.leadMoved .link .mainScreen) 4096 (by decide)
+      (Replay.start (Vt.Vt.init 1 1))
+  rcases
+      List.prefix_or_prefix_of_prefix (h 4096 (by decide) _ bytes emits)
+        (Replay.Emits.firstChunks_prefix 3 emits) with
+      lead | lead <;>
+    exact absurd lead (by decide +kernel)
+
 theorem replay_marks_joined (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
     (bytes : Render.Bytes) (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
     Render.MarksJoined bytes := by

@@ -981,6 +981,94 @@ theorem feed_tabs {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
         ((rep_tab_ps v (k + 1)).trans hg) ((rep_tab_un v (k + 1)).trans hu)]
     exact (blind_tab _).symm
 
+/-! ## HT on a ruler with a stop every eight columns -/
+
+/-- A stop of that ruler, as arithmetic. -/
+theorem stop_iff {b : Nat} : (b % 8 == 0 && b != 0) = true ↔ (b % 8 = 0 ∧ b ≠ 0) := by
+  simp
+
+/-- From the column eight times `k`, or the last, HT moves to the column eight times `k + 1`, or
+the last. -/
+theorem tab_x_eight (w : Vt)
+    (ht : ∀ i, i < w.cols → w.tabs.getD i false = (i % 8 == 0 && i != 0)) (k : Nat)
+    (hx : w.cursor.x = min (8 * k) (w.cols - 1)) :
+    (Vt.tab w).cursor.x = min (8 * (k + 1)) (w.cols - 1) := by
+  rw [tab_x]
+  obtain ⟨h1, h2, h3, h4⟩ := nextTabStop_spec w.tabs w.cols (w.cursor.x + 1)
+  generalize nextTabStop w.tabs w.cols (w.cursor.x + 1) = n at h1 h2 h3 h4 ⊢
+  by_cases hA : 8 * k < w.cols - 1
+  · have hx8 : w.cursor.x = 8 * k := by omega
+    rw [hx8] at h1 h4
+    -- a stop before the last column is a multiple of eight
+    have hstop : n < w.cols - 1 → n % 8 = 0 := fun hn =>
+      (stop_iff.mp ((ht n (by omega)).symm.trans (h3.resolve_left (by omega)))).1
+    by_cases hB : 8 * (k + 1) < w.cols - 1
+    · -- the stop eight columns on is the next one
+      have hle : n ≤ 8 * (k + 1) := by
+        refine Nat.le_of_not_lt fun hlt => ?_
+        have hf := h4 (8 * (k + 1)) (by omega) hlt
+        rw [ht (8 * (k + 1)) (by omega)] at hf
+        have htr : (8 * (k + 1) % 8 == 0 && 8 * (k + 1) != 0) = true :=
+          stop_iff.mpr ⟨by omega, by omega⟩
+        rw [hf] at htr
+        exact Bool.false_ne_true htr
+      have := hstop (by omega)
+      omega
+    · -- no stop before the last column
+      by_cases hn : n < w.cols - 1
+      · have := hstop hn
+        omega
+      · omega
+  · rw [show w.cursor.x = w.cols - 1 from by omega] at h1
+    omega
+
+/-- HT keeps the ruler. -/
+theorem rep_tab_tabs (v : Vt) : ∀ k, (Nat.repeat Vt.tab k v).tabs = v.tabs
+  | 0 => rfl
+  | k + 1 =>
+    (show (Vt.tab (Nat.repeat Vt.tab k v)).tabs = (Nat.repeat Vt.tab k v).tabs from rfl).trans
+      (rep_tab_tabs v k)
+
+/-- `k` HTs from column 0 reach the column eight times `k`, or the last. -/
+theorem rep_tab_x_eight (v : Vt)
+    (ht : ∀ i, i < v.cols → v.tabs.getD i false = (i % 8 == 0 && i != 0)) (h0 : v.cursor.x = 0) :
+    ∀ k, (Nat.repeat Vt.tab k v).cursor.x = min (8 * k) (v.cols - 1)
+  | 0 => by
+    show v.cursor.x = _
+    omega
+  | k + 1 => by
+    have hc := rep_tab_cols v k
+    have hs := rep_tab_tabs v k
+    have h :=
+      tab_x_eight (Nat.repeat Vt.tab k v)
+        (fun i hi => by
+          rw [hs]; exact ht i (hc ▸ hi))
+        k
+        (by
+          rw [hc]; exact rep_tab_x_eight v ht h0 k)
+    rw [hc] at h
+    exact h
+
+/-- **CR, then `k` HTs, on a ruler with a stop every eight columns**, from ground with nothing
+half-decoded: the cursor lands on the column eight times `k`, or the last. -/
+theorem cr_tabs_x (v : Vt) (hg : v.pstate = .ground) (hu : v.u8need = 0)
+    (ht : ∀ i, i < v.cols → v.tabs.getD i false = (i % 8 == 0 && i != 0)) (k : Nat) :
+    (v.feed (0x0D :: List.replicate k 0x09)).cursor.x = min (8 * k) (v.cols - 1) := by
+  rw [show (0x0D : UInt8) :: List.replicate k 0x09 = [0x0D] ++ List.replicate k 0x09 from rfl,
+    feed_append, Conform.ctl_feed 0x0D (by decide) (by decide) hg hu]
+  have hux : ({ v.ctl 0x0D with last := none } : Vt).cursor.x = 0 := rfl
+  have hug : ({ v.ctl 0x0D with last := none } : Vt).pstate = .ground := (ps_ctl v 0x0D).trans hg
+  have huu : ({ v.ctl 0x0D with last := none } : Vt).u8need = 0 := (un_ctl v 0x0D).trans hu
+  have huc : ({ v.ctl 0x0D with last := none } : Vt).cols = v.cols := rfl
+  have hut : ({ v.ctl 0x0D with last := none } : Vt).tabs = v.tabs := rfl
+  cases k with
+  | zero => exact hux.trans (by omega)
+  | succ j =>
+    rw [feed_tabs hug huu j]
+    refine (rep_tab_x_eight _ (fun i hi => ?_) hux (j + 1)).trans (by rw [huc])
+    rw [hut]
+    exact ht i (huc ▸ hi)
+
 theorem hts_bytes : ∀ n, (List.replicate n Ref.Seq.ht).flatMap Ref.Seq.bytes = List.replicate n 0x09
   | 0 => rfl
   | n + 1 => by
@@ -1858,14 +1946,16 @@ theorem osc_reads {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Boo
     | refute hr'
 
 /-- A control sequence the model reads has no intermediate byte, but DECSCUSR (`CSI Ps SP q`),
-which it reads as the cursor's shape its first parameter names. -/
+which it reads as the cursor's shape its first parameter names, and for 7, the terminal's own
+shape as xterm reads it, as the shape 0 and the cursor steady. -/
 theorem reads_inters {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
     (hr : Stream.csiVerdict body f = .reads ss) :
     (Stream.Csi.read body).inters = [] ∨
       (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).inters = [0x20] ∧
         f = 0x71 ∧ (Stream.Csi.read body).ignored = false ∧
-        ∃ h : (Stream.Csi.read body).values.getD 0 0 < 7,
-          ss = [.shape ⟨(Stream.Csi.read body).values.getD 0 0, h⟩] := by
+        ((∃ h : (Stream.Csi.read body).values.getD 0 0 < 7,
+            ss = [.shape ⟨(Stream.Csi.read body).values.getD 0 0, h⟩]) ∨
+          (Stream.Csi.read body).values.getD 0 0 = 7 ∧ ss = [.shape 0, .set .blink false]) := by
   unfold Stream.csiVerdict at hr
   dsimp only at hr
   split at hr
@@ -1886,8 +1976,12 @@ theorem reads_inters {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
           · split at hr
             · rename_i h
               injection hr with hr
-              exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', h, hr.symm⟩
-            · cases hr
+              exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', Or.inl ⟨h, hr.symm⟩⟩
+            · split at hr
+              · rename_i h7
+                injection hr with hr
+                exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', Or.inr ⟨h7, hr.symm⟩⟩
+              · cases hr
           · cases hr
           · cases hr
       · split at hr <;> cases hr

@@ -37,7 +37,7 @@ variable {V S W F : Type} {L : Display.Listings} {J : Serve.Json}
   {load : List UInt8 → Option (S × W)} {step : S → Session.Event → S × List F}
   {infoText : S → List UInt8} {Sel : Selector.Machine} {titleAnsi : String → List UInt8}
   {titleUpdate : V → String → List UInt8} {screenText history : V → List UInt8}
-  {leaveFrom : Bool → List UInt8}
+  {leaveFrom : Bool → Nat → List UInt8}
 
 /-- **`rowText_clean`, which `writes_clean` replaced**: of any parts that write clean text, a
 listing row's text is printable. -/
@@ -126,7 +126,7 @@ theorem writes_clean :
       (∀ v, Display.Clean (Terminal.Render.history v)) ∧
       (∀ s, Display.Clean (Session.infoText s)) ∧
       (∀ name notice, Display.Clean (Display.Alert.notification name notice)) ∧
-      Display.Clean Terminal.Render.leaveAnsi := by
+      ∀ width, Display.Clean (Terminal.Render.leaveAnsi width) := by
   have info (s : Session.State) : Display.Clean (Session.infoText s) := by
     obtain ⟨cs, text, safe⟩ := infoText_plain s
     rw [text]

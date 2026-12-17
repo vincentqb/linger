@@ -6,20 +6,22 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Parser
 import all Terminal.Proofs.Vt.Unfinished
+import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Sent
 
 -- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
 
 /-! # The handback changes the title with its last byte
 
-`leaveFrom` hands the terminal back from wherever a client's output left it, and no strict prefix
-of what it writes changes the title (`leave_titles_last_holds`, behind `leave_titles_last` in
-`packages/terminal/Challenge.lean`). From between sequences and characters, every write of the
-handback but its title is a whole token that keeps the title (`keepsTitle`, through
-`Mediation.token_vt`), every nonempty strict prefix of a write acts on nothing yet
-(`Vt.Unfinished`, through `feed_unfinished`), and only the title's BEL, the handback's last byte,
-ends an OSC. From anywhere else CAN comes first, and it returns the terminal to ground with
-nothing half-decoded and the title it had (`can_grounds`). -/
+`leaveFrom` hands a terminal of any width back from wherever a client's output left it, and no
+strict prefix of what it writes changes the title (`leave_titles_last_holds`, behind
+`leave_titles_last` in `packages/terminal/Challenge.lean`). From between sequences and characters,
+every write of the handback but its title is a whole token that keeps the title (`keepsTitle`,
+through `Mediation.token_vt`, the tab stops' writes among them, `tabStops_keepers`), every
+nonempty strict prefix of a write acts on nothing yet (`Vt.Unfinished`, through
+`feed_unfinished`), and only the title's BEL, the handback's last byte, ends an OSC. From anywhere
+else CAN comes first, and it returns the terminal to ground with nothing half-decoded and the
+title it had (`can_grounds`). -/
 
 namespace Terminal.Render
 
@@ -358,8 +360,8 @@ theorem keepers_then {ts : List Stream.Token} {t : Stream.Token}
 /-! ## The handback -/
 
 /-- The token a write is, as its bytes write it: a title OSC 2 ended by BEL, a control sequence by
-its bytes, an escape sequence with intermediate bytes or none, a control, and the end of a
-hyperlink OSC 8 ended by ST. -/
+its bytes, an escape sequence with intermediate bytes or none, a control, the end of a hyperlink
+OSC 8 ended by ST, and a reset of colours, an OSC of its code ended by ST. -/
 def Write.token : Write → Stream.Token
   | .title text => .osc ([0x32, 0x3B] ++ text.flatMap String.utf8EncodeChar) false
   | .csi priv params inter final =>
@@ -368,44 +370,119 @@ def Write.token : Write → Stream.Token
   | .esc (i :: is) final => .escSeq (i :: is) final
   | .control byte => .control byte
   | .unlink => .osc [0x38, 0x3B, 0x3B] true
+  | .colourReset code => .osc (Vt.Ref.dec code) true
+
+/-- A write's token has the write's bytes. -/
+theorem Write.token_bytes : ∀ (w : Write), w.token.bytes = w.bytes
+  | .title _ => rfl
+  | .csi _ _ _ _ => rfl
+  | .esc [] _ => rfl
+  | .esc (_ :: _) _ => rfl
+  | .control _ => rfl
+  | .unlink => rfl
+  | .colourReset _ => rfl
+
+/-- Writes, as the tokens they are, have the writes' bytes. -/
+theorem tokens_bytes :
+    ∀ (ws : List Write), (ws.map Write.token).flatMap Stream.Token.bytes = ws.flatMap Write.bytes
+  | [] => rfl
+  | w :: ws => by
+    rw [List.map_cons, List.flatMap_cons, List.flatMap_cons, Write.token_bytes, tokens_bytes ws]
+
+/-- The handback ends with its title, empty, for every width. -/
+theorem handback_split (width : Nat) :
+    handback width = (handback width).dropLast ++ [.title []] := by
+  rw [handback, List.dropLast_append_of_ne_nil (List.cons_ne_nil _ _)]
+  simp only [List.append_assoc]
+  rfl
 
 /-- The handback, as the tokens its writes are, its title apart. -/
-theorem leave_split :
-    leaveAnsi =
-      (handback.dropLast.map Write.token).flatMap Stream.Token.bytes ++
+theorem leave_split (width : Nat) :
+    leaveAnsi width =
+      ((handback width).dropLast.map Write.token).flatMap Stream.Token.bytes ++
         (Stream.Token.osc [0x32, 0x3B] false).bytes := by
-  decide +kernel
+  rw [tokens_bytes, leaveAnsi]
+  conv =>
+    lhs
+    rw [handback_split width, List.flatMap_append]
+  rfl
+
+/-- Each write of a terminal's tab stops keeps the title: TBC, each CHA, whose column is decimal
+digits, each HTS and DECST8C. -/
+theorem tabStops_keepers (width : Nat) : ∀ w ∈ tabStops width, keepsTitle w.token = true := by
+  intro w hw
+  rw [tabStops, List.mem_append] at hw
+  rcases hw with hw | hw
+  · split at hw
+    · exact absurd hw List.not_mem_nil
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · decide +kernel
+      · obtain ⟨i, -, hw⟩ := List.mem_flatMap.mp hw
+        rcases List.mem_cons.mp hw with rfl | hw
+        · have hall : (Vt.Ref.params [i + 1]).all (fun b => 0x30 ≤ b && b ≤ 0x3F) = true :=
+            List.all_eq_true.mpr fun b hb => by
+              obtain ⟨h1, h2⟩ := Mediation.dec_digit (i + 1) b hb
+              simp only [Bool.and_eq_true, decide_eq_true_eq]
+              exact ⟨h1, UInt8.le_trans h2 (by decide)⟩
+          show keepsTitle (.seq (Vt.Ref.params [i + 1]) [] 0x47) = true
+          simp only [keepsTitle, hall, List.take_nil, List.all_nil, Bool.true_and]
+          decide
+        · rw [List.mem_singleton] at hw
+          subst hw
+          decide +kernel
+  · rw [List.mem_singleton] at hw
+    subst hw
+    decide +kernel
 
 /-- Every write of the handback but its title keeps the title. -/
-theorem leave_keepers : ∀ t ∈ handback.dropLast.map Write.token, keepsTitle t = true := by
-  decide +kernel
+theorem leave_keepers (width : Nat) :
+    ∀ t ∈ (handback width).dropLast.map Write.token, keepsTitle t = true := by
+  intro t ht
+  obtain ⟨w, hw, rfl⟩ := List.mem_map.mp ht
+  clear ht
+  rw [handback, List.dropLast_append_of_ne_nil (List.cons_ne_nil _ _), List.mem_append,
+    List.mem_append] at hw
+  rcases hw with (hw | hw) | hw
+  · revert w
+    decide +kernel
+  · exact tabStops_keepers width w hw
+  · revert w
+    decide +kernel
 
 /-- **The handback keeps the title through each strict prefix of its bytes**, fed between
-sequences and characters: only its last byte, the title's BEL, sets one. -/
-theorem leave_prefix_title {v : Vt} (hb : v.atBoundary = true) {k : Nat}
-    (hk : k < leaveAnsi.length) : (v.feed (leaveAnsi.take k)).title = v.title := by
+sequences and characters, for every width: only its last byte, the title's BEL, sets one. -/
+theorem leave_prefix_title {v : Vt} (hb : v.atBoundary = true) (width : Nat) {k : Nat}
+    (hk : k < (leaveAnsi width).length) : (v.feed ((leaveAnsi width).take k)).title = v.title := by
   rw [leave_split] at hk ⊢
-  exact keepers_then leave_keepers (keeps_of_unfinished (osc_unfinished _ _ (by decide))) hb hk
+  exact
+    keepers_then (leave_keepers width) (keeps_of_unfinished (osc_unfinished _ _ (by decide))) hb hk
 
 /-- What a client writes to hand the terminal back, as the writes `leaveWrites` states. -/
-theorem leaveFrom_stated (b : Bool) : leaveFrom b = (leaveWrites b).flatMap Write.bytes := by
-  cases b <;> rfl
+theorem leaveFrom_stated (width : Nat) (b : Bool) :
+    leaveFrom b width = (leaveWrites b width).flatMap Write.bytes := by cases b <;> rfl
 
 /-- What a client writes to hand the terminal back is not empty. -/
-theorem leaveFrom_pos (b : Bool) : 0 < (leaveFrom b).length := by cases b <;> decide +kernel
+theorem leaveFrom_pos (b : Bool) (width : Nat) : 0 < (leaveFrom b width).length := by
+  have h := congrArg List.length (leave_split width)
+  have h5 : (Stream.Token.osc [0x32, 0x3B] false).bytes.length = 5 := rfl
+  rw [List.length_append, h5] at h
+  have hl : (leaveFrom b width).length = (leaveAnsi width).length + (if b then 0 else 1) := by
+    cases b <;> rfl
+  omega
 
 /-- **What a client writes to hand the terminal back changes the title with its last byte, from
-wherever the client's output left the terminal**: from between sequences and characters the
-handback keeps the title through each strict prefix (`leave_prefix_title`), and from anywhere else
-CAN first grounds the terminal with the title it had (`can_grounds`). -/
-theorem leave_titles_last_holds (w : Vt) (k : Nat) (h : k < (leaveFrom w.atBoundary).length) :
-    (w.feed ((leaveFrom w.atBoundary).take k)).windowTitle = w.windowTitle := by
+wherever the client's output left the terminal, for every width**: from between sequences and
+characters the handback keeps the title through each strict prefix (`leave_prefix_title`), and
+from anywhere else CAN first grounds the terminal with the title it had (`can_grounds`). -/
+theorem leave_titles_last_holds (w : Vt) (width k : Nat)
+    (h : k < (leaveFrom w.atBoundary width).length) :
+    (w.feed ((leaveFrom w.atBoundary width).take k)).windowTitle = w.windowTitle := by
   unfold Vt.windowTitle
   revert h
   cases hb : w.atBoundary with
   | true =>
     intro h
-    exact leave_prefix_title hb h
+    exact leave_prefix_title hb width h
   | false =>
     intro h
     cases k with
@@ -413,7 +490,7 @@ theorem leave_titles_last_holds (w : Vt) (k : Nat) (h : k < (leaveFrom w.atBound
     | succ j =>
       obtain ⟨h1, h2, h3⟩ := can_grounds w
       have hb' : (w.step 0x18).atBoundary = true := (atBoundary_iff _).mpr ⟨h1, h2⟩
-      have hl : (leaveFrom false).length = leaveAnsi.length + 1 := rfl
-      exact (leave_prefix_title hb' (by omega)).trans h3
+      have hl : (leaveFrom false width).length = (leaveAnsi width).length + 1 := rfl
+      exact (leave_prefix_title hb' width (by omega)).trans h3
 
 end Terminal.Render

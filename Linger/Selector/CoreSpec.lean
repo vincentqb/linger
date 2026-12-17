@@ -291,20 +291,25 @@ def onKey (s : State) : Key → Outcome
   | .refresh => .stay s
 
 /-- **What a chooser writes as it takes the terminal**, in the standard sequences that say it: the
-alternate screen, the cursor saved as DECSC saves it, with its character sets (DECSET 1049), the
-scroll region the whole screen (DECSTBM with no parameters, `CSI r`, which every terminal reads as
-the whole screen, as `Terminal.Render.leaveAnsi` writes it, where tmux 3.8 reads the explicit
-bottom of `CSI 0 ; 0 r` as 1 and refuses the region), ASCII designated in G0 and G1 (`ESC ( B`,
-`ESC ) B`) and G0 shifted in (SI), the cursor hidden (DECRST 25) and bracketed paste on (DECSET
-2004). Its first byte, an ESC, abandons any sequence or string a program left open, as xterm reads
-it, so it begins with no CAN. tmux 3.8 ends a DCS only at ST, taking every other byte into it, CAN,
-SUB and ESC among them, so after a DCS a program left open it shows nothing of the takeover; a
-leading ST would end the DCS there, but xterm would then dispatch the string cut short, so the
-takeover leads with the ESC. -/
+alternate screen, the cursor saved as DECSC saves it, with its character sets (DECSET 1049); the
+left and right margins off (DECRST 69), which a program may have left and which would confine the
+rows it draws, as neither DECSC nor DECSET 1049 saves them; the end of a hyperlink (OSC 8 with no
+parameters and no URI, ended by ST), on the alternate screen, which keeps the pen and with it a
+hyperlink a program left open, so that no row it draws is linked; the scroll region the whole
+screen (DECSTBM with no parameters, `CSI r`, which every terminal reads as the whole screen, as
+`Terminal.Render.leaveAnsi` writes it, where tmux 3.8 reads the explicit bottom of `CSI 0 ; 0 r`
+as 1 and refuses the region), ASCII designated in G0 and G1 (`ESC ( B`, `ESC ) B`) and G0 shifted
+in (SI), the cursor hidden (DECRST 25) and bracketed paste on (DECSET 2004). Its first byte, an
+ESC, abandons any sequence or string a program left open, as xterm reads it, so it begins with no
+CAN. tmux 3.8 ends a DCS only at ST, taking every other byte into it, CAN, SUB and ESC among them,
+so after a DCS a program left open it shows nothing of the takeover; a leading ST would end the
+DCS there, but xterm would then dispatch the string cut short, so the takeover leads with the
+ESC. -/
 @[expose]
-def takeover : List Terminal.Vt.Ref.Seq :=
-  [.set .alt true, .decstbm 0 0, .designate false false, .designate true false, .shift false,
-    .set .cursor false, .set .paste true]
+def takeover : List Terminal.Render.Write :=
+  [.csi true [1049] [] 0x68, .csi true [69] [] 0x6C, .unlink, .csi false [] [] 0x72,
+    .esc [0x28] 0x42, .esc [0x29] 0x42, .control 0x0F, .csi true [25] [] 0x6C,
+    .csi true [2004] [] 0x68]
 
 /-- **What a chooser writes as it gives the terminal back**, in the standard sequences that say
 it: every attribute off (SGR 0), bracketed paste off (DECRST 2004), the cursor shown (DECSET 25)
@@ -314,8 +319,9 @@ and the main screen, the cursor where it was before the chooser took the termina
 takeover could be given back only by asking the terminal for it (DECRQSS), which linger does not
 do. -/
 @[expose]
-def handback : List Terminal.Vt.Ref.Seq :=
-  [.sgr [.reset], .set .paste false, .set .cursor true, .set .alt false]
+def handback : List Terminal.Render.Write :=
+  [.csi false [0] [] 0x6D, .csi true [2004] [] 0x6C, .csi true [25] [] 0x68,
+    .csi true [1049] [] 0x6C]
 
 /-! ## What a frame shows -/
 
@@ -677,12 +683,12 @@ as a cycle; the count of the rows its query matches is how many listed targets t
 (`matching`), and typing a character never makes the query match more rows; and each key does
 what fzf's and readline's keys do (`onKey`), over the rows the state shows (`rows`); the count of
 the rows left out is the sum of the counts it names, when it names any; and the chooser takes the
-terminal with the standard sequences that switch to the alternate screen, saving the cursor, make
-the whole screen the scroll region, designate ASCII in G0 and G1 and shift G0 in, hide the cursor
-and turn bracketed paste on (`takeover`), and gives it back with the standard sequences that turn
-every attribute and bracketed paste off, show the cursor and return to the main screen
-(`handback`); and each key a person presses requests the action a line editor and fzf bind it to
-(`Key.ofInput`). -/
+terminal with the standard sequences that switch to the alternate screen, saving the cursor, turn
+the left and right margins off, end a hyperlink there, make the whole screen the scroll region,
+designate ASCII in G0 and G1 and shift G0 in, hide the cursor and turn bracketed paste on
+(`takeover`), and gives it back with the standard sequences that turn every attribute and
+bracketed paste off, show the cursor and return to the main screen (`handback`); and each key a
+person presses requests the action a line editor and fzf bind it to (`Key.ofInput`). -/
 @[expose, reducible]
 def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
   Reached Sel.step Sel.enter Sel.relist
@@ -711,8 +717,8 @@ def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
           ∀ key, Sel.step s key = onKey s key) ∧
     (∀ targets,
       (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1) ∧
-    Sel.enterAnsi = takeover.flatMap Terminal.Vt.Ref.Seq.bytes ∧
-    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes ∧ Sel.keyOf = Key.ofInput
+    Sel.enterAnsi = takeover.flatMap Terminal.Render.Write.bytes ∧
+    Sel.exitAnsi = handback.flatMap Terminal.Render.Write.bytes ∧ Sel.keyOf = Key.ofInput
 
 /-- **Each frame shows what the chooser's state says**, given its parts (`Selector.Machine`), which
 paint a frame and give the fields of a listed target's row, the terminals it draws on (`ready`),

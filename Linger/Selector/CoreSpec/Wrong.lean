@@ -1,6 +1,7 @@
 module
 
 public import Linger.Selector.CoreSpec
+public import Terminal.CoreSpec.Wrong
 
 public section
 
@@ -575,6 +576,16 @@ def zeroRegion (Sel : Machine) : Machine :=
                 .set .paste true] :
               List Terminal.Vt.Ref.Seq).flatMap
           Terminal.Vt.Ref.Seq.bytes }
+
+/-- A wrong chooser: `Sel`, but it takes the terminal with the takeover's writes without the write
+of the reset `r` (`Terminal.Render.Reset.without`): without the end of a hyperlink, so that a
+hyperlink a program left open links the rows it draws, or without the left and right margins off,
+so that margins a program left confine them. The headline that the chooser takes the terminal
+with the standard sequences that say so is shown to reject both. -/
+@[expose]
+def takesWithout (r : Terminal.Render.Reset) (Sel : Machine) : Machine :=
+  { Sel with
+    enterAnsi := (r.without Linger.Selector.Picker.takeover).flatMap Terminal.Render.Write.bytes }
 
 /-- A wrong chooser: `Sel`, but it gives the terminal back writing nothing, which leaves the
 terminal on the alternate screen, its cursor hidden and bracketed paste on. The headline that the

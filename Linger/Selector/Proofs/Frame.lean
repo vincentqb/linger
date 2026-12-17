@@ -639,6 +639,7 @@ theorem update_drawn (before after : List (List UInt8)) (h : ∀ row ∈ after, 
 /-- What the selector writes when it takes the terminal is clean. -/
 theorem enterAnsi_clean : Clean enterAnsi := by
   unfold enterAnsi
+  have link : Clean Terminal.Render.Write.unlink.bytes := clean_piece (p := .unlink) trivial
   have region : Clean (Terminal.Render.csiPlain 0x72) := by
     rw [csiPlain_bytes]
     exact clean_piece (by simp [Piece.Ok])
@@ -649,11 +650,15 @@ theorem enterAnsi_clean : Clean enterAnsi := by
     rw [show Terminal.Render.escCharset 0x29 0x42 = (Piece.ascii true).bytes by decide +kernel]
     exact clean_piece (by simp [Piece.Ok])
   have si : Clean [0x0F] := clean_piece (p := .shiftIn) (by simp [Piece.Ok])
+  have alt := clean_modeSet 1049 true (by decide)
+  have margins := clean_modeSet 69 false (by decide)
   exact
     clean_append
       (clean_append
         (clean_append
-          (clean_append (clean_append (clean_append (clean_modeSet _ _ (by decide)) region) g0) g1)
+          (clean_append
+            (clean_append (clean_append (clean_append (clean_append alt margins) link) region) g0)
+            g1)
           si)
         (clean_modeSet _ _ (by decide)))
       (clean_modeSet _ _ (by decide))
@@ -668,15 +673,16 @@ theorem exitAnsi_clean : Clean exitAnsi := by
       (clean_modeSet _ _ (by decide))
 
 /-- **What the selector writes when it takes the terminal is the standard sequences that say so**
-(`takeover`): the alternate screen, the cursor saved, the whole screen as the scroll region, ASCII
-in G0 and G1 with G0 shifted in, the cursor hidden and bracketed paste on. -/
-theorem enterAnsi_takeover : enterAnsi = takeover.flatMap Terminal.Vt.Ref.Seq.bytes := by
+(`takeover`): the alternate screen, the cursor saved, the left and right margins off, the end of a
+hyperlink, the whole screen as the scroll region, ASCII in G0 and G1 with G0 shifted in, the cursor
+hidden and bracketed paste on. -/
+theorem enterAnsi_takeover : enterAnsi = takeover.flatMap Terminal.Render.Write.bytes := by
   decide +kernel
 
 /-- **What the selector writes when it gives the terminal back is the standard sequences that say
 so** (`handback`): every attribute off, bracketed paste off, the cursor shown and the main
 screen. -/
-theorem exitAnsi_handback : exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes := by
+theorem exitAnsi_handback : exitAnsi = handback.flatMap Terminal.Render.Write.bytes := by
   decide +kernel
 
 end Linger.Selector.Picker

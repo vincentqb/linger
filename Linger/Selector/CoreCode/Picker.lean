@@ -480,11 +480,13 @@ private def updateFrom : Nat → List (List UInt8) → List (List UInt8) → Lis
 paint, and nothing for a row that stays. -/
 def update (before after : List (List UInt8)) : List UInt8 := updateFrom 0 before after
 
-/-- What the picker writes when it takes the terminal: the alternate screen, the whole screen as
-the scroll region, with no parameters, ASCII in G0 and G1 with G0 shifted in, the cursor hidden,
-bracketed paste on. -/
+/-- What the picker writes when it takes the terminal: the alternate screen, the left and right
+margins off, the end of a hyperlink, the whole screen as the scroll region, with no parameters,
+ASCII in G0 and G1 with G0 shifted in, the cursor hidden, bracketed paste on. -/
 def enterAnsi : List UInt8 :=
-  Terminal.Render.modeSet 1049 true ++ Terminal.Render.csiPlain 0x72 ++
+  Terminal.Render.modeSet 1049 true ++ Terminal.Render.modeSet 69 false ++
+    Terminal.Render.Write.unlink.bytes ++
+    Terminal.Render.csiPlain 0x72 ++
     Terminal.Render.escCharset 0x28 0x42 ++
     Terminal.Render.escCharset 0x29 0x42 ++
     [0x0F] ++

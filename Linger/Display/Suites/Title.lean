@@ -333,7 +333,7 @@ private def sampleCase (base : Env) : IO Unit := do
       -- runs, which the probe's status says (`attachProbe`), however late it returns
       IO.FS.writeFile s!"{e.dir}/release-valid" ""
       let code ← c.awaitExit
-      let handedBack := hasBytes (since (← seen.get) detachStart) Terminal.Render.leaveAnsi
+      let handedBack := hasBytes (since (← seen.get) detachStart) (Terminal.Render.leaveAnsi 80)
       let before := (← e.info name "outseq").bind (·.toNat?)
       let (sendCode, _, _) ← e.cli #["send", name, "p"]
       let survived ←

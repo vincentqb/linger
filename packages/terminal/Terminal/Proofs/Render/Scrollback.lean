@@ -609,7 +609,7 @@ theorem fixes_sb_shiftIn : Fixes (fun v : Vt => v.sb) [0x0F] := fun v hg hu => b
     shift_feed_eq false hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
-/-- **The prologue keeps the ring.** Nine stages, and every byte is inside the family: no
+/-- **The prologue keeps the ring.** Eleven stages, and every byte is inside the family: no
 `J`, no `RIS` (`0x63`, which clears the ring), no `IND`/`NEL`/`RI` (`0x44`/`0x45`/`0x4D`,
 which scroll). -/
 theorem fixes_sb_prologueAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (prologueAnsi v) := by
@@ -623,10 +623,11 @@ theorem fixes_sb_prologueAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (prologueAns
   refine Fixes.append ?_ (fixes_sb_modeSet 7 true)
   refine Fixes.append ?_ (fixes_sb_modeSet 6 false)
   refine Fixes.append ?_ (fixes_csiNum psBlind_sb 4 0x6C (by decide) (by decide) sb_csiDispatch_rm)
-  rw [opening_eq]
+  rw [lead_eq]
   exact
-    ((fixes_sb_escSeq 0x5C (by decide)).append (fixes_unlink psBlind_sb)).append
-      (fixes_sb_modeSet 1049 false)
+    (((fixes_sb_escSeq 0x5C (by decide)).append (fixes_sb_modeSet 69 false)).append
+          (fixes_sb_modeSet 1049 false)).append
+      (fixes_unlink psBlind_sb)
 
 /-- **The whole clear-and-paint prefix keeps the ring** — the prefix `ascii_paint_prefix`
 quotes, which is what lets `restore_sb_keeps_of_empty` walk past it in one rewrite. -/

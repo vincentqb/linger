@@ -189,7 +189,7 @@ private theorem mmap_enterAnsi :
       show (Vt.enterAlt { Vt.init 1 1 with modes := m } true).modes = m
       rw [modes_enterAlt]
   exact
-    (((((alt.comp mmap_id_stbm).comp
+    (((((((alt.comp mmap_id_margins).comp mmap_id_unlink).comp mmap_id_stbm).comp
                       (mmap_id_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
                   (mmap_id_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
               mmap_id_si).comp
@@ -206,7 +206,8 @@ private theorem stStbm_whole (s : Sticky) (h : 2 ≤ s.rows) :
   exact ⟨rfl, rfl⟩
 
 /-- What the chooser writes as it takes a terminal, from a state between control sequences and
-characters, switches it to the alternate screen, makes the whole screen the scroll region, and
+characters, switches it to the alternate screen, leaves its sticky fields as they were as it turns
+the left and right margins off and ends a hyperlink, makes the whole screen the scroll region, and
 designates ASCII in G0 and G1 and shifts G0 in. -/
 private theorem smap_enterAnsi :
     SMap
@@ -214,7 +215,11 @@ private theorem smap_enterAnsi :
         { stStbm 0 ((stAlt true s).rows - 1) (stAlt true s) with
           g0 := false, g1 := false, so := false })
       enterAnsi :=
-  (((((((smap_modeSet 1049 true (by decide) (by decide)).comp smap_stbm_plain).comp
+  (((((((((smap_modeSet 1049 true (by decide) (by decide)).comp
+                                    (smap_id_modeSet_safe 69 false (by decide) (by decide)
+                                      (by decide) (by decide) (by decide) (by decide))).comp
+                                smap_id_unlink).comp
+                            smap_stbm_plain).comp
                         (smap_charset 0x28 0x42 (by decide) (by decide) (by decide))).comp
                     (smap_charset 0x29 0x42 (by decide) (by decide) (by decide))).comp
                 smap_si).comp

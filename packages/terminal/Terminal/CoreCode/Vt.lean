@@ -1647,18 +1647,21 @@ private def CsiState.first (s : CsiState) : Nat :=
 
 /-- The cursor's shape after a sequence with an intermediate byte ends with `final`: DECSCUSR
 (`CSI Ps SP q`, no private marker and one intermediate) sets it to `Ps` when that is 0 to 6, as
-xterm does, and leaves it otherwise; every other such sequence leaves it. -/
+xterm does, and to 0 when it is 7, xterm's cursor as its resources set it, a steady block by
+default, which the model reads as the cursor it starts with, and leaves it otherwise; every other
+such sequence leaves it. -/
 private def CsiState.shape (s : CsiState) (final : UInt8) (old : Fin 7) : Fin 7 :=
   if final == 0x71 && s.inter == 0x20 && s.priv == 0 && !s.ignore then
-    if h : s.first < 7 then ⟨s.first, h⟩ else old
+    if h : s.first < 7 then ⟨s.first, h⟩ else if s.first == 7 then 0 else old
   else old
 
 /-- Whether the cursor blinks after a sequence with an intermediate byte ends with `final`, from
 `old`: DECSCUSR of a shape it sets (`CsiState.shape`) makes it blink for 0 and the odd shapes, as
-xterm does, and steady for the even ones; every other such sequence leaves it. -/
+xterm does, and steady for the even ones and for 7, as xterm shows its cursor under its default
+resources; every other such sequence leaves it. -/
 private def CsiState.blink (s : CsiState) (final : UInt8) (old : Bool) : Bool :=
-  if final == 0x71 && s.inter == 0x20 && s.priv == 0 && !s.ignore && s.first < 7 then
-    s.first == 0 || s.first % 2 == 1
+  if final == 0x71 && s.inter == 0x20 && s.priv == 0 && !s.ignore && s.first < 8 then
+    s.first != 7 && (s.first == 0 || s.first % 2 == 1)
   else old
 
 /-- The collector after a private marker: the marker when it is the sequence's first byte, else

@@ -4,6 +4,7 @@ public import Terminal.CoreSpec
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Keeps
+import all Terminal.Proofs.Conform.Parse
 import all Init.Data.String.Legacy
 
 -- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
@@ -140,8 +141,12 @@ theorem st_grounds (w : Vt) :
   obtain ⟨hstate, hun⟩ := esc_lands w
   exact st_finish _ hun (hstate.elim Or.inl (fun h => Or.inr (Or.inr h)))
 
-/-- What linger writes first, as the two sequences it is: ST, then the end of a hyperlink. -/
-theorem opening_eq : opening = escSeq 0x5C ++ Write.unlink.bytes := rfl
+/-- What a repaint writes first, as the four sequences it is: ST, the margins off, the main
+screen and the end of a hyperlink. -/
+theorem lead_eq :
+    lead.flatMap Write.bytes =
+      escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false ++ Write.unlink.bytes := by
+  decide +kernel
 
 /-- The end of a hyperlink ends in ST, so it too grounds any receiver. -/
 theorem unlink_grounds (w : Vt) :
@@ -149,17 +154,28 @@ theorem unlink_grounds (w : Vt) :
   rw [show Write.unlink.bytes = [0x1B, 0x5D, 0x38, 0x3B, 0x3B] ++ escSeq 0x5C from rfl, feed_append]
   exact st_grounds _
 
-/-- What linger writes first grounds any receiver, with nothing half-decoded. -/
-theorem opening_grounds (w : Vt) :
-    (w.feed opening).pstate = .ground ∧ (w.feed opening).u8need = 0 := by
-  rw [opening_eq, feed_append]
+/-- What a repaint writes first grounds any receiver, with nothing half-decoded: its last write,
+the end of a hyperlink, ends in ST. -/
+theorem lead_grounds (w : Vt) :
+    (w.feed (lead.flatMap Write.bytes)).pstate = .ground ∧
+      (w.feed (lead.flatMap Write.bytes)).u8need = 0 := by
+  rw [lead_eq, feed_append]
   exact unlink_grounds _
+
+/-- The reset of a colour ends in ST, so it too grounds any receiver. -/
+theorem colourReset_grounds (w : Vt) (c : Nat) :
+    (w.feed (Write.colourReset c).bytes).pstate = .ground ∧
+      (w.feed (Write.colourReset c).bytes).u8need = 0 := by
+  rw [show (Write.colourReset c).bytes = ([0x1B, 0x5D] ++ Ref.dec c) ++ escSeq 0x5C from by
+      simp [Write.bytes, escSeq, escB],
+    feed_append]
+  exact st_grounds _
 
 /-- **The prologue grounds any receiver**, since `Ends` carries the rest. This is what
 lets a claim with no hypothesis on the receiver at all be composed from the chunk
 lemmas, which all assume `ground`. -/
 theorem prologue_grounds (v w : Vt) : (w.feed (prologueAnsi v)).pstate = .ground := by
-  simp only [prologueAnsi, opening, feed_append]
+  simp only [prologueAnsi, feed_append]
   exact
     Ends.text (bs := [0x0F]) (by decide) _
       (ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide) _
@@ -167,8 +183,7 @@ theorem prologue_grounds (v w : Vt) : (w.feed (prologueAnsi v)).pstate = .ground
           (ends_csiNum2 1 v.rows 0x72 (by decide) (by decide) _
             (ends_modeSet 7 true _
               (ends_modeSet 6 false _
-                (ends_csiNum 4 0x6C (by decide) (by decide) _
-                  (ends_modeSet 1049 false _ (unlink_grounds _).1)))))))
+                (ends_csiNum 4 0x6C (by decide) (by decide) _ (lead_grounds w).1))))))
 
 /-- **The body grounds any receiver**: every stage `restoreBody` emits after the prologue
 is `Ends`, so the chain starts from `prologue_grounds`. -/
@@ -277,85 +292,142 @@ theorem defaultTitleAnsi_pen {v : Vt} (hg : v.pstate = .ground) :
   · exact pen_print _ _
   · rfl
 
-/-- The hand-back, as the chunks the proofs below fold, in order. -/
-theorem leave_chunks :
-    leaveAnsi =
-      escSeq 0x5C ++ Write.unlink.bytes ++ modeSet 1049 false ++ csiNum 4 0x6C ++ shapeAnsi 0 ++
-        modeSet 12 false ++
-        modeSet 25 true ++
-        modeSet 2004 false ++
-        modeSet 9 false ++
-        modeSet 1000 false ++
-        modeSet 1001 false ++
-        modeSet 1002 false ++
-        modeSet 1003 false ++
-        modeSet 1005 false ++
-        modeSet 1006 false ++
-        modeSet 1015 false ++
-        modeSet 1016 false ++
-        modeSet 1004 false ++
-        modeSet 1034 false ++
-        modeSet 1 false ++
-        escSeq 0x3E ++
-        modeSet 5 false ++
-        modeSet 6 false ++
-        modeSet 7 true ++
-        modeSet 2026 false ++
-        csiPlain 0x72 ++
-        escCharset 0x28 0x42 ++
-        escCharset 0x29 0x42 ++
-        [0x0F] ++
-        csiNum2 999 1 0x48 ++
-        csiNum 0 0x6D ++
-        defaultTitleAnsi := by
-  simp only [leaveAnsi, handback, Write.bytes, List.flatMap_cons, List.flatMap_nil, Ref.params,
-    escSeq, modeSet, csiPriv, csiNum, csiPlain, csiB, escB, shapeAnsi, escCharset, csiNum2,
-    defaultTitleAnsi]
-  decide +kernel
+/-- The tab stops' writes, as the chunks the proofs below fold: TBC 3, then CHA and HTS at each
+column a multiple of eight but the first, then DECST8C; DECST8C alone at width 0. -/
+theorem tabStops_bytes (width : Nat) :
+    (tabStops width).flatMap Write.bytes =
+      (if width = 0 then []
+        else
+          csiNum 3 0x67 ++
+            ((List.range width).filter fun i => i % 8 == 0 && i != 0).flatMap fun i =>
+              csiNum (i + 1) 0x47 ++ escSeq 0x48) ++
+        csiPriv 5 0x57 := by
+  unfold tabStops
+  rw [List.flatMap_append]
+  congr 1
+  · by_cases h : width = 0
+    · rw [ite_eq_left h, ite_eq_left h]
+      rfl
+    · rw [ite_eq_right h, ite_eq_right h, List.flatMap_cons, List.flatMap_assoc]
+      congr 1
+      · decide +kernel
+      · congr 1
+        funext i
+        simp [Write.bytes, Ref.params, Conform.dec_eq_digits, csiNum, csiB, escSeq, escB]
+  · decide +kernel
+
+/-- The tab stops' writes end in ground from ground. -/
+theorem ends_tabStops (width : Nat) : Ends ((tabStops width).flatMap Write.bytes) := by
+  rw [tabStops_bytes]
+  exact
+    (Ends.ite Ends.nil
+          ((ends_csiNum 3 0x67 (by decide) (by decide)).append
+            (Ends.flatMap fun i =>
+              (ends_csiNum (i + 1) 0x47 (by decide) (by decide)).append
+                (ends_escSeq 0x48 (by decide))))).append
+      (ends_csiPriv 5 0x57 (by decide) (by decide))
+
+/-- The hand-back for a terminal `width` columns wide, as the chunks the proofs below fold, in
+order, with its tab stops one chunk (`tabStops_bytes`). -/
+theorem leave_chunks (width : Nat) :
+    leaveAnsi width =
+      (escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 true ++ csiPriv 5 0x57 ++
+          modeSet 1049 false ++
+          Write.unlink.bytes ++
+          (Write.colourReset 104).bytes ++
+          (Write.colourReset 110).bytes ++
+          (Write.colourReset 111).bytes ++
+          (Write.colourReset 112).bytes) ++
+        (tabStops width).flatMap Write.bytes ++
+        (csiNum 4 0x6C ++ modeSet 12 false ++ shapeAnsi 0 ++ shapeAnsi 7 ++ modeSet 25 true ++
+          modeSet 2004 false ++
+          modeSet 9 false ++
+          modeSet 1000 false ++
+          modeSet 1001 false ++
+          modeSet 1002 false ++
+          modeSet 1003 false ++
+          modeSet 1005 false ++
+          modeSet 1006 false ++
+          modeSet 1015 false ++
+          modeSet 1016 false ++
+          modeSet 1004 false ++
+          modeSet 1034 false ++
+          modeSet 1 false ++
+          escSeq 0x3E ++
+          modeSet 5 false ++
+          modeSet 6 false ++
+          modeSet 7 true ++
+          modeSet 2026 false ++
+          csiPlain 0x72 ++
+          escCharset 0x28 0x42 ++
+          escCharset 0x29 0x42 ++
+          [0x0F] ++
+          csiNum2 999 1 0x48 ++
+          csiNum 0 0x6D ++
+          defaultTitleAnsi) := by
+  unfold leaveAnsi handback
+  rw [List.flatMap_append, List.flatMap_append]
+  congr 1
+  · congr 1
+    decide +kernel
+  · decide +kernel
 
 /-- **Hand-back establishes a parser boundary and an empty title for every
-receiver.** Pending OSC, DCS, CSI, escapes, UTF-8 and alternate-screen state are
+receiver and every width.** Pending OSC, DCS, CSI, escapes, UTF-8 and alternate-screen state are
 all admitted, with no restriction on the old title. -/
-theorem leave_boundary_title (w : Vt) :
-    (w.feed leaveAnsi).pstate = .ground ∧
-      (w.feed leaveAnsi).u8need = 0 ∧ (w.feed leaveAnsi).title = "" := by
+theorem leave_boundary_title (w : Vt) (width : Nat) :
+    (w.feed (leaveAnsi width)).pstate = .ground ∧
+      (w.feed (leaveAnsi width)).u8need = 0 ∧ (w.feed (leaveAnsi width)).title = "" := by
   rw [leave_chunks]
   simp only [feed_append]
-  have e1 := ends_modeSet 1049 false _ (unlink_grounds (w.feed (escSeq 0x5C))).1
-  have e2 := ends_csiNum 4 0x6C (by decide) (by decide) _ e1
-  have e3 := ends_shapeAnsi 0 _ e2
-  have e4 := ends_modeSet 12 false _ e3
-  have e5 := ends_modeSet 25 true _ e4
-  have e6 := ends_modeSet 2004 false _ e5
-  have e7 := ends_modeSet 9 false _ e6
-  have e8 := ends_modeSet 1000 false _ e7
-  have e9 := ends_modeSet 1001 false _ e8
-  have e10 := ends_modeSet 1002 false _ e9
-  have e11 := ends_modeSet 1003 false _ e10
-  have e12 := ends_modeSet 1005 false _ e11
-  have e13 := ends_modeSet 1006 false _ e12
-  have e14 := ends_modeSet 1015 false _ e13
-  have e15 := ends_modeSet 1016 false _ e14
-  have e16 := ends_modeSet 1004 false _ e15
-  have e17 := ends_modeSet 1034 false _ e16
-  have e18 := ends_modeSet 1 false _ e17
-  have e19 := ends_escSeq 0x3E (by decide) _ e18
-  have e20 := ends_modeSet 5 false _ e19
-  have e21 := ends_modeSet 6 false _ e20
-  have e22 := ends_modeSet 7 true _ e21
-  have e23 := ends_modeSet 2026 false _ e22
-  have e24 := ends_csiPlain 0x72 (by decide) (by decide) _ e23
-  have e25 := ends_escCharset 0x28 0x42 (by decide) (by decide) (by decide) _ e24
-  have e26 := ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide) _ e25
-  have e27 := Ends.text (bs := [0x0F]) (by decide) _ e26
-  have e28 := ends_csiNum2 999 1 0x48 (by decide) (by decide) _ e27
-  have e29 := ends_csiNum 0 0x6D (by decide) (by decide) _ e28
-  rw [defaultTitleAnsi_feed e29]
+  have hU : Ends Write.unlink.bytes := fun v _ => (unlink_grounds v).1
+  have hC : ∀ c, Ends (Write.colourReset c).bytes := fun c v _ => (colourReset_grounds v c).1
+  have e1 := ends_modeSet 69 false _ (st_grounds w).1
+  have e2 := ends_modeSet 1049 true _ e1
+  have e3 := ends_csiPriv 5 0x57 (by decide) (by decide) _ e2
+  have e4 := ends_modeSet 1049 false _ e3
+  have e5 := hU _ e4
+  have e6 := hC 104 _ e5
+  have e7 := hC 110 _ e6
+  have e8 := hC 111 _ e7
+  have e9 := hC 112 _ e8
+  have e10 := ends_tabStops width _ e9
+  have e11 := ends_csiNum 4 0x6C (by decide) (by decide) _ e10
+  have e12 := ends_modeSet 12 false _ e11
+  have e13 := ends_shapeAnsi 0 _ e12
+  have e14 := ends_shapeAnsi 7 _ e13
+  have e15 := ends_modeSet 25 true _ e14
+  have e16 := ends_modeSet 2004 false _ e15
+  have e17 := ends_modeSet 9 false _ e16
+  have e18 := ends_modeSet 1000 false _ e17
+  have e19 := ends_modeSet 1001 false _ e18
+  have e20 := ends_modeSet 1002 false _ e19
+  have e21 := ends_modeSet 1003 false _ e20
+  have e22 := ends_modeSet 1005 false _ e21
+  have e23 := ends_modeSet 1006 false _ e22
+  have e24 := ends_modeSet 1015 false _ e23
+  have e25 := ends_modeSet 1016 false _ e24
+  have e26 := ends_modeSet 1004 false _ e25
+  have e27 := ends_modeSet 1034 false _ e26
+  have e28 := ends_modeSet 1 false _ e27
+  have e29 := ends_escSeq 0x3E (by decide) _ e28
+  have e30 := ends_modeSet 5 false _ e29
+  have e31 := ends_modeSet 6 false _ e30
+  have e32 := ends_modeSet 7 true _ e31
+  have e33 := ends_modeSet 2026 false _ e32
+  have e34 := ends_csiPlain 0x72 (by decide) (by decide) _ e33
+  have e35 := ends_escCharset 0x28 0x42 (by decide) (by decide) (by decide) _ e34
+  have e36 := ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide) _ e35
+  have e37 := Ends.text (bs := [0x0F]) (by decide) _ e36
+  have e38 := ends_csiNum2 999 1 0x48 (by decide) (by decide) _ e37
+  have e39 := ends_csiNum 0 0x6D (by decide) (by decide) _ e38
+  rw [defaultTitleAnsi_feed e39]
   exact ⟨rfl, un_abortUtf8_esc _, rfl⟩
 
-/-- **The hand-back grounds any receiver.** No hypothesis on its parser,
+/-- **The hand-back grounds any receiver**, at any width. No hypothesis on its parser,
 UTF-8 decoder, screen or title. -/
-theorem leave_grounds (w : Vt) : (w.feed leaveAnsi).pstate = .ground := (leave_boundary_title w).1
+theorem leave_grounds (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).pstate = .ground :=
+  (leave_boundary_title w width).1
 
 /-! ## The hand-back leaves the modes canonical
 
@@ -695,21 +767,97 @@ theorem mmap_shape_zero :
           cursorShape := 0, cursorBlink := true })
       (shapeAnsi 0) := mmap_shape 0
 
-/-- **The hand-back leaves the modes canonical, for any receiver.** `leaveAnsi`'s
+theorem MMap.ite {c : Prop} [Decidable c] {f g : Modes → Modes} {a b : Bytes} (ha : c → MMap f a)
+    (hb : ¬c → MMap g b) : MMap (if c then f else g) (if c then a else b) := by
+  by_cases h : c
+  · rw [ite_eq_left h, ite_eq_left h]; exact ha h
+  · rw [ite_eq_right h, ite_eq_right h]; exact hb h
+
+theorem MMap.nil : MMap id [] := fun _ hg hu => ⟨hg, hu, rfl⟩
+
+theorem mmap_id_append {a b : Bytes} (ha : MMap id a) (hb : MMap id b) : MMap id (a ++ b) :=
+  (ha.comp hb).congr (fun _ => rfl)
+
+theorem mmap_id_streamPred : StreamPred (MMap id) := ⟨MMap.nil, mmap_id_append⟩
+
+/-- …and `CSI 7 SP q`, xterm's cursor as its resources set it, the cursor the terminal starts
+with, steady. -/
+theorem mmap_shape_seven :
+    MMap
+      (fun m =>
+        { m with
+          cursorShape := 0, cursorBlink := false })
+      (shapeAnsi 7) := by
+  intro v hg hu
+  rw [shape7_feed_eq hg hu]
+  exact ⟨hg, hu, rfl⟩
+
+/-- `?69l`, the margins off, writes no mode: linger's terminal keeps no left or right margin. -/
+theorem mmap_id_margins : MMap id (modeSet 69 false) :=
+  (mmap_modeSet 69 false (by decide) (by decide) (by simp)).congr fun _ => rfl
+
+/-- `?1049h`, the alternate screen, writes no mode: it stashes the main screen, or does nothing
+with the alternate screen shown. -/
+theorem mmap_id_enter1049 : MMap id (modeSet 1049 true) := by
+  intro v hg hu
+  obtain ⟨hm, hp, hun⟩ := modeSet_modes 1049 true (by decide) (by decide) hg hu
+  refine ⟨hp, hun, ?_⟩
+  rw [hm, show v.setMode true 1049 true = v.enterAlt true from rfl]
+  exact modes_enterAlt v true
+
+/-- DECST8C writes no mode. -/
+theorem mmap_id_decst8c : MMap id (csiPriv 5 0x57) := fixes_decst8c psBlind_modes
+
+/-- The end of a hyperlink writes no mode. -/
+theorem mmap_id_unlink : MMap id Write.unlink.bytes := fixes_unlink psBlind_modes
+
+/-- The reset of a colour writes no mode. -/
+theorem mmap_id_colourReset {c : Nat} (hc : c = 104 ∨ c = 110 ∨ c = 111 ∨ c = 112) :
+    MMap id (Write.colourReset c).bytes := fixes_colourReset psBlind_modes hc
+
+/-- TBC writes the tab stops alone. -/
+theorem mmap_id_tbc : MMap id (csiNum 3 0x67) :=
+  fixes_csiNum psBlind_modes 3 0x67 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_tbc]
+
+/-- CHA moves the cursor alone. -/
+theorem mmap_id_cha (n : Nat) : MMap id (csiNum n 0x47) :=
+  fixes_csiNum psBlind_modes n 0x47 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_cha]
+
+/-- HTS writes a tab stop alone. -/
+theorem mmap_id_hts : MMap id (escSeq 0x48) := by
+  intro v hg hu
+  rw [show escSeq 0x48 = [0x1B, 0x48] from rfl,
+    show v.feed [0x1B, 0x48] = (v.step 0x1B).step 0x48 from rfl, esc_step_eq hg hu,
+    step_of_esc_quiet 0x48 rfl (by simpa using hu)]
+  exact ⟨rfl, hu, rfl⟩
+
+/-- The tab stops' writes write no mode. -/
+theorem mmap_id_tabStops (width : Nat) : MMap id ((tabStops width).flatMap Write.bytes) := by
+  rw [tabStops_bytes]
+  exact
+    mmap_id_append
+      (mmap_id_streamPred.ite (fun _ => MMap.nil) fun _ =>
+        mmap_id_append mmap_id_tbc
+          (mmap_id_streamPred.flatMap fun i => mmap_id_append (mmap_id_cha (i + 1)) mmap_id_hts))
+      mmap_id_decst8c
+
+/-- **The hand-back leaves the modes canonical, for any receiver and any width.** `leaveAnsi`'s
 lead-in grounds `w`, then each mode chunk sets its field absolutely and the non-mode
 chunks leave modes alone, so the composite is the default record regardless of what
 the session left behind. -/
-theorem leave_modes (w : Vt) : (w.feed leaveAnsi).modes = ({} : Modes) := by
-  -- after the `ESC \` lead-in, the end of a hyperlink and `?1049l` each mode chunk sets its field
-  -- absolutely and every other chunk leaves the modes alone, so the composite transform is
-  -- constant, whatever origin mode leaving the alternate screen restored and whatever encoding the
-  -- four encoding resets met
+theorem leave_modes (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).modes = ({} : Modes) := by
+  -- after the `ESC \` lead-in, the margins, the visit to the alternate screen and `?1049l` each
+  -- mode chunk sets its field absolutely and every other chunk leaves the modes alone, so the
+  -- composite transform is constant, whatever origin mode leaving the alternate screen restored
+  -- and whatever encoding the four encoding resets met
   rw [leave_chunks]
   simp only [List.append_assoc]
-  rw [feed_append, feed_append, feed_append, unlink_feed_eq (st_grounds w).1 (st_grounds w).2]
-  obtain ⟨hlg, hlu, -⟩ :=
-    leave1049_modes (v := { w.feed (escSeq 0x5C) with last := none }) (st_grounds w).1
-      (st_grounds w).2
+  rw [feed_append, feed_append, feed_append, feed_append, feed_append]
+  obtain ⟨g0, u0⟩ := st_grounds w
+  obtain ⟨g1, u1, -⟩ := mmap_id_margins _ g0 u0
+  obtain ⟨g2, u2, -⟩ := mmap_id_enter1049 _ g1 u1
+  obtain ⟨g3, u3, -⟩ := mmap_id_decst8c _ g2 u2
+  obtain ⟨hlg, hlu, -⟩ := leave1049_modes g3 u3
   have c29 := mmap_id_defaultTitleAnsi
   have c28 := mmap_id_sgr.comp c29
   have c27 := (mmap_id_cup 999 1).comp c28
@@ -736,24 +884,31 @@ theorem leave_modes (w : Vt) : (w.feed leaveAnsi).modes = ({} : Modes) := by
   have c6 := (mmap_modeSet 9 false (by decide) (by decide) (by simp)).comp c7
   have c5 := (mmap_modeSet 2004 false (by decide) (by decide) (by simp)).comp c6
   have c4 := (mmap_modeSet 25 true (by decide) (by decide) (by simp)).comp c5
-  have c3 := (mmap_modeSet 12 false (by decide) (by decide) (by simp)).comp c4
+  have c3 := mmap_shape_seven.comp c4
   have c2 := mmap_shape_zero.comp c3
-  have c1 := (mmap_irm false).comp c2
+  have c1 := (mmap_modeSet 12 false (by decide) (by decide) (by simp)).comp c2
+  have c0 := (mmap_irm false).comp c1
+  have ct := (mmap_id_tabStops width).comp c0
+  have cc4 := (mmap_id_colourReset (c := 112) (by decide)).comp ct
+  have cc3 := (mmap_id_colourReset (c := 111) (by decide)).comp cc4
+  have cc2 := (mmap_id_colourReset (c := 110) (by decide)).comp cc3
+  have cc1 := (mmap_id_colourReset (c := 104) (by decide)).comp cc2
+  have cu := mmap_id_unlink.comp cc1
   exact
-    ((c1.congr (g := fun _ => ({} : Modes)) fun m => by
+    ((cu.congr (g := fun _ => ({} : Modes)) fun m => by
           obtain ⟨_, _, _, _, _, _, _, _, e, _, _, _, _, _, _⟩ := m
           cases e <;> rfl)
         _ hlg hlu).2.2
 
 /-- **The hand-back, parser and modes.** The hand-back returns the parser to ground
-and the modes to the default, for any receiver — the value companion to
+and the modes to the default, for any receiver and any width — the value companion to
 `leave_grounds`. -/
-theorem leave_canonical (w : Vt) :
-    (w.feed leaveAnsi).pstate = .ground ∧ (w.feed leaveAnsi).modes = ({} : Modes) :=
-  ⟨leave_grounds w, leave_modes w⟩
+theorem leave_canonical (w : Vt) (width : Nat) :
+    (w.feed (leaveAnsi width)).pstate = .ground ∧ (w.feed (leaveAnsi width)).modes = ({} : Modes) :=
+  ⟨leave_grounds w width, leave_modes w width⟩
 
 /-- **The hand-back writes the sequences the specification states, and no others.** -/
-theorem leave_stated : leaveAnsi = handback.flatMap Write.bytes := rfl
+theorem leave_stated (width : Nat) : leaveAnsi width = (handback width).flatMap Write.bytes := rfl
 
 /-! ## Restore installs the session's modes
 
@@ -763,19 +918,6 @@ modes reasoning — so the repaint is *not* dragged into a modes proof), and the
 title's leading `ESC` clears `u8need` (`uz_titleAnsi`); then `modesAnsi` sets every
 mode field to the session's value (`mmap_modesAnsi`, a constant transform once the
 mouse field is in its allowlist) and the suffix preserves them. -/
-
-theorem MMap.ite {c : Prop} [Decidable c] {f g : Modes → Modes} {a b : Bytes} (ha : c → MMap f a)
-    (hb : ¬c → MMap g b) : MMap (if c then f else g) (if c then a else b) := by
-  by_cases h : c
-  · rw [ite_eq_left h, ite_eq_left h]; exact ha h
-  · rw [ite_eq_right h, ite_eq_right h]; exact hb h
-
-theorem MMap.nil : MMap id [] := fun _ hg hu => ⟨hg, hu, rfl⟩
-
-theorem mmap_id_append {a b : Bytes} (ha : MMap id a) (hb : MMap id b) : MMap id (a ++ b) :=
-  (ha.comp hb).congr (fun _ => rfl)
-
-theorem mmap_id_streamPred : StreamPred (MMap id) := ⟨MMap.nil, mmap_id_append⟩
 
 /-! ### SUFFIX preservers (modes untouched) -/
 

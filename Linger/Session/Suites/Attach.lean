@@ -41,7 +41,7 @@ namespace Linger.Session.Suites.Attach
 
 open Terminal
 open Verify.Harness
-open Terminal.Render (leaveAnsi modeSet csiNum csiNum2 csiPlain escSeq escCharset titleAnsi
+open Terminal.Render (leaveAnsi modeSet csiNum csiNum2 csiPlain csiPriv escSeq escCharset titleAnsi
   shapeAnsi)
 open Terminal.Vt (Vt)
 open Linger.Session (outputChunk)
@@ -104,17 +104,25 @@ copy of the emitter. Every group must appear in the epilogue.
 
 From `Render.leaveAnsi`'s docstring, which is where the *reasons* live: a shell
 that inserts instead of overwriting, addresses relative to a stale region, does
-not wrap or scrolls inside six lines (`4l`, `?6l`, `?7h`, `CSI r`); a cursor you
+not wrap or scrolls inside six lines (`4l`, `?6l`, `?7h`, `CSI r`), or draws within the
+margins a program left (`?69l`); a link on what it prints (`OSC 8 ; ; ST`); a program's
+colours (`OSC 104`, `110`, `111`, `112`); tab stops a program moved (DECST8C); a cursor you
 cannot see or that keeps the program's shape, pastes arriving wrapped in `ESC [ 200 ~`,
 clicks or focus changes arriving as garbage on the command line (`?25h`, `CSI 0 SP q`,
-`?2004l`, the mouse modes, `?1004l`); arrow and keypad keys sending application forms the
-line editor does not bind (`?1l`, `ESC >`); line-drawing ASCII (`( B`, `) B`, `SI`); a
-coloured prompt (`SGR 0`); the session's window title (empty `OSC 2 BEL`). termios restores
+`CSI 7 SP q`, `?2004l`, the mouse modes, `?1004l`); arrow and keypad keys sending application
+forms the line editor does not bind (`?1l`, `ESC >`); line-drawing ASCII (`( B`, `) B`, `SI`);
+a coloured prompt (`SGR 0`); the session's window title (empty `OSC 2 BEL`). termios restores
 none of it — that is the kernel's line discipline, not the terminal's state. -/
 def leaveCases : List (List (List UInt8) × String) :=
   [([modeSet 1049 false], "leaves the alt screen"), ([csiNum 4 0x6C], "clears insert mode"),
+    ([modeSet 69 false], "turns the left and right margins off"),
+    ([Render.Write.unlink.bytes], "ends a hyperlink"),
+    ([(Render.Write.colourReset 104).bytes, (Render.Write.colourReset 110).bytes,
+        (Render.Write.colourReset 111).bytes, (Render.Write.colourReset 112).bytes],
+      "gives the colours back to the terminal's own"),
+    ([csiPriv 5 0x57], "sets a tab stop every eight columns"),
     ([modeSet 25 true], "shows the cursor"),
-    ([shapeAnsi 0], "restores the terminal's own cursor shape"),
+    ([shapeAnsi 0, shapeAnsi 7], "restores the terminal's own cursor shape"),
     ([modeSet 2004 false], "clears bracketed paste"),
     ([modeSet 1000 false, modeSet 1002 false, modeSet 1003 false, modeSet 1006 false],
       "clears mouse reporting"),
@@ -444,7 +452,7 @@ private def shapeChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let live ← IO.mkRef ByteArray.empty
   let barred ← s1.awaitText live (hasText · "bar-42")
   s1.detach
-  let _ ← s1.awaitText live (hasBytes · Terminal.Render.leaveAnsi)
+  let _ ← s1.awaitText live (hasBytes · (Terminal.Render.leaveAnsi cols.toNat))
   let _ ← s1.awaitExit "the detached client of shape to exit"
   s1.bye (sendDetach := false)
   let s2 ← e.spawn #["attach", "shape"] cols rows
@@ -1509,7 +1517,7 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
   -- above can all be present in the wrong order or with bytes wedged between them, and
   -- `leave_canonical_all` proves the CONTENTS while no theorem can see that the client actually
   -- writes them.
-  let leave := Render.leaveFrom dirtyReceiver.atBoundary
+  let leave := Render.leaveFrom dirtyReceiver.atBoundary cols.toNat
   expect (startsWithBytes back leave && back.toList.take 2 == [0x18, 0x1B])
       "detach inside a truncated OSC leads with CAN, then ST, then the handback verbatim"
   -- and so no strict prefix of what the client writes changes the title, which only the
@@ -1533,7 +1541,7 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
     let ready ← c.awaitText shown (hasText · s!"{name}-42")
     let mark := (← shown.get).size
     discard <| Os.Shell.signalChild c.pid sig
-    let handed ← c.awaitText shown (hasBytes · leaveAnsi) (start := mark)
+    let handed ← c.awaitText shown (hasBytes · (leaveAnsi cols.toNat)) (start := mark)
     let ended ← c.awaitEnding
     let left ← e.awaitClients name 0
     expect (ready && handed && ended == some (.signaled sig.toUInt8) && left)

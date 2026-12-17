@@ -2523,6 +2523,18 @@ theorem chooser_explicit_rejects_zero_region :
   -- a chooser that writes the region as `CSI 0 ; 0 r` writes a bottom tmux reads as 1
   fun h => absurd h.2.2.1 (by decide +kernel)
 
+theorem chooser_explicit_rejects_without_unlink :
+    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .link Selector.impl) Display.listing :=
+  -- a chooser that takes the terminal without ending a hyperlink links the rows it draws to the
+  -- hyperlink a program left open
+  fun h => absurd h.2.2.1 (by decide +kernel)
+
+theorem chooser_explicit_rejects_without_margins :
+    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .margins Selector.impl)
+        Display.listing :=
+  -- a chooser that takes the terminal without the margins off draws within margins a program left
+  fun h => absurd h.2.2.1 (by decide +kernel)
+
 theorem chooser_explicit_rejects_unbound :
     ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by
   -- a chooser that binds no key requests nothing on Enter, which accepts the selected row

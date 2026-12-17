@@ -1795,7 +1795,7 @@ theorem interEnd_idle (v : Vt) {c : Stream.Csi.Collect} (hk : Mediation.Kept c.c
       ¬(f = 0x71 ∧
           c.close.inters = [0x20] ∧
           c.close.marker = none ∧
-          c.close.ignored = false ∧ (c.close.params.map (·.1)).getD 0 0 < 7))
+          c.close.ignored = false ∧ (c.close.params.map (·.1)).getD 0 0 < 8))
     (hr : ¬(f = 0x70 ∧ c.close.inters = [0x21] ∧ c.close.marker = none ∧ c.close.ignored = false)) :
     v.csiInterEnd (Mediation.toVt c) f = { v with pstate := .ground } := by
   unfold Vt.csiInterEnd
@@ -1822,8 +1822,14 @@ theorem interEnd_idle (v : Vt) {c : Stream.Csi.Collect} (hk : Mediation.Kept c.c
       · rename_i h7
         refine (hq ⟨hf, hi', getD_none hk.1 hp, hg, ?_⟩).elim
         rw [← first_close c]
-        exact h7
-      · rfl
+        omega
+      · split
+        · rename_i h7
+          refine (hq ⟨hf, hi', getD_none hk.1 hp, hg, ?_⟩).elim
+          rw [← first_close c]
+          rw [beq_iff_eq] at h7
+          omega
+        · rfl
     · rfl
   have hbl : (Mediation.toVt c.close).blink f v.modes.cursorBlink = v.modes.cursorBlink := by
     unfold CsiState.blink
@@ -1864,7 +1870,7 @@ theorem verdict_inter {body : List UInt8} {f : UInt8} (h : Stream.csiVerdict bod
     ¬(f = 0x71 ∧
           (Stream.Csi.read body).inters = [0x20] ∧
           (Stream.Csi.read body).marker = none ∧
-          (Stream.Csi.read body).ignored = false ∧ (Stream.Csi.read body).values.getD 0 0 < 7) ∧
+          (Stream.Csi.read body).ignored = false ∧ (Stream.Csi.read body).values.getD 0 0 < 8) ∧
       ¬(f = 0x70 ∧
           (Stream.Csi.read body).inters = [0x21] ∧
           (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).ignored = false) := by
@@ -1873,9 +1879,12 @@ theorem verdict_inter {body : List UInt8} {f : UInt8} (h : Stream.csiVerdict bod
     unfold Stream.csiVerdict at h
     simp only [hi, hm, hg, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, false_and, and_false] at h
     refute h
-    simp [Stream.interVerdict] at h
-    rw [List.getD_eq_getElem?_getD] at h7
-    omega
+    simp only [Stream.interVerdict] at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · omega
   · rintro ⟨rfl, hi, hm, hg⟩
     unfold Stream.csiVerdict at h
     simp only [hi, hm, hg, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, false_and, and_false] at h
@@ -1908,7 +1917,7 @@ theorem long_inter {body : List UInt8} {f : UInt8}
     ¬(f = 0x71 ∧
           (Stream.Csi.read body).inters = [0x20] ∧
           (Stream.Csi.read body).marker = none ∧
-          (Stream.Csi.read body).ignored = false ∧ (Stream.Csi.read body).values.getD 0 0 < 7) ∧
+          (Stream.Csi.read body).ignored = false ∧ (Stream.Csi.read body).values.getD 0 0 < 8) ∧
       ¬(f = 0x70 ∧
           (Stream.Csi.read body).inters = [0x21] ∧
           (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).ignored = false) := by
@@ -1994,7 +2003,7 @@ theorem seq_hidden {v : Vt} (hb : v.atBoundary = true) {ps is : List UInt8} {f :
             (Stream.Csi.read (ps ++ x :: is')).inters = [0x20] ∧
             (Stream.Csi.read (ps ++ x :: is')).marker = none ∧
             (Stream.Csi.read (ps ++ x :: is')).ignored = false ∧
-            (Stream.Csi.read (ps ++ x :: is')).values.getD 0 0 < 7) ∧
+            (Stream.Csi.read (ps ++ x :: is')).values.getD 0 0 < 8) ∧
         ¬(f = 0x70 ∧
             (Stream.Csi.read (ps ++ x :: is')).inters = [0x21] ∧
             (Stream.Csi.read (ps ++ x :: is')).marker = none ∧
@@ -3477,14 +3486,14 @@ end Terminal.Vt.Hidden
 
 namespace Terminal.Vt.Reads
 
-/-- DECSCUSR (`CSI Ps SP q`) of a shape the model reads, from a boundary, leaves the terminal as
-the shape's sequence, as a program writes it, does. -/
-theorem shape_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
+/-- DECSCUSR (`CSI Ps SP q`), from a boundary, leaves the terminal as the sequence of its first
+parameter `n`, as a program writes it, `CSI n SP q`, does. -/
+theorem decscusr_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
     (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
-    (n : Nat) (hk : (Stream.Csi.read body).values.getD 0 0 = n) (h : n < 7) :
-    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) = v.feed (Ref.Seq.shape ⟨n, h⟩).bytes := by
-  have hn : n ≤ 65535 := by omega
+    (n : Nat) (hk : (Stream.Csi.read body).values.getD 0 0 = n) (hn : n ≤ 65535) :
+    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) =
+      v.feed ([0x1B, 0x5B] ++ Ref.dec n ++ [0x20, 0x71]) := by
   have hsp :=
     Mediation.read_spelled (m := none) (qs := [n].map (·, false)) (by simp) (by simp) (is := [0x20])
       (by decide)
@@ -3515,6 +3524,46 @@ theorem shape_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
         [0x1B, 0x5B] ++ Ref.dec n ++ [0x20, 0x71]
     simp only [List.append_assoc, List.cons_append, List.nil_append]
 
+/-- DECSCUSR (`CSI Ps SP q`) of a shape the model reads, from a boundary, leaves the terminal as
+the shape's sequence, as a program writes it, does. -/
+theorem shape_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
+    (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
+    (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
+    (n : Nat) (hk : (Stream.Csi.read body).values.getD 0 0 = n) (h : n < 7) :
+    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) = v.feed (Ref.Seq.shape ⟨n, h⟩).bytes :=
+  decscusr_feed hb hbody hm hin hig n hk (by omega)
+
+/-- From ground, calming the terminal changes only the character REP repeats. -/
+theorem calm_ground {w : Vt} (hg : w.pstate = .ground) : calm w = { w with last := none } := by
+  cases w
+  cases hg
+  rfl
+
+/-- DECSCUSR 7, the terminal's own shape as xterm reads it, from a boundary, leaves the terminal
+as the shape 0 and then the cursor steady (`?12l`) do. -/
+theorem shape7_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
+    (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
+    (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
+    (hk : (Stream.Csi.read body).values.getD 0 0 = 7) :
+    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) =
+      v.feed ((Ref.Seq.shape 0).bytes ++ (Ref.Seq.set .blink false).bytes) := by
+  obtain ⟨hg, hu⟩ := (atBoundary_iff v).1 hb
+  have h7 : [0x1B, 0x5B] ++ Ref.dec 7 ++ [0x20, 0x71] = Render.shapeAnsi 7 := by
+    simp only [Conform.dec_eq_digits, Render.shapeAnsi, Render.csiB]
+  have h0 : (Ref.Seq.shape 0).bytes = Render.shapeAnsi (0 : Fin 7).val := by
+    simp only [Ref.Seq.bytes, Conform.dec_eq_digits, Render.shapeAnsi, Render.csiB]
+  have hb0 : (v.feed (Render.shapeAnsi (0 : Fin 7).val)).atBoundary = true := by
+    rw [Render.shape_feed_eq 0 hg hu]
+    exact (atBoundary_iff _).2 ⟨hg, hu⟩
+  rw [decscusr_feed hb hbody hm hin hig 7 hk (by decide), h7, Render.shape7_feed_eq hg hu,
+    Vt.feed_append, h0,
+    show
+      (Ref.Seq.set .blink false).bytes =
+        [0x1B, 0x5B, 0x3F] ++ Ref.dec 12 ++ [if false then 0x68 else 0x6C]
+      from rfl,
+    set_feed hb0 (by decide) false, Render.shape_feed_eq 0 hg hu, calm_ground (by exact hg)]
+  rfl
+
 theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {ps is : List UInt8}
     {f : UInt8} (ok : (Stream.Token.seq ps is f).Ok) {ss : List Ref.Seq}
     (hr : (Stream.Token.seq ps is f).unowned = .reads ss) :
@@ -3534,8 +3583,9 @@ theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {
       show (∀ s ∈ ss, s.Ok) ∧ v.feed ([0x1B, 0x5B] ++ ps ++ [] ++ [f]) = _
       rw [List.append_nil]
       exact csi_reads hv hb hps h1 h2 hr'
-    | cons b is' =>
-      rcases reads_inters hr' with hin | ⟨hm, hin, rfl, hig, hlt, rfl⟩
+    | cons b
+      is' =>
+      rcases reads_inters hr' with hin | ⟨hm, hin, rfl, hig, ⟨hlt, rfl⟩ | ⟨h7, rfl⟩⟩
       · exact absurd hin (read_inters_ne (List.cons_ne_nil b is') hi1)
       · refine ⟨fun s hs => ?_, ?_⟩
         · rw [List.mem_singleton] at hs
@@ -3543,6 +3593,12 @@ theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {
           exact True.intro
         · rw [Mediation.seq_bytes, List.flatMap_cons, List.flatMap_nil, List.append_nil]
           exact shape_feed hb hbody hm hin hig _ rfl hlt
+      · refine ⟨fun s hs => ?_, ?_⟩
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+          rcases hs with rfl | rfl <;> exact True.intro
+        · rw [Mediation.seq_bytes, List.flatMap_cons, List.flatMap_cons, List.flatMap_nil,
+            List.append_nil]
+          exact shape7_feed hb hbody hm hin hig h7
   · have := Mediation.longVerdict_unwritten (Stream.Csi.read (ps ++ is)) f
     rw [hr'] at this
     cases this

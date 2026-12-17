@@ -321,10 +321,10 @@ def escape {V : Type} (_ : V) : Bytes := [0x1B]
 
 /-- A wrong handback: the one linger wrote before it ended a hyperlink and reset reverse video,
 the cursor's blinking, X10's mouse reports and highlight tracking, the mouse encodings but SGR's,
-the meta key's eighth bit and a synchronized update, so that a program's setting of any of these
-outlasts it. -/
+the meta key's eighth bit, a synchronized update, the margins, the colours and the tab stops,
+whatever the terminal's width, so that a program's setting of any of these outlasts it. -/
 @[expose]
-def earlier : Bytes :=
+def earlier (_ : Nat) : Bytes :=
   ([.esc [] 0x5C, .csi true [1049] [] 0x6C, .csi false [4] [] 0x6C, .csi true [25] [] 0x68,
           .csi false [0] [0x20] 0x71, .csi true [2004] [] 0x6C, .csi true [1000] [] 0x6C,
           .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1006] [] 0x6C,
@@ -334,12 +334,13 @@ def earlier : Bytes :=
         List Write).flatMap
     Write.bytes
 
-/-- A wrong handback: `handback`, then DECSTR (`CSI ! p`), a soft reset it does not state, whose
-resets vary by terminal. -/
+/-- A wrong handback: `handback`'s for each width, then DECSTR (`CSI ! p`), a soft reset it does
+not state, whose resets vary by terminal. -/
 @[expose]
-def softReset (handback : Bytes) : Bytes := handback ++ (Write.csi false [] [0x21] 0x70).bytes
+def softReset (handback : Nat → Bytes) (width : Nat) : Bytes :=
+  handback width ++ (Write.csi false [] [0x21] 0x70).bytes
 
-/-- Which of the handback's resets a wrong handback leaves out. -/
+/-- Which of the handback's or the repaint's lead's resets a wrong one leaves out or moves. -/
 inductive Reset where
   /-- Bracketed paste off (`?2004l`). -/
   | paste
@@ -349,28 +350,125 @@ inductive Reset where
   | pen
   /-- The empty title. -/
   | title
+  /-- ST (`ESC \`), the end of a string a program left open. -/
+  | stringEnd
+  /-- The left and right margins off (`?69l`). -/
+  | margins
+  /-- The end of a hyperlink (`OSC 8 ; ; ST`). -/
+  | link
+  /-- The terminal's own palette (`OSC 104`). -/
+  | palette
+  /-- The terminal's own default foreground (`OSC 110`). -/
+  | foreground
+  /-- The terminal's own default background (`OSC 111`). -/
+  | background
+  /-- The terminal's own cursor colour (`OSC 112`). -/
+  | cursorColour
+  /-- The cursor steady (`?12l`). -/
+  | steady
+  /-- The cursor in the terminal's own shape, as tmux, VTE and kitty read it (`0 SP q`). -/
+  | shape
+  /-- The cursor in the terminal's own shape, as xterm reads it (`7 SP q`). -/
+  | ownShape
+  /-- A tab stop every eight columns (DECST8C, `CSI ? 5 W`). -/
+  | stops
+  /-- The alternate screen (`?1049h`), which the handback visits to reset its tab stops. -/
+  | alternateScreen
 
-/-- The write of the handback that makes the reset `r`. -/
+/-- The write that makes the reset `r`. -/
 @[expose]
 def Reset.write : Reset → Write
   | .paste => .csi true [2004] [] 0x6C
   | .mainScreen => .csi true [1049] [] 0x6C
   | .pen => .csi false [0] [] 0x6D
   | .title => .title []
+  | .stringEnd => .esc [] 0x5C
+  | .margins => .csi true [69] [] 0x6C
+  | .link => .unlink
+  | .palette => .colourReset 104
+  | .foreground => .colourReset 110
+  | .background => .colourReset 111
+  | .cursorColour => .colourReset 112
+  | .steady => .csi true [12] [] 0x6C
+  | .shape => .csi false [0] [0x20] 0x71
+  | .ownShape => .csi false [7] [0x20] 0x71
+  | .stops => .csi true [5] [] 0x57
+  | .alternateScreen => .csi true [1049] [] 0x68
 
-/-- A wrong handback: the handback's writes without the write of the reset `r` (`Reset.write`), so
+/-- The writes `ws` without the write of the reset `r` (`Reset.write`). -/
+@[expose]
+def Reset.without (r : Reset) (ws : List Write) : List Write :=
+  ws.filter fun w => w.bytes != r.write.bytes
+
+/-- The writes `ws` without the first write of the reset `r`, the later ones kept. -/
+@[expose]
+def Reset.withoutFirst (r : Reset) (ws : List Write) : List Write :=
+  ws.eraseP fun w => w.bytes == r.write.bytes
+
+/-- The writes `ws` with the write of the reset `a` taken from where it stands and written right
+before each write of the reset `b`. -/
+@[expose]
+def Reset.before (a b : Reset) (ws : List Write) : List Write :=
+  ws.flatMap fun w =>
+    if w.bytes = a.write.bytes then [] else if w.bytes = b.write.bytes then [a.write, w] else [w]
+
+/-- A wrong handback: the handback's writes for each width without the write of the reset `r`, so
 that what that write resets outlasts the handback. The headline that the handback leaves the
 terminal at its defaults rejects each pick at a terminal of two rows on which a program set what
-the pick leaves: bracketed paste on, the alternate screen, a bold pen and a title. -/
+the pick leaves: bracketed paste on, the alternate screen, a bold pen, a title and a steady bar for
+a cursor; and the headline that the handback writes the writes it states rejects the margins'
+reset, each colour's and the visit to the alternate screen. -/
 @[expose]
-def leaveWithout (r : Reset) : Bytes :=
-  (handback.filter fun w => w.bytes != r.write.bytes).flatMap Write.bytes
+def leaveWithout (r : Reset) (width : Nat) : Bytes :=
+  (r.without (handback width)).flatMap Write.bytes
+
+/-- A wrong handback: the handback's writes for each width with the write of the reset `a` right
+before that of `b`: the end of a hyperlink before `?1049l`, after which tmux 3.8 gives back at
+`?1049l` the hyperlink it saved at `?1049h`, or the terminal's own shape before `?12l`, which tmux,
+VTE and kitty then hold steady. The headline that the handback writes the writes it states rejects
+both. -/
+@[expose]
+def leaveMoved (a b : Reset) (width : Nat) : Bytes :=
+  (Reset.before a b (handback width)).flatMap Write.bytes
+
+/-- A wrong handback: the handback's writes for each width without its first DECST8C, the one on
+the alternate screen it visits, so that kitty, which keeps each screen's tab stops apart and
+resets only the shown screen's, keeps the stops a program set on its alternate screen. The
+headline that the handback writes the writes it states rejects it. -/
+@[expose]
+def stopsLate (width : Nat) : Bytes :=
+  (Reset.stops.withoutFirst (handback width)).flatMap Write.bytes
+
+/-- A wrong handback: the one for a terminal whose width linger has not read, DECST8C alone for its
+tab stops, whatever the terminal's width, so that a terminal that ignores DECST8C, as tmux 3.8 and
+linger's terminal do, keeps the stops a program set. The headline that the handback leaves the
+terminal at its defaults rejects it at a terminal of ten columns with stops at its fourth and ninth
+columns. -/
+@[expose]
+def widthless (_ : Nat) : Bytes := (handback 0).flatMap Write.bytes
+
+/-- A wrong lead for a repaint: `Render.lead` without the write of the reset `r`. -/
+@[expose]
+def leadWithout (r : Reset) : List Write := r.without lead
+
+/-- A wrong lead for a repaint: `Render.lead` with the write of the reset `a` right before that of
+`b`. -/
+@[expose]
+def leadMoved (a b : Reset) : List Write := Reset.before a b lead
+
+/-- The bytes `chunk`, with the lead of a repaint (`Render.lead`) they begin with, if they do,
+written as the writes `wrong`. -/
+@[expose]
+def relead (wrong : List Write) (chunk : Bytes) : Bytes :=
+  if (lead.flatMap Write.bytes).isPrefixOf chunk then
+    wrong.flatMap Write.bytes ++ chunk.drop (lead.flatMap Write.bytes).length
+  else chunk
 
 /-- A wrong handback: the handback, which begins with ST, wherever what the client was shown left
 its terminal, so that a string the session's program had begun ends there and applies: the title
 of an OSC 2 cut short shows until the handback's own empty title. -/
 @[expose]
-def stFirst : Bool → Bytes := fun _ => handback.flatMap Write.bytes
+def stFirst : Bool → Nat → Bytes := fun _ width => (handback width).flatMap Write.bytes
 
 /-- `CHA`, cursor character absolute, to column `n`, counted from 1, as the characters it decodes
 to. -/
@@ -489,6 +587,17 @@ def chaPaired {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budg
     Option (Render.Bytes × P) :=
   (next budget p).map fun r =>
     (if (Render.chaRespell r.1).length ≤ budget then Render.chaRespell r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with a chunk that begins with the lead of a repaint (`Render.lead`)
+written with the writes `wrong` in its place (`Render.relead`), when the chunk so written fits the
+budget. The headline that a repaint leads with `Render.lead` is shown to reject a lead without each
+of its writes (`Render.leadWithout`) and one with the end of a hyperlink before `?1049l`
+(`Render.leadMoved`). -/
+@[expose]
+def releading {P : Type} (wrong : List Render.Write) (next : Nat → P → Option (Render.Bytes × P))
+    (budget : Nat) (p : P) : Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.relead wrong r.1).length ≤ budget then Render.relead wrong r.1 else r.1, r.2)
 
 end Terminal.Replay
 

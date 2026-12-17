@@ -60,9 +60,9 @@ def Terminal.Render.screenText : Vt.Vt → Render.Bytes := sorry
 
 def Terminal.Render.history : Vt.Vt → Render.Bytes := sorry
 
-def Terminal.Render.leaveAnsi : Render.Bytes := sorry
+def Terminal.Render.leaveAnsi : Nat → Render.Bytes := sorry
 
-def Terminal.Render.leaveFrom : Bool → Render.Bytes := sorry
+def Terminal.Render.leaveFrom : Bool → Nat → Render.Bytes := sorry
 
 def Terminal.Title.ansi : String → Render.Bytes := sorry
 
@@ -241,6 +241,71 @@ theorem replay_synchronized_rejects_bare :
 
 @[witness replay_synchronized]
 theorem replay_synchronized_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
+      Replay.Emits Replay.next budget (Replay.start v) bytes := by
+  sorry
+
+theorem replay_leads (budget : Nat) (positive : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes)
+    (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by sorry
+
+@[kills replay_leads]
+theorem replay_leads_rejects_without_st :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .stringEnd) Replay.next) budget
+                  (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  sorry
+
+@[kills replay_leads]
+theorem replay_leads_rejects_without_margins :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .margins) Replay.next) budget
+                  (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  sorry
+
+@[kills replay_leads]
+theorem replay_leads_rejects_without_main_screen :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .mainScreen) Replay.next) budget
+                  (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  sorry
+
+@[kills replay_leads]
+theorem replay_leads_rejects_without_unlink :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadWithout .link) Replay.next) budget
+                  (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  sorry
+
+@[kills replay_leads]
+theorem replay_leads_rejects_link_first :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            ∀ (bytes : Render.Bytes),
+              Replay.Emits (Replay.releading (Render.leadMoved .link .mainScreen) Replay.next)
+                  budget (Replay.start v) bytes →
+                Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
+  sorry
+
+@[witness replay_leads]
+theorem replay_leads_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
       Replay.Emits Replay.next budget (Replay.start v) bytes := by
   sorry
@@ -2015,178 +2080,372 @@ theorem history_rows_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
-theorem writes_stated (v : Vt.Vt) (title : String) :
+theorem writes_stated (v : Vt.Vt) (title : String) (width : Nat) :
     Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
       Title.update v title =
         (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-      Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
-      ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
+      Render.leaveAnsi width = (Render.handback width).flatMap Render.Write.bytes ∧
+      ∀ (b : Bool),
+        Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
 theorem writes_stated_rejects_escape :
-    ¬∀ (v : Vt.Vt) (title : String),
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
         Title.passesEscape title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
-          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
+          Render.leaveAnsi width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
 theorem writes_stated_rejects_bell :
-    ¬∀ (v : Vt.Vt) (title : String),
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
         Title.passesBell title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
-          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
+          Render.leaveAnsi width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
 theorem writes_stated_rejects_c1 :
-    ¬∀ (v : Vt.Vt) (title : String),
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
         Title.passesC1 title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
-          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
+          Render.leaveAnsi width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
 theorem writes_stated_rejects_eager :
-    ¬∀ (v : Vt.Vt) (title : String),
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.eager v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
-          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
+          Render.leaveAnsi width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
 theorem writes_stated_rejects_soft_reset :
-    ¬∀ (v : Vt.Vt) (title : String),
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.softReset Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
-          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
+          Render.softReset Render.leaveAnsi width =
+            (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
 theorem writes_stated_rejects_earlier :
-    ¬∀ (v : Vt.Vt) (title : String),
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.earlier = Render.handback.flatMap Render.Write.bytes ∧
-          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
+          Render.earlier width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   sorry
 
-theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) :
-    (w.feed Render.leaveAnsi).atBoundary = true ∧
-      (w.feed Render.leaveAnsi).getModes = ({} : Vt.Modes) ∧
-      Vt.stick (w.feed Render.leaveAnsi) =
+@[kills writes_stated]
+theorem writes_stated_rejects_without_margins :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveWithout .margins width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
+theorem writes_stated_rejects_without_visit :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveWithout .alternateScreen width =
+            (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
+theorem writes_stated_rejects_stops_late :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.stopsLate width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
+theorem writes_stated_rejects_link_first :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveMoved .link .mainScreen width =
+            (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
+theorem writes_stated_rejects_without_palette :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveWithout .palette width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
+theorem writes_stated_rejects_without_foreground :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveWithout .foreground width =
+            (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
+theorem writes_stated_rejects_without_background :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveWithout .background width =
+            (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
+theorem writes_stated_rejects_without_cursor_colour :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveWithout .cursorColour width =
+            (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
+theorem writes_stated_rejects_shape_first :
+    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveMoved .shape .steady width =
+            (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) (width : Nat) :
+    (w.feed (Render.leaveAnsi width)).atBoundary = true ∧
+      (w.feed (Render.leaveAnsi width)).getModes = ({} : Vt.Modes) ∧
+      Vt.stick (w.feed (Render.leaveAnsi width)) =
         { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
           so := false, alt := false } ∧
-      (w.feed Render.leaveAnsi).getPen = ({} : Vt.Pen) ∧
-      (w.feed Render.leaveAnsi).windowTitle = "" := by
+      (w.feed (Render.leaveAnsi width)).getPen = ({} : Vt.Pen) ∧
+      (w.feed (Render.leaveAnsi width)).windowTitle = "" ∧
+      (w.colCount ≤ 65536 →
+        ∀ (tabs : Nat),
+          ((w.feed (Render.leaveAnsi w.colCount)).feed
+                (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+            min (8 * tabs) (w.colCount - 1)) := by
   sorry
 
 @[kills leave_canonical_all]
 theorem leave_canonical_all_rejects_escape :
     ¬∀ (w : Vt.Vt),
         2 ≤ w.rowCount →
-          (w.feed ([0x1B] : Render.Bytes)).atBoundary = true ∧
-            (w.feed ([0x1B] : Render.Bytes)).getModes = ({} : Vt.Modes) ∧
-            Vt.stick (w.feed ([0x1B] : Render.Bytes)) =
-              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
-                so := false, alt := false } ∧
-            (w.feed ([0x1B] : Render.Bytes)).getPen = ({} : Vt.Pen) ∧
-            (w.feed ([0x1B] : Render.Bytes)).windowTitle = "" := by
+          ∀ (width : Nat),
+            (w.feed (Render.escape width)).atBoundary = true ∧
+              (w.feed (Render.escape width)).getModes = ({} : Vt.Modes) ∧
+              Vt.stick (w.feed (Render.escape width)) =
+                { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                  so := false, alt := false } ∧
+              (w.feed (Render.escape width)).getPen = ({} : Vt.Pen) ∧
+              (w.feed (Render.escape width)).windowTitle = "" ∧
+              (w.colCount ≤ 65536 →
+                ∀ (tabs : Nat),
+                  ((w.feed (Render.escape w.colCount)).feed
+                        (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+                    min (8 * tabs) (w.colCount - 1)) := by
   sorry
 
 @[kills leave_canonical_all]
 theorem leave_canonical_all_rejects_without_paste :
     ¬∀ (w : Vt.Vt),
         2 ≤ w.rowCount →
-          (w.feed (Render.leaveWithout .paste)).atBoundary = true ∧
-            (w.feed (Render.leaveWithout .paste)).getModes = ({} : Vt.Modes) ∧
-            Vt.stick (w.feed (Render.leaveWithout .paste)) =
-              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
-                so := false, alt := false } ∧
-            (w.feed (Render.leaveWithout .paste)).getPen = ({} : Vt.Pen) ∧
-            (w.feed (Render.leaveWithout .paste)).windowTitle = "" := by
+          ∀ (width : Nat),
+            (w.feed (Render.leaveWithout .paste width)).atBoundary = true ∧
+              (w.feed (Render.leaveWithout .paste width)).getModes = ({} : Vt.Modes) ∧
+              Vt.stick (w.feed (Render.leaveWithout .paste width)) =
+                { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                  so := false, alt := false } ∧
+              (w.feed (Render.leaveWithout .paste width)).getPen = ({} : Vt.Pen) ∧
+              (w.feed (Render.leaveWithout .paste width)).windowTitle = "" ∧
+              (w.colCount ≤ 65536 →
+                ∀ (tabs : Nat),
+                  ((w.feed (Render.leaveWithout .paste w.colCount)).feed
+                        (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+                    min (8 * tabs) (w.colCount - 1)) := by
   sorry
 
 @[kills leave_canonical_all]
 theorem leave_canonical_all_rejects_without_main_screen :
     ¬∀ (w : Vt.Vt),
         2 ≤ w.rowCount →
-          (w.feed (Render.leaveWithout .mainScreen)).atBoundary = true ∧
-            (w.feed (Render.leaveWithout .mainScreen)).getModes = ({} : Vt.Modes) ∧
-            Vt.stick (w.feed (Render.leaveWithout .mainScreen)) =
-              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
-                so := false, alt := false } ∧
-            (w.feed (Render.leaveWithout .mainScreen)).getPen = ({} : Vt.Pen) ∧
-            (w.feed (Render.leaveWithout .mainScreen)).windowTitle = "" := by
+          ∀ (width : Nat),
+            (w.feed (Render.leaveWithout .mainScreen width)).atBoundary = true ∧
+              (w.feed (Render.leaveWithout .mainScreen width)).getModes = ({} : Vt.Modes) ∧
+              Vt.stick (w.feed (Render.leaveWithout .mainScreen width)) =
+                { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                  so := false, alt := false } ∧
+              (w.feed (Render.leaveWithout .mainScreen width)).getPen = ({} : Vt.Pen) ∧
+              (w.feed (Render.leaveWithout .mainScreen width)).windowTitle = "" ∧
+              (w.colCount ≤ 65536 →
+                ∀ (tabs : Nat),
+                  ((w.feed (Render.leaveWithout .mainScreen w.colCount)).feed
+                        (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+                    min (8 * tabs) (w.colCount - 1)) := by
   sorry
 
 @[kills leave_canonical_all]
 theorem leave_canonical_all_rejects_without_pen :
     ¬∀ (w : Vt.Vt),
         2 ≤ w.rowCount →
-          (w.feed (Render.leaveWithout .pen)).atBoundary = true ∧
-            (w.feed (Render.leaveWithout .pen)).getModes = ({} : Vt.Modes) ∧
-            Vt.stick (w.feed (Render.leaveWithout .pen)) =
-              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
-                so := false, alt := false } ∧
-            (w.feed (Render.leaveWithout .pen)).getPen = ({} : Vt.Pen) ∧
-            (w.feed (Render.leaveWithout .pen)).windowTitle = "" := by
+          ∀ (width : Nat),
+            (w.feed (Render.leaveWithout .pen width)).atBoundary = true ∧
+              (w.feed (Render.leaveWithout .pen width)).getModes = ({} : Vt.Modes) ∧
+              Vt.stick (w.feed (Render.leaveWithout .pen width)) =
+                { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                  so := false, alt := false } ∧
+              (w.feed (Render.leaveWithout .pen width)).getPen = ({} : Vt.Pen) ∧
+              (w.feed (Render.leaveWithout .pen width)).windowTitle = "" ∧
+              (w.colCount ≤ 65536 →
+                ∀ (tabs : Nat),
+                  ((w.feed (Render.leaveWithout .pen w.colCount)).feed
+                        (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+                    min (8 * tabs) (w.colCount - 1)) := by
   sorry
 
 @[kills leave_canonical_all]
 theorem leave_canonical_all_rejects_without_title :
     ¬∀ (w : Vt.Vt),
         2 ≤ w.rowCount →
-          (w.feed (Render.leaveWithout .title)).atBoundary = true ∧
-            (w.feed (Render.leaveWithout .title)).getModes = ({} : Vt.Modes) ∧
-            Vt.stick (w.feed (Render.leaveWithout .title)) =
-              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
-                so := false, alt := false } ∧
-            (w.feed (Render.leaveWithout .title)).getPen = ({} : Vt.Pen) ∧
-            (w.feed (Render.leaveWithout .title)).windowTitle = "" := by
+          ∀ (width : Nat),
+            (w.feed (Render.leaveWithout .title width)).atBoundary = true ∧
+              (w.feed (Render.leaveWithout .title width)).getModes = ({} : Vt.Modes) ∧
+              Vt.stick (w.feed (Render.leaveWithout .title width)) =
+                { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                  so := false, alt := false } ∧
+              (w.feed (Render.leaveWithout .title width)).getPen = ({} : Vt.Pen) ∧
+              (w.feed (Render.leaveWithout .title width)).windowTitle = "" ∧
+              (w.colCount ≤ 65536 →
+                ∀ (tabs : Nat),
+                  ((w.feed (Render.leaveWithout .title w.colCount)).feed
+                        (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+                    min (8 * tabs) (w.colCount - 1)) := by
   sorry
 
 @[kills leave_canonical_all]
 theorem leave_canonical_all_rejects_earlier :
     ¬∀ (w : Vt.Vt),
         2 ≤ w.rowCount →
-          (w.feed Render.earlier).atBoundary = true ∧
-            (w.feed Render.earlier).getModes = ({} : Vt.Modes) ∧
-            Vt.stick (w.feed Render.earlier) =
-              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
-                so := false, alt := false } ∧
-            (w.feed Render.earlier).getPen = ({} : Vt.Pen) ∧
-            (w.feed Render.earlier).windowTitle = "" := by
+          ∀ (width : Nat),
+            (w.feed (Render.earlier width)).atBoundary = true ∧
+              (w.feed (Render.earlier width)).getModes = ({} : Vt.Modes) ∧
+              Vt.stick (w.feed (Render.earlier width)) =
+                { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                  so := false, alt := false } ∧
+              (w.feed (Render.earlier width)).getPen = ({} : Vt.Pen) ∧
+              (w.feed (Render.earlier width)).windowTitle = "" ∧
+              (w.colCount ≤ 65536 →
+                ∀ (tabs : Nat),
+                  ((w.feed (Render.earlier w.colCount)).feed
+                        (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+                    min (8 * tabs) (w.colCount - 1)) := by
+  sorry
+
+@[kills leave_canonical_all]
+theorem leave_canonical_all_rejects_without_own_shape :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          ∀ (width : Nat),
+            (w.feed (Render.leaveWithout .ownShape width)).atBoundary = true ∧
+              (w.feed (Render.leaveWithout .ownShape width)).getModes = ({} : Vt.Modes) ∧
+              Vt.stick (w.feed (Render.leaveWithout .ownShape width)) =
+                { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                  so := false, alt := false } ∧
+              (w.feed (Render.leaveWithout .ownShape width)).getPen = ({} : Vt.Pen) ∧
+              (w.feed (Render.leaveWithout .ownShape width)).windowTitle = "" ∧
+              (w.colCount ≤ 65536 →
+                ∀ (tabs : Nat),
+                  ((w.feed (Render.leaveWithout .ownShape w.colCount)).feed
+                        (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+                    min (8 * tabs) (w.colCount - 1)) := by
+  sorry
+
+@[kills leave_canonical_all]
+theorem leave_canonical_all_rejects_widthless :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          ∀ (width : Nat),
+            (w.feed (Render.widthless width)).atBoundary = true ∧
+              (w.feed (Render.widthless width)).getModes = ({} : Vt.Modes) ∧
+              Vt.stick (w.feed (Render.widthless width)) =
+                { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                  so := false, alt := false } ∧
+              (w.feed (Render.widthless width)).getPen = ({} : Vt.Pen) ∧
+              (w.feed (Render.widthless width)).windowTitle = "" ∧
+              (w.colCount ≤ 65536 →
+                ∀ (tabs : Nat),
+                  ((w.feed (Render.widthless w.colCount)).feed
+                        (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
+                    min (8 * tabs) (w.colCount - 1)) := by
   sorry
 
 @[witness leave_canonical_all]
 theorem leave_canonical_all_applies : ∃ (w : Vt.Vt), 2 ≤ w.rowCount := by sorry
 
-theorem leave_titles_last (w : Vt.Vt) (k : Nat) (h : k < (Render.leaveFrom w.atBoundary).length) :
-    (w.feed ((Render.leaveFrom w.atBoundary).take k)).windowTitle = w.windowTitle := by sorry
+theorem leave_titles_last (w : Vt.Vt) (width k : Nat)
+    (h : k < (Render.leaveFrom w.atBoundary width).length) :
+    (w.feed ((Render.leaveFrom w.atBoundary width).take k)).windowTitle = w.windowTitle := by sorry
 
 @[kills leave_titles_last]
 theorem leave_titles_last_rejects_st_first :
-    ¬∀ (w : Vt.Vt) (k : Nat),
-        k < (Render.stFirst w.atBoundary).length →
-          (w.feed ((Render.stFirst w.atBoundary).take k)).windowTitle = w.windowTitle := by
+    ¬∀ (w : Vt.Vt) (width k : Nat),
+        k < (Render.stFirst w.atBoundary width).length →
+          (w.feed ((Render.stFirst w.atBoundary width).take k)).windowTitle = w.windowTitle := by
   sorry
 
 @[witness leave_titles_last]
 theorem leave_titles_last_applies :
-    ∃ (w : Vt.Vt) (k : Nat), k < (Render.leaveFrom w.atBoundary).length := by sorry
+    ∃ (w : Vt.Vt) (width : Nat) (k : Nat), k < (Render.leaveFrom w.atBoundary width).length := by
+  sorry
 
 theorem vt_conforms :
     ∃ screen : Vt.Vt → Vt.Ref.Screen,
@@ -3851,6 +4110,21 @@ theorem vt_reads_rejects_second_count :
                   (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41] [0x1B, 0x5B, 0x32, 0x41]
                       Vt.Vt.feed)
                     v (ss.flatMap Vt.Ref.Seq.bytes) := by
+  sorry
+
+@[kills vt_reads]
+theorem vt_reads_rejects_shape_seven_ignored :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (ss : List Vt.Ref.Seq),
+            t.Ok →
+              t.reads = some ss →
+              (∀ s ∈ ss, s.Ok) ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed) v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed) v
+                    (ss.flatMap Vt.Ref.Seq.bytes) := by
   sorry
 
 @[witness vt_reads]

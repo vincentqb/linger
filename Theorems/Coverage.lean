@@ -314,7 +314,7 @@ open Terminal.Render (digits)
 def unqualified := digits
 open Terminal.Render renaming dropTrailingBlanks → trimmed
 def renamed := trimmed
-def field := Render.leaveAnsi.toArray
+def field := Render.crlfB.toArray
 def localShadow (digits : Nat) := digits
 def stringDecoy : String := "Terminal.Render.safeChar"
 def quotedRef : Lean.MacroM (Lean.TSyntax `term) := `(term| Terminal.Render.colorCodes)
@@ -365,7 +365,7 @@ end Linger.ReferenceProbe
         let found ← runtimeEmitters defs `CoverageFixture arts
         unless
           found ==
-            #["Render.digits", "Render.dropTrailingBlanks", "Render.leaveAnsi", "Render.modesAnsi",
+            #["Render.crlfB", "Render.digits", "Render.dropTrailingBlanks", "Render.modesAnsi",
               "Render.restore", "Render.scrollbackAnsi", "Render.titleAnsi"] do
           throw (IO.userError s!"resolved reference inventory mismatch: {found}")
   let parsed ← liftIO (Parser.testParseModule env "coverage fixture" fixture)

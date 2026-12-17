@@ -436,9 +436,15 @@ left it — `Session.onMsg` sends it on attach with nothing before it — so eve
 mode the repaint depends on has to be established rather than assumed. Each line
 below removes one hazard:
 
+* `?69l` (DECLRMM) — left and right margins that the client's program set, or a
+  previous occupant left, would confine every row the paint writes, as a leftover
+  scroll region would confine its line feeds;
 * `?1049l` — if the client sits on the alt screen, the main-grid repaint would
   land there and `screensAnsi`'s own `?1049h` would then be a no-op, so the main
   screen would never be painted;
+* `OSC 8 ; ; ST` — a hyperlink a previous occupant left open would link every cell
+  painted after it. After `?1049l`, since tmux 3.8 gives back there the pen it saved
+  at `?1049h`, a hyperlink with it;
 * `4l` (IRM) — insert mode shifts the row right at every glyph, so the paint
   would smear;
 * `?6l` (DECOM) — under origin mode `CSI H` homes to the region top, not row 0,
@@ -452,18 +458,21 @@ below removes one hazard:
 * `(B`, `)B`, `SI` — a leftover DEC line-drawing charset would translate the
   ASCII the painter emits into box glyphs.
 
-It **leads** with `Render.opening`: `ESC \\` (ST), because a receiver's parser state is part
-of the state being assumed. A client caught mid-OSC or mid-DCS swallows every byte until its
-terminator — `Vt.stepOsc` accumulates our `ESC` and then our `[`, so the whole restore
-stream would vanish into a window title. `ST` closes both, and from any other state
-(`ground`, `esc`, `escInter`, `csi`) it lands in `ground` with nothing written that
-the `ED 2` two lines later does not erase. Then the end of a hyperlink (`OSC 8 ; ; ST`), since a
-hyperlink a previous occupant left open would link every cell painted after it.
+The first four are `Render.lead`, which the repaint writes first. It **leads** with
+`ESC \\` (ST), because a receiver's parser state is part of the state being assumed. A
+client caught mid-OSC or mid-DCS may take what follows into the string: tmux 3.8 ends a
+DCS only at ST, taking every other byte into it. `ST` closes both, and from any other state
+(`ground`, `esc`, `escInter`, `csi`) it lands in `ground` with nothing written that the
+`ED 2` after the prologue does not erase.
+
+It resets no colour: the palette departs from the model, a client draws in its own colours,
+and a repaint, which a resize brings too, cannot restore a palette the model does not keep,
+so a reset would take a live program's colours, or a client's own palette, away.
 
 `charsetAnsi` re-emits the charset state afterwards, since the session's own
 value may differ from the ASCII default this establishes. -/
 def prologueAnsi (v : Vt) : Bytes :=
-  opening ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
+  lead.flatMap Write.bytes ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
     csiNum2 1 v.rows 0x72 ++
     escCharset 0x28 0x42 ++
     escCharset 0x29 0x42 ++
@@ -735,7 +744,8 @@ The caller must first neutralize any pending control sequence. -/
 def defaultTitleAnsi : Bytes := escB ++ [0x5D, 0x32, 0x3B, 0x07]
 
 /-- **Hand the terminal back.** The bytes a detaching client writes to the
-user's terminal before it goes: `Render.handback`, which lists them.
+user's terminal before it goes, for a terminal `width` columns wide, the width the
+client last read: `Render.handback`, which lists them.
 
 `prologueAnsi` exists because a *client* is whatever its previous occupant left
 behind. The mirror image: the user's **shell** is whatever the
@@ -748,24 +758,32 @@ on the alt screen, with mouse reporting on, the cursor hidden, bracketed paste o
 autowrap off, a six-line scroll region, DEC line drawing selected (every ASCII
 character rendered as a box glyph) and a bold red pen.
 
-So this is the same discipline as the prologue, pointed the other way, and it is
-a **constant**: what linger hands back does not depend on what the session was
-doing. Each reset is a hazard for the next program to use the terminal:
+So this is the same discipline as the prologue, pointed the other way, and it
+depends on nothing but the width: what linger hands back does not depend on what the
+session was doing. Each reset is a hazard for the next program to use the terminal:
 
 * `ESC \` (ST) — a program that died mid-OSC/DCS (a crashed sixel writer, a
   truncated title) leaves the parser in a string state that would swallow this
-  entire stream, exactly as it would swallow a `restore` with no lead-in; then
-  `OSC 8 ; ; ST`, since an open hyperlink would link the shell's every line;
-* `?1049l` — leave the alt screen, which also hands back the screen the terminal
-  itself saved when the application switched;
+  entire stream, exactly as it would swallow a `restore` with no lead-in;
+* `?69l` (DECLRMM) — left and right margins, inside which the shell would print and
+  wrap, and under which xterm reads `CSI s` as DECSLRM, not as a save of the cursor;
+* `?1049h`, `CSI ? 5 W` (DECST8C), `?1049l` — a visit to the alt screen, to reset its tab
+  stops, then the main screen, which also hands back the screen the terminal itself saved
+  when the application switched;
+* `OSC 8 ; ; ST`, `OSC 104`, `OSC 110`, `OSC 111`, `OSC 112` — an open hyperlink
+  linking the shell's every line, and the program's palette, foreground, background and
+  cursor colours on the shell's;
+* `CSI 3 g`, `CHA` and `HTS` every eight columns and `CSI ? 5 W` again (`tabStops`) — the
+  program's tab stops, where the shell's tabs, and a later full-screen program's, would
+  land;
 * `4l` (IRM), `?6l` (DECOM), `?7h` (DECAWM), `CSI r` (DECSTBM) — a shell that
   inserts instead of overwriting, addresses relative to a stale region, does not
   wrap, or scrolls inside six lines;
 * `?25h`, `?2004l`, the five mouse protocols, the four encodings, `?1004l` — a cursor you
   cannot see, pastes arriving wrapped in `ESC [ 200 ~`, and clicks or window
   focus changes arriving as garbage on the shell's command line;
-* `CSI 0 SP q`, `?12l` — the program's cursor shape, such as an editor's insert-mode bar,
-  or its blinking, left on the shell's prompt instead of the terminal's own;
+* `?12l`, `CSI 0 SP q`, `CSI 7 SP q` — the program's cursor shape, such as an editor's
+  insert-mode bar, or its blinking, left on the shell's prompt instead of the terminal's own;
 * `?1l` (DECCKM), `ESC >` (DECKPNM), `?1034l` — arrow and keypad keys sending application
   forms the shell's line editor does not bind, and a meta key sending eight-bit bytes;
 * `?5l` — the whole screen in reverse video;
@@ -774,7 +792,9 @@ doing. Each reset is a hazard for the next program to use the terminal:
 * `SGR 0` — a coloured prompt;
 * empty `OSC 2 BEL` — the session's title still labelling the detached terminal.
 
-Two positions are deliberate. `DECOM` reset and `DECSTBM` both home the cursor
+Some positions are deliberate: `?69l` and the visit to the alt screen before the main
+screen, the end of a hyperlink and the full tab stops after it, and the cursor's shape after
+`?12l`, for the reasons `Render.handback` gives. `DECOM` reset and `DECSTBM` both home the cursor
 (here and on real terminals), so the cursor **must** be placed afterwards rather
 than preserved: `CSI 999 ; 1 H` parks it at the bottom-left — clamped by the
 receiver, so it needs no size — which is where a program that painted the screen
@@ -786,14 +806,16 @@ guarantees, and the next shell prompt can supply its usual title.
 
 Not `DECSTR` (`CSI ! p`): its reset list varies by terminal, and we would be
 trusting bytes we do not parse. A client writes it through `leaveFrom`. -/
-def leaveAnsi : Bytes := handback.flatMap Write.bytes
+def leaveAnsi (width : Nat) : Bytes := (handback width).flatMap Write.bytes
 
 /-- **Hand the terminal back from where the client's output left it** (`Render.leaveWrites`):
-`leaveAnsi` when that output left the terminal between sequences and characters (`atBoundary`),
-and else CAN, then `leaveAnsi`. CAN cancels the sequence or string the terminal is inside, so that
-the handback's ST does not end it and apply what the session's program had begun, such as a title
-cut short; the handback then changes the title only with its last byte (`leave_titles_last`). -/
-def leaveFrom (atBoundary : Bool) : Bytes := (if atBoundary then [] else [0x18]) ++ leaveAnsi
+`leaveAnsi width` when that output left the terminal between sequences and characters
+(`atBoundary`), and else CAN, then `leaveAnsi width`. CAN cancels the sequence or string the
+terminal is inside, so that the handback's ST does not end it and apply what the session's program
+had begun, such as a title cut short; the handback then changes the title only with its last byte
+(`leave_titles_last`). -/
+def leaveFrom (atBoundary : Bool) (width : Nat) : Bytes :=
+  (if atBoundary then [] else [0x18]) ++ leaveAnsi width
 
 /-! ## History (text) -/
 

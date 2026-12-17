@@ -1704,15 +1704,16 @@ printable characters; at every state a chooser holds (`Selector.Picker.Reached`)
 each of its rows is drawn as written, and so is an update to such rows, and the chooser's two
 sequences are clean; titles and their updates are clean, and the update to a title the listings
 compose, of a summary free of bidirectional controls, as linger's glyphs are, is drawn as written;
-and a screen's text, its history and the leave sequence from between sequences and characters are
-clean, and the leave sequence from inside one is CAN, which cancels it, then that. -/
+and a screen's text and its history are clean, and so is the leave sequence for a terminal of any
+width from between sequences and characters, and the leave sequence from inside one is CAN, which
+cancels it, then that. -/
 @[expose, reducible]
 def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List F)
     (infoText : S → List UInt8) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
     (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
-    (leaveFrom : Bool → List UInt8) : Prop :=
+    (leaveFrom : Bool → Nat → List UInt8) : Prop :=
   (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Drawable c) ∧
     (∀ paint width rows, Display.Drawn (L.terminalListing paint width rows)) ∧
     (∀ rows record (key : String) (field : Display.Listing.Field),
@@ -1740,7 +1741,8 @@ def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
         Display.Drawn (titleUpdate v (L.compose session application summary capacity))) ∧
     (∀ v, Display.Clean (screenText v)) ∧
     (∀ v, Display.Clean (history v)) ∧
-    Display.Clean (leaveFrom true) ∧ leaveFrom false = 0x18 :: leaveFrom true
+    ∀ width,
+      Display.Clean (leaveFrom true width) ∧ leaveFrom false width = 0x18 :: leaveFrom true width
 
 /-! ## What an upgrade carries over -/
 

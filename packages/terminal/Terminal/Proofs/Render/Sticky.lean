@@ -957,6 +957,43 @@ theorem smap_id_unlink : SMap id Write.unlink.bytes := by
     unlink_feed_eq ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)]
   exact ⟨(ps_abortUtf8 _ _).trans hg, stick_abortUtf8 v 0x1B⟩
 
+/-- A stream that opens with `ESC` and keeps the sticky fields from a quiet ground parser keeps
+them from any ground parser: its `ESC` abandons a partial character first, which writes none. -/
+theorem smap_id_of_fixes {bs rest : Bytes} (hbs : bs = 0x1B :: rest) (h : Fixes stick bs) :
+    SMap id bs := by
+  intro v hg
+  obtain ⟨h1, -, h3⟩ := h _ ((ps_abortUtf8 v 0x1B).trans hg) (un_abortUtf8_esc v)
+  rw [hbs] at h1 h3 ⊢
+  rw [feed_esc_of_abort v rest hg]
+  exact ⟨h1, h3.trans (stick_abortUtf8 v 0x1B)⟩
+
+/-- DECST8C writes no sticky field. -/
+theorem smap_id_decst8c : SMap id (csiPriv 5 0x57) :=
+  smap_id_of_fixes (rest := (csiPriv 5 0x57).tail) (by simp [csiPriv, csiB])
+    (fixes_decst8c psBlind_stick)
+
+/-- The reset of a colour writes no sticky field. -/
+theorem smap_id_colourReset {c : Nat} (hc : c = 104 ∨ c = 110 ∨ c = 111 ∨ c = 112) :
+    SMap id (Write.colourReset c).bytes :=
+  smap_id_of_fixes (rest := 0x5D :: (Vt.Ref.dec c ++ [0x1B, 0x5C])) rfl
+    (fixes_colourReset psBlind_stick hc)
+
+/-- `CSI 7 SP q` writes no sticky field. -/
+theorem smap_id_shape7 : SMap id (shapeAnsi 7) :=
+  smap_id_of_fixes (rest := (shapeAnsi 7).tail) (by simp [shapeAnsi, csiB])
+    (fixes_shape7 fun _ _ _ => rfl)
+
+/-- The tab stops write no sticky field, whatever the width. -/
+theorem smap_id_tabStops (width : Nat) : SMap id ((tabStops width).flatMap Write.bytes) := by
+  rw [tabStops_bytes]
+  exact
+    SMap.append
+      (SMap.streamPred.ite (fun _ => SMap.nil) fun _ =>
+        SMap.append (smap_id_tbc 3)
+          (SMap.streamPred.flatMap fun i =>
+            SMap.append (smap_id_cha (i + 1)) (smap_id_escSeq 0x48 (by decide))))
+      smap_id_decst8c
+
 /-- **The sticky fields, restored.** For any receiver of the session's height,
 `restore` installs the session's scroll region, both charset designations, the
 shift state and which screen is current — the last group of restored fields, and
@@ -981,7 +1018,10 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   have hpos : 1 ≤ v.rows := by omega
   rw [show
       restoreBody v ++ cursorAnsi v =
-        opening ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
+        escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false ++ Write.unlink.bytes ++
+          csiNum 4 0x6C ++
+          modeSet 6 false ++
+          modeSet 7 true ++
           csiNum2 1 v.rows 0x72 ++
           escCharset 0x28 0x42 ++
           escCharset 0x29 0x42 ++
@@ -997,15 +1037,18 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
           charsetAnsi v ++
           penSgr v.pen ++
           cursorAnsi v
-      from by simp only [restoreBody, prologueAnsi]]
+      from by simp only [restoreBody, prologueAnsi, lead_eq]]
   -- the lead-in leaves an unknown sticky state, and `?1049l` the stash's character sets; only
   -- the height is known, and the prologue overwrites every other field absolutely
-  have h0 :
-    (w.feed opening).pstate = .ground ∧ stick (w.feed opening) = stick (w.feed (escSeq 0x5C)) := by
-    rw [opening_eq]
-    exact sput_step ⟨(st_grounds w).1, rfl⟩ smap_id_unlink
-  -- the prologue: `?1049l`, IRM, DECOM, DECAWM, DECSTBM, both charsets, SI
-  obtain ⟨c0, c1, cso, h1'⟩ := sput_leave1049 h0
+  have h00 :
+    (w.feed (escSeq 0x5C)).pstate = .ground ∧
+      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
+    ⟨(st_grounds w).1, rfl⟩
+  have h0 :=
+    sput_congr (sput_step h00 (smap_modeSet 69 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  -- the prologue: `?1049l`, the end of a hyperlink, IRM, DECOM, DECAWM, DECSTBM, both charsets, SI
+  obtain ⟨c0, c1, cso, h1''⟩ := sput_leave1049 h0
   obtain ⟨A, hA⟩ :
     ∃ y : Sticky,
       { stAlt false (stick (w.feed (escSeq 0x5C))) with
@@ -1020,7 +1063,8 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   obtain ⟨Ar, At, Ab, Ag0, Ag1, Aso, Aal⟩ := A
   simp only at hArows hAalt
   subst hArows hAalt
-  have h1 := sput_congr h1' hA
+  have h1' := sput_congr h1'' hA
+  have h1 := sput_congr (sput_step h1' smap_id_unlink) (id_eq _)
   have h2 := sput_congr (sput_step h1 smap_id_irm_reset) (id_eq _)
   have h3 :=
     sput_congr (sput_step h2 (smap_modeSet 6 false (by decide) (by decide)))
@@ -1215,43 +1259,58 @@ region whole, both charsets ASCII with G0 shifted in, the main screen current, a
 the pen reset and window title empty. Two rows is the one exclusion, and it is
 the same one the restore makes (`restore_sticky_any`): `DECSTBM` refuses a one-row
 region here and on every real terminal, so there is nothing to establish. The title and
-parser-boundary claims also hold without that height premise (`leave_boundary_title`). -/
-theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) :
-    (w.feed leaveAnsi).pstate = .ground ∧
-      (w.feed leaveAnsi).modes = ({} : Modes) ∧
-      stick (w.feed leaveAnsi) = ⟨w.rows, 0, w.rows - 1, false, false, false, false⟩ ∧
-      (w.feed leaveAnsi).pen = ({} : Pen) ∧ (w.feed leaveAnsi).title = "" := by
-  have hg := leave_grounds w
-  have hm := leave_modes w
-  have ht := (leave_boundary_title w).2.2
-  rw [leave_chunks] at hg hm ht ⊢
+parser-boundary claims also hold without that height premise (`leave_boundary_title`). Every
+width alike: the tab stops write no sticky field (`smap_id_tabStops`). -/
+theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
+    (w.feed (leaveAnsi width)).pstate = .ground ∧
+      (w.feed (leaveAnsi width)).modes = ({} : Modes) ∧
+      stick (w.feed (leaveAnsi width)) = ⟨w.rows, 0, w.rows - 1, false, false, false, false⟩ ∧
+      (w.feed (leaveAnsi width)).pen = ({} : Pen) ∧ (w.feed (leaveAnsi width)).title = "" := by
+  have hg := leave_grounds w width
+  have hm := leave_modes w width
+  have ht := (leave_boundary_title w width).2.2
   have l0' :
     (w.feed (escSeq 0x5C)).pstate = .ground ∧
       stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
     ⟨(st_grounds w).1, rfl⟩
-  have l0 := sput_congr (sput_step l0' smap_id_unlink) (id_eq _)
+  -- the margins off, then the visit to the alternate screen: `?1049h`, DECST8C and `?1049l`
+  have la :=
+    sput_congr (sput_step l0' (smap_modeSet 69 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
+  have lb :=
+    sput_congr (sput_step la (smap_modeSet 1049 true (by decide) (by decide)))
+      (stSetMode_of_screen true _)
+  have l0 := sput_congr (sput_step lb smap_id_decst8c) (id_eq _)
   obtain ⟨c0, c1, cso, l1'⟩ := sput_leave1049 l0
   obtain ⟨B, hB⟩ :
     ∃ y : Sticky,
-      { stAlt false (stick (w.feed (escSeq 0x5C))) with
+      { stAlt false (stAlt true (stick (w.feed (escSeq 0x5C)))) with
           g0 := c0, g1 := c1, so := cso } =
         y :=
     ⟨_, rfl⟩
   have hBrows : B.rows = w.rows := by
-    rw [← hB]; exact (stAlt_rows false _).trans (rows_st_lead w)
+    rw [← hB]; exact (stAlt_rows false _).trans ((stAlt_rows true _).trans (rows_st_lead w))
   have hBalt : B.alt = false := by
     rw [← hB]; exact stAlt_alt false _
   obtain ⟨Br, Bt, Bb, Bg0, Bg1, Bso, Bal⟩ := B
   simp only at hBrows hBalt
   subst hBrows hBalt
   have l1 := sput_congr l1' hB
-  have l2 := sput_congr (sput_step l1 smap_id_irm_reset) (id_eq _)
-  have l3 := sput_congr (sput_step l2 smap_id_shapeAnsi_zero) (id_eq _)
-  have l4 :=
-    sput_congr (sput_step l3 (smap_modeSet 12 false (by decide) (by decide)))
+  -- the end of a hyperlink, the four colours and the tab stops
+  have lu := sput_congr (sput_step l1 smap_id_unlink) (id_eq _)
+  have lc1 := sput_congr (sput_step lu (smap_id_colourReset (c := 104) (by decide))) (id_eq _)
+  have lc2 := sput_congr (sput_step lc1 (smap_id_colourReset (c := 110) (by decide))) (id_eq _)
+  have lc3 := sput_congr (sput_step lc2 (smap_id_colourReset (c := 111) (by decide))) (id_eq _)
+  have lc4 := sput_congr (sput_step lc3 (smap_id_colourReset (c := 112) (by decide))) (id_eq _)
+  have lt := sput_congr (sput_step lc4 (smap_id_tabStops width)) (id_eq _)
+  have l2 := sput_congr (sput_step lt smap_id_irm_reset) (id_eq _)
+  have l3 :=
+    sput_congr (sput_step l2 (smap_modeSet 12 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
+  have l4 := sput_congr (sput_step l3 smap_id_shapeAnsi_zero) (id_eq _)
+  have l4' := sput_congr (sput_step l4 smap_id_shape7) (id_eq _)
   have l5 :=
-    sput_congr (sput_step l4 (smap_modeSet 25 true (by decide) (by decide)))
+    sput_congr (sput_step l4' (smap_modeSet 25 true (by decide) (by decide)))
       (stSetMode_of_not_screen true _)
   have l6 :=
     sput_congr (sput_step l5 (smap_modeSet 2004 false (by decide) (by decide)))
@@ -1344,9 +1403,14 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) :
   have hps : penSgr ({} : Pen) = csiNum 0 0x6D := by
     show csiNum 0 0x6D ++ [] ++ [] = csiNum 0 0x6D
     simp
-  refine ⟨hg, hm, l30.2, ?_, ht⟩
-  rw [feed_append, defaultTitleAnsi_pen l29.1, feed_append, ← hps]
-  exact pen_penSgr_of_ground _ l28.1
+  refine ⟨hg, hm, ?_, ?_, ht⟩
+  · rw [leave_chunks]
+    simp only [← List.append_assoc]
+    exact l30.2
+  · rw [leave_chunks]
+    simp only [← List.append_assoc]
+    rw [feed_append, defaultTitleAnsi_pen l29.1, feed_append, ← hps]
+    exact pen_penSgr_of_ground _ l28.1
 
 /-! ## The two byte→cursor bridges the paint needs
 
@@ -1440,7 +1504,7 @@ theorem restoreBody_u8need (v w : Vt) : (w.feed (restoreBody v)).u8need = 0 := b
   exact u8_zero_after_penSgr _ _
 
 /-- **DECOM is off when the final `CUP` is read**, for any receiver: the lead-in grounds
-it, `?1049l 4l ?6l` clears DECOM whatever the receiver held, and every later chunk keeps
+it, `4l ?6l` after `?1049l` clears DECOM whatever the receiver held, and every later chunk keeps
 it off (`Quiet`) once the session's own DECOM is off. The replayed mouse mode needs no
 premise: `modesAnsi`'s guard already keeps it away from mode 6. -/
 theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
@@ -1479,30 +1543,34 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
   -- insert mode and DECOM off, whatever they were
   have hm : MMap _ (csiNum 4 0x6C ++ modeSet 6 false) := (mmap_irm false).comp (mmap_origin false)
   obtain ⟨g1, u1⟩ := st_grounds w
-  obtain ⟨g2, u2, -⟩ := leave1049_modes (v := { w.feed (escSeq 0x5C) with last := none }) g1 u1
-  obtain ⟨g3, -, m3⟩ := hm _ g2 u2
+  obtain ⟨g1', u1', -⟩ := mmap_modeSet 69 false (by decide) (by decide) (by decide) _ g1 u1
+  obtain ⟨g2, u2, -⟩ := leave1049_modes g1' u1'
+  obtain ⟨g2', u2'⟩ :=
+    unlink_grounds ((((w.feed (escSeq 0x5C)).feed (modeSet 69 false))).feed (modeSet 1049 false))
+  obtain ⟨g3, -, m3⟩ := hm _ g2' u2'
   rw [show
       restoreBody v =
         escSeq 0x5C ++
-          (Write.unlink.bytes ++
+          (modeSet 69 false ++
             (modeSet 1049 false ++
-              ((csiNum 4 0x6C ++ modeSet 6 false) ++
-                (modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++ escCharset 0x28 0x42 ++
-                  escCharset 0x29 0x42 ++
-                  [0x0F] ++
-                  csiNum 0 0x6D ++
-                  csiNum 2 0x4A ++
-                  screensAnsi v ++
-                  savedAnsi v ++
-                  regionAnsi v ++
-                  tabsAnsi v ++
-                  titleAnsi v ++
-                  modesAnsi v ++
-                  charsetAnsi v ++
-                  penSgr v.pen))))
-      from by simp only [restoreBody, prologueAnsi, opening_eq, List.append_assoc],
-    feed_append w (escSeq 0x5C), feed_append (w.feed (escSeq 0x5C)) Write.unlink.bytes,
-    unlink_feed_eq g1 u1, feed_append _ (modeSet 1049 false),
+              (Write.unlink.bytes ++
+                ((csiNum 4 0x6C ++ modeSet 6 false) ++
+                  (modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++ escCharset 0x28 0x42 ++
+                    escCharset 0x29 0x42 ++
+                    [0x0F] ++
+                    csiNum 0 0x6D ++
+                    csiNum 2 0x4A ++
+                    screensAnsi v ++
+                    savedAnsi v ++
+                    regionAnsi v ++
+                    tabsAnsi v ++
+                    titleAnsi v ++
+                    modesAnsi v ++
+                    charsetAnsi v ++
+                    penSgr v.pen)))))
+      from by simp only [restoreBody, prologueAnsi, lead_eq, List.append_assoc],
+    feed_append w (escSeq 0x5C), feed_append (w.feed (escSeq 0x5C)) (modeSet 69 false),
+    feed_append _ (modeSet 1049 false), feed_append _ Write.unlink.bytes,
     feed_append _ (csiNum 4 0x6C ++ modeSet 6 false)]
   exact (hq _ g3 (by rw [m3])).2
 

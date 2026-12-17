@@ -262,12 +262,12 @@ theorem modeSet_noBracket (n : Nat) (on : Bool)
 theorem mode_noBracket (n : Nat)
     (hn :
       n ∈
-        [1, 5, 6, 7, 9, 12, 25, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1034, 1049,
-          2004])
+        [1, 5, 6, 7, 9, 12, 25, 69, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1034,
+          1049, 2004])
     (on : Bool) : NoBracket (modeSet n on) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
   rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl <;>
+      rfl | rfl | rfl | rfl | rfl | rfl <;>
     exact modeSet_noBracket _ on (by decide +kernel)
 
 theorem escSeq_noBracket (f : UInt8) (hf : f ≠ 0x1B ∧ f ≠ 0x5B) : NoBracket (escSeq f) := by
@@ -302,9 +302,13 @@ theorem unlink_noBracket : NoBracket Write.unlink.bytes := by
   · rintro ⟨t, h⟩; simp [syncEnd] at h
   · rintro ⟨t, h⟩; simp [syncStem] at h
 
-/-- What linger writes first holds no bracket and no start of one. -/
-theorem opening_noBracket : NoBracket opening :=
-  (escSeq_noBracket 0x5C (by decide)).append unlink_noBracket
+/-- What a repaint writes first holds no bracket and no start of one. -/
+theorem lead_noBracket : NoBracket (lead.flatMap Write.bytes) := by
+  rw [lead_eq]
+  exact
+    (((escSeq_noBracket 0x5C (by decide)).append (mode_noBracket 69 (by simp) false)).append
+          (mode_noBracket 1049 (by simp) false)).append
+      unlink_noBracket
 
 /-- Splits a concatenation of emitters into its pieces and closes each one. -/
 macro "no_bracket" : tactic =>
@@ -410,7 +414,7 @@ theorem scrollbackAnsi_noBracket (v : Vt) : NoBracket (scrollbackAnsi v) := by
 theorem prologueAnsi_noBracket (v : Vt) : NoBracket (prologueAnsi v) := by
   unfold prologueAnsi
   no_bracket
-  exact opening_noBracket
+  exact lead_noBracket
 
 /-- The mouse's resets and the protocol it sets hold no bracket and no start of one. -/
 theorem mouseAnsi_noBracket (p : Nat) : NoBracket (mouseAnsi p) := by

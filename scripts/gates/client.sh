@@ -245,7 +245,8 @@ code_grep '^[[:space:]]+let r ← unixConnect path nonblocking$' Linger/Session/
 # held sample.
 # The handback is `Terminal.Render.leaveFrom` of whether the observer last saw the terminal between
 # the program's sequences and characters, through a reference the loop sets, since a `finally` sees
-# no `let mut` the loop changes: no prefix of it changes the title (`leave_titles_last`).
+# no `let mut` the loop changes: no prefix of it changes the title (`leave_titles_last`). Its tab
+# stops are for the width the client last read of its terminal, through another (`lastWidth`).
 # Linger.Session.Suites.Attach detaches from inside a title the program left unfinished.
 client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)"
 for tie in \
@@ -253,8 +254,10 @@ for tie in \
   'while !leaving do if let some task[[:space:]]*← pending[.]get then if ← IO[.]hasFinished task then pending[.]set none let fresh ← match ← IO[.]wait task with [|] [.]ok sampled => previous := some sampled[.]statuses known := sampled[.]known alerts := [(]alerts [+][+] sampled[.]alerts[)][.]take alertCap pure sampled[.]summary [|] [.]error _ => pure [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon [.]unknown[)][)] titleDirty := titleDirty [|][|] fresh != summary summary := fresh nextSummary := [(]← monotonicMs[)] [+] 1000 if [(]← pending[.]get[)][.]isNone && [(]← monotonicMs[)] ≥ nextSummary then pending[.]set [(]some [(]← IO[.]asTask [(]sample since previous known[)] Task[.]Priority[.]dedicated[)][)] let revs ← poll #[[]stdinFd, fd[]] #[[]POLLIN, POLLIN[]] 200' \
   'writeAll stdoutFd [(]ByteArray[.]mk shown[.]toArray[)] observer := observer[.]observe shown atEdge[.]set observer[.]atBoundary receivedOutput := true' \
   'let atEdge ← IO[.]mkRef true try' \
+  'let lastWidth ← IO[.]mkRef cols[.]toNat let saved ← termRaw stdinFd' \
+  'let size ← winsizeGet stdinFd lastWidth[.]set size[.]1[.]toNat if size != lastSize && !readOnly then' \
   'if receivedOutput && titleDirty && !leaving then let title := Linger[.]Display[.]listing[.]compose name observer[.]windowTitle summary Terminal[.]Title[.]maxChars let bytes := Terminal[.]Title[.]update observer title if !bytes[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk bytes[.]toArray[)] titleDirty := false' \
-  'try writeAll stdoutFd [(]ByteArray[.]mk [(]Terminal[.]Render[.]leaveFrom [(]← atEdge[.]get[)][)][.]toArray[)] finally termRestore stdinFd saved return result finally close fd' \
+  'try let leave := Terminal[.]Render[.]leaveFrom [(]← atEdge[.]get[)] [(]← lastWidth[.]get[)] writeAll stdoutFd [(]ByteArray[.]mk leave[.]toArray[)] finally termRestore stdinFd saved return result finally close fd' \
   'if !alerts[.]isEmpty && observer[.]atBoundary && !leaving then for alert in alerts do writeAll stdoutFd [(]ByteArray[.]mk alert[.]toArray[)] alerts := [[][]]' \
   'let since ← monotonicMs sendMsg fd [(][.]attach mode cols rows[)] while !leaving do' \
   'def attach [(]name : String[)] [(]fd : UInt32[)] [(]sample : Nat → Option [(]List [(]String × Linger[.]Display[.]Status[.]Attention[)][)] → List [(]String × Nat[)] → IO Sample[)] [(]readOnly : Bool := false[)] : IO Outcome := do let pending ← IO[.]mkRef [(]none : Option [(]Task [(]Except IO[.]Error Sample[)][)][)] try converse name fd sample readOnly pending finally if let some task[[:space:]]*← pending[.]get then discard <[|] IO[.]wait task'; do
@@ -268,7 +271,7 @@ done
 for tie in \
   'IO Outcome := do try watching handbackSignals Outcome[.]stopped fun stops => do let detachEnabled' \
   'let revs ← poll #[[]stdinFd, fd[]] #[[]POLLIN, POLLIN[]] 200 if let some signal[[:space:]]*← stops[.]came then result := [.]stopped signal leaving := true continue' \
-  'IO Outcome := watching handbackSignals Outcome[.]stopped fun stops => do let saved ← termRaw stdinFd let sizes ← resizes try' \
+  'IO Outcome := watching handbackSignals Outcome[.]stopped fun stops => do let lastWidth ← IO[.]mkRef 0 let saved ← termRaw stdinFd let sizes ← resizes try' \
   'let ready ← poll fds events 200 if let some signal[[:space:]]*← stops[.]came then return [.]stopped signal'; do
   flat_has "$client_code" "$tie" \
     || fail "an attached client ends on a signal other than as a detach does: $tie"

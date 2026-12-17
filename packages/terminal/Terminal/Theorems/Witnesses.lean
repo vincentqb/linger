@@ -63,6 +63,10 @@ theorem replay_synchronized_applies :
     rw [← Replay.start_faithful (Vt.Vt.init 1 1)]
     exact Replay.emits_remaining 1 Nat.one_pos (Replay.start (Vt.Vt.init 1 1))⟩
 
+theorem replay_leads_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
+      Replay.Emits Replay.next budget (Replay.start v) bytes := replay_synchronized_applies
+
 theorem replay_marks_joined_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (bytes : Render.Bytes),
       Replay.Emits Replay.next budget (Replay.start v) bytes := replay_synchronized_applies
@@ -181,8 +185,8 @@ theorem leave_canonical_all_applies :
     ∃ (w : Vt.Vt), 2 ≤ w.rowCount := ⟨Vt.Vt.init 1 2, by decide +kernel⟩
 
 theorem leave_titles_last_applies :
-    ∃ (w : Vt.Vt) (k : Nat), k < (Render.leaveFrom w.atBoundary).length :=
-  ⟨Vt.Vt.init 1 1, 0, Render.leaveFrom_pos _⟩
+    ∃ (w : Vt.Vt) (width : Nat) (k : Nat), k < (Render.leaveFrom w.atBoundary width).length :=
+  ⟨Vt.Vt.init 1 1, 0, 0, Render.leaveFrom_pos _ _⟩
 
 theorem vt_keeps_applies : ∃ (v : Vt.Vt) (_ : Vt.Ref.Kept), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, .apc [], by decide +kernel⟩

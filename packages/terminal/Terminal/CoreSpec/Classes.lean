@@ -523,14 +523,19 @@ def decVerdict (vs : List Nat) (f : UInt8) : Verdict :=
 
 /-- The verdict of a control sequence with the private marker `marker`, one intermediate byte, the
 final byte and the parameter values `vs`, by those bytes: DECSCUSR (`CSI Ps SP q`) of a shape
-xterm draws, 0 to 6, read as the model reads it, and of any other, which xterm and the terminal
-ignore, withheld; DECSTR (`CSI ! p`), which departs from the model; and every other withheld: the
-rectangle operations, the pen and colour stacks, the protection, the bell's volume and the
-locator's settings among them. DECRQM (`CSI Ps $ p`, `CSI ? Ps $ p`) the terminal owns
-(`Csi.modeAsked`). -/
+xterm draws, 0 to 6, read as the model reads it; of 7, xterm's cursor as its resources set it, read
+as the cursor the model starts with, the terminal's own shape, steady (`0 SP q`, then `?12l`), as
+xterm shows it under its default resources, a steady block, where xterm under `cursorUnderLine`,
+`cursorBar` or `cursorBlink` shows its own initial cursor, kitty reads 7 as it reads 0, and VTE
+and tmux 3.8 ignore it; and of any other, which xterm and the terminal ignore, withheld; DECSTR
+(`CSI ! p`), which departs from the model; and every other withheld: the rectangle operations, the
+pen and colour stacks, the protection, the bell's volume and the locator's settings among them.
+DECRQM (`CSI Ps $ p`, `CSI ? Ps $ p`) the terminal owns (`Csi.modeAsked`). -/
 @[expose]
 def interVerdict (vs : List Nat) : Option UInt8 → UInt8 → UInt8 → Verdict
-  | none, 0x20, 0x71 => if h : vs.getD 0 0 < 7 then .reads [.shape ⟨vs.getD 0 0, h⟩] else .withheld
+  | none, 0x20, 0x71 =>
+    if h : vs.getD 0 0 < 7 then .reads [.shape ⟨vs.getD 0 0, h⟩]
+    else if vs.getD 0 0 = 7 then .reads [.shape 0, .set .blink false] else .withheld
   | none, 0x21, 0x70 => .departs .unmodelled
   | _, _, _ => .withheld
 

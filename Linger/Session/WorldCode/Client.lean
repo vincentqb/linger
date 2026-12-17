@@ -291,10 +291,12 @@ Ownership was released after loading, so this viewer cannot block another proces
 resuming the session. A signal of `handbackSignals` ends it as the detach key does, and it answers
 `stopped` with the first that came, even during the handback (`watching`). It writes whole repaints,
 each of which leaves the terminal between sequences and characters (`replay_restores`), and whole
-titles, so its handback is `Terminal.Render.leaveFrom true`, with no CAN. -/
+titles, so its handback is `Terminal.Render.leaveFrom true`, with no CAN, its tab stops for the
+width the viewer last read of its terminal, 0 before it reads one (`lastWidth`). -/
 def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Display.Status.Status) :
     IO Outcome :=
   watching handbackSignals Outcome.stopped fun stops => do
+    let lastWidth ← IO.mkRef 0
     let saved ← termRaw stdinFd
     let sizes ← resizes
     try
@@ -307,6 +309,7 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
       while true do
         let resized ← sizes.came
         let size ← winsizeGet stdinFd
+        lastWidth.set size.1.toNat
         if lastSize.isNone || resized || !sizes.heard && lastSize != some size then
           let cols := if size.1 == 0 then snapshot.colCount else size.1.toNat
           let rows := if size.2 == 0 then snapshot.rowCount else size.2.toNat
@@ -343,7 +346,7 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
     finally
       sizes.stop
       try
-        writeAll stdoutFd (ByteArray.mk (Terminal.Render.leaveFrom true).toArray)
+        writeAll stdoutFd (ByteArray.mk (Terminal.Render.leaveFrom true (← lastWidth.get)).toArray)
       finally
         termRestore stdinFd saved
 
@@ -379,7 +382,8 @@ the program's sequences, as a title is (`Terminal.Title.update`), at most `alert
 the terminal handed back on the same path, and it answers `stopped` with the first that came,
 even during the handback (`watching`). The handback begins with CAN when the program's output left
 the terminal inside a sequence or a character, as the observer saw it, so that no prefix of it
-changes the title (`Terminal.Render.leaveFrom`, `leave_titles_last`). -/
+changes the title (`Terminal.Render.leaveFrom`, `leave_titles_last`), and its tab stops are for
+the width the client last read of its terminal. -/
 private def converse (name : String) (fd : UInt32)
     (sample :
       Nat →
@@ -393,6 +397,9 @@ private def converse (name : String) (fd : UInt32)
         -- itself: a writable client types whatever its size
         let mode : Linger.Session.Mode := if readOnly then .readOnly else .writable
         let (cols, rows) ← winsizeGet stdinFd
+        -- the width the client last read of its terminal, read-only or not, for the handback's
+        -- tab stops
+        let lastWidth ← IO.mkRef cols.toNat
         let saved ← termRaw stdinFd
         let mut lastSize := (cols, rows)
         let mut dec : Decoder := Linger.Session.wire.start
@@ -444,6 +451,7 @@ private def converse (name : String) (fd : UInt32)
               leaving := true
               continue
             let size ← winsizeGet stdinFd
+            lastWidth.set size.1.toNat
             if size != lastSize && !readOnly then
               lastSize := size
               sendMsg fd (.resize size.1 size.2)
@@ -513,7 +521,8 @@ private def converse (name : String) (fd : UInt32)
           -- These cleanups are nested, not sequential: a broken stdout must not
           -- prevent termios restoration, and neither failure may leak the socket.
           try
-            writeAll stdoutFd (ByteArray.mk (Terminal.Render.leaveFrom (← atEdge.get)).toArray)
+            let leave := Terminal.Render.leaveFrom (← atEdge.get) (← lastWidth.get)
+            writeAll stdoutFd (ByteArray.mk leave.toArray)
           finally
             termRestore stdinFd saved
         return result

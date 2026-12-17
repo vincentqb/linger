@@ -274,12 +274,11 @@ theorem spared_cursorPendingAnsi (v : Vt) : Spared (cursorPendingAnsi v) := by
     exact Spared.streamPred.append (spared_modeSet 7 true) (spared_irm false)
   · exact Spared.streamPred.nil
 
-/-- The repaint is its opening, which grounds any receiver, then what follows it. -/
-theorem restore_opening (v : Vt) :
+/-- The repaint is its lead, which grounds any receiver, then what follows it. -/
+theorem restore_lead (v : Vt) :
     restore v =
-      opening ++
-        (modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
-          csiNum2 1 v.rows 0x72 ++
+      lead.flatMap Write.bytes ++
+        (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
           escCharset 0x28 0x42 ++
           escCharset 0x29 0x42 ++
           [0x0F] ++
@@ -297,11 +296,10 @@ theorem restore_opening (v : Vt) :
           cursorPendingAnsi v) := by
   simp only [restore, restoreBody, prologueAnsi, List.append_assoc]
 
-/-- Everything the repaint writes after its opening bracket keeps what XTSAVE saved. -/
-theorem spared_after_opening (v : Vt) :
+/-- Everything the repaint writes after its lead keeps what XTSAVE saved. -/
+theorem spared_after_lead (v : Vt) :
     Spared
-      (modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
-        csiNum2 1 v.rows 0x72 ++
+      (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
         escCharset 0x28 0x42 ++
         escCharset 0x29 0x42 ++
         [0x0F] ++
@@ -343,18 +341,17 @@ theorem spared_after_opening (v : Vt) :
     Spared.streamPred.append ?_ (spared_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
   refine Spared.streamPred.append ?_ (spared_csiNum2 1 _ (by decide) (by decide) (by decide))
   refine Spared.streamPred.append ?_ (spared_modeSet 7 true)
-  refine Spared.streamPred.append ?_ (spared_modeSet 6 false)
   exact
-    Spared.streamPred.append (spared_modeSet 1049 false)
-      (spared_csiNum 4 (by decide) (by decide) (by decide))
+    Spared.streamPred.append (spared_csiNum 4 (by decide) (by decide) (by decide))
+      (spared_modeSet 6 false)
 
 /-- **The repaint keeps what XTSAVE saved in any receiver**: it saves no mode itself. -/
 theorem restore_slots_any (v w : Vt) : (w.feed (restore v)).slots = w.slots := by
-  rw [restore_opening, feed_append]
-  obtain ⟨hg, hu⟩ := opening_grounds w
+  rw [restore_lead, feed_append]
+  obtain ⟨hg, hu⟩ := lead_grounds w
   exact
-    (spared_after_opening v _ hg hu).2.2.trans
-      (slots_feed opening w (sparesFeed_of_fold (by decide)))
+    (spared_after_lead v _ hg hu).2.2.trans
+      (slots_feed (lead.flatMap Write.bytes) w (sparesFeed_of_fold (by decide +kernel)))
 
 /-- Setting the modes keeps what XTSAVE saved. -/
 theorem slots_modes (u : Vt) (m : Modes) : ({ u with modes := m } : Vt).slots = u.slots := rfl

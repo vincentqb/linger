@@ -599,35 +599,78 @@ theorem title_update_drawn (v : Terminal.Vt.Vt) (title : String)
   · exact title_ansi_drawn title free
   · exact drawn_nil
 
-/-- The handback is clean: the end of a string and of a hyperlink, the pieces that reset what an
-application may have left on, the terminal's own cursor shape among them, then an empty title. -/
-theorem leaveAnsi_clean : Clean Terminal.Render.leaveAnsi := by
-  refine
-    ⟨[.esc 0x5C, .unlink, .csi true [1049] 0x6C, .csi false [4] 0x6C, .shapeDefault,
-        .csi true [12] 0x6C, .csi true [25] 0x68, .csi true [2004] 0x6C, .csi true [9] 0x6C,
-        .csi true [1000] 0x6C, .csi true [1001] 0x6C, .csi true [1002] 0x6C, .csi true [1003] 0x6C,
-        .csi true [1005] 0x6C, .csi true [1006] 0x6C, .csi true [1015] 0x6C, .csi true [1016] 0x6C,
-        .csi true [1004] 0x6C, .csi true [1034] 0x6C, .csi true [1] 0x6C, .esc 0x3E,
-        .csi true [5] 0x6C, .csi true [6] 0x6C, .csi true [7] 0x68, .csi true [2026] 0x6C,
-        .csi false [] 0x72, .ascii false, .ascii true, .shiftIn, .csi false [999, 1] 0x48,
-        .csi false [0] 0x6D, .title []],
-      by simp [Piece.Ok], ?_⟩
-  simp only [Terminal.Render.leaveAnsi, Terminal.Render.handback, List.flatMap_cons,
-    List.flatMap_nil, Terminal.Render.Write.bytes, params_digits]
-  simp [Piece.bytes, digits, render_digits]
+/-- A control sequence with no intermediate byte, as the terminal package writes it, is the spec's
+piece. -/
+theorem csi_write_bytes (priv : Bool) (params : List Nat) (final : UInt8) :
+    (Terminal.Render.Write.csi priv params [] final).bytes =
+      (Piece.csi priv params final).bytes := by
+  simp [Terminal.Render.Write.bytes, Piece.bytes, params_digits, funext render_digits]
 
-/-- What a client writes to hand the terminal back from between sequences and characters is
-clean, the handback alone, and from inside a sequence, a string or a character it is CAN, which
+/-- A control sequence with no intermediate byte that linger may write is clean. -/
+theorem clean_csi_write {priv : Bool} {params : List Nat} {final : UInt8}
+    (ok : (Piece.csi priv params final).Ok) :
+    Clean (Terminal.Render.Write.csi priv params [] final).bytes := by
+  rw [csi_write_bytes]
+  exact clean_piece ok
+
+/-- The tab stops the handback writes are clean, at every width: every stop cleared, the cursor
+moved to a column and a stop set there, and a stop every eight columns. -/
+theorem tabStops_clean (width : Nat) :
+    Clean ((Terminal.Render.tabStops width).flatMap Terminal.Render.Write.bytes) := by
+  refine clean_flatMap fun w hw => ?_
+  simp only [Terminal.Render.tabStops, List.mem_append, List.mem_singleton] at hw
+  rcases hw with hw | rfl
+  · split at hw
+    · simp at hw
+    · simp only [List.mem_cons, List.mem_flatMap, List.mem_filter, List.mem_range, List.not_mem_nil,
+        or_false] at hw
+      rcases hw with rfl | ⟨i, -, rfl | rfl⟩
+      · exact clean_csi_write (by simp [Piece.Ok])
+      · exact clean_csi_write (by simp [Piece.Ok])
+      · exact clean_piece (p := .esc 0x48) (by simp [Piece.Ok])
+  · exact clean_csi_write (by simp [Piece.Ok])
+
+/-- The handback is clean, at every width: the end of a string, the margins off, the visit to the
+alternate screen with its stop every eight columns, the main screen, the end of a hyperlink and the
+colours back to the terminal's own; the tab stops; then the pieces that reset what an application
+may have left on, the terminal's own cursor shape among them, and an empty title. -/
+theorem leaveAnsi_clean (width : Nat) : Clean (Terminal.Render.leaveAnsi width) := by
+  unfold Terminal.Render.leaveAnsi Terminal.Render.handback
+  rw [List.flatMap_append, List.flatMap_append]
+  refine clean_append (clean_append ?_ (tabStops_clean width)) ?_
+  · refine
+      ⟨[.esc 0x5C, .csi true [69] 0x6C, .csi true [1049] 0x68, .csi true [5] 0x57,
+          .csi true [1049] 0x6C, .unlink, .colourReset 104, .colourReset 110, .colourReset 111,
+          .colourReset 112],
+        by simp [Piece.Ok], ?_⟩
+    simp only [List.flatMap_cons, List.flatMap_nil, Terminal.Render.Write.bytes, params_digits]
+    simp [Piece.bytes, digits, render_digits, Terminal.Vt.Conform.dec_eq_digits]
+  · refine
+      ⟨[.csi false [4] 0x6C, .csi true [12] 0x6C, .shapeDefault, .shapeOwn, .csi true [25] 0x68,
+          .csi true [2004] 0x6C, .csi true [9] 0x6C, .csi true [1000] 0x6C, .csi true [1001] 0x6C,
+          .csi true [1002] 0x6C, .csi true [1003] 0x6C, .csi true [1005] 0x6C,
+          .csi true [1006] 0x6C, .csi true [1015] 0x6C, .csi true [1016] 0x6C,
+          .csi true [1004] 0x6C, .csi true [1034] 0x6C, .csi true [1] 0x6C, .esc 0x3E,
+          .csi true [5] 0x6C, .csi true [6] 0x6C, .csi true [7] 0x68, .csi true [2026] 0x6C,
+          .csi false [] 0x72, .ascii false, .ascii true, .shiftIn, .csi false [999, 1] 0x48,
+          .csi false [0] 0x6D, .title []],
+        by simp [Piece.Ok], ?_⟩
+    simp only [List.flatMap_cons, List.flatMap_nil, Terminal.Render.Write.bytes, params_digits]
+    simp [Piece.bytes, digits, render_digits]
+
+/-- What a client writes to hand a terminal of any width back from between sequences and characters
+is clean, the handback alone, and from inside a sequence, a string or a character it is CAN, which
 cancels it, then that. -/
-theorem leaveFrom_clean :
-    Clean (Terminal.Render.leaveFrom true) ∧
-      Terminal.Render.leaveFrom false = 0x18 :: Terminal.Render.leaveFrom true := by
+theorem leaveFrom_clean (width : Nat) :
+    Clean (Terminal.Render.leaveFrom true width) ∧
+      Terminal.Render.leaveFrom false width = 0x18 :: Terminal.Render.leaveFrom true width := by
   have e (b : Bool) :
-    Terminal.Render.leaveFrom b = (if b then [] else [0x18]) ++ Terminal.Render.leaveAnsi := by
+    Terminal.Render.leaveFrom b width =
+      (if b then [] else [0x18]) ++ Terminal.Render.leaveAnsi width := by
     simp only [Terminal.Render.leaveFrom]
   refine ⟨?_, ?_⟩
   · rw [e]
-    exact leaveAnsi_clean
+    exact leaveAnsi_clean width
   · rw [e, e]
     rfl
 
@@ -671,12 +714,14 @@ theorem not_clean_reset_prefix (rest : List UInt8) : ¬Clean (0x1B :: 0x63 :: re
       simp only [Piece.Ok] at first
       simp only [List.flatMap_cons, Piece.bytes, List.cons_append, List.nil_append,
         List.cons.injEq] at eq
-      rcases first with rfl | rfl <;> simp at eq
+      rcases first with rfl | rfl | rfl <;> simp at eq
     | ascii g1 => cases g1 <;> simp [Piece.bytes] at eq
     | shiftIn => simp [Piece.bytes] at eq
     | shapeDefault => simp [Piece.bytes] at eq
+    | shapeOwn => simp [Piece.bytes] at eq
     | notify cs => simp [Piece.bytes] at eq
     | unlink => simp [Piece.bytes] at eq
+    | colourReset code => simp [Piece.bytes] at eq
 
 /-- `ESC c`, which resets a terminal, is not clean. -/
 theorem not_clean_reset : ¬Clean [0x1B, 0x63] := not_clean_reset_prefix []
@@ -776,11 +821,13 @@ theorem not_clean_erase_line_prefix (rest : List UInt8) :
       simp only [Piece.Ok] at first
       simp only [List.flatMap_cons, Piece.bytes, List.cons_append, List.nil_append,
         List.cons.injEq] at eq
-      rcases first with rfl | rfl <;> simp at eq
+      rcases first with rfl | rfl | rfl <;> simp at eq
     | ascii g1 => cases g1 <;> simp [Piece.bytes] at eq
     | shiftIn => simp [Piece.bytes] at eq
     | shapeDefault => simp [Piece.bytes] at eq
+    | shapeOwn => simp [Piece.bytes] at eq
     | notify cs => simp [Piece.bytes] at eq
     | unlink => simp [Piece.bytes] at eq
+    | colourReset code => simp [Piece.bytes] at eq
 
 end Linger.Display

@@ -1422,6 +1422,10 @@ inductive Write where
   | control (byte : UInt8)
   /-- OSC 8 with no parameters and no URI, ended by ST: the end of a hyperlink. -/
   | unlink
+  /-- OSC `code` with no parameters, ended by ST: xterm's reset of the colours `code` names to the
+  terminal's own, the palette's (104), the default foreground's (110), the default background's
+  (111) and the cursor's (112). -/
+  | colourReset (code : Nat)
 
 /-- The bytes of a write: a title's text in UTF-8, the parameters in decimal, separated by `;`. -/
 @[expose]
@@ -1432,51 +1436,100 @@ def Write.bytes : Write → Bytes
   | .esc inter final => 0x1B :: inter ++ [final]
   | .control byte => [byte]
   | .unlink => [0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C]
+  | .colourReset code => [0x1B, 0x5D] ++ Vt.Ref.dec code ++ [0x1B, 0x5C]
 
-/-- What linger writes first to a terminal it repaints or hands back: ST (`ESC \`), which ends a
-string a program left open, then the end of a hyperlink (`Write.unlink`), which would otherwise
-link what follows. -/
+/-- What a repaint writes first, after its opening bracket: ST (`ESC \`), which ends a string a
+program left open; the left and right margins off (`?69l`), which the program the client runs, or
+a previous occupant of its terminal, may have left and which would confine the paint as a scroll
+region would; the main screen (`?1049l`); and the end of a hyperlink (`OSC 8 ; ; ST`), which would
+otherwise link what follows, after `?1049l`, since tmux 3.8 gives back at `?1049l` the pen it
+saved at `?1049h`, a hyperlink with it, even on the main screen (screen.c 742-751). -/
 @[expose]
-def opening : Bytes := [0x1B, 0x5C] ++ Write.unlink.bytes
+def lead : List Write := [.esc [] 0x5C, .csi true [69] [] 0x6C, .csi true [1049] [] 0x6C, .unlink]
 
-/-- What linger writes to hand the terminal back as a client detaches, and nothing more: the reset
-of each setting a program may have left that would hamper the shell after it. In order: ST
-(`ESC \`), which ends a string the program left open, and the end of a hyperlink (`OSC 8 ; ;
-ST`); the main screen (`?1049l`); replace mode (`4l`); the cursor in the terminal's own shape
-(`0 SP q`), steady (`?12l`) and shown (`?25h`); bracketed paste off (`?2004l`); mouse reports off,
-every protocol (`?9l`, `?1000l`, `?1001l`, `?1002l`, `?1003l`) and every encoding (`?1005l`,
-`?1006l`, `?1015l`, `?1016l`), and focus reports off (`?1004l`); the meta key's eighth bit off
-(`?1034l`); normal cursor keys (`?1l`) and keypad (`ESC >`); reverse video off (`?5l`); origin mode
-off (`?6l`) and autowrap on (`?7h`); no synchronized update open (`?2026l`); the whole screen to
-scroll (`CSI r`); ASCII in G0 and G1 (`ESC ( B`, `ESC ) B`), with G0 shifted in (SI); the cursor
-at the bottom left (`CSI 999 ; 1 H`); the default pen (`SGR 0`); and the empty title. -/
+/-- The tab stops a terminal `width` columns wide starts with, one every eight columns, written
+over whatever stops a program left: every stop cleared (TBC 3, `CSI 3 g`); at each column `i` of
+the terminal, counted from 0, that is a multiple of eight but the first, the cursor moved there
+(CHA, `CSI i+1 G`) and a stop set (HTS, `ESC H`); then DECST8C
+(`CSI ? 5 W`), with which xterm, VTE and kitty set every stop eight apart however wide the terminal
+becomes, as xterm keeps stops past its width and sets none there when it widens, and which tmux 3.8
+ignores, so that the stops the pairs set stand there. A terminal whose width linger has not read,
+0, gets DECST8C alone, so that one that knows it still gets its stops and none loses every stop to
+`CSI 3 g`. A parameter is capped at 65535, so CHA cannot reach a column past 65534: on a terminal
+more than 65536 columns wide, wider than any 16-bit `ws_col`, each stop past it is set at 65534
+instead. -/
 @[expose]
-def handback : List Write :=
-  [.esc [] 0x5C, .unlink, .csi true [1049] [] 0x6C, .csi false [4] [] 0x6C,
-    .csi false [0] [0x20] 0x71, .csi true [12] [] 0x6C, .csi true [25] [] 0x68,
-    .csi true [2004] [] 0x6C, .csi true [9] [] 0x6C, .csi true [1000] [] 0x6C,
-    .csi true [1001] [] 0x6C, .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C,
-    .csi true [1005] [] 0x6C, .csi true [1006] [] 0x6C, .csi true [1015] [] 0x6C,
-    .csi true [1016] [] 0x6C, .csi true [1004] [] 0x6C, .csi true [1034] [] 0x6C,
-    .csi true [1] [] 0x6C, .esc [] 0x3E, .csi true [5] [] 0x6C, .csi true [6] [] 0x6C,
-    .csi true [7] [] 0x68, .csi true [2026] [] 0x6C, .csi false [] [] 0x72, .esc [0x28] 0x42,
-    .esc [0x29] 0x42, .control 0x0F, .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
+def tabStops (width : Nat) : List Write :=
+  (if width = 0 then []
+    else
+      .csi false [3] [] 0x67 ::
+        ((List.range width).filter fun i => i % 8 == 0 && i != 0).flatMap fun i =>
+          [.csi false [i + 1] [] 0x47, .esc [] 0x48]) ++
+    [.csi true [5] [] 0x57]
 
-/-- What linger writes to hand the terminal back as a client detaches, from where what the client
-was shown left its terminal: the handback (`handback`) when between sequences and characters
-(`atBoundary`), and else CAN first. CAN (ECMA-48 8.3.6) cancels the sequence or string the
-terminal is inside, which linger will never finish, so that the terminal applies none of it, as
-the handback's ST would apply a title the session's program had begun; linger writes it only
-then, as clients are owed a CAN only when they are inside a sequence the mediator withholds the
-rest of. A terminal that reads CAN as data within a string, as kitty does, then ends the string at
-the handback's ST. tmux 3.8 applies the string at CAN, as at ST, since its parser runs a string's
-handler however the string ends (input.c): under tmux the title cut short still shows until the
-handback's own. An xterm whose decTerminalID is 100 to 199 draws ▒ (U+2592) at the cursor for
-this CAN, as a VT100 does for a sequence it cancels (charproc.c 3680-3692). At xterm's default,
-420, it draws nothing. -/
+/-- What linger writes to hand the terminal back as a client detaches, for a terminal `width`
+columns wide, the width the client last read, and nothing more: the reset of each setting a program
+may have left that would hamper the shell after it. In order: ST (`ESC \`), which ends a string the
+program left open; the left and right margins off (`?69l`), since neither DECSC nor `?1049h` saves
+them, so `?1049l` cannot set them again, and under the origin mode xterm's `?1049l` restores, CHA
+counts from the left margin; a visit to the alternate screen, `?1049h`, DECST8C (`CSI ? 5 W`) and
+`?1049l`, the main screen, the handback's only `?1049l`, so that kitty, which keeps each screen's
+stops apart (screen.c 202-205) and whose DECST8C resets the shown screen's alone (vt-parser.c
+1422-1425, screen.c 5224-5226), resets its alternate screen's stops whichever screen the handback
+starts on: neither kitty, tmux nor xterm changes screens at `?1049h` on the alternate screen or at
+`?1049l` on the main one, though xterm 414's `?1049h` there still saves the cursor and clears the
+alternate screen it then leaves (charproc.c, `srm_OPT_ALTBUF_CURSOR`), which kitty and tmux leave;
+the end of a hyperlink (`OSC 8 ; ; ST`), after `?1049l`, since tmux 3.8 gives back at `?1049l` the
+pen it saved at `?1049h`, a hyperlink with it, even on the main screen; the terminal's own colours,
+every colour a program sets (OSC 4, 10, 11 and 12) reset, the palette's (OSC 104), the default
+foreground's and background's (OSC 110, 111) and the cursor's (OSC 112), as xterm, tmux 3.8, VTE
+and kitty read them; the tab stops the terminal starts with (`tabStops`), for the main screen's
+stops and for a terminal without DECST8C, such as tmux 3.8, which keeps one set for both screens;
+replace mode (`4l`); the cursor steady (`?12l`), then in the terminal's own shape (`0 SP q`,
+`7 SP q`), so that the terminal's own cursor comes last: tmux, VTE and kitty read 0 as their own
+cursor, blinking or steady as set, which `?12l` after it would leave steady, and xterm reads 0 as
+DEC's blinking block and 7 as its cursor as its resources set it, a steady block by default, which
+tmux and VTE ignore and kitty reads as it reads 0; the cursor shown (`?25h`); bracketed paste off
+(`?2004l`); mouse reports off, every protocol (`?9l`, `?1000l`, `?1001l`, `?1002l`, `?1003l`) and
+every encoding (`?1005l`, `?1006l`, `?1015l`, `?1016l`), and focus reports off (`?1004l`); the
+meta key's eighth bit off (`?1034l`); normal cursor keys (`?1l`) and keypad (`ESC >`); reverse
+video off (`?5l`); origin mode off (`?6l`) and autowrap on (`?7h`); no synchronized update open
+(`?2026l`); the whole screen to scroll (`CSI r`); ASCII in G0 and G1 (`ESC ( B`, `ESC ) B`), with
+G0 shifted in (SI); the cursor at the bottom left (`CSI 999 ; 1 H`), wherever the visit and the
+tab stops' CHAs left it; the default pen (`SGR 0`); and the empty title. Under xterm's
+`cursorBlink` resource, 7 leaves the cursor steady, as xterm inverts there the blinking a sequence
+asks for (`cursorBlinkXOR`). -/
 @[expose]
-def leaveWrites (atBoundary : Bool) : List Write :=
-  (if atBoundary then [] else [.control 0x18]) ++ handback
+def handback (width : Nat) : List Write :=
+  [.esc [] 0x5C, .csi true [69] [] 0x6C, .csi true [1049] [] 0x68, .csi true [5] [] 0x57,
+      .csi true [1049] [] 0x6C, .unlink, .colourReset 104, .colourReset 110, .colourReset 111,
+      .colourReset 112] ++
+    tabStops width ++
+    [.csi false [4] [] 0x6C, .csi true [12] [] 0x6C, .csi false [0] [0x20] 0x71,
+      .csi false [7] [0x20] 0x71, .csi true [25] [] 0x68, .csi true [2004] [] 0x6C,
+      .csi true [9] [] 0x6C, .csi true [1000] [] 0x6C, .csi true [1001] [] 0x6C,
+      .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1005] [] 0x6C,
+      .csi true [1006] [] 0x6C, .csi true [1015] [] 0x6C, .csi true [1016] [] 0x6C,
+      .csi true [1004] [] 0x6C, .csi true [1034] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E,
+      .csi true [5] [] 0x6C, .csi true [6] [] 0x6C, .csi true [7] [] 0x68, .csi true [2026] [] 0x6C,
+      .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42, .control 0x0F,
+      .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
+
+/-- What linger writes to hand the terminal back as a client detaches, for a terminal `width`
+columns wide, from where what the client was shown left its terminal: the handback for that width
+(`handback width`) when between sequences and characters (`atBoundary`), and else CAN first. CAN
+(ECMA-48 8.3.6) cancels the sequence or string the terminal is inside, which linger will never
+finish, so that the terminal applies none of it, as the handback's ST would apply a title the
+session's program had begun; linger writes it only then, as clients are owed a CAN only when they
+are inside a sequence the mediator withholds the rest of. A terminal that reads CAN as data within a
+string, as kitty does, then ends the string at the handback's ST. tmux 3.8 applies the string at
+CAN, as at ST, since its parser runs a string's handler however the string ends (input.c): under
+tmux the title cut short still shows until the handback's own. An xterm whose decTerminalID is 100
+to 199 draws ▒ (U+2592) at the cursor for this CAN, as a VT100 does for a sequence it cancels
+(charproc.c 3680-3692). At xterm's default, 420, it draws nothing. -/
+@[expose]
+def leaveWrites (atBoundary : Bool) (width : Nat) : List Write :=
+  (if atBoundary then [] else [.control 0x18]) ++ handback width
 
 end Terminal.Render
 

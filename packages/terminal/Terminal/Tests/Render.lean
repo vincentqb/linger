@@ -418,7 +418,7 @@ example :
     ((dirty 6 3).modes.cursorShape == 2 &&
         ((dirty 6 3).feed (restore (screen 6 3 "hi\x1b[6 q"))).modes.cursorShape == 6 &&
         ((dirty 6 3).feed (restore (screen 6 3 "hi"))).modes.cursorShape == 0 &&
-        ((screen 6 3 "hi\x1b[6 q").feed leaveAnsi).modes.cursorShape == 0) =
+        ((screen 6 3 "hi\x1b[6 q").feed (leaveAnsi 6)).modes.cursorShape == 0) =
       true := by
   native_decide
 
@@ -804,7 +804,7 @@ number is here rather than `sbReplayBytes` because the emitted stage is **not**
 bounded by the budget — only by the budget plus `2 * rows + 19`. -/
 example :
     (costSum heavyRing == 260844 && (scrollbackAnsi heavyRing).length == 260219 &&
-        (restore heavyRing).length == 261485 &&
+        (restore heavyRing).length == 261491 &&
         stageInBudget heavyRing) =
       true := by
   native_decide
@@ -874,24 +874,24 @@ def sane (rows : Nat) (w : Vt) : Bool :=
 /-- A dirty client is not sane, or the checks below would hold vacuously. -/
 example : sane 3 (dirty 6 3) = false := by native_decide
 
-example : sane 3 ((dirty 6 3).feed leaveAnsi) = true := by native_decide
+example : sane 3 ((dirty 6 3).feed (leaveAnsi 6)) = true := by native_decide
 
 /-- …from every parser state a dying program can leave, too. -/
-example : sane 3 ((midOsc 6 3).feed leaveAnsi) = true := by native_decide
+example : sane 3 ((midOsc 6 3).feed (leaveAnsi 6)) = true := by native_decide
 
-example : sane 3 ((midDcs 6 3).feed leaveAnsi) = true := by native_decide
+example : sane 3 ((midDcs 6 3).feed (leaveAnsi 6)) = true := by native_decide
 
-example : sane 3 ((midCsi 6 3).feed leaveAnsi) = true := by native_decide
+example : sane 3 ((midCsi 6 3).feed (leaveAnsi 6)) = true := by native_decide
 
-example : sane 3 ((midEscInter 6 3).feed leaveAnsi) = true := by native_decide
+example : sane 3 ((midEscInter 6 3).feed (leaveAnsi 6)) = true := by native_decide
 
-example : sane 3 ((midUtf8 6 3).feed leaveAnsi) = true := by native_decide
+example : sane 3 ((midUtf8 6 3).feed (leaveAnsi 6)) = true := by native_decide
 
 /-- The worst real case: a full-screen application that died mid-OSC. Both halves of
 the hazard at once — dirty modes *and* a parser that eats what it is sent. -/
 def dirtyMidOsc (cols rows : Nat) : Vt := feedStr (dirty cols rows) "\x1b]2;half"
 
-example : sane 3 ((dirtyMidOsc 6 3).feed leaveAnsi) = true := by native_decide
+example : sane 3 ((dirtyMidOsc 6 3).feed (leaveAnsi 6)) = true := by native_decide
 
 /-- `leave_grounds`'s `∀ w` ranges over receivers that eat what they are sent: this one reads
 text into the title it is collecting, and its screen shows none of it. -/
@@ -904,7 +904,7 @@ example :
 /-- The lead-in ends the string as its ST does. Without it the hand-back still grounds this
 receiver: its first `ESC [` abandons the OSC and begins a control sequence, as xterm reads an ESC
 inside a string. -/
-example : sane 3 ((dirtyMidOsc 6 3).feed (leaveAnsi.drop 2)) = true := by native_decide
+example : sane 3 ((dirtyMidOsc 6 3).feed ((leaveAnsi 6).drop 2)) = true := by native_decide
 
 /-! ## `screenText` — the capture stream, exact bytes -/
 

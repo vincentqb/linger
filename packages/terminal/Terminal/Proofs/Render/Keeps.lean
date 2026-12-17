@@ -710,6 +710,76 @@ theorem fixes_unlink {α : Type} {π : Vt → α} (hb : PsBlind π) : Fixes π W
     rw [show ({ v with last := none } : Vt) = { v with pstate := v.pstate, last := none } from rfl,
       hb]⟩
 
+/-- An OSC of three bytes that begins with `1`, ended by ST, from ground with nothing
+half-decoded, changes nothing but REP's character, which it forgets: it names no title. -/
+theorem osc1_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (b d : UInt8)
+    (hb : b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A)
+    (hd : d ≠ 0x1B ∧ d ≠ 0x07 ∧ d ≠ 0x18 ∧ d ≠ 0x1A) :
+    v.feed [0x1B, 0x5D, 0x31, b, d, 0x1B, 0x5C] = { v with last := none } := by
+  have e0 : (v.step 0x1B).step 0x5D = { v with pstate := .osc #[] false } := by
+    rw [esc_step_eq hg hu, step_of_esc_quiet 0x5D rfl (by simpa using hu)]
+    unfold Vt.stepEsc
+    rfl
+  have e1 :
+      Vt.step { v with pstate := .osc #[] false } 0x31 = { v with pstate := .osc #[0x31] false } :=
+    osc_push_eq (v := { v with pstate := .osc #[] false }) (acc := #[]) 0x31 rfl hu (by decide)
+      (by decide) (by decide) (by decide) (by decide)
+  have e2 :
+      Vt.step { v with pstate := .osc #[0x31] false } b =
+        { v with pstate := .osc #[0x31, b] false } :=
+    osc_push_eq (v := { v with pstate := .osc #[0x31] false }) (acc := #[0x31]) b rfl hu hb.1
+      hb.2.1 hb.2.2.1 hb.2.2.2 (by decide)
+  have e3 :
+      Vt.step { v with pstate := .osc #[0x31, b] false } d =
+        { v with pstate := .osc #[0x31, b, d] false } :=
+    osc_push_eq (v := { v with pstate := .osc #[0x31, b] false }) (acc := #[0x31, b]) d rfl hu
+      hd.1 hd.2.1 hd.2.2.1 hd.2.2.2 (by simp)
+  have e4 :
+      Vt.step { v with pstate := .osc #[0x31, b, d] false } 0x1B =
+        { v with pstate := .osc #[0x31, b, d] true } := by
+    rw [step_of_osc_quiet (v := { v with pstate := .osc #[0x31, b, d] false }) (0x1B : UInt8) rfl
+      hu]
+    rfl
+  have e5 :
+      Vt.step { v with pstate := .osc #[0x31, b, d] true } 0x5C = { v with last := none } := by
+    rw [step_of_osc_quiet (v := { v with pstate := .osc #[0x31, b, d] true }) (0x5C : UInt8) rfl
+      hu]
+    cases v
+    simp only at hg hu
+    subst hg hu
+    rfl
+  show (((((((v.step 0x1B).step 0x5D).step 0x31).step b).step d).step 0x1B).step 0x5C) = _
+  rw [e0, e1, e2, e3, e4, e5]
+
+/-- **The reset of a colour to the terminal's own**, OSC 104, 110, 111 or 112 ended by ST, from
+ground with nothing half-decoded, changes nothing but REP's character: linger's terminal keeps no
+colour of its own. -/
+theorem colourReset_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {c : Nat}
+    (hc : c = 104 ∨ c = 110 ∨ c = 111 ∨ c = 112) :
+    v.feed (Write.colourReset c).bytes = { v with last := none } := by
+  rcases hc with rfl | rfl | rfl | rfl
+  · rw [show (Write.colourReset 104).bytes = [0x1B, 0x5D, 0x31, 0x30, 0x34, 0x1B, 0x5C] from by
+        decide +kernel]
+    exact osc1_feed_eq hg hu _ _ (by decide) (by decide)
+  · rw [show (Write.colourReset 110).bytes = [0x1B, 0x5D, 0x31, 0x31, 0x30, 0x1B, 0x5C] from by
+        decide +kernel]
+    exact osc1_feed_eq hg hu _ _ (by decide) (by decide)
+  · rw [show (Write.colourReset 111).bytes = [0x1B, 0x5D, 0x31, 0x31, 0x31, 0x1B, 0x5C] from by
+        decide +kernel]
+    exact osc1_feed_eq hg hu _ _ (by decide) (by decide)
+  · rw [show (Write.colourReset 112).bytes = [0x1B, 0x5D, 0x31, 0x31, 0x32, 0x1B, 0x5C] from by
+        decide +kernel]
+    exact osc1_feed_eq hg hu _ _ (by decide) (by decide)
+
+/-- The reset of a colour fixes whatever a projection blind to the parser state reads. -/
+theorem fixes_colourReset {α : Type} {π : Vt → α} (hb : PsBlind π) {c : Nat}
+    (hc : c = 104 ∨ c = 110 ∨ c = 111 ∨ c = 112) : Fixes π (Write.colourReset c).bytes := by
+  intro v hg hu
+  rw [colourReset_feed_eq hg hu hc]
+  exact ⟨hg, hu, by
+    rw [show ({ v with last := none } : Vt) = { v with pstate := v.pstate, last := none } from rfl,
+      hb]⟩
+
 theorem keeps_unlink : Keeps Write.unlink.bytes := fixes_unlink psBlind_grid
 
 /-! ### The digit bridge, and the last tail stage
@@ -810,6 +880,43 @@ theorem shape_feed_eq (k : Fin 7) {v : Vt} (hg : v.pstate = .ground) (hu : v.u8n
     space_q_feed_eq rfl (by simpa using hu)]
   simp [Vt.csiInterEnd, CsiState.close, CsiState.shape, CsiState.blink, CsiState.first,
     CsiState.withInter, CsiState.softResets, hk, k.isLt, ← hg]
+  rw [ite_eq_left (by omega), show (k.val != 7) = true from bne_iff_ne.mpr (by omega),
+    Bool.true_and]
+
+/-- **DECSCUSR 7, as a state equation.** From ground with nothing half-decoded, `CSI 7 SP q`,
+xterm's cursor as its resources set it, sets the cursor the terminal starts with, a steady block,
+and nothing else. -/
+theorem shape7_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    v.feed (shapeAnsi 7) =
+      { v with
+        modes := { v.modes with cursorShape := 0, cursorBlink := false },
+        last := none } := by
+  rw [show shapeAnsi 7 = [0x1B, 0x5B] ++ (digits 7 ++ [0x20, 0x71]) from by
+      simp [shapeAnsi, csiB],
+    feed_append, keeps_csi_open hg hu, feed_append,
+    csi_digits_feed_eq 7 (v := { v with pstate := .csi {} }) (s := ({} : CsiState)) rfl
+      (by simpa using hu) rfl rfl,
+    space_q_feed_eq rfl (by simpa using hu)]
+  simp [Vt.csiInterEnd, CsiState.close, CsiState.shape, CsiState.blink, CsiState.first,
+    CsiState.withInter, CsiState.softResets, ← hg]
+
+/-- DECSCUSR 7 leaves alone every projection blind to the modes, as every other shape does. -/
+theorem fixes_shape7 {α : Type} {π : Vt → α}
+    (hπ : ∀ (v : Vt) (m : Modes) (l : Option Char), π { v with modes := m, last := l } = π v) :
+    Fixes π (shapeAnsi 7) := by
+  intro v hg hu
+  rw [shape7_feed_eq hg hu]
+  exact ⟨hg, hu, hπ v _ _⟩
+
+/-- A control sequence with the final byte `W`, DECST8C (`CSI ? 5 W`) among them, which sets no
+tab stop in linger's terminal: its dispatch is the identity. -/
+theorem csiDispatch_W (v : Vt) (s : CsiState) : v.csiDispatch s 0x57 = v := by
+  unfold Vt.csiDispatch
+  split <;> rfl
+
+/-- DECST8C leaves alone every projection blind to the parser state. -/
+theorem fixes_decst8c {α : Type} {π : Vt → α} (hb : PsBlind π) : Fixes π (csiPriv 5 0x57) :=
+  fixes_csiPriv hb 5 0x57 (by decide) (by decide) fun w t => by rw [csiDispatch_W]
 
 /-- DECSCUSR leaves alone every projection blind to the modes: it returns to ground, decodes
 nothing and writes only the cursor's shape. -/

@@ -605,6 +605,29 @@ theorem vt_reads_rejects_second_count :
           [.cuu 1] ok rfl).2
   exact absurd this (by decide +kernel)
 
+theorem vt_reads_rejects_shape_seven_ignored :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (ss : List Vt.Ref.Seq),
+            t.Ok →
+              t.reads = some ss →
+              (∀ s ∈ ss, s.Ok) ∧
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed) v t.bytes =
+                  (Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed) v
+                    (ss.flatMap Vt.Ref.Seq.bytes) := by
+  intro h
+  -- DECSCUSR 7, xterm's own shape, ignored as a terminal does a DECSCUSR it does not know: from a
+  -- terminal that holds a steady bar (`CSI 6 SP q`), which `0 SP q` and `?12l` make a steady block
+  have ok : (Stream.Token.seq [0x37] [0x20] 0x71).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getModes)
+      (h _ (.feed (.init 2 1) [0x1B, 0x5B, 0x36, 0x20, 0x71]) (by decide +kernel)
+          (.seq [0x37] [0x20] 0x71) [.shape 0, .set .blink false] ok rfl).2
+  exact absurd this (by decide +kernel)
+
 theorem vt_repeats (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (repeated : t.verdict = .repeated) :
     (Vt.Ref.Seq.rep t.repCount).Ok ∧ v.feed t.bytes = v.feed (Vt.Ref.Seq.rep t.repCount).bytes :=

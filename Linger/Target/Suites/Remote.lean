@@ -1252,7 +1252,7 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   expect (attachRc == 0 && live.isSome && clients != some "1")
       s!"the detach key leaves a remote attach, the far session running ({attachRc})"
   expect
-      (hasBytes shown Terminal.Render.leaveAnsi &&
+      (hasBytes shown (Terminal.Render.leaveAnsi 100) &&
         ((Terminal.Vt.Vt.init 100 24).feed shown.toList).windowTitle.isEmpty)
       "a remote attach hands the terminal back and clears the title"
   let w ← e.spawnEnv h.ptyPath #["attach", "--read-only", "term@far"] 100 24

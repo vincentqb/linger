@@ -419,24 +419,27 @@ over the stop list.
 The cursor is deliberately **not** part of the carried invariant: `CHA` establishes
 it and `HTS` consumes it inside a single iteration, so the loop carries only
 `ground`, a quiesced decoder, `cols` and the ruler. That is what makes this simpler
-than `Matches`, which has to tie the cursor to the grid *across* iterations. -/
+than `Matches`, which has to tie the cursor to the grid *across* iterations.
+
+Each stop must be a column, and its `CHA` parameter off the parser's 65535 clamp: the stops
+need no bound on the width beyond that, so the hand-back's every eight columns hold up to
+65536 columns (`leave_tabs`). -/
 theorem hts_run :
     ∀ (ss : List Nat) (u : Vt),
       u.pstate = .ground →
         u.u8need = 0 →
-        u.cols < 65535 →
-        (∀ i ∈ ss, i < u.cols) →
+        (∀ i ∈ ss, i < u.cols ∧ i + 1 < 65535) →
         (u.feed (ss.flatMap (fun i => csiNum (i + 1) 0x47 ++ escSeq 0x48))).tabs =
             ss.foldl (fun (t : Array Bool) i => t.setIfInBounds i true) u.tabs ∧
           (u.feed (ss.flatMap (fun i => csiNum (i + 1) 0x47 ++ escSeq 0x48))).cols = u.cols ∧
           (u.feed (ss.flatMap (fun i => csiNum (i + 1) 0x47 ++ escSeq 0x48))).pstate = .ground ∧
           (u.feed (ss.flatMap (fun i => csiNum (i + 1) 0x47 ++ escSeq 0x48))).u8need = 0
-  | [], u, hg, hu, _, _ => ⟨rfl, rfl, hg, hu⟩
-  | i :: is, u, hg, hu, hlt, hmem => by
-    have hi : i < u.cols := hmem i (by simp)
+  | [], u, hg, hu, _ => ⟨rfl, rfl, hg, hu⟩
+  | i :: is, u, hg, hu, hmem => by
+    obtain ⟨hi, hlt⟩ : i < u.cols ∧ i + 1 < 65535 := hmem i (by simp)
     -- `CHA (i+1)` parks the cursor on column `i`; only the cursor moves
     have hcha : u.feed (csiNum (i + 1) 0x47) = { u.setCol i with last := none } := by
-      rw [cha_feed_eq (i + 1) hg hu (by omega) (by omega), show i + 1 - 1 = i from by omega]
+      rw [cha_feed_eq (i + 1) hg hu (by omega) hlt, show i + 1 - 1 = i from by omega]
     have hx : ({ u.setCol i with last := none } : Vt).cursor.x = i := by
       show min i (u.cols - 1) = i
       omega
@@ -460,12 +463,11 @@ theorem hts_run :
           show (u.setCol i).pstate = _; rw [frame_setCol]; exact hg)
         (by
           show (u.setCol i).u8need = _; rw [frame_setCol]; exact hu)
-        (by
-          show (u.setCol i).cols < _; rw [frame_setCol]; exact hlt)
-        (fun j hj => by
-          show j < (u.setCol i).cols
-          rw [frame_setCol]
-          exact hmem j (by simp [hj]))
+        (fun j hj =>
+          ⟨by
+            show j < (u.setCol i).cols
+            rw [frame_setCol]
+            exact (hmem j (by simp [hj])).1, (hmem j (by simp [hj])).2⟩)
     refine ⟨h1, ?_, h3, h4⟩
     rw [h2]
     show (u.setCol i).cols = u.cols
@@ -520,11 +522,10 @@ theorem restore_tabs_any (v w : Vt) (hgood : Good w) (hcols : w.cols = v.cols)
   obtain ⟨hct, hcc, hcg, hcu⟩ := tbc3_clears hhg
   obtain ⟨hrt, -, hrg, hru⟩ :=
     hts_run ((List.range v.cols).filter (fun i => v.tabs.getD i false)) _ hcg hcu
-      (by
-        rw [hcc, hhc]; exact hub)
       (fun i hi => by
+        have := List.mem_range.mp (List.mem_filter.mp hi).1
         rw [hcc, hhc]
-        exact List.mem_range.mp (List.mem_filter.mp hi).1)
+        exact ⟨this, by omega⟩)
   -- the tail leaves the ruler alone, so the fold's value is the answer
   obtain ⟨-, -, htl⟩ := fixes_tabs_pending_tail v _ hrg hru
   -- `Fixes` is parameterised by the projection, so destructuring it leaves a
@@ -537,5 +538,189 @@ theorem restore_tabs_any (v w : Vt) (hgood : Good w) (hcols : w.cols = v.cols)
 is not vacuously true. -/
 example : ((Vt.init 80 24).feed (restore (Vt.init 80 24))).tabs = (Vt.init 80 24).tabs :=
   restore_tabs_any _ _ (good_init 80 24) rfl (size_defaultTabs _)
+
+/-! ## The hand-back's tab stops — `leave_tabs`
+
+The hand-back writes its stops between a head that grounds the receiver and a tail that leaves
+the ruler alone, so its ruler is the one the stops build: the clear, then a stop every eight
+columns. -/
+
+/-- The hand-back's writes before its tab stops: ST, the margins off, the visit to the alternate
+screen, the end of a hyperlink and the four colours' resets (`leave_parts`). -/
+def leaveHead : Bytes :=
+  escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 true ++ csiPriv 5 0x57 ++ modeSet 1049 false ++
+    Write.unlink.bytes ++
+    (Write.colourReset 104).bytes ++
+    (Write.colourReset 110).bytes ++
+    (Write.colourReset 111).bytes ++
+    (Write.colourReset 112).bytes
+
+/-- The hand-back's writes after its tab stops (`leave_parts`). -/
+def leaveTail : Bytes :=
+  csiNum 4 0x6C ++ modeSet 12 false ++ shapeAnsi 0 ++ shapeAnsi 7 ++ modeSet 25 true ++
+    modeSet 2004 false ++
+    modeSet 9 false ++
+    modeSet 1000 false ++
+    modeSet 1001 false ++
+    modeSet 1002 false ++
+    modeSet 1003 false ++
+    modeSet 1005 false ++
+    modeSet 1006 false ++
+    modeSet 1015 false ++
+    modeSet 1016 false ++
+    modeSet 1004 false ++
+    modeSet 1034 false ++
+    modeSet 1 false ++
+    escSeq 0x3E ++
+    modeSet 5 false ++
+    modeSet 6 false ++
+    modeSet 7 true ++
+    modeSet 2026 false ++
+    csiPlain 0x72 ++
+    escCharset 0x28 0x42 ++
+    escCharset 0x29 0x42 ++
+    [0x0F] ++
+    csiNum2 999 1 0x48 ++
+    csiNum 0 0x6D ++
+    defaultTitleAnsi
+
+/-- The hand-back, split at its tab stops. -/
+theorem leave_parts (width : Nat) :
+    leaveAnsi width = leaveHead ++ (tabStops width).flatMap Write.bytes ++ leaveTail :=
+  leave_chunks width
+
+/-- The head grounds any receiver, with nothing half-decoded: it ends in ST. -/
+theorem leaveHead_grounds (w : Vt) :
+    (w.feed leaveHead).pstate = .ground ∧ (w.feed leaveHead).u8need = 0 := by
+  unfold leaveHead
+  rw [feed_append]
+  exact colourReset_grounds _ 112
+
+/-- The head keeps the receiver's width: it holds no `RIS`. -/
+theorem leaveHead_cols (w : Vt) : (w.feed leaveHead).cols = w.cols :=
+  congrArg (·.1) (dims_feed_ne_ris leaveHead (by decide +kernel))
+
+/-- The tail keeps the receiver's width: it holds no `RIS`. -/
+theorem leaveTail_cols (w : Vt) : (w.feed leaveTail).cols = w.cols :=
+  congrArg (·.1) (dims_feed_ne_ris leaveTail (by decide +kernel))
+
+/-- DECSTBM with no parameters leaves the ruler alone. -/
+theorem fixes_tabs_stbm : Fixes (fun v : Vt => v.tabs) (csiPlain 0x72) := by
+  rw [show csiPlain 0x72 = csiB ++ [] ++ [0x72] from by simp [csiPlain]]
+  exact
+    fixes_csi_seq_plain psBlind_tabs [] 0x72 ParamBytes.nil (by decide) (by decide)
+      (fun w t hp => by rw [frame_csiDispatch_stbm w t hp])
+
+/-- The empty title leaves the ruler alone. -/
+theorem fixes_tabs_defaultTitleAnsi : Fixes (fun v : Vt => v.tabs) defaultTitleAnsi := by
+  intro v hg _
+  rw [defaultTitleAnsi_feed hg]
+  exact ⟨rfl, un_abortUtf8_esc v, tabs_abortUtf8 v 0x1B⟩
+
+/-- **The tail leaves the ruler alone.** -/
+theorem fixes_tabs_leaveTail : Fixes (fun v : Vt => v.tabs) leaveTail := by
+  unfold leaveTail
+  refine Fixes.append ?_ fixes_tabs_defaultTitleAnsi
+  refine
+    Fixes.append ?_ (fixes_csiNum psBlind_tabs 0 0x6D (by decide) (by decide) tabs_csiDispatch_sgr)
+  refine
+    Fixes.append ?_
+      (fixes_csiNum2 psBlind_tabs 999 1 0x48 (by decide) (by decide) tabs_csiDispatch_cup)
+  refine Fixes.append ?_ (fixes_tabs_shift false)
+  refine Fixes.append ?_ (fixes_tabs_escCharset 0x29 0x42 (by decide) (by decide) (by decide))
+  refine Fixes.append ?_ (fixes_tabs_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
+  refine Fixes.append ?_ fixes_tabs_stbm
+  refine Fixes.append ?_ (fixes_tabs_modeSet 2026 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 7 true)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 6 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 5 false)
+  refine Fixes.append ?_ (fixes_tabs_escSeq 0x3E (by decide))
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1034 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1004 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1016 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1015 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1006 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1005 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1003 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1002 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1001 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 1000 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 9 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 2004 false)
+  refine Fixes.append ?_ (fixes_tabs_modeSet 25 true)
+  refine Fixes.append ?_ (fixes_shape7 fun _ _ _ => rfl)
+  refine Fixes.append ?_ (fixes_shapeAnsi (fun _ _ _ => rfl) 0)
+  exact (fixes_tabs_irm false).append (fixes_tabs_modeSet 12 false)
+
+/-- **The tab stops, written at the receiver's width**, from ground with nothing half-decoded:
+a stop every eight columns and no other, the width kept. Every `CHA` parameter is at most
+65529 on a receiver at most 65536 columns wide, off the parser's 65535 clamp (`hts_run`). A
+width of 0 writes DECST8C alone, which the model reads as nothing, and leaves no column to
+claim. -/
+theorem tabStops_run (u : Vt) (width : Nat) (hg : u.pstate = .ground) (hu : u.u8need = 0)
+    (hw : u.cols = width) (hc : width ≤ 65536) :
+    (u.feed ((tabStops width).flatMap Write.bytes)).cols = u.cols ∧
+      (u.feed ((tabStops width).flatMap Write.bytes)).pstate = .ground ∧
+      (u.feed ((tabStops width).flatMap Write.bytes)).u8need = 0 ∧
+      ∀ i,
+        i < width →
+          (u.feed ((tabStops width).flatMap Write.bytes)).tabs.getD i false =
+            (i % 8 == 0 && i != 0) := by
+  rw [tabStops_bytes]
+  by_cases h0 : width = 0
+  · rw [ite_eq_left h0, List.nil_append]
+    obtain ⟨g, un, hcols⟩ := fixes_decst8c (π := fun v : Vt => v.cols) (fun _ _ _ => rfl) u hg hu
+    exact ⟨hcols, g, un, fun i hi => absurd hi (by omega)⟩
+  · rw [ite_eq_right h0, feed_append, feed_append]
+    obtain ⟨hct, hcc, hcg, hcu⟩ := tbc3_clears hg
+    obtain ⟨hrt, hrc, hrg, hru⟩ :=
+      hts_run ((List.range width).filter fun i => i % 8 == 0 && i != 0) _ hcg hcu
+        (fun i hi => by
+          obtain ⟨hr, hp⟩ := List.mem_filter.mp hi
+          have hiw := List.mem_range.mp hr
+          simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hp
+          obtain ⟨hp8, -⟩ := hp
+          rw [hcc, hw]
+          exact ⟨hiw, by omega⟩)
+    obtain ⟨hdg, hdu, hdt⟩ := fixes_decst8c psBlind_tabs _ hrg hru
+    obtain ⟨-, -, hdc⟩ := fixes_decst8c (π := fun v : Vt => v.cols) (fun _ _ _ => rfl) _ hrg hru
+    dsimp only at hdt hdc
+    refine ⟨by rw [hdc, hrc, hcc], hdg, hdu, fun i hi => ?_⟩
+    rw [hdt, hrt, hct, hw]
+    by_cases hm : (i % 8 == 0 && i != 0) = true
+    · rw [hm]
+      exact
+        foldl_setTab_mem _ _ i (List.mem_filter.mpr ⟨List.mem_range.mpr hi, hm⟩)
+          (by
+            rw [Array.size_replicate]; exact hi)
+    · have hf : (i % 8 == 0 && i != 0) = false := by
+        cases hb : (i % 8 == 0 && i != 0)
+        · rfl
+        · exact absurd hb hm
+      rw [hf, foldl_setTab_not_mem _ _ i (fun hmem => hm (List.mem_filter.mp hmem).2),
+        getD_lt' _ i false
+          (by
+            rw [Array.size_replicate]; exact hi),
+        Array.getElem_replicate]
+
+/-- **The hand-back's tab stops.** On a receiver at most 65536 columns wide, the hand-back written
+at its width leaves a stop every eight columns and no other, the width kept and the parser at a
+boundary. A parameter is capped at 65535, so `CHA` cannot reach a column past 65534: on a wider
+receiver each stop past it is set at 65534 instead. -/
+theorem leave_tabs (w : Vt) (hc : w.cols ≤ 65536) :
+    (w.feed (leaveAnsi w.cols)).cols = w.cols ∧
+      (w.feed (leaveAnsi w.cols)).pstate = .ground ∧
+      (w.feed (leaveAnsi w.cols)).u8need = 0 ∧
+      ∀ i, i < w.cols → (w.feed (leaveAnsi w.cols)).tabs.getD i false = (i % 8 == 0 && i != 0) := by
+  rw [leave_parts, feed_append, feed_append]
+  obtain ⟨hg1, hu1⟩ := leaveHead_grounds w
+  have hc1 := leaveHead_cols w
+  obtain ⟨hc2, hg2, hu2, ht2⟩ := tabStops_run (w.feed leaveHead) w.cols hg1 hu1 hc1 hc
+  obtain ⟨hg3, hu3, ht3⟩ := fixes_tabs_leaveTail _ hg2 hu2
+  dsimp only at ht3
+  refine ⟨by rw [leaveTail_cols, hc2, hc1], hg3, hu3, fun i hi => ?_⟩
+  rw [ht3]
+  exact ht2 i hi
 
 end Terminal.Render

@@ -1165,19 +1165,25 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
   have hpos1 : 1 ≤ v.rows := hrows ▸ hgood.rowsPos
   rw [show
       prologueAnsi v =
-        opening ++ modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
+        escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false ++ Write.unlink.bytes ++
+          csiNum 4 0x6C ++
+          modeSet 6 false ++
+          modeSet 7 true ++
           csiNum2 1 v.rows 0x72 ++
           escCharset 0x28 0x42 ++
           escCharset 0x29 0x42 ++
           [0x0F]
-      from by simp only [prologueAnsi]]
-  -- the end of a hyperlink after the lead-in writes no sticky field
-  have h0 :
-    (w.feed opening).pstate = .ground ∧ stick (w.feed opening) = stick (w.feed (escSeq 0x5C)) := by
-    rw [opening_eq]
-    exact sput_step ⟨(st_grounds w).1, rfl⟩ smap_id_unlink
+      from by simp only [prologueAnsi, lead_eq]]
+  -- ST grounds the receiver, and `?69l` after it writes no sticky field
+  have h00 :
+    (w.feed (escSeq 0x5C)).pstate = .ground ∧
+      stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
+    ⟨(st_grounds w).1, rfl⟩
+  have h0 :=
+    sput_congr (sput_step h00 (smap_modeSet 69 false (by decide) (by decide)))
+      (stSetMode_of_not_screen false _)
   -- `?1049l` restores the stash's character sets, which the prologue then overwrites
-  obtain ⟨c0, c1, cso, h1'⟩ := sput_leave1049 h0
+  obtain ⟨c0, c1, cso, h1''⟩ := sput_leave1049 h0
   obtain ⟨A, hA⟩ :
     ∃ y : Sticky,
       { stAlt false (stick (w.feed (escSeq 0x5C))) with
@@ -1209,7 +1215,9 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
       rw [stAlt_top, stAlt_bot, stick_top, stick_bot]
       exact ⟨ht0, hb0⟩
     exact ⟨(congrArg Sticky.top hA).symm.trans key.1, (congrArg Sticky.bot hA).symm.trans key.2⟩
-  have h1 := sput_congr h1' hA
+  have h1' := sput_congr h1'' hA
+  -- the end of a hyperlink writes no sticky field
+  have h1 := sput_congr (sput_step h1' smap_id_unlink) (id_eq _)
   have h2s := sput_congr (sput_step h1 smap_id_irm_reset) (id_eq _)
   have h3 :=
     sput_congr (sput_step h2s (smap_modeSet 6 false (by decide) (by decide)))
@@ -1279,20 +1287,11 @@ theorem prologue_modes (v w : Vt) :
     (w.feed (prologueAnsi v)).modes.insert = false ∧
       (w.feed (prologueAnsi v)).modes.wrap = true ∧
       (w.feed (prologueAnsi v)).modes.origin = false := by
-  rw [show
-      prologueAnsi v =
-        opening ++
-          (modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
-            csiNum2 1 v.rows 0x72 ++
-            escCharset 0x28 0x42 ++
-            escCharset 0x29 0x42 ++
-            [0x0F])
-      from by simp only [prologueAnsi, List.append_assoc],
-    feed_append]
-  obtain ⟨hlg, hlu⟩ := opening_grounds w
-  -- `?1049l` restores whatever origin mode the receiver's stash held; the rest of the chain
-  -- sets the three paint modes absolutely
-  obtain ⟨h2g, h2u, -⟩ := leave1049_modes hlg hlu
+  -- `?1049l` restores whatever origin mode the receiver's stash held; the end of a hyperlink
+  -- after it grounds any receiver, and the rest of the chain sets the three paint modes
+  -- absolutely
+  obtain ⟨g2, u2⟩ :=
+    unlink_grounds (((w.feed (escSeq 0x5C)).feed (modeSet 69 false)).feed (modeSet 1049 false))
   have hmm :
     MMap (fun m => smMod 7 true (smMod 6 false ({ m with insert := false })))
       (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
@@ -1309,19 +1308,19 @@ theorem prologue_modes (v w : Vt) :
     refine this.congr (fun m => ?_)
     simp only [id_eq]
   rw [show
-      modeSet 1049 false ++ csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++
-          csiNum2 1 v.rows 0x72 ++
-          escCharset 0x28 0x42 ++
-          escCharset 0x29 0x42 ++
-          [0x0F] =
-        modeSet 1049 false ++
-          (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
-            escCharset 0x28 0x42 ++
-            escCharset 0x29 0x42 ++
-            [0x0F])
-      from by simp only [List.append_assoc],
-    feed_append]
-  obtain ⟨-, -, hmodes⟩ := hmm ((w.feed opening).feed (modeSet 1049 false)) h2g h2u
+      prologueAnsi v =
+        escSeq 0x5C ++
+          (modeSet 69 false ++
+            (modeSet 1049 false ++
+              (Write.unlink.bytes ++
+                (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
+                  escCharset 0x28 0x42 ++
+                  escCharset 0x29 0x42 ++
+                  [0x0F]))))
+      from by simp only [prologueAnsi, lead_eq, List.append_assoc],
+    feed_append w (escSeq 0x5C), feed_append (w.feed (escSeq 0x5C)) (modeSet 69 false),
+    feed_append _ (modeSet 1049 false), feed_append _ Write.unlink.bytes]
+  obtain ⟨-, -, hmodes⟩ := hmm _ g2 u2
   rw [hmodes]
   dsimp only
   rw [smMod_daw7, smMod_dom6]
@@ -1385,10 +1384,16 @@ theorem ascii_escSeq (f : UInt8) (hf : f < 0x80) : Ascii (escSeq f) := by
   rw [show escSeq f = escB ++ [f] from rfl]
   exact ascii_escB.append (Ascii.cons hf Ascii.nil)
 
-/-- What linger writes first, ST and the end of a hyperlink, is ASCII. -/
-theorem ascii_opening : Ascii opening := by
-  show ∀ b ∈ ([0x1B, 0x5C, 0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C] : List UInt8), b < 0x80
-  decide
+/-- What linger writes first, ST, the margins off, the main screen and the end of a hyperlink,
+is ASCII. -/
+theorem ascii_lead : Ascii (lead.flatMap Write.bytes) := by
+  rw [lead_eq]
+  exact
+    (((ascii_escSeq 0x5C (by decide)).append (ascii_modeSet 69 false)).append
+          (ascii_modeSet 1049 false)).append
+      (by
+        show ∀ b ∈ ([0x1B, 0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C] : List UInt8), b < 0x80
+        decide)
 
 theorem ascii_escCharset (i x : UInt8) (hi : i < 0x80) (hx : x < 0x80) :
     Ascii (escCharset i x) := by
@@ -1424,8 +1429,7 @@ theorem ascii_paint_prefix (v : Vt) : Ascii (prologueAnsi v ++ csiNum 0 0x6D ++ 
     (Ascii.append ?_ (ascii_csiNum 0 0x6D (by decide))).append (ascii_csiNum 2 0x4A (by decide))
   unfold prologueAnsi
   exact
-    (((((((ascii_opening.append (ascii_modeSet 1049 false)).append
-                              (ascii_csiNum 4 0x6C (by decide))).append
+    ((((((ascii_lead.append (ascii_csiNum 4 0x6C (by decide))).append
                           (ascii_modeSet 6 false)).append
                       (ascii_modeSet 7 true)).append
                   (ascii_csiNum2 1 v.rows 0x72 (by decide))).append
