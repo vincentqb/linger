@@ -31,6 +31,13 @@ theorem paste_only_text_applies :
       key ∈ (Input.feed state byte).2 := by
   sorry
 
+theorem flush_in_paste (state : Input.State) (pasting : state.paste = true) :
+    Input.flush state = (state, []) := by sorry
+
+@[kills flush_in_paste]
+theorem flush_in_paste_rejects_held_dropped :
+    ¬∀ (state : Input.State), state.paste = true → Input.heldDropped state = (state, []) := by sorry
+
 theorem decode_conforms (s : Input.Seq) :
     Input.reads Input.feed Input.flush s = ({ paste := s.pastes }, s.keys) := by sorry
 

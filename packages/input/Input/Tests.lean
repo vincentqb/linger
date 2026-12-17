@@ -76,6 +76,14 @@ def decoded (state : State) (bytes : List UInt8) : State × List Key :=
     events.isEmpty && flushed.paste && !pending flushed &&
       (List.range 32).all (fun n => (feed flushed (UInt8.ofNat n)).2.isEmpty)
 
+-- An end marker split by a flush, at any of its bytes, still ends the paste, and the Enter after
+-- it is a key again.
+#guard
+  let marker := "\x1b[201~".toUTF8.toList
+  (List.range 7).all fun split =>
+    let held := (decoded { paste := true } (marker.take split)).1
+    decoded (flush held).1 (marker.drop split ++ [13]) == (init, [.enter])
+
 -- A mouse report is no key: an X10 left press at column 10, row 5, and a wheel step.
 #guard (decoded init [0x1B, 0x5B, 0x4D, 32, 42, 37]).2 == []
 

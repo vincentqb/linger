@@ -6,7 +6,7 @@ public section
 
 The physical input events a terminal application reads, and the decoder's state between bytes.
 Which action an event requests is the application's own binding, which the decoder does not
-know. The wrong decoders the kills put in place of the decoder are in
+know. The wrong decoders and the wrong flush the kills put in place of the decoder's are in
 `Input.CoreSpec.Wrong`. -/
 
 namespace Input

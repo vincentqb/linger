@@ -61,7 +61,8 @@ private def statusesOf (snapshot : Linger.Selector.Picker.Snapshot) :
 /-- How long, in milliseconds, the chooser waits for the rest of a key's sequence, as readline and
 fzf wait: once this has passed since its last read with no byte after, it takes what the decoder
 holds as it stands (`Input.flush`), an ESC alone outside a paste as the Escape key and any other
-unfinished sequence as nothing. -/
+unfinished sequence there as nothing. Inside a paste nothing waits (`Input.pending`): the decoder
+keeps what it holds until the end marker comes, however long that takes, as readline does. -/
 def escapeMs : Nat := 150
 
 /-- Own raw mode and at most one listing for one selection visit. Keys always

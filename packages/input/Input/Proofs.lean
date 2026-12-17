@@ -26,9 +26,10 @@ private theorem completed_bound (mode : Mode) (byte : UInt8) :
   simp only [Array.size_push]
   omega
 
-theorem pending_iff (state : State) : pending state = false ↔ state.mode = .idle := by
+theorem pending_iff (state : State) :
+    pending state = false ↔ state.paste = true ∨ state.mode = .idle := by
   cases state with
-  | mk paste mode => cases mode <;> simp [pending]
+  | mk paste mode => cases paste <;> cases mode <;> simp [pending]
 
 theorem init_idle : pending init = false ∧ init.paste = false := by simp [pending, init]
 
@@ -331,25 +332,45 @@ theorem feed_csi_discard (paste : Bool) (byte : UInt8) (hescape : byte ≠ 0x1b)
     feed { paste, mode := .csi .other } byte = ({ paste, mode := .csi .other }, []) := by
   simp [feed, step, advance_other, deliver, hescape, hfinal]
 
-theorem flush_paste (mode : Mode) : flush { paste := true, mode } = ({ paste := true }, []) := by
-  simp [flush]
+/-- A flush inside a paste changes nothing: the decoder keeps what it holds, and no key comes. -/
+theorem flush_pasting (state : State) (pasting : state.paste = true) :
+    flush state = (state, []) := by simp [flush, pasting]
+
+theorem flush_paste (mode : Mode) :
+    flush { paste := true, mode } = ({ paste := true, mode }, []) := flush_pasting _ rfl
 
 theorem flush_init : flush init = (init, []) := by simp [flush, init]
 
-theorem flush_idle (paste : Bool) : flush { paste } = ({ paste }, []) := by simp [flush]
+theorem flush_idle (paste : Bool) : flush { paste } = ({ paste }, []) := by
+  cases paste <;> simp [flush]
 
 theorem flush_state (state : State) :
     pending (flush state).1 = false ∧ (flush state).1.paste = state.paste := by
-  simp [flush, pending]
+  cases state with
+  | mk paste mode => cases paste <;> simp [flush, pending]
 
 /-- A timeout can only report a lone escape outside paste. -/
 theorem flush_emits (state : State) (key : Key) (h : key ∈ (flush state).2) :
     key = .escape ∧ state.mode = .escape ∧ state.paste = false := by
-  unfold flush at h
-  split at h <;> simp_all
+  cases state with
+  | mk paste mode =>
+    cases paste with
+    | true => simp [flush] at h
+    | false =>
+      by_cases hmode : mode = .escape
+      · simp_all [flush]
+      · simp [flush, hmode] at h
 
 theorem flush_escape (state : State) :
-    (flush state).2 = [.escape] ↔ state.mode = .escape ∧ state.paste = false := by simp [flush]
+    (flush state).2 = [.escape] ↔ state.mode = .escape ∧ state.paste = false := by
+  cases state with
+  | mk paste mode =>
+    cases paste with
+    | true => simp [flush]
+    | false =>
+      by_cases hmode : mode = .escape
+      · simp [flush, hmode]
+      · simp [flush, hmode]
 
 theorem flush_no_enter (state : State) : .enter ∉ (flush state).2 := by
   intro h
@@ -357,7 +378,8 @@ theorem flush_no_enter (state : State) : .enter ∉ (flush state).2 := by
   cases hkey
 
 theorem flush_idempotent (state : State) : flush (flush state).1 = ((flush state).1, []) := by
-  simp [flush]
+  cases state with
+  | mk paste mode => cases paste <;> simp [flush]
 
 /-! ## Mouse reports
 

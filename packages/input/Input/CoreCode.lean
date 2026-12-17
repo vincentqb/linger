@@ -10,15 +10,17 @@ There is no growing control-sequence buffer. CSI parameters have a finite
 recognizer, a mouse report counts its values without keeping them, and UTF-8
 prefixes retain at most three bytes. Completed scalars use
 Lean's UTF-8 validator on at most four bytes. Paste suppression belongs to the
-outer state so a timeout or malformed sequence cannot turn it off. -/
+outer state so a malformed sequence cannot turn it off, and a timeout changes nothing inside a
+paste, so only its end marker ends it. -/
 
 namespace Input
 
 /-- The idle state outside paste. -/
 def init : State := {}
 
-/-- Idle paste does not need a timeout: waiting never implies its end marker. -/
-def pending (state : State) : Bool := !state.mode matches .idle
+/-- Whether a timeout would end what the decoder holds: a sequence begun outside a paste. A paste
+needs none, since waiting never implies its end marker and a flush inside one changes nothing. -/
+def pending (state : State) : Bool := !state.paste && !state.mode matches .idle
 
 private def stored (mode : Mode) : Array UInt8 :=
   match mode with
@@ -155,9 +157,12 @@ def feed (state : State) (byte : UInt8) : State × List Key :=
   let (next, event) := step state byte
   (next, deliver state.paste event)
 
-/-- A lone escape emits its physical key outside paste. All other incomplete
-sequences are discarded; a timeout cannot disable paste suppression. -/
+/-- The end of the wait for the rest of a sequence. Outside a paste, a lone escape emits its
+physical key and any other incomplete sequence is discarded. Inside a paste it changes nothing:
+only the end marker ends a paste, so the decoder keeps what it holds, an end marker begun among it,
+and the keys a paste yields do not depend on where its bytes were split, as readline 8.3 reads a
+paste to its end marker with no timeout (`_rl_bracketed_text`, kill.c 707-747). -/
 def flush (state : State) : State × List Key :=
-  ({ paste := state.paste }, if state.mode = .escape ∧ state.paste = false then [.escape] else [])
+  if state.paste then (state, []) else ({}, if state.mode = .escape then [.escape] else [])
 
 end Input

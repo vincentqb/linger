@@ -675,11 +675,11 @@ private def check (e : Env) (slug label : String) (body : Fixture → IO Bool) :
     explain (System.FilePath.mk e.dir / slug) slug
   expect ok label
 
-/-- Whether two parts of a key or of a marker that a check wrote `ns` nanoseconds apart, from the
-start of the first write to the end of the second, came within the chooser's wait for the rest of
-a sequence (`Linger.Selector.Shell.escapeMs`): the chooser reads the first part no earlier than the
-first write began and can read the second once the second write has ended, and it reads its clock
-in whole milliseconds, so it may take what it holds as it stands once more than the wait less one
+/-- Whether two parts of a key that a check wrote `ns` nanoseconds apart, from the start of the
+first write to the end of the second, came within the chooser's wait for the rest of a sequence
+(`Linger.Selector.Shell.escapeMs`): the chooser reads the first part no earlier than the first
+write began and can read the second once the second write has ended, and it reads its clock in
+whole milliseconds, so it may take what it holds as it stands once more than the wait less one
 millisecond has passed since it read the first. -/
 private def inTime (ns : Nat) : Bool := ns ≤ (Linger.Selector.Shell.escapeMs - 1) * 1000000
 
@@ -702,9 +702,9 @@ private def Session.split (s : Session) (gaps : IO.Ref (Array Nat)) (first secon
 /-- How many attempts a check whose premise bounds time from above makes (`checkTimed`). -/
 private def timedAttempts : Nat := 3
 
-/-- `check` for a check whose premise bounds time from above: the parts of a key or of a marker
-that it writes apart come within the chooser's wait for the rest of a sequence (`inTime`), which a
-busy host may not give. Each attempt runs in a fixture of its own and records how far apart it
+/-- `check` for a check whose premise bounds time from above: the parts of a key that it writes
+apart, outside a paste, come within the chooser's wait for the rest of a sequence (`inTime`), which
+a busy host may not give. Each attempt runs in a fixture of its own and records how far apart it
 wrote the parts of each pair (`Session.split`). The first attempt that wrote every pair in time is
 the check's verdict; one that wrote a pair too far apart is not judged, whatever it found, and the
 next one runs, up to `timedAttempts`. When no attempt wrote its pairs in time, the check fails and
@@ -1522,9 +1522,9 @@ private def inputChecks (e : Env) : IO Unit := do
           unless ← s.prompt "界é" next do
             return false
           return (← acceptThenCancel s) && (← f.visits) == attachVisit [target]
-  checkTimed e "paste"
+  check e "paste"
       "picker probe paste survives idle, suppresses newlines and handles a split end marker"
-      fun f gaps => do
+      fun f => do
       f.listing (namesListing ["alphabeta", "other"])
       withPrompt f.picker #[] fun s => do
           unless ← s.typeQuery "\x1b[200~alpha" "alpha" do
@@ -1541,15 +1541,16 @@ private def inputChecks (e : Env) : IO Unit := do
             return false
           let waiting := !(← (f.root / "result").pathExists)
           let noAttach := (← f.visits) == listed
-          -- the end marker's parts come within the chooser's wait for the rest of a sequence
-          -- (`inTime`); an attempt that wrote them further apart, which the chooser may read as an
-          -- unfinished sequence it drops (`Input.flush`) with the paste going on, is not judged;
-          -- it ends the paste first, since inside one the Ctrl-C that retires the chooser cancels
-          -- nothing
-          unless ← s.split gaps "\x1b[20".toUTF8 "1~".toUTF8 do
-            s.text "\x1b[201~"
-            return false
+          -- a claim about time, a lower bound: the end marker's parts come further apart than the
+          -- chooser's wait for the rest of a sequence, which a busy host only lengthens, and inside
+          -- a paste the chooser keeps what it holds of the marker past the wait (`Input.flush`)
+          s.text "\x1b[20"
+          s.observe (Linger.Selector.Shell.escapeMs + 200)
+          s.text "1~"
           unless ← s.typeQuery "\x15BETA" "BETA" do
+            -- it ends the paste first, since inside one the Ctrl-C that retires the chooser
+            -- cancels nothing
+            s.text "\x1b[201~"
             return false
           return waiting && noAttach && (← acceptThenCancel s) &&
               (← f.visits) == attachVisit ["alphabeta"]

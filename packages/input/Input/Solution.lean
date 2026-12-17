@@ -34,6 +34,15 @@ theorem paste_only_text_applies :
     rw [show (Input.feed { paste := true } 0x61).2 = [.text 'a'] from rfl]
     simp⟩
 
+theorem flush_in_paste (state : Input.State) (pasting : state.paste = true) :
+    Input.flush state = (state, []) := Input.flush_pasting state pasting
+
+theorem flush_in_paste_rejects_held_dropped :
+    ¬∀ (state : Input.State), state.paste = true → Input.heldDropped state = (state, []) := by
+  intro h
+  have held := h { paste := true, mode := .escape } rfl
+  simp [Input.heldDropped] at held
+
 theorem decode_conforms (s : Input.Seq) :
     Input.reads Input.feed Input.flush s = ({ paste := s.pastes }, s.keys) := by
   cases s with

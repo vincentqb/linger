@@ -6,7 +6,8 @@ public section
 
 /-! # The input decoder's wrong parts
 
-The wrong decoders the kills put in place of the decoder, over `Input.CoreSpec`.
+The wrong decoders and the wrong flush the kills put in place of the decoder's, over
+`Input.CoreSpec`.
 `Challenge.lean` imports this module for its kills. Bodies are exposed: each definition here is
 its own specification. -/
 
@@ -63,6 +64,13 @@ def focusTab (feed : State → UInt8 → State × List Key) (state : State) (byt
   match state.mode with
   | .csi .empty => if byte = 0x49 then ({ paste := state.paste }, [.tab]) else feed state byte
   | _ => feed state byte
+
+/-- A wrong flush that drops what the decoder holds inside a paste as it does outside one, as the
+decoder's did, so that an end marker split by the wait for the rest of a sequence no longer ends
+the paste: its bytes after the split are pasted, and the keys after them with them. -/
+@[expose]
+def heldDropped (state : State) : State × List Key :=
+  ({ paste := state.paste }, if state.mode = .escape ∧ state.paste = false then [.escape] else [])
 
 /-- A wrong decoder that reads each byte of a mouse report as a value of its own, as X10's
 encoding sends them, and never a byte that leads a two-byte UTF-8 scalar as the start of a value of

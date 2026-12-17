@@ -153,19 +153,21 @@ def input (text : String) : State × List Linger.Selector.Key := walk init text.
   keys.isEmpty && state.paste && !pending state && boundFlush state == (state, []) &&
     (walk (boundFlush state).1 [13, 3, 4, 12, 18, 21]).2.isEmpty
 
--- Timeouts discard an incomplete sequence but never disable paste suppression.
+-- A timeout inside a paste changes nothing: the decoder keeps what it holds, since only the end
+-- marker ends a paste, so nothing there waits for one, and no pasted byte acts as a key.
 #guard
   ["\x1b", "\x1b[", "\x1b[20", "\x1bO", "é\x1b["].all fun suffix =>
     let state := (input ("\x1b[200~" ++ suffix)).1
     let (flushed, keys) := boundFlush state
-    keys.isEmpty && flushed.paste && !pending flushed && (walk flushed [13, 3, 4, 16, 14]).2.isEmpty
+    keys.isEmpty && flushed == state && !pending state &&
+      (walk flushed [13, 3, 4, 16, 14]).2.isEmpty
 
+-- A scalar split by a timeout inside a paste is still pasted.
 #guard
   let part := (input "\x1b[200~").1
   let state := (walk part [0xf0, 0x9f]).1
   let (flushed, keys) := boundFlush state
-  keys.isEmpty && flushed.paste && !pending flushed &&
-    (walk flushed [13, 3, 4, 0x99, 0x82]).2.isEmpty
+  keys.isEmpty && flushed == state && !pending state && (walk flushed [0x99, 0x82]).2 == [.text '🙂']
 
 -- Every split of the end marker is retained across byte reads. The Enter after
 -- its final byte is ordinary input again.
@@ -176,6 +178,17 @@ def input (text : String) : State × List Linger.Selector.Key := walk init text.
     let (part, before) := walk pasted (marker.take split)
     let (state, after) := walk part (marker.drop split ++ [13])
     before.isEmpty && after == [.accept] && state == init
+
+-- So is a split of it with a timeout between its parts, as a terminal that writes them in two
+-- reads further apart than the wait for the rest of a sequence sends it.
+#guard
+  (List.range 7).all fun split =>
+    let pasted := (input "\x1b[200~x").1
+    let marker := "\x1b[201~".toUTF8.toList
+    let (part, before) := walk pasted (marker.take split)
+    let (flushed, timed) := boundFlush part
+    let (state, after) := walk flushed (marker.drop split ++ [13])
+    before.isEmpty && timed.isEmpty && after == [.accept] && state == init
 
 -- A long unsupported CSI is bounded state, even while paste remains active.
 #guard
