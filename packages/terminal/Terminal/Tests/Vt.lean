@@ -163,29 +163,30 @@ example :
 /-- Empty parameters consume slots too. Overflow ignores the whole SGR sequence;
 the next sequence starts with a fresh accumulator. -/
 example :
-    (let v := screen 10 2 "\x1b[1m\x1b[;;;;;;;;;;;;;;;;mA\x1b[;31mB"
+    (let v := screen 10 2 "\x1b[1m\x1b[;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;mA\x1b[;31mB"
      let a := v.getCell 0 0
       let b := v.getCell 1 0
       a.pen.bold && !b.pen.bold && b.pen.fg == .idx 1) =
       true := by
   native_decide
 
-/-- The sixteenth field still dispatches; only a seventeenth field overflows. -/
+/-- The thirtieth field still dispatches; only a thirty-first field overflows. -/
 example :
-    (let v := screen 10 2 "\x1b[1m\x1b[;;;;;;;;;;;;;;;mA"
+    (let v := screen 10 2 "\x1b[1m\x1b[;;;;;;;;;;;;;;;;;;;;;;;;;;;;;mA"
      (v.getCell 0 0).pen == ({} : Pen)) =
       true := by
   native_decide
 
-/-- A sequence with an intermediate byte overflows as one without does: with a seventeenth field,
-omitted or not, DECSTR resets nothing and DECSCUSR sets no shape, where with sixteen they act. -/
+/-- A sequence with an intermediate byte overflows as one without does: with a thirty-first
+field, omitted or not, DECSTR resets nothing and DECSCUSR sets no shape, where with thirty they
+act. -/
 example :
     (let v := screen 10 2 "\x1b[1m\x1b[2 q"
-     (feedStr v "\x1b[;;;;;;;;;;;;;;;;!p").pen == v.pen &&
-       (feedStr v "\x1b[;;;;;;;;;;;;;;;!p").pen == ({} : Pen) &&
-       (feedStr v "\x1b[;;;;;;;;;;;;;;;;5 q").modes.cursorShape == 2 &&
-       (feedStr v "\x1b[5;;;;;;;;;;;;;;;; q").modes.cursorShape == 2 &&
-       (feedStr v "\x1b[5;;;;;;;;;;;;;;; q").modes.cursorShape == 5) =
+     (feedStr v "\x1b[;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;!p").pen == v.pen &&
+       (feedStr v "\x1b[;;;;;;;;;;;;;;;;;;;;;;;;;;;;;!p").pen == ({} : Pen) &&
+       (feedStr v "\x1b[;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;5 q").modes.cursorShape == 2 &&
+       (feedStr v "\x1b[5;;;;;;;;;;;;;;;;;;;;;;;;;;;;;; q").modes.cursorShape == 2 &&
+       (feedStr v "\x1b[5;;;;;;;;;;;;;;;;;;;;;;;;;;;;; q").modes.cursorShape == 5) =
       true := by
   native_decide
 

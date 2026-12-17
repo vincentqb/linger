@@ -18,7 +18,7 @@ Design for the theorems:
 * Re-chunking — `feed` over a `foldl` is chunking-invariant by
   `List.foldl_append`, definitionally.
 * Bounds — every unbounded-looking thing has a structural cap: parser
-  params (≤ 16, each ≤ 65535), OSC accumulator (≤ 2048 bytes), UTF-8
+  params (≤ 30, each ≤ 65535), OSC accumulator (≤ 2048 bytes), UTF-8
   pending (≤ 3), scrollback ring (≤ `sbCap`), grid (rows·cols from
   resize, clamped to 1000). Nothing grows with uptime.
 
@@ -247,7 +247,7 @@ so the two facts cannot drift apart. -/
 structure CsiState where
   /-- The private-marker byte `<`, `=`, `>` or `?`, or 0 for none. -/
   priv : UInt8 := 0
-  /-- Closed parameters, at most 16: each value, at most 65535, and whether a colon
+  /-- Closed parameters, at most 30: each value, at most 65535, and whether a colon
   introduced it (a sub-parameter, as in SGR 38:2:…). -/
   params : Array (Nat × Bool) := #[]
   /-- The parameter being read, saturating at 65535. -/
@@ -259,7 +259,7 @@ structure CsiState where
   /-- The intermediate byte, 0 for none and 0xFF for more than one. Of the sequences with one,
   only DECSCUSR (`CSI Ps SP q`) has an effect. -/
   inter : UInt8 := 0
-  /-- More than 16 parameters arrived, a private marker came after the sequence's first byte, or a
+  /-- More than 30 parameters arrived, a private marker came after the sequence's first byte, or a
   parameter byte after an intermediate byte; the sequence has no effect. -/
   ignore : Bool := false
   deriving Repr, DecidableEq, Inhabited
@@ -1453,7 +1453,7 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
 /-- A separator closes a parameter, including an omitted one. The empty-prefix
 case still contributes a slot; otherwise `CSI ;5H` would be read as `CSI 5H`. -/
 private def csiPush (s : CsiState) (sub : Bool) : CsiState :=
-  if s.params.size ≥ 16 then
+  if s.params.size ≥ 30 then
     { s with
       ignore := true, cur := 0, haveCur := false }
   else
@@ -1465,7 +1465,7 @@ private def csiPush (s : CsiState) (sub : Bool) : CsiState :=
 as `csiFinish` closes them. -/
 private def CsiState.close (s : CsiState) : CsiState :=
   if s.haveCur then
-    (if s.params.size ≥ 16 then { s with ignore := true }
+    (if s.params.size ≥ 30 then { s with ignore := true }
     else { s with params := s.params.push (min s.cur 65535, s.curSub) })
   else
     match s.params.toList with
@@ -1477,7 +1477,7 @@ private def Vt.csiFinish (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
   -- and no separator there is no explicit parameter to close.
   let s :=
     if s.haveCur then
-      (if s.params.size ≥ 16 then { s with ignore := true }
+      (if s.params.size ≥ 30 then { s with ignore := true }
       else { s with params := s.params.push (min s.cur 65535, s.curSub) })
     else
       match s.params.toList with
@@ -1697,7 +1697,7 @@ private def CsiState.softResets (s : CsiState) (final : UInt8) : Bool :=
   final == 0x70 && s.inter == 0x21 && s.priv == 0 && !s.ignore
 
 /-- A sequence with an intermediate byte ends with `final`, back in ground, its collector closed as
-`csiFinish` closes it (`CsiState.close`), so that one with more than 16 parameters has no effect:
+`csiFinish` closes it (`CsiState.close`), so that one with more than 30 parameters has no effect:
 DECSCUSR sets the cursor's shape and blinking (`CsiState.shape`, `CsiState.blink`), DECSTR resets
 the terminal softly (`Vt.softReset`), and no other such sequence has an effect. -/
 private def Vt.csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) : Vt :=

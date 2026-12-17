@@ -1625,7 +1625,7 @@ private def noDetachChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     nd.bye (sendDetach := false)
 
 /-- A program's requests that a terminal report keys as escape sequences reach no client: xterm's
-`modifyOtherKeys` at 2 (`CSI > 4 ; 2 m`), written short or padded past the 128 bytes the mediator
+`modifyOtherKeys` at 2 (`CSI > 4 ; 2 m`), written short or padded past the 192 bytes the mediator
 holds of a control sequence, and the kitty keyboard protocol's push and set of its flags
 (`CSI > 1 u`, `CSI = 1 ; 1 u`), so that the client's terminal goes on sending Ctrl-\ as it did;
 while a sequence the terminal acts on, padded so, reaches clients in its short spelling: bold,

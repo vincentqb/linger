@@ -235,7 +235,7 @@ theorem stick_priv_open {v : Vt} (hg : v.pstate = .ground) :
 
 theorem stick_csi_arg_tail (n : Nat) (final : UInt8) (f : Sticky → Sticky) (hn : 0 < n)
     (hlt : n < 65535) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) {s0 : CsiState} (hs0cur : s0.cur = 0)
-    (hs0size : s0.params.size < 16) (hs0int : s0.inter = 0) (hs0ign : s0.ignore = false)
+    (hs0size : s0.params.size < 30) (hs0int : s0.inter = 0) (hs0ign : s0.ignore = false)
     (hst :
       ∀ (w : Vt) (t : CsiState),
         t.priv = s0.priv →

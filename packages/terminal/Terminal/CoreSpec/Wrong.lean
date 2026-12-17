@@ -675,6 +675,14 @@ def withholds {V : Type} (pre : Render.Bytes)
   { feed v s bytes with
     visible := if bytes.take pre.length = pre then [] else (feed v s bytes).visible }
 
+/-- A wrong mediator that releases output that is `seq` as it came, so that a client reads a
+sequence linger withholds. -/
+@[expose]
+def releases {V : Type} (seq : Render.Bytes)
+    (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
+    (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with visible := if bytes = seq then bytes else (feed v s bytes).visible }
+
 /-- A wrong mediator whose scanner holds an OSC of more than `Mediation.oscCap` bytes whole, as a
 scanner that held every byte of a sequence until its end would: what a session keeps of the output
 then grows with it. -/

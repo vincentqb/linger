@@ -475,7 +475,7 @@ theorem d_rep (v : Vt) (s : CsiState) (h : (s.ignore || !s.takes 0x62) = false) 
 
 /-- REP written with parameters, from a boundary: the character the terminal holds, repeated as
 many times as its first parameter counts. -/
-theorem feed_rep_params {v : Vt} (hb : v.atBoundary = true) (ps : List Nat) (hlen : ps.length ≤ 16)
+theorem feed_rep_params {v : Vt} (hb : v.atBoundary = true) (ps : List Nat) (hlen : ps.length ≤ 30)
     (hle : ∀ n ∈ ps, n ≤ 65535) :
     v.feed ([0x1B, 0x5B] ++ Ref.params ps ++ [0x62]) =
       { repeats v (Ref.count (ps.headD 0)) with
@@ -819,7 +819,7 @@ theorem value_le (body : List UInt8) (i : Nat) : (Stream.Csi.read body).value i 
 boundary: one dispatch, from the terminal itself, of a collector it takes with those
 parameters. -/
 theorem feed_codes {v : Vt} (hb : v.atBoundary = true) (codes : List Nat) {f : UInt8}
-    (hcap : codes.length ≤ 16) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) :
+    (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) :
     ∃ t : CsiState, t.priv = 0 ∧ t.ignore = false ∧ t.params.toList = codes.map (·, false) ∧
       v.feed (Ref.csi codes f) = { v.csiDispatch t f with pstate := .ground, last := none } := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).1 hb
@@ -839,7 +839,7 @@ theorem feed_codes {v : Vt} (hb : v.atBoundary = true) (codes : List Nat) {f : U
 dispatches the model's sequence with parameters `codes` and the final byte `g`. -/
 theorem one_csi {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E)
-    {codes : List Nat} {g : UInt8} (hcap : codes.length ≤ 16) (hle : ∀ n ∈ codes, n ≤ 65535)
+    {codes : List Nat} {g : UInt8} (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535)
     (g1 : 0x40 ≤ g) (g2 : g ≤ 0x7E)
     (hd : ∀ t : CsiState, t.priv = 0 → t.ignore = false → t.params.toList = codes.map (·, false) →
       v.csiDispatch (col body) f = v.csiDispatch t g) :
@@ -890,7 +890,7 @@ dispatches one of the model's sequences, `s`. -/
 theorem seq_csi {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E)
     {s : Ref.Seq} {codes : List Nat} {g : UInt8} (hs : s.bytes = Ref.csi codes g) (hok : s.Ok)
-    (hcap : codes.length ≤ 16) (hle : ∀ n ∈ codes, n ≤ 65535) (g1 : 0x40 ≤ g) (g2 : g ≤ 0x7E)
+    (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535) (g1 : 0x40 ≤ g) (g2 : g ≤ 0x7E)
     (hd : ∀ t : CsiState, t.priv = 0 → t.ignore = false → t.params.toList = codes.map (·, false) →
       v.csiDispatch (col body) f = v.csiDispatch t g) :
     (∀ x ∈ [s], x.Ok) ∧
@@ -1244,7 +1244,7 @@ theorem sgr_reads {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
         have he := entries_params hall
         refine ⟨fun s hs => ?_, ?_⟩
         · rw [List.mem_singleton.1 hs]
-          show (_ : List Nat).length ≤ 16
+          show (_ : List Nat).length ≤ 30
           have h := (Mediation.sgr_len hcap.2).1
           rw [he, List.length_map] at h
           exact Nat.le_trans h hcap.1
@@ -1263,8 +1263,7 @@ reads. -/
 theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     {body : List UInt8} (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f)
     (h2 : f ≤ 0x7E) (hm : (Stream.Csi.read body).marker = none)
-    (hig : (Stream.Csi.read body).ignored = false)
-    (hn : (Stream.Csi.read body).params.any (·.2) = false) (hf : f ≠ 0x6D) {ss : List Ref.Seq}
+    (hig : (Stream.Csi.read body).ignored = false) (hf : f ≠ 0x6D) {ss : List Ref.Seq}
     (hr : Stream.plainVerdict body (Stream.Csi.read body).params f = .reads ss) :
     (∀ s ∈ ss, s.Ok) ∧
       v.feed ([0x1B, 0x5B] ++ body ++ [f]) = v.feed (ss.flatMap Ref.Seq.bytes) := by
@@ -1279,7 +1278,7 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
   have harg : ∀ i d, (col body).arg i d = dflt d (vs.getD i 0) := fun i d => by
     rw [col_arg, ← hvs]
     rfl
-  have hlen : vs.length ≤ 16 := by rw [← hvs, List.length_map]; exact hcap.1
+  have hlen : vs.length ≤ 30 := by rw [← hvs, List.length_map]; exact hcap.1
   have hle : ∀ n ∈ vs, n ≤ 65535 := by
     rw [← hvs]
     intro n hn
@@ -1479,11 +1478,16 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
               exact List.map_eq_nil_iff.1 (hvs.trans hvs0))) _
     · cases hr
   · -- SCORC
-    cases hr
-    exact seq_csi hb hbody h1 h2 rfl ⟨hlen, hle⟩ hlen hle (by decide) (by decide)
-      fun t hp hi hl =>
-        dispatch_congr v (hic.trans hi.symm) (hpc.trans hp.symm)
-          (Array.toList_inj.1 (by rw [col_params, hl, params_flat hn, hvs])) _
+    split at hr
+    · rename_i hvs0
+      cases hr
+      exact seq_csi hb hbody h1 h2 rfl ⟨by simp, by simp⟩ (by simp) (by simp) (by decide)
+        (by decide) fun t hp hi hl =>
+          dispatch_congr v (hic.trans hi.symm) (hpc.trans hp.symm)
+            (Array.toList_inj.1 (by
+              rw [col_params, hl, List.map_nil]
+              exact List.map_eq_nil_iff.1 (hvs.trans hvs0))) _
+    · cases hr
 
 /-- The control sequences with the private marker `?` and no intermediate byte that the model
 reads: DECSET and DECRST, and DECSED and DECSEL, which the terminal reads as ED and EL. -/
@@ -1549,7 +1553,7 @@ theorem csi_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
             rw [hr] at hrw
             simpa [Stream.Verdict.written] using hrw
           rw [flat_self hn] at hr
-          exact plain_reads hv hb hbody h1 h2 hm hig hn (fun h => hns ⟨hm, rfl, h⟩) hr
+          exact plain_reads hv hb hbody h1 h2 hm hig (fun h => hns ⟨hm, rfl, h⟩) hr
       · rename_i hm _
         split at hr
         · cases hr

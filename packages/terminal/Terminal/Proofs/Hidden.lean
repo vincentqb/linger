@@ -1169,6 +1169,14 @@ theorem plain_idle (v : Vt) {s : CsiState} (hp : s.priv = 0) (hi : s.ignore = fa
             (by
               simp only [List.length_map] at *; omega)
     | split at h <;> cases h; done
+    | split at h
+      · cases h
+      · rename_i hne
+        rw [Reads.d75 v (ht _)]
+        have hsz' : s.params.size ≠ 0 := by
+          intro h0
+          exact hne (List.map_eq_nil_iff.2 (List.eq_nil_of_length_eq_zero (by omega)))
+        simp [Array.isEmpty, hsz']
     | refine d_other v s ?_
       simp only [vtFinals, List.mem_cons, List.not_mem_nil, or_false, not_or]
       repeat' constructor
@@ -1531,14 +1539,14 @@ theorem close_params (c : Stream.Csi.Collect) (is : List UInt8) :
   unfold Stream.Csi.Collect.close Stream.Csi.Collect.push
   by_cases h1 : c.haveCur = true
   · simp only [h1, ↓reduceIte]
-    by_cases h2 : 16 ≤ c.params.length
+    by_cases h2 : 30 ≤ c.params.length
     · simp only [h2, ↓reduceIte]
     · simp only [h2, ↓reduceIte]
   · simp only [h1, Bool.false_eq_true, ↓reduceIte]
     by_cases h2 : c.params = []
     · simp only [h2, ↓reduceIte]
     · simp only [h2, ↓reduceIte]
-      by_cases h3 : 16 ≤ c.params.length
+      by_cases h3 : 30 ≤ c.params.length
       · simp only [h3, ↓reduceIte]
       · simp only [h3, ↓reduceIte]
 
@@ -1613,19 +1621,19 @@ theorem fold_tail :
         c.inters = [] →
         c.haveCur = true →
         c.cur ≤ 65535 →
-        c.params.length + rest.length ≤ 15 →
+        c.params.length + rest.length ≤ 29 →
         (∀ p ∈ rest, p.1 ≤ 65535) →
         ((rest.flatMap fun p => [if p.2 then (0x3A : UInt8) else 0x3B] ++ Ref.dec p.1).foldl
               Stream.Csi.Collect.step c).close.params =
           c.params ++ (c.cur, c.curSub) :: rest
   | [], c, _, _, hh, hc, hl, _ => by
-    have h16 : ¬16 ≤ c.params.length := by
+    have h30 : ¬30 ≤ c.params.length := by
       simp at hl; omega
     simp only [List.flatMap_nil, List.foldl_nil]
     unfold Stream.Csi.Collect.close
-    rw [ite_eq_left hh, ite_eq_right h16, Nat.min_eq_left hc]
+    rw [ite_eq_left hh, ite_eq_right h30, Nat.min_eq_left hc]
   | p :: rest, c, hig, hin, hh, hc, hl, hv => by
-    have h16 : ¬16 ≤ c.params.length := by
+    have h30 : ¬30 ≤ c.params.length := by
       simp at hl; omega
     have hs :
       c.step (if p.2 then 0x3A else 0x3B) =
@@ -1636,13 +1644,13 @@ theorem fold_tail :
       · show c.step 0x3B = _
         unfold Stream.Csi.Collect.step Stream.Csi.Collect.push
         dsimp only
-        rw [ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h16, hig, hin,
+        rw [ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h30, hig, hin,
           Nat.min_eq_left hc]
         rfl
       · show c.step 0x3A = _
         unfold Stream.Csi.Collect.step Stream.Csi.Collect.push
         dsimp only
-        rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h16,
+        rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h30,
           hig, hin, Nat.min_eq_left hc]
         rfl
     have hp1 := hv p List.mem_cons_self
@@ -1662,7 +1670,7 @@ theorem fold_tail :
     simp
 
 theorem read_subParams {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F)
-    {qs : List (Nat × Bool)} (hq : qs.length ≤ 16) (hv : ∀ p ∈ qs, p.1 ≤ 65535)
+    {qs : List (Nat × Bool)} (hq : qs.length ≤ 30) (hv : ∀ p ∈ qs, p.1 ≤ 65535)
     (hh : ∀ p ∈ qs.head?, p.2 = false) {is : List UInt8} (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
     (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).params = qs := by
   show ((m.toList ++ Stream.subParams qs ++ is).foldl Stream.Csi.Collect.step {}).close.params = qs
@@ -1750,7 +1758,7 @@ theorem close_haveCur (c : Stream.Csi.Collect) (h : c.close.params = []) :
   by_cases hh : c.haveCur = true
   · exfalso
     rw [ite_eq_left hh] at h
-    by_cases hl : 16 ≤ c.params.length
+    by_cases hl : 30 ≤ c.params.length
     · rw [ite_eq_left hl] at h
       have h' : c.params = [] := h
       rw [h'] at hl
@@ -1763,7 +1771,7 @@ theorem close_haveCur (c : Stream.Csi.Collect) (h : c.close.params = []) :
       simpa using hh
     · rw [ite_eq_right hz] at h ⊢
       unfold Stream.Csi.Collect.push at h ⊢
-      by_cases hl : 16 ≤ c.params.length
+      by_cases hl : 30 ≤ c.params.length
       · rw [ite_eq_left hl] at h
         exact absurd h hz
       · rw [ite_eq_right hl] at h
@@ -2187,7 +2195,7 @@ theorem inter_feed_congr {v : Vt} (hb : v.atBoundary = true) {a b : List UInt8} 
     interEnd_congr v f hi hm hg hv]
 
 theorem read_refParams {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {ns : List Nat}
-    (hl : ns.length ≤ 16) (hv : ∀ n ∈ ns, n ≤ 65535) {is : List UInt8}
+    (hl : ns.length ≤ 30) (hv : ∀ n ∈ ns, n ≤ 65535) {is : List UInt8}
     (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
     (Stream.Csi.read (m.toList ++ Ref.params ns ++ is)).params = ns.map (·, false) := by
   rw [Mediation.params_subParams]
@@ -2274,7 +2282,7 @@ theorem modes_feed {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UI
     v.feed ([0x1B, 0x5B] ++ m.toList ++ Ref.params ((Stream.Csi.read ps).values.filter P) ++ [f]) =
       v.feed ([0x1B, 0x5B] ++ ps ++ [f]) := by
   have hcap := Mediation.read_capped ps
-  have hkl : ((Stream.Csi.read ps).values.filter P).length ≤ 16 :=
+  have hkl : ((Stream.Csi.read ps).values.filter P).length ≤ 30 :=
     Nat.le_trans (List.length_filter_le _ _) (by simpa [Stream.Csi.values] using hcap.1)
   have hkv : ∀ n ∈ (Stream.Csi.read ps).values.filter P, n ≤ 65535 := fun n hn => by
     obtain ⟨hn, -⟩ := List.mem_filter.1 hn
@@ -2910,7 +2918,7 @@ theorem tail_feed {on : Bool} {vs : List Nat} (h1 : ¬(on = false ∧ encsOf vs 
   exact congrArg Reads.calm (pairs_mke H H.modes.mouse H.modes.appKeypad H.modes.mouseEncoding _ hP)
 
 theorem head_feed {w : Vt} (hb : w.atBoundary = true) (on : Bool) {L : List Nat}
-    (hl : L.length ≤ 16) (hv : ∀ n ∈ L, n ≤ 65535) :
+    (hl : L.length ≤ 30) (hv : ∀ n ∈ L, n ≤ 65535) :
     w.feed ([0x1B, 0x5B, 0x3F] ++ Ref.params L ++ [if on then 0x68 else 0x6C]) =
       Reads.calm (L.foldl (fun x n => x.setMode true n on) w) := by
   have hmk : ∀ x ∈ (some (0x3F : UInt8)), 0x3C ≤ x ∧ x ≤ 0x3F := by simp
@@ -2946,7 +2954,7 @@ theorem orig_feed {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
   rw [Reads.d_modes v hp hi on, setModes_map, Reads.col_params, ← values_eq]
 
 theorem rw_feed {v : Vt} (hb : v.atBoundary = true) (on : Bool) {vs : List Nat}
-    (hlen : vs.length ≤ 16) (hle : ∀ n ∈ vs, n ≤ 65535) (h1 : ¬(on = false ∧ encsOf vs ≠ []))
+    (hlen : vs.length ≤ 30) (hle : ∀ n ∈ vs, n ≤ 65535) (h1 : ¬(on = false ∧ encsOf vs ≠ []))
     (h2 : mouseOf on vs ++ keypadOf on vs ++ encOf on vs ≠ []) :
     v.feed
         (headOf on vs (if on then 0x68 else 0x6C) ++
@@ -2959,7 +2967,7 @@ theorem rw_feed {v : Vt} (hb : v.atBoundary = true) (on : Bool) {vs : List Nat}
   by_cases hP : plainOf on vs = []
   · rw [ite_eq_left hP, feed_nil, hP]
     exact tail_feed h1 h2 hb rfl rfl rfl
-  · have hL : (plainOf on vs).length ≤ 16 := Nat.le_trans (List.length_filter_le _ _) hlen
+  · have hL : (plainOf on vs).length ≤ 30 := Nat.le_trans (List.length_filter_le _ _) hlen
     have hV : ∀ n ∈ plainOf on vs, n ≤ 65535 := fun n hn => hle n (List.mem_filter.1 hn).1
     have hX :
       (Reads.calm ((plainOf on vs).foldl (fun w n => w.setMode true n on) v)).atBoundary = true :=
@@ -2993,7 +3001,7 @@ theorem decModes_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
         (fun n hn w hd => setMode_quiet w (by simpa using hd) (quiet_of h1 h2 hn))
   · subst h3
     have hcap := Mediation.read_capped ps
-    have hlen : (Stream.Csi.read ps).values.length ≤ 16 := by
+    have hlen : (Stream.Csi.read ps).values.length ≤ 30 := by
       rw [values_eq, List.length_map]
       exact hcap.1
     have hle : ∀ n ∈ (Stream.Csi.read ps).values, n ≤ 65535 := by
@@ -3083,11 +3091,11 @@ theorem sgr_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
           rw [hee]; exact List.mem_cons_self)
     rw [hee, List.flatMap_cons, hy] at hfl
     cases hfl
-  have hl16 : flat.length ≤ 16 := Nat.le_trans hfits.1 hcap.1
+  have hl30 : flat.length ≤ 30 := Nat.le_trans hfits.1 hcap.1
   have hrd : (Stream.Csi.read (Stream.subParams flat)).params = flat := by
-    have := read_subParams (m := none) (by simp) hl16 hfits.2 hhead (is := []) (by simp)
+    have := read_subParams (m := none) (by simp) hl30 hfits.2 hhead (is := []) (by simp)
     simpa using this
-  have hsp := Mediation.read_spelled (m := none) (by simp) (qs := flat) hl16 (is := []) (by simp)
+  have hsp := Mediation.read_spelled (m := none) (by simp) (qs := flat) hl30 (is := []) (by simp)
   simp only [Option.toList_none, List.nil_append, List.append_nil] at hsp
   refine plain_feed_congr hb (subParams_range flat) hps (by decide) (by decide) ?_
   rw [Reads.d6D v
@@ -3128,7 +3136,7 @@ theorem colon_rw {v : Vt} (hb : v.atBoundary = true) {a : List UInt8} {f : UInt8
   have hcap := Mediation.read_capped a
   have hkm : ∀ x ∈ (Stream.Csi.read a).marker, 0x3C ≤ x ∧ x ≤ 0x3F := hk.1
   have hki : ∀ x ∈ (Stream.Csi.read a).inters, 0x20 ≤ x ∧ x ≤ 0x2F := hk.2
-  have hvl : (Stream.Csi.read a).values.length ≤ 16 := by simpa [Stream.Csi.values] using hcap.1
+  have hvl : (Stream.Csi.read a).values.length ≤ 30 := by simpa [Stream.Csi.values] using hcap.1
   have hvv : ∀ n ∈ (Stream.Csi.read a).values, n ≤ 65535 := by
     intro n hn
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hn
@@ -3727,7 +3735,7 @@ theorem save_feed {v : Vt} (hb : v.atBoundary = true) {a : List UInt8}
     v.feed ([0x1B, 0x5B] ++ a ++ [0x73]) =
       v.feed (Ref.Seq.save (Stream.Csi.read a).values).bytes := by
   obtain ⟨hl, hc⟩ := Mediation.read_capped a
-  have hl' : (Stream.Csi.read a).values.length ≤ 16 := by
+  have hl' : (Stream.Csi.read a).values.length ≤ 30 := by
     rw [Stream.Csi.values, List.length_map]
     exact hl
   have hv : ∀ n ∈ (Stream.Csi.read a).values, n ≤ 65535 := fun n hn => by

@@ -642,7 +642,7 @@ theorem csi_param_run_frame :
 /-- One `<digits>;` group: the number closes into the array and the
 accumulator is clear for the next. -/
 theorem csi_group_step {v : Vt} {s : CsiState} (n : Nat) (hg : v.pstate = .csi s) (hi : s.inter = 0)
-    (hcur : s.cur = 0) (hsize : s.params.size < 16) :
+    (hcur : s.cur = 0) (hsize : s.params.size < 30) :
     (v.feed (digits n ++ [0x3B])).pstate =
       .csi
         { s with
@@ -668,7 +668,7 @@ theorem csi_joinSemi_feed :
         s.cur = 0 →
         s.curSub = false →
         codes ≠ [] →
-        s.params.size + codes.length ≤ 16 →
+        s.params.size + codes.length ≤ 30 →
         ∃ s',
           (v.feed (joinSemi codes)).pstate = .csi s' ∧
             s'.haveCur = true ∧
@@ -676,7 +676,7 @@ theorem csi_joinSemi_feed :
             s'.priv = s.priv ∧
             s'.inter = s.inter ∧
             s'.ignore = s.ignore ∧
-            s'.params.size < 16 ∧
+            s'.params.size < 30 ∧
             (s'.params.push (min s'.cur 65535, s'.curSub)).toList =
               s.params.toList ++ codes.map (fun n => (min n 65535, false))
   | [], _, _, _, _, _, _, hne, _ => absurd rfl hne
@@ -691,7 +691,7 @@ theorem csi_joinSemi_feed :
     rw [show joinSemi (n :: m :: ns) = (digits n ++ [0x3B]) ++ joinSemi (m :: ns) from by
         simp [joinSemi, List.append_assoc]]
     rw [feed_append]
-    have hsz : s.params.size < 16 := by
+    have hsz : s.params.size < 30 := by
       simp at hcap; omega
     obtain ⟨s', hs', h1, h2, h3, h4, h5, h6, h7⟩ :=
       csi_joinSemi_feed (m :: ns) (csi_group_step n hg hi hcur hsz) hi rfl rfl (by simp)
@@ -704,7 +704,7 @@ theorem csi_joinSemi_feed :
 /-- **The pen round trip.** Feeding one emitted SGR sets the pen to exactly
 what its parameter numbers encode, clears REP's character, as a sequence does, and touches
 nothing else. With `pen_codes_recover`, this is what makes a pen replay. -/
-theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : codes.length ≤ 16)
+theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : codes.length ≤ 30)
     (hle : ∀ n ∈ codes, n ≤ 65535) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (sgrOf codes) =
       { v with

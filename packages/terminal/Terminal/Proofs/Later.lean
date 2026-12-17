@@ -874,7 +874,7 @@ theorem saves_bare {x : Vt} (hb : x.atBoundary = true) (t : Stream.Token) (ok : 
   obtain ⟨hok, e⟩ := Reads.saves_flat hb t ok h
   obtain ⟨vs, rfl⟩ := Reads.saves_one t h
   rw [e, List.flatMap_cons, List.flatMap_nil, List.append_nil]
-  have hl : vs.length ≤ 16 := (hok _ List.mem_cons_self).1
+  have hl : vs.length ≤ 30 := (hok _ List.mem_cons_self).1
   have hmk : ∀ x ∈ (some (0x3F : UInt8)), 0x3C ≤ x ∧ x ≤ 0x3F := by simp
   have hsp := Mediation.read_csi hmk hl
   show bare (x.feed ([0x1B, 0x5B] ++ ((some (0x3F : UInt8)).toList ++ Ref.params vs) ++ [0x73])) = _
@@ -1415,7 +1415,7 @@ theorem resets_bytes (H : List UInt8) (M K : List Ref.Seq) (es : List Encoding) 
 
 /-- **An encodings' reset restated, from a boundary, leaves what the terminal's DECRST leaves**,
 once a sequence ends, at a boundary. -/
-theorem resets_calm {v : Vt} (hb : v.atBoundary = true) {vs : List Nat} (hlen : vs.length ≤ 16)
+theorem resets_calm {v : Vt} (hb : v.atBoundary = true) {vs : List Nat} (hlen : vs.length ≤ 30)
     (hle : ∀ n ∈ vs, n ≤ 65535) :
     Reads.calm
           (v.feed
@@ -1448,7 +1448,7 @@ theorem resets_calm {v : Vt} (hb : v.atBoundary = true) {vs : List Nat} (hlen : 
     by_cases hP : Hidden.plainOf false vs = []
     · rw [ite_eq_left hP, hP]
       exact ⟨v, rfl, hb, rfl, rfl, rfl, rfl⟩
-    · have hL : (Hidden.plainOf false vs).length ≤ 16 :=
+    · have hL : (Hidden.plainOf false vs).length ≤ 30 :=
         Nat.le_trans (List.length_filter_le _ _) hlen
       have hV : ∀ n ∈ Hidden.plainOf false vs, n ≤ 65535 := fun n hn =>
         hle n (List.mem_filter.1 hn).1
@@ -1679,7 +1679,7 @@ theorem restated_calm {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok
       (v.feed (r.bytes v.modes v.slots)).atBoundary = true := by
   obtain ⟨body, f, hbody, hm, hig, hfeed, hc⟩ := restated_shape t ok r h
   obtain ⟨hcap1, hcap2⟩ := Mediation.read_capped body
-  have hlen : (Stream.Csi.read body).values.length ≤ 16 := by
+  have hlen : (Stream.Csi.read body).values.length ≤ 30 := by
     rw [Hidden.values_eq, List.length_map]
     exact hcap1
   have hle : ∀ n ∈ (Stream.Csi.read body).values, n ≤ 65535 := by

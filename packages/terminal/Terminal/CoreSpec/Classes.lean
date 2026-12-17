@@ -444,13 +444,14 @@ bytes between `CSI` and its final byte, `f`, and the parameters the terminal rea
 `f`: the motions, erasures, insertions and deletions the model states, as it reads them, CNL and
 CPL as a vertical motion and CR, CHT as that many HT, HPA as CHA, HPR as CUF, VPR as CUD and HVP
 as CUP; ED and EL as the model reads them, but ED 3, which erases the history, and an ED of 3
-written otherwise, which is rewritten to ED 3; DECSTBM, SCOSC with no parameter and SCORC; SU, SD
+written otherwise, which is rewritten to ED 3; DECSTBM, SCOSC and SCORC with no parameter; SU, SD
 with at most one parameter, CBT and TBC, which depart from the model, and so does DECSLRM
 (`CSI Pl ; Pr s`); REP; SGR (`sgrVerdict`); SM and RM (`modesVerdict`); the printer's MC 0, 4 and 5
 and the image size queries (`CSI 14 t`, `CSI 16 t`), which depart from it; and every other
 withheld: an ED from 4 and an EL from 3, which ECMA-48 does not define and the terminal ignores,
-as xterm does, xterm's highlight tracking (SD with more parameters), the window
-operations, DECLL, CTC, ECMA-48's SD (`CSI Ps ^`), the HTML and SVG screen dumps (MC 10 and 11)
+as xterm does, SCORC with a parameter, which the terminal ignores and xterm reads on past as the
+same sequence, xterm's highlight tracking (SD with more parameters), the window operations,
+DECLL, CTC, ECMA-48's SD (`CSI Ps ^`), the HTML and SVG screen dumps (MC 10 and 11)
 and every request the terminal does not own, among them. -/
 @[expose]
 def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Verdict :=
@@ -495,7 +496,7 @@ def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Ver
   | 0x72 => .reads [.decstbm v0 v1]
   | 0x73 => if vs = [] then .reads [.scosc []] else .departs .margins
   | 0x74 => if v0 = 14 ∨ v0 = 16 then .departs .images else .withheld
-  | 0x75 => .reads [.scorc vs]
+  | 0x75 => if vs = [] then .reads [.scorc []] else .withheld
   | _ => .withheld
 
 /-- The verdict of a control sequence with the private marker `?`, no intermediate byte and the
@@ -534,7 +535,7 @@ def interVerdict (vs : List Nat) : Option UInt8 → UInt8 → UInt8 → Verdict
   | _, _, _ => .withheld
 
 /-- The verdict of a control sequence the terminal does not own, from the bytes between `CSI` and
-its final byte, `f`, as the terminal reads them (`Csi.read`): withheld when no terminal acts on
+its final byte, `f`, as the terminal reads them (`Csi.read`): withheld when the terminal ignores
 it; an SGR by `sgrVerdict`; any other by `plainVerdict` with no private marker and no
 intermediate byte, by `decVerdict` with the marker `?` and no intermediate byte, and by
 `interVerdict` with one intermediate byte, its sub-parameters read as parameters, as the terminal
@@ -570,8 +571,8 @@ def Csi.spelling (c : Csi) : List UInt8 := c.marker.toList ++ subParams c.params
 bytes after `CSI` that leave it holding the same (`Csi.Collect.step`): the private marker, the
 closed parameters with their separators (`subParams`) and the separator after the last, the digits
 of the parameter it reads, the first two intermediate bytes, past which it tells none apart, and a
-`?` after them, a private marker past the first byte, when the sequence is one no terminal acts
-on. -/
+`?` after them, a private marker past the first byte, which no terminal acts on, when the
+terminal ignores the sequence. -/
 @[expose]
 def Csi.Collect.spelling (c : Csi.Collect) : List UInt8 :=
   c.marker.toList ++ subParams c.params ++
@@ -582,7 +583,7 @@ def Csi.Collect.spelling (c : Csi.Collect) : List UInt8 :=
 
 /-- The verdict of a control sequence longer than the scanner holds of one, `Mediation.csiCap`
 bytes with its `ESC [` but not its final byte, from what the terminal reads in it, `c`, and its
-final byte `f`: withheld when no terminal acts on it; and otherwise the verdict of what linger
+final byte `f`: withheld when the terminal ignores it; and otherwise the verdict of what linger
 writes for that reading (`Csi.spelling`), but rewritten to it where that verdict shows it as
 written, since the scanner holds too little of the sequence to show it so. -/
 @[expose]

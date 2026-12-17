@@ -245,10 +245,10 @@ private theorem unlisted (body : List UInt8) {f : UInt8}
     hf _ hm List.getLast?_concat
   simpa using hn
 
-/-- A control sequence its numbers write, at most 16 of at most 65535, with no private marker,
+/-- A control sequence its numbers write, at most 30 of at most 65535, with no private marker,
 whose final byte ends no request: the terminal does not own it, and reads it as `csiVerdict`
 reads its parameters. -/
-private theorem plain_verdict {ps : List Nat} {f : UInt8} (hl : ps.length ≤ 16)
+private theorem plain_verdict {ps : List Nat} {f : UInt8} (hl : ps.length ≤ 30)
     (hf : ∀ r ∈ csiRequests, r.getLast? ≠ some f)
     (ha : ∀ c : Csi, c.marker = none → c.inters = [] → c.asks f = false) :
     (Token.csi none ps f).verdict = csiVerdict (Terminal.Vt.Ref.params ps) f := by
@@ -452,9 +452,9 @@ private theorem simple_le {ns : List Nat} (h : ns.all simpleB = true) : ∀ n �
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hs
   exact hs.1.1.1
 
-/-- An SGR its numbers write, at most 16 of at most 65535, whose entries are its parameters as
+/-- An SGR its numbers write, at most 30 of at most 65535, whose entries are its parameters as
 written, each an attribute the model states: the model reads it. -/
-private theorem tok_sgr (codes : List Nat) (hne : codes ≠ []) (hl : codes.length ≤ 16)
+private theorem tok_sgr (codes : List Nat) (hne : codes ≠ []) (hl : codes.length ≤ 30)
     (hv : ∀ n ∈ codes, n ≤ 65535)
     (hes : (sgrEntries (codes.map (·, false))).flatMap SgrEntry.params = codes.map (·, false))
     (hattr : (sgrEntries (codes.map (·, false))).all (fun e => e.attr.isSome) = true) :
@@ -490,7 +490,7 @@ private theorem sgrOf_tok (codes : List Nat) :
     Terminal.Render.sgrOf codes = (Token.csi none codes 0x6D).bytes := by
   simp [Terminal.Render.sgrOf, csiB, Token.bytes, Terminal.Vt.Conform.params_eq_joinSemi]
 
-private theorem drawing_simple (codes : List Nat) (hne : codes ≠ []) (hl : codes.length ≤ 16)
+private theorem drawing_simple (codes : List Nat) (hne : codes ≠ []) (hl : codes.length ≤ 30)
     (hs : codes.all simpleB = true) : Drawing (Terminal.Render.sgrOf codes) := by
   rw [sgrOf_tok]
   obtain ⟨hes, hattr⟩ := entries_simple codes hs

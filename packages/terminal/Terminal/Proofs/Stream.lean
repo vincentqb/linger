@@ -128,7 +128,7 @@ theorem tt_ctl (v : Vt) (b : UInt8) : (v.ctl b).title = v.title := by
 /-- A CSI with a private marker, `<` to `?`, and parameters, from a quiet ground state, is one
 dispatch. -/
 theorem csi_marker_codes_feed {v : Vt} {mk : UInt8} (hm1 : 0x3C ≤ mk) (hm2 : mk ≤ 0x3F)
-    (codes : List Nat) (final : UInt8) (hcap : codes.length ≤ 16) (h1 : 0x40 ≤ final)
+    (codes : List Nat) (final : UInt8) (hcap : codes.length ≤ 30) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
       v.feed ([0x1B, 0x5B, mk] ++ joinSemi codes ++ [final]) =

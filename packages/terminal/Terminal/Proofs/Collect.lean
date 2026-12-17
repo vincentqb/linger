@@ -173,7 +173,7 @@ theorem push_marker (c : Stream.Csi.Collect) (sub : Bool) : (c.push sub).marker 
   split <;> rfl
 
 theorem push_ignored (c : Stream.Csi.Collect) (sub : Bool) :
-    (c.push sub).ignored = (c.ignored || decide (16 ≤ c.params.length)) := by
+    (c.push sub).ignored = (c.ignored || decide (30 ≤ c.params.length)) := by
   unfold Stream.Csi.Collect.push
   split
   · next h => simp [h]
@@ -254,10 +254,10 @@ theorem toVt_push (c : Stream.Csi.Collect) (sub : Bool) :
   unfold csiPush Stream.Csi.Collect.push
   have hs : (toVt c).params.size = c.params.length := List.size_toArray
   rw [hs]
-  by_cases hz : 16 ≤ c.params.length
-  · rw [ite_eq_left (show c.params.length ≥ 16 from hz), ite_eq_left hz]
+  by_cases hz : 30 ≤ c.params.length
+  · rw [ite_eq_left (show c.params.length ≥ 30 from hz), ite_eq_left hz]
     rfl
-  · rw [ite_eq_right (show ¬c.params.length ≥ 16 from hz), ite_eq_right hz]
+  · rw [ite_eq_right (show ¬c.params.length ≥ 30 from hz), ite_eq_right hz]
     simp [toVt, List.push_toArray]
 
 theorem toVt_mark {c : Stream.Csi.Collect} (hk : Kept c) (b : UInt8) :
@@ -349,10 +349,10 @@ theorem collect_close (c : Stream.Csi.Collect) : (toVt c).close = toVt c.close :
   have hs : (toVt c).params.size = c.params.length := List.size_toArray
   by_cases hh : c.haveCur = true
   · rw [show (toVt c).haveCur = c.haveCur from rfl, hh, ite_eq_left rfl, ite_eq_left rfl, hs]
-    by_cases hz : 16 ≤ c.params.length
-    · rw [ite_eq_left (show c.params.length ≥ 16 from hz), ite_eq_left hz]
+    by_cases hz : 30 ≤ c.params.length
+    · rw [ite_eq_left (show c.params.length ≥ 30 from hz), ite_eq_left hz]
       rfl
-    · rw [ite_eq_right (show ¬c.params.length ≥ 16 from hz), ite_eq_right hz]
+    · rw [ite_eq_right (show ¬c.params.length ≥ 30 from hz), ite_eq_right hz]
       simp [toVt, List.push_toArray]
   · rw [show (toVt c).haveCur = c.haveCur from rfl, ite_eq_right hh, ite_eq_right hh]
     cases hp : c.params with
@@ -391,7 +391,7 @@ theorem close_marker (c : Stream.Csi.Collect) : c.close.marker = c.marker := by
     · rfl
     · exact push_marker c false
 
-theorem close_ignored {c : Stream.Csi.Collect} (h : c.params.length < 16) :
+theorem close_ignored {c : Stream.Csi.Collect} (h : c.params.length < 30) :
     c.close.ignored = c.ignored := by
   unfold Stream.Csi.Collect.close
   split
@@ -399,7 +399,7 @@ theorem close_ignored {c : Stream.Csi.Collect} (h : c.params.length < 16) :
   · split
     · rfl
     · rw [push_ignored]
-      simp [show ¬16 ≤ c.params.length by omega]
+      simp [show ¬30 ≤ c.params.length by omega]
 
 theorem marker_reading {m : Option UInt8} (hk : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) :
     (if m.getD 0 == 0 then none else some (m.getD 0)) = m := by
@@ -752,9 +752,9 @@ theorem read_len (body : Bytes) : (Stream.Csi.read body).params.length ≤ seps 
 
 /-! ## What the terminal reads in what linger writes -/
 
-/-- What a collector holds of its parameters, whatever bytes it reads: at most 16, each at most
+/-- What a collector holds of its parameters, whatever bytes it reads: at most 30, each at most
 65535. -/
-def Capped (c : Stream.Csi.Collect) : Prop := c.params.length ≤ 16 ∧ ∀ p ∈ c.params, p.1 ≤ 65535
+def Capped (c : Stream.Csi.Collect) : Prop := c.params.length ≤ 30 ∧ ∀ p ∈ c.params, p.1 ≤ 65535
 
 theorem capped_push {c : Stream.Csi.Collect} (h : Capped c) (sub : Bool) : Capped (c.push sub) := by
   unfold Stream.Csi.Collect.push
@@ -801,9 +801,9 @@ theorem capped_fold :
   | [], _, h => h
   | b :: bs, _, h => capped_fold bs (capped_step h b)
 
-/-- The terminal reads at most 16 parameters in a control sequence, each at most 65535. -/
+/-- The terminal reads at most 30 parameters in a control sequence, each at most 65535. -/
 theorem read_capped (body : Bytes) :
-    (Stream.Csi.read body).params.length ≤ 16 ∧ ∀ p ∈ (Stream.Csi.read body).params, p.1 ≤ 65535 :=
+    (Stream.Csi.read body).params.length ≤ 30 ∧ ∀ p ∈ (Stream.Csi.read body).params, p.1 ≤ 65535 :=
   capped_close (capped_fold body ⟨Nat.zero_le _, fun _ h => by simp at h⟩)
 
 theorem fold_marker {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) :
@@ -821,7 +821,7 @@ theorem fold_marker {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0
 
 theorem step_param {c : Stream.Csi.Collect} {b : UInt8}
     (hb : (0x30 ≤ b ∧ b ≤ 0x39) ∨ b = 0x3A ∨ b = 0x3B) (hig : c.ignored = false)
-    (hi : c.inters = []) (hl : c.params.length + seps [b] ≤ 15) :
+    (hi : c.inters = []) (hl : c.params.length + seps [b] ≤ 29) :
     (c.step b).marker = c.marker ∧ (c.step b).inters = [] ∧ (c.step b).ignored = false := by
   rcases hb with hd | rfl | rfl
   · have he :
@@ -834,7 +834,7 @@ theorem step_param {c : Stream.Csi.Collect} {b : UInt8}
       rfl
     rw [he]
     exact ⟨rfl, hi, hig⟩
-  · have h16 : ¬16 ≤ c.params.length := by
+  · have h30 : ¬30 ≤ c.params.length := by
       have : seps [(0x3A : UInt8)] = 1 := by decide
       omega
     have he :
@@ -844,12 +844,12 @@ theorem step_param {c : Stream.Csi.Collect} {b : UInt8}
           haveCur := false } := by
       unfold Stream.Csi.Collect.step Stream.Csi.Collect.push
       dsimp only
-      rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h16,
+      rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h30,
         hig, hi]
       rfl
     rw [he]
     exact ⟨rfl, hi, hig⟩
-  · have h16 : ¬16 ≤ c.params.length := by
+  · have h30 : ¬30 ≤ c.params.length := by
       have : seps [(0x3B : UInt8)] = 1 := by decide
       omega
     have he :
@@ -859,7 +859,7 @@ theorem step_param {c : Stream.Csi.Collect} {b : UInt8}
           haveCur := false } := by
       unfold Stream.Csi.Collect.step Stream.Csi.Collect.push
       dsimp only
-      rw [ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h16, hig, hi]
+      rw [ite_eq_right (by decide), ite_eq_left rfl, ite_eq_right h30, hig, hi]
       rfl
     rw [he]
     exact ⟨rfl, hi, hig⟩
@@ -869,7 +869,7 @@ theorem fold_params :
       (∀ b ∈ bs, (0x30 ≤ b ∧ b ≤ 0x39) ∨ b = 0x3A ∨ b = 0x3B) →
         c.ignored = false →
         c.inters = [] →
-        c.params.length + seps bs ≤ 15 →
+        c.params.length + seps bs ≤ 29 →
         (bs.foldl Stream.Csi.Collect.step c).marker = c.marker ∧
           (bs.foldl Stream.Csi.Collect.step c).inters = [] ∧
           (bs.foldl Stream.Csi.Collect.step c).ignored = false
@@ -945,10 +945,10 @@ theorem params_subParams : ∀ ps : List Nat, Ref.params ps = Stream.subParams (
     simp [Stream.subParams]
 
 /-- What the terminal reads in a private marker, parameters as linger writes them and
-intermediate bytes, at most 16 parameters: that marker and those intermediate bytes, in a sequence
+intermediate bytes, at most 30 parameters: that marker and those intermediate bytes, in a sequence
 it acts on. -/
 theorem read_spelled {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {qs : List (Nat × Bool)}
-    (hq : qs.length ≤ 16) {is : Bytes} (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
+    (hq : qs.length ≤ 30) {is : Bytes} (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
     (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).marker = m ∧
       (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).inters = is ∧
       (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).ignored = false := by
@@ -957,12 +957,12 @@ theorem read_spelled {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 
   obtain ⟨m1, i1, g1⟩ :=
     fold_params (Stream.subParams qs) { marker := m } (subParams_bytes qs) rfl rfl
       (by
-        show 0 + _ ≤ 15; omega)
+        show 0 + _ ≤ 29; omega)
   simp only [Stream.Csi.read]
   rw [List.foldl_append, List.foldl_append, fold_marker hm, fold_inters is _ hi]
   generalize (Stream.subParams qs).foldl Stream.Csi.Collect.step { marker := m } =
     d at m1 i1 g1 hl0 ⊢
-  have hl : d.params.length < 16 := by
+  have hl : d.params.length < 30 := by
     have : ({ marker := m } : Stream.Csi.Collect).params.length = 0 := rfl
     omega
   refine ⟨?_, ?_, ?_⟩
@@ -986,7 +986,7 @@ theorem read_spelling (body : Bytes) :
 /-- What the terminal reads in a control sequence its numbers write (`Stream.Token.csi`): its
 private marker, no intermediate byte, in a sequence it acts on. -/
 theorem read_csi {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {ps : List Nat}
-    (hl : ps.length ≤ 16) :
+    (hl : ps.length ≤ 30) :
     (Stream.Csi.read (m.toList ++ Ref.params ps)).marker = m ∧
       (Stream.Csi.read (m.toList ++ Ref.params ps)).inters = [] ∧
       (Stream.Csi.read (m.toList ++ Ref.params ps)).ignored = false := by
@@ -1031,10 +1031,10 @@ theorem fold_dec (marker : Option UInt8) (params : List (Nat × Bool)) (curSub h
 
 /-- The collector after parameters as linger writes them (`Ref.params`) and the final byte, from
 one that holds the parameters `acc` and reads none, in a sequence it acts on: `acc` and those
-parameters, none a sub-parameter, when they are at most 16 in all and each at most 65535. -/
+parameters, none a sub-parameter, when they are at most 30 in all and each at most 65535. -/
 theorem close_params (marker : Option UInt8) :
     ∀ (n : Nat) (ns : List Nat) (acc : List (Nat × Bool)),
-      acc.length + ns.length < 16 →
+      acc.length + ns.length < 30 →
         n ≤ 65535 →
         (∀ k ∈ ns, k ≤ 65535) →
         ((Ref.params (n :: ns)).foldl Stream.Csi.Collect.step
@@ -1043,7 +1043,7 @@ theorem close_params (marker : Option UInt8) :
   | n, [], acc, hl, hn, _ => by
     rw [show Ref.params [n] = Ref.dec n from rfl]
     rw [fold_dec marker acc false false n]
-    have hl' : ¬16 ≤ acc.length := by
+    have hl' : ¬30 ≤ acc.length := by
       simp only [List.length_nil, Nat.add_zero] at hl; omega
     unfold Stream.Csi.Collect.close
     dsimp only
@@ -1053,7 +1053,7 @@ theorem close_params (marker : Option UInt8) :
   | n, k :: ks, acc, hl, hn, hks => by
     rw [show Ref.params (n :: k :: ks) = Ref.dec n ++ [0x3B] ++ Ref.params (k :: ks) from rfl,
       List.foldl_append, List.foldl_append, fold_dec marker acc false false n]
-    have hl' : ¬16 ≤ acc.length := by
+    have hl' : ¬30 ≤ acc.length := by
       simp only [List.length_cons] at hl; omega
     have hs :
       [(0x3B : UInt8)].foldl Stream.Csi.Collect.step
@@ -1073,9 +1073,9 @@ theorem close_params (marker : Option UInt8) :
     simp
 
 /-- What the terminal reads in a control sequence its numbers write (`Stream.Token.csi`): its
-parameters, none a sub-parameter, when they are at most 16, each at most 65535. -/
+parameters, none a sub-parameter, when they are at most 30, each at most 65535. -/
 theorem read_params {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {ps : List Nat}
-    (hl : ps.length ≤ 16) (hv : ∀ n ∈ ps, n ≤ 65535) :
+    (hl : ps.length ≤ 30) (hv : ∀ n ∈ ps, n ≤ 65535) :
     (Stream.Csi.read (m.toList ++ Ref.params ps)).params = ps.map (·, false) := by
   show ((m.toList ++ Ref.params ps).foldl Stream.Csi.Collect.step {}).close.params = _
   rw [List.foldl_append, fold_marker hm]
@@ -1226,8 +1226,8 @@ theorem subParams_len (qs : List (Nat × Bool)) (h : ∀ p ∈ qs, p.1 ≤ 65535
     rw [List.length_append, List.length_cons]
     omega
 
-theorem spelling_len (c : Stream.Csi) (hl : c.params.length ≤ 16)
-    (hv : ∀ p ∈ c.params, p.1 ≤ 65535) : c.spelling.length ≤ 97 + c.inters.length := by
+theorem spelling_len (c : Stream.Csi) (hl : c.params.length ≤ 30)
+    (hv : ∀ p ∈ c.params, p.1 ≤ 65535) : c.spelling.length ≤ 181 + c.inters.length := by
   have h1 := subParams_len c.params hv
   have h2 : c.marker.toList.length ≤ 1 := by cases c.marker <;> simp
   simp only [Stream.Csi.spelling, List.length_append]
@@ -1435,15 +1435,15 @@ theorem modes_rewrites {priv on : Bool} {ns : List Nat} {final : UInt8} {b : Byt
         (List.mem_filter.mp hn).1, (Stream.Verdict.rewrites.inj h).symm⟩
 
 theorem modesVerdict_len {priv on : Bool} {ns : List Nat} {final : UInt8} {b : Bytes}
-    (hl : ns.length ≤ 16) (hv : ∀ n ∈ ns, n ≤ 65535)
-    (h : Stream.modesVerdict priv on ns final = .rewrites b) : b.length ≤ 100 := by
+    (hl : ns.length ≤ 30) (hv : ∀ n ∈ ns, n ≤ 65535)
+    (h : Stream.modesVerdict priv on ns final = .rewrites b) : b.length ≤ 184 := by
   obtain ⟨kept, -, hlt, hm, rfl⟩ := modes_rewrites h
   have hk := params_length_le kept fun n hn => hv n (hm n hn)
   cases priv <;> simp <;> omega
 
 theorem sgrVerdict_len {body : Bytes} {ps : List (Nat × Bool)} (hv : ∀ p ∈ ps, p.1 ≤ 65535)
-    (hl : ps.length ≤ 16) {b : Bytes} (h : Stream.sgrVerdict body ps = .rewrites b) :
-    b.length ≤ 99 := by
+    (hl : ps.length ≤ 30) {b : Bytes} (h : Stream.sgrVerdict body ps = .rewrites b) :
+    b.length ≤ 183 := by
   unfold Stream.sgrVerdict at h
   dsimp only at h
   repeat' split at h
@@ -1456,9 +1456,9 @@ theorem sgrVerdict_len {body : Bytes} {ps : List (Nat × Bool)} (hv : ∀ p ∈ 
   omega
 
 theorem plainVerdict_len {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8} {b : Bytes}
-    (hl : ps.length ≤ 16) (hv : ∀ p ∈ ps, p.1 ≤ 65535) (h6 : f ≠ 0x6D)
-    (h : Stream.plainVerdict body ps f = .rewrites b) : b.length ≤ 100 := by
-  have hl' : (ps.map fun p => p.1).length ≤ 16 := by
+    (hl : ps.length ≤ 30) (hv : ∀ p ∈ ps, p.1 ≤ 65535) (h6 : f ≠ 0x6D)
+    (h : Stream.plainVerdict body ps f = .rewrites b) : b.length ≤ 184 := by
+  have hl' : (ps.map fun p => p.1).length ≤ 30 := by
     rw [List.length_map]; exact hl
   have hv' : ∀ n ∈ ps.map (fun p => p.1), n ≤ 65535 := fun n hn => by
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hn
@@ -1569,16 +1569,16 @@ theorem sets_tail {head : Bytes} {L : List Ref.Seq} (hL : Sets L) (hne : L ≠ [
       rw [List.flatMap_cons, hst']
       exact .inr (by simp)
 
-/-- What clients are shown for a DEC private mode set or reset rewritten: at most 100 bytes, or
+/-- What clients are shown for a DEC private mode set or reset rewritten: at most 184 bytes, or
 more than one sequence, with an ESC past the first byte. -/
-theorem decModes_len {on : Bool} {ns : List Nat} {final : UInt8} {b : Bytes} (hl : ns.length ≤ 16)
+theorem decModes_len {on : Bool} {ns : List Nat} {final : UInt8} {b : Bytes} (hl : ns.length ≤ 30)
     (hv : ∀ n ∈ ns, n ≤ 65535) (h : Stream.decModes on ns final = .rewrites b) :
-    b.length ≤ 100 ∨ 0x1B ∈ b.tail := by
+    b.length ≤ 184 ∨ 0x1B ∈ b.tail := by
   unfold Stream.decModes at h
   dsimp only at h
   rcases ite3_rewrites h with h | ⟨hne, rfl⟩
   · exact .inl (modesVerdict_len hl hv h)
-  refine sets_tail (sets_append (sets_append ?_ ?_) ?_) hne
+  refine (sets_tail (sets_append (sets_append ?_ ?_) ?_) hne).imp_left fun h => by omega
   · split
     · split
       · exact sets_mouseTo _
@@ -1597,9 +1597,9 @@ theorem decModes_len {on : Bool} {ns : List Nat} {final : UInt8} {b : Bytes} (hl
       · exact sets_nil
     · exact sets_nil
 
-theorem decVerdict_len {vs : List Nat} {f : UInt8} {b : Bytes} (hl : vs.length ≤ 16)
+theorem decVerdict_len {vs : List Nat} {f : UInt8} {b : Bytes} (hl : vs.length ≤ 30)
     (hv : ∀ n ∈ vs, n ≤ 65535) (h : Stream.decVerdict vs f = .rewrites b) :
-    b.length ≤ 100 ∨ 0x1B ∈ b.tail := by
+    b.length ≤ 184 ∨ 0x1B ∈ b.tail := by
   unfold Stream.decVerdict at h
   dsimp only at h
   split at h
@@ -1628,21 +1628,21 @@ theorem interVerdict_rewrites {vs : List Nat} {m : Option UInt8} {i f : UInt8} {
   unfold Stream.interVerdict at h
   (repeat' split at h) <;> cases h
 
-/-- What clients are shown for a control sequence rewritten, whatever its bytes: at most 101
+/-- What clients are shown for a control sequence rewritten, whatever its bytes: at most 185
 bytes, or more than one sequence, with an ESC past the first byte. -/
 theorem csiVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
-    (h : Stream.csiVerdict body f = .rewrites b) : b.length ≤ 101 ∨ 0x1B ∈ b.tail := by
+    (h : Stream.csiVerdict body f = .rewrites b) : b.length ≤ 185 ∨ 0x1B ∈ b.tail := by
   have hcap := read_capped body
   unfold Stream.csiVerdict at h
   dsimp only at h
   generalize Stream.Csi.read body = c at h hcap
   obtain ⟨hl, hv⟩ := hcap
-  have hvl : c.values.length ≤ 16 := by
+  have hvl : c.values.length ≤ 30 := by
     rw [Stream.Csi.values, List.length_map]; exact hl
   have hvv : ∀ n ∈ c.values, n ≤ 65535 := fun n hn => by
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hn
     exact hv p hp
-  have hfl : (c.params.map fun p => (p.1, false)).length ≤ 16 := by
+  have hfl : (c.params.map fun p => (p.1, false)).length ≤ 30 := by
     rw [List.length_map]; exact hl
   have hfv : ∀ q ∈ c.params.map (fun p => (p.1, false)), q.1 ≤ 65535 := fun q hq => by
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
@@ -1666,11 +1666,11 @@ theorem csiVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
   · exact (interVerdict_rewrites h).elim
   · cases h
 
-/-- What clients are shown for a long control sequence rewritten: at most 101 bytes, or more than
+/-- What clients are shown for a long control sequence rewritten: at most 185 bytes, or more than
 one sequence, with an ESC past the first byte. -/
 theorem longVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
     (h : Stream.longVerdict (Stream.Csi.read body) f = .rewrites b) :
-    b.length ≤ 101 ∨ 0x1B ∈ b.tail := by
+    b.length ≤ 185 ∨ 0x1B ∈ b.tail := by
   unfold Stream.longVerdict at h
   split at h
   · cases h

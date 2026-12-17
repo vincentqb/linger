@@ -1142,7 +1142,7 @@ theorem arg_first {s : CsiState} {n : Nat} {sub : Bool} {rest : List (Nat × Boo
   cases n <;> rfl
 
 theorem rep_open {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps : List Nat)
-    (hlen : ps.length ≤ 16) (hle : ∀ n ∈ ps, n ≤ 65535) :
+    (hlen : ps.length ≤ 30) (hle : ∀ n ∈ ps, n ≤ 65535) :
     ∃ s : CsiState,
       v.feed ([0x1B, 0x5B] ++ Ref.params ps) = { v with pstate := .csi s } ∧
         s.inter = 0 ∧
@@ -4364,7 +4364,7 @@ theorem csi_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠
 
 /-- …and so is one longer than the scanner holds. -/
 theorem long_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠ 0x1B)
-    (hf : f < 0x80) (hfe : f ≠ 0x1B) (hlong : 98 < body.length) {r : Stream.Restate}
+    (hf : f < 0x80) (hfe : f ≠ 0x1B) (hlong : 182 < body.length) {r : Stream.Restate}
     (h : Stream.longVerdict (Stream.Csi.read body) f = .restates r) (m : Vt.Modes)
     (sl : Vt.Slots) : r.bytes m sl ≠ [0x1B, 0x5B] ++ body ++ [f] ∧ Low (r.bytes m sl) := by
   rcases csiVerdict_restates (long_restates h) with ⟨rfl, rfl⟩ | ⟨on, h⟩
@@ -4437,7 +4437,7 @@ theorem restates_of : ∀ (t : Stream.Token), t.Ok → ∀ r, t.unowned = .resta
     · obtain ⟨hne, hlow⟩ := csi_restates_ne hesc hf hfe h md sl
       exact ⟨fun heq => hne (heq.trans (seq_bytes ps is f)), hlow⟩
     · rename_i hlong
-      have hc : csiCap = 128 := rfl
+      have hc : csiCap = 192 := rfl
       obtain ⟨hne, hlow⟩ :=
         long_restates_ne hesc hf hfe (by rw [List.length_append]; omega) h md sl
       exact ⟨fun heq => hne (heq.trans (seq_bytes ps is f)), hlow⟩
@@ -4707,13 +4707,12 @@ def Raisable : Stream.Token → Prop
   | _ => False
 
 /-- `Stream.Token.Ok` before it admitted a control sequence written by its bytes that is REP, is
-longer than the scanner holds of one or has a parameter byte after an intermediate byte, and REP
-written with a raised byte. -/
+longer than the scanner holds of one or has a parameter byte after an intermediate byte, REP
+written with a raised byte, and one written by its numbers with more than 16 parameters. -/
 def Ok : Stream.Token → Prop
   | .text c => 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
   | .control b => b < 0x20 ∧ b ≠ 0x1B ∨ b = 0x7F
-  | .csi m ps f =>
-    (∀ b ∈ m, 0x3C ≤ b ∧ b ≤ 0x3F) ∧ ps.length ≤ 16 ∧ (∀ n ∈ ps, n ≤ 65535) ∧ 0x40 ≤ f ∧ f ≤ 0x7E
+  | .csi m ps f => (Stream.Token.csi m ps f).Ok ∧ ps.length ≤ 16
   | .osc p _ =>
     (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) ∧ p.length + 3 ≤ Mediation.oscCap
   | .str i d =>
@@ -4781,8 +4780,9 @@ theorem raisable_old {t : Stream.Token} (h : Old.Raisable t) : t.Raisable := by
 
 /-- Every token the old `Stream.Token.Ok` admitted, the new one admits. -/
 theorem ok_old : ∀ (t : Stream.Token), Old.Ok t → t.Ok
-  | .text _, h | .control _, h | .csi _ _ _, h | .osc _ _, h | .str _ _, h | .esc _, h
-  | .escSeq _ _, h | .char _, h | .stray _, h => h
+  | .text _, h | .control _, h | .osc _ _, h | .str _ _, h | .esc _, h | .escSeq _ _, h
+  | .char _, h | .stray _, h => h
+  | .csi _ _ _, h => h.1
   | .raised t _, h => by
     obtain ⟨h, hr, h1, h2⟩ := h
     exact ⟨ok_old t h, raisable_old hr, h1, h2⟩

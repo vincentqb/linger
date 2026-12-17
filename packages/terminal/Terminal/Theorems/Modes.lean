@@ -875,6 +875,37 @@ theorem vt_conforms_rejects_sub_parameters :
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
   exact absurd (congrArg Vt.Pen.doubleUnderline h) (by decide +kernel)
 
+theorem vt_conforms_rejects_thirty_ignored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr (List.replicate 29 .reset ++ [.bold]))) []
+                  Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr (List.replicate 29 .reset ++ [.bold])))
+                      [] Vt.Vt.feed)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- SGR 0 29 times and then 1, thirty parameters, which the terminal keeps, read as nothing, as
+  -- a terminal that keeps fewer reads it: the pen then stays as it was, not bold
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ (.sgr (List.replicate 29 .reset ++ [.bold])) (.init 1 1) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.1] at h
+  exact absurd (congrArg Vt.Pen.bold h) (by decide +kernel)
+
 theorem vt_conforms_rejects_graphics_block :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,

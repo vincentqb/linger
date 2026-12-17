@@ -158,17 +158,17 @@ private def sgrColorSeq (c : Color) (isFg : Bool) : Bytes :=
 /-- SGR for a pen, as up to three sequences: attributes, then foreground,
 then background.
 
-**Why three and not one.** The parser honours at most 16 parameters and
-sets `ignore` on the 17th, dropping the whole sequence. A single combined
-SGR for a pen with all nine attributes and truecolour foreground *and*
-background carries 20 (`0` + 9 + 5 + 5), so such a pen replayed as one
-sequence comes back **entirely default** — every attribute and both
-colours lost. That pen is reachable: an application sets attributes and
-colours in separate SGRs, and nothing merges them.
+**Why three and not one.** A single combined SGR for a pen with all nine
+attributes and truecolour foreground *and* background carries 20 (`0` + 9 +
+5 + 5), and a terminal that keeps fewer parameters drops the whole sequence,
+so that such a pen replayed as one comes back **entirely default** — every
+attribute and both colours lost. That pen is reachable: an application sets
+attributes and colours in separate SGRs, and nothing merges them.
 
 Split this way each sequence carries at most 10, and no colour triplet can
-straddle a boundary. Found by proving the replay, not by testing (the
-18-parameter roundtrip example in `packages/terminal/Terminal/Tests/Render.lean` pins it). -/
+straddle a boundary. Found by proving the replay, when linger's parser kept
+16 parameters, not by testing (the 18-parameter roundtrip example in
+`packages/terminal/Terminal/Tests/Render.lean` pins it). -/
 def penSgr (p : Pen) : Bytes :=
   sgrOf (penAttrCodes p) ++ sgrColorSeq p.fg true ++ sgrColorSeq p.bg false
 

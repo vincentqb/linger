@@ -103,7 +103,7 @@ theorem foldl_inter (bs : Bytes) (s : CsiState) : (bs.foldl bodyStep s).inter = 
 one a separator left omitted, closed. -/
 def closed (s : CsiState) : CsiState :=
   if s.haveCur then
-    if s.params.size ≥ 16 then { s with ignore := true }
+    if s.params.size ≥ 30 then { s with ignore := true }
     else { s with params := s.params.push (min s.cur 65535, s.curSub) }
   else
     match s.params.toList with
@@ -229,7 +229,7 @@ theorem closed_ignore {s : CsiState} (h : s.ignore = true) : (closed s).ignore =
       · rfl
       · exact h
 
-/-- A separator leaves a closed parameter, or `ignore` past 16. -/
+/-- A separator leaves a closed parameter, or `ignore` past 30. -/
 theorem csiPush_size (s : CsiState) (sub : Bool) : (csiPush s sub).params.size ≠ 0 := by
   unfold csiPush
   split
@@ -478,7 +478,7 @@ theorem csiDispatch_el (v : Vt) {s : CsiState} (h : (s.ignore || !s.takes 0x4B) 
 
 theorem csiPush_priv (s : CsiState) (k : UInt8) (sub : Bool) :
     csiPush { s with priv := k } sub = { csiPush s sub with priv := k } := by
-  by_cases h : s.params.size ≥ 16 <;> simp [csiPush, h]
+  by_cases h : s.params.size ≥ 30 <;> simp [csiPush, h]
 
 /-- A parameter byte reads no private marker. -/
 theorem bodyStep_priv_comm {s : CsiState} {k b : UInt8} (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3B) :
@@ -512,7 +512,7 @@ theorem closed_priv_comm (s : CsiState) (k : UInt8) :
   unfold closed
   by_cases hc : s.haveCur = true
   · rw [ite_eq_left hc, ite_eq_left hc]
-    by_cases hs : s.params.size ≥ 16
+    by_cases hs : s.params.size ≥ 30
     · rw [ite_eq_left hs, ite_eq_left hs]
     · rw [ite_eq_right hs, ite_eq_right hs]
   · rw [ite_eq_right hc, ite_eq_right hc]

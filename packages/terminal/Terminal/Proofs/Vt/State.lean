@@ -16,7 +16,7 @@ The three emulator guarantees:
   `feed = foldl step`, but stated so a rewrite cannot silently lose it).
 * Bounds — no field of `Vt` grows with input
   volume. Scrollback ≤ `sbCap`, OSC accumulator ≤ 2048, CSI params
-  ≤ 16, UTF-8 pending ≤ 3 — preserved by `step` for ANY byte, hence by
+  ≤ 30, UTF-8 pending ≤ 3 — preserved by `step` for ANY byte, hence by
   `feed` for ANY byte stream.
 * A sane screen — `step` preserves the structural sanity of the screen: grid
   dimensions don't change, and the cursor (plus every stashed cursor)
@@ -113,11 +113,11 @@ theorem stepEscInter_final (v : Vt) (i b : UInt8) (hlo : 0x30 ≤ b) (hhi : b �
   have h80 : ¬(0x80 ≤ b) := fun h => absurd (UInt8.le_trans h hhi) (by decide)
   simp [Vt.stepEscInter, hf, h18, h80, hlo, hhi]
 
-/-- The parser's caps, through a held C1 byte (`PState.c1`): a CSI collects at most 16
+/-- The parser's caps, through a held C1 byte (`PState.c1`): a CSI collects at most 30
 parameters and an OSC at most 2048 payload bytes. -/
 def PState.Capped : PState → Prop
   | .ground | .esc | .escInter _ | .str _ _ => True
-  | .csi s => s.params.size ≤ 16
+  | .csi s => s.params.size ≤ 30
   | .osc acc _ => acc.size ≤ 2048
   | .c1 p => p.Capped
 
@@ -139,7 +139,7 @@ structure Good (v : Vt) : Prop where
   botLt : v.bot < v.rows
   sbLe : v.sb.size ≤ sbCap
   u8Le : v.u8need ≤ 3
-  /-- A CSI collects at most 16 parameters and an OSC at most 2048 payload bytes, pending or
+  /-- A CSI collects at most 30 parameters and an OSC at most 2048 payload bytes, pending or
   behind a C1 byte. -/
   capped : v.pstate.Capped
   /-- Under origin mode (DECOM) the cursor is inside the scroll region. -/
@@ -155,9 +155,9 @@ structure Good (v : Vt) : Prop where
   /-- REP's character, when there is one, is one REP may repeat (`Vt.repeatable`). -/
   lastOk : ∀ c, v.last = some c → Vt.repeatable c = true
 
-/-- A pending CSI collects at most 16 parameters. -/
+/-- A pending CSI collects at most 30 parameters. -/
 theorem Good.csiLe {v : Vt} (h : Good v) (s : CsiState) (hs : v.pstate = .csi s) :
-    s.params.size ≤ 16 := by
+    s.params.size ≤ 30 := by
   have hc := h.capped
   rw [hs] at hc
   exact hc
@@ -376,8 +376,8 @@ theorem ring_pushAll_le {r : Ring} (rows : List Row) (h : r.size ≤ sbCap) :
   | nil => exact h
   | cons row rows ih => exact ih (ring_push_le row h)
 
-theorem csiPush_le (s : CsiState) (sub : Bool) (hp : s.params.size ≤ 16) :
-    (csiPush s sub).params.size ≤ 16 := by
+theorem csiPush_le (s : CsiState) (sub : Bool) (hp : s.params.size ≤ 30) :
+    (csiPush s sub).params.size ≤ 30 := by
   unfold csiPush
   split
   · exact hp
@@ -1103,7 +1103,7 @@ theorem csiFinish {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
 
 /-! ## Parser-state setters within their caps -/
 
-theorem set_pstate_csi {v : Vt} (s : CsiState) (hp : s.params.size ≤ 16) (h : Good v) :
+theorem set_pstate_csi {v : Vt} (s : CsiState) (hp : s.params.size ≤ 30) (h : Good v) :
     Good { v with pstate := .csi s } :=
   { h with capped := hp }
 
@@ -1260,7 +1260,7 @@ theorem stepEscInter {v : Vt} (i b : UInt8) (h : Good v) : Good (v.stepEscInter 
           capped := trivial }
     | exact ctl _ h
 
-theorem stepCsi {v : Vt} (s : CsiState) (b : UInt8) (hs : s.params.size ≤ 16) (h : Good v) :
+theorem stepCsi {v : Vt} (s : CsiState) (b : UInt8) (hs : s.params.size ≤ 30) (h : Good v) :
     Good (v.stepCsi s b) := by
   fun_cases Vt.stepCsi v s b
   all_goals

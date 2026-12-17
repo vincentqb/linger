@@ -750,7 +750,7 @@ the private marker and ignore flag. The parameter prefix need only have room for
 one more entry; no positivity or upper-bound premise is needed for the number. -/
 theorem csi_digits_tail_eq (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
-    (hu : v.u8need = 0) (hi : s.inter = 0) (hcur : s.cur = 0) (hsize : s.params.size < 16) :
+    (hu : v.u8need = 0) (hi : s.inter = 0) (hcur : s.cur = 0) (hsize : s.params.size < 30) :
     let t : CsiState := { s with cur := min n 65535, haveCur := true }
     v.feed (digits n ++ [final]) =
       { (Vt.csiDispatch { v with pstate := .csi t })

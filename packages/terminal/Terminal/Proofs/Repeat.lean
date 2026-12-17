@@ -733,8 +733,8 @@ theorem close_ignore {s : CsiState} (h : s.ignore = true) : s.close.ignore = tru
       · rfl
       · exact h
 
-/-- …and when it holds 16 parameters, the most a dispatch reads. -/
-theorem close_full {s : CsiState} (h : 16 ≤ s.params.size) : s.close.ignore = true := by
+/-- …and when it holds 30 parameters, the most a dispatch reads. -/
+theorem close_full {s : CsiState} (h : 30 ≤ s.params.size) : s.close.ignore = true := by
   unfold CsiState.close
   split
   · rfl
@@ -744,12 +744,12 @@ theorem close_full {s : CsiState} (h : 16 ≤ s.params.size) : s.close.ignore = 
         simp only [Array.length_toList, List.length_nil] at hn
         omega
     · unfold csiPush
-      rw [ite_eq_left (show s.params.size ≥ 16 from h)]
+      rw [ite_eq_left (show s.params.size ≥ 30 from h)]
 
 /-- **A REP the scan passes does nothing**: its collector has a private marker, which REP does not
-take, or is ignored, or holds more than 16 parameters, and so is ignored too. -/
+take, or is ignored, or holds more than 30 parameters, and so is ignored too. -/
 theorem csi_rep_inert {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps s)
-    (hf : (acts && decide (seps < 16)) = false) (hi : s.inter = 0) :
+    (hf : (acts && decide (seps < 30)) = false) (hi : s.inter = 0) :
     (s.close.ignore || !s.close.takes 0x62) = true := by
   cases acts with
   | false =>
@@ -759,16 +759,16 @@ theorem csi_rep_inert {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts
     · exact absurd hi hn
     · simp [close_ignore hg]
   | true =>
-    have hs : ¬seps < 16 := by simpa using hf
+    have hs : ¬seps < 30 := by simpa using hf
     cases hg : s.ignore with
     | true => simp [close_ignore hg]
     | false =>
-      have hn : 16 ≤ s.params.size := by
+      have hn : 30 ≤ s.params.size := by
         rw [h.2 hg]
         omega
       simp [close_full hn]
 
-/-- A separator adds a parameter, or ignores a collector that holds 16. -/
+/-- A separator adds a parameter, or ignores a collector that holds 30. -/
 theorem inv_push {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps s) (sub : Bool) :
     CsiInv acts (seps + 1) (csiPush s sub) := by
   unfold csiPush
@@ -1362,7 +1362,7 @@ theorem inter_stay {v : Vt} {i b : UInt8} (hg : v.pstate = .escInter i) (hu : v.
 character REP holds and ends the sequence, back in ground, -/
 theorem csi_rep {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     (hg : v.pstate = .csi s) (hu : v.u8need = 0) (h : CsiInv acts seps s)
-    (hf : (acts && decide (seps < 16)) = false) (hb : (fold b).toNat = 0x62) :
+    (hf : (acts && decide (seps < 30)) = false) (hb : (fold b).toNat = 0x62) :
     RepInert v b ∧ (v.step b).pstate = .ground := by
   have hc : ∀ p, v.pstate ≠ .c1 p := fun _ e => nomatch hg.symm.trans e
   refine ⟨fun t ht _ hi => ?_, ?_⟩

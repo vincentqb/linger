@@ -41,7 +41,7 @@ theorem params_eq_joinSemi : ∀ ps : List Nat, Ref.params ps = joinSemi ps
 
 /-- A CSI with parameters, from a quiet ground state, is one dispatch of its parameters. -/
 theorem csi_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hne : codes ≠ [])
-    (hcap : codes.length ≤ 16) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ final)
+    (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
       t.priv = 0 ∧
@@ -109,7 +109,7 @@ theorem csi_priv_feed {v : Vt} (n : Nat) (final : UInt8) (hn : n ≤ 65535) (h1 
 
 /-- A private CSI with parameters, from a quiet ground state, is one dispatch of them. -/
 theorem csi_priv_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hne : codes ≠ [])
-    (hcap : codes.length ≤ 16) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ final)
+    (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
       t.priv = 0x3F ∧

@@ -719,11 +719,12 @@ theorem paramBytes_joinSemi : ∀ (ns : List Nat), ParamBytes (joinSemi ns)
 
 /-! ### The parameter cap
 
-The parser honours 16 parameters and silently drops any sequence carrying
-more (`csiPush` sets `ignore`, `csiDispatch` returns early). A pen used to
-be emitted as one 18-parameter sequence and came back blank; these bounds
-are the invariant that replaced the bug, and what a future attribute or
-colour form has to keep true. -/
+The parser honours 30 parameters, as xterm does, and silently drops any
+sequence carrying more (`csiPush` sets `ignore`, `csiDispatch` returns
+early), and tmux 3.8 one of more than 23. A pen used to be emitted as one
+18-parameter sequence and came back blank, when the parser honoured 16; these
+bounds are the invariant that replaced the bug, and what a future attribute
+or colour form has to keep true. -/
 
 theorem ite_len (c : Prop) [Decidable c] (n : Nat) :
     (if c then [n] else []).length ≤ 1 := by

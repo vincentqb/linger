@@ -277,7 +277,7 @@ missing parameter from a dropped one; a frame alone would not catch that bug. -/
 
 /-- Closing a field below the cap appends exactly one slot, including when no
 digits preceded the separator, and resets the accumulator for the next field. -/
-theorem csiPush_of_lt (s : CsiState) (sub : Bool) (h : s.params.size < 16) :
+theorem csiPush_of_lt (s : CsiState) (sub : Bool) (h : s.params.size < 30) :
     csiPush s sub =
       { s with
         params := s.params.push (min s.cur 65535, s.curSub), cur := 0, curSub := sub,
@@ -286,7 +286,7 @@ theorem csiPush_of_lt (s : CsiState) (sub : Bool) (h : s.params.size < 16) :
   rw [ite_eq_right (by omega)]
 
 /-- Overflow retains the collected fields but ignores the entire sequence. -/
-theorem csiPush_of_ge (s : CsiState) (sub : Bool) (h : 16 ≤ s.params.size) :
+theorem csiPush_of_ge (s : CsiState) (sub : Bool) (h : 30 ≤ s.params.size) :
     csiPush s sub =
       { s with
         ignore := true, cur := 0, haveCur := false } := by
@@ -305,9 +305,9 @@ theorem csiFinish_omitted (v : Vt) (s : CsiState) (final : UInt8) (hh : s.haveCu
     simp [Array.toList_eq_nil_iff.mp he] at hp
   · rfl
 
-/-- Sixteen closed fields leave no room for the final field, whether explicit
+/-- Thirty closed fields leave no room for the final field, whether explicit
 or omitted. Dispatching the overflowing sequence changes only the parser state. -/
-theorem csiFinish_overflow (v : Vt) (s : CsiState) (final : UInt8) (hp : 16 ≤ s.params.size) :
+theorem csiFinish_overflow (v : Vt) (s : CsiState) (final : UInt8) (hp : 30 ≤ s.params.size) :
     v.csiFinish s final = { v with pstate := .ground } := by
   unfold Vt.csiFinish
   split
@@ -331,7 +331,7 @@ theorem csiValuesOk_empty : CsiValuesOk {} := by
 
 theorem csiValuesOk_push {s : CsiState} (h : CsiValuesOk s) (sub : Bool) :
     CsiValuesOk (csiPush s sub) := by
-  by_cases hp : s.params.size < 16
+  by_cases hp : s.params.size < 30
   · rw [csiPush_of_lt s sub hp]
     constructor
     · simp
@@ -611,7 +611,7 @@ theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
 /-- Omitted fields in a live parser contribute zero, rather than losing their
 position or reusing the previous field's digits. -/
 theorem csiPush_omitted_of_liveReachable {v : Vt} (h : LiveReachableVt v) {s : CsiState}
-    (hp : v.pstate = .csi s) (hh : s.haveCur = false) (hs : s.params.size < 16) (sub : Bool) :
+    (hp : v.pstate = .csi s) (hh : s.haveCur = false) (hs : s.params.size < 30) (sub : Bool) :
     (csiPush s sub).params = s.params.push (0, s.curSub) := by
   rw [csiPush_of_lt s sub hs]
   simp only [((csiOk_of_liveReachable h).of_csi hp).emptyCur hh, Nat.zero_min]

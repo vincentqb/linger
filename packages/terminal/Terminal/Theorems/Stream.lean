@@ -369,8 +369,8 @@ theorem stream_exact_rejects_capped :
   intro h
   -- SGR 1 padded with zeros past what the scanner holds, which the mediator shows as `CSI 1 m`,
   -- what the terminal reads, where one that dropped such a sequence would show clients nothing
-  have ok : ∀ t ∈ [Stream.Token.seq (List.replicate 130 0x30 ++ [0x31]) [] 0x6D], t.Ok := by
-    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have ok : ∀ t ∈ [Stream.Token.seq (List.replicate 200 0x30 ++ [0x31]) [] 0x6D], t.Ok := by
+    intro t ht; rw [List.mem_singleton.1 ht]; unfold Stream.Token.Ok; decide +kernel
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
@@ -392,9 +392,9 @@ theorem stream_exact_rejects_respelled :
   -- scanner holds, which the mediator withholds, where one that showed such a sequence written
   -- short, as the terminal reads it, would let it reach every client
   have ok :
-    ∀ t ∈ [Stream.Token.seq ([0x3E] ++ List.replicate 130 0x30 ++ [0x34, 0x3B, 0x32]) [] 0x6D],
+    ∀ t ∈ [Stream.Token.seq ([0x3E] ++ List.replicate 200 0x30 ++ [0x34, 0x3B, 0x32]) [] 0x6D],
       t.Ok := by
-    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+    intro t ht; rw [List.mem_singleton.1 ht]; unfold Stream.Token.Ok; decide +kernel
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
@@ -483,6 +483,26 @@ theorem passes_listed_rejects_transparent :
   -- passes every byte on shows it as written
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.control 0x05)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem passes_listed_rejects_scorc_parameter :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
+                    t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  intro h
+  -- SCORC with a parameter, which the terminal ignores and xterm reads on past as the same
+  -- sequence, which the mediator withholds, where one that showed it as written would have a
+  -- client's xterm take what follows it into the sequence
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.csi none [1] 0x75)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
@@ -689,46 +709,46 @@ theorem vt_rewrites_rejects_sub_ignored :
 theorem vt_rewrites_rejects_padding_dropped :
     ¬∀ (v : Vt.Vt),
         Vt.Live Vt.Vt.init
-            (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) [] Vt.Vt.feed)
+            (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 190 0x30 ++ [0x31, 0x43]) [] Vt.Vt.feed)
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
           v.atBoundary = true →
           ∀ (t : Stream.Token) (bytes : List UInt8),
             t.Ok →
               t.verdict = .rewrites bytes →
-              (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+              (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 190 0x30 ++ [0x31, 0x43]) []
                     Vt.Vt.feed)
-                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 190 0x30 ++ [0x31, 0x43]) []
                       Vt.Vt.feed)
                     v bytes)
                   [0x7F] =
-                (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 190 0x30 ++ [0x31, 0x43]) []
                     Vt.Vt.feed)
-                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 126 0x30 ++ [0x31, 0x43]) []
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 190 0x30 ++ [0x31, 0x43]) []
                       Vt.Vt.feed)
                     v t.bytes)
                   [0x7F] := by
   intro h
-  -- CUF 1 written with 126 leading zeros, longer than linger passes as written, which it rewrites
+  -- CUF 1 written with 190 leading zeros, longer than linger passes as written, which it rewrites
   -- as `CSI 1 C`, read as nothing: an `A` then lands in the first column instead of the second.
   -- The rewriting spells its count with `Vt.Ref.dec`, which recurses on a measure, so the kernel
   -- computes the verdict.
-  have ok : (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).Ok := by
+  have ok : (Stream.Token.seq (List.replicate 190 0x30 ++ [0x31]) [] 0x43).Ok := by
     unfold Stream.Token.Ok; decide +kernel
   have hv :
-    (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict =
+    (Stream.Token.seq (List.replicate 190 0x30 ++ [0x31]) [] 0x43).verdict =
       .rewrites [0x1B, 0x5B, 0x31, 0x43] := by
     have key :
-      (match (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict with
+      (match (Stream.Token.seq (List.replicate 190 0x30 ++ [0x31]) [] 0x43).verdict with
         | .rewrites b => b == [0x1B, 0x5B, 0x31, 0x43]
         | _ => false) =
         true := by
       decide +kernel
     revert key
-    generalize (Stream.Token.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43).verdict = x
+    generalize (Stream.Token.seq (List.replicate 190 0x30 ++ [0x31]) [] 0x43).verdict = x
     cases x <;> simp
   have :=
     congrArg (fun w : Vt.Vt => (w.feed [0x41]).getRow 0)
-      (h _ (.init 2 1) (by decide +kernel) (.seq (List.replicate 126 0x30 ++ [0x31]) [] 0x43)
+      (h _ (.init 2 1) (by decide +kernel) (.seq (List.replicate 190 0x30 ++ [0x31]) [] 0x43)
         [0x1B, 0x5B, 0x31, 0x43] ok hv)
   exact absurd this (by decide +kernel)
 
@@ -879,34 +899,34 @@ theorem vt_ignores_rejects_erase_past :
       (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.seq [0x34] [] 0x4A) ok (.inl rfl))
   exact absurd this (by decide +kernel)
 
-theorem vt_ignores_rejects_seventeen_parameters :
+theorem vt_ignores_rejects_thirty_one_parameters :
     ¬∀ (v : Vt.Vt),
         Vt.Live Vt.Vt.init
-            (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+            (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
               [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
               t.verdict = .withheld ∨ t.verdict = .owned →
-              (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+              (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
                     [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
-                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+                  ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
                       [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
                     v t.bytes)
                   [0x7F] =
-                (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 16 0x3B ++ [0x21, 0x70])
+                (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
                     [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
                   v [0x7F] := by
   intro h
-  -- DECSTR with seventeen parameters, one more than the terminal keeps, so that it ignores the
+  -- DECSTR with thirty-one parameters, one more than the terminal keeps, so that it ignores the
   -- sequence, read as DECSTR: from a terminal whose pen is bold, which DECSTR resets
-  have ok : (Stream.Token.seq (List.replicate 16 0x3B) [0x21] 0x70).Ok := by
+  have ok : (Stream.Token.seq (List.replicate 30 0x3B) [0x21] 0x70).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
     congrArg (fun w : Vt.Vt => w.getPen)
       (h _ (.feed (.init 2 1) [0x1B, 0x5B, 0x31, 0x6D]) (by decide +kernel)
-        (.seq (List.replicate 16 0x3B) [0x21] 0x70) ok (.inl rfl))
+        (.seq (List.replicate 30 0x3B) [0x21] 0x70) ok (.inl rfl))
   exact absurd this (by decide +kernel)
 
 theorem vt_ignores_rejects_decid_reset :

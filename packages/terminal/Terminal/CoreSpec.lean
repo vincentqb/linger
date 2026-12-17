@@ -288,7 +288,7 @@ def RepScan.held (bs : List UInt8) (inside outside : Bool) : Bool :=
 
 /-- Whether output, scanned from `scan`, opens with a REP that acts: a byte read as `b` (`fold`)
 ends a control sequence that has neither a private marker nor an intermediate byte and fewer than
-16 separators, so that it has at most 16 parameters, before any other byte below 0x80 in ground
+30 separators, so that it has at most 30 parameters, before any other byte below 0x80 in ground
 but ESC, CAN or SUB in a sequence or a string, FF in a sequence, and any byte read as the final
 byte of an escape sequence or a control sequence, each of which a terminal reads as a character, a
 control, the end of a sequence or a string, or its cancel. An ESC in a string, which may begin an
@@ -325,7 +325,7 @@ def RepScan.finds : RepScan → List UInt8 → Bool
       if 0x80 ≤ b ∧ b < 0xA0 then
         RepScan.held bs ((RepScan.csi acts seps).finds bs) (RepScan.ground.finds bs)
       else
-        if fold b = 0x62 then acts && decide (seps < 16)
+        if fold b = 0x62 then acts && decide (seps < 30)
         else
           if 0x40 ≤ fold b ∧ fold b ≤ 0x7E then false
           else
@@ -479,8 +479,10 @@ resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 0
 keeps faint, struck-through and doubly underlined text and the pending wrap; SGR's `4:` forms set an
 underline, which xterm ignores; DEC Special Graphics draws `_` as a space, where xterm leaves the
 cell empty; synchronized output (2026) changes nothing a screen shows but its mode; XTSAVE leaves
-the alternate screens unsaved, where xterm saves which is shown. Insert mode and wide characters are
-outside the model. -/
+the alternate screens unsaved, where xterm saves which is shown; SCORC with a parameter ends at its
+final byte, where xterm reads on past it as the same sequence; and a control sequence of more than
+30 parameters does nothing, where xterm acts on it, its 30th parameter's digits running on past
+further separators. Insert mode and wide characters are outside the model. -/
 
 namespace Ref
 
@@ -1079,7 +1081,7 @@ def Seq.bytes : Seq → List UInt8
 
 /-- A sequence of the set as a program writes it: a printable character takes one column, a
 parameter is at most 65535, the largest xterm reads, an SGR, SCOSC, SCORC or XTSAVE has at most
-16 parameters, a title holds no BEL, ESC, CAN or SUB and fits the 2048 bytes an OSC payload keeps,
+30 parameters, a title holds no BEL, ESC, CAN or SUB and fits the 2048 bytes an OSC payload keeps,
 `0;` or `2;` included, a format character is one, a mouse mode is a protocol, highlight tracking
 (1001) only reset, which linger does not track, and an encoding's mode selects one. -/
 @[expose]
@@ -1087,11 +1089,11 @@ def Seq.Ok : Seq → Prop
   | .print c => Render.Printable c ∧ width c = 1
   | .cuu n | .cud n | .cuf n | .cub n | .cha n | .vpa n | .il n | .dl n | .ich n | .dch n | .ech n |
     .rep n | .underlineStyle n => n ≤ 65535
-  | .scosc ps | .scorc ps | .save ps => ps.length ≤ 16 ∧ ∀ n ∈ ps, n ≤ 65535
+  | .scosc ps | .scorc ps | .save ps => ps.length ≤ 30 ∧ ∀ n ∈ ps, n ≤ 65535
   | .set (.mouse n) on => n = 9 ∨ n = 1000 ∨ n = 1002 ∨ n = 1003 ∨ n = 1001 ∧ on = false
   | .set (.encoding e) _ => e ≠ .none
   | .cup a b | .decstbm a b => a ≤ 65535 ∧ b ≤ 65535
-  | .sgr attrs => (attrs.flatMap Sgr.params).length ≤ 16
+  | .sgr attrs => (attrs.flatMap Sgr.params).length ≤ 30
   | .title _ text =>
     (∀ b ∈ text.toUTF8.data.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) ∧
       text.toUTF8.data.size + 2 ≤ 2048
@@ -1115,12 +1117,13 @@ replacing any other, and its reset, highlight tracking's (1001) among them, leav
 encoding's mode selects it, replacing any other, and its reset leaves none when it is the one
 selected, as xterm does. DECSCUSR sets the cursor's shape and makes it blink for 0 and the odd
 shapes, as xterm does. XTSAVE saves each mode it names (`saveSlot`). SCOSC and SCORC save and
-restore the cursor as DECSC and DECRC do, and only with no parameter, as xterm reads them. HP's
-memory lock makes the cursor's row the scroll region's top, when it is above the bottom, and
-memory unlock the screen's top; neither moves the cursor, as xterm does. The underline styles: 0
-none, 2 double, and 1 and the curly, dotted and dashed 3 to 5 single, as linger draws no curly
-underline; any other leaves the pen as it was. SUB prints `␦`, as xterm draws it, and a format
-character attaches to the cell before the cursor (`Screen.attach`). -/
+restore the cursor as DECSC and DECRC do, and only with no parameter: with one, SCOSC does nothing,
+as xterm reads it, and SCORC ends at its final byte and does nothing, where xterm reads on past it
+as the same sequence. HP's memory lock makes the cursor's row the scroll region's top, when it is
+above the bottom, and memory unlock the screen's top; neither moves the cursor, as xterm does. The
+underline styles: 0 none, 2 double, and 1 and the curly, dotted and dashed 3 to 5 single, as linger
+draws no curly underline; any other leaves the pen as it was. SUB prints `␦`, as xterm draws it, and
+a format character attaches to the cell before the cursor (`Screen.attach`). -/
 @[expose]
 def Seq.act (s : Screen) : Seq → Screen
   | .print c => s.print c
@@ -1513,9 +1516,12 @@ open Terminal.Render
 /-- The escape byte. -/
 abbrev ESC : UInt8 := 0x1B
 
-/-- Maximum retained bytes for one possible owned CSI request. -/
+/-- Maximum retained bytes for one possible owned CSI request: more than the 183, `ESC [` included,
+that a control sequence of 30 parameters of at most 65535 takes with a private marker and an
+intermediate byte, so that what linger writes for a longer one (`Stream.longVerdict`) is never the
+sequence itself. -/
 @[expose]
-def csiCap : Nat := 128
+def csiCap : Nat := 192
 
 /-- Maximum retained bytes for one possible owned OSC request. -/
 @[expose]
@@ -2028,7 +2034,7 @@ def Token.Raisable : Token → Prop
   | _ => False
 
 /-- A token as a program writes one: a character is printable ASCII, a control is a C0 control
-but ESC, or DEL, a control sequence has a private marker, if any, from `<` to `?`, at most 16
+but ESC, or DEL, a control sequence has a private marker, if any, from `<` to `?`, at most 30
 parameters of at most 65535 and a final byte from `@` to `~`, a string's data holds no BEL, ESC,
 CAN or SUB and an OSC's payload neither, and fits the 256 bytes the mediator holds of a possible
 request, `ESC ]` and an ending ESC included; an escape sequence's final byte is from `0` to `~` and
@@ -2043,7 +2049,7 @@ def Token.Ok : Token → Prop
   | .text c => 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
   | .control b => b < 0x20 ∧ b ≠ 0x1B ∨ b = 0x7F
   | .csi m ps f =>
-    (∀ b ∈ m, 0x3C ≤ b ∧ b ≤ 0x3F) ∧ ps.length ≤ 16 ∧ (∀ n ∈ ps, n ≤ 65535) ∧ 0x40 ≤ f ∧ f ≤ 0x7E
+    (∀ b ∈ m, 0x3C ≤ b ∧ b ≤ 0x3F) ∧ ps.length ≤ 30 ∧ (∀ n ∈ ps, n ≤ 65535) ∧ 0x40 ≤ f ∧ f ≤ 0x7E
   | .osc p _ =>
     (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) ∧ p.length + 3 ≤ Mediation.oscCap
   | .str i d =>
@@ -2275,16 +2281,21 @@ structure Csi.Collect where
   haveCur : Bool := false
   /-- The intermediate bytes, in order. -/
   inters : List UInt8 := []
-  /-- Whether more than 16 parameters came, a private marker came after the first byte, or a
-  parameter byte came after an intermediate byte, as DEC's parser reads it: no terminal acts on
-  such a sequence. -/
+  /-- Whether more than 30 parameters came, a private marker came after the first byte, or a
+  parameter byte came after an intermediate byte. No terminal acts on a sequence of the last two
+  kinds, as DEC's parser reads them. Terminals part ways on many parameters: tmux 3.8 drops a
+  sequence of more than 23, xterm 414 keeps 30 and runs the 30th parameter's digits on past further
+  separators, and VTE 0.84.3 ignores one of more than 32 parameters and sub-parameters; linger keeps
+  30, as xterm does, and acts on none past them. A tmux client drops a program's sequence of 24 to
+  30 parameters, which linger acts on, as it would without linger; the SGRs a repaint writes carry
+  at most 10 (`Render.penSgr`). -/
   ignored : Bool := false
 
 /-- The collector at a separator, `;` or, with `sub`, `:`: the parameter read so far is closed,
-an omitted one as 0, unless 16 are, when the sequence is one the terminal ignores. -/
+an omitted one as 0, unless 30 are, when the sequence is one the terminal ignores. -/
 @[expose]
 def Csi.Collect.push (c : Csi.Collect) (sub : Bool) : Csi.Collect :=
-  if 16 ≤ c.params.length then
+  if 30 ≤ c.params.length then
     { c with
       ignored := true, cur := 0, haveCur := false }
   else
@@ -2315,17 +2326,17 @@ def Csi.Collect.step (c : Csi.Collect) (b : UInt8) : Csi.Collect :=
         else if 0x20 ≤ b ∧ b ≤ 0x2F then { c with inters := c.inters ++ [b] } else c
 
 /-- The collector as the final byte closes it: the digits it read, or a trailing omitted
-parameter, closed as a separator closes them, unless 16 parameters are. -/
+parameter, closed as a separator closes them, unless 30 parameters are. -/
 @[expose]
 def Csi.Collect.close (c : Csi.Collect) : Csi.Collect :=
   if c.haveCur then
-    if 16 ≤ c.params.length then { c with ignored := true }
+    if 30 ≤ c.params.length then { c with ignored := true }
     else { c with params := c.params ++ [(min c.cur 65535, c.curSub)] }
   else if c.params = [] then c else c.push false
 
 /-- A control sequence as linger's terminal reads it, from the bytes between `CSI` and the final
 byte: its private marker, its parameters, each with whether a colon introduced it, its
-intermediate bytes, and whether it is one no terminal acts on (`Csi.Collect`). -/
+intermediate bytes, and whether the terminal acts on nothing for it (`Csi.Collect`). -/
 structure Csi where
   /-- The private marker, read as the sequence's first byte. -/
   marker : Option UInt8
@@ -2333,7 +2344,7 @@ structure Csi where
   params : List (Nat × Bool)
   /-- The intermediate bytes, in order. -/
   inters : List UInt8
-  /-- Whether no terminal acts on the sequence. -/
+  /-- Whether the terminal acts on nothing for the sequence (`Csi.Collect.ignored`). -/
   ignored : Bool
 
 /-- The control sequence the bytes between `CSI` and the final byte write, as linger's terminal

@@ -359,7 +359,7 @@ example :
   native_decide
 
 /-- The longest control sequence the scanner holds, `csiCap` bytes with its `ESC [`, then its final
-byte: 125 zeros then `1 m`, which the terminal reads as `CSI 1 m`. -/
+byte: 189 zeros then `1 m`, which the terminal reads as `CSI 1 m`. -/
 def longestCsi : Bytes := [ESC, 0x5B] ++ List.replicate (csiCap - 3) 0x30 ++ [0x31, 0x6D]
 
 example :
@@ -376,7 +376,7 @@ final byte from the terminal's collector, its parameters numbers within the term
 shown as the terminal read it (`Stream.longVerdict`), however long its padding: an SGR 1 as
 `CSI 1 m`, DECSCUSR as `CSI 3 SP q` and a REP as the character it repeats, then a REP of one
 fewer; and withheld as its reading says: xterm's key modifiers (`CSI > 4 ; 2 m`), which padding
-does not get past, a sequence of 17 parameters and one with a parameter byte after an
+does not get past, a sequence of 31 parameters and one with a parameter byte after an
 intermediate byte, which no terminal acts on, and a request the terminal owns, which it answers
 with nothing. A control within it reaches clients at once. -/
 
@@ -390,29 +390,51 @@ def padded (pre : String) (n : Nat) (post : String) : Bytes :=
 
 example :
     seenAllSplits profileVt (padded "" 200 "1m") (csiOf "1m", [], .ground) = true ∧
-      seenAllSplits profileVt (padded "" 130 "3 q") (csiOf "3 q", [], .ground) = true ∧
-      seenAllSplits profileVt (padded "" 130 "1\x07;2H") ([BEL] ++ csiOf "1;2H", [], .ground) =
+      seenAllSplits profileVt (padded "" 200 "3 q") (csiOf "3 q", [], .ground) = true ∧
+      seenAllSplits profileVt (padded "" 200 "1\x07;2H") ([BEL] ++ csiOf "1;2H", [], .ground) =
         true := by
   native_decide
 
 example : withheldAllSplits profileVt (padded ">" 200 "4;2m") = true := by native_decide
 
 example :
-    withheldAllSplits profileVt (padded "" 130 ";;;;;;;;;;;;;;;;!p") = true ∧
-      withheldAllSplits profileVt (padded "" 130 " 3q") = true ∧
-      withheldAllSplits profileVt (padded "?" 130 "6n") = true := by
+    withheldAllSplits profileVt (padded "" 200 ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;!p") = true ∧
+      withheldAllSplits profileVt (padded "" 200 " 3q") = true ∧
+      withheldAllSplits profileVt (padded "?" 200 "6n") = true := by
   native_decide
 
 /-- A REP past the cap, after `a`, which it repeats: `a` then a REP of four, and with its `b`
 raised to 8 bits, which the terminal reads folded, the same. -/
 example :
-    seenAllSplits profileVt ([0x61] ++ padded "" 130 "5b")
+    seenAllSplits profileVt ([0x61] ++ padded "" 200 "5b")
           ([0x61, 0x61] ++ csiOf "4b", [], .ground) =
         true ∧
-      seenAllSplits profileVt ([0x61] ++ (padded "" 130 "5b").dropLast ++ [0xE2])
+      seenAllSplits profileVt ([0x61] ++ (padded "" 200 "5b").dropLast ++ [0xE2])
           ([0x61, 0x61] ++ csiOf "4b", [], .ground) =
         true := by
   native_decide
+
+/-- `65535` 30 times, separated by `;`: the parameters of the longest control sequence of 30
+parameters the terminal reads, 179 bytes. -/
+def maxParams : Bytes :=
+  (List.replicate 29 [0x36, 0x35, 0x35, 0x33, 0x35, 0x3B]).flatten ++ [0x36, 0x35, 0x35, 0x33, 0x35]
+
+/-- Why `csiCap` is 192, not 128: CUP with 30 parameters of 65535, a token of 182 bytes, would
+take the long path past a cap of 128, whose verdict would rewrite it to its own bytes, where
+`rewrites_of` has a rewrite differ from them. Within 192 the scanner holds it, and clients are
+shown it as written. -/
+example :
+    (Stream.Token.seq maxParams [] 0x48).Ok ∧
+      (Stream.Token.seq maxParams [] 0x48).bytes.length = 182 ∧
+      ¬2 + maxParams.length ≤ 128 ∧
+      (match Stream.longVerdict (Stream.Csi.read maxParams) 0x48 with
+        | .rewrites b => b == (Stream.Token.seq maxParams [] 0x48).bytes
+        | _ => false) =
+        true ∧
+      (Stream.Token.seq maxParams [] 0x48).passes = true := by
+  constructor
+  · unfold Stream.Token.Ok; decide +kernel
+  · decide +kernel
 
 /-! ### Bytes that begin no character
 

@@ -1829,7 +1829,7 @@ theorem org_csiFinish_pending (v : Vt) (s : CsiState) (final : UInt8) (hu : fina
     (hparams : s.params = #[]) (hhave : s.haveCur = true) (hne : min s.cur 65535 ≠ 6)
     (h48 : final = 0x6C → min s.cur 65535 ≠ 1048) (h49 : final = 0x6C → min s.cur 65535 ≠ 1049) :
     (v.csiFinish s final).modes.origin = v.modes.origin := by
-  have hsize : ¬(s.params.size ≥ 16) := by
+  have hsize : ¬(s.params.size ≥ 30) := by
     rw [hparams]; simp
   unfold Vt.csiFinish
   dsimp only

@@ -142,12 +142,12 @@ theorem spelled_fold :
 /-- A separator after the digits of a parameter, from a collector reading none, in a sequence it
 acts on, closes it. -/
 theorem fold_sep (marker : Option UInt8) (params : List (Nat × Bool)) (n : Nat) (s0 s : Bool)
-    (hl : params.length < 16) (hn : n ≤ 65535) :
+    (hl : params.length < 30) (hn : n ≤ 65535) :
     (Ref.dec n ++ [if s then (0x3A : UInt8) else 0x3B]).foldl Stream.Csi.Collect.step
         { marker := marker, params := params, curSub := s0 } =
       { marker := marker, params := params ++ [(n, s0)], curSub := s } := by
   rw [List.foldl_append, fold_dec marker params s0 false n, List.foldl_cons, List.foldl_nil]
-  have hl' : ¬16 ≤ params.length := by omega
+  have hl' : ¬30 ≤ params.length := by omega
   unfold Stream.Csi.Collect.step Stream.Csi.Collect.push
   dsimp only
   cases s
@@ -161,7 +161,7 @@ theorem fold_sep (marker : Option UInt8) (params : List (Nat × Bool)) (n : Nat)
 reads none, in a sequence it acts on, close each, the first as its separator found it. -/
 theorem fold_subParams (marker : Option UInt8) (s : Bool) :
     ∀ (rest : List (Nat × Bool)) (acc : List (Nat × Bool)) (n : Nat) (s0 : Bool),
-      acc.length + rest.length < 16 →
+      acc.length + rest.length < 30 →
         n ≤ 65535 →
         (∀ p ∈ rest, p.1 ≤ 65535) →
         (Ref.dec n ++

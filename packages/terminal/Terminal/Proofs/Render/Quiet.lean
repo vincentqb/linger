@@ -165,7 +165,7 @@ theorem org_csiDispatch_decom_off (v : Vt) (s : CsiState) (hi : s.ignore = false
 theorem org_csiFinish_decom_off (v : Vt) (s : CsiState) (hi : s.ignore = false)
     (hpriv : (s.priv == 0x3F) = true) (hparams : s.params = #[]) (hhave : s.haveCur = true)
     (hcur : min s.cur 65535 = 6) : (v.csiFinish s 0x6C).modes.origin = false := by
-  have hsize : ¬(s.params.size ≥ 16) := by
+  have hsize : ¬(s.params.size ≥ 30) := by
     rw [hparams]; simp
   unfold Vt.csiFinish
   dsimp only
