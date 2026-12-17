@@ -572,17 +572,24 @@ private def infoMsgs (id : Nat) (bytes : List UInt8) (dropped : Nat) : List (Eff
     if bytes.length > infoReplyCap then [.send id (.err Wire.infoRefusal)]
     else (chunksOf outputChunk bytes).map (fun c => .send id (.infoReply c)) ++ [.send id .done]
 
-/-- Broadcast presentation bytes to the attached clients.
+/-- The output frames presentation bytes are sent in: none when there are none.
 
-The empty guard is load-bearing, not defensive tidiness: `chunksOf n [] = [[]]`,
+The empty guard is load-bearing, not defensive tidiness: `frames [] = [[]]`,
 so without it a chunk consisting *entirely* of an owned query — whose visible
 bytes are empty by design — would push a zero-length `output` frame to every
 attached client on every terminal query. The runtime raises `.ptyOut` only for a
 non-empty read, so empty bytes come only from the mediator.
 Pinned by `broadcast_empty` and by a Session fixture. -/
-private def broadcast (s : State) (bytes : List UInt8) : List (Effect Plan) :=
-  if bytes.isEmpty then []
-  else s.clients.filter (·.attached) |>.flatMap (fun c => outputMsgs c.id bytes)
+private def outFrames (bytes : List UInt8) : List (List UInt8) :=
+  if bytes.isEmpty then [] else frames bytes
+
+/-- Broadcast presentation bytes to the attached clients: `bytes` to each, but `after` to each that
+attached while the scanner passed a string (`Peer.joined`), what a client outside the string is
+shown (`Output.outside`), each in its `outFrames`. -/
+private def broadcast (s : State) (bytes after : List UInt8) : List (Effect Plan) :=
+  s.clients.filter (·.attached) |>.flatMap fun c =>
+    (if c.joined then outFrames after else outFrames bytes).map fun frame =>
+      .send c.id (.output frame)
 
 /-! ## Message handling (client → daemon) -/
 
@@ -599,9 +606,10 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
       -- keystrokes are dropped
       let typist := mode == .writable
       let before := s.focused
+      -- a client that attaches while the scanner passes a string was never inside it
       let c :=
         { c with
-          attached := true, mode, seq := s.attachSeq, cols, rows }
+          attached := true, mode, seq := s.attachSeq, cols, rows, joined := Output.passes s.scan }
       let s :=
         { s.setClient c with
           attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
@@ -674,15 +682,15 @@ name's end record says how it ended, the session's last screen is saved and kept
 as `keep` says, and the daemon exits. -/
 private def conclude (s : State) (ending : Ending) (keep : Bool) : State × List (Effect Plan) :=
   let flushed := Terminal.Mediation.finish s.scanner
-  let s :=
-    { s with
-      ended := some ending, scan := flushed.2 }
-  let flush := broadcast s flushed.1
+  -- a client outside the string the scanner passes is owed nothing of it (`Output.outside`)
+  let flush := broadcast s flushed.1 (Terminal.Mediation.finish (Output.outside s.scanner)).1
   let notify :=
     s.clients.filter (fun c => c.attached || c.waiting) |>.flatMap
       (fun c => ending.told.map (Effect.send c.id))
   let closes := s.clients.map (fun c => Effect.close c.id)
-  (s,
+  ({ s with
+      ended := some ending, scan := flushed.2,
+      clients := s.clients.map fun c => { c with joined := false } },
     flush ++ notify ++ closes ++
       [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit])
 
@@ -717,8 +725,17 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     -- output while a client is attached is a look: it is seen as it arrives, and a bell, a
     -- notification, a command's ending or lines in it leave nothing to tell
     let r := Terminal.Mediation.feed s.vt s.scan chunk
+    -- a client that attached while the scanner passed a string is shown what a client outside it
+    -- is shown, and from the string's end what every client is (`Output.joinedAfter`): the
+    -- scanner outside it is the scanner's own once the string ends, and differs from it before
+    let gated := s.clients.any (·.joined)
+    let outside := if gated then Terminal.Mediation.feed s.vt (Output.outside s.scan) chunk else r
     ({ s with
         vt := r.vt, scan := r.scan, dirty := true, outSeq := s.outSeq + 1,
+        clients :=
+          if gated then
+            s.clients.map fun c => { c with joined := c.joined && outside.scan != r.scan }
+          else s.clients,
         lookSeq := if s.clients.any (·.attached) then s.outSeq + 1 else s.lookSeq,
         asking := !s.clients.any (·.attached) && (s.asking || r.asks),
         notice := if s.clients.any (·.attached) then none else r.notice.or s.notice,
@@ -728,7 +745,8 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
           else (r.marks.foldl hearMark (s.running, s.finished)).2,
         progress := r.progress.getD s.progress,
         unseenLines := !s.clients.any (·.attached) && (s.unseenLines || r.lines) },
-      (if r.replies.isEmpty then [] else [.writePty r.replies]) ++ broadcast s r.visible)
+      (if r.replies.isEmpty then [] else [.writePty r.replies]) ++
+        broadcast s r.visible outside.visible)
   | .childExited outcome =>
     -- what of the program's group and terminal session outlives it ends first, as a signal's
     -- ending and a kill end them, so nobody hears the session ended before they have; an ended
@@ -816,7 +834,7 @@ theorem stopped_effects (s : State) (outcome : Outcome) :
     ∀ eff ∈ (step s (.stopped outcome)).2, eff ≠ .stopProgram := by
   intro eff h hstop
   subst hstop
-  simp only [step, conclude, broadcast, outputMsgs] at h
+  simp only [step, conclude, broadcast] at h
   split at h <;> simp at h
 
 /-- Fold the supplied event trace through `step`, preserving effect order.

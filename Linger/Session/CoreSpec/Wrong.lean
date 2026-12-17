@@ -642,6 +642,30 @@ def cutsEvenly {S Plan : Type} (peers : S → List Peer) (step : S → Event →
             fun frame => .send c.id (.output frame))
   | ev => step s ev
 
+/-- The connection whose output frames a wrong transition sends the connection `c` among `peers`:
+the first attached one that did not attach while the scanner passed a string, when `c` did
+(`Peer.joined`) and there is one, and `c` itself otherwise. -/
+@[expose]
+def rawSource (peers : List Peer) (c : Peer) : Nat :=
+  if c.joined then ((peers.find? fun d => d.attached && !d.joined).map (·.id)).getD c.id else c.id
+
+/-- A wrong transition: `step`, which at a chunk of output sends each connection attached among
+`peers` that attached while the scanner passed a string (`Peer.joined`) the output frames `step`
+sends the first attached connection that did not (`rawSource`), as a daemon that marked its
+joiners but went on sending them the string would. The headline that clients see the screen is
+shown to reject it. -/
+@[expose]
+def joinersRaw {S Plan : Type} (peers : S → List Peer) (step : S → Event → S × List (Effect Plan))
+    (s : S) : Event → S × List (Effect Plan)
+  | .ptyOut chunk =>
+    ((step s (.ptyOut chunk)).1,
+      (step s (.ptyOut chunk)).2.filter (!·.isOutput) ++
+        ((peers s).filter (·.attached)).flatMap fun c =>
+          (((step s (.ptyOut chunk)).2.filter (Effect.only (rawSource (peers s) c))).filterMap
+                Effect.outputPayload).map
+            fun frame => .send c.id (.output frame))
+  | ev => step s ev
+
 /-- A wrong load: `load`, as a new image that takes the old image's exec for its program's exit
 would run it: it loads a handoff as the state that exit, of an outcome it does not know
 (`.childExited .unknown`), leaves under `step`, so that it resumes a session that ended. The
@@ -2138,6 +2162,20 @@ screen rejects it. -/
 @[expose]
 def cutsEvenly {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.cutsEvenly M.peers M.step }
+
+/-- A wrong machine: `M`, whose records never show a connection that attached while the scanner
+passed a string (`Peer.joined`), as if every connection attached were inside it. The headline
+that clients see the screen rejects it. -/
+@[expose]
+def ungated {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with peers := fun s => (M.peers s).map fun c => { c with joined := false } }
+
+/-- A wrong machine: `M`, which marks a connection that attached while the scanner passed a string
+as `M` does, but at a chunk of output sends it the output frames of the first attached connection
+that did not (`Session.joinersRaw`). The headline that clients see the screen rejects it. -/
+@[expose]
+def joinersRaw {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.joinersRaw M.peers M.step }
 
 /-- A wrong machine: `M`, which asks for its closes before every other effect
 (`Session.closesFirst`). The headline that an ending is told as the protocol says rejects it. -/

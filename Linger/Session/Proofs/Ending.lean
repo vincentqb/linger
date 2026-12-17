@@ -117,7 +117,7 @@ public theorem step_record_iff (s : State) (ev : Event) (r : Record) :
     intro h
     rcases List.mem_append.mp h with h | h
     · split at h <;> simp at h
-    · obtain ⟨_, _, he⟩ := broadcast_sends _ _ _ h
+    · obtain ⟨_, _, he⟩ := broadcast_sends _ _ _ _ h
       cases he
   | tick now =>
     simp only [step]
@@ -214,7 +214,7 @@ theorem step_final_screen (s : State) (ev : Event) :
     intro h
     rcases List.mem_append.mp h with h | h
     · split at h <;> simp at h
-    · obtain ⟨_, _, he⟩ := broadcast_sends _ _ _ h
+    · obtain ⟨_, _, he⟩ := broadcast_sends _ _ _ _ h
       cases he
   | tick now =>
     simp only [reduceCtorEq, exists_false, iff_false, step]
@@ -312,15 +312,11 @@ public theorem step_stops_before (s : State) (ev : Event) (e : Ending) (keep : B
 /-! ## Who hears an ending, and when -/
 
 /-- A presentation broadcast is only output frames. -/
-theorem broadcast_output (s : State) (bytes : List UInt8) :
-    ∀ eff ∈ broadcast s bytes, ∃ id chunk, eff = .send id (.output chunk) := by
-  unfold broadcast outputMsgs
-  split
-  · simp
-  · intro eff h
-    simp only [List.mem_flatMap, List.mem_map] at h
-    obtain ⟨_, _, _, _, rfl⟩ := h
-    exact ⟨_, _, rfl⟩
+theorem broadcast_output (s : State) (bytes after : List UInt8) :
+    ∀ eff ∈ broadcast s bytes after, ∃ id chunk, eff = .send id (.output chunk) := by
+  intro eff h
+  obtain ⟨_, -, -, _, rfl⟩ := broadcast_mem s bytes after eff h
+  exact ⟨_, _, rfl⟩
 
 /-- Replacing a client's record leaves the session's ending as it was. -/
 theorem setClient_ended (s : State) (c : Peer) : (s.setClient c).ended = s.ended := rfl
@@ -428,7 +424,7 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
     intro h
     rcases List.mem_append.mp h with h | h
     · split at h <;> simp at h
-    · obtain ⟨_, _, he⟩ := broadcast_output _ _ _ h
+    · obtain ⟨_, _, he⟩ := broadcast_output _ _ _ _ h
       cases he
       exact tells
   | tick now =>
@@ -451,7 +447,7 @@ theorem conclude_told_iff (s : State) (ending : Ending) (keep : Bool) (id : Nat)
   · intro h
     simp only [List.mem_append] at h
     rcases h with ((flush | notify) | close) | tail
-    · obtain ⟨_, _, he⟩ := broadcast_output _ _ _ flush
+    · obtain ⟨_, _, he⟩ := broadcast_output _ _ _ _ flush
       cases he
       exact tells.elim
     · obtain ⟨c, hc, h⟩ := List.mem_flatMap.mp notify
@@ -608,7 +604,7 @@ theorem onMsg_heard (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = some
     · exact ⟨c, hc, heard⟩
     · let c' : Peer :=
         { c with
-          attached := true, mode, seq := s.attachSeq, cols, rows }
+          attached := true, mode, seq := s.attachSeq, cols, rows, joined := Output.passes s.scan }
       have h1 : (s.setClient c').client? c.id = some c' := client?_setClient (c := c') hc
       refine ⟨c', ?_, rfl⟩
       unfold resizeOwned
@@ -776,10 +772,18 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
   | tick now =>
     simp only [step]
     split <;> exact fun _ => heard
-  | ptyOut chunk => exact fun _ => heard
-  | childExited o => exact fun _ => heard
-  | stopped o => exact fun _ => heard
-  | signal n => exact fun _ => heard
+  | ptyOut chunk =>
+    exact fun _ => Eq.trans (marks_any (ptyOut_marks s chunk) _ (fun _ _ => rfl) id) heard
+  | childExited o =>
+    exact fun _ =>
+      Eq.trans (marks_any ⟨fun _ => false, .inr (childExited_marks s o)⟩ _ (fun _ _ => rfl) id)
+        heard
+  | stopped o =>
+    exact fun _ =>
+      Eq.trans (marks_any ⟨fun _ => false, .inr (stopped_marks s o)⟩ _ (fun _ _ => rfl) id) heard
+  | signal n =>
+    exact fun _ =>
+      Eq.trans (marks_any ⟨fun _ => false, .inr (signal_marks s n)⟩ _ (fun _ _ => rfl) id) heard
   | checkpointFailed => exact fun _ => heard
   | observed o => exact fun _ => heard
   | notified d => exact fun _ => heard
@@ -905,11 +909,11 @@ theorem conclude_ending (s : State) (ending : Ending) (keep : Bool) :
                 s.peers.map (fun c => Effect.close c.id) ++
               [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit]) := by
   refine
-    ⟨broadcast { s with ended := some ending, scan := (Terminal.Mediation.finish s.scan).2 }
-        (Terminal.Mediation.finish s.scan).1, ?_, ?_⟩
+    ⟨broadcast s (Terminal.Mediation.finish s.scan).1
+        (Terminal.Mediation.finish (Output.outside s.scan)).1, ?_, ?_⟩
   · rw [List.all_eq_true]
     intro eff h
-    obtain ⟨_, _, rfl⟩ := broadcast_output _ _ _ h
+    obtain ⟨_, _, rfl⟩ := broadcast_output _ _ _ _ h
     rfl
   · rw [conclude_effects]
     simp only [List.append_assoc]
@@ -1179,7 +1183,7 @@ theorem onMsg_attach_rights (s : State) (c : Peer) (mode : Mode) (cols rows : UI
     cases attached
   · let c' : Peer :=
       { c with
-        attached := true, mode, seq := s.attachSeq, cols, rows }
+        attached := true, mode, seq := s.attachSeq, cols, rows, joined := Output.passes s.scan }
     have h1 : (s.setClient c').client? c.id = some c' := client?_setClient (c := c') hc
     refine ⟨c', ?_, rfl, rfl⟩
     unfold resizeOwned
@@ -1350,7 +1354,7 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
       · cases mem
       · rw [List.mem_singleton.mp mem] at se
         cases se
-    · obtain ⟨_, _, rfl⟩ := broadcast_sends _ _ e mem
+    · obtain ⟨_, _, rfl⟩ := broadcast_sends _ _ _ e mem
       cases se
   | tick now =>
     simp only [step] at stops
@@ -1421,22 +1425,23 @@ theorem step_saves_only (s : State) (ev : Event) :
   | ptyOut chunk =>
     rw [step_ptyOut_effects]
     have quiet :
-      ((if (Terminal.Mediation.feed s.vt s.scan chunk).replies.isEmpty then []
-              else [Effect.writePty (Terminal.Mediation.feed s.vt s.scan chunk).replies]) ++
-              broadcast s (Terminal.Mediation.feed s.vt s.scan chunk).visible).all
-          (fun e => !e.saves && !e.drops) =
-        true := by
+      ∀ after : List UInt8,
+        ((if (Terminal.Mediation.feed s.vt s.scan chunk).replies.isEmpty then []
+                else [Effect.writePty (Terminal.Mediation.feed s.vt s.scan chunk).replies]) ++
+                broadcast s (Terminal.Mediation.feed s.vt s.scan chunk).visible after).all
+            (fun e => !e.saves && !e.drops) =
+          true := by
+      intro after
       refine List.all_eq_true.mpr fun e mem => ?_
       rcases List.mem_append.mp mem with mem | mem
       · split at mem
         · cases mem
         · rw [List.mem_singleton.mp mem]
           rfl
-      · obtain ⟨_, _, rfl⟩ := broadcast_sends _ _ e mem
+      · obtain ⟨_, _, rfl⟩ := broadcast_sends _ _ _ e mem
         rfl
-    have none := none_of _ quiet
     dsimp only
-    rw [none.1, none.2]
+    rw [(none_of _ (quiet _)).1, (none_of _ (quiet _)).2]
     exact ⟨nofun, nofun⟩
   | observed _
   | checkpointFailed

@@ -113,7 +113,9 @@ def rDecoder : R Wire.Decoder := fun l => do
 last read had a request answered, written false, since a session answers every request, and the
 empty decoder, since a state holds no part of a frame, which the connection's framer holds in front
 of the session, before how many bytes of its input the daemon dropped: the format keeps both, so
-that a daemon of an earlier build reads what this one writes. -/
+that a daemon of an earlier build reads what this one writes. Whether the connection attached
+while the scanner passed a string (`Peer.joined`) is not written: a daemon hands a session over
+only with its scanner outside any sequence, where it marks no connection (`reach_gated`). -/
 def wClient (c : Peer) : List UInt8 :=
   wNat c.id ++ wU32 c.cols ++ wU32 c.rows ++ wBool c.attached ++ wMode c.mode ++ wNat c.seq ++
     wBool c.waiting ++
@@ -124,7 +126,8 @@ def wClient (c : Peer) : List UInt8 :=
 /-- Inverse of `wClient` in a handoff of format `v`: the byte before the decoder is read as a flag
 and dropped, whatever it says, as a daemon of an earlier build wrote it, a decoder that holds part
 of a frame or failed is refused, as no daemon hands one over, and a record of a format before 5
-holds no count of dropped input: nothing then counted, so the connection starts with none. -/
+holds no count of dropped input: nothing then counted, so the connection starts with none. No
+record is marked as attached during a string (`Peer.joined`), as no daemon hands one over. -/
 def rClient (v : Nat) : R Peer := fun l => do
   let (id, l) ← rNat l
   let (cols, l) ← rU32 l

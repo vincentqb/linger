@@ -1612,6 +1612,70 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
   again.bye
   e.killAll #["held"]
 
+/-- The screen a client's terminal shows once it has read `bytes`, from `receiver`, a blank terminal
+of the session's size, as a capture writes the session's own (`Render.screenText`). -/
+private def screenOf (receiver : Vt) (bytes : ByteArray) : String :=
+  (String.fromUTF8? (ByteArray.mk (Render.screenText (receiver.feed bytes.toList)).toArray)).getD ""
+
+/-- A client that attaches while the program streams a string to the clients attached, an image or
+a clipboard's copy past `holdCap`, was never inside it: it is shown none of the rest of it and,
+from its end, what every client is shown, so that its screen is the session's, while the client
+attached before it is shown the string whole (`Scan.outside`). -/
+private def joinChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO Unit := do
+  -- 9d. The program streams an image, a sixel of 4 KiB and more, and a clipboard's copy past
+  --    `holdCap`, which the scanner passes byte by byte (`Scan.passes`). A second client attaches
+  --    once the first has been shown the string's first part, and the program ends the string
+  --    and prints a line when the suite's file says. The second client's screen is then the
+  --    session's, which a capture shows, and the first was shown the string whole, to its end.
+  let gate (path : String) : String := s!"while [ ! -e {shellQuote path} ]; do sleep 0.1; done; "
+  let tildes := String.ofList (List.replicate 4096 '~')
+  let copied := String.ofList (List.replicate 1000 'A')
+  let cases : List (String × String × String × String × String × String) :=
+    [("join-image", "an image", "printf '\\033Pq#0;2;0;0;0#0" ++ tildes ++ "#9'; ", "~#9",
+        "printf '" ++ tildes ++ "\\033\\\\join-after'; ", "\x1b\\join-after"),
+      ("join-copy", "a clipboard's copy past the hold's cap",
+        "printf '\\033]52;c;'; i=0; while [ $i -lt 70 ]; do printf '%s' " ++ shellQuote copied ++
+          "; i=$((i+1)); done; printf 'BCD'; ",
+        "ABCD", "printf '%s' " ++ shellQuote copied ++ "; printf '\\007join-after'; ",
+        "\x07join-after")]
+  for (name, what, first, midway, rest, ending) in cases do
+    let begin := s!"{e.dir}/{name}-begin"
+    let more := s!"{e.dir}/{name}-more"
+    let (rc, _, _) ←
+      e.cli
+          #["start", name, "/bin/sh", "-c",
+            gate begin ++ first ++ gate more ++ rest ++ "exec sleep 600"]
+    let inside ← e.spawn #["attach", name] cols rows
+    let _ ← e.awaitClients name 1
+    IO.FS.writeFile begin ""
+    let insideSeen ← IO.mkRef ByteArray.empty
+    let passing ←
+      inside.awaitText insideSeen (hasText · midway) (what :=
+          s!"the first client of {name} to be shown the string's first part")
+    let joiner ← e.spawn #["attach", "--read-only", name] cols rows
+    let joined ← e.awaitClients name 2
+    IO.FS.writeFile more ""
+    let joinerSeen ← IO.mkRef ByteArray.empty
+    let after ←
+      joiner.awaitText joinerSeen (hasText · "join-after") (what :=
+          s!"the second client of {name} to be shown the line after the string")
+    let ended ←
+      inside.awaitText insideSeen (hasText · ending) (what :=
+          s!"the first client of {name} to be shown the string's end")
+    let model ← e.out #["capture", name]
+    let joinerScreen := screenOf receiver (← joinerSeen.get)
+    let insideScreen := screenOf receiver (← insideSeen.get)
+    let same := joinerScreen == model
+    expect (rc == 0 && passing && joined && after && same) <|
+        s!"a client that attaches during {what} is shown none of the rest of it: its screen is \
+          the session's" ++
+          if same then "" else s!" (the session's {model.quote}, the client's {joinerScreen.quote})"
+    expect (ended && insideScreen == model)
+        s!"the client attached before {what} is shown it whole, to its end"
+    joiner.bye
+    inside.bye
+    e.killAll #[name]
+
 /-- A hand-back write that fails still restores the terminal's mode. -/
 private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- If the hand-back write fails, termios restoration must still run. stdout is a
@@ -1968,6 +2032,7 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   lossChecks e cols rows receiver emptyTitle
   chooserChecks e cols rows
   handbackChecks e cols rows receiver
+  joinChecks e cols rows receiver
   rawCleanupChecks e cols rows
   noDetachChecks e cols rows
   keyRequestChecks e cols rows

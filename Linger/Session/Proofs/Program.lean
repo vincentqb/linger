@@ -6,6 +6,7 @@ import all Linger.Session.Proofs.Authority
 import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Frames
+import all Linger.Session.Proofs.Outside
 import Linger.Session.Proofs.Machine
 import all Terminal.CoreCode.Mediation
 import all Terminal.CoreCode.Vt
@@ -428,7 +429,7 @@ theorem step_no_type (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg i
   cases ev
   case msg i m => exact absurd rfl (message i m)
   all_goals
-    simp only [step, conclude, broadcast, outputMsgs, closeClient, focusEffects]
+    simp only [step, conclude, broadcast, closeClient, focusEffects]
     repeat' split
   all_goals simp
 
@@ -444,7 +445,7 @@ theorem step_no_write (s : State) (ev : Event) (close : ∀ id, ev ≠ .closed i
   case msg id m => exact absurd rfl (message id m)
   case malformed id => exact absurd rfl (malformed id)
   all_goals
-    simp only [step, conclude, broadcast, outputMsgs]
+    simp only [step, conclude, broadcast]
     repeat' split
   all_goals simp
 
@@ -505,7 +506,7 @@ theorem onMsg_attach_pty (r : State) (c : Peer) (mode : Mode) (cols rows : UInt3
         Effect.pty? := by
   let c' : Peer :=
     { c with
-      attached := true, mode, seq := r.attachSeq, cols, rows }
+      attached := true, mode, seq := r.attachSeq, cols, rows, joined := Output.passes r.scan }
   let s1 : State :=
     { r.setClient c' with
       attachSeq := r.attachSeq + 1, lookSeq := r.outSeq, asking := false, notice := none,
@@ -557,7 +558,8 @@ theorem onMsg_hears (t : ReadTracks roster id v fresh r real) (m : Msg) :
         (onMsg r real (.attach mode cols rows)).1.clients =
           Size.placed roster
             { real with
-              attached := true, mode, seq := r.attachSeq, cols, rows } := by
+              attached := true, mode, seq := r.attachSeq, cols, rows,
+              joined := Output.passes r.scan } := by
         rw [(onMsg_attach_fresh r real mode cols rows hra).1, (resizeOwned_frame _ _).1]
         exact t.setClient t.realId
       rw [onMsg_attach_pty r real mode cols rows hra]
@@ -706,17 +708,18 @@ theorem step_hears (s : State) (held : Held s) (ev : Event) :
     rw [step_ptyOut_effects]
     dsimp only
     have quiet :
-      ∀ bytes, Effect.writePty bytes ∉ broadcast s (Mediation.feed s.vt s.scan chunk).visible :=
-      fun bytes mem => by
-      obtain ⟨_, _, he⟩ := broadcast_sends s _ _ mem
+      ∀ after bytes,
+        Effect.writePty bytes ∉ broadcast s (Mediation.feed s.vt s.scan chunk).visible after :=
+      fun _ bytes mem => by
+      obtain ⟨_, _, he⟩ := broadcast_sends s _ _ _ mem
       cases he
     have untyped :
-      ∀ id bytes,
-        Effect.typePty id bytes ∉ broadcast s (Mediation.feed s.vt s.scan chunk).visible :=
-      fun id bytes mem => by
-      obtain ⟨_, _, he⟩ := broadcast_sends s _ _ mem
+      ∀ after id bytes,
+        Effect.typePty id bytes ∉ broadcast s (Mediation.feed s.vt s.scan chunk).visible after :=
+      fun _ id bytes mem => by
+      obtain ⟨_, _, he⟩ := broadcast_sends s _ _ _ mem
       cases he
-    rw [pty_quiet_right quiet untyped]
+    rw [pty_quiet_right (quiet _) (untyped _)]
     simp only [Hears.owed]
     split <;> rfl
   | _ =>
@@ -753,7 +756,7 @@ theorem ptyOut_leads (s : State) (chunk : List UInt8) :
       subst mem
       rfl
   · intro e mem
-    obtain ⟨_, _, rfl⟩ := broadcast_sends s _ e mem
+    obtain ⟨_, _, rfl⟩ := broadcast_sends s _ _ e mem
     rfl
 
 /-- **An input message asks nothing but writes to the program's terminal.** -/
@@ -887,6 +890,22 @@ theorem closeClient_kept {s : State} {id n : Nat} (h : CountKept id n s) (id' : 
   rw [closeClient_clients, List.mem_filter] at mem
   exact h c mem.1 hid
 
+/-- A roster that marks at most whether each connection attached during a string keeps the
+counts. -/
+theorem marks_kept {s t : State} {id n : Nat} (h : CountKept id n s)
+    (marks :
+      ∃ f : Peer → Bool,
+        t.clients = s.clients ∨ t.clients = s.clients.map fun c => { c with joined := f c }) :
+    CountKept id n t := by
+  obtain ⟨f, e | e⟩ := marks
+  · intro c mem hid
+    rw [e] at mem
+    exact h c mem hid
+  · intro c mem hid
+    rw [e] at mem
+    obtain ⟨c', mem', rfl⟩ := List.mem_map.mp mem
+    exact h c' mem' hid
+
 /-- No message changes how many bytes of a connection's input the session counts dropped. -/
 theorem onMsg_kept {s : State} {c : Peer} {id n : Nat} (h : CountKept id n s)
     (hc : c.id = id → c.dropped = min n Peer.droppedCap) (m : Msg) :
@@ -963,6 +982,10 @@ theorem step_kept {s : State} {id n : Nat} (h : CountKept id n s) (ev : Event)
     unfold step
     dsimp only
     split <;> exact h
+  | ptyOut chunk => exact marks_kept h (ptyOut_marks s chunk)
+  | childExited o => exact marks_kept h ⟨fun _ => false, .inr (childExited_marks s o)⟩
+  | stopped o => exact marks_kept h ⟨fun _ => false, .inr (stopped_marks s o)⟩
+  | signal sig => exact marks_kept h ⟨fun _ => false, .inr (signal_marks s sig)⟩
   | _ => exact h
 
 /-- Over events none of which is a connection under `id`, the count of `id`'s records adds the
@@ -1547,7 +1570,7 @@ theorem step_no_replay (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg
       · cases h
       · exact closeClient_no_replay s id to plan h
   all_goals
-    simp only [step, conclude, broadcast, outputMsgs]
+    simp only [step, conclude, broadcast]
     repeat' split
   all_goals simp
 
@@ -1643,7 +1666,8 @@ theorem onMsg_attach_leads {roster : List Peer} {id : Nat} {v : Peer} {fresh : B
     (onMsg r real (.attach mode cols rows)).1.clients =
       Size.placed roster
         { real with
-          attached := true, mode, seq := r.attachSeq, cols, rows } := by
+          attached := true, mode, seq := r.attachSeq, cols, rows,
+          joined := Output.passes r.scan } := by
     rw [(onMsg_attach_fresh r real mode cols rows hra).1, (resizeOwned_frame _ _).1]
     exact t.setClient t.realId
   have typed : mode = .writable → (onMsg r real (.attach mode cols rows)).1.focused = true :=
@@ -1695,61 +1719,41 @@ theorem ptyOut_writes_frames (s : State) (chunk : List UInt8) :
     · rw [List.mem_singleton] at mem
       subst mem
       rfl
-  · obtain ⟨_, _, rfl⟩ := broadcast_output s _ e mem
+  · obtain ⟨_, _, rfl⟩ := broadcast_output s _ _ e mem
     rfl
 
 /-- **A presentation broadcast sends its bytes to the attached connections** (`Output.Sent`): the
 same frames to each, in roster order, each nonempty and at most 64 KiB, and none cut within a
-UTF-8 character or an OSC that fits one. -/
-theorem broadcast_sent (s : State) (bytes : List UInt8) :
-    Output.Sent s.clients bytes (broadcast s bytes) := by
-  refine ⟨if bytes.isEmpty then [] else frames bytes, ?_, ?_, ?_, ?_⟩
-  · unfold broadcast outputMsgs
-    cases hv : bytes.isEmpty <;> simp
-  · cases hv : bytes.isEmpty
-    · simpa using Frames.frames_flatten bytes
-    · simp [List.isEmpty_iff.mp hv]
-  · intro frame hframe
-    cases hv : bytes.isEmpty
-    · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hframe
-      have hne : bytes ≠ [] := fun he => by simp [he] at hv
-      exact Frames.frames_fit hne frame hframe
-    · simp [hv] at hframe
-  · cases hv : bytes.isEmpty
-    · intro n hn hlt
-      simp only [Bool.false_eq_true, ↓reduceIte] at hlt ⊢
-      exact Frames.frames_whole bytes n hn hlt
-    · intro n _ hlt
-      simp at hlt
+UTF-8 character or an OSC that fits one, but to each that attached while the scanner passed a
+string (`Peer.joined`) the same frames of `after`. -/
+theorem broadcast_sent (s : State) (bytes after : List UInt8) :
+    Output.Sent s.clients bytes after (broadcast s bytes after) :=
+  ⟨outFrames bytes, outFrames after, rfl, outFrames_frames bytes, outFrames_frames after⟩
 
 /-- No output frames send no bytes. -/
 theorem Output.sent_none {roster : List Peer} {effs : List (Effect Plan)} (h : effs = []) :
-    Output.Sent roster [] effs := ⟨[], by simp [h], rfl, by simp, by simp⟩
+    Output.Sent roster [] [] effs :=
+  ⟨[], [], by simp [h], ⟨rfl, by simp, by simp⟩, ⟨rfl, by simp, by simp⟩⟩
 
 /-- **An ending sends the attached connections the bytes the scanner held**, which `finish`
-releases, and no other output frame. -/
+releases, and no other output frame, but to each that attached while the scanner passed a string
+what `finish` releases outside it. -/
 theorem conclude_sent (s : State) (ending : Ending) (keep : Bool) :
-    Output.Sent s.clients (Mediation.finish s.scan).1
+    Output.Sent s.clients (Mediation.finish s.scan).1 (Mediation.finish (Output.outside s.scan)).1
       ((conclude s ending keep).2.filter Effect.isOutput) := by
   have rest := ending_rest_no_output s.clients ending keep
   have flush :
-    (broadcast
-            { s with
-              ended := some ending, scan := (Mediation.finish s.scan).2 }
-            (Mediation.finish s.scan).1).filter
+    (broadcast s (Mediation.finish s.scan).1 (Mediation.finish (Output.outside s.scan)).1).filter
         Effect.isOutput =
-      broadcast
-        { s with
-          ended := some ending, scan := (Mediation.finish s.scan).2 }
-        (Mediation.finish s.scan).1 :=
+      broadcast s (Mediation.finish s.scan).1 (Mediation.finish (Output.outside s.scan)).1 :=
     List.filter_eq_self.mpr fun e mem => by
-      obtain ⟨_, _, rfl⟩ := broadcast_output _ _ e mem
+      obtain ⟨_, _, rfl⟩ := broadcast_output _ _ _ e mem
       rfl
   rw [conclude_effects]
   dsimp only
   simp only [List.append_assoc] at rest ⊢
   rw [List.filter_append, rest, List.append_nil, flush]
-  exact broadcast_sent _ _
+  exact broadcast_sent _ _ _
 
 /-- A connection, a close, bytes the framer cannot read, a tick, an observation, a failed save and a
 notification ask no output frame. -/
@@ -1770,13 +1774,18 @@ theorem step_quiet_output (s : State) (ev : Event) (message : ∀ id m, ev ≠ .
   all_goals simp [Effect.isOutput]
 
 /-- **At every event that releases bytes, the output frames are those bytes** (`Output.released`),
-the same frames to each attached connection, in frames that fit. -/
-theorem step_sent (s : State) (ev : Event) (bytes : List UInt8)
-    (released : Output.released Mediation.feed Mediation.finish (s.vt, s.scan) ev = some bytes) :
-    Output.Sent s.clients bytes ((step s ev).2.filter Effect.isOutput) := by
+the same frames to each attached connection, in frames that fit, but to each that attached while
+the scanner passed a string the same frames of what the event releases outside it. -/
+theorem step_sent (s : State) (ev : Event) (bytes after : List UInt8)
+    (released : Output.released Mediation.feed Mediation.finish (s.vt, s.scan) ev = some bytes)
+    (outside :
+      Output.released Mediation.feed Mediation.finish (s.vt, Output.outside s.scan) ev =
+        some after) :
+    Output.Sent s.clients bytes after ((step s ev).2.filter Effect.isOutput) := by
   cases ev with
   | ptyOut chunk =>
     cases released
+    cases outside
     rw [step_ptyOut_effects]
     dsimp only
     have quiet :
@@ -1786,26 +1795,37 @@ theorem step_sent (s : State) (ev : Event) (bytes : List UInt8)
         ([] : List (Effect Plan)) := by
       split <;> rfl
     have frames :
-      (broadcast s (Mediation.feed s.vt s.scan chunk).visible).filter Effect.isOutput =
-        broadcast s (Mediation.feed s.vt s.scan chunk).visible :=
+      ∀ after : List UInt8,
+        (broadcast s (Mediation.feed s.vt s.scan chunk).visible after).filter Effect.isOutput =
+          broadcast s (Mediation.feed s.vt s.scan chunk).visible after :=
+      fun _ =>
       List.filter_eq_self.mpr fun e mem => by
-        obtain ⟨_, _, rfl⟩ := broadcast_output s _ e mem
+        obtain ⟨_, _, rfl⟩ := broadcast_output s _ _ e mem
         rfl
     rw [List.filter_append, quiet, frames, List.nil_append]
-    exact broadcast_sent s _
+    split
+    · exact broadcast_sent s _ _
+    · rename_i unjoined
+      rw [broadcast_unjoined s _ _ (Mediation.feed s.vt (Output.outside s.scan) chunk).visible
+          unjoined]
+      exact broadcast_sent s _ _
   | childExited o =>
     cases released
+    cases outside
     exact conclude_sent s _ _
   | stopped o =>
     cases released
+    cases outside
     exact conclude_sent s _ _
   | signal n =>
     cases released
+    cases outside
     exact conclude_sent s _ _
   | msg id m => cases released
   | malformed id => cases released
   | _ =>
     cases released
+    cases outside
     exact Output.sent_none (step_quiet_output s _ (by simp) (by simp) (by simp) (by simp) (by simp))
 
 /-- A message's output frames go to its own connection alone. -/
@@ -1896,6 +1916,228 @@ theorem step_history_text (s : State) (id : Nat) (found : (State.client? s id).i
   rw [done]
   simp [Function.comp_def, Effect.outputPayload, Frames.frames_flatten, State.terminal]
 
+/-! ## Whether a connection attached during a string -/
+
+/-- Every record of the connection `id` that `s` holds says `j` of whether it attached while the
+scanner passed a string (`Peer.joined`). -/
+def JoinedAs (id : Nat) (j : Bool) (s : State) : Prop := ∀ c ∈ s.clients, c.id = id → c.joined = j
+
+/-- Replacing the records of `c`'s identifier with `c`, which says what they say, keeps what they
+say. -/
+theorem setClient_joined {s : State} {c : Peer} {id : Nat} {j : Bool} (h : JoinedAs id j s)
+    (hc : c.id = id → c.joined = j) : JoinedAs id j (s.setClient c) := by
+  intro c' mem hid
+  simp only [State.setClient, List.mem_map] at mem
+  obtain ⟨c'', mem, rfl⟩ := mem
+  by_cases e : (c''.id == c.id) = true
+  · rw [ite_eq_left e] at hid ⊢
+    exact hc hid
+  · rw [ite_eq_right e] at hid ⊢
+    exact h c'' mem hid
+
+/-- Replacing the records of `c`'s identifier with `c` leaves every record of it saying what `c`
+says. -/
+theorem setClient_joined_self {s : State} {c : Peer} {id : Nat} {j : Bool} (hid : c.id = id)
+    (hj : c.joined = j) : JoinedAs id j (s.setClient c) := by
+  intro c' mem e
+  simp only [State.setClient, List.mem_map] at mem
+  obtain ⟨c'', mem, rfl⟩ := mem
+  by_cases same : (c''.id == c.id) = true
+  · rw [ite_eq_left same]
+    exact hj
+  · rw [ite_eq_right same] at e
+    exact absurd (beq_iff_eq.mpr (e.trans hid.symm)) same
+
+/-- A state whose records are another's says what the other says. -/
+theorem joined_of_clients {s t : State} {id : Nat} {j : Bool} (e : t.clients = s.clients)
+    (h : JoinedAs id j s) : JoinedAs id j t := by
+  intro c mem
+  rw [e] at mem
+  exact h c mem
+
+/-- A disconnect keeps what the records it leaves say. -/
+theorem closeClient_joined {s : State} {id : Nat} {j : Bool} (h : JoinedAs id j s) (id' : Nat) :
+    JoinedAs id j (closeClient s id').1 := by
+  intro c mem hid
+  rw [closeClient_clients, List.mem_filter] at mem
+  exact h c mem.1 hid
+
+/-- Counting a drop keeps what every record says. -/
+theorem countDrop_joined {s : State} {id : Nat} {j : Bool} (h : JoinedAs id j s) (id' bytes : Nat) :
+    JoinedAs id j (s.countDrop id' bytes) := by
+  intro c mem hid
+  simp only [State.countDrop, List.mem_map] at mem
+  obtain ⟨c', mem, rfl⟩ := mem
+  by_cases e : (c'.id == id') = true
+  · rw [ite_eq_left e] at hid ⊢
+    exact h c' mem hid
+  · rw [ite_eq_right e] at hid ⊢
+    exact h c' mem hid
+
+/-- A message from another connection keeps what the records of `id` say. -/
+theorem onMsg_joined_other {s : State} {c : Peer} {id : Nat} {j : Bool} (h : JoinedAs id j s)
+    (other : c.id ≠ id) (m : Msg) : JoinedAs id j (onMsg s c m).1 := by
+  unfold onMsg controlResize resizeOwned resize
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | exact h
+    | exact setClient_joined h fun e => absurd e other
+
+/-- A message from the connection whose record is `c` leaves every record of it saying whether the
+scanner passed a string when the message is its first attach (`Repaint.first`), and what `c` says
+otherwise. -/
+theorem onMsg_joined_self {s : State} {c : Peer} (h : JoinedAs c.id c.joined s) (m : Msg) :
+    JoinedAs c.id (if Repaint.first (some c) m then Output.passes s.scan else c.joined)
+      (onMsg s c m).1 := by
+  cases m
+  case attach mode cols rows =>
+    cases ha : c.attached
+    · have first : Repaint.first (some c) (.attach mode cols rows) = true := by
+        simp [Repaint.first, ha]
+      rw [ite_eq_left first, (onMsg_attach_fresh s c mode cols rows ha).1]
+      exact joined_of_clients (resizeOwned_frame _ _).1 (setClient_joined_self rfl rfl)
+    · have first : Repaint.first (some c) (.attach mode cols rows) = false := by
+        simp [Repaint.first, ha]
+      rw [ite_eq_right (by simp [first])]
+      unfold onMsg
+      simp only [ha, ↓reduceIte]
+      exact h
+  all_goals
+    rw [ite_eq_right (by simp [Repaint.first])]
+    unfold onMsg controlResize resizeOwned resize
+    dsimp only
+    repeat' split
+    all_goals
+      first
+      | exact h
+      | exact setClient_joined_self rfl rfl
+
+/-- **Whether a connection attached during a string, after each event** (`Output.joinedAfter`), at
+every state that holds its connections as a boot's trace does: at its first attach whether the
+scanner passes a string, at a chunk of output what it said while the string goes on through the
+chunk and false once the string ends, at an ending false, and otherwise what it said. -/
+theorem step_joinedAs (s : State) (held : Held s) (ev : Event) {id : Nat} {c : Peer}
+    (hc : s.client? id = some c) :
+    JoinedAs id (Output.joinedAfter Mediation.feed (s.vt, s.scan) c ev) (step s ev).1 := by
+  obtain rfl := client?_id hc
+  have own : JoinedAs c.id c.joined s := fun r mem e => by
+    rw [eq_of_id_eq held.1 mem (client?_mem hc) e]
+  have kept :
+    ∀ ev : Event,
+      Output.continues Mediation.feed (s.vt, s.scan) ev = true →
+        (∀ id' msg, ev ≠ .msg id' msg) →
+        Output.joinedAfter Mediation.feed (s.vt, s.scan) c ev = c.joined := by
+    intro ev cont notMsg
+    cases ev
+    case msg id' msg => exact absurd rfl (notMsg id' msg)
+    all_goals simp only [Output.joinedAfter, cont, Bool.and_true]
+  cases ev with
+  | msg id' m =>
+    simp only [Output.joinedAfter]
+    by_cases same : id' = c.id
+    · subst same
+      simp only [beq_self_eq_true, Bool.true_and]
+      rw [step_msg_some hc]
+      exact onMsg_joined_self own m
+    · have other : (id' == c.id && Repaint.first (some c) m) = false := by simp [same]
+      rw [ite_eq_right (by simp [other])]
+      unfold step
+      dsimp only
+      split
+      · exact own
+      · rename_i c0 hc0
+        exact onMsg_joined_other own (fun e => same ((client?_id hc0).symm.trans e)) m
+  | ptyOut chunk =>
+    simp only [Output.joinedAfter]
+    rw [Outside.continues_ptyOut]
+    intro r mem e
+    unfold step at mem
+    dsimp only at mem
+    split at mem
+    · obtain ⟨r0, mem0, rfl⟩ := List.mem_map.mp mem
+      show (r0.joined && _) = (c.joined && _)
+      rw [own r0 mem0 e]
+    · rename_i unjoined
+      have cj : c.joined = false := by
+        cases hj : c.joined
+        · rfl
+        · exact absurd (List.any_eq_true.mpr ⟨c, client?_mem hc, hj⟩) unjoined
+      rw [cj, Bool.false_and, ← cj]
+      exact own r mem e
+  | childExited o =>
+    simp only [Output.joinedAfter, Output.continues, Bool.and_false]
+    intro r mem _
+    rw [step_childExited_state, conclude_clients] at mem
+    obtain ⟨r0, -, rfl⟩ := List.mem_map.mp mem
+    rfl
+  | stopped o =>
+    simp only [Output.joinedAfter, Output.continues, Bool.and_false]
+    intro r mem _
+    have state : (step s (.stopped o)).1 = (conclude s (.program o) false).1 := rfl
+    rw [state, conclude_clients] at mem
+    obtain ⟨r0, -, rfl⟩ := List.mem_map.mp mem
+    rfl
+  | signal n =>
+    simp only [Output.joinedAfter, Output.continues, Bool.and_false]
+    intro r mem _
+    rw [step_signal_state, conclude_clients] at mem
+    obtain ⟨r0, -, rfl⟩ := List.mem_map.mp mem
+    rfl
+  | malformed id' =>
+    rw [kept (.malformed id') rfl nofun]
+    unfold step
+    dsimp only
+    split
+    · exact own
+    · exact closeClient_joined own id'
+  | closed id' =>
+    rw [kept (.closed id') rfl nofun]
+    exact closeClient_joined own id'
+  | connected id' =>
+    rw [kept (.connected id') rfl nofun]
+    unfold step
+    dsimp only
+    split
+    · exact own
+    · rename_i fresh
+      split
+      · exact own
+      · intro r mem e
+        rcases List.mem_append.mp mem with mem | mem
+        · exact own r mem e
+        · rw [List.mem_singleton] at mem
+          subst mem
+          exact absurd (List.any_eq_true.mpr ⟨c, client?_mem hc, by simp [← e]⟩) fresh
+  | dropped id' bytes =>
+    rw [kept (.dropped id' bytes) rfl nofun]
+    exact countDrop_joined own id' bytes
+  | tick now =>
+    rw [kept (.tick now) rfl nofun]
+    unfold step
+    dsimp only
+    split <;> exact own
+  | observed o =>
+    rw [kept (.observed o) rfl nofun]
+    exact own
+  | notified d =>
+    rw [kept (.notified d) rfl nofun]
+    exact own
+  | checkpointFailed =>
+    rw [kept .checkpointFailed rfl nofun]
+    exact own
+
+/-- **A connection's record says whether it attached during a string as `Output.joinedAfter`
+does**, at every state that holds its connections as a boot's trace does. -/
+theorem step_joined (s : State) (held : Held s) (ev : Event) (id : Nat) :
+    ∀ c c',
+      s.client? id = some c →
+        (step s ev).1.client? id = some c' →
+        c'.joined = Output.joinedAfter Mediation.feed (s.vt, s.scan) c ev := by
+  intro c c' hc hc'
+  exact step_joinedAs s held ev hc c' (client?_mem hc') (client?_id hc')
+
 /-- **Clients see the screen** (`ClientsSeeScreen`), booted or loaded from a handoff that holds its
 connections as a boot's trace holds them (`Held`), as `Handoff.load` asks. -/
 theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State × W))
@@ -1907,8 +2149,8 @@ theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State
   have held := reach_held loaded reached
   exact
     ⟨step_repaints s held ev, step_first_leads s held id m, ptyOut_writes_frames s chunk,
-      step_sent s ev, (step_msg_outputs_own s id m).1, (step_msg_outputs_own s id m).2,
-      step_screen_text s id, step_history_text s id⟩
+      step_sent s ev, step_joined s held ev id, (step_msg_outputs_own s id m).1,
+      (step_msg_outputs_own s id m).2, step_screen_text s id, step_history_text s id⟩
 
 /-- A transition that drops its repaints (`without Effect.replays`) answers a fresh session's
 first attach with none. -/
@@ -1962,7 +2204,7 @@ theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → 
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
         Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
-  obtain ⟨⟨c, joined, attached⟩, plain⟩ := attached_output_witness
+  obtain ⟨⟨c, joined, attached, inside⟩, plain⟩ := attached_output_witness
   have reached :
     reach State.boot load (without Effect.rendered step) (.boot (Vt.Vt.init 1 1) [] [])
         [.connected 1, .msg 1 (.attach .writable 80 24)] =
@@ -1970,7 +2212,8 @@ theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → 
         (trace step (State.boot (Vt.Vt.init 1 1) [] [])
             [.connected 1, .msg 1 (.attach .writable 80 24)]).1 := by
     rw [reach_boot, trace_states step (without Effect.rendered step) fun _ _ => rfl]
-  obtain ⟨frames, effects, whole, -⟩ := (h _ _ _ reached (.ptyOut [0x41]) 0 .info []).2.2.2.1 _ rfl
+  obtain ⟨frames, outside, effects, ⟨whole, -⟩, -⟩ :=
+    (h _ _ _ reached (.ptyOut [0x41]) 0 .info []).2.2.2.1 _ _ rfl rfl
   rw [plain] at whole
   obtain ⟨frame, framed⟩ : ∃ frame, frame ∈ frames := by
     cases frames with
@@ -1978,8 +2221,11 @@ theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → 
     | cons first _ => exact ⟨first, List.mem_cons_self⟩
   have sent :=
     (List.mem_flatMap (f := fun c : Peer =>
-          frames.map fun frame => (Effect.send c.id (.output frame) : Effect Plan))).mpr
-      ⟨c, List.mem_filter.mpr ⟨joined, attached⟩, List.mem_map_of_mem framed⟩
+          (if c.joined then outside else frames).map fun frame =>
+            (Effect.send c.id (.output frame) : Effect Plan))).mpr
+      ⟨c, List.mem_filter.mpr ⟨joined, attached⟩, by
+        rw [inside, ite_eq_right Bool.false_ne_true]
+        exact List.mem_map_of_mem framed⟩
   rw [← effects] at sent
   simp [without, Effect.rendered] at sent
 
@@ -2020,7 +2266,7 @@ theorem clients_see_screen_rejects_broadcast_holds {W : Type}
             [.connected 1, .msg 1 (.attach .writable 1 1), .connected 2]).1 := by
     rw [reach_boot,
       trace_states step (broadcastsReplies State.peers step) fun _ ev => by cases ev <;> rfl]
-  have own := (h _ _ _ reached (.tick 0) 2 .screen []).2.2.2.2.1
+  have own := (h _ _ _ reached (.tick 0) 2 .screen []).2.2.2.2.2.1
   revert own
   decide +kernel
 
@@ -2041,7 +2287,7 @@ theorem clients_see_screen_rejects_notice_holds {W : Type}
             [.connected 1, .msg 1 (.attach .writable 1 1), .connected 2]).1 := by
     rw [reach_boot,
       trace_states step (noticesDrops State.peers step) fun _ ev => by cases ev <;> rfl]
-  have own := (h _ _ _ reached (.tick 0) 2 .info []).2.2.2.2.2.1
+  have own := (h _ _ _ reached (.tick 0) 2 .info []).2.2.2.2.2.2.1
   revert own
   decide +kernel
 
@@ -2061,7 +2307,7 @@ theorem clients_see_screen_rejects_bare_holds {W : Type} (load : List UInt8 → 
         cases ev with
         | msg _ m => cases m <;> rfl
         | _ => rfl]
-  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.1 rfl
+  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.1 rfl
   have bare :
     ((screenBare step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
               (.msg 1 .screen)).2.filterMap
@@ -2095,7 +2341,7 @@ theorem clients_see_screen_rejects_bare_history_holds {W : Type}
         cases ev with
         | msg _ m => cases m <;> rfl
         | _ => rfl]
-  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2 rfl
+  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.2 rfl
   have bare :
     ((historyBare step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
               (.msg 1 .history)).2.filterMap
@@ -2179,13 +2425,13 @@ theorem feed_clip (v : Vt.Vt) (n : Nat) (hn : n + 8 ≤ Mediation.holdCap) :
 state with one connection, attached, and a chunk whose bytes are all released, more than one frame
 and at most two, with a unit across the first cut, sends them with that cut. -/
 theorem evenly_splits {s : State} {c : Peer} (alone : s.peers = [c]) (attached : c.attached = true)
-    {chunk : List UInt8}
+    (inside : c.joined = false) {chunk after : List UInt8}
     (released : (Mediation.feed (State.terminal s) (State.scanner s) chunk).visible = chunk)
     (long : 65536 < chunk.length) (short : chunk.length ≤ 131072)
     (splits : Output.Splits chunk 65536) :
     ¬Output.Sent (State.peers s) (Mediation.feed (State.terminal s) (State.scanner s) chunk).visible
-        ((cutsEvenly State.peers step s (.ptyOut chunk)).2.filter Effect.isOutput) := by
-  rintro ⟨frames', effects, -, -, cuts⟩
+        after ((cutsEvenly State.peers step s (.ptyOut chunk)).2.filter Effect.isOutput) := by
+  rintro ⟨frames', joined', effects, ⟨-, -, cuts⟩, -⟩
   have shown : (Mediation.feed s.vt s.scan chunk).visible = chunk := released
   have sentTo :
     (((step s (.ptyOut chunk)).2.filter (Effect.only c.id)).filterMap
@@ -2206,10 +2452,10 @@ theorem evenly_splits {s : State} {c : Peer} (alone : s.peers = [c]) (attached :
       | cons _ _ => rfl
     have clients : s.clients = [c] := alone
     rw [quiet, List.nil_append]
-    unfold broadcast outputMsgs
+    unfold broadcast outFrames
     have keep : ∀ l : List (List UInt8), l.filter (fun _ => true) = l := fun _ =>
       List.filter_eq_self.mpr fun _ _ => rfl
-    simp [full, clients, attached, Effect.only, Effect.outputPayload, List.filter_map,
+    simp [full, clients, attached, inside, Effect.only, Effect.outputPayload, List.filter_map,
       List.filterMap_map, Function.comp_def, keep, Frames.frames_flatten]
   have wrong :
     (cutsEvenly State.peers step s (.ptyOut chunk)).2.filter Effect.isOutput =
@@ -2223,7 +2469,7 @@ theorem evenly_splits {s : State} {c : Peer} (alone : s.peers = [c]) (attached :
       List.filter_eq_nil_iff.mpr fun _ _ => Bool.false_ne_true
     simp [Effect.isOutput, List.filter_map, Function.comp_def, keep, drop]
   rw [wrong, alone, List.filter_cons_of_pos attached, List.filter_nil, List.flatMap_cons,
-    List.flatMap_nil, List.append_nil] at effects
+    List.flatMap_nil, List.append_nil, inside, ite_eq_right Bool.false_ne_true] at effects
   have same : evenly chunk = frames' :=
     (List.map_inj_right fun x y h => by simpa using h).mp effects
   rw [released, ← same] at cuts
@@ -2290,9 +2536,9 @@ theorem clients_see_screen_rejects_even_holds {W : Type} (load : List UInt8 → 
         (trace step (State.boot (Vt.Vt.init 1 1) [] [])
             [.connected 1, .msg 1 (.attach .writable 80 24)]).1 := by
     rw [reach_boot, trace_states step (cutsEvenly State.peers step) fun _ ev => by cases ev <;> rfl]
-  obtain ⟨c, alone, attached⟩ := attached_alone
+  obtain ⟨c, alone, attached, inside⟩ := attached_alone
   refine
-    evenly_splits alone attached ?_
+    evenly_splits alone attached inside ?_
       (by
         rw [clip_length]; decide)
       (by
@@ -2304,8 +2550,95 @@ theorem clients_see_screen_rejects_even_holds {W : Type} (load : List UInt8 → 
                 ([0x1B, 0x5D] ++ ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate 10232 0x41) ++
                   [0x07])))
             0 .info []).2.2.2.1
-        _ rfl)
+        _ _ rfl rfl)
   rw [attached_witness_ground, Mediation.Whole.feed_append_visible, (feed_letters _ _).1,
     (feed_letters _ _).2, feed_clip _ _ (by decide)]
+
+/-- A machine whose records never show a connection that attached while the scanner passed a string
+(`Machine.ungated`) shows connection 1, attaching just after a sixel image began, as inside it. -/
+theorem clients_see_screen_rejects_ungated_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load step
+        (fun s id => ((State.peers s).map fun c => { c with joined := false }).find? (·.id == id))
+        (fun s => (State.peers s).map fun c => { c with joined := false }) State.terminal
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history := by
+  intro h
+  have reached :
+    reach State.boot load step (.boot (Vt.Vt.init 1 1) [] [])
+        [.connected 1, .ptyOut [0x1B, 0x50, 0x71]] =
+      some
+        (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.connected 1, .ptyOut [0x1B, 0x50, 0x71]]).1 :=
+    reach_boot ..
+  have joined :=
+    (h _ _ _ reached (.msg 1 (.attach .writable 80 24)) 1 .info []).2.2.2.2.1 { id := 1 }
+      { id := 1, attached := true } rfl rfl
+  revert joined
+  decide +kernel
+
+/-- A machine that sends a connection that attached while the scanner passed a string the output
+frames of a connection inside it (`Machine.joinersRaw`) sends connection 2, attached read-only
+just after a sixel image began, a byte of the image, which a connection outside it is not
+shown. -/
+theorem clients_see_screen_rejects_raw_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load (joinersRaw State.peers step) State.client? State.peers
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start Render.screenText Render.history := by
+  intro h
+  have reached :
+    reach State.boot load (joinersRaw State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
+        [.connected 1, .msg 1 (.attach .writable 80 24), .ptyOut [0x1B, 0x50, 0x71], .connected 2,
+          .msg 2 (.attach .readOnly 80 24)] =
+      some
+        (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.connected 1, .msg 1 (.attach .writable 80 24), .ptyOut [0x1B, 0x50, 0x71],
+              .connected 2, .msg 2 (.attach .readOnly 80 24)]).1 := by
+    rw [reach_boot, trace_states step (joinersRaw State.peers step) fun _ ev => by cases ev <;> rfl]
+  obtain ⟨frames, outside, effects, -, whole, fit, -⟩ :=
+    (h _ _ _ reached (.ptyOut [0x7E]) 0 .info []).2.2.2.1 _ _ rfl rfl
+  have dropped :
+    (Mediation.feed
+          (State.terminal
+            (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+                [.connected 1, .msg 1 (.attach .writable 80 24), .ptyOut [0x1B, 0x50, 0x71],
+                  .connected 2, .msg 2 (.attach .readOnly 80 24)]).1)
+          (Output.outside
+            (State.scanner
+              (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+                  [.connected 1, .msg 1 (.attach .writable 80 24), .ptyOut [0x1B, 0x50, 0x71],
+                    .connected 2, .msg 2 (.attach .readOnly 80 24)]).1))
+          [0x7E]).visible =
+      [] := by
+    decide +kernel
+  rw [dropped] at whole
+  have none : outside = [] := by
+    cases outside with
+    | nil => rfl
+    | cons frame rest =>
+      have ne := (fit frame List.mem_cons_self).1
+      simp only [List.flatten_cons, List.append_eq_nil_iff] at whole
+      exact absurd whole.1 ne
+  have roster :
+    (State.peers
+            (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+                [.connected 1, .msg 1 (.attach .writable 80 24), .ptyOut [0x1B, 0x50, 0x71],
+                  .connected 2, .msg 2 (.attach .readOnly 80 24)]).1).filter
+        (·.attached) =
+      [{ id := 1, attached := true },
+        { id := 2, attached := true, mode := .readOnly, seq := 1, joined := true }] :=
+    rfl
+  have sent :
+    ((joinersRaw State.peers step
+                (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+                    [.connected 1, .msg 1 (.attach .writable 80 24), .ptyOut [0x1B, 0x50, 0x71],
+                      .connected 2, .msg 2 (.attach .readOnly 80 24)]).1
+                (.ptyOut [0x7E])).2.filter
+            Effect.isOutput).any
+        (Effect.only 2) =
+      true := by
+    decide +kernel
+  rw [effects, roster, none] at sent
+  simp [Effect.only] at sent
 
 end Linger.Session

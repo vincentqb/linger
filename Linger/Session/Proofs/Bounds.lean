@@ -79,13 +79,20 @@ theorem infoMsgs_fits (id : Nat) (bs : List UInt8) (dropped : Nat) :
         subst he
         trivial
 
-theorem broadcast_fits (s : State) (bs : List UInt8) : ∀ e ∈ broadcast s bs, e.Fits := by
+/-- The frames presentation bytes are sent in are at most `outputChunk` bytes. -/
+theorem outFrames_le (bs : List UInt8) : ∀ frame ∈ outFrames bs, frame.length ≤ outputChunk := by
+  intro frame h
+  unfold outFrames at h
+  split at h
+  · cases h
+  · exact Frames.frames_le bs frame h
+
+theorem broadcast_fits (s : State) (bs after : List UInt8) :
+    ∀ e ∈ broadcast s bs after, e.Fits := by
   intro e he
-  unfold broadcast at he
-  split at he
-  · simp at he
-  · obtain ⟨c, -, he⟩ := List.mem_flatMap.mp he
-    exact outputMsgs_fits c.id bs e he
+  obtain ⟨c, -, he⟩ := List.mem_flatMap.mp he
+  obtain ⟨frame, hf, rfl⟩ := List.mem_map.mp he
+  split at hf <;> exact Nat.le_trans (outFrames_le _ frame hf) (by decide)
 
 /-- How a session ended is told in messages that carry no bytes of their own. -/
 theorem told_fits (id : Nat) (ending : Ending) :
@@ -221,7 +228,7 @@ theorem closeClient_fits (s : State) (id : Nat) : ∀ e ∈ (closeClient s id).2
 theorem conclude_fits (s : State) (ending : Ending) (keep : Bool) :
     ∀ e ∈ (conclude s ending keep).2, e.Fits := by
   simp only [conclude]
-  refine fits_append (fits_append (fits_append (broadcast_fits _ _) ?_) ?_) ?_
+  refine fits_append (fits_append (fits_append (broadcast_fits _ _ _) ?_) ?_) ?_
   · intro e he
     obtain ⟨c, -, he⟩ := List.mem_flatMap.mp he
     exact told_fits c.id ending e he
@@ -270,7 +277,7 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
   | closed id => exact closeClient_fits _ _
   | ptyOut chunk =>
     simp only [step]
-    refine fits_append ?_ (broadcast_fits _ _)
+    refine fits_append ?_ (broadcast_fits _ _ _)
     split
     · exact fits_nil
     · exact fits_single trivial

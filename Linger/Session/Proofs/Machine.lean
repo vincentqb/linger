@@ -1755,7 +1755,9 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
 chunk of output feeds the screen exactly that chunk, writes the program the answers its queries
 ask, then sends every attached connection, in roster order, the same frames, whose payloads are
 the bytes the mediation releases, each nonempty and at most 64 KiB, with no cut between two within a
-UTF-8 character or an OSC that fits one (`Output.Splits`), and asks nothing else. -/
+UTF-8 character or an OSC that fits one (`Output.Frames`), but every one that attached while the
+scanner passed a string (`Peer.joined`) the same frames of the bytes the mediation releases from
+the scanner outside the string (`Output.outside`), and asks nothing else. -/
 theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Terminal.Vt.Modes}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
     (hears : HearsExactly boot load step client? roster screen scanner modes mediate)
@@ -1765,30 +1767,28 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (chunk : List UInt8) :
     screen (step s (.ptyOut chunk)).1 = vfeed (screen s) chunk ∧
-      ∃ (answers : List (Effect Plan)) (frames : List (List UInt8)),
+      ∃ (answers : List (Effect Plan)) (frames joined : List (List UInt8)),
         (step s (.ptyOut chunk)).2 =
             answers ++
               ((roster s).filter (·.attached)).flatMap
-                (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
+                (fun c =>
+                  (if c.joined then joined else frames).map fun frame =>
+                    Effect.send c.id (.output frame)) ∧
           answers.all (·.pty?.isSome) = true ∧
           (answers.filterMap Effect.pty?).flatten = (mediate (screen s) (scanner s) chunk).replies ∧
-          frames.flatten = (mediate (screen s) (scanner s) chunk).visible ∧
-          (∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536) ∧
-          ∀ n,
-            0 < n →
-              n < frames.length →
-              ¬Output.Splits (mediate (screen s) (scanner s) chunk).visible
-                  (frames.take n).flatten.length := by
+          Output.Frames (mediate (screen s) (scanner s) chunk).visible frames ∧
+          Output.Frames (mediate (screen s) (Output.outside (scanner s)) chunk).visible joined := by
   refine ⟨congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.ptyOut chunk)), ?_⟩
   obtain ⟨-, -, only, sent, -, -⟩ := h o pre s reached (.ptyOut chunk) 0 .info chunk
-  obtain ⟨frames, delivered, whole, fit, cuts⟩ := sent _ rfl
+  obtain ⟨frames, joined, delivered, whole, outside⟩ := sent _ _ rfl rfl
   have writes := HearsExactly.at_state hears reached (.ptyOut chunk)
   have leads : Effect.ptyLeads (step s (.ptyOut chunk)).2 = true := by
     have k := (hears o pre (.ptyOut chunk) 0 chunk).2
     rw [reached] at k
     simp only [Option.all_some, Bool.and_eq_true] at k
     exact k.1
-  refine ⟨(step s (.ptyOut chunk)).2.filter (·.pty?.isSome), frames, ?_, ?_, ?_, whole, fit, cuts⟩
+  refine
+    ⟨(step s (.ptyOut chunk)).2.filter (·.pty?.isSome), frames, joined, ?_, ?_, ?_, whole, outside⟩
   · conv =>
       lhs; rw [Effect.leads_split leads only]
     rw [delivered]

@@ -800,7 +800,8 @@ def Peer.droppedCap : Nat := 4294967295
 /-- A connection as the protocol shows it: its identifier, its terminal's size from its latest
 attach or resize message, whether it attached, and so receives the session's output, the mode it
 attached with, its place in the attach order, whether it waits for the session's end, as
-`linger wait` does, and how many bytes of its input the daemon dropped. -/
+`linger wait` does, how many bytes of its input the daemon dropped, and whether it attached while
+the scanner passed a string to the connections attached before it. -/
 structure Peer where
   /-- The connection's identifier, as in `Event.connected`. -/
   id : Nat
@@ -821,6 +822,10 @@ structure Peer where
   /-- How many bytes of the connection's input the daemon dropped since it came, the session's
   program having left them no room, as many as `Peer.droppedCap` at most. -/
   dropped : Nat := 0
+  /-- The connection attached while the scanner passed a string to the connections attached before
+  it (`Output.passes`), and is shown what a connection outside the string is shown
+  (`Output.outside`) until the string ends (`Output.joinedAfter`). -/
+  joined : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
 /-- What the operating system reports of the foreground of a session's terminal: the leader of
@@ -2047,6 +2052,51 @@ def Output.released {V : Type}
   | .msg _ _ | .malformed _ => none
   | _ => some []
 
+/-- **Whether the scanner passes a string** to the connections inside it, byte by byte: a data
+string past `holdCap` bytes (`Scan.oscPass`), or an image or a kitty graphics command
+(`Scan.strPass`), also after a C1 byte within one, which it holds for the byte after it. -/
+@[expose]
+def Output.passes : Terminal.Mediation.Scan → Bool
+  | .oscPass _ | .strPass _ _ => true
+  | .c1 inner => Output.passes inner
+  | _ => false
+
+/-- **The scanner of a connection outside the string** the scanner `s` passes, one that attached
+after the string began: it withholds the rest of the string to its end, as a scanner that showed
+the connection none of it does, owing it no CAN and no bell (`Scan.oscDrop`, `Scan.strDrop`); any
+other scanner is as it is. -/
+@[expose]
+def Output.outside : Terminal.Mediation.Scan → Terminal.Mediation.Scan
+  | .oscPass escSeen => .oscDrop escSeen false
+  | .strPass escSeen _ => .strDrop false escSeen false false
+  | .c1 inner => .c1 (Output.outside inner)
+  | s => s
+
+/-- **Whether a string goes on through an event**, from the screen and the scanner `m` before it:
+through a chunk of output, the scanner passes a string (`Output.passes`) before each of the
+chunk's bytes and after its last, as the mediation `mediate` reads them; an ending ends it, and
+any other event leaves it as it was. -/
+@[expose]
+def Output.continues {V : Type}
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (m : V × Terminal.Mediation.Scan) : Event → Bool
+  | .ptyOut chunk =>
+    (List.range (chunk.length + 1)).all fun k => Output.passes (mediate m.1 m.2 (chunk.take k)).scan
+  | .childExited _ | .stopped _ | .signal _ => false
+  | _ => true
+
+/-- **Whether a connection is outside the string after an event** (`Peer.joined`), from its record
+`c` and the screen and the scanner `m` before the event: an attach of the connection not yet
+attached (`Repaint.first`) leaves it outside exactly when the scanner passes a string
+(`Output.passes`), and a connection outside one stays outside while the string goes on
+(`Output.continues`), and no longer. -/
+@[expose]
+def Output.joinedAfter {V : Type}
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (m : V × Terminal.Mediation.Scan) (c : Peer) : Event → Bool
+  | .msg id msg => if id == c.id && Repaint.first (some c) msg then Output.passes m.2 else c.joined
+  | ev => c.joined && Output.continues mediate m ev
+
 /-- **A cut within what a terminal reads as one**: the cut of `bytes` after their first `k` falls
 within a UTF-8 character, which a terminal that wrote the bytes before the cut alone would draw as
 U+FFFD, or within a whole OSC of at most 64 KiB, from its `ESC ]` to the BEL or ST that ends it, its
@@ -2064,20 +2114,29 @@ def Output.Splits (bytes : List UInt8) (k : Nat) : Prop :=
             unit.length ≤ 65536 ∧
             (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) ∧ (t = [0x07] ∨ t = [0x1B, 0x5C]))
 
-/-- **Bytes sent to the attached connections** among the records `roster`, as the effects `effs`:
-the same output frames to each attached connection, in roster order, whose payloads give the
-bytes, in order, each nonempty and at most 64 KiB, and no cut between two of them within a UTF-8
-character or a whole OSC that fits one frame (`Output.Splits`). -/
+/-- **Output frames of bytes**: frames whose payloads give the bytes, in order, each nonempty and
+at most 64 KiB, with no cut between two of them within a UTF-8 character or a whole OSC that fits
+one frame (`Output.Splits`). -/
 @[expose]
-def Output.Sent {Plan : Type} (roster : List Peer) (bytes : List UInt8)
+def Output.Frames (bytes : List UInt8) (frames : List (List UInt8)) : Prop :=
+  frames.flatten = bytes ∧
+    (∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536) ∧
+    ∀ n, 0 < n → n < frames.length → ¬Output.Splits bytes (frames.take n).flatten.length
+
+/-- **Bytes sent to the attached connections** among the records `roster`, as the effects `effs`:
+to each attached connection, in roster order, the same output frames of the bytes
+(`Output.Frames`), but to each one outside the string the scanner passes (`Peer.joined`) the same
+output frames of `after`, what a connection outside it is shown. -/
+@[expose]
+def Output.Sent {Plan : Type} (roster : List Peer) (bytes after : List UInt8)
     (effs : List (Effect Plan)) : Prop :=
-  ∃ frames : List (List UInt8),
+  ∃ frames joined : List (List UInt8),
     effs =
         (roster.filter (·.attached)).flatMap
-          (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
-      frames.flatten = bytes ∧
-      (∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536) ∧
-      ∀ n, 0 < n → n < frames.length → ¬Output.Splits bytes (frames.take n).flatten.length
+          (fun c =>
+            (if c.joined then joined else frames).map fun frame =>
+              Effect.send c.id (.output frame)) ∧
+      Output.Frames bytes frames ∧ Output.Frames after joined
 
 /-- **Clients see the screen** (`clients_see_screen`), of a machine, how it boots, how it loads a
 handoff and its transition, whose records `client?` finds and whose connections are `roster`,
@@ -2093,9 +2152,11 @@ but writes to the program's terminal and output frames; at every event but a con
 or bytes its framer cannot read, the output frames are the bytes the event releases
 (`Output.released`), the same frames to each attached connection, in roster order, in frames that
 fit and that cut no UTF-8 character and no whole OSC that fits a frame (`Output.Sent`), so that a
-client that leaves between two frames leaves its terminal outside both; the output frames of a
-message, and of bytes a framer cannot read, go to its
-connection alone; a capture of the screen, from a connection the state holds a record of,
+client that leaves between two frames leaves its terminal outside both, but to a connection that
+attached while the scanner passed a string (`Output.passes`), which it never was inside, the bytes
+the event releases to a connection outside the string (`Output.outside`) until the string ends
+(`Output.joinedAfter`); the output frames of a message, and of bytes a framer cannot read, go to
+its connection alone; a capture of the screen, from a connection the state holds a record of,
 carries the screen's text, its output frames' payloads (`Effect.outputPayload`) joined in order;
 and a capture of the history, from such a connection, carries the history's text likewise. -/
 @[expose, reducible]
@@ -2115,9 +2176,15 @@ def ClientsSeeScreen {V S W Plan : Type}
               (screen s) ev ∧
           (Repaint.first (client? s id) m = true → Repaint.leads (step s (.msg id m)).2 = true) ∧
           (step s (.ptyOut chunk)).2.all (fun e => e.pty?.isSome || e.isOutput) = true ∧
-          (∀ bytes,
+          (∀ bytes after,
             Output.released mediate finish (screen s, scanner s) ev = some bytes →
-              Output.Sent (roster s) bytes ((step s ev).2.filter Effect.isOutput)) ∧
+              Output.released mediate finish (screen s, Output.outside (scanner s)) ev =
+                some after →
+              Output.Sent (roster s) bytes after ((step s ev).2.filter Effect.isOutput)) ∧
+          (∀ c c',
+            client? s id = some c →
+              client? (step s ev).1 id = some c' →
+              c'.joined = Output.joinedAfter mediate (screen s, scanner s) c ev) ∧
           ((step s (.msg id m)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
           ((step s (.malformed id)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
           ((client? s id).isSome = true →

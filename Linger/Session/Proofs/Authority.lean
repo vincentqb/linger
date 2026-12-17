@@ -640,21 +640,25 @@ theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
             {
               s.setClient
                 { c with
-                  attached := true, mode, seq := s.attachSeq, cols, rows } with
+                  attached := true, mode, seq := s.attachSeq, cols, rows,
+                  joined := Output.passes s.scan } with
               attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
               finished := none, unseenLines := false }
             { c with
-              attached := true, mode, seq := s.attachSeq, cols, rows }).1 ∧
+              attached := true, mode, seq := s.attachSeq, cols, rows,
+              joined := Output.passes s.scan }).1 ∧
       (onMsg s c (.attach mode cols rows)).2.filterMap Effect.ptySize =
         (resizeOwned
               {
                 s.setClient
                   { c with
-                    attached := true, mode, seq := s.attachSeq, cols, rows } with
+                    attached := true, mode, seq := s.attachSeq, cols, rows,
+                    joined := Output.passes s.scan } with
                 attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
                 finished := none, unseenLines := false }
               { c with
-                attached := true, mode, seq := s.attachSeq, cols, rows }).2.filterMap
+                attached := true, mode, seq := s.attachSeq, cols, rows,
+                joined := Output.passes s.scan }).2.filterMap
           Effect.ptySize := by
   unfold onMsg
   dsimp only
@@ -690,16 +694,18 @@ theorem tracks_attach (t : ReadTracks roster id v fresh r real) (mode : Mode) (c
     ({
             r.setClient
               { real with
-                attached := true, mode, seq := r.attachSeq, cols, rows } with
+                attached := true, mode, seq := r.attachSeq, cols, rows,
+                joined := Output.passes r.scan } with
             attachSeq := r.attachSeq + 1, lookSeq := r.outSeq, asking := false, notice := none,
             finished := none, unseenLines := false } :
           State).clients =
       Size.placed roster
         { real with
-          attached := true, mode, seq := r.attachSeq, cols, rows } :=
+          attached := true, mode, seq := r.attachSeq, cols, rows,
+          joined := Output.passes r.scan } :=
     t.setClient (c :=
       { real with
-        attached := true, mode, seq := r.attachSeq, cols, rows })
+        attached := true, mode, seq := r.attachSeq, cols, rows, joined := Output.passes r.scan })
       t.realId
   have cond :=
     (owned_eq clients t.realId).trans
@@ -713,18 +719,19 @@ theorem tracks_attach (t : ReadTracks roster id v fresh r real) (mode : Mode) (c
       {
         r.setClient
           { real with
-            attached := true, mode, seq := r.attachSeq, cols, rows } with
+            attached := true, mode, seq := r.attachSeq, cols, rows,
+            joined := Output.passes r.scan } with
         attachSeq := r.attachSeq + 1, lookSeq := r.outSeq, asking := false, notice := none,
         finished := none, unseenLines := false }
       { real with
-        attached := true, mode, seq := r.attachSeq, cols, rows }
+        attached := true, mode, seq := r.attachSeq, cols, rows, joined := Output.passes r.scan }
       id
   rw [cond] at p d
   refine
     ⟨sizes.trans p, by
       rw [state]; exact d, t.no_close _ (by simp) (by simp), onMsg_no_exit _ _ _,
       { real with
-        attached := true, mode, seq := r.attachSeq, cols, rows },
+        attached := true, mode, seq := r.attachSeq, cols, rows, joined := Output.passes r.scan },
       ?_⟩
   rw [state]
   exact
@@ -1081,6 +1088,18 @@ theorem closeClient_unsized (s : State) (id : Nat) (cols rows : UInt32) :
 
 /-! ## Every event -/
 
+/-- A roster that marks at most whether each connection attached during a string keeps every
+connection's rights. -/
+theorem marks_rights {s t : State}
+    (marks :
+      ∃ f : Peer → Bool,
+        t.clients = s.clients ∨ t.clients = s.clients.map fun c => { c with joined := f c })
+    (id : Nat) : (t.client? id).map Rights.of = (s.client? id).map Rights.of := by
+  obtain ⟨f, e | e⟩ := marks
+  · rw [State.client?, State.client?, e]
+  · rw [client?_marks f e]
+    cases s.client? id <;> rfl
+
 /-- **Every event leaves a connection the rights `Rights.after` gives it.** -/
 theorem step_rights (s : State) (held : Held s) (ev : Event) (id : Nat) :
     ((step s ev).1.client? id).map Rights.of = Rights.after s.client? s.clients.length ev id := by
@@ -1149,10 +1168,11 @@ theorem step_rights (s : State) (held : Held s) (ev : Event) (id : Nat) :
       simp only [hne, Bool.false_eq_true, ↓reduceIte]
       simp only [State.client?, closeClient_clients]
       rw [find?_filter_drop i id (Ne.symm hi)]
-  | ptyOut chunk => rfl
-  | childExited outcome => rfl
-  | stopped outcome => rfl
-  | signal signal => rfl
+  | ptyOut chunk => exact marks_rights (ptyOut_marks s chunk) id
+  | childExited outcome =>
+    exact marks_rights ⟨fun _ => false, .inr (childExited_marks s outcome)⟩ id
+  | stopped outcome => exact marks_rights ⟨fun _ => false, .inr (stopped_marks s outcome)⟩ id
+  | signal signal => exact marks_rights ⟨fun _ => false, .inr (signal_marks s signal)⟩ id
   | tick now =>
     simp only [Rights.after, step]
     split <;> rfl
