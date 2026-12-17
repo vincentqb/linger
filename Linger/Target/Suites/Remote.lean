@@ -67,6 +67,15 @@ private def dupMsg : String :=
   | .error m => m
   | .ok _ => "checkHosts accepted a duplicate host"
 
+/-- A shell condition that holds while `ps` reports the parent of the process `child` names to be
+the one `parent` names (`ps -o ppid=`, the same on Linux and macOS): what a transport asks before
+it signals its listing, its parent, by the pid `$PPID` read as it started. The suite reaps the
+listing, its child, only once the listing has ended, so a transport that a reap has left an orphan
+sees another parent and signals nothing; what remains is the moment between `ps` and the signal,
+in which the listing could end, be reaped and leave its pid to another process. -/
+private def parentIs (child parent : String) : String :=
+  s!"[ \"$(ps -o ppid= -p {child} | tr -d \" \")\" = {parent} ]"
+
 /-- The lines that hold a listing in each of the suite's transports, which stands for the host
 `$host` and answers as it with the words left in `$@` (`answer`). A check that reads a host's
 answer from a listing holds it (`heldListing`): `REMOTE_TEST_HOLD` names the hold's directory,
@@ -75,12 +84,13 @@ host whose transport holds the listing, its holder. The holder reads its whole i
 its listing writes whole and then closes (`Command.startFeeding`); waits, under the hang guard,
 until each host `REMOTE_TEST_AFTER` names has started, so that the hold keeps no host of the
 listing after it from starting; writes its pid to `holder.pid`; and stops its parent, the listing,
-which set its deadline before it started the transport, so that the deadline cannot retire the
-host before it answers, however long a loaded host takes to start the far linger, or a shell, which
-can be longer than the deadline (`Linger.App.Api.remoteQueryTimeoutMs`). It then answers as the
-host, the request its input, and writes the host's status to `answered` once the host has ended;
-the suite continues the listing. Only a listing the suite holds has a hold, so a command or an
-attach through the same transport, which converses with the host, runs as it would unheld. -/
+while it is still its parent (`parentIs`), which set its deadline before it started the
+transport, so that the deadline cannot retire the host before it answers, however long a loaded
+host takes to start the far linger, or a shell, which can be longer than the deadline
+(`Linger.App.Api.remoteQueryTimeoutMs`). It then answers as the host, the request its input, and
+writes the host's status to `answered` once the host has ended; the suite continues the listing.
+Only a listing the suite holds has a hold, so a command or an attach through the same transport,
+which converses with the host, runs as it would unheld. -/
 private def holdLines : String :=
   "if [ -n \"$REMOTE_TEST_HOLD\" ]; then\n" ++
     "  printf '%s' \"$$\" > \"$REMOTE_TEST_HOLD/$host.started.tmp\"\n" ++
@@ -95,7 +105,7 @@ private def holdLines : String :=
     "      done\n" ++
     "    done\n" ++
     "    printf '%s' \"$$\" > \"$REMOTE_TEST_HOLD/holder.pid\"\n" ++
-    "    kill -s STOP \"$PPID\"\n" ++
+    s!"    {parentIs "$$" "\"$PPID\""} && kill -s STOP \"$PPID\"\n" ++
     "    (answer \"$@\") < \"$REMOTE_TEST_HOLD/request\"\n" ++
     "    code=$?\n" ++
     "    printf '%s' \"$code\" > \"$REMOTE_TEST_HOLD/answered\"\n" ++
@@ -417,23 +427,27 @@ private def discoverySetup (e : Env) (slug : String) (hosts : List String)
   return (state, root, s!"{bin}:{(← IO.getEnv "PATH").getD "/usr/bin:/bin"}")
 
 /-- The first lines of a transport that holds its listing (`discoverySetup`): it writes its pid to
-`transport.pid`, which its host keeps, and stops its parent, the listing that started it, before
-its host runs at all. The listing set its deadline before it started the transport, so the
-deadline cannot retire the host before the host has done what a check waits for, however long a
-loaded host takes to start this suite's binary, which can be longer than the deadline
-(`Linger.App.Api.remoteQueryTimeoutMs`); the check continues the listing. -/
+`transport.pid`, which its host keeps, and stops its parent, the listing that started it, while it
+is still its parent (`parentIs`), before its host runs at all. The listing set its deadline before
+it started the transport, so the deadline cannot retire the host before the host has done what a
+check waits for, however long a loaded host takes to start this suite's binary, which can be
+longer than the deadline (`Linger.App.Api.remoteQueryTimeoutMs`); the check continues the
+listing. -/
 private def holdsListing (root : String) : String :=
-  s!"printf '%s' \"$$\" > {shellQuote s!"{root}/transport.pid"}\nkill -s STOP \"$PPID\"\n"
+  s!"printf '%s' \"$$\" > {shellQuote s!"{root}/transport.pid"}\n" ++
+    s!"{parentIs "$$" "\"$PPID\""} && kill -s STOP \"$PPID\"\n"
 
 /-- The lines of a transport whose host stalls and signals its listing without this suite's binary
 (`discoverySetup`), which they end: it starts its descendant, a shell that holds the transport's
 pipes as `discoveryLeaf` does, and waits for it. Once it runs, the descendant writes its pid to
-`host.leaf`, sends SIGTERM to the listing, the transport's parent, writes `host.signalled`, and
-becomes a sleep that outlasts every hang guard (`outlastMs`). It does so within moments of the
-listing starting the transport, so the signal comes while the listing waits for its host, before
-its deadline, however slowly a loaded host starts this suite's binary or the suite looks. -/
+`host.leaf`, sends SIGTERM to the listing, the transport's parent, while it is still that, its own
+parent's parent (`parentIs`), writes `host.signalled`, and becomes a sleep that outlasts every hang
+guard (`outlastMs`). It does so within moments of the listing starting the transport, so the
+signal comes while the listing waits for its host, before its deadline, however slowly a loaded
+host starts this suite's binary or the suite looks. -/
 private def signallingHost (host root : String) : String :=
-  "sh -c 'printf \"%s\" \"$$\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\" && kill -s TERM \"$2\" && " ++
+  "sh -c 'printf \"%s\" \"$$\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\" && " ++
+    s!"{parentIs "\"$PPID\"" "\"$2\""} && kill -s TERM \"$2\" && " ++
     s!": > \"$3\"; exec sleep {outlastMs / 1000}' sh {shellQuote s!"{root}/{host}.leaf"} " ++
     s!"\"$PPID\" {shellQuote s!"{root}/{host}.signalled"} &\nwait\nexit 0\n"
 
@@ -468,7 +482,9 @@ private def runsNote (runs : Nat) (reached : Bool) : String :=
   if !reached then s!"{runs} listings, the deadline coming first in each"
   else if runs ≤ 1 then "" else s!"{runs} listings, the deadline coming first in {runs - 1}"
 
-/-- Retire fixture descendants even when intentionally breaking group cleanup. -/
+/-- Retire fixture descendants even when intentionally breaking group cleanup, each through a pin
+(`Os.Shell.withPin`) once judged the fixture's own: its environment sets the home of the listing
+it descends from, `root`, which a transport and its descendants inherit (`ownIn`). -/
 private def cleanupDiscovery (root : String) : IO Unit := do
   for entry in ← (System.FilePath.mk root).readDir do
     if entry.fileName.endsWith ".leaf" then
@@ -476,7 +492,8 @@ private def cleanupDiscovery (root : String) : IO Unit := do
       unless ← discoveryGone root host do
         if let some pid := (← IO.FS.readFile entry.path).toNat? then
           try
-            Os.Shell.kill (UInt32.ofNat pid) 15
+            let leaf := UInt32.ofNat pid
+            discard <| Os.Shell.withPin leaf (ownIn [root] leaf) (·.signal 15)
           catch _ =>
             pure ()
 

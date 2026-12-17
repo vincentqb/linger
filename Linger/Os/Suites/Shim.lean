@@ -263,7 +263,7 @@ def testForeground : IO Unit := do
   while measured && (report.map (·.2.1)) != some ["sleep", "30"] && (← monotonicMs) < deadline do
     IO.sleep 20
     report ← foreground master
-  kill pid 9
+  discard <| Os.Shell.signalChild pid 9
   let _ ← reap pid
   if measured then
     check "foreground reports a pty's program, its words and its directory"
@@ -290,7 +290,7 @@ def testWords : IO Unit := do
   while measured && seen.head? != some "/bin/sh" && (← monotonicMs) < deadline do
     IO.sleep 20
     seen ← cmdlineOf pid
-  kill pid 9
+  discard <| Os.Shell.signalChild pid 9
   let _ ← reap pid
   Os.Shell.close master
   if measured then
@@ -427,10 +427,10 @@ def testSignalSession : IO Unit := do
         (job.isSome && before == 1 && reached == 1 && after == 0 && jobGone)
     check "signalSession reaches nothing outside the session" (← alive outsider.pid)
   finally
-    outsider.kill
+    discard <| Os.Shell.signalChild outsider.pid 9
     discard <| outsider.wait
     Os.Shell.close master
-    kill leader 9
+    discard <| Os.Shell.signalChild leader 9
     discard <| reap leader
 
 /-- How the child `pid` ended, once `reapNohang` reaps it or the hang guard passes. -/
@@ -633,11 +633,12 @@ def testTermBackground : IO Unit := do
   let raw := lineAfter text "GOT:" == some (typedText rawTyped)
   check "a background job brought to the foreground sets its terminal raw, and back"
       (raw && lineAfter text "RESTORED:" == some "true")
-  if let some job := job then
-    unless raw do
-      kill job 9
+  -- a job left running is no child of this process but is in the session of the shell, which is,
+  -- and which is not reaped yet: the session's signal reaches the job, and nothing outside it
+  unless raw do
+    discard <| signalSession pid 9
   Os.Shell.close master
-  kill pid 9
+  discard <| Os.Shell.signalChild pid 9
   let _ ← reap pid
 
 /-- The child of `testTermIgnored`: put the terminal in raw mode and back, and say whether `stty -g`
@@ -669,11 +670,11 @@ def testTermIgnored : IO Unit := do
   check "a background job that ignores SIGTTOU sets its terminal, and back, unstopped"
       (job.isSome && lineAfter text "SET:" == some "true" &&
         lineAfter text "RESTORED:" == some "true")
-  if let some job := job then
-    unless text.contains "PROBE-END" do
-      kill job 9
+  -- a job left running is in the session of the shell, this process's unreaped child
+  unless text.contains "PROBE-END" do
+    discard <| signalSession pid 9
   Os.Shell.close master
-  kill pid 9
+  discard <| Os.Shell.signalChild pid 9
   let _ ← reap pid
 
 /-- The child of `testTermOrphaned`: once `trigger` is there, try to set the terminal raw, and say
@@ -713,9 +714,10 @@ def testTermOrphaned : IO Unit :=
     let failed := (lineAfter text "THREW:").any (·.contains "Input/output error")
     check "a background job of an orphaned group fails to set its terminal, with EIO, unstopped"
         (job.isSome && front == some pid && failed)
-    if let some job := job then
-      unless text.contains "PROBE-END" do
-        kill job 9
+    -- a job left running, whose subshell has ended, is still in the session of the shell, this
+    -- process's unreaped child
+    unless text.contains "PROBE-END" do
+      discard <| signalSession pid 9
     let _ ← write master "\n".toUTF8 0
     Os.Shell.close master
     let _ ← reap pid
@@ -883,7 +885,7 @@ def ptyResult (cwd prog : String) (args : Array String := #[])
     finally
       Os.Shell.close master
       if (← waitpidNohang pid) == -1 then
-        kill pid 9
+        discard <| Os.Shell.signalChild pid 9
         let _ ← reap pid
   catch e =>
     return .error e.toString
@@ -1138,8 +1140,13 @@ def testDetachedState : IO Unit := do
           "a detached program reads /dev/null, writes its log, has its starter's umask, and of its \
         starter's descriptors holds none from 3 to 9 and each from 10 up"
           (held && umask == some "0027")
+      -- no child of this process, so it takes its signal through a pin, once judged the program
+      -- this check started: the sleep it runs, writing the log of this check's own directory
       if slept then
-        kill pid.toUInt32 9
+        let started : IO Bool := do
+          return (← cmdlineOf pid.toUInt32).head? == some "/bin/sleep" &&
+              (← readLink s!"/proc/{pid}/fd/1") == some log
+        discard <| withPin pid.toUInt32 started (·.signal 9)
 
 /-- The probe of `testDetachedOption`, run where `-x/y` is an executable file: `0` once
 `spawnDetached` refused to start it. -/
@@ -1650,7 +1657,7 @@ def testWinsizeBounds : IO Unit := do
           return zero == (0, 0) && largest == (65535, 65535)
     check "winsizeSet preserves zero and the largest representable size" preserved
   finally
-    kill pid 9
+    discard <| Os.Shell.signalChild pid 9
     Os.Shell.close master
     let _ ← reap pid
 
@@ -1677,7 +1684,7 @@ def testDeepCwd : IO Unit := do
       -- non-empty path from a truncated one. That matters on macOS, where lsof reads a path
       -- that libproc cuts at 1023 bytes, which `getcwdOf` refuses by its length.
       let usable ← orFalse (if cwd == "" then pure true else System.FilePath.isDir cwd)
-      kill pid 9
+      discard <| Os.Shell.signalChild pid 9
       Os.Shell.close master
       let _ ← reap pid
       pure (walked, usable)
@@ -1760,11 +1767,11 @@ def testAdoptHolds : IO Unit :=
           { cmd := (← IO.appPath).toString, args := #["--exec-probe", "--adopt-failed", out, sent],
             stdin := .null, stdout := .null, stderr := .null }
     let said ← probeSaid out
-    kill probe.pid 15
+    discard <| Os.Shell.signalChild probe.pid 15
     IO.FS.writeFile sent ""
     let status ← reap probe.pid
     if status == -1 then
-      kill probe.pid 9
+      discard <| Os.Shell.signalChild probe.pid 9
       discard <| reap probe.pid
     let heard := (← (IO.FS.readFile out).toBaseIO).toOption.getD ""
     check "a failed adoption of a signal pipe holds a SIGTERM for the image's own pipe to carry"
@@ -1808,10 +1815,10 @@ def testPipeFails : IO Unit :=
                 (← IO.appPath).toString, out],
             stdin := .null, stdout := .null, stderr := .null }
     let said ← probeSaid out
-    kill probe.pid 15
+    discard <| Os.Shell.signalChild probe.pid 15
     let status ← reap probe.pid
     if status == -1 then
-      kill probe.pid 9
+      discard <| Os.Shell.signalChild probe.pid 9
       discard <| reap probe.pid
     check "a signal pipe that cannot be made unblocks the stop signals, so a SIGTERM ends the image"
         (said == "failed" && status == 143)
@@ -1867,10 +1874,10 @@ def testPipeFailsIgnored : IO Unit :=
                 (← IO.appPath).toString, out],
             stdin := .null, stdout := .null, stderr := .null }
     let said ← probeSaid out
-    kill probe.pid 1
+    discard <| Os.Shell.signalChild probe.pid 1
     let status ← reap probe.pid
     if status == -1 then
-      kill probe.pid 9
+      discard <| Os.Shell.signalChild probe.pid 9
       discard <| reap probe.pid
     let words := said.splitOn " "
     check "a signal pipe that cannot be made leaves a program's status to reap, and SIGHUP ends it"

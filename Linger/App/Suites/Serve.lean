@@ -1400,9 +1400,7 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
   expect (visited && keptBegan == some "serve-suite" && keptTyped == some "cli")
       s!"an attach and a detach by another client keep each session's started_by ({keptBegan}, {keptTyped})"
   -- a signal to the daemon saves the session, and the command line resumes it
-  let daemon ← e.daemonPid "began"
-  if let some pid := daemon then
-    Os.Shell.kill pid 15
+  let daemon ← e.withDaemon "began" (·.signal 15)
   let saved ←
     await "began to list as resumable once its daemon is signalled"
         (return (← e.state "began") == .resumable)
@@ -1410,7 +1408,7 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
   let resumedBy ←
     await "the record of the resumed began to name serve-suite as its starter"
         (return (← e.info "began" "started_by") == some "serve-suite")
-  expect (daemon.isSome && saved && resumeRc == 0 && resumedBy)
+  expect (daemon == some true && saved && resumeRc == 0 && resumedBy)
       s!"a session a signal saved, resumed from the command line, keeps its started_by ({resumeRc}, {← e.info "began" "started_by"})"
   let wire ← e.info "began" "wire"
   let protocol ← e.info "began" "protocol"
@@ -2375,8 +2373,8 @@ private def closedChecks (e : Env) : IO Unit := do
         let screen ← q.answer 2
         let history ← q.answer 3
         -- the path: the reader of serve's output went before its input ended
-        reader.kill
-        let gone := (← waitOrKill reader hangMs).isSome
+        let killed ← Os.Shell.signalChild reader.pid 9
+        let gone := killed && (← waitOrKill reader hangMs).isSome
         q.input.set none
         let rc ← waitOrKill server hangMs
         let refused := Linger.App.cli.code (Linger.App.cli.answer .refused)

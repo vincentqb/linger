@@ -457,8 +457,9 @@ private def shapeChecks (e : Env) (cols rows : UInt32) : IO Unit := do
 
 /-- Whether the job whose pid a shell wrote to `path` ends, under the hang guard: the jobs these
 checks start sleep far longer, so one that was left running cannot pass, however fast the host.
-A job that outlives the guard is ended here, so a failed check leaves nothing running. -/
-private def jobEnds (path : String) : IO Bool := do
+A job that outlives the guard is ended here, through a pin (`Env.signalOwn`), so a failed check
+leaves nothing running. -/
+private def jobEnds (e : Env) (path : String) : IO Bool := do
   let pidIn : IO (Option UInt32) := do
     try
       return ((← IO.FS.readFile path).trimAscii.toString.toNat?).map UInt32.ofNat
@@ -469,7 +470,7 @@ private def jobEnds (path : String) : IO Bool := do
   let some job ← pidIn | return false
   let gone ← await s!"process {job} to end" (hasEnded job)
   unless gone do
-    Os.Shell.kill job 9
+    discard <| e.signalOwn job 9
   return gone
 
 /-- The pid a shell wrote to `path`, once it has. -/
@@ -532,8 +533,7 @@ private def groupKillChecks (e : Env) : IO Unit := do
         | none => return true
   for job in jobs do
     if let some pid := job then
-      if ← Os.Shell.alive pid then
-        Os.Shell.kill pid 9
+      discard <| e.signalOwn pid 9
   expect
       (startRc == 0 && jobs.all (·.isSome) && pgids[0]? != pgids[1]? && stubbornAtHalf &&
         killRc == 0 &&
@@ -558,8 +558,7 @@ private def groupExitChecks (e : Env) : IO Unit := do
     | none =>
       pure false
   if let some pid := left then
-    if ← Os.Shell.alive pid then
-      Os.Shell.kill pid 9
+    discard <| e.signalOwn pid 9
   expect (exitRc == 37 && leftGone)
       s!"a program's own end ends a job of its group that ignores SIGHUP and SIGTERM before its \
         end record says it ended (rc={exitRc})"
@@ -634,8 +633,7 @@ private def groupWaitChecks (e : Env) : IO Unit := do
   if waiterRaw ≥ 0 then
     Os.Shell.close waiter
   if let some pid := own then
-    if ← Os.Shell.alive pid then
-      Os.Shell.kill pid 9
+    discard <| e.signalOwn pid 9
   let heardFirst ← told.get
   expect (ownStartRc == 0 && registered && heard && heardFirst == some (.ended (.exited 41), true))
       s!"a wait the daemon read before a program's own end hears how it ended only once a job \
@@ -758,7 +756,7 @@ def sigkillRun (kind : String) : IO Sigkill := do
             stdin := .null, stdout := .piped, stderr := .null }
   try
     let up := (← child.stdout.getLine).trimAscii.toString == "up"
-    Os.Shell.kill child.pid 9
+    discard <| Os.Shell.signalChild child.pid 9
     let sent ← Os.Shell.monotonicMs
     discard <|
         await s!"the {kind} process SIGKILL reached to end"
@@ -1198,7 +1196,7 @@ def deathChecks (e : Env) : IO Unit := do
   let shown ← keeper.awaitNeedle "printed-42"
   let dying ← e.spawn #["attach", "dies"] 80 24
   let joined ← e.awaitClients "dies" 2
-  Os.Shell.kill dying.pid 9
+  discard <| Os.Shell.signalChild dying.pid 9
   let killed ← dying.ending
   dying.bye (sendDetach := false)
   let left ← e.awaitClients "dies" 1
@@ -1267,7 +1265,7 @@ private def stubbornEndChecks (e : Env) : IO Unit := do
   let job9 := s!"{e.dir}/w9.job"
   let _ ← e.typeIn "w9" #[s!"exec sh -c \"trap '' HUP; sleep 600 & echo \\$! > {job9}; exit 37\""]
   let (ownRc, _, _) ← e.cli #["wait", "w9"]
-  let ownEnded ← jobEnds job9
+  let ownEnded ← jobEnds e job9
   expect (ownRc == 37 && ownEnded)
       s!"a session's end ends a job of its terminal session that ignores SIGHUP (rc={ownRc})"
 
@@ -1293,7 +1291,7 @@ private def waitChecks (e : Env) : IO Unit := do
   let jobFile := s!"{e.dir}/w4.job"
   let _ ← e.typeIn "w4" #[s!"sleep 600 & echo $! > {jobFile}; exec sh -c 'sleep 0.5; exit 3'"]
   let waited ← e.cliTimeout #["wait", "w4"] hangMs
-  let jobEnded ← jobEnds jobFile
+  let jobEnded ← jobEnds e jobFile
   expect (waited.map (·.1) == some 3 && jobEnded)
       "a session ends with its program while a background job holds its terminal, and so does the job"
   -- A session that ended with nobody waiting still answers, from its name's end record, and
@@ -1330,7 +1328,7 @@ private def waitChecks (e : Env) : IO Unit := do
   let looked ←
     await "the wait of w6 to connect to its daemon" do
         return (← socketsHeld waiter.pid).any (· > 0)
-  Os.Shell.kill waiter.pid 15
+  discard <| Os.Shell.signalChild waiter.pid 15
   let limitRc ← awaitProcess waiter "the wait SIGTERM stopped to end"
   let running := (← e.info "w6" "pid").isSome
   expect (looked && limitRc == some (128 + 15) && running)
@@ -1347,7 +1345,7 @@ private def waitChecks (e : Env) : IO Unit := do
   let _ ← e.typeIn "w8" #[s!"sleep 600 & echo $! > {job8}"]
   let started ← awaitPath job8
   let (bgKillRc, _, _) ← e.cli #["kill", "w8"]
-  let bgEnded ← jobEnds job8
+  let bgEnded ← jobEnds e job8
   expect (started && bgKillRc == 0 && bgEnded) "kill ends the session's background jobs"
   -- With no daemon, kill discards a saved session, and then finds none.
   let savedPath := s!"{e.dir}/w-saved.ckpt"
@@ -1527,7 +1525,7 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
     c.type s!"echo {name}-$((40+2))\r"
     let ready ← c.awaitText shown (hasText · s!"{name}-42")
     let mark := (← shown.get).size
-    Os.Shell.kill c.pid sig
+    discard <| Os.Shell.signalChild c.pid sig
     let handed ← c.awaitText shown (hasBytes · leaveAnsi) (start := mark)
     let ended ← c.awaitEnding
     let left ← e.awaitClients name 0

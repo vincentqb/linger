@@ -155,7 +155,7 @@ def heldIn (root : System.FilePath) : IO (List UInt32) := do
         let found := (← Verify.Runner.naming [root.toString]).map (·.1)
         return (← daemon.get).isSome && helpers.all fun pid => found.contains pid.toNat
   unless reads do
-    start.kill
+    discard <| Os.Shell.signalChild start.pid 9
   return match ← daemon.get with
     | some pid => if seen then pid :: (if reads then [start.pid] else []) ++ helpers else []
     | none => []

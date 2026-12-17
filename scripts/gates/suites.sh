@@ -19,6 +19,60 @@
 ! code_grep 'kill([[:space:]]+-[A-Za-z0-9]+)*[[:space:]]+(--[[:space:]]+)?(0|-[0-9]+)([^0-9]|$)' \
     'scripts/*.sh' 'packages/os/c/shim.c' 'recipes/*' \
   || fail "a signal targets process group 0 or a negative pid — name the pid the suite created"
+# A pid outlives its process: once the process has ended and been reaped, the system gives its
+# pid to another, within minutes on a busy host, so a check that signals a pid it read from a
+# file, a record or a report, or a child it may have reaped, can reach a stranger, a person's own
+# process among them. A check signals such a process through a pin judged one of the suite's own
+# (`Os.Shell.withPin`, `Verify.Harness.Env.signalOwn`), which sends nothing once refused, and a
+# child it has not reaped, which keeps its pid until then, as one (`Os.Shell.signalChild`). Each
+# line of the suites and the checks that signals otherwise is read here, with why its pid is still
+# the process meant:
+#   the shim's tests of the bindings themselves, a kill(2) refused before the call and the count
+#   and reach of `signalSession`, and the checks of the claim of a group's signal;
+#   a signal to the process itself;
+#   the group or the session of a child not yet reaped, whose leader keeps its id: the hang
+#   guard's, the harness's, the shim's and the checks';
+#   a shell's own child, which only that shell reaps: the program an upgraded image is handed
+#   (`__upgraded`'s last word) and the job a shell starts before it execs (`checkExecKeeps`);
+#   the remote suite's transports, which signal their parent once `ps` says it still is, a
+#   window as wide as `ps` takes, in which that parent could end and its pid go to another.
+# The list spells each `kill` as `k[i]ll`, which the gate above does not take for a signal.
+signals_re='(^|[^[:alnum:]_."-])(Os[.]Shell[.])?(kill|signalGroup|signalSession)[[:space:]]+([(][^()]*[)]|[[:alnum:]_.]*[[:alnum:]_])[[:space:]]+([(][^()]*[)]|[[:alnum:]_.]*[[:alnum:]_])([[:space:]]*$|[)]|[[:space:]]+do$)|[[:alnum:]_][.]kill([[:space:]]*$|[)])|kill([[:space:]]+(-[[:alnum:]]+|-s[[:space:]]+[[:upper:]]+))*[[:space:]]+[^[:space:]$]*[$][^$]'
+signals_got="$(code_grep "$signals_re" 'Verify/*.lean' 'Linger/*/Suites/*.lean' 'Linger/*/WorldCode/Checks.lean' \
+    'packages/*/Os/WorldCode/Checks.lean' 'packages/*/Os/WorldCode/Checks/*.lean' \
+  | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /; s/kill/k[i]ll/g')"
+signals_want="$(printf '%s\n' \
+  'Linger/Os/Suites/Shim.lean: check "k[i]ll rejects pid 0" (← throws (k[i]ll 0 15))' \
+  'Linger/Os/Suites/Shim.lean: check "k[i]ll rejects out-of-range pid" (← throws (k[i]ll overflow 15))' \
+  'Linger/Os/Suites/Shim.lean: let before ← signalSession leader 0' \
+  'Linger/Os/Suites/Shim.lean: let reached ← signalSession leader 9' \
+  'Linger/Os/Suites/Shim.lean: after ← signalSession leader 0' \
+  'Linger/Os/Suites/Shim.lean: discard <| signalSession leader 9' \
+  'Linger/Os/Suites/Shim.lean: discard <| signalSession leader 9' \
+  'Linger/Os/Suites/Shim.lean: discard <| signalSession pid 9' \
+  'Linger/Os/Suites/Shim.lean: discard <| signalSession pid 9' \
+  'Linger/Os/Suites/Shim.lean: discard <| signalSession pid 9' \
+  'Linger/Os/Suites/Shim.lean: k[i]ll (← getpid) sig' \
+  'Linger/Session/Suites/Delivery.lean: k[i]ll (← getpid) 15' \
+  'Linger/Session/Suites/Upgrade.lean: "*'\'' __upgraded '\''*) for a; do pid=$a; done; k[i]ll -9 \"$pid\" ;;\n" ++' \
+  'Linger/Session/Suites/Upgrade.lean: "*'\'' __upgraded '\''*) for a; do pid=$a; done; k[i]ll -9 \"$pid\" ;;\n" ++' \
+  'Linger/Session/Suites/Upgrade.lean: "*'\'' __upgraded '\''*) for a; do pid=$a; done; k[i]ll -9 \"$pid\" ;;\n" ++' \
+  'Linger/Session/Suites/Upgrade.lean: ("for a; do pid=$a; done; k[i]ll -9 \"$pid\"; n=0; " ++' \
+  'Linger/Session/WorldCode/Checks.lean: discard <| signalSession shell 9' \
+  'Linger/Session/WorldCode/Checks.lean: "k[i]ll \"$1\"'\'' sh \"$child\"\n"' \
+  'Linger/Session/WorldCode/Checks.lean: unless ← signalGroup pid first do' \
+  'Linger/Session/WorldCode/Checks.lean: discard <| (signalGroup pid 9).toBaseIO' \
+  'Linger/Target/Suites/Remote.lean: s!"    {parentIs "$$" "\"$PPID\""} && k[i]ll -s STOP \"$PPID\"\n" ++' \
+  'Linger/Target/Suites/Remote.lean: s!"{parentIs "$$" "\"$PPID\""} && k[i]ll -s STOP \"$PPID\"\n"' \
+  'Linger/Target/Suites/Remote.lean: s!"{parentIs "\"$PPID\"" "\"$2\""} && k[i]ll -s TERM \"$2\" && " ++' \
+  'Verify/Harness.lean: discard <| signalGroup child.pid 9' \
+  'packages/os/Os/WorldCode/Checks.lean: "k[i]ll \"$1\"'\'' sh \"$child\"\n"' \
+  'packages/os/Os/WorldCode/Checks.lean: unless ← Os.Shell.signalGroup pid 15 do' \
+  'packages/os/Os/WorldCode/Checks.lean: discard <| (Os.Shell.signalGroup pid 9).toBaseIO' \
+  'packages/os/Os/WorldCode/Checks/Guard.lean: discard <| (Os.Shell.signalGroup child.pid 9).toBaseIO')"
+[ "$signals_got" = "$signals_want" ] || {
+  printf '  lines that signal a process:\n%s\n' "$(printf '%s\n' "$signals_got" | sed 's/^/    /')" >&2
+  fail "a check signals a process otherwise than through a pin (Os.Shell.withPin, Verify.Harness.Env.signalOwn) or as a child not yet reaped (Os.Shell.signalChild), and this gate has not read why its pid is still the process meant"; }
 ! code_grep '["]python([0-9.]*)' 'Verify/*' 'Linger/*/Suites/*' \
   || fail "a suite executes embedded Python — use the suites binary as the child probe"
 ! code_grep 'IO[.]println[[:space:]]+"PASS[[:space:]].*skip' 'Verify/*' 'Linger/*/Suites/*' \

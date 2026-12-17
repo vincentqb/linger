@@ -324,10 +324,11 @@ public def checkListenReports : IO Unit := do
         for fd in ← fds.get do
           Os.Shell.close fd
 
-/-- End the program `pid` that `spawnPty` started and let its terminal go: kill it, wait under the
-hang guard alone for its reap, in a check's cleanup (`settle`), and close its master. -/
+/-- End the program `pid` that `spawnPty` started and let its terminal go: SIGKILL it, as a child
+not yet reaped (`Os.Shell.signalChild`), wait under the hang guard alone for its reap, in a check's
+cleanup (`settle`), and close its master. -/
 def stopStarted (pid master : UInt32) : IO Unit := do
-  discard <| (Os.Shell.kill pid 9).toBaseIO
+  discard <| (Os.Shell.signalChild pid 9).toBaseIO
   discard <|
       settle s!"the started program {pid}, killed, to be reaped" do
         return (← Os.Shell.reapNohang pid) != .running
@@ -514,7 +515,7 @@ public def checkSignalPiped : IO Unit := do
           throw (IO.userError s!"the driver {pid} says it is {ready}")
         let sent : List UInt8 := [1, 1, 2, 3, 15, 15, 15, 0, 0]
         for kind in sent do
-          Os.Shell.kill pid (number kind)
+          discard <| Os.Shell.signalChild pid (number kind)
           IO.sleep 20
         put dir "go-a" ""
         let heard ← awaitText dir "heard-a" "the driver to read the signals sent while it waited"
@@ -523,7 +524,7 @@ public def checkSignalPiped : IO Unit := do
         discard <| awaitText dir "ready-b" "the driver to read in a loop"
         let burst := (List.range 20).flatMap fun _ => kinds
         for kind in burst do
-          Os.Shell.kill pid (number kind)
+          discard <| Os.Shell.signalChild pid (number kind)
         put dir "go-b" ""
         let heard ← awaitText dir "heard-b" "the driver to read a burst"
         if let some wrong := pipedWrong heard [] burst then
@@ -537,10 +538,10 @@ public def checkSignalPiped : IO Unit := do
         unless ready == toString pid do
           throw (IO.userError s!"the driver {pid} says, after its exec, it is {ready}")
         for kind in [1, 2, 15] do
-          Os.Shell.kill pid (number kind)
+          discard <| Os.Shell.signalChild pid (number kind)
         put dir "go-c" ""
         discard <| awaitText dir "adopted" "the new image to adopt the pipe"
-        Os.Shell.kill pid 1
+        discard <| Os.Shell.signalChild pid 1
         put dir "go-d" ""
         let heard ← awaitText dir "heard-c" "the new image to read what the pipe and the exec held"
         if let some wrong := pipedWrong heard [1, 1, 15, 1, 2, 15] [1] then

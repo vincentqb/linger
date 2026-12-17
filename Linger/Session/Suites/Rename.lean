@@ -67,11 +67,10 @@ private def olderDaemon (socket : String) (stop : IO.Ref Bool) : IO Unit := do
     catch _ =>
       pure ()
 
-/-- Stop the daemon of `name` with SIGTERM, which saves it, and wait until it is gone. -/
+/-- Stop the daemon of `name` with SIGTERM, which saves it, through its pin (`Env.withDaemon`), and
+wait until it is gone. -/
 private def save (e : Env) (name : String) : IO Bool := do
-  let some pid ← e.daemonPid name | return false
-  kill pid 15
-  await s!"process {pid} to end" (return !(← alive pid))
+  return (← e.withDaemon name (signalEnds · 15 s!"the daemon of {name} to end")).getD false
 
 /-- A live, an attached, a saved and an ended session, each renamed. -/
 private def renameChecks (e : Env) : IO Unit := do

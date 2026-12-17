@@ -961,6 +961,32 @@ private def nativeRoundtrip (f : Fixture) : IO Bool := do
     ready := ready && resumed && there && here
   return ready && (← second.exportFields "second" fields)
 
+/-- `act` with the daemon of the program `shell` pinned (`Os.Shell.pin`): its parent, read with
+`ps -o ppid=` while the program is pinned and judged the fixture's own (`Env.owns`), and taken only
+once that pin still reaches it and the daemon too is judged the fixture's own, as `Env.daemon`
+takes one. It throws when either is not the fixture's own, as of a program that has ended. -/
+private def Fixture.withDaemon {α : Type} (f : Fixture) (shell : UInt32)
+    (act : Os.Shell.Pin → IO α) : IO α := do
+  let pinned ← Os.Shell.pin shell (f.env.owns shell)
+  let some program := pinned | throw (IO.userError "the fixture shell is not the fixture's own")
+  let held ←
+    try
+      let (psCode, parent, _) ←
+        process { cmd := "ps", args := #["-o", "ppid=", "-p", toString shell] }
+      let some daemon :=
+        parent.trimAscii.toString.toNat? | throw (IO.userError "fixture daemon pid is missing")
+      unless psCode == 0 && 1 < daemon && daemon < UInt32.size && (← program.alive) do
+        throw (IO.userError "invalid fixture daemon pid")
+      let pinned ← Os.Shell.pin daemon.toUInt32 (f.env.owns daemon.toUInt32)
+      let some held := pinned | throw (IO.userError "the fixture daemon is not the fixture's own")
+      pure held
+    finally
+      program.close
+  try
+    act held
+  finally
+    held.close
+
 private def resumableCwd (f : Fixture) : IO Bool := do
   let name := "resumed.name"
   let home := f.root / "home"
@@ -980,12 +1006,6 @@ private def resumableCwd (f : Fixture) : IO Bool := do
     else
       pure changed
   let some shellPid ← f.pid name | throw (IO.userError "fixture shell pid is missing")
-  let (psCode, parent, _) ←
-    process { cmd := "ps", args := #["-o", "ppid=", "-p", toString shellPid] }
-  let some daemon :=
-    parent.trimAscii.toString.toNat? | throw (IO.userError "fixture daemon pid is missing")
-  unless psCode == 0 && 1 < daemon && daemon < UInt32.size do
-    throw (IO.userError "invalid fixture daemon pid")
   let client ← f.env.spawnEnv #[s!"HOME={f.root}/home"] #["attach", name]
   try
     unless ← client.awaitFrame s!"the attach to {name} to draw its first frame" do
@@ -1003,13 +1023,12 @@ private def resumableCwd (f : Fixture) : IO Bool := do
             return (loadBytes bytes).any (·.cwd == kept.toString)) do
     throw (IO.userError s!"last detach did not checkpoint the cwd {kept}")
   try
-    Os.Shell.kill daemon.toUInt32 9
-    unless ← await s!"the fixture daemon {daemon} to end" (hasEnded daemon.toUInt32) do
-      throw (IO.userError "fixture daemon did not stop")
+    f.withDaemon shellPid fun daemon => do
+        unless ← signalEnds daemon 9 s!"the fixture daemon {daemon.pid} to end" do
+          throw (IO.userError "fixture daemon did not stop")
     return (← f.exportFields "resumable" [(name, kept.toString)]) && (← f.pid name).isNone
   finally
-    if ← Os.Shell.alive shellPid then
-      Os.Shell.kill shellPid 9
+    discard <| f.env.signalOwn shellPid 9
 
 /-- The row of session `name` in `ls`, from a listing in which its daemon answered (`readThrough`,
 `rowsLate`), empty when none lists it. -/
@@ -1042,17 +1061,10 @@ private def olderImport (f : Fixture) : IO Bool := do
   let (renamed, _, _) ← f.cli #["rename", pane.name, "newer"]
   let after ← f.info "newer" "description"
   let some shellPid ← f.pid "newer" | throw (IO.userError "fixture shell pid is missing")
-  let (psCode, parent, _) ←
-    process { cmd := "ps", args := #["-o", "ppid=", "-p", toString shellPid] }
-  let some daemon :=
-    parent.trimAscii.toString.toNat? | throw (IO.userError "fixture daemon pid is missing")
-  unless psCode == 0 && 1 < daemon && daemon < UInt32.size do
-    throw (IO.userError "invalid fixture daemon pid")
-  Os.Shell.kill daemon.toUInt32 9
-  unless ← await s!"the older import daemon {daemon} to end" (hasEnded daemon.toUInt32) do
-    throw (IO.userError "older import daemon did not stop")
-  if ← Os.Shell.alive shellPid then
-    Os.Shell.kill shellPid 9
+  f.withDaemon shellPid fun daemon => do
+      unless ← signalEnds daemon 9 s!"the older import daemon {daemon.pid} to end" do
+        throw (IO.userError "older import daemon did not stop")
+  discard <| f.env.signalOwn shellPid 9
   let resumed ← f.resume "newer"
   let again ← f.info "newer" "description"
   let window ← f.info "newer" "tmux.window-title"

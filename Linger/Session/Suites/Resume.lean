@@ -1204,25 +1204,26 @@ private def durableChecks (e : Env) : IO Unit := do
     let _ ← e.awaitClients name 1
     client.type s!"echo GEN-$(({gen}+0))\r"
     let _ ← client.awaitNeedle s!"GEN-{gen}"
-    let dpid ← e.daemonPid name
-    client.detach
-    let _ ←
-      match point with
-      | "writing" =>
-        soon aimMs (System.FilePath.pathExists tmp)
-      | "placed" =>
-        soon aimMs (return (← savedDescription path) == some (toString gen))
-      | _ =>
-        pure true
-    if let some pid := dpid then
-      Os.Shell.kill pid 9
+    let daemon ← e.daemon name
     let gone ←
-      await "the killed daemon to be gone" do
-          match dpid with
-          | some pid =>
-            return !(← Os.Shell.alive pid)
-          | none =>
-            return false
+      try
+        client.detach
+        let _ ←
+          match point with
+          | "writing" =>
+            soon aimMs (System.FilePath.pathExists tmp)
+          | "placed" =>
+            soon aimMs (return (← savedDescription path) == some (toString gen))
+          | _ =>
+            pure true
+        match daemon with
+        | some held =>
+          signalEnds held 9 "the killed daemon to be gone"
+        | none =>
+          pure false
+      finally
+        if let some held := daemon then
+          held.close
     client.bye (sendDetach := false)
     -- a temporary sibling still there was being written or flushed when the kill landed
     if ← System.FilePath.pathExists tmp then
@@ -1250,16 +1251,7 @@ private def signalChecks (e : Env) : IO Unit := do
   let shown ←
     await s!"a capture of {name} to show SIGTERM-42"
         (return has (← e.out #["capture", name]) "SIGTERM-42")
-  let daemon ← e.daemonPid name
-  if let some pid := daemon then
-    Os.Shell.kill pid 15
-  let gone ←
-    await s!"the daemon of {name} to end" do
-        match daemon with
-        | some pid =>
-          return !(← Os.Shell.alive pid)
-        | none =>
-          return false
+  let gone := (← e.withDaemon name (signalEnds · 15 s!"the daemon of {name} to end")).getD false
   let socketGone := !(← e.dirNames ".sock").contains s!"{name}.sock"
   let saved ← e.out #["capture", name]
   expect (first && shown && gone && socketGone && has saved "SIGTERM-42")
@@ -1300,23 +1292,31 @@ private def signalChecks (e : Env) : IO Unit := do
   let client ← e.spawn #["attach", attached] 80 24
   let seen ← IO.mkRef ByteArray.empty
   let up ← client.awaitText seen (hasText · "attached-42")
-  let stopped ← e.daemonPid attached
-  if let some pid := stopped then
-    Os.Shell.kill pid 15
-  let ended ← client.awaitEnding
-  expect (up && stopped.isSome && ended == some (.exited 143))
-      s!"a client attached when SIGTERM saves its session exits 143, that signal's status \
-        ({repr ended})"
-  client.bye (sendDetach := false)
-  -- the daemon tells its clients before it saves and gives the name up, and `kill` discards the
-  -- saved session only once it has
-  let _ ←
-    await "the saved session's daemon to be gone" do
-        match stopped with
-        | some pid =>
-          return !(← Os.Shell.alive pid)
-        | none =>
-          return true
+  let stopped ← e.daemon attached
+  try
+    let sent ←
+      match stopped with
+      | some held =>
+        held.signal 15
+      | none =>
+        pure false
+    let ended ← client.awaitEnding
+    expect (up && sent && ended == some (.exited 143))
+        s!"a client attached when SIGTERM saves its session exits 143, that signal's status \
+          ({repr ended})"
+    client.bye (sendDetach := false)
+    -- the daemon tells its clients before it saves and gives the name up, and `kill` discards the
+    -- saved session only once it has
+    let _ ←
+      await "the saved session's daemon to be gone" do
+          match stopped with
+          | some held =>
+            return !(← held.alive) || (← hasEnded held.pid)
+          | none =>
+            return true
+  finally
+    if let some held := stopped then
+      held.close
   e.killAll #[attached]
 
 /-- Checkpoint, crash and restore, and where a resume runs: every check of the resume suite but the
@@ -1457,7 +1457,7 @@ private def mainChecks (e : Env) : IO Unit := do
         !(← System.FilePath.pathExists s!"{e.dir}/nosuch.ckpt") &&
         !(← System.FilePath.pathExists s!"{e.dir}/nosuch.sock"))
       "resume of a name no session holds starts nothing and exits 127"
-  -- what a seen ending leaves is its final screen, which capture shows until a kill discards it
+  -- what a seen ending leaves is its final screen, which capture shows until a `kill` discards it
   let (finalRc, final, _) ← e.cli #["capture", "--history", "boot"]
   let (goneRc, _, _) ← e.cli #["kill", "boot"]
   let (afterRc, _, afterErr) ← e.cli #["capture", "boot"]

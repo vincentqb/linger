@@ -66,13 +66,14 @@ def shows (fd : UInt32) (text : String) (what : String) : IO Bool := do
       throw (Os.Checks.hung what)
   return false
 
-/-- Stop the program `pid` that `spawnPty` started, unless it was reaped: kill it, wait under the
-hang guard for it to end, reap it, and close its terminal; a guard that expires says so on standard
-error rather than hide the check's own verdict (`Os.Checks.settle`). -/
+/-- Stop the program `pid` that `spawnPty` started, unless it was reaped: SIGKILL it, as a child
+not yet reaped (`Os.Shell.signalChild`), wait under the hang guard for it to end, reap it, and
+close its terminal; a guard that expires says so on standard error rather than hide the check's
+own verdict (`Os.Checks.settle`). -/
 def stop (pid master : UInt32) (reaped : Bool := false) : IO Unit := do
   try
     unless reaped do
-      kill pid 9
+      discard <| Os.Shell.signalChild pid 9
       discard <|
           settle s!"the program {pid}, killed, to be reaped" do
             return (← reapNohang pid) != .running
@@ -276,7 +277,8 @@ public def checkPtyForeground : IO Unit := do
                 s!"the foreground job sleep 61 in {job} of an interactive shell {shell} was \
             reported as {group} running {argv} in {cwd}"
         finally
-          kill group 9
+          -- the job, of the shell's session, whose leader, the shell, stays unreaped until `stop`
+          discard <| signalSession shell 9
       finally
         stop shell master
 
@@ -350,7 +352,8 @@ public def checkPtyHangs : IO Unit := do
       refute "the terminal of the program that holds it ended before the program said it runs"
     if ← readsEnd master ((← monotonicMs) + 300) then
       refute "the master of a terminal its program still holds read its end"
-    kill pid 9
+    unless ← signalChild pid 9 do
+      refute "the program that held its terminal was reaped before SIGKILL reached it"
     awaitEnd master "the master of a terminal whose program SIGKILL ended to read its end"
     let status ←
       awaitSome (fun _ => "the program that held its terminal, killed, to be reaped")
@@ -437,7 +440,8 @@ public def checkSignalEnds : IO Unit := do
   try
     unless ← shows master "ready" "the program to say it started" do
       refute "the program's terminal ended before it started"
-    kill pid 9
+    unless ← signalChild pid 9 do
+      refute "the program was reaped before SIGKILL reached it"
     let sent ← monotonicMs
     -- The claim's own bound, not a wait's window: the check fails only when a look the hang
     -- bound or more after SIGKILL finds the process running, and a look the host delays past the
@@ -842,7 +846,7 @@ def withHolder {α : Type} (act : String → UInt32 → UInt32 → IO α) : IO �
       act dir.toString holderPid program
     finally
       if (← peekNohang pid) == .running then
-        kill pid 9
+        discard <| Os.Shell.signalChild pid 9
       discard <|
           settle s!"the holder {pid}, killed, to be reaped" do
             return (← reapNohang pid) != .running
@@ -944,7 +948,7 @@ public def checkPidfdPins : IO Unit := do
       p.close
   finally
     if (← peekNohang pid) == .running then
-      kill pid 9
+      discard <| Os.Shell.signalChild pid 9
     discard <|
         settle s!"the process {pid}, killed, to be reaped" do
           return (← reapNohang pid) != .running
@@ -1150,7 +1154,7 @@ public def checkExeOpens : IO Unit := do
           refute s!"no image of the running process {pid}: {repr why}"
       finally
         if (← peekNohang pid) == .running then
-          kill pid 9
+          discard <| Os.Shell.signalChild pid 9
         discard <|
             settle s!"the copy of /bin/sleep {pid}, killed, to be reaped" do
               return (← reapNohang pid) != .running

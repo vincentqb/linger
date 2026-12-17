@@ -505,7 +505,7 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
     | some pid =>
       let ended ← await "the probe's child to end" (return !(← alive (UInt32.ofNat pid)))
       unless ended do
-        kill (UInt32.ofNat pid) 9
+        discard <| e.signalOwn (UInt32.ofNat pid) 9
       pure ended
     | none =>
       pure false
@@ -558,7 +558,7 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
       | some pid =>
         let ended ← await "the flooding probe's child to end" (return !(← alive (UInt32.ofNat pid)))
         unless ended do
-          kill (UInt32.ofNat pid) 9
+          discard <| e.signalOwn (UInt32.ofNat pid) 9
         pure ended
       | none =>
         pure false
@@ -910,17 +910,21 @@ target runs `next`, a second copy of the built binary. -/
 def unpipedUpgrade (e : Env) (next : String) : IO Unit := do
   try
     let (startRc, _, _) ← e.cli #["start", "unpiped", "/bin/cat"]
-    let daemon ← e.daemonPid "unpiped"
-    let asked ← askUpgrade s!"{e.dir}/unpiped.sock" (← unpiping e "unpiping" next ":")
-    if let some pid := daemon then
-      kill pid 15
-    let gone ←
-      await "the daemon of unpiped to end" do
+    -- the pin reaches the daemon across the upgrade, which execs its new image in place
+    let daemon ← e.daemon "unpiped"
+    let (asked, gone) ←
+      try
+        let asked ← askUpgrade s!"{e.dir}/unpiped.sock" (← unpiping e "unpiping" next ":")
+        let gone ←
           match daemon with
-          | some pid =>
-            return !(← alive pid)
+          | some held =>
+            signalEnds held 15 "the daemon of unpiped to end"
           | none =>
-            return false
+            pure false
+        pure (asked, gone)
+      finally
+        if let some held := daemon then
+          held.close
     let record := (← (IO.FS.readBinFile s!"{e.dir}/unpiped.end").toBaseIO).toOption.map (·.toList)
     let told := has (← e.log "unpiped") "could not be taken over"
     expect
@@ -1016,7 +1020,7 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
     -- since the replaced image looked at it
     let (openedRc, _, _) ← e.cli #["start", "opened", "/bin/cat"]
     let openedDaemon ← e.daemonPid "opened"
-    let openedProgram := ((← e.info "opened" "pid").bind String.toNat?).map UInt32.ofNat
+    let openedProgram ← e.program "opened"
     let opens := s!"{e.dir}/opens"
     IO.FS.writeFile opens
         ("#!/bin/sh\ncase \" $* \" in\n" ++ s!"*' __upgraded '*) chmod 755 '{e.dir}' ;;\nesac\n" ++
@@ -1032,8 +1036,9 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
       await "capture of opened to show served" do
           return has (← e.out #["capture", "opened"]) "served"
     let sameDaemon := openedDaemon.isSome && (← e.daemonPid "opened") == openedDaemon
-    if let some pid := openedProgram then
-      kill pid 9
+    if let some held := openedProgram then
+      discard <| held.signal 9
+      held.close
     let openedGone ← endedBy openedDaemon "the daemon of opened to end"
     let openedEnded ← endOf e "opened"
     expect
@@ -1090,7 +1095,7 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
           kept ({unloaded}, {repr unloadedEnded})"
     -- an image that cannot take the daemon lock, a directory where its file was, serves without
     let (locklessRc, _, _) ← e.cli #["start", "lockless", "/bin/cat"]
-    let locklessDaemon ← e.daemonPid "lockless"
+    let locklessDaemon ← e.daemon "lockless"
     let daemonLock := s!"{e.dir}/.locks/lockless.daemon"
     let blocks := s!"{e.dir}/blocks"
     IO.FS.writeFile blocks
@@ -1108,9 +1113,15 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
       await "capture of lockless to show unlocked" do
           return has (← e.out #["capture", "lockless"]) "unlocked"
     let lockTold := has (← e.log "lockless") "taking the daemon lock"
-    if let some pid := locklessDaemon then
-      kill pid 15
-    let locklessGone ← endedBy locklessDaemon "the daemon of lockless to end"
+    let locklessGone ←
+      match locklessDaemon with
+      | some held =>
+        try
+          signalEnds held 15 "the daemon of lockless to end"
+        finally
+          held.close
+      | none =>
+        pure false
     let locklessEnded ← endOf e "lockless"
     expect
         (locklessRc == 0 && blocked.isNone && locklessSendRc == 0 && locklessServes && lockTold &&

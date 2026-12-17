@@ -581,14 +581,16 @@ private def Session.result (s : Session) : IO (Option Nat) := do
 /-- Send `sig` to the process `pid` a file of the fixture `f` names, through a pin
 (`Os.Shell.withPin`) judged one of the fixture's own (`ownIn`), whose environment sets its home,
 the fixture's root, as each process the probe starts has it: a process that ended, whose pid
-another process may hold by then, is signalled no more. -/
-private def Fixture.signal (f : Fixture) (pid : Nat) (sig : UInt32) : IO Unit := do
+another process may hold by then, is signalled no more. It says whether it sent the signal. -/
+private def Fixture.signal (f : Fixture) (pid : Nat) (sig : UInt32) : IO Bool := do
   if 0 < pid && pid ≤ 0x7FFFFFFF then
+    let leaf := UInt32.ofNat pid
     try
-      discard <|
-          withPin (UInt32.ofNat pid) (ownIn [f.root.toString] (UInt32.ofNat pid)) (·.signal sig)
+      let sent ← withPin leaf (ownIn [f.root.toString] leaf) (·.signal sig)
+      return sent.getD false
     catch _ =>
-      pure ()
+      return false
+  return false
 
 /-- End the command a check left running, as a failed check may: Ctrl-C, then, once the probe has
 not reported the manager's end within the hang guard, SIGTERM through a pin (`Fixture.signal`). The
@@ -605,7 +607,7 @@ private def Session.retire (s : Session) : IO Unit := do
       pure ()
     let _ ← s.client.readUntil s.output exited 0 hangMs
     unless ← (s.fixture.root / "result").pathExists do
-      s.fixture.signal (← numberFile (s.fixture.root / "manager-pid")) 15
+      discard <| s.fixture.signal (← numberFile (s.fixture.root / "manager-pid")) 15
       let _ ← s.client.readUntil s.output exited 0 hangMs
   IO.FS.writeBinFile (s.fixture.root / "terminal.bin") (← s.output.get)
   s.client.bye (sendDetach := false)
@@ -613,7 +615,7 @@ private def Session.retire (s : Session) : IO Unit := do
     if let [_, pid, _] := record.splitOn "\t" then
       if let some pid := pid.toNat? then
         if pid > 0 && !(← (s.fixture.root / s!"list-ended-{pid}").pathExists) then
-          s.fixture.signal pid 9
+          discard <| s.fixture.signal pid 9
 
 /-- Wait, under the hang guard, until session `name` in `owned` reports `count` attached
 clients. -/
@@ -1418,10 +1420,8 @@ private def inputChecks (e : Env) : IO Unit := do
           ({slug})"
         fun f =>
         withPrompt f.picker #[] fun s => do
-          let pid ← numberFile (f.root / "manager-pid")
-          if pid == 0 then
+          unless ← f.signal (← numberFile (f.root / "manager-pid")) sig do
             return false
-          kill (UInt32.ofNat pid) sig
           return ← restored s (128 + sig.toNat)
   check e "split-arrow" "picker probe decodes an arrow split between reads" fun f => do
       -- the arrow down reaches the second row, which the letter it ends with does not find
@@ -3071,7 +3071,7 @@ private def stoppedBy (f : Fixture) (args : Array String) (ready : String) (sig 
     let shown ← IO.mkRef ByteArray.empty
     let up ← c.awaitText shown (hasText · ready)
     let mark := (← shown.get).size
-    kill pid sig
+    discard <| signalChild pid sig
     let handed ← c.awaitText shown (hasBytes · Linger.Selector.Picker.exitAnsi) (start := mark)
     let ended ← c.awaitEnding
     IO.FS.writeFile (f.root / "signal-observation")
@@ -3140,14 +3140,21 @@ private def interruptEvidence (root : System.FilePath) (pid : Nat) : IO (List St
         let rows := (lines (← readText report)).map (·.trimAscii.toString)
         let top := (rows.dropWhile (!·.startsWith "Sort by top of stack")).takeWhile (!·.isEmpty)
         pure (rows.filter (has · "Thread_") ++ top)
-  kill (UInt32.ofNat pid) 2
   -- the evidence waits for the end as long as a check would, so load cannot make it say that the
-  -- program does not act on the signal
+  -- program does not act on the signal; the signal goes through a pin judged one of the
+  -- fixture's own (`ownIn`), and none goes to a process that is not
+  let leaf := UInt32.ofNat pid
   let direct ←
-    waitFor hangMs do
-        return !(← alive (UInt32.ofNat pid))
-  return (lines table.stdout).map ("ps " ++ ·) ++ stacks.map ("stack " ++ ·) ++
-      [s!"direct-sigint-ends-program={direct}"]
+    withPin leaf (ownIn [root.toString] leaf) fun held => do
+        unless ← held.signal 2 do
+          return false
+        waitFor hangMs do
+            return !(← held.alive)
+  let told :=
+    match direct with
+    | some ended => s!"direct-sigint-ends-program={ended}"
+    | none => "direct-sigint-unsent: the program is not the fixture's own"
+  return (lines table.stdout).map ("ps " ++ ·) ++ stacks.map ("stack " ++ ·) ++ [told]
 
 /-- What the command printed on standard output once it exited: the terminal's bytes before the
 launcher's completion marker, or the file a redirected standard output went to. -/

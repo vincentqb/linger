@@ -300,8 +300,7 @@ def admissionPressure (e : Env) : IO Unit := do
     let _ ← pressure.cliTimeout #["kill", "pressure"] 3000
     discard (waitOrKill server 3000)
     if let some pid← child.get then
-      if ← Os.Shell.alive pid then
-        Os.Shell.kill pid 9
+      discard <| e.signalOwn pid 9
 
 /-- The daemon's peak resident set after `hostileRun`'s input, in KiB: about five times the
 89 MB measured when it was set. Memory does not grow with the host's load. -/
@@ -1265,7 +1264,7 @@ private def mainChecks (e : Env) : IO Unit := do
     Os.Shell.close fd
   Os.Shell.close lfd
   Os.Shell.close ptyFd
-  Os.Shell.kill sleepPid 9
+  discard <| Os.Shell.signalChild sleepPid 9
   let _ ←
     await "the killed sleep to be reaped" do
         return (← Os.Shell.waitpidNohang sleepPid) != -1

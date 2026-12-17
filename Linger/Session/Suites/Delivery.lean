@@ -690,7 +690,7 @@ private def withProgram (dir tag : String)
                 pure () }
         let rt ← deliver rt waiter (Wire.encode .wait)
         let stop : IO Unit := do
-          kill child.pid 9
+          discard <| Os.Shell.signalChild child.pid 9
           discard <|
               await "the session's program to end" do
                 return (← peekNohang child.pid) != .running
@@ -707,7 +707,7 @@ private def withProgram (dir tag : String)
       IO.FS.removeFile s!"{path}.idle"
   finally
     if (← peekNohang child.pid) == .running then
-      kill child.pid 9
+      discard <| Os.Shell.signalChild child.pid 9
     discard child.wait
 
 /-- The session's ending answers the fences a connection's framer holds: three `info`s in one
@@ -908,7 +908,7 @@ private def withRun (dir tag : String)
       IO.FS.removeFile s!"{path}.term"
   finally
     if (← peekNohang child.pid) == .running then
-      kill child.pid 9
+      discard <| Os.Shell.signalChild child.pid 9
     -- the loop's cleanup reaps the program it stopped
     try
       discard child.wait

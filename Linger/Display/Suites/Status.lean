@@ -837,14 +837,15 @@ def run : IO UInt32 :=
         pure ()
     -- a record is read only while its daemon holds the name: a daemon killed before it could say
     -- how its program ended is counted as not answering, not from what it last wrote
-    let program := ((← e.info "st" "pid").bind (·.toNat?)).map UInt32.ofNat
-    let daemon ← e.daemonPid "st"
-    for pid in [daemon, program] do
-      if let some pid := pid then
-        try
-          Os.Shell.kill pid 9
-        catch _ =>
-          pure ()
+    let program ← e.program "st"
+    let daemon ← e.daemon "st"
+    let pins := [daemon, program].filterMap id
+    try
+      for held in pins do
+        discard <| (held.signal 9).toBaseIO
+    finally
+      for held in pins do
+        held.close
     expect (daemon.isSome && program.isSome && (← summaryBecomes e ""))
         "a summary counts a killed daemon as not answering, not from what it last wrote"
     e.killAll #["st"]
