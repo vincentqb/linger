@@ -2236,6 +2236,23 @@ theorem vt_conforms_rejects_cupFromZero :
   sorry
 
 @[kills vt_conforms]
+theorem vt_conforms_rejects_stbmBeyondIgnored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.stbmBeyondIgnored Vt.Vt.feed Vt.Vt.rowCount) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.stbmBeyondIgnored Vt.Vt.feed Vt.Vt.rowCount) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
 theorem vt_conforms_rejects_eagerWrap :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,

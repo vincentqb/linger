@@ -626,10 +626,10 @@ claims use the frames and `off_print` above.
 
 Bundling was the idea the frames note rejected ("fixes only the fields we
 happened to need"), and the objection is answered rather than ignored: this
-bundle is not a chosen subset but a *closed* one. `rows` rides along because two
-of the transforms read it — `DECSTBM` clamps against it, and the alt switch
-resets the region to it — so a bundle without `rows` would not be closed under
-its own transforms. Everything else the stream writes already has a layer.
+bundle is not a chosen subset but a *closed* one. `rows` rides along because
+`DECSTBM`'s transform reads it — it clamps the bottom to it and refuses a region
+that does not fit — so a bundle without `rows` would not be closed under its own
+transforms. Everything else the stream writes already has a layer.
 
 The transforms are named (`stAlt`, `stStbm`, `stCharset`, `stSetMode`) so the
 `Render` ladder composes them the way `MMap` composes `Modes` transforms. -/
@@ -1122,26 +1122,18 @@ theorem stick_stepGround (v : Vt) (b : UInt8) (h1 : b ≠ 0x0E) (h2 : b ≠ 0x0F
 sticky field. Named, so the `Render` ladder composes them the way `MMap`
 composes `Modes` transforms, and so "what can move this field" is a list. -/
 
-/-- `?1049 h`/`l` (also `?47`, `?1047`): the screen switch, which resets the
-region as a side effect. Mirrors `enterAlt`/`leaveAlt` including their
-idempotence — which is why `alt` has to be *in* the bundle and not just an
-output of it. -/
+/-- `?1049 h`/`l` (also `?47`, `?1047`): the screen switch, which keeps the region, as xterm
+keeps it. Mirrors `enterAlt`/`leaveAlt` including their idempotence — which is why `alt` has to
+be *in* the bundle and not just an output of it. -/
 def stAlt (on : Bool) (s : Sticky) : Sticky :=
   match on with
-  | true =>
-    if s.alt then s
-    else
-      { s with
-        alt := true, top := 0, bot := s.rows - 1 }
-  | false =>
-    if s.alt then
-      { s with
-        alt := false, top := 0, bot := s.rows - 1 }
-    else s
+  | true => if s.alt then s else { s with alt := true }
+  | false => if s.alt then { s with alt := false } else s
 
-/-- `CSI t ; b r` (DECSTBM), on the arguments after defaults and the 1-based
-decrement — including the receiver-side refusal of a region of fewer than two
-lines or one that does not fit, which is why `rows` is in the bundle. -/
+/-- `CSI t ; b r` (DECSTBM), on the arguments after defaults, the bottom's clamp to
+the screen and the 1-based decrement — including the receiver-side refusal of a
+region of fewer than two lines or one that does not fit, which is why `rows` is in
+the bundle. -/
 def stStbm (t bo : Nat) (s : Sticky) : Sticky :=
   if t < bo && bo < s.rows then
     { s with
@@ -1162,6 +1154,12 @@ def stSetMode (n : Nat) (on : Bool) (s : Sticky) : Sticky :=
 sequence of rewrites rather than one giant `rfl`. -/
 
 theorem stAlt_rows (on : Bool) (s : Sticky) : (stAlt on s).rows = s.rows := by
+  unfold stAlt; cases on <;> (dsimp only; split <;> rfl)
+
+theorem stAlt_top (on : Bool) (s : Sticky) : (stAlt on s).top = s.top := by
+  unfold stAlt; cases on <;> (dsimp only; split <;> rfl)
+
+theorem stAlt_bot (on : Bool) (s : Sticky) : (stAlt on s).bot = s.bot := by
   unfold stAlt; cases on <;> (dsimp only; split <;> rfl)
 
 theorem stAlt_alt (on : Bool) (s : Sticky) : (stAlt on s).alt = on := by
@@ -1307,10 +1305,12 @@ theorem csiDispatch_rm_one (v : Vt) (s : CsiState) (n : Nat) (sub : Bool) (hi : 
 /-- `DECSTBM`, likewise as a state equation. -/
 theorem csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
     v.csiDispatch s 0x72 =
-      (if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
+      (if
+          s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
+            min (s.arg 1 v.rows) v.rows - 1 < v.rows then
         Vt.moveTo
           { v with
-            top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
+            top := s.arg 0 1 - 1, bot := min (s.arg 1 v.rows) v.rows - 1 }
           0 0
       else v) := by
   unfold Vt.csiDispatch
@@ -1322,12 +1322,15 @@ theorem csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s
   rfl
 
 theorem stick_csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
-    stick (v.csiDispatch s 0x72) = stStbm (s.arg 0 1 - 1) (s.arg 1 v.rows - 1) (stick v) := by
+    stick (v.csiDispatch s 0x72) =
+      stStbm (s.arg 0 1 - 1) (min (s.arg 1 v.rows) v.rows - 1) (stick v) := by
   have hst :
-    stStbm (s.arg 0 1 - 1) (s.arg 1 v.rows - 1) (stick v) =
-      (if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
+    stStbm (s.arg 0 1 - 1) (min (s.arg 1 v.rows) v.rows - 1) (stick v) =
+      (if
+          s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
+            min (s.arg 1 v.rows) v.rows - 1 < v.rows then
         { stick v with
-          top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
+          top := s.arg 0 1 - 1, bot := min (s.arg 1 v.rows) v.rows - 1 }
       else stick v) := by
     rfl
   rw [csiDispatch_stbm v s hi hp, hst]

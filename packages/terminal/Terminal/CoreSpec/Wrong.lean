@@ -73,6 +73,14 @@ and column. -/
 def cupFromZero {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) : V :=
   feed v (if bytes = Seq.bytes (.cup 1 1) then Seq.bytes (.cup 2 2) else bytes)
 
+/-- An emulator that ignores a DECSTBM whose bottom is one past the screen, as linger did before it
+read such a bottom as the screen's last row, as xterm does: there the region becomes the rows
+from the top named to the last, and the cursor goes home. -/
+@[expose]
+def stbmBeyondIgnored {V : Type} (feed : V → List UInt8 → V) (rowCount : V → Nat) (v : V)
+    (bytes : List UInt8) : V :=
+  feed v (if bytes = Seq.bytes (.decstbm 1 (rowCount v + 1)) then [] else bytes)
+
 /-- An emulator without the deferred wrap: a print into the last column wraps at once. -/
 @[expose]
 def eagerWrap {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat)

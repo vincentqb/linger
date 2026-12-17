@@ -845,7 +845,9 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
     simp only [List.append_assoc]
     rw [he, stAscii_of (s := stick u) (by exact h0) (by exact h1) (by exact hso)]
     have hrg :
-      (if v.top == 0 && v.bot == v.rows - 1 then id else stStbm v.top v.bot) (stick u) =
+      (if v.top == 0 && v.bot == v.rows - 1 then id
+          else fun s => stStbm v.top (min (v.bot + 1) s.rows - 1) s)
+          (stick u) =
         { stick u with
           top := v.top, bot := v.bot } := by
       split
@@ -864,7 +866,8 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
           · exact
               ⟨hh.1, by
                 rw [stick_rows, hrows]; exact hh.2⟩
-        rw [stStbm_of hh.1 hh.2]
+        show stStbm v.top (min (v.bot + 1) (stick u).rows - 1) (stick u) = _
+        rw [show min (v.bot + 1) (stick u).rows - 1 = v.bot from by omega, stStbm_of hh.1 hh.2]
     rw [hrg]
     have hsu : stick u = ⟨v.rows, 0, v.rows - 1, false, false, false, v.altGrid.isSome⟩ := by
       show (⟨u.rows, u.top, u.bot, u.g0Line, u.g1Line, u.shiftOut, u.altGrid.isSome⟩ : Sticky) = _

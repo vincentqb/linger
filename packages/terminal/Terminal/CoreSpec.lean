@@ -469,15 +469,18 @@ pending, under autowrap or not, which the next print resolves by wrapping first 
 column from the last as from any other, and so do an erase and an insertion or deletion of
 characters or lines, as xterm does.
 
-Where linger departs from xterm it says so: entering the alternate screen (1049) homes the cursor
-and makes the whole screen the scroll region, as leaving it does, where xterm keeps both, and
-clears it with the default pen; REP repeats its character at most a screenful of times, where
-xterm repeats it as often as it is asked; DECSTR resets the whole pen and saves a homed cursor
-with no wrap pending, as DEC STD 070 says, where xterm keeps faint, struck-through and doubly
-underlined text and the pending wrap; SGR's `4:` forms set an underline, which xterm ignores; DEC
-Special Graphics draws `_` as a space, where xterm leaves the cell empty; synchronized output
-(2026) changes nothing a screen shows but its mode; XTSAVE leaves the alternate screens unsaved,
-where xterm saves which is shown. Insert mode and wide characters are outside the model. -/
+Where linger departs from xterm it says so: entering the alternate screen (1049) homes the cursor,
+to the region's top under origin mode, where xterm keeps it, and clears it with the default pen;
+under origin mode, DECRC and leaving the alternate screen (1049) bring a row saved above the scroll
+region to the region's top, where xterm keeps the row and confines only one saved below the region,
+to its bottom, and tmux 3.8 and VTE 0.84.3 confine a saved row only to the screen; REP repeats its
+character at most a screenful of times, where xterm repeats it as often as it is asked; DECSTR
+resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 070 says, where xterm
+keeps faint, struck-through and doubly underlined text and the pending wrap; SGR's `4:` forms set an
+underline, which xterm ignores; DEC Special Graphics draws `_` as a space, where xterm leaves the
+cell empty; synchronized output (2026) changes nothing a screen shows but its mode; XTSAVE leaves
+the alternate screens unsaved, where xterm saves which is shown. Insert mode and wide characters are
+outside the model. -/
 
 namespace Ref
 
@@ -715,30 +718,35 @@ def erase (s : Screen) (erases : Nat → Nat → Bool) : Screen :=
     cell := fun x y => if erases x y then blank s.pen else s.cell x y, pending := false }
 
 /-- Switch to the alternate screen, unless it is shown: save the cursor as DECSC does, stash
-the main screen with it, and show a cleared screen, homed, with the whole screen as the region. -/
+the main screen with it, and show a cleared screen, homed, in the scroll region as it was, which
+xterm keeps across the switch. -/
 @[expose]
 def enterAlt (s : Screen) : Screen :=
   match s.main with
   | some _ => s
   | none =>
     { s with
-      main := some (s.cell, s.cursor), saved := s.cursor, cell := fun _ _ => {}, x := 0, y := 0,
-      pending := false, top := 0, bot := s.rows - 1 }
+        main := some (s.cell, s.cursor), saved := s.cursor, cell := fun _ _ => {} }.home
 
 /-- Switch back to the main screen, if the alternate one is shown, restoring the cursor it stashed
-as DECRC does, with the whole screen as the region. -/
+as DECRC does, its row confined to the region under the stashed origin mode, in the scroll region
+as it is, which xterm keeps across the switch. -/
 @[expose]
 def leaveAlt (s : Screen) : Screen :=
   match s.main with
   | none => s
   | some (g, c) =>
     { s with
-      main := none, cell := g, x := c.x, y := c.y, pending := c.pending, pen := c.pen,
-      modes := { s.modes with origin := c.origin }, top := 0, bot := s.rows - 1, g0 := c.g0,
+      main := none, cell := g, x := c.x, y := if c.origin then min (max c.y s.top) s.bot else c.y,
+      pending := c.pending, pen := c.pen, modes := { s.modes with origin := c.origin }, g0 := c.g0,
       g1 := c.g1, so := c.so }
 
 /-- DECRC: restore what DECSC saved, the cursor's row confined to the region under the saved
-origin mode (DECOM). -/
+origin mode (DECOM). A row saved above the region comes back at the region's top, where xterm 414
+keeps it: `CursorRestoreFlags` (cursor.c 503-512) passes the saved row to `CursorSet`, which under
+origin mode confines it only by the region's bottom (86-91), and tmux 3.8
+(`input_restore_state`, input.c 862-872) and VTE 0.84.3 (`Terminal::restore_cursor`, vte.cc
+3229-3233) keep a saved row within the screen. -/
 @[expose]
 def restore (s : Screen) : Screen :=
   { s with
@@ -968,7 +976,8 @@ inductive Seq where
   | ech (n : Nat)
   /-- SGR: set attributes, in order; none resets. -/
   | sgr (attrs : List Sgr)
-  /-- DECSTBM: the scroll region, from 1, its bottom 0 for the last row, as xterm reads it. -/
+  /-- DECSTBM: the scroll region, from 1, its bottom 0 or past the screen for the last row, as
+  xterm reads it. -/
   | decstbm (top bot : Nat)
   /-- IND (`ESC D`). -/
   | ind
@@ -1184,11 +1193,9 @@ def Seq.act (s : Screen) : Seq → Screen
   | .sgr attrs =>
     { s with pen := (if attrs.isEmpty then [Sgr.reset] else attrs).foldl Sgr.apply s.pen }
   | .decstbm t b =>
-    if
-        count t - 1 < (if b = 0 then s.rows else b) - 1 ∧
-          (if b = 0 then s.rows else b) - 1 < s.rows then
+    if count t - 1 < min (if b = 0 then s.rows else b) s.rows - 1 then
       { s with
-          top := count t - 1, bot := (if b = 0 then s.rows else b) - 1 }.home
+          top := count t - 1, bot := min (if b = 0 then s.rows else b) s.rows - 1 }.home
     else s
   | .decsc => { s with saved := s.cursor }
   | .decrc => s.restore

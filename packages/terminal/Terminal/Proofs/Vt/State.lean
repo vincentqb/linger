@@ -774,15 +774,17 @@ theorem restoreCursor {v : Vt} (h : Good v) : Good v.restoreCursor :=
 theorem enterAlt {v : Vt} (saveCursor : Bool) (h : Good v) : Good (v.enterAlt saveCursor) := by
   have := h.colsPos
   have := h.rowsPos
+  have := h.topLe
+  have := h.botLt
   unfold Vt.enterAlt
   split
   · exact h
   · refine
       { h with
-        curX := ?_, curY := ?_, savX := ?_, savY := ?_, altCur := ?_, topLe := ?_, botLt := ?_,
-        originIn := ?_, pendX := pend_of_false rfl, savPendX := ?_, altPendX := ?_, region := ?_ }
+        curX := ?_, curY := ?_, savX := ?_, savY := ?_, altCur := ?_, originIn := ?_,
+        pendX := pend_of_false rfl, savPendX := ?_, altPendX := ?_ }
     · dsimp only; omega
-    · dsimp only; omega
+    · dsimp only; split <;> omega
     · dsimp only
       split
       · exact h.curX
@@ -796,9 +798,10 @@ theorem enterAlt {v : Vt} (saveCursor : Bool) (h : Good v) : Good (v.enterAlt sa
       obtain ⟨-, hs⟩ := heq
       subst hs
       exact ⟨h.curX, h.curY⟩
-    · dsimp only; omega
-    · dsimp only; omega
-    · intro _; dsimp only; omega
+    · intro ho
+      dsimp only at ho ⊢
+      rw [ite_eq_left ho]
+      omega
     · dsimp only
       split
       · exact h.pendX
@@ -808,11 +811,12 @@ theorem enterAlt {v : Vt} (saveCursor : Bool) (h : Good v) : Good (v.enterAlt sa
       obtain ⟨-, hs⟩ := heq
       subst hs
       exact h.pendX
-    · dsimp only; omega
 
 theorem leaveAlt {v : Vt} (restoreCursor : Bool) (h : Good v) :
     Good (v.leaveAlt restoreCursor) := by
   have := h.rowsPos
+  have := h.topLe
+  have := h.botLt
   unfold Vt.leaveAlt
   split
   · exact h
@@ -821,28 +825,38 @@ theorem leaveAlt {v : Vt} (restoreCursor : Bool) (h : Good v) :
     have hap := h.altPendX g s heq
     refine
       { h with
-        curX := ?_, curY := ?_, altCur := fun _ _ hh => (nomatch hh), topLe := ?_, botLt := ?_,
-        originIn := ?_, pendX := ?_, altPendX := fun _ _ hh => (nomatch hh), region := ?_ }
+        curX := ?_, curY := ?_, altCur := fun _ _ hh => (nomatch hh), originIn := ?_,
+        pendX := ?_, altPendX := fun _ _ hh => (nomatch hh) }
     · dsimp only
       split
-      · exact hax
+      · split
+        · exact hax
+        · exact hax
       · exact h.curX
     · dsimp only
       split
-      · exact hay
+      · split
+        · dsimp only; omega
+        · exact hay
       · exact h.curY
-    · dsimp only; omega
-    · dsimp only; omega
-    · intro _
-      dsimp only
-      split
-      · omega
-      · have := h.curY; omega
+    · intro ho
+      dsimp only at ho ⊢
+      split at ho
+      · next hr =>
+        rw [ite_eq_left hr]
+        dsimp only at ho
+        rw [ite_eq_left ho]
+        dsimp only
+        omega
+      · next hr =>
+        rw [ite_eq_right hr]
+        exact h.originIn ho
     · dsimp only
       split
-      · exact hap
+      · split
+        · exact hap
+        · exact hap
       · exact h.pendX
-    · dsimp only; omega
 
 /-! ## Mode switching -/
 
@@ -1803,10 +1817,11 @@ theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = 
     change
       (if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
         else
-          if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
+          if s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
+              min (s.arg 1 v.rows) v.rows - 1 < v.rows then
             Vt.moveTo
               { v with
-                top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
+                top := s.arg 0 1 - 1, bot := min (s.arg 1 v.rows) v.rows - 1 }
               0 0
           else v) =
         w at hw
@@ -1833,10 +1848,11 @@ theorem frame_csiDispatch_restore (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F)
     change
       (if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
         else
-          if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
+          if s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
+              min (s.arg 1 v.rows) v.rows - 1 < v.rows then
             Vt.moveTo
               { v with
-                top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
+                top := s.arg 0 1 - 1, bot := min (s.arg 1 v.rows) v.rows - 1 }
               0 0
           else v) =
         w at hw

@@ -323,27 +323,27 @@ theorem conf_decstbm {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (a b
   have hd :
     Vt.csiDispatch { v with pstate := p } t 0x72 =
       if
-          Ref.count a - 1 < (if b = 0 then v.rows else b) - 1 ∧
-            (if b = 0 then v.rows else b) - 1 < v.rows then
+          Ref.count a - 1 < min (if b = 0 then v.rows else b) v.rows - 1 ∧
+            min (if b = 0 then v.rows else b) v.rows - 1 < v.rows then
         Vt.moveTo
           { v with
-            pstate := p, top := Ref.count a - 1, bot := (if b = 0 then v.rows else b) - 1 }
+            pstate := p, top := Ref.count a - 1,
+            bot := min (if b = 0 then v.rows else b) v.rows - 1 }
           0 0
       else { v with pstate := p } := by
     rw [csiDispatch_stbm _ t hi hpv, ha 1, hb2 (VtRec.rows { v with pstate := p }), count_eq]
     by_cases hc :
-      Ref.count a - 1 < (if b = 0 then v.rows else b) - 1 ∧
-        (if b = 0 then v.rows else b) - 1 < v.rows
+      Ref.count a - 1 < min (if b = 0 then v.rows else b) v.rows - 1 ∧
+        min (if b = 0 then v.rows else b) v.rows - 1 < v.rows
     · rw [ite_eq_left (by simpa using hc), ite_eq_left hc]
     · rw [ite_eq_right (by simpa using hc), ite_eq_right hc]
   rw [hd]
   simp only [Ref.Seq.act]
-  by_cases hc :
-    Ref.count a - 1 < (if b = 0 then v.rows else b) - 1 ∧ (if b = 0 then v.rows else b) - 1 < v.rows
-  · rw [ite_eq_left hc, ite_eq_left hc]
+  by_cases hc : Ref.count a - 1 < min (if b = 0 then v.rows else b) v.rows - 1
+  · rw [ite_eq_left ⟨hc, by omega⟩, ite_eq_left hc]
     refine same_of_eq ((moveTo_eq _ _ _).trans ?_)
     simp [Ref.Screen.home, Ref.Screen.rowAt, Ref.count]
-  · rw [ite_eq_right hc, ite_eq_right hc]
+  · rw [ite_eq_right (fun h => hc h.1), ite_eq_right hc]
     exact same_refl _
 
 theorem conf_rep {v : Vt} (hf : Facts v)

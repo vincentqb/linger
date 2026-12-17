@@ -1145,9 +1145,15 @@ theorem pending_tail_region (v u : Vt) (hg : Good u) (hrows : u.rows = v.rows) (
   have hTb : T.bot = u.bot := by rw [← hT, stAscii_bot, stick_bot]
   have hTr : T.rows = u.rows := by rw [← hT, stAscii_rows, stick_rows]
   have hfun :
-    (if v.top == 0 && v.bot == v.rows - 1 then id else stStbm v.top v.bot) T =
+    (if v.top == 0 && v.bot == v.rows - 1 then id
+        else fun s => stStbm v.top (min (v.bot + 1) s.rows - 1) s)
+        T =
       if v.top == 0 && v.bot == v.rows - 1 then T else stStbm v.top v.bot T := by
-    split <;> rfl
+    split
+    · rfl
+    · show stStbm v.top (min (v.bot + 1) T.rows - 1) T = stStbm v.top v.bot T
+      rw [hTr, hrows,
+        show min (v.bot + 1) v.rows - 1 = v.bot from by rcases hreg with h | h <;> omega]
   rw [hfun] at he
   dsimp only
   simp only [List.append_assoc]

@@ -737,8 +737,10 @@ theorem d6D (v : Vt) {s : CsiState} (h : Taken s 0x6D) :
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
 theorem d72 (v : Vt) {s : CsiState} (h : Taken s 0x72) (hp : s.priv = 0) :
-    v.csiDispatch s 0x72 = (if (s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows) = true then
-        Vt.moveTo { v with top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 } 0 0
+    v.csiDispatch s 0x72 =
+      (if (s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
+            min (s.arg 1 v.rows) v.rows - 1 < v.rows) = true then
+        Vt.moveTo { v with top := s.arg 0 1 - 1, bot := min (s.arg 1 v.rows) v.rows - 1 } 0 0
       else v) := by
   unfold Vt.csiDispatch
   rw [ite_eq_right (Bool.ne_true_of_eq_false h)]

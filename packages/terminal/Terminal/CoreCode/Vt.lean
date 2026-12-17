@@ -1198,27 +1198,33 @@ private def Vt.applySgr (v : Vt) (params : List (Nat × Bool)) : Vt :=
 /-! ## Alt screen -/
 
 /-- Switch to the alternate screen: stash the main grid with the cursor, pen, origin mode and
-character sets, and with `saveCursor` (mode 1049) save those as DECSC does. -/
+character sets, and with `saveCursor` (mode 1049) save those as DECSC does. The cursor goes home,
+to the region's top under origin mode, and the scroll region stays as it was, as xterm keeps it. -/
 private def Vt.enterAlt (v : Vt) (saveCursor : Bool) : Vt :=
   if v.altGrid.isSome then v -- already there
   else
     let saved := if saveCursor then v.cursorSaved else v.saved
     { v with
       altGrid := some (v.grid, v.cursorSaved), grid := Array.replicate v.rows (blankRow v.cols {}),
-      cursor := {}, saved, top := 0, bot := v.rows - 1 }
+      cursor := { y := if v.modes.origin then v.top else 0 }, saved }
 
-/-- Switch back to the main screen, with the whole screen as the region, and with
-`restoreCursor` (mode 1049) restore the stashed cursor, pen, origin mode and character sets. The
-whole screen holds every cursor, so none is clamped. -/
+/-- Switch back to the main screen, in the scroll region as it is, as xterm keeps it, and with
+`restoreCursor` (mode 1049) restore the stashed cursor, pen, origin mode and character sets, the
+cursor's row confined to the region under the stashed origin mode, as `restoreFrom` confines
+it. -/
 private def Vt.leaveAlt (v : Vt) (restoreCursor : Bool) : Vt :=
   match v.altGrid with
   | none => v
   | some (g, s) =>
     { v with
-      altGrid := none, grid := g, cursor := if restoreCursor then s.cur else v.cursor,
+      altGrid := none, grid := g,
+      cursor :=
+        if restoreCursor then
+          if s.origin then { s.cur with y := min (max s.cur.y v.top) v.bot } else s.cur
+        else v.cursor,
       pen := if restoreCursor then s.pen else v.pen,
-      modes := if restoreCursor then { v.modes with origin := s.origin } else v.modes, top := 0,
-      bot := v.rows - 1, g0Line := if restoreCursor then s.g0Line else v.g0Line,
+      modes := if restoreCursor then { v.modes with origin := s.origin } else v.modes,
+      g0Line := if restoreCursor then s.g0Line else v.g0Line,
       g1Line := if restoreCursor then s.g1Line else v.g1Line,
       shiftOut := if restoreCursor then s.shiftOut else v.shiftOut }
 
@@ -1428,7 +1434,8 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
       if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
       else
         let t := s.arg 0 1 - 1
-        let b := s.arg 1 v.rows - 1
+        -- a bottom past the screen is its last row, as xterm reads it
+        let b := min (s.arg 1 v.rows) v.rows - 1
         if t < b && b < v.rows then
           Vt.moveTo
             { v with

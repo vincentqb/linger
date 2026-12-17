@@ -309,9 +309,10 @@ def takeover : List Terminal.Vt.Ref.Seq :=
 /-- **What a chooser writes as it gives the terminal back**, in the standard sequences that say
 it: every attribute off (SGR 0), bracketed paste off (DECRST 2004), the cursor shown (DECSET 25)
 and the main screen, the cursor where it was before the chooser took the terminal (DECRST
-1049). It leaves the whole screen as the scroll region: DECSC and DECRC save and restore no
-margins, so a region a program set before the takeover could be given back only by asking the
-terminal for it (DECRQSS), which linger does not do. -/
+1049). It leaves the whole screen as the scroll region, the one the takeover set, which DECRST
+1049 keeps: DECSC and DECRC save and restore no margins, so a region a program set before the
+takeover could be given back only by asking the terminal for it (DECRQSS), which linger does not
+do. -/
 @[expose]
 def handback : List Terminal.Vt.Ref.Seq :=
   [.sgr [.reset], .set .paste false, .set .cursor true, .set .alt false]

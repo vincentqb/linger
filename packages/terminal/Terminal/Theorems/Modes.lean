@@ -113,6 +113,34 @@ theorem vt_conforms_rejects_cupFromZero :
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.1, (hR _).1] at h
   exact absurd h (by decide +kernel)
 
+theorem vt_conforms_rejects_stbmBeyondIgnored :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.stbmBeyondIgnored Vt.Vt.feed Vt.Vt.rowCount) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.stbmBeyondIgnored Vt.Vt.feed Vt.Vt.rowCount) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- on two rows with the cursor at the second column, `CSI 1 ; 3 r` makes the region the whole
+  -- screen and homes the cursor, where ignoring it leaves the cursor at the second column
+  rintro ⟨scr, hR, hS⟩
+  have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
+  have hrows : ∀ w, (scr w).rows = w.rowCount := fun w => (hR w).2.1
+  have h :=
+    (hS _ (.decstbm 1 3) (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.cup 2 2))) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, apply_ite Vt.Ref.Screen.x, Vt.Ref.Screen.home, hx,
+    hrows] at h
+  exact absurd h (by decide +kernel)
+
 theorem vt_conforms_rejects_eagerWrap :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
@@ -1098,7 +1126,9 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
       (by
         rw [(hR _).2.2.2.2.2.2.2.2.2.1]; decide +kernel)
       (scr (Vt.Vt.init 1 1)).cell (scr (Vt.Vt.init 1 1)).cursor
-      (by simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, ↓reduceIte, Vt.Ref.Screen.enterAlt, m0])
+      (by
+        simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, ↓reduceIte, Vt.Ref.Screen.enterAlt, m0,
+          Vt.Ref.Screen.home])
   obtain ⟨g2, hm2⟩ :=
     Vt.Conform.Same.main_some
       (hS _ (.designate false true) (.feed (.init 1 1) (Vt.Ref.Seq.bytes (.set .alt true)))

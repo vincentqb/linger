@@ -1202,21 +1202,12 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
     have key :
       (stAlt false (stick (w.feed (escSeq 0x5C)))).top = 0 ∧
         (stAlt false (stick (w.feed (escSeq 0x5C)))).bot = 0 := by
-      unfold stAlt; dsimp only
-      by_cases ha : (stick (w.feed (escSeq 0x5C))).alt = true
-      · rw [ite_eq_left ha]
-        exact
-          ⟨rfl, by
-            show (stick (w.feed (escSeq 0x5C))).rows - 1 = 0; rw [stick_rows, hrE]⟩
-      · rw [ite_eq_right ha]
-        have hb0 : (w.feed (escSeq 0x5C)).bot = 0 := by
-          have := hgoodE.botLt; rw [hrE] at this; omega
-        have ht0 : (w.feed (escSeq 0x5C)).top = 0 := by
-          have := hgoodE.topLe; omega
-        exact
-          ⟨by
-            show (stick (w.feed (escSeq 0x5C))).top = 0; rw [stick_top]; exact ht0, by
-            show (stick (w.feed (escSeq 0x5C))).bot = 0; rw [stick_bot]; exact hb0⟩
+      have hb0 : (w.feed (escSeq 0x5C)).bot = 0 := by
+        have := hgoodE.botLt; rw [hrE] at this; omega
+      have ht0 : (w.feed (escSeq 0x5C)).top = 0 := by
+        have := hgoodE.topLe; omega
+      rw [stAlt_top, stAlt_bot, stick_top, stick_bot]
+      exact ⟨ht0, hb0⟩
     exact ⟨(congrArg Sticky.top hA).symm.trans key.1, (congrArg Sticky.bot hA).symm.trans key.2⟩
   have h1 := sput_congr h1' hA
   have h2s := sput_congr (sput_step h1 smap_id_irm_reset) (id_eq _)
@@ -1229,9 +1220,10 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
   have h5 :=
     sput_congr (sput_step h4 (smap_stbm 1 v.rows (by decide) (by omega) (by decide) (by omega)))
       (show
-        stStbm (1 - 1) (v.rows - 1) (⟨v.rows, At, Ab, Ag0, Ag1, Aso, false⟩ : Sticky) =
+        stStbm (1 - 1) (min v.rows v.rows - 1) (⟨v.rows, At, Ab, Ag0, Ag1, Aso, false⟩ : Sticky) =
           ⟨v.rows, 0, v.rows - 1, Ag0, Ag1, Aso, false⟩
         from by
+        rw [Nat.min_self]
         by_cases hrge : 0 < v.rows - 1
         · rw [stStbm_of (by omega)
               (show v.rows - 1 < (⟨v.rows, At, Ab, Ag0, Ag1, Aso, false⟩ : Sticky).rows from by
@@ -1727,17 +1719,19 @@ theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
 
 On the alt screen `screensAnsi` paints main, parks the stashed cursor/pen, switches with
 `?1049h`, then paints the alt grid. The switch is the useful part: `Vt.enterAlt` *replaces*
-the client's grid with a fresh blank of the right shape and resets the region, so the second
-paint's entry state is established by the switch itself rather than inherited — which makes
-this branch cleaner than the main one, not harder. What it needs is the switch as a **state**
-equation, which the modes-only `modeSet_modes` did not give. -/
+the client's grid with a fresh blank of the right shape and homes the cursor, and keeps the
+region, which the prologue made whole, so the second paint's entry state is established by the
+switch rather than inherited from the main paint — which makes this branch cleaner than the
+main one, not harder. What it needs is the switch as a **state** equation, which the
+modes-only `modeSet_modes` did not give. -/
 
-/-- **The alt switch establishes the second paint's entry state by itself.** `enterAlt`
-replaces the grid with a fresh blank of the receiver's shape, homes the cursor and resets the
-region — so nothing has to be inherited across the main paint. The `altGrid = none`
-hypothesis is what makes the switch fire, and the prologue's `?1049l` is what supplies it. -/
+/-- **The alt switch establishes the second paint's entry state.** `enterAlt` replaces the grid
+with a fresh blank of the receiver's shape and homes the cursor, and keeps the region, as xterm
+keeps it across the switch, so a whole region stays whole and the home is the top left. The
+`altGrid = none` hypothesis is what makes the switch fire, and the prologue's `?1049l` is what
+supplies it. -/
 theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .ground)
-    (hun : u.u8need = 0) :
+    (hun : u.u8need = 0) (htop : u.top = 0) (hbot : u.bot = u.rows - 1) :
     let z := u.feed (csiPriv 1049 0x68)
     z.cols = u.cols ∧
       z.rows = u.rows ∧
@@ -1764,8 +1758,8 @@ theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .gr
     u.enterAlt true =
       { u with
         altGrid := some (u.grid, u.cursorSaved),
-        grid := Array.replicate u.rows (blankRow u.cols {}), cursor := {}, saved := u.cursorSaved,
-        top := 0, bot := u.rows - 1 } := by
+        grid := Array.replicate u.rows (blankRow u.cols {}),
+        cursor := { y := if u.modes.origin then u.top else 0 }, saved := u.cursorSaved } := by
     unfold Vt.enterAlt
     dsimp only
     rw [ite_eq_right
@@ -1773,7 +1767,11 @@ theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .gr
           rw [halt]; simp),
       ite_eq_left rfl]
   rw [heq, hent]
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact
+    ⟨rfl, rfl, htop, hbot, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      show (if u.modes.origin = true then u.top else 0) = 0 by
+        rw [htop]; exact ite_self 0,
+      rfl, rfl⟩
 
 /-- Resetting both character sets to ASCII and shifting in writes only them and clears REP's
 character. -/
@@ -1800,7 +1798,8 @@ theorem ascii_feed_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
 `?1049h` reach only the stash, and the reset after it leaves both sets ASCII, so the second
 paint's entry state is the one `alt_switch_entry` gives. -/
 theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
-    (hg : u.pstate = .ground) (hun : u.u8need = 0) (h0 : u.g0Line = false) (h1 : u.g1Line = false) :
+    (hg : u.pstate = .ground) (hun : u.u8need = 0) (h0 : u.g0Line = false) (h1 : u.g1Line = false)
+    (htop : u.top = 0) (hbot : u.bot = u.rows - 1) :
     let z := u.feed (charsetsAround ms (csiPriv 1049 0x68))
     z.cols = u.cols ∧
       z.rows = u.rows ∧
@@ -1826,7 +1825,7 @@ theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
       alt_switch_entry (u :=
         { u with
           g0Line := g0, g1Line := g1, shiftOut := so, saved := sv, last := l })
-        halt hg hun
+        halt hg hun htop hbot
     have hz :
       z =
         {
@@ -1850,7 +1849,7 @@ theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
       unfold charsetsAround
       rw [ite_eq_right hc]
     obtain ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0, q1, qgrid, -, -, -, qsb⟩ :=
-      alt_switch_entry halt hg hun
+      alt_switch_entry halt hg hun htop hbot
     rw [hz]
     exact ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0.trans h0, q1.trans h1, qgrid, qsb⟩
 
@@ -1999,6 +1998,12 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
         rw [hpark]; exact s0)
       (by
         rw [hpark]; exact s1)
+      (by
+        rw [hpark]; exact st)
+      (by
+        rw [hpark]
+        show s.bot = s.rows - 1
+        rw [sbt, sr])
   generalize hz :
     (s.feed (parkAnsi v.cols mainGrid ms)).feed (charsetsAround ms (csiPriv 1049 0x68)) =
     z at hZcols hZrows hZtop hZbot hZg hZun hZua hZmodes hZg0 hZg1 hZgrid hZsb

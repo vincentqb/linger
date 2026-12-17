@@ -317,8 +317,8 @@ theorem smap_modeSet (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535)
   rw [ite_eq_left rfl] at h
   exact h
 
-/-- `?1049 l` after the parameter's collector opened: the region and the screen move as
-`stAlt false` moves them, and the character sets are the stash's, which no sticky field holds. -/
+/-- `?1049 l` after the parameter's collector opened: the screen moves as `stAlt false` moves it,
+keeping the region, and the character sets are the stash's, which no sticky field holds. -/
 theorem stick_leave1049_tail {w : Vt} (hm : w.pstate = .csi ({ priv := 0x3F } : CsiState))
     (hwu : w.u8need = 0) :
     ∃ g0 g1 so : Bool,
@@ -497,7 +497,7 @@ theorem stick_csi_semi_open (a : Nat) (halt : a < 65535) {g : Vt}
   · rw [hpush]; show sa.priv = 0; rw [hsA]; exact hprivA
 
 theorem smap_stbm (a b : Nat) (ha : 0 < a) (hb : 0 < b) (halt : a < 65535) (hblt : b < 65535) :
-    SMap (stStbm (a - 1) (b - 1)) (csiNum2 a b 0x72) := by
+    SMap (fun s => stStbm (a - 1) (min b s.rows - 1) s) (csiNum2 a b 0x72) := by
   intro v hg
   rw [show csiNum2 a b 0x72 = [0x1B, 0x5B] ++ ((digits a ++ [0x3B]) ++ (digits b ++ [0x72])) from by
       simp [csiNum2, csiB, List.append_assoc]]
@@ -506,7 +506,8 @@ theorem smap_stbm (a b : Nat) (ha : 0 < a) (hb : 0 < b) (halt : a < 65535) (hblt
   obtain ⟨sB, hpB, hcurB, -, hparB, hsubB, hintB, hignB, hprivB, huB, hsB⟩ :=
     stick_csi_semi_open a halt hc hcu
   obtain ⟨ht, hp⟩ :=
-    stick_csi_arg_tail b 0x72 (stStbm (a - 1) (b - 1)) hb hblt (by decide) (by decide) hcurB
+    stick_csi_arg_tail b 0x72 (fun s => stStbm (a - 1) (min b s.rows - 1) s) hb hblt (by decide)
+      (by decide) hcurB
       (by
         rw [hparB]; simp)
       hintB hignB
@@ -515,8 +516,10 @@ theorem smap_stbm (a b : Nat) (ha : 0 < a) (hb : 0 < b) (halt : a < 65535) (hblt
           rw [hpar, hparB, hsubB]
         have hpv0 : t.priv = 0 := by
           rw [hpv]; exact hprivB
+        show stick (u.csiDispatch t 0x72) = stStbm (a - 1) (min b (stick u).rows - 1) (stick u)
         rw [stick_csiDispatch_stbm u t hig hpv0, (arg_of_two_of 1 hpar').1,
-          (arg_of_two_of u.rows hpar').2, ite_eq_right (by omega), ite_eq_right (by omega)])
+          (arg_of_two_of u.rows hpar').2, ite_eq_right (by omega), ite_eq_right (by omega),
+          stick_rows])
       hpB huB
   exact ⟨hp, by rw [ht, hsB, hcs]⟩
 
@@ -892,7 +895,10 @@ theorem stScreens_canonical (a : Option (Array Row × Saved)) (r : Nat) :
 so the claim there rests on the prologue's `CSI 1 ; rows r` — the second
 long-range dependency this section makes visible. -/
 theorem smap_regionAnsi (v : Vt) (h1 : v.top + 1 < 65535) (h2 : v.bot + 1 < 65535) :
-    SMap (if v.top == 0 && v.bot == v.rows - 1 then id else stStbm v.top v.bot) (regionAnsi v) := by
+    SMap
+      (if v.top == 0 && v.bot == v.rows - 1 then id
+      else fun s => stStbm v.top (min (v.bot + 1) s.rows - 1) s)
+      (regionAnsi v) := by
   unfold regionAnsi
   exact
     SMap.ite (fun _ => SMap.nil)
@@ -1025,10 +1031,11 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   have h5 :=
     sput_congr (sput_step h4 (smap_stbm 1 v.rows (by decide) (by omega) (by decide) (by omega)))
       (show
-        stStbm (1 - 1) (v.rows - 1) (⟨v.rows, At, Ab, Ag0, Ag1, Aso, false⟩ : Sticky) =
+        stStbm (1 - 1) (min v.rows v.rows - 1) (⟨v.rows, At, Ab, Ag0, Ag1, Aso, false⟩ : Sticky) =
           ⟨v.rows, 0, v.rows - 1, Ag0, Ag1, Aso, false⟩
         from by
-        rw [stStbm_of (by omega)
+        rw [Nat.min_self,
+          stStbm_of (by omega)
             (show v.rows - 1 < (⟨v.rows, At, Ab, Ag0, Ag1, Aso, false⟩ : Sticky).rows from by
               simp only; omega)])
   have h6 :=
@@ -1060,7 +1067,8 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   have h12 :=
     sput_congr (sput_step h11s (smap_regionAnsi v (by omega) (by omega)))
       (show
-        (if v.top == 0 && v.bot == v.rows - 1 then id else stStbm v.top v.bot)
+        (if v.top == 0 && v.bot == v.rows - 1 then id
+            else fun s => stStbm v.top (min (v.bot + 1) s.rows - 1) s)
             (⟨v.rows, 0, v.rows - 1, false, false, false, v.altGrid.isSome⟩ : Sticky) =
           ⟨v.rows, v.top, v.bot, false, false, false, v.altGrid.isSome⟩
         from by
@@ -1069,7 +1077,12 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
           simp only [Bool.and_eq_true, beq_iff_eq] at hd
           rw [hd.1, hd.2]
           rfl
-        · rw [ite_eq_right hd,
+        · rw [ite_eq_right hd]
+          show
+            stStbm v.top (min (v.bot + 1) v.rows - 1)
+                (⟨v.rows, 0, v.rows - 1, false, false, false, v.altGrid.isSome⟩ : Sticky) =
+              _
+          rw [show min (v.bot + 1) v.rows - 1 = v.bot from by omega,
             stStbm_of hlt
               (show
                 v.bot <
@@ -1178,7 +1191,8 @@ theorem smap_stbm_plain : SMap (fun s => stStbm 0 (s.rows - 1) s) (csiPlain 0x72
       (({} : CsiState)).arg 1 (v.feed [(0x1B : UInt8), 0x5B]).rows =
         (v.feed [(0x1B : UInt8), 0x5B]).rows
       from rfl,
-    show (v.feed [(0x1B : UInt8), 0x5B]).rows = (stick (v.feed [0x1B, 0x5B])).rows from rfl, hcs]
+    show (v.feed [(0x1B : UInt8), 0x5B]).rows = (stick (v.feed [0x1B, 0x5B])).rows from rfl, hcs,
+    Nat.min_self]
 
 theorem smap_id_defaultTitleAnsi : SMap id defaultTitleAnsi := by
   intro v hg

@@ -1867,7 +1867,7 @@ theorem enterAlt_ok {w : Vt} (h : Facts w) :
     rw [ite_eq_right (by simp)]
     simp only [Option.map_none]
     refine
-      ⟨rfl, rfl, fun y hy x hx => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
+      ⟨rfl, rfl, fun y hy x hx => ?_, rfl, ?_, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
         fun g c hgc => ?_, fun hn => by simp at hn, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · simp only [gridOf] at hy hx ⊢
       rw [show
@@ -1876,6 +1876,13 @@ theorem enterAlt_ok {w : Vt} (h : Facts w) :
           from by simp [Array.getD, hy],
         getD_blankRow, ite_eq_left hx]
       rfl
+    · show
+        (if w.modes.origin = true then w.top else 0) =
+          if w.modes.origin = true then min (w.top + (Ref.count 1 - 1)) w.bot
+          else min (Ref.count 1 - 1) (w.rows - 1)
+      rw [show Ref.count 1 = 1 from rfl]
+      have := h.topLe
+      split <;> omega
     · simp at hgc
       obtain ⟨rfl, rfl⟩ := hgc
       exact
@@ -1898,11 +1905,13 @@ theorem leaveAlt_ok {w : Vt} (h : Facts w) :
     have hg := h.altSize g sv ha
     simp only [screenOf, Option.map_some, ite_true]
     refine
-      ⟨rfl, rfl, fun y hy x _ =>
-        gridOf_inb _ _ _ _ _ x y
-          (by
-            rw [hg]; exact hy),
-        rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c hgc => by simp at hgc,
-        fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        ⟨rfl, rfl, fun y hy x _ =>
+          gridOf_inb _ _ _ _ _ x y
+            (by
+              rw [hg]; exact hy),
+          ?_, ?_, ?_, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c hgc => by simp at hgc,
+          fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ <;>
+      cases sv.origin <;>
+      rfl
 
 end Terminal.Vt.Conform
