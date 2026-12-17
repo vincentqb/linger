@@ -1452,6 +1452,22 @@ def handback : List Write :=
     .csi true [7] [] 0x68, .csi true [2026] [] 0x6C, .csi false [] [] 0x72, .esc [0x28] 0x42,
     .esc [0x29] 0x42, .control 0x0F, .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
 
+/-- What linger writes to hand the terminal back as a client detaches, from where what the client
+was shown left its terminal: the handback (`handback`) when between sequences and characters
+(`atBoundary`), and else CAN first. CAN (ECMA-48 8.3.6) cancels the sequence or string the
+terminal is inside, which linger will never finish, so that the terminal applies none of it, as
+the handback's ST would apply a title the session's program had begun; linger writes it only
+then, as clients are owed a CAN only when they are inside a sequence the mediator withholds the
+rest of. A terminal that reads CAN as data within a string, as kitty does, then ends the string at
+the handback's ST. tmux 3.8 applies the string at CAN, as at ST, since its parser runs a string's
+handler however the string ends (input.c): under tmux the title cut short still shows until the
+handback's own. An xterm whose decTerminalID is 100 to 199 draws ▒ (U+2592) at the cursor for
+this CAN, as a VT100 does for a sequence it cancels (charproc.c 3680-3692). At xterm's default,
+420, it draws nothing. -/
+@[expose]
+def leaveWrites (atBoundary : Bool) : List Write :=
+  (if atBoundary then [] else [.control 0x18]) ++ handback
+
 end Terminal.Render
 
 namespace Terminal.Title

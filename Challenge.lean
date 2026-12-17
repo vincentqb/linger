@@ -5178,84 +5178,84 @@ theorem resume_restores_rejects_unlabelled :
 theorem writes_clean :
     App.WritesClean.of Display.listing App.Serve.json Session.impl Selector.impl Terminal.Title.ansi
       Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-      Terminal.Render.leaveAnsi := by
+      Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_escaped_row :
     ¬App.WritesClean.of (Display.Listings.escapedRow Display.listing) App.Serve.json Session.impl
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
-        Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_overridden :
     ¬App.WritesClean.of (Display.Listings.overridden Display.listing) App.Serve.json Session.impl
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
-        Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset :
     ¬App.WritesClean.of (Display.Listings.resetting Display.listing) App.Serve.json Session.impl
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
-        Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_raw :
     ¬App.WritesClean.of Display.listing (App.Serve.Json.raw App.Serve.json) Session.impl
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
-        Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_raw_notice :
     ¬App.WritesClean.of (Display.Listings.rawNotice Display.listing) App.Serve.json Session.impl
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
-        Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_escaped_info :
     ¬App.WritesClean.of Display.listing App.Serve.json (Session.Machine.escapedInfo Session.impl)
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
-        Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset_frames :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetFrames Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset_updates :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetUpdates Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset_on_enter :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetOnEnter Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset_on_exit :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetOnExit Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_erased_rows :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.erasesRows Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := by
   sorry
 
 theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env := by sorry

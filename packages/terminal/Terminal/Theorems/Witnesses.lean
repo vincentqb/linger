@@ -14,6 +14,7 @@ import all Terminal.Proofs.Vt.Unfinished
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Modes
+import all Terminal.Proofs.Leave
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Render.History
 import all Terminal.Proofs.Render.Grid
@@ -178,6 +179,10 @@ theorem history_rows_applies :
 
 theorem leave_canonical_all_applies :
     ∃ (w : Vt.Vt), 2 ≤ w.rowCount := ⟨Vt.Vt.init 1 2, by decide +kernel⟩
+
+theorem leave_titles_last_applies :
+    ∃ (w : Vt.Vt) (k : Nat), k < (Render.leaveFrom w.atBoundary).length :=
+  ⟨Vt.Vt.init 1 1, 0, Render.leaveFrom_pos _⟩
 
 theorem vt_keeps_applies : ∃ (v : Vt.Vt) (_ : Vt.Ref.Kept), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, .apc [], by decide +kernel⟩

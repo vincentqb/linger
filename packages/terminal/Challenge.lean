@@ -62,6 +62,8 @@ def Terminal.Render.history : Vt.Vt → Render.Bytes := sorry
 
 def Terminal.Render.leaveAnsi : Render.Bytes := sorry
 
+def Terminal.Render.leaveFrom : Bool → Render.Bytes := sorry
+
 def Terminal.Title.ansi : String → Render.Bytes := sorry
 
 def Terminal.Title.update : Vt.Vt → String → Render.Bytes := sorry
@@ -2017,7 +2019,8 @@ theorem writes_stated (v : Vt.Vt) (title : String) :
     Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
       Title.update v title =
         (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-      Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+      Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+      ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
@@ -2026,7 +2029,8 @@ theorem writes_stated_rejects_escape :
         Title.passesEscape title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
@@ -2035,7 +2039,8 @@ theorem writes_stated_rejects_bell :
         Title.passesBell title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
@@ -2044,7 +2049,8 @@ theorem writes_stated_rejects_c1 :
         Title.passesC1 title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
@@ -2053,7 +2059,8 @@ theorem writes_stated_rejects_eager :
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.eager v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
@@ -2062,7 +2069,8 @@ theorem writes_stated_rejects_soft_reset :
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.softReset Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.softReset Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   sorry
 
 @[kills writes_stated]
@@ -2071,7 +2079,8 @@ theorem writes_stated_rejects_earlier :
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.earlier = Render.handback.flatMap Render.Write.bytes := by
+          Render.earlier = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   sorry
 
 theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) :
@@ -2164,6 +2173,20 @@ theorem leave_canonical_all_rejects_earlier :
 
 @[witness leave_canonical_all]
 theorem leave_canonical_all_applies : ∃ (w : Vt.Vt), 2 ≤ w.rowCount := by sorry
+
+theorem leave_titles_last (w : Vt.Vt) (k : Nat) (h : k < (Render.leaveFrom w.atBoundary).length) :
+    (w.feed ((Render.leaveFrom w.atBoundary).take k)).windowTitle = w.windowTitle := by sorry
+
+@[kills leave_titles_last]
+theorem leave_titles_last_rejects_st_first :
+    ¬∀ (w : Vt.Vt) (k : Nat),
+        k < (Render.stFirst w.atBoundary).length →
+          (w.feed ((Render.stFirst w.atBoundary).take k)).windowTitle = w.windowTitle := by
+  sorry
+
+@[witness leave_titles_last]
+theorem leave_titles_last_applies :
+    ∃ (w : Vt.Vt) (k : Nat), k < (Render.leaveFrom w.atBoundary).length := by sorry
 
 theorem vt_conforms :
     ∃ screen : Vt.Vt → Vt.Ref.Screen,

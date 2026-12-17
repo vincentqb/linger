@@ -16,6 +16,7 @@ import all Terminal.Proofs.Vt.Unfinished
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Modes
+import all Terminal.Proofs.Leave
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Render.History
 import all Terminal.Proofs.Render.Grid
@@ -176,15 +177,18 @@ theorem writes_stated (v : Vt.Vt) (title : String) :
     Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
       Title.update v title =
         (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-      Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes :=
-  ⟨Title.ansi_stated title, Title.update_stated v title, Render.leave_stated⟩
+      Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+      ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes :=
+  ⟨Title.ansi_stated title, Title.update_stated v title, Render.leave_stated,
+    Render.leaveFrom_stated⟩
 
 theorem writes_stated_rejects_escape :
     ¬∀ (v : Vt.Vt) (title : String),
         Title.passesEscape title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   intro h
   -- `ESC \` would end the title, and `ESC ] 52 ; c ; aGk= ESC \` set the clipboard to `hi`
   exact absurd (h (Vt.Vt.init 1 1) "\x1b\\\x1b]52;c;aGk=\x1b\\").1 (by decide +kernel)
@@ -194,7 +198,8 @@ theorem writes_stated_rejects_bell :
         Title.passesBell title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   intro h
   -- BEL would end the title at `x`, and `y` show as text
   exact absurd (h (Vt.Vt.init 1 1) "x\x07y").1 (by decide +kernel)
@@ -204,7 +209,8 @@ theorem writes_stated_rejects_c1 :
         Title.passesC1 title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   intro h
   -- a terminal that executes C1 controls would end the title at U+009C, ST, and take U+009D, OSC,
   -- `52;c;aGk=` and U+009C for a write of `hi` to the clipboard
@@ -215,7 +221,8 @@ theorem writes_stated_rejects_eager :
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.eager v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   intro h
   -- after `ESC [ 3`, the start of a program's `ESC [ 31 m`, the title's ESC would cut the SGR
   -- short, and the program's `1m` would show as text
@@ -226,9 +233,10 @@ theorem writes_stated_rejects_soft_reset :
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.softReset Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+          Render.softReset Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   intro h
-  have same := congrArg List.length (h (Vt.Vt.init 1 1) "").2.2
+  have same := congrArg List.length (h (Vt.Vt.init 1 1) "").2.2.1
   rw [Render.softReset, Render.leave_stated, List.length_append] at same
   simp [Render.Write.bytes] at same
 
@@ -237,11 +245,12 @@ theorem writes_stated_rejects_earlier :
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
-          Render.earlier = Render.handback.flatMap Render.Write.bytes := by
+          Render.earlier = Render.handback.flatMap Render.Write.bytes ∧
+          ∀ (b : Bool), Render.leaveFrom b = (Render.leaveWrites b).flatMap Render.Write.bytes := by
   intro h
   -- the handback linger wrote before it reset reverse video, the cursor's blinking, X10's mouse
   -- reports, the meta key's eighth bit and a synchronized update
-  exact absurd (h (Vt.Vt.init 1 1) "").2.2 (by decide +kernel)
+  exact absurd (h (Vt.Vt.init 1 1) "").2.2.1 (by decide +kernel)
 
 theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) :
     (w.feed Render.leaveAnsi).atBoundary = true ∧
@@ -350,5 +359,20 @@ theorem leave_canonical_all_rejects_earlier :
   -- reverse video, which the earlier handback leaves on
   have modes := (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x3F, 0x35, 0x68]) (by decide +kernel)).2.1
   exact absurd (congrArg Vt.Modes.reverseVideo modes) (by decide +kernel)
+
+theorem leave_titles_last (w : Vt.Vt) (k : Nat) (h : k < (Render.leaveFrom w.atBoundary).length) :
+    (w.feed ((Render.leaveFrom w.atBoundary).take k)).windowTitle = w.windowTitle :=
+  Render.leave_titles_last_holds w k h
+
+theorem leave_titles_last_rejects_st_first :
+    ¬∀ (w : Vt.Vt) (k : Nat),
+        k < (Render.stFirst w.atBoundary).length →
+          (w.feed ((Render.stFirst w.atBoundary).take k)).windowTitle = w.windowTitle := by
+  intro h
+  -- a program's `OSC 2 ; A`, cut short: the handback's ST ends it, and the title is `A` until the
+  -- handback's own empty title
+  exact
+    absurd (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x41]) 2 (by decide +kernel))
+      (by decide +kernel)
 
 end Terminal

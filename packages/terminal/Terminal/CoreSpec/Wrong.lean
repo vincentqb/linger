@@ -358,6 +358,12 @@ the pick leaves: bracketed paste on, the alternate screen, a bold pen and a titl
 def leaveWithout (r : Reset) : Bytes :=
   (handback.filter fun w => w.bytes != r.write.bytes).flatMap Write.bytes
 
+/-- A wrong handback: the handback, which begins with ST, wherever what the client was shown left
+its terminal, so that a string the session's program had begun ends there and applies: the title
+of an OSC 2 cut short shows until the handback's own empty title. -/
+@[expose]
+def stFirst : Bool → Bytes := fun _ => handback.flatMap Write.bytes
+
 /-- `CHA`, cursor character absolute, to column `n`, counted from 1, as the characters it decodes
 to. -/
 @[expose]

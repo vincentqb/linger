@@ -560,9 +560,9 @@ what stops a suite hardcoding a copy of what the implementation emits — the co
 is what goes stale when the emitter changes. -/
 def hasBytes (hay : ByteArray) (needle : List UInt8) : Bool := (findBytes hay needle).isSome
 
-/-- Does `hay` *begin* with `needle`? `leaveAnsi` leads with ST for a reason (a
-program that died mid-OSC would otherwise eat the rest of the hand-back), so
-"contains" is not enough for that one. -/
+/-- Does `hay` *begin* with `needle`? `leaveFrom` leads with CAN or ST for a reason (a
+program that died mid-OSC would otherwise eat the rest of the hand-back, and ST alone would
+apply what it cut short), so "contains" is not enough for that one. -/
 def startsWithBytes (hay : ByteArray) (needle : List UInt8) : Bool :=
   hay.toList.take needle.length == needle
 

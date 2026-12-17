@@ -26,8 +26,8 @@ the way in and out.
 
 The hand-back is compared against the emitter, not a copy of it: every expected
 sequence is `Render.modeSet` / `csiNum` / `csiPlain` / `escSeq` / `escCharset` of
-the same argument `leaveAnsi` passes, and the ST check also requires `leaveAnsi`
-**verbatim** (`hasBytes back leaveAnsi`). The per-sequence loop is kept for failure
+the same argument `leaveAnsi` passes, and the CAN and ST check also requires `leaveFrom`
+**verbatim** (`startsWithBytes back leave`). The per-sequence loop is kept for failure
 localisation: green sequence lines plus a red `verbatim` line means the right
 sequences in the wrong order or spacing, which one whole-blob comparison could not
 tell you.
@@ -1465,9 +1465,9 @@ private def chooserChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     m.bye (sendDetach := false)
     defaults.killAll #[defaultName]
 
-/-- A detach, and a signal that ends the client, hand the terminal back (`Render.leaveAnsi`). -/
+/-- A detach, and a signal that ends the client, hand the terminal back (`Render.leaveFrom`). -/
 private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO Unit := do
-  -- 9. detach hands the terminal back (`Render.leaveAnsi`). A full-screen app's
+  -- 9. detach hands the terminal back (`Render.leaveFrom`). A full-screen app's
   --    opening sequences are set from inside the session; after ctrl-\ the client
   --    must undo every one of them, or the user's shell is left on the alt screen
   --    with mouse reporting on, no cursor, a six-line scroll region and every
@@ -1501,16 +1501,23 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
     expect (seqs.all (fun s => hasBytes back s)) ("detach " ++ what)
   expect (!handedBack.inAlt && handedBack.windowTitle.isEmpty && handedBack.atBoundary)
       "detach clears the title after neutralizing a truncated OSC"
-  -- ST first, and the whole constant verbatim. The leading `ESC \` is not
-  -- decoration: a program that died mid-OSC/DCS (a crashed sixel writer, a
-  -- truncated title) leaves the receiver's parser in a string state that would
-  -- swallow this entire stream, exactly as it swallowed `restore` before cd7c17b.
-  -- The `hasBytes … leaveAnsi` conjunct is needed because the groups above can
-  -- all be present in the wrong order or with bytes wedged between them, and
-  -- `leave_canonical_all` proves the CONTENTS while no theorem can see that the
-  -- client actually writes them.
-  expect (startsWithBytes back (escSeq 0x5C) && hasBytes back leaveAnsi)
-      "detach leads with ST (a program that died mid-OSC/DCS would eat the rest)"
+  -- CAN, then ST, then the whole constant verbatim. A program that died mid-OSC/DCS (a crashed
+  -- sixel writer, a truncated title) leaves the receiver's parser in a string state that would
+  -- swallow this entire stream, exactly as it swallowed `restore` before cd7c17b; ST alone would
+  -- end that string as the program meant it, here setting the title it cut short, where CAN
+  -- cancels it (ECMA-48 8.3.6). The comparison with `leaveFrom` is needed because the groups
+  -- above can all be present in the wrong order or with bytes wedged between them, and
+  -- `leave_canonical_all` proves the CONTENTS while no theorem can see that the client actually
+  -- writes them.
+  let leave := Render.leaveFrom dirtyReceiver.atBoundary
+  expect (startsWithBytes back leave && back.toList.take 2 == [0x18, 0x1B])
+      "detach inside a truncated OSC leads with CAN, then ST, then the handback verbatim"
+  -- and so no strict prefix of what the client writes changes the title, which only the
+  -- handback's last byte clears (`leave_titles_last`): ST first would show the cut title
+  expect
+      ((List.range leave.length).all fun k =>
+        (dirtyReceiver.feed (back.toList.take k)).windowTitle == dirtyReceiver.windowTitle)
+      "detach changes the title only with the handback's last byte, never to the one cut short"
   h.bye (sendDetach := false)
   e.killAll #["hyg"]
   -- 9b. A signal that ends the client hands the terminal back as a detach does, and then the

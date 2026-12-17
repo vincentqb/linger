@@ -69,9 +69,9 @@ how it boots, loads a handoff and steps, and the text its `info` answer carries.
 def WritesClean.of {V Plan : Type} (L : Display.Listings) (J : Serve.Json)
     (M : Session.Machine V Plan) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
     (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
-    (leaveAnsi : List UInt8) : Prop :=
+    (leaveFrom : Bool → List UInt8) : Prop :=
   WritesClean L J M.boot M.load M.step M.infoText Sel titleAnsi titleUpdate screenText history
-    leaveAnsi
+    leaveFrom
 
 /-- **An upgrade carries the session over** (`UpgradeContinues`), of a session machine `M`: how it
 boots, loads a handoff, steps and saves one, the terminal and record fields its snapshot holds,

@@ -289,7 +289,9 @@ terminal's size (`Os.Shell.Resizes`); discard input except the detach key. The t
 glyph of `status`'s state, the saved session's.
 Ownership was released after loading, so this viewer cannot block another process from
 resuming the session. A signal of `handbackSignals` ends it as the detach key does, and it answers
-`stopped` with the first that came, even during the handback (`watching`). -/
+`stopped` with the first that came, even during the handback (`watching`). It writes whole repaints,
+each of which leaves the terminal between sequences and characters (`replay_restores`), and whole
+titles, so its handback is `Terminal.Render.leaveFrom true`, with no CAN. -/
 def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Display.Status.Status) :
     IO Outcome :=
   watching handbackSignals Outcome.stopped fun stops => do
@@ -341,7 +343,7 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
     finally
       sizes.stop
       try
-        writeAll stdoutFd (ByteArray.mk Terminal.Render.leaveAnsi.toArray)
+        writeAll stdoutFd (ByteArray.mk (Terminal.Render.leaveFrom true).toArray)
       finally
         termRestore stdinFd saved
 
@@ -375,7 +377,9 @@ previous successful sample, `none` and none for the first; a failed sample shows
 icon. The notifications a sample brings are written whole, once the terminal is between
 the program's sequences, as a title is (`Terminal.Title.update`), at most `alertCap` held. A signal of `handbackSignals` ends it as a detach does,
 the terminal handed back on the same path, and it answers `stopped` with the first that came,
-even during the handback (`watching`). -/
+even during the handback (`watching`). The handback begins with CAN when the program's output left
+the terminal inside a sequence or a character, as the observer saw it, so that no prefix of it
+changes the title (`Terminal.Render.leaveFrom`, `leave_titles_last`). -/
 private def converse (name : String) (fd : UInt32)
     (sample :
       Nat →
@@ -404,6 +408,10 @@ private def converse (name : String) (fd : UInt32)
         let mut previous : Option (List (String × Linger.Display.Status.Attention)) := none
         let mut known : List (String × Nat) := []
         let mut alerts : List (List UInt8) := []
+        -- whether the terminal sits between the program's sequences and characters, as the
+        -- observer last saw it, for the handback, which a `finally` writes and which sees no
+        -- `let mut` the loop changes (`leave_titles_last`)
+        let atEdge ← IO.mkRef true
         try
           -- only once the terminal is raw: a key typed once the daemon lists this client, ctrl-C
           -- or the detach key among them, is a byte it reads, never the signal of a cooked
@@ -470,6 +478,7 @@ private def converse (name : String) (fd : UInt32)
                     if !shown.isEmpty then
                       writeAll stdoutFd (ByteArray.mk shown.toArray)
                       observer := observer.observe shown
+                      atEdge.set observer.atBoundary
                       receivedOutput := true
                       -- Reassert even if the application repeats the same OSC title.
                       titleDirty := true
@@ -504,7 +513,7 @@ private def converse (name : String) (fd : UInt32)
           -- These cleanups are nested, not sequential: a broken stdout must not
           -- prevent termios restoration, and neither failure may leak the socket.
           try
-            writeAll stdoutFd (ByteArray.mk Terminal.Render.leaveAnsi.toArray)
+            writeAll stdoutFd (ByteArray.mk (Terminal.Render.leaveFrom (← atEdge.get)).toArray)
           finally
             termRestore stdinFd saved
         return result

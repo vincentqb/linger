@@ -616,6 +616,21 @@ theorem leaveAnsi_clean : Clean Terminal.Render.leaveAnsi := by
     List.flatMap_nil, Terminal.Render.Write.bytes, params_digits]
   simp [Piece.bytes, digits, render_digits]
 
+/-- What a client writes to hand the terminal back from between sequences and characters is
+clean, the handback alone, and from inside a sequence, a string or a character it is CAN, which
+cancels it, then that. -/
+theorem leaveFrom_clean :
+    Clean (Terminal.Render.leaveFrom true) ∧
+      Terminal.Render.leaveFrom false = 0x18 :: Terminal.Render.leaveFrom true := by
+  have e (b : Bool) :
+    Terminal.Render.leaveFrom b = (if b then [] else [0x18]) ++ Terminal.Render.leaveAnsi := by
+    simp only [Terminal.Render.leaveFrom]
+  refine ⟨?_, ?_⟩
+  · rw [e]
+    exact leaveAnsi_clean
+  · rw [e, e]
+    rfl
+
 /-- The screen `capture` prints is clean: printable characters and line feeds. -/
 theorem screenText_clean (v : Terminal.Vt.Vt) : Clean (Terminal.Render.screenText v) := by
   obtain ⟨cs, text, safe⟩ := Terminal.screenText_text v

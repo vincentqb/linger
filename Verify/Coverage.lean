@@ -48,7 +48,7 @@ def emitters : List (String × String) :=
     ("Render.savedAnsi", "component of Replay.start_faithful / drain_start"),
     ("Render.scrollbackAnsi", "scrollbackAnsi_le / Replay.start_faithful / drain_start"),
     ("Render.tabsAnsi", "component of Replay.start_faithful / drain_start"),
-    ("Render.leaveAnsi", "leave_canonical / leave_canonical_all / writes_stated"),
+    ("Render.leaveFrom", "leave_titles_last / writes_stated / leave_canonical_all"),
     ("Render.textChar", "textChar_safe / Title.payload_safe / Listing.rowPieces_printable"),
     ("Render.utf8s", "utf8s_no_frame / Replay.text_uncons / utf8s_length_le"),
     ("Render.history", "history_framing / history_lines / history_records"),

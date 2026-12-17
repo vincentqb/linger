@@ -785,8 +785,15 @@ neutralization and the other resets. It preserves those terminal-state
 guarantees, and the next shell prompt can supply its usual title.
 
 Not `DECSTR` (`CSI ! p`): its reset list varies by terminal, and we would be
-trusting bytes we do not parse. -/
+trusting bytes we do not parse. A client writes it through `leaveFrom`. -/
 def leaveAnsi : Bytes := handback.flatMap Write.bytes
+
+/-- **Hand the terminal back from where the client's output left it** (`Render.leaveWrites`):
+`leaveAnsi` when that output left the terminal between sequences and characters (`atBoundary`),
+and else CAN, then `leaveAnsi`. CAN cancels the sequence or string the terminal is inside, so that
+the handback's ST does not end it and apply what the session's program had begun, such as a title
+cut short; the handback then changes the title only with its last byte (`leave_titles_last`). -/
+def leaveFrom (atBoundary : Bool) : Bytes := (if atBoundary then [] else [0x18]) ++ leaveAnsi
 
 /-! ## History (text) -/
 

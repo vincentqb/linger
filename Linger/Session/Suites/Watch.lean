@@ -118,7 +118,7 @@ def checkpointChecks (e : Env) : IO Unit := do
     -- the viewer exits, so this reads to its end of file
     let back ← drain viewer.fd hangMs
     expect
-        ((← viewer.awaitExit) == 0 && hasBytes back Terminal.Render.leaveAnsi &&
+        ((← viewer.awaitExit) == 0 && hasBytes back (Terminal.Render.leaveFrom true) &&
           (← IO.FS.readBinFile path).toList == bytes.toList)
         "saved viewing detaches with canonical terminal handback and unchanged checkpoint"
   finally
@@ -394,10 +394,11 @@ def run : IO UInt32 :=
     -- string, so the suite cannot drift from what the implementation hands back.
     -- `leave_canonical_all` is what proves the contents; this is that the client
     -- actually writes them, which no theorem can see.
-    let leave := Terminal.Render.leaveAnsi
+    -- From between the program's sequences, where it left the terminal, the handback has no CAN.
+    let leave := Terminal.Render.leaveFrom true
     expect (startsWithBytes back (leave.take 2))
-        "a watcher hands the terminal back too (leaveAnsi's leading ST)"
-    expect (hasBytes back leave) "the watcher writes leaveAnsi verbatim, byte for byte"
+        "a watcher hands the terminal back too, from between sequences with no CAN (its leading ST)"
+    expect (hasBytes back leave) "the watcher writes the handback verbatim, byte for byte"
     obs.bye (sendDetach := false)
     expect (has (← e.out #["ls"]) "w") "the session survives the watcher leaving"
     -- A read-only attach forwards no input, so the writable-attach opt-out must

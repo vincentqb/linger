@@ -37,14 +37,14 @@ variable {V S W F : Type} {L : Display.Listings} {J : Serve.Json}
   {load : List UInt8 → Option (S × W)} {step : S → Session.Event → S × List F}
   {infoText : S → List UInt8} {Sel : Selector.Machine} {titleAnsi : String → List UInt8}
   {titleUpdate : V → String → List UInt8} {screenText history : V → List UInt8}
-  {leaveAnsi : List UInt8}
+  {leaveFrom : Bool → List UInt8}
 
 /-- **`rowText_clean`, which `writes_clean` replaced**: of any parts that write clean text, a
 listing row's text is printable. -/
 theorem WritesClean.rowText_clean
     (h :
       WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
-        leaveAnsi)
+        leaveFrom)
     (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) :
     ∀ c ∈ L.rowText width layout info, Display.Printable c := fun c member =>
   (h.1 width layout info c member).1
@@ -55,7 +55,7 @@ ExactJSON escapes (`ExactJSON.mustEscape`) it holds only the line and paragraph 
 theorem WritesClean.records_clean
     (h :
       WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
-        leaveAnsi)
+        leaveFrom)
     (rows : List (List (String × String))) (record : Serve.Record) (key : String)
     (field : Display.Listing.Field) (listed : record ∈ J.records rows)
     (held : record[key]? = some field) :
@@ -71,7 +71,7 @@ characters. -/
 theorem WritesClean.infoText_text
     (h :
       WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
-        leaveAnsi)
+        leaveFrom)
     {o : Session.Origin V} {pre : List Session.Event} {s : S}
     (reached : Session.reach boot load step o pre = some s) :
     ∃ cs : List Char,
@@ -145,8 +145,8 @@ each at every state, the chooser's and the daemon's among them. -/
 theorem writes_clean_holds :
     WritesClean Display.listing Serve.json Session.State.boot Session.Handoff.load Session.step
       Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
-      Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
-  obtain ⟨-, -, -, -, enterAnsi, exitAnsi, titles, titleUpdates, screens, histories, -, -, leave⟩ :=
+      Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := by
+  obtain ⟨-, -, -, -, enterAnsi, exitAnsi, titles, titleUpdates, screens, histories, -, -, -⟩ :=
     writes_clean
   exact
     ⟨Display.Listing.rowText_drawable, Display.terminalListing_drawn,
@@ -162,6 +162,6 @@ theorem writes_clean_holds :
       fun v session application summary capacity free =>
       Display.title_update_drawn v _
         (Display.Title.compose_bidi session application summary capacity free),
-      screens, histories, leave⟩
+      screens, histories, Display.leaveFrom_clean⟩
 
 end Linger.App

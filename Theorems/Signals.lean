@@ -94,42 +94,42 @@ namespace Linger
 open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem writes_clean :
-    App.WritesClean.of Display.listing App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+    App.WritesClean.of Display.listing App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom :=
   App.writes_clean_holds
 
 private theorem writes_clean_rejects_escaped_row_parts :
     ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.json State.boot
         Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi := by
+        Terminal.Render.leaveFrom := by
   intro h
   exact absurd (h.1 none {} [] '\x1b' (by simp [Display.Listings.escapedRow])) (by decide)
 
 theorem writes_clean_rejects_escaped_row :
-    ¬App.WritesClean.of (Display.Listings.escapedRow Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+    ¬App.WritesClean.of (Display.Listings.escapedRow Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom :=
   writes_clean_rejects_escaped_row_parts
 
 private theorem writes_clean_rejects_overridden_parts :
     ¬App.WritesClean (Display.Listings.overridden Display.listing) App.Serve.json State.boot
         Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi := by
+        Terminal.Render.leaveFrom := by
   intro h
   -- a row would begin with U+202E, which a terminal prints, so that the row after it shows reversed
   exact absurd (h.1 none {} [] '\u202E' (by simp [Display.Listings.overridden])) (by decide)
 
 theorem writes_clean_rejects_overridden :
-    ¬App.WritesClean.of (Display.Listings.overridden Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+    ¬App.WritesClean.of (Display.Listings.overridden Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom :=
   writes_clean_rejects_overridden_parts
 
 theorem writes_clean_rejects_reset :
-    ¬App.WritesClean.of (Display.Listings.resetting Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+    ¬App.WritesClean.of (Display.Listings.resetting Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := fun h =>
   Display.not_clean_reset (h.2.1 .colors none []).clean
 
 private theorem writes_clean_rejects_raw_parts :
     ¬App.WritesClean Display.listing (App.Serve.Json.raw App.Serve.json) State.boot Handoff.load
         Session.step Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := by
   intro h
   -- a name with an escape character would reach the encoder as the escape it is
   have :=
@@ -144,13 +144,13 @@ private theorem writes_clean_rejects_raw_parts :
         simp only [Display.Printable]; decide)
 
 theorem writes_clean_rejects_raw :
-    ¬App.WritesClean.of Display.listing (App.Serve.Json.raw App.Serve.json) Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+    ¬App.WritesClean.of Display.listing (App.Serve.Json.raw App.Serve.json) Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom :=
   writes_clean_rejects_raw_parts
 
 theorem writes_clean_rejects_raw_notice :
     ¬App.WritesClean.of (Display.Listings.rawNotice Display.listing) App.Serve.json Session.impl
         Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
-        Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+        Terminal.Render.history Terminal.Render.leaveFrom := fun h =>
   -- a notice of `ESC c`, written as it came, resets the terminal
   Display.not_clean_reset (h.2.2.2.1 "" "\x1bc").clean
 
@@ -158,7 +158,7 @@ private theorem writes_clean_rejects_escaped_info_parts :
     ¬App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
         (fun (_ : State) => ([0x1B] : List UInt8)) Selector.impl Terminal.Title.ansi
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi := by
+        Terminal.Render.leaveFrom := by
   intro h
   -- the state a session boots in, before any event, is one a daemon runs
   obtain ⟨cs, text, safe⟩ :=
@@ -178,13 +178,13 @@ private theorem writes_clean_rejects_escaped_info_parts :
     exact absurd (Render.utf8_no_ctl c printable notDel _ byte).1 (by decide)
 
 theorem writes_clean_rejects_escaped_info :
-    ¬App.WritesClean.of Display.listing App.Serve.json (Session.Machine.escapedInfo Session.impl) Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+    ¬App.WritesClean.of Display.listing App.Serve.json (Session.Machine.escapedInfo Session.impl) Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom :=
   writes_clean_rejects_escaped_info_parts
 
 theorem writes_clean_rejects_reset_frames :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetFrames Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := fun h =>
   -- a visit reaches the state it opens in, whose frame begins with `ESC c`
   Display.not_clean_reset_prefix _
     (h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false
@@ -193,26 +193,26 @@ theorem writes_clean_rejects_reset_frames :
 theorem writes_clean_rejects_reset_updates :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetUpdates Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := fun h =>
   -- an update to no rows, all of them clean, begins with `ESC c`
   Display.not_clean_reset_prefix _ (h.2.2.2.2.2.2.1 [] [] (by simp)).clean
 
 theorem writes_clean_rejects_reset_on_enter :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetOnEnter Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := fun h =>
   Display.not_clean_reset h.2.2.2.2.2.2.2.1
 
 theorem writes_clean_rejects_reset_on_exit :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetOnExit Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := fun h =>
   Display.not_clean_reset h.2.2.2.2.2.2.2.2.1
 
 theorem writes_clean_rejects_erased_rows :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.erasesRows Selector.impl) Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveFrom := fun h =>
   -- a visit reaches the state it opens in, whose frame has a row, and each row begins with
   -- `ESC [ 2 K`
   have ⟨_, mem⟩ :=

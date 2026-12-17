@@ -1694,7 +1694,8 @@ JSON (`Serve.Json`), whose records `serve` and `ls --porcelain` give; how a sess
 handoff and steps, and what its `info` replies say; a chooser (`Selector.Machine`), which steps on
 a key, enters with its first listing, lists its rows again, paints them and takes the terminal and
 gives it back with its two sequences; and how the terminal toolkit writes a title, a title's
-update, a screen's text, its history and the sequence that leaves it: a row's text is drawable
+update, a screen's text, its history and what a client writes to leave it, from where what the
+client was shown left it, between sequences and characters or not: a row's text is drawable
 (`Display.Drawable`), printable and free of bidirectional controls, and a listing and a
 notification are drawn as written; each key and field of a record is printable, so of the
 characters JSON escapes it holds only the line and paragraph separators, and keeps a bidirectional
@@ -1703,14 +1704,15 @@ printable characters; at every state a chooser holds (`Selector.Picker.Reached`)
 each of its rows is drawn as written, and so is an update to such rows, and the chooser's two
 sequences are clean; titles and their updates are clean, and the update to a title the listings
 compose, of a summary free of bidirectional controls, as linger's glyphs are, is drawn as written;
-and a screen's text, its history and the leave sequence are clean. -/
+and a screen's text, its history and the leave sequence from between sequences and characters are
+clean, and the leave sequence from inside one is CAN, which cancels it, then that. -/
 @[expose, reducible]
 def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List F)
     (infoText : S → List UInt8) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
     (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
-    (leaveAnsi : List UInt8) : Prop :=
+    (leaveFrom : Bool → List UInt8) : Prop :=
   (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Drawable c) ∧
     (∀ paint width rows, Display.Drawn (L.terminalListing paint width rows)) ∧
     (∀ rows record (key : String) (field : Display.Listing.Field),
@@ -1736,7 +1738,9 @@ def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
     (∀ v session application summary capacity,
       (∀ c ∈ summary.toList, Target.Name.bidiControl c = false) →
         Display.Drawn (titleUpdate v (L.compose session application summary capacity))) ∧
-    (∀ v, Display.Clean (screenText v)) ∧ (∀ v, Display.Clean (history v)) ∧ Display.Clean leaveAnsi
+    (∀ v, Display.Clean (screenText v)) ∧
+    (∀ v, Display.Clean (history v)) ∧
+    Display.Clean (leaveFrom true) ∧ leaveFrom false = 0x18 :: leaveFrom true
 
 /-! ## What an upgrade carries over -/
 
