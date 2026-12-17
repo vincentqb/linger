@@ -666,6 +666,22 @@ def joinersRaw {S Plan : Type} (peers : S → List Peer) (step : S → Event →
             fun frame => .send c.id (.output frame))
   | ev => step s ev
 
+/-- A wrong transition: `step`, which also sends a connection attached, as `client?` finds its
+record, at its resize, the bytes `redraw` gives of the screen `screen` observes as the resize
+leaves it, in an output frame, as a daemon that redrew a client's screen at its new size would.
+The headline that clients see the screen is shown to reject it. -/
+@[expose]
+def redrawsResizes {S V Plan : Type} (client? : S → Nat → Option Peer) (screen : S → V)
+    (redraw : V → List UInt8) (step : S → Event → S × List (Effect Plan)) (s : S) (ev : Event) :
+    S × List (Effect Plan) :=
+  ((step s ev).1,
+    (step s ev).2 ++
+      (match ev with
+      | .msg id (.resize ..) =>
+        if (client? s id).any (·.attached) then [.send id (.output (redraw (screen (step s ev).1)))]
+        else []
+      | _ => []))
+
 /-- A wrong load: `load`, as a new image that takes the old image's exec for its program's exit
 would run it: it loads a handoff as the state that exit, of an outcome it does not know
 (`.childExited .unknown`), leaves under `step`, so that it resumes a session that ended. The
@@ -2176,6 +2192,13 @@ that did not (`Session.joinersRaw`). The headline that clients see the screen re
 @[expose]
 def joinersRaw {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.joinersRaw M.peers M.step }
+
+/-- A wrong machine: `M`, which also sends a connection attached, at its resize, the bytes `redraw`
+gives of the screen as the resize leaves it, in an output frame (`Session.redrawsResizes`). The
+headline that clients see the screen rejects it. -/
+@[expose]
+def redrawsResizes {V Plan : Type} (redraw : V → List UInt8) (M : Machine V Plan) :
+    Machine V Plan := { M with step := Session.redrawsResizes M.client? M.screen redraw M.step }
 
 /-- A wrong machine: `M`, which asks for its closes before every other effect
 (`Session.closesFirst`). The headline that an ending is told as the protocol says rejects it. -/

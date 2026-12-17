@@ -34,8 +34,9 @@ At every state a daemon runs, each event asks the pty's resizes
 and the repaints `Repaint.owed` gives, in order; a read that begins with an attach asks nothing
 before its repaint but the pty's resize and the focus-in report; a chunk of output asks only writes
 to the program's terminal and output frames; every event but a read sends the attached
-connections the bytes it releases, in frames that fit; and a read's output frames go to its own
-connection (`clients_see_screen_holds`).
+connections the bytes it releases, in frames that fit; a read's output frames go to its own
+connection; and a resize from an attached connection asks only the pty's resize
+(`clients_see_screen_holds`).
 
 **Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
 private handlers and its records. -/
@@ -1916,6 +1917,19 @@ theorem step_history_text (s : State) (id : Nat) (found : (State.client? s id).i
   rw [done]
   simp [Function.comp_def, Effect.outputPayload, Frames.frames_flatten, State.terminal]
 
+/-- **A resize from an attached connection asks nothing but the pty's resize**: neither an output
+frame nor a repaint, whether or not its connection sizes the session. -/
+theorem step_resize_attached (s : State) (id : Nat)
+    (attached : (State.client? s id).any (·.attached) = true) (cols rows : UInt32) :
+    (step s (.msg id (.resize cols rows))).2.all (·.resizes) = true := by
+  cases hc : State.client? s id with
+  | none => simp [hc] at attached
+  | some c =>
+    rw [hc, Option.any_some] at attached
+    rw [step_msg_some hc, List.all_eq_true]
+    simp only [onMsg, attached, ↓reduceIte]
+    exact resizeOwned_effects _ _
+
 /-! ## Whether a connection attached during a string -/
 
 /-- Every record of the connection `id` that `s` holds says `j` of whether it attached while the
@@ -2150,7 +2164,8 @@ theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State
   exact
     ⟨step_repaints s held ev, step_first_leads s held id m, ptyOut_writes_frames s chunk,
       step_sent s ev, step_joined s held ev id, (step_msg_outputs_own s id m).1,
-      (step_msg_outputs_own s id m).2, step_screen_text s id, step_history_text s id⟩
+      (step_msg_outputs_own s id m).2, step_screen_text s id, step_history_text s id,
+      step_resize_attached s id⟩
 
 /-- A transition that drops its repaints (`without Effect.replays`) answers a fresh session's
 first attach with none. -/
@@ -2341,7 +2356,7 @@ theorem clients_see_screen_rejects_bare_history_holds {W : Type}
         cases ev with
         | msg _ m => cases m <;> rfl
         | _ => rfl]
-  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.2 rfl
+  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.2.1 rfl
   have bare :
     ((historyBare step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
               (.msg 1 .history)).2.filterMap
@@ -2640,5 +2655,35 @@ theorem clients_see_screen_rejects_raw_holds {W : Type} (load : List UInt8 → O
     decide +kernel
   rw [effects, roster, none] at sent
   simp [Effect.only] at sent
+
+/-- A transition that also sends a connection attached a redraw of the screen in an output frame
+at its resize (`redrawsResizes`) asks more than the pty's resize when connection 1, attached to a
+fresh session, resizes. -/
+theorem clients_see_screen_rejects_redraw_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load
+        (redrawsResizes State.client? State.terminal Render.screenText step) State.client?
+        State.peers State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
+        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
+  intro h
+  have reached :
+    reach State.boot load (redrawsResizes State.client? State.terminal Render.screenText step)
+        (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 80 24)] =
+      some
+        (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.connected 1, .msg 1 (.attach .writable 80 24)]).1 := by
+    rw [reach_boot,
+      trace_states step (redrawsResizes State.client? State.terminal Render.screenText step)
+        fun _ _ => rfl]
+  have attached :
+    (State.client?
+            (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+                [.connected 1, .msg 1 (.attach .writable 80 24)]).1
+            1).any
+        (·.attached) =
+      true := by
+    decide +kernel
+  have only := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.2.2 attached 100 30
+  simp [redrawsResizes, attached, Effect.resizes] at only
 
 end Linger.Session

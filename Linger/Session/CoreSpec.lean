@@ -2158,7 +2158,9 @@ the event releases to a connection outside the string (`Output.outside`) until t
 (`Output.joinedAfter`); the output frames of a message, and of bytes a framer cannot read, go to
 its connection alone; a capture of the screen, from a connection the state holds a record of,
 carries the screen's text, its output frames' payloads (`Effect.outputPayload`) joined in order;
-and a capture of the history, from such a connection, carries the history's text likewise. -/
+a capture of the history, from such a connection, carries the history's text likewise; and a
+resize from an attached connection asks nothing but the pty's resize, neither an output frame nor
+a repaint: a client keeps the screen it holds and lays it out at its new size itself. -/
 @[expose, reducible]
 def ClientsSeeScreen {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -2192,7 +2194,9 @@ def ClientsSeeScreen {V S W Plan : Type}
               screenText (screen s)) ∧
           ((client? s id).isSome = true →
             ((step s (.msg id .history)).2.filterMap Effect.outputPayload).flatten =
-              historyText (screen s))
+              historyText (screen s)) ∧
+          ((client? s id).any (·.attached) = true →
+            ∀ cols rows, (step s (.msg id (.resize cols rows))).2.all (·.resizes) = true)
 
 /-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
 handoff and its transition, read through its connections as the protocol shows them, its fields and

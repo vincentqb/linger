@@ -164,6 +164,13 @@ theorem clients_see_screen_rejects_raw :
         Render.history := by
   sorry
 
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_redraw :
+    ¬ClientsSeeScreen.of (Session.Machine.redrawsResizes Render.screenText Session.impl)
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Render.screenText Render.history := by
+  sorry
+
 theorem screen_is_output :
     ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed := by sorry
 
