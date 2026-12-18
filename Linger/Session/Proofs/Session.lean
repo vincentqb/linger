@@ -1876,9 +1876,11 @@ theorem resize_clients (s : State) (cols rows : UInt32) :
 /-! ### Focus follows typing -/
 
 /-- A resize by the size owner changes the terminal's geometry, never the roster or the modes
-the program set. -/
+the program set but a synchronized update, which a change of size closes. -/
 theorem resizeOwned_frame (s : State) (c : Peer) :
-    (resizeOwned s c).1.clients = s.clients ∧ (resizeOwned s c).1.vt.getModes = s.vt.getModes := by
+    (resizeOwned s c).1.clients = s.clients ∧
+      { (resizeOwned s c).1.vt.getModes with synchronized := s.vt.getModes.synchronized } =
+        s.vt.getModes := by
   unfold resizeOwned resize
   repeat' split
   all_goals
@@ -1913,7 +1915,9 @@ theorem onMsg_attach_focus (s : State) (c : Peer) (cols rows : UInt32)
     have hf : s1.focused = true := focused_setClient (c := c') hc rfl rfl
     simp only [State.focused, (resizeOwned_frame s1 c').1]
     exact hf
-  have hmodes : (resizeOwned s1 c').1.vt.getModes = s.vt.getModes := (resizeOwned_frame s1 c').2
+  have hmodes : (resizeOwned s1 c').1.vt.getModes.focusEvents = s.vt.getModes.focusEvents := by
+    have h := congrArg Vt.Modes.focusEvents (resizeOwned_frame s1 c').2
+    exact h
   have key :
     focusEffects (Mode.writable == .writable) s.focused (resizeOwned s1 c').1 =
       [.writePty (focusReport true)] := by

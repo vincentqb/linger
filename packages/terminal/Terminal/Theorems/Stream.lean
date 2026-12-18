@@ -34,6 +34,7 @@ import all Terminal.Proofs.Held
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
+import all Terminal.Proofs.SyncReport
 
 /-! # Part 6 of `Challenge.lean`: the stream's tokens
 
@@ -466,6 +467,24 @@ theorem stream_exact_rejects_encoding_reset_passed :
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
+
+theorem resize_ends_update (v : Vt.Vt) (cols rows : Nat)
+    (resized : Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount) :
+    (Mediation.feed (v.resize cols rows) .ground Render.syncAsk).replies = Render.syncReset :=
+  Mediation.resize_ends_update v cols rows resized
+
+theorem resize_ends_update_rejects_holds :
+    ¬∀ (v : Vt.Vt) (cols rows : Nat),
+        Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount →
+          (Mediation.feed (Vt.resizeHolds Vt.Vt.feed Vt.Vt.resize Vt.Vt.getModes v cols rows)
+                .ground Render.syncAsk).replies =
+            Render.syncReset := by
+  intro h
+  -- a terminal of one cell with an update open, widened to two columns, whose update the wrong
+  -- resize opens again, so that it answers DECRQM with the mode set
+  exact
+    absurd (h ((Vt.Vt.init 1 1).feed Render.syncBegin) 2 1 (.inl (by decide +kernel)))
+      (by decide +kernel)
 
 theorem passes_listed (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) : t.passes = true :=

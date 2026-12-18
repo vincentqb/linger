@@ -552,9 +552,13 @@ theorem onMsg_hears (t : ReadTracks roster id v fresh r real) (m : Msg) :
     · have hra : real.attached = false := t.attached.trans ha
       have before : r.focused = Hears.others roster id :=
         focused_placed roster t.clients t.realId hra
-      have modes : (onMsg r real (.attach mode cols rows)).1.vt.getModes = r.vt.getModes :=
-        onMsg_vt_preserves (P := fun vt => vt.getModes = r.vt.getModes)
-          (fun v cols rows h => (Vt.resize_observed v cols rows).2.2.1.trans h) _ rfl
+      have modes :
+        (onMsg r real (.attach mode cols rows)).1.vt.getModes.focusEvents =
+          r.vt.getModes.focusEvents :=
+        onMsg_vt_preserves (P := fun vt => vt.getModes.focusEvents = r.vt.getModes.focusEvents)
+          (fun v cols rows h =>
+            (congrArg Vt.Modes.focusEvents (Vt.resize_observed v cols rows).2.2.1).trans h)
+          _ rfl
       have clients' :
         (onMsg r real (.attach mode cols rows)).1.clients =
           Size.placed roster
@@ -581,17 +585,17 @@ end Messages
 
 /-- **A read's messages write the program what `Hears.msgs` reads of them**, after what its
 effects so far wrote, from records that follow the size rule's reading while nothing asked the
-connection's close or the daemon's exit, at a terminal whose modes are `modes`. -/
-theorem feedMsgs_hears (roster : List Peer) (id : Nat) (modes : Vt.Modes) :
+connection's close or the daemon's exit, at a terminal that reports focus exactly when `focus`
+says. -/
+theorem feedMsgs_hears (roster : List Peer) (id : Nat) (focus : Bool) :
     ∀ (msgs : List Msg) (v : Peer) (fresh : Bool) (r : State) (acc : List (Effect Plan))
       (real : Peer),
       ReadTracks roster id v fresh r real →
-        r.vt.getModes = modes →
+        r.vt.getModes.focusEvents = focus →
         Effect.close id ∉ acc →
         Effect.exit ∉ acc →
         (feedMsgs id msgs (r, acc)).2.filterMap Effect.pty? =
-          acc.filterMap Effect.pty? ++
-            Hears.msgs modes.focusEvents (Hears.others roster id) (Rights.of v) msgs
+          acc.filterMap Effect.pty? ++ Hears.msgs focus (Hears.others roster id) (Rights.of v) msgs
   | [], _, _, _, _, _, _, _, _, _ => by simp [feedMsgs, Hears.msgs]
   | m :: rest, v, fresh, r, acc, real, t, hm, hclose, hexit => by
     have split : feedMsgs id (m :: rest) (r, acc) = feedMsgs id rest (feedMsgs id [m] (r, acc)) :=
@@ -612,11 +616,13 @@ theorem feedMsgs_hears (roster : List Peer) (id : Nat) (modes : Vt.Modes) :
       obtain ⟨next, v', fresh'⟩ := a
       rw [hask] at answers
       obtain ⟨-, -, nclose, nexit, real', t'⟩ := answers
-      have modes' : (onMsg r real m).1.vt.getModes = modes :=
-        onMsg_vt_preserves (P := fun vt => vt.getModes = modes)
-          (fun v cols rows h => (Vt.resize_observed v cols rows).2.2.1.trans h) m hm
-      rw [feedMsgs_hears roster id modes rest v' fresh' (onMsg r real m).1
-          (acc ++ (onMsg r real m).2) real' t' modes' (by simp [hclose, nclose])
+      have focus' : (onMsg r real m).1.vt.getModes.focusEvents = focus :=
+        onMsg_vt_preserves (P := fun vt => vt.getModes.focusEvents = focus)
+          (fun v cols rows h =>
+            (congrArg Vt.Modes.focusEvents (Vt.resize_observed v cols rows).2.2.1).trans h)
+          m hm
+      rw [feedMsgs_hears roster id focus rest v' fresh' (onMsg r real m).1
+          (acc ++ (onMsg r real m).2) real' t' focus' (by simp [hclose, nclose])
           (by simp [hexit, nexit])]
       simp [List.filterMap_append, List.append_assoc]
 
@@ -690,8 +696,8 @@ theorem step_hears (s : State) (held : Held s) (ev : Event) :
     | some
       c =>
       rw [step_msg,
-        feedMsgs_hears s.clients id s.vt.getModes [m] c false s [] c (msg_start held hc) rfl
-          List.not_mem_nil List.not_mem_nil]
+        feedMsgs_hears s.clients id s.vt.getModes.focusEvents [m] c false s [] c (msg_start held hc)
+          rfl List.not_mem_nil List.not_mem_nil]
       simp [Hears.owed, hc]
   | malformed id =>
     cases hc : s.client? id with

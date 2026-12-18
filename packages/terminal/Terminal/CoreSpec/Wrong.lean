@@ -316,6 +316,16 @@ at a terminal of one row after a line feed, whose row of history it erases. -/
 def resizeErases {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (v : V)
     (cols rows : Nat) : V := feed (resize v cols rows) (Render.Write.csi false [3] [] 0x4A).bytes
 
+/-- A wrong resize that keeps a synchronized update open: `resize`, then `CSI ? 2026 h` when an
+update was open (`getModes`), as a resize that kept every mode would. The headline that a resize
+ends an update rejects it at a terminal of one cell after `CSI ? 2026 h`, widened to two columns,
+which still answers `Render.syncAsk` with the mode set, `CSI ? 2026 ; 1 $ y`. -/
+@[expose]
+def resizeHolds {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (getModes : V → Modes) (v : V) (cols rows : Nat) : V :=
+  if (getModes v).synchronized then feed (resize v cols rows) Render.syncBegin
+  else resize v cols rows
+
 /-- A wrong resize that keeps the bottom rows: the cursor moved to the bottom row, `resize`, and
 the cursor moved back to its row, which `CUP` clamps to the screen, so that a shrink moves the
 cursor's row into history and leaves the cursor on a row it was not on. The headline about what a

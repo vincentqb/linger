@@ -2168,18 +2168,32 @@ theorem init_observed (cols rows : Nat) :
   refine ⟨rfl, rfl, fun y hy => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   simp [Vt.getRow, Vt.init, blankRow, Cell.erased, Array.getD, hy]
 
-/-- A resize sets the clamped size and keeps the modes, pen, title and parser state. What it does
-to the screen, the cursor and the history is `resized_resize`'s. -/
+/-- A resize sets the clamped size and keeps every mode but a synchronized update, the pen, the
+title and the parser state. What it does to the screen, the cursor and the history is
+`resized_resize`'s, and to a synchronized update `resize_sync`'s. -/
 theorem resize_observed (v : Vt) (cols rows : Nat) :
     (v.resize cols rows).colCount = clampDim cols ∧
       (v.resize cols rows).rowCount = clampDim rows ∧
-      (v.resize cols rows).getModes = v.getModes ∧
+      { (v.resize cols rows).getModes with synchronized := v.getModes.synchronized } = v.getModes ∧
       (v.resize cols rows).getPen = v.getPen ∧
       (v.resize cols rows).windowTitle = v.windowTitle ∧
       (v.resize cols rows).atBoundary = v.atBoundary := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, by split <;> rfl, rfl, rfl, rfl⟩
+
+/-- **A resize that changes the size closes a synchronized update**, as the client's terminal,
+resized with the session, closes its own. -/
+theorem resize_sync (v : Vt) (cols rows : Nat)
+    (resized : clampDim cols ≠ v.colCount ∨ clampDim rows ≠ v.rowCount) :
+    (v.resize cols rows).getModes.synchronized = false := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  rw [hw]
+  show
+    (if clampDim cols = v.cols ∧ clampDim rows = v.rows then v.modes
+        else { v.modes with synchronized := false }).synchronized =
+      false
+  rw [ite_eq_right (fun h => resized.elim (fun h1 => h1 h.1) (fun h2 => h2 h.2))]
 
 /-- Forgetting partial parser state puts the parser at a boundary and keeps everything the
 terminal shows. -/

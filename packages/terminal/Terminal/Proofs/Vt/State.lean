@@ -399,22 +399,26 @@ theorem ring_pushAll_le {r : Ring} (rows : List Row) (h : r.size ≤ sbCap) :
   | cons row rows ih => exact ih (ring_push_le row h)
 
 /-- A resize rewrites only the size, the screens, the history, the cursors, the scroll region and
-the tab ruler, and sets the clamped size: every other field is the old state's. -/
+the tab ruler, sets the clamped size and, when the size changes, closes a synchronized update:
+every other field is the old state's. -/
 theorem resize_with (v : Vt) (cols rows : Nat) :
     ∃ (grid : Array Row) (sb : Ring) (altGrid : Option (Array Row × Saved)) (cursor : Cursor) (saved
       : Saved) (top bot : Nat) (tabs : Array Bool) (altKept : Array Row) (altSaved : Saved),
       v.resize cols rows =
         { v with
           cols := clampDim cols, rows := clampDim rows, grid, sb, altGrid, cursor, saved, top, bot,
-          tabs, altKept, altSaved } := by
+          tabs, altKept, altSaved,
+          modes :=
+            if clampDim cols = v.cols ∧ clampDim rows = v.rows then v.modes
+            else { v.modes with synchronized := false } } := by
   unfold Vt.resize
   dsimp only
   by_cases hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows
-  · rw [ite_eq_left hsame]
+  · rw [ite_eq_left hsame, ite_eq_left hsame]
     exact
       ⟨v.grid, v.sb, v.altGrid, v.cursor, v.saved, v.top, v.bot, v.tabs, v.altKept, v.altSaved, by
         rw [hsame.1, hsame.2]⟩
-  · rw [ite_eq_right hsame]
+  · rw [ite_eq_right hsame, ite_eq_right hsame]
     cases v.altGrid with
     | none => exact ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
     | some x => exact ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩

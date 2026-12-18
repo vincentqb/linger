@@ -488,7 +488,11 @@ editor's bar left on a client by another session would otherwise stay. It comes 
 cursor's blinking (`?12`), since DECSCUSR sets that too.
 The mouse protocols are mutually exclusive, so all five are cleared before the
 live one is set (`mouseAnsi`), and so are the four encodings (`encodingAnsi`).
-A synchronized update (`?2026`) is not replayed: the repaint is one, which ends with it.
+A synchronized update (`?2026`) is not replayed: the repaint is one, which ends with it. A client
+that attaches while the program holds an update open is not in that update, as a terminal that
+never saw its `?2026h` is not: the repaint ends only linger's own, and the copy keeps the
+program's, so DECRQM still says it is set and the program's `?2026l` ends it for the clients
+attached before.
 `prologueAnsi` already neutralizes the subset that would corrupt the *paint*; this
 is the same discipline for the ones that only affect what happens afterwards.
 

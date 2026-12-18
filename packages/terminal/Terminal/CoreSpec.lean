@@ -1543,6 +1543,22 @@ def syncBegin : Bytes := [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x32, 0x36, 0x68]
 @[expose]
 def syncEnd : Bytes := [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x32, 0x36, 0x6C]
 
+/-- `CSI ? 2026 $ p`, DECRQM for private mode 2026: whether a synchronized update is open. -/
+@[expose]
+def syncAsk : Bytes := [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x32, 0x36, 0x24, 0x70]
+
+/-- `CSI ? 2026 ; 2 $ y`, the DECRPM that answers `syncAsk` with the mode reset: no synchronized
+update is open. A terminal of the family that keeps updates closes an open one when its size
+changes and answers this after: Ghostty 1.4.0 (`Terminal.resize`, Terminal.zig 4189), kitty
+0.51.1 (`screen_resize`, screen.c 811) and tmux 3.8a (`window_pane_resize`, window.c 1712); VTE
+0.84.3 and xterm 414 keep none. A resize to the same size is a variation point: linger keeps the
+update open, as tmux does, which returns before closing it (window.c 1709-1710), and as kitty
+does, which resizes a window's screen only on its first layout or a change of size
+(`set_geometry`, window.py 1197); Ghostty closes it on every resize, the same size included
+(Terminal.zig 4162-4164). -/
+@[expose]
+def syncReset : Bytes := [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x32, 0x36, 0x3B, 0x32, 0x24, 0x79]
+
 /-- The line a capture shows of a row: each cell's character and then its combining marks, every
 one scrubbed (`scrub`), a wide character's shadow cell skipped, and the blanks at the row's end
 dropped. -/

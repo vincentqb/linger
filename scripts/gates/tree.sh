@@ -53,7 +53,8 @@ cite_foreign="lean_chmod lean_io_process_get_pid pid_t tty_do_resize screen_resi
   uu_siglist do_erase_display do_erase_line input_restore_state ws_col srm_OPT_ALTBUF_CURSOR \
   clear_screen screen_write_clearscreen screen_write_clearendofscreen screen_erase_in_display \
   screen_move_into_scrollback screen_index screen_scroll drop_scrollback screen_write_clearhistory \
-  screen_alternate_on screen_alternate_off screen_clear_scrollback character_replacement"
+  screen_alternate_on screen_alternate_off screen_clear_scrollback character_replacement \
+  screen_resize window_pane_resize set_geometry"
 cite_scan() {                                # file:line:basename per backticked snake_case name
   git grep -noE '`[A-Za-z][A-Za-z0-9_.]*`' -- '*.lean' \
   | awk -F: '{ name = $3; gsub(/`/, "", name); base = name; sub(/.*[.]/, "", base)

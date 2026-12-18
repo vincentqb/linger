@@ -1333,7 +1333,11 @@ share and takes history back onto it, and reallocates the main screen at the alt
 row without saving any of its rows (2322-2331). The alternate screen kept behind the main one is cut
 or padded at its bottom, since no cursor stands on it. The rows DECSC saved for either screen are
 clamped here, where both clamp them when they are restored, and origin mode is kept, where xterm
-clears it (2461). -/
+clears it (2461).
+
+A change of size closes an open synchronized update (2026), as the client's terminal, resized
+with the session, closes its own (`Render.syncReset`), so that the copy answers DECRQM as that
+terminal does; every other mode is kept. -/
 def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
   let c := clampDim cols
   let r := clampDim rows
@@ -1344,6 +1348,7 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
     let back := (H.drop (H.length - p)).map (fitRow · c)
     let saved := { v.saved with cur := v.saved.cur.refit v.cols c (min v.saved.cur.y (r - 1)) }
     let tabs := if c = v.cols then v.tabs else defaultTabs c
+    let modes := { v.modes with synchronized := false }
     match v.altGrid with
     | none =>
       let k := v.cursor.y + 1 - r
@@ -1353,7 +1358,8 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
         cursor := v.cursor.refit v.cols c (min v.cursor.y (r - 1) + p), saved, top := 0,
         bot := r - 1, tabs, altKept := reshape v.altKept [] 0 r c,
         altSaved :=
-          { v.altSaved with cur := v.altSaved.cur.refit v.cols c (min v.altSaved.cur.y (r - 1)) } }
+          { v.altSaved with cur := v.altSaved.cur.refit v.cols c (min v.altSaved.cur.y (r - 1)) },
+        modes }
     | some (g, s) =>
       let k := s.cur.y + 1 - r
       { v with
@@ -1364,7 +1370,7 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
             (reshape g back k r c,
               { s with cur := s.cur.refit v.cols c (min s.cur.y (r - 1) + p) }),
         cursor := v.cursor.refit v.cols c (min v.cursor.y (r - 1)), saved, top := 0, bot := r - 1,
-        tabs }
+        tabs, modes }
 
 /-! ## CSI dispatch -/
 

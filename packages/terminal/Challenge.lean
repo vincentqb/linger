@@ -4356,6 +4356,26 @@ theorem stream_exact_rejects_encoding_reset_passed :
               ts.filterMap Stream.Token.mark := by
   sorry
 
+theorem resize_ends_update (v : Vt.Vt) (cols rows : Nat)
+    (resized : Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount) :
+    (Mediation.feed (v.resize cols rows) .ground Render.syncAsk).replies = Render.syncReset := by
+  sorry
+
+@[kills resize_ends_update]
+theorem resize_ends_update_rejects_holds :
+    ¬∀ (v : Vt.Vt) (cols rows : Nat),
+        Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount →
+          (Mediation.feed (Vt.resizeHolds Vt.Vt.feed Vt.Vt.resize Vt.Vt.getModes v cols rows)
+                .ground Render.syncAsk).replies =
+            Render.syncReset := by
+  sorry
+
+@[witness resize_ends_update]
+theorem resize_ends_update_applies :
+    ∃ (v : Vt.Vt) (cols : Nat) (rows : Nat),
+      Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount := by
+  sorry
+
 theorem passes_listed (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) : t.passes = true := by sorry
 

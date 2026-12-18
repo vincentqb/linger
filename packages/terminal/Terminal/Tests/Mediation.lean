@@ -1219,4 +1219,28 @@ example :
       true := by
   native_decide
 
+/-! ### A resize closes an open synchronized update
+
+The copy answers DECRQM for 2026 as the client's terminal does, which closes an open update when
+its size changes: after a change of the clamped size the copy answers that none is open
+(`Render.syncReset`), and a resize to the same size changes nothing. -/
+
+/-- The DECRPM that answers `syncAsk` with the mode set: an update is open. -/
+def syncSet : Bytes := [ESC, 0x5B, 0x3F, 0x32, 0x30, 0x32, 0x36, 0x3B, 0x31, 0x24, 0x79]
+
+/-- What a program that asks whether an update is open hears from the copy `v`. -/
+def syncAnswer (v : Vt) : Bytes := (feed v .ground syncAsk).replies
+
+/-- A terminal of two cells in a row with an update open. -/
+def syncOpen : Vt := (Vt.init 2 1).feed syncBegin
+
+example :
+    syncAnswer syncOpen = syncSet ∧
+      syncAnswer (syncOpen.resize 3 1) = syncReset ∧
+      syncAnswer (syncOpen.resize 2 2) = syncReset ∧
+      syncAnswer (syncOpen.resize 2 1) = syncSet ∧
+      syncAnswer (syncOpen.resize 2 0) = syncSet ∧
+      syncAnswer ((syncOpen.resize 3 1).feed syncBegin) = syncSet := by
+  native_decide
+
 end Terminal.Mediation.Tests
