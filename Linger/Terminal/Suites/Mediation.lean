@@ -289,10 +289,13 @@ def run : IO UInt32 :=
     let rep (n : Nat) : List UInt8 := Terminal.Vt.Ref.Seq.bytes (.rep n)
     let repeated := Terminal.Mediation.feed held .ground (rep 3)
     let once := Terminal.Mediation.feed held .ground (rep 1)
+    let wrapped := Terminal.Mediation.feed held .ground (rep 6)
     let nothing := Terminal.Mediation.feed (held.feed [0x7F]) .ground (rep 3)
     expect
-        (repeated.visible == [0x61] ++ rep 2 && once.visible == [0x61] && nothing.visible.isEmpty)
-        "the mediator sends a REP linger acts on as the character linger repeats and a REP of one fewer, and withholds a REP with nothing to repeat"
+        (repeated.visible == [0x61] ++ rep 2 && once.visible == [0x61] &&
+          wrapped.visible == [0x61] ++ rep 2 ++ [0x61] ++ rep 2 &&
+          nothing.visible.isEmpty)
+        "the mediator sends a REP linger acts on as, for each row it takes, the character linger repeats and a REP of one fewer than its prints there, and withholds a REP with nothing to repeat"
     -- zero, one and two presentation clients — and a different inherited `TERM`
     -- each time, with none at all in the first, so the override is exercised from
     -- three different starting environments

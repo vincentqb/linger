@@ -43,10 +43,11 @@ private def Cell.erased (p : Pen) : Cell :=
 
 /-! ## Character width
 
-The columns a character takes are the spec's, xterm 414's tables (`Ref.width`): none for a
-combining mark or a format character, two for an East Asian wide or fullwidth one, and one for
-any other. A wrong width mis-aligns a restore but can never crash anything: totality does not
-depend on the table. -/
+The columns a character takes are the spec's (`Ref.width`), as UAX #11 and UAX #44 give them at
+Unicode 18.0: none for a nonspacing or enclosing mark, a format character or a Hangul medial vowel
+or final consonant, two for an East Asian wide or fullwidth one or an unassigned one UAX #11 makes
+wide, and one for any other. A wrong width mis-aligns a restore but can never crash anything:
+totality does not depend on the table. -/
 
 /-- Is the codepoint a format character (`Ref.formatting`), such as ZWJ, U+200E or the BOM, which
 linger ignores as xterm ignores those its `CNTRL` class holds, so that after one REP has nothing to

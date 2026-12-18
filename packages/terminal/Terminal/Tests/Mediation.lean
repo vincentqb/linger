@@ -207,6 +207,15 @@ example :
       withheldAllSplits profileVt (osc "1234;x" false) = true := by
   native_decide
 
+/-- The printer's MC 0, 4 and 5 are withheld, its MC 0 written with no parameter too: linger keeps
+no printer, and a client with one would print, and under MC 5 stop drawing, what linger draws. -/
+example :
+    withheldAllSplits profileVt (csiOf "i") = true ∧
+      withheldAllSplits profileVt (csiOf "0i") = true ∧
+      withheldAllSplits profileVt (csiOf "4i") = true ∧
+      withheldAllSplits profileVt (csiOf "5i") = true := by
+  native_decide
+
 /-- The key encodings a client's terminal would switch to and send the detach key in, which
 linger reads as 0x1C only: XTMODKEYS as fish 4 and vim 9 write it, kitty's push, set and pop, and
 xterm's `CSI > Ps n`. Each is withheld, written with a byte raised to 8 bits too, and a UTF-8 C1
@@ -425,8 +434,10 @@ A token the terminal reads as other bytes reaches clients as those bytes, at eve
 keeps the attributes the model reads or a departure lists and drops the rest, a DECSET keeps the
 modes that pass, in order, and either writes nothing when none remain; a designation of a set the
 terminal reads as ASCII designates ASCII; a token written with a raised byte is lowered; a byte
-that begins no character is the U+FFFD the terminal draws for it; REP is the character it repeats
-and a REP of one fewer; and SUB is CAN and `␦`. -/
+that begins no character is the U+FFFD the terminal draws for it; REP is, for each row it takes,
+the character it repeats and a REP of one fewer than its prints there; SUB is CAN and `␦`; DECSTBM
+with an explicit bottom of 0 is written with the bottom omitted; and DECSCUSR 7 is the terminal's
+own shape, then steady. -/
 
 example :
     seenAllSplits profileVt (csiOf "1;10m") (csiOf "1m", [], .ground) = true ∧
@@ -443,6 +454,50 @@ example :
         true ∧
       seenAllSplits profileVt [0x61, 0x1A] ([0x61, 0x18, 0xE2, 0x90, 0xA6], [], .ground) =
         true := by
+  native_decide
+
+/-- A REP of more than the terminal has cells, after `a` on a screen of eight: for each row it
+takes, `a` and a REP of one fewer than its prints there, three, four and one, eight in all, as
+many as the terminal repeats, so that no REP a client is shown wraps. -/
+example :
+    seenAllSplits (Vt.init 4 2) ([0x61] ++ csiOf "20b")
+        ([0x61, 0x61] ++ csiOf "2b" ++ [0x61] ++ csiOf "3b" ++ [0x61], [], .ground) =
+      true := by
+  native_decide
+
+/-- A REP after a combining mark, `e` then U+0301: `e`, which a mark leaves for REP, then a REP of
+two, so that a client that holds the mark for REP, as tmux does, draws the `e`s the terminal
+draws. -/
+example :
+    seenAllSplits profileVt ([0x65, 0xCC, 0x81] ++ csiOf "3b")
+        ([0x65, 0xCC, 0x81, 0x65] ++ csiOf "2b", [], .ground) =
+      true := by
+  native_decide
+
+/-- A REP that crosses the line's end, after `12345678x` on a row of ten: `x` alone for the one
+print left in the row, then `x` and a REP of three on the next, so that a client whose REP stops
+at the line's end, as VTE's and tmux's do, draws the four the terminal draws there. -/
+example :
+    seenAllSplits (Vt.init 10 2) ("12345678x".toUTF8.toList ++ csiOf "5b")
+        ("12345678x".toUTF8.toList ++ [0x78, 0x78] ++ csiOf "3b", [], .ground) =
+      true := by
+  native_decide
+
+/-- DECSTBM with an explicit bottom of 0, which the terminal reads as the last row and VTE and tmux
+as 1, refusing the region: `2;0r` as `2r`, and `0;0r` and `;0r` as `r`; with the bottom omitted
+or not 0, as written. -/
+example :
+    seenAllSplits profileVt (csiOf "2;0r") (csiOf "2r", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "0;0r") (csiOf "r", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf ";0r") (csiOf "r", [], .ground) = true ∧
+      passthroughAllSplits profileVt (csiOf "2r") = true ∧
+      passthroughAllSplits profileVt (csiOf "2;5r") = true := by
+  native_decide
+
+/-- DECSCUSR 7, which no standard defines and xterm alone reads, as its resources' cursor: as the
+terminal reads it, its own shape (`0 SP q`), then steady (`?12l`). -/
+example :
+    seenAllSplits profileVt (csiOf "7 q") (csiOf "0 q" ++ csiOf "?12l", [], .ground) = true := by
   native_decide
 
 /-- An SGR rewritten to what the terminal reads in it, `58;5;38;5;300`: the underline's colour,

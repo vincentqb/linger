@@ -250,7 +250,7 @@ theorem replay_restores_rejects_saving :
   subst same
   exact absurd slots (by decide +kernel)
 
-theorem replay_restores_rejects_any_repeat :
+theorem replay_restores_rejects_mid_character :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
@@ -263,47 +263,91 @@ theorem replay_restores_rejects_any_repeat :
                   Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
                   (w.feed bytes) := by
   intro h
-  -- `a`, holding U+0301 for REP, which takes no column: a door that admits any character there
-  -- admits it, and REP twice marks `a` twice on the terminal but once on a client shown it
-  have relast :
-    ∀ (v : Vt.Vt) (l : Option Char),
-      v.pstate = Vt.PState.ground →
-        v.u8need = 0 → Vt.Vt.feed ({ v with last := l } : Vt.Vt) [0x7F] = v.feed [0x7F] := by
-    intro v l hg hu
-    cases v
-    dsimp only at hg hu
-    subst hg hu
+  -- the door judges a state by its DEL successor, so it admits one in the middle of a character
+  -- whose cursor stands past the margin, which no repaint can reproduce: `abc` on a row of three
+  -- with the cursor a column past the last, where the U+FFFD that ends the character at the DEL
+  -- draws nothing and leaves the cursor on the last column, as `abc` and a DEL leave it
+  have ext :
+    ∀ a b : Vt.Vt,
+      a.cols = b.cols →
+        a.rows = b.rows →
+        a.grid = b.grid →
+        a.cursor = b.cursor →
+        a.pen = b.pen →
+        a.modes = b.modes →
+        a.top = b.top →
+        a.bot = b.bot →
+        a.tabs = b.tabs →
+        a.sb.data = b.sb.data →
+        a.sb.start = b.sb.start →
+        a.altGrid = b.altGrid →
+        a.saved = b.saved →
+        a.title = b.title →
+        a.g0Line = b.g0Line →
+        a.g1Line = b.g1Line →
+        a.shiftOut = b.shiftOut →
+        a.pstate = b.pstate →
+        a.u8need = b.u8need →
+        a.u8acc = b.u8acc →
+        a.bell = b.bell →
+        a.last = b.last →
+        a.slots = b.slots → a.altKept = b.altKept → a.altSaved = b.altSaved → a = b := by
+    rintro ⟨_, _, _, _, _, _, _, _, _, ⟨_, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
+      ⟨_, _, _, _, _, _, _, _, _, ⟨_, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
+    intros
+    dsimp only at *
+    subst_vars
     rfl
-  have reached : Vt.LiveReachableVt (((Vt.Vt.init 3 1).feed [0x61]).feed [0x7F]) :=
+  have settles :
+    Vt.Vt.feed
+        ({ (Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63] with
+            u8need := 1, cursor := { x := 3 } } :
+          Vt.Vt)
+        [0x7F] =
+      ((Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63]).feed [0x7F] :=
+    ext _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel)
+  have reached : Vt.LiveReachableVt (((Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63]).feed [0x7F]) :=
     .feed (.feed (.init 3 1) _) _
   have decoded := Vt.quiesce_decodable reached
   rw [Render.quiesce_of_atBoundary (Vt.u8Ok_of_liveReachable reached)
       (by decide +kernel)] at decoded
   have door :
     Vt.Vt.Decodable
-      (Vt.Vt.feed ({ (Vt.Vt.init 3 1).feed [0x61] with last := some '\u0301' } : Vt.Vt)
+      (Vt.Vt.feed
+        ({ (Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63] with
+            u8need := 1, cursor := { x := 3 } } :
+          Vt.Vt)
         [0x7F]) := by
-    rw [relast ((Vt.Vt.init 3 1).feed [0x61]) (some '\u0301') (by decide +kernel)
-        (by decide +kernel)]
+    rw [settles]
     exact decoded
   obtain ⟨bytes, emits, -, -, -, -, -, -, -, live⟩ :=
-    h 1 Nat.one_pos ({ (Vt.Vt.init 3 1).feed [0x61] with last := some '\u0301' } : Vt.Vt)
+    h 1 Nat.one_pos
+      ({ (Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63] with
+          u8need := 1, cursor := { x := 3 } } :
+        Vt.Vt)
       (Vt.Vt.init 3 1)
   have streamed :
     Replay.Emits Replay.next 1
-      (Replay.start ({ (Vt.Vt.init 3 1).feed [0x61] with last := some '\u0301' } : Vt.Vt))
-      (Render.synced ({ (Vt.Vt.init 3 1).feed [0x61] with last := some '\u0301' } : Vt.Vt)) := by
+      (Replay.start
+        ({ (Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63] with
+            u8need := 1, cursor := { x := 3 } } :
+          Vt.Vt))
+      (Render.synced
+        ({ (Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63] with
+            u8need := 1, cursor := { x := 3 } } :
+          Vt.Vt)) := by
     rw [← Replay.start_faithful]
     exact Replay.emits_remaining 1 Nat.one_pos _
   have same := Replay.Emits.unique emits streamed
   subst same
-  have row :=
-    ((live (.ofDecoded door) (.init 3 1) (by decide +kernel) (by decide +kernel)).2
-          (by decide +kernel) [.csi none [2] 0x62]
-          (by
-            intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1.2.2.1
-      0 (by decide +kernel)
-  exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).marks.length) row) (by decide +kernel)
+  have pos := (live (.ofDecoded door) (.init 3 1) (by decide +kernel) (by decide +kernel)).1.2.2.2.1
+  exact absurd pos (by decide +kernel)
 
 theorem replay_restores_rejects_kept_erased :
     ¬∀ (budget : Nat),

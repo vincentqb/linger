@@ -1740,10 +1740,10 @@ foreground's and background's (OSC 110, 111) and the cursor's (OSC 112), as xter
 and kitty read them; the tab stops the terminal starts with (`tabStops`), for the main screen's
 stops and for a terminal without DECST8C, such as tmux 3.8, which keeps one set for both screens;
 replace mode (`4l`); the cursor steady (`?12l`), then in the terminal's own shape (`0 SP q`,
-`7 SP q`), so that the terminal's own cursor comes last: tmux, VTE and kitty read 0 as their own
-cursor, blinking or steady as set, which `?12l` after it would leave steady, and xterm reads 0 as
-DEC's blinking block and 7 as its cursor as its resources set it, a steady block by default, which
-tmux and VTE ignore and kitty reads as it reads 0; the cursor shown (`?25h`); bracketed paste off
+`7 SP q`), so that the terminal's own cursor is last: Ghostty, kitty, VTE and tmux read 0 as their
+own cursor, blinking or steady as set, which a later `?12l` would leave steady, and xterm reads 0 as
+DEC's blinking block and 7 as the cursor its resources set, a steady block by default, which
+Ghostty, VTE and tmux ignore and kitty reads as 0; the cursor shown (`?25h`); bracketed paste off
 (`?2004l`); mouse reports off, every protocol (`?9l`, `?1000l`, `?1001l`, `?1002l`, `?1003l`) and
 every encoding (`?1005l`, `?1006l`, `?1015l`, `?1016l`), and focus reports off (`?1004l`); the
 meta key's eighth bit off (`?1034l`); normal cursor keys (`?1l`) and keypad (`ESC >`); keyboard

@@ -321,18 +321,20 @@ between them, which is how a boundary suite rots: a codepoint gets corrected in 
 not the other.
 
 The entries that matter most are `0xFE2F → 0` and `0xFE30 → 2`, where the tables touch, the
-format characters, such as `0x200E → 0`, and `0xFF00 → 1` and `0x2FFFD → 1`, which xterm's
-table leaves narrow. -/
+format characters, such as `0x200E → 0`, `0xFF00 → 1`, unassigned and of no default width, and
+the unassigned points UAX #11 makes wide by default, such as `0xFA6E → 2` and `0x2FFFD → 2`, each
+beside a point past them, `0xFB00 → 1` and `0x2FFFE → 1`. -/
 def widthProbes : List (Nat × Nat) :=
   [(0x00AD, 1), (0x02FF, 1), (0x0300, 0), (0x036F, 0), (0x0370, 1), (0x0483, 0), (0x061C, 0),
     (0x10FF, 1), (0x1100, 2), (0x115F, 2), (0x1160, 0), (0x200A, 1), (0x200B, 0), (0x200C, 0),
     (0x200D, 0), (0x200E, 0), (0x200F, 0), (0x2060, 0), (0x206F, 0), (0x231A, 2), (0x2329, 2),
     (0x2614, 2), (0x2E7F, 1), (0x2E80, 2), (0x3000, 2), (0x303E, 2), (0x303F, 1), (0xABFF, 1),
     (0xAC00, 2), (0xD7A3, 2), (0xD7A4, 1), (0xFE2F, 0), (0xFE30, 2), (0xFE4F, 2), (0xFE50, 2),
-    (0xFEFE, 1), (0xFEFF, 0), (0xFF00, 1), (0xFF60, 2), (0xFF61, 1), (0x1F004, 2), (0x1F2FF, 1),
-    (0x1F300, 2), (0x1F64F, 2), (0x1F650, 1), (0x1F680, 2), (0x1FFFF, 1), (0x20000, 2),
-    (0x2FFFD, 1), (0x30000, 2), (0x3FFFD, 1), (0xE0001, 0), (0xE0020, 0), (0xE007F, 0),
-    (0xE0100, 0), (0xE01EF, 0)]
+    (0xFA6D, 2), (0xFA6E, 2), (0xFAFF, 2), (0xFB00, 1), (0xFEFE, 1), (0xFEFF, 0), (0xFF00, 1),
+    (0xFF60, 2), (0xFF61, 1), (0x1F004, 2), (0x1F2FF, 1), (0x1F300, 2), (0x1F64F, 2), (0x1F650, 1),
+    (0x1F680, 2), (0x1FFFF, 1), (0x20000, 2), (0x2A6E0, 2), (0x2FFFD, 2), (0x2FFFE, 1),
+    (0x30000, 2), (0x3347A, 2), (0x3FFFD, 2), (0x3FFFE, 1), (0xE0001, 0), (0xE0020, 0),
+    (0xE007F, 0), (0xE0100, 0), (0xE01EF, 0)]
 
 /-- The claim: `charWidth` — the composite the emulator, `CellOk` and the row
 painter all call — agrees with the tables at every edge. -/

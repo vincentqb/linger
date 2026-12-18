@@ -451,9 +451,10 @@ inductive Reset where
   | cursorColour
   /-- The cursor steady (`?12l`). -/
   | steady
-  /-- The cursor in the terminal's own shape, as tmux, VTE and kitty read it (`0 SP q`). -/
+  /-- The cursor in the terminal's own shape, as Ghostty, kitty, VTE and tmux read it (`0 SP q`). -/
   | shape
-  /-- The cursor in the terminal's own shape, as xterm reads it (`7 SP q`). -/
+  /-- The cursor in the terminal's own shape, as xterm reads it (`7 SP q`), which Ghostty, VTE and
+  tmux ignore and kitty reads as 0. -/
   | ownShape
   /-- A tab stop every eight columns (DECST8C, `CSI ? 5 W`). -/
   | stops
@@ -944,6 +945,15 @@ def unrepeated {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Medi
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with
     visible := if bytes.getLast? = some 0x62 then bytes else (feed v s bytes).visible }
+
+/-- A wrong mediator that shows clients the output `seq` as `out`, and any other as `feed` shows
+it: a REP as its character, written as many times as the terminal repeats it, or as its character
+then a REP of one fewer, however many rows the terminal's REP takes. -/
+@[expose]
+def showsAs {V : Type} (seq out : Render.Bytes)
+    (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
+    (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with visible := if bytes = seq then out else (feed v s bytes).visible }
 
 /-- A wrong mediator that reads the output `seq` as `alt`. -/
 @[expose]

@@ -457,21 +457,28 @@ private def Scan.resumed (s : Scan) (b : UInt8) : Scan :=
   | .c1 inner => if 0x21 ≤ b && b ≤ 0x7F then inner else .ground
   | s => s
 
+/-- What clients see of a REP of `k` prints from `u`, the terminal before its final byte: for each
+row the terminal's REP takes from `u` back in ground (`Stream.repRuns`), the character the terminal
+repeats, as text (`textChar`), then a REP of one fewer than the row's prints, or the character
+alone for one print; and nothing when the terminal holds none. -/
+def repOut (u : Vt) (k : Nat) : Bytes :=
+  match u.last with
+  | some ch =>
+    (Stream.repRuns Vt.feed Vt.colCount Vt.cursorPos Vt.getModes { u with pstate := .ground }
+          (some ch) k).flatMap
+      fun m => utf8s [textChar ch] ++ if 2 ≤ m then csiNum (m - 1) 0x62 else []
+  | none => []
+
 /-- What clients see of the byte `b` that ends REP, `CSI Ps b` with no marker and no
-intermediate, from `u`, the terminal before it, when the terminal acts on it: the character the
-terminal repeats, as text (`textChar`), then a REP of one fewer, so that each client draws what the
-terminal draws whatever character it holds itself, at most a screenful (`Vt.repeatAtMost`), and
-nothing when the terminal holds none; `none` for any other byte. -/
+intermediate, from `u`, the terminal before it, when the terminal acts on it: its prints, at most
+a screenful (`Vt.repeatAtMost`), as `repOut` writes them, so that each client draws what the
+terminal draws whatever character it holds itself, and no REP a client is shown wraps, wherever
+its own REP would stop; `none` for any other byte. -/
 def repRelease (u : Vt) (b : UInt8) : Option Bytes :=
   match (u.resume b).pstate with
   | .csi s =>
     if fold b == 0x62 && s.inter == 0 && !s.close.ignore && s.close.takes 0x62 then
-      some
-        (match u.last with
-        | some ch =>
-          let k := min (s.close.arg 0 1) (u.cols * u.rows)
-          utf8s [textChar ch] ++ (if 2 ≤ k then csiNum (k - 1) 0x62 else [])
-        | none => [])
+      some (repOut u (min (s.close.arg 0 1) (u.cols * u.rows)))
     else none
   | _ => none
 

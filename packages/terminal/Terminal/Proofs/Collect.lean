@@ -507,20 +507,13 @@ theorem arg_count (c : Stream.Csi.Collect) :
 
 /-- What the mediator releases for the byte `b` that may end REP, from `u`, the terminal before
 it, whose collector holds what the spec's holds of `body`: when `b` folds to `b` and the sequence
-may be REP, the character the terminal repeats, then a REP of one fewer, at most a screenful, and
-nothing when it holds none; and nothing else otherwise. -/
+may be REP, its prints, at most a screenful, as `repOut` writes them; and nothing else
+otherwise. -/
 theorem repRelease_body {u : Vt} {body : Bytes}
     (hu : u.pstate = .csi (toVt (body.foldl Stream.Csi.Collect.step {}))) (b : UInt8) :
     repRelease u b =
       if (fold b == 0x62 && repShaped (Stream.Csi.read body)) = true then
-        some
-          (match u.last with
-          | some ch =>
-            utf8s [textChar ch] ++
-              (if 2 ≤ min (Ref.count ((Stream.Csi.read body).value 0)) (u.cols * u.rows) then
-                csiNum (min (Ref.count ((Stream.Csi.read body).value 0)) (u.cols * u.rows) - 1) 0x62
-              else [])
-          | none => [])
+        some (repOut u (min (Ref.count ((Stream.Csi.read body).value 0)) (u.cols * u.rows)))
       else none := by
   unfold repRelease
   rw [resume_of_ps b
@@ -1564,6 +1557,19 @@ theorem plainVerdict_len {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8} {b
   · exact modesVerdict_len hl' hv' h
   · exact modesVerdict_len hl' hv' h
   · exact absurd rfl h6
+  · split at h
+    · injection h with h
+      subst h
+      have h0 : (ps.map fun p => p.1).getD 0 0 ≤ 65535 := by
+        cases ps with
+        | nil => simp
+        | cons p ps => simpa using hv p List.mem_cons_self
+      split
+      · decide
+      · have := dec_five h0
+        simp only [Ref.csi, Ref.params, List.length_append, List.length_cons, List.length_nil]
+        omega
+    · cases h
 
 /-- Sequences each a set or reset of a DEC private mode whose number xterm reads, or the keypad's
 mode: what `Stream.decModes` adds to the modes it keeps. -/
@@ -1710,10 +1716,30 @@ theorem ite_written {p : Bool} {R : Stream.Verdict} {X b : Bytes}
     exact .inl ⟨((Bool.and_eq_true _ _).mp hp).2, Stream.Verdict.rewrites.inj h⟩
   · exact .inr h
 
+/-- What the mediator writes for DECSCUSR 7: the shape 0, then the cursor steady. -/
+theorem seven_bytes :
+    (Ref.Seq.shape 0).bytes ++ (Ref.Seq.set .blink false).bytes =
+      [0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C] := by
+  decide +kernel
+
+/-- The one control sequence with an intermediate byte the mediator rewrites: DECSCUSR 7, as the
+shape 0 and the cursor steady. -/
 theorem interVerdict_rewrites {vs : List Nat} {m : Option UInt8} {i f : UInt8} {b : Bytes}
-    (h : Stream.interVerdict vs m i f = .rewrites b) : False := by
+    (h : Stream.interVerdict vs m i f = .rewrites b) :
+    m = none ∧
+      i = 0x20 ∧
+      f = 0x71 ∧
+      vs.getD 0 0 = 7 ∧ b = (Ref.Seq.shape 0).bytes ++ (Ref.Seq.set .blink false).bytes := by
   unfold Stream.interVerdict at h
-  (repeat' split at h) <;> cases h
+  split at h
+  · split at h
+    · cases h
+    · split at h
+      · injection h with h
+        exact ⟨rfl, rfl, rfl, by assumption, h.symm⟩
+      · cases h
+  · cases h
+  · cases h
 
 /-- What clients are shown for a control sequence rewritten, whatever its bytes: at most 185
 bytes, or more than one sequence, with an ESC past the first byte. -/
@@ -1750,7 +1776,9 @@ theorem csiVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
   · rename_i hm hi
     exact .inl (Nat.le_trans (plainVerdict_len hfl hfv (fun h6 => hs ⟨hm, hi, h6⟩) h) (by decide))
   · exact (decVerdict_len hvl hvv h).imp_left fun h => Nat.le_trans h (by decide)
-  · exact (interVerdict_rewrites h).elim
+  · obtain ⟨-, -, -, -, rfl⟩ := interVerdict_rewrites h
+    rw [seven_bytes]
+    exact .inl (by decide)
   · cases h
 
 /-- What clients are shown for a long control sequence rewritten: at most 185 bytes, or more than

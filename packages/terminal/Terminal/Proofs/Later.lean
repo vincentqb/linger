@@ -23,16 +23,18 @@ as `Terminal.Vt.Restores` states it and carries it through what clients are show
 What XTSAVE saved: the repaint saves and restores no mode of its receiver's (`synced_slots`), each
 of its stages keeping the receiver's slots from a boundary (`Spared`), and neither does what
 clients are shown of any output (`spared_visible`), whatever the terminal it is shown of: a token
-shown as written or rewritten, the character and the REP clients are shown for one, and a
-restatement, made of modes' sets and resets (`spared_restated`).
+shown as written or rewritten, the characters clients are shown for a REP, and a restatement, made
+of modes' sets and resets (`spared_restated`).
 
 Later output: a program's terminal fed any output, and a client bare alike fed what clients are
 shown of it (`Stream.visible`), stay bare alike (`lockstep`), token by token as the scanner cuts
-them: a token shown as written or rewritten (`written_bare`, `rewritten_bare`), REP, shown as the
-character it repeats and a REP of one fewer (`rep_bare`), a token restated (`restates_bare`), and
-one withheld, owned or XTSAVE, shown as nothing (`saves_bare`, `hidden_bare`). A restatement reads
-as its token does (`restated_calm`): XTRESTORE as the modes it restores, from the slots the client
-holds (`restores_calm`), and an encodings' reset as the modes it resets (`resets_calm`).
+them: a token shown as written or rewritten (`written_bare`, `rewritten_bare`), REP, shown, for
+each row it takes, as the character it repeats and a REP of one fewer than the row's prints
+(`rep_bare`), a client that holds any character for REP too (`rep_carries`), a token restated
+(`restates_bare`), and one withheld, owned or XTSAVE, shown as nothing (`saves_bare`,
+`hidden_bare`). A restatement reads as its token does (`restated_calm`): XTRESTORE as the modes it
+restores, from the slots the client holds (`restores_calm`), and an encodings' reset as the modes
+it resets (`resets_calm`).
 
 `synced_restores` assembles `Terminal.Vt.Restores` for the repaint as one synchronized update, and
 `restores` for the repaint streamed at any positive budget. -/
@@ -957,19 +959,134 @@ theorem repeat_succ' (f : Vt → Vt) :
   | 0, _ => rfl
   | k + 1, a => congrArg f (repeat_succ' f k a)
 
+/-- Repeating `b` times, then `a` times, is repeating `b + a` times. -/
+theorem repeat_add (f : Vt → Vt) :
+    ∀ (a b : Nat) (z : Vt), Nat.repeat f a (Nat.repeat f b z) = Nat.repeat f (b + a) z
+  | 0, _, _ => rfl
+  | a + 1, b, z => congrArg f (repeat_add f a b z)
+
 /-- Two terminals bare alike stay so under any number of steps that read nothing `bare` blanks. -/
 theorem bare_nrepeat {f : Vt → Vt} (hf : Bare f) :
     ∀ (k : Nat) {x y : Vt}, bare x = bare y → bare (Nat.repeat f k x) = bare (Nat.repeat f k y)
   | 0, _, _, h => h
   | k + 1, _, _, h => Bare.congr hf (bare_nrepeat hf k h)
 
-/-- **REP, from a boundary, leaves the terminal bare as a client bare alike is left once shown the
-character the terminal repeats and a REP of one fewer.** -/
-theorem rep_bare {x y : Vt} (hx : LiveReachableVt x) (hy : LiveReachableVt y)
-    (hb : x.atBoundary = true) (h : bare x = bare y) (t : Stream.Token) (ok : t.Ok)
-    (hr : t.verdict = .repeated) :
+/-- Printing keeps the terminal between sequences, -/
+theorem ps_repeat_print (c : Char) :
+    ∀ (k : Nat) {x : Vt}, x.pstate = .ground → (Nat.repeat (·.print c) k x).pstate = .ground
+  | 0, _, h => h
+  | k + 1, _, h => (ps_print _ c).trans (ps_repeat_print c k h)
+
+/-- …expecting no continuation byte, -/
+theorem un_repeat_print (c : Char) :
+    ∀ (k : Nat) {x : Vt}, x.u8need = 0 → (Nat.repeat (·.print c) k x).u8need = 0
+  | 0, _, h => h
+  | k + 1, _, h => (un_print _ c).trans (un_repeat_print c k h)
+
+/-- …holding no partial character, -/
+theorem ua_repeat_print (c : Char) :
+    ∀ (k : Nat) {x : Vt}, x.u8acc = 0 → (Nat.repeat (·.print c) k x).u8acc = 0
+  | 0, _, h => h
+  | k + 1, _, h => (ua_print _ c).trans (ua_repeat_print c k h)
+
+/-- …and of the terminal's size. -/
+theorem dims_repeat_print (c : Char) :
+    ∀ (k : Nat) (x : Vt), dims (Nat.repeat (·.print c) k x) = dims x
+  | 0, _ => rfl
+  | k + 1, x => (dims_print _ c).trans (dims_repeat_print c k x)
+
+/-- A character REP may repeat, written in UTF-8 and then, for two prints or more, a REP of one
+fewer, fed to a terminal between sequences and characters with room for every print, leaves it
+bare as the character printed as many times does. -/
+theorem piece_bare {c : Char} (hc : Vt.repeatable c = true) {z : Vt} (hg : z.pstate = .ground)
+    (hu : z.u8need = 0) (ha : z.u8acc = 0) {m : Nat} (hm : 1 ≤ m) (hcap : m ≤ z.cols * z.rows)
+    (hmax : m ≤ 65536) :
+    bare
+        (z.feed
+          (String.utf8EncodeChar (Render.scrub c) ++ if 2 ≤ m then Ref.csi [m - 1] 0x62 else [])) =
+      bare (Nat.repeat (·.print c) m z) := by
+  obtain ⟨hp, -⟩ := (repeatable_iff c).1 hc
+  have hsc : Render.scrub c = c := by
+    unfold Render.scrub
+    rw [ite_eq_left hp]
+  rw [hsc, Vt.feed_append, ← utf8_eq_utf8EncodeChar, utf8_feed c hp hg hu ha]
+  by_cases h2 : 2 ≤ m
+  · rw [ite_eq_left h2, show Ref.csi [m - 1] 0x62 = (Ref.Seq.rep (m - 1)).bytes from rfl]
+    have hby : (z.print c).atBoundary = true :=
+      (atBoundary_iff _).2 ⟨(ps_print z c).trans hg, (un_print z c).trans hu⟩
+    rw [Reads.rep_seq hby (n := m - 1) (by omega)]
+    have hc1 : Ref.count (m - 1) = m - 1 := by
+      unfold Ref.count
+      rw [ite_eq_right (by omega)]
+    rw [hc1]
+    unfold Reads.repeats
+    rw [print_last_rep z hc]
+    have hcz : (z.print c).cols * (z.print c).rows = z.cols * z.rows := by
+      have hr' : (z.print c).rows = z.rows := congrArg Prod.snd (dims_print z c)
+      rw [cols_print, hr']
+    show
+      bare
+          { (z.print c).repeatAtMost ((z.print c).cols * (z.print c).rows) (m - 1) (·.print c) with
+            pstate := .ground, last := none } =
+        _
+    rw [repeatAtMost_eq_repeat, hcz, show min (m - 1) (z.cols * z.rows) = m - 1 by omega,
+      repeat_succ', show m - 1 + 1 = m by omega]
+    have e := congrArg bare (with_ps (ps_repeat_print c m hg))
+    exact e
+  · rw [ite_eq_right h2]
+    obtain rfl : m = 1 := by omega
+    rfl
+
+/-- Runs of prints of a character REP may repeat, each written as `piece_bare` writes it, fed to a
+terminal between sequences and characters with room for every print, leave it bare as the
+character printed as many times in all does. -/
+theorem pieces_bare {c : Char} (hc : Vt.repeatable c = true) :
+    ∀ (rs : List Nat) {z : Vt},
+      z.pstate = .ground →
+        z.u8need = 0 →
+        z.u8acc = 0 →
+        (∀ m ∈ rs, 1 ≤ m) →
+        rs.sum ≤ z.cols * z.rows →
+        rs.sum ≤ 65536 →
+        bare
+            (z.feed
+              (rs.flatMap fun m =>
+                String.utf8EncodeChar (Render.scrub c) ++
+                  if 2 ≤ m then Ref.csi [m - 1] 0x62 else [])) =
+          bare (Nat.repeat (·.print c) rs.sum z)
+  | [], _, _, _, _, _, _, _ => rfl
+  | m :: rs, z, hg, hu, ha, hpos, hcap, hmax => by
+    rw [List.sum_cons] at hcap hmax
+    have hm : 1 ≤ m := hpos m List.mem_cons_self
+    have hP := piece_bare hc hg hu ha hm (by omega) (by omega)
+    have hNd := dims_repeat_print c m z
+    generalize hz1 :
+      z.feed
+        (String.utf8EncodeChar (Render.scrub c) ++ if 2 ≤ m then Ref.csi [m - 1] 0x62 else []) =
+      z1 at hP
+    have h1g : z1.pstate = .ground :=
+      (congrArg VtRec.pstate hP : (bare z1).pstate = _).trans (ps_repeat_print c m hg)
+    have h1u : z1.u8need = 0 :=
+      (congrArg VtRec.u8need hP : (bare z1).u8need = _).trans (un_repeat_print c m hu)
+    have h1a : z1.u8acc = 0 := (bare_u8acc hP).trans (ua_repeat_print c m ha)
+    have h1c : z1.cols * z1.rows = z.cols * z.rows := by
+      rw [bare_cols hP, bare_rows hP]
+      exact congrArg (fun d : Nat × Nat => d.1 * d.2) hNd
+    rw [List.flatMap_cons, Vt.feed_append, hz1,
+      pieces_bare hc rs h1g h1u h1a (fun m' h' => hpos m' (List.mem_cons_of_mem _ h'))
+        (by
+          rw [h1c]; omega)
+        (by omega),
+      List.sum_cons, ← repeat_add (·.print c) rs.sum m z]
+    exact bare_nrepeat (bare_print c) rs.sum hP
+
+/-- **REP, from a boundary, leaves the terminal bare as a client bare alike is left once shown,
+for each row the terminal's REP takes, the character the terminal repeats and a REP of one fewer
+than the row's prints.** -/
+theorem rep_bare {x y : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = true)
+    (h : bare x = bare y) (t : Stream.Token) (ok : t.Ok) (hr : t.verdict = .repeated) :
     bare (x.feed t.bytes) =
-      bare (y.feed (Mediation.repSeen x.last t.repCount (x.colCount * x.rowCount))) := by
+      bare (y.feed (Mediation.repSeen x x.last t.repCount (x.colCount * x.rowCount))) := by
   obtain ⟨hok, e⟩ := Reads.repeats_feed hb t ok hr
   have hn : t.repCount ≤ 65535 := hok
   have hpos := repCount_pos t
@@ -980,7 +1097,7 @@ theorem rep_bare {x y : Vt} (hx : LiveReachableVt x) (hy : LiveReachableVt y)
   rw [hcount]
   obtain ⟨hg, hu⟩ := Conform.boundary hb
   obtain ⟨hg', hu'⟩ := Conform.boundary (boundary_of_bare h hb)
-  have hya : y.u8acc = 0 := u8Ok_of_liveReachable hy hu'
+  have hya : y.u8acc = 0 := (bare_u8acc h).symm.trans (u8Ok_of_liveReachable hx hu)
   have hgood := good_of_liveReachable hx
   unfold Reads.repeats
   cases hl : x.last with
@@ -994,69 +1111,56 @@ theorem rep_bare {x y : Vt} (hx : LiveReachableVt x) (hy : LiveReachableVt y)
     exact e1.trans h
   | some c =>
     have hc : Vt.repeatable c = true := hgood.lastOk c hl
-    obtain ⟨hp, -⟩ := (repeatable_iff c).1 hc
-    have hsc : Render.scrub c = c := by
-      unfold Render.scrub
-      rw [ite_eq_left hp]
+    have hcy : x.cols * x.rows = y.cols * y.rows := by rw [bare_cols h, bare_rows h]
+    obtain ⟨hsum, hruns⟩ :=
+      Mediation.repRuns_sum Vt.feed Vt.colCount Vt.cursorPos Vt.getModes x c
+        (min t.repCount (x.cols * x.rows))
     show
       bare
           { x.repeatAtMost (x.cols * x.rows) t.repCount (·.print c) with
             pstate := .ground, last := none } =
         bare
           (y.feed
-            (String.utf8EncodeChar (Render.scrub c) ++
-              (if 2 ≤ min t.repCount (x.cols * x.rows) then
-                Ref.csi [min t.repCount (x.cols * x.rows) - 1] 0x62
-              else [])))
-    rw [hsc, Vt.feed_append, ← utf8_eq_utf8EncodeChar, utf8_feed c hp hg' hu' hya,
-      repeatAtMost_eq_repeat]
-    have hcells : 1 ≤ x.cols * x.rows := Nat.mul_le_mul hgood.colsPos hgood.rowsPos
-    have hcy : (y.print c).cols * (y.print c).rows = x.cols * x.rows := by
-      have hr' : (y.print c).rows = y.rows := congrArg Prod.snd (dims_print y c)
-      rw [cols_print, hr', ← bare_cols h, ← bare_rows h]
-    by_cases h2 : 2 ≤ min t.repCount (x.cols * x.rows)
-    · rw [ite_eq_left h2,
-        show
-          Ref.csi [min t.repCount (x.cols * x.rows) - 1] 0x62 =
-            (Ref.Seq.rep (min t.repCount (x.cols * x.rows) - 1)).bytes
-          from rfl]
-      have hby : (y.print c).atBoundary = true :=
-        (atBoundary_iff _).2 ⟨(ps_print y c).trans hg', (un_print y c).trans hu'⟩
-      rw [Reads.rep_seq hby (by omega)]
-      have hc1 :
-        Ref.count (min t.repCount (x.cols * x.rows) - 1) =
-          min t.repCount (x.cols * x.rows) - 1 := by
-        unfold Ref.count
-        rw [ite_eq_right (by omega)]
-      rw [hc1]
-      unfold Reads.repeats
-      rw [print_last_rep y hc]
-      show
-        _ =
-          bare
-            {
-              (y.print c).repeatAtMost ((y.print c).cols * (y.print c).rows)
-                (min t.repCount (x.cols * x.rows) - 1) (·.print c) with
-              pstate := .ground, last := none }
-      rw [repeatAtMost_eq_repeat, hcy,
-        show
-          min (min t.repCount (x.cols * x.rows) - 1) (x.cols * x.rows) =
-            min t.repCount (x.cols * x.rows) - 1
-          by omega,
-        repeat_succ',
-        show min t.repCount (x.cols * x.rows) - 1 + 1 = min t.repCount (x.cols * x.rows) by omega]
-      exact
-        congrArg (fun z : Vt => { z with pstate := PState.ground })
-          (bare_nrepeat (bare_print c) _ h)
-    · rw [ite_eq_right h2, show min t.repCount (x.cols * x.rows) = 1 by omega]
-      show
-        bare
-            { x.print c with
-              pstate := .ground, last := none } =
-          bare (y.print c)
-      have e1 : bare { x.print c with pstate := .ground } = bare (x.print c) :=
-        congrArg bare (with_ps ((ps_print x c).trans hg))
-      exact e1.trans (Bare.congr (bare_print c) h)
+            ((Stream.repRuns Vt.feed Vt.colCount Vt.cursorPos Vt.getModes x (some c)
+                  (min t.repCount (x.cols * x.rows))).flatMap
+              fun m =>
+              String.utf8EncodeChar (Render.scrub c) ++ if 2 ≤ m then Ref.csi [m - 1] 0x62 else []))
+    rw [pieces_bare hc _ hg' hu' hya hruns
+        (by
+          rw [hsum, ← hcy]; omega)
+        (by
+          rw [hsum]; omega),
+      hsum, repeatAtMost_eq_repeat]
+    have e1 :
+      bare { Nat.repeat (·.print c) (min t.repCount (x.cols * x.rows)) x with pstate := .ground } =
+        bare (Nat.repeat (·.print c) (min t.repCount (x.cols * x.rows)) x) :=
+      congrArg bare (with_ps (ps_repeat_print c _ hg))
+    exact e1.trans (bare_nrepeat (bare_print c) _ h)
+
+/-- **A client shown a REP shows what the terminal shows, whatever character it holds for REP
+itself.** A client between sequences and characters that holds what the terminal holds but REP's
+character, which a client holds as it likes after a repaint, none as xterm 414, VTE 0.84.3 and
+tmux 3.8a hold one, the last character it printed as Ghostty 1.4.0 and kitty 0.51.1 hold one, or
+a mark of no width as tmux holds one, shows the screen the terminal shows once the terminal is fed
+a REP and the client what clients are shown of it: the character, which it holds then, and, in
+each row the terminal's REP takes, a REP of one fewer than the row's prints, which never wraps, so
+that a client whose REP stops at the line's end, as VTE's and tmux's do, draws what one whose REP
+wraps, as Ghostty's and kitty's do, draws. -/
+theorem rep_carries {v y : Vt} (hv : LiveReachableVt v) (between : v.atBoundary = true)
+    (held : y.atBoundary = true) (same : y.feed [0x7F] = v.feed [0x7F]) (t : Stream.Token)
+    (ok : t.Ok) (repeated : t.verdict = .repeated) :
+    Shows Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos stick (v.feed t.bytes)
+      (y.feed (Mediation.feed v .ground t.bytes).visible) := by
+  obtain ⟨hg, hu⟩ := Conform.boundary between
+  obtain ⟨hg', hu'⟩ := Conform.boundary held
+  have h : bare v = bare y := by
+    have e := congrArg bare same
+    rw [Conform.del_feed hg' hu', Conform.del_feed hg hu] at e
+    exact e.symm
+  obtain ⟨vis, e1, -, -, -, e3⟩ := Mediation.token_sent v t ok
+  have hvis : (Mediation.feed v .ground t.bytes).visible = vis := congrArg Mediation.Told.visible e1
+  rw [hvis, e3 between repeated]
+  exact shows_bare (rep_bare hv between h t ok repeated).symm
 
 /-- **A token neither REP nor restated, from a boundary, leaves the terminal bare as a client bare
 alike is left once shown it.** -/
@@ -1127,7 +1231,8 @@ theorem lockstep
         bare (x.feed (ts.flatMap Stream.Token.bytes)) =
           bare
             (y.feed
-              (Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getModes Vt.getSlots x x.last ts))
+              (Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes Vt.getSlots x
+                x.last ts))
   | [], _, _, _, _, _, _, h => h
   | t :: ts, x, y, hok, hx, hy, hb, h => by
     have ht := hok t List.mem_cons_self
@@ -1136,7 +1241,7 @@ theorem lockstep
     rw [List.flatMap_cons, Vt.feed_append]
     by_cases hr : t.verdict = .repeated
     · rw [Mediation.visible_rep x x.last ts hr, Vt.feed_append, ← hl]
-      exact lockstep hrs ts hts (Live.feed hx _) (Live.feed hy _) hb' (rep_bare hx hy hb h t ht hr)
+      exact lockstep hrs ts hts (Live.feed hx _) (Live.feed hy _) hb' (rep_bare hx hb h t ht hr)
     by_cases hs : ∃ r, t.verdict = .restates r
     · obtain ⟨r, hs⟩ := hs
       rw [Mediation.visible_restates x x.last ts hs, Vt.feed_append, ← hl]
@@ -1852,18 +1957,33 @@ theorem spared_rep (n : Nat) : Spared (Ref.csi [n] 0x62) := by
   rw [e]
   exact spared_csiNum n (by decide) (by decide) (by decide)
 
-/-- What a client is shown for REP keeps what XTSAVE saved: the character, then a REP of one
-fewer. -/
-theorem spared_repSeen (last : Option Char) (n cells : Nat) :
-    Spared (Mediation.repSeen last n cells) := by
-  unfold Mediation.repSeen
-  split
-  · refine
-      Spared.streamPred.append ?_
-        (Spared.streamPred.ite (fun _ => spared_rep _) (fun _ => Spared.streamPred.nil))
-    rw [← utf8_eq_utf8EncodeChar]
-    exact spared_utf8 _ (printable_scrub _)
-  · exact Spared.streamPred.nil
+/-- What a client is shown for REP keeps what XTSAVE saved: for each row the terminal's REP takes,
+the character, then a REP of one fewer than the row's prints. -/
+theorem spared_repSeen (v : Vt) (last : Option Char) (n cells : Nat) :
+    Spared (Mediation.repSeen v last n cells) := by
+  cases last with
+  | none => exact Spared.streamPred.nil
+  | some
+    c =>
+    show
+      Spared
+        ((Stream.repRuns Vt.feed Vt.colCount Vt.cursorPos Vt.getModes v (some c)
+              (min n cells)).flatMap
+          fun m =>
+          String.utf8EncodeChar (Render.scrub c) ++ if 2 ≤ m then Ref.csi [m - 1] 0x62 else [])
+    generalize
+      Stream.repRuns Vt.feed Vt.colCount Vt.cursorPos Vt.getModes v (some c) (min n cells) = rs
+    induction rs with
+    | nil => exact Spared.streamPred.nil
+    | cons m rs ih =>
+      rw [List.flatMap_cons]
+      refine
+        Spared.streamPred.append
+          (Spared.streamPred.append ?_
+            (Spared.streamPred.ite (fun _ => spared_rep _) (fun _ => Spared.streamPred.nil)))
+          ih
+      rw [← utf8_eq_utf8EncodeChar]
+      exact spared_utf8 _ (printable_scrub _)
 
 /-- A DEC private mode's set or reset as a restatement writes it keeps what XTSAVE saved, -/
 theorem spared_set (m : Ref.Mode) (o : Bool) : Spared (Ref.Seq.set m o).bytes := by
@@ -2187,14 +2307,16 @@ boundary, whatever the terminal they are shown it of and the character it holds 
 theorem spared_visible :
     ∀ (ts : List Stream.Token) (v : Vt) (last : Option Char),
       (∀ t ∈ ts, t.Ok) →
-        Spared (Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getModes Vt.getSlots v last ts)
+        Spared
+          (Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes Vt.getSlots v
+            last ts)
   | [], _, _, _ => Spared.streamPred.nil
   | t :: ts, v, last, hok => by
     have ht := hok t List.mem_cons_self
     have hts : ∀ t' ∈ ts, t'.Ok := fun t' h => hok t' (List.mem_cons_of_mem _ h)
     by_cases hr : t.verdict = .repeated
     · rw [Mediation.visible_rep v last ts hr]
-      exact Spared.streamPred.append (spared_repSeen _ _ _) (spared_visible ts _ _ hts)
+      exact Spared.streamPred.append (spared_repSeen _ _ _ _) (spared_visible ts _ _ hts)
     by_cases hs : ∃ r, t.verdict = .restates r
     · obtain ⟨r, hs⟩ := hs
       rw [Mediation.visible_restates v last ts hs]

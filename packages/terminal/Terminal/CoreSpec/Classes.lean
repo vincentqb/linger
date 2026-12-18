@@ -57,8 +57,6 @@ inductive Departure where
   client's cells' size or its graphics, which a client draws or answers live: linger keeps no
   image, and a program asks only a client's terminal what size its images take. -/
   | images
-  /-- The printer, MC 0, 4 and 5, which xterm drives only when it has a printer command. -/
-  | printer
   /-- A reset of 132-column mode or smooth scrolling, `?3 l` and `?4 l`, which `xterm-256color`'s
   reset strings send: neither changes what a client draws unless it was set. -/
   | columns
@@ -497,17 +495,20 @@ bytes between `CSI` and its final byte, `f`, and the parameters the terminal rea
 `f`: the motions, erasures, insertions and deletions the model states, as it reads them, CNL and
 CPL as a vertical motion and CR, CHT as that many HT, HPA as CHA, HPR as CUF, VPR as CUD and HVP
 as CUP; ED and EL as the model reads them, but ED 3, which erases the history, and an ED of 3
-written otherwise, which is rewritten to ED 3; DECSTBM, SCOSC and SCORC with no parameter; SU, SD
-with at most one parameter, CBT and TBC, which depart from the model, and so does DECSLRM
-(`CSI Pl ; Pr s`); REP; SGR (`sgrVerdict`); SM and RM (`modesVerdict`); the printer's MC 0, 4 and 5
-and the image size queries (`CSI 14 t`, `CSI 16 t`), which depart from it; and every other
-withheld: an ED from 4 and an EL from 3, which ECMA-48 does not define and the terminal ignores,
-as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a and xterm 414 ignore the EL and VTE, tmux
-and xterm the ED, where Ghostty and kitty read ED 22 as pushing the screen into the history, then
-clearing it, SCORC with a parameter, which the terminal and kitty ignore, Ghostty, VTE and tmux
-read as SCORC and xterm reads on past as the same sequence, xterm's highlight tracking (SD with
-more parameters), the window operations, DECLL, CTC, ECMA-48's SD (`CSI Ps ^`), the HTML and SVG
-screen dumps (MC 10 and 11) and every request the terminal does not own, among them. -/
+written otherwise, which is rewritten to ED 3; DECSTBM, but with a bottom of 0 written, which the
+terminal reads as its last row and VTE 0.84.3 and tmux 3.8a read as row 1, refusing the region,
+and which is rewritten with the bottom omitted; SCOSC and SCORC with no parameter; SU, SD with at
+most one parameter, CBT and TBC, which depart from the model, and so does DECSLRM
+(`CSI Pl ; Pr s`); REP; SGR (`sgrVerdict`); SM and RM (`modesVerdict`); the image size queries
+(`CSI 14 t`, `CSI 16 t`), which depart from it; and every other withheld: an ED from 4 and an EL
+from 3, which ECMA-48 does not define and the terminal ignores, as Ghostty 1.4.0, kitty 0.51.1,
+VTE, tmux and xterm 414 ignore the EL and VTE, tmux and xterm the ED, where Ghostty and kitty read
+ED 22 as pushing the screen into the history, then clearing it, SCORC with a parameter, which the
+terminal and kitty ignore, Ghostty, VTE and tmux read as SCORC and xterm reads on past as the same
+sequence, xterm's highlight tracking (SD with more parameters), the window operations, DECLL, CTC,
+ECMA-48's SD (`CSI Ps ^`), the media copy (MC), which the terminal ignores and a client with a
+printer would print, and under MC 5 stop drawing, what linger draws, and every request the
+terminal does not own, among them. -/
 @[expose]
 def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Verdict :=
   let vs := ps.map fun p => p.1
@@ -545,10 +546,11 @@ def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Ver
   | 0x65 => .reads [.cud v0]
   | 0x66 => .reads [.cup v0 v1]
   | 0x68 => modesVerdict false true vs 0x68
-  | 0x69 => if vs.length ≤ 1 ∧ (v0 = 0 ∨ v0 = 4 ∨ v0 = 5) then .departs .printer else .withheld
   | 0x6C => modesVerdict false false vs 0x6C
   | 0x6D => sgrVerdict body ps
-  | 0x72 => .reads [.decstbm v0 v1]
+  | 0x72 =>
+    if 2 ≤ vs.length ∧ v1 = 0 then .rewrites (Vt.Ref.csi (if v0 = 0 then [] else [v0]) 0x72)
+    else .reads [.decstbm v0 v1]
   | 0x73 => if vs = [] then .reads [.scosc []] else .departs .margins
   | 0x74 => if v0 = 14 ∨ v0 = 16 then .departs .images else .withheld
   | 0x75 => if vs = [] then .reads [.scorc []] else .withheld
@@ -577,20 +579,24 @@ def decVerdict (vs : List Nat) (f : UInt8) : Verdict :=
   | _ => .withheld
 
 /-- The verdict of a control sequence with the private marker `marker`, one intermediate byte, the
-final byte and the parameter values `vs`, by those bytes: DECSCUSR (`CSI Ps SP q`) of a shape
-xterm draws, 0 to 6, read as the model reads it; of 7, xterm's cursor as its resources set it, read
-as the cursor the model starts with, the terminal's own shape, steady (`0 SP q`, then `?12l`), as
-xterm shows it under its default resources, a steady block, where xterm under `cursorUnderLine`,
-`cursorBar` or `cursorBlink` shows its own initial cursor, kitty reads 7 as it reads 0, and VTE
-and tmux 3.8 ignore it; and of any other, which xterm and the terminal ignore, withheld; DECSTR
-(`CSI ! p`), which departs from the model; and every other withheld: the rectangle operations, the
-pen and colour stacks, the protection, the bell's volume and the locator's settings among them.
-DECRQM (`CSI Ps $ p`, `CSI ? Ps $ p`) the terminal owns (`Csi.modeAsked`). -/
+final byte and the parameter values `vs`, by those bytes: DECSCUSR (`CSI Ps SP q`) of a shape the
+VT520 and `ctlseqs` define, 0 to 6, read as the model reads it (`Vt.Ref.Seq.act`); of 7, xterm's
+cursor as its resources set it, which the terminal reads as the cursor the model starts with, the
+terminal's own shape, steady, rewritten as that reading (`0 SP q`, then `?12l`), since Ghostty
+1.4.0, VTE 0.84.3 and tmux 3.8a ignore 7 and kitty 0.51.1 reads it as its own shape, blinking; and
+of any other, which the terminal, Ghostty, VTE, tmux and xterm 414 ignore and kitty reads as its own
+shape, blinking when the parameter is odd, withheld; DECSTR (`CSI ! p`), which departs from the
+model; and every other withheld: the rectangle operations, the pen and colour stacks, the
+protection, the bell's volume and the locator's settings among them. DECRQM (`CSI Ps $ p`,
+`CSI ? Ps $ p`) the terminal owns (`Csi.modeAsked`). -/
 @[expose]
 def interVerdict (vs : List Nat) : Option UInt8 → UInt8 → UInt8 → Verdict
   | none, 0x20, 0x71 =>
     if h : vs.getD 0 0 < 7 then .reads [.shape ⟨vs.getD 0 0, h⟩]
-    else if vs.getD 0 0 = 7 then .reads [.shape 0, .set .blink false] else .withheld
+    else
+      if vs.getD 0 0 = 7 then
+        .rewrites ((Vt.Ref.Seq.shape 0).bytes ++ (Vt.Ref.Seq.set .blink false).bytes)
+      else .withheld
   | none, 0x21, 0x70 => .departs .unmodelled
   | _, _, _ => .withheld
 
@@ -845,29 +851,62 @@ def Token.repCount : Token → Nat
   | .raised t _ => t.repCount
   | _ => 1
 
+/-- The runs of a REP's prints from `s`, the terminal after the print that brought the current run
+to `m` prints, with `n` prints left, each of the bytes `b`, after the runs `acc`, latest first: a
+print begins a run when autowrap is set (`Vt.Modes.wrap`) and the print wraps, which on a terminal
+four columns wide or more it does exactly when it moves the cursor back (`cursorPos`), from the
+last column to the second or the third, and on a narrower one every print begins one; any other
+print lengthens the run. -/
+@[expose]
+def repRunsFrom {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat)
+    (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (b : List UInt8) :
+    V → Nat → List Nat → Nat → List Nat
+  | _, m, acc, 0 => (m :: acc).reverse
+  | s, m, acc, n + 1 =>
+    if (getModes s).wrap = true ∧ (colCount s ≤ 3 ∨ (cursorPos (feed s b)).1 < (cursorPos s).1) then
+      repRunsFrom feed colCount cursorPos getModes b (feed s b) 1 (m :: acc) n
+    else repRunsFrom feed colCount cursorPos getModes b (feed s b) (m + 1) acc n
+
+/-- The rows a REP of `n` takes from `v`, a terminal that holds `last` for REP, each as the number
+of the REP's prints it takes, in order: none when the terminal holds no character or `n` is 0, and
+otherwise the runs of `n` prints of its character (`repRunsFrom`), each written
+`String.utf8EncodeChar (Render.scrub c)` and fed to the terminal, the first to `v`. -/
+@[expose]
+def repRuns {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat) (cursorPos : V → Nat × Nat)
+    (getModes : V → Vt.Modes) (v : V) : Option Char → Nat → List Nat
+  | none, _ => []
+  | some _, 0 => []
+  | some c, n + 1 =>
+    repRunsFrom feed colCount cursorPos getModes (String.utf8EncodeChar (Render.scrub c))
+      (feed v (String.utf8EncodeChar (Render.scrub c))) 1 [] n
+
 /-- What the clients see of a stream fed from `v`, a terminal that holds `last` for REP: each
-token as `Token.shown` gives it, but REP (`Verdict.repeated`), however it is written, which they
-see as the character the terminal repeats, then a REP of one fewer, so that each draws what the
-terminal draws whatever character it holds itself: that character, at most as many times as the
-terminal has cells as the REP comes (`Token.repCount`), and nothing when the terminal holds none;
-and a token restated (`Verdict.restates`), which they see as what the terminal reads it as from the
-modes it holds and what XTSAVE saved in it as the token comes (`Restate.bytes`). A token leaves the
-character the next REP repeats as `Token.leaves` says. -/
+token as `Token.shown` gives it, but REP (`Verdict.repeated`), however it is written, and a token
+restated (`Verdict.restates`). REP they see, for each row the terminal's REP takes (`repRuns`), as
+the character the terminal repeats, then a REP of one fewer than the row's prints, or the
+character alone for one print, at most as many prints as the terminal has cells as the REP comes
+(`Token.repCount`), and as nothing when the terminal holds no character: each client then draws
+what the terminal draws whatever character it holds itself, and no REP it is shown wraps, so that
+it draws the same whether its own REP wraps, as Ghostty 1.4.0's and kitty 0.51.1's do, or stops
+at the line's end, as VTE 0.84.3's and tmux 3.8a's do. A token restated they see as what the
+terminal reads it as from the modes it holds and what XTSAVE saved in it as the token comes
+(`Restate.bytes`). A token leaves the character the next REP repeats as `Token.leaves` says. -/
 @[expose]
 def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
-    (getModes : V → Vt.Modes) (getSlots : V → Vt.Slots) : V → Option Char → List Token → List UInt8
+    (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (getSlots : V → Vt.Slots) :
+    V → Option Char → List Token → List UInt8
   | _, _, [] => []
   | v, last, t :: ts =>
     (match t.verdict, last with
       | .repeated, some c =>
-        String.utf8EncodeChar (Render.scrub c) ++
-          (if 2 ≤ min t.repCount (colCount v * rowCount v) then
-            Vt.Ref.csi [min t.repCount (colCount v * rowCount v) - 1] 0x62
-          else [])
+        (repRuns feed colCount cursorPos getModes v (some c)
+              (min t.repCount (colCount v * rowCount v))).flatMap
+          fun m =>
+          String.utf8EncodeChar (Render.scrub c) ++ if 2 ≤ m then Vt.Ref.csi [m - 1] 0x62 else []
       | .repeated, none => []
       | .restates r, _ => r.bytes (getModes v) (getSlots v)
       | _, _ => t.shown) ++
-      visible feed colCount rowCount getModes getSlots (feed v t.bytes) (t.leaves last) ts
+      visible feed colCount rowCount cursorPos getModes getSlots (feed v t.bytes) (t.leaves last) ts
 
 end Terminal.Stream
 
@@ -908,7 +947,9 @@ def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (col
     (∀ ts : List Stream.Token,
       (∀ t ∈ ts, t.Ok) →
         getSlots
-            (feed u (Stream.visible feed colCount rowCount getModes getSlots v (repeats v) ts)) =
+            (feed u
+              (Stream.visible feed colCount rowCount cursorPos getModes getSlots v (repeats v)
+                ts)) =
           getSlots w) ∧
     ((stick w).rows = (stick v).rows →
       (stick v).top < (stick v).bot →
@@ -924,23 +965,26 @@ def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (col
               Shows colCount rowCount getRow cursorPos stick
                   (feed v (ts.flatMap Stream.Token.bytes))
                   (feed u
-                    (Stream.visible feed colCount rowCount getModes getSlots v (repeats v) ts)) ∧
+                    (Stream.visible feed colCount rowCount cursorPos getModes getSlots v (repeats v)
+                      ts)) ∧
                 getPen
                     (feed u
-                      (Stream.visible feed colCount rowCount getModes getSlots v (repeats v) ts)) =
+                      (Stream.visible feed colCount rowCount cursorPos getModes getSlots v
+                        (repeats v) ts)) =
                   getPen (feed v (ts.flatMap Stream.Token.bytes)) ∧
                 ({
                       getModes
                         (feed u
-                          (Stream.visible feed colCount rowCount getModes getSlots v (repeats v)
-                            ts)) with
+                          (Stream.visible feed colCount rowCount cursorPos getModes getSlots v
+                            (repeats v) ts)) with
                       mouse := 0, synchronized := false } :
                     Modes) =
                   { getModes (feed v (ts.flatMap Stream.Token.bytes)) with
                     mouse := 0, synchronized := false } ∧
                 atBoundary
                     (feed u
-                      (Stream.visible feed colCount rowCount getModes getSlots v (repeats v) ts)) =
+                      (Stream.visible feed colCount rowCount cursorPos getModes getSlots v
+                        (repeats v) ts)) =
                   atBoundary (feed v (ts.flatMap Stream.Token.bytes))))
 
 end Terminal.Vt

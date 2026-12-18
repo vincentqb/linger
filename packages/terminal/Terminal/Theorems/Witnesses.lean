@@ -238,6 +238,15 @@ theorem vt_reads_applies :
 theorem vt_repeats_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩
 
+theorem rep_carries_applies :
+    ∃ (v : Vt.Vt) (y : Vt.Vt) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true) (_ : y.atBoundary = true), y.feed [0x7F] = v.feed [0x7F] :=
+  ⟨Vt.Vt.init 1 1, Vt.Vt.init 1 1, .init 1 1, by decide +kernel, by decide +kernel, rfl⟩
+
+theorem rep_bounded_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
 theorem vt_rewrites_applies :
     ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
       v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩

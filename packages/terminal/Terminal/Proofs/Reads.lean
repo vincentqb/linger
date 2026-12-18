@@ -1571,7 +1571,9 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
   · exact absurd hr ansi_never
   · exact absurd hr ansi_never
   · exact absurd rfl hf
-  · -- DECSTBM, written `CSI r` when both parameters are 0
+  · -- DECSTBM, written `CSI r` when both parameters are 0; with a bottom of 0 written, rewritten
+    split at hr
+    · cases hr
     cases hr
     by_cases hz : vs.getD 0 0 = 0 ∧ vs.getD 1 0 = 0
     · exact
@@ -1978,16 +1980,14 @@ theorem osc_reads {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Boo
     | refute hr'
 
 /-- A control sequence the model reads has no intermediate byte, but DECSCUSR (`CSI Ps SP q`),
-which it reads as the cursor's shape its first parameter names, and for 7, the terminal's own
-shape as xterm reads it, as the shape 0 and the cursor steady. -/
+which it reads as the cursor's shape its first parameter names. -/
 theorem reads_inters {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
     (hr : Stream.csiVerdict body f = .reads ss) :
     (Stream.Csi.read body).inters = [] ∨
       (Stream.Csi.read body).marker = none ∧ (Stream.Csi.read body).inters = [0x20] ∧
         f = 0x71 ∧ (Stream.Csi.read body).ignored = false ∧
-        ((∃ h : (Stream.Csi.read body).values.getD 0 0 < 7,
-            ss = [.shape ⟨(Stream.Csi.read body).values.getD 0 0, h⟩]) ∨
-          (Stream.Csi.read body).values.getD 0 0 = 7 ∧ ss = [.shape 0, .set .blink false]) := by
+        ∃ h : (Stream.Csi.read body).values.getD 0 0 < 7,
+          ss = [.shape ⟨(Stream.Csi.read body).values.getD 0 0, h⟩] := by
   unfold Stream.csiVerdict at hr
   dsimp only at hr
   split at hr
@@ -2008,12 +2008,8 @@ theorem reads_inters {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
           · split at hr
             · rename_i h
               injection hr with hr
-              exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', Or.inl ⟨h, hr.symm⟩⟩
-            · split at hr
-              · rename_i h7
-                injection hr with hr
-                exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', Or.inr ⟨h7, hr.symm⟩⟩
-              · cases hr
+              exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', h, hr.symm⟩
+            · split at hr <;> cases hr
           · cases hr
           · cases hr
       · split at hr <;> cases hr

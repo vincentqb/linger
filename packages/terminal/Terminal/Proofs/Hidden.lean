@@ -2503,6 +2503,71 @@ theorem arg_three {ps : List UInt8} (h : ((Stream.Csi.read ps).params.map (·.1)
   rw [h]
   rfl
 
+/-- DECSTBM with a bottom of 0 written, from a boundary, leaves the terminal as its top alone, the
+bottom omitted, does. -/
+theorem stbm_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
+    (hps : ∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) (hm : (Stream.Csi.read ps).marker = none)
+    (hig : (Stream.Csi.read ps).ignored = false)
+    (h0 : ((Stream.Csi.read ps).params.map (·.1)).getD 1 0 = 0) :
+    v.feed
+        (Ref.csi
+          (if ((Stream.Csi.read ps).params.map (·.1)).getD 0 0 = 0 then []
+          else [((Stream.Csi.read ps).params.map (·.1)).getD 0 0])
+          0x72) =
+      v.feed ([0x1B, 0x5B] ++ ps ++ [0x72]) := by
+  have hn' : ((Stream.Csi.read ps).params.map (·.1)).getD 0 0 ≤ 65535 := Reads.value_le ps 0
+  have harg :
+    ∀ i d,
+      (Reads.col ps).arg i d = Reads.dflt d (((Stream.Csi.read ps).params.map (·.1)).getD i 0) :=
+    fun i d => Reads.col_arg ps i d
+  generalize hn : ((Stream.Csi.read ps).params.map (·.1)).getD 0 0 = n at hn' ⊢
+  have hl : (if n = 0 then [] else [n] : List Nat).length ≤ 30 := by split <;> simp
+  have hv : ∀ k ∈ (if n = 0 then [] else [n] : List Nat), k ≤ 65535 := by
+    split
+    · intro k hk
+      cases hk
+    · intro k hk
+      rw [List.mem_singleton] at hk
+      exact hk ▸ hn'
+  have hcsi := Mediation.read_csi (m := none) (by simp) hl
+  have hpar := read_refParams (m := none) (by simp) hl hv (is := []) (by simp)
+  simp only [Option.toList_none, List.nil_append, List.append_nil] at hcsi hpar
+  have hval :
+    ∀ i d,
+      (Reads.col (Ref.params (if n = 0 then [] else [n]))).arg i d =
+        Reads.dflt d ((if n = 0 then [] else [n] : List Nat).getD i 0) := by
+    intro i d
+    rw [Reads.col_arg]
+    show
+      Reads.dflt d
+          (((Stream.Csi.read (Ref.params (if n = 0 then [] else [n]))).params.map (·.1)).getD i 0) =
+        _
+    rw [hpar, List.map_map]
+    simp [Function.comp_def]
+  have hp1 : (Reads.col (Ref.params (if n = 0 then [] else [n]))).priv = 0 := by
+    rw [Reads.col_priv, hcsi.1]
+    rfl
+  have hi1 : (Reads.col (Ref.params (if n = 0 then [] else [n]))).ignore = false := by
+    rw [Reads.col_ignore, hcsi.2.2]
+  have hp2 : (Reads.col ps).priv = 0 := by
+    rw [Reads.col_priv, hm]
+    rfl
+  have hi2 : (Reads.col ps).ignore = false := by rw [Reads.col_ignore, hig]
+  have ha0 :
+    (Reads.col (Ref.params (if n = 0 then [] else [n]))).arg 0 1 = (Reads.col ps).arg 0 1 := by
+    rw [hval, harg, hn]
+    split <;> simp_all
+  have ha1 :
+    (Reads.col (Ref.params (if n = 0 then [] else [n]))).arg 1 v.rows =
+      (Reads.col ps).arg 1 v.rows := by
+    rw [hval, harg, h0]
+    split <;> rfl
+  unfold Ref.csi
+  refine
+    plain_feed_congr hb (refParams_bytes (m := none) (by simp) _) hps (by decide) (by decide) ?_
+  rw [Reads.d72 v (Reads.taken_plain hp1 hi1 _) hp1, Reads.d72 v (Reads.taken_plain hp2 hi2 _) hp2,
+    ha0, ha1]
+
 theorem plain_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UInt8}
     (hps : ∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E)
     (hm : (Stream.Csi.read ps).marker = none) (hig : (Stream.Csi.read ps).ignored = false)
@@ -2557,6 +2622,12 @@ theorem plain_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UInt
         (fun s hs hi => Reads.taken_plain hs hi _) (fun n => (Stream.ansiMode n).isSome)
         (fun n _ w hn => setMode_ansi_idle w (by simpa using hn) false)
   · exact absurd rfl h6
+  · split at h
+    · rename_i hc
+      injection h with h
+      subst h
+      exact stbm_rw hb hps hm hig hc.2
+    · cases h
 
 /-! ## A DECSET or DECRST the mediator rewrites -/
 
@@ -3393,6 +3464,71 @@ theorem colon_rw {v : Vt} (hb : v.atBoundary = true) {a : List UInt8} {f : UInt8
         hsp.2.1 hsp.1 (by rw [hsp.2.2, hig]) (by rw [hvals]) h1 h2
     simpa only [List.append_assoc] using key
 
+/-- DECSCUSR (`CSI Ps SP q`), from a boundary, leaves the terminal as the sequence of its first
+parameter `n`, as a program writes it, `CSI n SP q`, does. -/
+theorem decscusr_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
+    (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
+    (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
+    (n : Nat) (hk : (Stream.Csi.read body).values.getD 0 0 = n) (hn : n ≤ 65535) :
+    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) =
+      v.feed ([0x1B, 0x5B] ++ Ref.dec n ++ [0x20, 0x71]) := by
+  have hsp :=
+    Mediation.read_spelled (m := none) (qs := [n].map (·, false)) (by simp) (by simp) (is := [0x20])
+      (by decide)
+  rw [← Mediation.params_subParams] at hsp
+  have hpar :=
+    read_refParams (m := none) (by simp) (ns := [n]) (by simp) (by simpa using hn) (is := [0x20])
+      (by decide)
+  have hb' :
+    ∀ x ∈ (none : Option UInt8).toList ++ Ref.params [n] ++ [0x20], 0x20 ≤ x ∧ x ≤ 0x3F := by
+    intro x hx
+    rcases List.mem_append.1 hx with hx | hx
+    · have := refParams_bytes (m := none) (by simp) [n] x hx
+      exact ⟨UInt8.le_trans (by decide) this.1, this.2⟩
+    · rw [List.mem_singleton] at hx
+      subst hx
+      decide
+  refine
+    (inter_feed_congr hb hbody hb'
+          (by
+            rw [hin]; decide)
+          (hin.trans hsp.2.1.symm) (hm.trans hsp.1.symm) (hig.trans hsp.2.2.symm) ?_ (by decide)
+          (by decide)).trans
+      (congrArg v.feed ?_)
+  · rw [hk]
+    exact (congrArg (fun l : List (Nat × Bool) => (l.map (·.1)).getD 0 0) hpar).symm
+  · show
+      [0x1B, 0x5B] ++ ([] ++ Ref.dec n ++ [0x20]) ++ [0x71] =
+        [0x1B, 0x5B] ++ Ref.dec n ++ [0x20, 0x71]
+    simp only [List.append_assoc, List.cons_append, List.nil_append]
+
+/-- DECSCUSR 7, which the terminal reads as its own shape, steady, from a boundary, leaves the
+terminal as the shape 0 and then the cursor steady (`?12l`), what the mediator rewrites it to,
+do. -/
+theorem shape7_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
+    (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
+    (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
+    (hk : (Stream.Csi.read body).values.getD 0 0 = 7) :
+    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) =
+      v.feed ((Ref.Seq.shape 0).bytes ++ (Ref.Seq.set .blink false).bytes) := by
+  obtain ⟨hg, hu⟩ := (atBoundary_iff v).1 hb
+  have h7 : [0x1B, 0x5B] ++ Ref.dec 7 ++ [0x20, 0x71] = Render.shapeAnsi 7 := by
+    simp only [Conform.dec_eq_digits, Render.shapeAnsi, Render.csiB]
+  have h0 : (Ref.Seq.shape 0).bytes = Render.shapeAnsi (0 : Fin 7).val := by
+    simp only [Ref.Seq.bytes, Conform.dec_eq_digits, Render.shapeAnsi, Render.csiB]
+  have hb0 : (v.feed (Render.shapeAnsi (0 : Fin 7).val)).atBoundary = true := by
+    rw [Render.shape_feed_eq 0 hg hu]
+    exact (atBoundary_iff _).2 ⟨hg, hu⟩
+  rw [decscusr_feed hb hbody hm hin hig 7 hk (by decide), h7, Render.shape7_feed_eq hg hu,
+    Vt.feed_append, h0,
+    show
+      (Ref.Seq.set .blink false).bytes =
+        [0x1B, 0x5B, 0x3F] ++ Ref.dec 12 ++ [if false then 0x68 else 0x6C]
+      from rfl,
+    Reads.set_feed hb0 (by decide) false, Render.shape_feed_eq 0 hg hu,
+    Reads.calm_ground (by exact hg)]
+  rfl
+
 theorem csi_rw {v : Vt} (hb : v.atBoundary = true) {ps is : List UInt8} {f : UInt8}
     (hps : ∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) (hi1 : ∀ b ∈ is.take 1, 0x20 ≤ b ∧ b ≤ 0x2F)
     (his : ∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x3F) (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) {bytes : List UInt8}
@@ -3435,7 +3571,12 @@ theorem csi_rw {v : Vt} (hb : v.atBoundary = true) {ps is : List UInt8} {f : UIn
     obtain rfl := hnil hin
     simp only [List.append_nil] at h hm hig ⊢
     exact dec_rw hb hps hm hig h
-  · exact (Mediation.inter_rewrites h).elim
+  · obtain ⟨hm, hi, rfl, h7, rfl⟩ := Mediation.interVerdict_rewrites h
+    subst hi
+    refine (shape7_feed (body := ps ++ is) hb (fun b hb' => ?_) hm ‹_› hig h7).symm
+    rcases List.mem_append.mp hb' with h | h
+    · exact ⟨UInt8.le_trans (by decide) (hps b h).1, (hps b h).2⟩
+    · exact his b h
   · cases h
 
 theorem spell_feed {v : Vt} (hb : v.atBoundary = true) {ps is : List UInt8} {f : UInt8}
@@ -3674,44 +3815,6 @@ end Terminal.Vt.Hidden
 
 namespace Terminal.Vt.Reads
 
-/-- DECSCUSR (`CSI Ps SP q`), from a boundary, leaves the terminal as the sequence of its first
-parameter `n`, as a program writes it, `CSI n SP q`, does. -/
-theorem decscusr_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
-    (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
-    (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
-    (n : Nat) (hk : (Stream.Csi.read body).values.getD 0 0 = n) (hn : n ≤ 65535) :
-    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) =
-      v.feed ([0x1B, 0x5B] ++ Ref.dec n ++ [0x20, 0x71]) := by
-  have hsp :=
-    Mediation.read_spelled (m := none) (qs := [n].map (·, false)) (by simp) (by simp) (is := [0x20])
-      (by decide)
-  rw [← Mediation.params_subParams] at hsp
-  have hpar :=
-    Hidden.read_refParams (m := none) (by simp) (ns := [n]) (by simp) (by simpa using hn) (is :=
-      [0x20]) (by decide)
-  have hb' :
-    ∀ x ∈ (none : Option UInt8).toList ++ Ref.params [n] ++ [0x20], 0x20 ≤ x ∧ x ≤ 0x3F := by
-    intro x hx
-    rcases List.mem_append.1 hx with hx | hx
-    · have := Hidden.refParams_bytes (m := none) (by simp) [n] x hx
-      exact ⟨UInt8.le_trans (by decide) this.1, this.2⟩
-    · rw [List.mem_singleton] at hx
-      subst hx
-      decide
-  refine
-    (Hidden.inter_feed_congr hb hbody hb'
-          (by
-            rw [hin]; decide)
-          (hin.trans hsp.2.1.symm) (hm.trans hsp.1.symm) (hig.trans hsp.2.2.symm) ?_ (by decide)
-          (by decide)).trans
-      (congrArg v.feed ?_)
-  · rw [hk]
-    exact (congrArg (fun l : List (Nat × Bool) => (l.map (·.1)).getD 0 0) hpar).symm
-  · show
-      [0x1B, 0x5B] ++ ([] ++ Ref.dec n ++ [0x20]) ++ [0x71] =
-        [0x1B, 0x5B] ++ Ref.dec n ++ [0x20, 0x71]
-    simp only [List.append_assoc, List.cons_append, List.nil_append]
-
 /-- DECSCUSR (`CSI Ps SP q`) of a shape the model reads, from a boundary, leaves the terminal as
 the shape's sequence, as a program writes it, does. -/
 theorem shape_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
@@ -3719,37 +3822,12 @@ theorem shape_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
     (n : Nat) (hk : (Stream.Csi.read body).values.getD 0 0 = n) (h : n < 7) :
     v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) = v.feed (Ref.Seq.shape ⟨n, h⟩).bytes :=
-  decscusr_feed hb hbody hm hin hig n hk (by omega)
+  Hidden.decscusr_feed hb hbody hm hin hig n hk (by omega)
 
 /-- From ground, calming the terminal changes only the character REP repeats. -/
 theorem calm_ground {w : Vt} (hg : w.pstate = .ground) : calm w = { w with last := none } := by
   cases w
   cases hg
-  rfl
-
-/-- DECSCUSR 7, the terminal's own shape as xterm reads it, from a boundary, leaves the terminal
-as the shape 0 and then the cursor steady (`?12l`) do. -/
-theorem shape7_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
-    (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
-    (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
-    (hk : (Stream.Csi.read body).values.getD 0 0 = 7) :
-    v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) =
-      v.feed ((Ref.Seq.shape 0).bytes ++ (Ref.Seq.set .blink false).bytes) := by
-  obtain ⟨hg, hu⟩ := (atBoundary_iff v).1 hb
-  have h7 : [0x1B, 0x5B] ++ Ref.dec 7 ++ [0x20, 0x71] = Render.shapeAnsi 7 := by
-    simp only [Conform.dec_eq_digits, Render.shapeAnsi, Render.csiB]
-  have h0 : (Ref.Seq.shape 0).bytes = Render.shapeAnsi (0 : Fin 7).val := by
-    simp only [Ref.Seq.bytes, Conform.dec_eq_digits, Render.shapeAnsi, Render.csiB]
-  have hb0 : (v.feed (Render.shapeAnsi (0 : Fin 7).val)).atBoundary = true := by
-    rw [Render.shape_feed_eq 0 hg hu]
-    exact (atBoundary_iff _).2 ⟨hg, hu⟩
-  rw [decscusr_feed hb hbody hm hin hig 7 hk (by decide), h7, Render.shape7_feed_eq hg hu,
-    Vt.feed_append, h0,
-    show
-      (Ref.Seq.set .blink false).bytes =
-        [0x1B, 0x5B, 0x3F] ++ Ref.dec 12 ++ [if false then 0x68 else 0x6C]
-      from rfl,
-    set_feed hb0 (by decide) false, Render.shape_feed_eq 0 hg hu, calm_ground (by exact hg)]
   rfl
 
 theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {ps is : List UInt8}
@@ -3771,9 +3849,8 @@ theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {
       show (∀ s ∈ ss, s.Ok) ∧ v.feed ([0x1B, 0x5B] ++ ps ++ [] ++ [f]) = _
       rw [List.append_nil]
       exact csi_reads hv hb hps h1 h2 hr'
-    | cons b
-      is' =>
-      rcases reads_inters hr' with hin | ⟨hm, hin, rfl, hig, ⟨hlt, rfl⟩ | ⟨h7, rfl⟩⟩
+    | cons b is' =>
+      rcases reads_inters hr' with hin | ⟨hm, hin, rfl, hig, hlt, rfl⟩
       · exact absurd hin (read_inters_ne (List.cons_ne_nil b is') hi1)
       · refine ⟨fun s hs => ?_, ?_⟩
         · rw [List.mem_singleton] at hs
@@ -3781,12 +3858,6 @@ theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {
           exact True.intro
         · rw [Mediation.seq_bytes, List.flatMap_cons, List.flatMap_nil, List.append_nil]
           exact shape_feed hb hbody hm hin hig _ rfl hlt
-      · refine ⟨fun s hs => ?_, ?_⟩
-        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
-          rcases hs with rfl | rfl <;> exact True.intro
-        · rw [Mediation.seq_bytes, List.flatMap_cons, List.flatMap_cons, List.flatMap_nil,
-            List.append_nil]
-          exact shape7_feed hb hbody hm hin hig h7
   · have := Mediation.longVerdict_unwritten (Stream.Csi.read (ps ++ is)) f
     rw [hr'] at this
     cases this

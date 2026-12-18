@@ -783,8 +783,9 @@ inductive Piece where
   | shiftIn
   /-- `ESC [ 0 SP q` (DECSCUSR 0): the terminal's own cursor shape. -/
   | shapeDefault
-  /-- `ESC [ 7 SP q` (DECSCUSR 7): the terminal's own cursor shape, as xterm reads it, its cursor
-  as its resources set it. -/
+  /-- `ESC [ 7 SP q` (DECSCUSR 7): the terminal's own cursor shape, as xterm 414 reads it, its
+  cursor as its resources set it, which Ghostty 1.4.0, VTE 0.84.3 and tmux 3.8a ignore and kitty
+  0.51.1 reads as 0. -/
   | shapeOwn
   /-- `ESC ] 9 ;`, a desktop notification's text, `ESC \`. -/
   | notify (cs : List Char)
