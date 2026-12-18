@@ -363,8 +363,9 @@ def Erasing.keeping {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V)
 
 /-- A client fed `bytes` between characters and sequences (`Erasing.keeping`), as a terminal is
 that moves its screen into its history at the erases in display `keeps` takes. Each of these does,
-at the erases its predicate here takes, and none at ED 1, which erases above the cursor: VTE
-(`vteKeeps`), tmux (`tmuxKeeps`), Ghostty (`ghosttyKeeps`) and kitty (`kittyKeeps`).
+at the erases its predicate here takes, and none at ED 1, which erases above the cursor, or at
+ED 3, which erases the history: VTE (`vteKeeps`), tmux (`tmuxKeeps`), Ghostty (`ghosttyKeeps`) and
+kitty (`kittyKeeps`).
 
 What `keep` adds is only what an erase moves into a history. Like linger's terminal, each of
 these and xterm also moves into its history a line scrolled off the top of a region of the whole
@@ -382,27 +383,52 @@ whole screen, which its prologue sets, so that none is written on the last row. 
 session's own region, it writes the tab stops, the title, the modes, the character sets, the pen and
 the cursor, with no line feed of any kind (LF, VT, FF, IND, NEL), SU or DL among them, and the one
 glyph it may print there, which leaves a wrap pending, is printed after a CUP to the cell from which
-it fills its row to the last column, so it does not wrap. -/
+it fills its row to the last column, so it does not wrap.
+
+A repaint of a session with history writes one erase in display besides the clean slates' ED 1:
+ED 3, which erases the client's history before the history's rows scroll into it. It writes ED 3
+with the main screen shown (`altErases`), where each of these erases its history at ED 3, as
+linger's terminal does on either screen; on the alternate screen VTE and tmux erase the main
+screen's history too, and Ghostty and kitty none.
+
+The handback (`Render.leaveFrom`) writes no erase in display, and of its writes only the CAN that
+begins it where the client was not between sequences can move a row into a history, in linger's
+terminal or in any of these: CAN cancels a sequence or a string and moves nothing, but ends a
+character cut short, which linger's mediator never leaves a client inside, with U+FFFD, as each of
+these prints it (`char_cut`), which scrolls the top row into the history when a wrap was pending on
+the last row of a region of the whole screen. Its visit to the alternate screen (`?1049h`,
+`?1049l`) erases only the alternate screen, its reset of the scroll region (`CSI r`) homes the
+cursor, and its CUP to the last row (`CSI 999 ; 1 H`) stops at the screen's edge.
+
+One behaviour stands outside these: tmux 3.8 applies at `?1049l` the resize of the main screen it
+put off while the alternate screen showed (`screen_alternate_off`, screen.c), and moves into its
+history there the rows that linger's terminal moves at the resize itself (`Vt.resize`), so rows a
+repaint's or the handback's `?1049l` moves into tmux's history belong to that resize. -/
 @[expose]
 def keeping {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V) (feed : V → List UInt8 → V)
     (v : V) (bytes : List UInt8) : V := Erasing.text.keeping keeps keep feed v bytes
 
 /-- The erase in display VTE moves its screen into its history at: ED 2, the whole display, before
-which it scrolls every row of the screen into the history (`clear_screen`, src/vteseq.cc). -/
+which it scrolls every row of the screen into the history (`clear_screen`, src/vteseq.cc). At
+ED 3 it erases the main screen's history on either screen (`drop_scrollback`, src/vte.cc). -/
 @[expose]
 def vteKeeps (c : Stream.Csi) : Bool := c.marker.isNone && c.inters.isEmpty && c.value 0 == 2
 
 /-- The erases in display tmux 3.8 moves the lines in use into its history at, with
 `scroll-on-clear` on, as it is by default: ED 2, and ED 0 from the top left corner, which this
 takes from anywhere (`screen_write_clearscreen`, `screen_write_clearendofscreen`,
-screen-write.c). -/
+screen-write.c). At ED 3 it erases the main screen's history on either screen, as its alternate
+screen draws on the grid that holds it (`screen_write_clearhistory`, screen-write.c;
+`screen_alternate_on`, screen.c). -/
 @[expose]
 def tmuxKeeps (c : Stream.Csi) : Bool :=
   c.marker.isNone && c.inters.isEmpty && (c.value 0 == 0 || c.value 0 == 2)
 
 /-- The erases in display Ghostty 1.4 moves its screen into its history at, as ED or as DECSED:
 ED 2 when the last row in use holds a prompt, which this takes wherever the prompt is, and ED 22
-(`eraseDisplay`, `scrollClear`, src/terminal/Terminal.zig). -/
+(`eraseDisplay`, `scrollClear`, src/terminal/Terminal.zig). At ED 3 it erases the history of the
+screen shown, and so none on the alternate screen, which keeps none (`eraseDisplay`,
+src/terminal/Terminal.zig; `eraseHistory`, src/terminal/Screen.zig). -/
 @[expose]
 def ghosttyKeeps (c : Stream.Csi) : Bool :=
   (c.marker.isNone || c.marker == some 0x3F) && c.inters.isEmpty &&
@@ -410,8 +436,25 @@ def ghosttyKeeps (c : Stream.Csi) : Bool :=
 
 /-- The erase in display kitty 0.51 moves its screen into its history at: ED 22, its own, which
 then erases as ED 2 does (`screen_erase_in_display`, `screen_move_into_scrollback`,
-kitty/screen.c). This takes it with any private marker. -/
+kitty/screen.c). This takes it with any private marker. At ED 3 it erases its display, and its
+history on the main screen alone (`screen_erase_in_display`, `screen_clear_scrollback`,
+kitty/screen.c). -/
 @[expose]
 def kittyKeeps (c : Stream.Csi) : Bool := c.inters.isEmpty && c.value 0 == 22
+
+/-- ED 3, the erase in display of the history (`CSI 3 J`), with no private marker or intermediate
+byte. -/
+@[expose]
+def erasesHistory (c : Stream.Csi) : Bool := c.marker.isNone && c.inters.isEmpty && c.value 0 == 3
+
+/-- Whether a client fed `bytes` from `v` (`keeping`) is fed an ED 3 (`erasesHistory`) where `alt`
+holds of it before the erase's final byte: whether the bytes erase its history with its alternate
+screen shown, where the terminals of `keeping` differ (`vteKeeps`, `tmuxKeeps`, `ghosttyKeeps`,
+`kittyKeeps`). -/
+@[expose]
+def altErases {V : Type} (alt : V → Bool) (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) :
+    Bool :=
+  (keeping erasesHistory (fun p : V × Bool => (p.1, p.2 || alt p.1))
+      (fun p bs => (feed p.1 bs, p.2)) (v, false) bytes).2
 
 end Terminal.Vt

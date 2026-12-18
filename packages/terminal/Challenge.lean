@@ -229,33 +229,78 @@ theorem replay_restores_rejects_kept_resaved :
   sorry
 
 theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
+    (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt)
+    (above : keeps (Stream.Csi.read [0x31]) = false)
+    (saved : keeps (Stream.Csi.read [0x33]) = false)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (hw : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w)
     (hcols : w.colCount = v.colCount) (hrows : w.rowCount = v.rowCount)
     (retained : (Render.sbRows v).isEmpty = false) :
     ∃ bytes,
       Replay.Emits Replay.next budget (Replay.start v) bytes ∧
-        (w.feed bytes).scrollback = (Render.sbRows v).toList := by
+        (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+        Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
   sorry
 
 @[kills replay_history]
 theorem replay_history_rejects_silence :
     ¬∀ (budget : Nat),
         0 < budget →
-          ∀ (v w : Vt.Vt),
-            Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
               w.colCount = v.colCount →
               w.rowCount = v.rowCount →
               (Render.sbRows v).isEmpty = false →
               ∃ bytes,
                 Replay.Emits (fun _ _ => none) budget (Replay.start v) bytes ∧
-                  (w.feed bytes).scrollback = (Render.sbRows v).toList := by
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
+  sorry
+
+@[kills replay_history]
+theorem replay_history_rejects_cleared :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.clearingHistory Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
+  sorry
+
+@[kills replay_history]
+theorem replay_history_rejects_alt :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.erasingOnAlt Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
   sorry
 
 @[witness replay_history]
 theorem replay_history_applies :
-    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (w : Vt.Vt) (_ :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (w : Vt.Vt) (keeps : Stream.Csi → Bool) (_ :
+      Vt.Vt → Vt.Vt) (_ : keeps (Stream.Csi.read [0x31]) = false) (_ :
+      keeps (Stream.Csi.read [0x33]) = false) (_ :
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w) (_ :
       w.colCount = v.colCount) (_ : w.rowCount = v.rowCount),
@@ -2671,6 +2716,28 @@ theorem leave_keys_rejects_alt_flags_kept :
 @[kills leave_keys]
 theorem leave_keys_rejects_main_flags_kept :
     ¬∀ (width : Nat), Keys.QuietsBoth (Render.mainFlagsKept width) := by sorry
+
+theorem leave_history (w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt) (width : Nat) :
+    (w.atBoundary = true →
+        (Vt.keeping keeps keep Vt.Vt.feed w (Render.leaveFrom w.atBoundary width)).scrollback =
+          w.scrollback) ∧
+      (w.atBoundary = false →
+        (Vt.keeping keeps keep Vt.Vt.feed w (Render.leaveFrom w.atBoundary width)).scrollback =
+          (w.feed [0x18]).scrollback) := by
+  sorry
+
+@[kills leave_history]
+theorem leave_history_rejects_cleared :
+    ¬∀ (w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt) (width : Nat),
+        (w.atBoundary = true →
+            (Vt.keeping keeps keep Vt.Vt.feed w
+                  (Render.leaveCleared w.atBoundary width)).scrollback =
+              w.scrollback) ∧
+          (w.atBoundary = false →
+            (Vt.keeping keeps keep Vt.Vt.feed w
+                  (Render.leaveCleared w.atBoundary width)).scrollback =
+              (w.feed [0x18]).scrollback) := by
+  sorry
 
 theorem vt_conforms :
     ∃ screen : Vt.Vt → Vt.Ref.Screen,

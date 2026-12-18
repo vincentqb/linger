@@ -32,7 +32,7 @@ them; DECSTR (`CSI ! p`) resets the pen, the modes it names, the region, the sav
 character sets, keeping autowrap on and the cursor where it is; RIS (`ESC c`) erases the history
 and keeps the title; SGR 8 and 28 conceal and reveal, 21 underlines doubly and 24 ends both
 underlines, and `4:0` to `4:5` set the underline's style, no sub-parameter read as a parameter of
-its own; DEC Special Graphics draws xterm's table, `_` as a blank and `0` as itself; `CSI s` and
+its own; DEC Special Graphics draws the VT100's table, `_` as a blank and `0` as itself; `CSI s` and
 `CSI u` with a parameter do nothing; HP's memory lock and unlock (`ESC l`, `ESC m`) set the
 region's top; DECRC and leaving the alternate screen with 1049 restore the character sets; CAN and
 SUB cancel a sequence or a string, SUB drawing `␦`; a C1 control is ignored; inside a sequence a
@@ -168,7 +168,7 @@ def drawn : IO Unit := do
   expect
       (baseAt graphics 0 0 == ' ' && baseAt graphics 1 0 == '0' && baseAt graphics 2 0 == '⎻' &&
         baseAt graphics 3 0 == 'π')
-      "DEC Special Graphics draws xterm's charsets.dat: _ as a blank, 0 as itself, p as scan line 3 and { as pi"
+      "DEC Special Graphics draws the VT100's table: _ as a blank, 0 as itself, p as scan line 3 and { as pi"
   let moved :=
     (Vt.init 4 2).feed
       (Seq.bytes .decsc ++ [0x61] ++ Seq.bytes (.scosc [1]) ++ [0x62] ++ Seq.bytes (.scorc [1]))

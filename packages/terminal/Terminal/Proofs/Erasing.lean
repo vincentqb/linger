@@ -13,15 +13,20 @@ import all Terminal.Proofs.Render.Modes
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Shows
+import all Terminal.Proofs.Render.Tabs
+import all Terminal.Proofs.Leave
 
-/-! # A repaint of a session with no history keeps a client's
+/-! # A repaint and the handback keep a client's history
 
 A client that moves its screen into its history at the erases in display a predicate takes
 (`Vt.keeping`) is fed bytes as linger's terminal is when the predicate refuses each erase they
-end (`keeping_eq_feed`). The bytes of a repaint of a session with no history leave the reading in
-text and end only one erase, the clean slates' ED 1 (`Erases.silent_synced`), so such a client is
-fed the repaint as linger's terminal is (`keeping_synced`), whose history the repaint keeps, from a
-history of its own or from an empty one (`synced_sb_keeps`).
+end (`keeping_eq_feed`). The bytes of a repaint leave the reading in text and end only the clean
+slates' ED 1 and, for a session with history, one ED 3 (`Erases.silent_synced`), so such a client
+is fed the repaint as linger's terminal is (`keeping_synced`): a repaint of a session with no
+history keeps its history, from a history of its own or from an empty one (`synced_sb_keeps`),
+and one of a session with history writes its ED 3 with the client's main screen shown
+(`Erases.altErases_synced`). The handback ends no erase (`Erases.silent_leaveFrom`) and keeps the
+client's history but for what the CAN before it moves (`leave_history_holds`).
 
 The repaint is assembled from one lemma per construct over `Erases.Silent`, as `Fine` is in
 `packages/terminal/Terminal/Proofs/Joined.lean`. -/
@@ -518,14 +523,33 @@ theorem silent_gridAnsi (grid : Array Row) : Silent ok (gridAnsi grid) :=
     (by simpa [csiPlain] using silent_csiPlain (ok := ok) 0x48 (by decide) (by decide) (by decide))
     silent_crlf silent_rowAnsi grid
 
-/-- The history's replay of a session with none: the modes it sets, and no erase. -/
-theorem silent_scrollbackAnsi (v : Vt) (hne : (sbRows v).isEmpty = true) :
+/-- ED 3, the erase in display of the history, which `ok` takes when it takes `3`. -/
+theorem silent_ed3 (h : ok [0x33]) : Silent ok (csiNum 3 0x4A) :=
+  silent_csi _ _ (paramBytes_range (paramBytes_digits 3)) (by decide) (by decide) fun _ => by
+    rw [show digits 3 = [0x33] by decide +kernel]
+    exact h
+
+/-- The CRLFs that scroll a history's last rows off the screen. -/
+theorem silent_crlfs (n : Nat) : Silent ok (List.replicate n crlfB).flatten := by
+  induction n with
+  | zero => exact Silent.nil
+  | succ n ih =>
+    rw [List.replicate_succ, List.flatten_cons]
+    exact Silent.append silent_crlf ih
+
+/-- The history's replay: the modes it sets, after, for a session with history, ED 3, which `ok`
+takes when it takes `3`, the history's rows and the CRLFs that scroll them off the screen. -/
+theorem silent_scrollbackAnsi (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) :
     Silent ok (scrollbackAnsi v) := by
   unfold scrollbackAnsi
-  rw [ite_eq_left hne]
-  exact
-    Silent.streamPred.append4 Silent.nil (silent_csiNum 4 0x6C (by decide) (by decide) (by decide))
+  refine
+    Silent.streamPred.append4 ?_ (silent_csiNum 4 0x6C (by decide) (by decide) (by decide))
       (silent_modeSet 6 false) (silent_modeSet 7 true)
+  by_cases hne : (sbRows v).isEmpty = true
+  · rw [ite_eq_left hne]
+    exact Silent.nil
+  · rw [ite_eq_right hne]
+    exact ((silent_ed3 (h3.resolve_left hne)).append (silent_gridAnsi _)).append (silent_crlfs _)
 
 theorem silent_prologueAnsi (v : Vt) : Silent ok (prologueAnsi v) := by
   unfold prologueAnsi
@@ -581,10 +605,10 @@ theorem silent_keptAnsi (v : Vt) (h : ok [0x31]) : Silent ok (keptAnsi v) := by
         (silent_originOffAnsi _))
       (silent_modeSet 47 false)
 
-theorem silent_screensAnsi (v : Vt) (hne : (sbRows v).isEmpty = true) (h : ok [0x31]) :
+theorem silent_screensAnsi (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) (h : ok [0x31]) :
     Silent ok (screensAnsi v) := by
   unfold screensAnsi
-  refine Silent.append (silent_scrollbackAnsi v hne) ?_
+  refine Silent.append (silent_scrollbackAnsi v h3) ?_
   split
   · exact Silent.append (silent_keptAnsi v h) (silent_gridAnsi _)
   · exact
@@ -654,8 +678,8 @@ theorem silent_cursorPendingAnsi (v : Vt) : Silent ok (cursorPendingAnsi v) := b
     · exact silent_csiNum 4 _ (by decide) (by decide) (by decide)
   · exact Silent.nil
 
-/-- A repaint of a session with no history: its only erase is the clean slates' ED 1. -/
-theorem silent_restore (v : Vt) (hne : (sbRows v).isEmpty = true) (h : ok [0x31]) :
+/-- A repaint: its erases are the clean slates' ED 1 and, for a session with history, ED 3. -/
+theorem silent_restore (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) (h : ok [0x31]) :
     Silent ok (restore v) := by
   unfold restore restoreBody
   refine Silent.append (Silent.append ?_ (silent_cursorAnsi v)) (silent_cursorPendingAnsi v)
@@ -666,17 +690,17 @@ theorem silent_restore (v : Vt) (hne : (sbRows v).isEmpty = true) (h : ok [0x31]
   refine Silent.append ?_ (silent_tabsAnsi v)
   refine Silent.append ?_ (silent_regionAnsi v)
   refine Silent.append ?_ (silent_savedAnsi v)
-  refine Silent.append ?_ (silent_screensAnsi v hne h)
+  refine Silent.append ?_ (silent_screensAnsi v h3 h)
   exact
     Silent.append
       (Silent.append (silent_prologueAnsi v)
         (silent_csiNum 0 0x6D (by decide) (by decide) (by decide)))
       (silent_cleanAnsi h)
 
-theorem silent_synced (v : Vt) (hne : (sbRows v).isEmpty = true) (h : ok [0x31]) :
+theorem silent_synced (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) (h : ok [0x31]) :
     Silent ok (synced v) := by
   unfold synced
-  refine Silent.append (Silent.append ?_ (silent_restore v hne h)) ?_
+  refine Silent.append (Silent.append ?_ (silent_restore v h3 h)) ?_
   · exact
       silent_csi_ne [0x3F, 0x32, 0x30, 0x32, 0x36] 0x68 (by decide) (by decide) (by decide)
         (by decide)
@@ -684,7 +708,207 @@ theorem silent_synced (v : Vt) (hne : (sbRows v).isEmpty = true) (h : ok [0x31])
       silent_csi_ne [0x3F, 0x32, 0x30, 0x32, 0x36] 0x6C (by decide) (by decide) (by decide)
         (by decide)
 
+/-! ## The handback -/
+
+theorem silent_leaveHead : Silent ok leaveHead :=
+  Silent.of_eval (by decide +kernel) (by decide +kernel)
+
+theorem silent_leaveTail : Silent ok leaveTail :=
+  Silent.of_eval (by decide +kernel) (by decide +kernel)
+
+/-- The handback ends no erase in display and leaves the reading in text. -/
+theorem silent_leaveAnsi (width : Nat) : Silent ok (leaveAnsi width) := by
+  rw [leave_parts, tabStops_bytes]
+  refine Silent.append (Silent.append silent_leaveHead ?_) silent_leaveTail
+  exact
+    Silent.append
+      (Silent.streamPred.ite (fun _ => Silent.nil) fun _ =>
+        Silent.append (silent_csiNum 3 0x67 (by decide) (by decide) (by decide))
+          (Silent.streamPred.flatMap fun i =>
+            Silent.append (silent_csiNum (i + 1) 0x47 (by decide) (by decide) (by decide))
+              (silent_escSeq 0x48 (by decide) (by decide) (by decide))))
+      (silent_csiPriv 5 0x57 (by decide) (by decide) (by decide))
+
+/-- What a client writes to hand the terminal back ends no erase in display. -/
+theorem silent_leaveFrom (b : Bool) (width : Nat) : Silent ok (leaveFrom b width) := by
+  unfold leaveFrom
+  refine Silent.append ?_ (silent_leaveAnsi width)
+  cases b
+  · exact silent_ctl 0x18 (by decide) (by decide)
+  · exact Silent.nil
+
 end
+
+/-! ## Where a repaint erases the client's history -/
+
+theorem keeping_append {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V)
+    (feed : V → List UInt8 → V) :
+    ∀ (s : Erasing) (v : V) (a b : Bytes),
+      Erasing.keeping keeps keep feed s v (a ++ b) =
+        Erasing.keeping keeps keep feed (after s a) (Erasing.keeping keeps keep feed s v a) b
+  | _, _, [], _ => rfl
+  | s, _, x :: a, b => keeping_append keeps keep feed (s.step x).1 _ a b
+
+/-- The mark `Vt.altErases` raises, over linger's terminal. -/
+abbrev mark (p : Vt × Bool) : Vt × Bool := (p.1, p.2 || (stick p.1).alt)
+
+/-- The feed `Vt.altErases` carries its mark through, over linger's terminal. -/
+abbrev pfeed (p : Vt × Bool) (bs : Bytes) : Vt × Bool := (p.1.feed bs, p.2)
+
+theorem marks_fst :
+    ∀ (s : Erasing) (p : Vt × Bool) (bytes : Bytes),
+      (Erasing.keeping erasesHistory mark pfeed s p bytes).1 = p.1.feed bytes
+  | _, _, [] => rfl
+  | s, p, b :: bs => by
+    show
+      (Erasing.keeping erasesHistory mark pfeed (s.step b).1
+            (pfeed
+              (if ((s.step b).2.any fun ps => erasesHistory (Stream.Csi.read ps)) then mark p
+              else p)
+              [b])
+            bs).1 =
+        _
+    rw [marks_fst]
+    split <;> rfl
+
+theorem marks_silent {bytes : Bytes}
+    (h : Silent (fun ps => erasesHistory (Stream.Csi.read ps) = false) bytes) (p : Vt × Bool) :
+    Erasing.keeping erasesHistory mark pfeed .text p bytes = (p.1.feed bytes, p.2) :=
+  keeping_eq_feed erasesHistory mark pfeed (fun _ => rfl) (fun _ _ _ => rfl) .text p bytes h.2
+
+/-- Bytes from text to text that erase a client's history, read from `u`, only on its main
+screen. -/
+def MainErases (u : Vt) (bytes : Bytes) : Prop :=
+  after .text bytes = .text ∧
+    (Erasing.keeping erasesHistory mark pfeed .text (u, false) bytes).2 = false
+
+theorem MainErases.of_silent {bytes : Bytes}
+    (h : Silent (fun ps => erasesHistory (Stream.Csi.read ps) = false) bytes) (u : Vt) :
+    MainErases u bytes := ⟨h.1, by rw [marks_silent h]⟩
+
+theorem MainErases.append {u : Vt} {a b : Bytes} (ha : MainErases u a)
+    (hb : MainErases (u.feed a) b) : MainErases u (a ++ b) := by
+  refine ⟨by rw [after_append, ha.1, hb.1], ?_⟩
+  rw [keeping_append, ha.1]
+  have hp : Erasing.keeping erasesHistory mark pfeed .text (u, false) a = (u.feed a, false) :=
+    Prod.ext (marks_fst .text (u, false) a) ha.2
+  rw [hp]
+  exact hb.2
+
+theorem MainErases.ed3 {u : Vt} (h : (stick (u.feed [0x1B, 0x5B, 0x33])).alt = false) :
+    MainErases u (csiNum 3 0x4A) := by
+  refine ⟨by decide +kernel, ?_⟩
+  rw [show csiNum 3 0x4A = [0x1B, 0x5B, 0x33, 0x4A] by decide +kernel]
+  show (u.feed [0x1B, 0x5B, 0x33], false || (stick (u.feed [0x1B, 0x5B, 0x33])).alt).2 = false
+  rw [h]
+  rfl
+
+/-- Where a client of the session's size stands at its history's ED 3, after the clean slate: on
+its main screen, whichever it was on before the repaint. -/
+theorem main_at_ed3 (v u : Vt) (hu : LiveReachableVt u) (hc : u.cols = v.cols)
+    (hr : u.rows = v.rows) :
+    (stick ((u.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed [0x1B, 0x5B, 0x33])).alt =
+      false := by
+  have hpre :
+    prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi =
+      0x1B :: (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi).tail :=
+    rfl
+  have hab :
+    u.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) =
+      (u.abortUtf8 0x1B).feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) := by
+    rw [hpre, feed_cons, feed_cons]
+    rcases u8Ground_of_liveReachable hu with h0 | hg
+    · rw [abortUtf8_idle 0x1B h0]
+    · rw [step_esc_eq hg]
+  have he :=
+    paint_entry v (u.abortUtf8 0x1B) (Good.abortUtf8 0x1B (good_of_liveReachable hu))
+      (renderable_abortUtf8 (renderable_of_liveReachable hu) 0x1B)
+      ((congrArg Prod.fst (dims_abortUtf8 u 0x1B)).trans hc)
+      ((congrArg Prod.snd (dims_abortUtf8 u 0x1B)).trans hr)
+      (ua_abortUtf8_esc (u8Ok_of_liveReachable hu)) (un_abortUtf8_esc u)
+  have hg := he.2.2.2.2.1
+  have hun := he.2.2.2.2.2.1
+  have hst := he.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  rw [hab]
+  generalize (u.abortUtf8 0x1B).feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) =
+    y at hg hun hst
+  rw [show y.feed [0x1B, 0x5B, 0x33] = (y.feed [0x1B, 0x5B]).feed [0x33] from rfl,
+    keeps_csi_open hg hun]
+  obtain ⟨s', hs', -, -⟩ :=
+    csi_param_run_marks [0x33] (v := { y with pstate := .csi {} }) rfl hun
+      (fun b hb => by
+        rw [List.mem_singleton.mp hb]; decide)
+  rw [hs']
+  show (stick y).alt = false
+  rw [hst]
+
+/-- **A repaint of a session with history erases a client's history only on its main screen**:
+its one ED 3 follows the clean slate, which the prologue's `?1049l` leaves on the main screen. -/
+theorem mainErases_synced (v w : Vt) (hw : LiveReachableVt w) (hcols : w.cols = v.cols)
+    (hrows : w.rows = v.rows) (hne : (sbRows v).isEmpty = false) : MainErases w (synced v) := by
+  have refuse1 : erasesHistory (Stream.Csi.read [0x31]) = false := by decide
+  obtain ⟨hc, hr, hlive⟩ := syncBegin_keeps w
+  have halt := main_at_ed3 v (w.feed syncBegin) (hlive hw) (hc.trans hcols) (hr.trans hrows)
+  unfold synced
+  refine
+    MainErases.append (MainErases.append (MainErases.of_silent ?_ w) ?_) (MainErases.of_silent ?_ _)
+  · exact
+      silent_csi_ne [0x3F, 0x32, 0x30, 0x32, 0x36] 0x68 (by decide) (by decide) (by decide)
+        (by decide)
+  rotate_left
+  · exact
+      silent_csi_ne [0x3F, 0x32, 0x30, 0x32, 0x36] 0x6C (by decide) (by decide) (by decide)
+        (by decide)
+  generalize w.feed syncBegin = u at halt
+  unfold restore restoreBody
+  refine
+    MainErases.append (MainErases.append ?_ (.of_silent (silent_cursorAnsi v) _))
+      (.of_silent (silent_cursorPendingAnsi v) _)
+  refine MainErases.append ?_ (.of_silent (silent_penSgr _) _)
+  refine MainErases.append ?_ (.of_silent (silent_charsetAnsi v) _)
+  refine MainErases.append ?_ (.of_silent (silent_modesAnsi v) _)
+  refine MainErases.append ?_ (.of_silent (silent_titleAnsi v) _)
+  refine MainErases.append ?_ (.of_silent (silent_tabsAnsi v) _)
+  refine MainErases.append ?_ (.of_silent (silent_regionAnsi v) _)
+  refine MainErases.append ?_ (.of_silent (silent_savedAnsi v) _)
+  refine
+    MainErases.append
+      (.of_silent
+        ((Silent.append (silent_prologueAnsi v)
+              (silent_csiNum 0 0x6D (by decide) (by decide) (by decide))).append
+          (silent_cleanAnsi refuse1))
+        _)
+      ?_
+  unfold screensAnsi
+  refine MainErases.append ?_ (.of_silent ?_ _)
+  · unfold scrollbackAnsi
+    rw [ite_eq_right (by simp [hne])]
+    refine
+      MainErases.append
+        (MainErases.append
+          (MainErases.append ?_
+            (.of_silent (silent_csiNum 4 0x6C (by decide) (by decide) (by decide)) _))
+          (.of_silent (silent_modeSet 6 false) _))
+        (.of_silent (silent_modeSet 7 true) _)
+    exact
+      MainErases.append (MainErases.append (MainErases.ed3 halt) (.of_silent (silent_gridAnsi _) _))
+        (.of_silent (silent_crlfs _) _)
+  · split
+    · exact Silent.append (silent_keptAnsi v refuse1) (silent_gridAnsi _)
+    · exact
+        Silent.append
+          (Silent.append
+            (Silent.append (Silent.append (silent_gridAnsi _) (silent_parkAnsi _ _ _))
+              (silent_charsetsAround _
+                (Silent.append (silent_csiPriv 1049 0x68 (by decide) (by decide) (by decide))
+                  silent_pop)))
+            (silent_originOffAnsi _))
+          (silent_gridAnsi _)
+
+theorem altErases_synced (v w : Vt) (hw : LiveReachableVt w) (hcols : w.cols = v.cols)
+    (hrows : w.rows = v.rows) (hne : (sbRows v).isEmpty = false) :
+    Vt.altErases (fun u => (stick u).alt) Vt.feed w (synced v) = false :=
+  (mainErases_synced v w hw hcols hrows hne).2
 
 end Erases
 
@@ -692,12 +916,14 @@ end Erases
 
 open Terminal.Vt
 
-/-- **A client fed a repaint of a session with no history is fed it as linger's terminal is**,
-when it moves nothing into its history at ED 1, which is the repaint's only erase in display. -/
+/-- **A client fed a repaint is fed it as linger's terminal is**, when it moves nothing into its
+history at ED 1, the clean slates' erase in display, nor, for a session with history, at ED 3,
+the repaint's only other one. -/
 theorem keeping_synced (v w : Vt) (keeps : Stream.Csi → Bool) (keep : Vt → Vt)
-    (above : keeps (Stream.Csi.read [0x31]) = false) (hne : (sbRows v).isEmpty = true) :
+    (above : keeps (Stream.Csi.read [0x31]) = false)
+    (h3 : (sbRows v).isEmpty = true ∨ keeps (Stream.Csi.read [0x33]) = false) :
     Vt.keeping keeps keep Vt.feed w (synced v) = w.feed (synced v) :=
-  Erases.keeping_of_silent (Erases.silent_synced v hne above) keep w
+  Erases.keeping_of_silent (Erases.silent_synced v h3 above) keep w
 
 /-- The opening bracket of a synchronized update keeps the history, between sequences. -/
 theorem fixes_sb_syncBegin : Fixes (fun v : Vt => v.sb) syncBegin := by
@@ -720,5 +946,122 @@ theorem synced_sb_keeps (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableV
   rw [feed_synced]
   generalize (w.feed syncBegin).feed (restore v) = U at h ⊢
   exact h.trans hsb
+
+/-! ## The handback keeps the client's history -/
+
+/-- DECSTBM with no parameters leaves the ring alone. -/
+theorem fixes_sb_stbm : Fixes (fun v : Vt => v.sb) (csiPlain 0x72) := by
+  rw [show csiPlain 0x72 = csiB ++ [] ++ [0x72] from by simp [csiPlain]]
+  exact
+    fixes_csi_seq_plain psBlind_sb [] 0x72 ParamBytes.nil (by decide) (by decide)
+      (fun w t _ => sb_csiDispatch_stbm w t)
+
+/-- The empty title leaves the ring alone: its ESC ends no character, as nothing is half-decoded. -/
+theorem fixes_sb_defaultTitleAnsi : Fixes (fun v : Vt => v.sb) defaultTitleAnsi := by
+  intro v hg hu
+  rw [defaultTitleAnsi_feed hg]
+  refine ⟨rfl, un_abortUtf8_esc v, ?_⟩
+  show (v.abortUtf8 0x1B).sb = v.sb
+  unfold Vt.abortUtf8
+  rw [ite_eq_right (by simp [hu])]
+
+theorem fixes_sb_leaveHead : Fixes (fun v : Vt => v.sb) leaveHead := by
+  unfold leaveHead
+  exact
+    ((((((((((fixes_sb_escSeq 0x5C (by decide)).append (fixes_sb_modeSet 69 false)).append
+                                      (fixes_sb_modeSet 1049 true)).append
+                                  (fixes_decst8c psBlind_sb)).append
+                              (Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3C) (final := 0x75)
+                                (by decide) (by decide) [99] (by decide) (by decide))).append
+                          (fixes_sb_modeSet 1049 false)).append
+                      (fixes_unlink psBlind_sb)).append
+                  (fixes_colourReset psBlind_sb (.inl rfl))).append
+              (fixes_colourReset psBlind_sb (.inr (.inl rfl)))).append
+          (fixes_colourReset psBlind_sb (.inr (.inr (.inl rfl))))).append
+      (fixes_colourReset psBlind_sb (.inr (.inr (.inr rfl))))
+
+theorem fixes_sb_tabStops (width : Nat) :
+    Fixes (fun v : Vt => v.sb) ((tabStops width).flatMap Write.bytes) := by
+  rw [tabStops_bytes]
+  exact
+    ((Fixes.streamPred _).ite (fun _ => Fixes.nil _) fun _ =>
+          (fixes_csiNum psBlind_sb 3 0x67 (by decide) (by decide) sb_csiDispatch_tbc).append
+            ((Fixes.streamPred _).flatMap fun i =>
+              (fixes_csiNum psBlind_sb (i + 1) 0x47 (by decide) (by decide)
+                    sb_csiDispatch_cha).append
+                (fixes_sb_escSeq 0x48 (by decide)))).append
+      (fixes_decst8c psBlind_sb)
+
+theorem fixes_sb_leaveTail : Fixes (fun v : Vt => v.sb) leaveTail := by
+  unfold leaveTail
+  refine Fixes.append ?_ fixes_sb_defaultTitleAnsi
+  refine Fixes.append ?_ (fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr)
+  refine
+    Fixes.append ?_ (fixes_csiNum2 psBlind_sb 999 1 0x48 (by decide) (by decide) sb_csiDispatch_cup)
+  refine Fixes.append ?_ fixes_sb_shiftIn
+  refine Fixes.append ?_ (fixes_sb_escCharset 0x29 0x42 (by decide) (by decide) (by decide))
+  refine Fixes.append ?_ (fixes_sb_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
+  refine Fixes.append ?_ fixes_sb_stbm
+  refine Fixes.append ?_ (fixes_sb_modeSet 2026 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 7 true)
+  refine Fixes.append ?_ (fixes_sb_modeSet 6 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 5 false)
+  refine
+    Fixes.append ?_
+      (Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3C) (final := 0x75) (by decide) (by decide)
+        [99] (by decide) (by decide))
+  refine
+    Fixes.append ?_
+      (Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3E) (final := 0x6D) (by decide) (by decide)
+        [4] (by decide) (by decide))
+  refine Fixes.append ?_ (fixes_sb_escSeq 0x3E (by decide))
+  refine Fixes.append ?_ (fixes_sb_modeSet 1 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1034 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1004 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1016 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1015 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1006 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1005 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1003 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1002 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1001 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 1000 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 9 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 2004 false)
+  refine Fixes.append ?_ (fixes_sb_modeSet 25 true)
+  refine Fixes.append ?_ (fixes_shape7 fun _ _ _ => rfl)
+  refine Fixes.append ?_ (fixes_shapeAnsi (fun _ _ _ => rfl) 0)
+  exact (fixes_sb_irm false).append (fixes_sb_modeSet 12 false)
+
+/-- **The handback leaves the ring alone**, from between sequences and characters: none of its
+writes is an erase in display, a reset or a line feed of any kind, and its visit to the alternate
+screen and its scroll region move no row. -/
+theorem fixes_sb_leaveAnsi (width : Nat) : Fixes (fun v : Vt => v.sb) (leaveAnsi width) := by
+  rw [leave_parts]
+  exact (fixes_sb_leaveHead.append (fixes_sb_tabStops width)).append fixes_sb_leaveTail
+
+/-- **The handback keeps the client's history**, on a client that moves its screen into its
+history at the erases in display `keeps` takes: it ends none (`Erases.silent_leaveFrom`), so such a
+client is fed it as linger's terminal is, whose history it keeps between sequences and characters
+(`fixes_sb_leaveAnsi`), and, after the CAN that ends a sequence or a string the client was inside
+(`can_grounds`), keeps as CAN left it, which moves a row into it only when CAN ends a character cut
+short with U+FFFD, which wraps there. Rows tmux 3.8 moves into its history at the handback's
+`?1049l` belong to the resize it put off while the alternate screen showed (`screen_alternate_off`,
+screen.c), not to the handback. -/
+theorem leave_history_holds (w : Vt) (keeps : Stream.Csi → Bool) (keep : Vt → Vt) (width : Nat) :
+    (w.atBoundary = true →
+        (Vt.keeping keeps keep Vt.feed w (leaveFrom w.atBoundary width)).scrollback =
+          w.scrollback) ∧
+      (w.atBoundary = false →
+        (Vt.keeping keeps keep Vt.feed w (leaveFrom w.atBoundary width)).scrollback =
+          (w.feed [0x18]).scrollback) := by
+  rw [Erases.keeping_of_silent (Erases.silent_leaveFrom w.atBoundary width) keep w]
+  refine ⟨fun hb => ?_, fun hb => ?_⟩
+  · obtain ⟨hg, hu⟩ := (atBoundary_iff w).mp hb
+    rw [hb, scrollback_eq, scrollback_eq]
+    exact congrArg Ring.toList (fixes_sb_leaveAnsi width w hg hu).2.2
+  · obtain ⟨hg, hu, -⟩ := can_grounds w
+    rw [hb, scrollback_eq, scrollback_eq]
+    exact congrArg Ring.toList (fixes_sb_leaveAnsi width (w.step 0x18) hg hu).2.2
 
 end Terminal.Render

@@ -39,6 +39,7 @@ import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
 import all Terminal.Proofs.Keys
+import all Terminal.Proofs.Erasing
 
 /-! # Part 4 of `Challenge.lean`: bounded work, texts and writes
 
@@ -632,5 +633,31 @@ theorem leave_keys_rejects_main_flags_kept :
   -- the handback without its pop on the main screen, after which kitty keeps encoding keys for
   -- the shell with the flags a program pushed
   exact absurd (h 0 Keys.pushedMain).1 (by decide +kernel)
+
+theorem leave_history (w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt) (width : Nat) :
+    (w.atBoundary = true →
+        (Vt.keeping keeps keep Vt.Vt.feed w (Render.leaveFrom w.atBoundary width)).scrollback =
+          w.scrollback) ∧
+      (w.atBoundary = false →
+        (Vt.keeping keeps keep Vt.Vt.feed w (Render.leaveFrom w.atBoundary width)).scrollback =
+          (w.feed [0x18]).scrollback) := Render.leave_history_holds w keeps keep width
+
+theorem leave_history_rejects_cleared :
+    ¬∀ (w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt) (width : Nat),
+        (w.atBoundary = true →
+            (Vt.keeping keeps keep Vt.Vt.feed w
+                  (Render.leaveCleared w.atBoundary width)).scrollback =
+              w.scrollback) ∧
+          (w.atBoundary = false →
+            (Vt.keeping keeps keep Vt.Vt.feed w
+                  (Render.leaveCleared w.atBoundary width)).scrollback =
+              (w.feed [0x18]).scrollback) := by
+  intro h
+  -- a fresh cell, handed back with ED 2 first, to a cell that moves its screen into its history
+  -- there, as VTE does: the line feed it writes there scrolls the cell's one row into its history
+  exact
+    absurd
+      (congrArg List.length ((h (Vt.Vt.init 1 1) Vt.vteKeeps (fun u => u.feed [0x0A]) 0).1 rfl))
+      (by decide +kernel)
 
 end Terminal

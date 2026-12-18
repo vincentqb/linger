@@ -6,17 +6,21 @@ import all Terminal.CoreCode.Replay
 import Terminal.CoreSpec.Wrong
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Joined
+import all Terminal.Proofs.Render.Scrollback
 
 /-! # A stream with its chunks respelled
 
 A wrong step that respells each chunk of the replay's, within the budget, and leaves its plans
 (`Replay.refit`), such as `Replay.releading` (`releading_refit`), `Replay.unpopping`
-(`unpopping_refit`) and `Replay.erasingWhole` (`erasingWhole_refit`), streams from a plan to its
-end (`emits_refit`). Its stream is its first chunks, which the kernel computes, then the replay's
-from the plan they leave (`Emits.peel`, `planAfter_refit`), which is the plan's remaining bytes
-when no chunk there is respelled (`refit_tail`): when they hold no pattern the respelling looks
-for (`relead_fixed`, `unpopped_fixed`, `wholeErased_fixed`). For a repaint of an empty title, that
-is its first chunks up to the title's text, then its last stage (`refit_stream`). -/
+(`unpopping_refit`), `Replay.erasingWhole` (`erasingWhole_refit`), `Replay.clearingHistory`
+(`clearingHistory_refit`) and `Replay.erasingOnAlt` (`erasingOnAlt_refit`), streams from a plan
+to its end (`emits_refit`). Its stream is its first chunks, which the kernel computes, then the
+replay's from the plan they leave (`Emits.peel`, `planAfter_refit`), which is the plan's remaining
+bytes when no chunk there is respelled (`refit_tail`): when they hold no pattern the respelling
+looks for (`relead_fixed`, `unpopped_fixed`, `wholeErased_fixed`, `historyCleared_fixed`,
+`altErased_fixed`). For a repaint of an empty title, that is its first chunks up to the title's
+text, then its last stage (`refit_stream`), as for a session with one line of history
+(`retained_plan`). -/
 
 namespace Terminal.Replay
 
@@ -191,5 +195,63 @@ theorem wholeErased_fixed :
     have ih := wholeErased_fixed hr
     simp only [Render.wholeErased] at ih ⊢
     simp only [Render.wholeFrom, hp, Bool.false_eq_true, ite_false, ih]
+
+/-- ED 2 after a repaint's history is a respelling of each chunk (`Render.historyCleared`). -/
+theorem clearingHistory_refit : clearingHistory next = refit Render.historyCleared next := rfl
+
+theorem clearedFrom_fixed :
+    ∀ {cr : Bool} {bytes : Render.Bytes},
+      ¬Render.historyEnd <:+: bytes →
+        (cr = true → ¬(0x0A :: Vt.Ref.csi [4] 0x6C) <+: bytes) → Render.clearedFrom cr bytes = bytes
+  | _, [], _, _ => rfl
+  | cr, b :: rest, h, hcr => by
+    have hn : ¬(cr = true ∧ b = 0x0A ∧ (Vt.Ref.csi [4] 0x6C).isPrefixOf rest = true) := by
+      rintro ⟨hc, hb, hp⟩
+      subst hb
+      exact hcr hc ((List.prefix_cons_inj _).mpr (List.isPrefixOf_iff_prefix.mp hp))
+    have hr : ¬Render.historyEnd <:+: rest := fun hi =>
+      h (hi.trans (List.suffix_cons b rest).isInfix)
+    have ih : Render.clearedFrom (b == 0x0D) rest = rest := by
+      refine clearedFrom_fixed hr fun hc hp => ?_
+      have hb : b = 0x0D := by simpa using hc
+      subst hb
+      exact h ((List.prefix_cons_inj _).mpr hp).isInfix
+    simp only [Render.clearedFrom, hn, ite_false, ih]
+
+/-- Bytes that hold no end of a repaint's history (`Render.historyEnd`) keep their bytes when ED 2
+is written after each. -/
+theorem historyCleared_fixed {bytes : Render.Bytes} (h : ¬Render.historyEnd <:+: bytes) :
+    Render.historyCleared bytes = bytes := clearedFrom_fixed h (fun hc => absurd hc (by decide))
+
+/-- ED 3 written on the alternate screen is a respelling of each chunk (`Render.altErased`). -/
+theorem erasingOnAlt_refit : erasingOnAlt next = refit Render.altErased next := rfl
+
+/-- Bytes that hold no ED 3 (`Render.historyErase`) keep their bytes when each is written on the
+alternate screen. -/
+theorem altErased_fixed :
+    ∀ {bytes : Render.Bytes}, ¬Render.historyErase <:+: bytes → Render.altErased bytes = bytes
+  | [], _ => rfl
+  | b :: rest, h => by
+    have hp : Render.historyErase.isPrefixOf (b :: rest) = false := by
+      cases hq : Render.historyErase.isPrefixOf (b :: rest)
+      · rfl
+      · exact absurd (List.isPrefixOf_iff_prefix.mp hq).isInfix h
+    have hr : ¬Render.historyErase <:+: rest := fun hi =>
+      h (hi.trans (List.suffix_cons b rest).isInfix)
+    have ih := altErased_fixed hr
+    simp only [Render.altErased] at ih ⊢
+    simp only [Render.altFrom, hp, Bool.false_eq_true, ite_false, ih]
+
+/-- The first thirteen steps of the repaint of a session of two columns and one row whose one line
+of history is `A` reach its title's text. -/
+theorem retained_plan :
+    planAfter next 4096 13 (start ((Vt.init 2 1).feed [0x41, 0x0A])) =
+      {
+        parts :=
+          [.text ((Vt.init 2 1).feed [0x41, 0x0A]).title.toSlice,
+            .bytes (afterTitle ((Vt.init 2 1).feed [0x41, 0x0A]))],
+        pending := [] } := by
+  simp only [start, Render.scrollbackAnsi, Render.sbRows_observed]
+  decide +kernel
 
 end Terminal.Replay

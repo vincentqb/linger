@@ -960,8 +960,8 @@ private def Vt.printAdvance (v : Vt) (w : Nat) : Vt :=
         { v.cursor with
           x := nx, pending := false } }
 
-/-- The codepoint a print actually stores: charset translation, DEC Special Graphics as xterm's
-`charsets.dat` draws it (`Ref.decGraphic`), then control neutralization. A named stage so a proof
+/-- The codepoint a print actually stores: charset translation, DEC Special Graphics as the
+VT100's table has it (`Ref.decGraphic`), then control neutralization. A named stage so a proof
 never has to peel these two `if`s out of `print`'s width scrutinee — `split` picks the first
 splittable term it finds, which would otherwise be the charset test rather than the width test. -/
 private def Vt.printChar (v : Vt) (ch : Char) : Char :=

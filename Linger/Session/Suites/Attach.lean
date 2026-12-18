@@ -171,6 +171,16 @@ def tcScript : String :=
     "  i=$((i+1))\n" ++
     "done\n"
 
+/-- A client's own history: lines it printed before an attach, scrolled off its screen of `cols`
+by `rows`. -/
+private def ownHistory (cols rows : UInt32) : Vt :=
+  (Vt.init cols.toNat rows.toNat).feed
+    (String.join (List.replicate (rows.toNat + 3) "own\r\n")).toUTF8.toList
+
+/-- What VTE does at ED 2 (`Vt.vteKeeps`), done by linger's terminal: line feeds that scroll at
+least every row of its screen into its history, from whichever row they start. -/
+private def vtePush (u : Vt) : Vt := u.feed (List.replicate (2 * u.rowCount - 1) 0x0A)
+
 /-- `wait`, `info`, `ls` and `capture` see an ended session's status, not its screen: the result
 of `w5`, whose program ended while nobody was attached, stays listed until one attach shows its
 last screen and how its program ended, and is discarded once that client leaves, its end record
@@ -1483,7 +1493,8 @@ private def chooserChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     defaults.killAll #[defaultName]
 
 /-- A detach, inside an unfinished image or a held title, and a signal that ends the client, hand
-the terminal back (`Render.leaveFrom`). -/
+the terminal back (`Render.leaveFrom`), and a detach's handback keeps the client's own history, on
+a client that moves its screen into its history at ED 2, as VTE does. -/
 private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO Unit := do
   -- 9. detach hands the terminal back (`Render.leaveFrom`). A full-screen app's
   --    opening sequences are set from inside the session; after ctrl-\ the client
@@ -1534,6 +1545,21 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
       ((List.range leave.length).all fun k =>
         (dirtyReceiver.feed (back.toList.take k)).windowTitle == dirtyReceiver.windowTitle)
       "detach changes the title only with the handback's last byte"
+  -- the handback keeps a client's own history, on a client that moves its screen into its
+  -- history at ED 2, as VTE does; with ED 2 after its CAN (`Render.leaveCleared`) it would not.
+  -- What the client writes after the handback, its notice on a line of its own, scrolls as any
+  -- output does.
+  let own := ownHistory cols rows
+  let handedOwn := Vt.keeping Vt.vteKeeps vtePush Vt.feed own (back.toList.take leave.length)
+  let clearedOwn :=
+    Vt.keeping Vt.vteKeeps vtePush Vt.feed own
+      (Render.leaveCleared dirtyReceiver.atBoundary cols.toNat)
+  expect (!own.scrollback.isEmpty && handedOwn.scrollback == own.scrollback)
+      s!"detach's handback keeps the client's own history ({own.scrollback.length} rows \
+        before, {handedOwn.scrollback.length} after)"
+  expect (clearedOwn.scrollback != own.scrollback)
+      s!"detach's handback with ED 2 after its CAN moves the client's screen into its history \
+        ({clearedOwn.scrollback.length} rows after)"
   h.bye (sendDetach := false)
   e.killAll #["hyg"]
   -- 9b. A signal that ends the client hands the terminal back as a detach does, and then the
@@ -1839,7 +1865,11 @@ private def detachFormChecks (e : Env) (cols rows : UInt32) : IO Unit := do
         {detached.reverse.map (·.quote)}, release reached {releaseReached} and ended \
         {releaseEnded}, with the variable reached {keptReached} and ended {keptEnded})"
 
-/-- The scrollback reaches the client's own scrollback, in one burst under the output caps. -/
+/-- The scrollback reaches the client's own scrollback, in one burst under the output caps: on a
+client that moves its screen into its history at ED 2, as VTE does (`Vt.vteKeeps`), the client's
+history ends as the session's, and the repaint erases the client's own with its main screen shown.
+The same burst with ED 2 after the history's rows (`Render.historyCleared`) or with its ED 3 on the
+alternate screen (`Render.altErased`) is told apart. -/
 private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- 11. the scrollback reaches the client's own scrollback. `restore` paints the
   --     session's ring first and scrolls it off, so the reattach burst carries lines
@@ -1886,6 +1916,32 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   expect edOk
       s!"scrollback: ED 3 present and after the clean slate (slate at {idxStr iSlate}, 3J at \
       {idxStr i3})"
+  -- the client's history ends as linger's terminal's, the session's lines and none of its own,
+  -- on a client that moves its screen into its history at ED 2, as VTE does; with ED 2 after the
+  -- history's rows it gains the blank screen they leave
+  let own := ownHistory cols rows
+  let mine := own.feed burst.toList
+  let kept := Vt.keeping Vt.vteKeeps vtePush Vt.feed own burst.toList
+  let cleared := Vt.keeping Vt.vteKeeps vtePush Vt.feed own (Render.historyCleared burst.toList)
+  let inHistory := fun (u : Vt) (line : String) =>
+    u.scrollback.any fun row => Render.rowText row == line.toUTF8.toList
+  expect
+      (inHistory own "own" && inHistory kept "sbline-1" && !inHistory kept "own" &&
+        kept.scrollback == mine.scrollback)
+      s!"scrollback: the client's history ends as the session's, on a client that moves its \
+        screen into its history at ED 2 ({kept.scrollback.length} rows, \
+        {mine.scrollback.length} in linger's terminal)"
+  expect (cleared.scrollback != mine.scrollback)
+      s!"scrollback: with ED 2 after the history's rows that client gains the screen they leave \
+        ({cleared.scrollback.length} rows)"
+  -- the repaint erases the client's history with its main screen shown, from a client on its
+  -- alternate screen too, where VTE and tmux would erase the main screen's history and Ghostty
+  -- and kitty none
+  let altAt := Vt.altErases (fun u => (Vt.stick u).alt) Vt.feed (own.feed (modeSet 1049 true))
+  expect (!altAt burst.toList)
+      "scrollback: the repaint erases the client's history with its main screen shown"
+  expect (altAt (Render.altErased burst.toList))
+      "scrollback: the repaint with its ED 3 on the alternate screen is told apart"
   expect (burst.size < outputChunk)
       s!"scrollback: the reattach burst fits one outputChunk ({burst.size} bytes, \
       cap {outputChunk}; outbufCap is {outbufCap} and disconnects)"
@@ -1935,13 +1991,9 @@ private def keptHistoryChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let burst := (← seen.get).toList
   e.killAll #["kh"]
   k.bye (sendDetach := false)
-  -- the client's own history: lines printed before the attach, scrolled off its screen
-  let own :=
-    (Vt.init cols.toNat rows.toNat).feed
-      (String.join (List.replicate (rows.toNat + 3) "own\r\n")).toUTF8.toList
-  let push := fun u : Vt => u.feed (List.replicate (2 * u.rowCount - 1) 0x0A)
-  let kept := Vt.keeping Vt.vteKeeps push Vt.feed own burst
-  let erased := Vt.keeping Vt.vteKeeps push Vt.feed own (Render.wholeErased burst)
+  let own := ownHistory cols rows
+  let kept := Vt.keeping Vt.vteKeeps vtePush Vt.feed own burst
+  let erased := Vt.keeping Vt.vteKeeps vtePush Vt.feed own (Render.wholeErased burst)
   expect (startRc == 0 && !own.scrollback.isEmpty && kept.scrollback == own.scrollback)
       s!"attach: a repaint of a session with no history keeps the client's own \
         ({own.scrollback.length} rows of history before it, {kept.scrollback.length} after)"

@@ -603,11 +603,62 @@ cleared the client's screen with ED 2 sent them. -/
 @[expose]
 def wholeErased (bytes : Bytes) : Bytes := wholeFrom 0 bytes
 
+/-- The end of a repaint's history: the CRLF that scrolls its last row off the screen, then the
+reset of insert mode (`CSI 4 l`) that follows it. -/
+@[expose]
+def historyEnd : Bytes := [0x0D, 0x0A] ++ Vt.Ref.csi [4] 0x6C
+
+/-- The bytes `bytes` with ED 2, Erase in Display of the whole display (`CSI 2 J`), after the CRLF
+of each end of a repaint's history (`historyEnd`); `cr` is whether the byte before was a CR. -/
+@[expose]
+def clearedFrom : Bool → Bytes → Bytes
+  | _, [] => []
+  | cr, b :: rest =>
+    if cr = true ∧ b = 0x0A ∧ (Vt.Ref.csi [4] 0x6C).isPrefixOf rest = true then
+      b :: (Vt.Ref.csi [2] 0x4A ++ clearedFrom false rest)
+    else b :: clearedFrom (b == 0x0D) rest
+
+/-- The bytes `bytes` with ED 2 after each end of a repaint's history (`clearedFrom`), as a repaint
+that cleared the client's screen after its history would send them. -/
+@[expose]
+def historyCleared (bytes : Bytes) : Bytes := clearedFrom false bytes
+
+/-- ED 3, Erase in Display of the history (`CSI 3 J`), which a repaint of a session with history
+writes before its history's rows. -/
+@[expose]
+def historyErase : Bytes := Vt.Ref.csi [3] 0x4A
+
+/-- The bytes `bytes`, `skip` of them dropped first, with each ED 3 (`historyErase`) written on the
+alternate screen: after `CSI ? 1049 h` and before `CSI ? 1049 l`. -/
+@[expose]
+def altFrom : Nat → Bytes → Bytes
+  | _, [] => []
+  | skip + 1, _ :: rest => altFrom skip rest
+  | 0, b :: rest =>
+    if historyErase.isPrefixOf (b :: rest) then
+      (Write.csi true [1049] [] 0x68).bytes ++ historyErase ++
+        (Write.csi true [1049] [] 0x6C).bytes ++
+        altFrom (historyErase.length - 1) rest
+    else b :: altFrom 0 rest
+
+/-- The bytes `bytes` with each ED 3 written on the alternate screen (`altFrom`), as a repaint that
+erased the client's history with its alternate screen shown would send them. -/
+@[expose]
+def altErased (bytes : Bytes) : Bytes := altFrom 0 bytes
+
 /-- A wrong handback: the handback, which begins with ST, wherever what the client was shown left
 its terminal, so that a string the session's program had begun ends there and applies: the title
 of an OSC 2 cut short shows until the handback's own empty title. -/
 @[expose]
 def stFirst : Bool → Nat → Bytes := fun _ width => (handback width).flatMap Write.bytes
+
+/-- A wrong handback: the handback with ED 2, Erase in Display of the whole display (`CSI 2 J`),
+before it and after the CAN that ends what the client was inside, as a handback that cleared the
+client's screen would write it. The headline that the handback keeps the client's history rejects
+it on a client that moves its screen into its history at ED 2, as VTE does (`Vt.vteKeeps`). -/
+@[expose]
+def leaveCleared : Bool → Nat → Bytes := fun atBoundary width =>
+  (if atBoundary then [] else [0x18]) ++ Vt.Ref.csi [2] 0x4A ++ (handback width).flatMap Write.bytes
 
 /-- `CHA`, cursor character absolute, to column `n`, counted from 1, as the characters it decodes
 to. -/
@@ -761,6 +812,29 @@ def erasingWhole {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (b
     Option (Render.Bytes × P) :=
   (next budget p).map fun r =>
     (if (Render.wholeErased r.1).length ≤ budget then Render.wholeErased r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with ED 2 after the history in a chunk (`Render.historyCleared`), when
+the chunk so written fits the budget, as a repaint that cleared the client's screen after its
+history would send it. linger's terminal moves nothing into its history at ED 2, so its history
+ends as without it; the headline that a repaint of a session with history leaves the client
+exactly that history rejects it on a client that moves its screen into its history at ED 2, as VTE
+does (`Vt.vteKeeps`). -/
+@[expose]
+def clearingHistory {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.historyCleared r.1).length ≤ budget then Render.historyCleared r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with each ED 3 in a chunk written on the alternate screen
+(`Render.altErased`), when the chunk so written fits the budget. linger's terminal erases its
+history at ED 3 on either screen, so its history ends as without the visit; the headline that a
+repaint of a session with history leaves the client exactly that history rejects it, as it erases
+the history with the alternate screen shown, where Ghostty and kitty erase none. -/
+@[expose]
+def erasingOnAlt {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.altErased r.1).length ≤ budget then Render.altErased r.1 else r.1, r.2)
 
 end Terminal.Replay
 

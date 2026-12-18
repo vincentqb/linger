@@ -667,6 +667,14 @@ example :
       true := by
   native_decide
 
+/-- None of the terminals `Vt.keeping` names moves its screen into its history at ED 1, the clean
+slates' erase, or at ED 3, the history's: the only erases in display a repaint writes. -/
+example :
+    ([vteKeeps, tmuxKeeps, ghosttyKeeps, kittyKeeps].all fun keeps =>
+        !keeps (Stream.Csi.read [0x31]) && !keeps (Stream.Csi.read [0x33])) =
+      true := by
+  decide
+
 example : ((sbRows (screen 6 2 "hi")).isEmpty && (sbRows (screen 6 4 "hi")).isEmpty) = true := by
   native_decide
 

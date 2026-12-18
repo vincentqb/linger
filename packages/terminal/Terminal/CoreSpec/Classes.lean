@@ -9,7 +9,9 @@ public section
 A client is a terminal of its own, which draws what it is sent as its own parser reads it, and
 the mediator shows it the program's output so that it draws what linger's terminal draws, as
 `xterm-256color`, the entry linger advertises, has it, then the standard that defines a sequence,
-then xterm 414 where that standard is silent. Each token has a verdict (`Token.verdict`): the
+then, where that standard is silent, what Ghostty, kitty, VTE, tmux and xterm agree on; where
+they split and no principle picks, the sequence is a variation point, named with linger's choice
+and the members on each side. Each token has a verdict (`Token.verdict`): the
 terminal answers it itself (`Token.owned`); it reaches clients as written when the terminal reads
 it as the model of `Terminal.Vt.Ref` does (`Token.reads`), when it is ED 3, when no terminal draws
 anything for it, or when it departs from the model for a reason a constructor of `Departure`

@@ -518,14 +518,16 @@ def Resized {S : Type} (cap : Nat) (colCount rowCount : S → Nat) (getRow : S �
 What each sequence of a small standard set does to an abstract screen, written from the
 standards rather than from the emulator. A sequence means first what the terminfo entry linger
 advertises to its programs, `xterm-256color`, says or implies of it, then what the standard that
-defines it says, and, where that standard is silent, what xterm 414 does. The standards are
-ECMA-48 (5th edition, 1991) for the controls and control functions, REP among them, DEC STD 070
-and the VT510 manual for the margins, DECSC, the character sets and DECSTR, xterm's `ctlseqs`
-(Thomas Dickey) for the private modes, the OSC titles and HP's memory lock, and kitty's underline
-styles for SGR's `4:` forms. A screen is its cells, as a function of column and row, the
-cursor and its deferred wrap, the pen, the modes, the scroll region, the tab stops, what DECSC
-saved for each screen, the screen not shown, the title, whether the bell rang, the character REP
-repeats, the character sets and what XTSAVE saved of the modes.
+defines it says, and, where that standard is silent, what Ghostty, kitty, VTE, tmux and xterm
+agree on; where they split and no principle picks, the sequence is a variation point, named with
+linger's choice and the members on each side. The standards are ECMA-48 (5th edition, 1991) for
+the controls and control functions, REP among them, DEC STD 070 and the VT510 manual for the
+margins, DECSC, the character sets and DECSTR, xterm's `ctlseqs` (Thomas Dickey) for the private
+modes, the OSC titles and HP's memory lock, and kitty's underline styles for SGR's `4:` forms. A
+screen is its cells, as a function of column and row, the cursor and its deferred wrap, the pen,
+the modes, the scroll region, the tab stops, what DECSC saved for each screen, the screen not
+shown, the title, whether the bell rang, the character REP repeats, the character sets and what
+XTSAVE saved of the modes.
 
 The deferred wrap is DEC's: a print in the last column leaves the cursor there with a wrap
 pending, under autowrap or not, which the next print resolves by wrapping first when autowrap
@@ -634,10 +636,12 @@ structure Screen where
   saves it there; while the alternate screen is shown, nothing. -/
   altSaved : Saved := {}
 
-/-- What DEC Special Graphics (`ESC ( 0`) draws for a character, as xterm draws it: for `_` a
-space, for `` ` `` to `~` the diamond, the checkerboard, the pictures of HT, FF, CR and LF, the
-degree and plus-minus signs, the pictures of NL and VT, the corners, crossing and lines of a box,
-the scan lines, ≤, ≥, π, ≠, £ and the centred dot, and for any other character itself. -/
+/-- What DEC Special Graphics (`ESC ( 0`) draws for a character, as Table 3-9 of the VT100 User
+Guide gives it from 0137 to 0176 and as VTE draws it (`character_replacement`, src/vte.cc): for
+`_` a space, the table's blank, for `` ` `` to `~` the diamond, the checkerboard, the pictures of
+HT, FF, CR and LF, the degree and plus-minus signs, the pictures of NL and VT, the corners,
+crossing and lines of a box, the scan lines, ≤, ≥, π, ≠, £ and the centred dot, and for any other
+character itself. -/
 @[expose]
 def decGraphic (c : Char) : Char :=
   match c with

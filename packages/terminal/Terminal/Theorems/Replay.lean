@@ -409,18 +409,25 @@ theorem replay_restores_rejects_kept_resaved :
   exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).base) row) (by decide +kernel)
 
 theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
+    (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt)
+    (above : keeps (Stream.Csi.read [0x31]) = false)
+    (saved : keeps (Stream.Csi.read [0x33]) = false)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (hw : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w)
     (hcols : w.colCount = v.colCount) (hrows : w.rowCount = v.rowCount)
     (retained : (Render.sbRows v).isEmpty = false) :
     ∃ bytes,
       Replay.Emits Replay.next budget (Replay.start v) bytes ∧
-        (w.feed bytes).scrollback = (Render.sbRows v).toList := by
+        (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+        Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
   obtain ⟨hc, hr, hlive⟩ := Render.syncBegin_keeps w
-  refine ⟨Render.synced v, ?_, ?_⟩
+  refine ⟨Render.synced v, ?_, ?_, Render.Erases.altErases_synced v w hw hcols hrows retained⟩
   · rw [← Replay.start_faithful v]
     exact Replay.emits_remaining budget positive (Replay.start v)
-  · have h :=
+  · -- the repaint's erases, ED 1 and ED 3, move nothing into such a client's history, so it is
+    -- fed the repaint as linger's terminal is
+    rw [Render.keeping_synced v w keeps keep above (.inr saved)]
+    have h :=
       Render.restore_sb_reachable v (w.feed Render.syncBegin) (hlive hw) hv (hc.trans hcols)
         (hr.trans hrows) retained
     rw [Render.feed_synced]
@@ -430,19 +437,22 @@ theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
 theorem replay_history_rejects_silence :
     ¬∀ (budget : Nat),
         0 < budget →
-          ∀ (v w : Vt.Vt),
-            Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
               w.colCount = v.colCount →
               w.rowCount = v.rowCount →
               (Render.sbRows v).isEmpty = false →
               ∃ bytes,
                 Replay.Emits (fun _ _ => none) budget (Replay.start v) bytes ∧
-                  (w.feed bytes).scrollback = (Render.sbRows v).toList := by
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
   intro h
-  obtain ⟨bytes, emits, history⟩ :=
-    h 1 Nat.one_pos ((Vt.Vt.init 2 1).feed [0x41, 0x0A]) (Vt.Vt.init 2 1)
-      (.feed (.init 2 1) [0x41, 0x0A]) (.init 2 1) (by decide +kernel) (by decide +kernel)
+  obtain ⟨bytes, emits, history, -⟩ :=
+    h 1 Nat.one_pos ((Vt.Vt.init 2 1).feed [0x41, 0x0A]) (Vt.Vt.init 2 1) (fun _ => false) id rfl
+      rfl (.feed (.init 2 1) [0x41, 0x0A]) (.init 2 1) (by decide +kernel) (by decide +kernel)
       (by
         rw [Render.sbRows_observed]; rfl)
   cases emits with
@@ -450,6 +460,67 @@ theorem replay_history_rejects_silence :
   | done =>
     rw [Render.sbRows_observed] at history
     exact absurd (congrArg List.length history) (by decide +kernel)
+
+theorem replay_history_rejects_cleared :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.clearingHistory Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
+  intro h
+  -- a session whose one line of history is `A`, repainted with ED 2 after its history, fed to a
+  -- cell that moves its screen into its history there, as VTE does: the line feed it writes there
+  -- scrolls a second row into the cell's history
+  obtain ⟨bytes, emits, kept, -⟩ :=
+    h 4096 (by decide) ((Vt.Vt.init 2 1).feed [0x41, 0x0A]) (Vt.Vt.init 2 1) Vt.vteKeeps
+      (fun u => u.feed [0x0A]) (by decide +kernel) (by decide +kernel)
+      (.feed (.init 2 1) [0x41, 0x0A]) (.init 2 1) (by decide +kernel) (by decide +kernel)
+      (by
+        rw [Render.sbRows_observed]; rfl)
+  rw [Replay.clearingHistory_refit] at emits
+  rw [Replay.refit_stream _ _ Replay.historyCleared_fixed _ 13 Replay.retained_plan
+      (by decide +kernel) (by decide +kernel) emits] at kept
+  simp only [Replay.start, Render.scrollbackAnsi, Render.sbRows_observed] at kept
+  exact absurd (congrArg List.length kept) (by decide +kernel)
+
+theorem replay_history_rejects_alt :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.erasingOnAlt Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
+  intro h
+  -- a session whose one line of history is `A`, repainted with its ED 3 on the alternate screen:
+  -- the client's history ends as the session's, but the ED 3 comes with the alternate screen
+  -- shown, where Ghostty and kitty erase no history
+  obtain ⟨bytes, emits, -, main⟩ :=
+    h 4096 (by decide) ((Vt.Vt.init 2 1).feed [0x41, 0x0A]) (Vt.Vt.init 2 1) (fun _ => false) id rfl
+      rfl (.feed (.init 2 1) [0x41, 0x0A]) (.init 2 1) (by decide +kernel) (by decide +kernel)
+      (by
+        rw [Render.sbRows_observed]; rfl)
+  rw [Replay.erasingOnAlt_refit] at emits
+  rw [Replay.refit_stream _ _ Replay.altErased_fixed _ 13 Replay.retained_plan (by decide +kernel)
+      (by decide +kernel) emits] at main
+  simp only [Replay.start, Render.scrollbackAnsi, Render.sbRows_observed] at main
+  exact absurd main (by decide +kernel)
 
 theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt)
@@ -466,7 +537,7 @@ theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
   refine ⟨Render.synced v, ?_, ?_, ?_⟩
   · rw [← Replay.start_faithful v]
     exact Replay.emits_remaining budget positive (Replay.start v)
-  · rw [Render.keeping_synced v w keeps keep above empty, Vt.scrollback_eq, Vt.scrollback_eq,
+  · rw [Render.keeping_synced v w keeps keep above (.inl empty), Vt.scrollback_eq, Vt.scrollback_eq,
       Render.synced_sb_keeps v w hw hv between hcols hrows empty]
   · -- from an empty history, the repaint scrolls nothing into linger's terminal's
     have kept :=
