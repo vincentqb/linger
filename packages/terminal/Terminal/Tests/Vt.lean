@@ -92,12 +92,14 @@ example :
        v.saved.cur.x == 0 && v.saved.cur.y == 1) = true := by
   native_decide
 
-/-- A later screen switch takes effect; repeated 1049 still uses the existing
-idempotent enter/leave behavior and preserves the original main screen. -/
+/-- A later screen switch takes effect, and a repeated 1049 acts on the screen shown: the second
+`?1049h` clears the alternate screen again, and each `?1049l` restores what DECSC saved for the
+main screen, where `main` left the cursor. The switch keeps the cursor where it is, so `alt` is
+written from column 4. -/
 example :
     (let v := screen 10 3 "main\x1b[?1;1049;1049halt"
      let w := feedStr v "\x1b[?1;1049;1049l"
-     v.inAlt && rowStr v 0 == "alt" && !w.inAlt &&
+     v.inAlt && rowStr v 0 == "    alt" && !w.inAlt &&
        !w.modes.appCursor && rowStr w 0 == "main" && w.cursor.x == 4) = true := by
   native_decide
 
@@ -238,8 +240,71 @@ example :
 example :
           (let v := screen 10 2 "main\x1b[?1049halt"
            let w := feedStr v "\x1b[?1049l"
-           rowStr v 0 == "alt" && v.altGrid.isSome && rowStr w 0 == "main" && w.altGrid.isNone &&
+           rowStr v 0 == "    alt" && v.altGrid.isSome && rowStr w 0 == "main" &&
+        w.altGrid.isNone &&
         w.cursor.x == 4) =
+      true := by
+  native_decide
+
+/-- Mode 47 keeps the alternate screen: leaving it and coming back shows what was written there,
+where 1049 clears it on entry. -/
+example :
+    (let v := screen 10 2 "main\x1b[?47halt\x1b[?47l"
+     rowStr v 0 == "main" && rowStr (feedStr v "\x1b[?47h") 0 == "    alt" &&
+       rowStr (feedStr v "\x1b[?1049h") 0 == "") = true := by
+  native_decide
+
+/-- Mode 1047 reset clears the alternate screen before it shows the main one; 47 reset does
+not. -/
+example :
+    (rowStr (screen 10 2 "\x1b[?1047halt\x1b[?1047l\x1b[?47h") 0 == "" &&
+        rowStr (screen 10 2 "\x1b[?1047halt\x1b[?47l\x1b[?1047h") 0 == "alt") =
+      true := by
+  native_decide
+
+/-- A switch keeps the cursor and the pen, and 1049 clears in the pen's background, as ED 2
+does. -/
+example :
+    (let v := screen 10 2 "ab\x1b[31;44m\x1b[?1049h"
+     v.cursor.x == 2 && v.cursor.y == 0 && v.pen.fg == .idx 1 && (v.getCell 0 0).pen.bg == .idx 4 &&
+       (screen 10 2 "ab\x1b[?47h").cursor.x == 2) = true := by
+  native_decide
+
+/-- Each screen has its own DECSC slot: `ESC 8` on the alternate screen restores what was saved
+there, the home and the default pen when nothing was, and back on the main screen, the main
+screen's. -/
+example :
+    (let v := screen 10 4 "\x1b[2;3H\x1b7\x1b[31m\x1b[?47h\x1b[3;5H\x1b8"
+     let w := feedStr (screen 10 4 "\x1b[2;3H\x1b7\x1b[?47h\x1b[3;5H\x1b7\x1b[?47l") "\x1b8"
+     v.cursor.x == 0 && v.cursor.y == 0 && v.pen == {} && w.cursor.x == 2 && w.cursor.y == 1) =
+      true := by
+  native_decide
+
+/-- `?1049h` on the alternate screen saves the cursor in that screen's slot, and `?1049l` on the
+main screen restores the main screen's slot. -/
+example :
+    ((screen 10 4 "\x1b[?1049h\x1b[2;3H\x1b[?1049h\x1b[4;1H\x1b8").cursor == ⟨2, 1, false⟩ &&
+        (screen 10 4 "\x1b[2;3H\x1b7\x1b[4;5H\x1b[?1049l").cursor == ⟨2, 1, false⟩) =
+      true := by
+  native_decide
+
+/-- DECSTR resets the slot of the screen shown only, and RIS both screens and both slots. -/
+example :
+    ((screen 10 4 "\x1b[2;3H\x1b7\x1b[?47h\x1b[!p\x1b[?47l\x1b8").cursor == ⟨2, 1, false⟩ &&
+        rowStr (screen 10 4 "\x1b[?47hX\x1b[2;3H\x1b7\x1b[?47l\x1bc\x1b[?47h") 0 == "" &&
+        (screen 10 4 "\x1b[?47h\x1b[2;3H\x1b7\x1b[?47l\x1bc\x1b[?47h\x1b8").cursor ==
+          ⟨0, 0, false⟩) =
+      true := by
+  native_decide
+
+/-- The two screens share one set of tab stops: stops cleared on the alternate screen are
+cleared on the main one. -/
+example : (screen 10 2 "\x1b[?47h\x1b[3g\x1b[?47l\t").cursor.x = 9 := by native_decide
+
+/-- A resize reshapes the alternate screen kept while the main one is shown. -/
+example :
+    (let v := (screen 6 3 "\x1b[?47h\x1b[2;1Habcdef\x1b[?47l").resize 4 2
+     rowStr (feedStr v "\x1b[?47h") 1 == "abcd") =
       true := by
   native_decide
 
@@ -555,7 +620,8 @@ example :
     (let v := (Vt.init 4 2).feed [0x61]
      let door := fun (l : Option Char) =>
        (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb
-           v.altGrid v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell l v.slots).map (·.last)
+           v.altGrid v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell l v.slots v.altKept
+           v.altSaved).map (·.last)
      door (some '\u0301') == some none && door (some '\x07') == some none &&
        door (some 'a') == some (some 'a')) = true := by
   native_decide

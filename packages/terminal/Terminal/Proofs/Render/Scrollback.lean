@@ -339,9 +339,15 @@ Two places it is **not** a rename, and both matter.
 
 theorem sb_moveTo (v : Vt) (x y : Nat) : (v.moveTo x y).sb = v.sb := by rw [frame_moveTo]
 
-theorem sb_enterAlt (v : Vt) (s : Bool) : (v.enterAlt s).sb = v.sb := by rw [frame_enterAlt]
+theorem sb_toAlt (v : Vt) : v.toAlt.sb = v.sb := by rw [frame_toAlt]
 
-theorem sb_leaveAlt (v : Vt) (s : Bool) : (v.leaveAlt s).sb = v.sb := by rw [frame_leaveAlt]
+theorem sb_toMain (v : Vt) : v.toMain.sb = v.sb := by rw [frame_toMain]
+
+theorem sb_enterAlt (v : Vt) : v.enterAlt.sb = v.sb := by rw [frame_enterAlt]
+
+theorem sb_leaveAltClear (v : Vt) : v.leaveAltClear.sb = v.sb := by rw [frame_leaveAltClear]
+
+theorem sb_leaveAlt (v : Vt) : v.leaveAlt.sb = v.sb := by rw [frame_leaveAlt]
 
 theorem sb_saveCursor (v : Vt) : v.saveCursor.sb = v.sb := rfl
 
@@ -354,7 +360,10 @@ theorem sb_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     (v.setMode priv n on).sb = v.sb := by
   unfold Vt.setMode
   repeat' split
-  all_goals try simp only [sb_moveTo, sb_enterAlt, sb_leaveAlt, sb_saveCursor, sb_restoreCursor]
+  all_goals
+    try
+      simp only [sb_moveTo, sb_toAlt, sb_toMain, sb_enterAlt, sb_leaveAltClear, sb_leaveAlt,
+        sb_saveCursor, sb_restoreCursor]
 
 theorem sb_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
     (v.setModes priv ps on).sb = v.sb :=
@@ -499,79 +508,6 @@ theorem crlf_scroll_sb {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
   rw [show v.carriageReturn.sb = v.sb from by rw [frame_carriageReturn],
     show v.carriageReturn.getRow 0 = v.getRow 0 from by
       unfold Vt.getRow; rw [frame_carriageReturn]]
-
-end Terminal.Render
-
-/-! ## The clean slate keeps the ring — and why the generic CSI walk cannot say so
-
-`fixes_csiNum`'s dispatch obligation is quantified over **every** `CsiState`, and at
-`final = 0x4A` that obligation is false: `eraseScreen 3` sets `sb := {}`. So the slate's `ED 1`
-needs the emitted parameter identified with the parsed one — the digit bridge,
-`fixes_csiNum_arg`. -/
-
-namespace Terminal.Vt
-
-theorem sb_eraseRowSpan (v : Vt) (y f t : Nat) : (v.eraseRowSpan y f t).sb = v.sb := by
-  unfold Vt.eraseRowSpan
-  dsimp only
-
-theorem foldl_eraseRowSpan_sb :
-    ∀ (l : List Nat) (v : Vt), (l.foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v).sb = v.sb
-  | [], _ => rfl
-  | i :: is, v => by
-    rw [List.foldl_cons, foldl_eraseRowSpan_sb is (v.eraseRowSpan i 0 v.cols), sb_eraseRowSpan]
-
-/-- `ED 1` is the `1` arm of the match, so this is definitional. Having the equation as a lemma
-keeps the match out of callers' proofs, where an in-tactic split leaves an unreduced
-`match 1 with …` that `rw` cannot see through. -/
-theorem eraseScreen_one_eq (v : Vt) :
-    v.eraseScreen 1 =
-      (List.range (v.eraseLine 1).cursor.y).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols)
-        (v.eraseLine 1) := by
-  rfl
-
-/-- **`ED 1` clears cells and keeps history**, which is the whole difference between it and
-`ED 3` and the reason `restore` can start with a clean slate without discarding the ring it
-is about to replay. -/
-theorem sb_eraseScreen_one (v : Vt) : (v.eraseScreen 1).sb = v.sb := by
-  rw [eraseScreen_one_eq, foldl_eraseRowSpan_sb]
-  show (v.eraseRowSpan v.cursor.y 0 (v.cursor.x + 1)).sb = v.sb
-  exact sb_eraseRowSpan v v.cursor.y 0 (v.cursor.x + 1)
-
-end Terminal.Vt
-
-namespace Terminal.Render
-
-open Terminal.Vt
-
-theorem sb_csiDispatch_ed1 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 1) :
-    (v.csiDispatch s 0x4A).sb = v.sb := by
-  by_cases hi : (s.ignore || !s.takes 0x4A) = true
-  · rw [csiDispatch_skipped _ hi]
-  · unfold Vt.csiDispatch
-    rw [ite_eq_right hi]
-    show
-      (if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
-          else v.eraseScreen (s.arg 0 0)).sb =
-        v.sb
-    rw [ha, ite_eq_left (show 1 ≤ 2 by decide)]
-    exact sb_eraseScreen_one v
-
-theorem fixes_sb_ed1 : Fixes (fun v : Vt => v.sb) (csiNum 1 0x4A) :=
-  fixes_csiNum_arg psBlind_sb 1 0x4A (by decide) (by decide) (by omega) fun w t sub ha =>
-    sb_csiDispatch_ed1 w t
-      (by
-        rw [arg_of_one_of 0 (by simpa using ha)]; rfl)
-
-/-- **The clean slate keeps the ring**: its CUPs move the cursor and its `ED 1` erases cells. -/
-theorem fixes_sb_cleanAnsi : Fixes (fun v : Vt => v.sb) cleanAnsi := by
-  unfold cleanAnsi
-  refine
-    ((fixes_csiNum2 psBlind_sb 9999 9999 0x48 (by decide) (by decide) sb_csiDispatch_cup).append
-          fixes_sb_ed1).append
-      ?_
-  rw [show csiPlain 0x48 = csiB ++ [] ++ [0x48] from by simp [csiPlain]]
-  exact fixes_csi_seq psBlind_sb [] 0x48 ParamBytes.nil (by decide) (by decide) sb_csiDispatch_cup
 
 /-! ### `ED 3` — the erase that is not a `Fixes` lemma because it is not invariance
 

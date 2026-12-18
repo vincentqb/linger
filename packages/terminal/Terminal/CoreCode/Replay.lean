@@ -43,8 +43,7 @@ synchronized update: its first step sends `Render.syncBegin` alone, and its last
 def start (v : Vt) : Plan :=
   let header := Render.csiNum 0 0x6D ++ (Render.csiB ++ [0x48])
   let before :=
-    Render.prologueAnsi v ++ Render.csiNum 0 0x6D ++ Render.cleanAnsi ++ Render.scrollbackAnsi v ++
-      header
+    Render.prologueAnsi v ++ Render.csiNum 0 0x6D ++ Render.cleanAnsi ++ Render.scrollbackAnsi v
   let title :=
     Render.savedAnsi v ++ Render.regionAnsi v ++ Render.tabsAnsi v ++ Render.escB ++
       [0x5D, 0x32, 0x3B]
@@ -55,16 +54,26 @@ def start (v : Vt) : Plan :=
       Render.syncEnd
   let screens :=
     match v.altGrid with
-    | none => [Part.rows v.grid.toList {}]
+    | none =>
+      [Part.bytes
+          (before ++ Render.csiPriv 47 0x68 ++ Render.csiNum 0 0x6D ++ Render.cleanAnsi ++ header),
+        .rows v.altKept.toList {},
+        .bytes
+          (Render.parkAnsi v.cols v.altKept v.altSaved ++
+            Render.charsetsAround v.altSaved (Render.escSeq 0x37) ++
+            Render.originOffAnsi v.altSaved ++
+            Render.modeSet 47 false ++
+            header),
+        .rows v.grid.toList {}]
     | some (mainGrid, ms) =>
-      [Part.rows mainGrid.toList {},
+      [Part.bytes (before ++ header), .rows mainGrid.toList {},
         .bytes
           (Render.parkAnsi v.cols mainGrid ms ++
             Render.charsetsAround ms (Render.csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
             Render.originOffAnsi ms ++
             header),
         .rows v.grid.toList {}]
-  { parts := .bytes before :: screens ++ [.bytes title, .text v.title.toSlice, .bytes after]
+  { parts := screens ++ [.bytes title, .text v.title.toSlice, .bytes after]
     pending := Render.syncBegin }
 
 /-- One bounded step. Empty output advances a stage or renders one row; callers

@@ -154,6 +154,14 @@ structure Good (v : Vt) : Prop where
   region : v.top < v.bot ∨ v.rows = 1
   /-- REP's character, when there is one, is one REP may repeat (`Vt.repeatable`). -/
   lastOk : ∀ c, v.last = some c → Vt.repeatable c = true
+  /-- What DECSC saved for the alternate screen, kept while the main one is shown, is inside the
+  screen, -/
+  keptX : v.altSaved.cur.x < v.cols
+  keptY : v.altSaved.cur.y < v.rows
+  /-- …pending only at the margin, -/
+  keptPendX : v.altSaved.cur.pending = true → v.altSaved.cur.x + 1 = v.cols
+  /-- …and nothing is kept while the alternate screen is shown, where DECSC saves into `saved`. -/
+  keptBlank : ∀ g s, v.altGrid = some (g, s) → v.altSaved = {}
 
 /-- A pending CSI collects at most 30 parameters. -/
 theorem Good.csiLe {v : Vt} (h : Good v) (s : CsiState) (hs : v.pstate = .csi s) :
@@ -185,7 +193,9 @@ theorem clampDim_eq_self_iff (n : Nat) : clampDim n = n ↔ 1 ≤ n ∧ n ≤ 10
 
 /-- The state a fresh session starts in is Good. -/
 theorem good_init (cols rows : Nat) : Good (Vt.init cols rows) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+  refine
+      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+        ?_⟩ <;>
     simp [Vt.init, clampDim, Ring.size, sbCap, PState.Capped] <;>
     omega
 
@@ -201,8 +211,8 @@ refusing everything. -/
 `Bool` and the `Prop` cannot drift: `ofDecoded_good` and `ofDecoded_of_good` both go
 through this rather than unfolding twelve `&&`s twice. -/
 theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {origin : Bool} {sb : Ring}
-    {saved : Saved} {altGrid : Option (Array Row × Saved)} :
-    Vt.decodedOk cols rows cursor origin top bot sb altGrid saved = true ↔
+    {saved altSaved : Saved} {altGrid : Option (Array Row × Saved)} :
+    Vt.decodedOk cols rows cursor origin top bot sb altGrid saved altSaved = true ↔
       1 ≤ cols ∧
         cols ≤ 1000 ∧
         1 ≤ rows ∧
@@ -218,9 +228,13 @@ theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {origin : Bool
         (cursor.pending = true → cursor.x + 1 = cols) ∧
         (saved.cur.pending = true → saved.cur.x + 1 = cols) ∧
         (top < bot ∨ rows = 1) ∧
+        altSaved.cur.x < cols ∧
+        altSaved.cur.y < rows ∧
+        (altSaved.cur.pending = true → altSaved.cur.x + 1 = cols) ∧
         ∀ g s,
           altGrid = some (g, s) →
-            s.cur.x < cols ∧ s.cur.y < rows ∧ (s.cur.pending = true → s.cur.x + 1 = cols) := by
+            s.cur.x < cols ∧
+              s.cur.y < rows ∧ (s.cur.pending = true → s.cur.x + 1 = cols) ∧ altSaved = {} := by
   unfold Vt.decodedOk
   have imp (a : Bool) (p : Prop) : ((!a) = true ∨ p) ↔ (a = true → p) := by cases a <;> simp
   cases altGrid with
@@ -232,13 +246,17 @@ theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {origin : Bool
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, imp, beq_iff_eq, and_assoc,
       Option.some.injEq, Prod.mk.injEq]
     constructor
-    · rintro ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, hx, hy, hp⟩
-      refine ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, ?_⟩
+    · rintro
+        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, hx, hy,
+            hp, he⟩
+      refine ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, ?_⟩
       rintro g s ⟨rfl, rfl⟩
-      exact ⟨hx, hy, hp⟩
-    · rintro ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, halt⟩
-      obtain ⟨hx, hy, hp⟩ := halt g₀ s₀ ⟨rfl, rfl⟩
-      exact ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, hx, hy, hp⟩
+      exact ⟨hx, hy, hp, he⟩
+    · rintro ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, halt⟩
+      obtain ⟨hx, hy, hp, he⟩ := halt g₀ s₀ ⟨rfl, rfl⟩
+      exact
+        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, hx, hy,
+          hp, he⟩
 
 /-- **Nothing bad comes out of the decoder's door.** Whatever a checkpoint file says,
 if `Vt.ofDecoded` returns a `Vt` at all then that `Vt` is `Good`: the dimensions are in
@@ -251,10 +269,11 @@ emulator's own theorems are all false of. -/
 theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots =
+          shiftOut bell last slots altKept altSaved =
         some v) :
     Good v := by
   unfold Vt.ofDecoded at h
@@ -262,13 +281,15 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
   split at h
   · rename_i hg
     simp only [Bool.and_eq_true] at hg
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, hor, hpe, hspe, hreg, halt⟩ :=
+    obtain
+      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, hor, hpe, hspe, hreg, hkx, hky, hkp, halt⟩ :=
       decodedOk_iff.mp hg.1
     cases h
     exact
       ⟨h1, h3, h2, h4, h5, h6, h7, h8, fun g s e => ⟨(halt g s e).1, (halt g s e).2.1⟩, h9, h10,
-        h11, Nat.zero_le 3, trivial, hor, hpe, hspe, fun g s e => (halt g s e).2.2, hreg, fun _ e =>
-        (Option.filter_eq_some_iff.mp e).2⟩
+        h11, Nat.zero_le 3, trivial, hor, hpe, hspe, fun g s e => (halt g s e).2.2.1, hreg,
+        fun _ e => (Option.filter_eq_some_iff.mp e).2, hkx, hky, hkp, fun g s e =>
+        (halt g s e).2.2.2⟩
   · exact absurd h (by simp)
 
 /-! **The other half of the door's claim — "nothing good is rejected" — is
@@ -294,20 +315,21 @@ never resumed. -/
 theorem ofDecoded_none_of_cols_zero {rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} :
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} :
     Vt.ofDecoded 0 rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell last slots =
+        shiftOut bell last slots altKept altSaved =
       none := by
-  have hno (g : Array Row) (a : Option (Array Row × Saved)) :
-    (Vt.decodedOk 0 rows cursor modes.origin top bot sb a saved &&
-        Vt.decodedRenderable 0 rows g tabs a) ≠
+  have hno (g : Array Row) (a : Option (Array Row × Saved)) (k : Array Row) :
+    (Vt.decodedOk 0 rows cursor modes.origin top bot sb a saved altSaved &&
+        Vt.decodedRenderable 0 rows g tabs a k) ≠
       true := by
     intro hg
     simp only [Bool.and_eq_true] at hg
     exact absurd (decodedOk_iff.mp hg.1).1 (by omega)
   unfold Vt.ofDecoded
   dsimp only
-  rw [ite_eq_right (hno _ _)]
+  rw [ite_eq_right (hno _ _ _)]
 
 /-- **Fold invariance, once.** Any predicate preserved by one step is preserved
 by a whole `List.foldl`. Five lemmas in this repo were this statement written out
@@ -380,27 +402,28 @@ theorem ring_pushAll_le {r : Ring} (rows : List Row) (h : r.size ≤ sbCap) :
 the tab ruler, and sets the clamped size: every other field is the old state's. -/
 theorem resize_with (v : Vt) (cols rows : Nat) :
     ∃ (grid : Array Row) (sb : Ring) (altGrid : Option (Array Row × Saved)) (cursor : Cursor) (saved
-      : Saved) (top bot : Nat) (tabs : Array Bool),
+      : Saved) (top bot : Nat) (tabs : Array Bool) (altKept : Array Row) (altSaved : Saved),
       v.resize cols rows =
         { v with
           cols := clampDim cols, rows := clampDim rows, grid, sb, altGrid, cursor, saved, top, bot,
-          tabs } := by
+          tabs, altKept, altSaved } := by
   unfold Vt.resize
   dsimp only
   by_cases hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows
   · rw [ite_eq_left hsame]
     exact
-      ⟨v.grid, v.sb, v.altGrid, v.cursor, v.saved, v.top, v.bot, v.tabs, by rw [hsame.1, hsame.2]⟩
+      ⟨v.grid, v.sb, v.altGrid, v.cursor, v.saved, v.top, v.bot, v.tabs, v.altKept, v.altSaved, by
+        rw [hsame.1, hsame.2]⟩
   · rw [ite_eq_right hsame]
     cases v.altGrid with
-    | none => exact ⟨_, _, _, _, _, _, _, _, rfl⟩
-    | some x => exact ⟨_, _, _, _, _, _, _, _, rfl⟩
+    | none => exact ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
+    | some x => exact ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
 
 /-- A resize sets the clamped size. -/
 theorem resize_dims (v : Vt) (cols rows : Nat) :
     (v.resize cols rows).colCount = clampDim cols ∧
       (v.resize cols rows).rowCount = clampDim rows := by
-  obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
   exact ⟨rfl, rfl⟩
 
@@ -833,92 +856,58 @@ theorem restoreFrom {v : Vt} (s : Saved) (hx : s.cur.x < v.cols) (hy : s.cur.y <
 theorem restoreCursor {v : Vt} (h : Good v) : Good v.restoreCursor :=
   restoreFrom v.saved h.savX h.savY h.savPendX h
 
-theorem enterAlt {v : Vt} (saveCursor : Bool) (h : Good v) : Good (v.enterAlt saveCursor) := by
+/-- Showing the alternate screen keeps every invariant: what DECSC saved for the main screen goes
+into the stash, and what it saved for the alternate one comes out of the slot kept for it. -/
+theorem toAlt {v : Vt} (h : Good v) : Good v.toAlt := by
   have := h.colsPos
   have := h.rowsPos
-  have := h.topLe
-  have := h.botLt
-  unfold Vt.enterAlt
+  unfold Vt.toAlt
   split
   · exact h
-  · refine
+  · exact
       { h with
-        curX := ?_, curY := ?_, savX := ?_, savY := ?_, altCur := ?_, originIn := ?_,
-        pendX := pend_of_false rfl, savPendX := ?_, altPendX := ?_ }
-    · dsimp only; omega
-    · dsimp only; split <;> omega
-    · dsimp only
-      split
-      · exact h.curX
-      · exact h.savX
-    · dsimp only
-      split
-      · exact h.curY
-      · exact h.savY
-    · intro g s heq
-      simp only [Option.some.injEq, Prod.mk.injEq] at heq
-      obtain ⟨-, hs⟩ := heq
-      subst hs
-      exact ⟨h.curX, h.curY⟩
-    · intro ho
-      dsimp only at ho ⊢
-      rw [ite_eq_left ho]
-      omega
-    · dsimp only
-      split
-      · exact h.pendX
-      · exact h.savPendX
-    · intro g s heq
-      simp only [Option.some.injEq, Prod.mk.injEq] at heq
-      obtain ⟨-, hs⟩ := heq
-      subst hs
-      exact h.pendX
+        savX := h.keptX, savY := h.keptY, savPendX := h.keptPendX,
+        altCur := fun g s hs => by
+          simp only [Option.some.injEq, Prod.mk.injEq] at hs
+          obtain ⟨-, rfl⟩ := hs
+          exact ⟨h.savX, h.savY⟩,
+        altPendX := fun g s hs => by
+          simp only [Option.some.injEq, Prod.mk.injEq] at hs
+          obtain ⟨-, rfl⟩ := hs
+          exact h.savPendX,
+        keptX := by show 0 < v.cols; omega, keptY := by show 0 < v.rows; omega,
+        keptPendX := fun hf => absurd hf (by simp), keptBlank := fun _ _ _ => rfl }
 
-theorem leaveAlt {v : Vt} (restoreCursor : Bool) (h : Good v) :
-    Good (v.leaveAlt restoreCursor) := by
-  have := h.rowsPos
-  have := h.topLe
-  have := h.botLt
-  unfold Vt.leaveAlt
+/-- Showing the main screen keeps every invariant: what DECSC saved for it comes out of the stash,
+and what it saved for the alternate screen goes into the slot kept for it. -/
+theorem toMain {v : Vt} (h : Good v) : Good v.toMain := by
+  unfold Vt.toMain
   split
   · exact h
   · rename_i g s heq
     obtain ⟨hax, hay⟩ := h.altCur g s heq
-    have hap := h.altPendX g s heq
-    refine
+    exact
       { h with
-        curX := ?_, curY := ?_, altCur := fun _ _ hh => (nomatch hh), originIn := ?_,
-        pendX := ?_, altPendX := fun _ _ hh => (nomatch hh) }
-    · dsimp only
-      split
-      · split
-        · exact hax
-        · exact hax
-      · exact h.curX
-    · dsimp only
-      split
-      · split
-        · dsimp only; omega
-        · exact hay
-      · exact h.curY
-    · intro ho
-      dsimp only at ho ⊢
-      split at ho
-      · next hr =>
-        rw [ite_eq_left hr]
-        dsimp only at ho
-        rw [ite_eq_left ho]
-        dsimp only
-        omega
-      · next hr =>
-        rw [ite_eq_right hr]
-        exact h.originIn ho
-    · dsimp only
-      split
-      · split
-        · exact hap
-        · exact hap
-      · exact h.pendX
+        savX := hax, savY := hay, savPendX := h.altPendX g s heq,
+        altCur := fun _ _ hh => (nomatch hh), altPendX := fun _ _ hh => (nomatch hh),
+        keptX := h.savX, keptY := h.savY, keptPendX := h.savPendX,
+        keptBlank := fun _ _ hh => (nomatch hh) }
+
+/-- Clearing the screen keeps every invariant: no wrap is pending after it. -/
+theorem cleared {v : Vt} (h : Good v) : Good v.cleared := { h with pendX := pend_of_false rfl }
+
+/-- Mode 1049 set keeps every invariant. -/
+theorem enterAlt {v : Vt} (h : Good v) : Good v.enterAlt := cleared (toAlt (saveCursor h))
+
+/-- Mode 1047 reset keeps every invariant. -/
+theorem leaveAltClear {v : Vt} (h : Good v) : Good v.leaveAltClear := by
+  unfold Vt.leaveAltClear
+  split
+  · exact toMain (cleared h)
+  · exact toMain h
+
+/-- Mode 1049 reset keeps every invariant. -/
+theorem leaveAlt {v : Vt} (h : Good v) : Good v.leaveAlt := restoreCursor (toMain h)
 
 /-! ## Mode switching -/
 
@@ -938,8 +927,11 @@ theorem setMode {v : Vt} (priv : Bool) (n : Nat) (on : Bool) (h : Good v) :
               first
               | exact h
               | exact set_modes _ rfl h
-              | exact enterAlt _ h
-              | exact leaveAlt _ h
+              | exact toAlt h
+              | exact toMain h
+              | exact enterAlt h
+              | exact leaveAltClear h
+              | exact leaveAlt h
               | exact saveCursor h
               | exact restoreCursor h)
 
@@ -1473,7 +1465,8 @@ theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols row
       ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_,
         fun g s hs => ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
         refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g s hs => ?_, ?_,
-        h.lastOk⟩
+        h.lastOk, refit_x_lt _ _ _ _ hc1, ?_, refit_pendX _ _ _ _ hc1 h.keptPendX,
+        fun g s hs => ?_⟩
     all_goals
       first
       | (have hs' : v.altGrid = some (g, s) := hs
@@ -1486,7 +1479,7 @@ theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols row
       ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_,
         fun g' s' hs => ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
         refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g' s' hs => ?_,
-        ?_, h.lastOk⟩
+        ?_, h.lastOk, ?_, ?_, fun hf => ?_, fun _ _ _ => h.keptBlank g s hv⟩
     all_goals first
       | (simp only [refit_y]; omega)
       | skip
@@ -1496,6 +1489,9 @@ theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols row
     · simp only [Option.some.injEq, Prod.mk.injEq] at hs
       obtain ⟨-, rfl⟩ := hs
       exact refit_pendX _ _ _ _ hc1 (h.altPendX g s hv)
+    · dsimp only; rw [h.keptBlank g s hv]; show 0 < _; omega
+    · dsimp only; rw [h.keptBlank g s hv]; show 0 < _; omega
+    · dsimp only at hf; rw [h.keptBlank g s hv] at hf; exact absurd hf (by decide)
 
 end Terminal.Vt.Good
 
@@ -1799,22 +1795,52 @@ theorem frame_printAdvance (v : Vt) (w : Nat) :
     v.printAdvance w = { v with cursor := (v.printAdvance w).cursor } := by
   unfold Vt.printAdvance; dsimp only; split <;> rfl
 
-theorem frame_enterAlt (v : Vt) (s : Bool) :
-    v.enterAlt s =
+theorem frame_toAlt (v : Vt) :
+    v.toAlt =
       { v with
-        grid := (v.enterAlt s).grid, cursor := (v.enterAlt s).cursor, saved := (v.enterAlt s).saved,
-        altGrid := (v.enterAlt s).altGrid, top := (v.enterAlt s).top,
-        bot := (v.enterAlt s).bot } := by
-  unfold Vt.enterAlt; dsimp only; split <;> rfl
+        grid := v.toAlt.grid, saved := v.toAlt.saved, altGrid := v.toAlt.altGrid,
+        altKept := v.toAlt.altKept, altSaved := v.toAlt.altSaved } := by
+  unfold Vt.toAlt; split <;> rfl
 
-theorem frame_leaveAlt (v : Vt) (s : Bool) :
-    v.leaveAlt s =
+theorem frame_toMain (v : Vt) :
+    v.toMain =
       { v with
-        grid := (v.leaveAlt s).grid, cursor := (v.leaveAlt s).cursor, pen := (v.leaveAlt s).pen,
-        modes := (v.leaveAlt s).modes, altGrid := (v.leaveAlt s).altGrid,
-        top := (v.leaveAlt s).top, bot := (v.leaveAlt s).bot, g0Line := (v.leaveAlt s).g0Line,
-        g1Line := (v.leaveAlt s).g1Line, shiftOut := (v.leaveAlt s).shiftOut } := by
-  unfold Vt.leaveAlt; split <;> rfl
+        grid := v.toMain.grid, saved := v.toMain.saved, altGrid := v.toMain.altGrid,
+        altKept := v.toMain.altKept, altSaved := v.toMain.altSaved } := by
+  unfold Vt.toMain; split <;> rfl
+
+theorem frame_cleared (v : Vt) :
+    v.cleared = { v with grid := v.cleared.grid, cursor := v.cleared.cursor } := rfl
+
+theorem frame_enterAlt (v : Vt) :
+    v.enterAlt =
+      { v with
+        grid := v.enterAlt.grid, cursor := v.enterAlt.cursor, saved := v.enterAlt.saved,
+        altGrid := v.enterAlt.altGrid, altKept := v.enterAlt.altKept,
+        altSaved := v.enterAlt.altSaved } := by
+  unfold Vt.enterAlt Vt.cleared Vt.saveCursor Vt.toAlt; dsimp only; split <;> rfl
+
+theorem frame_leaveAltClear (v : Vt) :
+    v.leaveAltClear =
+      { v with
+        grid := v.leaveAltClear.grid, cursor := v.leaveAltClear.cursor,
+        saved := v.leaveAltClear.saved, altGrid := v.leaveAltClear.altGrid,
+        altKept := v.leaveAltClear.altKept, altSaved := v.leaveAltClear.altSaved } := by
+  unfold Vt.leaveAltClear Vt.cleared Vt.toMain
+  dsimp only
+  repeat' split
+  all_goals rfl
+
+theorem frame_leaveAlt (v : Vt) :
+    v.leaveAlt =
+      { v with
+        grid := v.leaveAlt.grid, cursor := v.leaveAlt.cursor, pen := v.leaveAlt.pen,
+        modes := v.leaveAlt.modes, saved := v.leaveAlt.saved, altGrid := v.leaveAlt.altGrid,
+        altKept := v.leaveAlt.altKept, altSaved := v.leaveAlt.altSaved,
+        g0Line := v.leaveAlt.g0Line, g1Line := v.leaveAlt.g1Line,
+        shiftOut := v.leaveAlt.shiftOut } := by
+  unfold Vt.leaveAlt Vt.restoreCursor Vt.restoreFrom Vt.toMain
+  split <;> rfl
 
 theorem frame_oscFinish (v : Vt) (acc : Array UInt8) :
     v.oscFinish acc =
@@ -1963,12 +1989,14 @@ structure OffScreen where
   u8need : Nat
   u8acc : Nat
   bell : Bool
+  kept : Array Row
+  keptSaved : Saved
 
 def offScreen (v : Vt) : OffScreen :=
   { cols := v.cols, rows := v.rows, pen := v.pen, modes := v.modes, top := v.top, bot := v.bot,
     tabs := v.tabs, saved := v.saved, title := v.title, g0 := v.g0Line, g1 := v.g1Line,
     so := v.shiftOut, alt := v.altGrid, pstate := v.pstate, u8need := v.u8need, u8acc := v.u8acc,
-    bell := v.bell }
+    bell := v.bell, kept := v.altKept, keptSaved := v.altSaved }
 
 /-! The stages, one `rw` each — the payoff of the frames pass. -/
 

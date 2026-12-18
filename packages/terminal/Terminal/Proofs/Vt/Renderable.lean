@@ -1247,6 +1247,10 @@ def GridOk (cols rows : Nat) (g : Array Row) : Prop :=
 structure Renderable (v : Vt) : Prop where
   main : GridOk v.cols v.rows v.grid
   alt : ∀ g s, v.altGrid = some (g, s) → GridOk v.cols v.rows g
+  /-- The alternate screen kept while the main one is shown, -/
+  kept : v.altGrid = none → GridOk v.cols v.rows v.altKept
+  /-- …and none while it is shown. -/
+  keptEmpty : ∀ g s, v.altGrid = some (g, s) → v.altKept = #[]
 
 theorem gridOk_replicate (cols rows : Nat) (p : Pen) :
     GridOk cols rows (Array.replicate rows (blankRow cols p)) := by
@@ -1260,7 +1264,8 @@ theorem gridOk_replicate (cols rows : Nat) (p : Pen) :
     exact rowOk_blankRow cols {}
 
 theorem renderable_init (cols rows : Nat) : Renderable (Vt.init cols rows) :=
-  ⟨gridOk_replicate _ _ _, fun _ _ h => nomatch h⟩
+  ⟨gridOk_replicate _ _ _, fun _ _ h => (nomatch h), fun _ => gridOk_replicate _ _ _, fun _ _ h =>
+    (nomatch h)⟩
 
 /-! ### The fit keeps a grid a repaint reproduces
 
@@ -1324,11 +1329,20 @@ theorem fit_altGrid {v : Vt} (h : Renderable v) :
     show some (g.map Row.fit, s) = some (g, s)
     rw [fit_gridOk (h.alt g s hv)]
 
+/-- …and so is the alternate screen kept behind the main one. -/
+theorem fit_altKept {v : Vt} (h : Renderable v) : v.altKept.map Row.fit = v.altKept := by
+  cases hv : v.altGrid with
+  | none => exact fit_gridOk (h.kept hv)
+  | some p =>
+    obtain ⟨g, s⟩ := p
+    rw [h.keptEmpty g s hv]
+    simp
+
 /-- **A state `Renderable` describes is its own fit**, and so, by `renderable_of_liveReachable`,
 is every live one. -/
 theorem fit_of_renderable {v : Vt} (h : Renderable v) : v.fit = v := by
   unfold Vt.fit
-  rw [fit_gridOk h.main, fit_altGrid h]
+  rw [fit_gridOk h.main, fit_altGrid h, fit_altKept h]
 
 /-! ### The decoder's door, part two — the shape half
 
@@ -1444,25 +1458,31 @@ theorem decodedGridOk_iff {cols rows : Nat} {g : Array Row} :
 alt clause is the sub-clause that was checked *nowhere* before: `decodedOk` looks at the
 stashed cursor and never at the stashed grid. -/
 theorem decodedRenderable_iff {cols rows : Nat} {grid : Array Row} {tabs : Array Bool}
-    {altGrid : Option (Array Row × Saved)} :
-    Vt.decodedRenderable cols rows grid tabs altGrid = true ↔
+    {altGrid : Option (Array Row × Saved)} {altKept : Array Row} :
+    Vt.decodedRenderable cols rows grid tabs altGrid altKept = true ↔
       GridOk cols rows grid ∧
-        tabs.size = cols ∧ ∀ g s, altGrid = some (g, s) → GridOk cols rows g := by
+        tabs.size = cols ∧
+        (∀ g s, altGrid = some (g, s) → GridOk cols rows g) ∧
+        (altGrid = none → GridOk cols rows altKept) ∧
+        ∀ g s, altGrid = some (g, s) → altKept = #[] := by
   unfold Vt.decodedRenderable
   cases altGrid with
   | none =>
-    simp only [Bool.and_eq_true, beq_iff_eq, decodedGridOk_iff, and_true]
-    simp
+    simp only [Bool.and_eq_true, beq_iff_eq, decodedGridOk_iff]
+    simp [and_assoc]
   | some x =>
     obtain ⟨g₀, s₀⟩ := x
-    simp only [Bool.and_eq_true, beq_iff_eq, decodedGridOk_iff, Option.some.injEq, Prod.mk.injEq]
+    simp only [Bool.and_eq_true, beq_iff_eq, decodedGridOk_iff, Option.some.injEq, Prod.mk.injEq,
+      Array.isEmpty_iff, reduceCtorEq, false_implies, true_and]
     constructor
-    · rintro ⟨⟨hg, ht⟩, ha⟩
-      refine ⟨hg, ht, ?_⟩
-      rintro g s ⟨rfl, rfl⟩
-      exact ha
-    · rintro ⟨hg, ht, ha⟩
-      exact ⟨⟨hg, ht⟩, ha g₀ s₀ ⟨rfl, rfl⟩⟩
+    · rintro ⟨⟨hg, ht⟩, ha, hk⟩
+      refine ⟨hg, ht, ?_, ?_⟩
+      · rintro g s ⟨rfl, rfl⟩
+        exact ha
+      · rintro g s ⟨rfl, rfl⟩
+        exact hk
+    · rintro ⟨hg, ht, ha, hk⟩
+      exact ⟨⟨hg, ht⟩, ha g₀ s₀ ⟨rfl, rfl⟩, hk g₀ s₀ ⟨rfl, rfl⟩⟩
 
 /-- **Nothing the emitter cannot reproduce comes out of the decoder's door.** Whatever a
 checkpoint file says, if `Vt.ofDecoded` returns a `Vt` at all then that `Vt` is
@@ -1476,10 +1496,11 @@ the real path, for *arbitrary bytes*. -/
 theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots =
+          shiftOut bell last slots altKept altSaved =
         some v) :
     Renderable v := by
   unfold Vt.ofDecoded at h
@@ -1487,9 +1508,9 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
   split at h
   · rename_i hg
     simp only [Bool.and_eq_true] at hg
-    obtain ⟨hgrid, -, halt⟩ := decodedRenderable_iff.mp hg.2
+    obtain ⟨hgrid, -, halt, hkept, hke⟩ := decodedRenderable_iff.mp hg.2
     cases h
-    exact ⟨hgrid, halt⟩
+    exact ⟨hgrid, halt, hkept, hke⟩
   · exact absurd h (by simp)
 
 /-- …and the tab ruler is the width of the screen. Split from `ofDecoded_renderable`
@@ -1498,10 +1519,11 @@ because `TabsOk` is not one of `Renderable`'s clauses and the claims that consum
 theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots =
+          shiftOut bell last slots altKept altSaved =
         some v) :
     TabsOk v := by
   unfold Vt.ofDecoded at h
@@ -1533,20 +1555,21 @@ is what "validate, not clamp" means, and establishing `Renderable` from a bad re
 would mean rebuilding the grid, which is `Vt.resize`, which the resume path refuses. -/
 theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots =
+        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved =
       some v.quiesce := by
   unfold Vt.ofDecoded
   dsimp only
-  rw [fit_gridOk hren.main, fit_altGrid hren]
+  rw [fit_gridOk hren.main, fit_altGrid hren, fit_altKept hren]
   rw [ite_eq_left
       (by
         simp only [Bool.and_eq_true]
         exact
           ⟨decodedOk_iff.mpr
               ⟨h.colsPos, h.colsLe, h.rowsPos, h.rowsLe, h.curX, h.curY, h.savX, h.savY, h.topLe,
-                h.botLt, h.sbLe, h.originIn, h.pendX, h.savPendX, h.region, fun g s e =>
-                ⟨(h.altCur g s e).1, (h.altCur g s e).2, h.altPendX g s e⟩⟩,
-            decodedRenderable_iff.mpr ⟨hren.main, htabs, hren.alt⟩⟩)]
+                h.botLt, h.sbLe, h.originIn, h.pendX, h.savPendX, h.region, h.keptX, h.keptY,
+                h.keptPendX, fun g s e =>
+                ⟨(h.altCur g s e).1, (h.altCur g s e).2, h.altPendX g s e, h.keptBlank g s e⟩⟩,
+            decodedRenderable_iff.mpr ⟨hren.main, htabs, hren.alt, hren.kept, hren.keptEmpty⟩⟩)]
   have hl : v.last.filter Vt.repeatable = v.last := by
     cases e : v.last with
     | none => rfl
@@ -1565,16 +1588,16 @@ decoder to be handed the grid. `Linger/Session/Tests/Checkpoint.lean` pins the b
 theorem ofDecoded_none_of_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
     {pen : Pen} {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots}
-    (hne : grid.size ≠ rows) :
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} (hne : grid.size ≠ rows) :
     Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell last slots =
+        shiftOut bell last slots altKept altSaved =
       none := by
   have hno :
     (Vt.decodedOk cols rows cursor modes.origin top bot sb
-          (altGrid.map fun p => (p.1.map Row.fit, p.2)) saved &&
+          (altGrid.map fun p => (p.1.map Row.fit, p.2)) saved altSaved &&
         Vt.decodedRenderable cols rows (grid.map Row.fit) tabs
-          (altGrid.map fun p => (p.1.map Row.fit, p.2))) ≠
+          (altGrid.map fun p => (p.1.map Row.fit, p.2)) (altKept.map Row.fit)) ≠
       true := by
     intro hg
     simp only [Bool.and_eq_true] at hg
@@ -1585,22 +1608,38 @@ theorem ofDecoded_none_of_rows_mismatch {cols rows : Nat} {grid : Array Row} {cu
 
 /-! ### Frames discharge everything that does not write the grid -/
 
-/-- An operation that leaves `grid`, `cols`, `rows` and `altGrid` alone
+/-- Same dimensions, stash and kept screen, and a screen a repaint reproduces, give `Renderable`. -/
+theorem renderable_of_kept {v w : Vt} (h : Renderable v) (hc : w.cols = v.cols)
+    (hr : w.rows = v.rows) (ha : w.altGrid = v.altGrid) (hk : w.altKept = v.altKept)
+    (hg : GridOk w.cols w.rows w.grid) : Renderable w := by
+  refine ⟨hg, fun g s hs => ?_, fun hn => ?_, fun g s hs => ?_⟩
+  · rw [hc, hr];
+    exact
+      h.alt g s
+        (by
+          rw [← ha]; exact hs)
+  · rw [hc, hr, hk];
+    exact
+      h.kept
+        (by
+          rw [← ha]; exact hn)
+  · rw [hk];
+    exact
+      h.keptEmpty g s
+        (by
+          rw [← ha]; exact hs)
+
+/-- An operation that leaves `grid`, `cols`, `rows`, `altGrid` and `altKept` alone
 preserves `Renderable`. Most of `csiDispatch` is this. -/
 theorem renderable_congr {v w : Vt} (h : Renderable v) (hg : w.grid = v.grid) (hc : w.cols = v.cols)
-    (hr : w.rows = v.rows) (ha : w.altGrid = v.altGrid) : Renderable w := by
-  refine
-    ⟨by
-      rw [hg, hc, hr]; exact h.main, fun g s hs => ?_⟩
-  rw [hc, hr]
-  exact
-    h.alt g s
-      (by
-        rw [← ha]; exact hs)
+    (hr : w.rows = v.rows) (ha : w.altGrid = v.altGrid) (hk : w.altKept = v.altKept) :
+    Renderable w := renderable_of_kept h hc hr ha hk
+    (by
+      rw [hg, hc, hr]; exact h.main)
 
 /-- REP's character is no field `Renderable` reads. -/
 theorem renderable_set_last {v : Vt} (h : Renderable v) (l : Option Char) :
-    Renderable { v with last := l } := renderable_congr h rfl rfl rfl rfl
+    Renderable { v with last := l } := renderable_congr h rfl rfl rfl rfl rfl
 
 /-! ### Writing cells -/
 
@@ -1753,8 +1792,8 @@ most of `csiDispatch`. An operation that writes cells goes
 /-- Same grid, dimensions and stash ⇒ same verdict, whatever else moved. -/
 theorem renderable_of_gridOk {v w : Vt} (h : Renderable v)
     (hc : w.cols = v.cols) (hr : w.rows = v.rows) (ha : w.altGrid = v.altGrid)
-    (hg : GridOk w.cols w.rows w.grid) : Renderable w :=
-  ⟨hg, fun g s hs => by rw [hc, hr]; exact h.alt g s (by rw [← ha]; exact hs)⟩
+    (hk : w.altKept = v.altKept) (hg : GridOk w.cols w.rows w.grid) : Renderable w :=
+  renderable_of_kept h hc hr ha hk hg
 
 theorem gridOkExcept_putCell {v : Vt} {y : Nat}
     (h : GridOkExcept v.cols v.rows y v.grid) (x : Nat) (c : Cell) (hc : CellOk c) :
@@ -1806,10 +1845,10 @@ theorem renderable_write_mend {v : Vt} (h : Renderable v) (x y : Nat)
     (hsame : ∀ j, j ≠ x → j ≠ x + 1 →
       ((f v).grid.getD y (blankRow v.cols {})).at j = (v.grid.getD y (blankRow v.cols {})).at j)
     (hc : (f v).cols = v.cols) (hr : (f v).rows = v.rows)
-    (ha : (f v).altGrid = v.altGrid) :
+    (ha : (f v).altGrid = v.altGrid) (hk : (f v).altKept = v.altKept) :
     Renderable ((f v).mendRow x y) := by
   refine renderable_of_gridOk h (by rw [Vt.mendRow]; exact hc) (by rw [Vt.mendRow]; exact hr)
-    (by rw [Vt.mendRow]; exact ha) ?_
+    (by rw [Vt.mendRow]; exact ha) (by rw [Vt.mendRow]; exact hk) ?_
   have := gridOk_mendRow (v := f v) (x := x) (y := y) (g0 := v.grid) (by rw [hc, hr]; exact hf)
     (by rw [hc]; exact h.main.2 y) (by rw [hc]; exact hsame)
   rw [hc, hr] at this
@@ -1848,17 +1887,17 @@ theorem renderable_printPut {v : Vt} (h : Renderable v) (ch : Char) (w : Nat)
   split
   · exact renderable_write_mend h _ _ (fun u => u.putCell v.cursor.x v.cursor.y _)
       (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ hblank)
-      (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl
+      (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
   · split
     · exact renderable_write_mend h _ _
         (fun u => (u.putCell v.cursor.x v.cursor.y _).putCell (v.cursor.x + 1) v.cursor.y _)
         (gridOkExcept_putCell (gridOkExcept_putCell
           (gridOkExcept_of_gridOk _ h.main) _ _ hbase) _ _ hshadow)
         (fun j hj hj1 => (at_write_ne _ _ _ _ _ hj1 _).trans (at_write_ne _ _ _ _ _ hj _))
-        rfl rfl rfl
+        rfl rfl rfl rfl
     · exact renderable_write_mend h _ _ (fun u => u.putCell v.cursor.x v.cursor.y _)
         (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ hbase)
-        (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl
+        (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
 
 /-- Every cell of a renderable emulator is reproducible, including the
 out-of-range reads that `getCell` answers with a default. -/
@@ -1882,7 +1921,7 @@ theorem renderable_addMark {v : Vt} (h : Renderable v) (cx y : Nat) (ch : Char)
   have hold := cellOk_getCell h cx y
   refine renderable_write_mend h cx y (fun u => u.putCell cx y _)
     (gridOkExcept_putCell (gridOkExcept_of_gridOk y h.main) cx _ ?_)
-    (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl
+    (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
   refine ⟨hold.base, hold.width, ?_, ?_⟩
   · simp only [List.length_append, List.length_cons, List.length_nil]
     omega
@@ -1942,7 +1981,8 @@ theorem renderable_scrollUpIn {v : Vt} (h : Renderable v) (t b : Nat) (a : Bool)
     unfold Vt.scrollUpIn
     dsimp only
     split <;> exact hblank
-  refine renderable_of_gridOk h ?_ ?_ ?_ ?_
+  refine renderable_of_gridOk h ?_ ?_ ?_ ?_ ?_
+  · rw [frame_scrollUpIn]
   · rw [frame_scrollUpIn]
   · rw [frame_scrollUpIn]
   · rw [frame_scrollUpIn]
@@ -1958,7 +1998,8 @@ theorem renderable_scrollDownIn {v : Vt} (h : Renderable v) (t b : Nat) :
           (fun g i => g.setIfInBounds (b - i) (v.getRow (b - i - 1))) v.grid) :=
       gridOk_foldl (fun g i hg => gridOk_set_row hg _ _ (rowOk_getRow h _)) _ _ h.main
     exact gridOk_set_row hstep t (blankRow v.cols v.pen) (rowOk_blankRow _ _)
-  refine renderable_of_gridOk h ?_ ?_ ?_ ?_
+  refine renderable_of_gridOk h ?_ ?_ ?_ ?_ ?_
+  · rw [frame_scrollDownIn]
   · rw [frame_scrollDownIn]
   · rw [frame_scrollDownIn]
   · rw [frame_scrollDownIn]
@@ -1975,14 +2016,14 @@ theorem renderable_scrollDown {v : Vt} (h : Renderable v) : Renderable v.scrollD
 /-- Cursor-only motion: the frame says the grid, dimensions and stash are
 untouched, so the verdict carries. -/
 theorem renderable_clearPending {v : Vt} (h : Renderable v) : Renderable v.clearPending :=
-  renderable_congr h rfl rfl rfl rfl
+  renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_carriageReturn {v : Vt} (h : Renderable v) : Renderable v.carriageReturn :=
-  renderable_congr h rfl rfl rfl rfl
+  renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_printAdvance {v : Vt} (h : Renderable v) (w : Nat) :
     Renderable (v.printAdvance w) := by
-  refine renderable_congr h ?_ ?_ ?_ ?_ <;> rw [frame_printAdvance]
+  refine renderable_congr h ?_ ?_ ?_ ?_ ?_ <;> rw [frame_printAdvance]
 
 theorem renderable_lineFeed {v : Vt} (h : Renderable v) : Renderable v.lineFeed := by
   have h' := renderable_clearPending h
@@ -1991,7 +2032,7 @@ theorem renderable_lineFeed {v : Vt} (h : Renderable v) : Renderable v.lineFeed 
   split
   · exact renderable_scrollUp h'
   · split
-    · exact renderable_congr h' rfl rfl rfl rfl
+    · exact renderable_congr h' rfl rfl rfl rfl rfl
     · exact h'
 
 theorem renderable_reverseIndex {v : Vt} (h : Renderable v) : Renderable v.reverseIndex := by
@@ -2000,7 +2041,7 @@ theorem renderable_reverseIndex {v : Vt} (h : Renderable v) : Renderable v.rever
   dsimp only
   split
   · exact renderable_scrollDown h'
-  · exact renderable_congr h' rfl rfl rfl rfl
+  · exact renderable_congr h' rfl rfl rfl rfl rfl
 
 theorem renderable_printWrap {v : Vt} (h : Renderable v) : Renderable v.printWrap := by
   unfold Vt.printWrap
@@ -2024,7 +2065,7 @@ theorem renderable_printShift {v : Vt} (h : Renderable v) (w : Nat) :
   dsimp only
   split
   · rename_i hins
-    refine renderable_of_gridOk h rfl rfl rfl ?_
+    refine renderable_of_gridOk h rfl rfl rfl rfl ?_
     show GridOk v.cols v.rows (v.grid.setIfInBounds v.cursor.y (Row.mend _))
     refine gridOk_set_row h.main _ _ (rowOk_mend ?_ ?_)
     · exact size_foldl (fun r b => by simp) _ _ |>.trans (rowOk_getRow h v.cursor.y).size
@@ -2072,7 +2113,7 @@ theorem renderable_row_mutation {v : Vt} (h : Renderable v) {β : Type}
 theorem renderable_eraseRowSpan {v : Vt} (h : Renderable v) (y a b : Nat) :
     Renderable (v.eraseRowSpan y a b) := by
   rw [eraseRowSpan_eq]
-  refine renderable_of_gridOk h rfl rfl rfl ?_
+  refine renderable_of_gridOk h rfl rfl rfl rfl ?_
   exact renderable_row_mutation h y _ _ (fun r b => by simp)
     (fun r b hr => cells_set _ _ hr (cellOk_erased _))
 
@@ -2101,12 +2142,12 @@ theorem renderable_eraseScreen {v : Vt} (h : Renderable v) (m : Nat) :
       (renderable_eraseLine h _)
   · exact renderable_foldl (fun u i hu => renderable_eraseRowSpan hu _ _ _) _ _ h
   · -- ED 3 drops only the scrollback, which `Renderable` does not watch
-    exact renderable_congr h rfl rfl rfl rfl
+    exact renderable_congr h rfl rfl rfl rfl rfl
   · exact h
 
 theorem renderable_deleteChars {v : Vt} (h : Renderable v) (n : Nat) :
     Renderable (v.deleteChars n) := by
-  refine renderable_of_gridOk h rfl rfl rfl ?_
+  refine renderable_of_gridOk h rfl rfl rfl rfl ?_
   exact renderable_row_mutation h _ _ _ (fun r b => by simp)
     (fun r b hr => cells_set _ _ hr (by
       split
@@ -2115,7 +2156,7 @@ theorem renderable_deleteChars {v : Vt} (h : Renderable v) (n : Nat) :
 
 theorem renderable_insertChars {v : Vt} (h : Renderable v) (n : Nat) :
     Renderable (v.insertChars n) := by
-  refine renderable_of_gridOk h rfl rfl rfl ?_
+  refine renderable_of_gridOk h rfl rfl rfl rfl ?_
   exact renderable_row_mutation h _ _ _ (fun r b => by simp)
     (fun r b hr => cells_set _ _ hr (by
       split
@@ -2141,39 +2182,53 @@ theorem renderable_deleteLines {v : Vt} (h : Renderable v) (n : Nat) :
 /-! #### Cursor, pen, modes, and the alt screen -/
 
 theorem renderable_moveTo {v : Vt} (h : Renderable v) (x y : Nat) :
-    Renderable (v.moveTo x y) := renderable_congr h rfl rfl rfl rfl
+    Renderable (v.moveTo x y) := renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_applySgr {v : Vt} (h : Renderable v) (ps : List (Nat × Bool)) :
-    Renderable (v.applySgr ps) := renderable_congr h rfl rfl rfl rfl
+    Renderable (v.applySgr ps) := renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_backspace {v : Vt} (h : Renderable v) : Renderable v.backspace := by
-  refine renderable_congr h ?_ ?_ ?_ ?_ <;> rw [frame_backspace]
+  refine renderable_congr h ?_ ?_ ?_ ?_ ?_ <;> rw [frame_backspace]
 
 theorem renderable_tab {v : Vt} (h : Renderable v) : Renderable v.tab := by
-  refine renderable_congr h ?_ ?_ ?_ ?_ <;> rw [frame_tab]
+  refine renderable_congr h ?_ ?_ ?_ ?_ ?_ <;> rw [frame_tab]
 
 theorem renderable_backTab {v : Vt} (h : Renderable v) : Renderable v.backTab := by
-  refine renderable_congr h ?_ ?_ ?_ ?_ <;> rw [frame_backTab]
+  refine renderable_congr h ?_ ?_ ?_ ?_ ?_ <;> rw [frame_backTab]
 
-theorem renderable_enterAlt {v : Vt} (h : Renderable v) (s : Bool) :
-    Renderable (v.enterAlt s) := by
-  unfold Vt.enterAlt
+theorem renderable_toAlt {v : Vt} (h : Renderable v) : Renderable v.toAlt := by
+  unfold Vt.toAlt
   split
   · exact h
-  · refine ⟨gridOk_replicate _ _ _, fun g s hs => ?_⟩
-    -- the stash is the main grid we just left
+  · rename_i hn
+    have hv : v.altGrid = none := Option.not_isSome_iff_eq_none.mp hn
+    refine ⟨h.kept hv, fun g s hs => ?_, fun hs => (nomatch hs), fun _ _ _ => rfl⟩
+    -- the stash is the main grid just left
     simp only [Option.some.injEq, Prod.mk.injEq] at hs
-    obtain ⟨hg, -⟩ := hs
-    subst hg
+    obtain ⟨rfl, -⟩ := hs
     exact h.main
 
-theorem renderable_leaveAlt {v : Vt} (h : Renderable v) (s : Bool) :
-    Renderable (v.leaveAlt s) := by
-  unfold Vt.leaveAlt
+theorem renderable_toMain {v : Vt} (h : Renderable v) : Renderable v.toMain := by
+  unfold Vt.toMain
   split
   · exact h
   · rename_i g s heq
-    exact ⟨h.alt g s heq, fun _ _ hs => nomatch hs⟩
+    exact ⟨h.alt g s heq, fun _ _ hs => (nomatch hs), fun _ => h.main, fun _ _ hs => (nomatch hs)⟩
+
+theorem renderable_cleared {v : Vt} (h : Renderable v) : Renderable v.cleared :=
+  renderable_of_gridOk h rfl rfl rfl rfl (gridOk_replicate _ _ _)
+
+theorem renderable_enterAlt {v : Vt} (h : Renderable v) : Renderable v.enterAlt :=
+  renderable_cleared (renderable_toAlt (renderable_congr (w := v.saveCursor) h rfl rfl rfl rfl rfl))
+
+theorem renderable_leaveAltClear {v : Vt} (h : Renderable v) : Renderable v.leaveAltClear := by
+  unfold Vt.leaveAltClear
+  split
+  · exact renderable_toMain (renderable_cleared h)
+  · exact renderable_toMain h
+
+theorem renderable_leaveAlt {v : Vt} (h : Renderable v) : Renderable v.leaveAlt :=
+  renderable_congr (v := v.toMain) (renderable_toMain h) rfl rfl rfl rfl rfl
 
 theorem renderable_setMode {v : Vt} (h : Renderable v) (priv : Bool) (n : Nat) (on : Bool) :
     Renderable (v.setMode priv n on) := by
@@ -2181,11 +2236,14 @@ theorem renderable_setMode {v : Vt} (h : Renderable v) (priv : Bool) (n : Nat) (
   split <;> split
   all_goals with_reducible first
     | exact h
-    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_congr h rfl rfl rfl rfl rfl
     | (split <;> with_reducible first
-        | exact renderable_enterAlt h _
-        | exact renderable_leaveAlt h _
-        | exact renderable_congr h rfl rfl rfl rfl)
+        | exact renderable_toAlt h
+        | exact renderable_toMain h
+        | exact renderable_enterAlt h
+        | exact renderable_leaveAltClear h
+        | exact renderable_leaveAlt h
+        | exact renderable_congr h rfl rfl rfl rfl rfl)
 
 /-- XTRESTORE of one mode: a mode set, or the mouse's protocol or encoding put back. -/
 theorem renderable_restoreMode {v : Vt} (h : Renderable v) (n : Nat) :
@@ -2194,7 +2252,7 @@ theorem renderable_restoreMode {v : Vt} (h : Renderable v) (n : Nat) :
   split
   all_goals with_reducible first
     | exact renderable_setMode h _ _ _
-    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_setModes {v : Vt} (h : Renderable v) (priv : Bool)
     (ps : List (Nat × Bool)) (on : Bool) : Renderable (v.setModes priv ps on) :=
@@ -2205,7 +2263,7 @@ theorem renderable_setModes {v : Vt} (h : Renderable v) (priv : Bool)
 
 theorem renderable_saveMode {v : Vt} (h : Renderable v) (n : Nat) :
     Renderable (v.saveMode n) :=
-  renderable_congr h rfl rfl rfl rfl
+  renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final : UInt8) :
     Renderable (v.csiDispatch s final) := by
@@ -2219,7 +2277,7 @@ theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final
       | exact renderable_foldl (fun u i hu => renderable_scrollUp hu) _ _ h
       | exact renderable_foldl (fun u i hu => renderable_scrollDown hu) _ _ h
       | exact renderable_foldl (fun u i hu => renderable_backTab hu) _ _ h
-      | exact renderable_congr h rfl rfl rfl rfl
+      | exact renderable_congr h rfl rfl rfl rfl rfl
       | exact renderable_insertChars h _
       | exact renderable_moveTo h _ _
       | exact renderable_eraseScreen h _
@@ -2242,24 +2300,24 @@ theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final
       | exact renderable_setModes h _ _ _
       | exact renderable_applySgr h _
       | (split <;> with_reducible first
-          | exact renderable_congr h rfl rfl rfl rfl
+          | exact renderable_congr h rfl rfl rfl rfl rfl
           | exact h
           | exact renderable_foldl (fun u i hu => renderable_print hu _) _ _ h)
       | (dsimp only
          split
          · exact renderable_foldl (fun u p hu => renderable_restoreMode hu p.1) _ _ h
          · split
-           · exact renderable_congr h rfl rfl rfl rfl
+           · exact renderable_congr h rfl rfl rfl rfl rfl
            · exact h)
       | (dsimp only
          split
          · exact renderable_foldl (fun u (p : Nat × Bool) hu => renderable_saveMode hu p.1) _ _ h
          · split
-           · exact renderable_congr h rfl rfl rfl rfl
+           · exact renderable_congr h rfl rfl rfl rfl rfl
            · exact h)
       | (dsimp only
          split <;> with_reducible first
-          | exact renderable_congr h rfl rfl rfl rfl
+          | exact renderable_congr h rfl rfl rfl rfl rfl
           | exact h
           | exact renderable_foldl (fun u i hu => renderable_scrollDown hu) _ _ h)
 
@@ -2274,7 +2332,7 @@ theorem renderable_ctl {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.c
   unfold Vt.ctl
   split
   all_goals with_reducible first
-    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_congr h rfl rfl rfl rfl rfl
     | exact renderable_backspace h
     | exact renderable_tab h
     | exact renderable_lineFeed h
@@ -2283,17 +2341,17 @@ theorem renderable_ctl {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.c
 theorem renderable_cancel {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.cancel b) := by
   unfold Vt.cancel
   refine renderable_ctl ?_ b
-  exact renderable_congr h rfl rfl rfl rfl
+  exact renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_high {v : Vt} (h : Renderable v) (p : PState) (b : UInt8) :
     Renderable (v.high p b) := by
   unfold Vt.high
-  exact renderable_congr h rfl rfl rfl rfl
+  exact renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_resume {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.resume b) := by
   unfold Vt.resume
   split
-  · exact renderable_congr h rfl rfl rfl rfl
+  · exact renderable_congr h rfl rfl rfl rfl rfl
   · exact h
 
 theorem renderable_abortUtf8 {v : Vt} (h : Renderable v) (b : UInt8) :
@@ -2301,7 +2359,7 @@ theorem renderable_abortUtf8 {v : Vt} (h : Renderable v) (b : UInt8) :
   unfold Vt.abortUtf8
   split
   · refine renderable_print ?_ _
-    exact renderable_congr h rfl rfl rfl rfl
+    exact renderable_congr h rfl rfl rfl rfl rfl
   · exact h
 
 theorem renderable_oscFinish {v : Vt} (h : Renderable v) (acc : Array UInt8) :
@@ -2309,18 +2367,18 @@ theorem renderable_oscFinish {v : Vt} (h : Renderable v) (acc : Array UInt8) :
   unfold Vt.oscFinish
   dsimp only
   repeat' split
-  all_goals exact renderable_congr h rfl rfl rfl rfl
+  all_goals exact renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_csiFinish {v : Vt} (h : Renderable v) (s : CsiState) (final : UInt8) :
     Renderable (v.csiFinish s final) := by
   unfold Vt.csiFinish
-  exact renderable_congr (renderable_csiDispatch h _ _) rfl rfl rfl rfl
+  exact renderable_congr (renderable_csiDispatch h _ _) rfl rfl rfl rfl rfl
 
 theorem renderable_stepGround {v : Vt} (h : Renderable v) (b : UInt8) :
     Renderable (v.stepGround b) := by
   unfold Vt.stepGround
   split
-  · exact renderable_congr h rfl rfl rfl rfl
+  · exact renderable_congr h rfl rfl rfl rfl rfl
   split
   · exact renderable_ctl h _
   split
@@ -2331,16 +2389,16 @@ theorem renderable_stepGround {v : Vt} (h : Renderable v) (b : UInt8) :
   · dsimp only
     split
     · refine renderable_acceptChar ?_ _
-      exact renderable_congr h rfl rfl rfl rfl
-    · exact renderable_congr h rfl rfl rfl rfl
+      exact renderable_congr h rfl rfl rfl rfl rfl
+    · exact renderable_congr h rfl rfl rfl rfl rfl
   split
   · exact renderable_print h _
   split
-  · exact renderable_congr h rfl rfl rfl rfl
+  · exact renderable_congr h rfl rfl rfl rfl rfl
   split
-  · exact renderable_congr h rfl rfl rfl rfl
+  · exact renderable_congr h rfl rfl rfl rfl rfl
   split
-  · exact renderable_congr h rfl rfl rfl rfl
+  · exact renderable_congr h rfl rfl rfl rfl rfl
   · exact renderable_print h _
 
 theorem renderable_stepEsc {v : Vt} (h : Renderable v) (b : UInt8) :
@@ -2354,15 +2412,15 @@ theorem renderable_stepEsc {v : Vt} (h : Renderable v) (b : UInt8) :
   split
   all_goals with_reducible first
     | exact h
-    | exact renderable_congr h rfl rfl rfl rfl
-    | exact renderable_congr (renderable_lineFeed h) rfl rfl rfl rfl
-    | exact renderable_congr (renderable_lineFeed (renderable_carriageReturn h)) rfl rfl rfl rfl
-    | exact renderable_congr (renderable_reverseIndex h) rfl rfl rfl rfl
+    | exact renderable_congr h rfl rfl rfl rfl rfl
+    | exact renderable_congr (renderable_lineFeed h) rfl rfl rfl rfl rfl
+    | exact renderable_congr (renderable_lineFeed (renderable_carriageReturn h)) rfl rfl rfl rfl rfl
+    | exact renderable_congr (renderable_reverseIndex h) rfl rfl rfl rfl rfl
     | -- RIS: a fresh screen of the same dimensions
-      exact renderable_congr (renderable_init v.cols v.rows) rfl rfl rfl rfl
+      exact renderable_congr (renderable_init v.cols v.rows) rfl rfl rfl rfl rfl
     | (repeat' split
        all_goals first
-        | exact renderable_congr h rfl rfl rfl rfl
+        | exact renderable_congr h rfl rfl rfl rfl rfl
         | exact renderable_ctl h _)
 
 theorem renderable_stepEscInter {v : Vt} (h : Renderable v) (i b : UInt8) :
@@ -2371,7 +2429,7 @@ theorem renderable_stepEscInter {v : Vt} (h : Renderable v) (i b : UInt8) :
   dsimp only
   repeat' split
   all_goals first
-    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_congr h rfl rfl rfl rfl rfl
     | exact renderable_cancel h _
     | exact renderable_high h _ _
     | exact renderable_ctl h _
@@ -2381,13 +2439,13 @@ theorem renderable_csiInterEnd {v : Vt} (h : Renderable v) (s : CsiState) (final
     Renderable (v.csiInterEnd s final) := by
   unfold Vt.csiInterEnd Vt.softReset
   dsimp only
-  split <;> exact renderable_congr h rfl rfl rfl rfl
+  split <;> exact renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_stepCsi {v : Vt} (h : Renderable v) (s : CsiState) (b : UInt8) :
     Renderable (v.stepCsi s b) := by
   fun_cases Vt.stepCsi v s b
   all_goals with_reducible first
-    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_congr h rfl rfl rfl rfl rfl
     | exact renderable_csiFinish h _ _
     | exact renderable_csiInterEnd h _ _
     | exact renderable_ctl h _
@@ -2406,7 +2464,7 @@ theorem renderable_oscEscape {v : Vt} (h : Renderable v) (acc : Array UInt8) (b 
   split
   · exact renderable_ctl h _
   · refine renderable_stepEsc ?_ _
-    exact renderable_congr h rfl rfl rfl rfl
+    exact renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_stepOsc {v : Vt} (h : Renderable v) (acc : Array UInt8) (e : Bool)
     (b : UInt8) : Renderable (v.stepOsc acc e b) := by
@@ -2418,7 +2476,7 @@ theorem renderable_stepOsc {v : Vt} (h : Renderable v) (acc : Array UInt8) (e : 
   repeat' split
   all_goals with_reducible first
     | exact renderable_oscFinish h _
-    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_congr h rfl rfl rfl rfl rfl
 
 /-- A string's ESC, as an OSC's. -/
 theorem renderable_strEscape {v : Vt} (h : Renderable v) (sos : Bool) (b : UInt8) :
@@ -2427,13 +2485,13 @@ theorem renderable_strEscape {v : Vt} (h : Renderable v) (sos : Bool) (b : UInt8
   split
   · exact renderable_high h _ _
   split
-  · exact renderable_congr h rfl rfl rfl rfl
+  · exact renderable_congr h rfl rfl rfl rfl rfl
   split
   · exact h
   split
   · exact renderable_ctl h _
   · refine renderable_stepEsc ?_ _
-    exact renderable_congr h rfl rfl rfl rfl
+    exact renderable_congr h rfl rfl rfl rfl rfl
 
 theorem renderable_stepStr {v : Vt} (h : Renderable v) (sos e : Bool) (b : UInt8) :
     Renderable (v.stepStr sos e b) := by
@@ -2444,7 +2502,7 @@ theorem renderable_stepStr {v : Vt} (h : Renderable v) (sos e : Bool) (b : UInt8
   · exact renderable_strEscape h _ _
   repeat' split
   all_goals first
-    | exact renderable_congr h rfl rfl rfl rfl
+    | exact renderable_congr h rfl rfl rfl rfl rfl
     | exact renderable_ctl h _
 
 /-- **`Renderable` is preserved by every byte.** With `renderable_init`, resize, quiescing
@@ -2465,7 +2523,7 @@ theorem renderable_step {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.
     | exact renderable_stepCsi h' _ _
     | exact renderable_stepOsc h' _ _ _
     | exact renderable_stepStr h' _ _ _
-    | exact renderable_congr h' rfl rfl rfl rfl
+    | exact renderable_congr h' rfl rfl rfl rfl rfl
 
 /-- The stream form. -/
 theorem renderable_feed {v : Vt} (h : Renderable v) (bytes : List UInt8) :
@@ -2474,7 +2532,7 @@ theorem renderable_feed {v : Vt} (h : Renderable v) (bytes : List UInt8) :
 
 /-- Forgetting partial parser state cannot change the screen. -/
 theorem renderable_quiesce {v : Vt} (h : Renderable v) : Renderable v.quiesce :=
-  renderable_congr h rfl rfl rfl rfl
+  renderable_congr h rfl rfl rfl rfl rfl
 
 /-! #### Resize
 
@@ -2603,12 +2661,17 @@ theorem renderable_resize {v : Vt} (h : Renderable v) (cols rows : Nat) :
     exact rowOk_fitRow w _
   split
   · next hv =>
-    refine ⟨gridOk_reshape _ _ _ _ h.main.2 hb, fun g s hs => ?_⟩
-    have hs' : v.altGrid = some (g, s) := hs
-    rw [hv] at hs'
-    exact nomatch hs'
+    refine
+      ⟨gridOk_reshape _ _ _ _ h.main.2 hb, fun g s hs => ?_,
+        fun _ => gridOk_reshape _ _ _ _ (h.kept hv).2 (fun _ hm => nomatch hm), fun g s hs => ?_⟩
+    all_goals
+      have hs' : v.altGrid = some (g, s) := hs
+      rw [hv] at hs'
+      exact nomatch hs'
   · next g s hv =>
-    refine ⟨gridOk_reshape _ _ _ _ h.main.2 (fun _ hm => nomatch hm), fun g' s' hs => ?_⟩
+    refine
+      ⟨gridOk_reshape _ _ _ _ h.main.2 (fun _ hm => nomatch hm), fun g' s' hs => ?_,
+        fun hn => (nomatch hn), fun _ _ _ => h.keptEmpty g s hv⟩
     simp only [Option.some.injEq, Prod.mk.injEq] at hs
     obtain ⟨rfl, -⟩ := hs
     exact gridOk_reshape _ _ _ _ (h.alt g s hv).2 hb

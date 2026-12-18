@@ -870,18 +870,44 @@ theorem smap_id_scrollbackAnsi (v : Vt) : SMap id (scrollbackAnsi v) := by
       (smap_id_modeSet_safe 7 true (by decide) (by decide) (by decide) (by decide) (by decide)
         (by decide))
 
-/-- The sticky transform of `screensAnsi`: none on the main screen, and on the alternate
-screen the switch, whose save leaves the character sets ASCII when it designated the stash's. -/
-def stScreens : Option (Array Row × Saved) → Sticky → Sticky
-  | none => id
-  | some (_, ms) => fun s => stAscii (ms.g0Line || ms.g1Line || ms.shiftOut) (stAlt true s)
+/-- **The kept alternate screen moves the screen there and back**, and no other sticky field but
+the character sets, which the kept slot's save leaves ASCII with G0 shifted in when it designated
+the slot's (`stAscii`). -/
+theorem smap_keptAnsi (v : Vt) :
+    SMap
+      (fun s =>
+        stAlt false
+          (stAscii (v.altSaved.g0Line || v.altSaved.g1Line || v.altSaved.shiftOut) (stAlt true s)))
+      (keptAnsi v) := by
+  have h47 (on : Bool) : SMap (stAlt on) (modeSet 47 on) :=
+    (smap_modeSet 47 on (by decide) (by decide) (fun _ => ⟨by decide, by decide⟩)).congr
+      (fun s => stSetMode_of_screen on s)
+  have hon := h47 true
+  rw [show modeSet 47 true = csiPriv 47 0x68 from rfl] at hon
+  unfold keptAnsi
+  exact
+    (((((((hon.comp (smap_id_sgrNum 0)).comp smap_id_cleanAnsi).comp (smap_id_gridAnsi _)).comp
+                      (smap_id_parkAnsi _ _ _)).comp
+                  (smap_charsetsAround v.altSaved (smap_id_escSeq 0x37 (by decide))
+                    (fun _ _ _ _ => rfl))).comp
+              (smap_id_originOffAnsi _)).comp
+          (h47 false)).congr
+      (fun _ => rfl)
 
-/-- The alt switch, in the middle of the repaint: `screensAnsi` sends `?1049h`
-only when the session *is* on the alt screen, and the prologue's `?1049l` is what
-makes that switch land (`enterAlt` is a no-op when already there). The history
-stage sits ahead of both branches and is transparent, so the transform is
-unchanged, and so is the pop of the keyboard flags after the switch (`smap_id_marked`). -/
-theorem smap_screensAnsi (v : Vt) : SMap (stScreens v.altGrid) (screensAnsi v) := by
+/-- The sticky transform of `screensAnsi`: on the main screen the kept alternate screen's round
+trip, and on the alternate screen the switch, whose save leaves the character sets ASCII when it
+designated the stash's. -/
+def stScreens : Option (Array Row × Saved) → Saved → Sticky → Sticky
+  | none, k => fun s => stAlt false (stAscii (k.g0Line || k.g1Line || k.shiftOut) (stAlt true s))
+  | some (_, ms), _ => fun s => stAscii (ms.g0Line || ms.g1Line || ms.shiftOut) (stAlt true s)
+
+/-- The screens, in the middle of the repaint: `screensAnsi` sends `?1049h` only when the
+session *is* on the alt screen, and the prologue's `?1049l` is what makes that switch land
+(`enterAlt` is a no-op when already there); on the main screen it shows the alternate screen with
+`?47h` for its paint and leaves it with `?47l` (`smap_keptAnsi`). The history stage sits ahead of
+both branches and is transparent, and so is the pop of the keyboard flags after the switch
+(`smap_id_marked`). -/
+theorem smap_screensAnsi (v : Vt) : SMap (stScreens v.altGrid v.altSaved) (screensAnsi v) := by
   have h1049 : SMap (stAlt true) (csiPriv 1049 0x68 ++ Keys.pop.bytes) := by
     have h := smap_modeSet 1049 true (by decide) (by decide)
     rw [show modeSet 1049 true = csiPriv 1049 0x68 from rfl] at h
@@ -902,7 +928,7 @@ theorem smap_screensAnsi (v : Vt) : SMap (stScreens v.altGrid) (screensAnsi v) :
   unfold screensAnsi
   refine ((smap_id_scrollbackAnsi v).comp ?_).congr (fun s => rfl)
   rcases hv : v.altGrid with - | x
-  · exact smap_id_gridAnsi _
+  · exact ((smap_keptAnsi v).comp (smap_id_gridAnsi _)).congr (fun s => rfl)
   · obtain ⟨mg, ms⟩ := x
     exact
       ((((((smap_id_gridAnsi mg).append (smap_id_parkAnsi _ _ _)).comp
@@ -913,11 +939,12 @@ theorem smap_screensAnsi (v : Vt) : SMap (stScreens v.altGrid) (screensAnsi v) :
 
 /-- From the prologue's sticky state, `screensAnsi` switches to the alternate screen when the
 session is on it, and leaves the region whole and the character sets ASCII. -/
-theorem stScreens_canonical (a : Option (Array Row × Saved)) (r : Nat) :
-    stScreens a ⟨r, 0, r - 1, false, false, false, false⟩ =
+theorem stScreens_canonical (a : Option (Array Row × Saved)) (k : Saved) (r : Nat) :
+    stScreens a k ⟨r, 0, r - 1, false, false, false, false⟩ =
       ⟨r, 0, r - 1, false, false, false, a.isSome⟩ := by
   rcases a with - | ⟨mg, ms⟩
-  · rfl
+  · dsimp only [stScreens, stAscii]
+    split <;> rfl
   · dsimp only [stScreens, stAscii]
     split <;> rfl
 
@@ -1140,7 +1167,9 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   -- the repaint and the alt switch
   have h9 := sput_congr (sput_step h8 (smap_id_sgrNum 0)) (id_eq _)
   have h10 := sput_congr (sput_step h9 smap_id_cleanAnsi) (id_eq _)
-  have h11 := sput_congr (sput_step h10 (smap_screensAnsi v)) (stScreens_canonical v.altGrid v.rows)
+  have h11 :=
+    sput_congr (sput_step h10 (smap_screensAnsi v))
+      (stScreens_canonical v.altGrid v.altSaved v.rows)
   -- the DECSC slot, then the scroll region
   have h11s := sput_congr (sput_step h11 (smap_savedAnsi v)) (stAscii_of rfl rfl rfl)
   have h12 :=

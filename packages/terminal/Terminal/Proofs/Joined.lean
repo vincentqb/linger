@@ -676,11 +676,29 @@ theorem fine_charsetsAround (s : Saved) {save : Bytes} (h : Fine save) :
 theorem fine_originOffAnsi (s : Saved) : Fine (originOffAnsi s) :=
   Fine.streamPred.originOffAnsi (fine_modeSet 6 false) s
 
+theorem fine_keptAnsi (v : Vt) : Fine (keptAnsi v) := by
+  unfold keptAnsi
+  exact
+    Fine.append
+      (Fine.append
+        (Fine.append
+          (Fine.append
+            (Fine.append
+              (Fine.append
+                (Fine.append (fine_csiPriv 47 0x68 (by decide) (by decide))
+                  (fine_csiNum 0 0x6D (by decide) (by decide)))
+                fine_cleanAnsi)
+              (fine_gridAnsi _))
+            (fine_parkAnsi _ _ _))
+          (fine_charsetsAround _ (fine_escSeq 0x37 (by decide) (by decide) (by decide))))
+        (fine_originOffAnsi _))
+      (fine_modeSet 47 false)
+
 theorem fine_screensAnsi (v : Vt) : Fine (screensAnsi v) := by
   unfold screensAnsi
   refine Fine.append (fine_scrollbackAnsi v) ?_
   split
-  · exact fine_gridAnsi _
+  · exact Fine.append (fine_keptAnsi v) (fine_gridAnsi _)
   · exact
       Fine.append
         (Fine.append
@@ -877,18 +895,19 @@ decreasing_by exact next_progress positive h
 row. -/
 def wideMarked : Vt := (Vt.init 3 1).feed [0xE6, 0xBC, 0xA2, 0xCC, 0x81]
 
-/-- The first five steps of `wideMarked`'s replay with each wide glyph's marks between two CHAs
-are whole UTF-8 text: the opening bracket, the stage before the screen and its row. -/
+/-- The first ten steps of `wideMarked`'s replay with each wide glyph's marks between two CHAs
+are whole UTF-8 text: the opening bracket, the stage before the kept alternate screen and its
+row, and the stage before the screen and its row. -/
 theorem wideMarked_encoded :
-    (Ref.decode (firstChunks (chaPaired next) 4096 5 (start wideMarked))).flatMap
+    (Ref.decode (firstChunks (chaPaired next) 4096 10 (start wideMarked))).flatMap
         String.utf8EncodeChar =
-      firstChunks (chaPaired next) 4096 5 (start wideMarked) := by
+      firstChunks (chaPaired next) 4096 10 (start wideMarked) := by
   decide +kernel
 
 /-- …which the reading refuses at the mark the CHA moved away from its glyph. -/
 theorem wideMarked_refused :
     (Render.Reading.text false).run
-        (Ref.decode (firstChunks (chaPaired next) 4096 5 (start wideMarked))) =
+        (Ref.decode (firstChunks (chaPaired next) 4096 10 (start wideMarked))) =
       none := by
   decide +kernel
 

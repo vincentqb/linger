@@ -381,6 +381,20 @@ theorem savedAnsi {P : Bytes → Prop} (hP : StreamPred P)
     P (Terminal.Render.savedAnsi v) :=
   hP.append3 (hpark _ _ _) (hsc _) (hoff _)
 
+/-- The kept alternate screen: `?47h`, `SGR 0`, the clean slate, the paint, the kept DECSC slot
+replayed as `savedAnsi` replays the main screen's, and `?47l`. -/
+theorem keptAnsi {P : Bytes → Prop} (hP : StreamPred P)
+    (h47 : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiPriv 47 f)) (hreset : P (csiNum 0 0x6D))
+    (hclean : P cleanAnsi) (hgrid : ∀ g, P (Terminal.Render.gridAnsi g))
+    (hpark : ∀ cols grid s, P (Terminal.Render.parkAnsi cols grid s))
+    (hsc : ∀ s, P (Terminal.Render.charsetsAround s (escSeq 0x37)))
+    (hoff : ∀ s, P (Terminal.Render.originOffAnsi s)) (v : Vt) :
+    P (Terminal.Render.keptAnsi v) :=
+  hP.append
+    (hP.append3 (hP.append4 (hP.append (h47 _ (.inl rfl)) hreset) hclean (hgrid _) (hpark _ _ _))
+      (hsc _) (hoff _))
+    (hP.modeSet h47 false)
+
 /-- The mouse protocol's replay: every protocol's reset, then the protocol set, when it is one
 a client tracks. -/
 theorem mouseAnsi {P : Bytes → Prop} (hP : StreamPred P) (p : Nat)
@@ -1019,11 +1033,16 @@ theorem ends_parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) : Ends (parkAn
 theorem ends_originOffAnsi (s : Saved) : Ends (originOffAnsi s) :=
   Ends.streamPred.originOffAnsi (ends_modeSet 6 false) s
 
+theorem ends_keptAnsi (v : Vt) : Ends (keptAnsi v) :=
+  Ends.streamPred.keptAnsi (fun _ hf => ends_csiPriv 47 _ (by grind) (by grind))
+    (ends_csiNum 0 0x6D (by decide) (by decide)) ends_cleanAnsi ends_gridAnsi ends_parkAnsi
+    (fun s => ends_charsetsAround s (ends_escSeq 0x37 (by decide))) ends_originOffAnsi v
+
 theorem ends_screensAnsi (v : Vt) : Ends (screensAnsi v) := by
   unfold screensAnsi
   refine (ends_scrollbackAnsi v).append ?_
   split
-  · exact ends_gridAnsi _
+  · exact (ends_keptAnsi v).append (ends_gridAnsi _)
   · exact ((((ends_gridAnsi _).append (ends_parkAnsi _ _ _)).append
       (ends_charsetsAround _
         ((ends_csiPriv 1049 0x68 (by decide) (by decide)).append ends_keysPop))).append

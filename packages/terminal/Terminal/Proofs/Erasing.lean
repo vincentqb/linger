@@ -19,8 +19,8 @@ import all Terminal.Proofs.Render.Shows
 A client that moves its screen into its history at the erases in display a predicate takes
 (`Vt.keeping`) is fed bytes as linger's terminal is when the predicate refuses each erase they
 end (`keeping_eq_feed`). The bytes of a repaint of a session with no history leave the reading in
-text and end one erase, the clean slate's ED 1 (`Erases.silent_synced`), so such a client is fed
-the repaint as linger's terminal is (`keeping_synced`), whose history the repaint keeps, from a
+text and end only one erase, the clean slates' ED 1 (`Erases.silent_synced`), so such a client is
+fed the repaint as linger's terminal is (`keeping_synced`), whose history the repaint keeps, from a
 history of its own or from an empty one (`synced_sb_keeps`).
 
 The repaint is assembled from one lemma per construct over `Erases.Silent`, as `Fine` is in
@@ -562,12 +562,31 @@ theorem silent_charsetsAround (s : Saved) {save : Bytes} (h : Silent ok save) :
 theorem silent_originOffAnsi (s : Saved) : Silent ok (originOffAnsi s) :=
   Silent.streamPred.originOffAnsi (silent_modeSet 6 false) s
 
-theorem silent_screensAnsi (v : Vt) (hne : (sbRows v).isEmpty = true) :
+/-- The kept alternate screen's stage: its one erase is its clean slate's ED 1. -/
+theorem silent_keptAnsi (v : Vt) (h : ok [0x31]) : Silent ok (keptAnsi v) := by
+  unfold keptAnsi
+  exact
+    Silent.append
+      (Silent.append
+        (Silent.append
+          (Silent.append
+            (Silent.append
+              (Silent.append
+                (Silent.append (silent_csiPriv 47 0x68 (by decide) (by decide) (by decide))
+                  (silent_csiNum 0 0x6D (by decide) (by decide) (by decide)))
+                (silent_cleanAnsi h))
+              (silent_gridAnsi _))
+            (silent_parkAnsi _ _ _))
+          (silent_charsetsAround _ (silent_escSeq 0x37 (by decide) (by decide) (by decide))))
+        (silent_originOffAnsi _))
+      (silent_modeSet 47 false)
+
+theorem silent_screensAnsi (v : Vt) (hne : (sbRows v).isEmpty = true) (h : ok [0x31]) :
     Silent ok (screensAnsi v) := by
   unfold screensAnsi
   refine Silent.append (silent_scrollbackAnsi v hne) ?_
   split
-  · exact silent_gridAnsi _
+  · exact Silent.append (silent_keptAnsi v h) (silent_gridAnsi _)
   · exact
       Silent.append
         (Silent.append
@@ -635,7 +654,7 @@ theorem silent_cursorPendingAnsi (v : Vt) : Silent ok (cursorPendingAnsi v) := b
     · exact silent_csiNum 4 _ (by decide) (by decide) (by decide)
   · exact Silent.nil
 
-/-- A repaint of a session with no history: its one erase is the clean slate's ED 1. -/
+/-- A repaint of a session with no history: its only erase is the clean slates' ED 1. -/
 theorem silent_restore (v : Vt) (hne : (sbRows v).isEmpty = true) (h : ok [0x31]) :
     Silent ok (restore v) := by
   unfold restore restoreBody
@@ -647,7 +666,7 @@ theorem silent_restore (v : Vt) (hne : (sbRows v).isEmpty = true) (h : ok [0x31]
   refine Silent.append ?_ (silent_tabsAnsi v)
   refine Silent.append ?_ (silent_regionAnsi v)
   refine Silent.append ?_ (silent_savedAnsi v)
-  refine Silent.append ?_ (silent_screensAnsi v hne)
+  refine Silent.append ?_ (silent_screensAnsi v hne h)
   exact
     Silent.append
       (Silent.append (silent_prologueAnsi v)
@@ -674,7 +693,7 @@ end Erases
 open Terminal.Vt
 
 /-- **A client fed a repaint of a session with no history is fed it as linger's terminal is**,
-when it moves nothing into its history at ED 1, which is the repaint's one erase in display. -/
+when it moves nothing into its history at ED 1, which is the repaint's only erase in display. -/
 theorem keeping_synced (v w : Vt) (keeps : Stream.Csi → Bool) (keep : Vt → Vt)
     (above : keeps (Stream.Csi.read [0x31]) = false) (hne : (sbRows v).isEmpty = true) :
     Vt.keeping keeps keep Vt.feed w (synced v) = w.feed (synced v) :=

@@ -1158,8 +1158,8 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
         rw [(hR _).2.2.2.2.2.2.2.2.2.1]; decide +kernel)
       (scr (Vt.Vt.init 1 1)).cell (scr (Vt.Vt.init 1 1)).cursor
       (by
-        simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, ↓reduceIte, Vt.Ref.Screen.enterAlt, m0,
-          Vt.Ref.Screen.home])
+        simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, ↓reduceIte, Vt.Ref.Screen.enterAlt,
+          Vt.Ref.Screen.toAlt, m0])
   obtain ⟨g2, hm2⟩ :=
     Vt.Conform.Same.main_some
       (hS _ (.designate false true) (.feed (.init 1 1) (Vt.Ref.Seq.bytes (.set .alt true)))
@@ -1178,7 +1178,104 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Bool.false_eq_true, ↓reduceIte,
-    Vt.Ref.Screen.leaveAlt, hm2, Vt.Ref.Screen.cursor, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.1] at h
+    Vt.Ref.Screen.leaveAlt, Vt.Ref.Screen.toMain, Vt.Ref.Screen.restore, hm2, Vt.Ref.Screen.cursor,
+    (hR _).2.2.2.2.2.2.2.2.2.2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_alt_idle :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.altIdle Vt.Vt.feed Vt.stick) Vt.Vt.resize Vt.Vt.quiesce
+                Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.altIdle Vt.Vt.feed Vt.stick) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `A` on the alternate screen 1049 shows, which a second 1049 clears
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    hS _ (.set .alt true) (.feed (.init 1 1) [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68, 0x41])
+      (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+      (by
+        unfold Vt.Ref.Seq.Ok; decide)
+  have hc :=
+    Vt.Conform.Same.cell_at h (x := 0) (y := 0)
+      (by
+        rw [(hR _).2.1]; decide +kernel)
+      (by
+        rw [(hR _).1]; decide +kernel)
+  rw [Vt.Conform.Reads.cell_at (hR _) (by decide +kernel) (by decide +kernel)] at hc
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, ↓reduceIte, Vt.Ref.Screen.enterAlt] at hc
+  exact
+    absurd (congrArg Vt.Cell.base hc)
+      (by
+        simp only [Vt.Ref.blank]; decide +kernel)
+
+theorem vt_conforms_rejects_slot_shared :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.slotShared Vt.Vt.feed Vt.stick Vt.Vt.cursorPos) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen ((Vt.Ref.slotShared Vt.Vt.feed Vt.stick Vt.Vt.cursorPos) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- DECSC on the alternate screen after `A` saves column 1 there, where 1049 saved column 0 for
+  -- the main screen, and DECRC restores column 1
+  rintro ⟨scr, hR, hS⟩
+  have h1 :=
+    (hS _ .decsc (.feed (.init 2 1) [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68, 0x41])
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
+  have h2 :=
+    (hS _ .decrc
+        (.feed (.feed (.init 2 1) [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68, 0x41])
+          (Vt.Ref.Seq.bytes .decsc))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.restore, h1, Vt.Ref.Screen.cursor,
+    (hR _).2.2.2.1] at h2
+  exact absurd h2 (by decide +kernel)
+
+theorem vt_conforms_rejects_alt47_fresh :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+              Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats v (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.alt47Fresh Vt.Vt.feed Vt.stick) Vt.Vt.resize Vt.Vt.quiesce
+                Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.alt47Fresh Vt.Vt.feed Vt.stick) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  -- `A` leaves the cursor at column 1, where 47 keeps it
+  rintro ⟨scr, hR, hS⟩
+  have hx (s : Vt.Ref.Screen) : s.toAlt.x = s.x := by
+    unfold Vt.Ref.Screen.toAlt
+    split <;> rfl
+  have h :=
+    (hS _ (.set .altScreen true) (.feed (.init 2 1) [0x41]) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, ↓reduceIte, hx, (hR _).2.2.2.1] at h
   exact absurd h (by decide +kernel)
 
 theorem vt_conforms_rejects_utf8_replaced :
@@ -1685,7 +1782,7 @@ theorem vt_conforms_rejects_save_ignored :
     (hS _ (.save [1]) (.feed (.init 1 1) [0x1B, 0x5B, 0x3F, 0x31, 0x68]) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.1,
     (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2] at h
   exact absurd h (by decide +kernel)
@@ -1717,7 +1814,7 @@ theorem vt_conforms_rejects_x10_saved_as_mouse :
     (hS _ (.save [9]) (.feed (.init 1 1) [0x1B, 0x5B, 0x3F, 0x39, 0x68]) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.1,
     (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2] at h
   exact absurd h (by decide +kernel)
@@ -1748,7 +1845,7 @@ theorem vt_conforms_rejects_ris_saves :
   have h :=
     (hS _ .ris (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2] at h
   exact absurd h (by decide +kernel)
 

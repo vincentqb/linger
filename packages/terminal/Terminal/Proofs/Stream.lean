@@ -55,8 +55,11 @@ theorem tt_setMode (v : Vt) (p : Bool) (n : Nat) (on : Bool) :
   all_goals
     first
     | rfl
-    | (unfold Vt.enterAlt; split <;> rfl)
-    | (unfold Vt.leaveAlt; split <;> rfl)
+    | rw [frame_toAlt]
+    | rw [frame_toMain]
+    | rw [frame_enterAlt]
+    | rw [frame_leaveAltClear]
+    | rw [frame_leaveAlt]
 
 theorem tt_tab (v : Vt) : v.tab.title = v.title := rfl
 

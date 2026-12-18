@@ -54,10 +54,11 @@ returns it, so the resume rung admits exactly the door's outputs. -/
 theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots =
+          shiftOut bell last slots altKept altSaved =
         some v) :
     v.Decodable := by
   have hq : v.quiesce = v := by
@@ -181,10 +182,11 @@ v.u8need ≤ 3, equality expected`. -/
 theorem ofDecoded_u8Ok {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots =
+          shiftOut bell last slots altKept altSaved =
         some v) :
     U8Ok v := by
   unfold Vt.ofDecoded at h
@@ -199,8 +201,9 @@ theorem u8Ok_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ok v := by
   induction h with
   | init c r => exact u8Ok_init c r
   | feed _ bytes ih => exact u8Ok_feed bytes ih
-  | @resize w _ c r ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+  | @resize w _ c r
+    ih =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ =>
@@ -587,10 +590,11 @@ theorem csiOk_feed : ∀ (bs : List UInt8) {v : Vt}, CsiOk v → CsiOk (v.feed b
 theorem ofDecoded_csiOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots =
+          shiftOut bell last slots altKept altSaved =
         some v) :
     CsiOk v := by
   unfold Vt.ofDecoded at h
@@ -606,8 +610,9 @@ theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
   induction h with
   | init c r => exact csiOk_init c r
   | feed _ bytes ih => exact csiOk_feed bytes ih
-  | @resize w _ c r ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+  | @resize w _ c r
+    ih =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ => exact csiOk_of_plain (.inl rfl)
@@ -1128,7 +1133,7 @@ sticky field. Named, so the `Render` ladder composes them the way `MMap`
 composes `Modes` transforms, and so "what can move this field" is a list. -/
 
 /-- `?1049 h`/`l` (also `?47`, `?1047`): the screen switch, which keeps the region, as xterm
-keeps it. Mirrors `enterAlt`/`leaveAlt` including their idempotence — which is why `alt` has to
+keeps it. Mirrors `toAlt`/`toMain` including their idempotence — which is why `alt` has to
 be *in* the bundle and not just an output of it. -/
 def stAlt (on : Bool) (s : Sticky) : Sticky :=
   match on with
@@ -1187,16 +1192,16 @@ theorem stStbm_of {t bo : Nat} {s : Sticky} (h1 : t < bo) (h2 : bo < s.rows) :
         top := t, bot := bo } := by
   unfold stStbm; rw [ite_eq_left (by simp [h1, h2])]
 
-theorem stick_enterAlt (v : Vt) (b : Bool) : stick (v.enterAlt b) = stAlt true (stick v) := by
-  unfold Vt.enterAlt stAlt
+theorem stick_toAlt (v : Vt) : stick v.toAlt = stAlt true (stick v) := by
+  unfold Vt.toAlt stAlt
   dsimp only
   by_cases h : v.altGrid.isSome = true
   · rw [ite_eq_left h, ite_eq_left (show (stick v).alt = true from h)]
   · rw [ite_eq_right h, ite_eq_right (show ¬((stick v).alt = true) from h)]
     rfl
 
-theorem stick_leaveAlt (v : Vt) : stick (v.leaveAlt false) = stAlt false (stick v) := by
-  unfold Vt.leaveAlt stAlt
+theorem stick_toMain (v : Vt) : stick v.toMain = stAlt false (stick v) := by
+  unfold Vt.toMain stAlt
   dsimp only
   rcases hv : v.altGrid with - | x
   · rw [ite_eq_right
@@ -1207,27 +1212,31 @@ theorem stick_leaveAlt (v : Vt) : stick (v.leaveAlt false) = stAlt false (stick 
           show v.altGrid.isSome = true; rw [hv]; simp)]
     rfl
 
+theorem stick_enterAlt (v : Vt) : stick v.enterAlt = stAlt true (stick v) :=
+  stick_toAlt v.saveCursor
+
+theorem stick_leaveAltClear (v : Vt) : stick v.leaveAltClear = stAlt false (stick v) := by
+  unfold Vt.leaveAltClear
+  split
+  · exact stick_toMain v.cleared
+  · exact stick_toMain v
+
 /-- Leaving the alternate screen with the cursor restore (`?1049 l`) restores the character sets
-the stash saved, which no sticky field holds: the region and the screen move as `stAlt false`
-moves them, and the character sets are the stash's. -/
+DECSC saved for the main screen, which no sticky field holds: the region and the screen move as
+`stAlt false` moves them, and the character sets are the saved ones. -/
 theorem stick_leaveAlt_restore (v : Vt) :
     ∃ g0 g1 so : Bool,
-      stick (v.leaveAlt true) =
+      stick v.leaveAlt =
         { stAlt false (stick v) with
-          g0, g1, so } := by
-  unfold Vt.leaveAlt stAlt
-  dsimp only
-  rcases hv : v.altGrid with - | ⟨g, s⟩
-  · refine ⟨v.g0Line, v.g1Line, v.shiftOut, ?_⟩
-    rw [ite_eq_right
-        (show ¬((stick v).alt = true) from by
-          show ¬(v.altGrid.isSome = true); rw [hv]; simp)]
-    rfl
-  · refine ⟨s.g0Line, s.g1Line, s.shiftOut, ?_⟩
-    rw [ite_eq_left
-        (show (stick v).alt = true from by
-          show v.altGrid.isSome = true; rw [hv]; simp)]
-    rfl
+          g0, g1, so } :=
+  ⟨v.toMain.saved.g0Line, v.toMain.saved.g1Line, v.toMain.saved.shiftOut, by
+    rw [show
+        stick v.leaveAlt =
+          { stick v.toMain with
+            g0 := v.toMain.saved.g0Line, g1 := v.toMain.saved.g1Line,
+            so := v.toMain.saved.shiftOut }
+        from rfl,
+      stick_toMain]⟩
 
 theorem stick_stepEscInter (v : Vt) (i x : UInt8) (hlo : 0x30 ≤ x) (hhi : x ≤ 0x7E) :
     stick (v.stepEscInter i x) = stCharset i x (stick v) := by
@@ -1249,8 +1258,10 @@ theorem stick_setMode (v : Vt) (n : Nat) (on : Bool) (hr : on = false → n ≠ 
     simp only [Bool.or_eq_true, beq_iff_eq] at h
     rcases h with (rfl | rfl) | rfl <;> cases on <;>
       first
-      | exact stick_leaveAlt v
-      | exact stick_enterAlt v _
+      | exact stick_toAlt v
+      | exact stick_toMain v
+      | exact stick_enterAlt v
+      | exact stick_leaveAltClear v
       | exact absurd rfl (hr rfl).2
   · -- every remaining arm writes `modes`, the cursor or the saved slot only
     rw [ite_eq_right h]
@@ -1670,10 +1681,11 @@ theorem u8Ground_feed : ∀ (bs : List UInt8) {v : Vt}, U8Ground v → U8Ground 
 theorem ofDecoded_u8Ground {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {v : Vt}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots =
+          shiftOut bell last slots altKept altSaved =
         some v) :
     U8Ground v := by
   unfold Vt.ofDecoded at h
@@ -1688,8 +1700,9 @@ theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v 
   induction h with
   | init c r => exact .inl rfl
   | feed _ bytes ih => exact u8Ground_feed bytes ih
-  | @resize w _ c r ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+  | @resize w _ c r
+    ih =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ => exact .inl rfl
@@ -2116,7 +2129,7 @@ theorem observe_invariants (v : Vt) (bytes : List UInt8) (hr : Renderable v) (hu
   invariant_foldl (fun w => Renderable w ∧ U8Ok w ∧ TabsOk w ∧ CsiOk w)
     (fun w b => { (w.step b) with sb := {} })
     (fun _ b hw =>
-      ⟨renderable_congr (renderable_step hw.1 b) rfl rfl rfl rfl, u8Ok_step b hw.2.1,
+      ⟨renderable_congr (renderable_step hw.1 b) rfl rfl rfl rfl rfl, u8Ok_step b hw.2.1,
         tabsOk_step b hw.2.2.1, csiOk_step hw.2.2.2 b⟩)
     bytes v ⟨hr, hu, ht, hc⟩
 
@@ -2164,7 +2177,7 @@ theorem resize_observed (v : Vt) (cols rows : Nat) :
       (v.resize cols rows).getPen = v.getPen ∧
       (v.resize cols rows).windowTitle = v.windowTitle ∧
       (v.resize cols rows).atBoundary = v.atBoundary := by
-  obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 

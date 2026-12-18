@@ -113,7 +113,7 @@ theorem reprintAnsi_feed_eq (w : Vt) (x y row : Nat) (pen : Pen) (hg : Good w) (
   obtain ⟨l, hrep⟩ :=
     cellText_reprint_margin u hgu
       (renderable_congr (v := w.moveTo x (row - 1)) (renderable_moveTo hr x (row - 1)) rfl rfl rfl
-        rfl)
+        rfl rfl)
       h0 h1 hins rfl (by rw [hcell])
       (by
         rw [hcell]; exact hwidth)
@@ -493,7 +493,7 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
       pending_prepare_feed w hps hun
     have hga : Good a := by
       rw [← hprep]; exact Good.feed _ hg
-    have hra : Renderable a := renderable_congr hr rfl rfl rfl rfl
+    have hra : Renderable a := renderable_congr hr rfl rfl rfl rfl rfl
     have hp :=
       pendingAnsi_feed_eq a v.cursor
         (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen hga hra rfl rfl

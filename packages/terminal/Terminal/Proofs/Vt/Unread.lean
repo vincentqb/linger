@@ -228,18 +228,32 @@ theorem respects_deleteLines (n : Nat) : Respects (·.deleteLines n) := by
   · rfl
   · exact ((respects_repeatAtMost _ _ (respects_scrollUpIn _ _ _)).comp respects_carriageReturn) v
 
-theorem respects_enterAlt (s : Bool) : Respects (·.enterAlt s) := by
+theorem respects_toAlt : Respects Vt.toAlt := by
   intro v
-  unfold Vt.enterAlt Vt.cursorSaved
+  unfold Vt.toAlt
   dsimp only
-  split <;> rfl
+  split <;> exact rfl
 
-theorem respects_leaveAlt (s : Bool) : Respects (·.leaveAlt s) := by
+theorem respects_toMain : Respects Vt.toMain := by
   intro v
-  unfold Vt.leaveAlt
+  unfold Vt.toMain
   dsimp only
-  repeat' split
-  all_goals rfl
+  split <;> exact rfl
+
+theorem respects_cleared : Respects Vt.cleared := fun _ => rfl
+
+theorem respects_enterAlt : Respects Vt.enterAlt :=
+  (respects_saveCursor.comp respects_toAlt).comp respects_cleared
+
+theorem respects_leaveAltClear : Respects Vt.leaveAltClear := by
+  intro v
+  unfold Vt.leaveAltClear
+  dsimp only
+  split
+  · exact (respects_cleared.comp respects_toMain) v
+  · exact respects_toMain v
+
+theorem respects_leaveAlt : Respects Vt.leaveAlt := respects_toMain.comp respects_restoreCursor
 
 theorem respects_setMode (priv : Bool) (n : Nat) (on : Bool) : Respects (·.setMode priv n on) := by
   intro v
@@ -250,8 +264,11 @@ theorem respects_setMode (priv : Bool) (n : Nat) (on : Bool) : Respects (·.setM
     with_reducible
       first
       | rfl
-      | exact respects_enterAlt _ v
-      | exact respects_leaveAlt _ v
+      | exact respects_toAlt v
+      | exact respects_toMain v
+      | exact respects_enterAlt v
+      | exact respects_leaveAltClear v
+      | exact respects_leaveAlt v
       | exact respects_saveCursor v
       | exact respects_restoreCursor v
       | exact respects_moveTo 0 0 _
@@ -368,15 +385,37 @@ theorem respects_stepGround (b : UInt8) : Respects (·.stepGround b) := by
   intro v
   show readable (v.stepGround b) = readable ((readable v).stepGround b)
   unfold Vt.stepGround
-  repeat' split
-  all_goals
-    with_reducible
-      first
-      | rfl
-      | exact respects_ctl _ v
-      | exact respects_acceptChar _ v
-      | exact respects_acceptChar _ _
-      | exact respects_print _ v
+  by_cases h1 : (b == 0x1B) = true
+  · rw [ite_eq_left h1, ite_eq_left h1]
+  rw [ite_eq_right h1, ite_eq_right h1]
+  by_cases h2 : b < 0x20
+  · rw [ite_eq_left h2, ite_eq_left h2]; exact respects_ctl _ v
+  rw [ite_eq_right h2, ite_eq_right h2]
+  by_cases h3 : (b == 0x7F) = true
+  · rw [ite_eq_left h3, ite_eq_left h3]
+  rw [ite_eq_right h3, ite_eq_right h3]
+  by_cases h4 : b < 0x80
+  · rw [ite_eq_left h4, ite_eq_left h4]; exact respects_acceptChar _ v
+  rw [ite_eq_right h4, ite_eq_right h4]
+  by_cases h5 : (v.u8need != 0) = true
+  · rw [ite_eq_left h5, ite_eq_left h5]
+    dsimp only
+    by_cases h6 : (v.u8need == 1) = true
+    · rw [ite_eq_left h6, ite_eq_left h6]; with_reducible exact respects_acceptChar _ _
+    · rw [ite_eq_right h6, ite_eq_right h6]
+  rw [ite_eq_right h5, ite_eq_right h5]
+  by_cases h7 : b < 0xC2
+  · rw [ite_eq_left h7, ite_eq_left h7]; exact respects_print _ v
+  rw [ite_eq_right h7, ite_eq_right h7]
+  by_cases h8 : b < 0xE0
+  · rw [ite_eq_left h8, ite_eq_left h8]
+  rw [ite_eq_right h8, ite_eq_right h8]
+  by_cases h9 : b < 0xF0
+  · rw [ite_eq_left h9, ite_eq_left h9]
+  rw [ite_eq_right h9, ite_eq_right h9]
+  by_cases h10 : b < 0xF5
+  · rw [ite_eq_left h10, ite_eq_left h10]
+  · rw [ite_eq_right h10, ite_eq_right h10]; exact respects_print _ v
 
 theorem respects_stepEsc (b : UInt8) : Respects (·.stepEsc b) := by
   intro v

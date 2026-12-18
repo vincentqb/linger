@@ -885,7 +885,7 @@ theorem Abreast.feed {s : Scan} {v : Vt} (h : Abreast s v) (bytes : Bytes) :
 decoder. -/
 theorem Abreast.resize {s : Scan} {v : Vt} (h : Abreast s v) (cols rows : Nat) :
     Abreast s (v.resize cols rows) := by
-  obtain ⟨_, _, _, _, _, _, _, _, hw⟩ := Vt.resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := Vt.resize_with v cols rows
   exact abreast_congr (by rw [hw]) (by rw [hw]) h
 
 end Terminal.Mediation

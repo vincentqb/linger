@@ -48,9 +48,15 @@ theorem tabs_csiDispatch_sgr (v : Vt) (s : CsiState) : (v.csiDispatch s 0x6D).ta
 
 theorem tabs_moveTo (v : Vt) (x y : Nat) : (v.moveTo x y).tabs = v.tabs := by rw [frame_moveTo]
 
-theorem tabs_enterAlt (v : Vt) (s : Bool) : (v.enterAlt s).tabs = v.tabs := by rw [frame_enterAlt]
+theorem tabs_toAlt (v : Vt) : v.toAlt.tabs = v.tabs := by rw [frame_toAlt]
 
-theorem tabs_leaveAlt (v : Vt) (s : Bool) : (v.leaveAlt s).tabs = v.tabs := by rw [frame_leaveAlt]
+theorem tabs_toMain (v : Vt) : v.toMain.tabs = v.tabs := by rw [frame_toMain]
+
+theorem tabs_enterAlt (v : Vt) : v.enterAlt.tabs = v.tabs := by rw [frame_enterAlt]
+
+theorem tabs_leaveAltClear (v : Vt) : v.leaveAltClear.tabs = v.tabs := by rw [frame_leaveAltClear]
+
+theorem tabs_leaveAlt (v : Vt) : v.leaveAlt.tabs = v.tabs := by rw [frame_leaveAlt]
 
 theorem tabs_saveCursor (v : Vt) : v.saveCursor.tabs = v.tabs := rfl
 
@@ -67,7 +73,9 @@ theorem tabs_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
   unfold Vt.setMode
   repeat' split
   all_goals
-    try simp only [tabs_moveTo, tabs_enterAlt, tabs_leaveAlt, tabs_saveCursor, tabs_restoreCursor]
+    try
+      simp only [tabs_moveTo, tabs_toAlt, tabs_toMain, tabs_enterAlt, tabs_leaveAltClear,
+        tabs_leaveAlt, tabs_saveCursor, tabs_restoreCursor]
 
 theorem tabs_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
     (v.setModes priv ps on).tabs = v.tabs :=

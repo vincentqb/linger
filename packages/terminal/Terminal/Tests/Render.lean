@@ -28,7 +28,8 @@ open Terminal.Vt
 
 /-- The replay equivalence. Compared: grid, cursor position, pen,
 scroll region, modes, title, tabs, charset, saved cursor/pen/origin mode, the alt
-stash, all three deferred-wrap flags, the **scrollback** (against `sbRows v`, the fitted and
+stash, the alternate screen kept while the main one is shown with its DECSC slot, all three
+deferred-wrap flags, the **scrollback** (against `sbRows v`, the fitted and
 budget-trimmed history the emitter promises — not `v.sb`, since a
 session's ring may have wrapped and the receiver's is built from index
 zero, so the two agree as histories and differ as records), and that
@@ -69,6 +70,8 @@ def replayEq (r v : Vt) : Bool :=
         s1.pen == s2.pen &&
         s1.origin == s2.origin
     | _, _ => false) &&
+    r.altKept == v.altKept &&
+    r.altSaved == v.altSaved &&
     r.pstate == PState.ground &&
     v.pstate == PState.ground &&
     r.u8need == 0 &&
@@ -299,6 +302,13 @@ example :
     roundtrips
         (screen 8 3 "\x1b[1;2;3;4;5;7;9m\x1b[38;2;10;20;30m\x1b[48;2;40;50;60mm\x1b[?1049h") =
       true := by
+  native_decide
+
+/-- The alternate screen a session keeps while it shows the main one, with that screen's DECSC
+slot: a reattach paints it as the session keeps it, so a program that shows it again with `?47h`
+finds the cells, the cursor and the pen it left there. -/
+example :
+    roundtrips (screen 8 3 "main\x1b[?47h\x1b[32malt\x1b[2;3H\x1b[4m\x1b7\x1b[?47l") = true := by
   native_decide
 
 /-- DECOM origin mode (with a region) and IRM insert
@@ -822,7 +832,7 @@ number is here rather than `sbReplayBytes` because the emitted stage is **not**
 bounded by the budget — only by the budget plus `2 * rows + 19`. -/
 example :
     (costSum heavyRing == 260844 && (scrollbackAnsi heavyRing).length == 260219 &&
-        (restore heavyRing).length == 261517 &&
+        (restore heavyRing).length == 262577 &&
         stageInBudget heavyRing) =
       true := by
   native_decide

@@ -34,7 +34,7 @@ abbrev screenOf (v : Vt) : Ref.Screen :=
     bot := v.bot, tabs := fun i => v.tabs.getD i false, saved := savedOf v.saved,
     main := v.altGrid.map fun gs => (gridOf gs.1 v.cols {}, savedOf gs.2), title := v.title,
     bell := v.bell, last := v.last, g0 := v.g0Line, g1 := v.g1Line, so := v.shiftOut,
-    slots := v.slots }
+    slots := v.slots, altCell := gridOf v.altKept v.cols {}, altSaved := savedOf v.altSaved }
 
 /-- A `Bool` predicate of the reference against its emulator form: both as propositions, then
 arithmetic. -/
@@ -65,6 +65,7 @@ structure Facts (v : Vt) : Prop where
   colsLe : v.cols ≤ 1000
   rowsLe : v.rows ≤ 1000
   altSize : ∀ g s, v.altGrid = some (g, s) → g.size = v.rows
+  keptSize : v.altGrid = none → v.altKept.size = v.rows
 
 theorem screenOf_pstate (v : Vt) (p : PState) : screenOf { v with pstate := p } = screenOf v := rfl
 
@@ -87,7 +88,8 @@ theorem facts_of_live {v : Vt} (hv : LiveReachableVt v) {s : Ref.Seq}
       topLe := hg.topLe, botLt := hg.botLt, region := hg.region, originIn := hg.originIn,
       pendX := hg.pendX, savX := hg.savX, savY := hg.savY, gridSize := hr.main.1,
       rowSize := fun y _ => ?_, narrow := fun y x => ?_, tabsSize := ht, insertOff := hi,
-      colsLe := hg.colsLe, rowsLe := hg.rowsLe, altSize := fun g s hg => (hr.alt g s hg).1 }
+      colsLe := hg.colsLe, rowsLe := hg.rowsLe, altSize := fun g s hg => (hr.alt g s hg).1,
+      keptSize := fun hn => (hr.kept hn).1 }
   · have := (hr.main.2 y).size
     by_cases hy : y < v.grid.size
     · rwa [getD_of_lt v.grid y _ (blankRow v.cols {}) hy]
@@ -115,7 +117,8 @@ theorem same_refl (a : Ref.Screen) : Ref.Same a a := by
   unfold Ref.Same
   refine
     ⟨rfl, rfl, fun _ _ _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
-      fun g c h => ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      fun g c h => ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ _ =>
+      rfl, rfl⟩
 
 theorem same_of_eq {a b : Ref.Screen} (h : a = b) : Ref.Same a b := h ▸ same_refl a
 
@@ -125,7 +128,7 @@ theorem same_cell (b : Ref.Screen) (c : Ref.Grid)
   unfold Ref.Same
   refine
     ⟨rfl, rfl, h, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c h =>
-      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ _ => rfl, rfl⟩
 
 /-! ## Cursor motion -/
 
@@ -422,7 +425,7 @@ theorem same_cells (b : Ref.Screen) (c c' : Ref.Grid)
   unfold Ref.Same
   refine
     ⟨rfl, rfl, h, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c h =>
-      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      ⟨g, h, fun _ _ _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ _ => rfl, rfl⟩
 
 theorem screenOf_grid (v : Vt) (g : Array Row) :
     screenOf { v with grid := g } = { screenOf v with cell := gridOf g v.cols v.pen } := rfl
@@ -755,19 +758,20 @@ theorem scrollDown_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb : w.bo
 
 theorem same_trans {a b d : Ref.Screen} (h : Ref.Same a b) (h' : Ref.Same b d) : Ref.Same a d := by
   obtain
-    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
-      h21⟩ :=
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23⟩ :=
     h
   obtain
-    ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20,
-      k21⟩ :=
+    ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20, k21,
+      k22, k23⟩ :=
     h'
   refine
     ⟨h1.trans k1, h2.trans k2, fun y hy x hx => (h3 y hy x hx).trans (k3 y (by omega) x (by omega)),
       h4.trans k4, h5.trans k5, h6.trans k6, h7.trans k7, h8.trans k8, h9.trans k9, h10.trans k10,
       fun x hx => (h11 x hx).trans (k11 x (by omega)), h12.trans k12, fun g c hg => ?_, fun hn =>
       k14 (h14 hn), h15.trans k15, h16.trans k16, h17.trans k17, h18.trans k18, h19.trans k19,
-      h20.trans k20, h21.trans k21⟩
+      h20.trans k20, h21.trans k21, fun y hy x hx =>
+      (h22 y hy x hx).trans (k22 y (by omega) x (by omega)), h23.trans k23⟩
   obtain ⟨g', hg', hgg⟩ := h13 g c hg
   obtain ⟨g'', hg'', hgg'⟩ := k13 g' c hg'
   exact ⟨g'', hg'', fun y hy x hx => (hgg y hy x hx).trans (hgg' y (by omega) x (by omega))⟩
@@ -1740,7 +1744,7 @@ theorem ris_ok {w : Vt} (h : Facts w) :
   have hr : clampDim w.rows = w.rows := (clampDim_eq_self_iff _).2 ⟨h.rowsPos, h.rowsLe⟩
   refine
     ⟨hc, hr, fun y hy x hx => ?_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun x hx => ?_, rfl,
-      fun _ _ hg => ?_, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      fun _ _ hg => ?_, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun y hy x hx => ?_, rfl⟩
   · change y < clampDim w.rows at hy
     change x < clampDim w.cols at hx
     show
@@ -1762,6 +1766,20 @@ theorem ris_ok {w : Vt} (h : Facts w) :
     unfold defaultTabs
     simp [Array.getD, hx]
   · cases hg
+  · change y < clampDim w.rows at hy
+    change x < clampDim w.cols at hx
+    show
+      ((Array.replicate (clampDim w.rows) (blankRow (clampDim w.cols) {})).getD y
+              (blankRow (clampDim w.cols) {})).getD
+          x default =
+        {}
+    rw [show
+        (Array.replicate (clampDim w.rows) (blankRow (clampDim w.cols) {})).getD y
+            (blankRow (clampDim w.cols) {}) =
+          blankRow (clampDim w.cols) {}
+        from by simp [Array.getD, hy],
+      getD_blankRow, ite_eq_left hx]
+    rfl
 
 theorem memLock_ok (w : Vt) :
     screenOf
@@ -1853,9 +1871,17 @@ theorem go_attrs (p : Pen) (attrs : List Ref.Sgr) :
 
 /-! ## The alternate screen -/
 
-theorem enterAlt_ok {w : Vt} (h : Facts w) :
-    Ref.Same (screenOf (w.enterAlt true)) (screenOf w).enterAlt := by
-  unfold Vt.enterAlt Ref.Screen.enterAlt
+/-- What the alternate screen holds while it is shown, read as a kept grid: a blank of the default
+pen on every cell of the screen, as the reference holds none. -/
+theorem gridOf_kept_none (cols : Nat) (x y : Nat) (hx : x < cols) :
+    gridOf #[] cols {} x y = ({} : Cell) := by
+  show ((#[] : Array Row).getD y (blankRow cols {})).getD x default = {}
+  rw [show (#[] : Array Row).getD y (blankRow cols {}) = blankRow cols {} from by simp [Array.getD],
+    getD_blankRow, ite_eq_left hx]
+  rfl
+
+theorem toAlt_ok {w : Vt} (h : Facts w) : Ref.Same (screenOf w.toAlt) (screenOf w).toAlt := by
+  unfold Vt.toAlt Ref.Screen.toAlt
   rw [show (screenOf w).main = w.altGrid.map (fun gs => (gridOf gs.1 w.cols {}, savedOf gs.2)) from
       rfl]
   cases ha : w.altGrid with
@@ -1866,23 +1892,15 @@ theorem enterAlt_ok {w : Vt} (h : Facts w) :
   | none =>
     rw [ite_eq_right (by simp)]
     simp only [Option.map_none]
+    have hk := h.keptSize ha
     refine
-      ⟨rfl, rfl, fun y hy x hx => ?_, rfl, ?_, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
-        fun g c hgc => ?_, fun hn => by simp at hn, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    · simp only [gridOf] at hy hx ⊢
-      rw [show
-          (Array.replicate w.rows (blankRow w.cols {})).getD y (blankRow w.cols w.pen) =
-            blankRow w.cols {}
-          from by simp [Array.getD, hy],
-        getD_blankRow, ite_eq_left hx]
-      rfl
-    · show
-        (if w.modes.origin = true then w.top else 0) =
-          if w.modes.origin = true then min (w.top + (Ref.count 1 - 1)) w.bot
-          else min (Ref.count 1 - 1) (w.rows - 1)
-      rw [show Ref.count 1 = 1 from rfl]
-      have := h.topLe
-      split <;> omega
+      ⟨rfl, rfl, fun y hy x _ => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
+        fun g c hgc => ?_, fun hn => by simp at hn, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        fun y _ x hx => gridOf_kept_none _ x y hx, rfl⟩
+    · exact
+        gridOf_inb _ _ _ _ _ x y
+          (by
+            rw [hk]; exact hy)
     · simp at hgc
       obtain ⟨rfl, rfl⟩ := hgc
       exact
@@ -1891,26 +1909,140 @@ theorem enterAlt_ok {w : Vt} (h : Facts w) :
             (by
               rw [h.gridSize]; exact hy)⟩
 
-theorem leaveAlt_ok {w : Vt} (h : Facts w) :
-    Ref.Same (screenOf (w.leaveAlt true)) (screenOf w).leaveAlt := by
-  unfold Vt.leaveAlt Ref.Screen.leaveAlt
+/-- `toMain_ok` from the two sizes it reads. -/
+theorem toMain_same {w : Vt} (hgs : w.grid.size = w.rows)
+    (has : ∀ g s, w.altGrid = some (g, s) → g.size = w.rows) :
+    Ref.Same (screenOf w.toMain) (screenOf w).toMain := by
+  unfold Vt.toMain Ref.Screen.toMain
   rw [show (screenOf w).main = w.altGrid.map (fun gs => (gridOf gs.1 w.cols {}, savedOf gs.2)) from
       rfl]
   cases ha : w.altGrid with
   | none =>
-    simp only [screenOf, ha, Option.map_none]
+    simp only [Option.map_none]
     exact same_refl _
   | some gs =>
     obtain ⟨g, sv⟩ := gs
+    have hg := has g sv ha
+    simp only [Option.map_some]
+    exact
+      ⟨rfl, rfl, fun y hy x _ =>
+        gridOf_inb _ _ _ _ _ x y
+          (by
+            rw [hg]; exact hy),
+        rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c hgc => by simp at hgc,
+        fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun y hy x _ =>
+        gridOf_inb _ _ _ _ _ x y
+          (by
+            rw [hgs]; exact hy),
+        rfl⟩
+
+theorem toMain_ok {w : Vt} (h : Facts w) :
+    Ref.Same (screenOf w.toMain) (screenOf w).toMain := toMain_same h.gridSize h.altSize
+
+/-- Showing the main screen keeps two screens the same. -/
+theorem same_toMain {a b : Ref.Screen} (h : Ref.Same a b) : Ref.Same a.toMain b.toMain := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23⟩ :=
+    h
+  unfold Ref.Screen.toMain
+  cases ha : a.main with
+  | none =>
+    rw [h14 ha]
+    exact
+      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, (fun g c hgc => by simp [ha] at hgc),
+        fun _ => h14 ha, h15, h16, h17, h18, h19, h20, h21, h22, h23⟩
+  | some m =>
+    obtain ⟨g, c⟩ := m
+    obtain ⟨g', hb, hgg⟩ := h13 g c ha
+    rw [hb]
+    exact
+      ⟨h1, h2, hgg, h4, h5, h6, h7, h8, h9, h10, h11, rfl, (fun _ _ hn => by simp at hn), fun _ =>
+        rfl, h15, h16, h17, h18, h19, h20, h21, h3, h12⟩
+
+/-- A screen cleared as `Vt.cleared` clears it, in the background of its pen `p` with no wrap
+pending, the other fields as they were. -/
+theorem same_cleared {u : Vt} {B : Ref.Screen} {p : Pen} (h : Ref.Same (screenOf u) B)
+    (hp : u.pen = p) :
+    Ref.Same (screenOf u.cleared)
+      { B with
+        cell := fun _ _ => Ref.blank p, pending := false } := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, _, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+  refine
+    ⟨h1, h2, fun y hy x hx => ?_, h4, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17,
+      h18, h19, h20⟩
+  change y < u.rows at hy
+  change x < u.cols at hx
+  show
+    ((Array.replicate u.rows (blankRow u.cols u.pen)).getD y (blankRow u.cols u.pen)).getD x
+        default =
+      Ref.blank p
+  rw [show
+      (Array.replicate u.rows (blankRow u.cols u.pen)).getD y (blankRow u.cols u.pen) =
+        blankRow u.cols u.pen
+      from by simp [Array.getD, hy],
+    getD_blankRow, ite_eq_left hx, ← hp]
+  rfl
+
+/-- Facts of a terminal hold once DECSC saved its cursor. -/
+theorem Facts.saveCursor {w : Vt} (h : Facts w) : Facts w.saveCursor :=
+  { h with
+    savX := h.curX, savY := h.curY }
+
+theorem enterAlt_ok {w : Vt} (h : Facts w) :
+    Ref.Same (screenOf w.enterAlt) (screenOf w).enterAlt := by
+  have hs := toAlt_ok h.saveCursor
+  rw [saveCursor_ok] at hs
+  exact
+    same_cleared hs
+      (show w.saveCursor.toAlt.pen = w.pen by
+        unfold Vt.toAlt; split <;> rfl)
+
+theorem leaveAltClear_ok {w : Vt} (h : Facts w) :
+    Ref.Same (screenOf w.leaveAltClear) (screenOf w).leaveAltClear := by
+  unfold Vt.leaveAltClear Ref.Screen.leaveAltClear
+  cases ha : w.altGrid with
+  | none =>
+    have hm : (screenOf w).main = none := by
+      show w.altGrid.map _ = _
+      rw [ha]; rfl
+    rw [ite_eq_right (by simp), hm]
+    exact toMain_ok h
+  | some
+    gs =>
+    have hm : (screenOf w).main = some (gridOf gs.1 w.cols {}, savedOf gs.2) := by
+      show w.altGrid.map _ = _
+      rw [ha]; rfl
+    have hc := same_toMain (same_cleared (same_refl (screenOf w)) rfl)
+    rw [hm] at hc
+    rw [ite_eq_left (by simp), hm]
+    exact same_trans (toMain_same (w := w.cleared) (by simp [Vt.cleared]) h.altSize) hc
+
+theorem leaveAlt_ok {w : Vt} (h : Facts w) :
+    Ref.Same (screenOf w.leaveAlt) (screenOf w).leaveAlt := by
+  unfold Vt.leaveAlt Ref.Screen.leaveAlt Vt.toMain Ref.Screen.toMain
+  rw [show (screenOf w).main = w.altGrid.map (fun gs => (gridOf gs.1 w.cols {}, savedOf gs.2)) from
+      rfl]
+  cases ha : w.altGrid with
+  | none =>
+    simp only [Option.map_none]
+    exact restoreCursor_ok h
+  | some gs =>
+    obtain ⟨g, sv⟩ := gs
     have hg := h.altSize g sv ha
-    simp only [screenOf, Option.map_some, ite_true]
+    simp only [screenOf, Option.map_some, Vt.restoreCursor, Vt.restoreFrom, Ref.Screen.restore]
     refine
         ⟨rfl, rfl, fun y hy x _ =>
           gridOf_inb _ _ _ _ _ x y
             (by
               rw [hg]; exact hy),
           ?_, ?_, ?_, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g c hgc => by simp at hgc,
-          fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ <;>
+          fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun y hy x _ =>
+          gridOf_inb _ _ _ _ _ x y
+            (by
+              rw [h.gridSize]; exact hy),
+          rfl⟩ <;>
       cases sv.origin <;>
       rfl
 

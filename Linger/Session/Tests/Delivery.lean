@@ -11,7 +11,8 @@ namespace Linger.Session.Tests.Delivery
 open Terminal
 
 /-- Alternating truecolour and every attribute force a large, valid two-screen
-repaint. Only this test friend constructs the cells; the socket suite receives
+repaint. The alternate screen is shown, the main one stashed and none kept, as a switch to it
+leaves them. Only this test friend constructs the cells; the socket suite receives
 an ordinary sealed terminal through checkpoint validation. -/
 private def largeScreen (marks : Bool := false) : Vt.Vt :=
   let cols := if marks then 1000 else 400
@@ -27,7 +28,7 @@ private def largeScreen (marks : Bool := false) : Vt.Vt :=
                  reverse := true, strike := true } } :
           Vt.Cell)
   { Vt.Vt.init cols 100 with
-    grid, altGrid := some (grid, {}) }
+    grid, altGrid := some (grid, {}), altKept := #[] }
 
 /-- `largeScreen marks` as a checkpoint load returns it, or `none` if loading refuses it. -/
 def acceptedScreen (marks : Bool := false) : Option Vt.Vt :=

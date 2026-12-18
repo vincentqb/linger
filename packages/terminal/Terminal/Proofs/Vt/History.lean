@@ -311,11 +311,14 @@ theorem eraseChars {v : Vt} (h : Good v) (n : Nat) : Grows v (v.eraseChars n) :=
 theorem applySgr {v : Vt} (h : Good v) (ps : List (Nat × Bool)) : Grows v (v.applySgr ps) :=
   frame h (by rw [frame_applySgr])
 
-theorem enterAlt {v : Vt} (h : Good v) (s : Bool) : Grows v (v.enterAlt s) :=
-  frame h (by rw [frame_enterAlt])
+theorem toAlt {v : Vt} (h : Good v) : Grows v v.toAlt := frame h (by rw [frame_toAlt])
 
-theorem leaveAlt {v : Vt} (h : Good v) (s : Bool) : Grows v (v.leaveAlt s) :=
-  frame h (by rw [frame_leaveAlt])
+theorem toMain {v : Vt} (h : Good v) : Grows v v.toMain := frame h (by rw [frame_toMain])
+
+theorem enterAlt {v : Vt} (h : Good v) : Grows v v.enterAlt := frame h (by rw [frame_enterAlt])
+
+theorem leaveAltClear {v : Vt} (h : Good v) : Grows v v.leaveAltClear :=
+  frame h (by rw [frame_leaveAltClear])
 
 theorem setMode {v : Vt} (h : Good v) (priv : Bool) (n : Nat) (on : Bool) :
     Grows v (v.setMode priv n on) := by
@@ -325,8 +328,10 @@ theorem setMode {v : Vt} (h : Good v) (priv : Bool) (n : Nat) (on : Bool) :
     first
     | exact frame h rfl
     | exact moveTo (Good.set_modes _ h) _ _ |> (frame h rfl).trans
-    | exact enterAlt h _
-    | exact leaveAlt h _
+    | exact toAlt h
+    | exact toMain h
+    | exact enterAlt h
+    | exact leaveAltClear h
 
 theorem setModes {v : Vt} (h : Good v) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
     Grows v (v.setModes priv ps on) := by

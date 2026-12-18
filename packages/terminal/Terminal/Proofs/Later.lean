@@ -249,6 +249,19 @@ theorem spared_savedAnsi (v : Vt) : Spared (savedAnsi v) :=
   Spared.streamPred.savedAnsi spared_parkAnsi
     (fun s => spared_charsetsAround s (spared_escSeq 0x37 (by decide))) spared_originOffAnsi v
 
+/-- The kept alternate screen's stage keeps what XTSAVE saved. -/
+theorem spared_keptAnsi (v : Vt) : Spared (keptAnsi v) := by
+  unfold keptAnsi
+  exact
+    Spared.streamPred.append
+      (Spared.streamPred.append4
+        (Spared.streamPred.append4 (spared_csiPriv 47 (by decide) (by decide) (by decide))
+          (spared_csiNum 0 (by decide) (by decide) (by decide)) spared_cleanAnsi
+          (spared_gridAnsi _))
+        (spared_parkAnsi _ _ _) (spared_charsetsAround _ (spared_escSeq 0x37 (by decide)))
+        (spared_originOffAnsi _))
+      (spared_modeSet 47 false)
+
 /-- The screens' paint keeps what XTSAVE saved. -/
 theorem spared_screensAnsi (v : Vt) : Spared (screensAnsi v) := by
   unfold screensAnsi scrollbackAnsi
@@ -261,7 +274,7 @@ theorem spared_screensAnsi (v : Vt) : Spared (screensAnsi v) := by
       Spared.streamPred.append3 (spared_csiNum 3 (by decide) (by decide) (by decide))
         (spared_gridAnsi _) (spared_crlfs _)
   · split
-    · exact spared_gridAnsi _
+    · exact Spared.streamPred.append (spared_keptAnsi v) (spared_gridAnsi _)
     · exact
         Spared.streamPred.append
           (Spared.streamPred.append4 (spared_gridAnsi _) (spared_parkAnsi _ _ _)

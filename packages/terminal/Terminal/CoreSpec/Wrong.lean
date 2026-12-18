@@ -242,6 +242,41 @@ def keepsCharsets {V : Type} (seq : List UInt8) (feed : V → List UInt8 → V) 
     (v : V) (bytes : List UInt8) : V :=
   if bytes = seq then feed v (seq ++ charsets (stick v)) else feed v bytes
 
+/-- An emulator whose 1049 does nothing when it would not switch screens, as kitty 0.51.1 reads
+it, where XTerm Control Sequences saves the cursor and clears the alternate screen at every set,
+and restores the cursor at every reset. -/
+@[expose]
+def altIdle {V : Type} (feed : V → List UInt8 → V) (stick : V → Sticky) (v : V)
+    (bytes : List UInt8) : V :=
+  if
+      (bytes = Seq.bytes (.set .alt true) ∧ (stick v).alt = true) ∨
+        (bytes = Seq.bytes (.set .alt false) ∧ (stick v).alt = false) then
+    v
+  else feed v bytes
+
+/-- An emulator whose DECRC on the alternate screen restores where the cursor saved for the main
+screen stands, as one saved cursor for both screens does, where each screen has its own: after
+DECRC it moves the cursor where 1049's reset would put it (CUP). -/
+@[expose]
+def slotShared {V : Type} (feed : V → List UInt8 → V) (stick : V → Sticky)
+    (cursorPos : V → Nat × Nat) (v : V) (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes .decrc ∧ (stick v).alt = true then
+    feed (feed v bytes)
+      (Seq.bytes
+        (.cup ((cursorPos (feed v (Seq.bytes (.set .alt false)))).2 + 1)
+          ((cursorPos (feed v (Seq.bytes (.set .alt false)))).1 + 1)))
+  else feed v bytes
+
+/-- An emulator whose 47 homes the cursor and clears the alternate screen as it shows it, where
+XTerm Control Sequences shows the alternate screen as it was left and moves no cursor: after 47 it
+writes CUP and ED 2. -/
+@[expose]
+def alt47Fresh {V : Type} (feed : V → List UInt8 → V) (stick : V → Sticky) (v : V)
+    (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes (.set .altScreen true) ∧ (stick v).alt = false then
+    feed (feed v bytes) (Seq.bytes (.cup 1 1) ++ Seq.bytes (.ed 2))
+  else feed v bytes
+
 /-- `f`, then DEL, which drops the character a terminal holds for REP, as a quiesce that forgot it
 would; no screen shows it until REP repeats nothing. -/
 @[expose]

@@ -85,11 +85,15 @@ theorem un_insertLines (v : Vt) (n : Nat) : (v.insertLines n).u8need = v.u8need 
 theorem un_deleteLines (v : Vt) (n : Nat) : (v.deleteLines n).u8need = v.u8need := by
   rw [frame_deleteLines]
 
-theorem un_enterAlt (v : Vt) (s : Bool) : (v.enterAlt s).u8need = v.u8need := by
-  unfold Vt.enterAlt; dsimp only; split <;> rfl
+theorem un_toAlt (v : Vt) : v.toAlt.u8need = v.u8need := by rw [frame_toAlt]
 
-theorem un_leaveAlt (v : Vt) (s : Bool) : (v.leaveAlt s).u8need = v.u8need := by
-  unfold Vt.leaveAlt; split <;> rfl
+theorem un_toMain (v : Vt) : v.toMain.u8need = v.u8need := by rw [frame_toMain]
+
+theorem un_enterAlt (v : Vt) : v.enterAlt.u8need = v.u8need := by rw [frame_enterAlt]
+
+theorem un_leaveAltClear (v : Vt) : v.leaveAltClear.u8need = v.u8need := by rw [frame_leaveAltClear]
+
+theorem un_leaveAlt (v : Vt) : v.leaveAlt.u8need = v.u8need := by rw [frame_leaveAlt]
 
 /-- **`setMode` commutes with a parser-state change.** `csiFinish` dispatches on a receiver
 whose `pstate` it has already moved to `.csi s`, then forces `.ground`; the mode operation
@@ -97,16 +101,25 @@ itself reads no parser state, so the two can be separated — which is what turn
 into a *state* equation rather than a field-by-field one. -/
 theorem setMode_pstate (v : Vt) (p : PState) (priv : Bool) (n : Nat) (on : Bool) :
     Vt.setMode { v with pstate := p } priv n on = { v.setMode priv n on with pstate := p } := by
-  unfold Vt.setMode Vt.enterAlt Vt.leaveAlt Vt.moveTo
+  unfold Vt.setMode Vt.enterAlt Vt.leaveAltClear Vt.leaveAlt Vt.toAlt Vt.toMain Vt.cleared
+    Vt.saveCursor Vt.cursorSaved Vt.restoreCursor Vt.restoreFrom Vt.moveTo
   dsimp only
-  repeat' split
-  all_goals rfl
+  rcases h : v.altGrid with _ | ⟨g, s⟩ <;>
+    simp only [Option.isSome_none, Option.isSome_some, Bool.false_eq_true, ↓reduceIte] <;>
+    repeat' split
+  all_goals
+    first
+    | rfl
+    | rw [h]
 
 theorem un_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     (v.setMode priv n on).u8need = v.u8need := by
   unfold Vt.setMode
   repeat' split
-  all_goals try simp only [un_moveTo, un_enterAlt, un_leaveAlt, un_saveCursor, un_restoreCursor]
+  all_goals
+    try
+      simp only [un_moveTo, un_toAlt, un_toMain, un_enterAlt, un_leaveAltClear, un_leaveAlt,
+        un_saveCursor, un_restoreCursor]
 
 theorem un_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
     (v.setModes priv ps on).u8need = v.u8need :=
@@ -341,17 +354,24 @@ theorem ua_insertLines (v : Vt) (n : Nat) : (v.insertLines n).u8acc = v.u8acc :=
 theorem ua_deleteLines (v : Vt) (n : Nat) : (v.deleteLines n).u8acc = v.u8acc := by
   rw [frame_deleteLines]
 
-theorem ua_enterAlt (v : Vt) (s : Bool) : (v.enterAlt s).u8acc = v.u8acc := by
-  unfold Vt.enterAlt; dsimp only; split <;> rfl
+theorem ua_toAlt (v : Vt) : v.toAlt.u8acc = v.u8acc := by rw [frame_toAlt]
 
-theorem ua_leaveAlt (v : Vt) (s : Bool) : (v.leaveAlt s).u8acc = v.u8acc := by
-  unfold Vt.leaveAlt; split <;> rfl
+theorem ua_toMain (v : Vt) : v.toMain.u8acc = v.u8acc := by rw [frame_toMain]
+
+theorem ua_enterAlt (v : Vt) : v.enterAlt.u8acc = v.u8acc := by rw [frame_enterAlt]
+
+theorem ua_leaveAltClear (v : Vt) : v.leaveAltClear.u8acc = v.u8acc := by rw [frame_leaveAltClear]
+
+theorem ua_leaveAlt (v : Vt) : v.leaveAlt.u8acc = v.u8acc := by rw [frame_leaveAlt]
 
 theorem ua_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     (v.setMode priv n on).u8acc = v.u8acc := by
   unfold Vt.setMode
   repeat' split
-  all_goals try simp only [ua_moveTo, ua_enterAlt, ua_leaveAlt, ua_saveCursor, ua_restoreCursor]
+  all_goals
+    try
+      simp only [ua_moveTo, ua_toAlt, ua_toMain, ua_enterAlt, ua_leaveAltClear, ua_leaveAlt,
+        ua_saveCursor, ua_restoreCursor]
 
 theorem ua_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
     (v.setModes priv ps on).u8acc = v.u8acc :=
@@ -732,17 +752,34 @@ theorem dims_deleteLines (v : Vt) (n : Nat) : dims (v.deleteLines n) = dims v :=
   rw [frame_deleteLines]
   rfl
 
-theorem dims_enterAlt (v : Vt) (s : Bool) : dims (v.enterAlt s) = dims v := by
-  unfold Vt.enterAlt; dsimp only; split <;> rfl
+theorem dims_toAlt (v : Vt) : dims (v.toAlt) = dims v := by
+  rw [frame_toAlt]
+  rfl
 
-theorem dims_leaveAlt (v : Vt) (s : Bool) : dims (v.leaveAlt s) = dims v := by
-  unfold Vt.leaveAlt; split <;> rfl
+theorem dims_toMain (v : Vt) : dims (v.toMain) = dims v := by
+  rw [frame_toMain]
+  rfl
+
+theorem dims_enterAlt (v : Vt) : dims (v.enterAlt) = dims v := by
+  rw [frame_enterAlt]
+  rfl
+
+theorem dims_leaveAltClear (v : Vt) : dims (v.leaveAltClear) = dims v := by
+  rw [frame_leaveAltClear]
+  rfl
+
+theorem dims_leaveAlt (v : Vt) : dims (v.leaveAlt) = dims v := by
+  rw [frame_leaveAlt]
+  rfl
 
 theorem dims_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     dims (v.setMode priv n on) = dims v := by
   unfold Vt.setMode
   repeat' split
-  all_goals try simp only [dims_moveTo, dims_enterAlt, dims_leaveAlt]
+  all_goals
+    try
+      simp only [dims_moveTo, dims_toAlt, dims_toMain, dims_enterAlt, dims_leaveAltClear,
+        dims_leaveAlt]
   all_goals rfl
 
 theorem dims_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
@@ -1139,17 +1176,32 @@ theorem tsz_deleteLines (v : Vt) (n : Nat) : tsz (v.deleteLines n) = tsz v := by
   rw [frame_deleteLines]
   rfl
 
-theorem tsz_enterAlt (v : Vt) (s : Bool) : tsz (v.enterAlt s) = tsz v := by
-  unfold Vt.enterAlt; dsimp only; split <;> rfl
+theorem tsz_toAlt (v : Vt) : tsz (v.toAlt) = tsz v := by
+  rw [frame_toAlt]
+  rfl
 
-theorem tsz_leaveAlt (v : Vt) (s : Bool) : tsz (v.leaveAlt s) = tsz v := by
-  unfold Vt.leaveAlt; split <;> rfl
+theorem tsz_toMain (v : Vt) : tsz (v.toMain) = tsz v := by
+  rw [frame_toMain]
+  rfl
+
+theorem tsz_enterAlt (v : Vt) : tsz (v.enterAlt) = tsz v := by
+  rw [frame_enterAlt]
+  rfl
+
+theorem tsz_leaveAltClear (v : Vt) : tsz (v.leaveAltClear) = tsz v := by
+  rw [frame_leaveAltClear]
+  rfl
+
+theorem tsz_leaveAlt (v : Vt) : tsz (v.leaveAlt) = tsz v := by
+  rw [frame_leaveAlt]
+  rfl
 
 theorem tsz_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     tsz (v.setMode priv n on) = tsz v := by
   unfold Vt.setMode
   repeat' split
-  all_goals try simp only [tsz_moveTo, tsz_enterAlt, tsz_leaveAlt]
+  all_goals
+    try simp only [tsz_moveTo, tsz_toAlt, tsz_toMain, tsz_enterAlt, tsz_leaveAltClear, tsz_leaveAlt]
   all_goals rfl
 
 theorem tsz_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
@@ -1511,12 +1563,15 @@ theorem org_insertLines (v : Vt) (n : Nat) : (v.insertLines n).modes.origin = v.
 theorem org_deleteLines (v : Vt) (n : Nat) : (v.deleteLines n).modes.origin = v.modes.origin := by
   rw [frame_deleteLines]
 
-theorem org_enterAlt (v : Vt) (s : Bool) : (v.enterAlt s).modes.origin = v.modes.origin := by
-  unfold Vt.enterAlt; dsimp only; split <;> rfl
+theorem org_toAlt (v : Vt) : v.toAlt.modes.origin = v.modes.origin := by rw [frame_toAlt]
 
-/-- Leaving the alternate screen keeps origin mode unless mode 1049 restores the stashed one. -/
-theorem org_leaveAlt (v : Vt) : (v.leaveAlt false).modes.origin = v.modes.origin := by
-  unfold Vt.leaveAlt; split <;> rfl
+theorem org_toMain (v : Vt) : v.toMain.modes.origin = v.modes.origin := by rw [frame_toMain]
+
+theorem org_enterAlt (v : Vt) : v.enterAlt.modes.origin = v.modes.origin := by rw [frame_enterAlt]
+
+/-- Leaving the alternate screen keeps origin mode unless mode 1049 restores the one saved. -/
+theorem org_leaveAltClear (v : Vt) : v.leaveAltClear.modes.origin = v.modes.origin := by
+  rw [frame_leaveAltClear]
 
 theorem org_saveCursor (v : Vt) : v.saveCursor.modes.origin = v.modes.origin := by rfl
 
@@ -1542,8 +1597,10 @@ theorem org_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool)
           all_goals
             first
             | rfl
-            | exact org_enterAlt _ _
-            | exact org_leaveAlt _
+            | exact org_toAlt _
+            | exact org_toMain _
+            | exact org_enterAlt _
+            | exact org_leaveAltClear _
             | (rename_i hon; exact absurd rfl (h48 (by simpa using hon)))
             | (rename_i hon; exact absurd rfl (h49 (by simpa using hon))))
   · -- non-private: only IRM (4), which is a different flag

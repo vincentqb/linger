@@ -231,18 +231,31 @@ theorem bare_deleteLines (n : Nat) : Bare (·.deleteLines n) := by
   · exact ⟨rfl, rfl⟩
   · exact ((bare_repeatAtMost _ _ (bare_scrollUpIn _ _ _)).comp bare_carriageReturn) v
 
-theorem bare_enterAlt (s : Bool) : Bare (·.enterAlt s) := by
+theorem bare_toAlt : Bare Vt.toAlt := by
   intro v
-  unfold Vt.enterAlt Vt.cursorSaved
+  unfold Vt.toAlt
   dsimp only
   split <;> exact ⟨rfl, rfl⟩
 
-theorem bare_leaveAlt (s : Bool) : Bare (·.leaveAlt s) := by
+theorem bare_toMain : Bare Vt.toMain := by
   intro v
-  unfold Vt.leaveAlt
+  unfold Vt.toMain
   dsimp only
-  repeat' split
-  all_goals exact ⟨rfl, rfl⟩
+  split <;> exact ⟨rfl, rfl⟩
+
+theorem bare_cleared : Bare Vt.cleared := fun _ => ⟨rfl, rfl⟩
+
+theorem bare_enterAlt : Bare Vt.enterAlt := (bare_saveCursor.comp bare_toAlt).comp bare_cleared
+
+theorem bare_leaveAltClear : Bare Vt.leaveAltClear := by
+  intro v
+  unfold Vt.leaveAltClear
+  dsimp only
+  split
+  · exact (bare_cleared.comp bare_toMain) v
+  · exact bare_toMain v
+
+theorem bare_leaveAlt : Bare Vt.leaveAlt := bare_toMain.comp bare_restoreCursor
 
 theorem bare_setMode (priv : Bool) (n : Nat) (on : Bool) : Bare (·.setMode priv n on) := by
   intro v
@@ -253,8 +266,11 @@ theorem bare_setMode (priv : Bool) (n : Nat) (on : Bool) : Bare (·.setMode priv
     with_reducible
       first
       | (constructor <;> rfl)
-      | exact bare_enterAlt _ v
-      | exact bare_leaveAlt _ v
+      | exact bare_toAlt v
+      | exact bare_toMain v
+      | exact bare_enterAlt v
+      | exact bare_leaveAltClear v
+      | exact bare_leaveAlt v
       | exact bare_saveCursor v
       | exact bare_restoreCursor v
       | exact bare_moveTo 0 0 _
@@ -550,15 +566,37 @@ theorem bare_stepGround (b : UInt8) : Bare (·.stepGround b) := by
   intro v
   show bare (v.stepGround b) = bare ((bare v).stepGround b) ∧ (v.stepGround b).slots = v.slots
   unfold Vt.stepGround
-  repeat' split
-  all_goals
-    with_reducible
-      first
-      | (constructor <;> rfl)
-      | exact bare_ctl _ v
-      | exact bare_acceptChar _ v
-      | exact bare_acceptChar _ _
-      | exact bare_print _ v
+  by_cases h1 : (b == 0x1B) = true
+  · rw [ite_eq_left h1, ite_eq_left h1]; exact ⟨rfl, rfl⟩
+  rw [ite_eq_right h1, ite_eq_right h1]
+  by_cases h2 : b < 0x20
+  · rw [ite_eq_left h2, ite_eq_left h2]; exact bare_ctl _ v
+  rw [ite_eq_right h2, ite_eq_right h2]
+  by_cases h3 : (b == 0x7F) = true
+  · rw [ite_eq_left h3, ite_eq_left h3]; exact ⟨rfl, rfl⟩
+  rw [ite_eq_right h3, ite_eq_right h3]
+  by_cases h4 : b < 0x80
+  · rw [ite_eq_left h4, ite_eq_left h4]; exact bare_acceptChar _ v
+  rw [ite_eq_right h4, ite_eq_right h4]
+  by_cases h5 : (v.u8need != 0) = true
+  · rw [ite_eq_left h5, ite_eq_left h5]
+    dsimp only
+    by_cases h6 : (v.u8need == 1) = true
+    · rw [ite_eq_left h6, ite_eq_left h6]; with_reducible exact bare_acceptChar _ _
+    · rw [ite_eq_right h6, ite_eq_right h6]; exact ⟨rfl, rfl⟩
+  rw [ite_eq_right h5, ite_eq_right h5]
+  by_cases h7 : b < 0xC2
+  · rw [ite_eq_left h7, ite_eq_left h7]; exact bare_print _ v
+  rw [ite_eq_right h7, ite_eq_right h7]
+  by_cases h8 : b < 0xE0
+  · rw [ite_eq_left h8, ite_eq_left h8]; exact ⟨rfl, rfl⟩
+  rw [ite_eq_right h8, ite_eq_right h8]
+  by_cases h9 : b < 0xF0
+  · rw [ite_eq_left h9, ite_eq_left h9]; exact ⟨rfl, rfl⟩
+  rw [ite_eq_right h9, ite_eq_right h9]
+  by_cases h10 : b < 0xF5
+  · rw [ite_eq_left h10, ite_eq_left h10]; exact ⟨rfl, rfl⟩
+  · rw [ite_eq_right h10, ite_eq_right h10]; exact bare_print _ v
 
 theorem bare_stepEsc (b : UInt8) : Bare (·.stepEsc b) := by
   intro v

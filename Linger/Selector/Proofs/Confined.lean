@@ -185,7 +185,7 @@ private theorem mmap_enterAnsi :
     ∃ f : Modes → Modes, MMap f enterAnsi ∧ ∀ m, (f m).insert = m.insert ∧ (f m).wrap = m.wrap := by
   have alt : MMap id (modeSet 1049 true) :=
     (mmap_modeSet 1049 true (by decide) (by decide) (by decide)).congr fun m => by
-      show (Vt.enterAlt { Vt.init 1 1 with modes := m } true).modes = m
+      show (Vt.enterAlt { Vt.init 1 1 with modes := m }).modes = m
       rw [modes_enterAlt]
   have keypad : MMap (fun m => { m with appKeypad := false }) (escSeq 0x3E) := mmap_keypad false
   have reset : MMap id Terminal.Keys.reset.bytes :=

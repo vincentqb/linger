@@ -258,18 +258,32 @@ theorem parsed_deleteLines (n : Nat) : Parsed (·.deleteLines n) := by
   · rfl
   · exact ((parsed_repeatAtMost _ _ (parsed_scrollUpIn _ _ _)).comp parsed_carriageReturn) v
 
-theorem parsed_enterAlt (s : Bool) : Parsed (·.enterAlt s) := by
+theorem parsed_toAlt : Parsed Vt.toAlt := by
   intro v
-  unfold Vt.enterAlt Vt.cursorSaved
+  unfold Vt.toAlt
   dsimp only
-  split <;> rfl
+  split <;> exact rfl
 
-theorem parsed_leaveAlt (s : Bool) : Parsed (·.leaveAlt s) := by
+theorem parsed_toMain : Parsed Vt.toMain := by
   intro v
-  unfold Vt.leaveAlt
+  unfold Vt.toMain
   dsimp only
-  repeat' split
-  all_goals rfl
+  split <;> exact rfl
+
+theorem parsed_cleared : Parsed Vt.cleared := fun _ => rfl
+
+theorem parsed_enterAlt : Parsed Vt.enterAlt :=
+  (parsed_saveCursor.comp parsed_toAlt).comp parsed_cleared
+
+theorem parsed_leaveAltClear : Parsed Vt.leaveAltClear := by
+  intro v
+  unfold Vt.leaveAltClear
+  dsimp only
+  split
+  · exact (parsed_cleared.comp parsed_toMain) v
+  · exact parsed_toMain v
+
+theorem parsed_leaveAlt : Parsed Vt.leaveAlt := parsed_toMain.comp parsed_restoreCursor
 
 theorem parsed_setMode (priv : Bool) (n : Nat) (on : Bool) : Parsed (·.setMode priv n on) := by
   intro v
@@ -280,8 +294,11 @@ theorem parsed_setMode (priv : Bool) (n : Nat) (on : Bool) : Parsed (·.setMode 
     with_reducible
       first
       | rfl
-      | exact parsed_enterAlt _ v
-      | exact parsed_leaveAlt _ v
+      | exact parsed_toAlt v
+      | exact parsed_toMain v
+      | exact parsed_enterAlt v
+      | exact parsed_leaveAltClear v
+      | exact parsed_leaveAlt v
       | exact parsed_saveCursor v
       | exact parsed_restoreCursor v
       | exact parsed_moveTo 0 0 _

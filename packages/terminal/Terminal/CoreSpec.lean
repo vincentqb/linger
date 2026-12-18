@@ -524,8 +524,8 @@ and the VT510 manual for the margins, DECSC, the character sets and DECSTR, xter
 (Thomas Dickey) for the private modes, the OSC titles and HP's memory lock, and kitty's underline
 styles for SGR's `4:` forms. A screen is its cells, as a function of column and row, the
 cursor and its deferred wrap, the pen, the modes, the scroll region, the tab stops, what DECSC
-saved, the main screen the alternate one stashes, the title, whether the bell rang, the character
-REP repeats, the character sets and what XTSAVE saved of the modes.
+saved for each screen, the screen not shown, the title, whether the bell rang, the character REP
+repeats, the character sets and what XTSAVE saved of the modes.
 
 The deferred wrap is DEC's: a print in the last column leaves the cursor there with a wrap
 pending, under autowrap or not, which the next print resolves by wrapping first when autowrap
@@ -533,11 +533,12 @@ pending, under autowrap or not, which the next print resolves by wrapping first 
 column from the last as from any other, and so do an erase and an insertion or deletion of
 characters or lines, as xterm does.
 
-Where linger departs from xterm it says so: entering the alternate screen (1049) homes the cursor,
-to the region's top under origin mode, where xterm keeps it, and clears it with the default pen;
-under origin mode, DECRC and leaving the alternate screen (1049) bring a row saved above the scroll
-region to the region's top, where xterm keeps the row and confines only one saved below the region,
-to its bottom, and tmux 3.8 and VTE 0.84.3 confine a saved row only to the screen; REP repeats its
+Where linger departs from xterm it says so: under origin mode, DECRC and leaving the alternate
+screen (1049) bring a row saved above the scroll region to the region's top, where xterm keeps the
+row and confines only one saved below the region, to its bottom, and tmux 3.8 and VTE 0.84.3
+confine a saved row only to the screen; RIS blanks the alternate screen and leaves nothing saved for
+it, as ECMA-48's initial state has it, where xterm keeps what DECSC saved for it, and the screen
+when RIS comes on the main one; REP repeats its
 character at most a screenful of times, where xterm repeats it as often as it is asked, and nothing
 after a format character xterm does not ignore, such as U+180E, where xterm repeats the one before
 it; DECSTR resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 070 says,
@@ -554,7 +555,10 @@ underline in the default colour. -/
 namespace Ref
 
 /-- What DECSC (`ESC 7`) saves, as the VT510 says: the cursor's position and its deferred wrap,
-the pen, origin mode and the character sets, G0, G1 and the shift state. -/
+the pen, origin mode and the character sets, G0, G1 and the shift state. A screen whose cursor
+DECSC has not saved holds the default, which DECRC restores as the VT510 says it restores when
+nothing was saved: the cursor home, origin mode off, every attribute off and ASCII in use, as xterm
+414 and Ghostty 1.4.0 restore it, where kitty 0.51.1 keeps the pen. -/
 structure Saved where
   /-- The saved column, from 0. -/
   x : Nat := 0
@@ -599,11 +603,15 @@ structure Screen where
   top : Nat
   /-- The scroll region's bottom row, from 0, inclusive. -/
   bot : Nat
-  /-- The tab stops, by column. -/
+  /-- The tab stops, by column: one set for both screens, as a DEC terminal has one, and as xterm
+  414, Ghostty 1.4.0 and VTE 0.84.3 share it, where kitty 0.51.1 keeps a set for each screen. -/
   tabs : Nat → Bool
-  /-- What DECSC saved. -/
+  /-- What DECSC saved for the screen shown. Each screen has its own, as xterm 414, Ghostty 1.4.0,
+  kitty 0.51.1 and VTE 0.84.3 each keep one for each screen, so that a program on the alternate
+  screen cannot overwrite the cursor 1049 saved for the main one, where tmux 3.8a keeps one for
+  both. -/
   saved : Saved
-  /-- The main screen and the cursor 1049 stashed, while the alternate screen is shown. -/
+  /-- While the alternate screen is shown, the main screen and what DECSC saved for it. -/
   main : Option (Grid × Saved)
   /-- The window title. -/
   title : String
@@ -619,6 +627,12 @@ structure Screen where
   so : Bool := false
   /-- What XTSAVE saved of the modes. -/
   slots : Slots := {}
+  /-- While the main screen is shown, the alternate screen as it was left, blank until it is first
+  shown; while the alternate screen is shown, blank. -/
+  altCell : Grid := fun _ _ => {}
+  /-- While the main screen is shown, what DECSC saved for the alternate screen, nothing until DECSC
+  saves it there; while the alternate screen is shown, nothing. -/
+  altSaved : Saved := {}
 
 /-- What DEC Special Graphics (`ESC ( 0`) draws for a character, as xterm draws it: for `_` a
 space, for `` ` `` to `~` the diamond, the checkerboard, the pictures of HT, FF, CR and LF, the
@@ -786,29 +800,56 @@ def erase (s : Screen) (erases : Nat → Nat → Bool) : Screen :=
   { s with
     cell := fun x y => if erases x y then blank s.pen else s.cell x y, pending := false }
 
-/-- Switch to the alternate screen, unless it is shown: save the cursor as DECSC does, stash
-the main screen with it, and show a cleared screen, homed, in the scroll region as it was, which
-xterm keeps across the switch. -/
+/-- Show the alternate screen, unless it is shown, as mode 47 sets it (XTerm Control Sequences, "Use
+Alternate Screen Buffer"): stash the main screen with what DECSC saved for it, and show the
+alternate screen as it was left, with what DECSC saved for it. The cursor, its deferred wrap, the
+pen, the modes, the scroll region and the character sets stay as they were, since the document
+moves none of them, as xterm 414, Ghostty 1.4.0, VTE 0.84.3 and tmux 3.8a keep them, where kitty
+0.51.1 homes the cursor and resets the pen; tmux keeps no alternate screen between switches and
+shows it cleared. -/
 @[expose]
-def enterAlt (s : Screen) : Screen :=
+def toAlt (s : Screen) : Screen :=
   match s.main with
   | some _ => s
   | none =>
     { s with
-        main := some (s.cell, s.cursor), saved := s.cursor, cell := fun _ _ => {} }.home
+      main := some (s.cell, s.saved), cell := s.altCell, saved := s.altSaved,
+      altCell := fun _ _ => {}, altSaved := {} }
 
-/-- Switch back to the main screen, if the alternate one is shown, restoring the cursor it stashed
-as DECRC does, its row confined to the region under the stashed origin mode, in the scroll region
-as it is, which xterm keeps across the switch. -/
+/-- Show the main screen, if the alternate one is shown, as mode 47 resets it ("Use Normal Screen
+Buffer"): keep the alternate screen as it is, with what DECSC saved for it, and show the main screen
+as it was stashed, with what DECSC saved for it; the rest stays, as `toAlt` keeps it. -/
 @[expose]
-def leaveAlt (s : Screen) : Screen :=
+def toMain (s : Screen) : Screen :=
   match s.main with
   | none => s
   | some (g, c) =>
     { s with
-      main := none, cell := g, x := c.x, y := if c.origin then min (max c.y s.top) s.bot else c.y,
-      pending := c.pending, pen := c.pen, modes := { s.modes with origin := c.origin }, g0 := c.g0,
-      g1 := c.g1, so := c.so }
+      main := none, cell := g, saved := c, altCell := s.cell, altSaved := s.saved }
+
+/-- Mode 1049 set, as XTerm Control Sequences defines it: save the cursor as DECSC does, for the
+screen shown, show the alternate screen (`toAlt`) and clear it, with no wrap pending, whichever
+screen was shown, as xterm 414, Ghostty 1.4.0 and VTE 0.84.3 save and clear on the alternate screen
+too, where kitty 0.51.1 does neither there. It clears in the pen's background, as every erase is in
+it under the background colour erase (bce) of `xterm-256color`, the terminfo entry linger
+advertises, and as xterm and VTE clear, where Ghostty clears in the alternate screen's pen as it
+was left and kitty in the default pen. -/
+@[expose]
+def enterAlt (s : Screen) : Screen :=
+  { ({ s with saved := s.cursor } : Screen).toAlt with
+    cell := fun _ _ => blank s.pen, pending := false }
+
+/-- Mode 1047 reset, as XTerm Control Sequences defines it ("Clear the screen first if in the
+Alternate Screen Buffer"): clear the alternate screen, if it is shown, as ED 2 clears a screen, in
+the pen's background with no wrap pending, as xterm 414, Ghostty 1.4.0 and VTE 0.84.3 clear it,
+where kitty 0.51.1 leaves it, then show the main screen (`toMain`). -/
+@[expose]
+def leaveAltClear (s : Screen) : Screen :=
+  (match s.main with
+    | some _ =>
+      { s with
+        cell := fun _ _ => blank s.pen, pending := false }
+    | none => s).toMain
 
 /-- DECRC: restore what DECSC saved, the cursor's row confined to the region under the saved
 origin mode (DECOM). A row saved above the region comes back at the region's top, where xterm 414
@@ -823,6 +864,13 @@ def restore (s : Screen) : Screen :=
     pending := s.saved.pending, pen := s.saved.pen,
     modes := { s.modes with origin := s.saved.origin }, g0 := s.saved.g0, g1 := s.saved.g1,
     so := s.saved.so }
+
+/-- Mode 1049 reset, as XTerm Control Sequences defines it: show the main screen (`toMain`) and
+restore the cursor as DECRC does, from what DECSC saved for it, whichever screen was shown, as
+xterm 414, Ghostty 1.4.0 and VTE 0.84.3 restore it on the main screen too, where kitty 0.51.1 does
+nothing there. -/
+@[expose]
+def leaveAlt (s : Screen) : Screen := s.toMain.restore
 
 end Screen
 
@@ -917,8 +965,12 @@ inductive Mode where
   | cursor
   /-- 7: autowrap (DECAWM). -/
   | wrap
-  /-- 1049: the alternate screen, with the cursor saved as DECSC does. -/
+  /-- 1049: the alternate screen, with the cursor saved as DECSC does and the screen cleared. -/
   | alt
+  /-- 47: the alternate screen, as it was left. -/
+  | altScreen
+  /-- 1047: the alternate screen, as it was left, cleared when the main screen is shown again. -/
+  | altScreenClear
   /-- 2004: bracketed paste. -/
   | paste
   /-- 2026: synchronized output. -/
@@ -947,6 +999,8 @@ def Mode.number : Mode → Nat
   | .cursor => 25
   | .wrap => 7
   | .alt => 1049
+  | .altScreen => 47
+  | .altScreenClear => 1047
   | .paste => 2004
   | .sync => 2026
   | .keys => 1
@@ -1173,13 +1227,22 @@ REP prints the character its screen holds for it, `n` times, at most a screenful
 linger stops and xterm does not, and nothing when it holds none. DECSTR resets what DEC STD 070
 lists: the cursor shown, insert, origin and the keypad's and cursor keys' application modes off,
 the cursor's shape the terminal's own, steady, as xterm resets it, the whole screen the scroll
-region, the pen SGR 0's, the character sets ASCII in G0 and G1 with G0 selected, and the saved
-cursor DEC's home position, with no wrap pending; it keeps autowrap on, as `xterm-256color`
-implies, whose reset strings send DECSTR with no `CSI ? 7 h` and which declares automatic margins
-(`am`). It moves no cursor. RIS resets the terminal to its initial state: a blank screen, homed,
-every mode, the pen and the tab stops as a fresh one has them, on the main screen; it keeps the
-title and what XTSAVE saved, as xterm does where ECMA-48 is silent, and whether the bell rang,
-where xterm rings it, as its `bellOnReset` resource does by default. Origin
+region, the pen SGR 0's, the character sets ASCII in G0 and G1 with G0 selected, and the cursor
+saved for the screen shown DEC's home position, with no wrap pending, as xterm 414 and Ghostty
+1.4.0 reset it, where kitty 0.51.1 resets what both screens saved: a program resets the screen it
+runs on and leaves the cursor 1049 saved for the main one; it keeps autowrap on, as
+`xterm-256color` implies, whose reset strings send DECSTR with no `CSI ? 7 h` and which declares
+automatic margins (`am`). It moves no cursor. RIS resets the terminal to its initial state, as
+ECMA-48 says: a blank screen, homed, every mode, the pen and the tab stops as a fresh one has them,
+on the main screen, with the alternate screen blank and nothing saved for either, as Ghostty 1.4.0
+and kitty 0.51.1 reset them, where xterm 414 keeps what DECSC saved for the alternate screen, and
+that screen when RIS comes on the main one; it keeps the title and what XTSAVE saved, as xterm
+does where ECMA-48 is silent, and whether the bell rang, where xterm rings it, as its
+`bellOnReset` resource does by default. The alternate screens: 47 and 1047 show the alternate
+screen as it was left (`Screen.toAlt`), and their resets the main one, 1047's clearing the
+alternate screen first (`Screen.leaveAltClear`); 1049 saves the cursor, shows the alternate screen
+and clears it (`Screen.enterAlt`), and its reset shows the main screen and restores the cursor
+saved for it (`Screen.leaveAlt`). Origin
 mode, set or reset, homes the cursor, as xterm does. A mouse protocol's mode sets the protocol,
 replacing any other, and its reset, highlight tracking's (1001) among them, leaves none; an
 encoding's mode selects it, replacing any other, and its reset leaves none when it is the one
@@ -1276,6 +1339,8 @@ def Seq.act (s : Screen) : Seq → Screen
   | .set .paste on => { s with modes := { s.modes with bracketedPaste := on } }
   | .set .sync on => { s with modes := { s.modes with synchronized := on } }
   | .set .alt on => if on then s.enterAlt else s.leaveAlt
+  | .set .altScreen on => if on then s.toAlt else s.toMain
+  | .set .altScreenClear on => if on then s.toAlt else s.leaveAltClear
   | .set .keys on => { s with modes := { s.modes with appCursor := on } }
   | .set .reverse on => { s with modes := { s.modes with reverseVideo := on } }
   | .set .origin on => { s with modes := { s.modes with origin := on } }.home
@@ -1386,7 +1451,13 @@ def Same (a b : Screen) : Prop :=
         ∃ g', b.main = some (g', c) ∧ ∀ y < a.rows, ∀ x < a.cols, g x y = g' x y) ∧
     (a.main = none → b.main = none) ∧
     a.title = b.title ∧
-    a.bell = b.bell ∧ a.last = b.last ∧ a.g0 = b.g0 ∧ a.g1 = b.g1 ∧ a.so = b.so ∧ a.slots = b.slots
+    a.bell = b.bell ∧
+    a.last = b.last ∧
+    a.g0 = b.g0 ∧
+    a.g1 = b.g1 ∧
+    a.so = b.so ∧
+    a.slots = b.slots ∧
+    (∀ y < a.rows, ∀ x < a.cols, a.altCell x y = b.altCell x y) ∧ a.altSaved = b.altSaved
 
 /-- A terminal and a sequence the model covers, through the terminal's accessors: every cell on
 its screen is one column wide, insert mode is off and, when the sequence is a REP, which alone of

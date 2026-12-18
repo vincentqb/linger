@@ -31,7 +31,7 @@ including both screens, inherited row pens, separators and final controls, betwe
 brackets of one synchronized update. -/
 theorem start_faithful (v : Vt) : remaining (start v) = Render.synced v := by
   unfold start remaining partsBytes Render.synced Render.restore Render.restoreBody
-    Render.screensAnsi
+    Render.screensAnsi Render.keptAnsi
   cases v.altGrid with
   | none => simp [partBytes, Render.gridAnsi_eq, Render.titleAnsi, List.append_assoc]
   | some saved =>

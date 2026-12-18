@@ -233,18 +233,31 @@ theorem blind_deleteLines (n : Nat) : Blind (·.deleteLines n) := by
   · rfl
   · exact ((blind_repeatAtMost _ _ (blind_scrollUpIn _ _ _)).comp blind_carriageReturn) v
 
-theorem blind_enterAlt (s : Bool) : Blind (·.enterAlt s) := by
+theorem blind_toAlt : Blind Vt.toAlt := by
   intro v
-  unfold Vt.enterAlt Vt.cursorSaved
+  unfold Vt.toAlt
   dsimp only
-  split <;> rfl
+  split <;> exact rfl
 
-theorem blind_leaveAlt (s : Bool) : Blind (·.leaveAlt s) := by
+theorem blind_toMain : Blind Vt.toMain := by
   intro v
-  unfold Vt.leaveAlt
+  unfold Vt.toMain
   dsimp only
-  repeat' split
-  all_goals rfl
+  split <;> exact rfl
+
+theorem blind_cleared : Blind Vt.cleared := fun _ => rfl
+
+theorem blind_enterAlt : Blind Vt.enterAlt := (blind_saveCursor.comp blind_toAlt).comp blind_cleared
+
+theorem blind_leaveAltClear : Blind Vt.leaveAltClear := by
+  intro v
+  unfold Vt.leaveAltClear
+  dsimp only
+  split
+  · exact (blind_cleared.comp blind_toMain) v
+  · exact blind_toMain v
+
+theorem blind_leaveAlt : Blind Vt.leaveAlt := blind_toMain.comp blind_restoreCursor
 
 theorem blind_setMode (priv : Bool) (n : Nat) (on : Bool) : Blind (·.setMode priv n on) := by
   intro v
@@ -255,8 +268,11 @@ theorem blind_setMode (priv : Bool) (n : Nat) (on : Bool) : Blind (·.setMode pr
     with_reducible
       first
       | rfl
-      | exact blind_enterAlt _ v
-      | exact blind_leaveAlt _ v
+      | exact blind_toAlt v
+      | exact blind_toMain v
+      | exact blind_enterAlt v
+      | exact blind_leaveAltClear v
+      | exact blind_leaveAlt v
       | exact blind_saveCursor v
       | exact blind_restoreCursor v
       | exact blind_moveTo 0 0 _
@@ -377,17 +393,43 @@ theorem blind_acceptChar (n : Nat) : Blind (·.acceptChar n) := by
 
 theorem blind_stepGround (b : UInt8) : Blind (·.stepGround b) := by
   intro v
+  show unrep (v.stepGround b) = unrep ((unrep v).stepGround b)
+  -- one test at a time: `split` simplifies both whole sides at each step, past `simp`'s budget
   unfold Vt.stepGround
-  dsimp only
-  repeat' split
-  all_goals
-    with_reducible
-      first
-      | rfl
-      | exact blind_ctl _ v
-      | exact blind_acceptChar _ v
-      | exact blind_acceptChar _ _
-      | exact blind_print _ v
+  by_cases h1 : (b == 0x1B) = true
+  · rw [ite_eq_left h1, ite_eq_left h1]
+  rw [ite_eq_right h1, ite_eq_right h1]
+  by_cases h2 : b < 0x20
+  · rw [ite_eq_left h2, ite_eq_left h2]; exact blind_ctl _ v
+  rw [ite_eq_right h2, ite_eq_right h2]
+  by_cases h3 : (b == 0x7F) = true
+  · rw [ite_eq_left h3, ite_eq_left h3]
+  rw [ite_eq_right h3, ite_eq_right h3]
+  by_cases h4 : b < 0x80
+  · rw [ite_eq_left h4, ite_eq_left h4]; exact blind_acceptChar _ v
+  rw [ite_eq_right h4, ite_eq_right h4]
+  have h5' : ((unrep v).u8need != 0) = (v.u8need != 0) := rfl
+  have h6' : ((unrep v).u8need == 1) = (v.u8need == 1) := rfl
+  by_cases h5 : (v.u8need != 0) = true
+  · rw [ite_eq_left h5, ite_eq_left (h5'.trans h5)]
+    by_cases h6 : (v.u8need == 1) = true
+    · rw [ite_eq_left h6, ite_eq_left (h6'.trans h6)]
+      exact blind_acceptChar _ _
+    · rw [ite_eq_right h6, ite_eq_right (fun h => h6 (h6'.symm.trans h))]
+  rw [ite_eq_right h5, ite_eq_right (fun h => h5 (h5'.symm.trans h))]
+  by_cases h7 : b < 0xC2
+  · rw [ite_eq_left h7, ite_eq_left h7]; exact blind_print _ v
+  rw [ite_eq_right h7, ite_eq_right h7]
+  by_cases h8 : b < 0xE0
+  · rw [ite_eq_left h8, ite_eq_left h8]
+  rw [ite_eq_right h8, ite_eq_right h8]
+  by_cases h9 : b < 0xF0
+  · rw [ite_eq_left h9, ite_eq_left h9]
+  rw [ite_eq_right h9, ite_eq_right h9]
+  by_cases h10 : b < 0xF5
+  · rw [ite_eq_left h10, ite_eq_left h10]
+  rw [ite_eq_right h10, ite_eq_right h10]
+  exact blind_print _ v
 
 theorem blind_stepEsc (b : UInt8) : Blind (·.stepEsc b) := by
   intro v

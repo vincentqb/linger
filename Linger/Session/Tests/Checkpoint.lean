@@ -138,14 +138,15 @@ example :
 
 /-! ### The format tag
 
-`save` writes `"LNGR"` v7, and `load` reads it, `"LNGR"` v6, v5, v4, v3, v2 and v1 and nothing
-else.
+`save` writes `"LNGR"` v8, and `load` reads it, `"LNGR"` v7, v6, v5, v4, v3, v2 and v1 and
+nothing else.
 The theorems are about the *constants*, so these pin the bytes — which is what catches someone
 editing four hex literals to the wrong value, a change no round-trip theorem can see. -/
 
 /-- The bytes themselves, spelled out. -/
 example :
-    (magic == [0x4C, 0x4E, 0x47, 0x52, 7] && magicV6 == [0x4C, 0x4E, 0x47, 0x52, 6] &&
+    (magic == [0x4C, 0x4E, 0x47, 0x52, 8] && magicV7 == [0x4C, 0x4E, 0x47, 0x52, 7] &&
+        magicV6 == [0x4C, 0x4E, 0x47, 0x52, 6] &&
         magicV5 == [0x4C, 0x4E, 0x47, 0x52, 5] &&
         magicV4 == [0x4C, 0x4E, 0x47, 0x52, 4] &&
         magicV3 == [0x4C, 0x4E, 0x47, 0x52, 3] &&
@@ -161,13 +162,13 @@ example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "", fields := [] }
      let body := (save c).drop 5
      (load ([0x4C, 0x5A, 0x4D, 0x58, 1] ++ body)).isNone      -- "LZMX" v1
-       && (load ([0x4C, 0x4E, 0x47, 0x52, 8] ++ body)).isNone  -- "LNGR" v8
+       && (load ([0x4C, 0x4E, 0x47, 0x52, 9] ++ body)).isNone  -- "LNGR" v9
        && (load ([0x00, 0x00, 0x00, 0x00, 0] ++ body)).isNone) = true := by
   native_decide
 
-/-- Each tag needs its own layout: a version 7 body under a tag older than 3, and the reverse,
+/-- Each tag needs its own layout: a version 8 body under a tag older than 3, and the reverse,
 are refused, since version 2 adds a byte after each saved cursor and version 3 one after the
-modes; the tags of versions 3 to 6 take version 7's layout. -/
+modes; the tags of versions 3 to 7 take version 8's layout. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "", fields := [] }
      (load (legacyMagic ++ (save c).drop 5)).isNone
@@ -178,7 +179,8 @@ example :
        && saveV3 c == magicV3 ++ (save c).drop 5 && (load (saveV3 c)).isSome
        && saveV4 c == magicV4 ++ (save c).drop 5 && (load (saveV4 c)).isSome
        && saveV5 c == magicV5 ++ (save c).drop 5 && (load (saveV5 c)).isSome
-       && saveV6 c == magicV6 ++ (save c).drop 5 && (load (saveV6 c)).isSome) = true := by
+       && saveV6 c == magicV6 ++ (save c).drop 5 && (load (saveV6 c)).isSome
+       && saveV7 c == magicV7 ++ (save c).drop 5 && (load (saveV7 c)).isSome) = true := by
   native_decide
 
 /-! ### A record of cells the emulator no longer holds
@@ -215,7 +217,7 @@ example :
 
 /-! ### The corrupt record
 
-`rVt` hands its nineteen decoded values to
+`rVt` hands its twenty-one decoded values to
 `Vt.ofDecoded`, which returns `none` unless they describe a `Good` screen, so a hostile
 file cannot put `cols := 0` — or a cursor off the screen, or an inverted scroll region —
 into the emulator. `Linger/Session/Proofs/Checkpoint.lean`'s `load_good` states it for *any* byte
@@ -275,6 +277,18 @@ example :
       true := by
   native_decide
 
+/-- The same of the slot DECSC saved for the kept alternate screen, whose cursor a later `?47h`
+shows: outside the screen, it is refused, and so is any slot kept while the alternate screen is
+shown, where the stash holds the main screen's and `saved` the shown one's. -/
+example :
+    ([{ Vt.init 4 2 with altSaved := { cur := { x := 9, y := 0 } } },
+            { Vt.init 4 2 with
+              altGrid := some (Array.replicate 2 (blankRow 4 {}), {}), altKept := #[],
+              altSaved := { cur := { x := 1 } } }].all
+        fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isNone) =
+      true := by
+  native_decide
+
 /-- And an **inverted scroll region** (`Good.topLe`), the third independent clause. -/
 example :
     (let v :=
@@ -293,7 +307,7 @@ flipped byte of a real checkpoint away, refuting `resume_grid`'s conclusion at i
 `Linger/Session/Proofs/Checkpoint.lean`'s `load_renderable`/`load_tabsOk` state its guarantee for *any*
 byte string, `packages/terminal/Terminal/Proofs/Vt/Renderable.lean`'s
 `ofDecoded_none_of_rows_mismatch` states the refusal, and
-these pin what the theorems do not: the byte offsets, and that the four sub-clauses are
+these pin what the theorems do not: the byte offsets, and that the six sub-clauses are
 independently reachable. The door fits the cells before it checks them (`Vt.fit`), so a cell no
 emulator holds loads as the one it would hold instead of being refused.
 
@@ -367,7 +381,9 @@ looks at the stashed cursor and stops there. A session in the alt screen carries
 screen in `altGrid`, and `Render.screens_paint_alt` paints it, so a bad one is the same
 defect one indirection away. -/
 example :
-    (let v := { Vt.init 4 2 with altGrid := some (#[blankRow 4 {}], { cur := { x := 0, y := 0 } }) }
+    (let v :=
+        { Vt.init 4 2 with
+          altGrid := some (#[blankRow 4 {}], { cur := { x := 0, y := 0 } }), altKept := #[] }
      (load (save { vt := v, cwd := "", fields := [] })).isNone) =
       true := by
   native_decide
@@ -378,6 +394,27 @@ screen (`Resume.resume_tabs_of_load` is what that buys), and `Renderable` does n
 example :
     (let v := { Vt.init 4 2 with tabs := #[false, false] }
      (load (save { vt := v, cwd := "", fields := [] })).isNone) =
+      true := by
+  native_decide
+
+/-- The **kept alternate screen**, the fifth and sixth sub-clauses: while the main screen is shown,
+the alternate one a terminal keeps is a screen of its size, and while the alternate screen is
+shown none is kept, the shown one being it. A kept screen of one row on a two-row terminal, and
+one kept beside the alternate screen shown, are refused. -/
+example :
+    ([{ Vt.init 4 2 with altKept := #[blankRow 4 {}] },
+            { Vt.init 4 2 with altGrid := some (Array.replicate 2 (blankRow 4 {}), {}) }].all
+        fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isNone) =
+      true := by
+  native_decide
+
+/-- Their neighbours load, so that each refusal above is its sub-clause's: a kept screen of two
+rows, one of them written, and the alternate screen shown with none kept. -/
+example :
+    ([{ Vt.init 4 2 with altKept := #[(blankRow 4 {}).set! 0 { base := 'k' }, blankRow 4 {}] },
+            { Vt.init 4 2 with
+              altGrid := some (Array.replicate 2 (blankRow 4 {}), {}), altKept := #[] }].all
+        fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isSome) =
       true := by
   native_decide
 
@@ -401,12 +438,13 @@ example :
 
 `Vt.decodedOk` also checks what no bound implies but every live session satisfies and a repaint
 needs: under origin mode the cursor is inside the scroll region, a wrap is pending only at the
-right margin, for the cursor, the saved cursor and the stashed one, and the region spans two rows
-unless the screen has one. Each refused fixture breaks one of them; its accepted neighbour keeps it.
+right margin, for the cursor, the saved cursor, the stashed one and the one DECSC saved for the
+kept alternate screen, and the region spans two rows unless the screen has one. Each refused
+fixture breaks one of them; its accepted neighbour keeps it.
 -/
 
 /-- Refused: origin mode with the cursor above the region, a wrap pending at column 1 in each of
-the three cursors, and a region of one row on a three-row screen. -/
+the four cursors, and a region of one row on a three-row screen. -/
 example :
     ([{ Vt.init 4 3 with
               modes := { origin := true }, top := 1, bot := 2 },
@@ -414,7 +452,9 @@ example :
             { Vt.init 4 3 with saved := { cur := { x := 1, pending := true } } },
             { Vt.init 4 3 with
               altGrid :=
-                some (Array.replicate 3 (blankRow 4 {}), { cur := { x := 1, pending := true } }) },
+                some (Array.replicate 3 (blankRow 4 {}), { cur := { x := 1, pending := true } }),
+              altKept := #[] },
+            { Vt.init 4 3 with altSaved := { cur := { x := 1, pending := true } } },
             { Vt.init 4 3 with
               top := 1, bot := 1 }].all
         fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isNone) =
@@ -430,7 +470,9 @@ example :
             { Vt.init 4 3 with saved := { cur := { x := 3, pending := true } } },
             { Vt.init 4 3 with
               altGrid :=
-                some (Array.replicate 3 (blankRow 4 {}), { cur := { x := 3, pending := true } }) },
+                some (Array.replicate 3 (blankRow 4 {}), { cur := { x := 3, pending := true } }),
+              altKept := #[] },
+            { Vt.init 4 3 with altSaved := { cur := { x := 3, pending := true } } },
             { Vt.init 4 3 with
               top := 1, bot := 2 }].all
         fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isSome) =
@@ -448,9 +490,9 @@ swapping two fields that hold the same value, such as two false modes, still pas
 Format version 2 adds one byte to version 1: the origin mode after each saved cursor's pen, in
 the DECSC slot and in the stashed main screen. Format version 3 adds one more: the cursor's shape
 after the modes, and format versions 4 and 5 keep that layout under their own tags. Format
-versions 6 and 7 extend it, and each writes a terminal that holds none of its additions as the
-version before it did, but the tag. The version 1 to 6 bytes below are what those writers wrote,
-so they pin that `saveV1` to `saveV6`, which `load_saveV1_live` to `load_saveV6_live` are about,
+versions 6, 7 and 8 extend it, and each writes a terminal that holds none of its additions as the
+version before it did, but the tag. The version 1 to 7 bytes below are what those writers wrote,
+so they pin that `saveV1` to `saveV7`, which `load_saveV1_live` to `load_saveV7_live` are about,
 are those formats. -/
 
 /-- A record with indexed and RGB colours, nondefault modes, a blinking bar cursor, both cursors,
@@ -471,11 +513,13 @@ def goldenSix : Ckpt Vt.Vt := { golden with vt.modes.cursorBlink := false }
 load to, since neither format saved a shape. -/
 def goldenOwnShape : Ckpt Vt.Vt := { goldenSix with vt.modes.cursorShape := 0 }
 
-/-- Its bytes in format version 7: after the mouse protocol, 1002, the byte of SGR's encoding with
+/-- Its bytes in format version 8: after the mouse protocol, 1002, the byte of SGR's encoding with
 bit 1 set and the byte after it, of the encoding and the cursor's blinking, and the shape 5 after
-the modes. Change them only together with the version byte in `magic`. -/
+the modes; its alternate screen is the blank one a terminal starts with, so the bell's byte leaves
+bit 3 clear and no kept screen follows. Change them only together with the version byte in
+`magic`. -/
 def goldenBytes : List UInt8 :=
-  [76, 78, 71, 82, 7, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1, 1, 66, 0, 1,
+  [76, 78, 71, 82, 8, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1, 1, 66, 0, 1,
     0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 67, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 32, 0, 1, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 234, 7, 3, 10, 1, 5, 0,
     1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 1, 0, 0, 0, 2, 47, 99, 1,
@@ -487,6 +531,51 @@ example : (golden.vt.modes.cursorBlink && (saveBytes golden).toList == goldenByt
 
 /-- The reader decodes those bytes to the record, with its parser quiesced. -/
 example : ((loadBytes ⟨goldenBytes.toArray⟩).map saveBytes == some (saveBytes golden)) = true := by
+  native_decide
+
+/-- Its bytes in format version 7, as the version 7 writer wrote them. Never change them: they
+are the checkpoints version 7 left on disk. -/
+def goldenV7Bytes : List UInt8 :=
+  [76, 78, 71, 82, 7, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1, 1, 66, 0, 1,
+    0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 67, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 32, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 234, 7, 3, 10, 1, 5, 0,
+    1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 1, 0, 0, 0, 2, 47, 99, 1,
+    1, 107, 1, 118]
+
+/-- `saveV7` writes those bytes, and a version 7 checkpoint loads to the record, cursor's blinking
+and all, which version 7 saved. -/
+example :
+    (saveV7 golden == goldenV7Bytes &&
+        (loadBytes ⟨goldenV7Bytes.toArray⟩).map saveBytes == some (saveBytes golden)) =
+      true := by
+  native_decide
+
+/-- A record whose program wrote on the alternate screen in bold, saved the cursor there with
+DECSC and showed the main screen again: the alternate screen kept while the main one shows, with
+its DECSC slot, which format version 8 added. -/
+def goldenKept : Ckpt Vt.Vt :=
+  { vt := (Vt.init 3 2).feedBytes "\x1b[?47h\x1b[1mAB\x1b[2;2H\x1b7\x1b[?47l".toUTF8
+    cwd := "/k", fields := [] }
+
+/-- Its bytes in format version 8: the bell's byte with bit 3 set, then the kept screen's rows,
+`AB` in bold over a blank, and what DECSC saved for it, the cursor at column 1 of row 1 and the
+bold pen. Change them only together with the version byte in `magic`. -/
+def goldenKeptBytes : List UInt8 :=
+  [76, 78, 71, 82, 8, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 3, 1, 65, 0, 1, 0, 0,
+    1, 0, 0, 0, 0, 0, 0, 1, 66, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 47,
+    107, 0]
+
+/-- The writer produces exactly those bytes of a record that keeps an alternate screen, and the
+reader decodes them to the record, its kept screen and that screen's DECSC slot among them. -/
+example :
+    ((keptOf goldenKept.vt).isSome && (saveBytes goldenKept).toList == goldenKeptBytes &&
+        ((loadBytes ⟨goldenKeptBytes.toArray⟩).map fun c =>
+            c.vt.altKept == goldenKept.vt.altKept && c.vt.altSaved == goldenKept.vt.altSaved) ==
+          some true) =
+      true := by
   native_decide
 
 /-- Its bytes in format version 6, as the version 6 writer wrote them. Never change them: they
@@ -621,14 +710,15 @@ example :
       true := by
   native_decide
 
-/-- The DECSC slot and the stashed main screen both saved under origin mode, which is off again
-on the alternate screen. -/
+/-- The stashed main screen's DECSC slot, which DECSET 1049 saved, and the alternate screen's own,
+which DECSC saved there, both under origin mode, which is off again on the alternate screen. -/
 def originGolden : Ckpt Vt.Vt :=
-  { vt := (Vt.init 3 2).feedBytes "\x1b[?6h\x1b[?1049h\x1b[?6l".toUTF8, cwd := "", fields := [] }
+  { vt := (Vt.init 3 2).feedBytes "\x1b[?6h\x1b[?1049h\x1b7\x1b[?6l".toUTF8, cwd := "",
+    fields := [] }
 
 /-- Its bytes. -/
 def originBytes : List UInt8 :=
-  [76, 78, 71, 82, 7, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0,
+  [76, 78, 71, 82, 8, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3,
     0, 0, 0, 0, 0, 1, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
@@ -656,7 +746,7 @@ def tailGolden : Ckpt Vt.Vt :=
 says follows, `2, 3` after each pen's struck-through text, `2, 5` after the slot's origin mode
 and `2, 120` after the bell. -/
 def tailBytes : List UInt8 :=
-  [76, 78, 71, 82, 7, 3, 2, 2, 3, 1, 65, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 120, 0, 1, 0, 0, 0,
+  [76, 78, 71, 82, 8, 3, 2, 2, 3, 1, 65, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 120, 0, 1, 0, 0, 0,
     0, 0, 0, 0, 0, 2, 3, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0,
     0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 2, 5, 0, 0, 0, 0, 2, 120, 0, 0]

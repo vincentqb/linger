@@ -1633,6 +1633,403 @@ theorem scrollback_entry {u v : Vt} (hgood : Good u) (hren : Renderable u) (hcol
         (by
           rw [hns]; simp)
 
+end Terminal.Render
+
+/-! ## The clean slate keeps the ring — and why the generic CSI walk cannot say so
+
+`fixes_csiNum`'s dispatch obligation is quantified over **every** `CsiState`, and at
+`final = 0x4A` that obligation is false: `eraseScreen 3` sets `sb := {}`. So the slate's `ED 1`
+needs the emitted parameter identified with the parsed one — the digit bridge,
+`fixes_csiNum_arg`. -/
+
+namespace Terminal.Vt
+
+theorem sb_eraseRowSpan (v : Vt) (y f t : Nat) : (v.eraseRowSpan y f t).sb = v.sb := by
+  unfold Vt.eraseRowSpan
+  dsimp only
+
+theorem foldl_eraseRowSpan_sb :
+    ∀ (l : List Nat) (v : Vt), (l.foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v).sb = v.sb
+  | [], _ => rfl
+  | i :: is, v => by
+    rw [List.foldl_cons, foldl_eraseRowSpan_sb is (v.eraseRowSpan i 0 v.cols), sb_eraseRowSpan]
+
+/-- `ED 1` is the `1` arm of the match, so this is definitional. Having the equation as a lemma
+keeps the match out of callers' proofs, where an in-tactic split leaves an unreduced
+`match 1 with …` that `rw` cannot see through. -/
+theorem eraseScreen_one_eq (v : Vt) :
+    v.eraseScreen 1 =
+      (List.range (v.eraseLine 1).cursor.y).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols)
+        (v.eraseLine 1) := by
+  rfl
+
+/-- **`ED 1` clears cells and keeps history**, which is the whole difference between it and
+`ED 3` and the reason `restore` can start with a clean slate without discarding the ring it
+is about to replay. -/
+theorem sb_eraseScreen_one (v : Vt) : (v.eraseScreen 1).sb = v.sb := by
+  rw [eraseScreen_one_eq, foldl_eraseRowSpan_sb]
+  show (v.eraseRowSpan v.cursor.y 0 (v.cursor.x + 1)).sb = v.sb
+  exact sb_eraseRowSpan v v.cursor.y 0 (v.cursor.x + 1)
+
+end Terminal.Vt
+
+namespace Terminal.Render
+
+open Terminal.Vt
+
+theorem sb_csiDispatch_ed1 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 1) :
+    (v.csiDispatch s 0x4A).sb = v.sb := by
+  by_cases hi : (s.ignore || !s.takes 0x4A) = true
+  · rw [csiDispatch_skipped _ hi]
+  · unfold Vt.csiDispatch
+    rw [ite_eq_right hi]
+    show
+      (if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
+          else v.eraseScreen (s.arg 0 0)).sb =
+        v.sb
+    rw [ha, ite_eq_left (show 1 ≤ 2 by decide)]
+    exact sb_eraseScreen_one v
+
+theorem fixes_sb_ed1 : Fixes (fun v : Vt => v.sb) (csiNum 1 0x4A) :=
+  fixes_csiNum_arg psBlind_sb 1 0x4A (by decide) (by decide) (by omega) fun w t sub ha =>
+    sb_csiDispatch_ed1 w t
+      (by
+        rw [arg_of_one_of 0 (by simpa using ha)]; rfl)
+
+/-- **The clean slate keeps the ring**: its CUPs move the cursor and its `ED 1` erases cells. -/
+theorem fixes_sb_cleanAnsi : Fixes (fun v : Vt => v.sb) cleanAnsi := by
+  unfold cleanAnsi
+  refine
+    ((fixes_csiNum2 psBlind_sb 9999 9999 0x48 (by decide) (by decide) sb_csiDispatch_cup).append
+          fixes_sb_ed1).append
+      ?_
+  rw [show csiPlain 0x48 = csiB ++ [] ++ [0x48] from by simp [csiPlain]]
+  exact fixes_csi_seq psBlind_sb [] 0x48 ParamBytes.nil (by decide) (by decide) sb_csiDispatch_cup
+
+/-! ### The kept alternate screen, between the history and the main paint
+
+On the main screen `screensAnsi` paints the alternate screen the session keeps before the main
+one (`keptAnsi`). `?47h` stashes the main screen and shows the receiver's own kept one, the slate
+erases it, the paint writes the session's over it, the park, the save and DECOM off write only
+the cursor, the pen, origin mode, the slot and the character sets, and `?47l` shows the main
+screen again, so the main paint's entry state is the one `scrollback_entry` left. -/
+
+/-- **DECOM off after a park that turned it on**: the reset homes the cursor, clears REP's
+character and writes nothing else; without the saved origin mode there is nothing to emit. -/
+theorem originOffAnsi_frame (z : Vt) (sv : Saved) (hg : z.pstate = .ground) (hun : z.u8need = 0) :
+    ∃ c l,
+      z.feed (originOffAnsi sv) =
+        { z with
+          cursor := c, modes := if sv.origin then { z.modes with origin := false } else z.modes,
+          last := l } := by
+  unfold originOffAnsi
+  cases hs : sv.origin
+  · exact ⟨z.cursor, z.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil]⟩
+  · simp only [↓reduceIte]
+    rw [modeSet_feed_eq 6 false (by decide) (by decide) hg hun]
+    simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hg]
+    exact ⟨_, _, rfl⟩
+
+/-- `?47h` on the main screen shows the alternate screen as the receiver keeps it, with its slot,
+and stashes the main one with its own. -/
+theorem show47_feed {z : Vt} (halt : z.altGrid = none) (hg : z.pstate = .ground)
+    (hun : z.u8need = 0) :
+    z.feed (csiPriv 47 0x68) =
+      { z with
+        altGrid := some (z.grid, z.saved), grid := z.altKept, saved := z.altSaved, altKept := #[],
+        altSaved := {}, pstate := .ground, last := none } := by
+  rw [show csiPriv 47 0x68 = modeSet 47 true from rfl,
+    modeSet_feed_eq 47 true (by decide) (by decide) hg hun]
+  show
+    { z.toAlt with
+        pstate := .ground, last := none } =
+      _
+  unfold Vt.toAlt
+  rw [ite_eq_right
+      (show ¬(z.altGrid.isSome = true) from by
+        rw [halt]; simp)]
+
+/-- `?47l` on the alternate screen shows the main screen as it was stashed, with its slot, and
+keeps the alternate one with its own. -/
+theorem hide47_feed {k : Vt} {g : Array Row} {s : Saved} (halt : k.altGrid = some (g, s))
+    (hg : k.pstate = .ground) (hun : k.u8need = 0) :
+    k.feed (modeSet 47 false) =
+      { k with
+        altGrid := none, grid := g, saved := s, altKept := k.grid, altSaved := k.saved,
+        pstate := .ground, last := none } := by
+  have hto :
+    k.toMain =
+      { k with
+        altGrid := none, grid := g, saved := s, altKept := k.grid, altSaved := k.saved } := by
+    unfold Vt.toMain
+    split
+    · rename_i h
+      rw [halt] at h
+      exact absurd h (by simp)
+    · rename_i g' s' h
+      rw [halt] at h
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      rfl
+  rw [modeSet_feed_eq 47 false (by decide) (by decide) hg hun]
+  show
+    { k.toMain with
+        pstate := .ground, last := none } =
+      _
+  rw [hto]
+
+/-- **The kept screen's paint keeps the main paint's entry state, on the alternate screen.** Fed
+`?47h`, `SGR 0`, the slate and the paint of the session's kept screen, a receiver in the state
+`scrollback_entry` leaves shows the alternate screen holding that screen, whose rows
+`Renderable v`'s `kept` sizes, in the paint modes with the whole screen as the region and ASCII
+character sets, and keeps its history. -/
+theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.cols = v.cols)
+    (hrows : z.rows = v.rows) (hg : z.pstate = .ground) (hun : z.u8need = 0) (hua : z.u8acc = 0)
+    (hins : z.modes.insert = false) (hwrap : z.modes.wrap = true) (horg : z.modes.origin = false)
+    (halt : z.altGrid = none) (hst : stick z = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩)
+    (hpos : 0 < v.cols) (hkok : ∀ y', RowOk v.cols (v.altKept.getD y' (blankRow v.cols {})))
+    (hksz : v.altKept.size = v.rows) :
+    let A := z.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept)
+    A.cols = v.cols ∧
+      A.rows = v.rows ∧
+      A.top = 0 ∧
+      A.bot = A.rows - 1 ∧
+      A.pstate = .ground ∧
+      A.u8need = 0 ∧
+      A.u8acc = 0 ∧
+      A.modes.insert = false ∧
+      A.modes.wrap = true ∧
+      A.modes.origin = false ∧
+      A.g0Line = false ∧
+      A.g1Line = false ∧
+      A.shiftOut = false ∧ A.grid = v.altKept ∧ (∃ g s, A.altGrid = some (g, s)) ∧ A.sb = z.sb := by
+  intro A
+  have ht : z.top = 0 := by rw [← stick_top, hst]
+  have hb : z.bot = v.rows - 1 := by rw [← stick_bot, hst]
+  have h0 : z.g0Line = false := by rw [← stick_g0, hst]
+  have h1 : z.g1Line = false := by rw [← stick_g1, hst]
+  have hso : z.shiftOut = false := by rw [← stick_so, hst]
+  -- `?47h`: the receiver's kept screen is shown, the main one stashed
+  have e1 := show47_feed halt hg hun
+  have g1 : Good (z.feed (csiPriv 47 0x68)) := Good.feed _ hgood
+  have r1 : Renderable (z.feed (csiPriv 47 0x68)) := renderable_feed hren _
+  generalize hz1 : z.feed (csiPriv 47 0x68) = z1 at e1 g1 r1
+  have z1g : z1.pstate = .ground := by rw [e1]
+  have z1n : z1.u8need = 0 := by
+    rw [e1]; exact hun
+  have z1a : z1.u8acc = 0 := by
+    rw [e1]; exact hua
+  have z1c : z1.cols = v.cols := by
+    rw [e1]; exact hcols
+  have z1r : z1.rows = v.rows := by
+    rw [e1]; exact hrows
+  have z1m : z1.modes = z.modes := by rw [e1]
+  have z1sb : z1.sb = z.sb := by rw [e1]
+  have z1st : stick z1 = { stick z with alt := true } := by
+    subst e1; rfl
+  -- `SGR 0` and the slate, on the alternate screen
+  have hF :=
+    ((fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr).append
+        fixes_sb_cleanAnsi)
+      z1 z1g z1n
+  have hS := (SMap.append (smap_id_sgrNum 0) smap_id_cleanAnsi) z1 z1g
+  have hM := (mmap_id_append mmap_id_sgr mmap_id_cleanAnsi) z1 z1g z1n
+  have r2 := renderable_feed r1 (csiNum 0 0x6D ++ cleanAnsi)
+  have d2 := dims_feed (csiNum 0 0x6D ++ cleanAnsi) g1
+  have u2 : U8Ok (z1.feed (csiNum 0 0x6D ++ cleanAnsi)) := u8Ok_feed _ (fun _ => z1a)
+  generalize hz2 : z1.feed (csiNum 0 0x6D ++ cleanAnsi) = z2 at hF hS hM r2 d2 u2
+  obtain ⟨z2g, z2n, z2sb⟩ := hF
+  have z2c : z2.cols = v.cols := by
+    rw [← dims_fst z2, d2, dims_fst]; exact z1c
+  have z2r : z2.rows = v.rows := by
+    rw [← dims_snd z2, d2, dims_snd]; exact z1r
+  have z2st : stick z2 = { stick z with alt := true } := by rw [hS.2, id_eq, z1st]
+  have z2m : z2.modes = z.modes := by rw [hM.2.2, id_eq, z1m]
+  have z2t : z2.top = 0 := by
+    rw [← stick_top, z2st]; exact ht
+  have z2b : z2.bot = v.rows - 1 := by
+    rw [← stick_bot, z2st]; exact hb
+  have z20 : z2.g0Line = false := by
+    rw [← stick_g0, z2st]; exact h0
+  have z21 : z2.g1Line = false := by
+    rw [← stick_g1, z2st]; exact h1
+  have z2rows : ∀ y', (z2.getRow y').size = v.cols := fun y' => by
+    have hrow := (r2.main.2 y').size
+    rw [show z2.getRow y' = z2.grid.getD y' (blankRow z2.cols z2.pen) from rfl]
+    by_cases hy : y' < z2.grid.size
+    · rw [getD_lt' z2.grid y' _ hy]
+      rw [getD_lt' z2.grid y' _ hy, z2c] at hrow
+      exact hrow
+    · rw [Array.getD, dite_eq_right hy]
+      show (blankRow z2.cols z2.pen).size = v.cols
+      rw [show (blankRow z2.cols z2.pen).size = z2.cols from by simp [blankRow]]; exact z2c
+  -- the paint: the session's kept screen
+  obtain ⟨hAgrid, hAg, hAn, hAa, hAins, hAwrap, hAsb⟩ :=
+    gridAnsi_writes_rows (u := z2) (tg := v.altKept) (cols := v.cols) (rows := v.rows) z2c z2r hpos
+      z2t z2b z2g z2n (u2 z2n)
+      (by
+        rw [z2m]; exact hins)
+      (by
+        rw [z2m]; exact hwrap)
+      z20 z21 (by rw [r2.main.1, z2r]) z2rows hkok hksz
+  have hAo : (z2.feed (gridAnsi v.altKept)).modes.origin = false :=
+    (quiet_gridAnsi v.altKept z2 z2g
+        (by
+          rw [z2m]; exact horg)).2
+  have hAst : stick (z2.feed (gridAnsi v.altKept)) = stick z2 :=
+    (smap_id_gridAnsi v.altKept z2 z2g).2
+  have dA := dims_feed (gridAnsi v.altKept) (Good.feed (csiNum 0 0x6D ++ cleanAnsi) g1)
+  rw [hz2] at dA
+  generalize hA : z2.feed (gridAnsi v.altKept) = A' at hAgrid hAg hAn hAa hAins hAwrap hAsb hAo
+  rw [hA] at hAst dA
+  have hpeel : A = A' := by
+    rw [← hA, ← hz2, ← hz1]
+    show z.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept) = _
+    simp only [feed_append]
+  rw [hpeel]
+  have Ar : A'.rows = v.rows := by
+    rw [← dims_snd A', dA, dims_snd]; exact z2r
+  refine
+    ⟨by
+      rw [← dims_fst A', dA, dims_fst]; exact z2c, Ar, by rw [← stick_top, hAst, stick_top, z2t], by
+      rw [← stick_bot, hAst, stick_bot, z2b, Ar], hAg, hAn, hAa, hAins, hAwrap, hAo, by
+      rw [← stick_g0, hAst, stick_g0, z20], by rw [← stick_g1, hAst, stick_g1, z21], by
+      rw [← stick_so, hAst, z2st]; exact hso, hAgrid, ?_, hAsb.trans (z2sb.trans z1sb)⟩
+  have hi : A'.altGrid.isSome = true := by rw [← stick_alt, hAst, z2st]
+  obtain ⟨⟨g, s⟩, h⟩ := Option.isSome_iff_exists.mp hi
+  exact ⟨g, s, h⟩
+
+/-- **The kept alternate screen keeps the main paint's entry state.** Fed `keptAnsi v`, a receiver
+in the state `scrollback_entry` leaves holds all sixteen of its conjuncts again and keeps its
+history: after `kept_paint`, the park, the save and DECOM off write only the cursor, the pen,
+origin mode, the slot and the character sets, and `?47l` shows the main screen again. -/
+theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.cols = v.cols)
+    (hrows : z.rows = v.rows) (hg : z.pstate = .ground) (hun : z.u8need = 0) (hua : z.u8acc = 0)
+    (hins : z.modes.insert = false) (hwrap : z.modes.wrap = true) (horg : z.modes.origin = false)
+    (halt : z.altGrid = none) (hst : stick z = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩)
+    (hpos : 0 < v.cols) (hkok : ∀ y', RowOk v.cols (v.altKept.getD y' (blankRow v.cols {})))
+    (hksz : v.altKept.size = v.rows) :
+    let k := z.feed (keptAnsi v)
+    k.cols = v.cols ∧
+      k.rows = v.rows ∧
+      k.top = 0 ∧
+      k.bot = v.rows - 1 ∧
+      k.pstate = .ground ∧
+      k.u8need = 0 ∧
+      k.u8acc = 0 ∧
+      k.modes.insert = false ∧
+      k.modes.wrap = true ∧
+      k.modes.origin = false ∧
+      k.g0Line = false ∧
+      k.g1Line = false ∧
+      k.grid.size = v.rows ∧
+      (∀ y', (k.getRow y').size = v.cols) ∧
+      k.altGrid = none ∧
+      stick k = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ ∧ k.sb = z.sb := by
+  intro k
+  -- the whole stage: the sticky bundle, origin mode, the dimensions and the rows
+  obtain ⟨hkg, hks⟩ := smap_keptAnsi v z hg
+  have hstk : stick k = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ := by
+    show stick (z.feed (keptAnsi v)) = _
+    rw [hks, hst]
+    exact stScreens_canonical none v.altSaved v.rows
+  have hko : k.modes.origin = false := (quiet_keptAnsi v z hg horg).2
+  have hd : dims k = dims z := dims_feed _ hgood
+  have hkc : k.cols = v.cols := by
+    rw [← dims_fst k, hd, dims_fst]; exact hcols
+  have hkr : k.rows = v.rows := by
+    rw [← dims_snd k, hd, dims_snd]; exact hrows
+  have hkren : Renderable k := renderable_feed hren _
+  -- the paint, then the rest of the stage
+  obtain ⟨Ac, -, At, Ab, Ag, An, Aa, Ains, Awrap, -, A0, A1, -, Agrid, ⟨mg, ms, Aalt⟩, Asb⟩ :=
+    kept_paint hgood hren hcols hrows hg hun hua hins hwrap horg halt hst hpos hkok hksz
+  have gA := Good.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept) hgood
+  have rA :=
+    renderable_feed hren (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept)
+  have hsplit :
+    k =
+      (((((z.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept)).feed
+                    (parkAnsi v.cols v.altKept v.altSaved)).feed
+                (charsetsAround v.altSaved (escSeq 0x37))).feed
+            (originOffAnsi v.altSaved)).feed
+        (modeSet 47 false)) := by
+    show z.feed (keptAnsi v) = _
+    unfold keptAnsi
+    simp only [feed_append]
+  generalize hA : z.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept) =
+    A at Ac At Ab Ag An Aa Ains Awrap A0 A1 Agrid Aalt Asb gA rA hsplit
+  -- the park, the save and DECOM off
+  obtain ⟨pc, pp, hpk⟩ := parkAnsi_frame A v.altSaved gA rA A0 A1 Ains At Ab Ag An Aa
+  have hpark :
+    A.feed (parkAnsi v.cols v.altKept v.altSaved) =
+      { A with
+        cursor := pc, pen := pp,
+        modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
+        last := none } := by
+    rw [← Ac, ← Agrid]; exact hpk
+  rw [hpark] at hsplit
+  generalize hP :
+    ({ A with
+        cursor := pc, pen := pp,
+        modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
+        last := none } :
+      Vt) =
+    P at hsplit
+  have Pg : P.pstate = .ground := by
+    rw [← hP]; exact Ag
+  have Pn : P.u8need = 0 := by
+    rw [← hP]; exact An
+  obtain ⟨q0, q1, qso, qsv, ql, hcs⟩ := csFrame_charsetsAround v.altSaved P Pg Pn
+  rw [hcs] at hsplit
+  generalize hQ :
+    ({ P with
+        g0Line := q0, g1Line := q1, shiftOut := qso, saved := qsv, last := ql } :
+      Vt) =
+    Q at hsplit
+  have Qg : Q.pstate = .ground := by
+    rw [← hQ]; exact Pg
+  have Qn : Q.u8need = 0 := by
+    rw [← hQ]; exact Pn
+  obtain ⟨oc, ol, hoff⟩ := originOffAnsi_frame Q v.altSaved Qg Qn
+  rw [hoff] at hsplit
+  generalize hR :
+    ({ Q with
+        cursor := oc,
+        modes := if v.altSaved.origin then { Q.modes with origin := false } else Q.modes,
+        last := ol } :
+      Vt) =
+    R at hsplit
+  have Rg : R.pstate = .ground := by
+    rw [← hR]; exact Qg
+  have Rn : R.u8need = 0 := by
+    rw [← hR]; exact Qn
+  have Ralt : R.altGrid = some (mg, ms) := by
+    rw [← hR, ← hQ, ← hP]; exact Aalt
+  -- `?47l`: the main screen is shown again
+  rw [hide47_feed Ralt Rg Rn] at hsplit
+  have hkn : k.u8need = 0 := by
+    rw [hsplit]; exact Rn
+  have hkm : k.modes.insert = false ∧ k.modes.wrap = true := by
+    rw [hsplit, ← hR, ← hQ, ← hP]
+    cases v.altSaved.origin
+    · exact ⟨Ains, Awrap⟩
+    · exact ⟨Ains, Awrap⟩
+  refine
+    ⟨hkc, hkr, by rw [← stick_top, hstk], by rw [← stick_bot, hstk], hkg, hkn,
+      u8Ok_feed (keptAnsi v) (fun _ => hua) hkn, hkm.1, hkm.2, hko, by rw [← stick_g0, hstk], by
+      rw [← stick_g1, hstk], by rw [hkren.main.1, hkr], fun y' => ?_, by rw [hsplit], hstk, ?_⟩
+  · have hrow := (hkren.main.2 y').size
+    rw [show k.getRow y' = k.grid.getD y' (blankRow k.cols k.pen) from rfl]
+    by_cases hy : y' < k.grid.size
+    · rw [getD_lt' k.grid y' _ hy]
+      rw [getD_lt' k.grid y' _ hy, hkc] at hrow
+      exact hrow
+    · rw [Array.getD, dite_eq_right hy]
+      show (blankRow k.cols k.pen).size = v.cols
+      rw [show (blankRow k.cols k.pen).size = k.cols from by simp [blankRow]]; exact hkc
+  · rw [hsplit, ← hR, ← hQ, ← hP]
+    exact Asb
+
 /-- The post-paint receiver retains the prologue's geometry, region and ASCII
 translation. The alt branch resets the same full-screen region at its switch. -/
 theorem restore_paint_canonical (v w : Vt) (hgood : Good w) (hren : Renderable w)
@@ -1695,12 +2092,12 @@ theorem restore_grid_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
 
 /-! ### `restore_grid_any` — the grid, restored into any client
 
-The composition. `screensAnsi` has two branches; on the main screen it is exactly
-`gridAnsi v.grid`, so `paint_entry` + `gridAnsi_writes_grid` + `restore_grid_of_paint` close
-it. `hua`/`hun` are the decoder precondition — real here, and **not** hypotheses of
-`restore_grid_reachable`: the stream itself discharges both, since `restore` opens with `ESC`,
-whose decoder step leaves nothing pending (`feed_restore_aborted`, with `U8Ok` and `U8Ground`
-from reachability). -/
+The composition. `screensAnsi` has two branches; on the main screen it is the history, the kept
+alternate screen and `gridAnsi v.grid`, so `paint_entry`, `scrollback_entry`, `kept_entry`,
+`gridAnsi_writes_grid` and `restore_grid_of_paint` close it. `hua`/`hun` are the decoder
+precondition — real here, and **not** hypotheses of `restore_grid_reachable`: the stream itself
+discharges both, since `restore` opens with `ESC`, whose decoder step leaves nothing pending
+(`feed_restore_aborted`, with `U8Ok` and `U8Ground` from reachability). -/
 
 /-- **The screens, painted — main screen.** After the clear-and-paint prefix and
 `screensAnsi`, any `Good`/`Renderable` receiver of the session's dimensions is ground and
@@ -1719,18 +2116,25 @@ theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
   intro u
   obtain ⟨e1, e2, -, -, e5, -, e7, -, -, -, -, -, -, -, -, est⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
-  obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8, f9, -, f11, f12, f13, f14, -, -⟩ :=
+  obtain ⟨f1, f2, -, -, f5, f6, f7, f8, f9, f10, -, -, -, -, f15, f16⟩ :=
     scrollback_entry (u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)) (v := v)
       (Good.feed _ hgood) (renderable_feed hren _) e1 e2 e5 e7 est
+  obtain ⟨hksz, hkok⟩ := hvren.kept halt
+  obtain ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, -, k11, k12, k13, k14, -, -, ksb⟩ :=
+    kept_entry (z :=
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)) (v := v)
+      (Good.feed _ (Good.feed _ hgood)) (renderable_feed (renderable_feed hren _) _) f1 f2 f5 f6 f7
+      f8 f9 f10 f15 f16 hpos hkok hksz
   have hw :=
-    gridAnsi_writes_grid f1 f2 hpos f3 f4 f5 f6 f7 f8 f9 f11 f12 (by rw [f13]) f14 hvren.main.2
+    gridAnsi_writes_grid k1 k2 hpos k3 k4 k5 k6 k7 k8 k9 k11 k12 (by rw [k13]) k14 hvren.main.2
       hvren.main.1
   have hpeel :
     u =
-      ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
+      (((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
+            (keptAnsi v)).feed
         (gridAnsi v.grid) := by
     dsimp only [u]
-    rw [show screensAnsi v = scrollbackAnsi v ++ gridAnsi v.grid from by
+    rw [show screensAnsi v = scrollbackAnsi v ++ (keptAnsi v ++ gridAnsi v.grid) from by
         unfold screensAnsi; rw [halt]]
     simp only [feed_append]
   rw [hpeel,
@@ -1738,23 +2142,23 @@ theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
       w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v) =
         (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)
       from by simp only [feed_append]]
-  exact ⟨hw.2.1, hw.2.2.1, hw.1, hw.2.2.2.2.1, hw.2.2.2.2.2.1, hw.2.2.2.2.2.2⟩
+  exact ⟨hw.2.1, hw.2.2.1, hw.1, hw.2.2.2.2.1, hw.2.2.2.2.2.1, hw.2.2.2.2.2.2.trans ksb⟩
 
 /-! ### The alt screen — `restore_grid_any`'s other branch
 
 On the alt screen `screensAnsi` paints main, parks the stashed cursor/pen, switches with
-`?1049h`, then paints the alt grid. The switch is the useful part: `Vt.enterAlt` *replaces*
-the client's grid with a fresh blank of the right shape and homes the cursor, and keeps the
-region, which the prologue made whole, so the second paint's entry state is established by the
-switch rather than inherited from the main paint — which makes this branch cleaner than the
-main one, not harder. What it needs is the switch as a **state** equation, which the
-modes-only `modeSet_modes` did not give. -/
+`?1049h`, then paints the alt grid. The switch is the useful part: `Vt.enterAlt` saves the parked
+cursor in the main screen's slot, then shows the client's alternate screen and clears it to a blank
+of the right shape, whatever the client kept there, and keeps the region, which the prologue made
+whole, so the second paint's entry state is established by the switch rather than inherited from
+the main paint — which makes this branch cleaner than the main one, not harder. What it needs is
+the switch as a **state** equation, which the modes-only `modeSet_modes` did not give. -/
 
-/-- **The alt switch establishes the second paint's entry state.** `enterAlt` replaces the grid
-with a fresh blank of the receiver's shape and homes the cursor, and keeps the region, as xterm
-keeps it across the switch, so a whole region stays whole and the home is the top left. The
-`altGrid = none` hypothesis is what makes the switch fire, and the prologue's `?1049l` is what
-supplies it. -/
+/-- **The alt switch establishes the second paint's entry state.** `enterAlt` clears the alternate
+screen to a blank of the receiver's shape in the pen it holds, with no wrap pending, and keeps the
+region, as the family keeps it across the switch, so a whole region stays whole; the second paint
+homes the cursor itself. The `altGrid = none` hypothesis is what makes the switch fire, and the
+prologue's `?1049l` is what supplies it. -/
 theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .ground)
     (hun : u.u8need = 0) (htop : u.top = 0) (hbot : u.bot = u.rows - 1) :
     let z := u.feed (csiPriv 1049 0x68)
@@ -1768,35 +2172,31 @@ theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .gr
       z.modes = u.modes ∧
       z.g0Line = u.g0Line ∧
       z.g1Line = u.g1Line ∧
-      z.grid = Array.replicate u.rows (blankRow u.cols {}) ∧
-      z.cursor.x = 0 ∧ z.cursor.y = 0 ∧ z.cursor.pending = false ∧ z.sb = u.sb := by
+      z.grid = Array.replicate u.rows (blankRow u.cols u.pen) ∧
+      z.cursor.pending = false ∧ z.sb = u.sb := by
   intro z
   have heq :
     z =
-      { u.enterAlt true with
+      { u.enterAlt with
         pstate := .ground, last := none } := by
     show u.feed (csiPriv 1049 0x68) = _
     rw [show csiPriv 1049 0x68 = modeSet 1049 true from rfl,
       modeSet_feed_eq 1049 true (by decide) (by decide) hg hun,
-      show u.setMode true 1049 true = u.enterAlt true from rfl]
+      show u.setMode true 1049 true = u.enterAlt from rfl]
   have hent :
-    u.enterAlt true =
+    u.enterAlt =
       { u with
         altGrid := some (u.grid, u.cursorSaved),
-        grid := Array.replicate u.rows (blankRow u.cols {}),
-        cursor := { y := if u.modes.origin then u.top else 0 }, saved := u.cursorSaved } := by
-    unfold Vt.enterAlt
+        grid := Array.replicate u.rows (blankRow u.cols u.pen),
+        cursor := { u.cursor with pending := false }, saved := u.altSaved, altKept := #[],
+        altSaved := {} } := by
+    unfold Vt.enterAlt Vt.cleared Vt.toAlt Vt.saveCursor
     dsimp only
     rw [ite_eq_right
         (show ¬(u.altGrid.isSome = true) from by
-          rw [halt]; simp),
-      ite_eq_left rfl]
+          rw [halt]; simp)]
   rw [heq, hent]
-  exact
-    ⟨rfl, rfl, htop, hbot, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      show (if u.modes.origin = true then u.top else 0) = 0 by
-        rw [htop]; exact ite_self 0,
-      rfl, rfl⟩
+  exact ⟨rfl, rfl, htop, hbot, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Resetting both character sets to ASCII and shifting in writes only them and clears REP's
 character. -/
@@ -1870,7 +2270,7 @@ theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
       z.u8acc = u.u8acc ∧
       z.modes = u.modes ∧
       z.g0Line = false ∧
-      z.g1Line = false ∧ z.grid = Array.replicate u.rows (blankRow u.cols {}) ∧ z.sb = u.sb := by
+      z.g1Line = false ∧ z.grid = Array.replicate u.rows (blankRow u.cols u.pen) ∧ z.sb = u.sb := by
   intro z
   by_cases hc : (ms.g0Line || ms.g1Line || ms.shiftOut) = true
   · obtain ⟨g0, g1, so, sv, l, hpre⟩ :=
@@ -1881,7 +2281,7 @@ theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
               (csFrame_escCharset 0x29 0x30 (Or.inr rfl) (by decide) (by decide))
               CsFrame.nil)).append
         (CsFrame.ite (c := ms.shiftOut = true) csFrame_so CsFrame.nil) u hg hun
-    obtain ⟨qc, qr, qt, qb, qg, qn, qa, qm, -, -, qgrid, -, -, -, qsb⟩ :=
+    obtain ⟨qc, qr, qt, qb, qg, qn, qa, qm, -, -, qgrid, -, qsb⟩ :=
       alt_switch_entry (u :=
         { u with
           g0Line := g0, g1Line := g1, shiftOut := so, saved := sv, last := l })
@@ -1910,23 +2310,24 @@ theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
       rw [charsets_switch_pop ms hg hun]
       unfold charsetsAround
       rw [ite_eq_right hc]
-    obtain ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0, q1, qgrid, -, -, -, qsb⟩ :=
+    obtain ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0, q1, qgrid, -, qsb⟩ :=
       alt_switch_entry halt hg hun htop hbot
     rw [hz]
     exact ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0.trans h0, q1.trans h1, qgrid, qsb⟩
 
 /-- Every row of a freshly-blanked grid (what `enterAlt` installs) is `cols` cells long,
 whatever the default the `getRow` lookup would fall back to. -/
-theorem getRow_size_replicate {u : Vt} {n c : Nat} (hg : u.grid = Array.replicate n (blankRow c {}))
-    (hc : u.cols = c) (y' : Nat) : (u.getRow y').size = c := by
+theorem getRow_size_replicate {u : Vt} {n c : Nat} {p : Pen}
+    (hg : u.grid = Array.replicate n (blankRow c p)) (hc : u.cols = c) (y' : Nat) :
+    (u.getRow y').size = c := by
   show (u.grid.getD y' (blankRow u.cols u.pen)).size = c
   rw [hg]
   by_cases hy : y' < n
-  · rw [show (Array.replicate n (blankRow c {})).getD y' (blankRow u.cols u.pen) = blankRow c {}
-        from by simp [Array.getD, Array.size_replicate, Array.getElem_replicate, hy]]
+  · rw [show (Array.replicate n (blankRow c p)).getD y' (blankRow u.cols u.pen) = blankRow c p from
+        by simp [Array.getD, Array.size_replicate, Array.getElem_replicate, hy]]
     simp [blankRow, Array.size_replicate]
   · rw [show
-        (Array.replicate n (blankRow c {})).getD y' (blankRow u.cols u.pen) = blankRow u.cols u.pen
+        (Array.replicate n (blankRow c p)).getD y' (blankRow u.cols u.pen) = blankRow u.cols u.pen
         from by simp [Array.getD, Array.size_replicate, hy]]
     simp only [blankRow, Array.size_replicate]; exact hc
 
@@ -1974,22 +2375,6 @@ theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols
           rw [hnone]; simp)
   · rw [← stick_g0, hAstick, stick_g0, hg0]
   · rw [← stick_g1, hAstick, stick_g1, hg1]
-
-/-- **DECOM off after a park that turned it on**: the reset homes the cursor, clears REP's
-character and writes nothing else; without the saved origin mode there is nothing to emit. -/
-theorem originOffAnsi_frame (z : Vt) (sv : Saved) (hg : z.pstate = .ground) (hun : z.u8need = 0) :
-    ∃ c l,
-      z.feed (originOffAnsi sv) =
-        { z with
-          cursor := c, modes := if sv.origin then { z.modes with origin := false } else z.modes,
-          last := l } := by
-  unfold originOffAnsi
-  cases hs : sv.origin
-  · exact ⟨z.cursor, z.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil]⟩
-  · simp only [↓reduceIte]
-    rw [modeSet_feed_eq 6 false (by decide) (by decide) hg hun]
-    simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hg]
-    exact ⟨_, _, rfl⟩
 
 /-- **The screens, painted — alt screen.** `screensAnsi` paints the stashed main grid, parks
 the stashed cursor, pen and origin mode (reprinting its margin cell), switches with `?1049h`

@@ -2772,7 +2772,7 @@ structure Store (V : Type) where
 
 /-- The format of the checkpoints this version writes. -/
 @[expose]
-def version : Nat := 7
+def version : Nat := 8
 
 /-- The formats of the checkpoints this version reads: every format from the first to the one it
 writes. -/
@@ -2800,8 +2800,9 @@ structure Reference where
 /-- **A checkpoint of each format**, from the first to this version's, as a linger that writes it
 wrote it, and the bytes this version's store saves of the checkpoint each loads as: what the
 linger that wrote it held, as its own decoder reads the bytes, with what a later format added at
-what a checkpoint without it loads as. The checkpoint of format 4, 5, 6 or 7 is of the session whose
-handoff of format 4, 5, 8 or 9 is frozen too, and saves as that handoff's snapshot does. -/
+what a checkpoint without it loads as. The checkpoint of format 4, 5, 6, 7 or 8 is of the session
+whose handoff of format 4, 5, 8, 9 or 10 is frozen too, and saves as that handoff's snapshot
+does. -/
 @[expose]
 def references : List Reference :=
   [{ format := 1, bytes := Frozen.checkpoint1, saved := Frozen.saved1 },
@@ -2810,7 +2811,8 @@ def references : List Reference :=
     { format := 4, bytes := Frozen.checkpoint4, saved := Frozen.snapshot4 },
     { format := 5, bytes := Frozen.checkpoint5, saved := Frozen.snapshot5 },
     { format := 6, bytes := Frozen.checkpoint6, saved := Frozen.snapshot8 },
-    { format := 7, bytes := Frozen.checkpoint7, saved := Frozen.snapshot9 }]
+    { format := 7, bytes := Frozen.checkpoint7, saved := Frozen.snapshot9 },
+    { format := 8, bytes := Frozen.checkpoint8, saved := Frozen.snapshot10 }]
 
 end Linger.Session.Checkpoint
 
@@ -2871,7 +2873,7 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 9
+def version : Nat := 10
 
 /-- The formats of the handoffs this version reads: every format from the first to the one it
 writes, so that a newer version reads every older format, and a daemon hands its session only to
@@ -3350,6 +3352,54 @@ def references : List Reference :=
               conns :=
                 [{ fd := 19, owed := [], closeBy := none },
                   { fd := 20, owed := [], closeBy := none }],
+              ptyIn := [], login := false, asker := 20 } } },
+    { format := 10, bytes := Frozen.handoff10,
+      loaded :=
+        {
+          peers :=
+            [{ id := 19, cols := 9, rows := 5, attached := true, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 },
+              { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+                waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot10, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t533", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2697104361, wallS := 1797555280, login := false,
+                    foreground :=
+                      some { pid := 81555, argv := ["sleep", "7171"], dir := "/usr/include" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := some 2697156593,
+          record :=
+            [("name", "r533"), ("pid", "81555"), ("created", "1797555272"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'eins533\\r\\nzwei\\r\\ndrei\\r\\nvier\\r\\nfuenf\
+               \\r\\nsechs\\033]2;t533\\033\\\\\\033[1;34m\\033[?47h\\033[4mALT\\0337\\033[?47l\
+               \\033[2;3H'; exec sleep 7171"),
+              ("start_dir", "/usr/include"), ("clients", "1"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
+              ("cols", "9"), ("rows", "5"), ("cursorx", "2"), ("cursory", "1"), ("alt", "false"),
+              ("outseq", "1"), ("title", "t533"), ("idle", "3"), ("lastout", "1797555277"),
+              ("fg", "sleep 7171"), ("fgpid", "81555"), ("fgdir", "/usr/include"),
+              ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
+          metadata :=
+            [("name", "r533"), ("pid", "81555"), ("created", "1797555272"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'eins533\\r\\nzwei\\r\\ndrei\\r\\nvier\\r\\nfuenf\
+               \\r\\nsechs\\033]2;t533\\033\\\\\\033[1;34m\\033[?47h\\033[4mALT\\0337\\033[?47l\
+               \\033[2;3H'; exec sleep 7171"),
+              ("start_dir", "/usr/include")],
+          world :=
+            { listenFd := 13, ptyFd := 18, childPid := 81555, programFd := none,
+              signals := (16, 17), locks := [3, 12, 14],
+              conns :=
+                [{ fd := 19, owed := [], closeBy := none },
+                  { fd := 20, owed := [], closeBy := none }],
               ptyIn := [], login := false, asker := 20 } } }]
 
 end Linger.Session.Handoff
@@ -3454,8 +3504,8 @@ this version does not read loads as nothing; a checkpoint whose terminal, fitted
 can hold reads back as that terminal with its parser state forgotten; every checkpoint that loads
 holds a terminal the door admits, and saves and loads again exactly; a record of format 3 or 4, the
 older layouts, reads as it meant then: its labels with no starter, and, for format 3 with no
-description, the description a tmux import gives; a record of format 5 or 6, whose layout format 7
-extends, reads as the record of format 7 does; and a name's end record reads back as its answer
+description, the description a tmux import gives; a record of format 5, 6 or 7, whose layout format
+8 extends, reads as the record of format 8 does; and a name's end record reads back as its answer
 (`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
@@ -3524,6 +3574,11 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
       Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
         ∀ (old : ByteArray),
           old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 6] ++ (store.save c).data.toList.drop 5 →
+            store.load old = some { c with vt := quiesce c.vt }) ∧
+    (∀ (c : Checkpoint.Ckpt V),
+      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
+        ∀ (old : ByteArray),
+          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 7] ++ (store.save c).data.toList.drop 5 →
             store.load old = some { c with vt := quiesce c.vt }) ∧
     Record.ReadsBack store.writeRecord store.readRecord afterSave
 

@@ -26,8 +26,9 @@ namespace Terminal.Stream
 
 /-- Why a token the model does not state as a client reads it reaches clients as written. -/
 inductive Departure where
-  /-- The alternate screens, `?47`, `?1047` and `?1049`, which the model switches otherwise than
-  xterm does. -/
+  /-- The alternate screens, `?47`, `?1047` and `?1049`, which a client may switch otherwise than
+  the model does: kitty 0.51.1 homes the cursor and resets the pen as it shows the alternate
+  screen, and tmux 3.8a keeps no alternate screen between switches. -/
   | screens
   /-- An attribute of the pen the model does not state: blinking, strike-through, the bright
   colours, the attributes' resets but underlining's and concealment's, an underline's style and

@@ -514,11 +514,24 @@ theorem charsetsAround_noBracket (s : Saved) {save : Bytes} (h : NoBracket save)
   refine NoBracket.ite ((((NoBracket.append ?_ h).append ?_).append ?_).append ?_) h
   all_goals no_bracket
 
+/-- The kept alternate screen's stage holds no bracket and no start of one. -/
+theorem keptAnsi_noBracket (v : Vt) : NoBracket (keptAnsi v) := by
+  have h47 (on : Bool) : NoBracket (modeSet 47 on) := modeSet_noBracket 47 on (by decide +kernel)
+  unfold keptAnsi
+  exact
+    (((((((h47 true).append (csiNum_noBracket 0 0x6D (by decide))).append
+                          cleanAnsi_noBracket).append
+                      (gridAnsi_noBracket _)).append
+                  (parkAnsi_noBracket _ _ _)).append
+              (charsetsAround_noBracket _ (escSeq_noBracket 0x37 (by decide)))).append
+          (originOffAnsi_noBracket _)).append
+      (h47 false)
+
 theorem screensAnsi_noBracket (v : Vt) : NoBracket (screensAnsi v) := by
   unfold screensAnsi
   refine (scrollbackAnsi_noBracket v).append ?_
   split
-  · exact gridAnsi_noBracket _
+  · exact (keptAnsi_noBracket v).append (gridAnsi_noBracket _)
   · exact
       ((((gridAnsi_noBracket _).append (parkAnsi_noBracket _ _ _)).append
                 (charsetsAround_noBracket _

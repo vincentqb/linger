@@ -745,11 +745,27 @@ theorem quiet_charsetsAround (s : Saved) {save : Bytes} (h : Quiet save) :
   Quiet.streamPred.charsetsAround (fun _ _ hi hx => quiet_escCharset _ _ hi (by grind) (by grind))
     (Quiet.text (by decide)) (Quiet.text (by decide)) s h
 
+/-- The kept alternate screen keeps DECOM off: its park turns it on with the kept slot's and
+`originOffAnsi` turns it off again, and `?47h`/`?47l` do not touch it. -/
+theorem quiet_keptAnsi (v : Vt) : Quiet (keptAnsi v) := by
+  have h :=
+    (((((quiet_csiPriv 47 0x68 (by decide) (fun h => absurd h (by decide)) (by decide)
+                      (by decide) (by decide) (by decide)).append
+                  (quiet_csiNum 0 0x6D (by decide) (by decide) (by decide) (by decide))).append
+              quiet_cleanAnsi).append
+            (quiet_gridAnsi v.altKept)).append
+        (quiet_park v.cols v.altKept v.altSaved
+          (quiet_charsetsAround v.altSaved (quiet_escSeq 0x37 (by decide)))
+          (ends_charsetsAround v.altSaved (ends_escSeq 0x37 (by decide))))).append
+      (quiet_modeSet 47 false (by decide) (fun _ => ⟨by decide, by decide⟩))
+  unfold keptAnsi
+  simpa only [List.append_assoc] using h
+
 theorem quiet_screensAnsi (v : Vt) : Quiet (screensAnsi v) := by
   unfold screensAnsi
   refine (quiet_scrollbackAnsi v).append ?_
   split
-  · exact quiet_gridAnsi _
+  · exact (quiet_keptAnsi v).append (quiet_gridAnsi _)
   · rename_i _ mg ms _
     rw [show
         gridAnsi mg ++ parkAnsi v.cols mg ms ++

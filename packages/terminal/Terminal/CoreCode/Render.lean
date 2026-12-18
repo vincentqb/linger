@@ -574,8 +574,41 @@ def charsetsAround (s : Saved) (save : Bytes) : Bytes :=
       [0x0F]
   else save
 
-/-- The history, then the two screens: in alt, paint main, park the stashed
-cursor/pen, switch, pop the alternate screen's keyboard flags, then paint alt.
+/-- **The clean slate**: CUP to the last row and column, ED 1, then CUP home. ED 1 from the last
+cell erases every cell of the screen, its own too, and the second CUP puts the cursor where
+`screensAnsi` starts.
+
+Not ED 2, which some terminals read as more than an erase. VTE's ED 2 (`clear_screen`,
+vteseq.cc) first scrolls every row of the screen into the history, tmux 3.8's, with
+`scroll-on-clear` on as it is by default, the lines in use, as does its ED 0 from the top left
+(`screen_write_clearscreen`, `screen_write_clearendofscreen`, screen-write.c), and Ghostty 1.4's
+the screen when its last row in use holds a prompt (`eraseDisplay`, src/terminal/Terminal.zig):
+every attach there would add a screen to the client's own history, which a session with no
+history must leave as it was (`scrollbackAnsi`). ED 1 moves nothing into the history in any of
+them (`Vt.keeping`).
+
+Every line goes back to single width too: xterm reads ED 1 from the last cell as ED 2
+(`do_erase_display`, util.c), whose erase resets each line's width, Konsole resets each line ED 1
+erases whole, and VTE, tmux and kitty keep no line width. The first CUP clamps to the last cell,
+origin mode being off after the prologue. -/
+def cleanAnsi : Bytes := csiNum2 9999 9999 0x48 ++ csiNum 1 0x4A ++ csiPlain 0x48
+
+/-- **The kept alternate screen, while the main one is shown**: `?47h` shows the alternate screen
+as the receiver keeps it, the clean slate (`cleanAnsi`) erases it in the default pen, the paint
+writes the session's kept grid over it, the slot DECSC saved for it is parked and saved as
+`savedAnsi` replays the main screen's, and `?47l` shows the main screen again, keeping both, so a
+later `?47h` or `?1047h` shows what the session keeps. It pushes no row into the history, which
+takes rows only from the main screen. -/
+def keptAnsi (v : Vt) : Bytes :=
+  csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept ++
+    parkAnsi v.cols v.altKept v.altSaved ++
+    charsetsAround v.altSaved (escSeq 0x37) ++
+    originOffAnsi v.altSaved ++
+    modeSet 47 false
+
+/-- The history, then the two screens: in main, the kept alternate screen (`keptAnsi`), then
+main; in alt, paint main, park the stashed cursor/pen, switch, pop the alternate screen's keyboard
+flags, then paint alt.
 
 The pop, `Keys.pop` (`CSI < 99 u`), follows the switch at once: kitty keeps keyboard flags for
 each screen, so a program that left the terminal on its alternate screen may have pushed flags
@@ -596,7 +629,7 @@ stage here would make `screens_paint_main` and `screens_paint_alt` diverge. -/
 private def screensAnsi (v : Vt) : Bytes :=
   scrollbackAnsi v ++
     match v.altGrid with
-    | none => gridAnsi v.grid
+    | none => keptAnsi v ++ gridAnsi v.grid
     | some (mainGrid, ms) =>
       gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++
         charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
@@ -674,25 +707,6 @@ def cursorPendingAnsi (v : Vt) : Bytes :=
       charsetAnsi v ++
       penSgr v.pen
   else []
-
-/-- **The clean slate**: CUP to the last row and column, ED 1, then CUP home. ED 1 from the last
-cell erases every cell of the screen, its own too, and the second CUP puts the cursor where
-`screensAnsi` starts.
-
-Not ED 2, which some terminals read as more than an erase. VTE's ED 2 (`clear_screen`,
-vteseq.cc) first scrolls every row of the screen into the history, tmux 3.8's, with
-`scroll-on-clear` on as it is by default, the lines in use, as does its ED 0 from the top left
-(`screen_write_clearscreen`, `screen_write_clearendofscreen`, screen-write.c), and Ghostty 1.4's
-the screen when its last row in use holds a prompt (`eraseDisplay`, src/terminal/Terminal.zig):
-every attach there would add a screen to the client's own history, which a session with no
-history must leave as it was (`scrollbackAnsi`). ED 1 moves nothing into the history in any of
-them (`Vt.keeping`).
-
-Every line goes back to single width too: xterm reads ED 1 from the last cell as ED 2
-(`do_erase_display`, util.c), whose erase resets each line's width, Konsole resets each line ED 1
-erases whole, and VTE, tmux and kitty keep no line width. The first CUP clamps to the last cell,
-origin mode being off after the prologue. -/
-def cleanAnsi : Bytes := csiNum2 9999 9999 0x48 ++ csiNum 1 0x4A ++ csiPlain 0x48
 
 /-- Everything a re-attaching client's terminal needs except the final
 cursor placement. Emission order is load-bearing:

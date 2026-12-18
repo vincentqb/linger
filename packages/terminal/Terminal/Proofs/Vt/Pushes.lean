@@ -148,7 +148,10 @@ theorem sb_setMode (w : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     first
     | rfl
     | rw [frame_moveTo]
+    | rw [frame_toAlt]
+    | rw [frame_toMain]
     | rw [frame_enterAlt]
+    | rw [frame_leaveAltClear]
     | rw [frame_leaveAlt]
 
 theorem sb_setModes (w : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :

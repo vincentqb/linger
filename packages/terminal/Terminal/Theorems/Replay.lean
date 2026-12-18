@@ -305,6 +305,109 @@ theorem replay_restores_rejects_any_repeat :
       0 (by decide +kernel)
   exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).marks.length) row) (by decide +kernel)
 
+theorem replay_restores_rejects_kept_erased :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            ∃ bytes,
+              Replay.Emits Replay.next budget
+                  ((fun (v : Vt.Vt) =>
+                      Replay.start
+                        (v.feed
+                          [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x5B, 0x32, 0x4A, 0x1B, 0x5B,
+                            0x3F, 0x34, 0x37, 0x6C]))
+                    v)
+                  bytes ∧
+                Vt.Restores
+                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+                  (w.feed bytes) := by
+  intro h
+  -- `A` on the alternate screen 47 keeps: a repaint of the terminal with that screen erased leaves
+  -- the receiver's blank, and 47 then shows `A` on the terminal and a blank on the receiver
+  obtain ⟨bytes, emits, -, -, -, -, -, -, -, live⟩ :=
+    h 1 Nat.one_pos
+      ((Vt.Vt.init 1 1).feed
+        [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x41, 0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x6C])
+      (Vt.Vt.init 1 1)
+  have streamed :
+    Replay.Emits Replay.next 1
+      (Replay.start
+        (((Vt.Vt.init 1 1).feed
+              [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x41, 0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x6C]).feed
+          [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x5B, 0x32, 0x4A, 0x1B, 0x5B, 0x3F, 0x34, 0x37,
+            0x6C]))
+      (Render.synced
+        (((Vt.Vt.init 1 1).feed
+              [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x41, 0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x6C]).feed
+          [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x5B, 0x32, 0x4A, 0x1B, 0x5B, 0x3F, 0x34, 0x37,
+            0x6C])) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 1 Nat.one_pos _
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  have ok : ∀ t ∈ [Stream.Token.csi (some 0x3F) [47] 0x68], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have row :=
+    ((live (.feed (.init 1 1) _) (.init 1 1) (by decide +kernel) (by decide +kernel)).2
+          (by decide +kernel) [.csi (some 0x3F) [47] 0x68] ok).1.2.2.1
+      0 (by decide +kernel)
+  exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).base) row) (by decide +kernel)
+
+theorem replay_restores_rejects_kept_resaved :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            ∃ bytes,
+              Replay.Emits Replay.next budget
+                  ((fun (v : Vt.Vt) =>
+                      Replay.start
+                        (v.feed
+                          [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x37, 0x1B, 0x5B, 0x3F, 0x34,
+                            0x37, 0x6C]))
+                    v)
+                  bytes ∧
+                Vt.Restores
+                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
+                  (w.feed bytes) := by
+  intro h
+  -- DECSC on the alternate screen 47 keeps saves its home there, and `A` moves the cursor on: a
+  -- repaint of the terminal with DECSC saving the cursor there again leaves the receiver's slot
+  -- after `A`, and DECRC after 47 then puts `B` over the `A` on the terminal but beside it on the
+  -- receiver
+  obtain ⟨bytes, emits, -, -, -, -, -, -, -, live⟩ :=
+    h 1 Nat.one_pos
+      ((Vt.Vt.init 2 1).feed
+        [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x37, 0x41, 0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x6C])
+      (Vt.Vt.init 2 1)
+  have streamed :
+    Replay.Emits Replay.next 1
+      (Replay.start
+        (((Vt.Vt.init 2 1).feed
+              [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x37, 0x41, 0x1B, 0x5B, 0x3F, 0x34, 0x37,
+                0x6C]).feed
+          [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x37, 0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x6C]))
+      (Render.synced
+        (((Vt.Vt.init 2 1).feed
+              [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x37, 0x41, 0x1B, 0x5B, 0x3F, 0x34, 0x37,
+                0x6C]).feed
+          [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x37, 0x1B, 0x5B, 0x3F, 0x34, 0x37,
+            0x6C])) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 1 Nat.one_pos _
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  have ok : ∀ t ∈ [Stream.Token.csi (some 0x3F) [47] 0x68, .esc 0x38, .text 'B'], t.Ok := by
+    intro t ht; simp at ht; rcases ht with rfl | rfl | rfl <;> unfold Stream.Token.Ok <;> decide
+  have row :=
+    ((live (.feed (.init 2 1) _) (.init 2 1) (by decide +kernel) (by decide +kernel)).2
+          (by decide +kernel) [.csi (some 0x3F) [47] 0x68, .esc 0x38, .text 'B'] ok).1.2.2.1
+      0 (by decide +kernel)
+  exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).base) row) (by decide +kernel)
+
 theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (hw : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w)
@@ -401,7 +504,7 @@ theorem replay_keeps_rejects_whole :
     h 4096 (by decide) (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) Vt.vteKeeps (fun u => u.feed [0x0A])
       (by decide +kernel) (.init 1 1) (.init 1 1) (by decide +kernel) rfl rfl (by decide +kernel)
   rw [Replay.erasingWhole_refit] at emits
-  rw [Replay.refit_stream _ _ Replay.wholeErased_fixed _ 8 Replay.init_plan (by decide +kernel)
+  rw [Replay.refit_stream _ _ Replay.wholeErased_fixed _ 13 Replay.init_plan (by decide +kernel)
       (by decide +kernel) emits] at kept
   exact absurd (congrArg List.length kept) (by decide +kernel)
 
@@ -576,7 +679,7 @@ theorem replay_keys_rejects_without_reset :
       (Replay.start (Vt.Vt.init 1 1))
   have quiet := (h 4096 (by decide) _ bytes emits Keys.modified).2
   rw [Replay.releading_refit] at emits
-  rw [Replay.refit_stream _ _ (Replay.relead_fixed _) _ 8 Replay.init_plan (by decide +kernel)
+  rw [Replay.refit_stream _ _ (Replay.relead_fixed _) _ 13 Replay.init_plan (by decide +kernel)
       (by decide +kernel) emits] at quiet
   exact absurd quiet (by decide +kernel)
 
@@ -596,7 +699,7 @@ theorem replay_keys_rejects_without_pop :
       (Replay.start (Vt.Vt.init 1 1))
   have quiet := (h 4096 (by decide) _ bytes emits Keys.pushedMain).2
   rw [Replay.releading_refit] at emits
-  rw [Replay.refit_stream _ _ (Replay.relead_fixed _) _ 8 Replay.init_plan (by decide +kernel)
+  rw [Replay.refit_stream _ _ (Replay.relead_fixed _) _ 13 Replay.init_plan (by decide +kernel)
       (by decide +kernel) emits] at quiet
   exact absurd quiet (by decide +kernel)
 
@@ -640,7 +743,7 @@ theorem replay_marks_joined_rejects_cha :
   -- mark after a CHA to the glyph's second column, where the reading joins it to nothing
   obtain ⟨bytes, emits⟩ := Replay.emits_chaPaired 4096 (by decide) (Replay.start Replay.wideMarked)
   exact
-    Render.not_marksJoined_of_prefix (Replay.Emits.firstChunks_prefix 5 emits)
+    Render.not_marksJoined_of_prefix (Replay.Emits.firstChunks_prefix 10 emits)
       Replay.wideMarked_encoded Replay.wideMarked_refused (h 4096 (by decide) _ bytes emits)
 
 theorem rows_marks_joined (row : Vt.Row) (pen : Vt.Pen) :

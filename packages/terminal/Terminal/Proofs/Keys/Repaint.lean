@@ -15,7 +15,9 @@ import all Terminal.Proofs.Refit
 
 A repaint (`Render.synced`), read from a boundary between sequences, acts on the keys as its lead
 does, then, for a session on its alternate screen, as its switch to that screen and the pop of its
-keyboard flags there do (`acts_synced`): every other stage it writes leaves the keys. Its lead shows
+keyboard flags there do (`acts_synced`). For a session on its main screen, the paint of the
+alternate screen it keeps shows that screen and then the main one again (`acts_keptAnsi`), and
+every other stage it writes leaves the keys. Its lead shows
 the main screen and quiets the keys there (`acts_lead`), so that keys arrive as legacy bytes on the
 screen the session shows (`synced_quiets`). The plans the kills of that headline read a repaint
 through stop at a title's text (`init_plan`, `altCell_plan`). -/
@@ -121,6 +123,29 @@ theorem acts_mainScreen : Acts (fun k => { k with onAlt := false }) (modeSet 104
   rw [e]
   refine (acts_write (w := .csi true [1049] [] 0x6C) (by decide)).congr fun k => ?_
   rw [show (0x6C : UInt8) = if false then 0x68 else 0x6C from rfl, effect_screen false]
+
+/-- DECSET 47 shows the alternate screen and DECRST 47 the main one, switching the stack in
+effect. -/
+theorem effect_screen47 (on : Bool) :
+    effect (.csi true [47] [] (if on then 0x68 else 0x6C)) = fun k => { k with onAlt := on } := by
+  funext k
+  cases on <;> simp [effect, csi_private, params_ref, screenMode]
+
+/-- DECSET 47 shows the alternate screen. -/
+theorem acts_show47 : Acts (fun k => { k with onAlt := true }) (csiPriv 47 0x68) := by
+  have e : csiPriv 47 0x68 = (Render.Write.csi true [47] [] 0x68).bytes := by
+    simp [csiPriv, csiB, Render.Write.bytes, Vt.Ref.params, Vt.Conform.dec_eq_digits]
+  rw [e]
+  refine (acts_write (w := .csi true [47] [] 0x68) (by decide)).congr fun k => ?_
+  rw [show (0x68 : UInt8) = if true then 0x68 else 0x6C from rfl, effect_screen47 true]
+
+/-- DECRST 47 shows the main screen. -/
+theorem acts_hide47 : Acts (fun k => { k with onAlt := false }) (modeSet 47 false) := by
+  have e : modeSet 47 false = (Render.Write.csi true [47] [] 0x6C).bytes := by
+    simp [modeSet, csiPriv, csiB, Render.Write.bytes, Vt.Ref.params, Vt.Conform.dec_eq_digits]
+  rw [e]
+  refine (acts_write (w := .csi true [47] [] 0x6C) (by decide)).congr fun k => ?_
+  rw [show (0x6C : UInt8) = if false then 0x68 else 0x6C from rfl, effect_screen47 false]
 
 /-- `CSI < 99 u` pops the shown screen's stack. -/
 theorem acts_pop : Acts (State.onShown (Stack.pop 99)) pop.bytes :=
@@ -241,17 +266,32 @@ theorem acts_parkAnsi (cols : Nat) (grid : Array Vt.Row) (s : Vt.Saved) :
 theorem acts_originOffAnsi (s : Vt.Saved) : Acts id (originOffAnsi s) :=
   acts_id_streamPred.originOffAnsi (acts_modeSet 6 false (by decide)) s
 
+/-- The paint of the alternate screen a session keeps shows that screen and then the main one:
+`?47h` and `?47l` around stages that leave the keys. -/
+theorem acts_keptAnsi (v : Vt.Vt) : Acts (fun k => { k with onAlt := false }) (keptAnsi v) := by
+  unfold keptAnsi
+  exact
+    (((((((acts_show47.append (acts_csiNum 0 (by decide) (by decide))).append acts_cleanAnsi).append
+                          (acts_gridAnsi _)).append
+                      (acts_parkAnsi _ _ _)).append
+                  (acts_charsetsAround _ (acts_escSeq 0x37 (by decide)))).append
+              (acts_originOffAnsi _)).append
+          acts_hide47).congr
+      fun _ => rfl
+
 /-- What the screens' paint makes of the keys: on the alternate screen, the switch to it, then
-the pop of its stack. -/
+the pop of its stack; on the main screen, the kept alternate screen's switches, which leave the
+main screen shown. -/
 def screensEffect (alt : Bool) (k : State) : State :=
-  if alt then ({ k with onAlt := true } : State).onShown (Stack.pop 99) else k
+  if alt then ({ k with onAlt := true } : State).onShown (Stack.pop 99)
+  else { k with onAlt := false }
 
 theorem acts_screensAnsi (v : Vt.Vt) : Acts (screensEffect (Vt.stick v).alt) (screensAnsi v) := by
   unfold screensAnsi
   refine ((acts_scrollbackAnsi v).append ?_).congr fun _ => rfl
   split
   next heq =>
-    refine (acts_gridAnsi _).congr fun k => ?_
+    refine ((acts_keptAnsi v).append (acts_gridAnsi _)).congr fun k => ?_
     simp [screensEffect, Vt.stick, heq]
   next mainGrid ms
     heq =>
@@ -346,7 +386,7 @@ theorem acts_prologue (v : Vt.Vt) : Acts leadEffect (prologueAnsi v) := by
       fun _ => rfl
 
 /-- What a repaint makes of the keys: its lead's, then, on the alternate screen, its switch's and
-its pop's. -/
+its pop's, and on the main screen the kept screen's switches, which leave it shown. -/
 theorem acts_restore (v : Vt.Vt) :
     Acts (fun k => screensEffect (Vt.stick v).alt (leadEffect k)) (restore v) := by
   unfold restore restoreBody
@@ -386,9 +426,9 @@ open Terminal.Vt
 /-- A terminal of one cell on its alternate screen. -/
 def altCell : Vt := (Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68]
 
-/-- The first eight steps of a fresh cell's repaint reach its title's text. -/
+/-- The first thirteen steps of a fresh cell's repaint reach its title's text. -/
 theorem init_plan :
-    planAfter next 4096 8 (start (Vt.init 1 1)) =
+    planAfter next 4096 13 (start (Vt.init 1 1)) =
       { parts := [.text (Vt.init 1 1).title.toSlice, .bytes (afterTitle (Vt.init 1 1))],
         pending := [] } := by
   decide +kernel

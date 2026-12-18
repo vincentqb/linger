@@ -458,17 +458,20 @@ non-mode chunk transparent — to the default record, for **any** receiver `w`. 
 
 theorem modes_moveTo (v : Vt) (x y : Nat) : (v.moveTo x y).modes = v.modes := by rfl
 
-theorem modes_leaveAlt (v : Vt) : (v.leaveAlt false).modes = v.modes := by
-  unfold Vt.leaveAlt; split <;> rfl
+theorem modes_toAlt (v : Vt) : v.toAlt.modes = v.modes := by rw [frame_toAlt]
+
+theorem modes_toMain (v : Vt) : v.toMain.modes = v.modes := by rw [frame_toMain]
+
+theorem modes_leaveAltClear (v : Vt) : v.leaveAltClear.modes = v.modes := by
+  rw [frame_leaveAltClear]
 
 /-- Leaving the alternate screen with mode 1049 keeps every mode but origin, which it restores
-from the stash. -/
-theorem modes_leaveAlt_true (v : Vt) :
-    (v.leaveAlt true).modes = { v.modes with origin := (v.leaveAlt true).modes.origin } := by
-  unfold Vt.leaveAlt; split <;> rfl
+from what DECSC saved for the main screen. -/
+theorem modes_leaveAlt (v : Vt) :
+    v.leaveAlt.modes = { v.modes with origin := v.leaveAlt.modes.origin } := by
+  unfold Vt.leaveAlt Vt.restoreCursor Vt.restoreFrom Vt.toMain; split <;> rfl
 
-theorem modes_enterAlt (v : Vt) (s : Bool) : (v.enterAlt s).modes = v.modes := by
-  unfold Vt.enterAlt; split <;> rfl
+theorem modes_enterAlt (v : Vt) : v.enterAlt.modes = v.modes := by rw [frame_enterAlt]
 
 /-- A mode set's modes are a function of the modes before, except the resets of 1048 and 1049,
 which restore a saved origin mode. -/
@@ -477,7 +480,8 @@ theorem modes_setMode {w1 w2 : Vt} (p : Bool) (n : Nat) (on : Bool)
     (w1.setMode p n on).modes = (w2.setMode p n on).modes := by
   unfold Vt.setMode
   split <;> (repeat' split) <;>
-    simp_all [modes_moveTo, modes_leaveAlt, modes_enterAlt, Vt.saveCursor]
+    simp_all [modes_moveTo, modes_toAlt, modes_toMain, modes_leaveAltClear, modes_enterAlt,
+      Vt.saveCursor]
 
 /-- **A private mode set, as a state equation.** `?<n>h` / `?<n>l` *is* `setMode true n on`,
 with the parser back in ground. `modeSet_modes` gave only the `Modes` field, which cannot see
@@ -704,8 +708,8 @@ theorem leave1049_modes {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
         { v.modes with origin := (v.feed (modeSet 1049 false)).modes.origin } := by
   obtain ⟨hm, hp, hun⟩ := modeSet_modes 1049 false (by decide) (by decide) hg hu
   refine ⟨hp, hun, ?_⟩
-  rw [hm, show v.setMode true 1049 false = v.leaveAlt true from rfl]
-  exact modes_leaveAlt_true v
+  rw [hm, show v.setMode true 1049 false = v.leaveAlt from rfl]
+  exact modes_leaveAlt v
 
 theorem MMap.congr {f g : Modes → Modes} {bs : Bytes} (h : MMap f bs) (hfg : ∀ m, f m = g m) :
     MMap g bs := by
@@ -822,14 +826,14 @@ theorem mmap_shape_seven :
 theorem mmap_id_margins : MMap id (modeSet 69 false) :=
   (mmap_modeSet 69 false (by decide) (by decide) (by simp)).congr fun _ => rfl
 
-/-- `?1049h`, the alternate screen, writes no mode: it stashes the main screen, or does nothing
-with the alternate screen shown. -/
+/-- `?1049h`, the alternate screen, writes no mode: it saves the cursor, shows the alternate
+screen and clears it. -/
 theorem mmap_id_enter1049 : MMap id (modeSet 1049 true) := by
   intro v hg hu
   obtain ⟨hm, hp, hun⟩ := modeSet_modes 1049 true (by decide) (by decide) hg hu
   refine ⟨hp, hun, ?_⟩
-  rw [hm, show v.setMode true 1049 true = v.enterAlt true from rfl]
-  exact modes_enterAlt v true
+  rw [hm, show v.setMode true 1049 true = v.enterAlt from rfl]
+  exact modes_enterAlt v
 
 /-- DECST8C writes no mode. -/
 theorem mmap_id_decst8c : MMap id (csiPriv 5 0x57) := fixes_decst8c psBlind_modes

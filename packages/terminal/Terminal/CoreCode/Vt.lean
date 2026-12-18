@@ -431,6 +431,8 @@ structure VtRec where
   private bell : Bool := false -- sticky until the runtime clears it (activity signal)
   private last : Option Char := none -- the character REP repeats, xterm's lastchar
   private slots : Slots := {} -- what XTSAVE saved of the modes, for XTRESTORE
+  private altKept : Array Row := #[] -- the ALT grid as left while MAIN is shown; #[] while in alt
+  private altSaved : Saved := {} -- what DECSC saved for ALT while MAIN is shown; {} while in alt
 
 /-- The emulator state, as the headline theorems name it: a definition, because `Challenge.lean`
 declares the type as a hole the program fills, over the sealed record `VtRec`. -/
@@ -444,12 +446,13 @@ kernel evaluates (`Terminal/Tests/Keeps.lean`). -/
 private def defaultTabs (cols : Nat) : Array Bool :=
   ((List.range cols).map (fun i => i % 8 == 0 && i != 0)).toArray
 
-/-- A fresh screen with each dimension clamped to [1, 1000]. -/
+/-- A fresh screen with each dimension clamped to [1, 1000], on the main screen, the alternate one
+blank behind it. -/
 def Vt.init (cols rows : Nat) : Vt :=
   let c := clampDim cols
   let r := clampDim rows
   { cols := c, rows := r, grid := Array.replicate r (blankRow c {}), bot := r - 1,
-    tabs := defaultTabs c }
+    tabs := defaultTabs c, altKept := Array.replicate r (blankRow c {}) }
 
 /-! ## The read-only window
 
@@ -547,11 +550,12 @@ both.
 
 Besides the bounds, it checks what only the emulator's own transitions establish and a
 repaint needs: under origin mode the cursor is inside the scroll region, wrap is pending only
-at the right margin (for the cursor, the saved cursor and the stashed one), and the region is
-the whole screen or spans two rows, as `DECSTBM` sets it. A record without them describes a
-screen no session reaches and no repaint reproduces. -/
+at the right margin (for the cursor, the saved cursor, the stashed one and the one saved for the
+alternate screen), the region is the whole screen or spans two rows, as `DECSTBM` sets it, and
+nothing is saved for the alternate screen while it is shown, where DECSC saves into `saved`. A
+record without them describes a screen no session reaches and no repaint reproduces. -/
 private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (origin : Bool) (top bot : Nat)
-    (sb : Ring) (altGrid : Option (Array Row × Saved)) (saved : Saved) : Bool :=
+    (sb : Ring) (altGrid : Option (Array Row × Saved)) (saved altSaved : Saved) : Bool :=
   1 ≤ cols && cols ≤ 1000 && 1 ≤ rows && rows ≤ 1000 && cursor.x < cols && cursor.y < rows &&
     saved.cur.x < cols &&
     saved.cur.y < rows &&
@@ -562,9 +566,13 @@ private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (origin : Bool) (to
     (!cursor.pending || cursor.x + 1 == cols) &&
     (!saved.cur.pending || saved.cur.x + 1 == cols) &&
     (top < bot || rows == 1) &&
+    altSaved.cur.x < cols &&
+    altSaved.cur.y < rows &&
+    (!altSaved.cur.pending || altSaved.cur.x + 1 == cols) &&
     (match altGrid with
     | none => true
-    | some (_, s) => s.cur.x < cols && s.cur.y < rows && (!s.cur.pending || s.cur.x + 1 == cols))
+    | some (_, s) =>
+      s.cur.x < cols && s.cur.y < rows && (!s.cur.pending || s.cur.x + 1 == cols) && altSaved == {})
 
 /-! ### The shape half of the door
 
@@ -650,15 +658,16 @@ private def Vt.decodedGridOk (cols rows : Nat) (g : Array Row) : Bool :=
   g.size == rows &&
     (List.range rows).all (fun y => Vt.decodedRowOk cols (g.getD y (blankRow cols {})))
 
-/-- The whole shape half: the live screen, the tab ruler's length, and the stashed alt
-screen — whose cursor `decodedOk` checks and whose grid only this does. The `Bool` half
-of `Renderable` ∧ `TabsOk` (`decodedRenderable_iff`). -/
+/-- The whole shape half: the live screen, the tab ruler's length, the stashed main screen while
+the alternate one is shown, and the alternate screen kept while the main one is, none while it is
+shown — whose cursors `decodedOk` checks and whose grids only this does. The `Bool` half of
+`Renderable` ∧ `TabsOk` (`decodedRenderable_iff`). -/
 private def Vt.decodedRenderable (cols rows : Nat) (grid : Array Row) (tabs : Array Bool)
-    (altGrid : Option (Array Row × Saved)) : Bool :=
+    (altGrid : Option (Array Row × Saved)) (altKept : Array Row) : Bool :=
   Vt.decodedGridOk cols rows grid && tabs.size == cols &&
     (match altGrid with
-    | none => true
-    | some (g, _) => Vt.decodedGridOk cols rows g)
+    | none => Vt.decodedGridOk cols rows altKept
+    | some (g, _) => Vt.decodedGridOk cols rows g && altKept.isEmpty)
 
 /-- A character REP may repeat: a printable one (`Render.Printable`) that takes a cell in either
 character set, as `Vt.print` draws it. `print` keeps only such a character for REP, and the door
@@ -678,12 +687,13 @@ private def Cell.fit (c : Cell) : Cell :=
 /-- A row as this emulator holds one: each cell fitted (`Cell.fit`), then the row mended. -/
 private def Row.fit (r : Row) : Row := Row.mend (r.map Cell.fit)
 
-/-- The state with the cells of its screen and of the stashed screen as this emulator holds them
-(`Row.fit`): what a record an emulator with other widths wrote, or one that stored a C1 control,
-loads as. The scrollback is kept as it is, as the door keeps it. -/
+/-- The state with the cells of its screen, of the stashed screen and of the kept alternate one as
+this emulator holds them (`Row.fit`): what a record an emulator with other widths wrote, or one
+that stored a C1 control, loads as. The scrollback is kept as it is, as the door keeps it. -/
 def Vt.fit (v : Vt) : Vt :=
   { v with
-    grid := v.grid.map Row.fit, altGrid := v.altGrid.map fun p => (p.1.map Row.fit, p.2) }
+    grid := v.grid.map Row.fit, altGrid := v.altGrid.map fun p => (p.1.map Row.fit, p.2),
+    altKept := v.altKept.map Row.fit }
 
 /-- The decoder's door itself: the grids fitted (`Vt.fit`), then `Good`'s decidable content **and**
 `Renderable`'s, then the record, with REP's character kept only when REP may repeat it
@@ -701,23 +711,25 @@ junk records are refused) in `packages/terminal/Terminal/Proofs/Vt/`. -/
 private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) (pen : Pen)
     (modes : Modes) (top bot : Nat) (tabs : Array Bool) (sb : Ring)
     (altGrid : Option (Array Row × Saved)) (saved : Saved) (title : String)
-    (g0Line g1Line shiftOut bell : Bool) (last : Option Char) (slots : Slots) : Option Vt :=
+    (g0Line g1Line shiftOut bell : Bool) (last : Option Char) (slots : Slots) (altKept : Array Row)
+    (altSaved : Saved) : Option Vt :=
   let grid := grid.map Row.fit
   let altGrid := altGrid.map fun p => (p.1.map Row.fit, p.2)
+  let altKept := altKept.map Row.fit
   if
-      Vt.decodedOk cols rows cursor modes.origin top bot sb altGrid saved &&
-        Vt.decodedRenderable cols rows grid tabs altGrid then
+      Vt.decodedOk cols rows cursor modes.origin top bot sb altGrid saved altSaved &&
+        Vt.decodedRenderable cols rows grid tabs altGrid altKept then
     some
       { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
-        g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, pstate := .ground,
-        u8need := 0, u8acc := 0 }
+        g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
+        pstate := .ground, u8need := 0, u8acc := 0 }
   else none
 
 /-- `v` is a state the decoder's door admits: `Vt.ofDecoded` of its own record returns it.
 Every state the door returns is one (`Vt.decodable_of_ofDecoded`). -/
 def Vt.Decodable (v : Vt) : Prop :=
   Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid v.saved
-      v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots =
+      v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved =
     some v
 
 /-! ## Grid primitives (all total) -/
@@ -1200,36 +1212,45 @@ private def Vt.applySgr (v : Vt) (params : List (Nat × Bool)) : Vt :=
 
 /-! ## Alt screen -/
 
-/-- Switch to the alternate screen: stash the main grid with the cursor, pen, origin mode and
-character sets, and with `saveCursor` (mode 1049) save those as DECSC does. The cursor goes home,
-to the region's top under origin mode, and the scroll region stays as it was, as xterm keeps it. -/
-private def Vt.enterAlt (v : Vt) (saveCursor : Bool) : Vt :=
+/-- Show the alternate screen, unless it is shown (mode 47 set, `Ref.Screen.toAlt`): stash the main
+grid with what DECSC saved for it, and show the alternate grid as it was left, with what DECSC
+saved for it. The cursor, the pen, the modes, the scroll region and the character sets stay. -/
+private def Vt.toAlt (v : Vt) : Vt :=
   if v.altGrid.isSome then v -- already there
   else
-    let saved := if saveCursor then v.cursorSaved else v.saved
     { v with
-      altGrid := some (v.grid, v.cursorSaved), grid := Array.replicate v.rows (blankRow v.cols {}),
-      cursor := { y := if v.modes.origin then v.top else 0 }, saved }
+      altGrid := some (v.grid, v.saved), grid := v.altKept, saved := v.altSaved, altKept := #[],
+      altSaved := {} }
 
-/-- Switch back to the main screen, in the scroll region as it is, as xterm keeps it, and with
-`restoreCursor` (mode 1049) restore the stashed cursor, pen, origin mode and character sets, the
-cursor's row confined to the region under the stashed origin mode, as `restoreFrom` confines
-it. -/
-private def Vt.leaveAlt (v : Vt) (restoreCursor : Bool) : Vt :=
+/-- Show the main screen, if the alternate one is shown (mode 47 reset, `Ref.Screen.toMain`): keep
+the alternate grid as it is, with what DECSC saved for it, and show the main grid as it was
+stashed, with what DECSC saved for it. The rest stays, as `toAlt` keeps it. -/
+private def Vt.toMain (v : Vt) : Vt :=
   match v.altGrid with
   | none => v
   | some (g, s) =>
     { v with
-      altGrid := none, grid := g,
-      cursor :=
-        if restoreCursor then
-          if s.origin then { s.cur with y := min (max s.cur.y v.top) v.bot } else s.cur
-        else v.cursor,
-      pen := if restoreCursor then s.pen else v.pen,
-      modes := if restoreCursor then { v.modes with origin := s.origin } else v.modes,
-      g0Line := if restoreCursor then s.g0Line else v.g0Line,
-      g1Line := if restoreCursor then s.g1Line else v.g1Line,
-      shiftOut := if restoreCursor then s.shiftOut else v.shiftOut }
+      altGrid := none, grid := g, saved := s, altKept := v.grid, altSaved := v.saved }
+
+/-- The screen blank in the pen's background, with no wrap pending, as ED 2 clears it. -/
+private def Vt.cleared (v : Vt) : Vt :=
+  { v with
+    grid := Array.replicate v.rows (blankRow v.cols v.pen),
+    cursor := { v.cursor with pending := false } }
+
+/-- Mode 1049 set (`Ref.Screen.enterAlt`): save the cursor as DECSC does, for the screen shown, show
+the alternate screen and clear it, whichever screen was shown. -/
+private def Vt.enterAlt (v : Vt) : Vt := v.saveCursor.toAlt.cleared
+
+/-- Mode 1047 reset (`Ref.Screen.leaveAltClear`): clear the alternate screen, if it is shown, then
+show the main screen. -/
+private def Vt.leaveAltClear (v : Vt) : Vt :=
+  if v.altGrid.isSome then v.cleared.toMain else v.toMain
+
+/-- Mode 1049 reset (`Ref.Screen.leaveAlt`): show the main screen, then restore what DECSC saved for
+it, whichever screen was shown, the cursor's row confined to the region under the saved origin
+mode, as `restoreFrom` confines it. -/
+private def Vt.leaveAlt (v : Vt) : Vt := v.toMain.restoreCursor
 
 /-! ## Resize (truncate/pad; no reflow — see header) -/
 
@@ -1309,8 +1330,10 @@ its saved cursor; tmux resizes it only when the alternate screen is left, and fo
 which leave with the alternate screen's cursor, at that one. xterm 414 guards none of this by
 buffer (screen.c 2339): it saves the alternate screen's top rows into the history the screens
 share and takes history back onto it, and reallocates the main screen at the alternate cursor's
-row without saving any of its rows (2322-2331). The row DECSC saved is clamped here, where
-both clamp it when it is restored, and origin mode is kept, where xterm clears it (2461). -/
+row without saving any of its rows (2322-2331). The alternate screen kept behind the main one is cut
+or padded at its bottom, since no cursor stands on it. The rows DECSC saved for either screen are
+clamped here, where both clamp them when they are restored, and origin mode is kept, where xterm
+clears it (2461). -/
 def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
   let c := clampDim cols
   let r := clampDim rows
@@ -1328,7 +1351,9 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
         cols := c, rows := r, grid := reshape v.grid back k r c,
         sb := (v.grid.toList.take k).foldl Ring.push (v.sb.dropNewest p),
         cursor := v.cursor.refit v.cols c (min v.cursor.y (r - 1) + p), saved, top := 0,
-        bot := r - 1, tabs }
+        bot := r - 1, tabs, altKept := reshape v.altKept [] 0 r c,
+        altSaved :=
+          { v.altSaved with cur := v.altSaved.cur.refit v.cols c (min v.altSaved.cur.y (r - 1)) } }
     | some (g, s) =>
       let k := s.cur.y + 1 - r
       { v with
@@ -1366,7 +1391,7 @@ private def Vt.setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) : Vt :=
     | 9 => { v with modes := { v.modes with mouse := if on then 9 else 0 } }
     | 12 => { v with modes := { v.modes with cursorBlink := on } }
     | 25 => { v with modes := { v.modes with cursorVisible := on } }
-    | 47 => if on then v.enterAlt false else v.leaveAlt false
+    | 47 => if on then v.toAlt else v.toMain
     | 66 => { v with modes := { v.modes with appKeypad := on } }
     | 1000 | 1002 | 1003 =>
       { v with modes := { v.modes with mouse := if on then n else 0 } }
@@ -1385,9 +1410,9 @@ private def Vt.setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) : Vt :=
       { v with
         modes := { v.modes with mouseEncoding := encodingAfter .pixels on v.modes.mouseEncoding } }
     | 1034 => { v with modes := { v.modes with metaBit := on } }
-    | 1047 => if on then v.enterAlt false else v.leaveAlt false
+    | 1047 => if on then v.toAlt else v.leaveAltClear
     | 1048 => if on then v.saveCursor else v.restoreCursor
-    | 1049 => if on then v.enterAlt true else v.leaveAlt true
+    | 1049 => if on then v.enterAlt else v.leaveAlt
     | 2004 => { v with modes := { v.modes with bracketedPaste := on } }
     | 2026 => { v with modes := { v.modes with synchronized := on } }
     | _ => v
@@ -1743,9 +1768,10 @@ private def CsiState.late (s : CsiState) : CsiState :=
 
 /-- DECSTR, the soft reset (`CSI ! p`), as DEC STD 070 resets the terminal: the cursor shown,
 insert, origin, cursor-key and keypad modes off and the cursor's shape the default, steady, the
-pen SGR 0's, the whole screen the region, the saved cursor DEC's home with nothing saved, and the
-character sets ASCII, G0 shifted in; autowrap on, as the terminfo entry linger advertises declares
-(`am`) and resets it (`rs2`, DECSTR with no DECAWM); the cursor and the screen as they are. -/
+pen SGR 0's, the whole screen the region, the cursor saved for the screen shown DEC's home with
+nothing saved, the other screen's kept, and the character sets ASCII, G0 shifted in; autowrap on,
+as the terminfo entry linger advertises declares (`am`) and resets it (`rs2`, DECSTR with no
+DECAWM); the cursor and the screen as they are. -/
 private def Vt.softReset (v : Vt) : Vt :=
   { v with
     modes :=

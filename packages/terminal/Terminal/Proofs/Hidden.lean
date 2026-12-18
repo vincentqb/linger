@@ -2607,15 +2607,30 @@ theorem setMode_idle (w : Vt) {n : Nat} (ha : Acts n = false) (hk : Mke n = fals
     | (cases hk; done)
     | rfl
 
-theorem withMke_enterAlt (w : Vt) (sc : Bool) (m : Nat) (k : Bool) (e : Encoding) :
-    (withMke w m k e).enterAlt sc = withMke (w.enterAlt sc) m k e := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _⟩ := w
-  rcases ag with _ | ⟨_, _⟩ <;> cases sc <;> rfl
+theorem withMke_toAlt (w : Vt) (m : Nat) (k : Bool) (e : Encoding) :
+    (withMke w m k e).toAlt = withMke w.toAlt m k e := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := w
+  rcases ag with _ | ⟨_, _⟩ <;> rfl
 
-theorem withMke_leaveAlt (w : Vt) (sc : Bool) (m : Nat) (k : Bool) (e : Encoding) :
-    (withMke w m k e).leaveAlt sc = withMke (w.leaveAlt sc) m k e := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _⟩ := w
-  rcases ag with _ | ⟨_, _⟩ <;> cases sc <;> rfl
+theorem withMke_toMain (w : Vt) (m : Nat) (k : Bool) (e : Encoding) :
+    (withMke w m k e).toMain = withMke w.toMain m k e := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := w
+  rcases ag with _ | ⟨_, _⟩ <;> rfl
+
+theorem withMke_enterAlt (w : Vt) (m : Nat) (k : Bool) (e : Encoding) :
+    (withMke w m k e).enterAlt = withMke w.enterAlt m k e := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := w
+  rcases ag with _ | ⟨_, _⟩ <;> rfl
+
+theorem withMke_leaveAltClear (w : Vt) (m : Nat) (k : Bool) (e : Encoding) :
+    (withMke w m k e).leaveAltClear = withMke w.leaveAltClear m k e := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := w
+  rcases ag with _ | ⟨_, _⟩ <;> rfl
+
+theorem withMke_leaveAlt (w : Vt) (m : Nat) (k : Bool) (e : Encoding) :
+    (withMke w m k e).leaveAlt = withMke w.leaveAlt m k e := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ag, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := w
+  rcases ag with _ | ⟨_, _⟩ <;> rfl
 
 theorem withMke_setMode (w : Vt) {n : Nat} (hn : Mke n = false) (on : Bool) (m : Nat) (k : Bool)
     (e : Encoding) : (withMke w m k e).setMode true n on = withMke (w.setMode true n on) m k e := by
@@ -2631,17 +2646,17 @@ theorem withMke_setMode (w : Vt) {n : Nat} (hn : Mke n = false) (on : Bool) (m :
     · rfl
     · rfl
     · cases on
-      · exact withMke_leaveAlt w false m k e
-      · exact withMke_enterAlt w false m k e
+      · exact withMke_toMain w m k e
+      · exact withMke_toAlt w m k e
     · rfl
     · rfl
     · cases on
-      · exact withMke_leaveAlt w false m k e
-      · exact withMke_enterAlt w false m k e
+      · exact withMke_leaveAltClear w m k e
+      · exact withMke_toAlt w m k e
     · cases on <;> rfl
     · cases on
-      · exact withMke_leaveAlt w true m k e
-      · exact withMke_enterAlt w true m k e
+      · exact withMke_leaveAlt w m k e
+      · exact withMke_enterAlt w m k e
     · rfl
     · rfl
 
