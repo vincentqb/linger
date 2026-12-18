@@ -43,7 +43,10 @@ inductive Departure where
   drawing the model does not state. -/
   | text
   /-- Left and right margins, DECLRMM (`?69`) and DECSLRM, which the terminal does not keep:
-  clients confine their writing to them. -/
+  clients confine their writing to them. Without `?69h` the bytes of DECSLRM, `CSI Pl ; Pr s`, are
+  SCOSC with parameters, which the terminal ignores, as Ghostty 1.4.0, kitty 0.51.1 and xterm 414
+  do: a variation point, as VTE 0.84.3 and tmux 3.8a save the cursor there, which their next DECRC
+  restores. -/
   | margins
   /-- A colour of the palette or a dynamic colour set or reset, which the terminal does not keep:
   a client draws in its own colours. -/
@@ -66,11 +69,14 @@ inductive Departure where
   deriving Repr, DecidableEq
 
 /-- The model's sequences that restore the DEC private mode `n` from what XTSAVE saved, `sl`, as
-XTRESTORE does in xterm: the mode's own slot set or reset, but the keypad's (66), which `ESC =` or
-`ESC >` sets, which every terminal reads; the mouse protocol X10's mode (9) or 1000 to 1003 saved
-(`Vt.Ref.mouseTo`); the encoding 1005, 1006, 1015 or 1016 saved (`Vt.Ref.encodingTo`); and nothing
-for any other mode, the alternate screens, 1048, 132 columns, smooth scrolling, the left and right
-margins and a synchronized update among them, which xterm restores and the terminal does not. -/
+the terminal restores it, written as the DECSET and DECRST every terminal reads alike, since no
+client sees a program's XTSAVE: the mode's own slot set or reset, but the keypad's (66), which
+`ESC =` or `ESC >` sets, which every terminal reads; the mouse protocol X10's mode (9) or 1000 to
+1003 saved (`Vt.Ref.mouseTo`); the encoding 1005, 1006, 1015 or 1016 saved (`Vt.Ref.encodingTo`);
+and nothing for any other mode, the alternate screens, 1048, 132 columns, smooth scrolling, the
+left and right margins and a synchronized update among them, which the terminal does not restore,
+as kitty 0.51.1 restores no alternate screen, where Ghostty 1.4.0, VTE 0.84.3 and xterm 414 restore
+which screen was shown. -/
 @[expose]
 def restoreSeqs (sl : Vt.Slots) : Nat → List Vt.Ref.Seq
   | 1 => [.set .keys sl.appCursor]
@@ -91,8 +97,10 @@ def restoreSeqs (sl : Vt.Slots) : Nat → List Vt.Ref.Seq
 /-- A token clients are shown as what the terminal reads it as from the modes it holds and what
 XTSAVE saved as the token comes (`Restate.bytes`), since each client holds its own. -/
 inductive Restate where
-  /-- DECRST of mouse encodings, `encodings`, with what else it resets, `before`: xterm resets an
-  encoding only when it is the one selected, where other terminals reset whichever is. -/
+  /-- DECRST of mouse encodings, `encodings`, with what else it resets, `before`: the terminal
+  resets an encoding only when it is the one selected, as xterm 414, tmux 3.8a and VTE 0.84.3 keep
+  the one selected through the reset of another, where Ghostty 1.4.0 and kitty 0.51.1 reset
+  whichever is selected. -/
   | resets (before : List UInt8) (encodings : List Vt.Encoding)
   /-- XTRESTORE (`CSI ? Pm r`) of the modes `ns`, which restores what XTSAVE saved in the
   terminal, where a client would restore what it saved itself. -/
@@ -113,7 +121,10 @@ inductive Verdict where
   /-- Clients are shown it as written: the terminal reads it as it reads the model's sequences
   `ss`, whose bytes may differ from it. -/
   | reads (ss : List Vt.Ref.Seq)
-  /-- Clients are shown it as written: ED 3, which erases the history (`Vt.Ref.eraseSaved`). -/
+  /-- Clients are shown it as written: ED 3, which erases the history (`Vt.Ref.eraseSaved`) and
+  leaves the screen, as Ghostty 1.4.0, VTE 0.84.3, tmux 3.8a and xterm 414 read it: a variation
+  point, as kitty 0.51.1 clears its screen too, and clear(1) sends it beside a clear of the
+  screen. -/
   | erasesSaved
   /-- Clients are shown it as written: no terminal draws anything for it. -/
   | inert
@@ -152,9 +163,9 @@ def Verdict.lowered (bytes : List UInt8) (v : Verdict) : Verdict :=
 /-- A C0 control's or DEL's verdict: the controls the terminal executes are read as the model
 reads them, VT and FF as LF; CAN, between tokens, is inert; SUB is rewritten to CAN, which cancels
 nothing between tokens, and `␦` (U+2426), which the terminal draws for SUB, so that a client draws
-`␦` whatever it would draw for SUB; and every other control, which the terminal ignores and a
-client may not, is withheld, ENQ, which a client answers with its answerback, among them, and
-DEL. -/
+`␦` whatever it would draw for SUB, as Ghostty 1.4.0, kitty 0.51.1 and tmux 3.8a draw nothing for
+it; and every other control, which the terminal ignores and a client may not, is withheld, ENQ,
+which a client answers with its answerback, among them, and DEL. -/
 @[expose]
 def controlVerdict : UInt8 → Verdict
   | 0x07 => .reads [.bel]
@@ -189,10 +200,15 @@ def escVerdict : UInt8 → Verdict
 
 /-- An escape sequence's verdict by its intermediate bytes and final byte: a designation of G0 or
 G1 (`ESC (` or `ESC )`) as DEC Special Graphics (`0`) or ASCII (`B`) is read as the model reads
-it; one of any other 94-character set is rewritten to ASCII's, which the terminal reads it as; and
-every other is withheld: a designation of G2 or G3, of a 96-character set or of a set named by more
-than one byte, DECALN and the line sizes (`ESC #`), the 7- and 8-bit controls' announcements
-(`ESC SP`) and the coding systems (`ESC %`) among them. -/
+it, Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a and xterm 414 drawing alike the characters
+of DEC Special Graphics that `xterm-256color` lists in `acsc`, and each the others as its own
+table has them: a variation point, as Ghostty and tmux draw `_` as itself, kitty as a no-break
+space and xterm as an empty cell, where the terminal draws a space, kitty draws `h` as a shaded
+block, and kitty and tmux draw `+`, `,`, `-`, `.` and `0` as arrows and a block, which the
+terminal draws as themselves; one of any other 94-character set is rewritten to ASCII's, which the
+terminal reads it as; and every other is withheld: a designation of G2 or G3, of a 96-character set
+or of a set named by more than one byte, DECALN and the line sizes (`ESC #`), the 7- and 8-bit
+controls' announcements (`ESC SP`) and the coding systems (`ESC %`) among them. -/
 @[expose]
 def escSeqVerdict : List UInt8 → UInt8 → Verdict
   | [0x28], 0x30 => .reads [.designate false true]
@@ -282,9 +298,11 @@ def modesVerdict (priv on : Bool) (ns : List Nat) (final : UInt8) : Verdict :=
 an encoding's or the keypad's (66); else rewritten so that a client tracks the mouse, its
 encoding and the keypad as the terminal does whatever it tracked: to the modes `decMode` keeps,
 in order, then, when set, the protocol set last (`Vt.Ref.mouseTo`) and, when reset, every
-protocol's reset (`Vt.Ref.mouseOff`), as xterm's reset of any protocol leaves none, then the
-keypad's mode as `ESC =` or `ESC >`, and, when set, the encoding set last (`Vt.Ref.encodingTo`);
-and an encodings' reset restated with them (`Restate.resets`). -/
+protocol's reset (`Vt.Ref.mouseOff`), as the reset of any protocol leaves none in the terminal and
+in Ghostty 1.4.0, kitty 0.51.1, tmux 3.8a and xterm 414, so that VTE 0.84.3, which keeps a mode for
+each protocol, leaves none either, then the keypad's mode as `ESC =` or `ESC >`, and, when set, the
+encoding set last (`Vt.Ref.encodingTo`); and an encodings' reset restated with them
+(`Restate.resets`). -/
 @[expose]
 def decModes (on : Bool) (ns : List Nat) (final : UInt8) : Verdict :=
   let plain := ns.filter fun n => (decMode on n).isSome
@@ -484,10 +502,12 @@ with at most one parameter, CBT and TBC, which depart from the model, and so doe
 (`CSI Pl ; Pr s`); REP; SGR (`sgrVerdict`); SM and RM (`modesVerdict`); the printer's MC 0, 4 and 5
 and the image size queries (`CSI 14 t`, `CSI 16 t`), which depart from it; and every other
 withheld: an ED from 4 and an EL from 3, which ECMA-48 does not define and the terminal ignores,
-as xterm does, SCORC with a parameter, which the terminal ignores and xterm reads on past as the
-same sequence, xterm's highlight tracking (SD with more parameters), the window operations,
-DECLL, CTC, ECMA-48's SD (`CSI Ps ^`), the HTML and SVG screen dumps (MC 10 and 11)
-and every request the terminal does not own, among them. -/
+as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a and xterm 414 ignore the EL and VTE, tmux
+and xterm the ED, where Ghostty and kitty read ED 22 as pushing the screen into the history, then
+clearing it, SCORC with a parameter, which the terminal and kitty ignore, Ghostty, VTE and tmux
+read as SCORC and xterm reads on past as the same sequence, xterm's highlight tracking (SD with
+more parameters), the window operations, DECLL, CTC, ECMA-48's SD (`CSI Ps ^`), the HTML and SVG
+screen dumps (MC 10 and 11) and every request the terminal does not own, among them. -/
 @[expose]
 def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Verdict :=
   let vs := ps.map fun p => p.1

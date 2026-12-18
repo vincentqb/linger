@@ -74,8 +74,9 @@ def cupFromZero {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List
   feed v (if bytes = Seq.bytes (.cup 1 1) then Seq.bytes (.cup 2 2) else bytes)
 
 /-- An emulator that ignores a DECSTBM whose bottom is one past the screen, as linger did before it
-read such a bottom as the screen's last row, as xterm does: there the region becomes the rows
-from the top named to the last, and the cursor goes home. -/
+read such a bottom as the screen's last row, as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a
+and xterm 414 do: there the region becomes the rows from the top named to the last, and the cursor
+goes home. -/
 @[expose]
 def stbmBeyondIgnored {V : Type} (feed : V → List UInt8 → V) (rowCount : V → Nat) (v : V)
     (bytes : List UInt8) : V :=
@@ -95,8 +96,9 @@ def wrapPending {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Na
   decide ((cursorPos (feed v (Seq.bytes (.set .wrap true) ++ [0x20]))).1 < (cursorPos v).1)
 
 /-- An emulator whose BS with a wrap pending only drops the wrap, leaving the cursor in the last
-column, as tmux does, where xterm moves it back a column: on three columns or more, CHA to the
-cursor's own column does that (`wrapPending`). -/
+column, as kitty 0.51.1 and tmux 3.8a do, where DEC STD 070, Ghostty 1.4.0, VTE 0.84.3 and xterm
+414 move it back a column: on three columns or more, CHA to the cursor's own column does that
+(`wrapPending`). -/
 @[expose]
 def bsHolds {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat) (v : V)
     (bytes : List UInt8) : V :=
@@ -104,8 +106,9 @@ def bsHolds {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat ×
     feed v (Seq.bytes (.cha ((cursorPos v).1 + 1)))
   else feed v bytes
 
-/-- An emulator whose HT drops a pending wrap, so that the next print overwrites the last column,
-where xterm keeps the wrap and the next print wraps: CHA to the column HT reached drops it. -/
+/-- An emulator whose HT drops a pending wrap, so that the next print overwrites the last column, as
+DEC STD 070's D.6 has it, where DEC's VT100, VT420 and VT510, Ghostty 1.4.0, VTE 0.84.3, tmux 3.8a
+and xterm 414 keep the wrap and the next print wraps: CHA to the column HT reached drops it. -/
 @[expose]
 def tabUnwraps {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat) (v : V)
     (bytes : List UInt8) : V :=
@@ -113,10 +116,11 @@ def tabUnwraps {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat
     feed (feed v bytes) (Seq.bytes (.cha ((cursorPos (feed v bytes)).1 + 1)))
   else feed v bytes
 
-/-- An emulator that keeps a wrap pending through `seq`, as tmux does, where xterm drops it: with
-the default pen, on three columns or more (`wrapPending`), a space after `seq` in the last column,
-which draws the blank `seq` left there, arms the wrap again, and DEL leaves REP nothing, as `seq`
-does. -/
+/-- An emulator that keeps a wrap pending through `seq`, as kitty 0.51.1 and tmux 3.8a do through
+an erase, an insertion or a deletion of characters, and VTE 0.84.3 through EL 0, where DEC STD 070,
+Ghostty 1.4.0 and xterm 414 drop it: with the default pen, on three columns or more
+(`wrapPending`), a space after `seq` in the last column, which draws the blank `seq` left there,
+arms the wrap again, and DEL leaves REP nothing, as `seq` does. -/
 @[expose]
 def wrapKept {V : Type} (seq : Seq) (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat)
     (getPen : V → Pen) (v : V) (bytes : List UInt8) : V :=

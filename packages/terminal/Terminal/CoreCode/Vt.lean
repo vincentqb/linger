@@ -485,8 +485,9 @@ def Vt.inAlt (v : Vt) : Bool := v.altGrid.isSome
 /-- The most recent application window title, as received through OSC 0 or 2. -/
 def Vt.windowTitle (v : Vt) : String := v.title
 
-/-- The character REP (`CSI Ps b`) repeats, as xterm keeps it: the last one printed, until a byte
-that prints nothing leaves the parser between sequences and characters. -/
+/-- The character REP (`CSI Ps b`) repeats, as the reference model keeps it (`Ref.Seq.rep`): the
+last one printed, until a byte that prints nothing leaves the parser between sequences and
+characters. -/
 def Vt.repeats (v : Vt) : Option Char := v.last
 
 /-- Injected terminal output is safe only between complete control sequences and
@@ -836,7 +837,7 @@ private def Vt.setCol (v : Vt) (x : Nat) : Vt :=
         x := min x (v.cols - 1), pending := false } }
 
 /-- BS: back a column, from the last column with a wrap pending as from any other, dropping the
-wrap, as xterm does without reverse wraparound; in the first column it stays. -/
+wrap, as DEC STD 070 has it (`Ref.Screen.backspace`); in the first column it stays. -/
 private def Vt.backspace (v : Vt) : Vt :=
   { v with
     cursor :=
@@ -848,7 +849,8 @@ private def nextTabStop (tabs : Array Bool) (cols i : Nat) : Nat :=
   if i + 1 < cols then if tabs.getD i false then i else nextTabStop tabs cols (i + 1) else cols - 1
 termination_by cols - i
 
-/-- HT: to the next tab stop, or the last column, keeping a pending wrap, as xterm does. -/
+/-- HT: to the next tab stop, or the last column, keeping a pending wrap, as DEC's VT100, VT420 and
+VT510 kept it, a departure from DEC STD 070 (`Ref.Screen.tab`). -/
 private def Vt.tab (v : Vt) : Vt :=
   { v with
     cursor := { v.cursor with x := min (nextTabStop v.tabs v.cols (v.cursor.x + 1)) (v.cols - 1) } }
@@ -945,8 +947,8 @@ private def Vt.printPut (v : Vt) (ch : Char) (w : Nat) : Vt :=
       (v'.putCell (x + 1) y { base := ' ', marks := [], width := 0, pen := v.pen }).mendRow x y
     else v'.mendRow x y
 
-/-- Advance the cursor by `w`, arming wrap-pending at the margin, under autowrap or not, as xterm
-arms it. -/
+/-- Advance the cursor by `w`, arming wrap-pending at the margin, under autowrap or not, as Ghostty,
+kitty, VTE and xterm arm it (`Ref.Screen.print`). -/
 private def Vt.printAdvance (v : Vt) (w : Nat) : Vt :=
   let nx := v.cursor.x + w
   if nx ≥ v.cols then
@@ -1019,7 +1021,8 @@ private def Vt.eraseRowSpan (v : Vt) (y from_ to_ : Nat) : Vt :=
             row).mend }
 
 /-- EL: erase right of the cursor (0), left of it (1) or all of the line (2), with the pen
-(ECMA-48 8.3.41); any other mode, which ECMA-48 does not define, erases nothing, as in xterm. -/
+(ECMA-48 8.3.41); any other mode, which ECMA-48 does not define, erases nothing, as Ghostty,
+kitty, VTE, tmux and xterm ignore it. -/
 private def Vt.eraseLine (v : Vt) (mode : Nat) : Vt :=
   match mode with
   | 0 => v.eraseRowSpan v.cursor.y v.cursor.x v.cols
@@ -1028,8 +1031,10 @@ private def Vt.eraseLine (v : Vt) (mode : Nat) : Vt :=
   | _ => v
 
 /-- ED: erase below the cursor (0), above it (1) or all of the screen (2), with the pen
-(ECMA-48 8.3.39); 3, xterm's Erase Saved Lines, erases the history and leaves the screen; and any
-other mode, which neither defines, erases nothing, as in xterm. -/
+(ECMA-48 8.3.39); 3, xterm's Erase Saved Lines, which `xterm-256color` declares (`E3`), erases
+the history and leaves the screen; and any other mode, which neither defines, erases nothing, as
+VTE, tmux and xterm ignore it, where Ghostty and kitty read 22 as pushing the screen into the
+history, then clearing it. -/
 private def Vt.eraseScreen (v : Vt) (mode : Nat) : Vt :=
   match mode with
   | 0 =>
@@ -1381,8 +1386,8 @@ private def CsiState.arg (s : CsiState) (i default_ : Nat) : Nat :=
   | n => n
 
 /-- The mouse encoding after the mode of encoding `e` is set when `on`, else reset, from `old`:
-`e` when set; none when reset and `e` is the one selected; else `old`, as xterm resets only the
-encoding selected. -/
+`e` when set; none when reset and `e` is the one selected; else `old`, as xterm, tmux and VTE keep
+the encoding selected through the reset of another (`Ref.Seq.act`). -/
 private def encodingAfter (e : Encoding) (on : Bool) (old : Encoding) : Encoding :=
   if on then e else if old = e then .none else old
 
@@ -1464,8 +1469,8 @@ private def Vt.setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : B
   ps.foldl (fun w p => w.setMode priv p.1 on) v
 
 /-- Whether the final byte takes the collector's private marker: none, or `?` with DECSET and
-DECRST (`h`, `l`), with DECSED and DECSEL (`J`, `K`), which erase as ED and EL do, as in xterm,
-since nothing is ever protected, and with XTRESTORE and XTSAVE (`r`, `s`). Linger implements no
+DECRST (`h`, `l`), with DECSED and DECSEL (`J`, `K`), which erase as ED and EL do, since nothing
+is ever protected (DECSCA), and with XTRESTORE and XTSAVE (`r`, `s`). Linger implements no
 other marked sequence, so one ends with no effect: XTSMGRAPHICS (`CSI ? Pi ; Pa ; Pv S`) and
 XTRMTITLE (`CSI > Pm T`) among them. -/
 private def CsiState.takes (s : CsiState) (final : UInt8) : Bool :=
@@ -1481,7 +1486,7 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     -- Repeat counts stop where the screen stops changing (`repeatAtMost`): CHT/CBT reach
     -- a margin within `cols` moves and SU/SD blank the region within its height. Like
     -- tmux, SU therefore pushes at most one region of history. REP stops at a screenful,
-    -- where xterm goes on, and SCOSC and SCORC act only without a parameter, as xterm's.
+    -- where xterm goes on, and SCOSC and SCORC act only without a parameter, the VT510's form.
     match final with
     | 0x40 => (v.insertChars a1).clearPending -- @ ICH
     | 0x41 => v.moveRel 0 (-(Int.ofNat a1)) -- A CUU
@@ -1493,7 +1498,7 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     | 0x47 => v.setCol (a1 - 1) -- G CHA
     | 0x48 => v.moveTo (s.arg 1 1 - 1) (a1 - 1) -- H CUP
     | 0x49 => v.repeatAtMost v.cols a1 Vt.tab -- I CHT
-    | 0x4A => -- J ED: its modes 0 to 2 drop a pending wrap, as xterm's erases do
+    | 0x4A => -- J ED: its modes 0 to 2 drop a pending wrap, as DEC STD 070's D.6 has it
       if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending else v.eraseScreen (s.arg 0 0)
     | 0x4B => -- K EL, likewise
       if s.arg 0 0 ≤ 2 then (v.eraseLine (s.arg 0 0)).clearPending else v.eraseLine (s.arg 0 0)
@@ -1526,7 +1531,7 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
       if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
       else
         let t := s.arg 0 1 - 1
-        -- a bottom past the screen is its last row, as xterm reads it
+        -- a bottom past the screen is its last row, as Ghostty, kitty, VTE, tmux and xterm read it
         let b := min (s.arg 1 v.rows) v.rows - 1
         if t < b && b < v.rows then
           Vt.moveTo
@@ -1592,8 +1597,9 @@ private def Vt.oscFinish (v : Vt) (acc : Array UInt8) : Vt :=
     | none => v
   | _ => v
 
-/-- Handle a C0 control byte (valid in most parser states). SUB prints `␦` (U+2426), as xterm
-draws it, which REP then does not repeat (`Vt.settle`). -/
+/-- Handle a C0 control byte (valid in most parser states). SUB prints `␦` (U+2426), the reversed
+question mark DEC's VT220 and VT520 show for it, as VTE and xterm draw it, which REP then does not
+repeat (`Vt.settle`). -/
 private def Vt.ctl (v : Vt) (b : UInt8) : Vt :=
   match b with
   | 0x07 => { v with bell := true }
@@ -1606,8 +1612,9 @@ private def Vt.ctl (v : Vt) (b : UInt8) : Vt :=
   | 0x1A => v.print '\u2426'
   | _ => v
 
-/-- CAN and SUB cancel the sequence or string in progress, as ECMA-48 defines them and xterm and
-DEC's parser read them: back in ground, where SUB then prints `␦` (`Vt.ctl`). -/
+/-- CAN and SUB cancel the sequence or string in progress, as DEC's terminals and parser and xterm
+read them, where ECMA-48 has CAN mark the data before it as in error and SUB stand for a character
+in error: back in ground, where SUB then prints `␦` (`Vt.ctl`). -/
 private def Vt.cancel (v : Vt) (b : UInt8) : Vt := Vt.ctl { v with pstate := .ground } b
 
 /-- A byte from 0x80 that a sequence `p` meets and does not fold (`fold`): a C1 byte, 80 to 9F,
@@ -1739,18 +1746,18 @@ private def CsiState.first (s : CsiState) : Nat :=
 
 /-- The cursor's shape after a sequence with an intermediate byte ends with `final`: DECSCUSR
 (`CSI Ps SP q`, no private marker and one intermediate) sets it to `Ps` when that is 0 to 6, as
-xterm does, and to 0 when it is 7, xterm's cursor as its resources set it, a steady block by
-default, which the model reads as the cursor it starts with, and leaves it otherwise; every other
-such sequence leaves it. -/
+the VT520 and `ctlseqs` define them (`Ref.Seq.act`), and to 0 when it is 7, xterm's cursor as its
+resources set it, a steady block by default, which the model reads as the cursor it starts with,
+and leaves it otherwise; every other such sequence leaves it. -/
 private def CsiState.shape (s : CsiState) (final : UInt8) (old : Fin 7) : Fin 7 :=
   if final == 0x71 && s.inter == 0x20 && s.priv == 0 && !s.ignore then
     if h : s.first < 7 then ⟨s.first, h⟩ else if s.first == 7 then 0 else old
   else old
 
 /-- Whether the cursor blinks after a sequence with an intermediate byte ends with `final`, from
-`old`: DECSCUSR of a shape it sets (`CsiState.shape`) makes it blink for 0 and the odd shapes, as
-xterm does, and steady for the even ones and for 7, as xterm shows its cursor under its default
-resources; every other such sequence leaves it. -/
+`old`: DECSCUSR of a shape it sets (`CsiState.shape`) makes it blink for 0 and the odd shapes and
+steady for the even ones, as the VT520 and `ctlseqs` define them, and steady for 7, as xterm shows
+its cursor under its default resources; every other such sequence leaves it. -/
 private def CsiState.blink (s : CsiState) (final : UInt8) (old : Bool) : Bool :=
   if final == 0x71 && s.inter == 0x20 && s.priv == 0 && !s.ignore && s.first < 8 then
     s.first != 7 && (s.first == 0 || s.first % 2 == 1)
@@ -1773,11 +1780,12 @@ private def CsiState.late (s : CsiState) : CsiState :=
   if s.inter != 0 then { s with ignore := true } else s
 
 /-- DECSTR, the soft reset (`CSI ! p`), as DEC STD 070 resets the terminal: the cursor shown,
-insert, origin, cursor-key and keypad modes off and the cursor's shape the default, steady, the
-pen SGR 0's, the whole screen the region, the cursor saved for the screen shown DEC's home with
-nothing saved, the other screen's kept, and the character sets ASCII, G0 shifted in; autowrap on,
-as the terminfo entry linger advertises declares (`am`) and resets it (`rs2`, DECSTR with no
-DECAWM); the cursor and the screen as they are. -/
+insert, origin, cursor-key and keypad modes off, the pen SGR 0's, the whole screen the region,
+the cursor saved for the screen shown DEC's home with nothing saved, the other screen's kept, and
+the character sets ASCII, G0 shifted in; autowrap on, as the terminfo entry linger advertises
+declares (`am`) and resets it (`rs2`, DECSTR with no DECAWM); the cursor's shape the default,
+steady, which DEC STD 070 does not list, as Ghostty, kitty, VTE and xterm reset the cursor to the
+one they start with (`Ref.Seq.act`); the cursor and the screen as they are. -/
 private def Vt.softReset (v : Vt) : Vt :=
   { v with
     modes :=

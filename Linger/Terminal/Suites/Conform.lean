@@ -16,30 +16,30 @@ and the title, and it must show what tmux 3.8 showed for the same bytes, capture
 xterm. The fixture keeps to what tmux and the reference agree on: it enters no alternate screen
 and runs no IL or DL, whose cursor tmux leaves where ECMA-48 moves it to the line home. Beside it,
 DECSTBM with each parameter written 0 (`CSI 0 ; 0 r`), which the reference writes with none
-(`CSI r`): it makes the whole screen the scroll region and homes the cursor, as xterm reads it,
-where tmux 3.8 reads its bottom as 1 and keeps the region. Then xterm's ED 3, Erase Saved Lines
-(`CSI 3 J`), which the reference leaves out: fed a screen with a row of history, it empties the
-history and leaves the rows and the cursor as they were. And
-three sequences linger does not implement, which do nothing: xterm's XTSMGRAPHICS
+(`CSI r`): it makes the whole screen the scroll region and homes the cursor, as the VT510 reads a
+parameter of 0 as its default, where tmux 3.8 reads its bottom as 1 and keeps the region. Then
+xterm's ED 3, Erase Saved Lines (`CSI 3 J`), which the reference leaves out: fed a screen with a
+row of history, it empties the history and leaves the rows and the cursor as they were. And three
+sequences linger does not implement, which do nothing: xterm's XTSMGRAPHICS
 (`CSI ? 1 ; 1 ; 0 S`) and XTHIMOUSE (`CSI 2 ; 1 ; 1 ; 1 ; 2 T`), whose final bytes are SU's and
 SD's, scroll nothing, and a private marker after a sequence's first byte voids the sequence, as
 xterm's parser ignores it: `CSI 1 ? h` sets no mode, nor `CSI > ? 25 l` resets one.
 
-Then what the advertised terminal draws, each as the standard that defines it says, or xterm
-where it is silent, against the reference's own bytes: REP (`CSI Pn b`) repeats the character
-before it, at most a screenful of times, and nothing after DEL, a control or a sequence, REP among
-them; DECSTR (`CSI ! p`) resets the pen, the modes it names, the region, the saved cursor and the
-character sets, keeping autowrap on and the cursor where it is; RIS (`ESC c`) erases the history
-and keeps the title; SGR 8 and 28 conceal and reveal, 21 underlines doubly and 24 ends both
-underlines, and `4:0` to `4:5` set the underline's style, no sub-parameter read as a parameter of
-its own; DEC Special Graphics draws the VT100's table, `_` as a blank and `0` as itself; `CSI s` and
-`CSI u` with a parameter do nothing; HP's memory lock and unlock (`ESC l`, `ESC m`) set the
-region's top; DECRC and leaving the alternate screen with 1049 restore the character sets; CAN and
-SUB cancel a sequence or a string, SUB drawing `␦`; a C1 control is ignored; inside a sequence a
-byte from A0 to FE reads as the byte 0x80 below it, a C1 byte waits for the byte after it and FF
-drops the sequence; after a string's ESC a control executes, `\` and, in an OSC, BEL end the
-string, and any other byte abandons it; and malformed UTF-8 prints one U+FFFD for each maximal
-subpart, a format character attaching to the character before it. -/
+Then what the advertised terminal draws, each as the standard that defines it says or, where it is
+silent, as the reference model reads it, against the reference's own bytes: REP (`CSI Pn b`)
+repeats the character before it, at most a screenful of times, and nothing after DEL, a control or
+a sequence, REP among them; DECSTR (`CSI ! p`) resets the pen, the modes it names, the region, the
+saved cursor and the character sets, keeping autowrap on and the cursor where it is; RIS (`ESC c`)
+erases the history and keeps the title; SGR 8 and 28 conceal and reveal, 21 underlines doubly and
+24 ends both underlines, and `4:0` to `4:5` set the underline's style, no sub-parameter read as a
+parameter of its own; DEC Special Graphics draws the VT100's table, `_` as a blank and `0` as
+itself; `CSI s` and `CSI u` with a parameter do nothing; HP's memory lock and unlock (`ESC l`,
+`ESC m`) set the region's top; DECRC and leaving the alternate screen with 1049 restore the
+character sets; CAN and SUB cancel a sequence or a string, SUB drawing `␦`; a C1 control is
+ignored; inside a sequence a byte from A0 to FE reads as the byte 0x80 below it, a C1 byte waits
+for the byte after it and FF drops the sequence; after a string's ESC a control executes, `\` and,
+in an OSC, BEL end the string, and any other byte abandons it; and malformed UTF-8 prints one
+U+FFFD for each maximal subpart, a format character attaching to the character before it. -/
 
 namespace Linger.Terminal.Suites.Conform
 

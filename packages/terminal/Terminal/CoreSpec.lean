@@ -150,7 +150,9 @@ structure Modes where
   /-- The cursor's shape, as DECSCUSR (`CSI Ps SP q`) sets it: 0 for the terminal's own
   default, then a blinking or steady block (1, 2), underline (3, 4) or bar (5, 6). -/
   cursorShape : Fin 7 := 0
-  /-- The cursor blinks (private mode 12, and DECSCUSR's odd shapes and 0). -/
+  /-- The cursor blinks (private mode 12, and DECSCUSR's odd shapes and 0). It starts steady, as
+  xterm 414 starts its cursor and `xterm-256color`'s `Se` (`CSI 2 SP q`) leaves it: a variation
+  point, as Ghostty 1.4.0 and kitty 0.51.1 start theirs blinking. -/
   cursorBlink : Bool := false
   /-- Reverse video, the whole screen's (DECSCNM, private mode 5). -/
   reverseVideo : Bool := false
@@ -160,12 +162,17 @@ structure Modes where
   synchronized : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
-/-- What XTSAVE (`CSI ? Pm s`) keeps of the modes for XTRESTORE (`CSI ? Pm r`), one slot for each
-mode xterm saves, every one off until a save: the cursor keys (1), reverse video (5), origin mode
-(6), autowrap (7), the cursor's blinking (12) and its visibility (25), the keypad (66), focus
-reports (1004), the meta key's eighth bit (1034) and bracketed paste (2004); the mouse protocol as
-X10's mode saves it (9) and as 1000 to 1003 save it, apart, each the protocol on when it was
-saved; and the encoding (1005, 1006, 1015 and 1016 alike). -/
+/-- What XTSAVE (`CSI ? Pm s`) keeps of the modes for XTRESTORE (`CSI ? Pm r`), a slot for each
+mode, as xterm's `ctlseqs` saves and restores each one apart, one deep, every one off until a save:
+the cursor keys (1), reverse video (5), origin mode (6), autowrap (7), the cursor's blinking (12)
+and its visibility (25), the keypad (66), focus reports (1004), the meta key's eighth bit (1034)
+and bracketed paste (2004), as Ghostty 1.4.0, VTE 0.84.3 and xterm 414 save them, where kitty
+0.51.1 saves none of 12, 66 and 1034 and tmux 3.8a has no XTSAVE; the mouse protocol as X10's
+mode saves it (9) and as 1000 to 1003 save it, apart, each the protocol on when it was saved; and
+the encoding (1005, 1006, 1015 and 1016 alike). The mouse's slots are xterm's: a variation point,
+as Ghostty and VTE keep a slot for each mode's number, and kitty one for 1000, 1002 and 1003 and
+one for 1005, 1006 and 1015. None is kept for the alternate screens, as kitty keeps none, where
+Ghostty, VTE and xterm save which is shown. -/
 structure Slots where
   /-- DECCKM's slot (1). -/
   appCursor : Bool := false
@@ -521,38 +528,53 @@ advertises to its programs, `xterm-256color`, says or implies of it, then what t
 defines it says, and, where that standard is silent, what Ghostty, kitty, VTE, tmux and xterm
 agree on; where they split and no principle picks, the sequence is a variation point, named with
 linger's choice and the members on each side. The standards are ECMA-48 (5th edition, 1991) for
-the controls and control functions, REP among them, DEC STD 070 and the VT510 manual for the
-margins, DECSC, the character sets and DECSTR, xterm's `ctlseqs` (Thomas Dickey) for the private
-modes, the OSC titles and HP's memory lock, and kitty's underline styles for SGR's `4:` forms. A
-screen is its cells, as a function of column and row, the cursor and its deferred wrap, the pen,
-the modes, the scroll region, the tab stops, what DECSC saved for each screen, the screen not
-shown, the title, whether the bell rang, the character REP repeats, the character sets and what
-XTSAVE saved of the modes.
+the controls and control functions, REP among them; DEC STD 070 and the VT510 manual for the
+deferred wrap, the margins, DECSC, origin mode, the character sets and DECSTR, with the VT100 User
+Guide's table of DEC Special Graphics; the VT520 manual for the cursor's shapes (DECSCUSR) and for
+the background an erase leaves (DECECM); xterm's `ctlseqs` (Thomas Dickey) for the private modes,
+the mouse's among them, XTSAVE, the OSC titles and HP's memory lock; kitty's underline styles for
+SGR's `4:` forms; and Unicode's UAX #11 and UAX #44 for the columns a character takes (`width`).
+The members are Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a and xterm 414. A screen is its
+cells, as a function of column and row, the cursor and its deferred wrap, the pen, the modes, the
+scroll region, the tab stops, what DECSC saved for each screen, the screen not shown, the title,
+whether the bell rang, the character REP repeats, the character sets and what XTSAVE saved of the
+modes.
 
-The deferred wrap is DEC's: a print in the last column leaves the cursor there with a wrap
-pending, under autowrap or not, which the next print resolves by wrapping first when autowrap
-(DECAWM) is on. A tab keeps it; every other cursor movement drops it, a backspace moving back a
-column from the last as from any other, and so do an erase and an insertion or deletion of
-characters or lines, as xterm does.
+The deferred wrap is DEC's (DEC STD 070, D.6): a print in the last column leaves the cursor there
+with a wrap pending, which the next print resolves by wrapping first when autowrap (DECAWM) is on.
+Every cursor movement but a tab drops it, a backspace moving back a column from the last as from
+any other, and so do an erase and an insertion or deletion of characters or lines, as D.6 resets
+it and Ghostty and xterm drop it, where kitty, tmux and VTE keep it through some of them and
+kitty and tmux back up from it only onto the last column (`Screen.erase`, `Screen.backspace`).
+The model departs from D.6 where the members split: a print arms the wrap under autowrap or not,
+as Ghostty, kitty, VTE and xterm arm it, where D.6 and tmux arm it only under autowrap; and a tab
+keeps it, as DEC's VT100, VT420 and VT510 kept it and Ghostty, VTE, tmux and xterm keep it, so that
+the next print starts the next row rather than overwriting the last column, where D.6 resets it
+and kitty wraps at the tab (`Screen.tab`). D.6 also resets it at the reset of autowrap and at SUB,
+where the model keeps it through the one and SUB, which prints `␦`, resolves it as a print does.
 
-Where linger departs from xterm it says so: under origin mode, DECRC and leaving the alternate
-screen (1049) bring a row saved above the scroll region to the region's top, where xterm keeps the
-row and confines only one saved below the region, to its bottom, and tmux 3.8 and VTE 0.84.3
-confine a saved row only to the screen; RIS blanks the alternate screen and leaves nothing saved for
-it, as ECMA-48's initial state has it, where xterm keeps what DECSC saved for it, and the screen
-when RIS comes on the main one; REP repeats its
-character at most a screenful of times, where xterm repeats it as often as it is asked, and nothing
-after a format character xterm does not ignore, such as U+180E, where xterm repeats the one before
-it; DECSTR resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 070 says,
+Where the model departs from a standard, or from a member that reads a sequence otherwise, it says
+so: under origin mode, DECRC and leaving the alternate screen (1049) bring a row saved above the
+scroll region to the region's top, where xterm keeps the row and confines only one saved below the
+region, to its bottom, and tmux and VTE confine a saved row only to the screen; RIS blanks the
+alternate screen and leaves nothing saved for it, as ECMA-48's initial state has it, where xterm
+keeps what DECSC saved for it, and the screen when RIS comes on the main one; REP repeats its
+character at most a screenful of times, wrapping as Ghostty, kitty and xterm wrap it, where xterm
+repeats it as often as it is asked and VTE and tmux stop at the line's end, and nothing after a
+format character xterm does not ignore, such as U+180E, where xterm repeats the one before it;
+DECSTR resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 070 says,
 where xterm keeps faint, struck-through and doubly underlined text and the pending wrap; SGR's `4:`
-forms set an underline, which xterm ignores; DEC Special Graphics draws `_` as a space, where xterm
-leaves the cell empty; synchronized output (2026) changes nothing a screen shows but its mode;
-XTSAVE leaves the alternate screens unsaved, where xterm saves which is shown; SCORC with a
-parameter ends at its final byte, where xterm reads on past it as the same sequence; and a control
-sequence of more than 30 parameters does nothing, where xterm acts on it, its 30th parameter's
-digits running on past further separators. Insert mode and wide characters are outside the model.
-The pen keeps no underline colour (SGR 58), so a repaint, as on a reattach, shows a coloured
-underline in the default colour. -/
+forms set an underline, as Ghostty, kitty, VTE and tmux read them, where xterm ignores them; DEC
+Special Graphics draws `_` as a space, the blank of the VT100's table, as VTE draws it, where xterm
+leaves the cell empty, kitty draws a no-break space and Ghostty and tmux draw the `_`; synchronized
+output (2026) changes nothing a screen shows but its mode, which VTE and xterm do not keep; XTSAVE
+leaves the alternate screens unsaved, as kitty does, where Ghostty, VTE and xterm save which is
+shown; SCORC with a parameter ends at its final byte, as ECMA-48 ends a sequence, and does nothing,
+as kitty reads it, where Ghostty, VTE and tmux restore the cursor and xterm reads on past it as the
+same sequence; and a control sequence of more than 30 parameters does nothing, where xterm acts on
+it, its 30th parameter's digits running on past further separators. Insert mode and wide
+characters are outside the model. The pen keeps no underline colour (SGR 58), so a repaint, as on
+a reattach, shows a coloured underline in the default colour. -/
 
 namespace Ref
 
@@ -679,8 +701,13 @@ def decGraphic (c : Char) : Char :=
   | '~' => '·'
   | _ => c
 
-/-- An erased cell: blank, in the background of the pen that erased it, as xterm erases with
-its background colour erase. -/
+/-- An erased cell: blank, in the background of the pen that erased it, as `xterm-256color`
+declares the background colour erase (`bce`) and the VT520's DECECM gives erased text and text
+scrolled on the current background, and as xterm 414 and Ghostty 1.4.0 fill every erase,
+insertion, deletion and scroll, autowrap's among them. A variation point: kitty 0.51.1 fills an
+erase, ICH and DCH with the whole pen and a scroll, IL and DL with the default, and VTE 0.84.3 and
+tmux 3.8a fill the row autowrap scrolls on with the default, so that their clients draw such
+blanks otherwise until a repaint. -/
 @[expose]
 def blank (p : Pen) : Cell := { pen := { bg := p.bg } }
 
@@ -752,7 +779,8 @@ def reverseIndex (s : Screen) : Screen :=
 cursor's cell with the pen, drawn from the character set in use, G1 after Shift Out and else G0,
 as DEC Special Graphics draws it when that is the set (`decGraphic`), it becomes the character REP
 repeats, and the cursor advances, holding at the last column with a wrap pending, under autowrap
-(DECAWM) or not, as xterm arms it. -/
+(DECAWM) or not, as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3 and xterm 414 arm it, a departure from
+DEC STD 070, whose D.6 arms it only under autowrap, as tmux 3.8a does. -/
 @[expose]
 def print (s : Screen) (c : Char) : Screen :=
   let drawn := if (s.so && s.g1) || (!s.so && s.g0) then decGraphic c else c
@@ -773,15 +801,23 @@ def attach (s : Screen) (c : Char) : Screen :=
   else s.put x s.y { s.cell x s.y with marks := (s.cell x s.y).marks ++ [c] }
 
 /-- BS: back a column (ECMA-48 8.3.5), from the last column with a wrap pending as from any other,
-dropping the wrap, as xterm does without reverse wraparound, its default; in the first column it
-stays. -/
+dropping the wrap, as DEC STD 070 has it, which autowrap does not affect, and DEC's VT100, VT220,
+VT420 and VT510 do, as Ghostty 1.4.0, VTE 0.84.3 and xterm 414 do without reverse wraparound,
+which `xterm-256color` does not declare (`bw`); in the first column it stays. A variation point:
+kitty 0.51.1 and tmux 3.8a, whose pending wrap is a cursor past the last column, back up only onto
+the last column, so that their clients draw what follows a column right of linger's until a move
+to a column named outright. -/
 @[expose]
 def backspace (s : Screen) :
     Screen := { s with
     x := s.x - 1, pending := false }
 
-/-- HT: to the next tab stop, or the last column (ECMA-48 8.3.60); a pending wrap stays pending, as
-xterm keeps it, so the next print still wraps. -/
+/-- HT: to the next tab stop, or the last column (ECMA-48 8.3.60); a pending wrap stays pending, so
+the next print still wraps rather than overwriting the last column, as DEC's VT100, VT420 and VT510
+kept it and Ghostty 1.4.0, VTE 0.84.3, tmux 3.8a and xterm 414 keep it, a departure from DEC STD
+070, whose D.6 drops it at HT. kitty 0.51.1 instead wraps at the tab under autowrap: its clients
+make the next print where the others make it, on the next row, but a move after the tab from that
+row. -/
 @[expose]
 def tab (s : Screen) : Screen := { s with x := min (nextStop s.tabs s.cols (s.x + 1)) (s.cols - 1) }
 
@@ -797,8 +833,12 @@ def home (s : Screen) :
     Screen := { s with
     x := 0, y := s.rowAt 1, pending := false }
 
-/-- Erase the cells `erases` picks, in the pen's background, dropping a pending wrap, as xterm's
-erases do. -/
+/-- Erase the cells `erases` picks, in the pen's background, dropping a pending wrap, as DEC STD
+070's D.6 resets it at ED, EL and ECH and Ghostty 1.4.0 and xterm 414 drop it. A variation point:
+kitty 0.51.1 and tmux 3.8a keep the wrap through every erase, and VTE 0.84.3 through EL 0, which
+there erases nothing, so that when a match grep prints ends in the last column, its `ESC[m ESC[K`
+leaves the character on their clients, where linger's own screen erases it, as Ghostty and xterm
+erase it. -/
 @[expose]
 def erase (s : Screen) (erases : Nat → Nat → Bool) : Screen :=
   { s with
@@ -809,8 +849,8 @@ Alternate Screen Buffer"): stash the main screen with what DECSC saved for it, a
 alternate screen as it was left, with what DECSC saved for it. The cursor, its deferred wrap, the
 pen, the modes, the scroll region and the character sets stay as they were, since the document
 moves none of them, as xterm 414, Ghostty 1.4.0, VTE 0.84.3 and tmux 3.8a keep them, where kitty
-0.51.1 homes the cursor and resets the pen; tmux keeps no alternate screen between switches and
-shows it cleared. -/
+0.51.1, which keeps the region, homes the cursor and resets the pen; tmux keeps no alternate screen
+between switches and shows it cleared. -/
 @[expose]
 def toAlt (s : Screen) : Screen :=
   match s.main with
@@ -1016,9 +1056,9 @@ def Mode.number : Mode → Nat
   | .mouse n => n
   | .encoding e => e.mode
 
-/-- What XTSAVE keeps of mode `n` of the modes `m` in the slots `sl`, as xterm keeps it: the
-mode's own slot takes its value, the slot of X10's mode or of 1000 to 1003 the mouse protocol on,
-the encodings' slot the encoding, and any other mode changes none. -/
+/-- What XTSAVE keeps of mode `n` of the modes `m` in the slots `sl`, in the slots `Slots` keeps:
+the mode's own slot takes its value, the slot of X10's mode or of 1000 to 1003 the mouse protocol
+on, the encodings' slot the encoding, and any other mode changes none. -/
 @[expose]
 def saveSlot (m : Modes) (sl : Slots) : Nat → Slots
   | 1 => { sl with appCursor := m.appCursor }
@@ -1103,8 +1143,10 @@ inductive Seq where
   | ech (n : Nat)
   /-- SGR: set attributes, in order; none resets. -/
   | sgr (attrs : List Sgr)
-  /-- DECSTBM: the scroll region, from 1, its bottom 0 or past the screen for the last row, as
-  xterm reads it. -/
+  /-- DECSTBM: the scroll region, from 1, its bottom 0 or past the screen for the last row, as the
+  VT510 reads a parameter of 0 as its default and Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a
+  and xterm 414 clamp a bottom past the screen; VTE and tmux read a bottom of 0 written out as 1,
+  refusing the region. -/
   | decstbm (top bot : Nat)
   /-- IND (`ESC D`). -/
   | ind
@@ -1118,9 +1160,11 @@ inductive Seq where
   | set (mode : Mode) (on : Bool)
   /-- OSC 0 when `both`, which also names the icon, else OSC 2: the window title, ended by BEL. -/
   | title (both : Bool) (text : String)
-  /-- REP (`CSI n b`): the preceding character, `n` times (ECMA-48 8.3.103). Which character
-  that is, where ECMA-48 leaves it undefined, is xterm's: the last one printed, unless a control
-  or a sequence has ended since. -/
+  /-- REP (`CSI n b`): the preceding character, `n` times (ECMA-48 8.3.103): the last one printed,
+  as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a and xterm 414 repeat it, unless a control
+  or a sequence has ended since, after which ECMA-48 leaves REP's effect undefined and the model
+  gives it none, as xterm and VTE forget the character, and tmux after all but the sequences it
+  does not know, where Ghostty keeps it until RIS and kitty until RIS or DECSTR. -/
   | rep (n : Nat)
   /-- DECSTR (`CSI ! p`), the soft reset (DEC STD 070). -/
   | decstr
@@ -1141,8 +1185,8 @@ inductive Seq where
   | memUnlock
   /-- An underline style (`CSI 4 : k m`), kitty's sub-parameter of SGR 4. -/
   | underlineStyle (k : Nat)
-  /-- SUB (`0x1A`), the substitute ECMA-48 puts for a character in error, which xterm draws as `␦`
-  (U+2426). -/
+  /-- SUB (`0x1A`), the substitute ECMA-48 puts for a character in error, which DEC's VT220 and
+  VT520 show as a reversed question mark and VTE 0.84.3 and xterm 414 draw as `␦` (U+2426). -/
   | sub
   /-- A format character (`Format`), such as ZWJ or U+200E, written as UTF-8. -/
   | format (c : Char)
@@ -1155,8 +1199,8 @@ inductive Seq where
   | save (ns : List Nat)
 
 /-- The bytes of a sequence. DECSTBM whose parameters are both 0, each the default, is written with
-none, `CSI r`, which every terminal reads as the whole screen, where tmux 3.8 reads an explicit
-bottom of 0 as 1 and refuses the region. -/
+none, `CSI r`, which every terminal reads as the whole screen, where VTE 0.84.3 and tmux 3.8a read
+an explicit bottom of 0 as 1 and refuse the region. -/
 @[expose]
 def Seq.bytes : Seq → List UInt8
   | .print c => String.utf8EncodeChar c
@@ -1205,10 +1249,12 @@ def Seq.bytes : Seq → List UInt8
   | .save ns => [0x1B, 0x5B, 0x3F] ++ params ns ++ [0x73]
 
 /-- A sequence of the set as a program writes it: a printable character takes one column, a
-parameter is at most 65535, the largest xterm reads, an SGR, SCOSC, SCORC or XTSAVE has at most
-30 parameters, a title holds no BEL, ESC, CAN or SUB and fits the 2048 bytes an OSC payload keeps,
-`0;` or `2;` included, a format character is one, a mouse mode is a protocol, highlight tracking
-(1001) only reset, which linger does not track, and an encoding's mode selects one. -/
+parameter is at most 65535, the most a 16-bit `ws_col` counts and where Ghostty 1.4.0, VTE 0.84.3
+and xterm 414 saturate one, as DEC's terminals saturate theirs at 9999, an SGR, SCOSC, SCORC or
+XTSAVE has at most 30 parameters, a title holds no BEL, ESC, CAN or SUB and fits the 2048 bytes an
+OSC payload keeps, `0;` or `2;` included, a format character is one, a mouse mode is a protocol,
+highlight tracking (1001) only reset, which linger does not track, and an encoding's mode selects
+one. -/
 @[expose]
 def Seq.Ok : Seq → Prop
   | .print c => Render.Printable c ∧ width c = 1
@@ -1227,16 +1273,19 @@ def Seq.Ok : Seq → Prop
 
 /-- What a sequence does to a screen but to the character REP repeats, which `Seq.apply` sets.
 
-REP prints the character its screen holds for it, `n` times, at most a screenful, the bound where
-linger stops and xterm does not, and nothing when it holds none. DECSTR resets what DEC STD 070
-lists: the cursor shown, insert, origin and the keypad's and cursor keys' application modes off,
-the cursor's shape the terminal's own, steady, as xterm resets it, the whole screen the scroll
-region, the pen SGR 0's, the character sets ASCII in G0 and G1 with G0 selected, and the cursor
-saved for the screen shown DEC's home position, with no wrap pending, as xterm 414 and Ghostty
-1.4.0 reset it, where kitty 0.51.1 resets what both screens saved: a program resets the screen it
-runs on and leaves the cursor 1049 saved for the main one; it keeps autowrap on, as
-`xterm-256color` implies, whose reset strings send DECSTR with no `CSI ? 7 h` and which declares
-automatic margins (`am`). It moves no cursor. RIS resets the terminal to its initial state, as
+REP prints the character its screen holds for it, `n` times, at most a screenful, the bound linger
+sets on the work one sequence asks for, where xterm repeats it as often as it is asked, and nothing
+when it holds none. DECSTR resets what DEC STD 070 lists: the cursor shown, insert, origin and the
+keypad's and cursor keys' application modes off, the whole screen the scroll region, the pen SGR
+0's, the character sets ASCII in G0 and G1 with G0 selected, and the cursor saved for the screen
+shown DEC's home position, with no wrap pending, as xterm 414 and Ghostty 1.4.0 reset it, where
+kitty 0.51.1 resets what both screens saved: a program resets the screen it runs on and leaves the
+cursor 1049 saved for the main one; it keeps autowrap on, as `xterm-256color` implies, whose reset
+strings send DECSTR with no `CSI ? 7 h` and which declares automatic margins (`am`). It also makes
+the cursor's shape the terminal's own, steady, which neither DEC STD 070 nor the VT520 lists, as
+Ghostty, kitty, VTE 0.84.3 and xterm each reset the cursor to the one it starts with, tmux 3.8a
+having no DECSTR: a variation point, steady as xterm starts its cursor, where Ghostty and kitty
+start theirs blinking. It moves no cursor. RIS resets the terminal to its initial state, as
 ECMA-48 says: a blank screen, homed, every mode, the pen and the tab stops as a fresh one has them,
 on the main screen, with the alternate screen blank and nothing saved for either, as Ghostty 1.4.0
 and kitty 0.51.1 reset them, where xterm 414 keeps what DECSC saved for the alternate screen, and
@@ -1246,19 +1295,29 @@ does where ECMA-48 is silent, and whether the bell rang, where xterm rings it, a
 screen as it was left (`Screen.toAlt`), and their resets the main one, 1047's clearing the
 alternate screen first (`Screen.leaveAltClear`); 1049 saves the cursor, shows the alternate screen
 and clears it (`Screen.enterAlt`), and its reset shows the main screen and restores the cursor
-saved for it (`Screen.leaveAlt`). Origin
-mode, set or reset, homes the cursor, as xterm does. A mouse protocol's mode sets the protocol,
-replacing any other, and its reset, highlight tracking's (1001) among them, leaves none; an
-encoding's mode selects it, replacing any other, and its reset leaves none when it is the one
-selected, as xterm does. DECSCUSR sets the cursor's shape and makes it blink for 0 and the odd
-shapes, as xterm does. XTSAVE saves each mode it names (`saveSlot`). SCOSC and SCORC save and
-restore the cursor as DECSC and DECRC do, and only with no parameter: with one, SCOSC does nothing,
-as xterm reads it, and SCORC ends at its final byte and does nothing, where xterm reads on past it
-as the same sequence. HP's memory lock makes the cursor's row the scroll region's top, when it is
-above the bottom, and memory unlock the screen's top; neither moves the cursor, as xterm does. The
-underline styles: 0 none, 2 double, and 1 and the curly, dotted and dashed 3 to 5 single, as linger
-draws no curly underline; any other leaves the pen as it was. SUB prints `␦`, as xterm draws it, and
-a format character attaches to the cell before the cursor (`Screen.attach`). -/
+saved for it (`Screen.leaveAlt`). Origin mode, set or reset, homes the cursor, as DEC STD 070 has
+it and all five do. A mouse protocol's mode sets the protocol, replacing any other, and its
+reset, highlight tracking's (1001) among them, leaves none, as xterm's `ctlseqs` makes the
+protocols one set of exclusive modes and Ghostty, kitty, tmux and xterm read them, where VTE keeps
+a mode for each protocol and reports in the highest one set; an encoding's mode selects it,
+replacing any other, and its reset leaves none when it is the one selected, as `ctlseqs` makes the
+encodings another such set, and else keeps it, as VTE, tmux and xterm keep it: a variation point,
+as Ghostty and kitty reset whichever is selected. DECSCUSR sets the cursor's shape and makes it
+blink for 0 and the odd shapes: 1 to 4 as the VT520 defines them and 5 and 6 as `ctlseqs` does,
+which all five read alike, and 0, which the VT520 and xterm make a blinking block, the terminal's
+own shape, blinking, as Ghostty, kitty, VTE and tmux show their own: a variation point. XTSAVE
+saves each mode it names (`saveSlot`). SCOSC and SCORC save and restore the cursor as DECSC and
+DECRC do, and only in the VT510's form, with no parameter: with one, SCOSC does nothing, as
+Ghostty, kitty and xterm read it without left and right margins, where VTE and tmux save the
+cursor, and SCORC ends at its final byte, as ECMA-48 ends a sequence, and does nothing, as kitty
+reads it, where Ghostty, VTE and tmux restore the cursor and xterm reads on past it as the same
+sequence. HP's memory lock makes the cursor's row the scroll
+region's top, when it is above the bottom, and memory unlock the screen's top; neither moves the
+cursor, as xterm does. The underline styles: 0 none, 2 double, and 1 and the curly, dotted and
+dashed 3 to 5 single, as linger draws no curly underline; any other leaves the pen as it was. SUB
+prints `␦`, the reversed question mark DEC's VT220 and VT520 show for it, as VTE and xterm draw it,
+where Ghostty, kitty and tmux draw nothing, and a format character attaches to the cell before the
+cursor (`Screen.attach`). -/
 @[expose]
 def Seq.act (s : Screen) : Seq → Screen
   | .print c => s.print c
@@ -1407,7 +1466,8 @@ def Seq.act (s : Screen) : Seq → Screen
   | .save ns => { s with slots := ns.foldl (saveSlot s.modes) s.slots }
 
 /-- What a sequence does to a screen: a character becomes the one REP repeats, and any other
-sequence leaves none, as xterm forgets it once a control or a sequence ends. -/
+sequence leaves none, since ECMA-48 leaves REP's effect after a control function undefined, as
+xterm 414 and VTE 0.84.3 forget the character once a control or a sequence ends (`Seq.rep`). -/
 @[expose]
 def Seq.apply (s : Screen) : Seq → Screen
   | .print c => s.print c
