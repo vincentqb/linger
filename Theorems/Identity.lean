@@ -613,6 +613,12 @@ theorem runs_what_was_asked_rejects_inherited :
   have reset := congrArg Spawn.Reset.dispositions h.2.1
   simp [Process.inheritsIgnored, Start.cleanReset] at reset
 
+theorem runs_what_was_asked_rejects_huge_pages_off :
+    ¬Start.RunsWhatWasAsked (Process.keepsHugePagesOff Session.process) := by
+  intro h
+  have reset := congrArg Spawn.Reset.hugePages h.2.1
+  simp [Process.keepsHugePagesOff, Start.cleanReset] at reset
+
 theorem runs_what_was_asked_rejects_silent :
     ¬Start.RunsWhatWasAsked (Process.dirOnly Session.process) := by
   -- metadata that names the directory alone

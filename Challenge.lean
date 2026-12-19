@@ -4027,6 +4027,10 @@ theorem runs_what_was_asked_rejects_inherited :
     ¬Start.RunsWhatWasAsked (Process.inheritsIgnored Session.process) := by sorry
 
 @[kills runs_what_was_asked]
+theorem runs_what_was_asked_rejects_huge_pages_off :
+    ¬Start.RunsWhatWasAsked (Process.keepsHugePagesOff Session.process) := by sorry
+
+@[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_silent :
     ¬Start.RunsWhatWasAsked (Process.dirOnly Session.process) := by sorry
 

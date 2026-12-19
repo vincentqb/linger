@@ -1563,6 +1563,28 @@ def Env.daemonWrites (e : Env) (name : String) : IO (Option Nat) := do
   | none =>
     throw (IO.userError s!"no syscw line for the daemon of '{name}'")
 
+/-- Why this host shows no process's opt-out of transparent huge pages, `none` where it shows it:
+Linux's `/proc` status tells it as `THP_enabled` on a kernel with them, which shows
+`/sys/kernel/mm/transparent_hugepage`. -/
+def hugePagesUnshown : IO (Option String) := do
+  unless ← System.FilePath.pathExists "/proc/self/status" do
+    return some "no /proc"
+  unless ← System.FilePath.isDir "/sys/kernel/mm/transparent_hugepage" do
+    return some "no transparent huge pages"
+  return none
+
+/-- The value of the line `key` of a `/proc` record, trimmed: `none` where it has no such line. -/
+def procField (record key : String) : Option String :=
+  (lines record).findSome? fun line =>
+    (line.dropPrefix? s!"{key}:").map (·.toString.trimAscii.toString)
+
+/-- What a check of an opt-out of transparent huge pages read, for its name: `read`, or why this
+host shows nothing to read (`hugePagesUnshown`). -/
+def hugePagesSaid (unshown : Option String) (read : String) : String :=
+  match unshown with
+  | some why => s!"skipped: {why}"
+  | none => read
+
 /-- What process `pid` and the children it has reaped have used, from one read of
 `/proc/<pid>/stat`: its CPU milliseconds and theirs, in USER_HZ ticks of 10 ms, and their minor
 faults, a count that a child raises however little CPU it is charged. `none` on a platform without

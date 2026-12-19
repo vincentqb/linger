@@ -97,8 +97,10 @@ def readVar (entries : List (List UInt8)) (name : String) : Os.Env.PathRead :=
 
 /-- What a session's program starts without, of the process state its daemon would pass on, and
 through the daemon the command that asked for the session: every signal goes back to its default
-action, none stays blocked, and no descriptor stays open past the three of its terminal. -/
-def reset : Spawn.Reset := { dispositions := true, mask := true, descriptors := true }
+action, none stays blocked, no descriptor stays open past the three of its terminal, and its
+opt-out of transparent huge pages is cleared. -/
+def reset : Spawn.Reset :=
+  { dispositions := true, mask := true, descriptors := true, hugePages := true }
 
 /-- The status `start` returns for a program that could not start, as a shell or `env -C`
 reports it: 125 when its directory cannot be entered, 127 when no program of its name is found,

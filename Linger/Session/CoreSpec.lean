@@ -1739,8 +1739,8 @@ inductive Spawn.Failure where
 
 /-- What a program's start resets, of the process state it would otherwise inherit from the
 process that starts it, and through that process from the command that asked for the session: a
-handler ends at exec by itself, but an ignored signal, the signal mask and each open descriptor
-survive exec. -/
+handler ends at exec by itself, but an ignored signal, the signal mask, each open descriptor and an
+opt-out of transparent huge pages survive exec. -/
 structure Spawn.Reset where
   /-- Every signal goes back to its default action. -/
   dispositions : Bool
@@ -1748,6 +1748,8 @@ structure Spawn.Reset where
   mask : Bool
   /-- No descriptor stays open from 3 up, past the three of the program's terminal. -/
   descriptors : Bool
+  /-- Whether the program's opt-out of transparent huge pages is cleared. -/
+  hugePages : Bool
   deriving Repr, DecidableEq
 
 /-- What one of a started program's descriptors refers to. -/
@@ -1773,6 +1775,9 @@ structure Spawn.Started where
   blocked : Nat → Bool
   /-- What each descriptor, by number, refers to, `none` for one that is closed. -/
   descriptor : Nat → Option Spawn.Descriptor
+  /-- Whether its opt-out of transparent huge pages is clear: on Linux with transparent huge pages,
+  whether its `/proc` status reads `THP_enabled: 1`. -/
+  hugePages : Bool
 
 end Linger.Session
 
@@ -1853,9 +1858,11 @@ an entry. -/
 def Handable (entries : List (List UInt8)) : Prop := ∀ entry ∈ entries, 0 ∉ entry
 
 /-- What a clean start resets: every signal goes back to its default action, none stays blocked,
-and no descriptor stays open past the three of the program's terminal. -/
+no descriptor stays open past the three of the program's terminal, and the program's opt-out of
+transparent huge pages is cleared. -/
 @[expose]
-def cleanReset : Spawn.Reset := { dispositions := true, mask := true, descriptors := true }
+def cleanReset : Spawn.Reset :=
+  { dispositions := true, mask := true, descriptors := true, hugePages := true }
 
 /-- What a session's `info` reports of its start: its name, its program's pid, when it started, its
 command and the directory its program runs in, then, for a resume that runs it elsewhere than its

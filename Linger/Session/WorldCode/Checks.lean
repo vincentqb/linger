@@ -365,17 +365,19 @@ public def checkPtyHangs : IO Unit := do
     stop pid master (← reaped.get)
 
 /-- A started program holds no more than its start asks for, whatever the process that starts it
-holds: that process ignores SIGHUP, as a daemon does, and the program, a shell, finds its terminal
-on descriptors 0, 1 and 2, no other descriptor from 3 to 64 open, and SIGHUP and SIGINT able to
-reach it; on Linux, once it is `sleep`, which changes none of it, its `/proc` entry shows no signal
-ignored or blocked and, once `sleep` has closed what it opens as it starts, only descriptors 0, 1
-and 2, all its terminal. The runner holds no descriptor a start could pass on, so the descriptors'
-reset goes untested. -/
+holds: that process ignores SIGHUP, as a daemon does, and opts out of transparent huge pages, as
+linger does, and the program, a shell, finds its terminal on descriptors 0, 1 and 2, no other
+descriptor from 3 to 64 open, and SIGHUP and SIGINT able to reach it; on Linux, once it is `sleep`,
+which changes none of it, its `/proc` entry shows no signal ignored or blocked, on a kernel with
+transparent huge pages its opt-out of them clear, and, once `sleep` has closed what it opens as it
+starts, only descriptors 0, 1 and 2, all its terminal. The runner holds no descriptor a start could
+pass on, so the descriptors' reset goes untested. -/
 @[tests Spawn.Clean]
 public def checkSpawnClean : IO Unit := do
   IO.FS.withTempDir fun dir => do
       let out := (dir / "clean").toString
       ignoreSighup
+      disableThp
       let probe :=
         "if [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then tty=yes; else tty=no; fi; open=; n=3; \
         while [ \"$n\" -le 64 ]; do if [ -e \"/dev/fd/$n\" ]; then open=\"$open $n\"; fi; \
@@ -408,6 +410,11 @@ public def checkSpawnClean : IO Unit := do
               masks.all fun line =>
                 ((line.splitOn ":").getD 1 "").trimAscii.toString.all (· == '0') do
             refute s!"a started program finds signals ignored or blocked: {masks}"
+          if ← System.FilePath.isDir "/sys/kernel/mm/transparent_hugepage" then
+            let opted :=
+              ((← textOf s!"{entry}/status").splitOn "\n").filter (·.startsWith "THP_enabled:")
+            unless opted == ["THP_enabled:\t1"] do
+              refute s!"a started program finds its opt-out of transparent huge pages set: {opted}"
           -- What `sleep` opens itself while it starts, its libraries and the locale archive,
           -- closes before it sleeps, and what it inherited stays open: so the check waits for
           -- the descriptors to be its terminal's alone, and a start that passed one on fails.

@@ -108,11 +108,13 @@ def Spawn.Runs
 
 /-- The operating system starts a program as clean as its start asks. A program that `start dir
 prog args envp reset` starts has its session's terminal on descriptors 0, 1 and 2, and with
-`reset.dispositions` ignores no signal, with `reset.mask` blocks none, and with
-`reset.descriptors` has no other descriptor open, whatever the command that asked for the session
-ignored, blocked or left open. A program so started that finds a signal ignored or blocked, a
-descriptor from 3 up open, or another file than its terminal on 0, 1 or 2 falsifies it, as its
-`SigIgn`, `SigBlk` and `fd` entries under `/proc` show on Linux. -/
+`reset.dispositions` ignores no signal, with `reset.mask` blocks none, with `reset.descriptors`
+has no other descriptor open, and with `reset.hugePages` has its opt-out of transparent huge pages
+clear, whatever the command that asked for the session ignored, blocked, left open or opted out
+of. A program so started that finds a signal ignored or blocked, a descriptor from 3 up open,
+another file than its terminal on 0, 1 or 2, or its opt-out of transparent huge pages set
+falsifies it, as its `SigIgn`, `SigBlk`, `fd` and `THP_enabled` entries under `/proc` show on
+Linux. -/
 @[expose, reducible]
 def Spawn.Clean
     (start :
@@ -123,7 +125,8 @@ def Spawn.Clean
       (∀ fd, fd < 3 → started.descriptor fd = some .terminal) ∧
         (reset.dispositions = true → ∀ sig, started.ignored sig = false) ∧
         (reset.mask = true → ∀ sig, started.blocked sig = false) ∧
-        (reset.descriptors = true → ∀ fd, 3 ≤ fd → started.descriptor fd = none)
+        (reset.descriptors = true → ∀ fd, 3 ≤ fd → started.descriptor fd = none) ∧
+        (reset.hugePages = true → started.hugePages = true)
 
 /-- SIGKILL ends a process within the hang bound. `gone sig ms pid` says whether the process `pid`
 has ended `ms` milliseconds after signal `sig` reached it: SIGKILL, which no process can catch,

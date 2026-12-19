@@ -2018,10 +2018,29 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- the tty echoes what was typed, so `marker-$((21+21))` would appear on screen
   -- even if nothing ran; only `marker-42` says the shell executed it.
   let c1 ← e.spawn #["attach", "demo"] cols rows
-  let _ ← e.awaitClients "demo" 1
+  let attached ← e.awaitClients "demo" 1
   c1.type "echo marker-$((21+21))\r"
   expect (← c1.awaitText (← IO.mkRef ByteArray.empty) (hasText · "marker-42"))
       "attach: command executes, output streams back"
+  let unshown ← hugePagesUnshown
+  let read (record : IO String) : IO String := do
+    if unshown.isSome then
+      return ""
+    try
+      record
+    catch _ =>
+      return ""
+  let client := procField (← read (IO.FS.readFile s!"/proc/{c1.pid}/status")) "THP_enabled"
+  let daemon := procField (← read (e.daemonRecord "demo" "status")) "THP_enabled"
+  let held := procField (← read (e.daemonRecord "demo" "smaps_rollup")) "AnonHugePages"
+  expectMeasured unshown.isNone (attached && (unshown.isSome || client == some "0"))
+      s!"an attach client opts out of transparent huge pages: THP_enabled 0 in its /proc status \
+        ({hugePagesSaid unshown s!"{client}"})"
+  expectMeasured unshown.isNone
+      (attached && (unshown.isSome || daemon == some "0" && held == some "0 kB"))
+      s!"a session's daemon inherits the opt-out of transparent huge pages from the command that \
+        started it, and holds none: THP_enabled 0, AnonHugePages 0 kB \
+        ({hugePagesSaid unshown s!"{daemon}, {held}"})"
   -- 2. ctrl-\ detaches; the client exits but the session lives. WNOHANG waitpid
   -- sees the child gone (`Client.reap` returns the status; `-1` is "still running").
   c1.detach

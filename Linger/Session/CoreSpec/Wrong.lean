@@ -1640,7 +1640,14 @@ def readsUnreadableAsUnset (P : Process) : Process :=
 headline that a start runs what was asked rejects it. -/
 @[expose]
 def inheritsIgnored (P : Process) : Process :=
-  { P with reset := { dispositions := false, mask := true, descriptors := true } }
+  { P with
+    reset := { dispositions := false, mask := true, descriptors := true, hugePages := true } }
+
+/-- A wrong process: a start leaves its program with the opt-out of transparent huge pages its
+daemon holds. The headline that a start runs what was asked rejects it. -/
+@[expose]
+def keepsHugePagesOff (P : Process) : Process :=
+  { P with reset := { Start.cleanReset with hugePages := false } }
 
 /-- A wrong process: what `info` reports of a start names its directory alone. The headline that a
 start runs what was asked rejects it. -/

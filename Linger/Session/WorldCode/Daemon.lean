@@ -1739,7 +1739,8 @@ private def failureOf : SpawnFailure → Linger.Session.Spawn.Failure
 
 /-- What the operating system resets of a program's start, as linger's request says it. -/
 private def resetOf (reset : Linger.Session.Spawn.Reset) : SpawnReset :=
-  { dispositions := reset.dispositions, mask := reset.mask, descriptors := reset.descriptors }
+  { dispositions := reset.dispositions, mask := reset.mask, descriptors := reset.descriptors,
+    hugePages := reset.hugePages }
 
 /-- Why a program could not start, for a person. -/
 private def failureText (failure : Linger.Session.Spawn.Failure) (prog cwd : String) : String :=

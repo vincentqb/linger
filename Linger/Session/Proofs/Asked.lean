@@ -44,8 +44,8 @@ theorem RunsWhatWasAsked.start_runs (h : RunsWhatWasAsked P)
 
 /-- **`start_clean`, which `runs_what_was_asked` replaced**: of any parts that run what was asked,
 a program the operating system starts as clean as linger asks (`Spawn.Clean`) ignores no signal,
-blocks none, and has only its terminal open, on descriptors 0, 1 and 2, whatever environment it
-starts with. -/
+blocks none, has only its terminal open, on descriptors 0, 1 and 2, and has its opt-out of
+transparent huge pages clear, whatever environment it starts with. -/
 theorem RunsWhatWasAsked.start_clean (h : RunsWhatWasAsked P)
     (start :
       String → String → Array String → List (List UInt8) → Spawn.Reset → Option Spawn.Started)
@@ -55,10 +55,11 @@ theorem RunsWhatWasAsked.start_clean (h : RunsWhatWasAsked P)
       start dir (P.programOf shell argv).1 (P.programOf shell argv).2 envp P.reset = some program) :
     (∀ sig, program.ignored sig = false) ∧
       (∀ sig, program.blocked sig = false) ∧
-      ∀ fd, program.descriptor fd = if fd < 3 then some .terminal else none := by
-  obtain ⟨terminal, ignored, blocked, closed⟩ := clean _ _ _ _ _ _ ok
-  rw [h.2.1] at ignored blocked closed
-  refine ⟨ignored rfl, blocked rfl, fun fd => ?_⟩
+      (∀ fd, program.descriptor fd = if fd < 3 then some .terminal else none) ∧
+      program.hugePages = true := by
+  obtain ⟨terminal, ignored, blocked, closed, huge⟩ := clean _ _ _ _ _ _ ok
+  rw [h.2.1] at ignored blocked closed huge
+  refine ⟨ignored rfl, blocked rfl, fun fd => ?_, huge rfl⟩
   by_cases low : fd < 3
   · rw [ite_eq_left low]
     exact terminal fd low

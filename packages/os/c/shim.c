@@ -36,6 +36,9 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>  /* PR_SET_THP_DISABLE, the opt-out of transparent huge pages */
+#endif
 #ifdef __APPLE__
 #include <libproc.h>   /* proc_listallpids and PROC_PIDLISTFDS: the /proc-less reads of processes */
 #include <netinet/in.h>  /* IPPROTO_UDP: the /proc-less read of what a process is bound to */
@@ -226,10 +229,12 @@ static void close_from_3(int keep, int limit) {
 
 /* What a spawned program starts without, of the state this process would pass on: with
  * `dispositions`, every catchable signal goes back to its default action; with `mask`, no signal
- * stays blocked; with `descriptors`, no descriptor from 3 up stays open but `keep`. A handler
- * ends at exec by itself, but an ignored signal, the mask and every descriptor not marked
- * close-on-exec survive it. Runs after fork, with plain syscalls only. */
-static void spawn_reset(int dispositions, int mask, int descriptors, int keep, int limit) {
+ * stays blocked; with `descriptors`, no descriptor from 3 up stays open but `keep`; with
+ * `huge_pages`, on Linux, the opt-out of transparent huge pages is cleared. A handler ends at exec
+ * by itself, but an ignored signal, the mask, every descriptor not marked close-on-exec and the
+ * opt-out survive it. Runs after fork, with plain syscalls only. */
+static void spawn_reset(int dispositions, int mask, int descriptors, int huge_pages, int keep,
+                        int limit) {
     if (dispositions) {
         struct sigaction dfl;
         memset(&dfl, 0, sizeof dfl);
@@ -246,6 +251,11 @@ static void spawn_reset(int dispositions, int mask, int descriptors, int keep, i
         sigprocmask(SIG_SETMASK, &none, NULL);
     }
     if (descriptors) close_from_3(keep, limit);
+#ifdef __linux__
+    if (huge_pages) prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
+#else
+    (void)huge_pages;
+#endif
 }
 
 /* All argument vectors are built before fork; their strings remain borrowed. */
@@ -376,6 +386,16 @@ static int accept_cloexec(int fd) {
 LEAN_EXPORT lean_obj_res linger_ignore_sighup(void) {
     signal(SIGHUP, SIG_IGN);
     return io_ok_unit();
+}
+
+/* linger_disable_thp : IO Int64  (prctl PR_SET_THP_DISABLE on Linux: 0, or -errno; elsewhere 0) */
+LEAN_EXPORT lean_obj_res linger_disable_thp(void) {
+#ifdef __linux__
+    int64_t r = prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) < 0 ? -(int64_t)errno : 0;
+#else
+    int64_t r = 0;
+#endif
+    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)r));
 }
 
 /* -------------------------------------------------------------------- */
@@ -600,13 +620,14 @@ static char **exact_envp(b_lean_obj_arg exact) {
 
 /* linger_spawn_pty : UInt32 -> UInt32 -> @& String -> @& String
  *                 -> @& Array String -> Bool -> @& Array ByteArray
- *                 -> Bool -> Bool -> Bool -> IO (Except (UInt8 × String) UInt64)
+ *                 -> Bool -> Bool -> Bool -> Bool -> IO (Except (UInt8 × String) UInt64)
  * open a pty and fork+execve a child on its slave, with PATH lookup. Returns
  * pid<<32 | masterFd. cwd "" = inherit; a cwd the child cannot enter is a
  * failure, whatever $HOME is. Without `exact`, the child's environment is this
  * process's, unchanged; with `exact`, it is exactly the entries of exact_env,
  * in order, byte for byte. Child resets SIGPIPE/SIGHUP to default before exec,
- * and with dispositions, mask and descriptors does what spawn_reset says.
+ * and with dispositions, mask, descriptors and huge_pages does what spawn_reset
+ * says.
  *
  * A program that cannot start is answered Except.error (why, the OS's words):
  * why 1 is its directory (125, as env -C), 2 no such program (127), 3 found
@@ -623,8 +644,8 @@ LEAN_EXPORT lean_obj_res linger_spawn_pty(uint32_t cols, uint32_t rows,
                                        b_lean_obj_arg cwd,
                                        b_lean_obj_arg prog, b_lean_obj_arg args,
                                        uint8_t exact, b_lean_obj_arg exact_env,
-                                       uint8_t dispositions,
-                                       uint8_t mask, uint8_t descriptors) {
+                                       uint8_t dispositions, uint8_t mask,
+                                       uint8_t descriptors, uint8_t huge_pages) {
     struct winsize ws;
     memset(&ws, 0, sizeof ws);
     ws.ws_col = (unsigned short)cols;
@@ -722,7 +743,7 @@ LEAN_EXPORT lean_obj_res linger_spawn_pty(uint32_t cols, uint32_t rows,
             spawn_fail(errPipe[1], "dup2", errno);
         if (slave > 2) close(slave);
         if (dir[0] != '\0' && chdir(dir) != 0) spawn_fail(errPipe[1], "chdir", errno);
-        spawn_reset(dispositions, mask, descriptors, errPipe[1], limit);
+        spawn_reset(dispositions, mask, descriptors, huge_pages, errPipe[1], limit);
         exec_search(argv, shargv, envp, path);
         spawn_fail(errPipe[1], "execve", errno);
     }
@@ -776,8 +797,9 @@ static lean_obj_res piped_started(pid_t pid, int input, int output, int errors) 
  * close-on-exec, so no other program this process starts inherits one, and
  * blocking. With `isolated` the child leads a new session and process group;
  * otherwise it shares this process's, and its terminal. As spawn_reset says,
- * the child starts with every signal at its default action, none blocked and no
- * descriptor open but 0, 1 and 2.
+ * the child starts with every signal at its default action, none blocked, its
+ * opt-out of transparent huge pages cleared and no descriptor open but 0, 1
+ * and 2.
  *
  * A program that cannot start is answered Except.error (why, the OS's words) as
  * linger_spawn_pty answers it: why 2 no such program, 3 found but not runnable,
@@ -833,11 +855,11 @@ LEAN_EXPORT lean_obj_res linger_spawn_piped(b_lean_obj_arg prog, b_lean_obj_arg 
     if (pid == 0) {
         /* child: no handler of this process's runs here once the dispositions are
          * reset, and dup2 leaves 0, 1 and 2 open across the exec */
-        spawn_reset(1, 1, 0, errPipe[1], limit);
+        spawn_reset(1, 1, 0, 1, errPipe[1], limit);
         if (isolated && setsid() < 0) spawn_fail(errPipe[1], "setsid", errno);
         if (dup2(in[0], 0) < 0 || dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0)
             spawn_fail(errPipe[1], "dup2", errno);
-        spawn_reset(0, 0, 1, errPipe[1], limit);
+        spawn_reset(0, 0, 1, 0, errPipe[1], limit);
         exec_search(argv, shargv, envp, path);
         spawn_fail(errPipe[1], "execve", errno);
     }

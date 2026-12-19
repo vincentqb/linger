@@ -66,10 +66,12 @@ alone. -/
 theorem programOf_exact (shell : String) (argv : List String) :
     programOf shell argv = (argv.headD shell, (argv.drop 1).toArray) := by cases argv <;> rfl
 
-/-- A session's program starts with every signal at its default action, none blocked, and no
-descriptor open past the three of its terminal. -/
-theorem reset_clean : reset.dispositions = true ∧ reset.mask = true ∧ reset.descriptors = true :=
-  ⟨rfl, rfl, rfl⟩
+/-- A session's program starts with every signal at its default action, none blocked, no
+descriptor open past the three of its terminal, and its opt-out of transparent huge pages
+cleared. -/
+theorem reset_clean :
+    reset.dispositions = true ∧
+      reset.mask = true ∧ reset.descriptors = true ∧ reset.hugePages = true := ⟨rfl, rfl, rfl, rfl⟩
 
 /-- A program that could not start makes `start` return what a shell or `env -C` reports. -/
 theorem failureStatus_exact (why : String) :

@@ -35,6 +35,9 @@ namespace Os.Boundary
 @[extern "linger_ignore_sighup"]
 private opaque ignoreSighup : IO Unit
 
+@[extern "linger_disable_thp"]
+private opaque disableThp : IO Int64
+
 @[extern "linger_close"]
 private opaque close (fd : UInt32) : IO Unit
 
@@ -54,7 +57,7 @@ private opaque poll (fds : @& Array UInt32) (events : @& Array UInt32) (timeoutM
 @[extern "linger_spawn_pty"]
 private opaque spawnPty (cols rows : UInt32) (cwd : @& String) (prog : @& String)
     (args : @& Array String) (exact : Bool) (exactEnv : @& Array ByteArray)
-    (dispositions mask descriptors : Bool) : IO (Except (UInt8 × String) UInt64)
+    (dispositions mask descriptors hugePages : Bool) : IO (Except (UInt8 × String) UInt64)
 
 @[extern "linger_spawn_piped"]
 private opaque spawnPiped (prog : @& String) (args : @& Array String) (isolated : Bool) :

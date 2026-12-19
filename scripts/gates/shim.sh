@@ -82,7 +82,9 @@
 # (fchmod(2)), so that linger keeps its sockets and its state only in a directory of the user's
 # own, closed to everyone else, to which no link another user planted leads (`user_alone`); Lean
 # core's metadata has no owner or mode, and its chmod goes by path.
-SHIM_CAP=43
+# 44: prctl(2)'s PR_SET_THP_DISABLE, so that linger's processes take no transparent huge page;
+# Lean core has no prctl.
+SHIM_CAP=44
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

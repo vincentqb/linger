@@ -71,6 +71,11 @@ private def checkWinsize (cols rows : UInt32) : IO Unit := do
 /-- Daemon-side: survive controlling-terminal death. -/
 def ignoreSighup : IO Unit := Boundary.ignoreSighup
 
+/-- prctl(2)'s PR_SET_THP_DISABLE on Linux: from then on this process takes no transparent huge
+page, nor does a process it starts that keeps the opt-out, as fork and exec do. Elsewhere it does
+nothing, and a refusal is ignored. -/
+def disableThp : IO Unit := discard Boundary.disableThp
+
 /-- close(2); a close error is not actionable and is ignored. -/
 def close (fd : UInt32) : IO Unit := Boundary.close fd
 
@@ -150,9 +155,9 @@ private def failureWords : SpawnFailure → String
   | .notFound why | .notRunnable why | .tooBig why => s!"spawn_pty: execve: {why}"
 
 /-- What a spawned program starts without, of the state this process would pass on to it: a
-handler it installed ends at exec by itself, but an ignored signal, the signal mask and each
-descriptor not marked close-on-exec survive exec, and with them whatever the command that started
-this process left there. -/
+handler it installed ends at exec by itself, but an ignored signal, the signal mask, each
+descriptor not marked close-on-exec and an opt-out of transparent huge pages survive exec, and with
+them whatever the command that started this process left there. -/
 structure SpawnReset where
   /-- Every signal back at its default action. -/
   dispositions : Bool := true
@@ -160,6 +165,8 @@ structure SpawnReset where
   mask : Bool := true
   /-- No descriptor open from 3 up. -/
   descriptors : Bool := true
+  /-- The opt-out of transparent huge pages cleared. -/
+  hugePages : Bool := true
   deriving Repr, DecidableEq
 
 /-- posix_openpt + execve. A bare program is searched in the child's PATH;
@@ -172,8 +179,9 @@ whatever `$HOME` is: a resume chooses its directory before (`Linger.Os.Env.resum
 must fit 16 bits.
 
 Returns `(pid, master)`: the child, with its terminal on descriptors 0, 1 and 2, SIGPIPE and
-SIGHUP at their defaults and, as `reset` asks, every signal at its default action, none blocked
-and no other descriptor open, and the pty master, close-on-exec and blocking. The C side closes
+SIGHUP at their defaults and, as `reset` asks, every signal at its default action, none blocked,
+no other descriptor open and its opt-out of transparent huge pages cleared, and the pty master,
+close-on-exec and blocking. The C side closes
 the descriptors with `close_range` where Linux has it, and else one by one below the soft limit
 on open files. A program that cannot start is a `SpawnFailure`, one given more words and
 environment than an exec takes among them (`SpawnFailure.tooBig`, `Os.Exec.Within`); the other
@@ -190,7 +198,7 @@ def trySpawnPty (cols rows : UInt32) (cwd prog : String) (args : Array String) (
         throw (IO.userError "spawnPty: an environment entry holds a NUL")
   let spawned ←
     Boundary.spawnPty cols rows cwd prog args env.isSome (env.getD #[]) reset.dispositions
-        reset.mask reset.descriptors
+        reset.mask reset.descriptors reset.hugePages
   match spawned with
   | .ok packed =>
     return .ok ((packed >>> 32).toUInt32, packed.toUInt32)
@@ -203,7 +211,7 @@ def trySpawnPty (cols rows : UInt32) (cwd prog : String) (args : Array String) (
   | .error (_, why) =>
     return .error (.notRunnable why)
 
-/-- `trySpawnPty`, throwing when the program cannot start; `reset` asks for all three resets
+/-- `trySpawnPty`, throwing when the program cannot start; `reset` asks for all four resets
 unless the caller says otherwise, and the program inherits this process's environment unless
 `env` gives its own. -/
 def spawnPty (cols rows : UInt32) (cwd prog : String) (args : Array String)
@@ -233,10 +241,11 @@ structure Piped where
 process keeps (`Piped`). A bare program is searched in PATH and a slash-qualified one runs
 directly, and executable text without a shebang runs through `/bin/sh`, as for `trySpawnPty`. The
 program runs with this process's environment and directory, unchanged, and starts with every
-signal at its default action, none blocked and no descriptor open but 0, 1 and 2, whatever this
-process holds: Lean's runtime ignores SIGPIPE, which a program it starts with `IO.Process.spawn`
-inherits. With `isolated` it leads a new session and process group, with no terminal; otherwise
-it shares this process's group and terminal, as a program a shell runs in the foreground does.
+signal at its default action, none blocked, no descriptor open but 0, 1 and 2 and its opt-out of
+transparent huge pages cleared, whatever this process holds: Lean's runtime ignores SIGPIPE, which
+a program it starts with `IO.Process.spawn` inherits. With `isolated` it leads a new session and
+process group, with no terminal; otherwise it shares this process's group and terminal, as a
+program a shell runs in the foreground does.
 
 A program that cannot start is a `SpawnFailure`, `notFound`, `notRunnable` or `tooBig` as for
 `trySpawnPty`, which the C side reports over a close-on-exec pipe after reaping the child, so no

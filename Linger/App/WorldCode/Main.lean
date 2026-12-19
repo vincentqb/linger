@@ -24,8 +24,9 @@ private def source : Linger.App.Api.Source where
   dismiss := Linger.Import.Shell.dismiss
   save := Linger.Import.Shell.exportSave
 
-/-- The executable: the command line's route (`Entry.route`) sends the argv to interactive selection
-or a session command, each of which answers. An uncaught error prints `linger: <error>` and answers
+/-- The executable: it opts out of transparent huge pages first (`Os.Shell.disableThp`), then the
+command line's route (`Entry.route`) sends the argv to interactive selection or a session command,
+each of which answers. An uncaught error prints `linger: <error>` and answers
 `notDone`. The chooser, `serve` and `serve-table` list the latest tmux-resurrect save, and the
 chooser its namespace's sessions: a variable they would read for a path whose bytes are not UTF-8
 is refused before they draw or write anything (`Paths.dirs`, `Import.Shell.readable`). Whatever
@@ -34,6 +35,7 @@ the route, the process exits with the code of its answer, but for one a signal s
 catch it ends, so its caller sees the signal itself, and exits with the code only if the signal
 does not end it. -/
 def main (args : List String) : IO UInt32 := do
+  Os.Shell.disableThp
   let answer : Linger.Os.Answer ←
     try
       match Linger.App.cli.route args with

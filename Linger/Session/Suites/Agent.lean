@@ -711,8 +711,9 @@ command's output sees the end once `start` returns, and a reader of its errors t
 closes what it was left from 10 up, which it reads in Linux's `/proc` (without it that check says
 SKIP), and the session's program must find no descriptor from 3 to 64 open and SIGINT able to reach
 it. On Linux the program's `/proc` entry shows it, after it `exec`s `sleep`, with no signal ignored
-or blocked and only descriptors 0, 1 and 2, all its terminal; without `/proc` those two checks say
-SKIP once the probe's part of each holds. -/
+or blocked, only descriptors 0, 1 and 2, all its terminal, and the opt-out of transparent huge pages
+its daemon holds cleared; without `/proc` those three checks say SKIP once the probe's part of each
+holds, and the last also on a kernel without transparent huge pages. -/
 private def cleanChecks (e : Env) : IO Unit := do
   let out := s!"{e.dir}/fresh.out"
   let parent :=
@@ -792,6 +793,11 @@ private def cleanChecks (e : Env) : IO Unit := do
   expectMeasured measured (interrupts && (!measured || signalsClear))
       s!"the session's program starts with no signal ignored or blocked: SIGINT reaches it \
         ({oneLine saw}; {masks})"
+  let unshown ← hugePagesUnshown
+  let huge := if slept then procField status "THP_enabled" else none
+  expectMeasured unshown.isNone (shown && (unshown.isSome || huge == some "1"))
+      s!"the session's program starts with the opt-out of transparent huge pages its daemon holds \
+        cleared: THP_enabled 1 ({hugePagesSaid unshown s!"{huge}"})"
   e.killAll #["fresh"]
   discard <| await "the parent's output to end" (IO.hasFinished output)
 

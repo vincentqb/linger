@@ -1928,13 +1928,14 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
 
 /-- Shell lines with which a transport, as it answers, records under the prefix `probe` what it
 was started with: where `/proc` tells them, the signals a program it starts blocks and ignores,
-which the shell hands on as it was given them, though it ignores SIGQUIT itself, whether its
-environment is its parent's, linger's, and its session and linger's; then the names of the
-descriptors a program it starts holds, that program's own among them, its words, its directory, its
-id, and its process group and linger's. -/
+which the shell hands on as it was given them, though it ignores SIGQUIT itself, the opt-out of
+transparent huge pages that program holds, whether its environment is its parent's, linger's, and
+its session and linger's; then the names of the descriptors a program it starts holds, that
+program's own among them, its words, its directory, its id, and its process group and linger's. -/
 private def probeLines (probe : String) : String :=
   s!"  probe={shellQuote probe}\n" ++ "  if [ -r /proc/self/status ]; then\n" ++
     "    grep -E '^Sig(Blk|Ign):' /proc/self/status > \"$probe.signals\"\n" ++
+    "    grep '^THP_enabled:' /proc/self/status > \"$probe.thp\"\n" ++
     "    if cmp -s /proc/$$/environ \"/proc/$PPID/environ\"; then same=yes; else same=no; fi\n" ++
     "    printf '%s\\n' \"$same\" > \"$probe.environment\"\n" ++
     "    { ps -o sid= -p $$; ps -o sid= -p \"$PPID\"; } > \"$probe.session\"\n" ++
@@ -1967,7 +1968,8 @@ private def unmasked (lines : List String) : Bool :=
 own, and a command's, which stays in linger's, each through `Command.talk`: linger's words, its
 directory and no descriptor but its standard three, and, where `/proc` tells them, linger's
 environment, every signal at its default and none blocked, as before linger kept a transport's
-pipes itself, but for the SIGPIPE Lean's runtime ignores, which a transport no longer inherits. -/
+pipes itself, but for the SIGPIPE Lean's runtime ignores, which a transport no longer inherits,
+and, on a kernel with transparent huge pages, the opt-out of them linger holds cleared. -/
 private def startChecks (e : Env) (h : Hosts) : IO Unit := do
   let root := System.FilePath.mk e.dir / "start"
   IO.FS.createDirAll root
@@ -1994,7 +1996,9 @@ private def startChecks (e : Env) (h : Hosts) : IO Unit := do
   let measured ← System.FilePath.pathExists "/proc/self/status"
   let mut portable := listed.held && commandRc == 0
   let mut proc := true
+  let mut huge := true
   let mut seen : List String := []
+  let mut opted : List (List String) := []
   for (path, isolated) in [(listing, true), (command, false)] do
     let descriptors ← probed path "descriptors"
     let words ← probed path "words"
@@ -2018,11 +2022,18 @@ private def startChecks (e : Env) (h : Hosts) : IO Unit := do
         directory == [here] &&
         grouped
     proc := proc && unmasked signals && environment == ["yes"] && sessioned
+    let thp ← probed path "thp"
+    huge := huge && thp == ["THP_enabled:\t1"]
     seen := seen ++ [s!"{descriptors} {group} {session} {signals} {environment}"]
+    opted := opted ++ [thp]
   expect portable
       s!"a transport starts with linger's words, in its directory, holding no descriptor but its standard three, a listing's leading a process group of its own and a command's in linger's ({listed.held}, {commandRc}, {commandErr}, {seen}){heldNote [listed]}"
   expectMeasured measured (!measured || proc)
       s!"a transport starts with linger's environment, every signal at its default and none blocked, a listing's in a session of its own and a command's in linger's ({seen})"
+  let unshown ← hugePagesUnshown
+  expectMeasured unshown.isNone (unshown.isSome || huge)
+      s!"a transport starts with the opt-out of transparent huge pages linger holds cleared: \
+        THP_enabled 1 ({hugePagesSaid unshown s!"{opted}"})"
 
 /-- A transport that refuses `serve`, exiting 2 as a linger without it does, once it has written
 1 MiB to each of its outputs after its input ended, as a host's shell that greets at length can: a
