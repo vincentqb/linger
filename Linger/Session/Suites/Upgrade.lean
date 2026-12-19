@@ -39,6 +39,9 @@ daemon serves on; an upgraded image derives the session's paths with no second l
 that changed since, serves the session and removes its sockets' files as it ends; a handoff that
 does not load ends the session as a kill ends it, though the session's name cannot be read; and an
 image that cannot take the daemon lock serves without it, and a stop signal then saves the session.
+An upgrade whose handoff the disk holds up past the replace fence's wait is refused once that wait
+has passed, and the daemon serves on, refusing every upgrade until the handoff lands, which it then
+removes.
 
 A command that must speak a session's wire (`Api.Act.needsWire`), by a binary of a higher build,
 hands the daemon over to that binary first (`upgrade_continues`): an attach in either mode, a send
@@ -1133,11 +1136,72 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
   finally
     e.killAll #["logs", "opened", "unloaded", "lockless"]
 
+/-- Let the write blocked in its open of the FIFO `fifo` go on, as a disk that at last takes it:
+read the FIFO where it is to its end, so that the write gives it its bytes and lands. The reader's
+status, `none` when it did not end within the hang guard. -/
+private def readFifo (fifo : String) : IO (Option UInt32) := do
+  let reader ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > /dev/null", "sh", fifo],
+            stdin := .null, stdout := .null, stderr := .null }
+  awaitProcess reader s!"a write to give the FIFO {fifo} its bytes"
+
+/-- An upgrade whose handoff the disk holds up past the replace fence's wait
+(`Session.Disk.waitMs`), here because a FIFO that nothing reads is where the handoff goes, so that
+its write blocks in its open (`late_disk_told`, `late_writes_undone`): the daemon refuses it once
+that wait has passed, saying so, and serves on meanwhile, its image kept; while the handoff is on
+its way it refuses every upgrade at once, saying why (`Process.bars`); and once the FIFO is read,
+so that the write lands, it removes the handoff, after which an upgrade goes through, its target
+`next`. -/
+private def lateHandoff (e : Env) (next : String) : IO Unit := do
+  let handoff := s!"{e.dir}/logs/late.handoff"
+  let socket := s!"{e.dir}/late.sock"
+  try
+    let (startRc, _, _) ← e.cli #["start", "late", "/bin/cat"]
+    let daemon ← e.daemonPid "late"
+    let image ← imageOf (daemon.getD 0)
+    let made := (← IO.Process.output { cmd := "mkfifo", args := #[handoff] }).exitCode == 0
+    let waitMs := Linger.Session.process.diskWaitMs
+    let askedAt ← monotonicMs
+    let late ← askUpgrade socket next (waitMs + hangMs)
+    let tookMs := (← monotonicMs) - askedAt
+    let (sendRc, _, _) ← e.cli #["send", "late", "served\n"]
+    let served ←
+      await "capture of late to show served" do
+          return has (← e.out #["capture", "late"]) "served"
+    let barred ← askUpgrade socket next
+    expect
+        (startRc == 0 && made &&
+          late.any (fun why => has why "did not reach the disk" && has why "keeps running") &&
+          tookMs ≥ waitMs &&
+          sendRc == 0 &&
+          served &&
+          barred.any (has · "still on their way") &&
+          daemon.isSome &&
+          (← e.daemonPid "late") == daemon &&
+          (← imageOf (daemon.getD 0)) == image)
+        s!"an upgrade whose handoff the disk holds up past the replace fence's wait is refused \
+          once it has passed, saying so, and the daemon serves on meanwhile, its image kept, \
+          refusing every upgrade while the handoff is on its way ({late}, after {tookMs} ms; \
+          {barred})"
+    let read ← readFifo handoff
+    let removed ←
+      await "the daemon to remove the late handoff" do
+          return !(← System.FilePath.pathExists handoff)
+    let upgraded ← askUpgrade socket next
+    expect (read == some 0 && removed && upgraded.isNone && (← e.daemonPid "late") == daemon)
+        s!"once a late handoff lands the daemon removes it, and an upgrade then goes through \
+          ({read}, {upgraded})"
+  finally
+    e.killAll #["late"]
+
 /-- The upgrade suite. The hand-overs and the hand-over of a stopped daemon, which wait out a daemon
 stopped for a while, run beside the upgrades of the suite's directory (`together`), each in a
 directory of its own (`Env.apart`), since a listing there asks every session of its directory, as
-do the upgrades into an image that cannot take over its signal pipe, and the upgrades that lose no
-session to what they look at, which change their directory beneath its daemons. -/
+do the upgrades into an image that cannot take over its signal pipe, the upgrades that lose no
+session to what they look at, which change their directory beneath its daemons, and the upgrade
+whose handoff is late, which waits out the replace fence. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
     let next := s!"{e.dir}/linger-next"
@@ -1145,6 +1209,6 @@ def run : IO UInt32 :=
     together
         [upgradeChecks e next, handoverChecks (← e.apart "handover"),
           stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next,
-          keptChecks (← e.apart "kept") next]
+          keptChecks (← e.apart "kept") next, lateHandoff (← e.apart "late") next]
 
 end Linger.Session.Suites.Upgrade

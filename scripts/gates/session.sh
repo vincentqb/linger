@@ -344,21 +344,34 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]to
 # A daemon writes only the handoff `Handoff.save` gives, which refuses a session it would lose
 # part of, and replaces its image only with a binary that takes the handoff written for it
 # (`upgrade_continues`): `upgradeTo` reads the formats the binary prints as the process's
-# `readFormats` does and refuses before its saves as the process's `proceeds` does on them alone,
-# writes the handoff, at a path it derives within the write's `try`, so that a directory linger
-# refuses keeps its image as a full disk does, runs the binary as `__handoff-takes PATH`, reads its
-# answer as the process's `readTakes` does, decides by the process's `proceeds` on both probes'
-# answers and, on any answer but yes, removes the handoff and keeps its image, all before its one
-# exec, which keeps the process's `kept`; the routes print the process's `formatsText` and answer
-# by the binary's own load (the process's `takes`) in the process's `takesLine`.
-# Linger.Session.Suites.Upgrade refuses a target that declines, one that does not know the question
-# and a handoff that cannot be written, in a logs directory linger refuses.
+# `readFormats` does and refuses before its writes as the process's `proceeds` does on them alone,
+# saves its checkpoint and writes the handoff off its loop, the handoff at a path it derives within
+# the write, so that a directory linger refuses keeps its image as a full disk does, and waits for
+# them and every other write in flight at the replace fence (`await`, `late_disk_told`), doing each
+# undo it asks; when they do not all land in time, or one fails, it keeps its image and holds the
+# fence's gate, which removes the handoff once it lands, every round looking at it, and bars every
+# upgrade until the last of them is over, as the process's `bars` says. Once they landed in time it
+# runs the binary as `__handoff-takes PATH`, reads its answer as the process's `readTakes` does,
+# decides by the process's `proceeds` on both probes' answers and, on any answer but yes, removes
+# the handoff and keeps its image, all before its one exec, which keeps the process's `kept`; the
+# routes print the process's `formatsText` and answer by the binary's own load (the process's
+# `takes`) in the process's `takesLine`. Linger.Session.Suites.Upgrade refuses a target that
+# declines, one that does not know the question, a handoff that cannot be written, in a logs
+# directory linger refuses, and one the disk holds up past the fence's wait, refusing every upgrade
+# until it lands, and then removing it.
 for tie in \
   '[|] [.]ok answer => match Linger[.]Session[.]process[.]readFormats answer with [|] some formats => pure formats' \
   'unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] [(]some true[)] do' \
-  'let handoff ← match M[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] let path ← try let path ← Paths[.]handoffPath id Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] pure path catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  'if rt[.]replacing[.]any [(]Linger[.]Session[.]process[.]bars ·[.]gate[)] then return [(]rt, "the writes of an earlier upgrade are still on their way to the disk; try again"[)]' \
+  'let handoff ← match M[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)]' \
+  'let saves ← rt[.]saves[.]ask [(]rt[.]saveWrite rt[.]st[)] let write ← IO[.]asTask [(]do let path ← Paths[.]handoffPath id Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] pure path[)] Task[.]Priority[.]dedicated let rt := [{] rt with saves, handoff := some write, handedOff := none [}] let waits := rt[.]busy let [(]rt, w, acts, fedBack[)] ← await rt [.]replace waits let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt' \
+  'unless acts[.]contains [(][.]next [.]proceed[)] do let failed :=' \
+  'return [(]← kept [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}] why[)] let some [(][.]ok path[)] := rt[.]handedOff [|] return [(]← kept rt "the handoff.s path is not known"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do return [(]← kept [(]← dropHandoff rt[)] s!"[{]exe[}] [{]untaken asked taken[}]"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe' \
+  'private def lookReplacing [(]rt : Rt M[)] : IO [(]Rt M[)] := do let some w := rt[.]replacing [|] return rt let [(]w, acts[)] := w[.]ends rt let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt return [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}]' \
+  'let rt ← collectFinal rt let rt ← collectHandoff rt let rt ← lookReplacing rt' \
+  'rt ← collectHandoff rt [(]block := true[)] rt ← lookReplacing rt'; do
   flat_has "$daemon_code" "$tie" \
-    || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
+    || fail "a daemon execs a new image before that binary takes the handoff written for it, or past a replace fence other than the process's: $tie"
 done
 [ "$(code_count '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 1 ] \
   || fail "a program module execs an image other than where an upgrade asks the binary first"
