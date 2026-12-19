@@ -3,11 +3,13 @@ module
 import all Linger.Session.CoreCode.Checkpoint
 import all Terminal.CoreCode.Vt
 -- `Terminal.Proofs.Vt` for `Good`, and for the three claims about the decoder's door
--- (`ofDecoded_good`, `ofDecoded_of_good`, `ofDecoded_none_of_cols_zero`) — the codec's
+-- (`ofDecoded_good`, `ofDecoded_of_good`, `decodable_of_ofDecoded`) — the codec's
 -- theorems are stated in terms of it, since `rVt` validates through `Vt.ofDecoded` rather
 -- than forging a `Vt`. `import all` because those declarations are
--- module-private, as the `Vt` seal forces.
+-- module-private, as the `Vt` seal forces. `Terminal.Proofs.Vt.HistoryLaid` for the history
+-- every live terminal holds, laid out and no wider than a screen, which the door asks of it.
 import all Terminal.Proofs.Vt
+import all Terminal.Proofs.Vt.HistoryLaid
 import Linger.Session.Proofs.Machine
 
 -- A `module` with no `public section`, so every declaration here is module-private, as it
@@ -17,9 +19,9 @@ import Linger.Session.Proofs.Machine
 
 /-! # The reboot-resume codec theorems
 
-The headline `formats_round_trip` (Challenge.lean, part 4) rests on `loadBytes_saveBytes_fit`,
+The headline `formats_round_trip` (Challenge.lean, part 4) rests on `loadBytes_saveBytes_within`,
 `loadBytes_resave` and `loadBytes_decodable` below, the byte-array forms (see "What the runtime
-calls") of `load_save_fit`, `load_resave` and `load_decodable`. A
+calls") of `load_save_fit`, `load_save_outside`, `load_resave` and `load_decodable`. A
 checkpoint round-trips modulo `Vt.quiesce`; the round trip is exact when the parser is
 already quiescent (`load_save_exact`), as every decoded checkpoint's is, since the codec
 deliberately forgets partial escape sequences. Totality of `load` on arbitrary bytes is by
@@ -28,17 +30,20 @@ theorem.
 
 Every default combinator round-trip is unconditional: `wNat` is LEB128, so
 there is no "fits in N bits" side condition anywhere in the format.
-Optional count limits are filters on these same decoded values; `rVt_unbounded`
-proves that the earlier resource guards preserve the complete decoder's result.
+Optional count limits are filters on these same decoded values; `rVt_guarded` proves that the
+earlier resource guards refuse exactly the records whose fields are outside the store's bounds
+(`fieldsWithin`) and leave the complete decoder's result on every other.
 
-**The `Vt` round trip is not.** `rVt` hands its decoded fields to
+**The `Vt` round trip is not.** `rVt` refuses the record of a terminal outside the store's bounds
+(`within`, `rt_vt_outside`) and hands the decoded fields of any other to
 `Vt.ofDecoded`, which returns `none` unless they describe a `Good` **and** `Renderable`
 state with a ruler the width of the screen, so `rt_vt` and everything above it carries those
-three hypotheses — satisfied by every live session (`load_save_live`), and false of exactly the
-records the validation exists to refuse. The two directions are `rVt_good`/`rVt_shape` and
-`load_good`/`load_renderable`/`load_tabsOk` (nothing bad is ever decoded, for **any** byte
-string) and `load_save_none_of_cols_zero` (the canonical junk record is refused rather than
-clamped).
+three hypotheses and a fourth, the history the door asks of what it returns, laid out and no
+wider than a screen (`HistoryLaid`) — satisfied by every live session (`load_save_live`), and
+false of exactly the records the validation exists to refuse. The two directions are
+`rVt_good`/`rVt_shape` and `load_good`/`load_renderable`/`load_tabsOk` (nothing bad is ever
+decoded, for **any** byte string) and `load_save_none_of_cols_zero` (the canonical junk record is
+refused rather than clamped).
 -/
 
 namespace Linger.Session.Checkpoint
@@ -360,19 +365,25 @@ theorem rt_ring (r : Ring) (rest : List UInt8) :
   simp only [List.append_assoc, rt_nat, rt_list rt_row, Option.bind_eq_bind, Option.bind_some,
     Array.toArray_toList]
 
-theorem rRing_bounded (bytes : List UInt8) (limit : Nat) :
-    rRing bytes (some limit) = (rRing bytes).filter (fun out => out.1.size ≤ limit) := by
+/-- The history reader's guards change only acceptance: a history of at most `limit` rows, none of
+more than `length` cells. -/
+theorem rRing_bounded (bytes : List UInt8) (limit length : Nat) :
+    rRing bytes (some limit) (some length) =
+      (rRing bytes).filter
+        (fun out =>
+          out.1.data.toList.all (fun row => row.size ≤ length) && out.1.size ≤ limit) := by
   unfold rRing
   cases hn : rNat bytes with
   | none => rfl
   | some pair =>
     obtain ⟨start, rest⟩ := pair
-    simp only [Option.bind_eq_bind, Option.bind_some, rList_bounded]
+    simp only [Option.bind_eq_bind, Option.bind_some, rRows_bounded]
     cases hr : rList rRow rest with
     | none => rfl
     | some pair =>
       obtain ⟨rows, tail⟩ := pair
-      by_cases h : rows.length ≤ limit <;> simp [Option.filter_some, Ring.size, h]
+      cases h : rows.all (fun row => row.size ≤ length) <;> by_cases h2 : rows.length ≤ limit <;>
+        simp [Option.filter_some, Ring.size, h, h2]
 
 theorem rt_alt : RT (fun a => wAlt a) (fun l => rAlt l) := by
   unfold wAlt rAlt
@@ -546,95 +557,132 @@ theorem gridOk_bounded {cols rows : Nat} {grid : Array Row} (h : GridOk cols row
   simp only [decide_eq_true_eq]
   exact Nat.le_of_eq hs
 
-/-- Fitting a row keeps its width. -/
-theorem size_fit (r : Row) : (Row.fit r).size = r.size := by
-  unfold Row.fit
-  rw [size_mend, Array.size_map]
+/-- The default kept screen is within the dimensions it stands for. -/
+theorem keptDefault_within (cols rows : Nat) (alt : Option (Array Row × Saved)) :
+    screenWithin cols rows (keptDefault cols rows alt).1 = true := by
+  unfold keptDefault
+  split
+  · simp [screenWithin]
+  · exact gridOk_bounded (gridOk_replicate cols rows {})
 
-/-- A grid whose fit a repaint can reproduce is within the dimensions, as the fit keeps each row's
-width and the number of rows. -/
-theorem gridOk_fit_bounded {cols rows : Nat} {grid : Array Row}
-    (h : GridOk cols rows (grid.map Row.fit)) :
-    (grid.toList.all (fun row => row.size ≤ cols) && grid.size ≤ rows) = true := by
-  have bounded := gridOk_bounded h
-  simpa only [Array.toList_map, List.all_map, Function.comp_def, size_fit, Array.size_map] using
-    bounded
+/-- What a record says of the kept screen is within the dimensions exactly when the terminal's is:
+the screen it holds, or the default that stands for it, which is. -/
+theorem keptOf_within (v : Vt) :
+    (keptOf v).all (fun screen => screenWithin v.cols v.rows screen.1) =
+      (some (v.altKept, v.altSaved)).all (fun screen => screenWithin v.cols v.rows screen.1) := by
+  unfold keptOf
+  split
+  · rename_i h
+    have hk : v.altKept = (keptDefault v.cols v.rows v.altGrid).1 := congrArg Prod.fst h
+    simp only [Option.all_none, Option.all_some, hk, keptDefault_within]
+  · rfl
 
-/-- Every state accepted by the existing decoder door passes the earlier resource
-guards. In particular, no bound on history row widths is inferred here. -/
-theorem ofDecoded_bounds {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
-    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
-    {alt : Option (Array Row × Saved)} {saved : Saved} {title : String} {g0 g1 shift bell : Bool}
-    {last : Option Char} {slots : Slots} {kept : Array Row} {keptSaved : Saved}
-    {ends stashEnds keptEnds : Array End} {v : Vt}
-    (h :
-      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb alt saved title g0 g1 shift bell
-          last slots kept keptSaved ends stashEnds keptEnds =
-        some v) :
-    (cols != clampDim cols || rows != clampDim rows) = false ∧
-      (grid.toList.all (fun row => row.size ≤ cols) && grid.size ≤ rows) = true ∧
-      tabs.size ≤ cols ∧
-      sb.size ≤ sbCap ∧
-      alt.all
-          (fun screen => screen.1.toList.all (fun row => row.size ≤ cols) && screen.1.size ≤ rows) =
-        true ∧
-      (kept.toList.all (fun row => row.size ≤ cols) && kept.size ≤ rows) = true := by
-  unfold Vt.ofDecoded at h
-  dsimp only at h
-  split at h
-  · rename_i hok
-    simp only [Bool.and_eq_true] at hok
-    obtain ⟨hgood, hshape⟩ := hok
-    obtain ⟨hc1, hc2, hr1, hr2, -, -, -, -, -, -, hsb, -, -, -, -, -⟩ := decodedOk_iff.mp hgood
-    obtain ⟨hgrid, htabs, halt, hkept, hempty⟩ := decodedRenderable_iff.mp hshape
-    refine ⟨?_, gridOk_fit_bounded hgrid, Nat.le_of_eq htabs, hsb, ?_, ?_⟩
-    · simp [clampDim, Nat.max_eq_left hc1, Nat.min_eq_left hc2, Nat.max_eq_left hr1,
-        Nat.min_eq_left hr2]
-    · cases alt with
-      | none => rfl
-      | some screen =>
-        obtain ⟨g, sv⟩ := screen
-        exact gridOk_fit_bounded (halt (g.map Row.fit) sv rfl)
-    · cases alt with
-      | none => exact gridOk_fit_bounded (hkept rfl)
-      | some screen =>
-        obtain ⟨g, sv⟩ := screen
-        have hnil : kept = #[] := Array.map_eq_empty_iff.mp (hempty (g.map Row.fit) sv rfl)
-        simp [hnil]
-  · contradiction
+/-- The bounds of a record of format version 1, whose stash keeps less of its saved cursor, are
+those of the terminal's own record: they read no saved cursor. -/
+theorem fieldsWithin_mapSaved (cols rows : Nat) (grid : Array Row) (tabs : Array Bool) (sb : Ring)
+    (alt kept : Option (Array Row × Saved)) :
+    fieldsWithin cols rows grid tabs sb
+        (alt.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen }))) kept =
+      fieldsWithin cols rows grid tabs sb alt kept := by
+  cases alt with
+  | none => rfl
+  | some screen =>
+    obtain ⟨g, sv⟩ := screen
+    rfl
 
-/-- Moving the existing shape and count rejection before allocation preserves
-the result on every byte string, including accepted noncanonical encodings.
-The right-hand side is the original unrestricted reader chain. -/
-theorem rVt_unbounded (version : Nat) (bytes : List UInt8) :
+/-- **A terminal is within the store's bounds exactly when its record is**: its dimensions are
+ones a terminal takes, and the fields its record holds are within them (`fieldsWithin`), the
+history read without its ends and the kept screen as the record says it. -/
+theorem within_eq (v : Vt) :
+    within v =
+      (!(v.cols != clampDim v.cols || v.rows != clampDim v.rows) &&
+        fieldsWithin v.cols v.rows v.grid v.tabs { v.sb with ends := #[] } v.altGrid
+          (keptOf v)) := by
+  have hs :
+    fieldsWithin v.cols v.rows v.grid v.tabs { v.sb with ends := #[] } v.altGrid (keptOf v) =
+      fieldsWithin v.cols v.rows v.grid v.tabs v.sb v.altGrid (some (v.altKept, v.altSaved)) := by
+    unfold fieldsWithin
+    rw [keptOf_within]
+    rfl
+  rw [hs]
+  unfold within
+  simp only [bne, Bool.not_or, Bool.not_not]
+
+/-- **Every terminal the door admits of its own record is within the store's bounds**: a `Good`
+terminal's dimensions are ones a terminal takes, a `Renderable` one's screens are the shape of
+those, a ruler the width of the screen is no wider, and a history laid out as a live one is
+(`HistoryLaid`) holds at most `sbCap` rows, none of more than 1000 cells. -/
+theorem within_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v)
+    (hh : HistoryLaid v) : within v = true := by
+  have hc : (v.cols == clampDim v.cols) = true := by
+    simp [clampDim, Nat.max_eq_left h.colsPos, Nat.min_eq_left h.colsLe]
+  have hr : (v.rows == clampDim v.rows) = true := by
+    simp [clampDim, Nat.max_eq_left h.rowsPos, Nat.min_eq_left h.rowsLe]
+  have hg : screenWithin v.cols v.rows v.grid = true := gridOk_bounded hren.main
+  have ht : decide (v.tabs.size ≤ v.cols) = true := decide_eq_true (Nat.le_of_eq htabs)
+  have hn : v.sb.data.toList.all (fun row => row.size ≤ 1000) = true :=
+    List.all_eq_true.mpr fun r hr' => decide_eq_true (hh.narrow r (ring_mem_toList.mpr hr'))
+  have hs : decide (v.sb.size ≤ sbCap) = true := decide_eq_true h.sbLe
+  have ha : v.altGrid.all (fun screen => screenWithin v.cols v.rows screen.1) = true := by
+    cases hv : v.altGrid with
+    | none => rfl
+    | some screen => exact gridOk_bounded (hren.alt screen.1 screen.2 hv)
+  have hk :
+    (some (v.altKept, v.altSaved)).all (fun screen => screenWithin v.cols v.rows screen.1) =
+      true := by
+    cases hv : v.altGrid with
+    | none => exact gridOk_bounded (hren.kept hv)
+    | some screen => simp [screenWithin, hren.keptEmpty screen.1 screen.2 hv]
+  unfold within fieldsWithin
+  simp only [hc, hr, hg, ht, hn, hs, ha, hk, Bool.and_self]
+
+/-- Every terminal a session can hold is within the store's bounds. -/
+theorem within_of_liveReachable {v : Vt} (h : LiveReachableVt v) : within v = true :=
+  within_of_good (good_of_liveReachable h) (renderable_of_liveReachable h)
+    (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)
+
+/-- **The reader's early guards refuse exactly the records outside the store's bounds, and change
+nothing else.** On every byte string, including accepted noncanonical encodings, `rVt` is the
+unrestricted reader chain with the dimensions checked before any row is read and the fields held to
+`fieldsWithin` before the door: each guard is a filter on what the chain reads
+(`rRows_bounded`, `rRing_bounded`, `rAlt_bounded`, `rKept_bounded`), checked before the reader
+expands what it counts. -/
+theorem rVt_guarded (version : Nat) (bytes : List UInt8) :
     rVt version bytes =
       (do
         let (cols, l) ← rNat bytes
         let (rows, l) ← rNat l
-        let (grid, l) ← rList rRow l
-        let (cursor, l) ← rCursor l
-        let (pen, l) ← rPen l
-        let (modes, l) ← rModes (2 < version) l
-        let (top, l) ← rNat l
-        let (bot, l) ← rNat l
-        let (tabs, l) ← rList rBool l
-        let (sb, l) ← rRing l
-        let (alt, l) ← rAlt l none none (version == 1)
-        let (saved, l) ← rSaved (version == 1) l
-        let (title, l) ← rStr l
-        let (g0, l) ← rBool l
-        let (g1, l) ← rBool l
-        let (shift, l) ← rBool l
-        let ((bell, last, slots, follows, endsFollow), l) ← rBellTail l
-        let (kept, l) ← rKept follows l
-        let (endings, l) ← rEnds endsFollow l
-        let k := kept.getD (keptDefault cols rows alt)
-        let e := endings.getD (#[], #[], #[], #[])
-        let v ←
-          Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray
-              { sb with ends := e.2.2.2 } alt saved title g0 g1 shift bell last slots k.1 k.2 e.1
-              e.2.1 e.2.2.1
-        some (v, l)) := by
+        if cols != clampDim cols || rows != clampDim rows then
+          none
+        else
+          do
+            let (grid, l) ← rList rRow l
+            let (cursor, l) ← rCursor l
+            let (pen, l) ← rPen l
+            let (modes, l) ← rModes (2 < version) l
+            let (top, l) ← rNat l
+            let (bot, l) ← rNat l
+            let (tabs, l) ← rList rBool l
+            let (sb, l) ← rRing l
+            let (alt, l) ← rAlt l none none (version == 1)
+            let (saved, l) ← rSaved (version == 1) l
+            let (title, l) ← rStr l
+            let (g0, l) ← rBool l
+            let (g1, l) ← rBool l
+            let (shift, l) ← rBool l
+            let ((bell, last, slots, follows, endsFollow), l) ← rBellTail l
+            let (kept, l) ← rKept follows l
+            let (endings, l) ← rEnds endsFollow l
+            if fieldsWithin cols rows grid.toArray tabs.toArray sb alt kept then
+              let k := kept.getD (keptDefault cols rows alt)
+              let e := endings.getD (#[], #[], #[], #[])
+              let v ←
+                Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray
+                    { sb with ends := e.2.2.2 } alt saved title g0 g1 shift bell last slots k.1 k.2
+                    e.1 e.2.1 e.2.2.1
+              some (v, l)
+            else
+              none) := by
   unfold rVt
   simp only [rRows_bounded]
   simp only [rList_bounded, rRing_bounded, rAlt_bounded, rKept_bounded]
@@ -644,84 +692,128 @@ theorem rVt_unbounded (version : Nat) (bytes : List UInt8) :
   constructor
   · intro h
     obtain ⟨cols, hc, rows, hr, h⟩ := h
+    refine ⟨cols, hc, rows, hr, ?_⟩
     split at h
     · contradiction
+    rename_i hdims
+    simp only [hdims, Bool.false_eq_true, ↓reduceIte]
     simp only [Option.bind_eq_some_iff, Option.filter_eq_some_iff] at h
     obtain
-      ⟨grid, ⟨hg, -⟩, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, ⟨htab, -⟩, sb,
-        ⟨hsb, -⟩, alt, ⟨halt, -⟩, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift,
-        bell, hbell, kept, ⟨hkept, -⟩, endings, hends, v, hv, he⟩ :=
+      ⟨grid, ⟨hg, hgc⟩, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, ⟨htab, htc⟩, sb,
+        ⟨hsb, hsc⟩, alt, ⟨halt, hac⟩, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift,
+        bell, hbell, kept, ⟨hkept, hkc⟩, endings, hends, v, hv, he⟩ :=
       h
+    have hfw :
+      fieldsWithin cols.1 rows.1 grid.1.toArray tabs.1.toArray sb.1 alt.1 kept.1 = true := by
+      simp only [fieldsWithin, screenWithin, List.size_toArray]
+      simp only [hgc, htc, hsc, hac, hkc, Bool.and_self]
+    simp only [Option.bind_eq_some_iff]
     exact
-      ⟨cols, hc, rows, hr, grid, hg, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, htab,
-        sb, hsb, alt, halt, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell,
-        hbell, kept, hkept, endings, hends, v, hv, he⟩
-  · rintro
-      ⟨cols, hc, rows, hr, grid, hg, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, htab,
-          sb, hsb, alt, halt, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell,
-          hbell, kept, hkept, endings, hends, v, hv, he⟩
-    obtain ⟨hdims, hgrid, htabs, hsbcap, haltcap, hkeptcap⟩ := ofDecoded_bounds hv
+      ⟨grid, hg, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, htab, sb, hsb, alt, halt,
+        saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell, hbell, kept, hkept,
+        endings, hends, by
+        simp only [hfw, ↓reduceIte, Option.bind_eq_some_iff]; exact ⟨v, hv, he⟩⟩
+  · intro h
+    obtain ⟨cols, hc, rows, hr, h⟩ := h
     refine ⟨cols, hc, rows, hr, ?_⟩
-    simp only [hdims, Bool.false_eq_true, ite_false]
-    simp only [Option.bind_eq_some_iff, Option.filter_eq_some_iff]
-    exact
-      ⟨grid, ⟨hg, by simpa using hgrid⟩, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs,
-        ⟨htab, by simpa using htabs⟩, sb, ⟨hsb, by simpa using show sb.1.size ≤ sbCap from hsbcap⟩,
-        alt, ⟨halt, haltcap⟩, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell,
-        hbell, kept, ⟨hkept, kept_all hkeptcap⟩, endings, hends, v, hv, he⟩
+    split at h
+    · contradiction
+    rename_i hdims
+    simp only [hdims, Bool.false_eq_true, ↓reduceIte]
+    simp only [Option.bind_eq_some_iff] at h
+    obtain
+      ⟨grid, hg, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, htab, sb, hsb, alt, halt,
+        saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell, hbell, kept, hkept,
+        endings, hends, h⟩ :=
+      h
+    split at h
+    · rename_i hfw
+      simp only [fieldsWithin, Bool.and_eq_true] at hfw
+      obtain ⟨⟨⟨⟨hgc, htc⟩, hs1, hs2⟩, hac⟩, hkc⟩ := hfw
+      simp only [Option.bind_eq_some_iff] at h
+      obtain ⟨v, hv, he⟩ := h
+      simp only [Option.bind_eq_some_iff, Option.filter_eq_some_iff]
+      exact
+        ⟨grid, ⟨hg, hgc⟩, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, ⟨htab, htc⟩, sb,
+          ⟨hsb, by simp only [hs1, hs2, Bool.and_self]⟩, alt, ⟨halt, hac⟩, saved, hsave, title,
+          htitle, g0, hg0, g1, hg1, shift, hshift, bell, hbell, kept, ⟨hkept, hkc⟩, endings, hends,
+          v, hv, he⟩
+    · contradiction
 
-/-- **The fields round-trip unconditionally; acceptance is exactly the smart
-constructor's decision.** The earlier resource guards preserve that decision by
-`rVt_unbounded`; every default combinator remains an unconditional inverse.
+/-- **The fields round-trip unconditionally; acceptance is exactly the store's bounds and the
+smart constructor's decision.** The reader's early guards refuse the record of a terminal outside
+the bounds (`within`) by `rVt_guarded`; every default combinator remains an unconditional inverse.
 
-Both of the claims above it read off this one: `rt_vt` by `ofDecoded_of_good`, and
-`load_save_none_of_cols_zero` by `ofDecoded_none_of_cols_zero`. -/
+The claims above it read off this one: `rt_vt` by `ofDecoded_of_good`, `rt_vt_fit` by
+`Vt.ofDecoded_fit` and `rt_vt_outside` by the bounds. -/
 theorem rVt_fields (v : Vt) (rest : List UInt8) :
     rVt 4 (wVt v ++ rest) =
-      (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-            v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
-            v.ends v.stashEnds v.keptEnds).map
-        (fun w => (w, rest)) := by
-  rw [rVt_unbounded]
+      if within v then
+        (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
+              v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept
+              v.altSaved v.ends v.stashEnds v.keptEnds).map
+          (fun w => (w, rest))
+      else none := by
+  rw [rVt_guarded, within_eq]
   unfold wVt
   simp only [Nat.reduceBEq, Nat.reduceLT, decide_true, Bool.false_eq_true, ↓reduceIte,
     List.append_assoc, rt_nat, rt_list rt_row, rt_cursor, rt_pen, rt_modes, rt_list rt_bool,
     rt_ring, rt_alt, rt_saved, rt_str, rt_bool, rt_bellTail, rt_kept, keptOf_getD, rt_ends,
     endsOf_getD, Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
+  cases (v.cols != clampDim v.cols || v.rows != clampDim v.rows) <;>
+    cases
+      fieldsWithin v.cols v.rows v.grid v.tabs { v.sb with ends := #[] } v.altGrid (keptOf v) <;>
+    simp only [Bool.not_false, Bool.not_true, Bool.true_and, Bool.false_and, Bool.false_eq_true,
+      ↓reduceIte]
   exact Option.map_eq_bind.symm
 
 /-- **A format version 2 record decodes to the same fields with the terminal's own cursor
-shape**: the one difference between versions 2 and 3. -/
+shape**, within the same bounds: the one difference between versions 2 and 3. -/
 theorem rVt_fieldsV2 (v : Vt) (rest : List UInt8) :
     rVt 2 (wVt v 2 ++ rest) =
-      (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen { v.modes with cursorShape := 0 } v.top
-            v.bot v.tabs v.sb v.altGrid v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last
-            v.slots v.altKept v.altSaved v.ends v.stashEnds v.keptEnds).map
-        (fun w => (w, rest)) := by
-  rw [rVt_unbounded]
+      if within v then
+        (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen { v.modes with cursorShape := 0 } v.top
+              v.bot v.tabs v.sb v.altGrid v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last
+              v.slots v.altKept v.altSaved v.ends v.stashEnds v.keptEnds).map
+          (fun w => (w, rest))
+      else none := by
+  rw [rVt_guarded, within_eq]
   unfold wVt
   simp only [Nat.reduceBEq, Nat.reduceLT, decide_false, Bool.false_eq_true, ↓reduceIte,
     List.append_assoc, rt_nat, rt_list rt_row, rt_cursor, rt_pen, rt_modesV2, rt_list rt_bool,
     rt_ring, rt_alt, rt_saved, rt_str, rt_bool, rt_bellTail, rt_kept, keptOf_getD, rt_ends,
     endsOf_getD, Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
+  cases (v.cols != clampDim v.cols || v.rows != clampDim v.rows) <;>
+    cases
+      fieldsWithin v.cols v.rows v.grid v.tabs { v.sb with ends := #[] } v.altGrid (keptOf v) <;>
+    simp only [Bool.not_false, Bool.not_true, Bool.true_and, Bool.false_and, Bool.false_eq_true,
+      ↓reduceIte]
   exact Option.map_eq_bind.symm
 
 /-- **A format version 1 record decodes to the same fields with both saved cursors keeping only
-their position and pen, and the terminal's own cursor shape**: the differences between the
-layouts. -/
+their position and pen, and the terminal's own cursor shape**, within the same bounds: the
+differences between the layouts. -/
 theorem rVt_fieldsV1 (v : Vt) (rest : List UInt8) :
     rVt 1 (wVt v 1 ++ rest) =
-      (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen { v.modes with cursorShape := 0 } v.top
-            v.bot v.tabs v.sb (v.altGrid.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })))
-            { cur := v.saved.cur, pen := v.saved.pen } v.title v.g0Line v.g1Line v.shiftOut v.bell
-            v.last v.slots v.altKept v.altSaved v.ends v.stashEnds v.keptEnds).map
-        (fun w => (w, rest)) := by
-  rw [rVt_unbounded]
+      if within v then
+        (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen { v.modes with cursorShape := 0 } v.top
+              v.bot v.tabs v.sb
+              (v.altGrid.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })))
+              { cur := v.saved.cur, pen := v.saved.pen } v.title v.g0Line v.g1Line v.shiftOut v.bell
+              v.last v.slots v.altKept v.altSaved v.ends v.stashEnds v.keptEnds).map
+          (fun w => (w, rest))
+      else none := by
+  rw [rVt_guarded, within_eq]
   unfold wVt
   simp only [Nat.reduceBEq, Nat.reduceLT, decide_false, ↓reduceIte, List.append_assoc, rt_nat,
     rt_list rt_row, rt_cursor, rt_pen, rt_modesV2, rt_list rt_bool, rt_ring, rt_altV1, rt_savedV1,
     rt_str, rt_bool, rt_bellTail, rt_kept, keptDefault_map, keptOf_getD, rt_ends, endsOf_getD,
-    Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
+    Option.bind_eq_bind, Option.bind_some, Array.toArray_toList, fieldsWithin_mapSaved]
+  cases (v.cols != clampDim v.cols || v.rows != clampDim v.rows) <;>
+    cases
+      fieldsWithin v.cols v.rows v.grid v.tabs { v.sb with ends := #[] } v.altGrid (keptOf v) <;>
+    simp only [Bool.not_false, Bool.not_true, Bool.true_and, Bool.false_and, Bool.false_eq_true,
+      ↓reduceIte]
   exact Option.map_eq_bind.symm
 
 /-- The Vt round trip: exact modulo the deliberately-forgotten parser
@@ -732,37 +824,35 @@ the format: `good_init` and `good_of_liveReachable` say every live session satis
 and a state that does not is precisely one a checkpoint must not restore. An
 unconditional statement would be true of `cols := 0`, which is the bug.
 
-**`hren` and `htabs`** are there for the same reason and by the same mirror: the door also
+**`hren`, `htabs` and `hh`** are there for the same reason and by the same mirror: the door also
 refuses a record whose grid is not the shape its dimensions claim, or whose ruler is not the
-screen's width, so the round trip is conditional on the *input* being that shape. Same
-answer to "is this a weakening" — an unconditional statement would cover a screen
-`Render.restore` cannot repaint, for which `resume_grid`'s conclusion is false. Every live
-session satisfies all three (`good_of_liveReachable`, `renderable_of_liveReachable`,
-`tabsOk_of_liveReachable`), so `load_save_live` below is the honest reading of the cost. -/
-theorem rt_vt (v : Vt) (h : Good v) (hren : Renderable v) (htabs : TabsOk v) (rest : List UInt8) :
-    rVt 4 (wVt v ++ rest) = some (v.quiesce, rest) := by
-  rw [rVt_fields, ofDecoded_of_good h hren htabs, Option.map_some]
+screen's width, and lays out a history that is not laid out, so the round trip is conditional on
+the *input* being that shape. Same answer to "is this a weakening" — an unconditional statement
+would cover a screen `Render.restore` cannot repaint, for which `resume_grid`'s conclusion is
+false. Every live session satisfies all four (`good_of_liveReachable`,
+`renderable_of_liveReachable`, `tabsOk_of_liveReachable`, `historyLaid_of_liveReachable`), so
+`load_save_live` below is the honest reading of the cost. -/
+theorem rt_vt (v : Vt) (h : Good v) (hren : Renderable v) (htabs : TabsOk v) (hh : HistoryLaid v)
+    (rest : List UInt8) : rVt 4 (wVt v ++ rest) = some (v.quiesce, rest) := by
+  rw [rVt_fields]
+  simp only [within_of_good h hren htabs hh, ↓reduceIte,
+    ofDecoded_of_good h hren htabs hh.laid hh.narrow, Option.map_some]
 
-/-- **The door reads a terminal's record as it reads its fit's**: it fits the cells it reads
-(`Vt.fit`), and the cells of a fit a repaint can reproduce are already as the emulator holds them
-(`fit_gridOk`), so the record of a terminal whose fit the door admits reads as that fit, its parser
-state forgotten. -/
-theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs : TabsOk v.fit) :
-    Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
-        v.ends v.stashEnds v.keptEnds =
-      some v.fit.quiesce := by
-  rw [← ofDecoded_of_good h hren htabs]
-  unfold Vt.ofDecoded
-  dsimp only
-  rw [fit_gridOk hren.main, fit_altGrid hren, fit_altKept hren]
-  rfl
+/-- The `Vt` round trip of a terminal within the store's bounds whose fit a session can hold: its
+record reads as its fit, its parser state forgotten (`Vt.ofDecoded_fit`), as `rt_vt` reads a
+terminal that is its own fit. -/
+theorem rt_vt_fit (v : Vt) (hw : within v = true) (h : Good v.fit) (hren : Renderable v.fit)
+    (htabs : TabsOk v.fit) (hh : HistoryLaid v.fit) (rest : List UInt8) :
+    rVt 4 (wVt v ++ rest) = some (v.fit.quiesce, rest) := by
+  rw [rVt_fields]
+  simp only [hw, ↓reduceIte, ofDecoded_fit h hren htabs hh, Option.map_some]
 
-/-- The `Vt` round trip of a terminal whose fit a session can hold: its record reads as its fit, its
-parser state forgotten, as `rt_vt` reads a terminal that is its own fit. -/
-theorem rt_vt_fit (v : Vt) (h : Good v.fit) (hren : Renderable v.fit) (htabs : TabsOk v.fit)
-    (rest : List UInt8) : rVt 4 (wVt v ++ rest) = some (v.fit.quiesce, rest) := by
-  rw [rVt_fields, ofDecoded_fit h hren htabs, Option.map_some]
+/-- **The record of a terminal outside the store's bounds reads as nothing**: the reader refuses
+it before it holds the terminal (`rVt_guarded`). -/
+theorem rt_vt_outside (v : Vt) (hw : within v = false) (rest : List UInt8) :
+    rVt 4 (wVt v ++ rest) = none := by
+  rw [rVt_fields]
+  simp only [hw, Bool.false_eq_true, ↓reduceIte]
 
 /-- What a record of format version 1 or 2 restores keeps all `Good` watches: the terminal's own
 cursor shape in place of the program's, which neither version recorded. -/
@@ -845,15 +935,17 @@ theorem rVtV1_live (v : Vt) (h : LiveReachableVt v) (rest : List UInt8) :
             saved := { cur := v.saved.cur, pen := v.saved.pen },
             altGrid := v.altGrid.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })) },
           rest) := by
-  rw [rVt_fieldsV1,
-    ofDecoded_of_good (v :=
+  rw [rVt_fieldsV1]
+  simp only [within_of_liveReachable h, ↓reduceIte]
+  rw [ofDecoded_of_good (v :=
       { v with
         modes := { v.modes with cursorShape := 0 },
         saved := { cur := v.saved.cur, pen := v.saved.pen },
         altGrid := v.altGrid.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })) })
       (good_withSavedV1 (good_withShape (good_of_liveReachable h) 0))
       (renderable_withSavedV1 (renderable_withShape (renderable_of_liveReachable h) 0))
-      (tabsOk_of_liveReachable (v := v) h),
+      (tabsOk_of_liveReachable (v := v) h) (historyLaid_of_liveReachable h).laid
+      (historyLaid_of_liveReachable h).narrow,
     Option.map_some]
   rfl
 
@@ -862,12 +954,50 @@ parser quiesced and the terminal's own cursor shape. -/
 theorem rVtV2_live (v : Vt) (h : LiveReachableVt v) (rest : List UInt8) :
     rVt 2 (wVt v 2 ++ rest) =
       some ({ v.quiesce with modes := { v.modes with cursorShape := 0 } }, rest) := by
-  rw [rVt_fieldsV2,
-    ofDecoded_of_good (v := { v with modes := { v.modes with cursorShape := 0 } })
+  rw [rVt_fieldsV2]
+  simp only [within_of_liveReachable h, ↓reduceIte]
+  rw [ofDecoded_of_good (v := { v with modes := { v.modes with cursorShape := 0 } })
       (good_withShape (good_of_liveReachable h) 0)
-      (renderable_withShape (renderable_of_liveReachable h) 0) (tabsOk_of_liveReachable (v := v) h),
+      (renderable_withShape (renderable_of_liveReachable h) 0) (tabsOk_of_liveReachable (v := v) h)
+      (historyLaid_of_liveReachable h).laid (historyLaid_of_liveReachable h).narrow,
     Option.map_some]
   rfl
+
+/-- What comes out of the door has its parser at rest: the door sets it so, and the fit keeps it
+(`fit_pstate`). -/
+theorem quiesce_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
+    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
+    {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    (h :
+      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+        some v) :
+    v.quiesce = v := by
+  obtain ⟨-, hv, -⟩ := ofDecoded_eq_some h
+  rw [hv]
+  exact quiesce_eq_self (fit_pstate _) (fit_u8need _) (fit_u8acc _)
+
+/-- **The door admits the fit of a terminal whose record it accepts**, when the terminal's parser
+is at rest and REP's character is one REP may repeat: what it returns is that fit
+(`ofDecoded_eq_some`), which a session can therefore hold. -/
+theorem liveReachable_fit_of_ofDecoded {v : Vt}
+    (hd :
+      (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
+            v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
+            v.ends v.stashEnds v.keptEnds).isSome =
+        true)
+    (hp : v.pstate = .ground) (hn : v.u8need = 0) (ha : v.u8acc = 0)
+    (hl : v.last.filter Vt.repeatable = v.last) : LiveReachableVt v.fit := by
+  obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hd
+  obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hw
+  have live : LiveReachableVt w := .ofDecoded (decodable_of_ofDecoded hw)
+  cases v
+  simp only at hp hn ha hl
+  subst hp hn ha
+  rw [hl] at hv
+  exact hv ▸ live
 
 /-- Every accepted byte string reaches the checked constructor, so the decoder's door admits
 what it returns, and starts with an empty parser. The reader chain is destructured once here;
@@ -884,13 +1014,7 @@ theorem rVt_decodable {version : Nat} {l : List UInt8} {v : Vt} {rest : List UIn
       _, -, w, hw, he⟩ :=
     h
   simp only [Option.some.injEq, Prod.mk.injEq] at he
-  have hquiet : w.quiesce = w := by
-    unfold Vt.ofDecoded at hw
-    dsimp only at hw
-    split at hw
-    · cases hw; rfl
-    · contradiction
-  exact he.1 ▸ ⟨Vt.decodable_of_ofDecoded hw, hquiet⟩
+  exact he.1 ▸ ⟨Vt.decodable_of_ofDecoded hw, quiesce_of_ofDecoded hw⟩
 
 /-- Every accepted byte string holds a state a live session can hold, through the resume rung,
 and starts with an empty parser. -/
@@ -1068,12 +1192,12 @@ after a valid saved record. This also rules out silently accepting concatenated
 checkpoints. All parser combinators must preserve their unread suffix for this
 claim to reach the final consumption check. -/
 theorem load_save_append (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.vt)
-    (htabs : TabsOk c.vt) (rest : List UInt8) :
+    (htabs : TabsOk c.vt) (hh : HistoryLaid c.vt) (rest : List UInt8) :
     load (save c ++ rest) = if rest = [] then some { c with vt := c.vt.quiesce } else none := by
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [rVt_nine, rt_vt _ h hren htabs, rt_str, rt_list (rt_pair rt_str rt_str),
+  simp only [rVt_nine, rt_vt _ h hren htabs hh, rt_str, rt_list (rt_pair rt_str rt_str),
     Option.bind_eq_bind, Option.bind_some]
   cases rest <;> rfl
 
@@ -1083,37 +1207,49 @@ mid-escape or mid-character even between poll rounds. `load_good` and
 `load_renderable` establish the shape of every accepted record; they do not
 require a canonical encoding or put a resource bound on decoding rejected bytes.
 
-Three hypotheses, all of them the decoder's acceptance seen from this side (`rt_vt`):
-`Good`, `Renderable` and `TabsOk`. `load_save_live` below is the same
-claim with all three discharged from reachability, which is the answer to "what does this
+Four hypotheses, all of them the decoder's acceptance seen from this side (`rt_vt`):
+`Good`, `Renderable`, `TabsOk` and `HistoryLaid`. `load_save_live` below is the same
+claim with all four discharged from reachability, which is the answer to "what does this
 cost a real session". -/
-theorem load_save (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.vt) (htabs : TabsOk c.vt) :
-    load (save c) = some { c with vt := c.vt.quiesce } := by
-  simpa using load_save_append c h hren htabs []
+theorem load_save (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.vt) (htabs : TabsOk c.vt)
+    (hh : HistoryLaid c.vt) : load (save c) = some { c with vt := c.vt.quiesce } := by
+  simpa using load_save_append c h hren htabs hh []
 
-/-- **What the three hypotheses cost a real session: nothing.** Every state a live session
-can hold is `LiveReachableVt`, and that discharges `Good`, `Renderable` and `TabsOk` at
-once. Stated because `load_save` takes three hypotheses and a reader is entitled to see,
-in one place, that the checkpoint every daemon writes loads — the alternative is
-three lemma names in a docstring and a reader taking them on trust. -/
+/-- **What the four hypotheses cost a real session: nothing.** Every state a live session
+can hold is `LiveReachableVt`, and that discharges `Good`, `Renderable`, `TabsOk` and
+`HistoryLaid` at once. Stated because `load_save` takes four hypotheses and a reader is entitled
+to see, in one place, that the checkpoint every daemon writes loads — the alternative is
+four lemma names in a docstring and a reader taking them on trust. -/
 theorem load_save_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (save c) = some { c with vt := c.vt.quiesce } :=
   load_save c (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
+    (historyLaid_of_liveReachable h)
 
-/-- **A checkpoint reads as its terminal fitted**: the record of a terminal whose fit a session can
-hold, such as one whose cells an emulator with other widths wrote, loads as that fit, its parser
-state forgotten. Of a live terminal, which is its own fit (`fit_of_renderable`), this is
+/-- **A checkpoint reads as its terminal fitted**: the record of a terminal within the store's
+bounds whose fit a session can hold, such as one whose cells an emulator with other widths wrote,
+loads as that fit, its parser state forgotten. Of a live terminal, which is within the bounds
+(`within_of_liveReachable`) and its own fit (`fit_of_liveReachable`), this is
 `load_save_live`. -/
-theorem load_save_fit (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt.fit) :
+theorem load_save_fit (c : Ckpt Vt.Vt) (hw : within c.vt = true) (h : LiveReachableVt c.vt.fit) :
     load (save c) = some { c with vt := c.vt.fit.quiesce } := by
   rw [show save c = save c ++ [] from (List.append_nil _).symm]
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
   simp only [rVt_nine,
-    rt_vt_fit c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
-        (tabsOk_of_liveReachable h),
+    rt_vt_fit c.vt hw (good_of_liveReachable h) (renderable_of_liveReachable h)
+        (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h),
     rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_eq_bind, Option.bind_some]
+  rfl
+
+/-- **A checkpoint of a terminal outside the store's bounds reads as nothing**: the reader refuses
+its record before it holds the terminal (`rt_vt_outside`), and so before it reads what follows. -/
+theorem load_save_outside (c : Ckpt Vt.Vt) (hw : within c.vt = false) : load (save c) = none := by
+  unfold load save
+  simp only [List.append_assoc]
+  rw [stripMagic_magic]
+  simp only [Option.bind_eq_bind, Option.bind_some, rVt_nine]
+  rw [rt_vt_outside c.vt hw]
   rfl
 
 /-- **A format version 8 checkpoint still loads.** The record version 8 wrote of a state a live
@@ -1127,8 +1263,8 @@ theorem load_saveV8_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rw [stripMagic_v8]
   simp only [Option.bind_eq_bind, Option.bind_some]
   rw [rVt_eight,
-    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
-      (tabsOk_of_liveReachable h)]
+    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
+      (historyLaid_of_liveReachable h)]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 
@@ -1143,8 +1279,8 @@ theorem load_saveV7_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rw [stripMagic_v7]
   simp only [Option.bind_eq_bind, Option.bind_some]
   rw [rVt_seven,
-    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
-      (tabsOk_of_liveReachable h)]
+    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
+      (historyLaid_of_liveReachable h)]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 
@@ -1159,8 +1295,8 @@ theorem load_saveV6_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rw [stripMagic_v6]
   simp only [Option.bind_eq_bind, Option.bind_some]
   rw [rVt_six,
-    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
-      (tabsOk_of_liveReachable h)]
+    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
+      (historyLaid_of_liveReachable h)]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 
@@ -1175,8 +1311,8 @@ theorem load_saveV5_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rw [stripMagic_v5]
   simp only [Option.bind_eq_bind, Option.bind_some]
   rw [rVt_five,
-    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
-      (tabsOk_of_liveReachable h)]
+    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
+      (historyLaid_of_liveReachable h)]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 
@@ -1194,7 +1330,7 @@ theorem load_saveV4_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rw [stripMagic_v4]
   simp only [Option.bind_eq_bind, Option.bind_some]
   rw [rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
-      (tabsOk_of_liveReachable h)]
+      (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 
@@ -1212,8 +1348,8 @@ theorem load_saveV3_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rw [stripMagic_v3, show wVt c.vt 3 = wVt c.vt from rfl]
   simp only [Option.bind_eq_bind, Option.bind_some]
   rw [show rVt 3 = rVt 4 from rfl,
-    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
-      (tabsOk_of_liveReachable h)]
+    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
+      (historyLaid_of_liveReachable h)]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 
@@ -1277,12 +1413,12 @@ read one can check out `e1ac562`, where that reader and its two theorems (`load_
 and it is cheaper than carrying a branch for a file nobody has. -/
 theorem save_tag (c : Ckpt Vt.Vt) : (save c).take 5 = magic := by simp [save, magic]
 
-/-- And when the parser is already quiescent, the round-trip is exact. `hren`/`htabs` are
+/-- And when the parser is already quiescent, the round-trip is exact. `hren`, `htabs` and `hh` are
 `load_save`'s, hence `ofDecoded_of_good`'s; see there for why they are not a weakening. -/
 theorem load_save_exact (c : Ckpt Vt.Vt) (hg : Good c.vt) (hren : Renderable c.vt)
-    (htabs : TabsOk c.vt) (h : c.vt.pstate = .ground) (h8 : c.vt.u8need = 0) (ha : c.vt.u8acc = 0) :
-    load (save c) = some c := by
-  rw [load_save c hg hren htabs]
+    (htabs : TabsOk c.vt) (hh : HistoryLaid c.vt) (h : c.vt.pstate = .ground) (h8 : c.vt.u8need = 0)
+    (ha : c.vt.u8acc = 0) : load (save c) = some c := by
+  rw [load_save c hg hren htabs hh]
   congr 1
   cases c with
   | mk vt cwd labels =>
@@ -1293,20 +1429,15 @@ theorem load_save_exact (c : Ckpt Vt.Vt) (hg : Good c.vt) (hren : Renderable c.v
 /-- **Junk dimensions are refused, not clamped**, stated at the top level rather than only fixtured.
 `cols = 0` is the canonical corrupt value: no live session can hold it, `Good` is false
 of it, and a decoder that accepted it would hand `Render.restore` a screen every one of
-its theorems is vacuous at.
+its theorems is vacuous at. The reader refuses it with its dimensions, before it reads a row
+(`load_save_outside`).
 
 The `Ckpt` here is a *forged* one — a `Vt` no `init`/`resize`/`feed` path produces, which
 is reachable in this file only because the seal's friend import is. That is the point:
 the record on disk is the one input an attacker controls, and `save` of such a state is
 byte-for-byte what a hostile file looks like. -/
 theorem load_save_none_of_cols_zero (c : Ckpt Vt.Vt) (h : c.vt.cols = 0) :
-    load (save c) = none := by
-  unfold load save
-  simp only [List.append_assoc]
-  rw [stripMagic_magic]
-  simp only [Option.bind_eq_bind, Option.bind_some, rVt_nine]
-  rw [rVt_fields, h, ofDecoded_none_of_cols_zero]
-  rfl
+    load (save c) = none := load_save_outside c (by simp [within, h, clampDim])
 
 /-! ### The byte-array writer
 
@@ -1618,11 +1749,11 @@ theorem rSavedB_mirrors (legacy : Bool) : Mirrors (rSavedB legacy) (rSaved legac
       ← rCursorB_mirrors, ← rPenB_mirrors, ← rOriginTailB_mirrors, Option.bind_map, Option.map_bind,
       Function.comp_def, Option.map_some]
 
-theorem rRingB_mirrors (maxRows : Option Nat) :
-    Mirrors (fun b i => rRingB b i maxRows) (fun l => rRing l maxRows) := by
+theorem rRingB_mirrors (maxRows maxLength : Option Nat) :
+    Mirrors (fun b i => rRingB b i maxRows maxLength) (fun l => rRing l maxRows maxLength) := by
   intro b i
   simp only [rRingB, rRing, Option.bind_eq_bind, ← rNatB_mirrors,
-    ← rListB_mirrors (rRowB_mirrors none), Option.bind_map, Option.map_bind, Function.comp_def,
+    ← rListB_mirrors (rRowB_mirrors maxLength), Option.bind_map, Option.map_bind, Function.comp_def,
     Option.map_some]
 
 theorem rAltB_mirrors (maxCols maxRows : Option Nat) (legacy : Bool) :
@@ -1746,9 +1877,9 @@ theorem loadBytes_eq (b : ByteArray) : loadBytes b = load b.data.toList := by
 /-! ### What the runtime calls
 
 The runtime writes with `saveBytes` and reads with `loadBytes`; `saveBytes_eq` and
-`loadBytes_eq` carry `load_save_live`, `load_save_fit`, `load_resave` and `load_live` over to them
-below. The headline `formats_round_trip` (Challenge.lean, part 4) rests on
-`loadBytes_saveBytes_fit`, `loadBytes_resave` and `loadBytes_decodable`, and
+`loadBytes_eq` carry `load_save_live`, `load_save_fit`, `load_save_outside`, `load_resave` and
+`load_live` over to them below. The headline `formats_round_trip` (Challenge.lean, part 4) rests
+on `loadBytes_saveBytes_within`, `loadBytes_resave` and `loadBytes_decodable`, and
 `Session.liveReachableVt_resumeVt` rests on `loadBytes_live`. -/
 
 /-- What `saveBytes` writes of a live state, `loadBytes` reads back with its parser quiesced. -/
@@ -1757,12 +1888,29 @@ theorem loadBytes_saveBytes_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rw [loadBytes_eq, saveBytes_eq]
   exact load_save_live c h
 
-/-- What `saveBytes` writes of a terminal whose fit a session can hold, `loadBytes` reads back as
-that fit with its parser quiesced. -/
-theorem loadBytes_saveBytes_fit (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt.fit) :
+/-- What `saveBytes` writes of a terminal within the store's bounds whose fit a session can hold,
+`loadBytes` reads back as that fit with its parser quiesced. -/
+theorem loadBytes_saveBytes_fit (c : Ckpt Vt.Vt) (hw : within c.vt = true)
+    (h : LiveReachableVt c.vt.fit) :
     loadBytes (saveBytes c) = some { c with vt := c.vt.fit.quiesce } := by
   rw [loadBytes_eq, saveBytes_eq]
-  exact load_save_fit c h
+  exact load_save_fit c hw h
+
+/-- What `saveBytes` writes of a terminal outside the store's bounds, `loadBytes` reads as
+nothing. -/
+theorem loadBytes_saveBytes_outside (c : Ckpt Vt.Vt) (hw : within c.vt = false) :
+    loadBytes (saveBytes c) = none := by
+  rw [loadBytes_eq, saveBytes_eq]
+  exact load_save_outside c hw
+
+/-- **What the store keeps of a checkpoint, by its bounds**: of a terminal within them whose fit a
+session can hold, that fit with its parser quiesced, and of one outside them, nothing. -/
+theorem loadBytes_saveBytes_within (c : Ckpt Vt.Vt) :
+    (within c.vt = true →
+        LiveReachableVt c.vt.fit →
+        loadBytes (saveBytes c) = some { c with vt := c.vt.fit.quiesce }) ∧
+      (within c.vt = false → loadBytes (saveBytes c) = none) :=
+  ⟨loadBytes_saveBytes_fit c, loadBytes_saveBytes_outside c⟩
 
 /-- The rows of a record's screen, read from its bytes past its tag and its dimensions with no door:
 what `save` wrote of them (`rawRows_save`), whatever the door makes of them. -/
@@ -2070,15 +2218,7 @@ theorem live_of_decoded {v : Vt.Vt}
 /-- Every decodable terminal is one `loadBytes` returns: the terminal of its own saved
 checkpoint, since the decoder's door leaves no partial parser state to forget. -/
 theorem decoded_of_decodable {v : Vt.Vt} (h : v.Decodable) : Decoded loadBytes v := by
-  have quiet : v.quiesce = v := by
-    have door := h
-    unfold Vt.Decodable Vt.ofDecoded at door
-    dsimp only at door
-    split at door
-    · injection door with door
-      rw [← door]
-      rfl
-    · cases door
+  have quiet : v.quiesce = v := quiesce_of_ofDecoded h
   exact
     ⟨saveBytes ⟨v, "", []⟩, ⟨v, "", []⟩, by
       rw [loadBytes_saveBytes_live ⟨v, "", []⟩ (.ofDecoded h), quiet], rfl⟩
@@ -2105,6 +2245,10 @@ theorem store_save : store.save = Checkpoint.saveBytes := rfl
 /-- linger's store loads a checkpoint as `Checkpoint.loadBytes` does. -/
 @[simp]
 theorem store_load : store.load = Checkpoint.loadBytes := rfl
+
+/-- linger's store keeps the checkpoints of the terminals within `Checkpoint.within`. -/
+@[simp]
+theorem store_within : store.within = Checkpoint.within := rfl
 
 /-- linger's store writes an end record as `Record.encode` does. -/
 @[simp]

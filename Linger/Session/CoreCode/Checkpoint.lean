@@ -491,10 +491,11 @@ def wRing (r : Ring) : List UInt8 :=
   wNat r.start ++ wList wRow r.data.toList
 
 /-- Inverse of `wRing` (`rt_ring`). With `maxRows`, a larger row count fails before any row
-is read; row widths are not bounded. -/
-def rRing (l : List UInt8) (maxRows : Option Nat := none) : Option (Ring × List UInt8) := do
+is read, and with `maxLength`, a row of more cells before that row is expanded. -/
+def rRing (l : List UInt8) (maxRows : Option Nat := none) (maxLength : Option Nat := none) :
+    Option (Ring × List UInt8) := do
   let (start, l) ← rNat l
-  let (rows, l) ← rList rRow l maxRows
+  let (rows, l) ← rList (fun bytes => rRow bytes maxLength) l maxRows
   some ({ data := rows.toArray, start }, l)
 
 /-- The stashed main screen, if any, behind a `wOpt` tag: its rows, then its saved cursor, pen,
@@ -693,6 +694,31 @@ def wVt (v : Vt) (version : Nat := 4) : List UInt8 :=
     wKept (keptOf v) ++
     wEnds (endsOf v)
 
+/-- Whether screen `g` fits dimensions `cols` × `rows`: no more rows than `rows`, and none of more
+than `cols` cells. -/
+def screenWithin (cols rows : Nat) (g : Array Row) : Bool :=
+  g.toList.all (fun row => row.size ≤ cols) && g.size ≤ rows
+
+/-- Whether a record's fields are within the bounds the reader holds them to before it reads what
+they count (`rVt`): the screen shown, the alternate one and the kept one each within the
+dimensions (`screenWithin`), the tab ruler no wider than the screen, and the history at most
+`sbCap` rows, none of them of more than 1000 cells, as no screen is wider. -/
+def fieldsWithin (cols rows : Nat) (grid : Array Row) (tabs : Array Bool) (sb : Ring)
+    (alt kept : Option (Array Row × Saved)) : Bool :=
+  screenWithin cols rows grid && decide (tabs.size ≤ cols) &&
+    (sb.data.toList.all (fun row => row.size ≤ 1000) && decide (sb.size ≤ sbCap)) &&
+    alt.all (fun screen => screenWithin cols rows screen.1) &&
+    kept.all (fun screen => screenWithin cols rows screen.1)
+
+/-- **The terminals whose checkpoints linger keeps**, its store's resource policy: dimensions a
+terminal takes (`clampDim`), and its fields within them (`fieldsWithin`). The reader refuses the
+record of any other terminal, checking each count before it reads what it counts and each row's
+cells before it expands them (`rVt`), and every terminal a session holds is within these bounds
+(`within_of_liveReachable`). -/
+public def within (v : Vt) : Bool :=
+  (v.cols == clampDim v.cols && v.rows == clampDim v.rows) &&
+    fieldsWithin v.cols v.rows v.grid v.tabs v.sb v.altGrid (some (v.altKept, v.altSaved))
+
 /-- **The decoder, which forges nothing.** `rNat` accepts whatever the file says, so a `Vt`
 built field by field out of decoded bytes would let a corrupt or hostile on-disk record
 hand the emulator `cols := 0` — a state no `Vt.init`/`resize`/`feed` path can produce.
@@ -700,10 +726,12 @@ The decoded fields go through `Vt.ofDecoded` instead.
 
 Dimensions must already be in the live range before reading any rows. The three screen
 grids use those dimensions to bound row counts and the sum of encoded cell runs
-before expansion; the tab ruler and history row count are bounded too. The final
+before expansion; the tab ruler and history row count are bounded too, and each history row's
+cells by 1000, the widest a screen is (`clampDim`), rather than by the current columns, since a
+resize keeps a row at the width it was pushed at. These are the bounds of `within`: the record of
+a terminal outside them reads as nothing (`rt_vt_outside`). The final
 `Vt.ofDecoded` (`packages/terminal/Terminal/CoreCode/Vt.lean`) check still owns exact shapes and cell validity.
-History row widths are not bounded by the current columns: resize keeps their old
-widths, and the existing decoder contract accepts unrestricted history rows. How the rows end is
+How the rows end is
 taken as written (`rEnds`), and a record that holds none of it loads with every row ending hard.
 
 `Vt.ofDecoded` is `private`, reached through this module's friend import — which is
@@ -729,7 +757,7 @@ def rVt (version : Nat) : R Vt := fun l => do
       let (top, l) ← rNat l
       let (bot, l) ← rNat l
       let (tabs, l) ← rList rBool l (some cols)
-      let (sb, l) ← rRing l (some sbCap)
+      let (sb, l) ← rRing l (some sbCap) (some 1000)
       let (altGrid, l) ← rAlt l (some cols) (some rows) (version == 1)
       let (saved, l) ← rSaved (version == 1) l
       let (title, l) ← rStr l
@@ -1206,9 +1234,10 @@ def rSavedB (legacy : Bool) : RB Saved := fun b i => do
     some ({ cur, pen, origin, g0Line, g1Line, shiftOut }, i)
 
 /-- `rRing` at a position. -/
-def rRingB (b : ByteArray) (i : Nat) (maxRows : Option Nat := none) : Option (Ring × Nat) := do
+def rRingB (b : ByteArray) (i : Nat) (maxRows : Option Nat := none)
+    (maxLength : Option Nat := none) : Option (Ring × Nat) := do
   let (start, j) ← rNatB b i
-  let (rows, j) ← rListB rRowB b j maxRows
+  let (rows, j) ← rListB (fun bytes j => rRowB bytes j maxLength) b j maxRows
   some ({ data := rows.toArray, start }, j)
 
 /-- `rAlt` at a position. -/
@@ -1300,7 +1329,7 @@ def rVtB (version : Nat) : RB Vt := fun b i => do
       let (top, i) ← rNatB b i
       let (bot, i) ← rNatB b i
       let (tabs, i) ← rListB rBoolB b i (some cols)
-      let (sb, i) ← rRingB b i (some sbCap)
+      let (sb, i) ← rRingB b i (some sbCap) (some 1000)
       let (altGrid, i) ← rAltB b i (some cols) (some rows) (version == 1)
       let (saved, i) ← rSavedB (version == 1) b i
       let (title, i) ← rStrB b i
@@ -1368,13 +1397,15 @@ end Linger.Session.Checkpoint
 namespace Linger.Session
 
 /-- **linger's store**, what it keeps of a session on disk: a checkpoint saved by
-`Checkpoint.saveBytes` and loaded by `Checkpoint.loadBytes`, and a name's end record written by
+`Checkpoint.saveBytes` and loaded by `Checkpoint.loadBytes`, of a terminal within the bounds of
+`Checkpoint.within`, and a name's end record written by
 `Record.encode`, read by `Record.answer`, and read for what its daemon saw by
 `Record.published`. -/
 @[expose]
 public def store : Checkpoint.Store Terminal.Vt.Vt where
   save := Checkpoint.saveBytes
   load := Checkpoint.loadBytes
+  within := Checkpoint.within
   writeRecord := Record.encode
   readRecord := Record.answer
   published := Record.published

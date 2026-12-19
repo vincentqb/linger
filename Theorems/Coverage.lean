@@ -51,7 +51,8 @@ import Lean.Compiler.CSimpAttr
 `pureDefNames` reads every explicit `def` or `abbrev` in a pure module (`pureModule`: a
 `CoreSpec` or `CoreCode` module) from the sources, and `runtimeEmitters` finds those of the
 renderer and the replay that the program references outside their own module, which
-`Verify/Coverage.lean` classifies. Pure code
+`Verify/Coverage.lean` classifies, and `ungatedUses` the program's code that runs a gated
+definition (`gated`) other than through its gate, which it refuses. Pure code
 reaches a global `@[csimp]` replacement only through its specification, from definitions
 declared after the theorem, which is tagged in the specification's module; `scripts/verify.sh`
 checks on the generated C that each replacement, a module-local one included, is still called.
@@ -206,6 +207,45 @@ public meta def runtimeEmitters (defs : Array Lean.Name)
   return (refs.toList.map (fun n => (n.replacePrefix `Terminal .anonymous).toString)).toArray.qsort
       (· < ·)
 
+/-- The definitions the program runs only through a gate, each named with its gate by their
+logical names. The fit lays a record out at the dimensions it holds, so only `Vt.fitWithin`,
+which takes the door's proof that they are in range (`Vt.dimsOk`), runs it: a damaged record of
+huge dimensions cannot hang the door. -/
+public meta def gated : List (Lean.Name × Lean.Name) :=
+  [(`Terminal.Vt.Vt.fit, `Terminal.Vt.Vt.fitWithin)]
+
+/-- A module of the program's code: one whose role, the first component of its name in `roles`,
+is `CoreCode` or `WorldCode`, linger's or a package's. -/
+public meta def codeModule (mod : Lean.Name) : Bool :=
+  match mod.components.find? roles.contains with
+  | some role => role == `CoreCode || role == `WorldCode
+  | none => false
+
+/-- What bypasses a gate (`gated`) in `main`'s module closure: each definition of a `CoreCode` or
+`WorldCode` module that names a gated definition, other than that definition and its gate in the
+gated definition's module, by its logical name, with the definition it names. Theorems are left
+out: they run nothing. An entry whose definition or gate the program lacks is an error. Like
+`runtimeEmitters`, it returns names only. -/
+public meta def ungatedUses (main : Lean.Name := `Linger.App.WorldCode.Main)
+    (arts : NameMap ImportArtifacts := {}) : IO (Array (Lean.Name × Lean.Name)) := do
+  let env ← importModules #[{ module := main }] {} (arts := arts)
+  let code := moduleConsts env codeModule
+  let mut found := #[]
+  for (target, gate) in gated do
+    let home := env.getModuleIdxFor? target
+    let beside (n : Lean.Name) := privateToUserName n == gate && env.getModuleIdxFor? n == home
+    if home.isNone then
+      throw (IO.userError s!"`{target}` is gated but not in the program; delete the stale entry")
+    unless code.any (beside ·.1) do
+      throw (IO.userError s!"`{target}`'s gate `{gate}` is not in its module")
+    for (name, ci) in code do
+      if ci.isTheorem || name == target || beside name then
+        continue
+      let some value := ci.value? (allowOpaque := true) | continue
+      if value.getUsedConstants.contains target then
+        found := found.push (privateToUserName name, target)
+  return found.qsort (·.1.toString < ·.1.toString)
+
 /-- Read the explicit definitions of the pure sources, require every pure module in the import
 closure and check that pure code reaches each `@[csimp]` replacement only through its
 specification, from definitions declared after the theorem.
@@ -339,9 +379,27 @@ namespace Linger.ReferenceProbe
 def privateShadow : List UInt8 := Terminal.Render.safeChar
 end Linger.ReferenceProbe
 "#
+        -- Code that runs the fit directly, by dot notation, point-free and under its gate's name
+        -- in another module, beside decoys: a namesake, a string and a theorem.
+        let bypass :=
+          r#"module
+public import Terminal.CoreCode.Vt
+public section
+open Terminal.Vt
+private def Terminal.Vt.Vt.fitWithin (v : Vt) : Vt := Vt.fit v
+namespace Linger.Probe
+def direct (v : Vt) : Vt := v.fit
+def pointFree : Vt → Vt := Vt.fit ∘ id
+def fit (n : Nat) : Nat := n
+def namesake : Nat := fit 0
+def stringDecoy : String := "Terminal.Vt.Vt.fit"
+theorem stated (v : Vt) : v.fit = v.fit := rfl
+end Linger.Probe
+"#
         let mut arts : NameMap ImportArtifacts := {}
         for (mod, content) in
-          #[(`Linger.Probe.CoverageShadow, shadow), (`CoverageFixture, fixture)] do
+          #[(`Linger.Probe.CoverageShadow, shadow), (`CoverageFixture, fixture),
+            (`Linger.Probe.CoreCode.FitBypass, bypass)] do
           let source := root / s!"{mod}.lean"
           let olean := source.withExtension "olean"
           let setup := source.withExtension "setup.json"
@@ -368,6 +426,13 @@ end Linger.ReferenceProbe
             #["Render.crlfB", "Render.digits", "Render.dropTrailingBlanks", "Render.modesAnsi",
               "Render.restore", "Render.scrollbackAnsi", "Render.titleAnsi"] do
           throw (IO.userError s!"resolved reference inventory mismatch: {found}")
+        let ungated ← ungatedUses `Linger.Probe.CoreCode.FitBypass arts
+        unless
+          ungated ==
+            #[(`Linger.Probe.direct, `Terminal.Vt.Vt.fit),
+              (`Linger.Probe.pointFree, `Terminal.Vt.Vt.fit),
+              (`Terminal.Vt.Vt.fitWithin, `Terminal.Vt.Vt.fit)] do
+          throw (IO.userError s!"gate bypass inventory mismatch: {ungated}")
   let parsed ← liftIO (Parser.testParseModule env "coverage fixture" fixture)
   let .ok names := sourceDefNames parsed
     | throwError "the definition inventory rejected the regression fixture"

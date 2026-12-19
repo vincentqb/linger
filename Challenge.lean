@@ -3506,6 +3506,24 @@ theorem formats_round_trip_rejects_exacting :
   sorry
 
 @[kills formats_round_trip]
+theorem formats_round_trip_rejects_unbounded :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.unbounded Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_out_of_bounds :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.outOfBounds Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
 theorem formats_round_trip_rejects_level_only :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →

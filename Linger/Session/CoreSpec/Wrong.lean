@@ -825,6 +825,18 @@ with other widths wrote, would. The headline that every format reads back is sho
 def exacting {V : Type} (S : Store V) : Store V :=
   { S with load := fun b => (S.load b).filter fun c => (S.save c).data == b.data }
 
+/-- A wrong store: `S`, holding every terminal within its bounds, as a store that promised to read
+back a checkpoint of any shape would, one whose screen holds more rows than it has among them. The
+headline that every format reads back is shown to reject it. -/
+@[expose]
+def unbounded {V : Type} (S : Store V) : Store V := { S with within := fun _ => true }
+
+/-- A wrong store: `S`, holding no terminal within its bounds, as a store that promised to read
+back no checkpoint would, a fresh screen's among them. The headline that every format reads back
+is shown to reject it. -/
+@[expose]
+def outOfBounds {V : Type} (S : Store V) : Store V := { S with within := fun _ => false }
+
 /-- A wrong store: `S`, reading every record file as an ending linger did not see. The headline
 that what linger says of an ending is what happened is shown to reject it. -/
 @[expose]

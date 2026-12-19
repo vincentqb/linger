@@ -2752,14 +2752,18 @@ def importDescription (labels : List (String × String)) : List (String × Strin
   | none => []
 
 /-- **What linger keeps of a session on disk**, given the terminal type: how a checkpoint is
-written (`save`) and read (`load`), and how a name's end record is written (`writeRecord`), the
-file at its path read (`readRecord`), and what a summary reads from it of what the session's daemon
-saw (`published`). -/
+written (`save`) and read (`load`), and the terminals whose checkpoints it keeps (`within`), and
+how a name's end record is written (`writeRecord`), the file at its path read (`readRecord`), and
+what a summary reads from it of what the session's daemon saw (`published`). -/
 structure Store (V : Type) where
   /-- The bytes a checkpoint is saved as. -/
   save : Ckpt V → ByteArray
   /-- The checkpoint these bytes hold, or `none` for bytes that hold none. -/
   load : ByteArray → Option (Ckpt V)
+  /-- Whether a terminal is within the bounds the store keeps a checkpoint in, its resource
+  policy: the reader refuses a checkpoint of a terminal outside them before it holds the terminal
+  in memory. -/
+  within : V → Bool
   /-- The bytes a name's end record is written as. -/
   writeRecord : Record → List UInt8
   /-- What a reader holding the name learns from the file at its end record's path: with no file,
@@ -2802,7 +2806,9 @@ wrote it, and the bytes this version's store saves of the checkpoint each loads 
 linger that wrote it held, as its own decoder reads the bytes, with what a later format added at
 what a checkpoint without it loads as. The checkpoint of format 4, 5, 6, 7, 8 or 9 is of the
 session whose handoff of format 4, 5, 8, 9, 10 or 11 is frozen too, and saves as that handoff's
-snapshot does. -/
+snapshot does. A second of format 8, which build 535 wrote of characters build 537 widened
+(`Frozen.checkpoint535`), saves laid out at these widths, each row that holds one printed anew
+(`Frozen.saved535`). -/
 @[expose]
 def references : List Reference :=
   [{ format := 1, bytes := Frozen.checkpoint1, saved := Frozen.saved1 },
@@ -2813,7 +2819,8 @@ def references : List Reference :=
     { format := 6, bytes := Frozen.checkpoint6, saved := Frozen.snapshot8 },
     { format := 7, bytes := Frozen.checkpoint7, saved := Frozen.snapshot9 },
     { format := 8, bytes := Frozen.checkpoint8, saved := Frozen.snapshot10 },
-    { format := 9, bytes := Frozen.checkpoint9, saved := Frozen.snapshot11 }]
+    { format := 9, bytes := Frozen.checkpoint9, saved := Frozen.snapshot11 },
+    { format := 8, bytes := Frozen.checkpoint535, saved := Frozen.saved535 }]
 
 end Linger.Session.Checkpoint
 
@@ -3540,9 +3547,10 @@ bytes are framed (`inputFrames`), which protocol levels an attach admits (`admit
 fields of an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and
 steps, and the fields its `info` answer lists (`infoFields`); how a state's handoff is saved
 (`handoffSave`); what linger keeps on disk (`store`): how a checkpoint is written (`save`) and read
-(`load`), given the terminal's operations, how a terminal's cells read as the emulator holds them
-(`fit`), and the states its decoder's door admits (`decodable`), and how a name's end record is
-written and read, where `afterSave` is what a reader finds once linger saved one. Messages that fit
+(`load`) and the terminals whose checkpoints it keeps (`within`), given the terminal's operations,
+how a terminal's cells read as the emulator holds them (`fit`), and the states its decoder's door
+admits (`decodable`), and how a name's end record is written and read, where `afterSave` is what a
+reader finds once linger saved one. Messages that fit
 their frames read back exactly, however the stream is cut into chunks, from a decoder that read
 nothing (`start`), which has not failed (`failed`), and leave it as it started; a decoder that read
 any chunks is the one that read only what a decoder holds of their bytes (`Wire.held`), so that it
@@ -3551,8 +3559,9 @@ keeps nothing of a frame it read; typed bytes go as
 version's protocol; an older daemon's fields read under this version's names, its `protocol` as
 `wire` and every other field as it was; at every state a daemon runs, its `info` answer lists the
 wire's protocol and a handoff it saves begins with this version's header, and a handoff of a format
-this version does not read loads as nothing; a checkpoint whose terminal, fitted, is one a session
-can hold reads back as that terminal with its parser state forgotten; every checkpoint that loads
+this version does not read loads as nothing; a checkpoint whose terminal is within the store's
+bounds and, fitted, is one a session can hold reads back as that terminal with its parser state
+forgotten, and one whose terminal is outside them loads as nothing; every checkpoint that loads
 holds a terminal the door admits, and saves and loads again exactly; a record of format 3 or 4, the
 older layouts, reads as it meant then: its labels with no starter, and, for format 3 with no
 description, the description a tmux import gives; a record of format 5, 6, 7 or 8, whose layout
@@ -3592,8 +3601,10 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (∀ (v : Nat) (rest : List UInt8),
       v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) ∧
     (∀ (c : Checkpoint.Ckpt V),
-      Terminal.Vt.Live init vtFeed resize quiesce decodable (fit c.vt) →
-        store.load (store.save c) = some { c with vt := quiesce (fit c.vt) }) ∧
+      (store.within c.vt = true →
+          Terminal.Vt.Live init vtFeed resize quiesce decodable (fit c.vt) →
+          store.load (store.save c) = some { c with vt := quiesce (fit c.vt) }) ∧
+        (store.within c.vt = false → store.load (store.save c) = none)) ∧
     (∀ (b : ByteArray) (c : Checkpoint.Ckpt V),
       store.load b = some c → decodable c.vt ∧ store.load (store.save c) = some c) ∧
     (∀ (c : Checkpoint.Ckpt V),

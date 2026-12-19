@@ -241,11 +241,17 @@ theorem checkpoint_nine : Resaves Checkpoint.references[8] := by
   simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
   decide +kernel
 
+/-- The checkpoint build 535 wrote of characters build 537 widened loads laid out at these widths,
+as its reference says. -/
+theorem checkpoint_ten : Resaves Checkpoint.references[9] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
 /-- **Every checkpoint reference loads as it says.** -/
 theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Checkpoint.references.length = 9 := rfl
+  have length : Checkpoint.references.length = 10 := rfl
   match i, h with
   | 0, _ => exact checkpoint_one
   | 1, _ => exact checkpoint_two
@@ -256,7 +262,8 @@ theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
   | 6, _ => exact checkpoint_seven
   | 7, _ => exact checkpoint_eight
   | 8, _ => exact checkpoint_nine
-  | _ + 9, h => omega
+  | 9, _ => exact checkpoint_ten
+  | _ + 10, h => omega
 
 /-- **Every checkpoint this version saves is headed as the format it writes.** -/
 theorem saves_headed (c : Checkpoint.Ckpt Vt.Vt) :

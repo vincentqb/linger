@@ -10,6 +10,7 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
+import all Terminal.Proofs.Vt.HistoryLaid
 import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.Resize
@@ -40,7 +41,9 @@ import all Terminal.Proofs.Hidden
 import all Terminal.Proofs.Joined
 import all Terminal.Proofs.Keys
 import all Terminal.Proofs.Keys.Repaint
+import all Terminal.Proofs.Pends
 import all Terminal.Proofs.Refit
+import all Terminal.Proofs.Relayed
 import all Terminal.Proofs.Erasing
 
 /-! # Part 1 of `Challenge.lean`: replay and the live terminal
@@ -1386,7 +1389,7 @@ theorem quiesce_keeps_rejects_resaves :
 
 theorem fit_keeps (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
-    v.fit = v := Vt.fit_of_renderable (Vt.renderable_of_liveReachable hv)
+    v.fit = v := Vt.fit_of_liveReachable hv
 
 theorem fit_keeps_rejects_resets :
     ¬∀ (v : Vt.Vt),
@@ -1397,5 +1400,243 @@ theorem fit_keeps_rejects_resets :
   exact
     absurd (congrArg Vt.Vt.cursorPos (h ((Vt.Vt.init 2 1).feed [0x41]) (.feed (.init 2 1) [0x41])))
       (by decide +kernel)
+
+theorem fit_relays (v : Vt.Vt) :
+    Vt.Relayed Vt.sbCap Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd
+        Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+        Vt.Vt.atBoundary v ∧
+      v.fit.getPen = v.getPen ∧
+      v.fit.getModes = v.getModes ∧
+      v.fit.getSlots = v.getSlots ∧
+      v.fit.windowTitle = v.windowTitle ∧
+      v.fit.repeats = v.repeats ∧ v.fit.atBoundary = v.atBoundary := Vt.Relays.fit_relayed v
+
+theorem fit_relays_rejects_unfitted :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed Vt.Ref.unfitted Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow
+            Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.unfitted v).getPen = v.getPen ∧
+          (Vt.Ref.unfitted v).getModes = v.getModes ∧
+          (Vt.Ref.unfitted v).getSlots = v.getSlots ∧
+          (Vt.Ref.unfitted v).windowTitle = v.windowTitle ∧
+          (Vt.Ref.unfitted v).repeats = v.repeats ∧
+          (Vt.Ref.unfitted v).atBoundary = v.atBoundary := by
+  intro h
+  -- a shadow with no wide character before it is laid out as a blank
+  obtain ⟨⟨⟨-, -, -, hrow, -⟩, -⟩, -⟩ := h { Vt.Vt.init 2 1 with grid := #[#[{ width := 0 }, {}]] }
+  exact absurd (hrow 0 (by decide +kernel)) (by decide +kernel)
+
+theorem fit_relays_rejects_resets :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.colCount Vt.Vt.rowCount
+            Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback
+            Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.resets Vt.Vt.feed v).getPen = v.getPen ∧
+          (Vt.Ref.resets Vt.Vt.feed v).getModes = v.getModes ∧
+          (Vt.Ref.resets Vt.Vt.feed v).getSlots = v.getSlots ∧
+          (Vt.Ref.resets Vt.Vt.feed v).windowTitle = v.windowTitle ∧
+          (Vt.Ref.resets Vt.Vt.feed v).repeats = v.repeats ∧
+          (Vt.Ref.resets Vt.Vt.feed v).atBoundary = v.atBoundary := by
+  intro h
+  -- RIS blanks the `A` printed on row 0
+  obtain ⟨⟨⟨-, -, -, hrow, -⟩, -⟩, -⟩ := h ((Vt.Vt.init 2 1).feed [0x41])
+  exact absurd (hrow 0 (by decide +kernel)) (by decide +kernel)
+
+theorem fit_relays_rejects_altKept :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.altKept Vt.Vt.fit Vt.stick) Vt.Vt.colCount
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getPen = v.getPen ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getModes = v.getModes ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getSlots = v.getSlots ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).windowTitle = v.windowTitle ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).repeats = v.repeats ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).atBoundary = v.atBoundary := by
+  intro h
+  -- the alternate screen shown, a shadow with no wide character before it kept
+  obtain ⟨⟨⟨-, -, -, hrow, -⟩, -⟩, -⟩ :=
+    h
+      { Vt.Vt.init 2 1 with
+        grid := #[#[{ width := 0 }, {}]], altGrid := some (#[Vt.blankRow 2 {}], {}) }
+  exact absurd (hrow 0 (by decide +kernel)) (by decide +kernel)
+
+theorem fit_relays_rejects_cramped :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed
+            (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount) Vt.Vt.colCount
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).getPen =
+            v.getPen ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).getModes =
+            v.getModes ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).getSlots =
+            v.getSlots ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).windowTitle =
+            v.windowTitle ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).repeats =
+            v.repeats ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).atBoundary =
+            v.atBoundary := by
+  intro h
+  -- `abc` wraps on two columns; at four and back, row 0 ends hard
+  have hk :
+    Vt.Vt.fit
+        (Vt.Vt.resize ((Vt.Vt.init 2 2).feed [0x61, 0x62, 0x63])
+          (2 * Vt.Vt.colCount ((Vt.Vt.init 2 2).feed [0x61, 0x62, 0x63]))
+          (Vt.Vt.rowCount ((Vt.Vt.init 2 2).feed [0x61, 0x62, 0x63]))) =
+      _ :=
+    fit_keeps _ (.resize (.feed (.init 2 2) _) _ _)
+  obtain ⟨⟨⟨-, -, -, hrow, -⟩, -⟩, -⟩ := h ((Vt.Vt.init 2 2).feed [0x61, 0x62, 0x63])
+  unfold Vt.Ref.cramped at hrow
+  rw [hk] at hrow
+  exact absurd (congrArg Prod.snd (hrow 0 (by decide +kernel))) (by decide +kernel)
+
+theorem fit_relays_rejects_unpends :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed
+            (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+              Vt.Vt.atBoundary)
+            Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+            Vt.Vt.atBoundary v ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).getPen =
+            v.getPen ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).getModes =
+            v.getModes ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).getSlots =
+            v.getSlots ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).windowTitle =
+            v.windowTitle ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).repeats =
+            v.repeats ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).atBoundary =
+            v.atBoundary := by
+  intro h
+  rw [Vt.Relays.fit_list] at h
+  -- `ab` leaves the cursor waiting at the last column, and DECSC leaves REP nothing to repeat
+  obtain ⟨⟨-, -, -, h4⟩, -⟩ := h ((Vt.Vt.init 2 1).feed [0x61, 0x62, 0x1B, 0x37])
+  obtain ⟨h4a, -, -, -⟩ := h4 (by decide +kernel)
+  exact absurd (h4a (by decide +kernel)).2 (by decide +kernel)
+
+theorem fit_relays_rejects_keepsPending :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed
+            (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats
+              Vt.Vt.atBoundary)
+            Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+            Vt.Vt.atBoundary v ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).getPen =
+            v.getPen ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).getModes =
+            v.getModes ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).getSlots =
+            v.getSlots ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).windowTitle =
+            v.windowTitle ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).repeats =
+            v.repeats ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).atBoundary =
+            v.atBoundary := by
+  intro h
+  rw [Vt.Relays.fit_list] at h
+  -- the cursor waits after `a`, which a shadow before it puts at column 0 once laid out
+  obtain ⟨⟨-, -, -, h4⟩, -⟩ :=
+    h
+      { Vt.Vt.init 2 1 with
+        grid := #[#[{ width := 0 }, { base := 'a' }]], cursor := { x := 1, pending := true } }
+  obtain ⟨h4a, -, -, -⟩ := h4 (by decide +kernel)
+  exact absurd (h4a (by decide +kernel)).1 (by decide +kernel)
+
+theorem fit_relays_rejects_resaves :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit) Vt.Vt.colCount
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getPen = v.getPen ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getModes = v.getModes ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getSlots = v.getSlots ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).windowTitle = v.windowTitle ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).repeats = v.repeats ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).atBoundary = v.atBoundary := by
+  intro h
+  rw [Vt.Relays.fit_list] at h
+  -- DECRC restores the cursor DECSC saved at column 0, not the one the `A` moved to column 1
+  obtain ⟨⟨-, -, -, h4⟩, -⟩ := h ((Vt.Vt.init 2 1).feed [0x41])
+  obtain ⟨-, -, h4c, -⟩ := h4 (by decide +kernel)
+  exact absurd (h4c false (by decide +kernel)).1 (by decide +kernel)
+
+theorem fit_relays_rejects_untabs :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed
+            (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary) Vt.Vt.colCount
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).getPen = v.getPen ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).getModes =
+            v.getModes ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).getSlots =
+            v.getSlots ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).windowTitle =
+            v.windowTitle ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).repeats =
+            v.repeats ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).atBoundary =
+            v.atBoundary := by
+  intro h
+  rw [Vt.Relays.fit_list] at h
+  -- HT from column 0 stops at column 8 of ten, and goes to the last with no tab stops
+  obtain ⟨⟨-, -, -, h4⟩, -⟩ := h (Vt.Vt.init 10 1)
+  obtain ⟨-, -, -, h4d⟩ := h4 (by decide +kernel)
+  exact absurd (h4d 0) (by decide +kernel)
+
+theorem cursorWaits_print (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (wide : 2 ≤ v.colCount) :
+    v.cursorWaits = Vt.Ref.pends Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getRow v :=
+  Vt.Pends.cursorWaits_pends v hv between wide
+
+theorem cursorWaits_print_rejects_neverWaits :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          2 ≤ v.colCount →
+          Vt.Ref.neverWaits v =
+            Vt.Ref.pends Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getRow v := by
+  intro h
+  -- `ab` leaves the cursor waiting at the last column
+  exact
+    absurd
+      (h ((Vt.Vt.init 2 2).feed [0x61, 0x62]) (.feed (.init 2 2) _) (by decide +kernel)
+        (by decide +kernel))
+      (by decide +kernel)
+
+theorem cursorWaits_last (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (waits : v.cursorWaits = true) : v.cursorPos.1 + 1 = v.colCount :=
+  (Vt.good_of_liveReachable hv).pendX waits
+
+theorem cursorWaits_last_rejects_alwaysWaits :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Ref.alwaysWaits v = true → v.cursorPos.1 + 1 = v.colCount := by
+  intro h
+  -- a fresh screen's cursor stands at column 0 of two
+  exact absurd (h (Vt.Vt.init 2 2) (.init 2 2) rfl) (by decide +kernel)
 
 end Terminal

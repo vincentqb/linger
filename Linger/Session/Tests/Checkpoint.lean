@@ -3,6 +3,8 @@ module
 -- The codec fixtures compare decoded screens field by field and run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Linger.Session.CoreCode.Checkpoint
+import Terminal.CoreCode.Render
+meta import Terminal.CoreCode.Render
 meta import Linger.Session.CoreCode.Checkpoint
 
 /-! # Checkpoint codec tests
@@ -87,10 +89,10 @@ example :
       true := by
   native_decide
 
-/-- A complete checkpoint may contain history wider than any live screen.
-The existing accepted-state contract has no history-width restriction. -/
+/-- A complete checkpoint may hold history wider than its screen, up to the widest screen a
+terminal takes, and it loads exactly; a wider row is damage (below). -/
 example :
-    (let v := { Vt.init 4 2 with sb := { data := #[blankRow 1001 {}], start := 0 } }
+    (let v := { Vt.init 4 2 with sb := { data := #[blankRow 1000 {}], start := 0 } }
      match load (save { vt := v, cwd := "", fields := [] }) with
       | some c => c.vt.sb.data == v.sb.data
       | none => false) =
@@ -188,9 +190,10 @@ example :
 /-! ### A record of cells the emulator no longer holds
 
 A writer before the C1 controls were ignored and the width tables were xterm's stored a C1 control
-as a character and U+200E, a format character, as one column wide. Its records still load, fitted
-(`Vt.fit`): a cell the emulator can no longer hold is a blank of its pen. Its REP character, when
-it is one the emulator would not repeat (`Vt.repeatable`), loads as none, as a fresh terminal
+as a character and U+200E, a format character, as one column wide. Its records still load, laid
+out at these widths (`Vt.fit`): a line that holds a row these widths do not lay out so is printed
+anew, and a cell the emulator can no longer hold prints as a blank of its pen. Its REP character,
+when it is one the emulator would not repeat (`Vt.repeatable`), loads as none, as a fresh terminal
 holds. -/
 
 /-- The v6 record that writer saved for a 4×1 screen fed `C2 85 E2 80 8E`: U+0085, then a narrow
@@ -214,6 +217,69 @@ example :
        legacyCells.drop (legacyCells.length - 5) == [2, 142, 64, 0, 0] &&
        ((load legacyCells).map fitted == some true) &&
        ((loadBytes ⟨legacyCells.toArray⟩).map fitted == some true)) =
+      true := by
+  native_decide
+
+/-! ### A record of other widths
+
+A record holds each cell at the width the build that wrote it gave its character. A build that
+took a character at one column where these widths take two loads its rows laid out at these
+(`Vt.fit`), as `fit_relays` states of every state: each line that holds a row these widths do not
+lay out so prints anew at the terminal's width, never into fewer rows, and the cursor goes where
+its cell goes. -/
+
+/-- Build 535 took U+FA6E, U+FA6F and U+2A6E0 at one column, which these widths take at two. The
+checkpoint it wrote of a session holding them (`Frozen.checkpoint535`) loads with each a glyph of
+two columns: the rows that hold one, the history's first and the screen's second, each print anew
+into two rows, so that the screen's first line goes up into the history, and the cursor stays on
+its `u`; a repaint shows the history as it loads (`Render.sbRows`). A door that blanked each cell
+of another width loaded the screen's two as blanks. -/
+example :
+    (match load Frozen.checkpoint535 with
+      | some c =>
+        let cells := fun (r : Row) => r.toList.map fun x => (x.base, x.width)
+        let sp := (' ', 1)
+        (List.range c.vt.rows).map (fun y => cells (c.vt.getRow y)) ==
+            [[(Char.ofNat 0x2A6E0, 2), (' ', 0), ('c', 1), ('u', 1), ('a', 1), ('t', 1)],
+              [('r', 1), sp, sp, sp, sp, sp], [('o', 1), ('\uFA6F', 2), (' ', 0), sp, sp, sp],
+              [('c', 1), ('i', 1), ('n', 1), ('c', 1), ('o', 1), sp]] &&
+          (Render.sbRows c.vt).toList.map cells ==
+            [[('u', 1), ('n', 1), ('o', 1), ('\uFA6E', 2), (' ', 0), ('d', 1)],
+              [('o', 1), sp, sp, sp, sp, sp], [('s', 1), sp, sp, sp, sp, sp],
+              [('t', 1), ('r', 1), ('e', 1), ('s', 1), sp, sp]] &&
+          (c.vt.cursor.x, c.vt.cursor.y, c.vt.cursor.pending) == (3, 0, false)
+      | none => false) =
+      true := by
+  native_decide
+
+/-- The rows of the session build 535 saved (`Frozen.checkpoint535`), its history and then its
+screen, as the codec's own readers read them past the header, before the door: a record of format
+8 holds no ends, so each row ends hard. -/
+def rows535 : Option (List (Row × End) × List (Row × End)) := do
+  let l := Frozen.checkpoint535.drop 5
+  let (cols, l) ← rNat l
+  let (rows, l) ← rNat l
+  let (grid, l) ← rList (fun bytes => rRow bytes (some cols)) l (some rows)
+  let (_, l) ← rCursor l
+  let (_, l) ← rPen l
+  let (_, l) ← rModes true l
+  let (_, l) ← rNat l
+  let (_, l) ← rNat l
+  let (_, l) ← rList rBool l (some cols)
+  let (sb, _) ← rRing l (some sbCap)
+  some (sb.toList.map (·, End.hard), grid.map (·, End.hard))
+
+/-- What the door loads of the checkpoint build 535 wrote (`Frozen.checkpoint535`) is what these
+widths lay its rows out as at two columns at least (`Ref.relay`): the screen shows the newest of
+the rows its history and its screen print into, line by line, each with how it ends
+(`Ref.mainShown`), and the history keeps the rest (`Ref.mainKept`). -/
+example :
+    (match load Frozen.checkpoint535, rows535 with
+      | some c, some (H, S) =>
+        (List.range c.vt.rows).map (fun y => (c.vt.getRow y, c.vt.rowEnd y)) ==
+            Ref.mainShown 2 H S &&
+          ended c.vt.scrollback c.vt.historyEnds == Ref.mainKept sbCap 2 H S
+      | _, _ => false) =
       true := by
   native_decide
 
@@ -308,32 +374,35 @@ flipped byte of a real checkpoint away, refuting `resume_grid`'s conclusion at i
 `Vt.decodedRenderable` is the second stage of the door;
 `Linger/Session/Proofs/Checkpoint.lean`'s `load_renderable`/`load_tabsOk` state its guarantee for *any*
 byte string, `packages/terminal/Terminal/Proofs/Vt/Renderable.lean`'s
-`ofDecoded_none_of_rows_mismatch` states the refusal, and
-these pin what the theorems do not: the byte offsets, and that the six sub-clauses are
-independently reachable. The door fits the cells before it checks them (`Vt.fit`), so a cell no
-emulator holds loads as the one it would hold instead of being refused.
+`ofDecoded_rows_mismatch` states that a grid of another length loads laid out at the record's row
+count, and these pin what the theorems do not: the byte offsets, and that the sub-clauses the fit
+leaves to check, a row's width, the tab ruler and a screen kept beside the alternate one shown,
+are independently reachable. The door lays the record out before it checks it (`Vt.fit`), so a
+cell no emulator holds loads as the one it would hold, a grid of another length as one of the
+record's row count, and a line of other widths as these widths print it, instead of being
+refused.
 
 The control above still applies to all of them — a real checkpoint loads, so `isNone`
 passing is not `load` having become unconditionally `none`. -/
 
-/-- **The one-byte attack.** The `rows` byte of a real 4×2 checkpoint,
-2 → 3. Every clause `decodedOk` checks still holds (`bot = 1 < 3`, cursor at the origin), the
-grid's own length is a separate `rNat` further along the record, and a decoder that checked
-only those clauses would return a screen whose replay is not the screen it came from. Refused.
-
-A decoder that checks only `decodedOk` fails this fixture, so it is the one to run first
-against any weakening of the guard. -/
+/-- **The one-byte attack.** The `rows` byte of a real 4×2 checkpoint, 2 → 3. Every clause
+`decodedOk` checks still holds (`bot = 1 < 3`, cursor at the origin), and the grid's own length is
+a separate `rNat` further along the record. The door lays the grid out at the record's row count
+(`Vt.fit`), so the record loads as a screen of three rows, the third blank, whose replay is the
+screen it loads as, where a door that checked only `decodedOk` would return two rows under a count
+of three, whose replay is not the screen it came from. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "/tmp", fields := [("k", "v")] }
      let bytes := save c
      bytes[6]? == some 2                       -- the byte being patched IS `rows`
-       && (load (bytes.set 6 3)).isNone) =
+       && (load (bytes.set 6 3)).map (fun c => (c.vt.rows, c.vt.grid, c.vt.altKept)) ==
+         some (3, Array.replicate 3 (blankRow 4 {}), Array.replicate 3 (blankRow 4 {}))) =
       true := by
   native_decide
 
 /-- …and the same in the other direction, where the row count is *lower* than the grid's
-length. `grid.size = rows` is an equation, not a bound: a record with rows to spare would
-replay a screen with the surplus rows silently dropped. -/
+length: the decoder reads at most `rows` rows of a grid (`rList`), so a record with rows to spare
+is refused before the door, which would lay out only the first `rows` of them. -/
 example :
     (let v :=
         { Vt.init 4 3 with
@@ -367,26 +436,28 @@ example :
 
 /-- A **half wide pair**: a width-2 base whose right neighbour is an ordinary blank. Half a
 glyph is not expressible by `Render.rowAnsi` — the base re-wraps on replay and everything
-after it lands a column off — which is why the live emulator repairs pairs after every write,
-and the door repairs what a file can still name the same way (`Row.mend`): the base loads
-blanked. -/
+after it lands a column off — which is why the live emulator repairs pairs after every write.
+The door lays the row out anew (`Vt.fit`): its glyphs, a blank and `中`, print into a row of these
+widths, `中` with its shadow. -/
 example :
     (let bad : Row := (blankRow 4 {}).set! 1 { base := '中', marks := [], width := 2, pen := {} }
      let v := { Vt.init 4 2 with grid := #[bad, blankRow 4 {}] }
      (load (save { vt := v, cwd := "", fields := [] })).map (·.vt.grid) ==
-       some #[blankRow 4 {}, blankRow 4 {}]) =
+       some #[((blankRow 4 {}).set! 1 { base := '中', width := 2 }).set! 2 { width := 0 },
+         blankRow 4 {}]) =
       true := by
   native_decide
 
 /-- The **stashed alt screen**, whose grid only `decodedRenderable` checks — `decodedOk`
 looks at the stashed cursor and stops there. A session in the alt screen carries the main
-screen in `altGrid`, and `Render.screens_paint_alt` paints it, so a bad one is the same
-defect one indirection away. -/
+screen in `altGrid`, and `Render.screens_paint_alt` paints it, so a stash of one row on a
+two-row terminal loads laid out at two rows, as the grid shown does. -/
 example :
     (let v :=
         { Vt.init 4 2 with
           altGrid := some (#[blankRow 4 {}], { cur := { x := 0, y := 0 } }), altKept := #[] }
-     (load (save { vt := v, cwd := "", fields := [] })).isNone) =
+     (load (save { vt := v, cwd := "", fields := [] })).map (·.vt.altGrid.map (·.1)) ==
+        some (some (Array.replicate 2 (blankRow 4 {})))) =
       true := by
   native_decide
 
@@ -401,16 +472,18 @@ example :
 
 /-- The **kept alternate screen**, the fifth and sixth sub-clauses: while the main screen is shown,
 the alternate one a terminal keeps is a screen of its size, and while the alternate screen is
-shown none is kept, the shown one being it. A kept screen of one row on a two-row terminal, and
-one kept beside the alternate screen shown, are refused. -/
+shown none is kept, the shown one being it. A kept screen of one row on a two-row terminal loads
+laid out at two rows (`Vt.fit`); one kept beside the alternate screen shown is refused. -/
 example :
-    ([{ Vt.init 4 2 with altKept := #[blankRow 4 {}] },
-            { Vt.init 4 2 with altGrid := some (Array.replicate 2 (blankRow 4 {}), {}) }].all
-        fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isNone) =
+    (let loaded := fun (v : Vt) => load (save { vt := v, cwd := "", fields := [] })
+     (loaded { Vt.init 4 2 with altKept := #[blankRow 4 {}] }).map (·.vt.altKept) ==
+          some (Array.replicate 2 (blankRow 4 {})) &&
+        (loaded
+            { Vt.init 4 2 with altGrid := some (Array.replicate 2 (blankRow 4 {}), {}) }).isNone) =
       true := by
   native_decide
 
-/-- Their neighbours load, so that each refusal above is its sub-clause's: a kept screen of two
+/-- Their neighbours load, so that the refusal above is its sub-clause's: a kept screen of two
 rows, one of them written, and the alternate screen shown with none kept. -/
 example :
     ([{ Vt.init 4 2 with altKept := #[(blankRow 4 {}).set! 0 { base := 'k' }, blankRow 4 {}] },
@@ -420,7 +493,7 @@ example :
       true := by
   native_decide
 
-/-- **The ring's rows are deliberately NOT checked**, and this fixture is that decision made
+/-- **The ring's rows are not held to the screen's width**, and this fixture is that decision made
 visible rather than a hole left implied. `Vt.resize` reinstalls the grid and the ruler at the
 new width and leaves the scrollback rows at their old one, so a live session that has been
 resized holds ring rows wider than `cols` — a legitimate checkpoint the door must accept.
@@ -433,6 +506,20 @@ example :
      match load (save { vt := v, cwd := "", fields := [] }) with
       | some ck' => ck'.vt.sb.toList.any (fun r => r.size != 6) && ck'.vt.colCount == 6
       | none => false) =
+      true := by
+  native_decide
+
+/-- …but no ring row is wider than any terminal: the history keeps a row at the width it was
+pushed, and no terminal is wider than `clampDim`'s 1000 columns, so a record holding a history row
+of 1001 cells is damage, which the decoder refuses before it expands the row's runs (`rRingB`), as
+it must a row whose runs claim more cells than memory holds. Its neighbour, a history row of 1000
+cells, loads. -/
+example :
+    (let withRow := fun (n : Nat) =>
+        ({ vt := { Vt.init 4 2 with sb := { data := #[Array.replicate n {}], start := 0 } },
+            cwd := "", fields := [] } : Ckpt Vt.Vt)
+     (load (save (withRow 1001))).isNone && (loadBytes (saveBytes (withRow 1001))).isNone &&
+       (load (save (withRow 1000))).isSome && (loadBytes (saveBytes (withRow 1000))).isSome) =
       true := by
   native_decide
 
@@ -478,6 +565,89 @@ example :
             { Vt.init 4 3 with
               top := 1, bot := 2 }].all
         fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isSome) =
+      true := by
+  native_decide
+
+/-! ### The cursors of a record of other widths
+
+The fit puts each cursor where its cell goes (`Ref.fitPlace`), but leaves where it stands one that
+no print or move leaves there: past the last column, waiting to wrap away from it, or outside the
+scroll region under origin mode. The door then refuses it, as it refuses one on a line the fit
+keeps. -/
+
+/-- A cursor **past the last column** on a line other widths laid out is refused as it is on a line
+the fit keeps: the fit leaves it where it stands (`Ref.fitPlace`), where no print leaves a cursor,
+and the door refuses it (`Good.curX`). Its neighbour, the cursor on the row's first column, loads,
+so the refusal is the cursor's. -/
+example :
+    (let odd : Row := (blankRow 4 {}).set! 0 { base := '\uFA6E' }
+     let at_ := fun (c : Cursor) =>
+       { Vt.init 4 2 with grid := #[odd, blankRow 4 {}], cursor := c }
+     !Ref.laid odd &&
+       (load (save { vt := at_ { x := 9 }, cwd := "", fields := [] })).isNone &&
+       (load (save { vt := at_ {}, cwd := "", fields := [] })).isSome) =
+      true := by
+  native_decide
+
+/-- A wrap **waiting away from the last column** is refused on a line other widths laid out as on
+one the fit keeps (above): for the cursor and for each slot DECSC fills, the saved cursor, the
+stashed one and the one saved for the kept alternate screen, the fit leaves such a cursor where it
+stands, waiting (`Ref.fitPlace`), and the door refuses it. Their neighbours, each waiting at the
+last column, load. -/
+example :
+    (let odd : Row := (blankRow 4 {}).set! 0 { base := '\uFA6E' }
+     let rows3 : Array Row := #[odd, blankRow 4 {}, blankRow 4 {}]
+      let each := fun (c : Cursor) =>
+        [{ Vt.init 4 3 with
+            grid := rows3, cursor := c },
+          { Vt.init 4 3 with
+            grid := rows3, saved := { cur := c } },
+          { Vt.init 4 3 with
+            altGrid := some (rows3, { cur := c }), altKept := #[] },
+          { Vt.init 4 3 with
+            altKept := rows3, altSaved := { cur := c } }]
+      let loads := fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isSome
+      !Ref.laid odd && (each { x := 1, pending := true }).all (!loads ·) &&
+        (each { x := 3, pending := true }).all loads) =
+      true := by
+  native_decide
+
+/-- The record build 535 saved for a 4×3 screen fed `wxyz`, `ab` U+FA6E U+FA6F and `cdef`, a line
+each, then DECSTBM 2;3 and DECOM (`CSI ? 6 h`), which put the cursor on the region's first row,
+captured once: build 535 took U+FA6E and U+FA6F at one column. -/
+def origin535 : List UInt8 :=
+  [76, 78, 71, 82, 8, 4, 3, 3, 4, 1, 119, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 120, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 121, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 122, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    4, 1, 97, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 98, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 238, 244,
+    3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 239, 244, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 99,
+    0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 100, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 101, 0, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 1, 102, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 2, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 4, 47, 115, 114, 118, 1, 10, 115, 116, 97, 114, 116, 101, 100, 95, 98, 121,
+    3, 99, 108, 105]
+
+/-- It loads: its second line prints anew into two rows at these widths, which takes `wxyz` up into
+the history, and its cursor, whose cell goes up with the line onto the screen's first row, above
+the region, goes onto the region's first row, the nearest, as DECRC keeps a restored cursor under
+origin mode, with the region as the program set it; a fit that left the cursor above the region
+would make the record one the door refuses. The source holds the two at one column, the cursor on
+the region's first row, and the region and origin mode set. -/
+example :
+    (let cells := fun (r : Row) => r.toList.map fun x => (x.base, x.width)
+     let sp := (' ', 1)
+     (origin535.drop 88).take 6 == [1, 238, 244, 3, 0, 1] &&
+       (origin535.drop 103).take 6 == [1, 239, 244, 3, 0, 1] &&
+       (origin535.drop 171).take 3 == [0, 1, 0] && (origin535.drop 183).take 2 == [1, 1] &&
+       (origin535.drop 194).take 2 == [1, 2] &&
+       (match load origin535 with
+       | some c =>
+         (List.range c.vt.rows).map (fun y => cells (c.vt.getRow y)) ==
+             [[('a', 1), ('b', 1), ('\uFA6E', 2), (' ', 0)], [('\uFA6F', 2), (' ', 0), sp, sp],
+               [('c', 1), ('d', 1), ('e', 1), ('f', 1)]] &&
+           (Render.sbRows c.vt).toList.map cells == [[('w', 1), ('x', 1), ('y', 1), ('z', 1)]] &&
+           (c.vt.cursor.x, c.vt.cursor.y, c.vt.cursor.pending) == (0, 1, false) &&
+           c.vt.modes.origin && (c.vt.top, c.vt.bot) == (1, 2)
+       | none => false)) =
       true := by
   native_decide
 

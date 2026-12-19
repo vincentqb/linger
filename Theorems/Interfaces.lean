@@ -95,6 +95,7 @@ import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
+import all Terminal.Proofs.Vt.HistoryLaid
 import all Linger.App.Proofs.Json
 import all Linger.App.Proofs.RemoteClient
 import all Linger.App.Proofs.Screener
@@ -4173,7 +4174,7 @@ private theorem init_quiet : (Vt.Vt.init 1 1).quiesce = Vt.Vt.init 1 1 := Vt.qui
 /-- A terminal a session can hold is its own fit, so what holds of every terminal whose fit a
 session can hold holds of it. -/
 private theorem live_fit {v : Vt.Vt} (h : Vt.LiveReachableVt v) : Vt.LiveReachableVt v.fit := by
-  rw [Vt.fit_of_renderable (Vt.renderable_of_liveReachable h)]
+  rw [Vt.fit_of_liveReachable h]
   exact h
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
@@ -4187,7 +4188,7 @@ theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
         Session.wire_held⟩,
       Wire.inputFrames_exact, Wire.admits_iff, Wire.named_reads, fun _ _ s _ =>
       ⟨(Session.infoFields_wire s).1, Handoff.save_headed s⟩, Handoff.load_unknown,
-      Checkpoint.loadBytes_saveBytes_fit, fun _ _ loaded =>
+      Checkpoint.loadBytes_saveBytes_within, fun _ _ loaded =>
       ⟨Checkpoint.loadBytes_decodable loaded, Checkpoint.loadBytes_resave loaded⟩,
       fun c live undescribed old format3 => by
       rw [store_load, Checkpoint.loadBytes_format3 c live old format3,
@@ -4366,7 +4367,9 @@ private theorem formats_round_trip_rejects_refusal_parts :
             Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that refuses every checkpoint, a fresh screen's among them
-  cases (h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ (live_fit (.init 1 1))
+  cases
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩).1
+      (Checkpoint.within_of_liveReachable (.init 1 1)) (live_fit (.init 1 1))
 
 theorem formats_round_trip_rejects_refusal :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -4550,9 +4553,10 @@ private theorem formats_round_trip_rejects_forgets_repeat_parts :
   intro h
   -- a writer with no place for the character REP repeats, which a printed character leaves
   have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x61], "", []⟩
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x61], "", []⟩).1
+      (Checkpoint.within_of_liveReachable (.feed (.init 1 1) [0x61]))
       (live_fit (.feed (.init 1 1) [0x61]))
-  rw [Vt.fit_of_renderable (Vt.renderable_of_liveReachable (.feed (.init 1 1) [0x61]))] at k
+  rw [Vt.fit_of_liveReachable (.feed (.init 1 1) [0x61])] at k
   simp only [Checkpoint.Store.forgetsRepeat, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_live _ (.feed (.feed (.init 1 1) [0x61]) [0x7F])] at k
   exact absurd (congrArg (Option.map fun c => c.vt.last) k) (by decide +kernel)
@@ -4569,21 +4573,6 @@ theorem formats_round_trip_rejects_forgets_repeat :
 which this emulator holds as a blank. -/
 private def nelScreen : Vt.Vt := { Vt.Vt.init 1 1 with grid := #[#[{ base := '\u0085' }]] }
 
-private theorem nelScreen_fit : nelScreen.fit = Vt.Vt.init 1 1 := by
-  have cells :
-    (#[#[({ base := '\u0085' } : Vt.Cell)]] : Array Vt.Row).map Vt.Row.fit =
-      (Vt.Vt.init 1 1).grid := by
-    decide +kernel
-  have kept : (Vt.Vt.init 1 1).altKept.map Vt.Row.fit = (Vt.Vt.init 1 1).altKept := by
-    decide +kernel
-  have unfolded :
-    nelScreen.fit =
-      { Vt.Vt.init 1 1 with
-        grid := (#[#[({ base := '\u0085' } : Vt.Cell)]] : Array Vt.Row).map Vt.Row.fit,
-        altKept := (Vt.Vt.init 1 1).altKept.map Vt.Row.fit } :=
-    rfl
-  rw [unfolded, cells, kept]
-
 private theorem formats_round_trip_rejects_exacting_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -4593,15 +4582,14 @@ private theorem formats_round_trip_rejects_exacting_parts :
   intro h
   -- a record whose cell this emulator holds otherwise reads as the screen it holds, whose record
   -- is not the bytes read
-  have live : Vt.LiveReachableVt nelScreen.fit := by
-    rw [nelScreen_fit]
-    exact .init 1 1
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨nelScreen, "", []⟩ live
+  have hw : Checkpoint.within nelScreen = true := by decide +kernel
+  have live : Vt.LiveReachableVt nelScreen.fit :=
+    Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨nelScreen, "", []⟩).1 hw live
   simp only [Checkpoint.Store.exacting, store_load, store_save] at k
-  rw [Checkpoint.loadBytes_saveBytes_fit _ live] at k
-  simp only [nelScreen_fit, init_quiet] at k
+  rw [Checkpoint.loadBytes_saveBytes_fit _ hw live] at k
   have differ :
-    (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩).data ≠
+    (Checkpoint.saveBytes ⟨nelScreen.fit.quiesce, "", []⟩).data ≠
       (Checkpoint.saveBytes ⟨nelScreen, "", []⟩).data :=
     Checkpoint.saveBytes_ne_of_grid (by decide +kernel)
   simp [differ] at k
@@ -4613,6 +4601,56 @@ theorem formats_round_trip_rejects_exacting :
             (Checkpoint.Store.exacting Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
   fun h => formats_round_trip_rejects_exacting_parts fun a k => (h a k).1
+
+/-- A screen of two rows whose record holds three, as an emulator that kept a row more wrote it,
+which this emulator lays out at its two rows and its store holds outside its bounds. -/
+private def tallScreen : Vt.Vt :=
+  { Vt.Vt.init 4 2 with grid := (Vt.Vt.init 4 2).grid.push (Vt.blankRow 4 {}) }
+
+private theorem formats_round_trip_rejects_unbounded_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save (Checkpoint.Store.unbounded Session.store) Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a record of more rows than its screen, whose fit a session can hold, which the store refuses
+  have outside : Checkpoint.within tallScreen = false := by decide +kernel
+  have live : Vt.LiveReachableVt tallScreen.fit :=
+    Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨tallScreen, "", []⟩).1 rfl live
+  simp only [Checkpoint.Store.unbounded, store_load, store_save] at k
+  rw [Checkpoint.loadBytes_saveBytes_outside _ outside] at k
+  cases k
+
+theorem formats_round_trip_rejects_unbounded :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.unbounded Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => formats_round_trip_rejects_unbounded_parts fun a k => (h a k).1
+
+private theorem formats_round_trip_rejects_out_of_bounds_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save (Checkpoint.Store.outOfBounds Session.store) Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a fresh screen's record, which the store reads back
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩).2 rfl
+  simp only [Checkpoint.Store.outOfBounds, store_load, store_save] at k
+  rw [Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
+  cases k
+
+theorem formats_round_trip_rejects_out_of_bounds :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.outOfBounds Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+  fun h => formats_round_trip_rejects_out_of_bounds_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_level_only_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -4685,13 +4723,12 @@ private theorem formats_round_trip_rejects_falls_back_parts :
     simp [Checkpoint.Store.fallsBack, Session.store, refused]
   have door := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 _ _ loaded).1
   have esc : (Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B]).pstate = .esc := by decide +kernel
-  unfold Vt.Vt.Decodable Vt.Vt.ofDecoded at door
-  dsimp only at door
-  split at door
-  · have := congrArg (fun v : Vt.Vt => v.pstate) (Option.some.inj door)
-    simp only [esc] at this
-    cases this
-  · cases door
+  unfold Vt.Vt.Decodable at door
+  obtain ⟨-, same, -⟩ := Vt.ofDecoded_eq_some door
+  have := congrArg (fun v : Vt.Vt => v.pstate) same
+  dsimp only at this
+  rw [Vt.fit_pstate, esc] at this
+  cases this
 
 theorem formats_round_trip_rejects_falls_back :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),

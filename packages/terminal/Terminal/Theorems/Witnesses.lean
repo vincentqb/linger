@@ -109,6 +109,16 @@ theorem fit_keeps_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
+theorem cursorWaits_print_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+      (_ : v.atBoundary = true), 2 ≤ v.colCount :=
+  ⟨Vt.Vt.init 2 2, .init 2 2, by decide +kernel, by decide +kernel⟩
+
+theorem cursorWaits_last_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.cursorWaits = true :=
+  ⟨(Vt.Vt.init 2 2).feed [0x61, 0x62], .feed (.init 2 2) _, by decide +kernel⟩
+
 theorem feed_inert_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
 

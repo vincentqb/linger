@@ -33,6 +33,10 @@ what a live receiver of a live terminal's size holds: the screen, and, between c
 sequences, that no later output tells the two apart, which reaches what the emulator reads and no
 accessor shows, such as a tab stop or the cursor DECSC saved.
 
+`Relayed` is what the fit at the decoder's door makes of a record other widths laid out: each line
+that holds a row these widths do not lay out so is printed anew (`Ref.relay`), and each cursor goes
+where its cell goes.
+
 `Replay.Emits` is the output of streaming a repaint plan one bounded step at a time. -/
 
 namespace Terminal.Vt
@@ -1738,6 +1742,459 @@ def Kept.Ok : Kept → Prop
   | .hyperlink p u => ∀ b ∈ p ++ u, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
 
 end Ref
+
+/-! ## Lines, and a record of other widths laid out at these
+
+How the rows of a screen and its history join into lines, how a line is printed anew into the rows
+of a terminal of some width, and what the fit at the decoder's door makes of a record that other
+widths laid out (`Relayed`). -/
+
+/-- Each of `rows` with how it ends: as `ends` says in the same place, and hard past its end. -/
+@[expose]
+def ended : List Row → List End → List (Row × End)
+  | [], _ => []
+  | row :: rows, [] => (row, .hard) :: ended rows []
+  | row :: rows, e :: es => (row, e) :: ended rows es
+
+/-- `cells` less the blanks in the default pen at its end, which a row holds where nothing was
+written. -/
+@[expose]
+def trimBlanks (cells : List Cell) : List Cell := (cells.reverse.dropWhile (· == default)).reverse
+
+/-- The lines of `rows`, oldest first, the first continuing `acc`, the cells of a line the rows
+before ran on into: a row that ends soft runs its line on into the row after it, and one that ends
+padded does so less its last cell, the pad; a row that ends hard ends its line, and the last row
+ends the last line, whatever its end. A line is the cells of its rows less the blanks in the
+default pen at its end (`trimBlanks`), but a last line that runs on past the last row keeps them
+when `keep` says so. -/
+@[expose]
+def linesOf (keep : Bool) : Option (List Cell) → List (Row × End) → List (List Cell)
+  | none, [] => []
+  | some acc, [] => [if keep then acc else trimBlanks acc]
+  | acc, (row, .soft) :: rest => linesOf keep (some (acc.getD [] ++ row.toList)) rest
+  | acc, (row, .padded) :: rest => linesOf keep (some (acc.getD [] ++ row.toList.dropLast)) rest
+  | acc, (row, .hard) :: rest => trimBlanks (acc.getD [] ++ row.toList) :: linesOf keep none rest
+
+/-- The lines of `rows`, oldest first, each less the blanks in the default pen at its end
+(`linesOf`). -/
+@[expose]
+def lines (rows : List (Row × End)) : List (List Cell) := linesOf false none rows
+
+/-- A line being printed into the rows of a terminal (`wrapLine`). -/
+structure LinePrint where
+  /-- The rows the line has filled, oldest first, with how each ends. -/
+  done : List (Row × End)
+  /-- The row the line prints into. -/
+  row : Row
+  /-- The column the next character prints at. -/
+  x : Nat
+  /-- A print filled the row's last column, so the next one wraps first. -/
+  pending : Bool
+
+/-- A line's print before its first cell: a row `cols` columns wide of blanks in the default
+pen. -/
+@[expose]
+def LinePrint.start (cols : Nat) : LinePrint :=
+  { done := [], row := Array.replicate cols default, x := 0, pending := false }
+
+/-- `s` with `row` done, ending `e`, and a row `cols` columns wide of blanks in the default pen
+begun at its first column. -/
+@[expose]
+def LinePrint.next (cols : Nat) (s : LinePrint) (row : Row) (e : End) : LinePrint :=
+  { done := s.done ++ [(row, e)], row := Array.replicate cols default, x := 0, pending := false }
+
+/-- `s` after printing `c` in its pen, its character and then its marks, as a terminal `cols`
+columns wide prints under autowrap: a shadow prints nothing, as the wide character before it wrote
+it; a print after one that filled the last column ends the row soft and goes on at the first
+column of the next row, as `Ref.Screen.print` does for the characters one column wide it covers;
+a character two columns wide that does not fit in the last column of a terminal two columns wide
+or more leaves a pad there (`Ref.blank`), ends the row padded and goes on likewise
+(`Ref.WrapsEarly`), and one column wide prints as a blank. A row the print fills holds its cells
+alone, whatever the row held before. -/
+@[expose]
+def LinePrint.print (cols : Nat) (s : LinePrint) (c : Cell) : LinePrint :=
+  if c.width = 0 then s
+  else
+    let s := if s.pending then s.next cols s.row .soft else s
+    let s :=
+      if c.width = 2 ∧ 2 ≤ cols ∧ cols ≤ s.x + 1 then
+        s.next cols (s.row.setIfInBounds s.x (Ref.blank c.pen)) .padded
+      else s
+    let row :=
+      if c.width = 2 ∧ cols ≤ s.x + 1 then
+        s.row.setIfInBounds s.x
+          { c with
+            base := ' ', width := 1 }
+      else
+        if c.width = 2 then
+          (s.row.setIfInBounds s.x c).setIfInBounds (s.x + 1) { width := 0, pen := c.pen }
+        else s.row.setIfInBounds s.x c
+    if cols ≤ s.x + c.width then
+      { s with
+        row := row, x := cols - 1, pending := true }
+    else
+      { s with
+        row := row, x := s.x + c.width, pending := false }
+
+/-- `s`'s rows with its last, which ends as far as a print can end it as the line runs on past it,
+as `e` says: soft when the line runs on and the print filled the last column; padded, its last
+cell the pad `Ref.blank pad`, when the line runs on and the print stopped one column short of the
+last on a terminal two columns wide or more, where a character two columns wide wraps early
+(`Ref.WrapsEarly`); and hard otherwise, blank in the default pen past the line, as a repaint
+erases it. -/
+@[expose]
+def LinePrint.close (cols : Nat) (e : End) (pad : Pen) (s : LinePrint) : List (Row × End) :=
+  if e ≠ .hard ∧ s.pending then s.done ++ [(s.row, .soft)]
+  else
+    if e ≠ .hard ∧ 2 ≤ cols ∧ s.x + 1 = cols then
+      s.done ++ [(s.row.setIfInBounds s.x (Ref.blank pad), .padded)]
+    else s.done ++ [(s.row, .hard)]
+
+/-- The rows a terminal `cols` columns wide prints `line` into from the first column of a blank
+row under autowrap, cell by cell (`LinePrint.print`), with how each ends, the last as
+`LinePrint.close` ends it for a line that runs on as `e` says, with the pad `pad`. -/
+@[expose]
+def wrapLine (cols : Nat) (e : End) (pad : Pen) (line : List Cell) : List (Row × End) :=
+  (line.foldl (LinePrint.print cols) (LinePrint.start cols)).close cols e pad
+
+namespace Ref
+
+/-- The shadow of a glyph `c` of two columns: the cell to its right, of no column, blank in `c`'s
+pen. -/
+@[expose]
+def shadowOf (c : Cell) : Cell := { width := 0, pen := c.pen }
+
+/-- A mark a glyph keeps: a printable character of no column. -/
+@[expose]
+def isMark (m : Char) : Bool := decide (Render.Printable m) && width m == 0
+
+/-- What a glyph whose base is `base` keeps of the marks `marks`: the marks (`isMark`), eight at
+most. -/
+@[expose]
+def keptMarks (_ : Char) (marks : List Char) : List Char := (marks.filter isMark).take 8
+
+/-- A cell as a glyph of these widths: a printable base of one column or two, with the marks it
+keeps (`keptMarks`), as wide as they make it (`glyphWidth`), and any other cell a blank of its
+pen. -/
+@[expose]
+def glyphOf (c : Cell) : Cell :=
+  if Render.Printable c.base ∧ width c.base ≠ 0 then
+    { base := c.base, marks := keptMarks c.base c.marks,
+      width := glyphWidth c.base (keptMarks c.base c.marks), pen := c.pen }
+  else { pen := c.pen }
+
+/-- The glyphs of `cells`, from the left: each cell but the shadows as a glyph (`glyphOf`). -/
+@[expose]
+def glyphsOf (cells : List Cell) : List Cell := (cells.filter fun c => c.width != 0).map glyphOf
+
+/-- The glyphs of a row, from the left (`glyphsOf`). -/
+@[expose]
+def glyphs (row : Row) : List Cell := glyphsOf row.toList
+
+/-- Glyphs put from column `x` of a row `n` columns wide: each that fits takes its columns, one of
+two columns with its shadow on its right (`shadowOf`); the first that does not fit, and every one
+after it, is left out, the columns it leaves blank in its pen's background (`blank`); and the
+columns past the glyphs are blank. -/
+@[expose]
+def placeFrom (n : Nat) : Nat → List Cell → List Cell
+  | x, [] => List.replicate (n - x) {}
+  | x, g :: rest =>
+    if x + g.width ≤ n then
+      (if g.width = 2 then [g, shadowOf g] else [g]) ++ placeFrom n (x + g.width) rest
+    else List.replicate (n - x) (blank g.pen)
+
+/-- Whether a row is laid out as these widths lay glyphs out: each cell a glyph (`glyphOf`) or the
+shadow (`shadowOf`) of the glyph of two columns on its left, and each glyph of two columns followed
+by a shadow. -/
+@[expose]
+def laid (row : Row) : Bool :=
+  (List.range row.size).all fun x =>
+    let c := row.getD x default
+    if c.width = 0 then
+      x != 0 && (row.getD (x - 1) default).width == 2 &&
+        decide (c = shadowOf (row.getD (x - 1) default))
+    else
+      decide (c = glyphOf c) &&
+        (c.width != 2 || decide (x + 1 < row.size) && (row.getD (x + 1) default).width == 0)
+
+/-- Whether `v`'s cursor waits to wrap, as a print tells it on a terminal two columns wide or more:
+the cursor stands at the last column, and a character printed under autowrap (DECAWM) with insert
+mode off (IRM, `CSI 4 l`), `A`, or `B` on a cell that holds `A`, does not land on the cursor's
+cell, as a print that wraps first does not, where one that does not wrap lands there. -/
+@[expose]
+def pends {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat) (cursorPos : V → Nat × Nat)
+    (getRow : V → Nat → Row) (v : V) : Bool :=
+  let x := (cursorPos v).1
+  let y := (cursorPos v).2
+  let c := if ((getRow v y).getD x default).base = 'A' then 'B' else 'A'
+  let w := feed v (Seq.bytes (.set .wrap true) ++ csi [4] 0x6C ++ Seq.bytes (.print c))
+  x + 1 == colCount v && ((getRow w y).getD x default).base != c
+
+/-! #### The alternate screen, row by row in place -/
+
+/-- A row of the alternate screen as these widths lay it out in place, ending `e`: itself and `e`
+when it is laid out so (`laid`); and else its glyphs (`glyphs`) put from its first column
+(`placeFrom`), cut at the first that does not fit, ending hard. -/
+@[expose]
+def clipped (row : Row) (e : End) : Row × End :=
+  if laid row then (row, e) else ((placeFrom row.size 0 (glyphs row)).toArray, .hard)
+
+/-- The alternate screen's rows as these widths lay them out, each in place (`clipped`). -/
+@[expose]
+def altRelaid (rows : List (Row × End)) : List (Row × End) := rows.map fun r => clipped r.1 r.2
+
+/-- Where the alternate screen's cursor at column `x` of `row`, waiting to wrap when `pending` says
+so, goes as the row is laid out in place (`clipped`), as a column and whether it waits to wrap:
+where it is when the row is kept; and else past the glyphs of the columns before it, on the second
+column of a glyph of two columns when it stood on that glyph's shadow or second half, at the last
+column at most, and waiting to wrap only there. -/
+@[expose]
+def clippedAt (row : Row) (x : Nat) (pending : Bool) : Nat × Bool :=
+  let before := glyphs (row.extract 0 x)
+  let through := glyphs (row.extract 0 (x + 1))
+  let col :=
+    min (row.size - 1)
+      (if through.length = before.length then (through.map Cell.width).sum - 1
+      else (before.map Cell.width).sum)
+  if laid row then (x, pending) else (col, pending && col + 1 == row.size)
+
+/-! #### The main screen and its history, line by line -/
+
+/-- The runs of `rows` that their ends join into lines, in order, the first continuing `acc`: each
+up to a row that ends hard, and the last up to the last row. -/
+@[expose]
+def runsOf : List (Row × End) → List (Row × End) → List (List (Row × End))
+  | acc, [] => if acc.isEmpty then [] else [acc]
+  | acc, r :: rest =>
+    if r.2 = .hard then (acc ++ [r]) :: runsOf [] rest else runsOf (acc ++ [r]) rest
+
+/-- The runs of `rows` that their ends join into lines (`runsOf`). -/
+@[expose]
+def runs (rows : List (Row × End)) : List (List (Row × End)) := runsOf [] rows
+
+/-- The columns a run's rows take: as many as its last row's. -/
+@[expose]
+def runWidth (run : List (Row × End)) : Nat := (run.getLast?.map fun r => r.1.size).getD 0
+
+/-- A run of rows as these widths lay it out, at `least` columns at least: itself when each of its
+rows is laid out so (`laid`); and else the glyphs (`glyphsOf`) of its line (`lines`) printed into
+rows as wide as its last, or `least` when that is wider (`wrapLine`), the last ending hard, and
+then, while they are fewer than the run's rows, rows of blanks in the default pen that end hard, so
+that a line printed anew never takes fewer rows. -/
+@[expose]
+def relaidRun (least : Nat) (run : List (Row × End)) : List (Row × End) :=
+  if run.all fun r => laid r.1 then run
+  else
+    wrapLine (max least (runWidth run)) .hard default (glyphsOf (lines run).flatten) ++
+      List.replicate
+        (run.length -
+          (wrapLine (max least (runWidth run)) .hard default (glyphsOf (lines run).flatten)).length)
+        (Array.replicate (max least (runWidth run)) default, End.hard)
+
+/-- Rows as these widths lay them out, run by run, at `least` columns at least (`relaidRun`): each
+line that holds a row other widths laid out is printed anew at its width, and every other line is
+kept. -/
+@[expose]
+def relay (least : Nat) (rows : List (Row × End)) : List (Row × End) :=
+  (runs rows).flatMap (relaidRun least)
+
+/-- The rows the main screen shows once its history `H` and its rows `S`, with how each ends, are
+laid out together at `least` columns at least (`relay`): the last as many as it has. -/
+@[expose]
+def mainShown (least : Nat) (H S : List (Row × End)) : List (Row × End) :=
+  newest S.length (relay least (H ++ S))
+
+/-- The history the main screen keeps once its history `H` and its rows `S`, with how each ends,
+are laid out together at `least` columns at least (`relay`): the rows before those it shows
+(`mainShown`), of which it keeps the newest `cap`. -/
+@[expose]
+def mainKept (cap least : Nat) (H S : List (Row × End)) : List (Row × End) :=
+  newest cap ((relay least (H ++ S)).take ((relay least (H ++ S)).length - S.length))
+
+/-- A line's print of the glyphs (`glyphsOf`) of `cells` from the first column of a blank row of a
+terminal `cols` columns wide (`LinePrint.print`). -/
+@[expose]
+def printed (cols : Nat) (cells : List Cell) : LinePrint :=
+  (glyphsOf cells).foldl (LinePrint.print cols) (LinePrint.start cols)
+
+/-- Where a cursor on the `o`th of the cells `text` of a line, waiting to wrap when `pending` says
+so, goes as the line is printed anew at `cols` columns (`printed`), as a row of those the line
+prints into, a column and whether it waits to wrap. On a cell of the text, a cursor that waits goes
+where the print of the cells up to its own leaves the cursor, and one that does not goes on that
+cell's glyph, on the glyph's second column when the cell was its shadow or second half. Past the
+text, it goes as many columns past the text's end as it stood past the text, and to the last
+column, waiting to wrap, when that is past the row or the text filled the row. -/
+@[expose]
+def wrappedAt (cols : Nat) (text : List Cell) (o : Nat) (pending : Bool) : Nat × Nat × Bool :=
+  if o < text.length then
+    let s := printed cols (text.take (o + 1))
+    let g := glyphsOf (text.take (o + 1))
+    let w := if (g.getLast?.map Cell.width) = some 2 ∧ 2 ≤ cols then 2 else 1
+    let second := if g.length = (glyphsOf (text.take o)).length then 1 else 0
+    if pending then (s.done.length, s.x, s.pending)
+    else (s.done.length, min (cols - 1) ((if s.pending then cols else s.x) - w + second), false)
+  else
+    let s := printed cols text
+    let b := o - text.length
+    if s.pending ∨ cols ≤ s.x + b then (s.done.length, cols - 1, true)
+    else (s.done.length, s.x + b, false)
+
+/-- Where a cursor at column `x` of the `i`th of the rows of `runs`, the first of which is the
+`before`th of the rows laid out, goes as they are laid out run by run at `least` columns at least
+(`relaidRun`), waiting to wrap when `pending` says so, as a row of the rows laid out, a column and
+whether it waits to wrap: in a run kept, where it is; in a run printed anew, where its cell's place
+in the run's line puts it (`wrappedAt`); and past the runs, as many rows past the rows laid out as
+it stood past the runs. -/
+@[expose]
+def placeIn (least : Nat) : List (List (Row × End)) → Nat → Nat → Nat → Bool → Nat × Nat × Bool
+  | [], before, i, x, pending => (before + i, x, pending)
+  | run :: rest, before, i, x, pending =>
+    if i < run.length then
+      if run.all fun r => laid r.1 then (before + i, x, pending)
+      else
+        let p :=
+          wrappedAt (max least (runWidth run)) (lines run).flatten
+            ((linesOf true none (run.take i)).flatten.length + x) pending
+        (before + p.1, p.2)
+    else placeIn least rest (before + (relaidRun least run).length) (i - run.length) x pending
+
+/-- Where the main screen's cursor at column `x` of row `y` of a terminal `cols` columns wide,
+waiting to wrap when `pending` says so, goes once its history `H` and its rows `S`, with how each
+ends, are laid out together at two columns at least, or `cols` when that is fewer (`relay`), as a
+row of those it shows (`mainShown`), the first when its row went up into the history, a column and
+whether it waits to wrap (`placeIn`). -/
+@[expose]
+def fitCursor (cols : Nat) (H S : List (Row × End)) (x y : Nat) (pending : Bool) :
+    Nat × Nat × Bool :=
+  let p := placeIn (min 2 cols) (runs (H ++ S)) 0 (H.length + y) x pending
+  (p.1 - ((relay (min 2 cols) (H ++ S)).length - S.length), p.2)
+
+/-! #### A state laid out -/
+
+/-- The rows of `v`'s screen, with how each ends. -/
+@[expose]
+def screenOf {V : Type} (rowCount : V → Nat) (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
+    (v : V) : List (Row × End) := (List.range (rowCount v)).map fun y => (getRow v y, rowEnd v y)
+
+/-- The rows `v`'s screen shows once these widths lay it out, with how each ends: the alternate
+screen's in place (`altRelaid`), and the main screen's laid out with its history before it, whose
+lines run on into it, at two columns at least, or as many as the terminal has when that is fewer
+(`mainShown`). -/
+@[expose]
+def fitRows {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
+    (rowEnd : V → Nat → End) (scrollback : V → List Row) (historyEnds : V → List End)
+    (stick : V → Sticky) (v : V) : List (Row × End) :=
+  if (stick v).alt then altRelaid (screenOf rowCount getRow rowEnd v)
+  else
+    mainShown (min 2 (colCount v)) (ended (scrollback v) (historyEnds v))
+      (screenOf rowCount getRow rowEnd v)
+
+/-- The rows of `v`'s scroll region, its top and its bottom, as the cursor tells them under origin
+mode (DECOM), where CUP counts rows from the region's top and stops at its bottom: CUP 1;1 puts the
+cursor on the top row, and CUP 1000;1, past the last row of any screen, on the bottom one. -/
+@[expose]
+def region {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat) (v : V) : Nat × Nat :=
+  ((cursorPos (feed v (Seq.bytes (.cup 1 1)))).2, (cursorPos (feed v (Seq.bytes (.cup 1000 1)))).2)
+
+/-- Where `v`'s cursor goes once these widths lay its screen out (`fitRows`), as its position and
+whether it waits to wrap (`cursorWaits`): where it is, waiting as it waits, when it waits away from
+the last column, stands past it, or stands outside the scroll region (`region`) under origin mode
+(DECOM), where no print or move leaves it; else on the alternate screen, on its row
+(`clippedAt`); and on the main screen, where its cell goes (`fitCursor`), on a row of the scroll
+region under origin mode, the nearest, as DECRC keeps a restored cursor there. -/
+@[expose]
+def fitPlace {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
+    (getRow : V → Nat → Row) (rowEnd : V → Nat → End) (cursorPos : V → Nat × Nat)
+    (cursorWaits : V → Bool) (scrollback : V → List Row) (historyEnds : V → List End)
+    (stick : V → Sticky) (getModes : V → Modes) (v : V) : (Nat × Nat) × Bool :=
+  let x := (cursorPos v).1
+  let y := (cursorPos v).2
+  let r := region feed cursorPos v
+  let a := clippedAt (getRow v y) x (cursorWaits v)
+  let m :=
+    fitCursor (colCount v) (ended (scrollback v) (historyEnds v))
+      (screenOf rowCount getRow rowEnd v) x y (cursorWaits v)
+  if
+      cursorWaits v && x + 1 != colCount v || decide (colCount v ≤ x) ||
+        (getModes v).origin && !(decide (r.1 ≤ y) && decide (y ≤ r.2)) then
+    ((x, y), cursorWaits v)
+  else
+    if (stick v).alt then ((a.1, y), a.2)
+    else
+      if (getModes v).origin then ((m.2.1, min (max m.1 r.1) r.2), m.2.2) else ((m.2.1, m.1), m.2.2)
+
+/-- `u` shows what `w` shows once these widths lay it out (`fitRows`), as a record of other widths
+loads: the same size and sticky fields, each row of the screen with how it ends, and, with the
+main screen shown, the history, with how each of its rows ends, that the main screen keeps
+(`mainKept`). -/
+@[expose]
+def FitShows {V : Type} (cap : Nat) (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
+    (rowEnd : V → Nat → End) (scrollback : V → List Row) (historyEnds : V → List End)
+    (stick : V → Sticky) (u w : V) : Prop :=
+  colCount u = colCount w ∧
+    rowCount u = rowCount w ∧
+    stick u = stick w ∧
+    (∀ y < rowCount w,
+      (getRow u y, rowEnd u y) =
+        (fitRows colCount rowCount getRow rowEnd scrollback historyEnds stick w).getD y
+          (#[], .hard)) ∧
+    ((stick w).alt = false →
+      ended (scrollback u) (historyEnds u) =
+        mainKept cap (min 2 (colCount w)) (ended (scrollback w) (historyEnds w))
+          (screenOf rowCount getRow rowEnd w))
+
+/-- The glyphs (`glyphsOf`) of each line of `rows` (`lines`) that holds any, less the blanks in the
+default pen at its end (`trimBlanks`), oldest first. -/
+@[expose]
+def glyphLines (rows : List (Row × End)) : List (List Cell) :=
+  ((lines rows).map fun l => trimBlanks (glyphsOf l)).filter (· ≠ [])
+
+end Ref
+
+/-- **`fit` lays `v` out under these widths**, as a record of other widths loads, of each state's
+size, rows, how each ends, cursor, whether it waits to wrap, history and how each of its rows ends:
+`fit v` shows what `v` shows laid out (`Ref.FitShows`); with the main screen shown, on a terminal
+two columns wide or more, it keeps the glyphs of every line of the main screen and its history
+(`Ref.glyphLines`), all of them while the history holds fewer than `cap` rows, and else all but the
+first line, which the cap may cut; it leaves a cursor that waits to wrap away from the last column,
+which no print leaves, where it is, waiting; and between sequences, where the screen's rows are as
+wide as the terminal, it puts the cursor where its cell goes, waiting to wrap where it waits to
+wrap (`Ref.fitPlace`); lays the other screen out too (mode 47); puts the cursor DECSC saved for
+each screen where its cell goes, waiting where it waits, as DECRC restores it without origin mode;
+and keeps the tab stops (CHA, then HT). -/
+@[expose]
+def Relayed {V : Type} (cap : Nat) (feed : V → List UInt8 → V) (fit : V → V)
+    (colCount rowCount : V → Nat) (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
+    (cursorPos : V → Nat × Nat) (cursorWaits : V → Bool) (scrollback : V → List Row)
+    (historyEnds : V → List End) (stick : V → Sticky) (getModes : V → Modes) (atBoundary : V → Bool)
+    (v : V) : Prop :=
+  let screens := fun (on : Bool) => Ref.Seq.bytes (.set .altScreen on)
+  let restore := fun (on : Bool) => Ref.Seq.bytes (.set .altScreen on) ++ Ref.Seq.bytes .decrc
+  let tab := fun (x : Nat) => Ref.Seq.bytes (.cha (x + 1)) ++ Ref.Seq.bytes .ht
+  let text := fun (u : V) =>
+    Ref.glyphLines (ended (scrollback u) (historyEnds u) ++ Ref.screenOf rowCount getRow rowEnd u)
+  let place :=
+    Ref.fitPlace feed colCount rowCount getRow rowEnd cursorPos cursorWaits scrollback historyEnds
+      stick getModes v
+  Ref.FitShows cap colCount rowCount getRow rowEnd scrollback historyEnds stick (fit v) v ∧
+    ((stick v).alt = false →
+      2 ≤ colCount v →
+      ((scrollback (fit v)).length < cap → text (fit v) = text v) ∧
+        (text (fit v)).tail <:+ text v) ∧
+    (cursorWaits v = true →
+      (cursorPos v).1 + 1 ≠ colCount v →
+      cursorPos (fit v) = cursorPos v ∧ cursorWaits (fit v) = true) ∧
+    (atBoundary v = true →
+      ((∀ y < rowCount v, (getRow v y).size = colCount v) →
+          cursorPos (fit v) = place.1 ∧ cursorWaits (fit v) = place.2) ∧
+        (∀ on : Bool,
+          Ref.FitShows cap colCount rowCount getRow rowEnd scrollback historyEnds stick
+            (feed (fit v) (screens on)) (feed v (screens on))) ∧
+        (∀ on : Bool,
+          (getModes (feed v (restore on))).origin = false →
+            cursorPos (feed (fit v) (restore on)) = cursorPos (fit (feed v (restore on))) ∧
+              cursorWaits (feed (fit v) (restore on)) = cursorWaits (fit (feed v (restore on)))) ∧
+        ∀ x : Nat, (cursorPos (feed (fit v) (tab x))).1 = (cursorPos (feed v (tab x))).1)
 
 end Terminal.Vt
 

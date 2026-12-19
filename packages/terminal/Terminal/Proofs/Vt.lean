@@ -5,6 +5,7 @@ import all Terminal.CoreSpec
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt.Parser
 import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Relaid
 
 /-! # VT reachability and stream boundaries
 
@@ -47,7 +48,8 @@ through one daemon-level theorem.
 What it does **not** widen: nothing here says a ring row is the screen's width.
 `Vt.resize` leaves the scrollback at its old width by design, so
 `Render.restore_sb_exact`'s `hrok` is immovable by any amount of reachability, which is
-also why the decoder deliberately does not validate the ring. -/
+also why the decoder deliberately does not hold the ring's rows to the screen's width, only to the
+1000 cells no terminal exceeds. -/
 
 /-- **Every state the decoder's door returns is `Decodable`**: decoding its own record again
 returns it, so the resume rung admits exactly the door's outputs. -/
@@ -61,15 +63,17 @@ theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cu
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     v.Decodable := by
+  obtain ⟨-, hv, -⟩ := ofDecoded_eq_some h
   have hq : v.quiesce = v := by
-    unfold Vt.ofDecoded at h
-    dsimp only at h
-    split at h
-    · cases h
-      rfl
-    · cases h
+    rw [hv]
+    exact quiesce_eq_self (fit_pstate _) (fit_u8need _) (fit_u8acc _)
+  have hh : ∀ r ∈ v.sb.toList, Ref.laid r = true := by
+    rw [hv]
+    exact sb_laid_of_laidOut (laidOut_fit _)
   unfold Vt.Decodable
-  rw [ofDecoded_of_good (ofDecoded_good h) (ofDecoded_renderable h) (ofDecoded_tabsOk h), hq]
+  rw [ofDecoded_of_good (ofDecoded_good h) (ofDecoded_renderable h) (ofDecoded_tabsOk h) hh
+      (ofDecoded_narrow h),
+    hq]
 
 /-- **The shape hypothesis, discharged.** Every state a live session can hold is
 one the row painter can express — so the replay theorem needs no side condition
@@ -189,13 +193,9 @@ theorem ofDecoded_u8Ok {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     U8Ok v := by
-  unfold Vt.ofDecoded at h
-  dsimp only at h
-  split at h
-  · cases h
-    intro _
-    rfl
-  · exact absurd h (by simp)
+  obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
+  intro _
+  exact fit_u8acc _
 
 theorem u8Ok_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ok v := by
   induction h with
@@ -597,12 +597,8 @@ theorem ofDecoded_csiOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     CsiOk v := by
-  unfold Vt.ofDecoded at h
-  dsimp only at h
-  split at h
-  · cases h
-    exact csiOk_of_plain (.inl rfl)
-  · exact absurd h (by simp)
+  obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
+  exact csiOk_of_plain (.inl (fit_pstate _))
 
 /-- Every reachable CSI state has bounded values and a zero accumulator whenever
 the current field is omitted. Arbitrary feeds, resize, quiesce and resume are covered. -/
@@ -1687,12 +1683,8 @@ theorem ofDecoded_u8Ground {cols rows : Nat} {grid : Array Row} {cursor : Cursor
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     U8Ground v := by
-  unfold Vt.ofDecoded at h
-  dsimp only at h
-  split at h
-  · cases h
-    exact .inl rfl
-  · exact absurd h (by simp)
+  obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
+  exact .inl (fit_u8need _)
 
 /-- **A pending character is read in ground, in every state a live session can hold.** -/
 theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v := by
@@ -2212,13 +2204,6 @@ theorem quiesce_observed (v : Vt) :
       v.quiesce.scrollback = v.scrollback ∧
       stick v.quiesce = stick v ∧ v.quiesce.windowTitle = v.windowTitle :=
   ⟨rfl, rfl, rfl, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-/-- **A checkpoint can hold every terminal a session can hold**, with its partial parser state
-forgotten: the decoder's door accepts it. -/
-theorem quiesce_decodable {v : Vt} (h : LiveReachableVt v) : v.quiesce.Decodable :=
-  decodable_of_ofDecoded
-    (ofDecoded_of_good (good_of_liveReachable h) (renderable_of_liveReachable h)
-      (tabsOk_of_liveReachable h))
 
 /-- Printing `A` on a fresh two-column, one-row terminal puts it under the cursor and moves the
 cursor right; a line feed on that bottom row then moves the row into the history. -/

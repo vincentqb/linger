@@ -67,34 +67,36 @@ checkpoint validation's: `load` refuses a record that does not describe a `Good`
 the claim would say that `load` accepts a record of `cols := 0`. `Vt.good_init`
 and `Vt.good_of_liveReachable` give it for every real session.
 
-**`hren` and `htabs`** are there by the same mirror and for the same kind of
+**`hren`, `htabs` and `hh`** are there by the same mirror and for the same kind of
 reason: the door also refuses a record whose grid is not the shape its dimensions
-claim, or whose tab ruler is not the width of its screen. This claim does not read the grid
-— that is the cost the mirror imposes, named here rather than left for a reader to
-discover, and `Vt.renderable_of_liveReachable`/`Vt.tabsOk_of_liveReachable` discharge both
-for any live session (`Checkpoint.load_save_live`). -/
+claim, or whose tab ruler is not the width of its screen, and the reader one whose history holds
+a row wider than any screen, while the door lays out a history that is not laid out. This claim
+does not read the grid — that is the cost the mirror imposes, named here rather than left for a
+reader to discover, and `Vt.renderable_of_liveReachable`, `Vt.tabsOk_of_liveReachable` and
+`Vt.historyLaid_of_liveReachable` discharge all three for any live session
+(`Checkpoint.load_save_live`). -/
 theorem resume_quiesced_any (c : Ckpt Vt.Vt) (w : Vt.Vt) (hgood : Vt.Good c.vt)
-    (hren : Vt.Renderable c.vt) (htabs : Vt.TabsOk c.vt) :
+    (hren : Vt.Renderable c.vt) (htabs : Vt.TabsOk c.vt) (hh : Vt.HistoryLaid c.vt) :
     ∃ c',
       load (save c) = some c' ∧
         ((w.feed (Render.restore c'.vt)).pstate = .ground) ∧
         ((w.feed (Render.restore c'.vt)).u8need = 0) :=
-  ⟨{ c with vt := c.vt.quiesce }, Checkpoint.load_save c hgood hren htabs,
+  ⟨{ c with vt := c.vt.quiesce }, Checkpoint.load_save c hgood hren htabs hh,
     (Render.restore_quiesced_any _ w).1, (Render.restore_quiesced_any _ w).2⟩
 
 /-- **Resume, the cursor, receiver-quantified.** The end-to-end cursor claim into *any*
 client's emulator of the session's size, not only a fresh one. Of the session's modes,
 `Render.restore_cursor_any` needs only DECOM off; `Good w` is what `dims_feed` needs of the
-receiver, and every client's emulator satisfies it. `hren`/`htabs` are the round trip's: see
-`resume_quiesced_any`. -/
+receiver, and every client's emulator satisfies it. `hren`, `htabs` and `hh` are the round
+trip's: see `resume_quiesced_any`. -/
 theorem resume_cursor_any (c : Ckpt Vt.Vt) (w : Vt.Vt) (h : c.vt.pstate = .ground)
     (h8 : c.vt.u8need = 0) (ha : c.vt.u8acc = 0) (hgood : Vt.Good c.vt) (hren : Vt.Renderable c.vt)
-    (htabs : Vt.TabsOk c.vt) (hgw : Vt.Good w) (hcols : w.cols = c.vt.cols)
-    (hrows : w.rows = c.vt.rows) (ho : c.vt.modes.origin = false) :
+    (htabs : Vt.TabsOk c.vt) (hh : Vt.HistoryLaid c.vt) (hgw : Vt.Good w)
+    (hcols : w.cols = c.vt.cols) (hrows : w.rows = c.vt.rows) (ho : c.vt.modes.origin = false) :
     load (save c) = some c ∧
       ((w.feed (Render.restore c.vt)).cursor.x = c.vt.cursor.x) ∧
       ((w.feed (Render.restore c.vt)).cursor.y = c.vt.cursor.y) :=
-  ⟨Checkpoint.load_save_exact c hgood hren htabs h h8 ha,
+  ⟨Checkpoint.load_save_exact c hgood hren htabs hh h h8 ha,
     (Render.restore_cursor_any c.vt w hgood hgw hcols hrows ho).1,
     (Render.restore_cursor_any c.vt w hgood hgw hcols hrows ho).2⟩
 
@@ -104,15 +106,16 @@ the session's screen exactly, cell for cell — on either screen (`Render.restor
 dispatches on the alt flag) and for **any** height, the one-row screen included. `Good`/
 `Renderable` are the invariants every live session satisfies.
 
-`htabs` is there for the round-trip conjunct (`Checkpoint.load_save_exact`), not for the grid.
+`htabs` and `hh` are there for the round-trip conjunct (`Checkpoint.load_save_exact`), not for
+the grid.
 In the other direction, `resume_grid_of_load` below is this claim's conclusion
 over an arbitrary byte string with **no** hypotheses at all. -/
 theorem resume_grid (c : Ckpt Vt.Vt) (h : c.vt.pstate = .ground) (h8 : c.vt.u8need = 0)
     (ha : c.vt.u8acc = 0) (hgood : Vt.Good c.vt) (hren : Vt.Renderable c.vt)
-    (htabs : Vt.TabsOk c.vt) :
+    (htabs : Vt.TabsOk c.vt) (hh : Vt.HistoryLaid c.vt) :
     load (save c) = some c ∧
       ((Vt.Vt.init c.vt.cols c.vt.rows).feed (Render.restore c.vt)).grid = c.vt.grid := by
-  refine ⟨Checkpoint.load_save_exact c hgood hren htabs h h8 ha, ?_⟩
+  refine ⟨Checkpoint.load_save_exact c hgood hren htabs hh h h8 ha, ?_⟩
   exact
     Render.restore_grid_any c.vt (Vt.Vt.init c.vt.cols c.vt.rows) (Vt.good_init _ _)
       (Vt.renderable_init _ _) (Render.init_dims _ hgood).1 (Render.init_dims _ hgood).2 rfl rfl
@@ -123,9 +126,10 @@ theorem is not vacuously true. -/
 example :
     ∃ c : Ckpt Vt.Vt,
       c.vt.pstate = .ground ∧
-        c.vt.u8need = 0 ∧ c.vt.u8acc = 0 ∧ Vt.Good c.vt ∧ Vt.Renderable c.vt ∧ Vt.TabsOk c.vt :=
+        c.vt.u8need = 0 ∧
+        c.vt.u8acc = 0 ∧ Vt.Good c.vt ∧ Vt.Renderable c.vt ∧ Vt.TabsOk c.vt ∧ Vt.HistoryLaid c.vt :=
   ⟨{ vt := Vt.Vt.init 80 24, cwd := "", fields := [] }, rfl, rfl, rfl, Vt.good_init 80 24,
-    Vt.renderable_init 80 24, Vt.tabsOk_init 80 24⟩
+    Vt.renderable_init 80 24, Vt.tabsOk_init 80 24, Vt.historyLaid_of_liveReachable (.init 80 24)⟩
 
 /-- **Resume, the tab ruler.** A quiescent checkpoint comes back as the same record, and
 replaying it into a fresh emulator of the session's width installs the session's tab
@@ -134,13 +138,13 @@ ruler. `hvtabs` is the ruler-length hypothesis `Render.restore_tabs_any` explain
 it (`Checkpoint.load_tabsOk`), which is what `resume_tabs_of_load` below rests on; here it
 stays a hypothesis because this claim's subject is `save`'s input.
 
-`hren` is the round trip's rather than the ruler's (`Checkpoint.load_save_exact`). -/
+`hren` and `hh` are the round trip's rather than the ruler's (`Checkpoint.load_save_exact`). -/
 theorem resume_tabs (c : Ckpt Vt.Vt) (h : c.vt.pstate = .ground) (h8 : c.vt.u8need = 0)
     (ha : c.vt.u8acc = 0) (hgood : Vt.Good c.vt) (hren : Vt.Renderable c.vt)
-    (hvtabs : c.vt.tabs.size = c.vt.cols) :
+    (hvtabs : c.vt.tabs.size = c.vt.cols) (hh : Vt.HistoryLaid c.vt) :
     load (save c) = some c ∧
       ((Vt.Vt.init c.vt.cols c.vt.rows).feed (Render.restore c.vt)).tabs = c.vt.tabs := by
-  refine ⟨Checkpoint.load_save_exact c hgood hren hvtabs h h8 ha, ?_⟩
+  refine ⟨Checkpoint.load_save_exact c hgood hren hvtabs hh h h8 ha, ?_⟩
   exact
     Render.restore_tabs_any c.vt (Vt.Vt.init c.vt.cols c.vt.rows) (Vt.good_init _ _)
       (Render.init_dims _ hgood).1 hvtabs
@@ -150,7 +154,8 @@ the case a hypothesis `0 < rows - 1` would exclude — the grid of an 80×1 sess
 example :
     ((Vt.Vt.init 80 1).feed (Render.restore (Vt.Vt.init 80 1))).grid = (Vt.Vt.init 80 1).grid :=
   (resume_grid { vt := Vt.Vt.init 80 1, cwd := "", fields := [] } rfl rfl rfl (Vt.good_init 80 1)
-      (Vt.renderable_init 80 1) (Vt.tabsOk_init 80 1)).2
+      (Vt.renderable_init 80 1) (Vt.tabsOk_init 80 1)
+      (Vt.historyLaid_of_liveReachable (.init 80 1))).2
 
 /-- **Resume, the scrollback.** A quiescent checkpoint comes back as the same record, and
 replaying it into a fresh emulator of the session's size installs the session's history above
@@ -166,17 +171,18 @@ comparing the records instead would be a false claim about a true capability.
 rather than a weaker form of this. Dropping `wRing` from `save` breaks the *first* conjunct,
 since a checkpoint that does not carry history cannot restore one.
 
-`htabs` is the round trip's, not the ring's. Note what the decoder does **not** check: the
-ring's own rows. `Vt.resize` leaves them at their old width, so no decoder may demand
-`RowOk v.cols` of them — see `Render.restore_sb_exact`'s `hrok`, which stays unreachable from
-disk by construction. -/
+`htabs` and `hh` are the round trip's, not the ring's. Note what the decoder does **not** check:
+the ring's rows against the screen's width. `Vt.resize` leaves them at their old width, so no
+decoder may demand `RowOk v.cols` of them — see `Render.restore_sb_exact`'s `hrok`, which stays
+unreachable from disk by construction. -/
 theorem resume_sb (c : Ckpt Vt.Vt) (h : c.vt.pstate = .ground) (h8 : c.vt.u8need = 0)
     (ha : c.vt.u8acc = 0) (hgood : Vt.Good c.vt) (hren : Vt.Renderable c.vt)
-    (htabs : Vt.TabsOk c.vt) (hne : (Render.sbRows c.vt).isEmpty = false) :
+    (htabs : Vt.TabsOk c.vt) (hh : Vt.HistoryLaid c.vt)
+    (hne : (Render.sbRows c.vt).isEmpty = false) :
     load (save c) = some c ∧
       ((Vt.Vt.init c.vt.cols c.vt.rows).feed (Render.restore c.vt)).sb.toList =
         (Render.sbRows c.vt).toList := by
-  refine ⟨Checkpoint.load_save_exact c hgood hren htabs h h8 ha, ?_⟩
+  refine ⟨Checkpoint.load_save_exact c hgood hren htabs hh h h8 ha, ?_⟩
   exact
     Render.restore_sb_any c.vt (Vt.Vt.init c.vt.cols c.vt.rows) (Vt.good_init _ _)
       (Vt.renderable_init _ _) hgood hren (Render.init_dims _ hgood).1 (Render.init_dims _ hgood).2

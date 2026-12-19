@@ -139,10 +139,11 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
 - `Theorems/`: the headline proofs, one module for each part, a run of consecutive headlines of
   `Challenge.lean`, from `Transparency.lean` to `Views.lean`, as `scripts/gates/proofs.sh` checks,
   and the witnesses' (`Witnesses.lean`), which `Solution.lean` imports for the comparator, and
-  `Coverage.lean`, which checks the pure code's `@[csimp]` replacements and lists its definitions
-  for the emitter check in `Verify/Coverage.lean`; the library names each module of `Theorems/` as
-  a root; `Verify/`: the verifier's harness, runner and own suites, and `Checks.lean`, the root of
-  the `checks` executable, which runs the checks of linger's world claims.
+  `Coverage.lean`, which checks the pure code's `@[csimp]` replacements, lists its definitions for
+  the emitter check and holds the call-site gates (`gated`) that `Verify/Coverage.lean` checks; the
+  library names each module of `Theorems/` as a root; `Verify/`: the verifier's harness, runner and
+  own suites, and `Checks.lean`, the root of the `checks` executable, which runs the checks of
+  linger's world claims.
 - `packages/`: Lake packages linger requires by path, each with its own `Challenge.lean`,
   solution and statement step, and laid out by role as a component is: `fuzzy`, the fuzzy
   matcher (namespace `Fuzzy`), `input`, the bounded terminal key decoder (`Input`), `terminal`,

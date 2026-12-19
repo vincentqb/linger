@@ -1267,82 +1267,139 @@ theorem renderable_init (cols rows : Nat) : Renderable (Vt.init cols rows) :=
   ⟨gridOk_replicate _ _ _, fun _ _ h => (nomatch h), fun _ => gridOk_replicate _ _ _, fun _ _ h =>
     (nomatch h)⟩
 
-/-! ### The fit keeps a grid a repaint reproduces
+/-! ### The fit keeps a state laid out
 
-`Vt.fit`, which the door applies before its checks, blanks a cell whose base is not printable
-or not of the width the spec gives it, drops a mark that is not printable or takes a column, and
-mends each row. A grid `Renderable` already describes holds none of those, so the fit returns it:
-what a live emulator saves loads as itself. -/
+`Vt.fit`, which the door applies before its checks, lays a record out at these widths
+(`Vt.relayout`) unless it is laid out so already (`Vt.laidOut`). A row a repaint reproduces is
+laid out (`laid_of_rowOk`), so a state `Renderable` describes, whose bounds hold and whose history
+is laid out, is its own fit: what a live emulator saves loads as itself. -/
 
-/-- A cell a repaint can reproduce is its own fit. -/
-theorem fit_cellOk {c : Cell} (h : CellOk c) : Cell.fit c = c := by
-  unfold Cell.fit
-  have hc :
-    (c.width == 0 || (decide (Render.Printable c.base) && charWidth c.base == c.width)) = true := by
-    by_cases hw : c.width = 0
-    · simp [hw]
-    · have hb : Render.Printable c.base := h.base
-      simp [hb, h.width hw]
-  simp only [hc, ↓reduceIte]
-  have hm :
-    c.marks.filter (fun m => decide (Render.Printable m) && charWidth m == 0) = c.marks := by
-    rw [List.filter_eq_self]
-    intro m hm
-    have hk := h.marks m hm
-    have hp : Render.Printable m := hk.2
-    simp [hk.1, hp]
-  rw [hm]
+/-- A ring's history holds the rows it stores, and no others. -/
+theorem ring_mem_toList {r : Ring} {x : Row} : x ∈ r.toList ↔ x ∈ r.data.toList := by
+  unfold Ring.toList
+  constructor
+  · intro h
+    rcases List.mem_append.1 h with h | h
+    · exact List.mem_of_mem_drop h
+    · exact List.mem_of_mem_take h
+  · intro h
+    rw [← List.take_append_drop r.start r.data.toList] at h
+    rcases List.mem_append.1 h with h | h
+    · exact List.mem_append_right _ h
+    · exact List.mem_append_left _ h
 
-/-- A row a repaint can reproduce is its own fit. -/
-theorem fit_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : Row.fit row = row := by
-  unfold Row.fit
-  have hm : row.map Cell.fit = row := by
-    apply Array.ext
-    · simp
-    · intro i _ h2
-      simp only [Array.getElem_map]
-      have hc := h.cells i
-      unfold Row.at at hc
-      simp only [Array.getD, h2, ↓reduceDIte] at hc
-      exact fit_cellOk hc
-  rw [hm]
-  exact mend_of_pairOk h.pairs
+/-- **A row a repaint can reproduce is laid out** as the spec's widths lay glyphs out
+(`Ref.laid`): each cell is the glyph it holds, or the shadow of the glyph of two columns on its
+left. -/
+theorem laid_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : Ref.laid row = true := by
+  unfold Ref.laid
+  rw [List.all_eq_true]
+  intro x _
+  have hc : CellOk (row.getD x default) := h.cells x
+  have hp : PairOk row x := h.pairs x
+  dsimp only
+  by_cases h0 : (row.getD x default).width = 0
+  · rw [ite_eq_left h0]
+    obtain ⟨hx0, h2⟩ := hp.2 h0
+    have hs := (h.pairs (x - 1)).1 h2
+    rw [Nat.sub_add_cancel (Nat.pos_of_ne_zero hx0)] at hs
+    have h2' : (row.getD (x - 1) default).width = 2 := h2
+    have hs' : row.getD x default = Cell.shadow (row.getD (x - 1) default) := hs
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, hx0, not_false_eq_true, beq_iff_eq, h2',
+      decide_eq_true_eq, true_and]
+    rw [hs']
+    rfl
+  · rw [ite_eq_right h0]
+    have hw : charWidth (row.getD x default).base = (row.getD x default).width := hc.width h0
+    have hpr : Render.Printable (row.getD x default).base := hc.base
+    have hmarks : ((row.getD x default).marks.filter Ref.isMark) = (row.getD x default).marks := by
+      rw [List.filter_eq_self]
+      intro m hm
+      have hk := hc.marks m hm
+      have hk1 : Ref.width m = 0 := hk.1
+      have hk2 : Render.Printable m := hk.2
+      simp [Ref.isMark, hk1, hk2]
+    have hg : Ref.glyphOf (row.getD x default) = row.getD x default := by
+      unfold Ref.glyphOf
+      have hw' : Ref.width (row.getD x default).base ≠ 0 := by
+        have : Ref.width (row.getD x default).base = (row.getD x default).width := hw
+        omega
+      rw [ite_eq_left ⟨hpr, hw'⟩]
+      unfold Ref.keptMarks Ref.glyphWidth
+      rw [hmarks, List.take_of_length_le hc.marksLe]
+      have : Ref.width (row.getD x default).base = (row.getD x default).width := hw
+      rw [this]
+    simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, hg,
+      true_and, beq_iff_eq]
+    by_cases h2 : (row.getD x default).width = 2
+    · right
+      have hs : row.getD (x + 1) default = Cell.shadow (row.getD x default) := hp.1 h2
+      have hw0 : (row.getD (x + 1) default).width = 0 := by
+        rw [hs]; rfl
+      refine ⟨Classical.byContradiction fun hlt => ?_, hw0⟩
+      have hd : row.getD (x + 1) default = default := by simp [Array.getD, hlt]
+      rw [hd] at hw0
+      exact absurd hw0 (by decide)
+    · exact .inl h2
 
-/-- A grid a repaint can reproduce is its own fit. -/
-theorem fit_gridOk {cols rows : Nat} {g : Array Row} (h : GridOk cols rows g) :
-    g.map Row.fit = g := by
-  apply Array.ext
-  · simp
-  · intro i _ h2
-    simp only [Array.getElem_map]
-    have hr := h.2 i
-    simp only [Array.getD, h2, ↓reduceDIte] at hr
-    exact fit_rowOk hr
+/-- A row of a grid a repaint can reproduce is a row a repaint can reproduce. -/
+theorem rowOk_of_mem {cols rows : Nat} {g : Array Row} (h : GridOk cols rows g) {x : Row}
+    (hx : x ∈ g.toList) : RowOk cols x := by
+  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hx
+  have hr := h.2 i
+  have hi' : i < g.size := by simpa using hi
+  simp only [Array.getD, hi', ↓reduceDIte] at hr
+  simpa using hr
 
-/-- …and so is a stashed screen. -/
-theorem fit_altGrid {v : Vt} (h : Renderable v) :
-    v.altGrid.map (fun p => (p.1.map Row.fit, p.2)) = v.altGrid := by
-  cases hv : v.altGrid with
-  | none => rfl
-  | some p =>
-    obtain ⟨g, s⟩ := p
-    show some (g.map Row.fit, s) = some (g, s)
-    rw [fit_gridOk (h.alt g s hv)]
+/-- Every row of a grid a repaint can reproduce is laid out. -/
+theorem all_laid_of_gridOk {cols rows : Nat} {g : Array Row} (h : GridOk cols rows g) :
+    g.toList.all Ref.laid = true := by
+  rw [List.all_eq_true]
+  intro x hx
+  exact laid_of_rowOk (rowOk_of_mem h hx)
 
-/-- …and so is the alternate screen kept behind the main one. -/
-theorem fit_altKept {v : Vt} (h : Renderable v) : v.altKept.map Row.fit = v.altKept := by
-  cases hv : v.altGrid with
-  | none => exact fit_gridOk (h.kept hv)
-  | some p =>
-    obtain ⟨g, s⟩ := p
-    rw [h.keptEmpty g s hv]
-    simp
+/-- **A state a repaint can reproduce, whose bounds hold and whose history is laid out, is laid
+out** (`Vt.laidOut`). -/
+theorem laidOut_of {v : Vt} (h : Renderable v) (hg : Good v)
+    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) : v.laidOut = true := by
+  unfold Vt.laidOut
+  have hsb : v.sb.data.toList.all Ref.laid = true :=
+    List.all_eq_true.2 fun x hx => hh x (ring_mem_toList.2 hx)
+  have halt :
+    (match v.altGrid with
+      | none => v.altKept.size == v.rows && v.altKept.toList.all Ref.laid
+      | some (g, _) => g.size == v.rows && g.toList.all Ref.laid) =
+      true := by
+    cases hv : v.altGrid with
+    | none =>
+      have hk := h.kept hv
+      simp only [Bool.and_eq_true, beq_iff_eq]
+      exact ⟨hk.1, all_laid_of_gridOk hk⟩
+    | some p =>
+      obtain ⟨g, s⟩ := p
+      have ha := h.alt g s hv
+      simp only [Bool.and_eq_true, beq_iff_eq]
+      exact ⟨ha.1, all_laid_of_gridOk ha⟩
+  have hle : v.sb.data.size ≤ sbCap := hg.sbLe
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+  exact ⟨⟨⟨⟨h.main.1, all_laid_of_gridOk h.main⟩, halt⟩, hsb⟩, hle⟩
 
-/-- **A state `Renderable` describes is its own fit**, and so, by `renderable_of_liveReachable`,
-is every live one. -/
-theorem fit_of_renderable {v : Vt} (h : Renderable v) : v.fit = v := by
-  unfold Vt.fit
-  rw [fit_gridOk h.main, fit_altGrid h, fit_altKept h]
+/-- A state laid out is its own fit. -/
+theorem fit_of_laidOut {v : Vt} (h : v.laidOut = true) : v.fit = v := by simp [Vt.fit, h]
+
+/-- The history of a state laid out (`Vt.laidOut`) is laid out, row by row. -/
+theorem sb_laid_of_laidOut {v : Vt} (h : v.laidOut = true) :
+    ∀ r ∈ v.sb.toList, Ref.laid r = true := by
+  unfold Vt.laidOut at h
+  simp only [Bool.and_eq_true] at h
+  have hsb : v.sb.data.toList.all Ref.laid = true := h.1.2
+  intro r hr
+  exact List.all_eq_true.1 hsb r (ring_mem_toList.1 hr)
+
+/-- **A state a repaint can reproduce, whose bounds hold and whose history is laid out, is its own
+fit**, and so is every live one (`historyLaid_of_liveReachable`). -/
+theorem fit_of_renderable {v : Vt} (h : Renderable v) (hg : Good v)
+    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) : v.fit = v := fit_of_laidOut (laidOut_of h hg hh)
 
 /-! ### The decoder's door, part two — the shape half
 
@@ -1490,9 +1547,9 @@ checkpoint file says, if `Vt.ofDecoded` returns a `Vt` at all then that `Vt` is
 an emittable base of the width it claims with at most eight zero-width marks, every wide
 glyph keeps its shadow — and the same of the stashed alt screen.
 
-Without it, a record whose `rows` byte disagrees with its grid's length would decode into
-a screen `Render.restore` cannot repaint. `Checkpoint.load_renderable` is the same claim on
-the real path, for *arbitrary bytes*. -/
+Without it, a record whose rows are not `cols` wide, which the fit lays out at their own width,
+would decode into a screen `Render.restore` cannot repaint. `Checkpoint.load_renderable` is the
+same claim on the real path, for *arbitrary bytes*. -/
 theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -1503,15 +1560,10 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     Renderable v := by
-  unfold Vt.ofDecoded at h
-  dsimp only at h
-  split at h
-  · rename_i hg
-    simp only [Bool.and_eq_true] at hg
-    obtain ⟨hgrid, -, halt, hkept, hke⟩ := decodedRenderable_iff.mp hg.2
-    cases h
-    exact ⟨hgrid, halt, hkept, hke⟩
-  · exact absurd h (by simp)
+  obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
+  simp only [Bool.and_eq_true] at hg
+  obtain ⟨hgrid, -, halt, hkept, hke⟩ := decodedRenderable_iff.mp hg.2
+  exact ⟨hgrid, halt, hkept, hke⟩
 
 /-- …and the tab ruler is the width of the screen. Split from `ofDecoded_renderable`
 because `TabsOk` is not one of `Renderable`'s clauses and the claims that consume it
@@ -1526,86 +1578,115 @@ theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     TabsOk v := by
-  unfold Vt.ofDecoded at h
-  dsimp only at h
-  split at h
-  · rename_i hg
-    simp only [Bool.and_eq_true] at hg
-    obtain ⟨-, htabs, -⟩ := decodedRenderable_iff.mp hg.2
-    cases h
-    exact htabs
-  · exact absurd h (by simp)
+  obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
+  simp only [Bool.and_eq_true] at hg
+  obtain ⟨-, htabs, -⟩ := decodedRenderable_iff.mp hg.2
+  exact htabs
+
+/-- **The door keeps no history row wider than a terminal**: every row of the history of a state
+it returns is at most 1000 cells, as `decodedOk` checks. -/
+theorem ofDecoded_narrow {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
+    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
+    {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    (h :
+      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+        some v) :
+    ∀ r ∈ v.sb.toList, r.size ≤ 1000 := by
+  obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
+  simp only [Bool.and_eq_true] at hg
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hn, -⟩ := decodedOk_iff.mp hg.1
+  exact fun r hr => hn r (Array.mem_toList_iff.1 (ring_mem_toList.1 hr))
 
 /-- **Nothing good is rejected.** The other half of the door: a `Vt` that is `Good`,
-`Renderable` and ruler-consistent — which every live session's is, by `good_init`,
-`renderable_init` and the frame lemmas, and uniformly by
-`good_of_liveReachable`/`renderable_of_liveReachable`/`tabsOk_of_liveReachable` — survives
-the door unchanged, modulo the parser state a checkpoint deliberately forgets.
+`Renderable` and ruler-consistent and whose history is laid out, no row of it over 1000 cells —
+which every live session's is, by `good_init`, `renderable_init` and the frame lemmas, and
+uniformly by
+`good_of_liveReachable`/`renderable_of_liveReachable`/`tabsOk_of_liveReachable`/
+`historyLaid_of_liveReachable` — survives the door unchanged, modulo the parser state a
+checkpoint deliberately forgets: the fit keeps it as it is (`fit_of_laidOut`).
 
 Without this, `ofDecoded_good` and `ofDecoded_renderable` would both be satisfied by a
 constructor that returned `none` always, and every claim about a loaded checkpoint
 (`load_renderable`, `resume_grid_of_load`) would hold of a codec that never restores anything.
 It is also exactly what `Checkpoint.rt_vt` needs, which is why the round-trip theorem carries
-the same three hypotheses.
+the same hypotheses.
 
-**This is the mirror**, and the two hypotheses beyond `Good` are its whole cost: `hren` and
-`htabs` propagate from here to `rt_vt`, `load_save`, `load_save_exact` and the
-`resume_*` claims. They cannot be dropped in favour of deriving them at the door — that
-is what "validate, not clamp" means, and establishing `Renderable` from a bad record
-would mean rebuilding the grid, which is `Vt.resize`, which the resume path refuses. -/
-theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v) :
+**This is the mirror**, and the hypotheses beyond `Good` are its whole cost: `hren`, `htabs`,
+`hh` and `hn` propagate from here to `rt_vt`, `load_save`, `load_save_exact` and the `resume_*`
+claims. `hren` and `htabs` cannot be dropped in favour of deriving them at the door — that is
+what "validate, not clamp" means, and establishing `Renderable` from a bad record would mean
+rebuilding the grid, which is `Vt.resize`, which the resume path refuses. `hh` is what keeps the
+fit from laying the history out anew, and `hn` the door's bound on the history's rows. -/
+theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v)
+    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hn : ∀ r ∈ v.sb.toList, r.size ≤ 1000) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
         v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
         v.ends v.stashEnds v.keptEnds =
       some v.quiesce := by
-  unfold Vt.ofDecoded
-  dsimp only
-  rw [fit_gridOk hren.main, fit_altGrid hren, fit_altKept hren]
+  have hl : v.last.filter Vt.repeatable = v.last := by
+    cases e : v.last with
+    | none => rfl
+    | some c => exact Option.filter_some_pos (h.lastOk c e)
+  have hd : Vt.dimsOk v.cols v.rows = true := by
+    simp only [Vt.dimsOk, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨⟨⟨h.colsPos, h.colsLe⟩, h.rowsPos⟩, h.rowsLe⟩
+  have hq :
+    Vt.fit
+        { v with
+          pstate := .ground, u8need := 0, u8acc := 0 } =
+      v.quiesce :=
+    fit_of_laidOut (laidOut_of hren h hh : v.laidOut = true)
+  unfold Vt.ofDecoded Vt.fitWithin
+  simp only [hd, ↓reduceDIte]
+  rw [hl, hq]
   rw [ite_eq_left
       (by
         simp only [Bool.and_eq_true]
         exact
           ⟨decodedOk_iff.mpr
               ⟨h.colsPos, h.colsLe, h.rowsPos, h.rowsLe, h.curX, h.curY, h.savX, h.savY, h.topLe,
-                h.botLt, h.sbLe, h.originIn, h.pendX, h.savPendX, h.region, h.keptX, h.keptY,
-                h.keptPendX, fun g s e =>
+                h.botLt, h.sbLe, fun r hr => hn r (ring_mem_toList.2 (Array.mem_toList_iff.2 hr)),
+                h.originIn, h.pendX, h.savPendX, h.region, h.keptX, h.keptY, h.keptPendX,
+                fun g s e =>
                 ⟨(h.altCur g s e).1, (h.altCur g s e).2, h.altPendX g s e, h.keptBlank g s e⟩⟩,
             decodedRenderable_iff.mpr ⟨hren.main, htabs, hren.alt, hren.kept, hren.keptEmpty⟩⟩)]
-  have hl : v.last.filter Vt.repeatable = v.last := by
-    cases e : v.last with
-    | none => rfl
-    | some c => exact Option.filter_some_pos (h.lastOk c e)
-  rw [hl]
-  cases v
-  rfl
 
-/-- **A flipped row count, refused.** The shape half refuses every record whose row count
-disagrees with its grid's length, among them the one a flipped byte makes of a real 4×2 record,
-its `rows` byte changed 2 → 3, which passes every clause `decodedOk` checks.
+/-- **A flipped row count, laid out at the record's.** The door lays a record whose grid's length
+is not its row count out at that count (`Vt.relayout`), as it lays out a record other widths laid
+out, rather than refusing it: among them the one a flipped byte makes of a real 4×2 record, its
+`rows` byte changed 2 → 3, which loads at three rows.
 
-The twin of `ofDecoded_none_of_cols_zero`, and the more instructive of the two: `cols = 0`
-is refused by a dimension check anyone would think to write, and this one needed the
-decoder to be handed the grid. `Linger/Session/Tests/Checkpoint.lean` pins the byte-level version. -/
-theorem ofDecoded_none_of_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
-    {pen : Pen} {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
+The twin of `ofDecoded_none_of_cols_zero`: a record of no columns has no width to lay a row out
+at, and is refused, and one of another row count is laid out at its own.
+`Linger/Session/Tests/Checkpoint.lean` pins the byte-level version. -/
+theorem ofDecoded_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
+    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} (hne : grid.size ≠ rows) :
-    Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
-      none := by
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt} (hne : grid.size ≠ rows)
+    (h :
+      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+        some v) :
+    v =
+      Vt.relayout
+        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
+          g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
+          pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } := by
+  obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
   have hno :
-    (Vt.decodedOk cols rows cursor modes.origin top bot sb
-          (altGrid.map fun p => (p.1.map Row.fit, p.2)) saved altSaved &&
-        Vt.decodedRenderable cols rows (grid.map Row.fit) tabs
-          (altGrid.map fun p => (p.1.map Row.fit, p.2)) (altKept.map Row.fit)) ≠
+    Vt.laidOut
+        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
+          g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
+          pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } ≠
       true := by
-    intro hg
-    simp only [Bool.and_eq_true] at hg
-    exact hne (by simpa using (decodedRenderable_iff.mp hg.2).1.1)
-  unfold Vt.ofDecoded
-  dsimp only
-  rw [ite_eq_right hno]
+    unfold Vt.laidOut
+    simp [hne]
+  unfold Vt.fit
+  simp only [hno, Bool.false_eq_true, reduceIte]
 
 /-! ### Frames discharge everything that does not write the grid -/
 

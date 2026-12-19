@@ -7,18 +7,21 @@ public section
 The bytes of what `Linger.Session.CoreSpec` states each of linger's formats reads as: a handoff of
 each format, from the first to this version's, with the checkpoint this version's store saves of
 the state each loads, and a checkpoint of each format, with the checkpoint this version's store
-saves of each whose layout this version's extends. Each holds a session of a few cells, a title, a
-pen that is not the default, history beyond its rows and the cursor away from the end of its text;
-each handoff differs from the other handoffs, and each checkpoint from the other checkpoints, in
-its text, its size, its name and its directory. An older build's own code wrote every one: a
-daemon of its build wrote each, but the handoff of format 2 and the checkpoints of formats 1 and 3,
-which the build's own encoder, compiled from its sources, wrote of a terminal its own emulator
-reached; and of what each build's own decoder read, its own encoder wrote what this version's store
-saves, under the header of format 9, with the bytes format 6 adds to formats 1 and 2 at the values
-they load as. And the names directories older lingers left, each file's name and its bytes, as the
-daemons of the build that kept each wrote them: of build 189, the first that kept one, compiled
-from its sources, and of builds 198, 243 and 439, with a key that begins with `-` as the last two
-took one through `serve`. -/
+saves of each whose layout this version's extends, and one more of format 8, which build 535 wrote
+of characters build 537 widened (`checkpoint535`), with what this version's store saves of it laid
+out at these widths (`saved535`). Each holds a session of a few cells, a title, a pen that is not
+the default, history beyond its rows and the cursor away from the end of its text; each handoff
+differs from the other handoffs, and each checkpoint from the other checkpoints, in its text, its
+size, its name and its directory. An older build's own code wrote every one: a daemon of its build
+wrote each, but the handoff of format 2 and the checkpoints of formats 1 and 3, which the build's
+own encoder, compiled from its sources, wrote of a terminal its own emulator reached; and of what
+each build's own decoder read, its own encoder wrote what this version's store saves, under the
+header of format 9, with the bytes format 6 adds to formats 1 and 2 at the values they load as, but
+`saved535`, which this version's store wrote, as no older build lays build 535's record out so. And
+the names directories older lingers left, each file's name and its bytes, as the daemons of the
+build that kept each wrote them: of build 189, the first that kept one, compiled from its sources,
+and of builds 198, 243 and 439, with a key that begins with `-` as the last two took one through
+`serve`. -/
 
 namespace Linger.Session.Frozen
 
@@ -1218,6 +1221,55 @@ def checkpoint9 : List UInt8 :=
     0, 1, 6, 0, 0, 1, 0, 1, 0, 0, 0, 0, 5, 0, 1, 0, 2, 0, 0, 5, 0, 0, 0, 1, 0, 5, 1, 0, 2, 0, 0, 8,
     47, 117, 115, 114, 47, 115, 114, 99, 1, 10, 115, 116, 97, 114, 116, 101, 100, 95, 98, 121, 3,
     99, 108, 105]
+
+/-- A checkpoint of format 8, as the daemon of linger build 535 wrote it: the session w535, of 6×4
+cells in `/mnt`, with its starter, holding U+FA6E, U+FA6F and U+2A6E0, characters of one column at
+build 535 and of two from build 537, the first in a line of its history and the other two in one
+of its screen, each line one that build 535 wrapped. -/
+@[expose]
+def checkpoint535 : List UInt8 :=
+  [76, 78, 71, 82, 8, 6, 4, 4, 5, 1, 116, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 114, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 101, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 115, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 1, 224, 205, 10, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+    99, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 117, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 97, 0, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 1, 116, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 114, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 3, 1, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 239, 244, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 4, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 1, 99, 0, 1, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 105,
+    0, 1, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 110, 0, 1, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 99, 0, 1, 1,
+    5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 111, 0, 1, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 32, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 2, 1, 0, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 6,
+    0, 0, 0, 0, 0, 0, 0, 2, 6, 1, 117, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 110, 0, 1, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 1, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 238, 244, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 1, 100, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1,
+    115, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 4, 116, 53, 51, 53, 0, 0, 0, 0, 4, 47, 109, 110, 116, 1, 10, 115, 116,
+    97, 114, 116, 101, 100, 95, 98, 121, 3, 99, 108, 105]
+
+/-- The bytes this version's store saves of the checkpoint build 535's (`checkpoint535`) loads as,
+under the header of format 9: laid out at these widths, each row that holds a character build 537
+widened, the history's first and the screen's second, printed anew into two rows, so that the
+screen's first line goes up into the history. -/
+@[expose]
+def saved535 : List UInt8 :=
+  [76, 78, 71, 82, 9, 6, 4, 4, 6, 1, 224, 205, 10, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 99, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 117, 0, 1, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 1, 97, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1,
+    114, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 111, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 239, 244, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 1, 99, 0, 1, 1, 5, 0, 1, 0, 0,
+    0, 0, 0, 0, 1, 105, 0, 1, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 110, 0, 1, 1, 5, 0, 1, 0, 0, 0, 0, 0,
+    0, 1, 99, 0, 1, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 111, 0, 1, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 32,
+    0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 1, 5, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 3, 6, 0, 0, 0, 0, 0, 0, 0, 4, 6, 1, 117, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 110, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 238, 244, 3, 0, 2, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 100, 0, 1, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 2, 1, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
+    1, 115, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 1, 116, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 114, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 101, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 115, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 116, 53, 51, 53, 0, 0, 0, 16, 4, 1, 0, 0, 0, 0, 4,
+    0, 0, 0, 0, 4, 1, 0, 0, 0, 4, 47, 109, 110, 116, 1, 10, 115, 116, 97, 114, 116, 101, 100, 95,
+    98, 121, 3, 99, 108, 105]
 
 /-- The names directory the daemons of linger build 189, compiled from its sources, left of two
 sessions started as `p189`, each file's name and then its bytes: the entry of the second, which

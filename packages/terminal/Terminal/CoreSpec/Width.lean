@@ -161,6 +161,10 @@ def width (c : Char) : Nat :=
   if c.toNat < 0x300 then 1
   else if inRanges zeroWidth c.toNat then 0 else if inRanges wide c.toNat then 2 else 1
 
+/-- The columns a glyph takes, its base `base` with its marks: the base's. -/
+@[expose]
+def glyphWidth (base : Char) (_ : List Char) : Nat := width base
+
 /-- A format character (`formatting`): it takes no column, and REP has nothing to repeat after
 it, as after a control xterm ignores, where xterm ignores only those its `CNTRL` class holds. -/
 @[expose, reducible]

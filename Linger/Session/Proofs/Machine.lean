@@ -1940,18 +1940,18 @@ theorem handoff_versioned
       (v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) :=
   ⟨by decide, (h.2.2.2.2.1 o pre s reached).2 w, h.2.2.2.2.2.1 v rest⟩
 
-/-- **A checkpoint whose terminal, fitted, is one a session can hold reads back as that terminal
-with its parser state forgotten**, where the door admits what the store loads, of a machine whose
-formats read back. -/
+/-- **A checkpoint of a terminal within the store's bounds whose fit is one a session can hold
+reads back as that fit with its parser state forgotten**, where the door admits what the store
+loads, of a machine whose formats read back. -/
 theorem loadBytes_saveBytes_fit
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
         fit decodable afterSave)
-    (c : Checkpoint.Ckpt V)
+    (c : Checkpoint.Ckpt V) (within : store.within c.vt = true)
     (live :
       Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) (fit c.vt)) :
     store.load (store.save c) = some { c with vt := quiesce (fit c.vt) } :=
-  h.2.2.2.2.2.2.1 c (h.live_of_decoded live)
+  (h.2.2.2.2.2.2.1 c).1 within (h.live_of_decoded live)
 
 /-- **A checkpoint that loads saves and loads again exactly**, of a machine whose formats read
 back. -/

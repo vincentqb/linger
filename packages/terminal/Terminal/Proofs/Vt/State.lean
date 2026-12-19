@@ -224,6 +224,7 @@ theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {origin : Bool
         top ≤ bot ∧
         bot < rows ∧
         sb.size ≤ sbCap ∧
+        (∀ r ∈ sb.data, r.size ≤ 1000) ∧
         (origin = true → top ≤ cursor.y ∧ cursor.y ≤ bot) ∧
         (cursor.pending = true → cursor.x + 1 = cols) ∧
         (saved.cur.pending = true → saved.cur.x + 1 = cols) ∧
@@ -235,28 +236,127 @@ theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {origin : Bool
           altGrid = some (g, s) →
             s.cur.x < cols ∧
               s.cur.y < rows ∧ (s.cur.pending = true → s.cur.x + 1 = cols) ∧ altSaved = {} := by
-  unfold Vt.decodedOk
+  unfold Vt.decodedOk Vt.dimsOk
   have imp (a : Bool) (p : Prop) : ((!a) = true ∨ p) ↔ (a = true → p) := by cases a <;> simp
   cases altGrid with
   | none =>
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, imp, beq_iff_eq, and_true,
-      reduceCtorEq, false_implies, implies_true, and_assoc]
+      reduceCtorEq, false_implies, implies_true, and_assoc, List.all_eq_true, Array.mem_toList_iff]
   | some x =>
     obtain ⟨g₀, s₀⟩ := x
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, imp, beq_iff_eq, and_assoc,
-      Option.some.injEq, Prod.mk.injEq]
+      Option.some.injEq, Prod.mk.injEq, List.all_eq_true, Array.mem_toList_iff]
     constructor
     · rintro
-        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, hx, hy,
-            hp, he⟩
-      refine ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, ?_⟩
+        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, hx,
+            hy, hp, he⟩
+      refine
+        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, ?_⟩
       rintro g s ⟨rfl, rfl⟩
       exact ⟨hx, hy, hp, he⟩
-    · rintro ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, halt⟩
+    · rintro
+        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, halt⟩
       obtain ⟨hx, hy, hp, he⟩ := halt g₀ s₀ ⟨rfl, rfl⟩
       exact
-        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, hx, hy,
-          hp, he⟩
+        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, hx,
+          hy, hp, he⟩
+
+/-! #### What the fit keeps
+
+The door fits a record (`Vt.fit`) before it checks it: a record other widths laid out is laid out
+at these (`Vt.relayout`). The fit moves the screens, the history, how their rows end and the
+cursors that stand on them, and nothing else, so the dimensions, the pen, the modes, the scroll
+region, the ruler, the title, the character sets, REP's character, the parser and the decoder that
+come out of the door are the record's. -/
+
+/-- **The fit's frame**: it writes the screens, the history, their ends and the cursors on them,
+and leaves every other field as it was. -/
+theorem frame_fit (v : Vt) :
+    v.fit =
+      { v with
+        grid := v.fit.grid, ends := v.fit.ends, sb := v.fit.sb, cursor := v.fit.cursor,
+        saved := v.fit.saved, altGrid := v.fit.altGrid, stashEnds := v.fit.stashEnds,
+        altKept := v.fit.altKept, keptEnds := v.fit.keptEnds, altSaved := v.fit.altSaved } := by
+  unfold Vt.fit
+  split
+  · rfl
+  · unfold Vt.relayout
+    split <;> rfl
+
+theorem fit_cols (v : Vt) : v.fit.cols = v.cols := by rw [frame_fit]
+
+theorem fit_rows (v : Vt) : v.fit.rows = v.rows := by rw [frame_fit]
+
+theorem fit_pen (v : Vt) : v.fit.pen = v.pen := by rw [frame_fit]
+
+theorem fit_modes (v : Vt) : v.fit.modes = v.modes := by rw [frame_fit]
+
+theorem fit_top (v : Vt) : v.fit.top = v.top := by rw [frame_fit]
+
+theorem fit_bot (v : Vt) : v.fit.bot = v.bot := by rw [frame_fit]
+
+theorem fit_tabs (v : Vt) : v.fit.tabs = v.tabs := by rw [frame_fit]
+
+theorem fit_title (v : Vt) : v.fit.title = v.title := by rw [frame_fit]
+
+theorem fit_g0Line (v : Vt) : v.fit.g0Line = v.g0Line := by rw [frame_fit]
+
+theorem fit_g1Line (v : Vt) : v.fit.g1Line = v.g1Line := by rw [frame_fit]
+
+theorem fit_shiftOut (v : Vt) : v.fit.shiftOut = v.shiftOut := by rw [frame_fit]
+
+theorem fit_bell (v : Vt) : v.fit.bell = v.bell := by rw [frame_fit]
+
+theorem fit_last (v : Vt) : v.fit.last = v.last := by rw [frame_fit]
+
+theorem fit_slots (v : Vt) : v.fit.slots = v.slots := by rw [frame_fit]
+
+theorem fit_pstate (v : Vt) : v.fit.pstate = v.pstate := by rw [frame_fit]
+
+theorem fit_u8need (v : Vt) : v.fit.u8need = v.u8need := by rw [frame_fit]
+
+theorem fit_u8acc (v : Vt) : v.fit.u8acc = v.u8acc := by rw [frame_fit]
+
+/-- A state whose parser is at rest is what `Vt.quiesce` makes of it. -/
+theorem quiesce_eq_self {v : Vt} (hp : v.pstate = .ground) (hn : v.u8need = 0) (ha : v.u8acc = 0) :
+    v.quiesce = v := by
+  cases v
+  simp_all [Vt.quiesce]
+
+/-- **What comes out of the door is the record's fit**: the record's dimensions are ones linger
+keeps (`Vt.dimsOk`), what comes out is the fit of the record with REP's character kept only when
+REP may repeat it and the parser at rest, and the door's two checks hold of it. Every claim about
+the door's output reads it through this, as every claim about its check reads that through
+`decodedOk_iff`. -/
+theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
+    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
+    {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
+    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    (h :
+      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+        some v) :
+    Vt.dimsOk cols rows = true ∧
+      v =
+        Vt.fit
+          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
+            g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
+            pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } ∧
+      (Vt.decodedOk v.cols v.rows v.cursor v.modes.origin v.top v.bot v.sb v.altGrid v.saved
+            v.altSaved &&
+          Vt.decodedRenderable v.cols v.rows v.grid v.tabs v.altGrid v.altKept) =
+        true := by
+  unfold Vt.ofDecoded at h
+  split at h
+  · rename_i hd
+    dsimp only at h
+    split at h
+    · rename_i hg
+      cases h
+      exact ⟨hd, rfl, hg⟩
+    · exact absurd h (by simp)
+  · exact absurd h (by simp)
 
 /-- **Nothing bad comes out of the decoder's door.** Whatever a checkpoint file says,
 if `Vt.ofDecoded` returns a `Vt` at all then that `Vt` is `Good`: the dimensions are in
@@ -276,21 +376,21 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     Good v := by
-  unfold Vt.ofDecoded at h
-  dsimp only at h
-  split at h
-  · rename_i hg
-    simp only [Bool.and_eq_true] at hg
-    obtain
-      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, hor, hpe, hspe, hreg, hkx, hky, hkp, halt⟩ :=
-      decodedOk_iff.mp hg.1
-    cases h
-    exact
-      ⟨h1, h3, h2, h4, h5, h6, h7, h8, fun g s e => ⟨(halt g s e).1, (halt g s e).2.1⟩, h9, h10,
-        h11, Nat.zero_le 3, trivial, hor, hpe, hspe, fun g s e => (halt g s e).2.2.1, hreg,
-        fun _ e => (Option.filter_eq_some_iff.mp e).2, hkx, hky, hkp, fun g s e =>
-        (halt g s e).2.2.2⟩
-  · exact absurd h (by simp)
+  obtain ⟨-, rfl, hg⟩ := ofDecoded_eq_some h
+  simp only [Bool.and_eq_true] at hg
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, -, hor, hpe, hspe, hreg, hkx, hky, hkp, halt⟩ :=
+    decodedOk_iff.mp hg.1
+  refine
+    ⟨h1, h3, h2, h4, h5, h6, h7, h8, fun g s e => ⟨(halt g s e).1, (halt g s e).2.1⟩, h9, h10, h11,
+      ?_, ?_, hor, hpe, hspe, fun g s e => (halt g s e).2.2.1, hreg, fun c e => ?_, hkx, hky, hkp,
+      fun g s e => (halt g s e).2.2.2⟩
+  · rw [fit_u8need]
+    exact Nat.zero_le 3
+  · rw [fit_pstate]
+    trivial
+  · rw [fit_last] at e
+    exact (Option.filter_eq_some_iff.mp e).2
 
 /-! **The other half of the door's claim — "nothing good is rejected" — is
 `ofDecoded_of_good`, and it is NOT here.** It lives in "The decoder's door, part two", in
@@ -302,7 +402,8 @@ state them as one. -/
 
 /-- **Junk dimensions are refused, not clamped**, and this is the concrete shape of
 that: `cols = 0` is the canonical corrupt value — no live session can hold it, `Good`
-is false of it, and every `Render` theorem is vacuous at it — so the door shuts.
+is false of it, and every `Render` theorem is vacuous at it — so the door shuts, and it does so
+before the fit reads a row, since the dimensions are the first thing it checks (`Vt.dimsOk`).
 
 Clamping was the alternative and it is worse, for a reason that is about the *grid*
 rather than the dimension: `clampDim cols` would satisfy `Good` while leaving the
@@ -320,16 +421,8 @@ theorem ofDecoded_none_of_cols_zero {rows : Nat} {grid : Array Row} {cursor : Cu
     Vt.ofDecoded 0 rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
         shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
       none := by
-  have hno (g : Array Row) (a : Option (Array Row × Saved)) (k : Array Row) :
-    (Vt.decodedOk 0 rows cursor modes.origin top bot sb a saved altSaved &&
-        Vt.decodedRenderable 0 rows g tabs a k) ≠
-      true := by
-    intro hg
-    simp only [Bool.and_eq_true] at hg
-    exact absurd (decodedOk_iff.mp hg.1).1 (by omega)
   unfold Vt.ofDecoded
-  dsimp only
-  rw [ite_eq_right (hno _ _ _)]
+  simp [Vt.dimsOk]
 
 /-- **Fold invariance, once.** Any predicate preserved by one step is preserved
 by a whole `List.foldl`. Five lemmas in this repo were this statement written out

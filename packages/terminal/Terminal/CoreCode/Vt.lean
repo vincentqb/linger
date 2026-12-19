@@ -428,11 +428,12 @@ below says what a check that never saw the grid would let through.
 
 The price is a mirror, paid deliberately: `ofDecoded_of_good` is the same predicate seen
 from the other side, so `Checkpoint.rt_vt` → `load_save` → `load_save_exact` carry
-`Renderable` and `TabsOk` hypotheses, and so do `resume_quiesced_any` and
+`Renderable`, `TabsOk` and `HistoryLaid` hypotheses, and so do `resume_quiesced_any` and
 `resume_cursor_any`, the `resume_*` claims that never read the grid. Every live session
-satisfies them (`renderable_of_liveReachable`, `tabsOk_of_liveReachable`), each claim says
-so in its own docstring, and correctness beats hypothesis-count: the door refuses a screen
-the emitter cannot reproduce, so the round trip is false without them.
+satisfies them (`renderable_of_liveReachable`, `tabsOk_of_liveReachable`,
+`historyLaid_of_liveReachable`), each claim says so in its own docstring, and correctness beats
+hypothesis-count: the door refuses a screen the emitter cannot reproduce, and a history row no
+terminal holds, so the round trip is false without them.
 
 **Still unreachable from disk:** `Render.restore_sb_exact`'s
 `hrok : ∀ r ∈ v.sb.toList, RowOk v.cols r`, and it is unprovable from reachability rather
@@ -513,6 +514,10 @@ def Vt.rowCount (v : Vt) : Nat := v.rows
 /-- Cursor column and row, in that order. -/
 def Vt.cursorPos (v : Vt) : Nat × Nat := (v.cursor.x, v.cursor.y)
 
+/-- Whether the cursor waits to wrap: a print filled the last column, so the next one wraps
+first. The public reading of the sealed `cursor.pending`. -/
+def Vt.cursorWaits (v : Vt) : Bool := v.cursor.pending
+
 /-- Is the alternate screen live? True exactly when MAIN state is stashed, which is
 what "a full-screen app is running" means to `linger ls NAME --porcelain`. -/
 def Vt.inAlt (v : Vt) : Bool := v.altGrid.isSome
@@ -576,7 +581,8 @@ the grid, i.e. `Vt.resize`, which the resume path deliberately refuses (it reset
 scroll region, and the tab ruler at a new width — see `Linger/Session/WorldCode/Daemon.lean`).
 Rejecting costs nothing new: `load` is already `Option`-valued and a checkpoint that fails to
 parse is already refused and kept, never resumed. One rule, uniformly — *a record that does not
-describe a `Good` and `Renderable` state is not a checkpoint*.
+describe a `Good` and `Renderable` state once laid out at these widths (`Vt.fit`), which keeps
+its dimensions, is not a checkpoint*.
 
 `private`, which is the whole point: `Linger/Session/CoreCode/Checkpoint.lean` reaches it through
 the friend import it already has, and no module outside the toolkit gains the power to
@@ -591,24 +597,32 @@ inline, `split at h` in `ofDecoded_good` picks the `match altGrid` nested in the
 useful. Naming it gives `split` one splittable term. Two stages, `decodedOk` and
 `decodedRenderable`, for the same reason one level down. -/
 
-/-- Screen geometry, cursors and the scroll region — `Good`'s decidable content, and
-nothing about the grid. `Vt.decodedRenderable` below is the other half; the door checks
-both.
+/-- Whether a terminal `cols` columns wide and `rows` high has dimensions linger keeps: each from 1
+to 1000, as `clampDim` keeps a requested one. The door checks them before it fits a record
+(`Vt.fitWithin`) and again with the rest of `Good`'s content (`Vt.decodedOk`). -/
+private def Vt.dimsOk (cols rows : Nat) : Bool := 1 ≤ cols && cols ≤ 1000 && 1 ≤ rows && rows ≤ 1000
+
+/-- Screen geometry, cursors, the scroll region and the history's bounds — `Good`'s decidable
+content, and nothing about the grid. `Vt.decodedRenderable` below is the other half; the door
+checks both.
 
 Besides the bounds, it checks what only the emulator's own transitions establish and a
 repaint needs: under origin mode the cursor is inside the scroll region, wrap is pending only
 at the right margin (for the cursor, the saved cursor, the stashed one and the one saved for the
 alternate screen), the region is the whole screen or spans two rows, as `DECSTBM` sets it, and
 nothing is saved for the alternate screen while it is shown, where DECSC saves into `saved`. A
-record without them describes a screen no session reaches and no repaint reproduces. -/
+record without them describes a screen no session reaches and no repaint reproduces. No row of the
+history is wider than 1000 cells, as no terminal is (`clampDim`): the history keeps a row at the
+width it was pushed, so a wider one is damage no session reaches. The history is read through its
+list, as `Vt.laidOut` reads its arrays. -/
 private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (origin : Bool) (top bot : Nat)
     (sb : Ring) (altGrid : Option (Array Row × Saved)) (saved altSaved : Saved) : Bool :=
-  1 ≤ cols && cols ≤ 1000 && 1 ≤ rows && rows ≤ 1000 && cursor.x < cols && cursor.y < rows &&
-    saved.cur.x < cols &&
+  Vt.dimsOk cols rows && cursor.x < cols && cursor.y < rows && saved.cur.x < cols &&
     saved.cur.y < rows &&
     top ≤ bot &&
     bot < rows &&
     sb.size ≤ sbCap &&
+    sb.data.toList.all (·.size ≤ 1000) &&
     (!origin || (top ≤ cursor.y && cursor.y ≤ bot)) &&
     (!cursor.pending || cursor.x + 1 == cols) &&
     (!saved.cur.pending || saved.cur.x + 1 == cols) &&
@@ -626,11 +640,12 @@ private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (origin : Bool) (to
 `decodedOk` above is `Good`'s content, and `Good` says nothing whatever about the grid:
 not its row count, not a row's width, not the shape of the stashed alt screen, not what
 a cell holds. Checking `decodedOk` alone would be an **observable** defect and not merely a
-missing hypothesis: one flipped byte of a real 4×2 checkpoint — the `rows` byte, 2 → 3 —
-would decode to a state that is `Good`, is not `Renderable`, and whose replay is not the screen
-it was made from, refuting the conclusion of `Linger/Session/Proofs/Resume.lean`'s
-`resume_grid` for a state that came off disk. The grid's length is written as its own
-`rNat`, so nothing but this half ties it to `rows`.
+missing hypothesis: one flipped byte of a real 4×2 checkpoint — the length of a row's run of
+four blanks, 4 → 3 — would decode to a state that is `Good`, is not `Renderable`, and whose
+replay is not the screen it was made from, refuting the conclusion of
+`Linger/Session/Proofs/Resume.lean`'s `resume_grid` for a state that came off disk. The fit
+(`Vt.fit`) lays the grid out at `rows` rows, its length being written as its own `rNat`, but
+keeps each row's width, so nothing but this half ties a row to `cols`.
 
 The deciders below are `Renderable`'s two clauses plus the tab ruler's length, in
 `Bool`. Each is a **named stage** with its own `iff` claim in `packages/terminal/Terminal/Proofs/Vt/Renderable.lean`
@@ -638,12 +653,13 @@ The deciders below are `Renderable`'s two clauses plus the tab ruler's length, i
 for one more: an `iff` per rung is what keeps the `Bool` and the `Prop` from drifting,
 and this is a ladder rather than one flat conjunction.
 
-**What is deliberately NOT checked: the scrollback ring's rows.** `Vt.resize` reinstalls
-the grid and the ruler at the new width and leaves the ring rows at their old one (no
+**What is deliberately NOT checked: the scrollback ring's rows against `cols`.** `Vt.resize`
+reinstalls the grid and the ruler at the new width and leaves the ring rows at their old one (no
 reflow), so a live session that has ever been resized
 holds ring rows wider than `cols`. Checking them would refuse a checkpoint every
 reachable state can produce. `Render.restore_sb_exact`'s `hrok` therefore stays
-unreachable from disk, which is a named gap rather than an oversight.
+unreachable from disk, which is a named gap rather than an oversight. What `decodedOk` checks of
+them is the bound every terminal keeps, 1000 cells.
 
 **Cost: none worth naming, and that was measured rather than estimated.** The second stage
 walks the grid and the stashed grid once — 1920 cell checks at 80×24, 2·10⁶ at the
@@ -723,55 +739,147 @@ widths wrote, or a damaged record, loads with none, as a fresh terminal holds. -
 def Vt.repeatable (c : Char) : Bool :=
   decide (Render.Printable c) && charWidth c != 0 && charWidth (Ref.decGraphic c) != 0
 
-/-- A cell as this emulator holds one: a base that is not printable (`Render.Printable`), or whose
-width is not the table's, a blank of its pen, and of its marks the printable ones of no width. A
-shadow, of width 0, keeps its base, which `Row.mend` then settles. -/
-private def Cell.fit (c : Cell) : Cell :=
-  if c.width == 0 || (decide (Render.Printable c.base) && charWidth c.base == c.width) then
-    { c with marks := c.marks.filter fun m => decide (Render.Printable m) && charWidth m == 0 }
-  else { base := ' ', marks := [], width := 1, pen := c.pen }
+/-- Whether `v`'s screens and history are laid out as these widths lay glyphs out (`Ref.laid`): the
+screen shown and the other one (the stash, or the alternate screen kept) each of `rows` rows, each
+row laid out so, and the history too, of `sbCap` rows at most: a state `Vt.fit` keeps as it is. Each
+array is read through its list (`Array.toList`), which the kernel evaluates where it cannot evaluate
+`Array.all`'s loop, as the proofs of the frozen references evaluate the door. -/
+private def Vt.laidOut (v : Vt) : Bool :=
+  v.grid.size == v.rows && v.grid.toList.all Ref.laid &&
+    (match v.altGrid with
+    | none => v.altKept.size == v.rows && v.altKept.toList.all Ref.laid
+    | some (g, _) => g.size == v.rows && g.toList.all Ref.laid) &&
+    v.sb.data.toList.all Ref.laid &&
+    decide (v.sb.data.size ≤ sbCap)
 
-/-- A row as this emulator holds one: each cell fitted (`Cell.fit`), then the row mended. -/
-private def Row.fit (r : Row) : Row := Row.mend (r.map Cell.fit)
+/-- The rows of grid `g`, `rows` of them, each with how it ends as `es` records it (`endOf`), a
+missing row blank in pen `p`, as `Vt.getRow` and `Vt.rowEnd` read them. -/
+private def rowsEnded (g : Array Row) (es : Array End) (rows cols : Nat) (p : Pen) :
+    List (Row × End) := (List.range rows).map fun y => (g.getD y (blankRow cols p), endOf es rows y)
 
-/-- The state with the cells of its screen, of the stashed screen and of the kept alternate one as
-this emulator holds them (`Row.fit`): what a record an emulator with other widths wrote, or one
-that stored a C1 control, loads as. The scrollback is kept as it is, as the door keeps it. -/
-def Vt.fit (v : Vt) : Vt :=
-  { v with
-    grid := v.grid.map Row.fit, altGrid := v.altGrid.map fun p => (p.1.map Row.fit, p.2),
-    altKept := v.altKept.map Row.fit }
+/-- A history that holds the rows of `h`, oldest first, each ending as `h` says. -/
+private def Ring.ofEnded (h : List (Row × End)) : Ring :=
+  { data := (h.map (·.1)).toArray, ends := (h.map (·.2)).toArray }
 
-/-- The decoder's door itself: the grids fitted (`Vt.fit`), then `Good`'s decidable content **and**
-`Renderable`'s, then the record, with REP's character kept only when REP may repeat it
-(`Vt.repeatable`), which is `Good`'s one clause the door establishes rather than checks: a record
-that holds another, which only an older width table or a damaged file writes, loads with none, as
-a fresh terminal holds, rather than being refused. Three of `Good`'s clauses need no check
-because this constructor *fixes* the fields they are about — `pstate := .ground` forces
-`csiLe`/`oscLe` and `u8need := 0` forces `u8Le`. Parser state is deliberately not persisted
-(`Checkpoint.wVt`), so there is nothing on disk to validate. How the rows end is taken as
-written: an array of ends of any length reads every row past it as ending hard (`endOf`,
-`Ring.endsArr`), so none is refused.
+/-- The rows of `v`'s scroll region as CUP tells them under origin mode (`Ref.region`): the row
+CUP 1;1 puts the cursor on, its top, and the row CUP 1000;1 does, its bottom, as `Vt.moveTo`
+counts them. -/
+private def Vt.region (v : Vt) : Nat × Nat := (min v.top v.bot, min (v.top + 999) v.bot)
+
+/-- Whether a fit of `v` leaves cursor `c` where it is (`Ref.fitPlace`): it waits to wrap away from
+the last column, stands past it, or, when `origin` says origin mode (DECOM) holds, stands outside
+the scroll region (`Vt.region`), where no print or move leaves it. -/
+private def Vt.stays (v : Vt) (origin : Bool) (c : Cursor) : Bool :=
+  c.pending && c.x + 1 != v.cols || decide (v.cols ≤ c.x) ||
+    origin && !(decide (v.region.1 ≤ c.y) && decide (c.y ≤ v.region.2))
+
+/-- Where cursor `c` of `v`'s main screen goes once its rows `S`, with the history `H` before them,
+are laid out (`Ref.fitCursor`): where it is when it stays (`Vt.stays`), and else where its cell
+goes, when `origin` says origin mode holds on the row of the scroll region nearest it, as DECRC
+keeps a restored cursor there. -/
+private def Vt.relaid (v : Vt) (origin : Bool) (H S : List (Row × End)) (c : Cursor) : Cursor :=
+  if v.stays origin c then c
+  else
+    let p := Ref.fitCursor v.cols H S c.x c.y c.pending
+    { x := p.2.1, y := if origin then min (max p.1 v.region.1) v.region.2 else p.1,
+      pending := p.2.2 }
+
+/-- Where cursor `c` of `v`'s alternate screen goes once its row `row` is laid out in place
+(`Ref.clippedAt`): where it is when it stays (`Vt.stays`). -/
+private def Vt.clipped (v : Vt) (origin : Bool) (row : Row) (c : Cursor) : Cursor :=
+  if v.stays origin c then c
+  else
+    let p := Ref.clippedAt row c.x c.pending
+    { c with
+      x := p.1, pending := p.2 }
+
+/-- The state laid out at these widths: the main screen's rows laid out with the history before
+them, at two columns at least or the terminal's width when that is fewer, the rows it shows
+(`Ref.mainShown`) and the newest `sbCap` before them (`Ref.mainKept`), its cursor and what DECSC
+saved for it going where their cells go (`Vt.relaid`), each among the rows read in its own pen, as
+DECRC leaves the pen; and the alternate screen laid out in place (`Ref.altRelaid`), its cursor and
+what DECSC saved for it going where theirs go (`Vt.clipped`), whichever screen is shown. -/
+private def Vt.relayout (v : Vt) : Vt :=
+  let H := ended v.sb.toList v.sb.endsList
+  let least := min 2 v.cols
+  match v.altGrid with
+  | none =>
+    let S := fun (p : Pen) => rowsEnded v.grid v.ends v.rows v.cols p
+    let shown := Ref.mainShown least H (S v.pen)
+    let kept := Ref.altRelaid (rowsEnded v.altKept v.keptEnds v.rows v.cols v.pen)
+    { v with
+      grid := (shown.map (·.1)).toArray, ends := (shown.map (·.2)).toArray,
+      sb := Ring.ofEnded (Ref.mainKept sbCap least H (S v.pen)),
+      cursor := v.relaid v.modes.origin H (S v.pen) v.cursor,
+      saved := { v.saved with cur := v.relaid false H (S v.saved.pen) v.saved.cur },
+      altKept := (kept.map (·.1)).toArray, keptEnds := (kept.map (·.2)).toArray,
+      altSaved :=
+        { v.altSaved with
+          cur :=
+            v.clipped false (v.altKept.getD v.altSaved.cur.y (blankRow v.cols v.altSaved.pen))
+              v.altSaved.cur } }
+  | some (g, s) =>
+    let S := fun (p : Pen) => rowsEnded g v.stashEnds v.rows v.cols p
+    let shown := Ref.altRelaid (rowsEnded v.grid v.ends v.rows v.cols v.pen)
+    let stash := Ref.mainShown least H (S v.pen)
+    { v with
+      grid := (shown.map (·.1)).toArray, ends := (shown.map (·.2)).toArray,
+      cursor := v.clipped v.modes.origin (v.grid.getD v.cursor.y (blankRow v.cols v.pen)) v.cursor,
+      saved :=
+        { v.saved with
+          cur :=
+            v.clipped false (v.grid.getD v.saved.cur.y (blankRow v.cols v.saved.pen)) v.saved.cur },
+      altGrid :=
+        some ((stash.map (·.1)).toArray, { s with cur := v.relaid false H (S s.pen) s.cur }),
+      stashEnds := (stash.map (·.2)).toArray,
+      sb := Ring.ofEnded (Ref.mainKept sbCap least H (S v.pen)) }
+
+/-- The state with its screens and history laid out at these widths (`Vt.relayout`), unless they
+are laid out so already (`Vt.laidOut`), when it is kept as it is: what a record an emulator of
+other widths wrote, or a damaged one, loads as. -/
+def Vt.fit (v : Vt) : Vt := if v.laidOut then v else v.relayout
+
+/-- The fit (`Vt.fit`) of a state whose dimensions are ones linger keeps (`Vt.dimsOk`): the door's
+gate, since a fit's work grows with the rows and columns a state claims, which a damaged record
+may claim past any screen's. -/
+private def Vt.fitWithin (v : Vt) (_ : Vt.dimsOk v.cols v.rows = true) : Vt := v.fit
+
+/-- The decoder's door itself: the record laid out at these widths (`Vt.fit`) once its dimensions
+are ones linger keeps (`Vt.dimsOk`, through the gate `Vt.fitWithin`), then `Good`'s decidable
+content **and** `Renderable`'s checked of what that makes, with REP's character kept only when REP
+may repeat it (`Vt.repeatable`), which is `Good`'s one clause the door establishes rather than
+checks: a record that holds another, which only an older width table or a damaged file writes,
+loads with none, as a fresh terminal holds, rather than being refused. The fit keeps the
+dimensions, and `decodedOk` checks them again, so that the door returns what fitting and then
+checking returns. Three of `Good`'s clauses need no check because this constructor *fixes* the
+fields they are about — `pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0` forces
+`u8Le`. Parser state is deliberately not persisted (`Checkpoint.wVt`), so there is nothing on disk
+to validate. How the rows end is taken as written: an array of ends of any length reads every row
+past it as ending hard (`endOf`, `Ring.endsArr`), so none is refused.
 
 Claimed by `Vt.ofDecoded_good` and `Vt.ofDecoded_renderable`/`Vt.ofDecoded_tabsOk`
-(nothing bad comes out), `Vt.ofDecoded_of_good` (nothing good is rejected) and
-`Vt.ofDecoded_none_of_cols_zero` / `Vt.ofDecoded_none_of_rows_mismatch` (the two canonical
-junk records are refused) in `packages/terminal/Terminal/Proofs/Vt/`. -/
+(nothing bad comes out), `Vt.ofDecoded_of_good` (nothing good is rejected),
+`Vt.ofDecoded_none_of_cols_zero` (a record of no columns is refused) and
+`Vt.ofDecoded_rows_mismatch` (a grid of another length loads laid out at the record's row count)
+in `packages/terminal/Terminal/Proofs/Vt/`. -/
 private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) (pen : Pen)
     (modes : Modes) (top bot : Nat) (tabs : Array Bool) (sb : Ring)
     (altGrid : Option (Array Row × Saved)) (saved : Saved) (title : String)
     (g0Line g1Line shiftOut bell : Bool) (last : Option Char) (slots : Slots) (altKept : Array Row)
     (altSaved : Saved) (ends stashEnds keptEnds : Array End) : Option Vt :=
-  let grid := grid.map Row.fit
-  let altGrid := altGrid.map fun p => (p.1.map Row.fit, p.2)
-  let altKept := altKept.map Row.fit
-  if
-      Vt.decodedOk cols rows cursor modes.origin top bot sb altGrid saved altSaved &&
-        Vt.decodedRenderable cols rows grid tabs altGrid altKept then
-    some
-      { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
-        g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
-        pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }
+  if h : Vt.dimsOk cols rows = true then
+    let v :=
+      Vt.fitWithin
+        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
+          g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
+          pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }
+        h
+    if
+        Vt.decodedOk v.cols v.rows v.cursor v.modes.origin v.top v.bot v.sb v.altGrid v.saved
+            v.altSaved &&
+          Vt.decodedRenderable v.cols v.rows v.grid v.tabs v.altGrid v.altKept then
+      some v
+    else none
   else none
 
 /-- `v` is a state the decoder's door admits: `Vt.ofDecoded` of its own record returns it.

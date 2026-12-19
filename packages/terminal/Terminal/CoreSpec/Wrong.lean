@@ -332,6 +332,61 @@ def newestSoft {V : Type} (getRow : V → Nat → Row) (historyEnds : V → List
     (historyEnds v).dropLast ++ ((historyEnds v).getLast?.map fun _ => End.soft).toList
   else historyEnds v
 
+/-- A fit that keeps a record as it is, as one that knew no widths but its own would, so that a
+row of other widths keeps their layout. -/
+@[expose]
+def unfitted {V : Type} (v : V) : V := v
+
+/-- A wrong fit: `fit`, then CUF 1 (`CSI 1 C`) when its cursor stands at the last column, between
+sequences and with no character to repeat, as a fit that forgot the wrap the cursor waits for
+would: the cursor stays and no longer waits. -/
+@[expose]
+def unpends {V : Type} (feed : V → List UInt8 → V) (fit : V → V) (colCount : V → Nat)
+    (cursorPos : V → Nat × Nat) (repeats : V → Option Char) (atBoundary : V → Bool) (v : V) : V :=
+  if atBoundary v && (repeats v).isNone && (cursorPos (fit v)).1 + 1 == colCount (fit v) then
+    feed (fit v) (Seq.bytes (.cuf 1))
+  else fit v
+
+/-- A wrong fit: where `fit` puts a cursor that waits to wrap (`cursorWaits`) where it no longer
+waits, `fit` of `v` with the wait forgotten first (CUF 1), between sequences and with no character
+to repeat, as a fit that kept the cursor on the glyph it waits after would: on that glyph, waiting
+for nothing. -/
+@[expose]
+def keepsPending {V : Type} (feed : V → List UInt8 → V) (fit : V → V) (cursorWaits : V → Bool)
+    (repeats : V → Option Char) (atBoundary : V → Bool) (v : V) : V :=
+  if atBoundary v && (repeats v).isNone && cursorWaits v && !cursorWaits (fit v) then
+    fit (feed v (Seq.bytes (.cuf 1)))
+  else fit v
+
+/-- A wrong fit: `fit`, then TBC 3 (`CSI 3 g`), which clears every tab stop, between sequences and
+with no character to repeat, as a fit that lost the tab stops would; no screen shows it until a tab
+moves the cursor. -/
+@[expose]
+def untabs {V : Type} (feed : V → List UInt8 → V) (fit : V → V) (repeats : V → Option Char)
+    (atBoundary : V → Bool) (v : V) : V :=
+  if atBoundary v && (repeats v).isNone then feed (fit v) (csi [3] 0x67) else fit v
+
+/-- A wrong fit: `fit` at twice the width, then the resize back, as a fit that laid the rows out
+at another width would. -/
+@[expose]
+def cramped {V : Type} (resize : V → Nat → Nat → V) (fit : V → V) (colCount rowCount : V → Nat)
+    (v : V) : V := resize (fit (resize v (2 * colCount v) (rowCount v))) (colCount v) (rowCount v)
+
+/-- A wrong fit: `fit`, but with the alternate screen shown, which it keeps as it is, as a fit that
+laid out only the main screen would. -/
+@[expose]
+def altKept {V : Type} (fit : V → V) (stick : V → Sticky) (v : V) : V :=
+  if (stick v).alt then v else fit v
+
+/-- A wrong reading of the wait: none, as a window that never told it would read. -/
+@[expose]
+def neverWaits {V : Type} (_ : V) : Bool := false
+
+/-- A wrong reading of the wait: always, as a window that told one wherever the cursor stood would
+read. -/
+@[expose]
+def alwaysWaits {V : Type} (_ : V) : Bool := true
+
 end Ref
 
 /-! ### Wrong parts of a live terminal's history and shape -/

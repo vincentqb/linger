@@ -35,6 +35,8 @@ def Terminal.Vt.Vt.rowEnd : Vt.Vt → Nat → Vt.End := sorry
 
 def Terminal.Vt.Vt.cursorPos : Vt.Vt → Nat × Nat := sorry
 
+def Terminal.Vt.Vt.cursorWaits : Vt.Vt → Bool := sorry
+
 def Terminal.Vt.Vt.getModes : Vt.Vt → Vt.Modes := sorry
 
 def Terminal.Vt.Vt.getSlots : Vt.Vt → Vt.Slots := sorry
@@ -976,6 +978,211 @@ theorem fit_keeps_rejects_resets :
 @[witness fit_keeps]
 theorem fit_keeps_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
+  sorry
+
+theorem fit_relays (v : Vt.Vt) :
+    Vt.Relayed Vt.sbCap Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd
+        Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+        Vt.Vt.atBoundary v ∧
+      v.fit.getPen = v.getPen ∧
+      v.fit.getModes = v.getModes ∧
+      v.fit.getSlots = v.getSlots ∧
+      v.fit.windowTitle = v.windowTitle ∧
+      v.fit.repeats = v.repeats ∧ v.fit.atBoundary = v.atBoundary := by
+  sorry
+
+@[kills fit_relays]
+theorem fit_relays_rejects_unfitted :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed Vt.Ref.unfitted Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow
+            Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.unfitted v).getPen = v.getPen ∧
+          (Vt.Ref.unfitted v).getModes = v.getModes ∧
+          (Vt.Ref.unfitted v).getSlots = v.getSlots ∧
+          (Vt.Ref.unfitted v).windowTitle = v.windowTitle ∧
+          (Vt.Ref.unfitted v).repeats = v.repeats ∧
+          (Vt.Ref.unfitted v).atBoundary = v.atBoundary := by
+  sorry
+
+@[kills fit_relays]
+theorem fit_relays_rejects_resets :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.colCount Vt.Vt.rowCount
+            Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback
+            Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.resets Vt.Vt.feed v).getPen = v.getPen ∧
+          (Vt.Ref.resets Vt.Vt.feed v).getModes = v.getModes ∧
+          (Vt.Ref.resets Vt.Vt.feed v).getSlots = v.getSlots ∧
+          (Vt.Ref.resets Vt.Vt.feed v).windowTitle = v.windowTitle ∧
+          (Vt.Ref.resets Vt.Vt.feed v).repeats = v.repeats ∧
+          (Vt.Ref.resets Vt.Vt.feed v).atBoundary = v.atBoundary := by
+  sorry
+
+@[kills fit_relays]
+theorem fit_relays_rejects_altKept :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.altKept Vt.Vt.fit Vt.stick) Vt.Vt.colCount
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getPen = v.getPen ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getModes = v.getModes ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getSlots = v.getSlots ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).windowTitle = v.windowTitle ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).repeats = v.repeats ∧
+          (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).atBoundary = v.atBoundary := by
+  sorry
+
+@[kills fit_relays]
+theorem fit_relays_rejects_cramped :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed
+            (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount) Vt.Vt.colCount
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).getPen =
+            v.getPen ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).getModes =
+            v.getModes ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).getSlots =
+            v.getSlots ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).windowTitle =
+            v.windowTitle ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).repeats =
+            v.repeats ∧
+          (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).atBoundary =
+            v.atBoundary := by
+  sorry
+
+@[kills fit_relays]
+theorem fit_relays_rejects_unpends :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed
+            (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+              Vt.Vt.atBoundary)
+            Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+            Vt.Vt.atBoundary v ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).getPen =
+            v.getPen ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).getModes =
+            v.getModes ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).getSlots =
+            v.getSlots ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).windowTitle =
+            v.windowTitle ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).repeats =
+            v.repeats ∧
+          (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
+                Vt.Vt.atBoundary v).atBoundary =
+            v.atBoundary := by
+  sorry
+
+@[kills fit_relays]
+theorem fit_relays_rejects_keepsPending :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed
+            (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats
+              Vt.Vt.atBoundary)
+            Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+            Vt.Vt.atBoundary v ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).getPen =
+            v.getPen ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).getModes =
+            v.getModes ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).getSlots =
+            v.getSlots ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).windowTitle =
+            v.windowTitle ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).repeats =
+            v.repeats ∧
+          (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
+                v).atBoundary =
+            v.atBoundary := by
+  sorry
+
+@[kills fit_relays]
+theorem fit_relays_rejects_resaves :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit) Vt.Vt.colCount
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getPen = v.getPen ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getModes = v.getModes ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getSlots = v.getSlots ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).windowTitle = v.windowTitle ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).repeats = v.repeats ∧
+          (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).atBoundary = v.atBoundary := by
+  sorry
+
+@[kills fit_relays]
+theorem fit_relays_rejects_untabs :
+    ¬∀ (v : Vt.Vt),
+        Vt.Relayed Vt.sbCap Vt.Vt.feed
+            (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary) Vt.Vt.colCount
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).getPen = v.getPen ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).getModes =
+            v.getModes ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).getSlots =
+            v.getSlots ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).windowTitle =
+            v.windowTitle ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).repeats =
+            v.repeats ∧
+          (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).atBoundary =
+            v.atBoundary := by
+  sorry
+
+theorem cursorWaits_print (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (wide : 2 ≤ v.colCount) :
+    v.cursorWaits = Vt.Ref.pends Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getRow v := by
+  sorry
+
+@[kills cursorWaits_print]
+theorem cursorWaits_print_rejects_neverWaits :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          2 ≤ v.colCount →
+          Vt.Ref.neverWaits v =
+            Vt.Ref.pends Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getRow v := by
+  sorry
+
+@[witness cursorWaits_print]
+theorem cursorWaits_print_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+      (_ : v.atBoundary = true), 2 ≤ v.colCount := by
+  sorry
+
+theorem cursorWaits_last (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (waits : v.cursorWaits = true) : v.cursorPos.1 + 1 = v.colCount := by sorry
+
+@[kills cursorWaits_last]
+theorem cursorWaits_last_rejects_alwaysWaits :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Ref.alwaysWaits v = true → v.cursorPos.1 + 1 = v.colCount := by
+  sorry
+
+@[witness cursorWaits_last]
+theorem cursorWaits_last_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.cursorWaits = true := by
   sorry
 
 theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = true)
