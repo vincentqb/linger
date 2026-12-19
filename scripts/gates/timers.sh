@@ -32,18 +32,18 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     10 ms for at most startWaitMs (30 s), socketWaitCapMs (30 s) for an attach's, then, once
 #     the daemon took the request's ticket, every 10 ms while it lives for at most takenWaitMs
 #     (30 s) more, and once more once it ended; what a daemon that takes an older one's session
-#     over tells, every 10 ms for at most upgradeWaitMs (60 s) while it lives (`awaitMarks`), and
+#     over tells, every 10 ms for at most upgradeWaitMs (55 s) while it lives (`awaitMarks`), and
 #     its end once it is killed past that, as `Pidfd.endsBy` waits, for at most the hang bound
 #     (`Os.hangMs`, 10 s); remote listings, every 5 ms for at most
 #     remoteQueryTimeoutMs (3 s); an attach, and `serve-table`'s, looks at a name whose daemon
 #     hung up before it said what it is, or that another process holds with no daemon
-#     answering, every 20 ms for at most heldNameMs (30 s) from the first such look, and
+#     answering, every 20 ms for at most heldNameMs (50 s) from the first such look, and
 #     `capture` at a held name, or one whose daemon went before it answered, as
 #     often and as long from the look that first found it held, each only while no daemon
 #     holds the name (`heldWaits`); `send -` wakes only for input,
 #     replies and closes, and, once its daemon went having answered every fence, for input alone,
 #     with no timeout, and waits for its daemon as `send` does; `wait`
-#     looks at a held name every 20 ms for at most heldNameMs (30 s) from the look that first
+#     looks at a held name every 20 ms for at most heldNameMs (50 s) from the look that first
 #     found it so, as `Wait.decide` says, and at a name a daemon of another runtime directory
 #     holds once a second, never past its deadline, while that daemon holds it, which it does
 #     until its session ends, and `kill` at the name it asked to end as long from when its daemon
@@ -90,7 +90,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     frame `send` writes, until its daemon took no byte for replySilenceMs; a saved view and an
 #     attach, every 200 ms for a resize, and an attach's title sample once a second.
 #   Session/WorldCode/Daemon: a write waiting on the disk says so after a second, looking every
-#     10 ms; the loop, until an event or a deadline; the final drain, at most drainTimeoutMs
+#     10 ms; a fence's wait for the daemon's off-loop writes, stepping no event, every 10 ms for
+#     at most Disk.waitMs (5 s) (`await`); the loop, until an event or a deadline, and a release
+#     whose writes are late, which holds the name and steps every event, in rounds of at most
+#     saveCheckMs (50 ms), until the last of them is over; the final drain, at most drainTimeoutMs
 #     (10 s); stopping a program and the rest of its session, after each signal of
 #     `Session.Stop.ending`, every 50 ms for at most its wait, the grace (`Stop.grace`, 10 s); a
 #     held startup claim, while no daemon holds the name, every 10 ms for at most claimWaitMs
@@ -110,7 +113,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #   Session/WorldCode/Paths: a daemon's daemon lock, which a probe holds only for its one
 #     attempt, every 10 ms for at most the hang bound (`Os.hangMs`, 10 s); the locks of a name
 #     another process holds while no daemon holds it, as an offline reader holds them while it
-#     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (30 s)
+#     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (50 s)
 #     from its start for a command's, and the deadline a listing shares with the daemons it asks
 #     for a listing's and a summary's.
 timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
@@ -144,6 +147,7 @@ Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] silence
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] 200
 Linger/Session/WorldCode/Daemon.lean: unless ← nap tellAt 10 do
+Linger/Session/WorldCode/Daemon.lean: discard <| nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline step do
 Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds evts timeout
 Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))

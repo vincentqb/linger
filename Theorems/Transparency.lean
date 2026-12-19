@@ -77,8 +77,8 @@ open Linger.Display Linger.Session Linger.Target Terminal
 theorem clients_see_screen :
     ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
       Mediation.finish Replay.start Render.screenText Render.history :=
-  Session.clients_see_screen_holds Handoff.load fun _ _ _ loaded =>
-    (Handoff.load_valid loaded).2.2.1
+  Session.clients_see_screen_holds Handoff.load
+    (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1) fun _ _ _ h => Handoff.load_unended h
 
 theorem clients_see_screen_rejects_blank :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
@@ -159,8 +159,8 @@ theorem screen_is_output_rejects_escaped :
 
 theorem program_hears_exactly :
     HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed :=
-  Session.program_hears_exactly_holds Handoff.load fun _ _ _ loaded =>
-    (Handoff.load_valid loaded).2.2.1
+  Session.program_hears_exactly_holds Handoff.load
+    (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1) fun _ _ _ h => Handoff.load_unended h
 
 theorem program_hears_exactly_rejects_raw :
     ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed :=

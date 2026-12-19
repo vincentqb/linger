@@ -569,6 +569,72 @@ each wait is the one linger states rejects it. -/
 def Client.upgradesForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with upgradeWaitMs := 3600000 }
 
+/-- A wrong client: `K`, but a command looks for an hour at a name another process holds, so that
+one whose daemon hung as its session ended says so an hour later. The headline that each wait is
+the one linger states rejects it. -/
+@[expose]
+def Client.looksForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with heldNameMs := 3600000 }
+
+/-- A wrong client: `K`, but it looks at a name held while its session ends for as long as linger
+did before its daemon waited for its disk, the drain and the stop sequence's waits, which a late
+write at a fence outlasts. The headline that a fence's waits fit every client's patience rejects
+it. -/
+@[expose]
+def Client.holdsForTheStop {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with heldNameMs := Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum }
+
+/-- A wrong client: `K`, but a command whose daemon took its request waits a second more for that
+daemon to say whether the program started, less than a late first save's fence. The headline that
+a fence's waits fit every client's patience rejects it. -/
+@[expose]
+def Client.waitsOnTakerBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with takenWaitMs := 1000 }
+
+/-- A wrong client: one whose `kill` takes the daemon it asked, saying that its session ended, for
+one whose session runs (`Kill.Heard.asked`), so that a kill of a session that holds its name for its
+last writes answers that the session did not end, where linger's answers that it is done; it
+otherwise decides as `K`'s does. The headline that what linger says of an ending is what happened
+rejects it. -/
+@[expose]
+def Client.killsUnended {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    kill := fun taken now heard => K.kill taken now (if heard = .ended then .asked else heard) }
+
+/-- A wrong client: one whose `send` answers a daemon that says its session ended as one that cut
+what it sent, a refusal, where linger's answers that no session has the name, as it does when no
+daemon answers; it otherwise answers as `K`'s does. The headline that what linger says of an ending
+is what happened rejects it. -/
+@[expose]
+def Client.sendsEndedAsCut {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    send := fun
+      | .ended => K.send (.cut 0 "its session ended")
+      | heard => K.send heard }
+
+/-- A wrong client: one whose `send` answers a daemon that says its session ended as one that
+confirmed all it was sent, where linger's answers that no session has the name, as it does when no
+daemon answers; it otherwise answers as `K`'s does. The headline that what linger says of an ending
+is what happened rejects it. -/
+@[expose]
+def Client.sendsEndedAsDone {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    send := fun
+      | .ended => K.send (.confirmed 0)
+      | heard => K.send heard }
+
+/-- A wrong client: one whose `send` says of a daemon that says its session ended what it says of
+one that confirmed all it was sent, nothing, where linger's says that no session has the name; it
+otherwise says what `K`'s does. The headline that what linger says of an ending is what happened
+rejects it. -/
+@[expose]
+def Client.saysEndedAsSent {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    sendSays := fun name total heard =>
+      match heard with
+      | .ended => K.sendSays name total (.confirmed 0)
+      | heard => K.sendSays name total heard }
+
 end Linger.App
 
 namespace Linger.App.Serve

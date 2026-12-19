@@ -4259,6 +4259,60 @@ theorem stops_exactly_rejects_hup_program :
                 member reaches := by
   sorry
 
+theorem ended_answers : Session.EndedAnswers.of Session.impl := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_stopped :
+    ¬Session.EndedAnswers.of (Session.Machine.stopsAfterEnd Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_saved :
+    ¬Session.EndedAnswers.of (Session.Machine.savesAfterEnd Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_untold :
+    ¬Session.EndedAnswers.of (Session.Machine.untoldAfterEnd Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_upgraded :
+    ¬Session.EndedAnswers.of (Session.Machine.upgradesAfterEnd Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_ended_twice :
+    ¬Session.EndedAnswers.of (Session.Machine.exitsAgain Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_typed :
+    ¬Session.EndedAnswers.of (Session.Machine.typesAfterEnd Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_focused :
+    ¬Session.EndedAnswers.of (Session.Machine.focusesAfterEnd Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_resized :
+    ¬Session.EndedAnswers.of (Session.Machine.resizesAfterEnd Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_silent :
+    ¬Session.EndedAnswers.of (Session.Machine.silentAfterEnd Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_kill_untold :
+    ¬Session.EndedAnswers.of (Session.Machine.killsUntold Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_kept_unseen :
+    ¬Session.EndedAnswers.of (Session.Machine.keepsUnseen Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_resize_refused :
+    ¬Session.EndedAnswers.of (Session.Machine.refusesResize Session.impl) := by sorry
+
+@[kills ended_answers]
+theorem ended_answers_rejects_upgrade_refused :
+    ¬Session.EndedAnswers.of (Session.Machine.refusesUpgrade Session.impl) := by sorry
+
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
     App.AnswersTrue.of Session.store Import.impl App.client Session.process Session.impl
       afterSave := by
@@ -4473,6 +4527,38 @@ theorem answers_true_rejects_visits_known :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_kill_unended :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.killsUnended App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_ended_cut :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsCut App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_ended_done :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsDone App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_ended_said_sent :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.saysEndedAsSent App.client)
             Session.process Session.impl afterSave := by
   sorry
 
@@ -4818,6 +4904,12 @@ theorem patient_rejects_hour_upgrade :
   sorry
 
 @[kills patient]
+theorem patient_rejects_hour_look :
+    ¬App.Patient Session.process Session.names (App.Client.looksForAnHour App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
 theorem patient_rejects_hour_export :
     ¬App.Patient Session.process Session.names App.client
         (Import.Importer.exportsForAnHour Import.impl) Display.listing := by
@@ -4834,6 +4926,52 @@ theorem patient_rejects_hour_drain :
     ¬App.Patient (Process.drainsForAnHour Session.process) Session.names App.client Import.impl
         Display.listing := by
   sorry
+
+theorem disk_waits_bounded : App.DiskWaitsBounded Session.process App.client := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_hour :
+    ¬App.DiskWaitsBounded (Process.waitsForAnHour Session.process) App.client := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_brief :
+    ¬App.DiskWaitsBounded (Process.waitsBriefly Session.process) App.client := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_stop_patience :
+    ¬App.DiskWaitsBounded Session.process (App.Client.holdsForTheStop App.client) := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_brief_look :
+    ¬App.DiskWaitsBounded Session.process (App.Client.looksBriefly App.client) := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_brief_upgrade :
+    ¬App.DiskWaitsBounded Session.process (App.Client.upgradesBriefly App.client) := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_brief_start :
+    ¬App.DiskWaitsBounded Session.process (App.Client.startsBriefly App.client) := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_brief_socket :
+    ¬App.DiskWaitsBounded Session.process (App.Client.listensBriefly App.client) := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_brief_taken :
+    ¬App.DiskWaitsBounded Session.process (App.Client.waitsOnTakerBriefly App.client) := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_hour_drain :
+    ¬App.DiskWaitsBounded (Process.drainsForAnHour Session.process) App.client := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_hour_probe :
+    ¬App.DiskWaitsBounded (Process.probesForAnHour Session.process) App.client := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_hour_claim :
+    ¬App.DiskWaitsBounded (Process.claimsForAnHour Session.process) App.client := by sorry
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
@@ -5567,6 +5705,46 @@ theorem crash_costs_last_save_rejects_unretried :
           App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.failDeaf Session.impl) afterCrash := by
   sorry
+
+theorem late_disk_told : Session.Disk.Told Session.process := by sorry
+
+@[kills late_disk_told]
+theorem late_disk_told_rejects_silent :
+    ¬Session.Disk.Told (Process.proceedsSilently Session.process) := by sorry
+
+@[kills late_disk_told]
+theorem late_disk_told_rejects_waiting :
+    ¬Session.Disk.Told (Process.waitsOnDisk Session.process) := by sorry
+
+@[kills late_disk_told]
+theorem late_disk_told_rejects_failure_ignored :
+    ¬Session.Disk.Told (Process.ignoresFailures Session.process) := by sorry
+
+@[kills late_disk_told]
+theorem late_disk_told_rejects_given_up :
+    ¬Session.Disk.Told (Process.givesUpName Session.process) := by sorry
+
+@[kills late_disk_told]
+theorem late_disk_told_rejects_kept :
+    ¬Session.Disk.Told (Process.keepsLateWrites Session.process) := by sorry
+
+@[kills late_disk_told]
+theorem late_disk_told_rejects_early :
+    ¬Session.Disk.Told (Process.undoesEarly Session.process) := by sorry
+
+@[kills late_disk_told]
+theorem late_disk_told_rejects_unbarred :
+    ¬Session.Disk.Told (Process.barsNothing Session.process) := by sorry
+
+theorem late_writes_undone : Session.Disk.Undone Session.process := by sorry
+
+@[kills late_writes_undone]
+theorem late_writes_undone_rejects_kept :
+    ¬Session.Disk.Undone (Process.keepsLateWrites Session.process) := by sorry
+
+@[kills late_writes_undone]
+theorem late_writes_undone_rejects_always :
+    ¬Session.Disk.Undone (Process.undoesAlways Session.process) := by sorry
 
 theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry
 

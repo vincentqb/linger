@@ -726,7 +726,7 @@ def unheard {Plan : Type} : (eff : Effect Plan) → Reply eff → Reply eff
   | .send .., _ | .replay .., _ | .close .., _ | .checkpoint, _ | .typePty .., _ => false
   | .stopProgram, outcome => outcome
   | .writePty .., same | .resizePty .., same | .dropCheckpoint, same | .finalScreen, same |
-    .record _, same | .exit, same | .upgrade .., same => same
+    .dropFinalScreen, same | .record _, same | .exit, same | .upgrade .., same => same
 
 /-- A wrong driver: `D`, which never hears that a connection went away or that a save failed
 (`unheard`), as a daemon that ignored a failed write would: it keeps the record of a connection
@@ -1680,11 +1680,12 @@ that a session stops exactly as asked rejects it. -/
 def hupProgram (P : Process) : Process := { P with ending := Stop.hupProgram }
 
 /-- A wrong process: `P`, whose daemon drains its connections longer as its session ends, by the
-hang bound, so that a client's patience for an ending that covered `P`'s drain and its program's
-stop covers them no longer. The headline that what linger says of an ending is what happened
-rejects it. -/
+hang bound and by the margin a client's patience leaves past the path to its name's release
+(`Disk.marginMs`), so that a client's patience for an ending that covered `P`'s path covers it no
+longer. The headline that what linger says of an ending is what happened rejects it. -/
 @[expose]
-def slowDrain (P : Process) : Process := { P with drainTimeoutMs := P.drainTimeoutMs + Os.hangMs }
+def slowDrain (P : Process) : Process :=
+  { P with drainTimeoutMs := P.drainTimeoutMs + Os.hangMs + Disk.marginMs }
 
 /-- A wrong process: its daemon's poll wakes every 100 ms, though it holds no deadline. The
 headline about what linger bounds rejects it. -/
@@ -2013,6 +2014,99 @@ def givesUp (P : Process) : Process := { P with takeover := Takeover.givesUp }
 (`Takeover.readsLate`). The headline that an upgrade carries the session over rejects it. -/
 @[expose]
 def readsLate (P : Process) : Process := { P with takeover := Takeover.readsLate }
+
+/-- A wrong process: a daemon waits an hour for its writes at each fence, so that a hung disk
+holds every client that waits on a fence for an hour. The headline that a fence's waits fit every
+client's patience rejects it. -/
+@[expose]
+def waitsForAnHour (P : Process) : Process := { P with diskWaitMs := 3600000 }
+
+/-- A wrong process: a daemon waits a second for its writes at each fence, so that a loaded host
+fails starts and refuses upgrades that only took it longer. The headline that a fence's waits fit
+every client's patience rejects it. -/
+@[expose]
+def waitsBriefly (P : Process) : Process := { P with diskWaitMs := 1000 }
+
+/-- A wrong process: its fences tell `proceed` whatever they decided, so that a late write is
+waited on and never told. The headline that a late write is told rejects it. -/
+@[expose]
+def proceedsSilently (P : Process) : Process :=
+  { P with
+    hear := fun g op =>
+      ((P.hear g op).1,
+        (P.hear g op).2.map fun act =>
+          match act with
+          | .next _ => .next .proceed
+          | act => act) }
+
+/-- A wrong process: its fences never hear the clock, so that a late write is waited on in
+silence for as long as it takes. The headline that a late write is told rejects it. -/
+@[expose]
+def waitsOnDisk (P : Process) : Process :=
+  { P with
+    hear := fun g op =>
+      match op with
+      | .tick _ => (g, [])
+      | _ => P.hear g op }
+
+/-- A wrong process: its fences take a write that failed for one that landed, so that a start
+whose first save failed runs a program no save holds. The headline that a late write is told
+rejects it. -/
+@[expose]
+def ignoresFailures (P : Process) : Process :=
+  { P with
+    hear := fun g op =>
+      match op with
+      | .fails k => P.hear g (.lands k)
+      | _ => P.hear g op }
+
+/-- A wrong process: a release that decided to hold the name gives it up at once, so that a late
+write lands after another daemon took the name. The headline that a late write is told rejects
+it. -/
+@[expose]
+def givesUpName (P : Process) : Process :=
+  { P with
+    hear := fun g op =>
+      ((P.hear g op).1,
+        (P.hear g op).2 ++ if (P.hear g op).2.contains (.next .hold) then [.release] else []) }
+
+/-- A wrong process: its fences undo nothing, so that a refused upgrade's handoff and a failed
+start's writes stay on disk. The headlines that a late write is told and that a late upgrade or
+start leaves nothing reject it. -/
+@[expose]
+def keepsLateWrites (P : Process) : Process :=
+  { P with
+    hear := fun g op =>
+      ((P.hear g op).1, (P.hear g op).2.filter fun act => !(act matches .undo _)) }
+
+/-- A wrong process: a start that fails undoes all its writes at once, before they land. The
+headline that a late write is told rejects it. -/
+@[expose]
+def undoesEarly (P : Process) : Process :=
+  { P with
+    hear := fun g op =>
+      ((P.hear g op).1,
+        (P.hear g op).2 ++
+          if (P.hear g op).2.contains (.next .fail) then
+            [.undo .checkpoint, .undo .record, .undo .final]
+          else []) }
+
+/-- A wrong process: its fences undo every write as it lands, in time or not. The headline that a
+late upgrade or start leaves nothing rejects it. -/
+@[expose]
+def undoesAlways (P : Process) : Process :=
+  { P with
+    hear := fun g op =>
+      ((P.hear g op).1,
+        (P.hear g op).2 ++
+          match op with
+          | .lands k => [.undo k]
+          | _ => []) }
+
+/-- A wrong process: no fence bars an upgrade, so that a later upgrade's handoff queues behind a
+refused one's, whose undo removes it. The headline that a late write is told rejects it. -/
+@[expose]
+def barsNothing (P : Process) : Process := { P with bars := fun _ => false }
 
 end Process
 
@@ -2713,6 +2807,156 @@ would. The headline that a connection's `info` carries the session's record reje
 def infoNone {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     step := Session.infoBare M.step, infoText := fun _ => [] }
+
+/-- A wrong machine: `M`, whose kill asks the program's stop whatever the session's state, so that
+a kill of a session that ended signals a process group that may no longer be its program's. The
+headline that an ended session answers every request and touches nothing rejects it. -/
+@[expose]
+def stopsAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg _ .kill => ((M.step s ev).1, .stopProgram :: (M.step s ev).2)
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, every tick of which also asks a checkpoint, so that an ended session's
+checkpoint, which a kill discarded, comes back while its daemon holds the name. The headline that
+an ended session answers every request and touches nothing rejects it. -/
+@[expose]
+def savesAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .tick _ => ((M.step s ev).1, (M.step s ev).2 ++ [.checkpoint])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, which never answers a `wait`, so that a wait on a held name hears
+nothing. The headline that an ended session answers every request and touches nothing rejects
+it. -/
+@[expose]
+def untoldAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg _ .wait => ((M.step s ev).1, [])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, which asks every upgrade it is asked for, whatever the session's state,
+so that an ended session's daemon is replaced while its late write holds the name, and its upgrade
+saves a checkpoint the ending discarded. The headline that an ended session answers every request
+and touches nothing rejects it. -/
+@[expose]
+def upgradesAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id (.upgrade exe) => ((M.step s ev).1, [.upgrade id exe])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, every end of whose program also asks the daemon's exit, so that a
+second end heard while a late write holds the name, as a signal's ending then hears, ends the
+hold. The headline that an ended session answers every request and touches nothing rejects it. -/
+@[expose]
+def exitsAgain {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .childExited _ => ((M.step s ev).1, (M.step s ev).2 ++ [.exit])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, which types every key a connection sends into the program's terminal,
+whatever the session's state, so that a `send` to a session that ended types into a terminal no
+program reads, and its client hears nothing of the ending. The headline that an ended session
+answers every request and touches nothing rejects it. -/
+@[expose]
+def typesAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id (.input bytes) => ((M.step s ev).1, [.typePty id bytes])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, every attach of which also tells the program's terminal that it gained
+focus, whatever the session's state, so that an attach to a session that ended writes to a
+terminal no program reads. The headline that an ended session answers every request and touches
+nothing rejects it. -/
+@[expose]
+def focusesAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg _ (.attach ..) => ((M.step s ev).1, (M.step s ev).2 ++ [.writePty focusIn])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, every attach of which also sizes the program's terminal to the attaching
+one, whatever the session's state, so that an attach to a session that ended resizes a terminal no
+program reads. The headline that an ended session answers every request and touches nothing
+rejects it. -/
+@[expose]
+def resizesAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg _ (.attach _ cols rows) => ((M.step s ev).1, .resizePty cols rows :: (M.step s ev).2)
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, which never answers an `info`, so that `ls` and `rename` of a session
+that ended hear nothing while its daemon holds the name. The headline that an ended session
+answers every request and touches nothing rejects it. -/
+@[expose]
+def silentAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg _ .info => ((M.step s ev).1, [])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, whose kill is answered by its close alone, so that the client of a kill
+of a session that ended is told nothing of how it ended. The headline that an ended session
+answers every request and touches nothing rejects it. -/
+@[expose]
+def killsUntold {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id .kill => ((M.step s ev).1, (M.step s ev).2.filter (!Effect.sendsTo id ·))
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, whose attach keeps the checkpoint, so that an attach to a session whose
+program ended unseen shows and tells its ending and leaves the checkpoint that shows it, unlike a
+visit once its daemon exited. The headline that an ended session answers every request and touches
+nothing rejects it. -/
+@[expose]
+def keepsUnseen {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg _ (.attach ..) => ((M.step s ev).1, (M.step s ev).2.filter (!·.drops))
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, which refuses every size it is sent, saying that the session ended,
+so that a `resize` of a session that ended hears a second word for its ending. The headline that
+an ended session answers every request and touches nothing rejects it. -/
+@[expose]
+def refusesResize {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id (.resize ..) =>
+        ((M.step s ev).1, [.send id (.err "the session ended".toUTF8.toList)])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, which refuses every upgrade it is asked for, saying that the session
+ended, so that an upgrade of a session that ended hears a second word for its ending. The headline
+that an ended session answers every request and touches nothing rejects it. -/
+@[expose]
+def refusesUpgrade {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id (.upgrade _) =>
+        ((M.step s ev).1, [.send id (.err "the session ended".toUTF8.toList)])
+      | _ => M.step s ev }
 
 end Machine
 

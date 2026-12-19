@@ -2,6 +2,7 @@ module
 
 public import Linger.Session.CoreSpec
 import all Linger.Session.CoreSpec
+import all Linger.Session.CoreSpec.Values
 import Linger.Session.CoreSpec.Wrong
 import all Linger.Session.CoreCode
 import all Linger.Session.CoreCode.Checkpoint

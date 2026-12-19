@@ -11,8 +11,11 @@
 # nothing: serve's sampler's next listing, sampleMs (1 s), a daemon's next try at a connection it
 # could not accept, acceptRetryMs (1 s), its look whether a checkpoint's save ended, saveCheckMs
 # (50 ms), and its look for the end of a program whose terminal closed, reapWaitMs (10 ms, doubling
-# up to a second); or a key's wait, the chooser's for the rest of a key's sequence, escapeMs
-# (150 ms), as readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes.
+# up to a second); a key's wait, the chooser's for the rest of a key's sequence, escapeMs
+# (150 ms), as readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes;
+# or a fence's wait for the daemon's own off-loop writes, Disk.waitMs (5 s), after which it goes on
+# without them and says so, deciding nothing of them: a write that has not landed runs on, and a
+# name whose writes are late stays held until the last is over (`late_disk_told`).
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
 dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
@@ -22,6 +25,7 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs'
 dl_cadences='sampleMs acceptRetryMs saveCheckMs reapWaitMs'
 dl_keys='escapeMs'
+dl_fences='waitMs'
 dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -47,12 +51,12 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
     esac
     printf '%s\n' "$dl_rhs" | grep -Eq "^(Int32[.]ofNat )?[[:alnum:]_.]+[.]$dl_field\$" && dl_ok=1
   done
-  for dl_listed in $dl_windows $dl_cadences $dl_keys; do
+  for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences; do
     [ "$dl_name" = "$dl_listed" ] && dl_ok=1
   done
-  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence or a key's wait joins the list in scripts/gates/deadlines.sh with its reason"
+  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a key's wait or a fence's wait joins the list in scripts/gates/deadlines.sh with its reason"
 done
-for dl_listed in $dl_windows $dl_cadences $dl_keys; do
+for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences; do
   printf '%s\n' "$dl_defs" \
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"

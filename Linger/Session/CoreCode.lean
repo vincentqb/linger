@@ -614,27 +614,44 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         { s.setClient c with
           attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
           finished := none, unseenLines := false }
-      let (s, effs) := resizeOwned s c
-      -- the repaint is of the screen as the attach's resize leaves it
-      (s,
-        effs ++ focusEffects typist before s ++ [.replay c.id (Replay.start s.vt)] ++
-          (match s.ended with
-          | some ending => ending.told.map (Effect.send c.id)
-          | none => []))
+      match s.ended with
+      | some ending =>
+        -- an ended session's terminal keeps its size, the attach is told the ending and nothing
+        -- else, and what a program's own ending kept to show is discarded once shown, as a visit
+        -- discards it (`ended_answers`)
+        (s,
+          .replay c.id (Replay.start s.vt) :: ending.told.map (Effect.send c.id) ++
+            if ending.isProgram then [.dropCheckpoint] else [])
+      | none =>
+        let (s, effs) := resizeOwned s c
+        -- the repaint is of the screen as the attach's resize leaves it
+        (s, effs ++ focusEffects typist before s ++ [.replay c.id (Replay.start s.vt)])
   | .input bytes =>
-    -- a watcher's keystrokes are dropped; a control connection (not attached, as `linger send`
-    -- opens) is writable
-    if c.mode == .readOnly then (s, []) else (s, [.typePty c.id bytes])
+    match s.ended with
+    | some ending =>
+      -- keys reach no program once the session ended: a control connection is told the ending,
+      -- as `send` is with no daemon, and an attached one is asked nothing
+      (s, if c.attached then [] else ending.told.map (Effect.send c.id))
+    | none =>
+      -- a watcher's keystrokes are dropped; a control connection (not attached, as `linger send`
+      -- opens) is writable
+      if c.mode == .readOnly then (s, []) else (s, [.typePty c.id bytes])
   | .resize cols rows =>
     let c :=
       { c with
         cols, rows }
     let s := s.setClient c
-    if c.attached then resizeOwned s c
-    else
-      -- a control connection (`linger resize`): the named stage above owns
-      -- the decision, and `controlResize_never_overrides` the invariant
-      controlResize s c cols rows
+    match s.ended with
+    | some ending =>
+      -- an ended session's terminal keeps its size: a control connection is told the ending, and
+      -- an attached one is asked nothing
+      (s, if c.attached then [] else ending.told.map (Effect.send c.id))
+    | none =>
+      if c.attached then resizeOwned s c
+      else
+        -- a control connection (`linger resize`): the named stage above owns
+        -- the decision, and `controlResize_never_overrides` the invariant
+        controlResize s c cols rows
   | .detachAll =>
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
     else
@@ -644,7 +661,15 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
     -- the program's end, which the runtime answers, ends the session (`.stopped`); the kill's
     -- connection closes, so nothing it sent after the kill takes effect
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
-    else (s, [.stopProgram, .close c.id])
+    else
+      match s.ended with
+      | some ending =>
+        -- a kill of a session that ended discards what it left, as a kill with no daemon does,
+        -- and is told the ending
+        (s,
+          [.dropCheckpoint, .dropFinalScreen] ++ ending.told.map (Effect.send c.id) ++
+            [.close c.id])
+      | none => (s, [.stopProgram, .close c.id])
   | .info => (s, infoMsgs c.id (infoText s) c.dropped)
   | .history => (s, outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done])
   | .screen =>
@@ -669,7 +694,11 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
     else
       if c.attached then (s, [.send c.id (.err "attached".toUTF8.toList)])
-      else (s, [.upgrade c.id exe])
+      else
+        match s.ended with
+        -- an ended session has no image to replace: the upgrade is told the ending
+        | some ending => (s, ending.told.map (Effect.send c.id))
+        | none => (s, [.upgrade c.id exe])
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
   | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ =>
@@ -693,6 +722,14 @@ private def conclude (s : State) (ending : Ending) (keep : Bool) : State × List
       clients := s.clients.map fun c => { c with joined := false } },
     flush ++ notify ++ closes ++
       [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit])
+
+/-- What an event that would end a session that already ended asks: the scanner's pending bytes
+reach the attached clients, as at the first ending, and nothing else happens; the state it leaves
+is the first ending's (`conclude` of `s.ended`), so that the first ending stands, told and
+recorded once (`ended_answers`). -/
+private def flushOnly (s : State) : List (Effect Plan) :=
+  broadcast s (Terminal.Mediation.finish s.scanner).1
+    (Terminal.Mediation.finish (Output.outside s.scanner)).1
 
 /-! ## The step function -/
 
@@ -718,9 +755,12 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     match s.client? id with
     | none => (s, [])
     | some _ =>
-      let (s, effs) := closeClient s id
-      (s, .close id :: effs)
-  | .closed id => closeClient s id
+      let r := closeClient s id
+      -- an ended session saves nothing more and has no program to tell of focus
+      (r.1, .close id :: if s.ended.isSome then [] else r.2)
+  | .closed id =>
+    let r := closeClient s id
+    (r.1, if s.ended.isSome then [] else r.2)
   | .ptyOut chunk =>
     -- output while a client is attached is a look: it is seen as it arrives, and a bell, a
     -- notification, a command's ending or lines in it leave nothing to tell
@@ -745,7 +785,8 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
           else (r.marks.foldl hearMark (s.running, s.finished)).2,
         progress := r.progress.getD s.progress,
         unseenLines := !s.clients.any (·.attached) && (s.unseenLines || r.lines) },
-      (if r.replies.isEmpty then [] else [.writePty r.replies]) ++
+      -- the answers to the terminal's queries go to no program once the session ended
+      (if r.replies.isEmpty || s.ended.isSome then [] else [.writePty r.replies]) ++
         broadcast s r.visible outside.visible)
   | .childExited outcome =>
     -- what of the program's group and terminal session outlives it ends first, as a signal's
@@ -753,25 +794,28 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     -- session is then a result until someone sees it: told to an attached client, it is
     -- discarded as a kill discards it; with nobody attached its last screen is saved, until the
     -- first attach shows it; seen or not, the terminal it left is the name's final screen, saved
-    -- before anyone hears how it ended, so that whoever hears it can capture what it left
-    let r := conclude s (.program outcome) (!seenBy s.clients)
-    (r.1, .stopProgram :: .finalScreen :: r.2)
+    -- before anyone hears how it ended, so that whoever hears it can capture what it left; once
+    -- the session ended, the first ending stands (`flushOnly`)
+    let r := conclude s (s.ended.getD (.program outcome)) (!seenBy s.clients)
+    (r.1, if s.ended.isSome then flushOnly s else .stopProgram :: .finalScreen :: r.2)
   | .stopped outcome =>
     -- a session the daemon stopped, as `kill` asks, ends the same way and is discarded, leaving
     -- no final screen
-    conclude s (.program outcome) false
+    let r := conclude s (s.ended.getD (.program outcome)) false
+    (r.1, if s.ended.isSome then flushOnly s else r.2)
   | .signal signal =>
     -- the environment stopping linger, not the program ending: the daemon stops the program,
     -- then ends the same way, saving the screen the signal found, to resume
-    let r := conclude s (.saved signal) true
-    (r.1, .stopProgram :: r.2)
+    let r := conclude s (s.ended.getD (.saved signal)) true
+    (r.1, if s.ended.isSome then flushOnly s else .stopProgram :: r.2)
   | .tick now =>
     -- the activity fields are refreshed in both branches by one helper: a `let` before the
-    -- `if` would hide the `if` from the proofs that `split` on this handler
+    -- `if` would hide the `if` from the proofs that `split` on this handler; an ended session
+    -- saves nothing more, which would bring back what its ending or a kill discarded
     if s.dirty && now ≥ s.lastCkptMs + ckptIntervalMs then
       ({ s.ticked now with
           dirty := false, lastCkptMs := now },
-        [.checkpoint])
+        if s.ended.isSome then [] else [.checkpoint])
     else (s.ticked now, [])
   | .observed observation => ({ s with observed := some observation }, [])
   | .checkpointFailed =>
@@ -815,11 +859,13 @@ theorem closed_effects (s : State) (id : Nat) :
   intro eff h
   simp only [step, closeClient] at h
   split at h
-  · rcases List.mem_append.mp h with h | h
+  · simp at h
+  · split at h
+    · rcases List.mem_append.mp h with h | h
+      · exact .inr (hfocus eff h)
+      · simp only [List.mem_singleton] at h
+        exact .inl h
     · exact .inr (hfocus eff h)
-    · simp only [List.mem_singleton] at h
-      exact .inl h
-  · exact .inr (hfocus eff h)
 
 /-- A failed checkpoint marks the state dirty without immediately retrying. -/
 theorem checkpointFailed_effects (s : State) : (step s .checkpointFailed).2 = [] := by rfl
@@ -834,7 +880,7 @@ theorem stopped_effects (s : State) (outcome : Outcome) :
     ∀ eff ∈ (step s (.stopped outcome)).2, eff ≠ .stopProgram := by
   intro eff h hstop
   subst hstop
-  simp only [step, conclude, broadcast] at h
+  simp only [step, conclude, flushOnly, broadcast] at h
   split at h <;> simp at h
 
 /-- Fold the supplied event trace through `step`, preserving effect order.

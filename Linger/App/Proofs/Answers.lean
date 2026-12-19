@@ -7,8 +7,8 @@ import Linger.App.CoreCode.Recovery
 import Linger.App.CoreCode.Wait
 import Linger.Import.CoreCode.Resurrect
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Record
-import Linger.Session.Proofs.Process
 import Linger.Session.WorldSpec
 import all Linger.App.Proofs.Client
 import all Linger.App.Proofs.Kill
@@ -72,9 +72,9 @@ theorem AnswersTrue.wait_ending (h : AnswersTrue store I K P outcomeFields endin
 
 /-- **`wait_held`, which `answers_true` replaced**: of any parts whose answers are true, a wait
 fails exactly on an ending linger did not see or on a name held with no daemon answering for
-`K.heldNameMs`, looks again on a held name while it may, never fails while the whole stop sequence
-could still be ending, and looks again, until its deadline, at a name a daemon of another runtime
-directory holds. -/
+`K.heldNameMs`, looks again on a held name while it may, never fails while the path to the name's
+release could still be running, and looks again, until its deadline, at a name a daemon of another
+runtime directory holds. -/
 theorem AnswersTrue.wait_held (h : AnswersTrue store I K P outcomeFields endingFields afterSave)
     (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
     (Wait.Next.told (K.wait deadline heldSince now heard) = some .failed ↔
@@ -88,26 +88,28 @@ theorem AnswersTrue.wait_held (h : AnswersTrue store I K P outcomeFields endingF
       (heard = .held →
         ∀ since,
           heldSince = some since →
-            now < since + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
+            now < since + Disk.path P .release →
             Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed) ∧
       (heard = .elsewhere →
         (∀ due, deadline = some due → now < due) →
         K.wait deadline heldSince now heard = .again none) := h.2.2.2.1 deadline heldSince now heard
 
 /-- **`kill_answers`, which `answers_true` replaced**: of any parts whose answers are true, a kill
-answers done exactly when the session it asked gave the name up, not done or failed only once
-`K.heldNameMs` passed since its request was taken, looks again until then, and answers nothing else
-while the stop sequence could still be ending. -/
+answers done exactly when the session it asked gave the name up or its daemon says that its session
+ended, not done or failed only once `K.heldNameMs` passed since its request was taken, looks again
+until then, and answers nothing else while the path to the name's release could still be
+running. -/
 theorem AnswersTrue.kill_answers (h : AnswersTrue store I K P outcomeFields endingFields afterSave)
     (taken now : Nat) (heard : Kill.Heard) :
-    (Kill.Next.told (K.kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
+    (Kill.Next.told (K.kill taken now heard) = some .done ↔
+        heard = .free ∨ heard = .newer ∨ heard = .ended) ∧
       (Kill.Next.told (K.kill taken now heard) = some .notDone ↔
         heard = .asked ∧ taken + K.heldNameMs ≤ now) ∧
       (Kill.Next.told (K.kill taken now heard) = some .failed ↔
         heard = .held ∧ taken + K.heldNameMs ≤ now) ∧
       (Kill.Next.told (K.kill taken now heard) = none ↔
         (heard = .asked ∨ heard = .held) ∧ now < taken + K.heldNameMs) ∧
-      (now < taken + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
+      (now < taken + Disk.path P .release →
         Kill.Next.told (K.kill taken now heard) = some .done ∨
           Kill.Next.told (K.kill taken now heard) = none) := h.2.2.2.2.1 taken now heard
 
@@ -147,8 +149,13 @@ theorem dismissal_answer (afterSave : List UInt8 → Option (List UInt8))
     ⟨read, by
       rw [read]; rfl⟩
 
-/-- **A wait never fails while the whole stop sequence could still be ending**, and it fails
-exactly on an ending linger did not see or on a name held with no daemon answering for
+/-- **An ending daemon's longest path to its name's release fits `wait`'s and `kill`'s patience**:
+the waits of its ending's signals, the fence that waits for its final screen, its drain and the
+fence that waits for its last writes. -/
+theorem release_covered : Disk.path Session.process .release ≤ Wait.heldNameMs := by decide
+
+/-- **A wait never fails while the path to the name's release could still be running**, and it
+fails exactly on an ending linger did not see or on a name held with no daemon answering for
 `heldNameMs`, looking again on a held name while it may and, until its deadline, on a name a
 daemon of another runtime directory holds. -/
 theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
@@ -164,7 +171,7 @@ theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait
       (heard = .held →
         ∀ since,
           heldSince = some since →
-            now < since + (Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum) →
+            now < since + Disk.path Session.process .release →
             Wait.Next.told (Wait.decide Wait.heldNameMs deadline heldSince now heard) ≠
               some .failed) ∧
       (heard = .elsewhere →
@@ -183,17 +190,8 @@ theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait
   · cases h
   · rw [named] at named'
     cases named'
-    have := Wait.held_covers_ending
+    have := release_covered
     omega
-
-/-- **A wait decides after each look as the spec's does**, giving up on a held name once the whole
-stop sequence could be over: an ending daemon's drain and the wait after each signal of its
-ending. -/
-theorem wait_decides (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
-    Wait.decide Wait.heldNameMs deadline heldSince now heard =
-      Wait.decide (Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum) deadline
-        heldSince now heard := by
-  rw [Wait.heldNameMs_whole_ending]
 
 /-- linger's answers are true, on a file system that keeps every record whole. -/
 theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
@@ -201,7 +199,7 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
     AnswersTrue Session.store Import.impl client Session.process Session.outcomeFields
       Session.endingFields afterSave := by
   rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_send, client_sendSays,
-    client_visit, Session.process_drainTimeoutMs, Session.process_ending]
+    client_visit]
   exact
     ⟨fun deadline heldSince now => by
       rw [Import.impl_dismissal]
@@ -213,10 +211,11 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
       Wait.wait_ending, wait_patient, fun taken now heard =>
       ⟨(Kill.kill_answers taken now heard).1, (Kill.kill_answers taken now heard).2.1,
         (Kill.kill_answers taken now heard).2.2.1, (Kill.kill_answers taken now heard).2.2.2,
-        Kill.kill_patient taken now heard⟩,
+        Kill.kill_patient taken now _ heard release_covered⟩,
       ⟨Send.decide_answers.1, Send.decide_answers.2.1, Send.decide_answers.2.2.1,
-        Send.decide_answers.2.2.2, fun _ _ _ => rfl⟩,
-      Session.endingFields_program, fun _ _ h => Session.endingFields_injective h, wait_decides,
-      fun _ _ => rfl⟩
+        Send.decide_answers.2.2.2.1, Send.decide_answers.2.2.2.2.1, Send.decide_answers.2.2.2.2.2,
+        fun _ _ _ => rfl⟩,
+      Session.endingFields_program, fun _ _ h => Session.endingFields_injective h, fun _ _ _ _ =>
+      rfl, fun _ _ => rfl⟩
 
 end Linger.App

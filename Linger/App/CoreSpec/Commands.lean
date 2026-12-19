@@ -930,8 +930,9 @@ namespace Linger.App.Kill
 
 /-- What one look at a name tells `kill` once the daemon it asked to end the session has taken the
 request: who holds the name now. A daemon gives its name up only once its session has ended, and
-another session can take the name only after that, so a name no process holds, or one a newer
-session holds, means that the session `kill` asked to end has ended. -/
+another session can take the name only after that, so a name no process holds, one a newer
+session holds, or the daemon it asked saying that its session ended, means that the session `kill`
+asked to end has ended. -/
 inductive Heard where
   /-- No process holds the name: the session `kill` asked to end gave it up. -/
   | free
@@ -944,6 +945,9 @@ inductive Heard where
   for the name, as while that daemon removes its socket and exits, while a newer one starts or
   while a reader holds the name, or `kill` could not learn which daemon it asked. -/
   | held
+  /-- The daemon `kill` asked answers as itself and says that its session ended: it holds the name
+  only until its last write is over (`Session.Disk.Next.hold`). -/
+  | ended
   deriving Repr, DecidableEq
 
 /-- What `kill` does after a look: answer, or look again. -/
@@ -985,16 +989,23 @@ inductive Heard where
   had to send within it. -/
   | unanswered
   /-- `send` knows what it sent, and it is not all it was to send, as `why` says: before `send`
-  sent anything, the daemon said that it speaks another wire level, or none, or it refused, hung up
-  or its session ended; or, every fence `send` wrote answered, having told it that it dropped this
-  many of their bytes, the daemon refused, went or was found gone, or, once `send` had sent some,
-  took none of the bytes it wrote next within the reply budget, while `send` had more to send. -/
+  sent anything, the daemon said that it speaks another wire level, or none, or it refused or hung
+  up; or, every fence `send` wrote answered, having told it that it dropped this many of their
+  bytes, the daemon refused, went or was found gone, or, once `send` had sent some, took none of
+  the bytes it wrote next within the reply budget, while `send` had more to send. -/
   | cut (dropped : Nat) (why : String)
   /-- `send` wrote bytes no `done` confirmed: the daemon did not answer their fence, or took no
   more of them, within the reply budget, or it refused the fence, hung up or its session ended
   before it answered, as `why` says, so that what `send` wrote may or may not have reached the
   session; the daemon had told it that it dropped this many bytes of what it wrote before. -/
   | unconfirmed (dropped : Nat) (why : String)
+  /-- No daemon answers for the session: none listens on its socket, or none answered once the
+  command handed it over or took it over. -/
+  | gone
+  /-- The session's daemon answered `send`'s request for its wire level saying that its session
+  ended, so that `send` wrote nothing: it holds the name only until its last write is over
+  (`Session.Disk.Next.hold`). -/
+  | ended
   deriving Repr, DecidableEq
 
 /-- What `send` says of the bytes the daemon of the session `name` told it dropped, `count` of the
@@ -1011,7 +1022,8 @@ def dropped (name : String) (count total : Nat) : List String :=
 /-- **What `send` says of what it heard** of the daemon of the session `name`, of the `total`
 bytes it sent: the bytes the daemon told it dropped (`dropped`), and, when it sent nothing, or not
 all, or what it sent may or may not have reached the session, which, and why; nothing when the
-daemon confirmed all it sent and dropped none. -/
+daemon confirmed all it sent and dropped none; and that no session holds the name when no daemon
+answers for it or its daemon says that its session ended, one line for both. -/
 @[expose]
 def says (name : String) (total : Nat) : Heard → List String
   | .confirmed count => dropped name count total
@@ -1019,6 +1031,7 @@ def says (name : String) (total : Nat) : Heard → List String
   | .cut count why => dropped name count total ++ [why]
   | .unconfirmed count why =>
     dropped name count total ++ [why ++ ": what was sent may or may not have reached it"]
+  | .gone | .ended => [s!"no session '{name}'"]
 
 end Linger.App.Send
 

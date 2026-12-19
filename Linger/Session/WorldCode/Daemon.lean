@@ -7,7 +7,7 @@ import Linger.Session.CoreCode.Driver
 public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode.Wire
 public import Terminal.CoreCode.Replay
-import Linger.Session.CoreCode.Process
+public import Linger.Session.CoreCode.Process -- shake: keep (the compiler unfolds `process.Gate` publicly)
 import Linger.Os.CoreCode.Env
 import Linger.Os.CoreCode.Answer
 import Linger.Session.WorldCode.Paths
@@ -75,13 +75,18 @@ progress and storage bound. Runtime scheduling and short-write handling are
 `IO`, so source gates tie these proved operations to their actual consumers.
 
 Checkpoint effects are wired to checkpoint hooks from `Linger.Session.Shell.Resume`:
-the daemon knows *when*, that module knows *what*. A save runs on a thread of its own, one at a
-time, and a later request replaces any that waits, so a slow disk holds up no answer and no
-output (`Offloop`, `collectSave`); before the daemon gives the name up it waits for them
-(`finishSaves`). A new session's first save alone runs on the daemon's own thread, before the
-session listens, so that it holds up only the start it is part of. The name's end record is
-written the same way whenever what the daemon sees of the output changes (`publish`), so a summary
-reads the record instead of waking the daemon.
+the daemon knows *when*, that module knows *what*. Every write to the disk a running session asks,
+a checkpoint's save or removal, the name's end record and its final screen's save or removal, runs
+on a thread of its own, one of its kind at a time, and a later request replaces any that waits, so
+a slow disk holds up no answer and no output (`Offloop`, `collectSave`). A new session's first
+save alone runs on the daemon's own thread, before the session listens, so that it holds up only
+the start it is part of. The name's end record is written whenever what the daemon sees of the
+output changes (`publish`), so a summary reads the record instead of waking the daemon. Where what
+comes next needs a write on disk, the daemon waits for it at a fence, as the session's process
+decides (`late_disk_told`): it tells how the program ended once the final screen is on disk, and
+gives the name up once every write is over; a fence that waited the process's `diskWaitMs` in vain
+tells the ending all the same, saying so in the daemon's log, or holds the name, answering every
+request, until the last write is over (`await`, `release`).
 -/
 
 namespace Linger.Session.Shell.Daemon
@@ -121,9 +126,10 @@ def replayFrameCap : Nat := Linger.Session.outputChunk + (Session.wire.encode (.
 /-- Retry admission without spinning on a readable listener under resource pressure. -/
 def acceptRetryMs : Nat := 1000
 
-/-- How often a daemon whose checkpoint is being saved looks whether the save has ended. A save
-usually ends within milliseconds; its end matters only to start the save that waited for it or
-to retry a failure, so the daemon need not hear it at once. -/
+/-- How often a daemon whose off-loop write runs, a checkpoint's, the end record's or the final
+screen's, looks whether it has ended. A write usually ends within milliseconds; its end matters
+only to start the write that waited for it, to retry a failed save, or to let a release that holds
+the name give it up, so the daemon need not hear it at once. -/
 def saveCheckMs : Nat := 50
 
 /-- A stopped-reading *child* cannot grow the daemon either: past this many
@@ -283,6 +289,21 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- Leave the session's terminal as the name's final screen, as `RecordFile.saveFinal` does;
   nothing in a suite that serves without one. -/
   saveFinal : M.State → IO Unit := fun _ => pure ()
+  /-- Remove the name's final screen, as `RecordFile.restoreFinal none` does; nothing in a suite
+  that serves without one. -/
+  dropFinal : IO Unit := pure ()
+  /-- Writes of the name's final screen and its removals, off the loop. -/
+  finals : Offloop := {}
+  /-- Whether the session asked for its end record (`Effect.record`), which then runs off the loop
+  (`records`), so that `run` writes none after it. -/
+  recorded : Bool := false
+  /-- The kinds of the off-loop writes the session asked for since the release last took them,
+  each once: while a release holds the name, the writes of each round wait at a gate of their own
+  (`release`). -/
+  asked : List Linger.Session.Disk.Kind := []
+  /-- The kinds whose last off-loop write failed, each once, which a fence hears as failed once no
+  write of the kind is in flight (`Waiting.look`). -/
+  failing : List Linger.Session.Disk.Kind := []
   /-- Writes of what the daemon saw to the name's end record, off the loop. -/
   records : Offloop := {}
   /-- What the daemon last asked the record to say it saw. -/
@@ -355,23 +376,65 @@ def Offloop.finish (w : Offloop) (what : String) : IO (List (Except IO.Error Uni
     ended := ended ++ result.toList
   return ended
 
-/-- The end of the running save, once it has ended, or after waiting for it when `block`: a
-failure is reported and fed back to the session as `.checkpointFailed`, so it retries at its
-next cadence, and the state that waited is saved next. -/
+/-- `kinds` with `k`, which it then holds once. -/
+private def withKind (kinds : List Linger.Session.Disk.Kind) (k : Linger.Session.Disk.Kind) :
+    List Linger.Session.Disk.Kind := if kinds.contains k then kinds else kinds ++ [k]
+
+/-- The runtime once a write of kind `k` ended as `ended`: the kind's last write failed when it
+failed, and landed when it landed (`failing`); a write that has not ended changes nothing. -/
+private def Rt.heard (rt : Rt M) (k : Linger.Session.Disk.Kind) :
+    Option (Except IO.Error Unit) → Rt M
+  | some (.ok ()) => { rt with failing := rt.failing.erase k }
+  | some (.error _) => { rt with failing := withKind rt.failing k }
+  | none => rt
+
+/-- A save of the session's checkpoint (`saveCkpt`), whose failure says what failed. -/
+private def Rt.saveWrite (rt : Rt M) (st : M.State) : IO Unit := do
+  try
+    rt.saveCkpt st
+  catch err =>
+    throw (IO.userError s!"checkpoint save failed: {err}")
+
+/-- The removal of the session's checkpoint (`dropCkpt`), whose failure says what failed. -/
+private def Rt.dropWrite (rt : Rt M) : IO Unit := do
+  try
+    rt.dropCkpt
+  catch err =>
+    throw (IO.userError s!"checkpoint delete failed: {err}")
+
+/-- A save of the name's final screen (`saveFinal`), whose failure says what failed. -/
+private def Rt.finalWrite (rt : Rt M) (st : M.State) : IO Unit := do
+  try
+    rt.saveFinal st
+  catch err =>
+    throw (IO.userError s!"saving the final screen failed: {err}")
+
+/-- The removal of the name's final screen (`dropFinal`), whose failure says what failed. -/
+private def Rt.dropFinalWrite (rt : Rt M) : IO Unit := do
+  try
+    rt.dropFinal
+  catch err =>
+    throw (IO.userError s!"removing the final screen failed: {err}")
+
+/-- The end of the running write of the checkpoint, a save or its removal, once it has ended, or
+after waiting for it when `block`: a failure is reported, and fed back to a session that has not
+ended as `.checkpointFailed`, so it retries at its next cadence, and the write that waited runs
+next. An ended session saves nothing more, and only it removes its checkpoint. -/
 def collectSave (rt : Rt M) (block : Bool := false) : IO (Rt M × List Event) := do
   let (saves, ended) ← rt.saves.collect block
+  let rt := ({ rt with saves } : Rt M).heard .checkpoint ended
   if let some (.error err) := ended then
-    report s!"linger: checkpoint save failed: {err}"
-    return ({ rt with saves }, [.checkpointFailed])
-  return ({ rt with saves }, [])
+    report s!"linger: {err}"
+    return (rt, if rt.recorded then [] else [.checkpointFailed])
+  return (rt, [])
 
-/-- Wait for the running save and the one waiting for it, as before giving the name up: what a
-session leaves must be on disk while it still holds the name. Failures are reported and not
-retried. -/
+/-- Wait for the running write of the checkpoint and the one waiting for it, as before an upgrade
+and, when a round threw, before giving the name up: what a session leaves must be on disk while it
+still holds the name. Failures are reported and not retried. -/
 def finishSaves (rt : Rt M) : IO (Rt M) := do
   for ended in ← rt.saves.finish "the session's checkpoint" do
     if let .error err := ended then
-      report s!"linger: checkpoint save failed: {err}"
+      report s!"linger: {err}"
   return { rt with saves := {} }
 
 /-- Ask the name's end record to say what the daemon now sees of the output, when that changed
@@ -395,6 +458,7 @@ def publish (rt : Rt M) (now : Nat) : IO (Rt M) := do
 the daemon saw, so the next event asks again. -/
 def collectRecord (rt : Rt M) (block : Bool := false) : IO (Rt M) := do
   let (records, ended) ← rt.records.collect block
+  let rt := rt.heard .record ended
   match ended with
   | some (.error err) =>
     unless rt.recordFailed do
@@ -407,6 +471,15 @@ def collectRecord (rt : Rt M) (block : Bool := false) : IO (Rt M) := do
   | none =>
     return { rt with records }
 
+/-- The end of the running write of the name's final screen, a save or its removal, once it has
+ended, or after waiting for it when `block`: a failure is reported, and the write that waited runs
+next. -/
+def collectFinal (rt : Rt M) (block : Bool := false) : IO (Rt M) := do
+  let (finals, ended) ← rt.finals.collect block
+  if let some (.error err) := ended then
+    report s!"linger: {err}"
+  return ({ rt with finals } : Rt M).heard .final ended
+
 /-- Wait for the record write that runs, dropping any that waits, as before the record says how
 the program ended: a write still running would replace that. -/
 def settleRecord (rt : Rt M) : IO (Rt M) := do
@@ -414,6 +487,100 @@ def settleRecord (rt : Rt M) : IO (Rt M) := do
     if let .error err := ended then
       report s!"linger: writing the session's record failed: {err}"
   return { rt with records := {} }
+
+/-- Whether a write of kind `k` is in flight: one runs, which a write waiting for it follows. An
+upgrade's handoff is written on the daemon's own thread, before its exec. -/
+private def Rt.inFlight (rt : Rt M) : Linger.Session.Disk.Kind → Bool
+  | .checkpoint => rt.saves.running.isSome
+  | .record => rt.records.running.isSome
+  | .final => rt.finals.running.isSome
+  | .handoff => false
+
+/-- The kinds of the writes in flight, each once. -/
+private def Rt.busy (rt : Rt M) : List Linger.Session.Disk.Kind :=
+  Linger.Session.Disk.kinds.filter rt.inFlight
+
+/-- A fence's gate as a daemon holds it while it waits, the session's process's `Gate`, with the
+kinds it waits on whose end it has not heard. -/
+private structure Waiting where
+  /-- The gate. -/
+  gate : Linger.Session.Disk.Gate
+  /-- The kinds it waits on whose end it has not heard. -/
+  unheard : List Linger.Session.Disk.Kind
+
+/-- The gate fence `f` opens at `since`, waiting on the writes in flight of the kinds `waits`, as
+the session's process opens one (`gateOf`): it has heard nothing. -/
+private def Waiting.start (f : Linger.Session.Disk.Fence) (waits : List Linger.Session.Disk.Kind)
+    (since : Nat) : Waiting :=
+  { gate := Linger.Session.process.gateOf f waits since, unheard := waits }
+
+/-- What gate `w` hears at `now`, and what it asks, in order, as the session's process hears
+(`hear`): that the last write of each kind it waits on landed or failed, once no write of the kind
+is in flight, each kind once, and then the clock. -/
+private def Waiting.look (rt : Rt M) (w : Waiting) (now : Nat) :
+    Waiting × List Linger.Session.Disk.Act :=
+  Id.run do
+    let mut gate := w.gate
+    let mut acts : List Linger.Session.Disk.Act := []
+    let mut unheard : List Linger.Session.Disk.Kind := []
+    for k in w.unheard do
+      if rt.inFlight k then
+        unheard := unheard ++ [k]
+      else
+        let (next, asked) :=
+          Linger.Session.process.hear gate (if rt.failing.contains k then .fails k else .lands k)
+        gate := next
+        acts := acts ++ asked
+    let (next, asked) := Linger.Session.process.hear gate (.tick now)
+    return ({ gate := next, unheard }, acts ++ asked)
+
+/-- Collect, without waiting, the end of the running write of each kind of `kinds`, as its
+collector does (`collectSave`, `collectRecord`, `collectFinal`), with the events a failed save
+feeds back. -/
+private def collectKinds (rt : Rt M) (kinds : List Linger.Session.Disk.Kind) :
+    IO (Rt M × List Event) := do
+  let mut rt := rt
+  let mut events : List Event := []
+  for k in kinds do
+    match k with
+    | .checkpoint =>
+      let (next, failed) ← collectSave rt
+      rt := next
+      events := events ++ failed
+    | .record =>
+      rt ← collectRecord rt
+    | .final =>
+      rt ← collectFinal rt
+    | .handoff =>
+      pure ()
+  return (rt, events)
+
+/-- Wait at fence `f` for the writes in flight of the kinds `waits`, stepping no event, until the
+fence decides as the session's process decides (`late_disk_told`): within the process's
+`diskWaitMs` once every write landed, and without them at its end, or at once when one failed. It
+looks every 10 ms, collecting the end of each write as its collector does. The runtime, the gate
+the fence leaves, what it asked, in order, and the events a failed save fed back. -/
+private def await (rt : Rt M) (f : Linger.Session.Disk.Fence)
+    (waits : List Linger.Session.Disk.Kind) :
+    IO (Rt M × Waiting × List Linger.Session.Disk.Act × List Event) := do
+  let since ← monotonicMs
+  let deadline := since + Linger.Session.process.diskWaitMs
+  let mut rt := rt
+  let mut w := Waiting.start f waits since
+  let mut acts : List Linger.Session.Disk.Act := []
+  let mut events : List Event := []
+  repeat
+    let (next, failed) ← collectKinds rt w.unheard
+    rt := next
+    events := events ++ failed
+    let (heard, asked) := w.look rt (← monotonicMs)
+    w := heard
+    acts := acts ++ asked
+    if acts.any (·.next?.isSome) then
+      break
+    -- the clock it hears next is at most 10 ms on, and once its deadline has passed it decides
+    discard <| nap deadline 10
+  return (rt, w, acts, events)
 
 /-- Retired transports still own buffers and a snapshot. Their deadline
 releases that ownership even while the rest of the session stays alive. -/
@@ -755,30 +922,49 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
   | .stopProgram => do
     let outcome ← stopProgram rt
     return ({ rt with ending := some outcome }, outcome)
-  -- a save waits on the disk, which answers and output must never wait on: it runs on its own
-  -- thread, one at a time, and a request that finds one running replaces any that waits for
-  -- it; `collectSave` feeds a failure back to the session later
+  -- a write waits on the disk, which answers and output must never wait on: each runs on a thread
+  -- of its own, one of its kind at a time, and a request that finds one running replaces any that
+  -- waits for it; `collectSave` feeds a failed save back to the session later
   | .checkpoint => do
-    return ({ rt with saves := ← rt.saves.ask (rt.saveCkpt st) }, false)
+    let saves ← rt.saves.ask (rt.saveWrite st)
+    return ({ rt with
+          saves, asked := withKind rt.asked .checkpoint },
+        false)
+  -- the delete runs after a save in flight, in place of one waiting for it, so that no save puts
+  -- the checkpoint back after it
   | .dropCheckpoint => do
-    -- a save still running would put the checkpoint back after the delete
-    let rt ← finishSaves { rt with saves := { rt.saves with waiting := none } }
-    try
-      rt.dropCkpt
-    catch err =>
-      report s!"linger: checkpoint delete failed: {err}"
-    return (rt, ())
+    let saves ← rt.saves.ask rt.dropWrite
+    return ({ rt with
+          saves, asked := withKind rt.asked .checkpoint },
+        ())
   -- the final screen reaches the disk before anyone hears how the program ended, so a capture
-  -- that follows what it heard finds it, and the end record is written last, once the session's
-  -- processes have ended (`serve`)
+  -- that follows what it heard finds it: the daemon waits for it at the tell fence, stepping no
+  -- event, and once that decides without it, as when the disk holds it up or it fails, tells how
+  -- the program ended all the same and says so in its log (`late_disk_told`)
   | .finalScreen => do
-    try
-      rt.saveFinal st
-    catch err =>
-      report s!"linger: saving the final screen failed: {err}"
+    let finals ← rt.finals.ask (rt.finalWrite st)
+    let (rt, _, acts, _) ←
+      await
+          { rt with
+            finals, asked := withKind rt.asked .final }
+          .tell [.final]
+    if acts.contains (.next .tellUnsaved) then
+      report "linger: the session's final screen is not on disk; telling how it ended all the same"
     return (rt, ())
+  -- a kill of an ended session discards its final screen, after a write of it in flight
+  | .dropFinalScreen => do
+    let finals ← rt.finals.ask rt.dropFinalWrite
+    return ({ rt with
+          finals, asked := withKind rt.asked .final },
+        ())
+  -- the end record is written once the session's processes have ended, as every ending ends them
+  -- first (`.stopProgram`), after a write of the record in flight and in place of one waiting for
+  -- it; the release waits for it (`release`)
   | .record r => do
-    return ({ rt with final := some r }, ())
+    let records ← rt.records.ask (rt.saveRecord r)
+    return ({ rt with
+          records, final := some r, recorded := true, asked := withKind rt.asked .record },
+        ())
   | .exit => do
     return (rt, ())
   -- the image is replaced after the round, once every effect of it has run (`upgradeAsked`)
@@ -802,8 +988,8 @@ private def failed (rt : Rt M) : (eff : Effect Plan) → BaseIO (Rt M × Driver.
     return (rt, true)
   | .stopProgram => do
     return ({ rt with ending := some .unknown }, .unknown)
-  | .writePty _ | .resizePty .. | .dropCheckpoint | .finalScreen | .record _ | .exit |
-    .upgrade .. => do
+  | .writePty _ | .resizePty .. | .dropCheckpoint | .finalScreen | .dropFinalScreen | .record _ |
+    .exit | .upgrade .. => do
     return (rt, ())
 
 /-- The executor the driver runs, which answers every effect and raises nothing
@@ -872,10 +1058,11 @@ private def finalReads : Nat := 16
 deadline (`Session.pollTimeout`): the session's next tick, a retired transport's drain,
 admission's retry, and without a signal pipe a timer that asks whether the program has ended;
 while a connection's framer holds a message it does not sleep. With none, it waits for an event
-however long that takes, unless the caller bounds the wait with `limitMs`, as a suite that drives
-the round by hand does. A connection is read only while its framer holds nothing, and each gives
-one release of its framer a round (`framing_exact`); while an upgrade waits for the framers, no
-connection is read and none is admitted (`upgradeAsked`). The program's end is asked after as
+however long that takes, unless the caller bounds the wait with `limitMs`, as a release that holds
+the name does (`release`) and a suite that drives the round by hand does. A connection is read
+only while its framer holds nothing, and each gives one release of its framer a round
+(`framing_exact`); while an upgrade waits for the framers, no connection is read and none is
+admitted (`upgradeAsked`). The program's end is asked after as
 the session's process decides (`Session.asksOf`): when the signal pipe carried a byte, every round
 without one, in the round that reads the end of the program's terminal, which a program that alone
 held it closes as it ends, and, of a program the daemon took over, which is not its child, when its
@@ -893,10 +1080,11 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- a write that has ended feeds back first, and the one that waited for it starts
   let (rt, saved) ← collectSave rt
   let rt ← collectRecord rt
+  let rt ← collectFinal rt
   -- an upgrade that waits for the framers reads from no connection and admits none
   let waiting := !rt.upgrades.isEmpty
   let mut deadlines : List Nat := (M.wake rt.st).toList
-  if rt.saves.running.isSome || rt.records.running.isSome then
+  if !rt.busy.isEmpty then
     deadlines := (now + saveCheckMs) :: deadlines
   if let some limit := limitMs then
     deadlines := (now + limit) :: deadlines
@@ -1409,15 +1597,55 @@ private def upgradeAsked (id : String) (login : Bool) (rt : Rt M) : IO (Rt M) :=
   report s!"linger: session '{← Names.said id}' did not upgrade: {why}"
   refuse rt' asker why
 
+/-- Give the name up only once the session's last writes are over (`late_disk_told`): the release's
+fence waits for the writes in flight, stepping no event, up to the process's `diskWaitMs`, and once
+they all landed in time the daemon gives the name up. When one did not, or failed, the daemon says
+so in its log and holds the name until every write is over, stepping every event, as a round does:
+its ended session answers every request as it does once it ended (`ended_answers`), and the writes
+a round asks, which only remove what the session left, wait at a release gate of their own. It
+gives the name up once each gate has, writing nothing more to the end record, and admitting no
+upgrade, which an ended session refuses. -/
+private def release (id : String) (login : Bool) (rt : Rt M) (latest : IO.Ref (Rt M)) : IO (Rt M) :=
+  do
+  let (rt, first, acts, _) ← await { rt with asked := [] } .release rt.busy
+  latest.set rt
+  if acts.contains .release then
+    return rt
+  report s!"linger: session '{← Names.said id}' holds its name until its last writes are over"
+  let mut rt := rt
+  let mut gates := [first]
+  while !gates.isEmpty do
+    -- a gate hears its writes end after the round, so the round sleeps no longer than a look
+    -- whether a write ended does
+    let (polled, events) ← pollRound rt (some saveCheckMs)
+    latest.set polled
+    let now ← monotonicMs
+    let events ← observing polled login events
+    -- the ended session steps every event, none of which ends it again
+    let stepped ← pump { polled with exiting := false } (events ++ [.tick now])
+    rt :=
+      { stepped with
+        exiting := true, asked := [] }
+    let asked := if stepped.asked.isEmpty then [] else [Waiting.start .release stepped.asked now]
+    let mut held : List Waiting := []
+    for w in gates ++ asked do
+      let (w, heard) := w.look rt now
+      unless heard.contains .release do
+        held := held ++ [w]
+    gates := held
+    latest.set rt
+  return rt
+
 /-- Serve the session from `latest` until it ends, then end it: what `serve` does once its program
 runs, and what an upgraded image does once it has taken the handoff. Each round polls, feeds the
 round's events and a tick through the session, carries out an upgrade the round asked for, writes
 to the program, and asks the name's end record to say what the daemon sees. Once the session
-exits it drains the connections; however the loop ends, it closes every connection still open,
-as the runtime's record of them says (`owned`), stops the program if it still runs, ends what of
-the program's process group and terminal session outlives it, writes the end record, waits for the
-saves, reaps the program, unless it took the program over, whose new parent reaps it, and closes
-the pty. The signal pipe stays open until the process exits:
+exits it drains the connections, and gives the name up only once the session's last writes are
+over (`release`); however the loop ends, it closes every connection still open, as the runtime's
+record of them says (`owned`), stops the program if it still runs, ends what of the program's
+process group and terminal session outlives it, writes the end record unless the session asked
+for it, waits for every write still in flight, reaps the program, unless it took the program over,
+whose new parent reaps it, and closes the pty. The signal pipe stays open until the process exits:
 its handlers write to it whenever a signal comes, as the system's stop may once the session has
 ended, and the number of a pipe it closed may be another descriptor's by then. First it logs what
 the host keeps from it (`Os.Shell.lacks`), once an image. -/
@@ -1445,24 +1673,39 @@ def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (R
       latest.set rt
     rt ← drainConns rt
     latest.set rt
+    -- the name is given up only once the session's last writes are over, and the connections a
+    -- release that held it answered meanwhile drain as the others did
+    rt ← release id login rt latest
+    rt ← drainConns rt
+    latest.set rt
   -- the copy of the runtime a round that threw left may still list a connection the round closed,
   -- and lack one it admitted: the cleanup closes those the record holds
   finally
-    let rt ← latest.get
+    let mut rt ← latest.get
     for fd in ← rt.owned.modifyGet fun fds => (fds, []) do
       close fd
     let outcome ← stopProgram rt
-    let rt ← settleRecord rt
-    try
-      record.save (rt.final.getD (.ended outcome))
-    catch err =>
-      report s!"linger: recording how the session ended failed: {err}"
     -- the end record says the session ended only once none of its group and terminal session
-    -- runs (`stopProgram`); the program is reaped last: until then its zombie keeps its pid, which
-    -- is its group's and its session's id, so ending their other processes reached no one else
-    -- the session's last screen reaches the disk while the name is still this session's
-    discard <| finishSaves rt
-    -- a program the daemon took over is its new parent's to reap
+    -- runs (`stopProgram`), as a session that asked for it says once its ending stopped them: a
+    -- daemon that ends before its session asks for it records how its program ended
+    unless rt.recorded do
+      rt ← settleRecord rt
+      try
+        record.save (.ended outcome)
+      catch err =>
+        report s!"linger: recording how the session ended failed: {err}"
+    -- what a round that threw left in flight reaches the disk while the name is still this
+    -- session's, as a release waited for every write (`release`)
+    rt ← finishSaves rt
+    for ended in ← rt.records.finish "the session's record" do
+      if let .error err := ended then
+        report s!"linger: writing the session's record failed: {err}"
+    for ended in ← rt.finals.finish "the session's final screen" do
+      if let .error err := ended then
+        report s!"linger: {err}"
+    -- the program is reaped last: until then its zombie keeps its pid, which is its group's and
+    -- its session's id, so ending their other processes reached no one else; a program the
+    -- daemon took over is its new parent's to reap
     if rt.programFd.isNone then
       discard <| reapNohang rt.childPid
     close rt.ptyFd
@@ -1676,7 +1919,8 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
               (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
             owned := ← IO.mkRef (conns.map (·.fd)), signals := signals.map (·.1),
             signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
-            saveRecord := record.save, saveFinal := record.saveFinal }
+            saveRecord := record.save, saveFinal := record.saveFinal,
+            dropFinal := record.restoreFinal none }
         let (rt, answered) ← runEffect rt (.send w.asker .done)
         let latest ← IO.mkRef (← pump rt (cut ++ answered))
         return (notifyFd, latest)
@@ -1756,7 +2000,7 @@ def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : 
              childPid := taken.program.pid, programFd := some taken.program, owned := ← IO.mkRef [],
              signals := signals.map (·.1), signalWrite := signals.map (·.2), locks := taken.locks,
              daemonLock := some taken.daemonLock, saveCkpt, dropCkpt, saveRecord := record.save,
-             saveFinal := record.saveFinal } :
+             saveFinal := record.saveFinal, dropFinal := record.restoreFinal none } :
             Rt M)
     run id login record latest
   finally
@@ -2072,7 +2316,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
                 ({ st, listenFd, ptyFd, childPid := pid, owned := ← IO.mkRef [],
                    signals := signals.map (·.1), signalWrite := signals.map (·.2), locks,
                    daemonLock, notifyFd, saveCkpt, dropCkpt, saveRecord := record.save,
-                   saveFinal := record.saveFinal } :
+                   saveFinal := record.saveFinal, dropFinal := record.restoreFinal none } :
                   Rt M)
           run id argv.isEmpty record latest
         finally

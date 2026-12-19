@@ -83,9 +83,10 @@ def consecutive : List Nat → Bool
   | a :: b :: rest => b == a + 1 && consecutive (b :: rest)
   | _ => true
 
-/-- `linger <args>` run as the binary at `bin`, in the suite's state directory, within
-`hangMs`: its status, standard output and standard error, `none` when it did not end. It spawns
-under the launch lock (`launch`). -/
+/-- `linger <args>` run as the binary at `bin`, in the suite's state directory, within the guard
+of a one-shot command, `commandMs`, which outlasts the longest a command waits for its daemon, as
+a handover's answer, `upgradeWaitMs`: its status, standard output and standard error, `none` when
+it did not end. It spawns under the launch lock (`launch`). -/
 def runAs (e : Env) (bin : String) (args : Array String) : IO (Option (UInt32 × String × String)) :=
   do
   let child ←
@@ -95,9 +96,9 @@ def runAs (e : Env) (bin : String) (args : Array String) : IO (Option (UInt32 ×
             stderr := .piped })
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
-  match ← waitProcess child hangMs with
+  match ← waitProcess child commandMs with
   | none =>
-    hung s!"{bin} {" ".intercalate args.toList} to end"
+    hung s!"{bin} {" ".intercalate args.toList} to end" commandMs
     reapOrKill child 0
     return none
   | some code =>

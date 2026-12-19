@@ -151,24 +151,38 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
     simp only [onMsg]
     split
     · exact fits_single (err_fits _ _ (by decide))
-    · refine
-        fits_append
-          (fits_append (fits_append (resizeOwned_fits _ _) (focusEffects_fits _ _ _))
-            (fits_single trivial))
-          ?_
-      split
-      · exact told_fits _ _
-      · exact fits_nil
+    · split
+      · intro e he
+        rcases List.mem_append.mp he with he | he
+        · rcases List.mem_cons.mp he with rfl | he
+          · trivial
+          · exact told_fits _ _ e he
+        · split at he
+          · simp only [List.mem_singleton] at he
+            subst he
+            trivial
+          · simp at he
+      · exact
+          fits_append (fits_append (resizeOwned_fits _ _) (focusEffects_fits _ _ _))
+            (fits_single trivial)
   | input bytes =>
     simp only [onMsg]
     split
-    · exact fits_nil
-    · exact fits_single trivial
+    · split
+      · exact fits_nil
+      · exact told_fits _ _
+    · split
+      · exact fits_nil
+      · exact fits_single trivial
   | resize cols rows =>
     simp only [onMsg]
     split
-    · exact resizeOwned_fits _ _
-    · exact controlResize_fits _ _ _ _
+    · split
+      · exact fits_nil
+      · exact told_fits _ _
+    · split
+      · exact resizeOwned_fits _ _
+      · exact controlResize_fits _ _ _ _
   | detachAll =>
     simp only [onMsg]
     split
@@ -181,9 +195,19 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
     simp only [onMsg]
     split
     · exact fits_single (err_fits _ _ (by decide))
-    · intro e he
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at he
-      rcases he with rfl | rfl <;> trivial
+    · split
+      · intro e he
+        rcases List.mem_append.mp he with he | he
+        · rcases List.mem_append.mp he with he | he
+          · simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+            rcases he with rfl | rfl <;> trivial
+          · exact told_fits _ _ e he
+        · simp only [List.mem_singleton] at he
+          subst he
+          trivial
+      · intro e he
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+        rcases he with rfl | rfl <;> trivial
   | info =>
     simp only [onMsg]
     exact infoMsgs_fits _ _ _
@@ -204,7 +228,9 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
     · exact fits_single (err_fits _ _ (by decide))
     · split
       · exact fits_single (err_fits _ _ (by decide))
-      · exact fits_single trivial
+      · split
+        · exact told_fits _ _
+        · exact fits_single trivial
   | unknown tag payload =>
     simp only [onMsg]
     exact fits_single (err_fits _ _ (by decide))
@@ -273,8 +299,14 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
     · intro e he
       rcases List.mem_cons.mp he with rfl | he
       · trivial
-      · exact closeClient_fits _ _ e he
-  | closed id => exact closeClient_fits _ _
+      · split at he
+        · simp at he
+        · exact closeClient_fits _ _ e he
+  | closed id =>
+    simp only [step]
+    split
+    · exact fits_nil
+    · exact closeClient_fits _ _
   | ptyOut chunk =>
     simp only [step]
     refine fits_append ?_ (broadcast_fits _ _ _)
@@ -282,24 +314,25 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
     · exact fits_nil
     · exact fits_single trivial
   | childExited outcome =>
-    simp only [step]
     intro e he
+    have he := step_childExited_sub s outcome he
     simp only [List.mem_cons] at he
     rcases he with rfl | rfl | he
     · trivial
     · trivial
     · exact conclude_fits _ _ _ e he
-  | stopped outcome => exact conclude_fits _ _ _
+  | stopped outcome => exact fun e he => conclude_fits _ _ _ e (step_stopped_sub s outcome he)
   | signal signal =>
-    simp only [step]
     intro e he
-    rcases List.mem_cons.mp he with rfl | he
+    rcases List.mem_cons.mp (step_signal_sub s signal he) with rfl | he
     · trivial
     · exact conclude_fits _ _ _ e he
   | tick now =>
     simp only [step]
     split
-    · exact fits_single trivial
+    · split
+      · exact fits_nil
+      · exact fits_single trivial
     · exact fits_nil
   | observed observation => exact fits_nil
   | checkpointFailed => exact fits_nil

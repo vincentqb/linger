@@ -969,7 +969,9 @@ from a due time on, at most `ckptIntervalMs` after the time the events before th
 and the session asks to be woken by then; and a booted session's save that failed, which no save
 after it holds, is retried by every tick from a due time on, at most `ckptIntervalMs` after the time
 the events before the failure tell, and the session asks to be woken by then, so that a session
-whose save failed is saved again within the interval though nothing in it changes again. -/
+whose save failed is saved again within the interval though nothing in it changes again; each of
+the last three while no event of its trace ended the session (`Session.Trace.unended`), after which
+a tick saves nothing, so that no tick brings back a checkpoint the ending or a kill discarded. -/
 @[expose, reducible]
 def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
@@ -987,7 +989,8 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
             (c = { new with vt := quiesce new.vt } ∨
               synced = false ∧ c = { old with vt := quiesce old.vt })) ∧
     (∀ (vt : V) (fields metaKv : List (String × String)) (post : List Session.Event),
-      Session.Effect.checkpoint ∉ (Session.trace step (boot vt fields metaKv) post).2 →
+      Session.Trace.unended post = true →
+        Session.Effect.checkpoint ∉ (Session.trace step (boot vt fields metaKv) post).2 →
         ∃ due,
           due ≤ Session.clock [] + Session.ckptIntervalMs ∧
             (∃ wake,
@@ -999,7 +1002,8 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
                   (step (Session.trace step (boot vt fields metaKv) post).1 (.tick now)).2) ∧
     (∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event)
       (ev : Session.Event),
-      terminal (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
+      Session.Trace.unended (pre ++ ev :: post) = true →
+        terminal (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
             terminal (Session.trace step (boot vt fields metaKv) pre).1 ∨
           fieldList (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
             fieldList (Session.trace step (boot vt fields metaKv) pre).1 →
@@ -1021,7 +1025,8 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
                           (ev :: post)).1
                       (.tick now)).2) ∧
     ∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event),
-      Session.Effect.checkpoint ∉
+      Session.Trace.unended (pre ++ .checkpointFailed :: post) = true →
+        Session.Effect.checkpoint ∉
           (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
               (.checkpointFailed :: post)).2 →
         ∃ due,
@@ -1040,6 +1045,39 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
                           (.checkpointFailed :: post)).1
                       (.tick now)).2
 
+/-! ## How long a fence's path waits -/
+
+namespace Disk
+
+/-- The longest a daemon's path to a fence's answer waits, of its process (`P`): an ending's, the
+signals its ending sends and their waits, then the final screen's fence; a release's, those, the
+drain of its connections and the release's own fence; an upgrade's, its probes of the binary, each
+its answer and its kill's end, then its fence; and a start's, the wait for its name's locks, then
+its fence. -/
+@[expose]
+def path (P : Session.Process) : Session.Disk.Fence → Nat
+  | .tell => (P.ending.map (·.wait)).sum + P.diskWaitMs
+  | .release => (P.ending.map (·.wait)).sum + P.diskWaitMs + P.drainTimeoutMs + P.diskWaitMs
+  | .replace => Session.Upgrade.probes * (P.probeMs + P.probeMs) + P.diskWaitMs
+  | .begin => P.claimWaitMs + P.diskWaitMs
+
+/-- Each fence's races, of a daemon's process (`P`) and linger's client (`K`): the longest wait on
+the path to what a client waits for, and that client's patience: `kill` and `wait`, on a name held
+while its session ends, `heldNameMs`; a command that hands its daemon over, `upgradeWaitMs`; a
+start, `startWaitMs`, an attach that began a daemon, `socketWaitCapMs`, and either, for a daemon
+past its commit point, `takenWaitMs`. -/
+@[expose]
+def races {V : Type} (P : Session.Process) (K : Client.Policy V) :
+    Session.Disk.Fence → List (Nat × Nat)
+  | .tell => [(path P .tell, K.heldNameMs)]
+  | .release => [(path P .release, K.heldNameMs)]
+  | .replace => [(path P .replace, K.upgradeWaitMs)]
+  | .begin =>
+    [(path P .begin, K.startWaitMs), (path P .begin, K.socketWaitCapMs),
+      (P.diskWaitMs, K.takenWaitMs)]
+
+end Disk
+
 /-! ## What linger says of an ending, and of a send -/
 
 /-- **What linger says of an ending, and of a send, is what happened**, given how linger writes a
@@ -1048,31 +1086,35 @@ of a saved pane leaves its name an end record (`I.dismissal`), linger's client (
 decides after a look and how long it lets a name stay held with no daemon answering
 (`K.heldNameMs`), how `kill` decides after a look, what `send` answers and says of what it heard
 and what a visit does with the bytes at a name's record path; the session's process (`P`), which
-tells how long a daemon drains its connections as its session ends and the signals its ending
-sends; and the fields `info` and `ls` show of a program's outcome (`outcomeFields`) and of an ending
-(`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
+tells the longest path to a name's release as its session ends, the signals its ending sends and
+their waits, the drain of its daemon's connections and the fences that wait for its writes
+(`Disk.path`); and the fields `info` and `ls` show of a program's outcome (`outcomeFields`) and of
+an ending (`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
 `Session.Record.Kept` speaks of it: a dismissal's record reads back as one, and a wait that reads it
 answers that no session has the name; a wait answers an ending it hears or reads as that ending,
 fails exactly on an ending linger did not see or on a name held with no daemon answering for
-`K.heldNameMs`, looks again on a held name while it may, never fails while the whole stop sequence
-could still be ending, and, until its deadline, looks again with no held time to keep at a name a
-daemon of another runtime directory holds, which it holds for as long as its session runs there
-(`Wait.Heard.elsewhere`); a kill answers done exactly when the session it asked gave the name up,
-not done or failed only once `K.heldNameMs` passed since its request was taken, looks again until
-then, and answers nothing else while the stop sequence could still be ending; a send answers done
-exactly when its daemon confirmed all it wrote, answering with `done` each `info` request it wrote
-after its frames, which a daemon does only once it stepped them all, and told it that it dropped
-none of their bytes (`Send.Heard`); not done when the daemon told it that it dropped some, or it
-knows that not all it was to send was sent; late when the daemon answered nothing in time, so that
-nothing was sent; and that it could not find out when it wrote what its daemon did not confirm,
-with no drop told; and what it says of each is `Send.says`; a visit shows, tells and discards an
+`K.heldNameMs`, looks again on a held name while it may, never fails while the path to the name's
+release could still be running, and, until its deadline, looks again with no held time to keep at
+a name a daemon of another runtime directory holds, which it holds for as long as its session runs
+there (`Wait.Heard.elsewhere`); a kill answers done exactly when the session it asked gave the name
+up or its daemon says that its session ended, holding the name only for its last writes
+(`Kill.Heard.ended`), not done or failed only once `K.heldNameMs` passed since its request was
+taken, looks again until then, and answers nothing else while the path to the name's release could
+still be running; a send answers done exactly when its daemon confirmed all it wrote, answering
+with `done` each `info` request it wrote after its frames, which a daemon does only once it stepped
+them all, and told it that it dropped none of their bytes (`Send.Heard`); not done when the daemon
+told it that it dropped some, or it knows that not all it was to send was sent; late when the
+daemon answered nothing in time, so that nothing was sent; that it could not find out when it wrote
+what its daemon did not confirm, with no drop told; that no session holds the name, `missing`, as a
+shell answers for a command it cannot find, when no daemon answers for it, and the same when its
+daemon says that its session ended, whether it exited or holds the name for its last writes, one
+meaning for both; and what it says of each is `Send.says`; a visit shows, tells and discards an
 ended session's record, and resumes, or shows when read-only, a saved or running session, or a
 name with no record; and the fields of a program's ending are its outcome's, distinct endings
 showing distinct fields. A wait decides after each look as the spec's does (`Wait.decide`), giving
-up on a held name once the whole stop sequence could be over, `P`'s drain and its ending's waits,
-and a visit does with a record's bytes what the spec's does (`Recovery.visit`), reading them as
-the spec reads them (`Session.Record.decode`), bytes no record has among them, as a damaged
-record's or a newer linger's. -/
+up on a held name once `K.heldNameMs` passed, and a visit does with a record's bytes what the
+spec's does (`Recovery.visit`), reading them as the spec reads them (`Session.Record.decode`),
+bytes no record has among them, as a damaged record's or a newer linger's. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
     (K : Client.Policy V) (P : Session.Process)
@@ -1107,20 +1149,21 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
         (heard = .held →
           ∀ since,
             heldSince = some since →
-              now < since + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
+              now < since + Disk.path P .release →
               Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed) ∧
         (heard = .elsewhere →
           (∀ due, deadline = some due → now < due) →
           K.wait deadline heldSince now heard = .again none)) ∧
     (∀ (taken now : Nat) (heard : Kill.Heard),
-      (Kill.Next.told (K.kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
+      (Kill.Next.told (K.kill taken now heard) = some .done ↔
+          heard = .free ∨ heard = .newer ∨ heard = .ended) ∧
         (Kill.Next.told (K.kill taken now heard) = some .notDone ↔
           heard = .asked ∧ taken + K.heldNameMs ≤ now) ∧
         (Kill.Next.told (K.kill taken now heard) = some .failed ↔
           heard = .held ∧ taken + K.heldNameMs ≤ now) ∧
         (Kill.Next.told (K.kill taken now heard) = none ↔
           (heard = .asked ∨ heard = .held) ∧ now < taken + K.heldNameMs) ∧
-        (now < taken + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
+        (now < taken + Disk.path P .release →
           Kill.Next.told (K.kill taken now heard) = some .done ∨
             Kill.Next.told (K.kill taken now heard) = none)) ∧
     ((∀ dropped, K.send (.confirmed dropped) = if dropped = 0 then .done else .refused) ∧
@@ -1128,12 +1171,13 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
       (∀ dropped why, K.send (.cut dropped why) = .refused) ∧
       (∀ dropped why,
         K.send (.unconfirmed dropped why) = if dropped = 0 then .unknown else .refused) ∧
+      K.send .gone = .missing ∧
+      K.send .ended = K.send .gone ∧
       ∀ name total heard, K.sendSays name total heard = Send.says name total heard) ∧
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     (∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂) ∧
     (∀ (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard),
-      K.wait deadline heldSince now heard =
-        Wait.decide (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) deadline heldSince now heard) ∧
+      K.wait deadline heldSince now heard = Wait.decide K.heldNameMs deadline heldSince now heard) ∧
     ∀ (readOnly : Bool) (record : Option (List UInt8)),
       K.visit readOnly record = Recovery.visit readOnly record
 
@@ -1362,14 +1406,14 @@ a session's lock it tried, from who holds it, linger's client (`K`), which tells
 `ls --summary` waits for the daemons it asks, `start` and `resume` for their daemon's report, an
 attach for the socket or the report of a daemon it spawned, each of these three how much longer
 for a daemon that took its request, a command that hands its daemon over for the daemon's answer,
-and a command for a name another process holds, as an offline reader holds it while it reads,
+and a command for a name another process holds, as an offline reader or an ending daemon holds it,
 linger's import (`I`), which tells how long `ls --resurrect` waits for each live daemon and how
 long each command an import runs may take, and listings (`L`), which tell what an attached
-client's sample counts: each of those waits but an ending's and a command's for a name another
-process holds is the one linger states, `Session.claimWaitMs`, `Session.probeMs`,
-`Session.handedWaitMs`, `Session.replyMs`, `Session.drainTimeoutMs`, `Session.Names.lockWaitMs`,
-`Patience.summaryMs`, `Patience.startWaitMs`, `Patience.socketWaitCapMs`, `Patience.takenWaitMs`,
-`Patience.upgradeWaitMs`, `Import.Resurrect.exportMs` and `Import.Resurrect.commandMs`, so that
+client's sample counts: each of those waits but an ending's is the one linger states,
+`Session.claimWaitMs`, `Session.probeMs`, `Session.handedWaitMs`, `Session.replyMs`,
+`Session.drainTimeoutMs`, `Session.Names.lockWaitMs`, `Patience.summaryMs`, `Patience.startWaitMs`,
+`Patience.socketWaitCapMs`, `Patience.takenWaitMs`, `Patience.upgradeWaitMs`, `Patience.heldNameMs`,
+`Import.Resurrect.exportMs` and `Import.Resurrect.commandMs`, so that
 linger takes a silent peer as hung when it says it does, and
 each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as
 hung, since a loaded host slows an answer and never changes it; a process that finds a session's
@@ -1392,7 +1436,7 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     K.socketWaitCapMs = Patience.socketWaitCapMs ∧
     K.takenWaitMs = Patience.takenWaitMs ∧
     K.upgradeWaitMs = Patience.upgradeWaitMs ∧
-    Os.hangMs ≤ K.heldNameMs ∧
+    K.heldNameMs = Patience.heldNameMs ∧
     I.exportMs = Import.Resurrect.exportMs ∧
     I.commandMs = Import.Resurrect.commandMs ∧
     P.drainTimeoutMs = Session.drainTimeoutMs ∧
@@ -1408,6 +1452,16 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
               (previous.bind fun before => before.lookup ((row.lookup "name").getD "")).getD
                 (status row).attention
             else (status row).attention)
+
+/-- **A fence's waits fit every client's patience** (`disk_waits_bounded`), of a daemon's process
+(`P`) and linger's client (`K`): a fence waits `Session.Disk.waitMs` for its writes, and for each
+fence, the longest wait on its path, the stop sequence's, the drain's, the probes', the locks' and
+the fences' own, plus `Session.Disk.marginMs`, is at most the patience of each client that waits
+for its answer (`Disk.races`), so that no client gives up on a daemon whose disk is only slow. -/
+@[expose, reducible]
+def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Prop :=
+  P.diskWaitMs = Session.Disk.waitMs ∧
+    ∀ f, ∀ race ∈ Disk.races P K f, race.1 + Session.Disk.marginMs ≤ race.2
 
 /-! ## What a status declares -/
 

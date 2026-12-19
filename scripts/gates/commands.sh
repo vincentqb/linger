@@ -55,11 +55,14 @@ done
 # at most `replySilenceMs` of silence, after which the send answers that what it wrote may or may not
 # have reached the session. A daemon that goes, or a session that ends, before `send -`'s stdin
 # does, once every fence was answered, leaves the verdict to stdin's next event: done at its end and
-# not done at a byte more, whichever of the two endings came first. Linger.Session.Suites.Robust
-# sends text and standard input to a stopped daemon and to one whose program reads none of it,
-# Linger.Session.Suites.Attach to daemons of other levels, to one that answers nothing and to one
-# that answers its level and then nothing, and Linger.Session.Suites.Agent an `exit` that ends a
-# session's shell before stdin ends, and a byte more once its daemon was killed.
+# not done at a byte more, whichever of the two endings came first. A send to a name no daemon
+# answers for, or to a daemon whose `info` says that its session ended, writes nothing and answers
+# that no session has the name, for both alike (`Send.Heard.gone`, `Send.Heard.ended`).
+# Linger.Session.Suites.Robust sends text and standard input to a stopped daemon and to one whose
+# program reads none of it, Linger.Session.Suites.Attach to daemons of other levels, to one that
+# answers nothing and to one that answers its level and then nothing, and
+# Linger.Session.Suites.Agent an `exit` that ends a session's shell before stdin ends, and a byte
+# more once its daemon was killed.
 for tie in \
   'def writeWithin [(]fd : UInt32[)] [(]bytes : ByteArray[)] [(]silenceMs : Int32 := replySilenceMs[)] : IO [(]Option [(]Drained × Bool[)][)] := do' \
   '[|] [.]await => let revs ← poll #[[]fd[]] #[[]POLLOUT[]] silenceMs if revs[[]0[]]! == 0 then return some [(][.]silent, off > 0[)]' \
@@ -72,12 +75,13 @@ for tie in \
     || fail "a send no longer awaits, within replySilenceMs, the done of the fence written with its frames, and the drops its daemon tells: $tie"
 done
 for tie in \
-  'private def unreached [(]name : String[)] : Reached → Linger[.]App[.]Send[.]Heard [|] [.]refused fields => [.]cut 0 [(]Linger[.]App[.]client[.]refusal name fields[)] [|] [.]unheard why silent => if silent then [.]unanswered else [.]cut 0 s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" [|] [.]spoken [.][.] [|] [.]gone => [.]unanswered' \
+  'private def unreached [(]name : String[)] : Reached → Linger[.]App[.]Send[.]Heard [|] [.]refused fields => [.]cut 0 [(]Linger[.]App[.]client[.]refusal name fields[)] [|] [.]unheard why silent => if silent then [.]unanswered else [.]cut 0 s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" [|] [.]spoken [.][.] => [.]unanswered [|] [.]gone => [.]gone' \
   '[|] [.]silent => if total == 0 then [.]unanswered else [.]cut dropped [(]sendWhy name [.]silent[)] [|] ended => [.]cut dropped [(]sendWhy name ended[)]' \
   'setNonblock fd if let some [(]ended, wrote[)][[:space:]]*← Client[.]writeWithin fd bytes then return if wrote then [.]unconfirmed 0 [(]sendWhy name ended[)] else unwritten name 0 0 ended match ← Client[.]confirmed fd Linger[.]Session[.]wire[.]start 1 with [|] [(][.]done, dropped[)] => return [.]confirmed dropped [|] [(]ended, dropped[)] => return [.]unconfirmed dropped [(]sendWhy name ended[)]' \
   'for line in Linger[.]App[.]client[.]sendSays name total heard do say env line return Linger[.]App[.]client[.]send heard' \
-  'match ← reachOn env s act fd with [|] [.]spoken fd _ => try sent env s[.]name bytes[.]length [(]← sendOn s[.]name fd [(]Client[.]fenced [(]Linger[.]Session[.]wire[.]inputFrames bytes[)][)][)] finally close fd [|] [.]gone => noSession env s[.]name [|] other => sent env s[.]name bytes[.]length [(]unreached s[.]name other[)]' \
-  'match ← reachOn env s [.]pipe fd with [|] [.]spoken fd _ => pipeOn env s fd [|] [.]gone => noSession env s[.]name [|] other => sent env s[.]name 0 [(]unreached s[.]name other[)]' \
+  'match ← Client[.]connect s[.]id with [|] none => sent env s[.]name bytes[.]length [.]gone [|] some fd => match ← reachOn env s act fd with [|] [.]spoken fd fields => try if endedOf fields then sent env s[.]name bytes[.]length [.]ended else sent env s[.]name bytes[.]length [(]← sendOn s[.]name fd [(]Client[.]fenced [(]Linger[.]Session[.]wire[.]inputFrames bytes[)][)][)] finally close fd [|] other => sent env s[.]name bytes[.]length [(]unreached s[.]name other[)]' \
+  'let some fd ← Client[.]connect s[.]id [|] sent env s[.]name 0 [.]gone match ← reachOn env s [.]pipe fd with [|] [.]spoken fd fields => if endedOf fields then try sent env s[.]name 0 [.]ended finally close fd else pipeOn env s fd [|] other => sent env s[.]name 0 [(]unreached s[.]name other[)]' \
+  'private def endedOf [(]info : List [(]String × String[)][)] : Bool := [(]info[.]lookup "exit"[)][.]isSome [|][|] [(]info[.]lookup "saved"[)][.]isSome' \
   'pipeOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]fd : UInt32[)] : IO Found := do try setNonblock fd let mut dec : Linger[.]Session[.]Wire[.]Decoder := Linger[.]Session[.]wire[.]start' \
   '[|] [.]done => awaited := awaited - 1 [|] [.]dropped bytes => dropped := max dropped bytes[.]toNat' \
   'if let some [(]ended, wrote[)][[:space:]]*← Client[.]writeWithin fd fence then return ← sent env s[.]name [(]if wrote then total [+] bs[.]size else total[)] [(]if wrote [|][|] awaited != 0 then [.]unconfirmed dropped [(]sendWhy s[.]name ended[)] else unwritten s[.]name total dropped ended[)] awaited := awaited [+] 1 total := total [+] bs[.]size' \

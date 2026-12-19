@@ -1090,6 +1090,7 @@ theorem fields_from_owners_rejects_texts_scrubbed :
 
 theorem writers_only : WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount :=
   Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1)
+    (fun _ _ _ h => Handoff.load_unended h)
 
 theorem writers_only_rejects_kept :
     ¬WritersOnly.of (Session.Machine.keepsInput Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
@@ -1212,7 +1213,7 @@ theorem writers_only_rejects_deaf_upgrade :
   intro h
   have asked :=
     ((h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1 .info).2.2.2 _ rfl
-        { id := 1 } rfl rfl).2 rfl []
+        { id := 1 } rfl rfl).2 rfl rfl []
   revert asked
   decide +kernel
 

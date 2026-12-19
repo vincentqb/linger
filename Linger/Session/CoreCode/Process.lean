@@ -1,5 +1,6 @@
 module
 
+public import Linger.Session.CoreCode.Disk
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreCode.Sockets
 public import Linger.Session.CoreCode.Start
@@ -23,14 +24,16 @@ proceeds, what a binary's probes print and how a daemon reads them, and how much
 answer it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on
 (`listens`); how long a daemon waits for its name's locks, for an upgrade's probes and for each
 part of the environment a command hands it, and a command for a daemon's reply (`claimWaitMs`,
-`probeMs`, `handedWaitMs`, `replyMs`); and what a daemon that takes a session over from one that
-hands nothing over does next (`Takeover.next`). -/
+`probeMs`, `handedWaitMs`, `replyMs`); what a daemon that takes a session over from one that hands
+nothing over does next (`Takeover.next`); and how long its fences wait for its off-loop writes,
+what a fence holds and does with what it hears, and whether it bars an upgrade (`Disk`). -/
 
 namespace Linger.Session
 
 /-- **linger's session process**, the bundle `user_alone`, `one_owner`, `runs_what_was_asked`,
 `environment_exact`, `stops_exactly`, `answers_true`, `bounded`, `handed_fits`, `patient`,
-`upgrade_continues`, `signals_standard`, `stop_heard` and `end_heard` state: each field is the
+`upgrade_continues`, `signals_standard`, `stop_heard`, `end_heard`, `disk_waits_bounded`,
+`late_disk_told` and `late_writes_undone` state: each field is the
 function of its name, `asks` the round's decision `asksOf`, `runs` the daemon's decision
 `Start.proceeds`, `begins` its decision `Start.begins` and `programEnv` the environment
 `Start.programEnv` gives for this linger's version, which the pure code calls by those names and
@@ -76,5 +79,10 @@ def process : Process where
   probeMs := probeMs
   replyMs := replyMs
   takeover := Takeover.next
+  diskWaitMs := Disk.waitMs
+  Gate := Disk.Gate
+  gateOf := Disk.gateOf
+  hear := Disk.hear
+  bars := Disk.bars
 
 end Linger.Session

@@ -2,6 +2,7 @@ module
 
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec.Frozen
+public import Linger.Session.CoreSpec.Values
 public import Linger.Target.CoreSpec
 public import Os.CoreSpec
 public import Terminal.CoreSpec
@@ -10,749 +11,21 @@ public section
 
 /-! # What session headlines are stated in
 
-The values a session exchanges with its clients and its runtime (messages, client records, events
-and effects, and the end record a name keeps), what a command answers for each way a session ends,
-what a session hears of its shell's commands from the shell's marks, the caps its state keeps and
-how long its changes may go unsaved, the time its events tell it, and predicates over the session's
-operations, which they take as parameters: which messages fit a frame or look at the session, and
-what a decoder reads from a chunked stream, the bounds a state keeps, what every format linger
-writes reads back as and what every format an older linger wrote reads as, the events a session
-handles when every effect succeeds, where the state a daemon runs comes from and the states it
-reaches, what a session does as an event ends it, what a connection may do after its messages and
-the sizes a message owes the pty, what changes the screen and what reaches the program, the
-reachable states and histories of the daemon's byte queues, and a model of how daemons and offline
-readers claim a session's resources, and the names that lead to sessions' IDs. Bodies are exposed:
-each definition here is its own specification. What the headlines assume of the world, the effect
-executor's answers among it, is in `Linger.Session.WorldSpec`, the bytes older lingers wrote in
+The client records, events and effects a session exchanges with its clients and its runtime, the
+caps its state keeps and how long its changes may go unsaved, the time its events tell it, and
+predicates over the session's operations, which they take as parameters: the bounds a state keeps,
+what every format linger writes reads back as and what every format an older linger wrote reads
+as, the events a session handles when every effect succeeds, where the state a daemon runs comes
+from and the states it reaches, what a session does as an event ends it, what a connection may do
+after its messages and the sizes a message owes the pty, what changes the screen and what reaches
+the program, the reachable states and histories of the daemon's byte queues, and a model of how
+daemons and offline readers claim a session's resources, and the names that lead to sessions' IDs.
+Bodies are exposed: each definition here is its own specification. What the headlines assume of
+the world, the effect executor's answers among it, is in `Linger.Session.WorldSpec`, the other
+values a session exchanges, a start's answer, how its processes end, the wire and the end record's
+bytes in `Linger.Session.CoreSpec.Values`, the bytes older lingers wrote in
 `Linger.Session.CoreSpec.Frozen`, and the wrong parts the kills put in place of the program's in
 `Linger.Session.CoreSpec.Wrong`. -/
-
-namespace Linger.Session
-
-/-- How a session's program ended, as linger saw it. -/
-inductive Outcome where
-  /-- The program exited with this code. -/
-  | exited (code : UInt8)
-  /-- A signal with this number killed the program. -/
-  | signaled (signal : UInt8)
-  /-- linger did not see how the program ended. -/
-  | unknown
-  deriving Repr, DecidableEq, Inhabited
-
-/-- The exit status a caller sees for a program that ended this way, as a shell reports it: the
-code, 128 plus the signal's number, or 125, the status a wrapper reports for its own failure,
-when linger did not see the end. -/
-@[expose]
-def Outcome.status : Outcome → UInt32
-  | .exited code => code.toUInt32
-  | .signaled signal => 128 + signal.toUInt32
-  | .unknown => 125
-
-/-- The answer that tells how a program ended: its status, as a shell reports it, or, when linger
-did not see the end, that linger could not find out. -/
-@[expose]
-def Outcome.answer : Outcome → Os.Answer
-  | .unknown => .failed
-  | outcome => .program outcome.status
-
-/-- What a daemon last saw of its program: the progress it declared (`!`, `⣷`, `⣤`), whether its
-shell's marks say a command runs (`⣷`), whether new lines entered the session's history since it
-was last looked at (`∙`), and whether, since then, the program rang the bell or posted a desktop
-notification (`⚑`), as `info` reports `progress`, `running`, `unseen` and `asks`, and, as its end
-record says, when that ask began. -/
-structure Seen where
-  /-- The progress the program last declared, ConEmu's OSC `9;4`; `none` when it declared none
-  or removed it. -/
-  progress : Option Terminal.Mediation.Progress
-  /-- The shell's marks say a command runs: a `C` that no `D` or `A` has followed. -/
-  running : Bool
-  /-- New lines entered the session's history since the session was last looked at. -/
-  unseen : Bool
-  /-- A bell or a notification since the session was last looked at. -/
-  asks : Bool
-  /-- When the ask began, in milliseconds of the host's monotonic clock, as the daemon dates what
-  it publishes in the end record: `none` when there is no ask, for an ask the daemon's image found
-  standing when it began, and in what a session's machine answers, whose clock is its last tick's.
-  A client takes an ask with no start as one that began before it attached. -/
-  askedAt : Option Nat := none
-  deriving Repr, DecidableEq
-
-/-- A command's ending, as its shell reported it with its marks: the command line the `C` that
-started it gave, and the exit status its `D` gave, when that `D` gave one. -/
-structure Finished where
-  /-- The command line the `C` gave, as the mediator read it. -/
-  cmdline : Terminal.Mediation.Cmdline
-  /-- The exit status the `D` gave, as the shell reports it. -/
-  status : Option Nat
-  deriving Repr, DecidableEq
-
-/-- What a session heard of its shell's commands, from the shell's OSC 133 marks: the command
-line of the command that runs, while a `C` started one that no `D` or `A` has followed, and the
-ending of the last command that finished since the session was last looked at. -/
-structure Commands where
-  /-- The command a `C` started, with its command line, until a `D` or an `A` follows it. -/
-  running : Option Terminal.Mediation.Cmdline := none
-  /-- The ending of the last command that finished since the session was last looked at. -/
-  finished : Option Finished := none
-  deriving Repr, DecidableEq
-
-/-- What a mark tells a session of its shell's commands, as the marks' standard means it, from
-what the session heard before: `A`, a prompt, means no command runs, so a `D` after it is no
-ending; `B` tells nothing; `C` starts a command, which replaces an ending nobody saw; and `D` is
-the ending of the command a `C` started, with the status it gives, while with no command running
-it is no ending. -/
-@[expose]
-def Commands.hear (c : Commands) : Terminal.Mediation.Mark → Commands
-  | .prompt => { c with running := none }
-  | .input => c
-  | .runs cmdline => { running := some cmdline, finished := none }
-  | .finished status =>
-    match c.running with
-    | some cmdline => { running := none, finished := some ⟨cmdline, status⟩ }
-    | none => c
-
-/-- What a connection may do, as it asks when it attaches: type into the session, or only watch
-it. A connection that never attached, as `send` and `kill` open, is writable. -/
-inductive Mode where
-  /-- Its keystrokes reach the program, and it may end the session and disconnect every
-  client. -/
-  | writable
-  /-- It watches: its keystrokes are dropped, and its requests to change the session refused. -/
-  | readOnly
-  deriving Repr, DecidableEq, Inhabited
-
-/-- What a name's end record says. -/
-inductive Record where
-  /-- A session took the name, and its program had not ended when this was written; with
-  `seen`, what its daemon then saw of the output. -/
-  | running (seen : Option Seen)
-  /-- The program of the session that last held the name ended this way. -/
-  | ended (outcome : Outcome)
-  /-- The daemon of the session that last held the name was stopped by this signal, as the system
-  stops it at logout or shutdown, and saved the session first, as it stood when the signal came:
-  its program did not end by itself, and `resume` runs it again from that screen. -/
-  | saved (signal : UInt8)
-  /-- A kill dismissed the saved tmux pane of this name, which linger only read: no session took
-  the name and no program ran, so nothing ended. -/
-  | dismissed
-  deriving Repr, DecidableEq
-
-/-- How a session ended, as linger tells whoever asks: its program ended, or its daemon was
-stopped by a signal first and saved it. A saved session's program has no outcome to report: its
-daemon ended it, and `resume` runs it again. -/
-inductive Ending where
-  /-- The program ended this way, by itself or once a kill stopped it; `unknown` when linger did
-  not see how. -/
-  | program (outcome : Outcome)
-  /-- The daemon was stopped by this signal, and saved the session. -/
-  | saved (signal : UInt8)
-  /-- No session ended: a kill dismissed the saved tmux pane of this name, which linger never
-  ran. -/
-  | dismissed
-  deriving Repr, DecidableEq
-
-/-- The end record a session that ended this way leaves its name. -/
-@[expose]
-def Ending.record : Ending → Record
-  | .program outcome => .ended outcome
-  | .saved signal => .saved signal
-  | .dismissed => .dismissed
-
-/-- The answer that tells how a session ended: its program's, as `Outcome.answer` gives it, or,
-for a session a signal to its daemon saved, `saved` with that signal, whose status says which
-signal, as a shell reports a job that signal stopped, and never a status of its program, which
-did not end by itself and runs again on `resume`; and, for a dismissed tmux pane, that no
-session has the name, `notFound`, as for a name no session ever took: linger never ran it, and a
-dismissal hides it, so no signal and no status of a program is true of it. -/
-@[expose]
-def Ending.answer : Ending → Os.Answer
-  | .program outcome => outcome.answer
-  | .saved signal => .saved signal
-  | .dismissed => .notFound
-
-/-- What linger keeps of its sessions, by the key each file is kept under: one fact a file, a
-live session's socket and its notification socket, a saved session's checkpoint and the end record of the last session to
-hold a key, each keyed by the session's ID, which also marks a saved tmux pane as dealt with,
-the names directory's entries, each a name and the ID it leads to, and the lock files a process
-takes to act on an ID, which mean nothing of their own. -/
-structure Records where
-  /-- The IDs of the sockets in the runtime directory. -/
-  sockets : List String
-  /-- The IDs of the checkpoints in the state directory. -/
-  checkpoints : List String
-  /-- The IDs of the end records in the state directory. -/
-  endings : List String
-  /-- The names of the names directory's entries and the IDs they lead to. -/
-  entries : List String := []
-  /-- The names of the lock files, in the runtime directory and the state directory's `.locks`. -/
-  locks : List String := []
-  /-- The IDs of the notification sockets in the runtime directory, each a live session's, at
-  the path its program's `NOTIFY_SOCKET` names. -/
-  notifies : List String := []
-  deriving Repr, DecidableEq
-
-/-- Whether linger keeps a record of `key`, a name or an ID: its socket, its notification socket,
-its checkpoint, its end record, or an entry of the names directory that names it or leads to
-it. -/
-@[expose]
-def Records.holds (r : Records) (key : String) : Bool :=
-  r.sockets.contains key || r.notifies.contains key || r.checkpoints.contains key ||
-    r.endings.contains key ||
-    r.entries.contains key
-
-/-- What a process that held `name`'s locks leaves of the lock files as it lets them go: every other
-name's lock, and each lock of `name` a session's record still holds, the rest of the records as
-they were. -/
-@[expose]
-def Locks.releaseOf (records : Records) (name : String) : Records :=
-  { records with locks := records.locks.filter fun held => held != name || records.holds held }
-
-end Linger.Session
-
-namespace Linger.Session.Start
-
-/-- What `start` does with the name it is given. -/
-inductive Plan where
-  /-- No session holds the name: take it. -/
-  | take
-  /-- A live session holds the name: refuse, and say so. -/
-  | running
-  /-- A saved session holds the name: refuse, and say so, without resuming it. -/
-  | saved
-  deriving Repr, DecidableEq
-
-/-! ### A request's answer
-
-A command that asks a daemon for a program, as `start` and `resume` do, waits a bounded time for
-the daemon's report. When that wait runs out, the two race for the request's ticket: the daemon
-takes it at its commit point, before the session is visible, and the command takes it when it
-stops waiting. Whoever takes it decides whether the program runs, so the command's answer cannot
-contradict what happens. A daemon that took it runs the program only once a save on disk holds the
-session, so a session that a crash ends after the command heard it runs is one a resume finds. A
-command whose daemon took the ticket waits a bounded time more for it to say; past that, the
-command says that it cannot tell whether the program runs, which that daemon alone decides, rather
-than an answer the daemon could make false. -/
-
-/-- Who took a request's ticket. -/
-inductive Taker where
-  /-- The daemon, at its commit point: it runs the program, or reports why it could not. -/
-  | daemon
-  /-- The command, when its wait ran out: the daemon runs nothing. -/
-  | command
-  deriving Repr, DecidableEq
-
-/-- What a command answers about the program it asked for. -/
-inductive Answer where
-  /-- The program runs. -/
-  | started
-  /-- The program does not run. -/
-  | notStarted
-  /-- The daemon took the ticket and did not say, within the command's waits, whether the program
-  runs: that daemon decides it, and the command cannot tell. -/
-  | unknown
-  deriving Repr, DecidableEq
-
-/-- A request for a program, as the command and its daemon move it on. -/
-structure Request where
-  /-- Who took the ticket, once someone has. -/
-  taker : Option Taker := none
-  /-- Whether the daemon has decided: run the program, or not. -/
-  settled : Bool := false
-  /-- Whether a save on disk held the session when the daemon decided: its first, for a new
-  session, or the checkpoint a resume loads. -/
-  saved : Bool := false
-  /-- Whether the program runs. -/
-  runs : Bool := false
-  /-- What the command answered, once it has. -/
-  answer : Option Answer := none
-  deriving Repr, DecidableEq
-
-/-- How a request moves on, given the daemon's decision whether to run the program from whether
-it took the ticket (`proceeds`), its decision whether to begin it from whether a save on disk holds
-the session (`begins`), and the command's answer from whether it took the ticket and what it knows
-of whether the program runs, `none` when the daemon that took the ticket did not say (`answer`).
-Taking the ticket is one atomic step for either side, as unlinking one file name is: of two
-unlinks of a name, one succeeds. -/
-inductive Step (proceeds begins : Bool → Bool) (answer : Bool → Option Bool → Answer) :
-    Request → Request → Prop where
-  /-- The daemon reaches its commit point first and takes the ticket. -/
-  |
-  daemonTakes (r : Request) (free : r.taker = none) :
-    Step proceeds begins answer r { r with taker := some .daemon }
-  /-- Once someone took the ticket, the daemon decides, once: it runs the program when it took
-  the ticket and decides to, when a save on disk holds the session (`saved`) and it decides to
-  begin it, and when the program could start (`ok`). -/
-  |
-  daemonDecides (r : Request) (taken : r.taker.isSome = true) (fresh : r.settled = false)
-    (saved ok : Bool) :
-    Step proceeds begins answer r
-      { r with
-        settled := true, saved, runs := proceeds (r.taker == some .daemon) && begins saved && ok }
-  /-- The command's wait runs out first: it takes the ticket and answers. -/
-  |
-  commandTakes (r : Request) (free : r.taker = none) (unanswered : r.answer = none) :
-    Step proceeds begins answer r
-      { r with
-        taker := some .command, answer := some (answer true (some r.runs)) }
-  /-- The daemon took the ticket: the command answers once the daemon has decided. -/
-  |
-  commandAnswers (r : Request) (lost : r.taker = some .daemon) (decided : r.settled = true)
-    (unanswered : r.answer = none) :
-    Step proceeds begins answer r { r with answer := some (answer false (some r.runs)) }
-  /-- The daemon took the ticket and did not say, within the command's waits, what it decided, if
-  it has: the command answers without knowing whether the program runs. -/
-  |
-  commandGivesUp (r : Request) (lost : r.taker = some .daemon) (unanswered : r.answer = none) :
-    Step proceeds begins answer r { r with answer := some (answer false none) }
-
-/-- The states a request reaches from its start, by either side's steps in any order. -/
-inductive Reachable (proceeds begins : Bool → Bool) (answer : Bool → Option Bool → Answer) :
-    Request → Prop where
-  /-- Nobody has taken the ticket. -/
-  | init : Reachable proceeds begins answer {}
-  /-- One step further. -/
-  |
-  step {r s : Request} :
-    Reachable proceeds begins answer r →
-      Step proceeds begins answer r s → Reachable proceeds begins answer s
-
-end Linger.Session.Start
-
-namespace Linger.Session.Stop
-
-/-! ### How a session's processes end
-
-A session's program leads its own terminal session and its own process group. When the session
-ends, by a kill, by a signal to its daemon or by the program's own end, its daemon signals the
-program's process group, and the rest of its terminal session, with each `Send` of the session's
-ending in turn, then tells how the session ended and writes the end record. A process that left the
-terminal session with `setsid` is out of reach. -/
-
-/-- How long the processes of an ending session have after each signal: after the one that asks
-them to end, before SIGKILL ends what remains, and after SIGKILL, before the stop takes what still
-runs as stuck: the hang bound, `Os.hangMs`, since a loaded host slows a program that saves its work
-and never changes that it would. -/
-@[expose]
-def grace : Nat := Os.hangMs
-
-/-- Whom one signal of an ending reaches. -/
-inductive Target where
-  /-- The program alone, by its pid. -/
-  | program
-  /-- The program's whole process group, which it leads, by one signal to the group, and the
-  rest of its terminal session. -/
-  | group
-  deriving DecidableEq, Repr
-
-/-- One signal of an ending: whom it reaches, which signal, and how many milliseconds the daemon
-then waits for them to end. -/
-structure Send where
-  /-- Whom the signal reaches. -/
-  target : Target
-  /-- The signal's number. -/
-  signal : UInt32
-  /-- How long the daemon then waits, in milliseconds. -/
-  wait : Nat
-  deriving DecidableEq, Repr
-
-/-- Whether a signal to `target` reaches the process `pid`, of the program `program` whose process
-group `inGroup program` tells: the program alone, or every process the group signal reaches. -/
-@[expose]
-def reach (program : Nat) (inGroup : Nat → Nat → Bool) : Target → Nat → Bool
-  | .program, pid => pid == program
-  | .group, pid => inGroup program pid
-
-/-- Of the processes `alive`, those still running after `send`: `reaches send.target pid` says
-whether its signal reaches `pid`, and `gone signal ms pid` whether `pid` has ended `ms`
-milliseconds after `signal` reached it. -/
-@[expose]
-def survivors (reaches : Target → Nat → Bool) (gone : UInt32 → Nat → Nat → Bool) (alive : List Nat)
-    (send : Send) : List Nat :=
-  alive.filter fun pid => !(reaches send.target pid && gone send.signal send.wait pid)
-
-/-- How a daemon ends its program, the program's whole process group and every other process of
-its terminal session: the signals it sends, in order, each to the group and with the
-milliseconds it then waits for them to end. SIGHUP first, as a terminal that hangs up sends, so a
-program can save its work, then SIGKILL to whatever outlives the grace. `stops_exactly` holds a
-session's ending to it, so a change to its signals, their order, whom each reaches or how long the
-daemon then waits is a change of that claim. -/
-@[expose]
-def ending : List Send := [⟨.group, 1, grace⟩, ⟨.group, 9, grace⟩]
-
-end Linger.Session.Stop
-
-namespace Linger.Session.Wire
-
-/-- The protocol level a daemon speaks, which `info` reports as `protocol`, so a client can
-refuse a request an older daemon cannot serve before sending it. Level 1 refuses a message it
-does not know; level 2 also says how a program ended (`Msg.ended`); level 3 attaches with the
-mode the client asks for (`Msg.attach`, tag 18) and reads the attach of levels 1 and 2, tag 3,
-which carried only a size, as a message it does not know, so across a mismatch either side
-refuses the other's attach; level 4 also says when a signal stopped the daemon, which saved the
-session (`Msg.saved`, tag 19), where an older client would hear only that its connection was
-lost; level 5 also says, first in an `info` answer, how many bytes of the connection's input the
-daemon dropped, when it dropped any (`Msg.dropped`, tag 22), which an older client that sent input
-reads as a message it does not know, and a connection that never typed never hears. A
-daemon that reports no level predates the field and drops an unknown message silently. An attach
-refuses a daemon of any earlier level, as one that reports none. -/
-@[expose]
-def protocol : Nat := 5
-
-/-- Largest payload a frame may carry. Reads from the OS are ≤ 64 KiB, so honest senders stay
-far below; a frame claiming more is either corruption or an attack, and the decoder turns it
-into a connection error rather than memory growth. -/
-@[expose]
-def maxPayload : Nat := 262144
-
-/-- The most bytes of a session's record text an `info` answer carries, 1 MiB: a daemon answers
-the `info` of a session whose text is longer with its refusal (`infoRefusal`) instead. -/
-@[expose]
-def infoCap : Nat := 1048576
-
-/-- The refusal a daemon answers the `info` of a session whose record text is longer than
-`infoCap` bytes with, as an error: `info reply exceeds the byte limit`, in UTF-8. -/
-@[expose]
-def infoRefusal : List UInt8 := "info reply exceeds the byte limit".toUTF8.toList
-
-/-- The message vocabulary. Payload-carrying constructors keep raw
-bytes; numeric fields are encoded LE at the payload layer. `unknown`
-makes the decoder total: a tag from a newer peer is data. -/
-inductive Msg where
-  /-- client → daemon: bytes for the pty (keystrokes, pastes). -/
-  | input (bytes : List UInt8)
-  /-- daemon → client: bytes from the pty (also used for history/restore). -/
-  | output (bytes : List UInt8)
-  /-- client → daemon: my terminal is now cols×rows, 0 in either for a terminal with no size. -/
-  | resize (cols rows : UInt32)
-  /-- client → daemon: I am a live client with these rights, on a cols×rows terminal; stream
-  output to me. -/
-  | attach (mode : Mode) (cols rows : UInt32)
-  /-- client → daemon: disconnect every attached client (incl. me). -/
-  | detachAll
-  /-- client → daemon: terminate the session. -/
-  | kill
-  /-- client → daemon: describe yourself (one-shot). -/
-  | info
-  /-- daemon → client: `k\tv\n` lines, one per field of the session's record. -/
-  | infoReply (bytes : List UInt8)
-  /-- client → daemon: send scrollback and the screen as output frames, then `done`. -/
-  | history
-  /-- daemon → client: the session ended, with the status a shell would report for its
-  program (`Outcome.status`). -/
-  | exited (status : UInt32)
-  /-- client → daemon: hold this connection open until the child exits. -/
-  | wait
-  /-- daemon → client: end of a request/reply exchange. -/
-  | done
-  /-- daemon → client: request failed, human-readable reason. -/
-  | err (msg : List UInt8)
-  /-- client → daemon: send the current screen (grid only, plain text) as
-  output frames, then `done`. `linger capture` — and it marks the session
-  seen (a capture is a look). -/
-  | screen
-  /-- daemon → client: how the session's program ended, sent just before `exited`, which
-  carries the same ending as the status a shell would report. -/
-  | ended (outcome : Outcome)
-  /-- daemon → client: this signal stopped the daemon, which saved the session before its
-  program ended; no status follows, since the program has none to report. -/
-  | saved (signal : UInt8)
-  /-- client → daemon: replace your image with the program at this path, which carries the
-  session over without ending it, as a command does when it hands the daemon over to its own
-  binary. -/
-  | upgrade (exe : List UInt8)
-  /-- daemon → client: how many bytes of this connection's input the daemon dropped since the
-  connection came, as many as `Peer.droppedCap` at most, the session's program having left them
-  no room (`Buf.Queue.offer`); first in an `info` answer, when it dropped any
-  (`Effect.dropsTold`). -/
-  | dropped (bytes : UInt32)
-  /-- any tag this version does not know: skipped, never fatal. -/
-  | unknown (tag : UInt8) (payload : List UInt8)
-  deriving Repr, DecidableEq, Inhabited
-
-/-- A message the encoder may send: its bytes fit one frame's payload, and an `unknown` message
-carries a tag this version leaves unassigned, 3, the attach of levels 1 and 2, 11 to 13, the
-label requests of versions before the session record had fields of its own, 21, the description
-request of versions before a session's name said what it is, or one above 22, so that it cannot
-read back as a known one. -/
-@[expose]
-def Msg.Fits : Msg → Prop
-  | .input bytes | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes =>
-    bytes.length ≤ maxPayload
-  | .unknown tag payload =>
-    payload.length ≤ maxPayload ∧
-      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 23 ≤ tag.toNat)
-  | _ => True
-
-/-- A request that looks at the session: an attach, which shows its screen, or a capture of
-it. -/
-@[expose]
-def Msg.Looks : Msg → Prop
-  | .attach _ _ _ | .screen => True
-  | _ => False
-
-/-- A message with the bytes an `input` carries left out, so that two messages the same but for
-the input a person typed read the same. -/
-@[expose]
-def Msg.blind : Msg → Msg
-  | .input _ => .input []
-  | m => m
-
-/-- What a decoder reads from chunks fed one after another, starting in state `d`, as the
-runtime's read loop feeds one chunk each poll round: the state after the last chunk, and every
-message read, in order. -/
-@[expose]
-def feedAll {D : Type} (feed : D → List UInt8 → D × List Msg) (d : D) :
-    List (List UInt8) → D × List Msg
-  | [] => (d, [])
-  | c :: cs =>
-    let r := feed d c
-    let rest := feedAll feed r.1 cs
-    (rest.1, r.2 ++ rest.2)
-
-/-- The length a frame's header announces of its payload, from its four length bytes, the least
-significant first. -/
-@[expose]
-def announced (l0 l1 l2 l3 : UInt8) : Nat :=
-  l0.toNat + 256 * (l1.toNat + 256 * (l2.toNat + 256 * l3.toNat))
-
-/-- **The whole frames of a stream, and the bytes after them**: each frame in turn, a tag, the
-payload's length in four bytes (`announced`) and the payload, while a frame's header announces at
-most `maxPayload` bytes and the stream holds them all; then the header of a frame that announces
-more, all of the stream a decoder needs to fail, or else the bytes of a frame the stream does not
-hold whole. -/
-@[expose]
-def frames (bytes : List UInt8) : List (List UInt8) × List UInt8 :=
-  match bytes with
-  | t :: l0 :: l1 :: l2 :: l3 :: rest =>
-    if maxPayload < announced l0 l1 l2 l3 then ([], [t, l0, l1, l2, l3])
-    else
-      if rest.length < announced l0 l1 l2 l3 then ([], bytes)
-      else
-        ((t :: l0 :: l1 :: l2 :: l3 :: rest.take (announced l0 l1 l2 l3)) ::
-            (frames (rest.drop (announced l0 l1 l2 l3))).1,
-          (frames (rest.drop (announced l0 l1 l2 l3))).2)
-  | _ => ([], bytes)
-termination_by bytes.length
-decreasing_by all_goals simp only [List.length_drop, List.length_cons]; omega
-
-/-- **What a decoder holds of a stream**: the bytes after the stream's whole frames (`frames`), of
-a frame the stream does not hold whole, or the header that fails it. -/
-@[expose]
-def held (bytes : List UInt8) : List UInt8 := (frames bytes).2
-
-/-- What a stream holds past its first `n` whole frames: the frames after them, then what a
-decoder holds of it (`held`). -/
-@[expose]
-def after (n : Nat) (bytes : List UInt8) : List UInt8 :=
-  ((frames bytes).1.drop n).flatten ++ (frames bytes).2
-
-/-- Whether a message from its daemon ends an attach: how the session's program ended, the status
-of that ending, that a signal stopped the daemon, which saved the session, or a refusal. -/
-@[expose]
-def Msg.ends : Msg → Bool
-  | .ended _ | .exited _ | .saved _ | .err _ => true
-  | _ => false
-
-/-- Whether a message tells how a session ended, as `Ending.told` tells it: how its program ended,
-the status of that ending, or that a signal stopped the daemon, which saved the session. -/
-@[expose]
-def Msg.Tells : Msg → Prop
-  | .ended _ | .exited _ | .saved _ => True
-  | _ => False
-
-/-- **The bytes an attach client writes to its terminal** of the messages one read of its
-daemon's connection brings: each output's payload, in order, up to the first message that ends the
-attach (`Msg.ends`). -/
-@[expose]
-def shown : List Msg → List UInt8
-  | [] => []
-  | .output bytes :: rest => bytes ++ shown rest
-  | m :: rest => if m.ends then [] else shown rest
-
-/-- **A codec**: how linger frames each message a client and its daemon exchange (`encode`) and
-reads messages back from the bytes a connection brings, with a decoder (`D`) that starts as one
-that read nothing (`start`), reads one chunk after another (`feed`) and may fail (`failed`), how
-the bytes a person types travel to a session's program (`inputFrames`), which protocol levels an
-attach admits (`admits`), and how the fields of a daemon's `info` answer read under this
-version's names (`named`). -/
-structure Codec where
-  /-- The bytes of one message's frame. -/
-  encode : Msg → List UInt8
-  /-- What a decoder holds of the frames a connection's bytes brought. -/
-  D : Type
-  /-- The decoder of a connection that brought nothing. -/
-  start : D
-  /-- Whether a decoder failed, its connection's framing broken: both ends drop a connection whose
-  decoder failed, rather than hold its bytes without bound. -/
-  failed : D → Bool
-  /-- Read one chunk with a decoder: the decoder after it, and the messages the chunk completed,
-  in order. -/
-  feed : D → List UInt8 → D × List Msg
-  /-- The `input` messages that carry typed bytes to a session's program, in order. -/
-  inputFrames : List UInt8 → List Msg
-  /-- Whether an attach goes to a daemon whose `info` answer reports the protocol level `level`,
-  `none` for an answer that reports no level. -/
-  admits : Option Nat → Bool
-  /-- A daemon's `info` answer, its fields read under this version's names. -/
-  named : List (String × String) → List (String × String)
-
-/-- Total: a payload that is no ending this version knows reads as `unknown`, so a newer
-daemon's ending is never misreported as an exit code or a signal. -/
-@[expose]
-def readOutcome : List UInt8 → Outcome
-  | 0 :: code :: _ => .exited code
-  | 1 :: signal :: _ => .signaled signal
-  | _ => .unknown
-
-/-- The frame of a message whose tag is `tag` and whose payload is `payload`: the tag, the
-payload's length in four bytes, the least significant first, and the payload. -/
-@[expose]
-def frame (tag : UInt8) (payload : List UInt8) : List UInt8 :=
-  tag ::
-      [UInt8.ofNat payload.length, UInt8.ofNat (payload.length / 256),
-        UInt8.ofNat (payload.length / 65536), UInt8.ofNat (payload.length / 16777216)] ++
-    payload
-
-/-- **The frames of the requests a linger sends an older daemon**, as every linger that has them
-frames them: a request for the session's record (`info`, tag 6) and one to end it (`kill`, tag 5),
-each with no payload, as every linger since the first that spoke the wire, the daemons a takeover
-reaches among them; and a request to replace the daemon's image with the program at a path
-(`upgrade`, tag 20), whose payload is the path, as every linger since the first that handed a
-session over, at format 1; `none` for every other message. -/
-@[expose]
-def frozen : Msg → Option (List UInt8)
-  | .info => some (frame 6 [])
-  | .kill => some (frame 5 [])
-  | .upgrade exe => some (frame 20 exe)
-  | _ => none
-
-end Linger.Session.Wire
-
-/-! ## What the bytes of a name's end record hold -/
-
-namespace Linger.Session.Record
-
-/-- Back from `progressCode`; any other number is no progress. -/
-@[expose]
-def progressOfCode : UInt8 → Option Terminal.Mediation.Progress
-  | 1 => some .normal
-  | 2 => some .error
-  | 3 => some .indeterminate
-  | 4 => some .paused
-  | _ => none
-
-/-- What a daemon saw, back from `seenByte`, with no start; `none` for a byte no answer has. -/
-@[expose]
-def seenOfByte (flags : UInt8) : Option Seen :=
-  if flags < 40 then
-    some
-      { progress := progressOfCode (flags / 8), running := flags &&& 1 != 0,
-        unseen := flags &&& 2 != 0, asks := flags &&& 4 != 0 }
-  else none
-
-/-- The number these bytes hold, base 256, the most significant first. -/
-@[expose]
-def bytesNat (bytes : List UInt8) : Nat := bytes.foldl (fun n b => 256 * n + b.toNat) 0
-
-/-- The record these bytes hold, or `none` for bytes no version 1, 3 or 4 record has. -/
-@[expose]
-def decode : List UInt8 → Option Record
-  | [0x4C, 0x4E, 0x47, 0x45, 1, 0] => some (.running none)
-  | [0x4C, 0x4E, 0x47, 0x45, 3, 0, flags] => (seenOfByte flags).map fun seen => .running (some seen)
-  | 0x4C :: 0x4E :: 0x47 :: 0x45 :: 4 :: 0 :: flags :: start =>
-    (seenOfByte flags).map fun seen =>
-      .running (some { seen with askedAt := some (bytesNat start) })
-  | [0x4C, 0x4E, 0x47, 0x45, 1, 1, kind, code] => some (.ended (Wire.readOutcome [kind, code]))
-  | [0x4C, 0x4E, 0x47, 0x45, 1, 2, signal] => some (.saved signal)
-  | [0x4C, 0x4E, 0x47, 0x45, 1, 3] => some .dismissed
-  | _ => none
-
-/-- The newest format of the end records this version writes, a running session's whose ask has a
-start. -/
-@[expose]
-def version : Nat := 4
-
-/-- The formats of the end records this version reads: every format from the first to the newest
-it writes. -/
-@[expose]
-def formats : List Nat := List.range' 1 version
-
-/-- The first bytes of an end record of format `v`: `"LNGE"`, then the format's number, one
-byte. -/
-@[expose]
-def header (v : Nat) : List UInt8 := [0x4C, 0x4E, 0x47, 0x45, UInt8.ofNat v]
-
-/-- Whether `bytes` begin with the header of format `v`, as an end record of that format does. -/
-@[expose]
-def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
-
-/-- What an end record says its daemon saw: a running record's, and nothing of any other. -/
-@[expose]
-def seenOf : Record → Option Seen
-  | .running seen => seen
-  | _ => none
-
-/-- What a reader holding the name learns from the name's end record file: with no file, that no
-session has taken the name (`none`); from an ended record, how its program ended; from a saved
-record, that a signal stopped its daemon, which saved the session, and no outcome of its
-program; from a dismissed record, that a kill dismissed a saved tmux pane and nothing ended; and
-from a running record, whose session gave the name up without saying how it ended,
-or from bytes that are no record, that its program's ending is unknown. -/
-@[expose]
-def answer : Option (List UInt8) → Option Ending
-  | none => none
-  | some bytes =>
-    match decode bytes with
-    | some (.ended outcome) => some (.program outcome)
-    | some (.saved signal) => some (.saved signal)
-    | some .dismissed => some .dismissed
-    | _ => some (.program .unknown)
-
-/-- **An end record an older linger wrote**, frozen: the format its header names, its bytes, what
-a reader holding the name learns from them, and what a summary reads from them of what the
-session's daemon saw. -/
-structure Reference where
-  /-- The format its header names. -/
-  format : Nat
-  /-- Its bytes, as a linger of that format wrote them. -/
-  bytes : List UInt8
-  /-- What a reader holding the name learns from them. -/
-  answer : Ending
-  /-- What a summary reads from them of what the session's daemon saw, which it would otherwise
-  ask the daemon: `none` for a record that publishes nothing, so that the summary asks. -/
-  seen : Option Seen
-
-/-- **An end record of each format**, from the first to the newest this version writes, as a
-daemon of a linger that writes it wrote it, or its encoder, compiled from its sources: what a
-reader holding the name learns from each, and what a summary reads from each of what the
-session's daemon saw. Of format 1, the record of a program SIGHUP ended, as the daemon of linger
-build 161 wrote it at a kill, which publishes nothing; of formats 2, 3 and 4, the records of
-running sessions, whose ending a reader does not learn, as the daemons of linger builds 198, 241
-and 439 wrote them: format 2's publishes nothing, so that a summary asks the daemon, as every
-reader since format 3 has; format 3's that its daemon saw nothing; and format 4's an ask, the bell
-the session rang, with the start its daemon gave it; and of format 3 again, the record of a
-running session whose program declared progress under way, as the encoder of linger build 215,
-compiled from its sources, wrote it of what its own machine saw: that build wrote 1 for a program
-working, as every later build writes it for a command running, so it publishes a command running
-and no progress, as a reader of every later build reads it. -/
-@[expose]
-def references : List Reference :=
-  [{ format := 1, bytes := [0x4C, 0x4E, 0x47, 0x45, 1, 1, 1, 1], answer := .program (.signaled 1),
-     seen := none },
-    { format := 2, bytes := [0x4C, 0x4E, 0x47, 0x45, 2, 0, 1], answer := .program .unknown,
-      seen := none },
-    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 0], answer := .program .unknown,
-      seen := some { progress := none, running := false, unseen := false, asks := false } },
-    { format := 4, bytes := [0x4C, 0x4E, 0x47, 0x45, 4, 0, 4, 144, 154, 189, 242],
-      answer := .program .unknown,
-      seen :=
-        some
-          { progress := none, running := false, unseen := false, asks := true,
-            askedAt := some 2426060274 } },
-    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 1], answer := .program .unknown,
-      seen := some { progress := none, running := true, unseen := false, asks := false } }]
-
-end Linger.Session.Record
 
 namespace Linger.Session
 
@@ -792,6 +65,13 @@ def Ending.told : Ending → List Msg
   | .saved signal => [.saved signal]
   | .dismissed => []
 
+/-- Whether an ending is its program's, which a visit shows, tells and discards in either mode
+(`Linger.App.Recovery.visit`), as against a signal's, which saved the session to resume. -/
+@[expose]
+def Ending.isProgram : Ending → Bool
+  | .program _ => true
+  | _ => false
+
 /-- The most bytes of a connection's input a session counts as dropped: as many as a `UInt32`
 holds, so that its `info` answer tells the count exactly (`Wire.Msg.dropped`). -/
 @[expose]
@@ -827,6 +107,37 @@ structure Peer where
   (`Output.outside`) until the string ends (`Output.joinedAfter`). -/
   joined : Bool := false
   deriving Repr, DecidableEq, Inhabited
+
+/-- Whether a message from a connection with the record `c` is a request that expects a reply: an
+attach, a kill, an `info`, as `ls` and `rename` ask, a capture (`screen`, `history`), a `wait`, an
+upgrade and a tag this version does not know; and keys and a size from a connection not attached,
+as `send` and `resize` open. Keys and a size from an attached connection, which the session's
+output answers, `detachAll`, which its closes answer, and daemon-to-client vocabulary expect
+none. -/
+@[expose]
+def Wire.Msg.asks (c : Peer) : Wire.Msg → Bool
+  | .attach .. | .kill | .info | .history | .screen | .wait | .upgrade _ | .unknown .. => true
+  | .input _ | .resize .. => !c.attached
+  | _ => false
+
+/-- Whether a message is an attach. -/
+@[expose]
+def Wire.Msg.isAttach : Wire.Msg → Bool
+  | .attach .. => true
+  | _ => false
+
+/-- Whether a message would drive the program's terminal: keys to type into it, or a size to give
+it. -/
+@[expose]
+def Wire.Msg.drives : Wire.Msg → Bool
+  | .input _ | .resize .. => true
+  | _ => false
+
+/-- Whether a message asks to replace the daemon's image. -/
+@[expose]
+def Wire.Msg.isUpgrade : Wire.Msg → Bool
+  | .upgrade _ => true
+  | _ => false
 
 /-- What the operating system reports of the foreground of a session's terminal: the leader of
 its foreground process group, with the words that process runs with and its directory, as the
@@ -1113,10 +424,17 @@ inductive Effect (Plan : Type) where
   a capture of the name shows once the session has ended, until the next session takes the name
   or a kill discards it. -/
   | finalScreen
+  /-- Delete the name's final screen, as a kill of a session that ended discards it, as one with
+  no daemon does. -/
+  | dropFinalScreen
   /-- Leave this as the name's end record, which the daemon writes before it gives the name
   up. -/
   | record (record : Record)
-  /-- Stop the daemon; no later event is handled. -/
+  /-- Stop the daemon once the fence that gives its name up releases it (`Disk.Fence.release`):
+  the driver handles no later event of its batch, and while a fence waits for the daemon's writes
+  no event is handled; a daemon that then holds the name for a late write (`Disk.Next.hold`)
+  handles every event it hears, as a session that ended answers it (`EndedAnswers`), until its
+  last write is over. -/
   | exit
   /-- Replace the daemon's image with the program at `exe`, which carries the session over, and
   answer connection `id`: once the new image serves, or with why the old one keeps serving. -/
@@ -1290,6 +608,29 @@ def Effect.drops {Plan : Type} : Effect Plan → Bool
 @[expose]
 def Effect.exits {Plan : Type} : Effect Plan → Bool
   | .exit => true
+  | _ => false
+
+/-- Whether an effect is one a session may still ask once it has ended, while its daemon holds the
+name until its last write lands: one that answers a connection, a message, a repaint or a close,
+and the discards a kill asks, of the checkpoint and the final screen, and an attach, of the
+checkpoint. Nothing writes to, types into or resizes the program's terminal, which no program
+reads once the stop sequence ended its group, and nothing saves, stops, ends, exits or replaces
+the daemon's image. -/
+@[expose]
+def Effect.afterEnd {Plan : Type} : Effect Plan → Bool
+  | .send .. | .replay .. | .close _ | .dropCheckpoint | .dropFinalScreen => true
+  | _ => false
+
+/-- Whether an effect sends a message to the connection `id`. -/
+@[expose]
+def Effect.sendsTo {Plan : Type} (id : Nat) : Effect Plan → Bool
+  | .send to _ => to == id
+  | _ => false
+
+/-- Whether an effect streams a repaint to the connection `id`. -/
+@[expose]
+def Effect.replaysTo {Plan : Type} (id : Nat) : Effect Plan → Bool
+  | .replay to _ => to == id
   | _ => false
 
 /-- xterm's report that the terminal lost focus: `CSI O`. -/
@@ -1638,11 +979,12 @@ def DetachAll.effects {Plan : Type} (roster : List Peer) (id : Nat) : List (Effe
 /-- **The ending protocol** (`ending_protocol`), of a machine, how it boots, how it loads a
 handoff and its transition, observed through its connections `peers` and its terminal `terminal`:
 at every state the machine reaches, an event that ends the session asks for exactly what
-`Ending.effects` lists, given the output it flushes, and leaves the terminal as it was; any other
-event asks for no end record, final screen or exit, and, before any ending, tells no connection how
-the session ended; and, before any ending, a `wait` from a connection the protocol shows leaves
-that connection waiting, so that the ending, which tells each connection attached or waiting, tells
-it. -/
+`Ending.effects` lists, given the output it flushes, when no event before it ended the session
+(`Trace.unended`), and leaves the terminal as it was; any other event asks for no end record,
+final screen or exit, and, before any ending, tells no connection how the session ended; and,
+before any ending, a `wait` from a connection the protocol shows leaves that connection waiting,
+so that the ending, which tells each connection attached or waiting, tells it. What an ended
+session asks is in `EndedAnswers`. -/
 @[expose, reducible]
 def EndingProtocol {V S W T Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1650,9 +992,10 @@ def EndingProtocol {V S W T Plan : Type}
     (peers : S → List Peer) (terminal : S → T) : Prop :=
   (∀ (o : Origin V) (pre : List Event) (ev : Event),
       ((ev.ends true).isSome = true →
-          (reach boot load step o pre).map (fun s => (step s ev).2) =
-              (reach boot load step o pre).map
-                (fun s => Ending.effects ev (peers s) ((step s ev).2.filter Effect.isOutput)) ∧
+          (Trace.unended pre = true →
+              (reach boot load step o pre).map (fun s => (step s ev).2) =
+                (reach boot load step o pre).map
+                  (fun s => Ending.effects ev (peers s) ((step s ev).2.filter Effect.isOutput))) ∧
             (reach boot load step o (pre ++ [ev])).map terminal =
               (reach boot load step o pre).map terminal) ∧
         ((ev.ends true).isNone = true →
@@ -1675,11 +1018,12 @@ framer cannot read, ask only effects addressed to it and saves (`Effect.only`); 
 version does not know (`Unknown.is`), from a connection the state holds a record of, asks exactly
 its refusal; every event leaves a connection the rights `Rights.after` gives it, and asks the pty
 exactly the sizes the size rule owes it (`Size.owed`), read from the messages and never from the
-effects; a message leaves the terminal the size the rule gives it (`Size.after`); a message of
-either kind leaves the terminal as it was; and so do bytes a framer cannot read, whoever sent
-them; and a writer's `detachAll` asks exactly the close of every attached connection and then
-`done` (`DetachAll.effects`), and its `upgrade`, from a connection not attached, asks exactly the
-upgrade it names. -/
+effects; a message leaves the terminal the size the rule gives it (`Size.after`); once an event
+ended the session (`Trace.unended`), no event asks the pty a size and no message changes the
+terminal's; a message of either kind leaves the terminal as it was; and so do bytes a framer
+cannot read, whoever sent them; and a writer's `detachAll` asks exactly the close of every
+attached connection and then `done` (`DetachAll.effects`), and its `upgrade`, from a connection
+not attached, asks exactly the upgrade it names before the session ended. -/
 @[expose, reducible]
 def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1697,9 +1041,10 @@ def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
               (client? (step s ev).1 id).map Rights.of ==
                 Rights.after (client? s) (roster s).length ev id &&
               (step s ev).2.filterMap Effect.ptySize ==
-                Size.owed (client? s) (roster s) (size s) ev &&
+                (bif Trace.unended pre then Size.owed (client? s) (roster s) (size s) ev else []) &&
               size (step s (.msg id m)).1 ==
-                Size.after (client? s) (roster s) (size s) (.msg id m)) =
+                (bif Trace.unended pre then Size.after (client? s) (roster s) (size s) (.msg id m)
+                else size s)) =
         true ∧
       (reach boot load step o (pre ++ [.msg id m])).map terminal =
         (reach boot load step o pre).map
@@ -1715,6 +1060,7 @@ def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
               c.mode = .writable →
               (step s (.msg id .detachAll)).2 = DetachAll.effects (roster s) id ∧
                 (c.attached = false →
+                  Trace.unended pre = true →
                   ∀ exe, (step s (.msg id (.upgrade exe))).2 = [.upgrade id exe])
 
 /-- **Typed input is never recorded** (`input_unrecorded`), of a machine, how it boots, how it
@@ -1738,9 +1084,11 @@ the message `m` of the connection `id`, on a host where `gone sig ms pid` says w
 `pid` has ended `ms` milliseconds after the signal `sig` reached it, and `member pgid pid` and
 `reaches pgid pid` whether `pid` is in the process group `pgid` and whether a signal to that group
 reaches it: at every state the machine reaches, only an ending or a writer's kill asks the stop,
-and only a tick, a connection's leaving and an ending a save, of which only an ending deletes the
-checkpoint; a writer's kill (`Event.kills` at `.msg`) asks exactly the stop and the close of its
-connection (`Kill.only`), and leaves the terminal as it was; and a connection's close asks at most
+and only a tick, a connection's leaving and an ending a save; before the session ended
+(`Trace.unended`), only an ending deletes the checkpoint, and a writer's kill (`Event.kills` at
+`.msg`) asks exactly the stop and the close of its connection (`Kill.only`), what a kill of an
+ended session asks being in `EndedAnswers`; a writer's kill leaves the terminal as it was; and a
+connection's close asks at most
 a save and the report that the program lost focus (`Effect.closeOnly`), and leaves the terminal as
 it was. The stop sequence is linger's ending (`Stop.ending`), its signals, their order, whom each
 reaches and how long the daemon then waits: SIGHUP to the program's group, then SIGKILL to it,
@@ -1766,10 +1114,13 @@ def StopsExactly {V S W T Plan : Type}
             (fun s =>
               (!((step s ev).2.any Effect.saves) ||
                   (ev.isTick || ev.leaves (client? s) || (ev.ends true).isSome)) &&
-                (!((step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
+                (!Trace.unended pre || !((step s ev).2.any Effect.drops) ||
+                  (ev.ends true).isSome)) =
           true ∧
         (reach boot load step o pre).all
-            (fun s => !(Event.msg id m).kills (client? s) || Kill.only id (step s (.msg id m)).2) =
+            (fun s =>
+              !Trace.unended pre || !(Event.msg id m).kills (client? s) ||
+                Kill.only id (step s (.msg id m)).2) =
           true ∧
         (reach boot load step o (pre ++ [.msg id m])).map terminal =
           (reach boot load step o pre).map
@@ -1782,6 +1133,57 @@ def StopsExactly {V S W T Plan : Type}
           (reach boot load step o pre).map terminal ∧
         ending = Stop.ending ∧
         ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = []
+
+/-- **An ended session answers every request and touches nothing** (`ended_answers`), of a
+machine, how it boots, how it loads a handoff and its transition, read through the record an
+identifier finds (`client?`): at every state the machine reaches after an event ended its session,
+as its daemon holds the name until its last write lands, each event asks only effects that answer
+a connection and the discards a kill and an attach ask (`Effect.afterEnd`): nothing writes to,
+types into or resizes the program's terminal, and no end record, final screen, save, stop, exit or
+upgrade, so nothing ends the session a second time, saves it again or replaces its image while a
+write of it is in flight. And there, of the ending (`e`), a message from a connection the state
+holds a record of (`c`): a request that expects a reply (`Wire.Msg.asks`) gets one, so none is
+dropped in silence; every answer that says what became of the session tells the ending, as
+`Ending.told` does, and never in other words: a `wait` is told it at once, and nothing else; keys
+and a size from a connection not attached, as `send` and `resize` open them, are told it, and
+typed and sized nowhere, and from an attached one ask nothing; a writer's upgrade, from a
+connection not attached, is told it and replaces nothing; a writer's kill discards the checkpoint
+and the final screen, as a kill with no daemon does, is told the ending and its connection closes;
+and an attach shows a screen, is told the ending and nothing else, and discards the checkpoint
+exactly after its program's ending, as a visit does in either mode (`Linger.App.Recovery.visit`),
+keeping a signal's saved session to resume once the name is free. -/
+@[expose, reducible]
+def EndedAnswers {V S W Plan : Type} [DecidableEq Plan]
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (client? : S → Nat → Option Peer) : Prop :=
+  (∀ (o : Origin V) (pre : List Event) (ev : Event),
+      Trace.unended pre = false →
+        (reach boot load step o pre).all (fun s => (step s ev).2.all Effect.afterEnd) = true) ∧
+    ∀ (o : Origin V) (pre post : List Event) (ev : Event) (e : Ending) (id : Nat) (m : Wire.Msg),
+      Trace.unended pre = true →
+        (ev.ends true).map Prod.fst = some e →
+        (reach boot load step o (pre ++ ev :: post)).all
+            (fun s =>
+              (client? s id).all fun c =>
+                (!Wire.Msg.asks c m || (step s (.msg id m)).2.any (Effect.sendsTo id)) &&
+                  (m != .wait || (step s (.msg id m)).2 == e.told.map (Effect.send id)) &&
+                  (!m.drives ||
+                    (step s (.msg id m)).2 ==
+                      (if c.attached then [] else e.told.map (Effect.send id))) &&
+                  (!m.isUpgrade || c.attached || c.mode != .writable ||
+                    (step s (.msg id m)).2 == e.told.map (Effect.send id)) &&
+                  (m != .kill || !(Event.msg id m).kills (client? s) ||
+                    (step s (.msg id m)).2 ==
+                      [Effect.dropCheckpoint, Effect.dropFinalScreen] ++
+                        e.told.map (Effect.send id) ++
+                        [Effect.close id]) &&
+                  (!m.isAttach || c.attached ||
+                    (step s (.msg id m)).2.any (Effect.replaysTo id) &&
+                      (step s (.msg id m)).2.filter (Effect.sendsTo id) ==
+                        e.told.map (Effect.send id) &&
+                      (step s (.msg id m)).2.contains Effect.dropCheckpoint == e.isProgram)) =
+          true
 
 /-! ## What reaches the screen and the program -/
 
@@ -1890,8 +1292,10 @@ def Hears.owed {V : Type}
 whose records `client?` finds and whose connections are `roster`, and whose screen, scanner and
 terminal modes `screen`, `scanner` and `modes` observe, with the mediation `mediate`: at every
 state the machine reaches, each event writes the program's terminal
-exactly what `Hears.owed` gives; a chunk of output asks those writes before any other effect
-(`Effect.ptyLeads`); and an input message asks nothing but writes to the program's terminal. -/
+exactly what `Hears.owed` gives, and nothing once an event ended the session (`Trace.unended`),
+whose program no longer reads it; a chunk of output asks those writes before any other effect
+(`Effect.ptyLeads`); and, before the session ended, an input message asks nothing but writes to
+the program's terminal. -/
 @[expose, reducible]
 def HearsExactly {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1903,12 +1307,14 @@ def HearsExactly {V S W Plan : Type}
     (reach boot load step o pre).map (fun s => (step s ev).2.filterMap Effect.pty?) =
         (reach boot load step o pre).map
           (fun s =>
-            Hears.owed mediate (modes (screen s)).focusEvents (client? s) (roster s)
-              (screen s, scanner s) ev) ∧
+            bif Trace.unended pre then
+              Hears.owed mediate (modes (screen s)).focusEvents (client? s) (roster s)
+                (screen s, scanner s) ev
+            else []) ∧
       (reach boot load step o pre).all
           (fun s =>
             Effect.ptyLeads (step s (.ptyOut chunk)).2 &&
-              (step s (.msg id (.input chunk))).2.all (·.pty?.isSome)) =
+              (!Trace.unended pre || (step s (.msg id (.input chunk))).2.all (·.pty?.isSome))) =
         true
 
 /-- The bytes of the connection `id`'s input an event says the daemon dropped: a drop's frame, of
@@ -2143,13 +1549,14 @@ handoff and its transition, whose records `client?` finds and whose connections 
 whose screen and scanner `screen` and `scanner` observe, with a terminal of `cols` columns and
 `rows` rows that `resize` resizes, the mediation `mediate`, which `finish` ends, the repaint
 `start` of a screen, the text `screenText` a capture of a screen shows and the text `historyText` a
-capture of its history shows: at every state the machine reaches, each event
-asks the pty's resizes and the repaints `Repaint.owed` gives, in order, so that an attach is
-answered by a repaint of the screen as its size leaves it, to its connection alone; an attach of
-a connection not yet attached (`Repaint.first`) asks nothing before its repaint but the pty's
-resize and the focus-in report, in that order (`Repaint.leads`); a chunk of output asks nothing
-but writes to the program's terminal and output frames; at every event but a connection's message
-or bytes its framer cannot read, the output frames are the bytes the event releases
+capture of its history shows: at every state the machine reaches, each event asks the pty's
+resizes and the repaints `Repaint.owed` gives, in order, so that an attach is answered by a
+repaint of the screen as its size leaves it, to its connection alone, and, once an event ended the
+session (`Trace.unended`), no resize and a repaint of the screen as it is; an attach of a
+connection not yet attached (`Repaint.first`) asks nothing before its repaint but the pty's resize
+and the focus-in report, in that order (`Repaint.leads`); a chunk of output asks nothing but
+writes to the program's terminal and output frames; at every event but a connection's message or
+bytes its framer cannot read, the output frames are the bytes the event releases
 (`Output.released`), the same frames to each attached connection, in roster order, in frames that
 fit and that cut no UTF-8 character and no whole OSC that fits a frame (`Output.Sent`), so that a
 client that leaves between two frames leaves its terminal outside both, but to a connection that
@@ -2174,8 +1581,13 @@ def ClientsSeeScreen {V S W Plan : Type}
     reach boot load step o pre = some s →
       ∀ (ev : Event) (id : Nat) (m : Wire.Msg) (chunk : List UInt8),
         (step s ev).2.filter (fun e => e.resizes || e.replays) =
-            Repaint.owed resize start (client? s) (roster s) (cols (screen s), rows (screen s))
-              (screen s) ev ∧
+            (bif Trace.unended pre then
+              Repaint.owed resize start (client? s) (roster s) (cols (screen s), rows (screen s))
+                (screen s) ev
+            else
+              (Repaint.owed (fun v _ _ => v) start (client? s) (roster s)
+                    (cols (screen s), rows (screen s)) (screen s) ev).filter
+                (·.replays)) ∧
           (Repaint.first (client? s id) m = true → Repaint.leads (step s (.msg id m)).2 = true) ∧
           (step s (.ptyOut chunk)).2.all (fun e => e.pty?.isSome || e.isOutput) = true ∧
           (∀ bytes after,
@@ -2561,8 +1973,8 @@ way. -/
 def success {Plan : Type} (ending : Outcome) : (eff : Effect Plan) → Reply eff
   | .send .. | .replay .. | .close .. | .checkpoint | .typePty .. => false
   | .stopProgram => ending
-  | .writePty .. | .resizePty .. | .dropCheckpoint | .finalScreen | .record _ | .exit |
-    .upgrade .. => ()
+  | .writePty .. | .resizePty .. | .dropCheckpoint | .finalScreen | .dropFinalScreen | .record _ |
+    .exit | .upgrade .. => ()
 
 /-- What an effect that succeeded feeds back to the session: a stop's reply, how its program
 ended, as the event `stopped ending`, and nothing for any other effect, since its target stayed
@@ -2621,8 +2033,8 @@ def feedback {Plan : Type} : (eff : Effect Plan) → Reply eff → List Event
   | .checkpoint, failed => if failed then [.checkpointFailed] else []
   | .typePty id bytes, dropped => if dropped then [.dropped id bytes.length] else []
   | .stopProgram, outcome => [.stopped outcome]
-  | .writePty _, _ | .resizePty .., _ | .dropCheckpoint, _ | .finalScreen, _ | .record _, _ | .exit,
-    _ | .upgrade .., _ => []
+  | .writePty _, _ | .resizePty .., _ | .dropCheckpoint, _ | .finalScreen, _ | .dropFinalScreen, _ |
+    .record _, _ | .exit, _ | .upgrade .., _ => []
 
 /-- How deep an event is in the chain of feedback: an event from outside, which may stop the
 program; the program's end once the daemon stopped it; a connection's close; a failed save or a
@@ -3520,6 +2932,12 @@ while they fit the cap, or `none` once they pass it, when the daemon refuses the
 @[expose]
 def gather (held chunk : ByteArray) : Option ByteArray :=
   if held.size + chunk.size ≤ answerCap then some (held ++ chunk) else none
+
+/-- The probes an upgrade runs of the binary it names before its exec: which handoff formats it
+reads, and whether it takes the handoff. Each waits `probeMs` for its answer, and `probeMs` more
+for its kill's end. -/
+@[expose]
+def probes : Nat := 2
 
 end Linger.Session.Upgrade
 
@@ -4550,6 +3968,174 @@ reads nothing as hung, since a loaded host slows a client's reads and never chan
 @[expose]
 def drainTimeoutMs : Nat := Os.hangMs
 
+namespace Disk
+
+/-- How long a daemon waits at a fence for its off-loop writes to land before it decides without
+them: five seconds. -/
+@[expose]
+def waitMs : Nat := 5000
+
+/-- The margin each client's patience keeps over the longest path to a fence's answer: one reply's
+silence (`replyMs`), the longest a client's last look waits for its answer. -/
+@[expose]
+def marginMs : Nat := Session.replyMs
+
+/-- The kinds of a daemon's disk writes, each done off its loop (`Offloop`), one at a time. -/
+inductive Kind where
+  /-- A checkpoint: a save of the session, or its removal. -/
+  | checkpoint
+  /-- The name's end record. -/
+  | record
+  /-- The name's final screen: its save, or its removal. -/
+  | final
+  /-- An upgrade's handoff. -/
+  | handoff
+  deriving Repr, DecidableEq
+
+/-- The points at which a daemon waits for its writes before it goes on. -/
+inductive Fence where
+  /-- Telling how the session ended, once its final screen is on disk. -/
+  | tell
+  /-- Giving the name up, once the checkpoint and the end record are on disk. -/
+  | release
+  /-- An upgrade's exec, once the checkpoint and the handoff are on disk. -/
+  | replace
+  /-- A new program's start, once its first save and its running record are on disk. -/
+  | begin
+  deriving Repr, DecidableEq
+
+/-- What a daemon does at a fence. -/
+inductive Next where
+  /-- Every write landed in time: what the fence guards goes ahead. -/
+  | proceed
+  /-- Tell the ending anyway, noting that the final screen is not on disk. -/
+  | tellUnsaved
+  /-- Keep the name, answering every request, until the last write lands. -/
+  | hold
+  /-- Refuse the upgrade, saying why, and keep serving in this image. -/
+  | refuse
+  /-- Start nothing, saying why, and undo the start's writes as each lands. -/
+  | fail
+  deriving Repr, DecidableEq
+
+/-- What a fence goes on to do, from whether every write it waits on landed in time. -/
+@[expose]
+def nextOf : Fence → Bool → Next
+  | _, true => .proceed
+  | .tell, false => .tellUnsaved
+  | .release, false => .hold
+  | .replace, false => .refuse
+  | .begin, false => .fail
+
+/-- Whether a fence that decided late undoes a write of a kind once it lands: a refused upgrade's
+handoff, and every write of a start that started nothing. -/
+@[expose]
+def undoes : Fence → Kind → Bool
+  | .replace, .handoff => true
+  | .begin, _ => true
+  | _, _ => false
+
+/-- Whether a fence gives the name up, once every write it waits on landed: a release, whatever
+it decided, and a start that started nothing. -/
+@[expose]
+def releases : Fence → Next → Bool
+  | .release, _ => true
+  | .begin, .fail => true
+  | _, _ => false
+
+/-- What a fence hears. -/
+inductive Op where
+  /-- The write of this kind is on disk, and none of that kind is in flight any more. -/
+  | lands (k : Kind)
+  /-- The write of this kind failed, leaving the disk as it was, and none of that kind is in
+  flight any more. -/
+  | fails (k : Kind)
+  /-- The monotonic clock reads `now`. -/
+  | tick (now : Nat)
+  deriving Repr, DecidableEq
+
+/-- What a fence asks of its daemon. -/
+inductive Act where
+  /-- Go on as this says. -/
+  | next (n : Next)
+  /-- Put back what the disk held of this kind before the fence. -/
+  | undo (k : Kind)
+  /-- Give the name up. -/
+  | release
+  deriving Repr, DecidableEq
+
+/-- The decision an act tells, if it tells one. -/
+@[expose]
+def Act.next? : Act → Option Next
+  | .next n => some n
+  | _ => none
+
+/-- A fence's run, from a gate, as it hears `ops` one after another: the gate it leaves and the
+acts it asked, in order. -/
+@[expose]
+def run {G : Type} (hear : G → Op → G × List Act) (g : G) : List Op → G × List Act
+  | [] => (g, [])
+  | op :: ops => ((run hear (hear g op).1 ops).1, (hear g op).2 ++ (run hear (hear g op).1 ops).2)
+
+/-- What a fence hears before its deadline: every op before the first tick at or past it. -/
+@[expose]
+def inTime (deadline : Nat) (ops : List Op) : List Op :=
+  ops.takeWhile fun op =>
+    match op with
+    | .tick now => decide (now < deadline)
+    | _ => true
+
+/-- Whether a fence hears a tick at or past its deadline. -/
+@[expose]
+def late (deadline : Nat) (ops : List Op) : Bool :=
+  ops.any fun op =>
+    match op with
+    | .tick now => decide (deadline ≤ now)
+    | _ => false
+
+/-- Whether every write a fence waits on landed in `ops`. -/
+@[expose]
+def allLand (waits : List Kind) (ops : List Op) : Bool := waits.all fun k => ops.contains (.lands k)
+
+/-- Whether every write a fence waits on is over in `ops`: it landed or it failed. -/
+@[expose]
+def allDone (waits : List Kind) (ops : List Op) : Bool :=
+  waits.all fun k => ops.contains (.lands k) || ops.contains (.fails k)
+
+/-- Whether a write a fence waits on failed in `ops`. -/
+@[expose]
+def anyFails (waits : List Kind) (ops : List Op) : Bool :=
+  waits.any fun k => ops.contains (.fails k)
+
+/-- What a fence decides of what it heard, by its deadline: that its writes landed in time, once
+it heard anything and each landed before the deadline; that they did not, once it heard the
+deadline pass first or one of them fail before it; and nothing yet, otherwise. -/
+@[expose]
+def decision (waits : List Kind) (deadline : Nat) (ops : List Op) : Option Bool :=
+  if !ops.isEmpty && allLand waits (inTime deadline ops) then some true
+  else if late deadline ops || anyFails waits (inTime deadline ops) then some false else none
+
+/-- What the disk holds of each kind as a fence's run goes, from what it held before the fence
+(`before`) and what the fence's writes write (`writes`): a write that lands holds its bytes, one
+that fails changes nothing, and then each undo the fence asks puts back what was there before. -/
+@[expose]
+def files {G : Type} (hear : G → Op → G × List Act) (before writes : Kind → Option (List UInt8)) :
+    G → (Kind → Option (List UInt8)) → List Op → Kind → Option (List UInt8)
+  | _, held, [] => held
+  | g, held, op :: ops =>
+    files hear before writes (hear g op).1
+      ((hear g op).2.foldl
+        (fun disk act =>
+          match act with
+          | .undo k => fun j => if j = k then before k else disk j
+          | _ => disk)
+        (match op with
+        | .lands k => fun j => if j = k then writes k else held j
+        | _ => held))
+      ops
+
+end Disk
+
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of
 the signals its signal pipe carried, when a poll round asks after its program's end and what it
@@ -4560,8 +4146,10 @@ of a program that could not start; how a command hands its environment to the da
 how much of it the daemon reads, and how, and how long it waits for each part; the descriptors an
 upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds, what a
 binary's probes print and how a daemon reads them, and how much of a probe's answer it reads and
-holds; what a session's daemon listens on; and what a daemon that takes a session over from one
-that hands nothing over does next. -/
+holds; what a session's daemon listens on; what a daemon that takes a session over from one that
+hands nothing over does next; and how long its fences wait for its writes, what it holds of a
+fence, how a fence opens and what it does with what it hears, and whether a fence bars an
+upgrade. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -4677,6 +4265,76 @@ structure Process where
   /-- What a daemon that takes a session over from one that hands nothing over does next, of
   whether each step it ran passed, in order (`Takeover.next`). -/
   takeover : List Bool → Takeover.Next
+  /-- How long, in milliseconds, a daemon waits at a fence for its off-loop writes to land before
+  it decides without them. -/
+  diskWaitMs : Nat
+  /-- What a daemon holds of a fence it waits at. -/
+  Gate : Type
+  /-- The gate a fence opens with, of the writes in flight it waits on and when it began. -/
+  gateOf : Disk.Fence → List Disk.Kind → Nat → Gate
+  /-- What a fence does with what it hears: the gate it leaves and what it asks of its daemon, in
+  order. -/
+  hear : Gate → Disk.Op → Gate × List Disk.Act
+  /-- Whether a fence bars every upgrade while it holds this gate. -/
+  bars : Gate → Bool
+
+namespace Disk
+
+/-- **A late write is told, never waited on in silence** (`late_disk_told`), of a daemon's process
+(`P`), whose fences open with the writes in flight they wait on and the time they began
+(`gateOf`), hear each write land or fail, once, and the clock (`hear`), and bar upgrades (`bars`):
+a fence decides once, as `decision` says by its deadline, `since + P.diskWaitMs`: when every write
+landed in time, what it guards proceeds, and otherwise, at the deadline or at once when a write
+fails, it goes on as `nextOf` says, telling an ending anyway, holding the name, refusing an
+upgrade or starting nothing; it undoes each write that `undoes` names once that write landed and
+the fence decided late, exactly once; it gives the name up, where `releases` says it does, exactly
+once and as its last act, once every write it waits on is over; and it bars every upgrade exactly
+while it decided late and a write of it is in flight. -/
+@[expose, reducible]
+def Told (P : Process) : Prop :=
+  ∀ (f : Fence) (waits : List Kind) (since : Nat) (ops : List Op),
+    (∀ k, ops.count (.lands k) + ops.count (.fails k) ≤ 1) →
+      (run P.hear (P.gateOf f waits since) ops).2.filterMap Act.next? =
+          ((decision waits (since + P.diskWaitMs) ops).map (nextOf f)).toList ∧
+        (∀ k,
+          (run P.hear (P.gateOf f waits since) ops).2.count (.undo k) =
+            if
+                decision waits (since + P.diskWaitMs) ops = some false ∧
+                  undoes f k = true ∧ k ∈ waits ∧ Op.lands k ∈ ops then
+              1
+            else 0) ∧
+        (run P.hear (P.gateOf f waits since) ops).2.count .release =
+          (if
+              (decision waits (since + P.diskWaitMs) ops).map (fun b => releases f (nextOf f b)) =
+                  some true ∧
+                allDone waits ops = true then
+            1
+          else 0) ∧
+        (Act.release ∈ (run P.hear (P.gateOf f waits since) ops).2 →
+          (run P.hear (P.gateOf f waits since) ops).2.getLast? = some .release) ∧
+        P.bars (run P.hear (P.gateOf f waits since) ops).1 =
+          (decision waits (since + P.diskWaitMs) ops == some false && !allDone waits ops)
+
+/-- **A late upgrade or start leaves nothing** (`late_writes_undone`), of a daemon's process
+(`P`): once every write a fence waits on is over, each once, the disk holds, of each, what the
+write wrote when it landed, unless the fence decided late and undoes that kind, a refused
+upgrade's handoff and each write of a start that started nothing, and otherwise what it held
+before the fence; an ending's late record, final screen and checkpoint stay. -/
+@[expose, reducible]
+def Undone (P : Process) : Prop :=
+  ∀ (f : Fence) (waits : List Kind) (since : Nat) (ops : List Op)
+    (before writes : Kind → Option (List UInt8)),
+    allDone waits ops = true →
+      (∀ k, ops.count (.lands k) + ops.count (.fails k) ≤ 1) →
+      ∀ k ∈ waits,
+        files P.hear before writes (P.gateOf f waits since) before ops k =
+          if
+              Op.lands k ∈ ops ∧
+                ¬(decision waits (since + P.diskWaitMs) ops = some false ∧ undoes f k = true) then
+            writes k
+          else before k
+
+end Disk
 
 end Linger.Session
 
@@ -4910,5 +4568,11 @@ def StopsExactly.of {V Plan : Type} (M : Machine V Plan) (P : Process) (o : Orig
     (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) (gone : UInt32 → Nat → Nat → Bool)
     (member reaches : Nat → Nat → Bool) : Prop :=
   StopsExactly M.boot M.load M.step M.client? M.screen P.ending o pre ev id m gone member reaches
+
+/-- **An ended session answers every request and touches nothing** (`EndedAnswers`), of a session
+machine `M`: the record an identifier finds among its connections. -/
+@[expose, reducible]
+def EndedAnswers.of {V Plan : Type} [DecidableEq Plan] (M : Machine V Plan) : Prop :=
+  EndedAnswers M.boot M.load M.step M.client?
 
 end Linger.Session

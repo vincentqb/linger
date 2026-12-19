@@ -705,4 +705,82 @@ theorem patient_rejects_hour_drain :
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
+theorem disk_waits_bounded : App.DiskWaitsBounded Session.process App.client := by
+  refine ⟨process_diskWaitMs, fun f => ?_⟩
+  cases f <;> decide
+
+theorem disk_waits_bounded_rejects_hour :
+    ¬App.DiskWaitsBounded (Process.waitsForAnHour Session.process) App.client := by
+  intro h
+  -- a fence that waits an hour for its writes
+  exact absurd h.1 (by decide)
+
+theorem disk_waits_bounded_rejects_brief :
+    ¬App.DiskWaitsBounded (Process.waitsBriefly Session.process) App.client := by
+  intro h
+  -- a fence that gives up on its writes after a second
+  exact absurd h.1 (by decide)
+
+theorem disk_waits_bounded_rejects_stop_patience :
+    ¬App.DiskWaitsBounded Session.process (App.Client.holdsForTheStop App.client) := by
+  intro h
+  -- a look at a held name that covers the stop and the drain, not the final screen's fence
+  exact absurd (h.2 .tell) (by decide)
+
+theorem disk_waits_bounded_rejects_brief_look :
+    ¬App.DiskWaitsBounded Session.process (App.Client.looksBriefly App.client) := by
+  intro h
+  -- a look at a held name that gives up after a second, before an ending's release
+  exact absurd (h.2 .release) (by decide)
+
+theorem disk_waits_bounded_rejects_brief_upgrade :
+    ¬App.DiskWaitsBounded Session.process (App.Client.upgradesBriefly App.client) := by
+  intro h
+  -- a command that hands its daemon over and gives up on its answer after a second
+  exact absurd (h.2 .replace) (by decide)
+
+theorem disk_waits_bounded_rejects_brief_start :
+    ¬App.DiskWaitsBounded Session.process (App.Client.startsBriefly App.client) := by
+  intro h
+  -- a start that gives up on its daemon's report after a second, before its first save's fence
+  exact absurd (h.2 .begin) (by decide)
+
+theorem disk_waits_bounded_rejects_brief_socket :
+    ¬App.DiskWaitsBounded Session.process (App.Client.listensBriefly App.client) := by
+  intro h
+  -- an attach that gives up on its daemon's socket after a second
+  exact absurd (h.2 .begin) (by decide)
+
+theorem disk_waits_bounded_rejects_brief_taken :
+    ¬App.DiskWaitsBounded Session.process (App.Client.waitsOnTakerBriefly App.client) := by
+  intro h
+  -- a command that waits a second more on a daemon that took its request, less than its fence
+  exact absurd (h.2 .begin) (by decide)
+
+theorem disk_waits_bounded_rejects_hour_drain :
+    ¬App.DiskWaitsBounded (Process.drainsForAnHour Session.process) App.client := by
+  intro h
+  -- a daemon whose connections drain for an hour before it releases its name
+  exact absurd (h.2 .release) (by decide)
+
+theorem disk_waits_bounded_rejects_hour_probe :
+    ¬App.DiskWaitsBounded (Process.probesForAnHour Session.process) App.client := by
+  intro h
+  -- a daemon whose probes of a new binary wait an hour before it answers an upgrade
+  exact absurd (h.2 .replace) (by decide)
+
+theorem disk_waits_bounded_rejects_hour_claim :
+    ¬App.DiskWaitsBounded (Process.claimsForAnHour Session.process) App.client := by
+  intro h
+  -- a starting daemon that waits an hour for its name's locks before it reports
+  exact absurd (h.2 .begin) (by decide)
+
+theorem patient_rejects_hour_look :
+    ¬App.Patient Session.process Session.names (App.Client.looksForAnHour App.client) Import.impl
+        Display.listing := by
+  intro h
+  -- a command that looks at a held name for an hour
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  exact absurd hour (by decide)
+
 end Linger

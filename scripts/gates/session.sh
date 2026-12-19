@@ -487,7 +487,7 @@ flat_has "$daemon_code" 'def handedEnvironment : IO [(]List [(]List UInt8[)][)] 
 # `Linger.Session.process`, as the ties above pin, and none by the name the bundle is built of: the
 # `Offloop.ask` the daemon defines is its own, which runs on a thread the write the process's `ask`
 # lets start.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|handedWaitMs|pollTimeout|Start[.](plan|result|programOf|proceeds|begins|answer|programEnv|handedStep|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|handedWaitMs|pollTimeout|Start[.](plan|result|programOf|proceeds|begins|answer|programEnv|handedStep|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)|Disk[.](waitMs|gateOf|hear|bars)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
 # The program names the spec's handoff of an environment, what a binary's probes print and how a
 # daemon reads it, and the bounds of both reads, only in the bundle, which `runs_what_was_asked`,
@@ -539,7 +539,9 @@ for tie in \
   'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
   'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
-  'finally let rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
+  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd let outcome ← stopProgram rt' \
+  'unless rt[.]recorded do rt ← settleRecord rt try record[.]save [(][.]ended outcome[)] catch err =>' \
+  'rt ← finishSaves rt for ended in ← rt[.]records[.]finish "the session.s record" do' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
   'let putBack : IO Unit := do try if restore[.]isNone then dropCkpt finally try record[.]restore previous finally putFinalBack record[.]restoreFinal none try record[.]save [(][.]running none[)] catch err => putFinalBack throw err let started ← IO[.]mkRef false' \
@@ -549,14 +551,21 @@ for tie in \
 done
 # A program that ends by itself leaves the name its final screen (`step_final_screen`): the daemon
 # performs `.finalScreen` at once, before the effects after it tell anyone how the program ended,
-# saving the state the step left, which the driver passes it, not `rt.st`, which the driver sets
-# only once every effect of the step is performed. Every daemon a command begins, every one that
-# adopts an upgraded image and every one that takes a session over keeps the command's final
-# screen. The attach suite captures sessions as their programs end and after a kill.
-flat_has "$daemon_code" '[|] [.]finalScreen => do try rt[.]saveFinal st catch err =>' \
-  || fail "the daemon no longer saves the stepped state as the final screen when the step asks"
+# asking the write of the state the step left, which the driver passes it, not `rt.st`, which the
+# driver sets only once every effect of the step is performed, off its loop, and waiting for it at
+# the tell fence, stepping no event (`await`, `late_disk_told`). Every daemon a command begins,
+# every one that adopts an upgraded image and every one that takes a session over keeps the
+# command's final screen, and can remove it (`dropFinal`). The attach suite captures sessions as
+# their programs end and after a kill. A daemon gives its name up only once its last writes are
+# over, after its release fence (`release`), once it drained its connections.
+flat_has "$daemon_code" '[|] [.]finalScreen => do let finals ← rt[.]finals[.]ask [(]rt[.]finalWrite st[)] let [(]rt, _, acts, _[)] ← await [{] rt with finals, asked := withKind rt[.]asked [.]final [}] [.]tell [[][.]final[]]' \
+  && flat_has "$daemon_code" 'private def Rt[.]finalWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveFinal st catch err =>' \
+  || fail "the daemon no longer saves the stepped state as the final screen when the step asks, at the tell fence"
 [ "$(code_count 'saveFinal := record[.]saveFinal' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
+  && [ "$(code_count 'dropFinal := record[.]restoreFinal none' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
   || fail "a daemon serves without the final screen of its record file"
+flat_has "$daemon_code" 'rt ← release id login rt latest rt ← drainConns rt latest[.]set rt' \
+  || fail "the daemon gives its name up other than once its last writes are over, after its release fence (late_disk_told)"
 # A live session has left no final screen, so a daemon that takes over an upgraded session removes
 # one under its ID, which an older linger that began the session left.
 flat_has "$daemon_code" 'try record[.]restoreFinal none catch err => report s!"linger: removing an earlier session.s final screen failed: [{]err[}]" let listenFd := UInt32[.]ofNat w[.]listenFd' \

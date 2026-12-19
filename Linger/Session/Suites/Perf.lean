@@ -7,7 +7,7 @@ import Linger.Session.Suites.Resume
 import Linger.Session.Suites.Robust
 import Linger.Session.Suites.Attach
 import Linger.Session.WorldCode.Client
-import Linger.Session.CoreSpec
+import Linger.Session.CoreSpec.Values
 import Linger.Target.Suites.Remote
 import Linger.App.WorldCode.Api
 

@@ -7,6 +7,7 @@ public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
+public import Linger.Session.CoreCode.Process
 public import Linger.App.CoreSpec.Session
 public import Linger.App.CoreSpec.Wrong
 public import Linger.Session.WorldSpec
@@ -45,6 +46,8 @@ import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
+import all Linger.Session.CoreSpec
+import all Linger.Session.Proofs.Disk
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
@@ -103,7 +106,9 @@ theorem crash_resumes (afterCrash : Option ByteArray → ByteArray → Bool → 
 
 theorem unsaved_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (pre post : List Event)
     (ev : Event) :
-    (Session.step (Session.trace Session.step (State.boot vt fields metaKv) pre).1 ev).1.terminal ≠
+    Session.Trace.unended (pre ++ ev :: post) = true →
+      (Session.step (Session.trace Session.step (State.boot vt fields metaKv) pre).1
+              ev).1.terminal ≠
           (Session.trace Session.step (State.boot vt fields metaKv) pre).1.terminal ∨
         (Session.step (Session.trace Session.step (State.boot vt fields metaKv) pre).1
               ev).1.fieldList ≠
@@ -127,12 +132,16 @@ theorem unsaved_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (pre 
                         (Session.trace Session.step (State.boot vt fields metaKv) pre).1
                         (ev :: post)).1
                     (.tick now)).2 := by
-  intro changed unsaved
+  intro quiet changed unsaved
+  simp only [Session.Trace.unended, List.all_append, Bool.and_eq_true] at quiet
   exact
-    Session.unsaved_due _ ev post (Session.boot_lastCkptMs_le vt fields metaKv pre) changed unsaved
+    Session.unsaved_due _ ev post (Session.boot_lastCkptMs_le vt fields metaKv pre)
+      (Session.trace_unended vt fields metaKv pre (List.all_eq_true.mp quiet.1)) quiet.2 changed
+      unsaved
 
 theorem failed_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (pre post : List Event) :
-    Effect.checkpoint ∉
+    Session.Trace.unended (pre ++ .checkpointFailed :: post) = true →
+      Effect.checkpoint ∉
         (Session.trace Session.step (Session.trace Session.step (State.boot vt fields metaKv) pre).1
             (.checkpointFailed :: post)).2 →
       ∃ due,
@@ -151,11 +160,15 @@ theorem failed_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (pre p
                         (Session.trace Session.step (State.boot vt fields metaKv) pre).1
                         (.checkpointFailed :: post)).1
                     (.tick now)).2 := by
-  intro unsaved
-  exact Session.failed_due _ post (Session.boot_lastCkptMs_le vt fields metaKv pre) unsaved
+  intro quiet unsaved
+  simp only [Session.Trace.unended, List.all_append, Bool.and_eq_true] at quiet
+  exact
+    Session.failed_due _ post (Session.boot_lastCkptMs_le vt fields metaKv pre)
+      (Session.trace_unended vt fields metaKv pre (List.all_eq_true.mp quiet.1)) quiet.2 unsaved
 
 theorem boot_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (post : List Event) :
-    Effect.checkpoint ∉ (Session.trace Session.step (State.boot vt fields metaKv) post).2 →
+    Session.Trace.unended post = true →
+      Effect.checkpoint ∉ (Session.trace Session.step (State.boot vt fields metaKv) post).2 →
       ∃ due,
         due ≤ Session.clock [] + ckptIntervalMs ∧
           (∃ wake,
@@ -166,8 +179,8 @@ theorem boot_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (post : 
               Effect.checkpoint ∈
                 (Session.step (Session.trace Session.step (State.boot vt fields metaKv) post).1
                     (.tick now)).2 := by
-  intro unsaved
-  simpa [Session.clock] using Session.boot_due vt fields metaKv post unsaved
+  intro quiet unsaved
+  simpa [Session.clock] using Session.boot_due vt fields metaKv post quiet unsaved
 
 /-- A disk that keeps every save whole, which `Disk.Durable` allows: a fault's kill needs one. -/
 private theorem keeps_new :
@@ -236,7 +249,7 @@ private theorem crash_costs_last_save_rejects_unsaved_parts :
   intro h
   -- a daemon that saves no checkpoint, so a printed screen is never saved
   obtain ⟨due, -, -, saved⟩ :=
-    (h _ keeps_new).2.2.1 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
+    (h _ keeps_new).2.2.1 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) rfl (.inl printed_moves)
       (by simp [Session.trace, Session.without, Effect.saves])
   have kept := saved due (Nat.le_refl _)
   simp [Session.without, Effect.saves] at kept
@@ -258,7 +271,7 @@ private theorem crash_costs_last_save_rejects_never_parts :
     rw [Session.step_ptyOut_effects]
     simp [Session.broadcast, Session.State.boot]
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
-    (h _ keeps_new).2.2.1 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
+    (h _ keeps_new).2.2.1 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) rfl (.inl printed_moves)
       (by simpa [Session.trace] using quiet)
   cases asleep
 
@@ -275,7 +288,7 @@ theorem crash_costs_last_save_rejects_clean_boot :
   -- a boot that asks for no tick, so the tick that saves a session whose program never writes
   -- never comes
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
-    (h _ keeps_new).2.1 (Vt.Vt.init 1 1) [] [] [] (by simp [Session.trace])
+    (h _ keeps_new).2.1 (Vt.Vt.init 1 1) [] [] [] rfl (by simp [Session.trace])
   cases asleep
 
 private theorem crash_costs_last_save_rejects_unretried_parts :
@@ -288,7 +301,7 @@ private theorem crash_costs_last_save_rejects_unretried_parts :
   -- the save a fresh session's tick a minute in asks fails: the wrong daemon takes no note, and
   -- its session, clean since that save, never asks to be woken for the save it lost
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
-    (h _ keeps_new).2.2.2 (Vt.Vt.init 1 1) [] [] [.tick ckptIntervalMs] []
+    (h _ keeps_new).2.2.2 (Vt.Vt.init 1 1) [] [] [.tick ckptIntervalMs] [] rfl
       (by simp [Session.trace, Session.failDeaf])
   cases asleep
 
@@ -298,5 +311,84 @@ theorem crash_costs_last_save_rejects_unretried :
           App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.failDeaf Session.impl) afterCrash :=
   crash_costs_last_save_rejects_unretried_parts
+
+theorem late_disk_told : Session.Disk.Told Session.process := Session.Disk.told_holds
+
+theorem late_disk_told_rejects_silent :
+    ¬Session.Disk.Told (Process.proceedsSilently Session.process) := by
+  intro h
+  -- an ending told as if its final screen had landed, when it missed its deadline
+  have told := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
+    cases k <;> decide +kernel).1
+  exact absurd told (by decide +kernel)
+
+theorem late_disk_told_rejects_waiting :
+    ¬Session.Disk.Told (Process.waitsOnDisk Session.process) := by
+  intro h
+  -- a fence that never tells, since it never hears its deadline pass
+  have told := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
+    cases k <;> decide +kernel).1
+  exact absurd told (by decide +kernel)
+
+theorem late_disk_told_rejects_failure_ignored :
+    ¬Session.Disk.Told (Process.ignoresFailures Session.process) := by
+  intro h
+  -- a start that runs its program after its first save failed
+  have told := (h .begin [.checkpoint] 0 [.fails .checkpoint] fun k => by
+    cases k <;> decide +kernel).1
+  exact absurd told (by decide +kernel)
+
+theorem late_disk_told_rejects_given_up :
+    ¬Session.Disk.Told (Process.givesUpName Session.process) := by
+  intro h
+  -- a release that gives the name up while its end record is still in flight
+  have released := (h .release [.record] 0 [.tick Session.Disk.waitMs] fun k => by
+    cases k <;> decide +kernel).2.2.1
+  exact absurd released (by decide +kernel)
+
+theorem late_disk_told_rejects_kept :
+    ¬Session.Disk.Told (Process.keepsLateWrites Session.process) := by
+  intro h
+  -- a refused upgrade that keeps the handoff that landed after its deadline
+  have undone := (h .replace [.handoff] 0 [.tick Session.Disk.waitMs, .lands .handoff] fun k => by
+    cases k <;> decide +kernel).2.1 .handoff
+  exact absurd undone (by decide +kernel)
+
+theorem late_disk_told_rejects_early :
+    ¬Session.Disk.Told (Process.undoesEarly Session.process) := by
+  intro h
+  -- a failed start that undoes its first save before it landed
+  have undone := (h .begin [.checkpoint] 0 [.tick Session.Disk.waitMs] fun k => by
+    cases k <;> decide +kernel).2.1 .checkpoint
+  exact absurd undone (by decide +kernel)
+
+theorem late_disk_told_rejects_unbarred :
+    ¬Session.Disk.Told (Process.barsNothing Session.process) := by
+  intro h
+  -- a fence that decided late and lets an upgrade through while its write is in flight
+  have barred := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
+    cases k <;> decide +kernel).2.2.2.2
+  exact absurd barred (by decide +kernel)
+
+theorem late_writes_undone : Session.Disk.Undone Session.process := Session.Disk.undone_holds
+
+theorem late_writes_undone_rejects_kept :
+    ¬Session.Disk.Undone (Process.keepsLateWrites Session.process) := by
+  intro h
+  -- a refused upgrade whose handoff, landed late, stays on disk
+  have kept :=
+    h .replace [.handoff] 0 [.tick Session.Disk.waitMs, .lands .handoff] (fun _ => none)
+      (fun _ => some [1]) (by decide +kernel) (fun k => by cases k <;> decide +kernel) .handoff
+      (by decide +kernel)
+  exact absurd kept (by decide +kernel)
+
+theorem late_writes_undone_rejects_always :
+    ¬Session.Disk.Undone (Process.undoesAlways Session.process) := by
+  intro h
+  -- a final screen that landed in time and is undone all the same
+  have undone :=
+    h .tell [.final] 0 [.lands .final] (fun _ => none) (fun _ => some [1]) (by decide +kernel)
+      (fun k => by cases k <;> decide +kernel) .final (by decide +kernel)
+  exact absurd undone (by decide +kernel)
 
 end Linger

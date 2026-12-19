@@ -937,14 +937,17 @@ private def takeNumber (dir tag : String) (fd : UInt32) (landed : IO.Ref (Option
 /-- A round that fails closes each of the session's connections once, as the runtime's record of
 its open transports says (`Rt.owned`), not as the copy of the runtime that an earlier step of the
 round left, which the loop's cleanup reads (`Daemon.run`) and which still lists a connection the
-round closed and lacks one it admitted. A control client kills the session, whose program then
-ends, and its connection closes; the deletion of the checkpoint that the ending asks for opens lock
-files, as an off-loop write may open a file, until one takes the closed connection's number; and
-the round's write to the program then fails, its terminal refusing it. The lock file's descriptor
-stays open, where closing the connection again closed it. A round that admits a client and then
-fails to read the program's terminal, which a client waits on, closes the admitted client's
-connection, where the cleanup's copy left it open. The first takes another attempt, at most 8,
-when a descriptor another check opened meanwhile took the number. -/
+round closed and lacks one it admitted. A client writes bytes its framer cannot read, and its
+connection closes; the program, which ended before the round, ends the session in the same round,
+after the client, and the session's process waits at the tell fence for the program's final screen
+(`late_disk_told`), whose write, off the loop as every write is, opens lock files until one takes
+the closed connection's number; and the round's write to the program then fails, its terminal
+refusing it. The fence holds the round until that write is over, so the lock file takes the number
+before the round fails. The lock file's descriptor stays open, where closing the connection again
+closed it. A round that admits a client and then fails to read the program's terminal, which a
+client waits on, closes the admitted client's connection, where the cleanup's copy left it open.
+The first takes another attempt, at most 8, when a descriptor another check opened meanwhile took
+the number. -/
 def failedRound (dir : String) : IO Unit := do
   let mut verdict := none
   for attempt in [:8] do
@@ -954,10 +957,17 @@ def failedRound (dir : String) : IO Unit := do
     let tag := s!"failed-closed-{attempt}"
     withRun dir tag
         (fun rt _ peer fd => do
-          writeAll peer (ByteArray.mk (Wire.encode .kill).toArray)
+          -- a frame longer than any message, which the framer cannot read
+          writeAll peer
+              (ByteArray.mk
+                ((0 : UInt8) :: Wire.writeU32 (UInt32.ofNat (Wire.maxPayload + 1))).toArray)
+          -- the program ends before the loop's first round, which hears its end after the frame
+          discard <| signalChild rt.childPid 9
+          unless ← waitFor hangMs (return (← peekNohang rt.childPid) != .running) do
+            throw (IO.userError "delivery/failed-round: the program did not end")
           let ptyIn := (Session.queue.offer ptyInCap Session.queue.empty "typed".toUTF8).1
           return { rt with
-              ptyIn, dropCkpt := takeNumber dir tag fd landed spares })
+              ptyIn, saveFinal := fun _ => takeNumber dir tag fd landed spares })
         (fun after raised _ peer fd => do
           let some (lock, path) ← landed.get | return
           let got ← receive peer {}

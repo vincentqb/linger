@@ -1,7 +1,7 @@
 module
 
 public import Linger.Os.CoreSpec
-public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Values
 import Linger.Import.CoreCode.Resurrect
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint

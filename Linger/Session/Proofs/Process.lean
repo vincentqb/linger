@@ -189,6 +189,22 @@ theorem process_replyMs : process.replyMs = replyMs := rfl
 @[simp]
 theorem process_takeover : process.takeover = Takeover.next := rfl
 
+/-- linger's session process waits `Disk.waitMs` at a fence for its off-loop writes. -/
+@[simp]
+theorem process_diskWaitMs : process.diskWaitMs = Disk.waitMs := rfl
+
+/-- linger's session process holds a fence it waits at as a `Disk.Gate`… -/
+theorem process_Gate : process.Gate = Disk.Gate := rfl
+
+/-- …which it opens as `Disk.gateOf` does… -/
+theorem process_gateOf : process.gateOf = Disk.gateOf := rfl
+
+/-- …whose fence does with what it hears what `Disk.hear` does… -/
+theorem process_hear : process.hear = Disk.hear := rfl
+
+/-- …and bars an upgrade as `Disk.bars` says. -/
+theorem process_bars : process.bars = Disk.bars := rfl
+
 /-- A daemon's signal pipe stops it only when it carried one of `stopSignals`. -/
 theorem stopOf_none (bytes : List UInt8) : stopOf bytes = none ↔ ∀ b ∈ bytes, b ∉ stopSignals := by
   simp [stopOf, List.find?_eq_none]

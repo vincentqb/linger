@@ -364,41 +364,87 @@ theorem foldl_handle_exited (execute : Interpreter World) (events : List Event)
     rw [List.foldl_cons, handle_eq]
     simpa [exited] using ih
 
-/-- Once the program's end comes back from a stop, the session ends: the driver exits. -/
+/-- A batch that does not ask the daemon's exit leaves a session that had not ended unended: an
+event that ends the session asks the exit. -/
+theorem batch_unended (execute : Interpreter World) (r : Result State World) (ev : Event)
+    (unended : r.st.ended = none) (stays : ¬(batch execute r ev).1.exiting = true) :
+    (batch execute r ev).1.st.ended = none := by
+  have quiet : (ev.ends true).isNone := by
+    cases ends : ev.ends true with
+    | none => rfl
+    | some _ =>
+      have asks := (Session.step_exit_iff r.st ev true unended).mpr (by simp [ends])
+      exact absurd (by simpa [batch] using asks) stays
+  exact Session.step_unended r.st ev unended quiet
+
+/-- A driver not asked to exit runs a session that has not ended, after any event as before it. -/
+theorem handle_live (execute : Interpreter World) (r : Result State World) (ev : Event)
+    (live : r.exiting = true ∨ r.st.ended = none) :
+    (handle step (m := Id) execute r ev).exiting = true ∨
+      (handle step (m := Id) execute r ev).st.ended = none := by
+  induction ev using (measure eventDepth).wf.induction generalizing r with
+  | h ev ih =>
+    by_cases hactive : r.exiting = true
+    · rw [handle_eq, ite_eq_left hactive]
+      exact live
+    · have unended : r.st.ended = none := live.resolve_left hactive
+      rw [handle_eq, ite_eq_right hactive]
+      dsimp only
+      by_cases hexit : (batch execute r ev).1.exiting = true
+      · rw [ite_eq_left hexit]
+        exact .inl hexit
+      · rw [ite_eq_right hexit]
+        apply
+          List.foldlRecOn
+            (motive := fun out : Result State World => out.exiting = true ∨ out.st.ended = none)
+            _ _ (.inr (batch_unended execute r ev unended hexit))
+        intro acc hacc follow hf
+        exact ih follow (batch_feedback_decreases execute r ev follow hf) acc hacc
+
+/-- Once the program's end comes back from a stop, at a driver asked to exit or of a session that
+has not ended, the session ends: the driver exits. -/
 theorem handle_stopped_exits (execute : Interpreter World) (r : Result State World)
-    (o : Session.Outcome) : (handle step (m := Id) execute r (.stopped o)).exiting = true := by
+    (o : Session.Outcome) (live : r.exiting = true ∨ r.st.ended = none) :
+    (handle step (m := Id) execute r (.stopped o)).exiting = true := by
   rw [handle_eq]
   split
   · assumption
-  · have hexit : (batch execute r (.stopped o)).1.exiting = true := by
-      simpa [batch] using (Session.step_exit_iff r.st (.stopped o) false).mpr rfl
+  · rename_i hactive
+    have hexit : (batch execute r (.stopped o)).1.exiting = true := by
+      simpa [batch] using
+        (Session.step_exit_iff r.st (.stopped o) false (live.resolve_left hactive)).mpr rfl
     simp [hexit]
 
-/-- Handling events among which a stopped program's end is ends with the driver exited. -/
+/-- Handling events among which a stopped program's end is, at a driver asked to exit or of a
+session that has not ended, ends with the driver exited. -/
 theorem foldl_handle_stopped (execute : Interpreter World) (events : List Event)
-    (o : Session.Outcome) (told : Event.stopped o ∈ events) (r : Result State World) :
+    (o : Session.Outcome) (told : Event.stopped o ∈ events) (r : Result State World)
+    (live : r.exiting = true ∨ r.st.ended = none) :
     (events.foldl (handle step (m := Id) execute) r).exiting = true := by
   induction events generalizing r with
   | nil => simp at told
   | cons ev rest ih =>
     rw [List.foldl_cons]
     rcases List.mem_cons.mp told with rfl | later
-    · rw [foldl_handle_exited execute rest _ (handle_stopped_exits execute r o)]
-      exact handle_stopped_exits execute r o
-    · exact ih later _
+    · rw [foldl_handle_exited execute rest _ (handle_stopped_exits execute r o live)]
+      exact handle_stopped_exits execute r o live
+    · exact ih later _ (handle_live execute r ev live)
 
-/-- **A stop ends the session**: once an event's effects stop the program, the driver hands the
-program's end back to the session, which then ends, so the daemon never runs on past a kill. -/
+/-- **A stop ends the session**: once an event's effects stop the program, before the session
+ended, the driver hands the program's end back to the session, which then ends, so the daemon
+never runs on past a kill. -/
 theorem run_stop_exits (execute : Interpreter World) (r : Result State World) (ev : Event)
-    (running : r.exiting = false) (stops : Effect.stopProgram ∈ (step r.st ev).2) :
+    (running : r.exiting = false) (unended : r.st.ended = none)
+    (stops : Effect.stopProgram ∈ (step r.st ev).2) :
     (runBatch step (m := Id) execute r [ev]).exiting = true := by
   have handled : (handle step (m := Id) execute r ev).exiting = true := by
     rw [handle_eq]
     simp only [running, Bool.false_eq_true, ↓reduceIte]
     split
     · assumption
-    · obtain ⟨o, told⟩ := batch_stopped execute r ev stops
-      exact foldl_handle_stopped execute _ o told _
+    · rename_i stays
+      obtain ⟨o, told⟩ := batch_stopped execute r ev stops
+      exact foldl_handle_stopped execute _ o told _ (.inr (batch_unended execute r ev unended stays))
   simpa [runBatch, running] using handled
 
 theorem bind_total {α β ε : Type} (x : Except ε α) (f : α → Except ε β)
@@ -768,7 +814,9 @@ theorem deaf_differs :
   let s₁ := (step (State.boot (Terminal.Vt.Vt.init 1 1) [] []) (.ptyOut [])).1
   have due : (s₁.dirty && decide (ckptIntervalMs ≥ s₁.lastCkptMs + ckptIntervalMs)) = true := by
     simp [s₁, step, State.boot]
-  have saves := Session.step_tick_checkpoint s₁ ckptIntervalMs due
+  have saves :=
+    Session.step_tick_checkpoint s₁ ckptIntervalMs
+      (Session.step_unended (State.boot (Terminal.Vt.Vt.init 1 1) [] []) (.ptyOut []) rfl rfl) due
   have clean : (step s₁ (.tick ckptIntervalMs)).1.dirty = false := by simp_all [step]
   refine ⟨{ st := s₁, world := () }, [.tick ckptIntervalMs], fun same => ?_⟩
   have heard := congrArg (fun r : Result State Unit => r.st.dirty) same

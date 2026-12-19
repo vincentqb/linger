@@ -13,10 +13,13 @@ daemons it counts all together and waits for them `summaryMs`; `start` and `resu
 daemon's report at most `startWaitMs`, and an attach for the socket or the report of a daemon it
 spawned at most `socketWaitCapMs`, and past either a command waits on only while a daemon that took
 its request lives, until that daemon reports or ends, and at most `takenWaitMs` more, after which
-it says that it cannot tell whether the program started; and a command that hands its daemon over,
-before it speaks the session's wire to it, waits in silence for the daemon's answer
-`upgradeWaitMs`, as long as one that begins a daemon to take its session over waits for that daemon
-to serve it or give up. -/
+it says that it cannot tell whether the program started; `kill` and `wait` look at a name its
+session's daemon holds while the session ends `heldNameMs`, the longest path to the name's release
+and a margin; and a command that hands its daemon over, before it speaks the session's wire to it,
+waits in silence for the daemon's answer `upgradeWaitMs`, the longest path to that answer and a
+margin, as long as one that begins a daemon to take its session over waits for that daemon to
+serve it or give up. Each of these two is the sum of the waits on its path and a margin, which
+`disk_waits_bounded` holds it to. -/
 
 namespace Linger.App.Patience
 
@@ -48,13 +51,26 @@ whose first save waits on a FIFO does, holds no command past both waits. -/
 @[expose]
 def takenWaitMs : Nat := 30000
 
-/-- How long a command that hands its daemon over, an attach in either mode, a send or a rename,
-waits in silence for the daemon's answer to the upgrade it asks for: a minute, for the daemon's
-probes of the new binary, its saves and the new image's start, which a loaded host slows; and how
-long one that begins a daemon to take its session over from a daemon that hands nothing over waits
-for that daemon to serve the session or give up, through checks, waits and a stop each bounded by
-the hang bound. -/
+/-- How long `kill` and `wait` look at a name its session's daemon holds while the session ends,
+from when the daemon took the request or from the look that first found the name held with no
+daemon answering, and every other command at a name it reads holding it: the waits of the stop
+sequence (`Session.Stop.ending`), the final screen's fence (`Session.Disk.waitMs`), the drain of
+the daemon's connections (`Session.drainTimeoutMs`), the release's fence (`Session.Disk.waitMs`)
+and one reply's margin (`Session.Disk.marginMs`): fifty seconds, their sum, so that the longest
+path to a release fits it with that margin (`disk_waits_bounded`). -/
 @[expose]
-def upgradeWaitMs : Nat := 60000
+def heldNameMs : Nat := 50000
+
+/-- How long a command that hands its daemon over, an attach in either mode, a send or a rename,
+waits in silence for the daemon's answer to the upgrade it asks for: the daemon's probes of the
+new binary (`Session.Upgrade.probes`), each waiting for its answer and then for its kill's end
+(`Session.probeMs`), the replace fence's wait for its saves (`Session.Disk.waitMs`) and one
+reply's margin (`Session.Disk.marginMs`): fifty-five seconds, their sum, so that the longest path
+to the daemon's answer fits it with that margin (`disk_waits_bounded`); and how long one that
+begins a daemon to take its session over from a daemon that hands nothing over waits for that
+daemon to serve the session or give up, through checks, waits and a stop each bounded by the hang
+bound. -/
+@[expose]
+def upgradeWaitMs : Nat := 55000
 
 end Linger.App.Patience

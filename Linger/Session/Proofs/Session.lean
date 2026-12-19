@@ -178,8 +178,28 @@ theorem closeClient_last_dirty (s : State) (id : Nat) (hd : s.dirty = true)
 /-- Every effect of a disconnect is a checkpoint or the focus report that tells the program
 nobody can type into it any more. -/
 theorem closeClient_effects (s : State) (id : Nat) :
-    ∀ e ∈ (closeClient s id).2, e = .checkpoint ∨ e = .writePty (focusReport false) :=
-  closed_effects s id
+    ∀ e ∈ (closeClient s id).2, e = .checkpoint ∨ e = .writePty (focusReport false) := by
+  have hfocus :
+    ∀ eff ∈ focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id),
+      eff = .writePty (focusReport false) := by
+    intro eff h
+    unfold focusEffects at h
+    split at h
+    · rename_i hc
+      simp only [List.mem_singleton] at h
+      subst h
+      cases hd : (s.dropClient id).focused
+      · rfl
+      · simp [focused_dropClient s id hd, hd] at hc
+    · simp at h
+  intro eff h
+  simp only [closeClient] at h
+  split at h
+  · rcases List.mem_append.mp h with h | h
+    · exact .inr (hfocus eff h)
+    · simp only [List.mem_singleton] at h
+      exact .inl h
+  · exact .inr (hfocus eff h)
 
 /-- Comparing two modes with `==` decides whether they are equal. -/
 @[simp]
@@ -202,6 +222,24 @@ theorem closeClient_vt (s : State) (id : Nat) : (closeClient s id).1.vt = s.vt :
 /-- Closing a connection leaves the labels alone. -/
 @[simp]
 theorem closeClient_labels (s : State) (id : Nat) : (closeClient s id).1.fields = s.fields := by
+  unfold closeClient
+  dsimp only
+  split <;> rfl
+
+/-- Replacing a client's record leaves the session's ending as it was. -/
+theorem setClient_ended (s : State) (c : Peer) : (s.setClient c).ended = s.ended := rfl
+
+/-- No message changes whether the session has ended: only an ending does. -/
+theorem onMsg_ended (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.ended = s.ended := by
+  cases m
+  all_goals
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    dsimp only
+    repeat' split
+  all_goals rfl
+
+/-- A disconnect leaves the session's ending as it was. -/
+theorem closeClient_ended (s : State) (id : Nat) : (closeClient s id).1.ended = s.ended := by
   unfold closeClient
   dsimp only
   split <;> rfl
@@ -238,20 +276,28 @@ theorem step_msg_some {s : State} {id : Nat} {c : Peer} (hc : s.client? id = som
     step s (.msg id m) = onMsg s c m := by simp [step, hc]
 
 /-- Bytes a connection's framer cannot read close the connection: the close first, then what the
-connection's close asks. -/
+connection's close asks, which, once the session ended, is nothing. -/
 theorem step_malformed (s : State) (id : Nat) (c : Peer) (hc : s.client? id = some c) :
-    step s (.malformed id) = ((closeClient s id).1, .close id :: (closeClient s id).2) := by
+    step s (.malformed id) =
+      ((closeClient s id).1, .close id :: if s.ended.isSome then [] else (closeClient s id).2) := by
   simp [step, hc]
+
+/-- …and, before the session ended, what the connection's close asks. -/
+theorem step_malformed_unended (s : State) (id : Nat) (c : Peer) (hc : s.client? id = some c)
+    (unended : s.ended = none) :
+    step s (.malformed id) = ((closeClient s id).1, .close id :: (closeClient s id).2) := by
+  simp [step, hc, unended]
 
 /-- Bytes from a connection the session holds no record of change nothing. -/
 theorem step_malformed_none (s : State) (id : Nat) (hc : s.client? id = none) :
     step s (.malformed id) = (s, []) := by simp [step, hc]
 
 /-- Closing a client preserves every field except its roster entry and the
-dirty flag. Its complete effect list is the focus report the leaver owes the program, if any,
-then possibly one checkpoint. The runtime must deliver this event after intentional closes as
-well as after EOF; the IO consumer is checked in `Linger.Session.Suites.Attach`. -/
-theorem step_closed_frame (s : State) (id : Nat) :
+dirty flag. Before the session ended, its complete effect list is the focus report the leaver
+owes the program, if any, then possibly one checkpoint. The runtime must deliver this event after
+intentional closes as well as after EOF; the IO consumer is checked in
+`Linger.Session.Suites.Attach`. -/
+theorem step_closed_frame (s : State) (id : Nat) (unended : s.ended = none) :
     (step s (.closed id)).1 =
         { s with
           clients := s.clients.filter (·.id != id), dirty := (step s (.closed id)).1.dirty } ∧
@@ -260,15 +306,19 @@ theorem step_closed_frame (s : State) (id : Nat) :
         (step s (.closed id)).2 =
           focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) ++
             [.checkpoint]) := by
-  unfold step closeClient
+  have closes : step s (.closed id) = closeClient s id := by
+    simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Prod.eta]
+  rw [closes]
+  unfold closeClient
   dsimp only
   split
   · exact ⟨rfl, Or.inr rfl⟩
   · exact ⟨rfl, Or.inl rfl⟩
 
-/-- With zero clients the mediator still advances, and an owned query still
-gets its one child-facing reply; only presentation broadcast disappears. -/
-theorem step_ptyOut_no_clients (s : State) (chunk : List UInt8) (h : s.clients = []) :
+/-- With zero clients, before the session ended, the mediator still advances, and an owned query
+still gets its one child-facing reply; only presentation broadcast disappears. -/
+theorem step_ptyOut_no_clients (s : State) (chunk : List UInt8) (h : s.clients = [])
+    (unended : s.ended = none) :
     step s (.ptyOut chunk) =
       let r := Terminal.Mediation.feed s.vt s.scan chunk
       ({ s with
@@ -278,7 +328,7 @@ theorem step_ptyOut_no_clients (s : State) (chunk : List UInt8) (h : s.clients =
           finished := (r.marks.foldl hearMark (s.running, s.finished)).2,
           progress := r.progress.getD s.progress, unseenLines := s.unseenLines || r.lines },
         if r.replies.isEmpty then [] else [Effect.writePty r.replies]) := by
-  simp [step, broadcast, h]
+  simp [step, broadcast, h, unended]
 
 /-- With or without clients, the emulator advances identically to `Vt.feed`. -/
 theorem step_ptyOut_vt (s : State) (chunk : List UInt8) :
@@ -319,26 +369,26 @@ theorem broadcast_no_writePty (s : State) (bytes after : List UInt8) :
   obtain ⟨_, -, -, _, rfl⟩ := broadcast_mem s bytes after e he
   simp
 
-/-- The reply prefix depends only on VT, scanner, and bytes; the roster appears
-only in the following presentation broadcast. -/
+/-- The reply prefix depends only on VT, scanner, bytes and whether the session ended; the roster
+appears only in the following presentation broadcast. -/
 theorem step_ptyOut_effects (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).2 =
       let r := Terminal.Mediation.feed s.vt s.scan chunk
       let outside :=
         if s.clients.any (·.joined) then Terminal.Mediation.feed s.vt (Output.outside s.scan) chunk
         else r
-      (if r.replies.isEmpty then [] else [Effect.writePty r.replies]) ++
+      (if r.replies.isEmpty || s.ended.isSome then [] else [Effect.writePty r.replies]) ++
         broadcast s r.visible outside.visible := rfl
 
 /-- **The roster-independence claim, stated over `step` so it can fail.** Two
-states that agree on the terminal state but have *arbitrarily different client
-rosters* prescribe the same zero-or-one child write. Quantifying over `step`
+states that agree on the terminal state and on whether the session ended but have *arbitrarily
+different client rosters* prescribe the same zero-or-one child write. Quantifying over `step`
 rather than over `Mediation.feed` is the whole point: an earlier version of this
 theorem mentioned only `feed`, whose result cannot depend on the roster by
 construction, so it stayed true when `.ptyOut` was mutated to gate replies on
 `s.clients` — the exact regression it was supposed to guard. -/
 theorem ptyOut_reply_roster_independent (s t : State) (chunk : List UInt8) (hv : s.vt = t.vt)
-    (hs : s.scan = t.scan) :
+    (hs : s.scan = t.scan) (he : s.ended = t.ended) :
     (step s (.ptyOut chunk)).2.filter
         (fun e =>
           match e with
@@ -351,7 +401,7 @@ theorem ptyOut_reply_roster_independent (s t : State) (chunk : List UInt8) (hv :
           | _ => false) := by
   rw [step_ptyOut_effects, step_ptyOut_effects]
   dsimp only
-  rw [hv, hs]
+  rw [hv, hs, he]
   -- the presentation broadcast contributes no child write, whatever the roster
   rw [List.filter_append, List.filter_append, broadcast_no_writePty, broadcast_no_writePty]
 
@@ -376,28 +426,73 @@ theorem conclude_effects (s : State) (ending : Ending) (keep : Bool) :
       flush ++ notify ++ closes ++
         [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit] := rfl
 
-/-- A program's own end ends what of its group and terminal session outlives it, saves the
-terminal it left as the name's final screen, then ends the session keeping it, as its result,
-exactly when nobody attached sees it end. -/
-theorem step_childExited_effects (s : State) (outcome : Outcome) :
+/-- A program's own end, before the session ended, ends what of its group and terminal session
+outlives it, saves the terminal it left as the name's final screen, then ends the session keeping
+it, as its result, exactly when nobody attached sees it end. -/
+theorem step_childExited_effects (s : State) (outcome : Outcome) (unended : s.ended = none) :
     (step s (.childExited outcome)).2 =
-      .stopProgram :: .finalScreen :: (conclude s (.program outcome) (!seenBy s.peers)).2 := rfl
+      .stopProgram :: .finalScreen :: (conclude s (.program outcome) (!seenBy s.peers)).2 := by
+  simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Option.getD_none,
+    State.peers]
 
-/-- …in the state that ending leaves. -/
+/-- …in the state the first ending leaves, which an ending after it leaves as it was. -/
 theorem step_childExited_state (s : State) (outcome : Outcome) :
-    (step s (.childExited outcome)).1 = (conclude s (.program outcome) (!seenBy s.peers)).1 := rfl
+    (step s (.childExited outcome)).1 =
+      (conclude s (s.ended.getD (.program outcome)) (!seenBy s.peers)).1 := rfl
 
-/-- A stopped session ends the same way, discarding itself where an unseen ended one is kept. -/
-theorem step_stopped_effects (s : State) (outcome : Outcome) :
-    (step s (.stopped outcome)).2 = (conclude s (.program outcome) false).2 := rfl
+/-- A stopped session ends the same way, before the session ended, discarding itself where an
+unseen ended one is kept. -/
+theorem step_stopped_effects (s : State) (outcome : Outcome) (unended : s.ended = none) :
+    (step s (.stopped outcome)).2 = (conclude s (.program outcome) false).2 := by
+  simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Option.getD_none]
 
-/-- A stop signal stops the program, then ends the session the same way, saved. -/
-theorem step_signal_effects (s : State) (signal : UInt8) :
-    (step s (.signal signal)).2 = .stopProgram :: (conclude s (.saved signal) true).2 := rfl
+/-- A stop signal, before the session ended, stops the program, then ends the session the same
+way, saved. -/
+theorem step_signal_effects (s : State) (signal : UInt8) (unended : s.ended = none) :
+    (step s (.signal signal)).2 = .stopProgram :: (conclude s (.saved signal) true).2 := by
+  simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Option.getD_none]
 
-/-- …in the state that ending leaves. -/
+/-- …in the state the first ending leaves. -/
 theorem step_signal_state (s : State) (signal : UInt8) :
-    (step s (.signal signal)).1 = (conclude s (.saved signal) true).1 := rfl
+    (step s (.signal signal)).1 = (conclude s (s.ended.getD (.saved signal)) true).1 := rfl
+
+/-- Once a session ended, an event that would end it asks only what every ending asks first: the
+scanner's pending bytes, to the attached clients. -/
+theorem flushOnly_prefix (s : State) (ending : Ending) (keep : Bool) :
+    flushOnly s <+: (conclude s ending keep).2 := by
+  rw [conclude_effects]
+  simp only [List.append_assoc]
+  exact List.prefix_append _ _
+
+/-- Every effect a program's end asks is one its first ending asks, after the stop and the final
+screen. -/
+theorem step_childExited_sub (s : State) (o : Outcome) :
+    (step s (.childExited o)).2 ⊆
+      .stopProgram ::
+        .finalScreen :: (conclude s (s.ended.getD (.program o)) (!seenBy s.peers)).2 := by
+  intro eff h
+  simp only [step] at h
+  split at h
+  · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ ((flushOnly_prefix _ _ _).subset h))
+  · exact h
+
+/-- Every effect a stopped program's end asks is one its first ending asks. -/
+theorem step_stopped_sub (s : State) (o : Outcome) :
+    (step s (.stopped o)).2 ⊆ (conclude s (s.ended.getD (.program o)) false).2 := by
+  intro eff h
+  simp only [step] at h
+  split at h
+  · exact (flushOnly_prefix _ _ _).subset h
+  · exact h
+
+/-- Every effect a stop signal asks is one its first ending asks, after the stop. -/
+theorem step_signal_sub (s : State) (n : UInt8) :
+    (step s (.signal n)).2 ⊆ .stopProgram :: (conclude s (s.ended.getD (.saved n)) true).2 := by
+  intro eff h
+  simp only [step] at h
+  split at h
+  · exact List.mem_cons_of_mem _ ((flushOnly_prefix _ _ _).subset h)
+  · exact h
 
 /-- An ending leaves the session's terminal as it was: what it saves is the screen it found. -/
 theorem conclude_terminal (s : State) (ending : Ending) (keep : Bool) :
@@ -496,7 +591,7 @@ what of its group and terminal session outlives it, then saves the session's las
 program left it, just before it exits, and deletes nothing. So the session stays listed with how
 its program ended, and `capture` shows what it left, until the first attach shows it or `kill`
 discards it; `kill` itself deletes the checkpoint (`onMsg_kill`). -/
-theorem step_childExited_keeps (s : State) (o : Outcome)
+theorem step_childExited_keeps (s : State) (o : Outcome) (unended : s.ended = none)
     (unseen : ∀ c ∈ s.peers, c.attached = false) :
     (∃ front,
         (step s (.childExited o)).2 = .stopProgram :: front ++ [.checkpoint, .exit] ∧
@@ -504,7 +599,7 @@ theorem step_childExited_keeps (s : State) (o : Outcome)
       (step s (.childExited o)).1.terminal = s.terminal := by
   obtain ⟨front, effects, only, -⟩ := conclude_shape s (.program o) true
   refine ⟨⟨.finalScreen :: (front ++ [.record (.ended o)]), ?_, ?_⟩, rfl⟩
-  · rw [step_childExited_effects, seenBy_false unseen, Bool.not_false, effects]
+  · rw [step_childExited_effects s o unended, seenBy_false unseen, Bool.not_false, effects]
     simp [Ending.record]
   · intro h
     rcases List.mem_cons.mp h with h | h
@@ -518,8 +613,8 @@ either mode, what of its group and terminal session outlives it ends, every clie
 waiting is told how it ended, and then the session ends: its end record says how the program
 ended, its checkpoint is deleted and nothing before that saves one. What stays of it is its end
 record and its final screen (`step_final_screen`). -/
-theorem step_childExited_seen (s : State) (o : Outcome) {c : Peer} (hc : c ∈ s.peers)
-    (attached : c.attached = true) :
+theorem step_childExited_seen (s : State) (o : Outcome) (unended : s.ended = none) {c : Peer}
+    (hc : c ∈ s.peers) (attached : c.attached = true) :
     (∃ front,
         (step s (.childExited o)).2 =
             .stopProgram :: front ++ [.record (.ended o), .dropCheckpoint, .exit] ∧
@@ -533,20 +628,20 @@ theorem step_childExited_seen (s : State) (o : Outcome) {c : Peer} (hc : c ∈ s
     ⟨⟨.finalScreen :: front, ?_, ?_, fun c hc listening =>
         (heard c hc listening).trans (List.suffix_cons _ _).isInfix⟩,
       rfl⟩
-  · rw [step_childExited_effects, seenBy_true hc attached, Bool.not_true, effects]
+  · rw [step_childExited_effects s o unended, seenBy_true hc attached, Bool.not_true, effects]
     rfl
   · simpa using (front_quiet only).1
 
 /-- **A killed session is discarded**: once the daemon has stopped its program, the session ends
 as one whose program ended by itself, but its last effect before exit deletes its checkpoint, and
 nothing before that saves one. -/
-theorem step_stopped_discards (s : State) (o : Outcome) :
+theorem step_stopped_discards (s : State) (o : Outcome) (unended : s.ended = none) :
     (∃ front,
         (step s (.stopped o)).2 = front ++ [.dropCheckpoint, .exit] ∧ Effect.checkpoint ∉ front) ∧
       (step s (.stopped o)).1.terminal = s.terminal := by
   obtain ⟨front, effects, only, -⟩ := conclude_shape s (.program o) false
   refine ⟨⟨front ++ [.record (.ended o)], ?_, ?_⟩, rfl⟩
-  · rw [step_stopped_effects, effects]
+  · rw [step_stopped_effects s o unended, effects]
     simp [Ending.record]
   · intro h
     rcases List.mem_append.mp h with h | h
@@ -556,7 +651,7 @@ theorem step_stopped_discards (s : State) (o : Outcome) :
 /-- **A stop signal saves the session**: the daemon stops the program, then every client attached
 or waiting hears that the signal stopped the daemon, the end record says so, the screen the signal
 found is saved and kept, and the daemon exits; nothing deletes the checkpoint. -/
-theorem step_signal_saves (s : State) (signal : UInt8) :
+theorem step_signal_saves (s : State) (signal : UInt8) (unended : s.ended = none) :
     ∃ front,
       (step s (.signal signal)).2 =
           .stopProgram :: front ++ [.record (.saved signal), .checkpoint, .exit] ∧
@@ -566,17 +661,18 @@ theorem step_signal_saves (s : State) (signal : UInt8) :
         (step s (.signal signal)).1.terminal = s.terminal := by
   obtain ⟨front, effects, only, heard⟩ := conclude_shape s (.saved signal) true
   refine ⟨front, ?_, (front_quiet only).2.1, fun c hc listening => ?_, rfl⟩
-  · rw [step_signal_effects, effects]
+  · rw [step_signal_effects s signal unended, effects]
     rfl
   · exact (heard c hc listening).subset (by simp [Ending.told])
 
-/-- `kill` from a client that may send it stops the program, whose end then ends the session
-(`step_stopped_discards`), and closes its own connection, so nothing it sent after the kill
-takes effect; a watcher's is refused and changes nothing. -/
-theorem onMsg_kill (s : State) (c : Peer) :
+/-- `kill` from a client that may send it, before the session ended, stops the program, whose end
+then ends the session (`step_stopped_discards`), and closes its own connection, so nothing it sent
+after the kill takes effect; a watcher's is refused and changes nothing. -/
+theorem onMsg_kill (s : State) (c : Peer) (unended : s.ended = none) :
     onMsg s c .kill =
       if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
-      else (s, [.stopProgram, .close c.id]) := rfl
+      else (s, [.stopProgram, .close c.id]) := by
+  simp only [onMsg, unended]
 
 /-- However a session ends, the daemon's last effect is its exit. -/
 theorem conclude_last (s : State) (ending : Ending) (keep : Bool) :
@@ -611,8 +707,10 @@ theorem onMsg_attach_same_size_vt (s : State) (c : Peer) (mode : Mode) (cols row
   split
   · rfl
   · split
-    · simp [State.setClient, hc, hr]
     · simp [State.setClient]
+    · split
+      · simp [State.setClient, hc, hr]
+      · simp [State.setClient]
 
 /-- A connection gets one replay. Refusing a second attach keeps a decoded
 message batch from building a backlog of immutable snapshots. -/
@@ -639,19 +737,20 @@ theorem onMsg_attach_snapshot (s : State) (c : Peer) (mode : Mode) (cols rows : 
   repeat' split
   all_goals simp
 
-/-- Keystrokes from a writable client, whatever its terminal's size, go to the pty as that
-connection's, not the emulator: echo is the shell's job, so the machine's screen cannot drift. -/
-theorem onMsg_input (s : State) (c : Peer) (bs : List UInt8) (h : c.mode = .writable) :
-    onMsg s c (.input bs) = (s, [.typePty c.id bs]) := by
+/-- Keystrokes from a writable client, whatever its terminal's size, before the session ended, go
+to the pty as that connection's, not the emulator: echo is the shell's job, so the machine's
+screen cannot drift. -/
+theorem onMsg_input (s : State) (c : Peer) (bs : List UInt8) (h : c.mode = .writable)
+    (unended : s.ended = none) : onMsg s c (.input bs) = (s, [.typePty c.id bs]) := by
   unfold onMsg
-  simp [h]
+  simp [h, unended]
 
-/-- A watcher's keyboard goes nowhere, whatever its terminal's size: neither state nor pty sees
-it. -/
-theorem onMsg_input_readonly (s : State) (c : Peer) (bs : List UInt8) (h : c.mode = .readOnly) :
-    onMsg s c (.input bs) = (s, []) := by
+/-- A watcher's keyboard goes nowhere, whatever its terminal's size, before the session ended:
+neither state nor pty sees it. -/
+theorem onMsg_input_readonly (s : State) (c : Peer) (bs : List UInt8) (h : c.mode = .readOnly)
+    (unended : s.ended = none) : onMsg s c (.input bs) = (s, []) := by
   unfold onMsg
-  simp [h]
+  simp [h, unended]
 
 /-! ## The session bounds -/
 
@@ -722,9 +821,9 @@ theorem step_tick_quiet (s : State) (now : Nat)
     (h : (s.dirty && decide (now ≥ s.lastCkptMs + ckptIntervalMs)) = false) :
     (step s (.tick now)).2 = [] := by simp [step, h]
 
-/-- When it does fire: exactly one checkpoint, and **the clock re-arms to `now`** — which is
-what makes the cadence a rate rather than a one-time threshold. -/
-theorem step_tick_checkpoint (s : State) (now : Nat)
+/-- When it does fire, before the session ended: exactly one checkpoint, and **the clock re-arms
+to `now`** — which is what makes the cadence a rate rather than a one-time threshold. -/
+theorem step_tick_checkpoint (s : State) (now : Nat) (unended : s.ended = none)
     (h : (s.dirty && decide (now ≥ s.lastCkptMs + ckptIntervalMs)) = true) :
     (step s (.tick now)).2 = [Effect.checkpoint] ∧ (step s (.tick now)).1.lastCkptMs = now := by
   simp_all [step]
@@ -924,6 +1023,36 @@ theorem run_preserves (s : State) (evs : List Event) {P : State → Prop}
     exact
       ih (step s ev).1 (fun s e he hs => pres s e (List.mem_cons_of_mem ev he) hs)
         (pres s ev List.mem_cons_self h)
+
+/-- Before the session ends, an event that does not end it leaves it unended. -/
+theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
+    (quiet : (ev.ends true).isNone) : (step s ev).1.ended = none := by
+  cases ev with
+  | childExited o => simp [Event.ends] at quiet
+  | stopped o => simp [Event.ends] at quiet
+  | signal n => simp [Event.ends] at quiet
+  | msg cid m =>
+    rw [step_msg]
+    exact
+      feedMsgs_preserves _ _ _ (P := (·.ended = none))
+        (fun s c m _ h => (onMsg_ended s c m).trans h) unended
+  | malformed cid =>
+    simp only [step]
+    split
+    · exact unended
+    · exact (closeClient_ended _ _).trans unended
+  | closed cid => exact (closeClient_ended _ _).trans unended
+  | connected cid =>
+    simp only [step]
+    split <;> (try split) <;> exact unended
+  | ptyOut chunk => exact unended
+  | tick now =>
+    simp only [step]
+    split <;> exact unended
+  | checkpointFailed => exact unended
+  | observed o => exact unended
+  | notified d => exact unended
+  | dropped i n => exact unended
 
 theorem feedMsgs_bounded (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (h : Bounded acc.1) : Bounded (feedMsgs id msgs acc).1 :=
@@ -1803,10 +1932,11 @@ theorem controlResize_same_size (s : State) (c : Peer) (cols rows : UInt32)
   simp only [resize, hsame, Bool.true_or, ite_true]
   rfl
 
-/-- The `.resize` arm routes a non-attached connection's request to the stage above
-(after recording the size on the client record), so the three claims are about what
+/-- The `.resize` arm routes a non-attached connection's request, before the session ended, to the
+stage above (after recording the size on the client record), so the three claims are about what
 the daemon actually runs. -/
-theorem onMsg_resize_control (s : State) (c : Peer) (cols rows : UInt32) (hc : c.attached = false) :
+theorem onMsg_resize_control (s : State) (c : Peer) (cols rows : UInt32) (hc : c.attached = false)
+    (unended : s.ended = none) :
     onMsg s c (.resize cols rows) =
       controlResize
         (s.setClient
@@ -1816,7 +1946,7 @@ theorem onMsg_resize_control (s : State) (c : Peer) (cols rows : UInt32) (hc : c
           cols, rows }
         cols rows := by
   unfold onMsg
-  simp [hc]
+  simp [hc, setClient_ended, unended]
 
 /-- **Every control resize answers the requester** — `.done` or `.err`, never
 silence. The three shape theorems above each show a reply *under their guard*;
@@ -1897,11 +2027,11 @@ theorem focused_setClient {s : State} {c c0 : Peer} (h : s.client? c.id = some c
   exact ⟨c, List.mem_of_find?_eq_some h1, by simp [ha, hs]⟩
 
 /-- **Focus follows typing**: when a writable client attaches to a session nobody could type
-into, whatever its terminal's size, a program that enabled focus reporting hears that it gained
-focus. -/
+into, before the session ended, whatever its terminal's size, a program that enabled focus
+reporting hears that it gained focus. -/
 theorem onMsg_attach_focus (s : State) (c : Peer) (cols rows : UInt32)
     (hc : s.client? c.id = some c) (h : c.attached = false) (hunfocused : s.focused = false)
-    (hmode : s.vt.getModes.focusEvents = true) :
+    (hmode : s.vt.getModes.focusEvents = true) (unended : s.ended = none) :
     Effect.writePty (focusReport true) ∈ (onMsg s c (.attach .writable cols rows)).2 := by
   let c' : Peer :=
     { c with
@@ -1926,14 +2056,15 @@ theorem onMsg_attach_focus (s : State) (c : Peer) (cols rows : UInt32)
   unfold onMsg
   dsimp only
   simp only [h, Bool.false_eq_true, ↓reduceIte]
-  show
-    Effect.writePty (focusReport true) ∈
-      (resizeOwned s1 c').2 ++
-        focusEffects (Mode.writable == .writable) s.focused (resizeOwned s1 c').1 ++
-        _ ++
-        _
-  rw [key]
-  simp
+  split
+  · next _ he => simp [setClient_ended, unended] at he
+  · show
+      Effect.writePty (focusReport true) ∈
+        (resizeOwned s1 c').2 ++
+          focusEffects (Mode.writable == .writable) s.focused (resizeOwned s1 c').1 ++
+          _
+    rw [key]
+    simp
 
 /-- …and when the last client that could type leaves, the program hears that it lost focus. -/
 theorem closeClient_focus (s : State) (id : Nat) {c : Peer} (hc : s.client? id = some c)
@@ -1973,10 +2104,12 @@ theorem onMsg_sender (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = som
           attached := true, mode, seq := s.attachSeq, cols, rows, joined := Output.passes s.scan }
       have h1 : (s.setClient c').client? c.id = some c' := client?_setClient (c := c') hc
       refine ⟨c', ?_⟩
-      unfold resizeOwned
       split
-      · simp only [State.client?, resize_clients]; exact h1
       · exact h1
+      · unfold resizeOwned
+        split
+        · simp only [State.client?, resize_clients]; exact h1
+        · exact h1
   | resize cols rows =>
     unfold onMsg
     dsimp only
@@ -1986,16 +2119,18 @@ theorem onMsg_sender (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = som
     have h1 : (s.setClient c1).client? c.id = some c1 := client?_setClient (c := c1) hc
     refine ⟨c1, ?_⟩
     split
-    · unfold resizeOwned
-      split
-      · simp only [State.client?, resize_clients]; exact h1
-      · exact h1
-    · unfold controlResize
-      split
-      · exact h1
-      · split
-        · exact h1
+    · exact h1
+    · split
+      · unfold resizeOwned
+        split
         · simp only [State.client?, resize_clients]; exact h1
+        · exact h1
+      · unfold controlResize
+        split
+        · exact h1
+        · split
+          · exact h1
+          · simp only [State.client?, resize_clients]; exact h1
   | wait =>
     unfold onMsg
     dsimp only
@@ -2275,15 +2410,15 @@ theorem broadcast_unjoined (s : State) (bytes after after' : List UInt8)
     · exact absurd (List.any_eq_true.mpr ⟨c, (List.mem_filter.mp hc).1, hj⟩) h
   simp [unjoined]
 
-/-- **Output reaches the terminal and every attached client, exactly**: a chunk of program output
-feeds the session's terminal exactly that chunk, writes the program the replies its queries ask,
-then sends every client attached to the session, writable or read-only, in roster order, the same
-frames, whose payloads are, in order, exactly the bytes the mediator releases, each nonempty and
-at most `outputChunk` bytes, 64 KiB, with no cut between two within a UTF-8 character or an OSC that
-fits one (`Output.Frames`), but to each client that attached while the scanner passed a string
-(`Peer.joined`) the same frames of what the mediator releases outside it (`Output.outside`), and
-asks for nothing else. -/
-theorem step_ptyOut_delivered (s : State) (chunk : List UInt8) :
+/-- **Output reaches the terminal and every attached client, exactly**: before the session ended, a
+chunk of program output feeds the session's terminal exactly that chunk, writes the program the
+replies its queries ask, then sends every client attached to the session, writable or read-only,
+in roster order, the same frames, whose payloads are, in order, exactly the bytes the mediator
+releases, each nonempty and at most `outputChunk` bytes, 64 KiB, with no cut between two within a
+UTF-8 character or an OSC that fits one (`Output.Frames`), but to each client that attached while
+the scanner passed a string (`Peer.joined`) the same frames of what the mediator releases outside
+it (`Output.outside`), and asks for nothing else. -/
+theorem step_ptyOut_delivered (s : State) (chunk : List UInt8) (unended : s.ended = none) :
     (step s (.ptyOut chunk)).1.terminal = s.terminal.feed chunk ∧
       ∃ answers frames joined : List (List UInt8),
         (step s (.ptyOut chunk)).2 =
@@ -2298,7 +2433,7 @@ theorem step_ptyOut_delivered (s : State) (chunk : List UInt8) :
             joined := by
   refine ⟨step_ptyOut_vt s chunk, ?_⟩
   rw [step_ptyOut_effects]
-  simp only [State.terminal, State.scanner, State.peers]
+  simp only [State.terminal, State.scanner, State.peers, unended, Option.isSome_none, Bool.or_false]
   refine
     ⟨if (Mediation.feed s.vt s.scan chunk).replies.isEmpty then []
       else [(Mediation.feed s.vt s.scan chunk).replies],
@@ -2452,6 +2587,20 @@ theorem trace_step (s : State) (evs : List Event) : trace step s evs = run s evs
   induction evs generalizing s with
   | nil => rfl
   | cons ev evs ih => simp only [trace, run, ih]
+
+/-- Events that end nothing leave a session that has not ended unended. -/
+theorem trace_unended_from (s : State) (unended : s.ended = none) (evs : List Event)
+    (quiet : ∀ e ∈ evs, (e.ends true).isNone) : (trace step s evs).1.ended = none := by
+  rw [trace_step]
+  exact
+    run_preserves _ evs (P := (·.ended = none))
+      (fun s ev member h => step_unended s ev h (quiet ev member)) unended
+
+/-- A booted session has not ended, and events that end nothing leave it so. -/
+theorem trace_unended (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event)
+    (quiet : ∀ e ∈ evs, (e.ends true).isNone) :
+    (trace step (State.boot vt fields metadata) evs).1.ended = none :=
+  trace_unended_from _ rfl evs quiet
 
 /-- A connection joins a booted session's roster as a fresh record, and a booted session holds
 no record: the witness that input isolation rejects a session that forgets its clients. -/
@@ -2664,13 +2813,15 @@ theorem onMsg_watcher_record (s : State) (c : Peer) (m : Msg) (hc : s.client? c.
         cols, rows }
     have h1 : (s.setClient c1).client? c.id = some c1 := client?_setClient (c := c1) hc
     split
-    · refine ⟨c1, ?_, rfl, rfl⟩
-      unfold resizeOwned
-      split
-      · simp only [State.client?, resize_clients]; exact h1
-      · exact h1
-    · rename_i hna
-      exact absurd ha hna
+    · exact ⟨c1, h1, rfl, rfl⟩
+    · split
+      · refine ⟨c1, ?_, rfl, rfl⟩
+        unfold resizeOwned
+        split
+        · simp only [State.client?, resize_clients]; exact h1
+        · exact h1
+      · rename_i hna
+        exact absurd ha hna
   | wait =>
     unfold onMsg
     dsimp only
@@ -2812,9 +2963,9 @@ theorem focused_setClient_unattached (s : State) (c : Peer) (ha : c.attached = f
       have hbeq : (x.id == c.id) = false := by simpa using hx
       simp only [hbeq, Bool.false_eq_true, ↓reduceIte, hne, Bool.true_and]
 
-/-- An attach writes to the program only the focus report it owes. -/
+/-- An attach, before the session ended, writes to the program only the focus report it owes. -/
 theorem onMsg_attach_writePty (t : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
-    (bytes : List UInt8) :
+    (bytes : List UInt8) (unended : t.ended = none) :
     Effect.writePty bytes ∈ (onMsg t c (.attach mode cols rows)).2 ↔
       c.attached = false ∧
         Effect.writePty bytes ∈
@@ -2842,27 +2993,27 @@ theorem onMsg_attach_writePty (t : State) (c : Peer) (mode : Mode) (cols rows : 
   dsimp only
   cases ha : c.attached
   · simp only [Bool.false_eq_true, ↓reduceIte, true_and]
-    show
-      Effect.writePty bytes ∈
-          (resizeOwned t1 c').2 ++
-            focusEffects (mode == .writable) t.focused (resizeOwned t1 c').1 ++
-            _ ++
-            _ ↔
-        _
-    simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false]
-    constructor
-    · rintro ((hm | hm) | hm)
-      · exact absurd (hro _ hm) (by simp [Effect.resizes])
-      · exact hm
-      · split at hm <;> simp at hm
-    · intro hm
-      exact Or.inl (Or.inr hm)
+    split
+    · next _ he => simp [setClient_ended, unended] at he
+    · show
+        Effect.writePty bytes ∈
+            (resizeOwned t1 c').2 ++
+              focusEffects (mode == .writable) t.focused (resizeOwned t1 c').1 ++
+              _ ↔
+          _
+      simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false]
+      constructor
+      · rintro (hm | hm)
+        · exact absurd (hro _ hm) (by simp [Effect.resizes])
+        · exact hm
+      · intro hm
+        exact Or.inr hm
   · simp
 
-/-- **…and on close**: closing a connection writes to the program only `CSI O`, and exactly when
-the program enabled focus reporting and the connection, which was writable, was the last
-through which someone could type. -/
-theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) :
+/-- **…and on close**: closing a connection, before the session ended, writes to the program only
+`CSI O`, and exactly when the program enabled focus reporting and the connection, which was
+writable, was the last through which someone could type. -/
+theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) (unended : s.ended = none) :
     Effect.writePty bytes ∈ (step s (.closed id)).2 ↔
       bytes = [0x1B, 0x5B, 0x4F] ∧
         s.terminal.getModes.focusEvents = true ∧
@@ -2882,7 +3033,7 @@ theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) :
     Effect.writePty bytes ∈ (step s (.closed id)).2 ↔
       Effect.writePty bytes ∈
         focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) := by
-    show Effect.writePty bytes ∈ (closeClient s id).2 ↔ _
+    simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
     unfold closeClient
     dsimp only
     split <;> simp
@@ -2922,60 +3073,65 @@ theorem onMsg_no_exit (s : State) (c : Peer) (m : Msg) : Effect.exit ∉ (onMsg 
     repeat' split
   all_goals simp
 
-/-- **A session ends only through an ending**: an event stops the daemon exactly when it ends the
-session (`Event.ends`): the end of the program, by itself or once the daemon stopped it, or a stop
-signal to the daemon. -/
-theorem step_exit_iff (s : State) (ev : Event) (seen : Bool) :
-    Effect.exit ∈ (step s ev).2 ↔ (ev.ends seen).isSome := by
-  constructor
-  · intro h
-    cases ev with
-    | childExited o => rfl
-    | stopped o => rfl
-    | signal n => rfl
-    | msg id m =>
-      simp only [step] at h
-      split at h
-      · simp at h
-      · exact absurd h (onMsg_no_exit s _ m)
-    | malformed id =>
-      simp only [step] at h
-      split at h
-      · simp at h
-      · rcases List.mem_cons.mp h with h | h
-        · cases h
-        · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
-    | closed id => rcases closed_effects s id _ h with h | h <;> cases h
-    | connected id =>
-      simp only [step] at h
-      split at h <;> (try split at h) <;> simp at h
-    | ptyOut chunk =>
-      rw [step_ptyOut_effects] at h
-      dsimp only at h
-      rcases List.mem_append.mp h with h | h
-      · split at h <;> simp at h
-      · exact absurd h (broadcast_no_exit _ _ _)
-    | tick now =>
-      simp only [step] at h
-      split at h <;> simp at h
-    | checkpointFailed => simp [checkpointFailed_effects] at h
-    | observed o => simp [step] at h
-    | notified d => simp [step] at h
-    | dropped id bytes => simp [dropped_effects] at h
-  · intro h
-    cases ev with
-    | childExited o => simp [step_childExited_effects, conclude_effects]
-    | stopped o => simp [step_stopped_effects, conclude_effects]
-    | signal n => simp [step_signal_effects, conclude_effects]
-    | _ => simp [Event.ends] at h
+/-- **Only an ending stops the daemon**: an event stops the daemon only when it ends the session
+(`Event.ends`): the end of the program, by itself or once the daemon stopped it, or a stop signal
+to the daemon. -/
+theorem step_exit_ends (s : State) (ev : Event) (seen : Bool) :
+    Effect.exit ∈ (step s ev).2 → (ev.ends seen).isSome := by
+  intro h
+  cases ev with
+  | childExited o => rfl
+  | stopped o => rfl
+  | signal n => rfl
+  | msg id m =>
+    simp only [step] at h
+    split at h
+    · simp at h
+    · exact absurd h (onMsg_no_exit s _ m)
+  | malformed id =>
+    simp only [step] at h
+    split at h
+    · simp at h
+    · rcases List.mem_cons.mp h with h | h
+      · cases h
+      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
+  | closed id => rcases closed_effects s id _ h with h | h <;> cases h
+  | connected id =>
+    simp only [step] at h
+    split at h <;> (try split at h) <;> simp at h
+  | ptyOut chunk =>
+    rw [step_ptyOut_effects] at h
+    dsimp only at h
+    rcases List.mem_append.mp h with h | h
+    · split at h <;> simp at h
+    · exact absurd h (broadcast_no_exit _ _ _)
+  | tick now =>
+    simp only [step] at h
+    split at h <;> simp at h
+  | checkpointFailed => simp [checkpointFailed_effects] at h
+  | observed o => simp [step] at h
+  | notified d => simp [step] at h
+  | dropped id bytes => simp [dropped_effects] at h
 
-/-- **Every ending is told, and one ending ends every session**: an event stops the daemon exactly
-when it ends the session, and then its effects end with one tail, the end record saying how it
-ended and then the save that keeps the session or the delete that discards it, as the ending
-decides, and the exit; before the tail nothing saves or deletes the checkpoint, every client
-attached or waiting hears how the session ended, and the terminal the ending saves is the one it
-found. -/
-theorem step_ended_reports (s : State) (ev : Event) :
+/-- **A session ends only through an ending**: before the session ended, an event stops the daemon
+exactly when it ends the session (`Event.ends`): the end of the program, by itself or once the
+daemon stopped it, or a stop signal to the daemon. -/
+theorem step_exit_iff (s : State) (ev : Event) (seen : Bool) (unended : s.ended = none) :
+    Effect.exit ∈ (step s ev).2 ↔ (ev.ends seen).isSome := by
+  refine ⟨step_exit_ends s ev seen, fun h => ?_⟩
+  cases ev with
+  | childExited o => simp [step_childExited_effects s o unended, conclude_effects]
+  | stopped o => simp [step_stopped_effects s o unended, conclude_effects]
+  | signal n => simp [step_signal_effects s n unended, conclude_effects]
+  | _ => simp [Event.ends] at h
+
+/-- **Every ending is told, and one ending ends every session**: before the session ended, an
+event stops the daemon exactly when it ends the session, and then its effects end with one tail,
+the end record saying how it ended and then the save that keeps the session or the delete that
+discards it, as the ending decides, and the exit; before the tail nothing saves or deletes the
+checkpoint, every client attached or waiting hears how the session ended, and the terminal the
+ending saves is the one it found. -/
+theorem step_ended_reports (s : State) (ev : Event) (unended : s.ended = none) :
     (Effect.exit ∈ (step s ev).2 ↔ (ev.ends (seenBy s.peers)).isSome) ∧
       ∀ e keep,
         ev.ends (seenBy s.peers) = some (e, keep) →
@@ -2989,7 +3145,7 @@ theorem step_ended_reports (s : State) (ev : Event) :
               (∀ c ∈ s.peers,
                 c.attached = true ∨ c.waiting = true → e.told.map (Effect.send c.id) <:+: front) ∧
               (step s ev).1.terminal = s.terminal := by
-  refine ⟨step_exit_iff s ev _, fun e keep ends => ?_⟩
+  refine ⟨step_exit_iff s ev _ unended, fun e keep ends => ?_⟩
   have shaped (front : List (Effect Plan))
     (only : ∀ eff ∈ front, (∃ id m, eff = .send id m) ∨ ∃ id, eff = .close id) :
     Effect.checkpoint ∉ front ∧ Effect.dropCheckpoint ∉ front :=
@@ -3000,7 +3156,7 @@ theorem step_ended_reports (s : State) (ev : Event) :
     obtain ⟨rfl, rfl⟩ := ends
     obtain ⟨front, effects, only, heard⟩ := conclude_shape s (.program o) (!seenBy s.peers)
     refine ⟨.stopProgram :: .finalScreen :: front, ?_, ?_, ?_, fun c hc listening => ?_, rfl⟩
-    · rw [step_childExited_effects, effects]
+    · rw [step_childExited_effects s o unended, effects]
       rfl
     · simpa using (shaped front only).1
     · simpa using (shaped front only).2
@@ -3010,13 +3166,15 @@ theorem step_ended_reports (s : State) (ev : Event) :
     simp only [Event.ends, Option.some.injEq, Prod.mk.injEq] at ends
     obtain ⟨rfl, rfl⟩ := ends
     obtain ⟨front, effects, only, heard⟩ := conclude_shape s (.program o) false
-    exact ⟨front, effects, (shaped front only).1, (shaped front only).2, heard, rfl⟩
+    exact
+      ⟨front, (step_stopped_effects s o unended).trans effects, (shaped front only).1,
+        (shaped front only).2, heard, rfl⟩
   | signal n =>
     simp only [Event.ends, Option.some.injEq, Prod.mk.injEq] at ends
     obtain ⟨rfl, rfl⟩ := ends
     obtain ⟨front, effects, only, heard⟩ := conclude_shape s (.saved n) true
     refine ⟨.stopProgram :: front, ?_, ?_, ?_, fun c hc listening => ?_, rfl⟩
-    · rw [step_signal_effects, effects]
+    · rw [step_signal_effects s n unended, effects]
       rfl
     · simpa using (shaped front only).1
     · simpa using (shaped front only).2
@@ -3320,10 +3478,12 @@ theorem onMsg_attach_record (s : State) (c : Peer) (mode : Mode) (cols rows : UI
   unfold onMsg
   dsimp only
   simp only [fresh, Bool.false_eq_true, ↓reduceIte]
-  unfold resizeOwned
   split
-  · simp only [State.client?, resize_clients]; exact h1
   · exact h1
+  · unfold resizeOwned
+    split
+    · simp only [State.client?, resize_clients]; exact h1
+    · exact h1
 
 /-- A resize asks the pty for the size it is given, clamped by `Vt.clampDim`. -/
 theorem resize_source (s : State) (cols rows ec er : UInt32)
@@ -3390,22 +3550,23 @@ theorem onMsg_resizePty_source (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     dsimp only
     cases ha : c.attached
     · simp only [Bool.false_eq_true, ↓reduceIte]
-      show
-        Effect.resizePty ec er ∈
-            (resizeOwned s1 c').2 ++
-              focusEffects (mode == .writable) s.focused (resizeOwned s1 c').1 ++
-              _ ++
-              _ →
-          _
-      intro h
-      simp only [List.mem_append] at h
-      rcases h with ((h | h) | h) | h
-      · obtain ⟨hc, hr, hec, her⟩ := resizeOwned_source s1 c' ec er h
-        exact ⟨mode, cols, rows, .inl rfl, hc, hr, hec, her⟩
-      · unfold focusEffects at h
-        split at h <;> simp at h
-      · simp at h
-      · split at h <;> simp at h
+      split
+      · intro h
+        simp at h
+      · show
+          Effect.resizePty ec er ∈
+              (resizeOwned s1 c').2 ++
+                focusEffects (mode == .writable) s.focused (resizeOwned s1 c').1 ++
+                _ →
+            _
+        intro h
+        simp only [List.mem_append] at h
+        rcases h with (h | h) | h
+        · obtain ⟨hc, hr, hec, her⟩ := resizeOwned_source s1 c' ec er h
+          exact ⟨mode, cols, rows, .inl rfl, hc, hr, hec, her⟩
+        · unfold focusEffects at h
+          split at h <;> simp at h
+        · simp at h
     · simp
   | resize cols rows =>
     revert h
@@ -3413,11 +3574,14 @@ theorem onMsg_resizePty_source (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     dsimp only
     split
     · intro h
-      obtain ⟨hc, hr, hec, her⟩ := resizeOwned_source _ _ ec er h
-      exact ⟨.writable, cols, rows, .inr rfl, hc, hr, hec, her⟩
-    · intro h
-      obtain ⟨hc, hr, hec, her⟩ := controlResize_source _ _ cols rows ec er h
-      exact ⟨.writable, cols, rows, .inr rfl, hc, hr, hec, her⟩
+      simp at h
+    · split
+      · intro h
+        obtain ⟨hc, hr, hec, her⟩ := resizeOwned_source _ _ ec er h
+        exact ⟨.writable, cols, rows, .inr rfl, hc, hr, hec, her⟩
+      · intro h
+        obtain ⟨hc, hr, hec, her⟩ := controlResize_source _ _ cols rows ec er h
+        exact ⟨.writable, cols, rows, .inr rfl, hc, hr, hec, her⟩
   | _ =>
     revert h
     unfold onMsg outputMsgs
@@ -3475,18 +3639,19 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
     · obtain ⟨_, _, he⟩ := broadcast_sends _ _ _ _ h
       cases he
   | childExited o =>
-    rw [step_childExited_effects] at resized
+    replace resized := step_childExited_sub s o resized
     rcases List.mem_cons.mp resized with h | h
     · cases h
     rcases List.mem_cons.mp h with h | h
     · cases h
-    · exact absurd h (conclude_no_resize s (.program o) _ cols rows)
-  | stopped o => exact absurd resized (conclude_no_resize s (.program o) false cols rows)
+    · exact absurd h (conclude_no_resize s _ _ cols rows)
+  | stopped o =>
+    exact absurd (step_stopped_sub s o resized) (conclude_no_resize s _ false cols rows)
   | signal n =>
-    rw [step_signal_effects] at resized
+    replace resized := step_signal_sub s n resized
     rcases List.mem_cons.mp resized with h | h
     · cases h
-    · exact absurd h (conclude_no_resize s (.saved n) true cols rows)
+    · exact absurd h (conclude_no_resize s _ true cols rows)
   | tick now =>
     simp only [step] at resized
     split at resized <;> simp at resized
@@ -3756,8 +3921,10 @@ theorem step_changed_dirty (s : State) (ev : Event)
     simp only [step] at h
     split at h <;> simp [State.ticked] at h
 
-/-- A step that asks for no save keeps the save clock and does not clear the unsaved mark. -/
-theorem step_unsaved_kept (s : State) (ev : Event) (h : Effect.checkpoint ∉ (step s ev).2) :
+/-- A step that asks for no save, before the session ended, keeps the save clock and does not clear
+the unsaved mark. -/
+theorem step_unsaved_kept (s : State) (ev : Event) (unended : s.ended = none)
+    (h : Effect.checkpoint ∉ (step s ev).2) :
     (step s ev).1.lastCkptMs = s.lastCkptMs ∧ (s.dirty = true → (step s ev).1.dirty = true) := by
   cases ev with
   | msg i m =>
@@ -3773,7 +3940,7 @@ theorem step_unsaved_kept (s : State) (ev : Event) (h : Effect.checkpoint ∉ (s
       rw [step_malformed_none s i hc]
       exact ⟨rfl, fun d => d⟩
     | some c =>
-      rw [step_malformed s i c hc] at h ⊢
+      rw [step_malformed_unended s i c hc unended] at h ⊢
       simp only [closeClient] at h ⊢
       split <;> simp_all [State.dropClient]
   | ptyOut chunk => exact ⟨rfl, fun _ => rfl⟩
@@ -3856,26 +4023,30 @@ theorem boot_lastCkptMs_le (vt : Vt.Vt) (labels metaKv : List (String × String)
   have := trace_lastCkptMs_le (State.boot vt labels metaKv) evs
   simpa [State.boot] using this
 
-/-- A trace that asks for no save keeps the save clock and does not clear the unsaved mark. -/
-theorem trace_unsaved_kept (s : State) (evs : List Event)
-    (h : Effect.checkpoint ∉ (trace step s evs).2) :
+/-- A trace that asks for no save, from a session that has not ended, keeps the save clock and does
+not clear the unsaved mark while no event of it ends the session. -/
+theorem trace_unsaved_kept (s : State) (evs : List Event) (unended : s.ended = none)
+    (quiet : Trace.unended evs = true) (h : Effect.checkpoint ∉ (trace step s evs).2) :
     (trace step s evs).1.lastCkptMs = s.lastCkptMs ∧
       (s.dirty = true → (trace step s evs).1.dirty = true) := by
   induction evs generalizing s with
   | nil => exact ⟨rfl, id⟩
   | cons ev evs ih =>
+    simp only [Trace.unended, List.all_cons, Bool.and_eq_true] at quiet
     simp only [trace, List.mem_append, not_or] at h ⊢
     obtain ⟨first, rest⟩ := h
-    obtain ⟨clock, mark⟩ := step_unsaved_kept s ev first
-    obtain ⟨clock', mark'⟩ := ih (step s ev).1 rest
+    obtain ⟨clock, mark⟩ := step_unsaved_kept s ev unended first
+    obtain ⟨clock', mark'⟩ := ih (step s ev).1 (step_unended s ev unended quiet.1) quiet.2 rest
     exact ⟨clock'.trans clock, fun dirty => mark' (mark dirty)⟩
 
 /-- **A change no save holds falls due within the interval.** Once an event changes what a save
 holds and no step since asked for a save, the session's save falls due no later than
 `ckptIntervalMs` after any time no earlier than the save clock before that change, the session
-wakes no later than that, and a tick then asks for the save. -/
+wakes no later than that, and a tick then asks for the save, while no event since the session
+last stood unended ended it. -/
 theorem unsaved_due (s : State) (ev : Event) (post : List Event) {t : Nat}
-    (clocked : s.lastCkptMs ≤ t)
+    (clocked : s.lastCkptMs ≤ t) (unended : s.ended = none)
+    (quiet : Trace.unended (ev :: post) = true)
     (changed : (step s ev).1.vt ≠ s.vt ∨ (step s ev).1.fields ≠ s.fields)
     (unsaved : Effect.checkpoint ∉ (trace step s (ev :: post)).2) :
     ∃ due,
@@ -3883,14 +4054,18 @@ theorem unsaved_due (s : State) (ev : Event) (post : List Event) {t : Nat}
         (∃ wake, (trace step s (ev :: post)).1.nextTick = some wake ∧ wake ≤ due) ∧
         ∀ now,
           due ≤ now → Effect.checkpoint ∈ (step (trace step s (ev :: post)).1 (.tick now)).2 := by
-  obtain ⟨kept, -⟩ := trace_unsaved_kept s (ev :: post) unsaved
-  simp only [trace, List.mem_append, not_or] at unsaved kept ⊢
+  obtain ⟨kept, -⟩ := trace_unsaved_kept s (ev :: post) unended quiet unsaved
+  have last : (trace step s (ev :: post)).1.ended = none :=
+    trace_unended_from s unended (ev :: post) (List.all_eq_true.mp quiet)
+  simp only [Trace.unended, List.all_cons, Bool.and_eq_true] at quiet
+  simp only [trace, List.mem_append, not_or] at unsaved kept last ⊢
   have marked :=
-    (trace_unsaved_kept (step s ev).1 post unsaved.2).2 (step_changed_dirty s ev changed)
+    (trace_unsaved_kept (step s ev).1 post (step_unended s ev unended quiet.1) quiet.2 unsaved.2).2
+      (step_changed_dirty s ev changed)
   refine
     ⟨(trace step (step s ev).1 post).1.lastCkptMs + ckptIntervalMs, by omega,
       ⟨_, nextTick_save _ marked, Nat.le_refl _⟩, fun now due => ?_⟩
-  rw [(step_tick_checkpoint _ now
+  rw [(step_tick_checkpoint _ now last
         (by
           simp [marked]; omega)).1]
   exact List.mem_singleton.mpr rfl
@@ -3898,8 +4073,10 @@ theorem unsaved_due (s : State) (ev : Event) (post : List Event) {t : Nat}
 /-- **A failed save falls due again within the interval.** A save that failed leaves the session
 unsaved: while no step since asked for a save, its save falls due no later than `ckptIntervalMs`
 after any time no earlier than the save clock before the failure, the session wakes no later than
-that, and a tick then asks for the save. -/
+that, and a tick then asks for the save, while no event since the session last stood unended ended
+it. -/
 theorem failed_due (s : State) (post : List Event) {t : Nat} (clocked : s.lastCkptMs ≤ t)
+    (unended : s.ended = none) (quiet : Trace.unended (.checkpointFailed :: post) = true)
     (unsaved : Effect.checkpoint ∉ (trace step s (.checkpointFailed :: post)).2) :
     ∃ due,
       due ≤ t + ckptIntervalMs ∧
@@ -3908,13 +4085,17 @@ theorem failed_due (s : State) (post : List Event) {t : Nat} (clocked : s.lastCk
           due ≤ now →
             Effect.checkpoint ∈
               (step (trace step s (.checkpointFailed :: post)).1 (.tick now)).2 := by
-  obtain ⟨kept, -⟩ := trace_unsaved_kept s (.checkpointFailed :: post) unsaved
-  simp only [trace, List.mem_append, not_or] at unsaved kept ⊢
-  have marked := (trace_unsaved_kept (step s .checkpointFailed).1 post unsaved.2).2 rfl
+  obtain ⟨kept, -⟩ := trace_unsaved_kept s (.checkpointFailed :: post) unended quiet unsaved
+  have last : (trace step s (.checkpointFailed :: post)).1.ended = none :=
+    trace_unended_from s unended _ (List.all_eq_true.mp quiet)
+  simp only [Trace.unended, List.all_cons, Bool.and_eq_true] at quiet
+  simp only [trace, List.mem_append, not_or] at unsaved kept last ⊢
+  have marked :=
+    (trace_unsaved_kept (step s .checkpointFailed).1 post unended quiet.2 unsaved.2).2 rfl
   refine
     ⟨(trace step (step s .checkpointFailed).1 post).1.lastCkptMs + ckptIntervalMs, by omega,
       ⟨_, nextTick_save _ marked, Nat.le_refl _⟩, fun now due => ?_⟩
-  rw [(step_tick_checkpoint _ now
+  rw [(step_tick_checkpoint _ now last
         (by
           simp [marked]; omega)).1]
   exact List.mem_singleton.mpr rfl
@@ -3922,8 +4103,9 @@ theorem failed_due (s : State) (post : List Event) {t : Nat} (clocked : s.lastCk
 /-- **A boot no save holds falls due within the interval.** A boot counts as unsaved work: while
 no step since it asked for a save, the session's save falls due no later than `ckptIntervalMs`,
 its save clock reading 0, the session wakes no later than that, and a tick then asks for the
-save. -/
+save, while no event since the boot ended the session. -/
 theorem boot_due (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : List Event)
+    (quiet : Trace.unended evs = true)
     (unsaved : Effect.checkpoint ∉ (trace step (State.boot vt labels metaKv) evs).2) :
     ∃ due,
       due ≤ ckptIntervalMs ∧
@@ -3933,11 +4115,12 @@ theorem boot_due (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : L
           due ≤ now →
             Effect.checkpoint ∈
               (step (trace step (State.boot vt labels metaKv) evs).1 (.tick now)).2 := by
-  obtain ⟨kept, mark⟩ := trace_unsaved_kept (State.boot vt labels metaKv) evs unsaved
+  obtain ⟨kept, mark⟩ := trace_unsaved_kept (State.boot vt labels metaKv) evs rfl quiet unsaved
   have marked := mark rfl
   have clock : (trace step (State.boot vt labels metaKv) evs).1.lastCkptMs = 0 := kept
+  have last := trace_unended vt labels metaKv evs (List.all_eq_true.mp quiet)
   refine ⟨ckptIntervalMs, Nat.le_refl _, ⟨_, nextTick_save _ marked, by omega⟩, fun now due => ?_⟩
-  rw [(step_tick_checkpoint _ now
+  rw [(step_tick_checkpoint _ now last
         (by
           simp [marked]; omega)).1]
   exact List.mem_singleton.mpr rfl
@@ -4534,7 +4717,9 @@ theorem onMsg_owned (s : State) (c : Peer) (m : Msg) :
         refine ⟨?_, trivial⟩
         unfold onMsg
         simp only [ha, Bool.false_eq_true, ↓reduceIte]
-        exact (resizeOwned_owned _ _).trans rfl
+        split
+        · rfl
+        · exact (resizeOwned_owned _ _).trans rfl
     · right
       rw [onMsg_screen]
       exact ⟨rfl, trivial⟩
@@ -4570,7 +4755,9 @@ theorem step_msg_look_owned (s : State) (id : Nat) {m : Msg} {c : Peer} (hc : s.
   cases m <;> simp only [Msg.Looks] at looks
   · unfold onMsg
     simp only [fresh, Bool.false_eq_true, ↓reduceIte]
-    exact (resizeOwned_owned _ _).trans rfl
+    split
+    · rfl
+    · exact (resizeOwned_owned _ _).trans rfl
   · rw [onMsg_screen]
     rfl
 
@@ -4686,7 +4873,9 @@ theorem onMsg_blind (s : State) (c : Peer) {m m' : Msg} (h : m.blind = m'.blind)
   rcases Msg.blind_cases h with rfl | ⟨a, b, rfl, rfl⟩
   · exact ⟨rfl, rfl⟩
   · simp only [onMsg]
-    split <;> simp [Effect.blind]
+    split
+    · exact ⟨rfl, rfl⟩
+    · split <;> simp [Effect.blind]
 
 /-- Two batches that read the same but for their input, from accumulators with the same state whose
 effects read the same, end in the same state, with effects that read the same. -/
@@ -4769,8 +4958,9 @@ theorem keepsInput_terminal (bytes : List UInt8) :
   have typed :
     (step (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 (.msg 0 (.input bytes))).1 =
       (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 := by
-    generalize (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 = s at hc ⊢
-    simp only [step, hc, onMsg_input s { id := 0 } bytes rfl]
+    have he : (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1.ended = none := rfl
+    generalize (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 = s at hc he ⊢
+    simp only [step, hc, onMsg_input s { id := 0 } bytes rfl he]
   simp only [trace, keepsInput, List.append_nil, State.terminal]
   rw [step_ptyOut_vt, typed]
   simp [step, State.boot, maxClients]

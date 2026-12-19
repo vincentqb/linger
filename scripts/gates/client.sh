@@ -152,7 +152,7 @@ done
   && flat_has "$cli_code" 'private def refuseBeforeStart [(]s : Names[.]Ref[)] [(]cmd : List String[)] : IO Unit := do if let some dir← resumesHome s then discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn s[.]name [(]← Paths[.]pathVar "HOME"[)] dir false[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL"' \
   && flat_has "$cli_code" '[|] [.]resume => refuseBeforeStart s [[][]] let report ← Paths[.]startReportPath' \
   && flat_has "$cli_code" 'private def adoptPane [(]env : Env[)] [(]name : String[)] [(]cmd : List String[)] : IO Unit := do if ← env[.]source[.]adopt name cmd [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] then' \
-  && flat_has "$cli_code" 'private def cmdResume [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := do adoptPane env s[.]name [[][]] let live ←' \
+  && flat_has "$cli_code" 'private def cmdResume [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := do adoptPane env s[.]name [[][]] let daemon ← daemonOf s' \
   || fail "SHELL is read other than by a daemon, of what its command handed it, and by that command before it begins the daemon or adopts a saved pane for a session that runs its shell"
 # A command reads its session's checkpoint before it begins the daemon only to refuse first a HOME
 # its resume would read (`resumesHome`), and only a regular file: the daemon alone loads one that

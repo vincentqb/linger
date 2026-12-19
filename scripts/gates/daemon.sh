@@ -1,7 +1,8 @@
 # The cursor proofs describe pure values. These ties keep the runtime on the
 # captured snapshot, bounded advances and shared byte allowance. The delivery
 # suite separately observes framing, prior/replay/live ordering and exit tails.
-code_grep '^[[:space:]]+effs [+][+] focusEffects typist before s [+][+] [[][.]replay c[.]id [(]Replay[.]start s[.]vt[)][]] [+][+]$' 'Linger/Session/CoreCode.lean' > /dev/null \
+code_grep '^[[:space:]]+[(]s, effs [+][+] focusEffects typist before s [+][+] [[][.]replay c[.]id [(]Replay[.]start s[.]vt[)][]][)]$' 'Linger/Session/CoreCode.lean' > /dev/null \
+  && code_grep '^[[:space:]]+[.]replay c[.]id [(]Replay[.]start s[.]vt[)] :: ending[.]told[.]map [(]Effect[.]send c[.]id[)] [+][+]$' 'Linger/Session/CoreCode.lean' > /dev/null \
   || fail "attach no longer captures its resulting snapshot"
 code_grep '^[[:space:]]+replay : Option Replay[.]Plan := none$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "each connection must retain one optional replay cursor"
@@ -230,8 +231,9 @@ code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$
 # `Session.endOfRound`): the first stop signal a round heard is the session's event, before the
 # program's end when it came first, after the fences the ending answers, read once more from each
 # open connection, as above, and a stop is heard however many of a child's ends came before it;
-# the end record the session asks for (`Effect.record`) is the one the daemon writes as it gives
-# the name up. Linger.Session.Suites.Resume sends SIGTERM to a daemon and reads what it left. A
+# the end record the session asks for (`Effect.record`) is the one the daemon writes, off its loop,
+# and the release that gives the name up waits for (`release`). Linger.Session.Suites.Resume
+# sends SIGTERM to a daemon and reads what it left. A
 # round asks after the program's end as the process decides of what it told the daemon
 # (`Session.asksOf`, which `end_heard` holds the process to): whether it has a pipe, whether the
 # pipe polled readable, whether the round read the terminal's end and whether a taken-over
@@ -244,7 +246,7 @@ for tie in \
   'rt := [{] rt with ptyOpen := false [}] closed := true' \
   'let stop := Linger[.]Session[.]process[.]stopOf heard let [(]fenced, told[)] := Linger[.]Session[.]process[.]endOfRound stop ended if fenced then for c in rt[.]conns do' \
   'events := events [+][+] fences events := events [+][+] told return [(]rt, events[)]' \
-  '[|] [.]record r => do return [(][{] rt with final := some r [}], [(][)][)]'; do
+  '[|] [.]record r => do let records ← rt[.]records[.]ask [(]rt[.]saveRecord r[)] return [(][{] rt with records, final := some r, recorded := true, asked := withKind rt[.]asked [.]record [}], [(][)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a stop signal ends a daemon other than as the session's event, or its end record is not the session's: $tie"
 done
@@ -339,7 +341,8 @@ flat_has "$daemon_code" 'private def executeEffect [(]st : M[.]State[)] [(]rt : 
 # reads (`before_attach_untold`, over the world claim `Clock.Shared`, which its check and the
 # attach suite test).
 for tie in \
-  '[|] [.]checkpoint => do return [(][{] rt with saves := ← rt[.]saves[.]ask [(]rt[.]saveCkpt st[)] [}], false[)]' \
+  '[|] [.]checkpoint => do let saves ← rt[.]saves[.]ask [(]rt[.]saveWrite st[)] return [(][{] rt with saves, asked := withKind rt[.]asked [.]checkpoint [}], false[)]' \
+  'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveCkpt st catch err =>' \
   'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \
   'let status := M[.]status rt[.]st let ask := Linger[.]Session[.]Record[.]askStart rt[.]ask status[.]asks now let seen := [{] status with askedAt := ask[.]join [}] if rt[.]published == some seen then return [{] rt with ask [}] let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)] return [{] rt with records, published := some seen, ask [}]' \
   'let now ← monotonicMs let events ← observing rt. login events rt ← pump rt. [(]events [+][+] [[][.]tick now[]][)]' \

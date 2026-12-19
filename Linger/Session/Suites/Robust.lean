@@ -5,6 +5,8 @@ import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Os.CoreCode.Answer
+import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.Listing
 import Linger.Session.WorldCode.Daemon
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
@@ -20,8 +22,10 @@ The suite covers busy-daemon listing, name ownership, bounded child input,
 lock-aware stale cleanup, absolute info deadlines, bounded accept rounds, the
 slow-client output cut, a daemon starting while its locks are held or with
 its locks free, a capture whose reader does not read, which holds no lock,
-one into a nonblocking pipe, which waits for its reader, and two requests in one write, which
-are both answered. Two premises are not optional:
+one into a nonblocking pipe, which waits for its reader, two requests in one write, which
+are both answered, and the writes the disk holds up past a fence: what a daemon tells meanwhile,
+how it answers as its ended session while it holds the name for them, and what is on disk once
+they land. Two premises are not optional:
 
 * **SIGSTOP and SIGCONT are sent by this platform's numbers.** On Linux SIGSTOP is 19
   and SIGCONT is 18; on macOS/BSD SIGSTOP is **17**, SIGCONT is **19** and 18 is
@@ -547,8 +551,12 @@ def failedDiagnostics : IO Unit := do
               | [.checkpointFailed] => true
               | _ => false)),
       ("checkpoint delete", do
-        let (_, feedback) ← Linger.Session.Shell.Daemon.runEffect rt .dropCheckpoint
-        pure feedback.isEmpty),
+        -- the delete runs on its own thread too, and only once the session asked for its end
+        -- record: its failure is reported when the daemon collects it, and fed back to no one
+        let (started, now) ←
+          Linger.Session.Shell.Daemon.runEffect { rt with recorded := true } .dropCheckpoint
+        let (_, later) ← Linger.Session.Shell.Daemon.collectSave started true
+        pure (now.isEmpty && later.isEmpty)),
       ("input backpressure", do
         let (next, dropped) ← Linger.Session.Shell.Daemon.queuePty { rt with ptyIn := full } [0]
         pure (dropped && next.ptyInFull && Linger.Session.Buf.owedLen next.ptyIn == ptyInCap))]
@@ -1360,15 +1368,472 @@ private def mainChecks (e : Env) : IO Unit := do
   failedDiagnostics
   slowSave e
 
+/-! ## Writes the disk holds up past a fence
+
+Each check below plants a FIFO that nothing reads where one of a session's off-loop writes opens
+its temporary file, `path ++ ".tmp"` (`Os.Shell.replaceFile`), so that the write blocks in that
+open: a write the disk holds up longer than the session's process waits for it at a fence
+(`Session.Disk.waitMs`). The check asserts what the daemon tells meanwhile, then lets the write go
+on (`readFifo`): it moves the FIFO aside and reads it, so that the write gives it its bytes and
+then fails, its temporary file gone, which the daemon reports, while a write of the same kind
+after it makes that file afresh and lands. It then asserts what the daemon did once its writes
+were over (`late_disk_told`, `ended_answers`). Each runs in a directory of its own, beside the
+rest (`together`). -/
+
+/-- Make a FIFO at `path` once no write holds that file, which a write that holds it renames away
+once written: whether it was made. -/
+private def plantFifo (path : String) : IO Bool :=
+  await s!"a FIFO to take the place of {path}" do
+    return (← IO.Process.output { cmd := "mkfifo", args := #[path] }).exitCode == 0
+
+/-- Move the FIFO `fifo` aside, to `fifo ++ ".held"`, where a write blocked in its open still holds
+it and no later write opens it: whether it was moved. -/
+private def setAside (fifo : String) : IO Bool := do
+  match ← (IO.FS.rename fifo s!"{fifo}.held").toBaseIO with
+  | .ok () =>
+    return true
+  | .error _ =>
+    return false
+
+/-- Let the write blocked in its open of the FIFO `fifo` go on, as a disk that at last takes it:
+move the FIFO aside (`setAside`) and read it to its end into the file `sink`, so that the write
+gives it its bytes and then fails, its temporary file gone, and a later write of its kind makes
+that file afresh. The reader's status, `none` when the FIFO could not be moved aside or the reader
+did not end within the hang guard. -/
+private def readFifo (fifo sink : String) : IO (Option UInt32) := do
+  unless ← setAside fifo do
+    return none
+  let held := s!"{fifo}.held"
+  try
+    let reader ←
+      launch <|
+          IO.Process.spawn
+            { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > \"$2\"", "sh", held, sink],
+              stdin := .null, stdout := .null, stderr := .null }
+    awaitProcess reader s!"a write to give the FIFO {fifo} its bytes"
+  finally
+    discard <| (IO.FS.removeFile held).toBaseIO
+
+/-- Whether `path` names a regular file, and no FIFO, which a read would wait on for a writer. -/
+private def regular (path : String) : IO Bool := do
+  match ← (System.FilePath.mk path).symlinkMetadata.toBaseIO with
+  | .ok stat =>
+    return stat.type == .file
+  | .error _ =>
+    return false
+
+/-- The record the end record at `path` holds (`Record.decode`), `none` for no regular file
+(`regular`) or one that does not decode. -/
+private def recordAt (path : String) : IO (Option Linger.Session.Record) := do
+  unless ← regular path do
+    return none
+  match ← (IO.FS.readBinFile path).toBaseIO with
+  | .ok bytes =>
+    return Linger.Session.Record.decode bytes.toList
+  | .error _ =>
+    return none
+
+/-- Whether the end record at `path` says that the session's program ended with `status`, the
+status a shell reports. -/
+private def recordEnded (path : String) (status : Nat) : IO Bool := do
+  match ← recordAt path with
+  | some (.ended outcome) =>
+    return outcome.status.toNat == status
+  | _ =>
+    return false
+
+/-- Whether the regular file at `path` (`regular`) holds a session's terminal, as a checkpoint and
+a final screen hold it (`Checkpoint.loadBytes`), whose screen shows `marker`. -/
+private def screenShows (path marker : String) : IO Bool := do
+  unless ← regular path do
+    return false
+  match ← (IO.FS.readBinFile path).toBaseIO with
+  | .ok bytes =>
+    return (Linger.Session.Checkpoint.loadBytes bytes).any fun ck =>
+        has ((String.fromUTF8? (ByteArray.mk (Terminal.Render.screenText ck.vt).toArray)).getD "")
+          marker
+  | .error _ =>
+    return false
+
+/-- Whether the pinned daemon `daemon` has ended, as `signalEnds` asks it: its pin reaches no
+process, or one that has ended (`hasEnded`). -/
+private def gone (daemon : Os.Shell.Pin) : IO Bool := do
+  return !(← daemon.alive) || (← hasEnded daemon.pid)
+
+/-- Run `check` on the daemon of the session `name`, pinned (`Env.daemon`), the pin closed after;
+a session whose daemon no pin reaches fails `what`. Whatever `check` did, let a write still
+blocked in the FIFO `fifo` go on, as `readFifo` does, so that the daemon can end, and end the
+session. -/
+private def holding (e : Env) (name fifo what : String) (check : Os.Shell.Pin → IO Unit) :
+    IO Unit := do
+  try
+    match ← e.daemon name with
+    | some daemon =>
+      try
+        check daemon
+      finally
+        daemon.close
+    | none =>
+      expect false s!"{what} (no daemon of {name} answered)"
+  finally
+    -- a file a later write made there is no FIFO, and stays
+    let held := s!"{fifo}.held"
+    unless ← regular fifo do
+      if ← setAside fifo then
+        let reader ←
+          launch <|
+              IO.Process.spawn
+                { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > /dev/null", "sh", held],
+                  stdin := .null, stdout := .null, stderr := .null }
+        reapOrKill reader 2000
+    e.killAll #[name]
+    discard <| (IO.FS.removeFile held).toBaseIO
+
+/-- Start the session `name` in the directory of `e`, running `/bin/sh -c` on a line that reads a
+line, rings the bell and then runs `rest`, and stall the name's end record: a FIFO takes the place
+of the record's temporary file (`plantFifo`), and the bell, which changes what the daemon sees,
+asks the record to say so (`Shell.Daemon.publish`), a write that blocks in its open of the FIFO and
+that every later write of the record waits for, the one that says how the session ended among
+them, which lands once the FIFO is read (`readFifo`). Whether the session started, the FIFO was
+made, the line was sent, and the daemon said that it saw the bell. -/
+private def stallRecord (e : Env) (name rest : String) : IO Bool := do
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", s!"read x; printf '\\007'; {rest}"]
+  let made ← plantFifo s!"{e.dir}/{name}.end.tmp"
+  let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+  let asked ←
+    await s!"the daemon of {name} to say that it saw the bell"
+        (return (← e.info name "asks") == some "true")
+  return startRc == 0 && made && sendRc == 0 && asked
+
+/-- A kill of a session whose end record the disk holds up past the release fence (`stallRecord`)
+ends the session, and its daemon holds the name until the record is on disk, answering as its
+ended session meanwhile (`late_disk_told`, `ended_answers`, `answers_true`): the `kill` answers 0
+well within `Wait.heldNameMs`, `wait` answers the status the listing shows, a start of the name
+is refused, saying that the daemon holds it until its last writes are over, and once the record
+is on disk it says how the program ended, the daemon has let the name go and no process holds a
+lock of the directory. -/
+private def lateRecord (e : Env) : IO Unit := do
+  let name := "late-record"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
+  let what :=
+    "a kill whose end record the disk holds up is told that the session ended, and its daemon \
+      holds the name until the record is on disk"
+  let stalled ← stallRecord e name "exec sleep 1000"
+  holding e name fifo what fun daemon => do
+      let began ← Os.Shell.monotonicMs
+      let (killRc, _, killErr) ← e.cli #["kill", name]
+      let killMs := (← Os.Shell.monotonicMs) - began
+      let exit ← e.info name "exit"
+      let (waitRc, _, _) ← e.cli #["wait", name]
+      let (startRc, _, startErr) ← e.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
+      let held ← daemon.alive
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let recorded ← recordEnded s!"{e.dir}/{name}.end" waitRc.toNat
+      let locks ← heldLocks (System.FilePath.mk e.dir)
+      expect
+          (stalled && killRc == Linger.Os.Answer.code .done &&
+            killMs < Linger.App.client.heldNameMs &&
+            exit == some (toString waitRc) &&
+            startRc == Linger.Os.Answer.code .notDone &&
+            has startErr "its daemon holds the name until its last writes are over" &&
+            held &&
+            read == some 0 &&
+            freed &&
+            recorded &&
+            locks.isEmpty)
+          s!"{what} (kill {killRc} in {killMs} ms {killErr.quote}, exit {exit}, wait {waitRc}, \
+          start {startRc} {startErr.quote}, held={held}, read={read}, freed={freed}, \
+          recorded={recorded}, locks {locks})"
+
+/-- A program that ends by itself while the disk holds its final screen up past the tell fence is
+told ended at the fence's deadline all the same (`late_disk_told`): a watcher attached at the end
+hears the program's status, no sooner than the session's process waits at the fence and while the
+final screen is not on disk, and the daemon's log says so; its daemon then holds the name,
+answering `wait` with that status and a capture with the screen the program left, from memory,
+until the write is over: failed here, its temporary file gone (`readFifo`), which the daemon's log
+reports, and then the daemon lets the name go, and what the write carried holds that screen. -/
+private def lateFinal (e : Env) : IO Unit := do
+  let name := "late-final"
+  let fifo := s!"{e.dir}/{name}.final.tmp"
+  let sink := s!"{e.dir}/{name}.read"
+  let what :=
+    "a program's ending is told at the tell fence's deadline while its final screen is not on \
+      disk, and its daemon holds the name until that write is over"
+  let (startRc, _, _) ←
+    e.cli #["start", name, "/bin/sh", "-c", "read x; echo final-$((40+2)); exit 3"]
+  let made ← plantFifo fifo
+  holding e name fifo what fun daemon => do
+      let viewer ← e.spawn #["attach", "--read-only", name]
+      let (watched, told, toldMs, viewerCode) ←
+        try
+          let watching ← e.awaitClients name 1
+          let shown ← IO.mkRef ByteArray.empty
+          let began ← Os.Shell.monotonicMs
+          let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+          let told ← viewer.awaitText shown (hasText · "ended (status 3)")
+          let toldMs := (← Os.Shell.monotonicMs) - began
+          pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
+        finally
+          viewer.bye (sendDetach := false)
+      let logged := has (← e.log name) "the session's final screen is not on disk"
+      let (waitRc, _, _) ← e.cli #["wait", name]
+      let captured := has (← e.out #["capture", name]) "final-42"
+      let held ← daemon.alive
+      let read ← readFifo fifo sink
+      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let failed := has (← e.log name) "saving the final screen failed"
+      let saved ← screenShows sink "final-42"
+      expect
+          (startRc == 0 && made && watched && told && toldMs ≥ Linger.Session.Disk.waitMs &&
+            viewerCode == 3 &&
+            logged &&
+            waitRc == 3 &&
+            captured &&
+            held &&
+            read == some 0 &&
+            freed &&
+            failed &&
+            saved)
+          s!"{what} (told={told} in {toldMs} ms, viewer {viewerCode}, logged={logged}, wait \
+          {waitRc}, captured={captured}, held={held}, read={read}, freed={freed}, \
+          failed={failed}, saved={saved})"
+
+/-- A session a signal to its daemon saved, whose checkpoint the disk holds up past the release
+fence, keeps its name until the checkpoint's write is over (`late_disk_told`): its daemon says
+that the signal saved the session once it has waited at the fence, no sooner than the session's
+process waits there, and once the write is over, failed here, its temporary file gone
+(`readFifo`), which the daemon's log reports, the daemon lets the name go, what the write carried
+holds the session's terminal, and the end record says that the signal saved it. -/
+private def lateCheckpoint (e : Env) : IO Unit := do
+  let name := "late-ckpt"
+  let fifo := s!"{e.dir}/{name}.ckpt.tmp"
+  let sink := s!"{e.dir}/{name}.read"
+  let what := "a session a signal saved keeps its name until its checkpoint's write is over"
+  let (startRc, _, _) ←
+    e.cli #["start", name, "/bin/sh", "-c", "echo saved-$((40+2)); exec sleep 1000"]
+  let shown ← e.awaitCapture name "saved-42"
+  let made ← plantFifo fifo
+  holding e name fifo what fun daemon => do
+      let began ← Os.Shell.monotonicMs
+      let signalled ← daemon.signal 15
+      let saved ←
+        await s!"the daemon of {name} to say that a signal saved it"
+            (return (← e.info name "saved") == some "15")
+      let savedMs := (← Os.Shell.monotonicMs) - began
+      let held ← daemon.alive
+      let read ← readFifo fifo sink
+      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let failed := has (← e.log name) "checkpoint save failed"
+      let kept ← screenShows sink "saved-42"
+      let record ← recordAt s!"{e.dir}/{name}.end"
+      let recorded :=
+        match record with
+        | some (.saved 15) => true
+        | _ => false
+      expect
+          (startRc == 0 && shown && made && signalled && saved &&
+            savedMs ≥ Linger.Session.Disk.waitMs &&
+            held &&
+            read == some 0 &&
+            freed &&
+            failed &&
+            kept &&
+            recorded)
+          s!"{what} (saved={saved} in {savedMs} ms, held={held}, read={read}, freed={freed}, \
+          failed={failed}, kept={kept}, recorded={recorded})"
+
+/-- A session whose program ended by itself, which its daemon holds while the disk holds its end
+record up (`stallRecord`), ends once (`ended_answers`): a SIGTERM to the daemon during the hold
+saves nothing and records no second ending, a kill during it is told that the session ended and
+discards what the session left, its checkpoint and its final screen, and once the record is on
+disk it says how the program ended. -/
+private def lateTwice (e : Env) : IO Unit := do
+  let name := "late-twice"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
+  let what :=
+    "a daemon that holds its ended session's name for its end record records no second ending \
+      for a SIGTERM or a kill"
+  let stalled ← stallRecord e name "read y; exit 5"
+  holding e name fifo what fun daemon => do
+      let (sendRc, _, _) ← e.cli #["send", name, "end\n"]
+      let ended ←
+        await s!"the daemon of {name} to say how its program ended"
+            (return (← e.info name "exit") == some "5")
+      let signalled ← daemon.signal 15
+      let (killRc, _, _) ← e.cli #["kill", name]
+      let exit ← e.info name "exit"
+      let saved ← e.info name "saved"
+      let held ← daemon.alive
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let recorded ← recordEnded s!"{e.dir}/{name}.end" 5
+      let left ←
+        [".ckpt", ".final"].filterM fun ext => System.FilePath.pathExists s!"{e.dir}/{name}{ext}"
+      expect
+          (stalled && sendRc == 0 && ended && signalled && killRc == Linger.Os.Answer.code .done &&
+            exit == some "5" &&
+            saved.isNone &&
+            held &&
+            read == some 0 &&
+            freed &&
+            recorded &&
+            left.isEmpty)
+          s!"{what} (kill {killRc}, exit {exit}, saved {saved}, held={held}, read={read}, \
+          freed={freed}, recorded={recorded}, left {left})"
+
+/-- An attach to a session whose program ended by itself unseen, which its daemon holds while the
+disk holds its end record up (`stallRecord`), is shown the screen the program left and told how it
+ended, in either mode, and the checkpoint the ending kept is discarded, as a visit discards it,
+and a later attach is told it all the same (`ended_answers`): nothing starts, and once the record
+is on disk it says how the program ended and the daemon lets the name go. -/
+private def lateVisit (e : Env) : IO Unit := do
+  let name := "late-visit"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
+  let ckpt := s!"{e.dir}/{name}.ckpt"
+  let what :=
+    "an attach to an ended session its daemon holds for its end record shows its last screen, \
+      tells how it ended and discards what the ending kept, in either mode"
+  let stalled ← stallRecord e name "read y; echo visit-$((40+2)); exit 4"
+  holding e name fifo what fun daemon => do
+      let (sendRc, _, _) ← e.cli #["send", name, "end\n"]
+      let ended ←
+        await s!"the daemon of {name} to say how its program ended"
+            (return (← e.info name "exit") == some "4")
+      let kept ← System.FilePath.pathExists ckpt
+      let mut visits : List (Bool × Int64 × Bool) := []
+      for mode in [#["--read-only"], #[]] do
+        let client ← e.spawn (#["attach"] ++ mode ++ #[name])
+        try
+          let shown ← IO.mkRef ByteArray.empty
+          let told ←
+            client.awaitText shown fun out =>
+                hasText out "visit-42" && hasText out "ended (status 4)"
+          let code ← client.awaitExit
+          let discarded ←
+            await s!"the checkpoint of {name} to be discarded"
+                (return !(← System.FilePath.pathExists ckpt))
+          visits := visits ++ [(told, code, discarded)]
+        finally
+          client.bye (sendDetach := false)
+      let still ← e.info name "exit"
+      let held ← daemon.alive
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let recorded ← recordEnded s!"{e.dir}/{name}.end" 4
+      expect
+          (stalled && sendRc == 0 && ended && kept &&
+            visits == [(true, 4, true), (true, 4, true)] &&
+            still == some "4" &&
+            held &&
+            read == some 0 &&
+            freed &&
+            recorded)
+          s!"{what} (kept={kept}, visits {visits}, exit {still}, held={held}, read={read}, \
+          freed={freed}, recorded={recorded})"
+
+/-- An attach to a session a signal to its daemon saved, which its daemon holds while the disk
+holds its end record up (`stallRecord`), is shown the saved screen and told that the signal saved
+the session, and the checkpoint stays (`ended_answers`), so that once the daemon has let the name
+go an attach resumes the session. -/
+private def lateResume (e : Env) : IO Unit := do
+  let name := "late-resume"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
+  let ckpt := s!"{e.dir}/{name}.ckpt"
+  let what :=
+    "an attach to a saved session its daemon holds for its end record shows its screen, tells \
+      that a signal saved it and keeps it to resume"
+  let stalled ← stallRecord e name "echo resume-$((40+2)); exec sleep 1000"
+  holding e name fifo what fun daemon => do
+      let shown ← e.awaitCapture name "resume-42"
+      let signalled ← daemon.signal 15
+      let saved ←
+        await s!"the daemon of {name} to say that a signal saved it"
+            (return (← e.info name "saved") == some "15")
+      let viewer ← e.spawn #["attach", "--read-only", name]
+      let (told, code) ←
+        try
+          let out ← IO.mkRef ByteArray.empty
+          let told ←
+            viewer.awaitText out fun out =>
+                hasText out "resume-42" && hasText out "was saved when signal 15 stopped its daemon"
+          pure (told, ← viewer.awaitExit)
+        finally
+          viewer.bye (sendDetach := false)
+      let kept ← System.FilePath.pathExists ckpt
+      let held ← daemon.alive
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let client ← e.spawn #["attach", name]
+      let resumed ←
+        try
+          let attached ← e.awaitClients name 1
+          let live := (← e.info name "saved").isNone
+          client.detach
+          pure (attached && live)
+        finally
+          client.bye (sendDetach := false)
+      expect
+          (stalled && shown && signalled && saved && told &&
+            code == Int64.ofNat (Linger.Os.Answer.code (.saved 15)).toNat &&
+            kept &&
+            held &&
+            read == some 0 &&
+            freed &&
+            resumed)
+          s!"{what} (told={told}, attach {code}, kept={kept}, held={held}, read={read}, \
+          freed={freed}, resumed={resumed})"
+
+/-- Keys, a resize and a detach sent to a session whose program ended, which its daemon holds while
+the disk holds its end record up (`stallRecord`), answer as once its daemon has gone
+(`ended_answers`, `answers_true`): each finds no session, 127, saying so, and the session's
+terminal keeps its size. -/
+private def lateSend (e : Env) : IO Unit := do
+  let name := "late-send"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
+  let what :=
+    "keys, a resize and a detach sent to an ended session its daemon holds for its end record \
+      find no session"
+  let stalled ← stallRecord e name "read y; exit 6"
+  holding e name fifo what fun daemon => do
+      let (sendRc, _, _) ← e.cli #["send", name, "end\n"]
+      let ended ←
+        await s!"the daemon of {name} to say how its program ended"
+            (return (← e.info name "exit") == some "6")
+      let cols ← e.info name "cols"
+      let answers ←
+        [#["send", name, "late\n"], #["resize", name, "100", "40"], #["detach", name]].mapM
+            fun args => do
+            let (rc, _, err) ← e.cli args
+            return (rc, has err s!"no session '{name}'")
+      let after ← e.info name "cols"
+      let held ← daemon.alive
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let missing := (Linger.Os.Answer.code .notFound, true)
+      expect
+          (stalled && sendRc == 0 && ended && answers == [missing, missing, missing] &&
+            cols.isSome &&
+            after == cols &&
+            held &&
+            read == some 0 &&
+            freed)
+          s!"{what} (answers {answers}, cols {cols} then {after}, held={held}, read={read}, \
+          freed={freed})"
+
 /-- The robust suite: runtime boundaries under adverse timing. Concurrent starts of one name,
 and a resume while another process holds the name's locks, exercise the operating system's
-lock contract. The checks that wait out a stopped daemon, a held name or a daemon's descriptor
-pressure run beside the rest (`together`), each in a directory of its own (`Env.apart`, and the
-pressure daemon's own), since a listing looks at every session of its directory. -/
+lock contract. The checks that wait out a stopped daemon, a held name, a daemon's descriptor
+pressure or a write the disk holds up past a fence run beside the rest (`together`), each in a
+directory of its own (`Env.apart`, and the pressure daemon's own), since a listing looks at every
+session of its directory. -/
 def run : IO UInt32 :=
   Env.suite "robust" fun e => do
     together
         [busyChecks (← e.apart "busy"), heldClaim (← e.apart "claim"), heldReads (← e.apart "held"),
-          admissionPressure e, mainChecks e]
+          lateRecord (← e.apart "late-record"), lateFinal (← e.apart "late-final"),
+          lateCheckpoint (← e.apart "late-ckpt"), lateTwice (← e.apart "late-twice"),
+          lateVisit (← e.apart "late-visit"), lateResume (← e.apart "late-resume"),
+          lateSend (← e.apart "late-send"), admissionPressure e, mainChecks e]
 
 end Linger.Session.Suites.Robust

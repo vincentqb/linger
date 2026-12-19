@@ -1009,6 +1009,19 @@ def run : IO UInt32 :=
     let serverRc ← awaitProcess badServer "the malformed-frame server to end"
     expect (serverRc == some 0 && mrc == 1 && has merr "invalid response")
         "a malformed daemon response exits 1"
+    -- So must a kill, whose first request, the daemon's `info`, the daemon answers malformed:
+    -- only a daemon that does not answer it is asked again, on a connection of its own.
+    let killReady := s!"{e.dir}/malformed-kill.ready"
+    let killServer ←
+      IO.Process.spawn
+          { cmd := self.toString, args := #["--malformed-server", badPath, killReady],
+            stdout := .null, stderr := .piped }
+    unless (← awaitPath killReady) do
+      throw (IO.userError "malformed-frame server did not become ready")
+    let (krc, _, kerr) ← e.cli #["kill", "malformed"]
+    let killRc ← awaitProcess killServer "the malformed-frame server to end"
+    expect (killRc == some 0 && krc == 1 && has kerr "invalid response")
+        s!"a malformed daemon response to a kill exits 1 (kill {krc} {kerr.quote})"
     -- ── capture ───────────────────────────────────────────────────────────────
     e.typeIn "ag" #["echo", "CAPTURED-MARKER"]
     -- the command's own output line, then the prompt after it: the shell is idle

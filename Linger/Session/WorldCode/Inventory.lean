@@ -33,6 +33,10 @@ open Os.Shell
 A peer exceeding the producer's policy has not supplied a usable answer. -/
 abbrev infoReplyCap : Nat := Linger.Session.infoReplyCap
 
+/-- Why `readInfo` failed when the daemon completed no answer within the window: its silence, which
+a caller may tell from every other failure, each of which the daemon's answer brought about. -/
+def infoSilent : String := "no reply completed within the info deadline"
+
 /-- One connected info conversation, bounded by an absolute request window, which ends the wait
 and not the reading: once it has passed, the reader reads what waits, however many reads that
 takes, and waits for nothing more, so that how late it looks changes when it answers, never what.
@@ -101,7 +105,7 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
           | _ =>
             throw (IO.userError "unexpected response to info")
   if go then
-    throw (IO.userError "no reply completed within the info deadline")
+    throw (IO.userError infoSilent)
   let some txt :=
     String.fromUTF8?
       (Linger.Session.queue.pending acc) | throw (IO.userError "invalid UTF-8 in info reply")

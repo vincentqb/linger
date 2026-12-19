@@ -1,6 +1,6 @@
 module
 
-import Linger.Session.CoreSpec
+import Linger.App.CoreSpec.Patience
 
 public section
 
@@ -11,19 +11,19 @@ with no daemon to answer, from the name's end record, which is its program's end
 session a signal to its daemon saved, `interrupted`; that no session took the name; that its time
 limit passed; or that it could not find out. The last only when the name stays
 held, with no daemon answering, for `heldNameMs` from the look that first found it so, which
-covers a daemon's ending, its drain and its program's stop, and is never shorter than the hang
-bound. A daemon of another runtime directory that shares the state directory holds the name for
-as long as its session runs there, and answers there only: `wait` looks at the name again until
-that session ends and its end record says how, never giving up on it. -/
+covers a daemon's ending: its program's stop, the fences that wait for its last writes and its
+drain, and is never shorter than the hang bound. A daemon of another runtime directory that shares
+the state directory holds the name for as long as its session runs there, and answers there only:
+`wait` looks at the name again until that session ends and its end record says how, never giving
+up on it. -/
 
 namespace Linger.App.Wait
 
 /-- How long `wait` keeps looking at a name another process holds while no daemon answers on
 it, from the look that first found it so, and every other command at a name it reads holding it:
-an ending daemon's drain (`Session.drainTimeoutMs`) and its program's stop, the wait after each
-signal of `Session.Stop.ending`, thirty seconds, which is more than the hang bound (`patient`),
-since an offline reader holds the name while it reads, which a loaded host slows and never
-changes. -/
-def heldNameMs : Nat := Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum
+`Patience.heldNameMs`, fifty seconds, the longest path to an ending daemon's release of its name
+and a margin (`disk_waits_bounded`), which is more than the hang bound, since an offline reader
+holds the name while it reads, which a loaded host slows and never changes. -/
+def heldNameMs : Nat := Patience.heldNameMs
 
 end Linger.App.Wait

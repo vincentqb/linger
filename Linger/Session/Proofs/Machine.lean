@@ -143,14 +143,15 @@ variable {V S W T Plan : Type} {boot : V → List (String × String) → List (S
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
   {peers : S → List Peer} {terminal : S → T}
 
-/-- At a state the machine reaches, an event that ends the session asks for what `Ending.effects`
-lists and leaves the terminal as it was. -/
+/-- At a state the machine reaches before its session ended, an event that ends the session asks
+for what `Ending.effects` lists and leaves the terminal as it was. -/
 theorem ending (h : EndingProtocol boot load step peers terminal) {o : Origin V} {pre : List Event}
-    {s : S} (reached : reach boot load step o pre = some s) (ev : Event)
-    (ends : (ev.ends true).isSome = true) :
+    {s : S} (reached : reach boot load step o pre = some s) (unended : Trace.unended pre = true)
+    (ev : Event) (ends : (ev.ends true).isSome = true) :
     (step s ev).2 = Ending.effects ev (peers s) ((step s ev).2.filter Effect.isOutput) ∧
       terminal (step s ev).1 = terminal s := by
   obtain ⟨effects, kept⟩ := (h.1 o pre ev).1 ends
+  have effects := effects unended
   rw [reached] at effects
   rw [reach_snoc, reached] at kept
   exact ⟨Option.some.inj effects, Option.some.inj kept⟩
@@ -183,12 +184,14 @@ theorem unending_not_mem (h : EndingProtocol boot load step peers terminal) {o :
     ⟨fun r mem => by simpa [Effect.final] using all _ mem, fun mem => by
       simpa [Effect.final] using all _ mem, fun mem => by simpa [Effect.final] using all _ mem⟩
 
-/-- **`step_ended_reports`, at every state the machine reaches**: an event asks the daemon to exit
-exactly when it ends the session, and then its effects end with the end record, the save or the
-delete as the ending says and the exit, after neither a save nor a delete and after how the
-session ended, told to each connection attached or waiting; the terminal stays as it was. -/
+/-- **`step_ended_reports`, at every state the machine reaches before its session ended**: an event
+asks the daemon to exit exactly when it ends the session, and then its effects end with the end
+record, the save or the delete as the ending says and the exit, after neither a save nor a delete
+and after how the session ended, told to each connection attached or waiting; the terminal stays
+as it was. -/
 theorem ended_reports (h : EndingProtocol boot load step peers terminal) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (ev : Event) :
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (unended : Trace.unended pre = true) (ev : Event) :
     (Effect.exit ∈ (step s ev).2 ↔ (ev.ends ((peers s).any (·.attached))).isSome) ∧
       ∀ e keep,
         ev.ends ((peers s).any (·.attached)) = some (e, keep) →
@@ -211,7 +214,7 @@ theorem ended_reports (h : EndingProtocol boot load step peers terminal) {o : Or
     refine ⟨by simpa [gone] using (h.unending_not_mem reached ev quiet).2.2, fun e keep ends => ?_⟩
     rw [ends] at gone
     cases gone
-  · obtain ⟨effects, kept⟩ := h.ending reached ev ending?
+  · obtain ⟨effects, kept⟩ := h.ending reached unended ev ending?
     have heard (e : Ending) (keep : Bool)
       (ends : ev.ends ((peers s).any (·.attached)) = some (e, keep)) :
       ∃ front,
@@ -244,11 +247,11 @@ theorem ended_reports (h : EndingProtocol boot load step peers terminal) {o : Or
     rw [shape]
     simp
 
-/-- **`step_record_iff`, at every state the machine reaches**: an event leaves an end record
-exactly when it ends the session, and that record is its ending's. -/
+/-- **`step_record_iff`, at every state the machine reaches before its session ended**: an event
+leaves an end record exactly when it ends the session, and that record is its ending's. -/
 theorem record_iff (h : EndingProtocol boot load step peers terminal) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (ev : Event)
-    (r : Record) :
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (unended : Trace.unended pre = true) (ev : Event) (r : Record) :
     Effect.record r ∈ (step s ev).2 ↔
       ∃ e keep, ev.ends ((peers s).any (·.attached)) = some (e, keep) ∧ r = e.record := by
   cases ending? : (ev.ends true).isSome
@@ -259,7 +262,7 @@ theorem record_iff (h : EndingProtocol boot load step peers terminal) {o : Origi
       simp
     simp only [gone, reduceCtorEq, false_and, exists_false, iff_false]
     exact (h.unending_not_mem reached ev quiet).1 r
-  · obtain ⟨effects, -⟩ := h.ending reached ev ending?
+  · obtain ⟨effects, -⟩ := h.ending reached unended ev ending?
     obtain ⟨⟨e, keep⟩, ends⟩ :=
       Option.isSome_iff_exists.mp
         ((Event.ends_isSome ev ((peers s).any (·.attached)) true).trans ending?)
@@ -279,16 +282,17 @@ theorem record_iff (h : EndingProtocol boot load step peers terminal) {o : Origi
       cases ends'
       simp
 
-/-- **`step_final_screen`, at every state the machine reaches**: an event keeps the name's final
-screen exactly when it is the program's own end, and that end's effects begin with the stop and
-then the final screen. -/
+/-- **`step_final_screen`, at every state the machine reaches before its session ended**: an event
+keeps the name's final screen exactly when it is the program's own end, and that end's effects
+begin with the stop and then the final screen. -/
 theorem final_screen (h : EndingProtocol boot load step peers terminal) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (ev : Event) :
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (unended : Trace.unended pre = true) (ev : Event) :
     (Effect.finalScreen ∈ (step s ev).2 ↔ ∃ o, ev = .childExited o) ∧
       ∀ o, ∃ rest, (step s (.childExited o)).2 = .stopProgram :: .finalScreen :: rest := by
   have own (o : Outcome) :
     ∃ rest, (step s (.childExited o)).2 = .stopProgram :: .finalScreen :: rest := by
-    obtain ⟨effects, -⟩ := h.ending reached (.childExited o) rfl
+    obtain ⟨effects, -⟩ := h.ending reached unended (.childExited o) rfl
     exact
       ⟨_,
         effects.trans
@@ -299,7 +303,7 @@ theorem final_screen (h : EndingProtocol boot load step peers terminal) {o : Ori
     · have quiet : (ev.ends true).isNone = true := by
         simpa [Option.isNone_iff_eq_none, Option.isSome_iff_ne_none] using ending?
       exact absurd mem (h.unending_not_mem reached ev quiet).2.1
-    · obtain ⟨effects, -⟩ := h.ending reached ev ending?
+    · obtain ⟨effects, -⟩ := h.ending reached unended ev ending?
       obtain ⟨⟨e, keep⟩, ends⟩ :=
         Option.isSome_iff_exists.mp
           ((Event.ends_isSome ev ((peers s).any (·.attached)) true).trans ending?)
@@ -333,6 +337,7 @@ theorem told_iff_recorded (h : EndingProtocol boot load step peers terminal) (vt
               c.id == id && (c.attached || c.waiting)) =
             true := by
   have reached := reach_boot boot load step vt fields metadata evs
+  have unended : Trace.unended evs = true := List.all_eq_true.mpr quiet
   have tellsM : ∀ id, (Effect.send id m : Effect Plan).tells = true := by
     intro id
     cases m <;> simp_all [Effect.tells, Wire.Msg.Tells]
@@ -351,7 +356,7 @@ theorem told_iff_recorded (h : EndingProtocol boot load step peers terminal) (vt
     simp only [gone, Option.map_none, reduceCtorEq, false_and, exists_false, iff_false]
     intro mem
     simpa [tellsM] using silent _ mem
-  · obtain ⟨effects, -⟩ := h.ending reached ev ending?
+  · obtain ⟨effects, -⟩ := h.ending reached unended ev ending?
     obtain ⟨⟨e, keep⟩, ends⟩ :=
       Option.isSome_iff_exists.mp
         ((Event.ends_isSome ev ((peers s).any (·.attached)) true).trans ending?)
@@ -387,16 +392,18 @@ theorem told_iff_recorded (h : EndingProtocol boot load step peers terminal) (vt
       obtain ⟨rfl, listening⟩ := same
       exact .inl (.inl (.inr ⟨c, ⟨member, listening⟩, m, told, rfl⟩))
 
-/-- **`step_ending_order`, at every state the machine reaches**: an event that ends the session
-asks first of all that the session's processes end, unless it is the stopped program's end. -/
+/-- **`step_ending_order`, at every state the machine reaches before its session ended**: an event
+that ends the session asks first of all that the session's processes end, unless it is the stopped
+program's end. -/
 theorem ending_order (h : EndingProtocol boot load step peers terminal) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (ev : Event)
-    (e : Ending) (keep : Bool) (ends : ev.ends ((peers s).any (·.attached)) = some (e, keep)) :
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (unended : Trace.unended pre = true) (ev : Event) (e : Ending) (keep : Bool)
+    (ends : ev.ends ((peers s).any (·.attached)) = some (e, keep)) :
     (∃ o, ev = .stopped o) ∨ ∃ rest, (step s ev).2 = .stopProgram :: rest := by
   have ending? : (ev.ends true).isSome = true := by
     rw [← Event.ends_isSome ev ((peers s).any (·.attached)) true, ends]
     rfl
-  obtain ⟨effects, -⟩ := h.ending reached ev ending?
+  obtain ⟨effects, -⟩ := h.ending reached unended ev ending?
   rw [effects, Ending.effects_of ev (peers s) _ ends]
   cases ev with
   | childExited o => exact .inr ⟨_, rfl⟩
@@ -404,21 +411,23 @@ theorem ending_order (h : EndingProtocol boot load step peers terminal) {o : Ori
   | signal n => exact .inr ⟨_, rfl⟩
   | _ => simp [Event.ends] at ends
 
-/-- **`step_signal_saves`, at every state the machine reaches**: a stop signal stops the
-program, tells each connection attached or waiting that the signal saved the session, and ends
-with the record that says so, the save and the exit, never a delete; the terminal stays as it
-was. -/
+/-- **`step_signal_saves`, at every state the machine reaches before its session ended**: a stop
+signal stops the program, tells each connection attached or waiting that the signal saved the
+session, and ends with the record that says so, the save and the exit, never a delete; the
+terminal stays as it was. -/
 theorem signal_saves (h : EndingProtocol boot load step peers terminal) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (n : UInt8) :
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (unended : Trace.unended pre = true) (n : UInt8) :
     ∃ front,
       (step s (.signal n)).2 = .stopProgram :: front ++ [.record (.saved n), .checkpoint, .exit] ∧
         Effect.dropCheckpoint ∉ front ∧
         (∀ c ∈ peers s,
           c.attached = true ∨ c.waiting = true → Effect.send c.id (.saved n) ∈ front) ∧
         terminal (step s (.signal n)).1 = terminal s := by
-  obtain ⟨-, heard⟩ := h.ended_reports reached (.signal n)
+  obtain ⟨-, heard⟩ := h.ended_reports reached unended (.signal n)
   obtain ⟨front₀, shape, -, dropped, told, kept⟩ := heard (.saved n) true rfl
-  rcases h.ending_order reached (.signal n) (.saved n) true rfl with ⟨o, stopped⟩ | ⟨rest, first⟩
+  rcases h.ending_order reached unended (.signal n) (.saved n) true rfl with ⟨o, stopped⟩ |
+    ⟨rest, first⟩
   · cases stopped
   · cases front₀ with
     | nil =>
@@ -482,9 +491,10 @@ theorem at_state (h : StopsExactly.Everywhere boot load step client? terminal en
     (!((step s ev).2.any Effect.stops) || ((ev.ends true).isSome || ev.kills (client? s))) = true ∧
       ((!((step s ev).2.any Effect.saves) ||
             (ev.isTick || ev.leaves (client? s) || (ev.ends true).isSome)) &&
-          (!((step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
+          (!Trace.unended pre || !((step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
         true ∧
-      ((Event.msg id m).kills (client? s) = true → Kill.only id (step s (.msg id m)).2 = true) ∧
+      (Trace.unended pre = true →
+        (Event.msg id m).kills (client? s) = true → Kill.only id (step s (.msg id m)).2 = true) ∧
       ((Event.msg id m).kills (client? s) = true → terminal (step s (.msg id m)).1 = terminal s) ∧
       (step s (.closed id)).2.all Effect.closeOnly = true ∧
       terminal (step s (.closed id)).1 = terminal s := by
@@ -493,30 +503,32 @@ theorem at_state (h : StopsExactly.Everywhere boot load step client? terminal en
       (fun _ _ _ => rfl) 0 [] rfl
   simp only [reached, Option.all_some] at stops saves heeded closes
   simp only [reach_snoc, reached, Option.map_some] at opened closed
-  refine ⟨stops, saves, fun kills => ?_, fun kills => ?_, closes, Option.some.inj closed⟩
-  · rw [kills, Bool.not_true, Bool.false_or] at heeded
+  refine ⟨stops, saves, fun unended kills => ?_, fun kills => ?_, closes, Option.some.inj closed⟩
+  · rw [unended, kills, Bool.not_true, Bool.false_or, Bool.false_or] at heeded
     exact heeded
   · have kept := Option.some.inj opened
     rw [kills] at kept
     exact kept
 
-/-- **A kill stops the session, at every state the machine reaches**: a kill from a connection that
-may send one asks exactly the stop of the session's processes and the close of the connection, and
-leaves the terminal as it was, and the session's fields, observed through `fieldList`, of a machine
-whose events keep them at every state it reaches, as `fields_from_owners` says. -/
+/-- **A kill stops the session, at every state the machine reaches before its session ended**: a
+kill from a connection that may send one asks exactly the stop of the session's processes and the
+close of the connection, and leaves the terminal as it was, and the session's fields, observed
+through `fieldList`, of a machine whose events keep them at every state it reaches, as
+`fields_from_owners` says. -/
 theorem kill_stops (h : StopsExactly.Everywhere boot load step client? terminal ending) {F : Type}
     (fieldList : S → F)
     (fields :
       ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (id : Nat) {c : Peer} (hc : client? s id = some c) (writable : c.mode = .writable) :
+    (unended : Trace.unended pre = true) (id : Nat) {c : Peer} (hc : client? s id = some c)
+    (writable : c.mode = .writable) :
     (step s (.msg id .kill)).2 = [.stopProgram, .close id] ∧
       terminal (step s (.msg id .kill)).1 = terminal s ∧
       fieldList (step s (.msg id .kill)).1 = fieldList s := by
   obtain ⟨-, -, heeded, opened, -, -⟩ := h.at_state reached (.msg id .kill) id .kill
   have kills : (Event.msg id .kill).kills (client? s) = true := by
     simp [Event.kills, hc, Kill.reached, writable]
-  exact ⟨Kill.only_eq (heeded kills), opened kills, fields o pre s reached _⟩
+  exact ⟨Kill.only_eq (heeded unended kills), opened kills, fields o pre s reached _⟩
 
 /-- **`ending_clean`, of any machine that keeps the stop's discipline**: the stop sequence is
 linger's ending (`Stop.ending`), and it ends every process of the program's group, when SIGKILL
@@ -778,11 +790,12 @@ variable {step : S → Event → S × List (Effect Plan)}
   {execute : S → World → (eff : Effect Plan) → Id (World × Reply eff)}
 
 /-- **With every effect succeeding, the queue runs the trace `Handles` describes**, when no
-feedback is dropped: at each state of a predicate the transition keeps, an event that asks no exit
-feeds back only shallower events. From an active driver it ends in the state of that trace, in the
-world its effects give, executed in order, each with the state its event left, and exits exactly
-when one of the events asked it to. -/
-theorem refines {P : S → Prop} (closed : ∀ s ev, P s → P (step s ev).1) {ending : Outcome}
+feedback is dropped: at each state of a predicate that every event asking no exit keeps, such an
+event feeds back only shallower events. From an active driver it ends in the state of that trace,
+in the world its effects give, executed in order, each with the state its event left, and exits
+exactly when one of the events asked it to. -/
+theorem refines {P : S → Prop}
+    (closed : ∀ s ev, P s → Effect.exit ∉ (step s ev).2 → P (step s ev).1) {ending : Outcome}
     (succeeds : ∀ st w eff, (execute st w eff).run.2 = success ending eff)
     (shallow :
       ∀ s ev,
@@ -815,16 +828,16 @@ theorem refines {P : S → Prop} (closed : ∀ s ev, P s → P (step s ev).1) {e
         simp only [settleOnce, performed]
         exact List.filter_eq_self.mpr fun e mem => decide_eq_true (shallow r.st ev start asks e mem)
       obtain ⟨handled, exits, handles, hst, hworld, hexits⟩ :=
-        ih (closed r.st ev start) (any_exits_false asks)
+        ih (closed r.st ev start asks) (any_exits_false asks)
       rw [whole] at handles
       refine ⟨ev :: handled, exits, .next _ _ _ _ _ asks handles, hst, ?_, hexits⟩
       rw [hworld]
       simp only [settleOnce, performed, trace, withState, List.foldl_append, List.foldl_map]
 
-/-- **Disconnects and failed saves keep the queue running**, when at each state of a predicate the
-transition keeps no event shallower than the program's end asks the daemon to exit: their
-feedback is shallower still. -/
-theorem alive {P : S → Prop} (closed : ∀ s ev, P s → P (step s ev).1)
+/-- **Disconnects and failed saves keep the queue running**, when at each state of a predicate that
+every event asking no exit keeps, no event shallower than the program's end asks the daemon to
+exit: their feedback is shallower still. -/
+theorem alive {P : S → Prop} (closed : ∀ s ev, P s → Effect.exit ∉ (step s ev).2 → P (step s ev).1)
     (stays : ∀ s ev, P s → eventDepth ev < 2 → Effect.exit ∉ (step s ev).2) {r out : Result S World}
     {events : List Event} (h : Settles step execute r events out) (start : P r.st)
     (running : r.exiting = false) (shallow : ∀ ev ∈ events, eventDepth ev < 2) :
@@ -835,15 +848,18 @@ theorem alive {P : S → Prop} (closed : ∀ s ev, P s → P (step s ev).1)
   | @next r ev rest out active later
     ih =>
     have depth := shallow ev (by simp)
-    refine ih (closed r.st ev start) (any_exits_false (stays r.st ev start depth)) ?_
+    refine
+      ih (closed r.st ev start (stays r.st ev start depth))
+        (any_exits_false (stays r.st ev start depth)) ?_
     intro e mem
     rcases List.mem_append.mp mem with fed | after
     · exact Nat.lt_trans (of_decide_eq_true (List.mem_filter.mp fed).2) depth
     · exact shallow e (List.mem_cons_of_mem ev after)
 
-/-- **The program's end in the queue ends it exited**, when at each state of a predicate the
-transition keeps the program's end asks the daemon to exit. -/
-theorem exits_of_stopped {P : S → Prop} (closed : ∀ s ev, P s → P (step s ev).1)
+/-- **The program's end in the queue ends it exited**, when at each state of a predicate that every
+event asking no exit keeps, the program's end asks the daemon to exit. -/
+theorem exits_of_stopped {P : S → Prop}
+    (closed : ∀ s ev, P s → Effect.exit ∉ (step s ev).2 → P (step s ev).1)
     (ends : ∀ s o, P s → Effect.exit ∈ (step s (.stopped o)).2) {r out : Result S World}
     {events : List Event} (h : Settles step execute r events out) (start : P r.st) {o : Outcome}
     (told : Event.stopped o ∈ events) : out.exiting = true := by
@@ -857,16 +873,20 @@ theorem exits_of_stopped {P : S → Prop} (closed : ∀ s ev, P s → P (step s 
         any_exits.mpr (ends r.st o start)
       rw [later.exited_eq exited]
       exact exited
-    · exact ih (closed r.st ev start) (List.mem_append_right _ after)
+    · by_cases asks : Effect.exit ∈ (step r.st ev).2
+      · have exited : (settleOnce step execute r ev).1.exiting = true := any_exits.mpr asks
+        rw [later.exited_eq exited]
+        exact exited
+      · exact ih (closed r.st ev start asks) (List.mem_append_right _ after)
 
 end Settles
 
 /-- **A stop ends the session, of the model**: in the identity monad, once an event's effects
-stop the program the daemon exits, when at each state of a predicate the transition keeps the
-program's end asks the daemon to exit, and an event that asks the stop and no exit feeds the
-program's end back, which is shallower. -/
+stop the program the daemon exits, when at each state of a predicate that every event asking no
+exit keeps, the program's end asks the daemon to exit, and an event that asks the stop and no exit
+feeds the program's end back, which is shallower. -/
 theorem spec_stop_exits {P : S → Prop} {step : S → Event → S × List (Effect Plan)}
-    (closed : ∀ s ev, P s → P (step s ev).1)
+    (closed : ∀ s ev, P s → Effect.exit ∉ (step s ev).2 → P (step s ev).1)
     (ends : ∀ s o, P s → Effect.exit ∈ (step s (.stopped o)).2)
     (deep :
       ∀ s ev,
@@ -886,32 +906,23 @@ theorem spec_stop_exits {P : S → Prop} {step : S → Event → S × List (Effe
     · obtain ⟨o, fed⟩ := performs_stopped execute (step r.st ev).1 r.world _ stops
       have kept : Event.stopped o ∈ (settleOnce step execute r ev).2 :=
         List.mem_filter.mpr ⟨fed, decide_eq_true (deep r.st ev start stops asks)⟩
-      exact later.exits_of_stopped closed ends (closed r.st ev start) (List.mem_append_left _ kept)
+      exact
+        later.exits_of_stopped closed ends (closed r.st ev start asks) (List.mem_append_left _ kept)
 
 end Driver
-
-/-- The states a machine reaches from an origin are closed under its transition. -/
-theorem reached_step {V S W F : Type}
-    {boot : V → List (String × String) → List (String × String) → S}
-    {load : List UInt8 → Option (S × W)} {step : S → Event → S × List F} {o : Origin V} {s : S}
-    (reached : ∃ pre, reach boot load step o pre = some s) (ev : Event) :
-    ∃ pre, reach boot load step o pre = some (step s ev).1 := by
-  obtain ⟨pre, h⟩ := reached
-  exact
-    ⟨pre ++ [ev], by
-      rw [reach_snoc, h]; rfl⟩
 
 /-! ### What the protocols say of the driver
 
 A driver that performs the model over a transition that keeps the ending protocol and the stop's
-discipline does, at every state the machine reaches, what three headlines that
-`daemon_performs_model` (`Challenge.lean`) took the place of say: with every effect succeeding it
-hands the session the events `Handles` describes (`run_refines`), disconnects and failed saves keep
-it running (`run_feedback_alive`), and a stop ends the session (`run_stop_exits`). The model drops
-feedback no shallower than the event that asked for it, and neither protocol lets a machine ask for
-feedback the model would drop: an event that asks the stop and no exit is a message from a
-connection, deeper than every feedback, since only an ending or a writer's kill asks the stop and an
-ending asks the exit. -/
+discipline does, at every state the machine reaches before its session ended, what three headlines
+that `daemon_performs_model` (`Challenge.lean`) took the place of say: with every effect
+succeeding it hands the session the events `Handles` describes (`run_refines`), disconnects and
+failed saves keep it running (`run_feedback_alive`), and a stop ends the session
+(`run_stop_exits`). The model drops feedback no shallower than the event that asked for it, and
+neither protocol lets a machine ask for feedback the model would drop: an event that asks the stop
+and no exit is a message from a connection, deeper than every feedback, since only an ending or a
+writer's kill asks the stop and an ending asks the exit. Once an event ended the session the
+driver exits, and what its ended session answers is in `EndedAnswers`. -/
 
 /-- A driver that performs the model over the transition `step`: in every lawful monad it runs
 every batch as `Driver.spec` runs it, as `daemon_performs_model` (`Challenge.lean`) states of the
@@ -940,42 +951,68 @@ variable {V S W T Plan World : Type}
       (S → World → (eff : Effect Plan) → m (World × Driver.Reply eff)) →
         Driver.Result S World → List Event → m (Driver.Result S World)}
 
-/-- At a state the machine reaches, an event that ends the session asks the daemon to exit, and
-one that does not asks no exit. -/
+/-- At a state the machine reaches before its session ended, an event that ends the session asks
+the daemon to exit, and one that does not asks no exit. -/
 theorem exit_iff (protocol : EndingProtocol boot load step peers terminal) {o : Origin V} {s : S}
-    (reached : ∃ pre, reach boot load step o pre = some s) (ev : Event) :
+    (reached : ∃ pre, Trace.unended pre = true ∧ reach boot load step o pre = some s) (ev : Event) :
     Effect.exit ∈ (step s ev).2 ↔ (ev.ends true).isSome := by
-  obtain ⟨pre, reached⟩ := reached
-  rw [(protocol.ended_reports reached ev).1, Event.ends_isSome ev _ true]
+  obtain ⟨pre, unended, reached⟩ := reached
+  rw [(protocol.ended_reports reached unended ev).1, Event.ends_isSome ev _ true]
 
-/-- At a state the machine reaches, an event that asks the stop of the session's processes and no
-exit is a message from a connection: deeper than any feedback. -/
+/-- The states a machine reaches before its session ended, from an origin, are closed under every
+event that asks no exit, of a machine that keeps the ending protocol: such an event ends
+nothing. -/
+theorem reached_step (protocol : EndingProtocol boot load step peers terminal) {o : Origin V}
+    {s : S} (reached : ∃ pre, Trace.unended pre = true ∧ reach boot load step o pre = some s)
+    (ev : Event) (stays : Effect.exit ∉ (step s ev).2) :
+    ∃ pre, Trace.unended pre = true ∧ reach boot load step o pre = some (step s ev).1 := by
+  obtain ⟨pre, unended, h⟩ := reached
+  have quiet : (ev.ends true).isNone = true := by
+    cases ends : ev.ends true with
+    | none => rfl
+    | some _ =>
+      exact
+        absurd
+          ((exit_iff protocol ⟨pre, unended, h⟩ ev).mpr
+            (by
+              rw [ends]; rfl))
+          stays
+  have before : pre.all (fun ev => (ev.ends true).isNone) = true := unended
+  refine
+    ⟨pre ++ [ev], ?_, by
+      rw [reach_snoc, h]; rfl⟩
+  show (pre ++ [ev]).all (fun ev => (ev.ends true).isNone) = true
+  simp only [List.all_append, before, List.all_cons, quiet, List.all_nil, Bool.and_self]
+
+/-- At a state the machine reaches before its session ended, an event that asks the stop of the
+session's processes and no exit is a message from a connection: deeper than any feedback. -/
 theorem deep (protocol : EndingProtocol boot load step peers terminal)
     (stops : StopsExactly.Everywhere boot load step client? terminal ending) {o : Origin V} {s : S}
-    (reached : ∃ pre, reach boot load step o pre = some s) (ev : Event)
+    (reached : ∃ pre, Trace.unended pre = true ∧ reach boot load step o pre = some s) (ev : Event)
     (stop : Effect.stopProgram ∈ (step s ev).2) (stays : Effect.exit ∉ (step s ev).2) :
     2 < Driver.eventDepth ev := by
-  obtain ⟨pre, reached'⟩ := reached
+  obtain ⟨pre, unended, reached'⟩ := reached
   have only := (stops.at_state reached' ev 0 .info).1
   have asked : (step s ev).2.any Effect.stops = true := List.any_eq_true.mpr ⟨_, stop, rfl⟩
   rw [asked, Bool.not_true, Bool.false_or] at only
   cases ending? : (ev.ends true).isSome
   · rw [ending?, Bool.false_or] at only
     cases ev <;> simp_all [Event.kills, Driver.eventDepth]
-  · exact absurd ((exit_iff protocol ⟨pre, reached'⟩ ev).mpr ending?) stays
+  · exact absurd ((exit_iff protocol ⟨pre, unended, reached'⟩ ev).mpr ending?) stays
 
-/-- **`run_refines`, at every state the machine reaches**: with every effect succeeding, from an
-active driver, a driver that performs the model hands the session the events `Handles` describes,
-ends in the state of their trace and in the world their effects give, executed in order, each with
-the state its event left, and exits exactly when one of them asked it to. -/
+/-- **`run_refines`, at every state the machine reaches before its session ended**: with every
+effect succeeding, from an active driver, a driver that performs the model hands the session the
+events `Handles` describes, ends in the state of their trace and in the world their effects give,
+executed in order, each with the state its event left, and exits exactly when one of them asked it
+to. -/
 theorem refines (protocol : EndingProtocol boot load step peers terminal)
     (stops : StopsExactly.Everywhere boot load step client? terminal ending)
     (h : Driver.Performs step D)
     (execute : S → World → (eff : Effect Plan) → Id (World × Driver.Reply eff)) (outcome : Outcome)
     (succeeds : ∀ st w eff, (execute st w eff).2 = Driver.success outcome eff) {o : Origin V}
     {pre : List Event} (r : Driver.Result S World)
-    (reached : reach boot load step o pre = some r.st) (events : List Event)
-    (running : r.exiting = false) :
+    (reached : reach boot load step o pre = some r.st) (unended : Trace.unended pre = true)
+    (events : List Event) (running : r.exiting = false) :
     ∃ handled exits,
       Driver.Handles step outcome r.st events handled exits ∧
         (D execute r events).st = (trace step r.st handled).1 ∧
@@ -987,8 +1024,9 @@ theorem refines (protocol : EndingProtocol boot load step peers terminal)
   rw [model]
   refine
     (Driver.spec_settles step execute r events).refines (P := fun s =>
-      ∃ pre, reach boot load step o pre = some s) (fun _ ev reached => reached_step reached ev)
-      succeeds (fun s ev reached stays e fed => ?_) ⟨pre, reached⟩ running
+      ∃ pre, Trace.unended pre = true ∧ reach boot load step o pre = some s)
+      (fun _ ev reached stays => reached_step protocol reached ev stays) succeeds
+      (fun s ev reached stays e fed => ?_) ⟨pre, unended, reached⟩ running
   obtain ⟨eff, asked, fed⟩ := List.mem_flatMap.mp fed
   cases eff with
   | stopProgram =>
@@ -997,42 +1035,45 @@ theorem refines (protocol : EndingProtocol boot load step peers terminal)
     exact deep protocol stops reached ev asked stays
   | _ => simp [Driver.fedBack] at fed
 
-/-- **`run_feedback_alive`, at every state the machine reaches**: a batch of disconnects and
-failed saves keeps an active driver that performs the model running. -/
+/-- **`run_feedback_alive`, at every state the machine reaches before its session ended**: a
+batch of disconnects and failed saves keeps an active driver that performs the model running. -/
 theorem feedback_alive (protocol : EndingProtocol boot load step peers terminal)
     (h : Driver.Performs step D)
     (execute : S → World → (eff : Effect Plan) → Id (World × Driver.Reply eff)) {o : Origin V}
     {pre : List Event} (r : Driver.Result S World)
-    (reached : reach boot load step o pre = some r.st) (events : List Event)
-    (running : r.exiting = false)
+    (reached : reach boot load step o pre = some r.st) (unended : Trace.unended pre = true)
+    (events : List Event) (running : r.exiting = false)
     (failures : ∀ ev ∈ events, ev = .checkpointFailed ∨ ∃ id, ev = .closed id) :
     (D execute r events).exiting = false := by
   have model : D execute r events = Driver.spec step execute r events := h execute r events
   rw [model]
   refine
     (Driver.spec_settles step execute r events).alive (P := fun s =>
-      ∃ pre, reach boot load step o pre = some s) (fun _ ev reached => reached_step reached ev)
-      (fun s ev reached shallow asks => ?_) ⟨pre, reached⟩ running fun ev mem => ?_
+      ∃ pre, Trace.unended pre = true ∧ reach boot load step o pre = some s)
+      (fun _ ev reached stays => reached_step protocol reached ev stays)
+      (fun s ev reached shallow asks => ?_) ⟨pre, unended, reached⟩ running fun ev mem => ?_
   · have ending? := (exit_iff protocol reached ev).mp asks
     cases ev <;> simp_all [Driver.eventDepth, Event.ends]
   · rcases failures ev mem with rfl | ⟨id, rfl⟩ <;> simp [Driver.eventDepth]
 
-/-- **`run_stop_exits`, at every state the machine reaches**: once an event's effects stop the
-program, a driver that performs the model exits. -/
+/-- **`run_stop_exits`, at every state the machine reaches before its session ended**: once an
+event's effects stop the program, a driver that performs the model exits. -/
 theorem stop_exits (protocol : EndingProtocol boot load step peers terminal)
     (stops : StopsExactly.Everywhere boot load step client? terminal ending)
     (h : Driver.Performs step D)
     (execute : S → World → (eff : Effect Plan) → Id (World × Driver.Reply eff)) {o : Origin V}
     {pre : List Event} (r : Driver.Result S World)
-    (reached : reach boot load step o pre = some r.st) (ev : Event)
-    (stop : Effect.stopProgram ∈ (step r.st ev).2) : (D execute r [ev]).exiting = true := by
+    (reached : reach boot load step o pre = some r.st) (unended : Trace.unended pre = true)
+    (ev : Event) (stop : Effect.stopProgram ∈ (step r.st ev).2) :
+    (D execute r [ev]).exiting = true := by
   have model : D execute r [ev] = Driver.spec step execute r [ev] := h execute r [ev]
   rw [model]
   exact
-    Driver.spec_stop_exits (P := fun s => ∃ pre, reach boot load step o pre = some s)
-      (fun _ ev reached => reached_step reached ev)
+    Driver.spec_stop_exits (P := fun s =>
+      ∃ pre, Trace.unended pre = true ∧ reach boot load step o pre = some s)
+      (fun _ ev reached stays => reached_step protocol reached ev stays)
       (fun s outcome reached => (exit_iff protocol reached (.stopped outcome)).mpr rfl)
-      (fun s ev reached => deep protocol stops reached ev) execute r ev ⟨pre, reached⟩ stop
+      (fun s ev reached => deep protocol stops reached ev) execute r ev ⟨pre, unended, reached⟩ stop
 
 end Driver.Performs
 
@@ -1198,8 +1239,11 @@ theorem at_state (h : WritersOnly boot load step client? roster terminal size) {
           (fun _ => !Unknown.is m || (step s (.msg id m)).2 == [Unknown.refusal id]) =
         true ∧
       (client? (step s ev).1 id).map Rights.of = Rights.after (client? s) (roster s).length ev id ∧
-      (step s ev).2.filterMap Effect.ptySize = Size.owed (client? s) (roster s) (size s) ev ∧
-      size (step s (.msg id m)).1 = Size.after (client? s) (roster s) (size s) (.msg id m) ∧
+      (step s ev).2.filterMap Effect.ptySize =
+        (bif Trace.unended pre then Size.owed (client? s) (roster s) (size s) ev else []) ∧
+      size (step s (.msg id m)).1 =
+        (bif Trace.unended pre then Size.after (client? s) (roster s) (size s) (.msg id m)
+        else size s) ∧
       ((Rights.inert (client? s id) || Unknown.is m) = true →
         terminal (step s (.msg id m)).1 = terminal s) ∧
       terminal (step s (.malformed id)).1 = terminal s := by
@@ -1286,7 +1330,8 @@ theorem resize_mode (h : WritersOnly boot load step client? roster terminal size
 
 /-- **`step_resizes_sized`, at every state the machine reaches**: every pty resize has positive
 dimensions, and is the size, clamped, of an attach or a resize with no zero in it that the message
-that asked for it is, from a connection the state holds a record of. -/
+that asked for it is, from a connection the state holds a record of; once an event ended the
+session, none is asked. -/
 theorem resizes_sized (h : WritersOnly boot load step client? roster terminal size) {o : Origin V}
     {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (ev : Event)
     (cols rows : UInt32) (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
@@ -1306,6 +1351,10 @@ theorem resizes_sized (h : WritersOnly boot load step client? roster terminal si
   have mem : (cols.toNat, rows.toNat) ∈ (step s ev).2.filterMap Effect.ptySize :=
     List.mem_filterMap.mpr ⟨_, resized, rfl⟩
   rw [owed] at mem
+  cases unended : Trace.unended pre
+  · rw [unended, Bool.cond_false] at mem
+    cases mem
+  rw [unended, Bool.cond_true] at mem
   obtain ⟨id, c, hc, m, source, mode, width, height, which, w0, h0, eq⟩ :=
     Size.owed_sized (client? s) (roster s) (size s) _ _ mem
   simp only [Prod.mk.injEq] at eq
@@ -1446,49 +1495,62 @@ variable {V S W Plan : Type} {boot : V → List (String × String) → List (Str
   {scanner : S → Terminal.Mediation.Scan} {modes : V → Terminal.Vt.Modes}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
 
-/-- At every state the machine reaches, an event writes the program what `Hears.owed` gives. -/
+/-- At every state the machine reaches, an event writes the program what `Hears.owed` gives, and
+nothing once an event ended the session. -/
 theorem at_state (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (ev : Event) :
     (step s ev).2.filterMap Effect.pty? =
-      Hears.owed mediate (modes (screen s)).focusEvents (client? s) (roster s) (screen s, scanner s)
-        ev := by
+      bif Trace.unended pre then
+        Hears.owed mediate (modes (screen s)).focusEvents (client? s) (roster s)
+          (screen s, scanner s) ev
+      else [] := by
   have k := (h o pre ev 0 []).1
   rw [reached] at k
   exact Option.some.inj k
 
-/-- At every state the machine reaches, an input message asks nothing but writes to the program's
-terminal. -/
+/-- At every state the machine reaches before its session ended, an event writes the program what
+`Hears.owed` gives. -/
+theorem at_unended (h : HearsExactly boot load step client? roster screen scanner modes mediate)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (unended : Trace.unended pre = true) (ev : Event) :
+    (step s ev).2.filterMap Effect.pty? =
+      Hears.owed mediate (modes (screen s)).focusEvents (client? s) (roster s) (screen s, scanner s)
+        ev := by
+  rw [at_state h reached, unended, Bool.cond_true]
+
+/-- At every state the machine reaches before its session ended, an input message asks nothing
+but writes to the program's terminal. -/
 theorem typed_only (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (id : Nat) (bytes : List UInt8) :
+    (unended : Trace.unended pre = true) (id : Nat) (bytes : List UInt8) :
     (step s (.msg id (.input bytes))).2.all (·.pty?.isSome) = true := by
   have k := (h o pre (.msg id (.input bytes)) id bytes).2
   rw [reached] at k
-  simp only [Option.all_some, Bool.and_eq_true] at k
+  simp only [Option.all_some, Bool.and_eq_true, unended, Bool.not_true, Bool.false_or] at k
   exact k.2
 
 /-- **Input is written exactly, as `program_hears_exactly` gives**: at every state the machine
-reaches, an input message from a connection that can type writes the program exactly that input,
-and asks nothing else. -/
+reaches before its session ended, an input message from a connection that can type writes the
+program exactly that input, and asks nothing else. -/
 theorem input_exact (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {bytes : List UInt8} {c : Peer} (hc : client? s id = some c)
-    (typist : c.mode = .writable) :
+    (unended : Trace.unended pre = true) {id : Nat} {bytes : List UInt8} {c : Peer}
+    (hc : client? s id = some c) (typist : c.mode = .writable) :
     (step s (.msg id (.input bytes))).2.filterMap Effect.pty? = [bytes] ∧
       (step s (.msg id (.input bytes))).2.all (·.pty?.isSome) = true := by
-  refine ⟨?_, typed_only h reached id bytes⟩
-  rw [at_state h reached]
+  refine ⟨?_, typed_only h reached unended id bytes⟩
+  rw [at_unended h reached unended]
   simp [Hears.owed, hc, Hears.msgs, Rights.of, typist]
 
 /-- **An attach reports focus exactly, as `program_hears_exactly` gives**: at every state the
-machine reaches, an attach writes the program the focus-in report, and nothing else, exactly when
-the program asked for focus reports, the connection was not attached and asks to write, and no other
-connection can type. -/
+machine reaches before its session ended, an attach writes the program the focus-in report, and
+nothing else, exactly when the program asked for focus reports, the connection was not attached
+and asks to write, and no other connection can type. -/
 theorem attach_focus (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {c : Peer} {mode : Mode} {cols rows : UInt32} (hc : client? s id = some c)
-    (bytes : List UInt8) :
+    (unended : Trace.unended pre = true) {id : Nat} {c : Peer} {mode : Mode} {cols rows : UInt32}
+    (hc : client? s id = some c) (bytes : List UInt8) :
     bytes ∈ (step s (.msg id (.attach mode cols rows))).2.filterMap Effect.pty? ↔
       bytes = [0x1B, 0x5B, 0x49] ∧
         (modes (screen s)).focusEvents = true ∧
@@ -1496,7 +1558,7 @@ theorem attach_focus (h : HearsExactly boot load step client? roster screen scan
         mode = .writable ∧
         ∀ other ∈ roster s,
           other.id ≠ id → (other.attached && other.mode == .writable) = false := by
-  rw [at_state h reached, ← Hears.others_eq_false]
+  rw [at_unended h reached unended, ← Hears.others_eq_false]
   simp only [Hears.owed, hc, Option.elim_some, Hears.msgs, Rights.of]
   rcases Bool.eq_false_or_eq_true c.attached with attached | attached <;> cases mode <;>
     cases (modes (screen s)).focusEvents <;>
@@ -1671,17 +1733,18 @@ variable {V S W Plan : Type} {boot : V → List (String × String) → List (Str
   {finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan} {start : V → Plan}
   {screenText historyText : V → List UInt8}
 
-/-- **An attach repaints, as `clients_see_screen` gives**: at every state the machine reaches, an
-attach from a connection not yet attached streams it the repaint of the screen as the attach leaves
-it, and only the pty's resizes and writes to the program's terminal come first. -/
+/-- **An attach repaints, as `clients_see_screen` gives**: at every state the machine reaches before
+its session ended, an attach from a connection not yet attached streams it the repaint of the
+screen as the attach leaves it, and only the pty's resizes and writes to the program's terminal come
+first. -/
 theorem attach_repaint {vfeed : V → List UInt8 → V}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
     (h :
       ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
         start screenText historyText)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {c : Peer} {mode : Mode} {w h' : UInt32} (hc : client? s id = some c)
-    (fresh : c.attached = false) :
+    (unended : Trace.unended pre = true) {id : Nat} {c : Peer} {mode : Mode} {w h' : UInt32}
+    (hc : client? s id = some c) (fresh : c.attached = false) :
     ∃ pty after,
       (step s (.msg id (.attach mode w h'))).2 =
           pty ++
@@ -1706,7 +1769,7 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
               Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2)) ++
           [Effect.replay id
               (start (next.elim (screen s) fun size => resize (screen s) size.1 size.2))] := by
-      rw [owed]
+      rw [owed, unended, Bool.cond_true]
       simp only [Repaint.owed, hc, Repaint.msgs, hask, attaches, ↓reduceIte, List.append_nil]
     obtain ⟨pty, after, split, pq, ps, quiet⟩ :=
       Effect.split_repaint (r :=
@@ -1751,13 +1814,14 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
       cases eff <;> simp_all [Effect.resizes]
 
 /-- **Output is delivered, the headline `clients_see_screen` replaced, which
-`step_ptyOut_delivered` proves of the session's machine**: at every state the machine reaches, a
-chunk of output feeds the screen exactly that chunk, writes the program the answers its queries
-ask, then sends every attached connection, in roster order, the same frames, whose payloads are
-the bytes the mediation releases, each nonempty and at most 64 KiB, with no cut between two within a
-UTF-8 character or an OSC that fits one (`Output.Frames`), but every one that attached while the
-scanner passed a string (`Peer.joined`) the same frames of the bytes the mediation releases from
-the scanner outside the string (`Output.outside`), and asks nothing else. -/
+`step_ptyOut_delivered` proves of the session's machine**: at every state the machine reaches
+before its session ended, a chunk of output feeds the screen exactly that chunk, writes the program
+the answers its queries ask, then sends every attached connection, in roster order, the same
+frames, whose payloads are the bytes the mediation releases, each nonempty and at most 64 KiB, with
+no cut between two within a UTF-8 character or an OSC that fits one (`Output.Frames`), but every
+one that attached while the scanner passed a string (`Peer.joined`) the same frames of the bytes
+the mediation releases from the scanner outside the string (`Output.outside`), and asks nothing
+else. -/
 theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Terminal.Vt.Modes}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
     (hears : HearsExactly boot load step client? roster screen scanner modes mediate)
@@ -1765,7 +1829,7 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
       ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
         start screenText historyText)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (chunk : List UInt8) :
+    (unended : Trace.unended pre = true) (chunk : List UInt8) :
     screen (step s (.ptyOut chunk)).1 = vfeed (screen s) chunk ∧
       ∃ (answers : List (Effect Plan)) (frames joined : List (List UInt8)),
         (step s (.ptyOut chunk)).2 =
@@ -1781,7 +1845,7 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
   refine ⟨congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.ptyOut chunk)), ?_⟩
   obtain ⟨-, -, only, sent, -, -⟩ := h o pre s reached (.ptyOut chunk) 0 .info chunk
   obtain ⟨frames, joined, delivered, whole, outside⟩ := sent _ _ rfl rfl
-  have writes := HearsExactly.at_state hears reached (.ptyOut chunk)
+  have writes := HearsExactly.at_unended hears reached unended (.ptyOut chunk)
   have leads : Effect.ptyLeads (step s (.ptyOut chunk)).2 = true := by
     have k := (hears o pre (.ptyOut chunk) 0 chunk).2
     rw [reached] at k
