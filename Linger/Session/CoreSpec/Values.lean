@@ -207,7 +207,54 @@ inductive Plan where
   | running
   /-- A saved session holds the name: refuse, and say so, without resuming it. -/
   | saved
+  /-- A session that ended holds the name, its daemon only until its last writes are over, which
+  would otherwise land on a new session's files: refuse, and say so, never that it runs. -/
+  | ending
   deriving Repr, DecidableEq
+
+/-- What a command that would begin a daemon for a name, or the daemon it begins, heard of the
+daemon that answers for the name. -/
+inductive Heard where
+  /-- No daemon answers for the name. -/
+  | nobody
+  /-- A daemon answers for the name and says that its session ended: it holds the name only until
+  its last writes are over (`Disk.Next.hold`). -/
+  | ended
+  /-- A daemon answers for the name's live session. -/
+  | live
+  deriving Repr, DecidableEq
+
+/-- What one ask of the daemon of a name for its `info` came to. -/
+inductive Look where
+  /-- No daemon accepted the connection. -/
+  | absent
+  /-- The connection was lost before an answer completed. -/
+  | lost
+  /-- No answer completed within the ask's wait. -/
+  | silent
+  /-- The daemon told how its session ended before its answer completed. -/
+  | ending
+  /-- The daemon answered, with these fields. -/
+  | answered (fields : List (String × String))
+  /-- The daemon refused the ask, or answered with what is no answer. -/
+  | refused
+  deriving Repr, DecidableEq
+
+/-- What one ask of a daemon's `info` tells of the daemon that answers for the name, `none` when it
+tells nothing: that none answers, when none accepted the connection; that its session ended, when
+the daemon told how, or answered with the fields of an ending, a program's `exit` or a saved
+session's `saved`; that its session is live, when it answered otherwise or refused; and nothing of
+a connection lost, or silent through the wait, since a daemon whose session ended stops answering
+before it lets the name go, so that the claim of the name's locks decides. -/
+@[expose]
+def heardOf : Look → Option Heard
+  | .absent => some .nobody
+  | .lost => none
+  | .silent => none
+  | .ending => some .ended
+  | .answered fields =>
+    some (if (fields.lookup "exit").isSome || (fields.lookup "saved").isSome then .ended else .live)
+  | .refused => some .live
 
 /-! ### A request's answer
 

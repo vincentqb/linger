@@ -294,7 +294,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
-if [ -d /proc/self ]; then shim_want=140; else shim_want=134; fi
+if [ -d /proc/self ]; then shim_want=141; else shim_want=135; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -357,7 +357,7 @@ if [ -d /proc/self ]; then
   agent_skips=0 resume_skips=0 robust_skips=0 title_skips=0 quiet_skips=0 upgrade_skips=0
   interop_skips=0 overview_skips=0 remote_skips=0
 else
-  agent_skips=3 resume_skips=1 robust_skips=3 title_skips=1 quiet_skips=4 upgrade_skips=1
+  agent_skips=3 resume_skips=1 robust_skips=5 title_skips=1 quiet_skips=4 upgrade_skips=1
   interop_skips=1 overview_skips=4 remote_skips=1
 fi
 # A check of an opt-out of transparent huge pages reads /proc only on a kernel with them: the
@@ -384,7 +384,7 @@ fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
   manager:172 delivery:53 attach:140:$attach_skips agent:83:$agent_skips \
-  resume:63:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:54:$robust_skips \
+  resume:64:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:61:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:39 overview:55:$overview_skips \
   remote:94:$remote_skips shells:3 identity:42 \
   quiet:7:$quiet_skips upgrade:41:$upgrade_skips rename:23 api:11 \

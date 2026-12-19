@@ -47,7 +47,7 @@ daemon that took its request's ticket to say whether the program started: thirty
 first save of a new session, which a loaded host slows, and the program's start. Past it, the
 command says that it cannot tell whether the program started, which that daemon alone decides,
 and answers that its time limit passed, so that a daemon that hangs past its commit point, as one
-whose first save waits on a FIFO does, holds no command past both waits. -/
+a signal stopped does, holds no command past both waits. -/
 @[expose]
 def takenWaitMs : Nat := 30000
 

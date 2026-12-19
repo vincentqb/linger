@@ -96,11 +96,13 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     saveCheckMs (50 ms), until the last of them is over; the final drain, at most drainTimeoutMs
 #     (10 s); stopping a program and the rest of its session, after each signal of
 #     `Session.Stop.ending`, every 50 ms for at most its wait, the grace (`Stop.grace`, 10 s); a
-#     held startup claim, while no daemon holds the name, every 10 ms for at most claimWaitMs
-#     (10 s); each probe of the binary an upgrade names, whether it reads the handoff's format and
-#     whether it takes the handoff, every 10 ms for at most probeMs (10 s) for its end and its
-#     output's, and the reap of one that has not answered, killed with its process group, as often
-#     and as long.
+#     held startup claim, while no daemon that says what it is holds the name, every 10 ms for at
+#     most claimWaitMs (10 s), each ask of a daemon's `info` then waiting no longer; a start's
+#     first writes at the begin fence, every 10 ms for at most Disk.waitMs (5 s), and once they are
+#     late, their end, with no deadline, holding the name (`beginFence`); each probe of the binary
+#     an upgrade names, whether it reads the handoff's format and whether it takes the handoff,
+#     every 10 ms for at most probeMs (10 s) for its end and its output's, and the reap of one
+#     that has not answered, killed with its process group, as often and as long.
 #   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
 #     waits, at most the reply's cap and a frame more: replySilenceMs (10 s) for the one an attach
 #     asks for its daemon's protocol level, and replyMs (10 s) for one asked with no deadline; a
@@ -153,6 +155,7 @@ Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds evts timeout
 Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
+Linger/Session/WorldCode/Daemon.lean: discard <| nap deadline 10
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Session/WorldCode/Paths.lean: acquire path (Os.Shell.nap deadline 10) listed

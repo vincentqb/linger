@@ -1432,6 +1432,16 @@ def testDurable : IO Unit :=
           return (← IO.FS.readBinFile target).toList == "second".toUTF8.toList &&
               !(← System.FilePath.pathExists (target ++ ".tmp"))
     check "replaceFile leaves the new bytes whole and no temporary sibling" replaced
+    -- a commit check that says no comes after the temporary sibling is written and flushed
+    let asked ← IO.mkRef false
+    let gaveUp ←
+      throws
+          (replaceFile 0o600 target "third".toUTF8 do
+            asked.set (← System.FilePath.pathExists (target ++ ".tmp"))
+            return false)
+    check "replaceFile whose commit check says no throws, keeps the old bytes and no sibling"
+        (gaveUp && (← asked.get) && (← IO.FS.readBinFile target).toList == "second".toUTF8.toList &&
+          !(← System.FilePath.pathExists (target ++ ".tmp")))
     -- a FIFO's open would wait for a writer: the flush must refuse it at once instead
     let fifo := (dir / "fifo").toString
     let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }

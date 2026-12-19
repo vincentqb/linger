@@ -10,53 +10,58 @@ does; the report of what a daemon did reads back as written. -/
 
 namespace Linger.Session.Start
 
-/-- `start` takes a name only when no live session holds it and none is saved, and otherwise
-says which holds it, a live one first. -/
-theorem plan_eq (live saved : Bool) :
-    plan live saved = if live then .running else if saved then .saved else .take := rfl
+/-- `start` takes a name only when no daemon answers for it and none is saved, and otherwise says
+which holds it, a live one first and then one that ended. -/
+theorem plan_eq (heard : Heard) (saved : Bool) :
+    plan heard saved =
+      match heard with
+      | .live => .running
+      | .ended => .ending
+      | .nobody => if saved then .saved else .take := rfl
 
 /-- `start` takes a name exactly when no session holds it. -/
-public theorem plan_take_iff (live saved : Bool) :
-    plan live saved = .take ↔ live = false ∧ saved = false := by
-  cases live <;> cases saved <;> simp [plan]
+public theorem plan_take_iff (heard : Heard) (saved : Bool) :
+    plan heard saved = .take ↔ heard = .nobody ∧ saved = false := by
+  cases heard <;> cases saved <;> simp [plan]
 
 /-- A start's result is what its plan and its program's start make of it. -/
-theorem result_eq (live saved : Bool) (fails : Option Spawn.Failure) :
-    result live saved fails =
-      match plan live saved with
+theorem result_eq (heard : Heard) (saved : Bool) (fails : Option Spawn.Failure) :
+    result heard saved fails =
+      match plan heard saved with
       | .take =>
         match fails with
         | none => .started
         | some why => .failed why
       | holder => .held holder := rfl
 
-/-- **One owner a name**: a start's program runs exactly when no session, live or saved, holds
-the name and the program could start; a session that holds the name keeps it, as `plan` says
-which; and a program that could not start under a name no session holds fails for its own
-reason, whatever it is. -/
-public theorem start_one_owner (live saved : Bool) (fails : Option Spawn.Failure) :
-    (result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
+/-- **One owner a name**: a start's program runs exactly when no session, live, ended or saved,
+holds the name and the program could start; a session that holds the name keeps it, as `plan` says
+which; and a program that could not start under a name no session holds fails for its own reason,
+whatever it is. -/
+public theorem start_one_owner (heard : Heard) (saved : Bool) (fails : Option Spawn.Failure) :
+    (result heard saved fails = .started ↔ heard = .nobody ∧ saved = false ∧ fails = none) ∧
       (∀ holder,
-        result live saved fails = .held holder ↔ plan live saved = holder ∧ holder ≠ .take) ∧
+        result heard saved fails = .held holder ↔ plan heard saved = holder ∧ holder ≠ .take) ∧
       (∀ why,
-        result live saved fails = .failed why ↔
-          live = false ∧ saved = false ∧ fails = some why) := by
-  cases live <;> cases saved <;> cases fails <;> simp [result, plan]
+        result heard saved fails = .failed why ↔
+          heard = .nobody ∧ saved = false ∧ fails = some why) := by
+  cases heard <;> cases saved <;> cases fails <;> simp [result, plan]
 
-/-- **`resume` starts only a saved session**: it runs a program exactly when no live session holds
-the name and a saved one does, -/
-theorem resumePlan_resume_iff (live saved : Bool) :
-    resumePlan live saved = .resume ↔ live = false ∧ saved = true := by
-  cases live <;> cases saved <;> simp [resumePlan]
+/-- **`resume` starts only a saved session**: it runs a program exactly when no daemon answers for
+the name and a saved session holds it, -/
+theorem resumePlan_resume_iff (heard : Heard) (saved : Bool) :
+    resumePlan heard saved = .resume ↔ heard = .nobody ∧ saved = true := by
+  cases heard <;> cases saved <;> simp [resumePlan]
 
 /-- …and starts nothing for a name no session holds. -/
-theorem resumePlan_missing_iff (live saved : Bool) :
-    resumePlan live saved = .missing ↔ live = false ∧ saved = false := by
-  cases live <;> cases saved <;> simp [resumePlan]
+theorem resumePlan_missing_iff (heard : Heard) (saved : Bool) :
+    resumePlan heard saved = .missing ↔ heard = .nobody ∧ saved = false := by
+  cases heard <;> cases saved <;> simp [resumePlan]
 
 /-- A report reads back as itself. -/
 theorem decode_encode (r : Report) : Report.decode r.encode = some r := by
   cases r with
+  | saved why => rfl
   | failed status why => rfl
   | missing why => rfl
   | _ => rfl

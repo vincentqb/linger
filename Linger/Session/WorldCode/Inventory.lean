@@ -46,9 +46,17 @@ returned as info. The answer is read as this linger names its fields (`Wire.name
 earlier linger started names its wire level `protocol`, which an attach, a watch, a listing and
 `serve`'s records read as its `wire`. With no window, the window is the process's `replyMs`, the
 hang bound (`patient`), as for `upgrade` and `rename`, which refuse a daemon that does not answer
-within it. -/
-def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do
-  Client.sendMsg fd .info
+within it. What the conversation came to: the answer's fields, or why it gave none, with what that
+tells of the daemon (`Start.Look`): a connection lost before an answer completed, `lost`, as one
+whose read or write failed; no answer within the window, `silent` (`infoSilent`); the daemon's
+telling how its session ended first, `ending`; and any other answer, which is no answer this linger
+reads, `refused`. -/
+def askInfo (fd : UInt32) (stopAt : Option Nat := none) :
+    IO (Except (Linger.Session.Start.Look × String) (List (String × String))) := do
+  try
+    Client.sendMsg fd .info
+  catch err =>
+    return .error (.lost, toString err)
   let deadline := stopAt.getD ((← monotonicMs) + Linger.Session.process.replyMs)
   let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
   let mut acc : Linger.Session.Buf.Buf := Linger.Session.queue.empty
@@ -65,10 +73,13 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
       if late then
         break
       continue
-    match ← read fd 65536 with
-    | none =>
-      throw (IO.userError "connection lost before info completed")
-    | some bs =>
+    let read? ← (read fd 65536).toBaseIO
+    match read? with
+    | .error err =>
+      return .error (.lost, toString err)
+    | .ok none =>
+      return .error (.lost, "connection lost before info completed")
+    | .ok (some bs) =>
       if bs.isEmpty then
         if late then
           break
@@ -78,7 +89,7 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
       let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
       dec := dec'
       if Linger.Session.wire.failed dec then
-        throw (IO.userError "invalid response from daemon")
+        return .error (.refused, "invalid response from daemon")
       else
         for m in msgs do
           if !go then
@@ -88,33 +99,65 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
             let (next, dropped) :=
               Linger.Session.queue.offer infoReplyCap acc (ByteArray.mk payload.toArray)
             if dropped then
-              throw (IO.userError "info reply exceeds the byte limit")
+              return .error (.refused, "info reply exceeds the byte limit")
             acc := next
           | .done =>
             go := false
           | .err payload =>
-            throw (IO.userError (Client.replyText "info request refused" payload))
+            return .error (.refused, Client.replyText "info request refused" payload)
           | .ended outcome =>
             let ending := Client.Ending.outcome outcome
-            throw (IO.userError s!"session ended before info completed ({ending.describe})")
+            return .error (.ending, s!"session ended before info completed ({ending.describe})")
           | .saved signal =>
             let ending := Client.Ending.saved signal
-            throw (IO.userError s!"session ended before info completed ({ending.describe})")
+            return .error (.ending, s!"session ended before info completed ({ending.describe})")
           | .exited status =>
-            throw (IO.userError s!"session ended before info completed (status {status})")
+            return .error (.ending, s!"session ended before info completed (status {status})")
           | _ =>
-            throw (IO.userError "unexpected response to info")
+            return .error (.refused, "unexpected response to info")
   if go then
-    throw (IO.userError infoSilent)
+    return .error (.silent, infoSilent)
   let some txt :=
     String.fromUTF8?
-      (Linger.Session.queue.pending acc) | throw (IO.userError "invalid UTF-8 in info reply")
-  let fields ←
+      (Linger.Session.queue.pending acc) | return .error (.refused, "invalid UTF-8 in info reply")
+  let fields? : Option (List (String × String)) :=
     (txt.splitOn "\n").filter (· != "") |>.mapM fun line =>
-        match line.splitOn "\t" with
-        | [k, v] => pure (k, v)
-        | _ => throw (IO.userError "invalid info record")
-  return Linger.Session.wire.named fields
+      match line.splitOn "\t" with
+      | [k, v] => some (k, v)
+      | _ => none
+  let some fields := fields? | return .error (.refused, "invalid info record")
+  return .ok (Linger.Session.wire.named fields)
+
+/-- `askInfo`'s answer, or, when it gave none, a failure that says why. -/
+def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do
+  match ← askInfo fd stopAt with
+  | .ok fields =>
+    return fields
+  | .error (_, why) =>
+    throw (IO.userError why)
+
+/-- What one ask of a daemon's `info` on the connection `fd`, within the window that ends at
+`stopAt`, heard of it (`askInfo`): its answer, `answered`, or what the conversation that gave none
+tells. -/
+def lookAt (fd : UInt32) (stopAt : Option Nat := none) : IO Linger.Session.Start.Look := do
+  match ← askInfo fd stopAt with
+  | .ok fields =>
+    return .answered fields
+  | .error (look, _) =>
+    return look
+
+/-- What one ask of the `info` of the daemon that answers for the session `id`, on a connection of
+its own, within the window that ends at `stopAt`, heard of it (`lookAt`): `absent` when no daemon
+takes the connection. -/
+def lookFor (id : String) (stopAt : Nat) : IO Linger.Session.Start.Look := do
+  match ← Client.connect id true with
+  | none =>
+    return .absent
+  | some fd =>
+    try
+      lookAt fd (some stopAt)
+    finally
+      close fd
 
 /-- One info conversation over a connection `connect` opens; `none` when it opens none. -/
 private def queryWith (connect : Bool → IO (Option UInt32)) (stopAt : Option Nat)

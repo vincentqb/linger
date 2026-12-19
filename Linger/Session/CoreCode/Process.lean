@@ -14,14 +14,15 @@ What the headlines state of a session's daemon apart from its state machine
 (`Linger.Session.Process`): the signals its ending sends, how long it drains its connections, how
 long its poll waits, what it makes of the signals its signal pipe carried (`stopOf`), when a poll
 round asks after its program's end (`asksOf`), what it does at the end of a poll round
-(`endOfRound`) and how it decides its off-loop writes (`Linger.Session`); what a start of a name
-comes to, how a request's ticket and a save of its session decide whether its program runs and
-what the command that asked answers, the program, environment, reset, metadata, record fields and
-failure status a start gives, and how a command hands its environment to the daemon it begins and
-how much of it, and how, the daemon reads, and what it reads there of SHELL and HOME (`Start`); the
-descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
-proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's
-answer it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on
+(`endOfRound`) and how it decides its off-loop writes (`Linger.Session`); what one ask of a daemon's
+`info` tells of it, what a start of a name comes to, how a request's ticket and a save of its
+session decide whether its program runs and what the command that asked answers, the program,
+environment, reset, metadata, record fields and failure status a start gives, what one whose first
+writes did not reach the disk answers, and how a command hands its environment to the daemon it
+begins and how much of it, and how, the daemon reads, and what it reads there of SHELL and HOME
+(`Start`); the descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an
+upgrade proceeds, what a binary's probes print and how a daemon reads them, and how much of a
+probe's answer it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on
 (`listens`); how long a daemon waits for its name's locks, for an upgrade's probes and for each
 part of the environment a command hands it, and a command for a daemon's reply (`claimWaitMs`,
 `probeMs`, `handedWaitMs`, `replyMs`); what a daemon that takes a session over from one that hands
@@ -48,6 +49,7 @@ def process : Process where
   endOfRound := endOfRound
   ask := Offloop.ask
   done := Offloop.done
+  heard := Start.heard
   result := Start.result
   programOf := Start.programOf
   runs := Start.proceeds
@@ -62,6 +64,7 @@ def process : Process where
   handedWaitMs := handedWaitMs
   reset := Start.reset
   failureStatus := Start.failureStatus
+  unsaved := Start.unsaved
   metadata := Start.metadata
   started := Start.started
   kept := Handoff.kept

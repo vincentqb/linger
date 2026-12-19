@@ -35,30 +35,39 @@ theorem OneOwner.one_owner (h : OneOwner grant N P I) {s : Session.Claim.State}
   h.1 s reached a b resource left right ha hb leftUses rightUses
 
 /-- **`start_plan`, which `one_owner` replaced**: of any parts that meet it, a start takes a name
-exactly when no session holds it, and otherwise the session that holds it keeps it, a live one
-first. -/
-theorem OneOwner.start_plan (h : OneOwner grant N P I) (live saved : Bool)
+exactly when no daemon answers for it and no saved session holds it, and otherwise the session that
+holds it keeps it, a live one first, then one that ended. -/
+theorem OneOwner.start_plan (h : OneOwner grant N P I) (heard : Session.Start.Heard) (saved : Bool)
     (fails : Option Session.Spawn.Failure) :
-    ((∀ p, P.result live saved fails ≠ .held p) ↔ live = false ∧ saved = false) ∧
-      (P.result live saved fails = .held .running ↔ live = true) ∧
-      (P.result live saved fails = .held .saved ↔ live = false ∧ saved = true) := by
-  rw [h.2.1]
-  cases live <;> cases saved <;> cases fails <;> simp [Session.Start.expected, Session.Start.planOf]
+    ((∀ p, P.result heard saved fails ≠ .held p) ↔ heard = .nobody ∧ saved = false) ∧
+      (P.result heard saved fails = .held .running ↔ heard = .live) ∧
+      (P.result heard saved fails = .held .ending ↔ heard = .ended) ∧
+      (P.result heard saved fails = .held .saved ↔ heard = .nobody ∧ saved = true) := by
+  rw [h.2.1.2]
+  cases heard <;> cases saved <;> cases fails <;>
+    simp [Session.Start.expected, Session.Start.planOf]
 
 /-- **`start_one_owner`, which `one_owner` replaced**: of any parts that meet it, a start runs its
-program exactly when no session holds the name and the program starts, a session that holds the
-name keeps it, as `Session.Start.planOf` says which, and a program that cannot start fails for
-its own reason. -/
-theorem OneOwner.start_one_owner (h : OneOwner grant N P I) (live saved : Bool)
-    (fails : Option Session.Spawn.Failure) :
-    (P.result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
-      (∀ p, P.result live saved fails = .held p ↔ Session.Start.planOf live saved = p ∧ p ≠ .take) ∧
+program exactly when no daemon answers for the name, no saved session holds it and the program
+starts, a session that holds the name keeps it, as `Session.Start.planOf` says which, and a program
+that cannot start fails for its own reason. -/
+theorem OneOwner.start_one_owner (h : OneOwner grant N P I) (heard : Session.Start.Heard)
+    (saved : Bool) (fails : Option Session.Spawn.Failure) :
+    (P.result heard saved fails = .started ↔ heard = .nobody ∧ saved = false ∧ fails = none) ∧
+      (∀ p,
+        P.result heard saved fails = .held p ↔ Session.Start.planOf heard saved = p ∧ p ≠ .take) ∧
       ∀ why,
-        P.result live saved fails = .failed why ↔
-          live = false ∧ saved = false ∧ fails = some why := by
-  rw [h.2.1]
-  cases live <;> cases saved <;> cases fails <;>
-    simp [Session.Start.expected, Session.Start.planOf, eq_comm]
+        P.result heard saved fails = .failed why ↔
+          heard = .nobody ∧ saved = false ∧ fails = some why := by
+  rw [h.2.1.2]
+  refine ⟨?_, fun p => ?_, fun why => ?_⟩ <;> cases heard <;> cases saved <;> cases fails <;>
+    (try cases p) <;>
+    simp [Session.Start.expected, Session.Start.planOf]
+
+/-- Of any parts that meet `one_owner`, an ask of a daemon's `info` whose connection was lost, or
+silent through its wait, tells nothing of the daemon that answers for the name. -/
+theorem OneOwner.lost_tells_nothing (h : OneOwner grant N P I) :
+    P.heard .lost = none ∧ P.heard .silent = none := ⟨h.2.1.1 .lost, h.2.1.1 .silent⟩
 
 /-- **`start_answer_true`, which `one_owner` replaced**: of any parts that meet it, at every state
 a request reaches, a command says its program started only when it runs, and that it did not
@@ -204,9 +213,14 @@ namespace Linger.App
 /-! ## linger's owners -/
 
 /-- linger's start comes to what `Session.Start.expected` says. -/
-theorem result_expected (live saved : Bool) (fails : Option Session.Spawn.Failure) :
-    Session.Start.result live saved fails = Session.Start.expected live saved fails := by
-  cases live <;> cases saved <;> cases fails <;> rfl
+theorem result_expected (heard : Session.Start.Heard) (saved : Bool)
+    (fails : Option Session.Spawn.Failure) :
+    Session.Start.result heard saved fails = Session.Start.expected heard saved fails := by
+  cases heard <;> cases saved <;> cases fails <;> rfl
+
+/-- linger's ask of a daemon's `info` tells what `Session.Start.heardOf` says. -/
+theorem heard_heardOf (look : Session.Start.Look) :
+    Session.Start.heard look = Session.Start.heardOf look := by cases look <;> rfl
 
 /-- linger's session has at most one owner, where the operating system grants each lock to one
 process at a time. -/
@@ -214,8 +228,8 @@ theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
     (exclusive : Session.Claim.Exclusive grant) :
     OneOwner grant Session.names Session.process Import.impl :=
   ⟨fun _ reached _ _ _ _ _ ha hb leftUses rightUses =>
-    Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses, result_expected,
-    fun _ reached =>
+    Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses,
+    ⟨heard_heardOf, result_expected⟩, fun _ reached =>
       have ⟨runs, saved, idle⟩ := Session.Start.answer_true reached
       ⟨runs, saved, idle, Session.Start.daemon_runs⟩,
     fun took said => (Session.Start.answer_eq_unknown_iff took said).mp, fun _ _ => rfl,

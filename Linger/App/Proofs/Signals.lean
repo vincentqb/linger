@@ -68,7 +68,7 @@ standard, a program that could not start gives the status a shell or `env -C` gi
 theorem Standard.failureStatus_exact (h : Standard C P E) (why : String) :
     P.failureStatus (.directory why) = 125 ∧
       P.failureStatus (.notFound why) = 127 ∧ P.failureStatus (.notRunnable why) = 126 := by
-  obtain ⟨-, status, -⟩ := h
+  obtain ⟨-, ⟨status, -⟩, -⟩ := h
   rw [status]
   exact ⟨rfl, rfl, rfl⟩
 
@@ -175,7 +175,8 @@ theorem standard_holds : Standard cli Session.process Os.env := by
   · rw [cli_code]
     funext answer
     cases answer <;> rfl
-  · funext failure
+  · refine ⟨?_, fun _ => rfl⟩
+    funext failure
     cases failure <;> rfl
   · funext terminal noColor term
     change Os.Env.withColor terminal noColor term = Os.Env.colorOf terminal noColor term

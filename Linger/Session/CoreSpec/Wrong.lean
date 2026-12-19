@@ -1542,7 +1542,34 @@ name, so that it takes a saved session's name. The headline that a session has a
 rejects it. -/
 @[expose]
 def ignoresSaved (P : Process) : Process :=
-  { P with result := fun live _ fails => P.result live false fails }
+  { P with result := fun heard _ fails => P.result heard false fails }
+
+/-- A wrong process: a start comes to what `P`'s comes to as though no daemon answered for a name
+whose daemon said that its session ended, so that it takes a name that daemon holds for its last
+writes, which would land on the new session's files. The headline that a session has at most one
+owner rejects it. -/
+@[expose]
+def takesEnding (P : Process) : Process :=
+  { P with
+    result := fun heard saved fails =>
+      P.result (if heard = .ended then .nobody else heard) saved fails }
+
+/-- A wrong process: a start comes to what `P`'s comes to as though a daemon that said that its
+session ended answered for a live one, so that it says that the ended session runs. The headline
+that a session has at most one owner rejects it. -/
+@[expose]
+def endingRuns (P : Process) : Process :=
+  { P with
+    result := fun heard saved fails =>
+      P.result (if heard = .ended then .live else heard) saved fails }
+
+/-- A wrong process: an ask of a daemon's `info` whose connection was lost, or silent, before the
+daemon answered tells of a live session, so that a start just after a session ended says that it
+runs, where its daemon was only letting the name go. The headline that a session has at most one
+owner rejects it. -/
+@[expose]
+def lostIsLive (P : Process) : Process :=
+  { P with heard := fun look => some ((P.heard look).getD .live) }
 
 /-- A wrong process: its daemon runs a request's program whether it took the request's ticket or
 not. The headline that a session has at most one owner rejects it. -/
@@ -1743,6 +1770,12 @@ def takesAll (P : Process) : Process := { P with takes := Upgrade.takesAll }
 headline that every signal means what its standard says rejects it. -/
 @[expose]
 def alike (P : Process) : Process := { P with failureStatus := fun _ => 1 }
+
+/-- A wrong process: a start whose session's first writes are only slow answers that linger
+failed, as one whose write failed does, so that a slow disk, which a later start may outlast, reads
+as a failing one. The headline that every signal means what its standard says rejects it. -/
+@[expose]
+def lateFails (P : Process) : Process := { P with unsaved := fun _ => .failed }
 
 /-- A wrong process: its daemon takes no byte its signal pipe carried for a stop, so that SIGTERM,
 as `kill` and a shutdown send it, leaves it running. The headlines that every signal means what its

@@ -550,11 +550,16 @@ write them to the temporary sibling `path ++ ".tmp"`, made with that mode before
 them. A crash leaves the old file or the new one at `path`, never part of either, and the new one
 once this returns, as far as the device keeps what it flushed; on a file system that cannot flush
 a directory, as far as it keeps the rename. A failure throws; one before the rename leaves `path`
-as it was. -/
-def replaceFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Unit := do
+as it was. `commit` is asked right before the rename, the replacement's commit: when it says no,
+the temporary sibling goes and this throws, leaving `path` as it was. -/
+def replaceFile (mode : UInt32) (path : String) (bytes : ByteArray)
+    (commit : IO Bool := pure true) : IO Unit := do
   let tmp := path ++ ".tmp"
   writeFile mode tmp bytes
   let _ ← fsyncPath tmp
+  unless ← commit do
+    discard <| (IO.FS.removeFile tmp).toBaseIO
+    throw (IO.userError s!"{path} was not replaced: its writer gave the write up")
   IO.FS.rename tmp path
   let dir := ((System.FilePath.mk path).parent.map (·.toString)).getD ""
   let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)

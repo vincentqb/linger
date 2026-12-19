@@ -1783,9 +1783,10 @@ end Linger.Session
 
 namespace Linger.Session.Start
 
-/-- What a start of a name comes to, from whether a live session and a saved one hold the name
-and how its program's start went: the program runs, a session holds the name, as the plan says
-which, or no session holds it and the program could not start, for this reason. -/
+/-- What a start of a name comes to, from what it heard of the daemon that answers for the name,
+whether a saved session holds it and how its program's start went: the program runs, a session
+holds the name, as the plan says which, or no session holds it and the program could not start,
+for this reason. -/
 inductive Result where
   /-- No session held the name, and the program runs in the new session. -/
   | started
@@ -1948,18 +1949,24 @@ def Handed.polls (step : ByteArray → Option ByteArray → Handed) (held : Byte
 
 /-! ### Who a start leaves owning a name -/
 
-/-- What `start` does with a name, from whether a live session and a saved one hold it: a live
-session comes first, its daemon owning the saved state too, then a saved one, and a name no session
-holds is taken. -/
+/-- What `start` does with a name, from what it heard of the daemon that answers for it and
+whether a saved session holds it: a live session comes first, its daemon owning the saved state
+too, then one that ended, whose daemon holds the name until its last writes are over, then a saved
+one, and a name no session holds is taken. -/
 @[expose]
-def planOf (live saved : Bool) : Plan := if live then .running else if saved then .saved else .take
+def planOf (heard : Heard) (saved : Bool) : Plan :=
+  match heard with
+  | .live => .running
+  | .ended => .ending
+  | .nobody => if saved then .saved else .take
 
-/-- What a start of a name comes to, from whether a live session and a saved one hold it and how
-its program's start went: a session that holds the name keeps it, as `planOf` says which, and under
-a name no session holds the program runs, or fails for its own reason. -/
+/-- What a start of a name comes to, from what it heard of the daemon that answers for it, whether
+a saved session holds it and how its program's start went: a session that holds the name keeps
+it, as `planOf` says which, and under a name no session holds the program runs, or fails for its
+own reason. -/
 @[expose]
-def expected (live saved : Bool) (fails : Option Spawn.Failure) : Result :=
-  if live || saved then .held (planOf live saved) else fails.elim .started .failed
+def expected (heard : Heard) (saved : Bool) (fails : Option Spawn.Failure) : Result :=
+  if heard != .nobody || saved then .held (planOf heard saved) else fails.elim .started .failed
 
 end Linger.Session.Start
 
@@ -4146,10 +4153,11 @@ end Disk
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of
 the signals its signal pipe carried, when a poll round asks after its program's end and what it
-does at the end of a poll round, and how it decides its off-loop writes; what a start of a name
-comes to, how a request's ticket decides whether its program runs and what the command that asked
-answers; the program, environment, reset, metadata and record fields a start gives and the status
-of a program that could not start; how a command hands its environment to the daemon it begins and
+does at the end of a poll round, and how it decides its off-loop writes; what one ask of a daemon's
+`info` tells of it and what a start of a name comes to, how a request's ticket decides whether its
+program runs and what the command that asked answers; the program, environment, reset, metadata and
+record fields a start gives and the status of a program that could not start and of a start whose
+first writes did not reach the disk; how a command hands its environment to the daemon it begins and
 how much of it the daemon reads, and how, and how long it waits for each part; the descriptors an
 upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds, what a
 binary's probes print and how a daemon reads them, and how much of a probe's answer it reads and
@@ -4183,9 +4191,12 @@ structure Process where
   ask : {R W : Type} → Offloop R W → W → Offloop R W × Option W
   /-- What a daemon does once its running off-loop write ends: which write starts now, if any. -/
   done : {R W : Type} → Offloop R W → Offloop R W × Option W
-  /-- What a start of a name comes to, from whether a live session and a saved one hold it and how
-  its program's start went, `none` when it started. -/
-  result : Bool → Bool → Option Spawn.Failure → Start.Result
+  /-- What one ask of the daemon of a name for its `info` tells of the daemon that answers for the
+  name, `none` when it tells nothing. -/
+  heard : Start.Look → Option Start.Heard
+  /-- What a start of a name comes to, from what it heard of the daemon that answers for it,
+  whether a saved session holds it and how its program's start went, `none` when it started. -/
+  result : Start.Heard → Bool → Option Spawn.Failure → Start.Result
   /-- The program a daemon starts, and its arguments, from the session's shell and the words the
   start was given. -/
   programOf : String → List String → String × Array String
@@ -4225,6 +4236,9 @@ structure Process where
   reset : Spawn.Reset
   /-- The status `start` returns for a program that could not start, from why. -/
   failureStatus : Spawn.Failure → UInt8
+  /-- What a start answers whose session's first writes, before its program starts, did not reach
+  the disk, from whether its fence's deadline passed before they landed, rather than one failing. -/
+  unsaved : Bool → Linger.Os.Answer
   /-- What a session's `info` reports of its start, of its name, its program's pid, when it
   started, its command, the directory its program runs in and a resume's saved directory. -/
   metadata : String → String → String → String → String → Option String → List (String × String)

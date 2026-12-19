@@ -456,11 +456,12 @@ def serveProbe (dir : String) : IO UInt32 := do
   let saveEnded := fun (st : Session.State) => do
     if ((Session.infoFields st).lookup "exit").isSome then
       IO.FS.writeFile s!"{dir}/saved" ""
-  serve Session.impl "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"] saveEnded
-      (IO.FS.writeFile s!"{dir}/exited" "")
+  serve Session.impl "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"]
+      (fun _ => saveEnded) (IO.FS.writeFile s!"{dir}/exited" "")
       (fun _ => pure (.ok (some (Terminal.Vt.Vt.init 20 5, dir, []))))
-      { load := pure none, save := fun _ => pure (), restore := fun _ => pure (),
-        loadFinal := pure none, saveFinal := fun _ => pure (), restoreFinal := fun _ => pure () }
+      { load := pure none, save := fun _ => pure (), saveIf := fun _ _ => pure (),
+        restore := fun _ => pure (), loadFinal := pure none, saveFinal := fun _ => pure (),
+        restoreFinal := fun _ => pure (), dropFinalIf := fun _ => pure () }
       "delivery-probe"
   return 0
 
@@ -849,8 +850,9 @@ def terminalClose (dir : String) : IO Unit := do
 
 /-- What the daemon keeps of a session's end record and final screen in these checks: nothing. -/
 private def noRecord : RecordFile Session.impl :=
-  { load := pure none, save := fun _ => pure (), restore := fun _ => pure (),
-    loadFinal := pure none, saveFinal := fun _ => pure (), restoreFinal := fun _ => pure () }
+  { load := pure none, save := fun _ => pure (), saveIf := fun _ _ => pure (),
+    restore := fun _ => pure (), loadFinal := pure none, saveFinal := fun _ => pure (),
+    restoreFinal := fun _ => pure (), dropFinalIf := fun _ => pure () }
 
 /-- Run the daemon's loop (`Daemon.run`) over a session of one connection, as `withPair` makes
 one, its client's end `peer` and the daemon's `fd`, beside a program that runs as the leader of a

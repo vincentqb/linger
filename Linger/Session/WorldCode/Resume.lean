@@ -28,11 +28,13 @@ checkpoint or this one, and this one once the hook returns. The directory is the
 program its metadata names, as the daemon reads it itself, running nothing (`Os.Shell.dirOf`),
 when readable; else the last one this hook read, as for the save after the program has ended,
 whose directory can no longer be read; else the snapshot's, the start directory the daemon
-recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). -/
-def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
-    IO (M.State → IO Unit) := do
+recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). Each save
+asks the check it is given right before its commit (`Os.Shell.replaceFile`), and one the check
+refuses throws and leaves the checkpoint as it was. -/
+def saverIf {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
+    IO (IO Bool → M.State → IO Unit) := do
   let lastDir ← IO.mkRef ""
-  return fun st => do
+  return fun commit st => do
     let path ← Paths.ckptPath name
     -- live cwd beats the recorded start_dir: resume should reopen where
     -- the user actually was
@@ -48,7 +50,13 @@ def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String
     let snap := M.snapshot st
     let ck : Ckpt Terminal.Vt.Vt := { snap with cwd := if known.isEmpty then snap.cwd else known }
     let bytes := Linger.Session.store.save ck
-    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
+    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes commit
+
+/-- The checkpoint hook of one daemon, which runs the session machine `M`, whose saves always
+commit (`saverIf`). -/
+def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
+    IO (M.State → IO Unit) := do
+  return (← saverIf M name) (pure true)
 
 /-- Delete the session's checkpoint if it exists; a missing file is not an error. -/
 def dropCkpt (name : String) : IO Unit := do
@@ -105,6 +113,13 @@ def dropFinal (name : String) : IO Bool := do
     return false
   | .error err =>
     throw err
+
+/-- Remove the name's final screen (`dropFinal`) unless `commit` says no right before the removal,
+its commit, which then throws and leaves the final screen as it was. -/
+def dropFinalIf (name : String) (commit : IO Bool) : IO Unit := do
+  unless ← commit do
+    throw (IO.userError "the final screen was not removed: its writer gave the removal up")
+  discard <| dropFinal name
 
 /-- Put back the bytes `readFinal` gave, whole, or remove the final screen when it gave none. -/
 def restoreFinal (name : String) : Option ByteArray → IO Unit

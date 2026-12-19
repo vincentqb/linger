@@ -18,10 +18,16 @@ program ended. -/
 
 namespace Linger.Session.Shell.Record
 
-/-- Replace the name's end record with `record`, whole and durably. -/
-def save (name : String) (record : Linger.Session.Record) : IO Unit := do
+/-- Replace the name's end record with `record`, whole and durably, unless `commit` says no right
+before the replacement's commit (`Os.Shell.replaceFile`), which then throws and leaves the record
+as it was. -/
+def saveIf (name : String) (commit : IO Bool) (record : Linger.Session.Record) : IO Unit := do
   Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.recordPath name)
-      (ByteArray.mk (Linger.Session.store.writeRecord record).toArray)
+      (ByteArray.mk (Linger.Session.store.writeRecord record).toArray) commit
+
+/-- Replace the name's end record with `record`, whole and durably (`saveIf`). -/
+def save (name : String) (record : Linger.Session.Record) : IO Unit :=
+  saveIf name (pure true) record
 
 /-- The bytes of the end record at `path`, or `none` when there is none. -/
 private def loadAt (path : String) : IO (Option (List UInt8)) := do

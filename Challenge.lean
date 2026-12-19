@@ -3975,6 +3975,27 @@ theorem one_owner_rejects_never_begins :
   sorry
 
 @[kills one_owner]
+theorem one_owner_rejects_takes_ending :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.takesEnding Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_ending_runs :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.endingRuns Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_lost_live :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.lostIsLive Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
 theorem one_owner_rejects_denying_untold :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
@@ -5478,6 +5499,10 @@ theorem signals_standard_rejects_lumped :
 @[kills signals_standard]
 theorem signals_standard_rejects_alike :
     ¬App.Signals.Standard App.cli (Process.alike Session.process) Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_late_fails :
+    ¬App.Signals.Standard App.cli (Process.lateFails Session.process) Os.env := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_presence :

@@ -15,18 +15,37 @@ that command named. -/
 
 namespace Linger.Session.Start
 
-/-- What `start` does with a name, given whether a live session and a saved one hold it. A live
-session comes first: its daemon owns the saved state too. -/
-def plan (live saved : Bool) : Plan := if live then .running else if saved then .saved else .take
+/-- What one ask of a daemon's `info` tells of the daemon that answers for the name, `none` when it
+tells nothing: none answers when none accepted the connection; one whose session ended told how,
+or answered with an ending's fields, a program's `exit` or a saved session's `saved`; one that
+answered otherwise, or refused, is live; and a connection lost, or silent through the wait, tells
+nothing, since a daemon whose session ended stops answering before it lets the name go, and the
+claim of the name's locks decides. -/
+def heard : Look → Option Heard
+  | .absent => some .nobody
+  | .lost | .silent => none
+  | .ending => some .ended
+  | .answered fields =>
+    some (if (fields.lookup "exit").isSome || (fields.lookup "saved").isSome then .ended else .live)
+  | .refused => some .live
 
-/-- What a start of a name comes to, given whether a live session and a saved one hold it and
-how its program's start went, `none` when it started: a session that holds the name keeps it, as
-`plan` says which, so the program runs only under a name no session holds, and one that could
-not start there fails for its own reason. The daemon and the command decide whether to start
-before the program's start, by the result of one that goes: a held name is held whatever the
-start would do. -/
-def result (live saved : Bool) (fails : Option Spawn.Failure) : Result :=
-  match plan live saved with
+/-- What `start` does with a name, given what it heard of the daemon that answers for it and
+whether a saved session holds it. A live session comes first: its daemon owns the saved state too.
+Then one that ended, whose daemon holds the name until its last writes are over. -/
+def plan (heard : Heard) (saved : Bool) : Plan :=
+  match heard with
+  | .live => .running
+  | .ended => .ending
+  | .nobody => if saved then .saved else .take
+
+/-- What a start of a name comes to, given what it heard of the daemon that answers for it,
+whether a saved session holds it and how its program's start went, `none` when it started: a
+session that holds the name keeps it, as `plan` says which, so the program runs only under a name
+no session holds, and one that could not start there fails for its own reason. The daemon and the
+command decide whether to start before the program's start, by the result of one that goes: a held
+name is held whatever the start would do. -/
+def result (heard : Heard) (saved : Bool) (fails : Option Spawn.Failure) : Result :=
+  match plan heard saved with
   | .take =>
     match fails with
     | none => .started
@@ -42,12 +61,19 @@ inductive Resumption where
   | resume
   /-- No session holds the name, and none starts. -/
   | missing
+  /-- A session that ended holds the name, its daemon only until its last writes are over: none
+  starts, and the command says so. -/
+  | ending
   deriving Repr, DecidableEq
 
-/-- What `resume` does with a name, given whether a live session and a saved one hold it: it
-starts only a saved session, never a new one, and a live session comes first. -/
-def resumePlan (live saved : Bool) : Resumption :=
-  if live then .running else if saved then .resume else .missing
+/-- What `resume` does with a name, given what it heard of the daemon that answers for it and
+whether a saved session holds it: it starts only a saved session, never a new one, a live session
+coming first and then one that ended, whose daemon holds the name until its last writes are over. -/
+def resumePlan (heard : Heard) (saved : Bool) : Resumption :=
+  match heard with
+  | .live => .running
+  | .ended => .ending
+  | .nobody => if saved then .resume else .missing
 
 /-- What a daemon a command began, for `start`, `resume` or `attach`, tells that command. -/
 inductive Report where
@@ -55,8 +81,9 @@ inductive Report where
   | started
   /-- A live session holds the name, so nothing started. -/
   | running
-  /-- A saved session holds the name, so nothing started. -/
-  | saved
+  /-- A saved session holds the name, so nothing started: `why` is the whole line the command says,
+  which says whether its program ended, as the end record read under the name's locks says. -/
+  | saved (why : List UInt8)
   /-- Nothing started: `status` is what the command answers, a refusal, linger's own failure or
   what a shell or `env` reports for a program that could not start, and `why` is the whole line
   the command says. -/
@@ -69,7 +96,7 @@ inductive Report where
 def Report.encode : Report → List UInt8
   | .started => [0]
   | .running => [1]
-  | .saved => [2]
+  | .saved why => 2 :: why
   | .failed status why => 3 :: status :: why
   | .missing why => 4 :: why
 
@@ -77,7 +104,7 @@ def Report.encode : Report → List UInt8
 def Report.decode : List UInt8 → Option Report
   | [0] => some .started
   | [1] => some .running
-  | [2] => some .saved
+  | 2 :: why => some (.saved why)
   | 3 :: status :: why => some (.failed status why)
   | 4 :: why => some (.missing why)
   | _ => none
@@ -109,6 +136,11 @@ def failureStatus : Spawn.Failure → UInt8
   | .directory _ => 125
   | .notFound _ => 127
   | .notRunnable _ => 126
+
+/-- What `start` answers when its session's first writes did not reach the disk: a time limit's
+answer when the fence's deadline passed before they landed, as `timeout` answers, and linger's own
+failure when one of them failed. -/
+def unsaved (late : Bool) : Linger.Os.Answer := if late then .timedOut else .failed
 
 /-- What a session's `info` reports of its start for its whole life: its name, its program's
 pid, when it started, its command, the directory its program runs in, and, for a resume that runs

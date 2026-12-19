@@ -1295,19 +1295,23 @@ def NamesOneToOne
 /-- **A session has at most one owner** (`one_owner`), given which lock attempts the operating
 system grants, a names directory (`Session.Names.Directory`), which tells how a process decides to
 enter a session's lease from the locks it holds and what it leaves of the lock files as it lets a
-name's locks go, the session's process (`P`), which tells what a start of a name comes to, how a
-daemon decides to run a request's program and to begin it and what the command that asked answers,
-and linger's import (`I`), which tells which panes of a tmux-resurrect save it offers, what an
-attach or a resume of a saved pane writes and the checkpoint it gives a pane: at every state the
-leases reach no two processes have entered leases that share a resource; a start of a name comes to
-what `Session.Start.expected` says, a session that holds the name keeping it, a live one before a
-saved one (`Session.Start.planOf`), so a program starts only under a name no session holds; a
-command says the program started exactly when it runs, and only once a save on disk holds its
-session, at every state a request reaches, and at every state where the daemon holds the request's
-ticket undecided, its decision with a save on disk and a program that could start runs the program,
-so that linger starts what it is asked for; a command says that it cannot tell whether the program
-started only when the daemon took the ticket and its waits ran out before that daemon said, so
-that it tells whatever it knows; an import offers exactly the panes no record holds, in
+name's locks go, the session's process (`P`), which tells what one ask of a daemon's `info` tells of
+it and what a start of a name comes to, how a daemon decides to run a request's program and to begin
+it and what the command that asked answers, and linger's import (`I`), which tells which panes of a
+tmux-resurrect save it offers, what an attach or a resume of a saved pane writes and the checkpoint
+it gives a pane: at every state the leases reach no two processes have entered leases that share a
+resource; a start of a name comes to what `Session.Start.expected` says of what it heard of the
+daemon that answers for the name, which one ask of that daemon's `info` tells as
+`Session.Start.heardOf` says, and a connection lost or silent does not: a session that holds the
+name keeps it, a live one before one that ended, whose daemon holds the name until its last writes
+are over, and that before a saved one (`Session.Start.planOf`), so a program starts only under a
+name no session holds and a start says that a session runs only once its daemon answered for it
+live; a command says the program started exactly when it runs, and only once a save on disk holds
+its session, at every state a request reaches, and at every state where the daemon holds the
+request's ticket undecided, its decision with a save on disk and a program that could start runs
+the program, so that linger starts what it is asked for; a command says that it cannot tell whether
+the program started only when the daemon took the ticket and its waits ran out before that daemon
+said, so that it tells whatever it knows; an import offers exactly the panes no record holds, in
 their order, and writes a pane's checkpoint only when no record holds its name; a release keeps
 every other name's locks and each of the name's that a record still holds
 (`Session.Locks.releaseOf`); and a process acts as a session's owner exactly when it holds both its
@@ -1320,7 +1324,8 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
         ∀ (a b resource : Nat) (left right : Session.Claim.Lease),
           s.active a = some left →
             s.active b = some right → left.Uses resource → right.Uses resource → a = b) ∧
-    (∀ live saved fails, P.result live saved fails = Session.Start.expected live saved fails) ∧
+    ((∀ look, P.heard look = Session.Start.heardOf look) ∧
+      ∀ heard saved fails, P.result heard saved fails = Session.Start.expected heard saved fails) ∧
     (∀ r,
       Session.Start.Reachable P.runs P.begins P.answer r →
         (r.answer = some .started → r.runs = true) ∧
@@ -1636,7 +1641,9 @@ def startStatus : Session.Spawn.Failure → UInt8
 
 /-- Every exit status and every environment variable linger reads means what its standard says:
 each answer's code on the command line `C` (`Os.Answer.standard`), the status of a program that
-could not start in the session's process `P` (`startStatus`), and in the environment policy `E`,
+could not start in the session's process `P` (`startStatus`), and of a start whose first writes
+did not reach the disk, a time limit's when its fence's deadline passed and linger's own failure
+when one failed, and in the environment policy `E`,
 TERM, for whether linger writes escape sequences (`Os.Env.escapesOf`), NO_COLOR and TERM, for
 whether it colors (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY
 (`Os.Env.detachPolicy`), and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a
@@ -1659,7 +1666,7 @@ as the XDG Base Directory Specification has it (`Os.Env.xdgPolicy`), and SHELL a
 @[expose, reducible]
 def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
-    P.failureStatus = startStatus ∧
+    (P.failureStatus = startStatus ∧ ∀ late, P.unsaved late = if late then .timedOut else .failed) ∧
     E.withColor = Os.Env.colorOf ∧
     E.escapes = Os.Env.escapesOf ∧
     E.shellOf = Os.Env.shellPolicy ∧

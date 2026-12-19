@@ -102,9 +102,9 @@ inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/I
 flat_has "$serve_code" '[|] _ => none return Linger[.]Session[.]wire[.]named fields' \
   || fail "a watch reads an info answer's fields otherwise than as wire.named names them"
 for tie in \
-  '[|] _ => throw [(]IO[.]userError "invalid info record"[)] return Linger[.]Session[.]wire[.]named fields' \
+  'let some fields := fields[?] [|] return [.]error [(][.]refused, "invalid info record"[)] return [.]ok [(]Linger[.]Session[.]wire[.]named fields[)]' \
   'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect stopAt[.]isSome with [|] none => if stopAt[.]isSome && retainUnavailable then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] some fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
-  'Client[.]sendMsg fd [.]info let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)]' \
+  'try Client[.]sendMsg fd [.]info catch err => return [.]error [(][.]lost, toString err[)] let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)]' \
   '[(]waitMs : Nat := listingMs[)] : IO [(]List [(]List [(]String × String[)][)][)] := do let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] waitMs[)]' \
   'while go do let now ← monotonicMs let late := now ≥ deadline if late && lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue' \
   'queryWith [(]Client[.]connect name ·[)] stopAt retainUnavailable' \
@@ -150,9 +150,9 @@ done
   && [ "$(code_count 'pathVar "SHELL"' Linger/Import/WorldCode.lean)" -eq 1 ] \
   && [ "$(code_count 'pathVar "SHELL"' 'Linger/*' 'packages/*')" -eq 3 ] \
   && flat_has "$cli_code" 'private def refuseBeforeStart [(]s : Names[.]Ref[)] [(]cmd : List String[)] : IO Unit := do if let some dir← resumesHome s then discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn s[.]name [(]← Paths[.]pathVar "HOME"[)] dir false[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL"' \
-  && flat_has "$cli_code" '[|] [.]resume => refuseBeforeStart s [[][]] let report ← Paths[.]startReportPath' \
+  && flat_has "$cli_code" 'if ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] then refuseBeforeStart s [[][]] else if ← noneHolds s then return ← noSession env s[.]name let report ← Paths[.]startReportPath' \
   && flat_has "$cli_code" 'private def adoptPane [(]env : Env[)] [(]name : String[)] [(]cmd : List String[)] : IO Unit := do if ← env[.]source[.]adopt name cmd [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] then' \
-  && flat_has "$cli_code" 'private def cmdResume [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := do adoptPane env s[.]name [[][]] let daemon ← daemonOf s' \
+  && flat_has "$cli_code" 'private def cmdResume [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := do adoptPane env s[.]name [[][]] match ← heardOf s with' \
   || fail "SHELL is read other than by a daemon, of what its command handed it, and by that command before it begins the daemon or adopts a saved pane for a session that runs its shell"
 # A command reads its session's checkpoint before it begins the daemon only to refuse first a HOME
 # its resume would read (`resumesHome`), and only a regular file: the daemon alone loads one that

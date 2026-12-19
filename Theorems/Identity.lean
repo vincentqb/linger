@@ -464,8 +464,35 @@ theorem one_owner_rejects_saved :
           App.OneOwner grant Session.names (Process.ignoresSaved Session.process) Import.impl := by
   intro h
   -- the wrong start takes the name a saved session holds
-  have taken := (h _ App.freeGrant_exclusive).2.1 false true none
+  have taken := (h _ App.freeGrant_exclusive).2.1.2 .nobody true none
   simp [Process.ignoresSaved, App.result_expected, Start.expected, Start.planOf] at taken
+
+theorem one_owner_rejects_takes_ending :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.takesEnding Session.process) Import.impl := by
+  intro h
+  -- the wrong start takes the name a daemon holds for its last writes
+  have taken := (h _ App.freeGrant_exclusive).2.1.2 .ended false none
+  simp [Process.takesEnding, App.result_expected, Start.expected, Start.planOf] at taken
+
+theorem one_owner_rejects_ending_runs :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.endingRuns Session.process) Import.impl := by
+  intro h
+  -- the wrong start says that a session that ended runs
+  have taken := (h _ App.freeGrant_exclusive).2.1.2 .ended false none
+  simp [Process.endingRuns, App.result_expected, Start.expected, Start.planOf] at taken
+
+theorem one_owner_rejects_lost_live :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.lostIsLive Session.process) Import.impl := by
+  intro h
+  -- the wrong ask reads a connection lost before the daemon answered as a live session
+  have heard := (h _ App.freeGrant_exclusive).2.1.1 .lost
+  simp [Process.lostIsLive, Start.heardOf] at heard
 
 theorem one_owner_rejects_proceed :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),

@@ -66,6 +66,15 @@ theorem process_done {R W : Type} (o : Offloop R W) : process.done o = Offloop.d
 @[simp]
 theorem process_result : process.result = Start.result := rfl
 
+/-- linger's session process reads one ask of a daemon's `info` as `Start.heard` does. -/
+@[simp]
+theorem process_heard : process.heard = Start.heard := rfl
+
+/-- linger's session process answers a start whose first writes did not reach the disk as
+`Start.unsaved` says. -/
+@[simp]
+theorem process_unsaved : process.unsaved = Start.unsaved := rfl
+
 /-- linger's session process starts the program `Start.programOf` gives. -/
 @[simp]
 theorem process_programOf : process.programOf = Start.programOf := rfl
