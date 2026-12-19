@@ -390,9 +390,10 @@ theorem lines_pushed (v : Vt.Vt) (bytes : List UInt8)
             { v with
               sb := {}, last := none }
             (Vt.alike v {} v.title v.bell (Vt.mice v)) ((Vt.atBoundary_iff v).mp between).1 rfl hr)
-  rw [hl, Vt.feed_append, Vt.Conform.feed_eraseSaved between, Vt.scrollback_eq, e, hsb,
+  rw [hl, Vt.feed_append, Vt.Conform.feed_eraseSaved between, Vt.scrollback_eq, e, hsb.toList,
     Vt.ring_toList_pushAll {} rows (by decide)]
-  exact decide_eq_decide.mpr (Vt.newest_ne_nil rows).symm
+  refine decide_eq_decide.mpr ((Vt.newest_ne_nil (rows.map Prod.fst)).trans ?_).symm
+  simp
 
 theorem lines_pushed_rejects_lineless :
     ¬∀ (v : Vt.Vt) (bytes : List UInt8),
@@ -419,7 +420,7 @@ theorem lines_pushed_rejects_counted :
   intro h
   -- a line feed on a terminal of one cell whose history is full: the row it pushes drops the
   -- oldest, so the history pushed a row but did not grow
-  have hfull := Vt.feed_lineFeeds_cell 10000
+  obtain ⟨E, hfull⟩ := Vt.feed_lineFeeds_cell 10000
   have hb : ((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)).atBoundary = true := by
     rw [hfull]
     rfl
@@ -430,8 +431,17 @@ theorem lines_pushed_rejects_counted :
           []) =
       true := by
     rw [Vt.feed_append, Vt.Conform.feed_eraseSaved hb, hfull]
-    show decide (((Vt.Vt.init 1 1).feed [0x0A]).scrollback ≠ []) = true
-    decide +kernel
+    obtain ⟨E', hE'⟩ := Vt.step_lineFeed_cell {} E
+    show
+      decide
+          ((Vt.Vt.step
+                { Vt.Vt.init 1 1 with
+                  sb := {}, ends := E }
+                0x0A).scrollback ≠
+            []) =
+        true
+    rw [hE']
+    exact decide_eq_true (List.cons_ne_nil _ _)
   have hlhs :
     (Stream.counted Vt.Vt.scrollback Mediation.feed
           ((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)) .ground [0x0A]).lines =
@@ -446,19 +456,24 @@ theorem lines_pushed_rejects_counted :
               (Vt.Vt.scrollback (Mediation.feed w .ground bytes).vt).length) :=
       fun _ _ => rfl
     have hs :
-      ∀ r : Vt.Ring, (Vt.Vt.scrollback { Vt.Vt.init 1 1 with sb := r }).length = r.data.size :=
-      fun r => Vt.ring_toList_length r
+      ∀ (r : Vt.Ring) (E : Array Vt.End),
+        (Vt.Vt.scrollback
+              { Vt.Vt.init 1 1 with
+                sb := r, ends := E }).length =
+          r.data.size :=
+      fun r _ => Vt.ring_toList_length r
     have hA :
-      ((List.replicate 10000 (Vt.blankRow 1 {})).foldl Vt.Ring.push {}).data.size = 10000 := by
-      rw [Vt.ring_size_pushAll {} _ (by decide), List.length_replicate]
-      rfl
-    have hB :
-      ((List.replicate (10000 + 1) (Vt.blankRow 1 {})).foldl Vt.Ring.push {}).data.size =
+      (Vt.Ring.pushAll {} (List.replicate 10000 (Vt.blankRow 1 {}, Vt.End.hard))).data.size =
         10000 := by
       rw [Vt.ring_size_pushAll {} _ (by decide), List.length_replicate]
       rfl
-    rw [hc, Mediation.feed_vt, ← Vt.feed_append, ← List.replicate_succ', Vt.feed_lineFeeds_cell,
-      Vt.feed_lineFeeds_cell, hs, hs]
+    have hB :
+      (Vt.Ring.pushAll {} (List.replicate (10000 + 1) (Vt.blankRow 1 {}, Vt.End.hard))).data.size =
+        10000 := by
+      rw [Vt.ring_size_pushAll {} _ (by decide), List.length_replicate]
+      rfl
+    obtain ⟨E1, h1⟩ := Vt.feed_lineFeeds_cell (10000 + 1)
+    rw [hc, Mediation.feed_vt, ← Vt.feed_append, ← List.replicate_succ', h1, hfull, hs, hs]
     simp only [hA, hB]
     decide
   have :=

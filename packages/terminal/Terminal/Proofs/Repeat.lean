@@ -102,11 +102,10 @@ theorem blind_eraseChars (n : Nat) : Blind (·.eraseChars n) := fun _ => rfl
 
 theorem blind_applySgr (ps : List (Nat × Bool)) : Blind (·.applySgr ps) := fun _ => rfl
 
-theorem blind_scrollUpIn (t b : Nat) (a : Bool) : Blind (·.scrollUpIn t b a) := by
-  intro v
-  unfold Vt.scrollUpIn
-  dsimp only
-  split <;> rfl
+theorem blind_scrollUpPush (t b : Nat) (a : Bool) (e : End) : Blind (·.scrollUpPush t b a e) :=
+  fun _ => rfl
+
+theorem blind_scrollUpIn (t b : Nat) (a : Bool) : Blind (·.scrollUpIn t b a) := fun _ => rfl
 
 theorem blind_scrollUp : Blind Vt.scrollUp := fun v => blind_scrollUpIn v.top v.bot true v
 
@@ -126,11 +125,25 @@ theorem blind_reverseIndex : Blind Vt.reverseIndex := by
 
 theorem blind_backspace : Blind Vt.backspace := fun _ => rfl
 
+theorem blind_setEnd (y : Nat) (e : End) : Blind (·.setEnd y e) := fun _ => rfl
+
+theorem blind_wrapEnding (e : End) : Blind (·.wrapEnding e) := by
+  intro v
+  unfold Vt.wrapEnding
+  dsimp only
+  split
+  · split
+    · exact (blind_carriageReturn.comp blind_lineFeed).comp (blind_setEnd (v.bot - 1) e) v
+    · exact blind_carriageReturn.comp (blind_scrollUpPush v.top v.bot true e) v
+  · split
+    · exact (blind_carriageReturn.comp blind_lineFeed).comp (blind_setEnd v.cursor.y e) v
+    · exact blind_carriageReturn.comp blind_lineFeed v
+
 theorem blind_printWrap : Blind Vt.printWrap := by
   intro v
   unfold Vt.printWrap
   split
-  · exact blind_carriageReturn.comp blind_lineFeed v
+  · exact blind_wrapEnding .soft v
   · rfl
 
 theorem blind_printWideWrap (w : Nat) : Blind (·.printWideWrap w) := by
@@ -138,7 +151,10 @@ theorem blind_printWideWrap (w : Nat) : Blind (·.printWideWrap w) := by
   unfold Vt.printWideWrap
   dsimp only
   split
-  · exact blind_carriageReturn.comp blind_lineFeed v
+  · exact
+      ((blind_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
+            (blind_mendRow v.cursor.x v.cursor.y)).comp
+        (blind_wrapEnding .padded) v
   · rfl
 
 theorem blind_printShift (w : Nat) : Blind (·.printShift w) := by

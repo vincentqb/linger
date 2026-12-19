@@ -90,6 +90,19 @@ structure Cell where
 /-- One screen row of cells. -/
 abbrev Row := Array Cell
 
+/-- How a row's line ends at its last column: with the row, or running on into the row below, as
+a terminal keeps a wrap to join the rows into one line when it copies or reflows them. -/
+inductive End where
+  /-- The line ends with the row. -/
+  | hard
+  /-- The line runs through the row's last cell into the first cell of the row below: a print past
+  the last column under autowrap left it so. -/
+  | soft
+  /-- The row's last cell is a pad, not part of the line, which runs on into the row below: a
+  character two columns wide that did not fit in the last column wrapped early and left it. -/
+  | padded
+  deriving Repr, DecidableEq, Inhabited
+
 /-- A mouse report's encoding, as a DEC private mode selects it (xterm's `ctlseqs`): none, X10's
 bytes, or UTF-8 (1005), SGR's (1006), urxvt's (1015) or SGR's in pixels (1016). -/
 inductive Encoding where
@@ -535,10 +548,10 @@ the background an erase leaves (DECECM); xterm's `ctlseqs` (Thomas Dickey) for t
 the mouse's among them, XTSAVE, the OSC titles and HP's memory lock; kitty's underline styles for
 SGR's `4:` forms; and Unicode's UAX #11 and UAX #44 for the columns a character takes (`width`).
 The members are Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a and xterm 414. A screen is its
-cells, as a function of column and row, the cursor and its deferred wrap, the pen, the modes, the
-scroll region, the tab stops, what DECSC saved for each screen, the screen not shown, the title,
-whether the bell rang, the character REP repeats, the character sets and what XTSAVE saved of the
-modes.
+cells, as a function of column and row, how each row ends, the cursor and its deferred wrap, the
+pen, the modes, the scroll region, the tab stops, what DECSC saved for each screen, the screen not
+shown, the title, whether the bell rang, the character REP repeats, the character sets, what XTSAVE
+saved of the modes and the history.
 
 The deferred wrap is DEC's (DEC STD 070, D.6): a print in the last column leaves the cursor there
 with a wrap pending, which the next print resolves by wrapping first when autowrap (DECAWM) is on.
@@ -552,6 +565,20 @@ keeps it, as DEC's VT100, VT420 and VT510 kept it and Ghostty, VTE, tmux and xte
 the next print starts the next row rather than overwriting the last column, where D.6 resets it
 and kitty wraps at the tab (`Screen.tab`). D.6 also resets it at the reset of autowrap and at SUB,
 where the model keeps it through the one and SUB, which prints `␦`, resolves it as a print does.
+
+A row ends as its wrap left it (`End`). A wrap ends the row the cursor leaves soft, its line
+running on into the row the cursor moves to. A soft end holds while both rows do: a row ends hard
+when its last cell is erased, by an erase that reaches it or by DCH, and when the row below stops
+being the one its line runs on into, as a scroll, IL or DL parts them. Rows that move together keep
+how they end, into the history too, whose newest row the main screen's row 0 continues and which
+ends hard when RI, SD, IL or DL moves that row away; content written into a row's last cell keeps
+how the row ends, a print over a pad ending it soft. A wrap on the last row under the region, where
+the cursor stays, ends no row soft. No row scrolls off the top of the main screen without entering
+its history, whatever the bottom of a region whose top is row 0, as Ghostty, kitty, VTE, tmux and
+xterm do; DL drops the rows it deletes. A region below the top pushes nothing, where tmux also
+pushes its top row: the history holds only the rows that left the top of the main screen, in
+order, and a row pushed from mid-screen, above rows still shown, would come out of order in the
+history an attach paints.
 
 Where the model departs from a standard, or from a member that reads a sequence otherwise, it says
 so: under origin mode, DECRC and leaving the alternate screen (1049) bring a row saved above the
@@ -574,7 +601,15 @@ as kitty reads it, where Ghostty, VTE and tmux restore the cursor and xterm read
 same sequence; and a control sequence of more than 30 parameters does nothing, where xterm acts on
 it, its 30th parameter's digits running on past further separators. Insert mode and wide
 characters are outside the model. The pen keeps no underline colour (SGR 58), so a repaint, as on
-a reattach, shows a coloured underline in the default colour. -/
+a reattach, shows a coloured underline in the default colour.
+
+How a row ends departs from three members at an edge of the principle: Ghostty and xterm keep a
+row soft after EL 1 from its last column and harden it after ECH short of that column, and Ghostty
+hardens every row IL, DL, SD and RI move, and every row SU moves but in a region that starts at the
+main screen's top or fills the alternate screen; kitty hardens a row whose last cell a print writes
+and loses how a row ends to ICH; xterm keeps a row soft after EL 2; and all three end the last row
+under the region soft at a wrap there, and keep the history's newest row as it was after RI, SD,
+IL or DL at row 0. -/
 
 namespace Ref
 
@@ -613,6 +648,8 @@ structure Screen where
   rows : Nat
   /-- The cell at each column and row. -/
   cell : Grid
+  /-- How each row ends, by row, from 0. -/
+  ends : Nat → End := fun _ => .hard
   /-- The cursor's column, from 0. -/
   x : Nat
   /-- The cursor's row, from 0. -/
@@ -635,8 +672,9 @@ structure Screen where
   screen cannot overwrite the cursor 1049 saved for the main one, where tmux 3.8a keeps one for
   both. -/
   saved : Saved
-  /-- While the alternate screen is shown, the main screen and what DECSC saved for it. -/
-  main : Option (Grid × Saved)
+  /-- While the alternate screen is shown, the main screen, how its rows end and what DECSC saved
+  for it. -/
+  main : Option (Grid × (Nat → End) × Saved)
   /-- The window title. -/
   title : String
   /-- The bell rang. -/
@@ -654,9 +692,17 @@ structure Screen where
   /-- While the main screen is shown, the alternate screen as it was left, blank until it is first
   shown; while the alternate screen is shown, blank. -/
   altCell : Grid := fun _ _ => {}
+  /-- How the rows of `altCell` end: while the alternate screen is shown, every one hard. -/
+  altEnds : Nat → End := fun _ => .hard
   /-- While the main screen is shown, what DECSC saved for the alternate screen, nothing until DECSC
   saves it there; while the alternate screen is shown, nothing. -/
   altSaved : Saved := {}
+  /-- The most rows the history keeps. -/
+  cap : Nat
+  /-- The history: the rows that left the main screen's top, oldest first, each with how it ends,
+  the newest `cap` of them. The newest runs on into the main screen's row 0 when it ends soft or
+  padded. -/
+  history : List (Row × End) := []
 
 /-- What DEC Special Graphics (`ESC ( 0`) draws for a character, as Table 3-9 of the VT100 User
 Guide gives it from 0137 to 0176 and as VTE draws it (`character_replacement`, src/vte.cc): for
@@ -721,6 +767,12 @@ def count (n : Nat) : Nat := if n = 0 then 1 else n
 def nextStop (tabs : Nat → Bool) (cols i : Nat) : Nat :=
   ((List.range' i (cols - i)).find? tabs).getD (cols - 1)
 
+/-- The history with its newest row ending hard: the main screen's row 0, which that row's line
+ran on into, has stopped being the row its wrap moved to. -/
+@[expose]
+def hardenNewest (h : List (Row × End)) : List (Row × End) :=
+  h.dropLast ++ h.getLast?.toList.map fun p => (p.1, .hard)
+
 namespace Screen
 
 /-- The screen with `c` at column `x` and row `y`. -/
@@ -728,27 +780,52 @@ namespace Screen
 def put (s : Screen) (x y : Nat) (c : Cell) : Screen :=
   { s with cell := fun x' y' => if x' = x ∧ y' = y then c else s.cell x' y' }
 
+/-- The screen with row `y` ending `e`. -/
+@[expose]
+def setEnd (s : Screen) (y : Nat) (e : End) : Screen :=
+  { s with ends := fun y' => if y' = y then e else s.ends y' }
+
+/-- Row `y`'s cells, as the history keeps a row. -/
+@[expose]
+def rowOf (s : Screen) (y : Nat) : Row := Array.ofFn (n := s.cols) fun x => s.cell x y
+
 /-- What DECSC saves of the screen. -/
 @[expose]
 def cursor (s : Screen) : Saved :=
   { x := s.x, y := s.y, pending := s.pending, pen := s.pen, origin := s.modes.origin, g0 := s.g0,
     g1 := s.g1, so := s.so }
 
-/-- Scroll the region up a row: its top row leaves, and its bottom row comes in blank. -/
+/-- Scroll the region up a row: its top row leaves, into the history with how it ends when it is
+the main screen's row 0, whatever the region's bottom, and its bottom row comes in blank. Rows
+that move together keep how they end; the row above the region, whose line the region's top row
+continued, and the row the scroll leaves over the blank one end hard, as the blank one does. -/
 @[expose]
 def scrollUp (s : Screen) : Screen :=
   { s with
     cell := fun x y =>
       if s.top ≤ y ∧ y < s.bot then s.cell x (y + 1)
-      else if y = s.bot then blank s.pen else s.cell x y }
+      else if y = s.bot then blank s.pen else s.cell x y,
+    ends := fun y =>
+      if s.top ≤ y ∧ y + 1 < s.bot then s.ends (y + 1)
+      else if y + 1 = s.top ∨ s.top ≤ y ∧ y ≤ s.bot then .hard else s.ends y,
+    history :=
+      if s.top = 0 ∧ s.main.isNone then newest s.cap (s.history ++ [(s.rowOf 0, s.ends 0)])
+      else s.history }
 
-/-- Scroll the region down a row: its bottom row leaves, and its top row comes in blank. -/
+/-- Scroll the region down a row: its bottom row leaves, and its top row comes in blank. Rows that
+move together keep how they end; the row above the region, the blank row and the row the scroll
+moves to the region's bottom, whose line ran on into the row that left, end hard, and so does the
+history's newest row when the region's top is the main screen's row 0. -/
 @[expose]
 def scrollDown (s : Screen) : Screen :=
   { s with
     cell := fun x y =>
       if s.top < y ∧ y ≤ s.bot then s.cell x (y - 1)
-      else if y = s.top then blank s.pen else s.cell x y }
+      else if y = s.top then blank s.pen else s.cell x y,
+    ends := fun y =>
+      if s.top < y ∧ y < s.bot then s.ends (y - 1)
+      else if y + 1 = s.top ∨ s.top ≤ y ∧ y ≤ s.bot then .hard else s.ends y,
+    history := if s.top = 0 ∧ s.main.isNone then hardenNewest s.history else s.history }
 
 /-- CR: to the first column (ECMA-48 8.3.15). -/
 @[expose]
@@ -775,17 +852,29 @@ def reverseIndex (s : Screen) : Screen :=
     { s with
       y := s.y - 1, pending := false }
 
-/-- A printable character: a pending wrap wraps first under autowrap, the character takes the
-cursor's cell with the pen, drawn from the character set in use, G1 after Shift Out and else G0,
-as DEC Special Graphics draws it when that is the set (`decGraphic`), it becomes the character REP
-repeats, and the cursor advances, holding at the last column with a wrap pending, under autowrap
-(DECAWM) or not, as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3 and xterm 414 arm it, a departure from
-DEC STD 070, whose D.6 arms it only under autowrap, as tmux 3.8a does. -/
+/-- A wrap: CR and LF, the row the cursor leaves ending `e`, its line running on into the row the
+cursor moves to, where the scroll at the region's bottom moves it, or into the history, where the
+scroll of a region of one row pushes it; on the last row under the region, where the cursor stays,
+no row ends `e`. -/
+@[expose]
+def wrapEnding (s : Screen) (e : End) : Screen :=
+  if s.y = s.bot then
+    if s.top < s.bot then s.cr.lineFeed.setEnd (s.bot - 1) e else (s.setEnd s.y e).cr.lineFeed
+  else if s.y + 1 < s.rows then s.cr.lineFeed.setEnd s.y e else s.cr.lineFeed
+
+/-- A printable character: a pending wrap wraps first under autowrap, the row it leaves ending
+soft (`wrapEnding`), the character takes the cursor's cell with the pen, drawn from the character
+set in use, G1 after Shift Out and else G0, as DEC Special Graphics draws it when that is the set
+(`decGraphic`), it becomes the character REP repeats, a row it ends with a pad of now ends soft,
+the character in the pad's place, and the cursor advances, holding at the last column with a wrap
+pending, under autowrap (DECAWM) or not, as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3 and xterm 414
+arm it, a departure from DEC STD 070, whose D.6 arms it only under autowrap, as tmux 3.8a does. -/
 @[expose]
 def print (s : Screen) (c : Char) : Screen :=
   let drawn := if (s.so && s.g1) || (!s.so && s.g0) then decGraphic c else c
-  let s := if s.pending ∧ s.modes.wrap then s.cr.lineFeed else { s with pending := false }
+  let s := if s.pending ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
   let s : Screen := { s.put s.x s.y { base := drawn, pen := s.pen } with last := some c }
+  let s := if s.cols ≤ s.x + 1 ∧ s.ends s.y = .padded then s.setEnd s.y .soft else s
   if s.cols ≤ s.x + 1 then
     { s with
       x := s.cols - 1, pending := true }
@@ -834,15 +923,16 @@ def home (s : Screen) :
     x := 0, y := s.rowAt 1, pending := false }
 
 /-- Erase the cells `erases` picks, in the pen's background, dropping a pending wrap, as DEC STD
-070's D.6 resets it at ED, EL and ECH and Ghostty 1.4.0 and xterm 414 drop it. A variation point:
-kitty 0.51.1 and tmux 3.8a keep the wrap through every erase, and VTE 0.84.3 through EL 0, which
-there erases nothing, so that when a match grep prints ends in the last column, its `ESC[m ESC[K`
-leaves the character on their clients, where linger's own screen erases it, as Ghostty and xterm
-erase it. -/
+070's D.6 resets it at ED, EL and ECH and Ghostty 1.4.0 and xterm 414 drop it; a row whose last
+cell it erases ends hard. A variation point: kitty 0.51.1 and tmux 3.8a keep the wrap through
+every erase, and VTE 0.84.3 through EL 0, which there erases nothing, so that when a match grep
+prints ends in the last column, its `ESC[m ESC[K` leaves the character on their clients, where
+linger's own screen erases it, as Ghostty and xterm erase it. -/
 @[expose]
 def erase (s : Screen) (erases : Nat → Nat → Bool) : Screen :=
   { s with
-    cell := fun x y => if erases x y then blank s.pen else s.cell x y, pending := false }
+    cell := fun x y => if erases x y then blank s.pen else s.cell x y,
+    ends := fun y => if erases (s.cols - 1) y then .hard else s.ends y, pending := false }
 
 /-- Show the alternate screen, unless it is shown, as mode 47 sets it (XTerm Control Sequences, "Use
 Alternate Screen Buffer"): stash the main screen with what DECSC saved for it, and show the
@@ -857,8 +947,8 @@ def toAlt (s : Screen) : Screen :=
   | some _ => s
   | none =>
     { s with
-      main := some (s.cell, s.saved), cell := s.altCell, saved := s.altSaved,
-      altCell := fun _ _ => {}, altSaved := {} }
+      main := some (s.cell, s.ends, s.saved), cell := s.altCell, ends := s.altEnds,
+      saved := s.altSaved, altCell := fun _ _ => {}, altEnds := fun _ => .hard, altSaved := {} }
 
 /-- Show the main screen, if the alternate one is shown, as mode 47 resets it ("Use Normal Screen
 Buffer"): keep the alternate screen as it is, with what DECSC saved for it, and show the main screen
@@ -867,9 +957,10 @@ as it was stashed, with what DECSC saved for it; the rest stays, as `toAlt` keep
 def toMain (s : Screen) : Screen :=
   match s.main with
   | none => s
-  | some (g, c) =>
+  | some (g, e, c) =>
     { s with
-      main := none, cell := g, saved := c, altCell := s.cell, altSaved := s.saved }
+      main := none, cell := g, ends := e, saved := c, altCell := s.cell, altEnds := s.ends,
+      altSaved := s.saved }
 
 /-- Mode 1049 set, as XTerm Control Sequences defines it: save the cursor as DECSC does, for the
 screen shown, show the alternate screen (`toAlt`) and clear it, with no wrap pending, whichever
@@ -881,7 +972,7 @@ was left and kitty in the default pen. -/
 @[expose]
 def enterAlt (s : Screen) : Screen :=
   { ({ s with saved := s.cursor } : Screen).toAlt with
-    cell := fun _ _ => blank s.pen, pending := false }
+    cell := fun _ _ => blank s.pen, ends := fun _ => .hard, pending := false }
 
 /-- Mode 1047 reset, as XTerm Control Sequences defines it ("Clear the screen first if in the
 Alternate Screen Buffer"): clear the alternate screen, if it is shown, as ED 2 clears a screen, in
@@ -892,7 +983,7 @@ def leaveAltClear (s : Screen) : Screen :=
   (match s.main with
     | some _ =>
       { s with
-        cell := fun _ _ => blank s.pen, pending := false }
+        cell := fun _ _ => blank s.pen, ends := fun _ => .hard, pending := false }
     | none => s).toMain
 
 /-- DECRC: restore what DECSC saved, the cursor's row confined to the region under the saved
@@ -1135,6 +1226,10 @@ inductive Seq where
   | il (n : Nat)
   /-- DL: delete `n` lines. -/
   | dl (n : Nat)
+  /-- SU: scroll the region up `n` lines. -/
+  | su (n : Nat)
+  /-- SD: scroll the region down `n` lines. -/
+  | sd (n : Nat)
   /-- ICH: insert `n` blank characters. -/
   | ich (n : Nat)
   /-- DCH: delete `n` characters. -/
@@ -1150,6 +1245,8 @@ inductive Seq where
   | decstbm (top bot : Nat)
   /-- IND (`ESC D`). -/
   | ind
+  /-- NEL (`ESC E`). -/
+  | nel
   /-- RI (`ESC M`). -/
   | ri
   /-- DECSC (`ESC 7`). -/
@@ -1220,12 +1317,15 @@ def Seq.bytes : Seq → List UInt8
   | .el m => csi [m.val] 0x4B
   | .il n => csi [n] 0x4C
   | .dl n => csi [n] 0x4D
+  | .su n => csi [n] 0x53
+  | .sd n => csi [n] 0x54
   | .ich n => csi [n] 0x40
   | .dch n => csi [n] 0x50
   | .ech n => csi [n] 0x58
   | .sgr attrs => csi (attrs.flatMap Sgr.params) 0x6D
   | .decstbm t b => if t = 0 ∧ b = 0 then csi [] 0x72 else csi [t, b] 0x72
   | .ind => [0x1B, 0x44]
+  | .nel => [0x1B, 0x45]
   | .ri => [0x1B, 0x4D]
   | .decsc => [0x1B, 0x37]
   | .decrc => [0x1B, 0x38]
@@ -1258,8 +1358,8 @@ one. -/
 @[expose]
 def Seq.Ok : Seq → Prop
   | .print c => Render.Printable c ∧ width c = 1
-  | .cuu n | .cud n | .cuf n | .cub n | .cha n | .vpa n | .il n | .dl n | .ich n | .dch n | .ech n |
-    .rep n | .underlineStyle n => n ≤ 65535
+  | .cuu n | .cud n | .cuf n | .cub n | .cha n | .vpa n | .il n | .dl n | .su n | .sd n | .ich n |
+    .dch n | .ech n | .rep n | .underlineStyle n => n ≤ 65535
   | .scosc ps | .scorc ps | .save ps => ps.length ≤ 30 ∧ ∀ n ∈ ps, n ≤ 65535
   | .set (.mouse n) on => n = 9 ∨ n = 1000 ∨ n = 1002 ∨ n = 1003 ∨ n = 1001 ∧ on = false
   | .set (.encoding e) _ => e ≠ .none
@@ -1317,12 +1417,16 @@ cursor, as xterm does. The underline styles: 0 none, 2 double, and 1 and the cur
 dashed 3 to 5 single, as linger draws no curly underline; any other leaves the pen as it was. SUB
 prints `␦`, the reversed question mark DEC's VT220 and VT520 show for it, as VTE and xterm draw it,
 where Ghostty, kitty and tmux draw nothing, and a format character attaches to the cell before the
-cursor (`Screen.attach`). -/
+cursor (`Screen.attach`). NEL is CR, then LF. SU and SD scroll the region up and down `n` rows, at
+most its height, which leaves it blank, as linger bounds them, where kitty 0.51.1 scrolls as many
+as the screen has rows and pushes the blank ones too, keeping the cursor and its deferred wrap, as
+xterm keeps them. -/
 @[expose]
 def Seq.act (s : Screen) : Seq → Screen
   | .print c => s.print c
   | .cr => s.cr
   | .lf | .ind => s.lineFeed
+  | .nel => s.cr.lineFeed
   | .bs => s.backspace
   | .ht => s.tab
   | .bel => { s with bell := true }
@@ -1363,7 +1467,12 @@ def Seq.act (s : Screen) : Seq → Screen
           if s.y ≤ y ∧ y ≤ s.bot then
             if y < s.y + count n then blank s.pen else s.cell x (y - count n)
           else s.cell x y,
-        x := 0, pending := false }
+        ends := fun y =>
+          if s.y ≤ y ∧ y ≤ s.bot then
+            if s.y + count n ≤ y ∧ y < s.bot then s.ends (y - count n) else .hard
+          else if y + 1 = s.y then .hard else s.ends y,
+        history := if s.y = 0 ∧ s.main.isNone then hardenNewest s.history else s.history, x := 0,
+        pending := false }
   | .dl n =>
     if s.y < s.top ∨ s.bot < s.y then s
     else
@@ -1372,12 +1481,22 @@ def Seq.act (s : Screen) : Seq → Screen
           if s.y ≤ y ∧ y ≤ s.bot then
             if y + count n ≤ s.bot then s.cell x (y + count n) else blank s.pen
           else s.cell x y,
-        x := 0, pending := false }
+        ends := fun y =>
+          if s.y ≤ y ∧ y ≤ s.bot then if y + count n < s.bot then s.ends (y + count n) else .hard
+          else if y + 1 = s.y then .hard else s.ends y,
+        history := if s.y = 0 ∧ s.main.isNone then hardenNewest s.history else s.history, x := 0,
+        pending := false }
+  | .su n => Nat.repeat Screen.scrollUp (min (count n) (s.bot - s.top + 1)) s
+  | .sd n => Nat.repeat Screen.scrollDown (min (count n) (s.bot - s.top + 1)) s
   | .ich n =>
     { s with
       cell := fun x y =>
         if y = s.y ∧ s.x ≤ x then if s.x + count n ≤ x then s.cell (x - count n) y else blank s.pen
         else s.cell x y,
+      ends := fun y =>
+        if y = s.y then
+          if s.cols ≤ s.x + count n then .hard else if s.ends y = .padded then .soft else s.ends y
+        else s.ends y,
       pending := false }
   | .dch n =>
     { s with
@@ -1385,7 +1504,7 @@ def Seq.act (s : Screen) : Seq → Screen
         if y = s.y ∧ s.x ≤ x then
           if x + count n < s.cols then s.cell (x + count n) y else blank s.pen
         else s.cell x y,
-      pending := false }
+      ends := fun y => if y = s.y then .hard else s.ends y, pending := false }
   | .ech n => s.erase fun x y => y == s.y && decide (s.x ≤ x) && decide (x < s.x + count n)
   | .sgr attrs =>
     { s with pen := (if attrs.isEmpty then [Sgr.reset] else attrs).foldl Sgr.apply s.pen }
@@ -1433,7 +1552,8 @@ def Seq.act (s : Screen) : Seq → Screen
   | .ris =>
     { cols := s.cols, rows := s.rows, cell := fun _ _ => {}, x := 0, y := 0, pending := false,
       pen := {}, modes := {}, top := 0, bot := s.rows - 1, tabs := fun i => i % 8 == 0 && i != 0,
-      saved := {}, main := none, title := s.title, bell := s.bell, slots := s.slots }
+      saved := {}, main := none, title := s.title, bell := s.bell, slots := s.slots, cap := s.cap,
+      history := [] }
   | .designate g1 graphics => if g1 then { s with g1 := graphics } else { s with g0 := graphics }
   | .shift out => { s with so := out }
   | .scosc ps => if ps = [] then { s with saved := s.cursor } else s
@@ -1473,14 +1593,16 @@ def Seq.apply (s : Screen) : Seq → Screen
   | .print c => s.print c
   | q => { Seq.act s q with last := none }
 
-/-- `s` is what a terminal shows through its accessors: its size, each cell on the screen, the
-cursor, the pen, the modes, the scroll region, which screen is shown, the title, the character
-REP repeats, the character sets and what XTSAVE saved. -/
+/-- `s` is what a terminal shows through its accessors: its size, each cell on the screen and how
+each row ends, the cursor, the pen, the modes, the scroll region, which screen is shown, the
+title, the character REP repeats, the character sets, what XTSAVE saved, and the history, each
+row with how it ends, which keeps the newest `cap` rows. -/
 @[expose]
-def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
+def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
     (cursorPos : V → Nat × Nat) (getPen : V → Pen) (getModes : V → Modes) (getSlots : V → Slots)
-    (stick : V → Sticky) (windowTitle : V → String) (repeats : V → Option Char) (v : V)
-    (s : Screen) : Prop :=
+    (stick : V → Sticky) (windowTitle : V → String) (repeats : V → Option Char)
+    (scrollback : V → List Row) (historyEnds : V → List End) (cap : Nat) (v : V) (s : Screen) :
+    Prop :=
   s.cols = colCount v ∧
     s.rows = rowCount v ∧
     (∀ y < s.rows, ∀ x < s.cols, s.cell x y = (getRow v y).getD x default) ∧
@@ -1493,9 +1615,14 @@ def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
     s.main.isSome = (stick v).alt ∧
     s.title = windowTitle v ∧
     s.last = repeats v ∧
-    s.g0 = (stick v).g0 ∧ s.g1 = (stick v).g1 ∧ s.so = (stick v).so ∧ s.slots = getSlots v
+    s.g0 = (stick v).g0 ∧
+    s.g1 = (stick v).g1 ∧
+    s.so = (stick v).so ∧
+    s.slots = getSlots v ∧
+    (∀ y < s.rows, s.ends y = rowEnd v y) ∧
+    s.history.map Prod.fst = scrollback v ∧ s.history.map Prod.snd = historyEnds v ∧ s.cap = cap
 
-/-- Two screens agree on everything a screen holds, each grid on the screen's cells. -/
+/-- Two screens agree on everything a screen holds, each grid on the screen's cells and rows. -/
 @[expose]
 def Same (a b : Screen) : Prop :=
   a.cols = b.cols ∧
@@ -1510,9 +1637,11 @@ def Same (a b : Screen) : Prop :=
     a.bot = b.bot ∧
     (∀ x < a.cols, a.tabs x = b.tabs x) ∧
     a.saved = b.saved ∧
-    (∀ g c,
-      a.main = some (g, c) →
-        ∃ g', b.main = some (g', c) ∧ ∀ y < a.rows, ∀ x < a.cols, g x y = g' x y) ∧
+    (∀ g e c,
+      a.main = some (g, e, c) →
+        ∃ g' e',
+          b.main = some (g', e', c) ∧
+            (∀ y < a.rows, ∀ x < a.cols, g x y = g' x y) ∧ ∀ y < a.rows, e y = e' y) ∧
     (a.main = none → b.main = none) ∧
     a.title = b.title ∧
     a.bell = b.bell ∧
@@ -1521,7 +1650,10 @@ def Same (a b : Screen) : Prop :=
     a.g1 = b.g1 ∧
     a.so = b.so ∧
     a.slots = b.slots ∧
-    (∀ y < a.rows, ∀ x < a.cols, a.altCell x y = b.altCell x y) ∧ a.altSaved = b.altSaved
+    (∀ y < a.rows, ∀ x < a.cols, a.altCell x y = b.altCell x y) ∧
+    a.altSaved = b.altSaved ∧
+    (∀ y < a.rows, a.ends y = b.ends y) ∧
+    (∀ y < a.rows, a.altEnds y = b.altEnds y) ∧ a.cap = b.cap ∧ a.history = b.history
 
 /-- A terminal and a sequence the model covers, through the terminal's accessors: every cell on
 its screen is one column wide, insert mode is off and, when the sequence is a REP, which alone of
@@ -1533,6 +1665,26 @@ def Plain {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
   (∀ y < rowCount v, ∀ x < colCount v, ((getRow v y).getD x default).width = 1) ∧
     (getModes v).insert = false ∧
     ((∀ c, repeats v = some c → Render.Printable c ∧ width c = 1) ∨ ∀ n, s ≠ .rep n)
+
+/-- What a character two columns wide, printed with the pen `getPen v` in the last column of row
+`y` of `v`, leaves in `u`, through the emulator's accessors: it does not fit, and it wraps early,
+as Ghostty 1.4.0, kitty 0.51.1 and xterm 414 wrap it under autowrap. The row it leaves ends
+padded: its last cell is a pad, which the line's text does not hold, blank in the pen's background
+as an erase leaves a cell, where Ghostty writes the pad in the whole pen, with a note that a pad
+should take the background alone (`Terminal.zig` 1684), and kitty and xterm keep the cell as it
+was. The character takes the first two cells of the row below; at the region's bottom the region
+scrolls up a row first, so the row that ends padded is the one above. On a screen one column wide
+no row fits the character, so it does not wrap, as Ghostty does not (`Terminal.zig` 1594,
+1624-1628). -/
+@[expose]
+def WrapsEarly {V : Type} (colCount : V → Nat) (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
+    (getPen : V → Pen) (stick : V → Sticky) (c : Char) (y : Nat) (v u : V) : Prop :=
+  let left := if y = (stick v).bot then y - 1 else y
+  let next := if y = (stick v).bot then y else y + 1
+  rowEnd u left = .padded ∧
+    (getRow u left).getD (colCount v - 1) default = blank (getPen v) ∧
+    (getRow u next).getD 0 default = { base := c, width := 2, pen := getPen v } ∧
+    (getRow u next).getD 1 default = { width := 0, pen := getPen v }
 
 /-- The resets of every mouse protocol, X10's (9), 1000, highlight tracking (1001), 1002 and
 1003, which leave a terminal tracking none, whichever it tracked. -/

@@ -204,9 +204,17 @@ theorem pairsKept_reshape {v : Vt} (hr : Renderable v) (back : List Row) (p k r 
     getRow_of_lt hr hs #[]]
   exact pairsKept_resizeRow _ _ (rowOk_grid hr hs)
 
-theorem toList_pushAll_dropNewest {v : Vt} (h : Good v) (rows' : List Row) (p : Nat) :
-    (rows'.foldl Ring.push (v.sb.dropNewest p)).toList =
-      newest sbCap (v.sb.toList.take (v.sb.toList.length - p) ++ rows') := by
+/-- The rows `topRows` takes, without how they end, are the top `k` rows. -/
+theorem topRows_fst (g : Array Row) (es : Array End) (rows0 k : Nat) (same : Bool) :
+    (topRows g es rows0 k same).map Prod.fst = g.toList.take k := by
+  unfold topRows
+  rw [List.map_fst_zip]
+  simp only [List.length_take, List.length_map, List.length_range]
+  omega
+
+theorem toList_pushAll_dropNewest {v : Vt} (h : Good v) (rows' : List (Row × End)) (p : Nat) :
+    ((v.sb.dropNewest p).pushAll rows').toList =
+      newest sbCap (v.sb.toList.take (v.sb.toList.length - p) ++ rows'.map Prod.fst) := by
   rw [ring_toList_pushAll _ _ (dropNewest_size _ _ h.sbLe), dropNewest_toList]
 
 /-! ## The claim -/
@@ -277,7 +285,7 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : N
               rowKept_reshape hr _ _ _ _ _ _ i _ (length_back _ _ _ hpH)
                 (fun j hj => getD_back _ _ j _ hpH hj) hi
           · exact pairsKept_reshape hr _ _ _ _ _ i _ (length_back _ _ _ hpH) hi hpi hs
-          · rw [toList_pushAll_dropNewest hg, ←
+          · rw [toList_pushAll_dropNewest hg, topRows_fst, ←
               map_getD_range v.grid (blankRow v.cols v.pen) _ (by omega)]
             rfl
       · next g s hv =>

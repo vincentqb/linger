@@ -280,6 +280,7 @@ theorem replay_restores_rejects_mid_character :
         a.tabs = b.tabs →
         a.sb.data = b.sb.data →
         a.sb.start = b.sb.start →
+        a.sb.ends = b.sb.ends →
         a.altGrid = b.altGrid →
         a.saved = b.saved →
         a.title = b.title →
@@ -291,9 +292,12 @@ theorem replay_restores_rejects_mid_character :
         a.u8acc = b.u8acc →
         a.bell = b.bell →
         a.last = b.last →
-        a.slots = b.slots → a.altKept = b.altKept → a.altSaved = b.altSaved → a = b := by
-    rintro ⟨_, _, _, _, _, _, _, _, _, ⟨_, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
-      ⟨_, _, _, _, _, _, _, _, _, ⟨_, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
+        a.slots = b.slots →
+        a.altKept = b.altKept →
+        a.altSaved = b.altSaved →
+        a.ends = b.ends → a.stashEnds = b.stashEnds → a.keptEnds = b.keptEnds → a = b := by
+    rintro ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
+      ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
     intros
     dsimp only at *
     subst_vars
@@ -306,6 +310,7 @@ theorem replay_restores_rejects_mid_character :
         [0x7F] =
       ((Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63]).feed [0x7F] :=
     ext _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)

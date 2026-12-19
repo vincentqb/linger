@@ -91,11 +91,10 @@ theorem respects_eraseChars (n : Nat) : Respects (·.eraseChars n) := fun _ => r
 
 theorem respects_applySgr (ps : List (Nat × Bool)) : Respects (·.applySgr ps) := fun _ => rfl
 
-theorem respects_scrollUpIn (t b : Nat) (a : Bool) : Respects (·.scrollUpIn t b a) := by
-  intro v
-  unfold Vt.scrollUpIn
-  dsimp only
-  split <;> rfl
+theorem respects_scrollUpPush (t b : Nat) (a : Bool) (e : End) :
+    Respects (·.scrollUpPush t b a e) := fun _ => rfl
+
+theorem respects_scrollUpIn (t b : Nat) (a : Bool) : Respects (·.scrollUpIn t b a) := fun _ => rfl
 
 theorem respects_scrollUp : Respects Vt.scrollUp := fun v => respects_scrollUpIn v.top v.bot true v
 
@@ -115,11 +114,31 @@ theorem respects_reverseIndex : Respects Vt.reverseIndex := by
 
 theorem respects_backspace : Respects Vt.backspace := fun _ => rfl
 
+/-- How a row ends is read back as it is written. -/
+theorem readable_setEnd (v : Vt) (y : Nat) (e : End) :
+    readable (v.setEnd y e) = (readable v).setEnd y e := rfl
+
+theorem respects_wrapEnding (e : End) : Respects (·.wrapEnding e) := by
+  intro v
+  unfold Vt.wrapEnding
+  dsimp only
+  split
+  · split
+    · exact
+        congrArg (fun w : Vt => w.setEnd (v.bot - 1) e)
+          ((respects_carriageReturn.comp respects_lineFeed) v)
+    · rfl
+  · split
+    · exact
+        congrArg (fun w : Vt => w.setEnd v.cursor.y e)
+          ((respects_carriageReturn.comp respects_lineFeed) v)
+    · exact (respects_carriageReturn.comp respects_lineFeed) v
+
 theorem respects_printWrap : Respects Vt.printWrap := by
   intro v
   unfold Vt.printWrap
   split
-  · exact respects_carriageReturn.comp respects_lineFeed v
+  · exact respects_wrapEnding _ v
   · rfl
 
 theorem respects_printWideWrap (w : Nat) : Respects (·.printWideWrap w) := by
@@ -127,8 +146,14 @@ theorem respects_printWideWrap (w : Nat) : Respects (·.printWideWrap w) := by
   unfold Vt.printWideWrap
   dsimp only
   split
-  · exact respects_carriageReturn.comp respects_lineFeed v
+  · exact
+      (((respects_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
+              (respects_mendRow v.cursor.x v.cursor.y)).comp
+          (respects_wrapEnding _))
+        v
   · rfl
+
+theorem respects_printEnds (w : Nat) : Respects (·.printEnds w) := fun _ => rfl
 
 theorem respects_printShift (w : Nat) : Respects (·.printShift w) := by
   intro v

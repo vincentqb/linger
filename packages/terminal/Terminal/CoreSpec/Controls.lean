@@ -373,8 +373,8 @@ screen, at a line feed on its last row or an autowrap past its last cell, and ki
 xterm at SU too. xterm (`xtermScroll`, util.c), kitty (`screen_index`, `screen_scroll`,
 kitty/screen.c) and Ghostty (`index`, `scrollUp`, `cursorScrollAbove`, src/terminal/Terminal.zig
 and Screen.zig) do so in a region whose top margin is the screen's first row and which stops above
-its last too, where linger's terminal moves nothing into its history, and xterm moves into its
-history the lines DL deletes with the cursor on the first row (`DeleteLine`, util.c).
+its last too, as linger's terminal does, and xterm moves into its history the lines DL deletes with
+the cursor on the first row (`DeleteLine`, util.c).
 
 A repaint of a session with no history (`Replay.start`) writes no such scroll to a client of the
 session's size, the size the daemon takes, as it attaches, from the client that sizes the session.

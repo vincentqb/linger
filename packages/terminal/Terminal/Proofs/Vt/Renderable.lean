@@ -1497,10 +1497,10 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     Renderable v := by
   unfold Vt.ofDecoded at h
@@ -1520,10 +1520,10 @@ theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     TabsOk v := by
   unfold Vt.ofDecoded at h
@@ -1555,7 +1555,8 @@ is what "validate, not clamp" means, and establishing `Renderable` from a bad re
 would mean rebuilding the grid, which is `Vt.resize`, which the resume path refuses. -/
 theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved =
+        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
+        v.ends v.stashEnds v.keptEnds =
       some v.quiesce := by
   unfold Vt.ofDecoded
   dsimp only
@@ -1589,9 +1590,9 @@ theorem ofDecoded_none_of_rows_mismatch {cols rows : Nat} {grid : Array Row} {cu
     {pen : Pen} {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} (hne : grid.size ≠ rows) :
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} (hne : grid.size ≠ rows) :
     Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell last slots altKept altSaved =
+        shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
       none := by
   have hno :
     (Vt.decodedOk cols rows cursor modes.origin top bot sb
@@ -1969,26 +1970,20 @@ theorem gridOk_foldl {cols rows : Nat} {β : Type} {f : Array Row → β → Arr
   invariant_foldl (GridOk cols rows) f hf
 
 /-- Scrolling moves whole rows and blanks one, so it never breaks a pair. The
-scrollback push is outside `Renderable`'s scope (a repaint paints the screen). -/
+scrollback push is outside `Renderable`'s scope (a repaint paints the screen), and so is how
+the rows end. -/
+theorem renderable_scrollUpPush {v : Vt} (h : Renderable v) (t b : Nat) (a : Bool) (e : End) :
+    Renderable (v.scrollUpPush t b a e) := by
+  have hstep : GridOk v.cols v.rows
+      ((List.range (b - t)).foldl
+        (fun g i => g.setIfInBounds (t + i) (v.getRow (t + i + 1))) v.grid) :=
+    gridOk_foldl (fun g i hg => gridOk_set_row hg _ _ (rowOk_getRow h _)) _ _ h.main
+  exact
+    renderable_of_gridOk h rfl rfl rfl rfl
+      (gridOk_set_row hstep b (blankRow v.cols v.pen) (rowOk_blankRow _ _))
+
 theorem renderable_scrollUpIn {v : Vt} (h : Renderable v) (t b : Nat) (a : Bool) :
-    Renderable (v.scrollUpIn t b a) := by
-  have hgrid : GridOk v.cols v.rows (v.scrollUpIn t b a).grid := by
-    have hstep : GridOk v.cols v.rows
-        ((List.range (b - t)).foldl
-          (fun g i => g.setIfInBounds (t + i) (v.getRow (t + i + 1))) v.grid) :=
-      gridOk_foldl (fun g i hg => gridOk_set_row hg _ _ (rowOk_getRow h _)) _ _ h.main
-    have hblank := gridOk_set_row hstep b (blankRow v.cols v.pen) (rowOk_blankRow _ _)
-    unfold Vt.scrollUpIn
-    dsimp only
-    split <;> exact hblank
-  refine renderable_of_gridOk h ?_ ?_ ?_ ?_ ?_
-  · rw [frame_scrollUpIn]
-  · rw [frame_scrollUpIn]
-  · rw [frame_scrollUpIn]
-  · rw [frame_scrollUpIn]
-  · rw [show (v.scrollUpIn t b a).cols = v.cols from by rw [frame_scrollUpIn],
-      show (v.scrollUpIn t b a).rows = v.rows from by rw [frame_scrollUpIn]]
-    exact hgrid
+    Renderable (v.scrollUpIn t b a) := renderable_scrollUpPush h t b a _
 
 theorem renderable_scrollDownIn {v : Vt} (h : Renderable v) (t b : Nat) :
     Renderable (v.scrollDownIn t b) := by
@@ -2043,17 +2038,46 @@ theorem renderable_reverseIndex {v : Vt} (h : Renderable v) : Renderable v.rever
   · exact renderable_scrollDown h'
   · exact renderable_congr h' rfl rfl rfl rfl rfl
 
+/-- How a row ends is outside `Renderable`'s scope. -/
+theorem renderable_setEnd {v : Vt} (h : Renderable v) (y : Nat) (e : End) :
+    Renderable (v.setEnd y e) :=
+  renderable_congr h rfl rfl rfl rfl rfl
+
+theorem renderable_printEnds {v : Vt} (h : Renderable v) (w : Nat) :
+    Renderable (v.printEnds w) :=
+  renderable_congr h rfl rfl rfl rfl rfl
+
+theorem renderable_wrapEnding {v : Vt} (h : Renderable v) (e : End) :
+    Renderable (v.wrapEnding e) := by
+  have hlf := renderable_lineFeed (renderable_carriageReturn h)
+  unfold Vt.wrapEnding
+  split
+  · split
+    · exact renderable_setEnd hlf _ _
+    · exact renderable_scrollUpPush (renderable_carriageReturn h) _ _ _ _
+  · split
+    · exact renderable_setEnd hlf _ _
+    · exact hlf
+
 theorem renderable_printWrap {v : Vt} (h : Renderable v) : Renderable v.printWrap := by
   unfold Vt.printWrap
   split
-  · exact renderable_lineFeed (renderable_carriageReturn h)
+  · exact renderable_wrapEnding h _
   · exact renderable_clearPending h
 
+/-- The early wide wrap blanks the last cell, the pad, and repairs the row before it wraps. -/
 theorem renderable_printWideWrap {v : Vt} (h : Renderable v) (w : Nat) :
     Renderable (v.printWideWrap w) := by
   unfold Vt.printWideWrap
   split
-  · exact renderable_lineFeed (renderable_carriageReturn h)
+  · have hm :
+        Renderable
+          ((v.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x v.cursor.y) :=
+      renderable_write_mend h v.cursor.x v.cursor.y
+        (fun u => u.putCell v.cursor.x v.cursor.y (Cell.erased v.pen))
+        (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ (cellOk_erased v.pen))
+        (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
+    exact renderable_wrapEnding hm _
   · exact h
 
 /-- Insert mode shifts cells within a row and then repairs it. Every cell it

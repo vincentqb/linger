@@ -208,6 +208,15 @@ theorem leave_titles_last_applies :
 theorem vt_keeps_applies : ∃ (v : Vt.Vt) (_ : Vt.Ref.Kept), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, .apc [], by decide +kernel⟩
 
+theorem wraps_early_applies :
+    ∃ (v : Vt.Vt) (c : Char) (y : Nat) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true) (_ : Vt.Ref.width c = 2) (_ : v.getModes.wrap = true) (_ :
+      v.getModes.origin = false) (_ : 2 ≤ v.colCount),
+      y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot :=
+  ⟨Vt.Vt.init 2 2, '\u4E2D', 0, .init 2 2, by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel, by decide +kernel⟩
+
 theorem erase_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩
 

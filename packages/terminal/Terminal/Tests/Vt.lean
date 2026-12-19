@@ -369,6 +369,18 @@ example :
       true := by
   native_decide
 
+/-- A character two columns wide that does not fit in the last column wraps early under autowrap:
+the last cell becomes a pad, blank in the pen's background alone, the row ends padded, and the
+character takes the first two cells of the row below in the whole pen (`Ref.WrapsEarly`). -/
+example :
+    (let v := screen 3 2 "\x1b[31;44mab漢"
+     let p : Pen := { fg := .idx 1, bg := .idx 4 }
+     v.rowEnd 0 == .padded && v.getCell 2 0 == ({ pen := { bg := .idx 4 } } : Cell) &&
+       v.getCell 0 1 == ({ base := '漢', width := 2, pen := p } : Cell) &&
+       v.getCell 1 1 == ({ width := 0, pen := p } : Cell)) =
+      true := by
+  native_decide
+
 /-- No half wide pairs, whatever the mutation. A narrow glyph over a wide
 base blanks the orphaned shadow; a wide glyph over a shadow blanks the
 orphaned base; `ICH`/`DCH`/`ECH` and a truncating resize do the same. Half a
@@ -623,7 +635,7 @@ example :
      let door := fun (l : Option Char) =>
        (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb
            v.altGrid v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell l v.slots v.altKept
-           v.altSaved).map (·.last)
+           v.altSaved v.ends v.stashEnds v.keptEnds).map (·.last)
      door (some '\u0301') == some none && door (some '\x07') == some none &&
        door (some 'a') == some (some 'a')) = true := by
   native_decide

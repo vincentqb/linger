@@ -9,11 +9,12 @@ import all Terminal.Proofs.Vt.Unread
 A repaint gives its receiver the terminal's screens, cursor, pen, region, tab stops, character
 sets and parser, and every mode but the mouse protocol and a synchronized update, and leaves the
 receiver's own history, title, bell, mouse protocol, synchronized update, what XTSAVE saved in it
-and REP's character as they were. `bare` blanks those. A step reads none of them but at two
-dispatches: REP reads the character it repeats and XTRESTORE what XTSAVE saved; and it keeps what
-XTSAVE saved but at XTSAVE. Output that reaches neither those two nor XTSAVE (`TameFeed`) therefore
-keeps two terminals that are bare alike bare alike (`bare_feed`), and keeps what XTSAVE saved in
-each (`slots_feed`).
+and REP's character as they were, and how the rows end as it paints them, every one hard. `bare`
+blanks those. A step reads none of them but at two dispatches: REP reads the character it repeats
+and XTRESTORE what XTSAVE saved; it reads how the rows end only to say how they end and what the
+history keeps; and it keeps what XTSAVE saved but at XTSAVE. Output that reaches neither those two
+nor XTSAVE (`TameFeed`) therefore keeps two terminals that are bare alike bare alike
+(`bare_feed`), and keeps what XTSAVE saved in each (`slots_feed`).
 
 Each operation `f` is shown `Bare`, `bare (f v) = bare (f (bare v))` and `f` keeps what XTSAVE
 saved, bottom up from the record updates to `step`, as `Terminal.Proofs.Vt.Unread` shows them to
@@ -23,14 +24,15 @@ the three (`Tame`, `TameAt`). -/
 namespace Terminal.Vt
 
 /-- A terminal bare of what a repaint does not restore: its history, its title, its bell, its mouse
-protocol, a synchronized update, what XTSAVE saved and REP's character. -/
+protocol, a synchronized update, what XTSAVE saved, REP's character, and how the rows of its
+screens end. -/
 abbrev bare (v : Vt) : Vt :=
   { v with
     sb := {}, title := "", bell := false,
     modes :=
       { v.modes with
         mouse := 0, synchronized := false },
-    slots := {}, last := none }
+    slots := {}, last := none, ends := #[], stashEnds := #[], keptEnds := #[] }
 
 /-- `f` reads nothing `bare` blanks, and keeps what XTSAVE saved. -/
 abbrev Bare (f : Vt → Vt) : Prop := ∀ v, bare (f v) = bare (f (bare v)) ∧ (f v).slots = v.slots
@@ -104,11 +106,10 @@ theorem bare_eraseChars (n : Nat) : Bare (·.eraseChars n) := fun _ => ⟨rfl, r
 
 theorem bare_applySgr (ps : List (Nat × Bool)) : Bare (·.applySgr ps) := fun _ => ⟨rfl, rfl⟩
 
-theorem bare_scrollUpIn (t b : Nat) (a : Bool) : Bare (·.scrollUpIn t b a) := by
-  intro v
-  unfold Vt.scrollUpIn
-  dsimp only
-  split <;> exact ⟨rfl, rfl⟩
+theorem bare_scrollUpPush (t b : Nat) (a : Bool) (e : End) : Bare (·.scrollUpPush t b a e) :=
+  fun _ => ⟨rfl, rfl⟩
+
+theorem bare_scrollUpIn (t b : Nat) (a : Bool) : Bare (·.scrollUpIn t b a) := fun _ => ⟨rfl, rfl⟩
 
 theorem bare_scrollUp : Bare Vt.scrollUp := fun v => bare_scrollUpIn v.top v.bot true v
 
@@ -128,11 +129,25 @@ theorem bare_reverseIndex : Bare Vt.reverseIndex := by
 
 theorem bare_backspace : Bare Vt.backspace := fun _ => ⟨rfl, rfl⟩
 
+theorem bare_setEnd (y : Nat) (e : End) : Bare (·.setEnd y e) := fun _ => ⟨rfl, rfl⟩
+
+theorem bare_wrapEnding (e : End) : Bare (·.wrapEnding e) := by
+  intro v
+  unfold Vt.wrapEnding
+  dsimp only
+  split
+  · split
+    · exact ((bare_carriageReturn.comp bare_lineFeed).comp (bare_setEnd _ _)) v
+    · exact (bare_carriageReturn.comp (bare_scrollUpPush _ _ _ _)) v
+  · split
+    · exact ((bare_carriageReturn.comp bare_lineFeed).comp (bare_setEnd _ _)) v
+    · exact (bare_carriageReturn.comp bare_lineFeed) v
+
 theorem bare_printWrap : Bare Vt.printWrap := by
   intro v
   unfold Vt.printWrap
   split
-  · exact bare_carriageReturn.comp bare_lineFeed v
+  · exact bare_wrapEnding _ v
   · exact ⟨rfl, rfl⟩
 
 theorem bare_printWideWrap (w : Nat) : Bare (·.printWideWrap w) := by
@@ -140,8 +155,10 @@ theorem bare_printWideWrap (w : Nat) : Bare (·.printWideWrap w) := by
   unfold Vt.printWideWrap
   dsimp only
   split
-  · exact bare_carriageReturn.comp bare_lineFeed v
+  · exact (((bare_putCell _ _ _).comp (bare_mendRow _ _)).comp (bare_wrapEnding _)) v
   · exact ⟨rfl, rfl⟩
+
+theorem bare_printEnds (w : Nat) : Bare (·.printEnds w) := fun _ => ⟨rfl, rfl⟩
 
 theorem bare_printShift (w : Nat) : Bare (·.printShift w) := by
   intro v

@@ -1730,14 +1730,15 @@ theorem originOffAnsi_frame (z : Vt) (sv : Saved) (hg : z.pstate = .ground) (hun
     simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hg]
     exact ⟨_, _, rfl⟩
 
-/-- `?47h` on the main screen shows the alternate screen as the receiver keeps it, with its slot,
-and stashes the main one with its own. -/
+/-- `?47h` on the main screen shows the alternate screen as the receiver keeps it, with its slot and
+how its rows end, and stashes the main one with its own. -/
 theorem show47_feed {z : Vt} (halt : z.altGrid = none) (hg : z.pstate = .ground)
     (hun : z.u8need = 0) :
     z.feed (csiPriv 47 0x68) =
       { z with
         altGrid := some (z.grid, z.saved), grid := z.altKept, saved := z.altSaved, altKept := #[],
-        altSaved := {}, pstate := .ground, last := none } := by
+        altSaved := {}, stashEnds := z.ends, ends := z.keptEnds, keptEnds := #[], pstate := .ground,
+        last := none } := by
   rw [show csiPriv 47 0x68 = modeSet 47 true from rfl,
     modeSet_feed_eq 47 true (by decide) (by decide) hg hun]
   show
@@ -1749,18 +1750,20 @@ theorem show47_feed {z : Vt} (halt : z.altGrid = none) (hg : z.pstate = .ground)
       (show ¬(z.altGrid.isSome = true) from by
         rw [halt]; simp)]
 
-/-- `?47l` on the alternate screen shows the main screen as it was stashed, with its slot, and
-keeps the alternate one with its own. -/
+/-- `?47l` on the alternate screen shows the main screen as it was stashed, with its slot and how
+its rows end, and keeps the alternate one with its own. -/
 theorem hide47_feed {k : Vt} {g : Array Row} {s : Saved} (halt : k.altGrid = some (g, s))
     (hg : k.pstate = .ground) (hun : k.u8need = 0) :
     k.feed (modeSet 47 false) =
       { k with
         altGrid := none, grid := g, saved := s, altKept := k.grid, altSaved := k.saved,
-        pstate := .ground, last := none } := by
+        ends := k.stashEnds, keptEnds := k.ends, stashEnds := #[], pstate := .ground,
+        last := none } := by
   have hto :
     k.toMain =
       { k with
-        altGrid := none, grid := g, saved := s, altKept := k.grid, altSaved := k.saved } := by
+        altGrid := none, grid := g, saved := s, altKept := k.grid, altSaved := k.saved,
+        ends := k.stashEnds, keptEnds := k.ends, stashEnds := #[] } := by
     unfold Vt.toMain
     split
     · rename_i h
@@ -1959,20 +1962,20 @@ theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
   generalize hA : z.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept) =
     A at Ac At Ab Ag An Aa Ains Awrap A0 A1 Agrid Aalt Asb gA rA hsplit
   -- the park, the save and DECOM off
-  obtain ⟨pc, pp, hpk⟩ := parkAnsi_frame A v.altSaved gA rA A0 A1 Ains At Ab Ag An Aa
+  obtain ⟨pc, pp, pes, hpk⟩ := parkAnsi_frame A v.altSaved gA rA A0 A1 Ains At Ab Ag An Aa
   have hpark :
     A.feed (parkAnsi v.cols v.altKept v.altSaved) =
       { A with
         cursor := pc, pen := pp,
         modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
-        last := none } := by
+        last := none, ends := pes } := by
     rw [← Ac, ← Agrid]; exact hpk
   rw [hpark] at hsplit
   generalize hP :
     ({ A with
         cursor := pc, pen := pp,
         modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
-        last := none } :
+        last := none, ends := pes } :
       Vt) =
     P at hsplit
   have Pg : P.pstate = .ground := by
@@ -2189,7 +2192,7 @@ theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .gr
         altGrid := some (u.grid, u.cursorSaved),
         grid := Array.replicate u.rows (blankRow u.cols u.pen),
         cursor := { u.cursor with pending := false }, saved := u.altSaved, altKept := #[],
-        altSaved := {} } := by
+        altSaved := {}, stashEnds := u.ends, ends := #[], keptEnds := #[] } := by
     unfold Vt.enterAlt Vt.cleared Vt.toAlt Vt.saveCursor
     dsimp only
     rw [ite_eq_right
@@ -2422,14 +2425,14 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
       (gridAnsi mainGrid) =
     s at sc sr st sbt salt sg sn sa sins swrap sorg s0 s1 sgrid ssb hgs hrs
-  -- the park: cursor, pen and origin mode only
-  obtain ⟨pc, pp, hpk⟩ := parkAnsi_frame s ms hgs hrs s0 s1 sins st (by rw [sbt, sr]) sg sn sa
+  -- the park: cursor, pen, origin mode and how the rows end only
+  obtain ⟨pc, pp, pes, hpk⟩ := parkAnsi_frame s ms hgs hrs s0 s1 sins st (by rw [sbt, sr]) sg sn sa
   have hpark :
     s.feed (parkAnsi v.cols mainGrid ms) =
       { s with
         cursor := pc, pen := pp,
-        modes := if ms.origin then { s.modes with origin := true } else s.modes,
-        last := none } := by
+        modes := if ms.origin then { s.modes with origin := true } else s.modes, last := none,
+        ends := pes } := by
     rw [← sc, ← sgrid]; exact hpk
   -- the switch: a blank grid of the receiver's shape, the region whole, ASCII around it
   obtain ⟨hZcols, hZrows, hZtop, hZbot, hZg, hZun, hZua, hZmodes, hZg0, hZg1, hZgrid, hZsb⟩ :=

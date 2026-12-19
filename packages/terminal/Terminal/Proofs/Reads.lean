@@ -127,11 +127,10 @@ theorem parsed_eraseChars (n : Nat) : Parsed (·.eraseChars n) := fun _ => rfl
 
 theorem parsed_applySgr (ps : List (Nat × Bool)) : Parsed (·.applySgr ps) := fun _ => rfl
 
-theorem parsed_scrollUpIn (t b : Nat) (a : Bool) : Parsed (·.scrollUpIn t b a) := by
-  intro v
-  unfold Vt.scrollUpIn
-  dsimp only
-  split <;> rfl
+theorem parsed_scrollUpPush (t b : Nat) (a : Bool) (e : End) :
+    Parsed (·.scrollUpPush t b a e) := fun _ => rfl
+
+theorem parsed_scrollUpIn (t b : Nat) (a : Bool) : Parsed (·.scrollUpIn t b a) := fun _ => rfl
 
 theorem parsed_scrollUp : Parsed Vt.scrollUp := fun v => parsed_scrollUpIn v.top v.bot true v
 
@@ -151,11 +150,25 @@ theorem parsed_reverseIndex : Parsed Vt.reverseIndex := by
 
 theorem parsed_backspace : Parsed Vt.backspace := fun _ => rfl
 
+theorem parsed_setEnd (y : Nat) (e : End) : Parsed (·.setEnd y e) := fun _ => rfl
+
+theorem parsed_wrapEnding (e : End) : Parsed (·.wrapEnding e) := by
+  intro v
+  unfold Vt.wrapEnding
+  dsimp only
+  split
+  · split
+    · exact (parsed_carriageReturn.comp parsed_lineFeed).comp (parsed_setEnd (v.bot - 1) e) v
+    · exact parsed_carriageReturn.comp (parsed_scrollUpPush v.top v.bot true e) v
+  · split
+    · exact (parsed_carriageReturn.comp parsed_lineFeed).comp (parsed_setEnd v.cursor.y e) v
+    · exact parsed_carriageReturn.comp parsed_lineFeed v
+
 theorem parsed_printWrap : Parsed Vt.printWrap := by
   intro v
   unfold Vt.printWrap
   split
-  · exact parsed_carriageReturn.comp parsed_lineFeed v
+  · exact parsed_wrapEnding .soft v
   · rfl
 
 theorem parsed_printWideWrap (w : Nat) : Parsed (·.printWideWrap w) := by
@@ -163,7 +176,10 @@ theorem parsed_printWideWrap (w : Nat) : Parsed (·.printWideWrap w) := by
   unfold Vt.printWideWrap
   dsimp only
   split
-  · exact parsed_carriageReturn.comp parsed_lineFeed v
+  · exact
+      ((parsed_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
+            (parsed_mendRow v.cursor.x v.cursor.y)).comp
+        (parsed_wrapEnding .padded) v
   · rfl
 
 theorem parsed_printShift (w : Nat) : Parsed (·.printShift w) := by

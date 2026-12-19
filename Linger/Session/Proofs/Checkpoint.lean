@@ -352,10 +352,13 @@ theorem rt_savedV1 (s : Saved) (rest : List UInt8) :
   simp only [List.append_assoc, rt_cursor, rt_pen, Option.bind_eq_bind, Option.bind_some,
     ↓reduceIte]
 
-theorem rt_ring : RT wRing rRing := by
-  intro r rest
+/-- The history reads back with its rows and where its oldest row is, and with no ends: how its
+rows end follows the screens when a record holds it (`wEnds`). -/
+theorem rt_ring (r : Ring) (rest : List UInt8) :
+    rRing (wRing r ++ rest) = some ({ r with ends := #[] }, rest) := by
   unfold wRing rRing
-  simp only [List.append_assoc, rt_nat, rt_list rt_row, Option.bind_eq_bind, Option.bind_some]
+  simp only [List.append_assoc, rt_nat, rt_list rt_row, Option.bind_eq_bind, Option.bind_some,
+    Array.toArray_toList]
 
 theorem rRing_bounded (bytes : List UInt8) (limit : Nat) :
     rRing bytes (some limit) = (rRing bytes).filter (fun out => out.1.size ≤ limit) := by
@@ -397,17 +400,18 @@ theorem rt_slots : RT wSlots rSlots := by
   simp only [List.append_assoc, rt_bool, rt_nat, rt_encoding, Option.bind_eq_bind, Option.bind_some]
 
 /-- The bell's flag, the character REP repeats, what XTSAVE saved and whether the kept alternate
-screen follows read back: the flag alone, in one byte, when the terminal holds no character,
-XTSAVE saved nothing and no kept screen follows, and with what it holds after it otherwise. -/
-theorem rt_bellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept : Bool)
+screen and how the rows end follow read back: the flag alone, in one byte, when the terminal holds
+no character, XTSAVE saved nothing and neither follows, and with what it holds after it
+otherwise. -/
+theorem rt_bellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept ends : Bool)
     (rest : List UInt8) :
-    rBellTail (wBellTail bell last slots kept ++ rest) =
-      some ((bell, last, slots, kept), rest) := by
+    rBellTail (wBellTail bell last slots kept ends ++ rest) =
+      some ((bell, last, slots, kept, ends), rest) := by
   by_cases h : slots = {}
   · subst h
-    cases last <;> cases bell <;> cases kept <;> simp [wBellTail, rBellTail, rt_char]
+    cases last <;> cases bell <;> cases kept <;> cases ends <;> simp [wBellTail, rBellTail, rt_char]
   · have held : (slots == {}) = false := by simpa using h
-    cases last <;> cases bell <;> cases kept <;>
+    cases last <;> cases bell <;> cases kept <;> cases ends <;>
       simp [wBellTail, rBellTail, rt_char, rt_slots, held]
 
 /-- The kept alternate screen reads back, after a bell's byte that says whether it follows. -/
@@ -435,6 +439,35 @@ holds. -/
 theorem keptDefault_map (cols rows : Nat) (alt : Option (Array Row × Saved))
     (f : Array Row × Saved → Array Row × Saved) :
     keptDefault cols rows (alt.map f) = keptDefault cols rows alt := by cases alt <;> rfl
+
+theorem endNamed_endByte (e : End) : endNamed (endByte e) = some e := by cases e <;> rfl
+
+theorem rt_end : RT wEnd rEnd := by
+  intro e rest
+  simp [wEnd, rEnd, endNamed_endByte]
+
+/-- How the rows end reads back, after a bell's byte that says whether it follows. -/
+theorem rt_ends (e : Option (Array End × Array End × Array End × Array End)) (rest : List UInt8) :
+    rEnds e.isSome (wEnds e ++ rest) = some (e, rest) := by
+  cases e with
+  | none => rfl
+  | some x =>
+    obtain ⟨shown, stashed, kept, history⟩ := x
+    simp only [rEnds, wEnds, Option.isSome_some, ↓reduceIte, List.append_assoc, rt_list rt_end,
+      Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
+
+/-- What a record says of how the rows end reads as the terminal's: the four arrays it holds, or,
+when it holds none, the empty arrays that stand for them. -/
+theorem endsOf_getD (v : Vt) :
+    (endsOf v).getD (#[], #[], #[], #[]) = (v.ends, v.stashEnds, v.keptEnds, v.sb.ends) := by
+  unfold endsOf
+  split
+  · rename_i h
+    exact h.symm
+  · rfl
+
+/-- The history read back without its ends, given them back, is the history. -/
+theorem ring_ends (r : Ring) : { { r with ends := #[] } with ends := r.ends } = r := rfl
 
 theorem rAlt_bounded (bytes : List UInt8) (cols rows : Nat) (legacy : Bool) :
     rAlt bytes (some cols) (some rows) legacy =
@@ -532,10 +565,11 @@ guards. In particular, no bound on history row widths is inferred here. -/
 theorem ofDecoded_bounds {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {alt : Option (Array Row × Saved)} {saved : Saved} {title : String} {g0 g1 shift bell : Bool}
-    {last : Option Char} {slots : Slots} {kept : Array Row} {keptSaved : Saved} {v : Vt}
+    {last : Option Char} {slots : Slots} {kept : Array Row} {keptSaved : Saved}
+    {ends stashEnds keptEnds : Array End} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb alt saved title g0 g1 shift bell
-          last slots kept keptSaved =
+          last slots kept keptSaved ends stashEnds keptEnds =
         some v) :
     (cols != clampDim cols || rows != clampDim rows) = false ∧
       (grid.toList.all (fun row => row.size ≤ cols) && grid.size ≤ rows) = true ∧
@@ -591,12 +625,15 @@ theorem rVt_unbounded (version : Nat) (bytes : List UInt8) :
         let (g0, l) ← rBool l
         let (g1, l) ← rBool l
         let (shift, l) ← rBool l
-        let ((bell, last, slots, follows), l) ← rBellTail l
+        let ((bell, last, slots, follows, endsFollow), l) ← rBellTail l
         let (kept, l) ← rKept follows l
+        let (endings, l) ← rEnds endsFollow l
         let k := kept.getD (keptDefault cols rows alt)
+        let e := endings.getD (#[], #[], #[], #[])
         let v ←
-          Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray sb alt saved
-              title g0 g1 shift bell last slots k.1 k.2
+          Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray
+              { sb with ends := e.2.2.2 } alt saved title g0 g1 shift bell last slots k.1 k.2 e.1
+              e.2.1 e.2.2.1
         some (v, l)) := by
   unfold rVt
   simp only [rRows_bounded]
@@ -613,25 +650,25 @@ theorem rVt_unbounded (version : Nat) (bytes : List UInt8) :
     obtain
       ⟨grid, ⟨hg, -⟩, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, ⟨htab, -⟩, sb,
         ⟨hsb, -⟩, alt, ⟨halt, -⟩, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift,
-        bell, hbell, kept, ⟨hkept, -⟩, v, hv, he⟩ :=
+        bell, hbell, kept, ⟨hkept, -⟩, endings, hends, v, hv, he⟩ :=
       h
     exact
       ⟨cols, hc, rows, hr, grid, hg, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, htab,
         sb, hsb, alt, halt, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell,
-        hbell, kept, hkept, v, hv, he⟩
+        hbell, kept, hkept, endings, hends, v, hv, he⟩
   · rintro
       ⟨cols, hc, rows, hr, grid, hg, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs, htab,
           sb, hsb, alt, halt, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell,
-          hbell, kept, hkept, v, hv, he⟩
+          hbell, kept, hkept, endings, hends, v, hv, he⟩
     obtain ⟨hdims, hgrid, htabs, hsbcap, haltcap, hkeptcap⟩ := ofDecoded_bounds hv
     refine ⟨cols, hc, rows, hr, ?_⟩
     simp only [hdims, Bool.false_eq_true, ite_false]
     simp only [Option.bind_eq_some_iff, Option.filter_eq_some_iff]
     exact
       ⟨grid, ⟨hg, by simpa using hgrid⟩, cursor, hcur, pen, hp, modes, hm, top, ht, bot, hb, tabs,
-        ⟨htab, by simpa using htabs⟩, sb, ⟨hsb, by simpa using hsbcap⟩, alt, ⟨halt, haltcap⟩, saved,
-        hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell, hbell, kept,
-        ⟨hkept, kept_all hkeptcap⟩, v, hv, he⟩
+        ⟨htab, by simpa using htabs⟩, sb, ⟨hsb, by simpa using show sb.1.size ≤ sbCap from hsbcap⟩,
+        alt, ⟨halt, haltcap⟩, saved, hsave, title, htitle, g0, hg0, g1, hg1, shift, hshift, bell,
+        hbell, kept, ⟨hkept, kept_all hkeptcap⟩, endings, hends, v, hv, he⟩
 
 /-- **The fields round-trip unconditionally; acceptance is exactly the smart
 constructor's decision.** The earlier resource guards preserve that decision by
@@ -642,15 +679,15 @@ Both of the claims above it read off this one: `rt_vt` by `ofDecoded_of_good`, a
 theorem rVt_fields (v : Vt) (rest : List UInt8) :
     rVt 4 (wVt v ++ rest) =
       (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-            v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept
-            v.altSaved).map
+            v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
+            v.ends v.stashEnds v.keptEnds).map
         (fun w => (w, rest)) := by
   rw [rVt_unbounded]
   unfold wVt
   simp only [Nat.reduceBEq, Nat.reduceLT, decide_true, Bool.false_eq_true, ↓reduceIte,
     List.append_assoc, rt_nat, rt_list rt_row, rt_cursor, rt_pen, rt_modes, rt_list rt_bool,
-    rt_ring, rt_alt, rt_saved, rt_str, rt_bool, rt_bellTail, rt_kept, keptOf_getD,
-    Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
+    rt_ring, rt_alt, rt_saved, rt_str, rt_bool, rt_bellTail, rt_kept, keptOf_getD, rt_ends,
+    endsOf_getD, Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
   exact Option.map_eq_bind.symm
 
 /-- **A format version 2 record decodes to the same fields with the terminal's own cursor
@@ -659,14 +696,14 @@ theorem rVt_fieldsV2 (v : Vt) (rest : List UInt8) :
     rVt 2 (wVt v 2 ++ rest) =
       (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen { v.modes with cursorShape := 0 } v.top
             v.bot v.tabs v.sb v.altGrid v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last
-            v.slots v.altKept v.altSaved).map
+            v.slots v.altKept v.altSaved v.ends v.stashEnds v.keptEnds).map
         (fun w => (w, rest)) := by
   rw [rVt_unbounded]
   unfold wVt
   simp only [Nat.reduceBEq, Nat.reduceLT, decide_false, Bool.false_eq_true, ↓reduceIte,
     List.append_assoc, rt_nat, rt_list rt_row, rt_cursor, rt_pen, rt_modesV2, rt_list rt_bool,
-    rt_ring, rt_alt, rt_saved, rt_str, rt_bool, rt_bellTail, rt_kept, keptOf_getD,
-    Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
+    rt_ring, rt_alt, rt_saved, rt_str, rt_bool, rt_bellTail, rt_kept, keptOf_getD, rt_ends,
+    endsOf_getD, Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
   exact Option.map_eq_bind.symm
 
 /-- **A format version 1 record decodes to the same fields with both saved cursors keeping only
@@ -677,14 +714,14 @@ theorem rVt_fieldsV1 (v : Vt) (rest : List UInt8) :
       (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen { v.modes with cursorShape := 0 } v.top
             v.bot v.tabs v.sb (v.altGrid.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })))
             { cur := v.saved.cur, pen := v.saved.pen } v.title v.g0Line v.g1Line v.shiftOut v.bell
-            v.last v.slots v.altKept v.altSaved).map
+            v.last v.slots v.altKept v.altSaved v.ends v.stashEnds v.keptEnds).map
         (fun w => (w, rest)) := by
   rw [rVt_unbounded]
   unfold wVt
   simp only [Nat.reduceBEq, Nat.reduceLT, decide_false, ↓reduceIte, List.append_assoc, rt_nat,
     rt_list rt_row, rt_cursor, rt_pen, rt_modesV2, rt_list rt_bool, rt_ring, rt_altV1, rt_savedV1,
-    rt_str, rt_bool, rt_bellTail, rt_kept, keptDefault_map, keptOf_getD, Option.bind_eq_bind,
-    Option.bind_some, Array.toArray_toList]
+    rt_str, rt_bool, rt_bellTail, rt_kept, keptDefault_map, keptOf_getD, rt_ends, endsOf_getD,
+    Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
   exact Option.map_eq_bind.symm
 
 /-- The Vt round trip: exact modulo the deliberately-forgotten parser
@@ -712,7 +749,8 @@ theorem rt_vt (v : Vt) (h : Good v) (hren : Renderable v) (htabs : TabsOk v) (re
 state forgotten. -/
 theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs : TabsOk v.fit) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved =
+        v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
+        v.ends v.stashEnds v.keptEnds =
       some v.fit.quiesce := by
   rw [← ofDecoded_of_good h hren htabs]
   unfold Vt.ofDecoded
@@ -843,7 +881,7 @@ theorem rVt_decodable {version : Nat} {l : List UInt8} {v : Vt} {rest : List UIn
   simp only [Option.bind_eq_some_iff] at h
   obtain
     ⟨_, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -,
-      w, hw, he⟩ :=
+      _, -, w, hw, he⟩ :=
     h
   simp only [Option.some.injEq, Prod.mk.injEq] at he
   have hquiet : w.quiesce = w := by
@@ -910,7 +948,14 @@ theorem rVt_live {version : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
 `load_save_none_of_cols_zero` go through it instead of unfolding the decision into the
 parser chain. -/
 
-theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some (8, p) := rfl
+theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some (9, p) := rfl
+
+/-- Format version 9 reads its terminal as versions 4 to 8 did: its layout is theirs, its
+additions marked in flags they wrote as a byte of 0 or 1. -/
+theorem rVt_nine : rVt 9 = rVt 4 := rfl
+
+/-- Format version 8's tag. -/
+theorem stripMagic_v8 (p : List UInt8) : stripMagic (magicV8 ++ p) = some (8, p) := rfl
 
 /-- Format version 8 reads its terminal as versions 4 to 7 did: its layout is theirs, its
 additions marked in flags they wrote as a byte of 0 or 1. -/
@@ -1028,7 +1073,7 @@ theorem load_save_append (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.v
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [rVt_eight, rt_vt _ h hren htabs, rt_str, rt_list (rt_pair rt_str rt_str),
+  simp only [rVt_nine, rt_vt _ h hren htabs, rt_str, rt_list (rt_pair rt_str rt_str),
     Option.bind_eq_bind, Option.bind_some]
   cases rest <;> rfl
 
@@ -1065,15 +1110,31 @@ theorem load_save_fit (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt.fit) :
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [rVt_eight,
+  simp only [rVt_nine,
     rt_vt_fit c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
         (tabsOk_of_liveReachable h),
     rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_eq_bind, Option.bind_some]
   rfl
 
-/-- **A format version 7 checkpoint still loads.** The record version 7 wrote of a state a live
-session can hold, version 8's layout under its own tag, which version 8 extends, loads to that
+/-- **A format version 8 checkpoint still loads.** The record version 8 wrote of a state a live
+session can hold, version 9's layout under its own tag, which version 9 extends, loads to that
 state with its parser quiesced and its labels as they are. -/
+theorem load_saveV8_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
+    load (saveV8 c) = some { c with vt := c.vt.quiesce } := by
+  rw [show saveV8 c = saveV8 c ++ [] from (List.append_nil _).symm]
+  unfold load saveV8
+  simp only [List.append_assoc]
+  rw [stripMagic_v8]
+  simp only [Option.bind_eq_bind, Option.bind_some]
+  rw [rVt_eight,
+    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
+      (tabsOk_of_liveReachable h)]
+  simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
+  rfl
+
+/-- **A format version 7 checkpoint still loads.** The record version 7 wrote of a state a live
+session can hold, version 9's layout under its own tag, which versions 8 and 9 extend, loads to
+that state with its parser quiesced and its labels as they are. -/
 theorem load_saveV7_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV7 c) = some { c with vt := c.vt.quiesce } := by
   rw [show saveV7 c = saveV7 c ++ [] from (List.append_nil _).symm]
@@ -1088,7 +1149,7 @@ theorem load_saveV7_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 6 checkpoint still loads.** The record version 6 wrote of a state a live
-session can hold, version 8's layout under its own tag, which versions 7 and 8 extend, loads to
+session can hold, version 9's layout under its own tag, which versions 7 to 9 extend, loads to
 that state with its parser quiesced and its labels as they are. -/
 theorem load_saveV6_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV6 c) = some { c with vt := c.vt.quiesce } := by
@@ -1104,7 +1165,7 @@ theorem load_saveV6_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 5 checkpoint still loads.** The record version 5 wrote of a state a live
-session can hold, version 8's layout under its own tag, which versions 6 to 8 extend, loads to
+session can hold, version 9's layout under its own tag, which versions 6 to 9 extend, loads to
 that state with its parser quiesced and its labels as they are. -/
 theorem load_saveV5_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV5 c) = some { c with vt := c.vt.quiesce } := by
@@ -1120,7 +1181,7 @@ theorem load_saveV5_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 4 checkpoint still loads.** The record version 4 wrote of a state a live
-session can hold, version 8's layout under its own tag, loads to that state with its parser
+session can hold, version 9's layout under its own tag, loads to that state with its parser
 quiesced and its labels as they meant then (`readFields`). -/
 theorem load_saveV4_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV4 c) =
@@ -1138,7 +1199,7 @@ theorem load_saveV4_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 3 checkpoint still loads.** The record version 3 wrote of a state a live
-session can hold, version 8's layout under its own tag, loads to that state with its parser
+session can hold, version 9's layout under its own tag, loads to that state with its parser
 quiesced and its labels as they meant then (`readFields`). -/
 theorem load_saveV3_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV3 c) =
@@ -1243,7 +1304,7 @@ theorem load_save_none_of_cols_zero (c : Ckpt Vt.Vt) (h : c.vt.cols = 0) :
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [Option.bind_eq_bind, Option.bind_some, rVt_eight]
+  simp only [Option.bind_eq_bind, Option.bind_some, rVt_nine]
   rw [rVt_fields, h, ofDecoded_none_of_cols_zero]
   rfl
 
@@ -1606,6 +1667,22 @@ theorem rKeptB_mirrors (follows : Bool) (maxCols maxRows : Option Nat) :
       ← rSavedB_mirrors false, Option.bind_eq_bind, Option.bind_map, Option.map_bind,
       Function.comp_def, Option.map_some]
 
+theorem rEndB_mirrors : Mirrors rEndB rEnd := by
+  intro b i
+  by_cases h : i < b.size
+  · rw [drop_lt h]
+    cases e : endNamed b[i] <;> simp [rEndB, rEnd, h, e]
+  · simp [rEndB, rEnd, h, drop_ge h]
+
+theorem rEndsB_mirrors (follows : Bool) :
+    Mirrors (fun b i => rEndsB follows b i) (fun l => rEnds follows l) := by
+  intro b i
+  cases follows with
+  | false => rfl
+  | true =>
+    simp only [rEndsB, rEnds, ↓reduceIte, ← rListB_mirrors rEndB_mirrors none, Option.bind_eq_bind,
+      Option.bind_map, Option.map_bind, Function.comp_def, Option.map_some]
+
 theorem rVtB_mirrors (version : Nat) : Mirrors (rVtB version) (rVt version) := by
   intro b i
   simp only [rVtB, rVt, Option.bind_eq_bind, ← rNatB_mirrors, Option.bind_map, Option.map_bind,
@@ -1619,8 +1696,8 @@ theorem rVtB_mirrors (version : Nat) : Mirrors (rVtB version) (rVt version) := b
   · simp only [← rListB_mirrors (rRowB_mirrors (some c.1)), ← rCursorB_mirrors, ← rPenB_mirrors,
       ← rModesB_mirrors (2 < version), ← rNatB_mirrors, ← rListB_mirrors rBoolB_mirrors,
       ← rRingB_mirrors, ← rAltB_mirrors _ _ (version == 1), ← rSavedB_mirrors (version == 1),
-      ← rStrB_mirrors, ← rBoolB_mirrors, ← rBellTailB_mirrors, ← rKeptB_mirrors, Option.bind_map,
-      Option.map_bind, Function.comp_def, Option.map_some]
+      ← rStrB_mirrors, ← rBoolB_mirrors, ← rBellTailB_mirrors, ← rKeptB_mirrors, ← rEndsB_mirrors,
+      Option.bind_map, Option.map_bind, Function.comp_def, Option.map_some]
 
 theorem prefixB_mirrors (p : List UInt8) (b : ByteArray) (i : Nat) :
     (prefixB p b i).map (b.data.toList.drop ·) = p.isPrefixOf? (b.data.toList.drop i) := by
@@ -1637,6 +1714,7 @@ position where it starts. -/
 theorem stripMagicB_mirrors (b : ByteArray) :
     (stripMagicB b).map (fun p => (p.1, b.data.toList.drop p.2)) = stripMagic b.data.toList := by
   have hp := prefixB_mirrors magic b 0
+  have h8 := prefixB_mirrors magicV8 b 0
   have h7 := prefixB_mirrors magicV7 b 0
   have h6 := prefixB_mirrors magicV6 b 0
   have h5 := prefixB_mirrors magicV5 b 0
@@ -1644,10 +1722,11 @@ theorem stripMagicB_mirrors (b : ByteArray) :
   have h3 := prefixB_mirrors magicV3 b 0
   have h2 := prefixB_mirrors magicV2 b 0
   have hl := prefixB_mirrors legacyMagic b 0
-  rw [List.drop_zero] at hp h7 h6 h5 h4 h3 h2 hl
+  rw [List.drop_zero] at hp h8 h7 h6 h5 h4 h3 h2 hl
   unfold stripMagicB stripMagic
-  rw [← hp, ← h7, ← h6, ← h5, ← h4, ← h3, ← h2, ← hl]
-  cases prefixB magic b 0 <;> cases prefixB magicV7 b 0 <;> cases prefixB magicV6 b 0 <;>
+  rw [← hp, ← h8, ← h7, ← h6, ← h5, ← h4, ← h3, ← h2, ← hl]
+  cases prefixB magic b 0 <;> cases prefixB magicV8 b 0 <;> cases prefixB magicV7 b 0 <;>
+    cases prefixB magicV6 b 0 <;>
     cases prefixB magicV5 b 0 <;>
     cases prefixB magicV4 b 0 <;>
     cases prefixB magicV3 b 0 <;>
@@ -1713,20 +1792,20 @@ theorem saveBytes_ne_of_grid {c d : Ckpt Vt.Vt} (h : c.vt.grid ≠ d.vt.grid) :
   exact Array.toList_inj.mp rows
 
 /-- **What a linger of format 4 wrote of a checkpoint** of a terminal that holds none of the
-additions of formats 6 to 8: what `saveBytes` writes, with the tag's version byte 4, since version
-5 keeps version 4's layout and versions 6 to 8 extend it. -/
+additions of formats 6 to 9: what `saveBytes` writes, with the tag's version byte 4, since version
+5 keeps version 4's layout and versions 6 to 9 extend it. -/
 theorem saveBytes_tagV4 (c : Ckpt Vt.Vt) : (saveBytes c).set! 4 4 = ⟨(saveV4 c).toArray⟩ := by
   rw [saveBytes_eq]
   show (⟨((save c).toArray).set! 4 4⟩ : ByteArray) = _
   simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
   rfl
 
-/-- A format 4 record with the tag's version byte made 8 is what `saveBytes` writes: the record a
+/-- A format 4 record with the tag's version byte made 9 is what `saveBytes` writes: the record a
 reader that took it for today's would read. -/
 theorem saveV4_retag (c : Ckpt Vt.Vt) :
-    (⟨(saveV4 c).toArray⟩ : ByteArray).set! 4 8 = saveBytes c := by
+    (⟨(saveV4 c).toArray⟩ : ByteArray).set! 4 9 = saveBytes c := by
   rw [saveBytes_eq]
-  show (⟨((saveV4 c).toArray).set! 4 8⟩ : ByteArray) = _
+  show (⟨((saveV4 c).toArray).set! 4 9⟩ : ByteArray) = _
   simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
   rfl
 
@@ -1747,7 +1826,7 @@ theorem save_drop (c : Ckpt Vt.Vt) :
   exact List.drop_left' rfl
 
 /-- **What a format 4 record is**: format 4's tag, then the layout of today's record of the same
-state, which version 5 kept and versions 6 to 8 extend. -/
+state, which version 5 kept and versions 6 to 9 extend. -/
 theorem saveV4_bytes (c : Ckpt Vt.Vt) :
     saveV4 c = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (saveBytes c).data.toList.drop 5 := by
   rw [saveBytes_eq]
@@ -1772,6 +1851,36 @@ theorem loadBytes_format4 (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) (old : Byt
   rw [same]
   exact loadBytes_saveV4_live c h
 
+/-- A format 8 record `loadBytes` reads as `load_saveV8_live` says: the state, its parser
+quiesced, with its labels as they are. -/
+theorem loadBytes_saveV8_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
+    loadBytes ⟨(saveV8 c).toArray⟩ = some { c with vt := c.vt.quiesce } := by
+  rw [loadBytes_eq]
+  exact load_saveV8_live c h
+
+/-- **What a format 8 record is**: format 8's tag, then the layout of today's record of the same
+state, which version 9 extends. -/
+theorem saveV8_bytes (c : Ckpt Vt.Vt) :
+    saveV8 c = [0x4C, 0x4E, 0x47, 0x52, 8] ++ (saveBytes c).data.toList.drop 5 := by
+  rw [saveBytes_eq]
+  simp only [save_drop, saveV8, magicV8, List.append_assoc]
+
+/-- **A record a linger of format 8 wrote reads as today's does**: a format 8 record, format 8's
+tag then today's layout, which extends format 8's, loads to its state with its parser quiesced
+and its labels as they are. -/
+theorem loadBytes_format8 (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) (old : ByteArray)
+    (format8 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 8] ++ (saveBytes c).data.toList.drop 5) :
+    loadBytes old = some { c with vt := c.vt.quiesce } := by
+  have same : old = ⟨(saveV8 c).toArray⟩ := by
+    cases old with
+    | mk data =>
+      congr
+      apply Array.toList_inj.mp
+      rw [List.toList_toArray, saveV8_bytes]
+      exact format8
+  rw [same]
+  exact loadBytes_saveV8_live c h
+
 /-- A format 7 record `loadBytes` reads as `load_saveV7_live` says: the state, its parser
 quiesced, with its labels as they are. -/
 theorem loadBytes_saveV7_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
@@ -1780,7 +1889,7 @@ theorem loadBytes_saveV7_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   exact load_saveV7_live c h
 
 /-- **What a format 7 record is**: format 7's tag, then the layout of today's record of the same
-state, which version 8 extends. -/
+state, which versions 8 and 9 extend. -/
 theorem saveV7_bytes (c : Ckpt Vt.Vt) :
     saveV7 c = [0x4C, 0x4E, 0x47, 0x52, 7] ++ (saveBytes c).data.toList.drop 5 := by
   rw [saveBytes_eq]
@@ -1810,7 +1919,7 @@ theorem loadBytes_saveV6_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   exact load_saveV6_live c h
 
 /-- **What a format 6 record is**: format 6's tag, then the layout of today's record of the same
-state, which versions 7 and 8 extend. -/
+state, which versions 7 to 9 extend. -/
 theorem saveV6_bytes (c : Ckpt Vt.Vt) :
     saveV6 c = [0x4C, 0x4E, 0x47, 0x52, 6] ++ (saveBytes c).data.toList.drop 5 := by
   rw [saveBytes_eq]
@@ -1840,7 +1949,7 @@ theorem loadBytes_saveV5_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   exact load_saveV5_live c h
 
 /-- **What a format 5 record is**: format 5's tag, then the layout of today's record of the same
-state, which versions 6 to 8 extend. -/
+state, which versions 6 to 9 extend. -/
 theorem saveV5_bytes (c : Ckpt Vt.Vt) :
     saveV5 c = [0x4C, 0x4E, 0x47, 0x52, 5] ++ (saveBytes c).data.toList.drop 5 := by
   rw [saveBytes_eq]
@@ -1892,8 +2001,8 @@ theorem readFields_three (labels : List (String × String))
   simp [readFields, described, undescribed, importDescription, window]
 
 /-- **What a linger of format 3 wrote of a checkpoint** of a terminal that holds none of the
-additions of formats 6 to 8: what `saveBytes` writes, with the tag's version byte 3, since
-versions 4 and 5 keep version 3's layout and versions 6 to 8 extend it. -/
+additions of formats 6 to 9: what `saveBytes` writes, with the tag's version byte 3, since
+versions 4 and 5 keep version 3's layout and versions 6 to 9 extend it. -/
 theorem saveBytes_tagV3 (c : Ckpt Vt.Vt) : (saveBytes c).set! 4 3 = ⟨(saveV3 c).toArray⟩ := by
   rw [saveBytes_eq]
   show (⟨((save c).toArray).set! 4 3⟩ : ByteArray) = _
@@ -1911,7 +2020,7 @@ theorem loadBytes_saveV3_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   exact load_saveV3_live c h
 
 /-- **What a format 3 record is**: format 3's tag, then the layout of today's record of the same
-state, which versions 4 and 5 kept and versions 6 to 8 extend. -/
+state, which versions 4 and 5 kept and versions 6 to 9 extend. -/
 theorem saveV3_bytes (c : Ckpt Vt.Vt) :
     saveV3 c = [0x4C, 0x4E, 0x47, 0x52, 3] ++ (saveBytes c).data.toList.drop 5 := by
   rw [saveBytes_eq]

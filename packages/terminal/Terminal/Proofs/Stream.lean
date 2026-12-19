@@ -40,9 +40,7 @@ theorem tt_foldl {α : Type} (f : Vt → α → Vt) (hf : ∀ w a, (f w a).title
   | nil => rfl
   | cons a l ih => rw [List.foldl_cons, ih, hf]
 
-theorem tt_scrollUp (v : Vt) : v.scrollUp.title = v.title := by
-  obtain ⟨sb, e⟩ := scrollUpIn_fields v v.top v.bot true
-  rw [Vt.scrollUp, e]
+theorem tt_scrollUp (v : Vt) : v.scrollUp.title = v.title := by rw [Vt.scrollUp, scrollUpIn_fields]
 
 theorem tt_lineFeed (v : Vt) : v.lineFeed.title = v.title := by rw [frame_lineFeed]
 

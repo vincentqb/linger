@@ -270,10 +270,10 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     Good v := by
   unfold Vt.ofDecoded at h
@@ -316,9 +316,9 @@ theorem ofDecoded_none_of_cols_zero {rows : Nat} {grid : Array Row} {cursor : Cu
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} :
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} :
     Vt.ofDecoded 0 rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell last slots altKept altSaved =
+        shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
       none := by
   have hno (g : Array Row) (a : Option (Array Row × Saved)) (k : Array Row) :
     (Vt.decodedOk 0 rows cursor modes.origin top bot sb a saved altSaved &&
@@ -377,7 +377,8 @@ theorem setModes_invariant (P : Vt → Prop) (priv on : Bool) (ps : List (Nat ×
 
 /-! ### The caps and the `CSI u` split, which need no `Good` -/
 
-theorem ring_push_le {r : Ring} (row : Row) (h : r.size ≤ sbCap) : (r.push row).size ≤ sbCap := by
+theorem ring_push_le {r : Ring} (row : Row) (e : End) (h : r.size ≤ sbCap) :
+    (r.push row e).size ≤ sbCap := by
   unfold Ring.size at h ⊢
   unfold Ring.push
   split
@@ -392,22 +393,34 @@ theorem ring_push_le {r : Ring} (row : Row) (h : r.size ≤ sbCap) : (r.push row
       omega
   · simpa [Array.size_setIfInBounds] using h
 
-theorem ring_pushAll_le {r : Ring} (rows : List Row) (h : r.size ≤ sbCap) :
-    (rows.foldl Ring.push r).size ≤ sbCap := by
+theorem ring_pushAll_le {r : Ring} (rows : List (Row × End)) (h : r.size ≤ sbCap) :
+    (r.pushAll rows).size ≤ sbCap := by
   induction rows generalizing r with
   | nil => exact h
-  | cons row rows ih => exact ih (ring_push_le row h)
+  | cons p rows ih => exact ih (ring_push_le p.1 p.2 h)
 
-/-- A resize rewrites only the size, the screens, the history, the cursors, the scroll region and
-the tab ruler, sets the clamped size and, when the size changes, closes a synchronized update:
-every other field is the old state's. -/
+/-- Hardening the history's newest row keeps its rows. -/
+theorem ring_hardenNewest_data (r : Ring) : r.hardenNewest.data = r.data := rfl
+
+/-- …and its start. -/
+theorem ring_hardenNewest_start (r : Ring) : r.hardenNewest.start = r.start := rfl
+
+/-- …and so what it reads. -/
+theorem ring_hardenNewest_toList (r : Ring) : r.hardenNewest.toList = r.toList := rfl
+
+theorem ring_hardenNewest_le {r : Ring} (h : r.size ≤ sbCap) : r.hardenNewest.size ≤ sbCap := h
+
+/-- A resize rewrites only the size, the screens, how their rows end, the history, the cursors, the
+scroll region and the tab ruler, sets the clamped size and, when the size changes, closes a
+synchronized update: every other field is the old state's. -/
 theorem resize_with (v : Vt) (cols rows : Nat) :
     ∃ (grid : Array Row) (sb : Ring) (altGrid : Option (Array Row × Saved)) (cursor : Cursor) (saved
-      : Saved) (top bot : Nat) (tabs : Array Bool) (altKept : Array Row) (altSaved : Saved),
+      : Saved) (top bot : Nat) (tabs : Array Bool) (altKept : Array Row) (altSaved : Saved) (ends
+      stashEnds keptEnds : Array End),
       v.resize cols rows =
         { v with
           cols := clampDim cols, rows := clampDim rows, grid, sb, altGrid, cursor, saved, top, bot,
-          tabs, altKept, altSaved,
+          tabs, altKept, altSaved, ends, stashEnds, keptEnds,
           modes :=
             if clampDim cols = v.cols ∧ clampDim rows = v.rows then v.modes
             else { v.modes with synchronized := false } } := by
@@ -416,18 +429,18 @@ theorem resize_with (v : Vt) (cols rows : Nat) :
   by_cases hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows
   · rw [ite_eq_left hsame, ite_eq_left hsame]
     exact
-      ⟨v.grid, v.sb, v.altGrid, v.cursor, v.saved, v.top, v.bot, v.tabs, v.altKept, v.altSaved, by
-        rw [hsame.1, hsame.2]⟩
+      ⟨v.grid, v.sb, v.altGrid, v.cursor, v.saved, v.top, v.bot, v.tabs, v.altKept, v.altSaved,
+        v.ends, v.stashEnds, v.keptEnds, by rw [hsame.1, hsame.2]⟩
   · rw [ite_eq_right hsame, ite_eq_right hsame]
     cases v.altGrid with
-    | none => exact ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
-    | some x => exact ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
+    | none => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    | some x => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
 
 /-- A resize sets the clamped size. -/
 theorem resize_dims (v : Vt) (cols rows : Nat) :
     (v.resize cols rows).colCount = clampDim cols ∧
       (v.resize cols rows).rowCount = clampDim rows := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
   exact ⟨rfl, rfl⟩
 
@@ -733,17 +746,34 @@ theorem backTab {v : Vt} (h : Good v) : Good v.backTab := by
     set_cursor v _ (by have := h.colsPos; dsimp only; omega) h.curY h.originIn
       (pend_of_false rfl) h
 
-/-! ## Scrolling — grid + ring only; the cursor is untouched -/
+/-! ## Scrolling — grid, ends + ring only; the cursor is untouched -/
+
+/-- How a row ends is no part of `Good`. -/
+theorem setEnd {v : Vt} (y : Nat) (e : End) (h : Good v) : Good (v.setEnd y e) := { h with }
+
+theorem scrollUpPush {v : Vt} (t b : Nat) (allowSb : Bool) (e : End) (h : Good v) :
+    Good (v.scrollUpPush t b allowSb e) := by
+  have hsb : (v.scrollUpPush t b allowSb e).sb.size ≤ sbCap := by
+    unfold Vt.scrollUpPush
+    dsimp only
+    split
+    · split
+      · exact ring_push_le _ _ h.sbLe
+      · exact h.sbLe
+    · exact h.sbLe
+  exact { h with sbLe := hsb }
 
 theorem scrollUpIn {v : Vt} (t b : Nat) (allowSb : Bool) (h : Good v) :
-    Good (v.scrollUpIn t b allowSb) := by
-  unfold Vt.scrollUpIn
-  dsimp only
-  split
-  · exact { h with sbLe := ring_push_le _ h.sbLe }
-  · exact { h with }
+    Good (v.scrollUpIn t b allowSb) := scrollUpPush t b allowSb _ h
 
-theorem scrollDownIn {v : Vt} (t b : Nat) (h : Good v) : Good (v.scrollDownIn t b) := { h with }
+theorem scrollDownIn {v : Vt} (t b : Nat) (h : Good v) : Good (v.scrollDownIn t b) := by
+  have hsb : (v.scrollDownIn t b).sb.size ≤ sbCap := by
+    unfold Vt.scrollDownIn
+    dsimp only
+    split
+    · exact h.sbLe
+    · exact h.sbLe
+  exact { h with sbLe := hsb }
 
 theorem scrollUp {v : Vt} (h : Good v) : Good v.scrollUp := scrollUpIn _ _ _ h
 
@@ -966,17 +996,29 @@ cells through `getD` chains, and letting a proof descend into those is what made
 
 theorem mendRow {v : Vt} (x y : Nat) (h : Good v) : Good (v.mendRow x y) := set_grid _ h
 
+theorem wrapEnding {v : Vt} (e : End) (h : Good v) : Good (v.wrapEnding e) := by
+  unfold Vt.wrapEnding
+  split
+  · split
+    · exact setEnd _ _ (lineFeed (carriageReturn h))
+    · exact scrollUpPush _ _ _ _ (carriageReturn h)
+  · split
+    · exact setEnd _ _ (lineFeed (carriageReturn h))
+    · exact lineFeed (carriageReturn h)
+
 theorem printWrap {v : Vt} (h : Good v) : Good v.printWrap := by
   unfold Vt.printWrap
   split
-  · exact lineFeed (carriageReturn h)
+  · exact wrapEnding _ h
   · exact clearPending h
 
 theorem printWideWrap {v : Vt} (w : Nat) (h : Good v) : Good (v.printWideWrap w) := by
   unfold Vt.printWideWrap
   split
-  · exact lineFeed (carriageReturn h)
+  · exact wrapEnding _ (mendRow _ _ (putCell _ _ _ h))
   · exact h
+
+theorem printEnds {v : Vt} (w : Nat) (h : Good v) : Good (v.printEnds w) := { h with }
 
 theorem printShift {v : Vt} (w : Nat) (h : Good v) : Good (v.printShift w) := by
   unfold Vt.printShift
@@ -998,9 +1040,23 @@ theorem printAdvance {v : Vt} (w : Nat) (h : Good v) : Good (v.printAdvance w) :
   unfold Vt.printAdvance
   dsimp only
   split
-  · exact set_cursor v _ (by dsimp only; omega) h.curY h.originIn (fun _ => by dsimp only; omega) h
+  · have h' :
+      Good
+        { v with
+          cursor :=
+            { v.cursor with
+              x := v.cols - 1, pending := true } } :=
+      set_cursor v _ (by dsimp only; omega) h.curY h.originIn (fun _ => by dsimp only; omega) h
+    exact { h' with }
   · rename_i hlt
-    exact set_cursor v _ (by dsimp only; omega) h.curY h.originIn (pend_of_false rfl) h
+    have h' :
+      Good
+        { v with
+          cursor :=
+            { v.cursor with
+              x := v.cursor.x + w, pending := false } } :=
+      set_cursor v _ (by dsimp only; omega) h.curY h.originIn (pend_of_false rfl) h
+    exact { h' with }
 
 theorem printMark {v : Vt} (ch : Char) (h : Good v) : Good (v.printMark ch) := by
   unfold Vt.printMark
@@ -1586,7 +1642,9 @@ theorem frame_moveTo (v : Vt) (x y : Nat) :
     v.moveTo x y = { v with cursor := (v.moveTo x y).cursor } := by rfl
 
 theorem frame_eraseRowSpan (v : Vt) (y a b : Nat) :
-    v.eraseRowSpan y a b = { v with grid := (v.eraseRowSpan y a b).grid } := by rfl
+    v.eraseRowSpan y a b =
+      { v with grid := (v.eraseRowSpan y a b).grid, ends := (v.eraseRowSpan y a b).ends } := by
+  rfl
 
 /-- The in-place erase is the read-then-write, as `putCell_eq` is for one cell. -/
 theorem eraseRowSpan_eq (v : Vt) (y a b : Nat) :
@@ -1596,25 +1654,46 @@ theorem eraseRowSpan_eq (v : Vt) (y a b : Nat) :
           v.grid.setIfInBounds y
             ((List.range (b - a)).foldl
                 (fun (r : Row) i => r.setIfInBounds (a + i) (Cell.erased v.pen))
-                (v.getRow y)).mend } := by
+                (v.getRow y)).mend,
+        ends := if a ≤ v.cols - 1 ∧ v.cols - 1 < b then setEndAt v.ends y .hard else v.ends } := by
   rw [Vt.eraseRowSpan, Vt.getRow,
     setIfInBounds_getD_eq_modify v.grid y _ fun row =>
       ((List.range (b - a)).foldl (fun (r : Row) i => r.setIfInBounds (a + i) (Cell.erased v.pen))
           row).mend]
 
-/-- Branching operation: one `split`, both branches record updates.
-`scrollUpIn` may also push the evicted line to scrollback. -/
+/-- A record update: the grid, how its rows end and the history, to which `scrollUpPush` may
+push the evicted line. -/
+theorem frame_scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
+    v.scrollUpPush t b a e =
+      { v with
+        grid := (v.scrollUpPush t b a e).grid, sb := (v.scrollUpPush t b a e).sb,
+        ends := (v.scrollUpPush t b a e).ends } := by
+  rfl
+
 theorem frame_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) :
     v.scrollUpIn t b a =
       { v with
-        grid := (v.scrollUpIn t b a).grid, sb := (v.scrollUpIn t b a).sb } := by
-  unfold Vt.scrollUpIn; dsimp only; split <;> rfl
+        grid := (v.scrollUpIn t b a).grid, sb := (v.scrollUpIn t b a).sb,
+        ends := (v.scrollUpIn t b a).ends } := by
+  rfl
+
+/-- A scroll that pushes nothing (DL) changes of the history at most how its rows end. -/
+theorem frame_scrollUpIn_false (v : Vt) (t b : Nat) :
+    v.scrollUpIn t b false =
+      { v with
+        grid := (v.scrollUpIn t b false).grid, ends := (v.scrollUpIn t b false).ends,
+        sb := { v.sb with ends := (v.scrollUpIn t b false).sb.ends } } := by
+  unfold Vt.scrollUpIn Vt.scrollUpPush
+  dsimp only
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  split <;> rfl
 
 /-- Composite over stages: `lineFeed` moves the cursor and may scroll. -/
 theorem frame_lineFeed (v : Vt) :
     v.lineFeed =
       { v with
-        grid := v.lineFeed.grid, cursor := v.lineFeed.cursor, sb := v.lineFeed.sb } := by
+        grid := v.lineFeed.grid, cursor := v.lineFeed.cursor, sb := v.lineFeed.sb,
+        ends := v.lineFeed.ends } := by
   unfold Vt.lineFeed Vt.scrollUp Vt.scrollUpIn Vt.clearPending
   dsimp only
   repeat' split
@@ -1665,8 +1744,15 @@ theorem frame_carriageReturn (v : Vt) :
 theorem frame_setCol (v : Vt) (x : Nat) :
     v.setCol x = { v with cursor := (v.setCol x).cursor } := by rfl
 
+/-- A scroll down changes of the history at most how its rows end. -/
 theorem frame_scrollDownIn (v : Vt) (t b : Nat) :
-    v.scrollDownIn t b = { v with grid := (v.scrollDownIn t b).grid } := by rfl
+    v.scrollDownIn t b =
+      { v with
+        grid := (v.scrollDownIn t b).grid, ends := (v.scrollDownIn t b).ends,
+        sb := { v.sb with ends := (v.scrollDownIn t b).sb.ends } } := by
+  unfold Vt.scrollDownIn
+  dsimp only
+  split <;> rfl
 
 theorem frame_applySgr (v : Vt) (ps : List (Nat × Bool)) :
     v.applySgr ps = { v with pen := (v.applySgr ps).pen } := by rfl
@@ -1690,7 +1776,7 @@ theorem frame_backspace (v : Vt) : v.backspace = { v with cursor := v.backspace.
 theorem frame_tab (v : Vt) : v.tab = { v with cursor := v.tab.cursor } := by rfl
 
 theorem frame_eraseLine (v : Vt) (m : Nat) :
-    v.eraseLine m = { v with grid := (v.eraseLine m).grid } := by
+    v.eraseLine m = { v with grid := (v.eraseLine m).grid, ends := (v.eraseLine m).ends } := by
   unfold Vt.eraseLine; repeat' split
   all_goals rfl
 
@@ -1703,52 +1789,115 @@ theorem frame_grid_foldl {α : Type} (f : Vt → α → Vt)
   intro w a hw
   exact (hf w a).trans (congrArg (fun u => { u with grid := (f w a).grid }) hw)
 
-/-- Inserting lines leaves history and all metadata unchanged, even for an arbitrary incoming
-record: it writes the grid and the cursor alone. -/
+/-- The same for updates of the grid and how its rows end. -/
+theorem frame_gridEnds_foldl {α : Type} (f : Vt → α → Vt)
+    (hf : ∀ w a, f w a = { w with grid := (f w a).grid, ends := (f w a).ends }) (l : List α)
+    (v : Vt) : l.foldl f v = { v with grid := (l.foldl f v).grid, ends := (l.foldl f v).ends } := by
+  refine invariant_foldl (fun w => w = { v with grid := w.grid, ends := w.ends }) f ?_ l v rfl
+  intro w a hw
+  exact
+    (hf w a).trans (congrArg (fun u => { u with grid := (f w a).grid, ends := (f w a).ends }) hw)
+
+/-- The same for updates of the grid, how its rows end and how the history's rows end. -/
+theorem frame_screen_foldl {α : Type} (f : Vt → α → Vt)
+    (hf :
+      ∀ w a,
+        f w a =
+          { w with
+            grid := (f w a).grid, ends := (f w a).ends,
+            sb := { w.sb with ends := (f w a).sb.ends } })
+    (l : List α) (v : Vt) :
+    l.foldl f v =
+      { v with
+        grid := (l.foldl f v).grid, ends := (l.foldl f v).ends,
+        sb := { v.sb with ends := (l.foldl f v).sb.ends } } := by
+  refine
+    invariant_foldl
+      (fun w => w = { v with grid := w.grid, ends := w.ends, sb := { v.sb with ends := w.sb.ends } })
+      f ?_ l v rfl
+  intro w a hw
+  exact
+    (hf w a).trans
+      (congrArg
+        (fun u =>
+          { u with
+            grid := (f w a).grid, ends := (f w a).ends,
+            sb := { u.sb with ends := (f w a).sb.ends } })
+        hw)
+
+/-- Inserting lines leaves the history's rows and all metadata unchanged, even for an arbitrary
+incoming record: it writes the grid, how its rows end, the cursor and, at the main screen's top,
+how the history's newest row ends. -/
 theorem frame_insertLines (v : Vt) (n : Nat) :
     v.insertLines n =
-      { v with grid := (v.insertLines n).grid, cursor := (v.insertLines n).cursor } := by
+      { v with
+        grid := (v.insertLines n).grid, cursor := (v.insertLines n).cursor,
+        ends := (v.insertLines n).ends, sb := { v.sb with ends := (v.insertLines n).sb.ends } } := by
   unfold Vt.insertLines Vt.repeatAtMost
   dsimp only
   split
   · rfl
-  · rw [frame_grid_foldl _ (fun w _ => frame_scrollDownIn w _ _) _ _]
+  · rw [frame_screen_foldl _ (fun w _ => frame_scrollDownIn w _ _) _ _]
     rfl
 
 /-- Deleting lines never adds history, including at the full-screen region. -/
 theorem frame_deleteLines (v : Vt) (n : Nat) :
     v.deleteLines n =
-      { v with grid := (v.deleteLines n).grid, cursor := (v.deleteLines n).cursor } := by
+      { v with
+        grid := (v.deleteLines n).grid, cursor := (v.deleteLines n).cursor,
+        ends := (v.deleteLines n).ends, sb := { v.sb with ends := (v.deleteLines n).sb.ends } } := by
   unfold Vt.deleteLines Vt.repeatAtMost
   dsimp only
   split
   · rfl
-  · rw [frame_grid_foldl _ (fun _ _ => rfl) _ _]
+  · rw [frame_screen_foldl _ (fun w _ => frame_scrollUpIn_false w _ _) _ _]
     rfl
 
-/-- Screen erasure writes only cells, and in mode 3 only clears the history.
+/-- Screen erasure writes only cells and how rows end, and in mode 3 only clears the history.
 Every other field, including complete tab contents and saved state, is exact. -/
 theorem frame_eraseScreen (v : Vt) (m : Nat) :
     v.eraseScreen m =
       { v with
-        grid := (v.eraseScreen m).grid, sb := if m = 3 then {} else v.sb } := by
+        grid := (v.eraseScreen m).grid, ends := (v.eraseScreen m).ends,
+        sb := if m = 3 then {} else v.sb } := by
   unfold Vt.eraseScreen
   split
   · exact
-      (frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
-        (congrArg (fun (w : Vt) => { w with grid := (v.eraseScreen 0).grid }) (frame_eraseLine v 0))
+      (frame_gridEnds_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
+        (congrArg
+          (fun (w : Vt) =>
+            { w with grid := (v.eraseScreen 0).grid, ends := (v.eraseScreen 0).ends })
+          (frame_eraseLine v 0))
   · exact
-      (frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
-        (congrArg (fun (w : Vt) => { w with grid := (v.eraseScreen 1).grid }) (frame_eraseLine v 1))
-  · exact frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v
+      (frame_gridEnds_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
+        (congrArg
+          (fun (w : Vt) =>
+            { w with grid := (v.eraseScreen 1).grid, ends := (v.eraseScreen 1).ends })
+          (frame_eraseLine v 1))
+  · exact frame_gridEnds_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v
   · rfl
   · simp only [ite_eq_right (by assumption : m ≠ 3)]
 
 theorem frame_reverseIndex (v : Vt) :
     v.reverseIndex =
       { v with
-        grid := v.reverseIndex.grid, cursor := v.reverseIndex.cursor } := by
+        grid := v.reverseIndex.grid, cursor := v.reverseIndex.cursor, ends := v.reverseIndex.ends,
+        sb := { v.sb with ends := v.reverseIndex.sb.ends } } := by
   unfold Vt.reverseIndex Vt.scrollDown Vt.scrollDownIn Vt.clearPending
+  dsimp only
+  repeat' split
+  all_goals rfl
+
+theorem frame_setEnd (v : Vt) (y : Nat) (e : End) :
+    v.setEnd y e = { v with ends := (v.setEnd y e).ends } := by rfl
+
+theorem frame_wrapEnding (v : Vt) (e : End) :
+    v.wrapEnding e =
+      { v with
+        grid := (v.wrapEnding e).grid, cursor := (v.wrapEnding e).cursor,
+        sb := (v.wrapEnding e).sb, ends := (v.wrapEnding e).ends } := by
+  unfold Vt.wrapEnding Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
+    Vt.setEnd
   dsimp only
   repeat' split
   all_goals rfl
@@ -1756,21 +1905,25 @@ theorem frame_reverseIndex (v : Vt) :
 theorem frame_printWrap (v : Vt) :
     v.printWrap =
       { v with
-        grid := v.printWrap.grid, cursor := v.printWrap.cursor, sb := v.printWrap.sb } := by
-  unfold Vt.printWrap Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
-  dsimp only
-  repeat' split
-  all_goals rfl
+        grid := v.printWrap.grid, cursor := v.printWrap.cursor, sb := v.printWrap.sb,
+        ends := v.printWrap.ends } := by
+  unfold Vt.printWrap
+  split
+  · exact frame_wrapEnding v _
+  · rfl
 
 theorem frame_printWideWrap (v : Vt) (w : Nat) :
     v.printWideWrap w =
       { v with
         grid := (v.printWideWrap w).grid, cursor := (v.printWideWrap w).cursor,
-        sb := (v.printWideWrap w).sb } := by
-  unfold Vt.printWideWrap Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
-  dsimp only
-  repeat' split
-  all_goals rfl
+        sb := (v.printWideWrap w).sb, ends := (v.printWideWrap w).ends } := by
+  unfold Vt.printWideWrap
+  split
+  · exact frame_wrapEnding _ _
+  · rfl
+
+theorem frame_printEnds (v : Vt) (w : Nat) :
+    v.printEnds w = { v with ends := (v.printEnds w).ends } := by rfl
 
 theorem frame_printShift (v : Vt) (w : Nat) :
     v.printShift w = { v with grid := (v.printShift w).grid } := by
@@ -1796,32 +1949,38 @@ theorem frame_printMark (v : Vt) (ch : Char) :
   all_goals rfl
 
 theorem frame_printAdvance (v : Vt) (w : Nat) :
-    v.printAdvance w = { v with cursor := (v.printAdvance w).cursor } := by
+    v.printAdvance w =
+      { v with cursor := (v.printAdvance w).cursor, ends := (v.printAdvance w).ends } := by
   unfold Vt.printAdvance; dsimp only; split <;> rfl
 
 theorem frame_toAlt (v : Vt) :
     v.toAlt =
       { v with
         grid := v.toAlt.grid, saved := v.toAlt.saved, altGrid := v.toAlt.altGrid,
-        altKept := v.toAlt.altKept, altSaved := v.toAlt.altSaved } := by
+        altKept := v.toAlt.altKept, altSaved := v.toAlt.altSaved, ends := v.toAlt.ends,
+        stashEnds := v.toAlt.stashEnds, keptEnds := v.toAlt.keptEnds } := by
   unfold Vt.toAlt; split <;> rfl
 
 theorem frame_toMain (v : Vt) :
     v.toMain =
       { v with
         grid := v.toMain.grid, saved := v.toMain.saved, altGrid := v.toMain.altGrid,
-        altKept := v.toMain.altKept, altSaved := v.toMain.altSaved } := by
+        altKept := v.toMain.altKept, altSaved := v.toMain.altSaved, ends := v.toMain.ends,
+        stashEnds := v.toMain.stashEnds, keptEnds := v.toMain.keptEnds } := by
   unfold Vt.toMain; split <;> rfl
 
 theorem frame_cleared (v : Vt) :
-    v.cleared = { v with grid := v.cleared.grid, cursor := v.cleared.cursor } := rfl
+    v.cleared =
+      { v with grid := v.cleared.grid, cursor := v.cleared.cursor, ends := v.cleared.ends } :=
+  rfl
 
 theorem frame_enterAlt (v : Vt) :
     v.enterAlt =
       { v with
         grid := v.enterAlt.grid, cursor := v.enterAlt.cursor, saved := v.enterAlt.saved,
         altGrid := v.enterAlt.altGrid, altKept := v.enterAlt.altKept,
-        altSaved := v.enterAlt.altSaved } := by
+        altSaved := v.enterAlt.altSaved, ends := v.enterAlt.ends,
+        stashEnds := v.enterAlt.stashEnds, keptEnds := v.enterAlt.keptEnds } := by
   unfold Vt.enterAlt Vt.cleared Vt.saveCursor Vt.toAlt; dsimp only; split <;> rfl
 
 theorem frame_leaveAltClear (v : Vt) :
@@ -1829,7 +1988,9 @@ theorem frame_leaveAltClear (v : Vt) :
       { v with
         grid := v.leaveAltClear.grid, cursor := v.leaveAltClear.cursor,
         saved := v.leaveAltClear.saved, altGrid := v.leaveAltClear.altGrid,
-        altKept := v.leaveAltClear.altKept, altSaved := v.leaveAltClear.altSaved } := by
+        altKept := v.leaveAltClear.altKept, altSaved := v.leaveAltClear.altSaved,
+        ends := v.leaveAltClear.ends, stashEnds := v.leaveAltClear.stashEnds,
+        keptEnds := v.leaveAltClear.keptEnds } := by
   unfold Vt.leaveAltClear Vt.cleared Vt.toMain
   dsimp only
   repeat' split
@@ -1842,7 +2003,8 @@ theorem frame_leaveAlt (v : Vt) :
         modes := v.leaveAlt.modes, saved := v.leaveAlt.saved, altGrid := v.leaveAlt.altGrid,
         altKept := v.leaveAlt.altKept, altSaved := v.leaveAlt.altSaved,
         g0Line := v.leaveAlt.g0Line, g1Line := v.leaveAlt.g1Line,
-        shiftOut := v.leaveAlt.shiftOut } := by
+        shiftOut := v.leaveAlt.shiftOut, ends := v.leaveAlt.ends,
+        stashEnds := v.leaveAlt.stashEnds, keptEnds := v.leaveAlt.keptEnds } := by
   unfold Vt.leaveAlt Vt.restoreCursor Vt.restoreFrom Vt.toMain
   split <;> rfl
 
@@ -2017,6 +2179,9 @@ theorem off_printWideWrap (v : Vt) (w : Nat) : offScreen (v.printWideWrap w) = o
 theorem off_printShift (v : Vt) (w : Nat) : offScreen (v.printShift w) = offScreen v := by
   rw [frame_printShift]; rfl
 
+theorem off_printEnds (v : Vt) (w : Nat) : offScreen (v.printEnds w) = offScreen v := by
+  rw [frame_printEnds]; rfl
+
 theorem off_printPut (v : Vt) (ch : Char) (w : Nat) :
     offScreen (v.printPut ch w) = offScreen v := by
   rw [frame_printPut]; rfl
@@ -2027,7 +2192,7 @@ theorem off_printAdvance (v : Vt) (w : Nat) : offScreen (v.printAdvance w) = off
 theorem off_printMark (v : Vt) (ch : Char) : offScreen (v.printMark ch) = offScreen v := by
   rw [frame_printMark]; rfl
 
-/-- Printing preserves every field outside the grid, cursor and history. -/
+/-- Printing preserves every field outside the grid, how its rows end, the cursor and history. -/
 theorem off_print (v : Vt) (ch : Char) : offScreen (v.print ch) = offScreen v := by
   unfold Vt.print
   dsimp only

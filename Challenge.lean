@@ -3479,6 +3479,15 @@ theorem formats_round_trip_rejects_refuses_seven :
   sorry
 
 @[kills formats_round_trip]
+theorem formats_round_trip_rejects_refuses_eight :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesEight Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
 theorem formats_round_trip_rejects_forgets_repeat :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →

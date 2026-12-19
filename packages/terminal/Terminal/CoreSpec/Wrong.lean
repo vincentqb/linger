@@ -309,6 +309,29 @@ def oscNewest {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List U
     feed v ([0x1B, 0x5D] ++ newest oscKept (bytes.drop 2))
   else feed v bytes
 
+/-- The history's ends, every one hard, as a terminal that keeps no wraps would read them: a row
+whose line a wrap left running on into the screen's row 0 is read as ending with itself. -/
+@[expose]
+def hardHistory {V : Type} (scrollback : V → List Row) (v : V) : List End :=
+  (scrollback v).map fun _ => .hard
+
+/-- The history without its newest row, as a terminal that dropped the row a scroll pushed off the
+top of the screen would read it. -/
+@[expose]
+def droppedNewest {V : Type} (scrollback : V → List Row) (v : V) : List Row :=
+  (scrollback v).dropLast
+
+/-- The history's ends with the newest read soft while the screen's row 0 holds only blanks of the
+default pen, as Ghostty 1.4.0, kitty 0.51.1 and xterm 414 show the newest once RI at row 0 has
+blanked that row: still running on into a row that no longer continues it. It errs too where row
+0 is blank for any other reason and the newest ends hard. -/
+@[expose]
+def newestSoft {V : Type} (getRow : V → Nat → Row) (historyEnds : V → List End) (v : V) :
+    List End :=
+  if (getRow v 0).all (fun c => decide (c = {})) then
+    (historyEnds v).dropLast ++ ((historyEnds v).getLast?.map fun _ => End.soft).toList
+  else historyEnds v
+
 end Ref
 
 /-! ### Wrong parts of a live terminal's history and shape -/

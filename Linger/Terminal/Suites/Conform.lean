@@ -61,11 +61,12 @@ def fixture : List Seq :=
     .print '0', .print '!', .set .wrap true, .ind, .title false "fixture"]
 
 /-- The screen a fresh terminal of this size shows, as the reference holds it: blank, homed, the
-default pen and modes, the whole screen as the region and a tab stop every eight columns. -/
+default pen and modes, the whole screen as the region, a tab stop every eight columns and an
+empty history that keeps the emulator's `sbCap` rows. -/
 def fresh (cols rows : Nat) : Screen :=
   { cols, rows, cell := fun _ _ => {}, x := 0, y := 0, pending := false, pen := {}, modes := {},
     top := 0, bot := rows - 1, tabs := fun i => i % 8 == 0 && i != 0, saved := {}, main := none,
-    title := "", bell := false }
+    title := "", bell := false, cap := sbCap }
 
 /-- What tmux 3.8 showed for the fixture's bytes on a 10×6 pane: its rows, as `capture-pane -p`
 printed them padded to the width, the cursor and the title. -/

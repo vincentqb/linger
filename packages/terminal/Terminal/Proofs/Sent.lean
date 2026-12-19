@@ -4768,12 +4768,13 @@ theorem addedLines_of_grows {v w : Vt} (hv : v.sb.data.size ≤ sbCap) (hg : Gro
       v.sb.data.size ≤ w.sb.data.size := by
   obtain ⟨added, he⟩ := hg
   have hsize := ring_size_pushAll v.sb added hv
-  rw [← he] at hsize
+  rw [← he.size] at hsize
   have heq : w.sb.data.size = v.sb.data.size + added.length := by omega
   cases added with
   | nil =>
-    simp only [List.foldl_nil] at he
-    simp [addedLines, he]
+    have hd : w.sb.data = v.sb.data := he.1
+    have hs : w.sb.start = v.sb.start := he.2
+    simp [addedLines, hd, hs]
   | cons row rows =>
     simp only [List.length_cons] at heq
     have hlt : v.sb.data.size < w.sb.data.size := by omega
@@ -4801,7 +4802,7 @@ theorem feed_lines {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
     have hmid : (v.step b).sb.data.size ≤ ((v.step b).feed bs).sb.data.size := by
       obtain ⟨added, he⟩ := hrest'
       have := ring_size_pushAll (v.step b).sb added good.sbLe
-      rw [← he] at this
+      rw [← he.size] at this
       omega
     obtain ⟨e1, e2⟩ := addedLines_of_grows h.sbLe hstep (by omega)
     have hih := ih good (tracks_step ht b) (s.advance v (v.step b) b).scan hrest hfit
@@ -4815,20 +4816,21 @@ theorem feed_lines {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
 /-- **One step's `addedLines` is whether it pushed rows**, at the cap too: the ring then holds
 more rows or, full, has moved its oldest one, as long as the step pushes fewer rows than the ring
 holds. -/
-theorem addedLines_pushAll {v w : Vt} (hv : v.sb.data.size ≤ sbCap) (rows : List Row)
-    (hw : w.sb = rows.foldl Ring.push v.sb) (hl : rows.length < sbCap) :
+theorem addedLines_pushAll {v w : Vt} (hv : v.sb.data.size ≤ sbCap) (rows : List (Row × End))
+    (hw : w.sb.Like (v.sb.pushAll rows)) (hl : rows.length < sbCap) :
     addedLines v w = decide (rows ≠ []) := by
   have hc : sbCap = 10000 := rfl
   cases rows with
   | nil =>
-    simp only [List.foldl_nil] at hw
-    simp [addedLines, hw]
+    have hd : w.sb.data = v.sb.data := hw.1
+    have hs : w.sb.start = v.sb.start := hw.2
+    simp [addedLines, hd, hs]
   | cons row rest =>
     have hsize := ring_size_pushAll v.sb (row :: rest) hv
     have hfull := fun hf => ring_pushAll_full v.sb hf (row :: rest) (List.cons_ne_nil _ _)
     unfold addedLines
-    rw [hw]
-    generalize (row :: rest).foldl Ring.push v.sb = res at hsize hfull
+    rw [hw.size, show w.sb.start = (v.sb.pushAll (row :: rest)).start from hw.2]
+    generalize v.sb.pushAll (row :: rest) = res at hsize hfull
     simp only [List.length_cons] at hsize hfull hl
     by_cases hs : v.sb.data.size < sbCap
     · have hlt : v.sb.data.size < res.data.size := by omega
@@ -4848,11 +4850,11 @@ tells whether there were any, whatever the scanner's state. -/
 theorem feed_pushes {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v) (s : Scan)
     (bytes : Bytes) (hb : scan.finds bytes = false) (r : Ring) (t : String) (bl : Bool)
     (m : Nat × Nat × Nat) :
-    ∃ rows : List Row,
+    ∃ rows : List (Row × End),
       (feed v s bytes).lines = decide (rows ≠ []) ∧
-        ((alike v r t bl m).feed bytes).sb = rows.foldl Ring.push r := by
+        ((alike v r t bl m).feed bytes).sb.Like (r.pushAll rows) := by
   induction bytes generalizing v scan s r t bl m with
-  | nil => exact ⟨[], by simp [feed], rfl⟩
+  | nil => exact ⟨[], by simp [feed], .refl _⟩
   | cons b bs
     ih =>
     simp only [EraseScan.finds, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hb
@@ -4876,7 +4878,8 @@ theorem feed_pushes {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v
       have hc : sbCap = 10000 := rfl
       rw [addedLines_pushAll h.sbLe rb eb (by omega), ls]
       cases rb <;> cases rs <;> simp
-    · rw [feed_cons, congrArg (fun w => (w.feed bs).sb) he, es, ab, List.foldl_append]
+    · rw [feed_cons, congrArg (fun w => (w.feed bs).sb) he, Ring.pushAll_append]
+      exact es.trans (ab.pushAll rs)
 
 /-! ## The tokens the old `Stream.Token.Ok` admitted
 

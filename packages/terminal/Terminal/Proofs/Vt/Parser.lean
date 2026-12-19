@@ -53,7 +53,7 @@ theorem un_saveCursor (v : Vt) : v.saveCursor.u8need = v.u8need := by rfl
 theorem un_restoreCursor (v : Vt) : v.restoreCursor.u8need = v.u8need := by rfl
 
 theorem un_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : (v.scrollUpIn t b a).u8need = v.u8need := by
-  unfold Vt.scrollUpIn; dsimp only; split <;> rfl
+  rfl
 
 theorem un_scrollUp (v : Vt) : v.scrollUp.u8need = v.u8need := un_scrollUpIn _ _ _ _
 
@@ -326,7 +326,7 @@ theorem ua_saveCursor (v : Vt) : v.saveCursor.u8acc = v.u8acc := by rfl
 theorem ua_restoreCursor (v : Vt) : v.restoreCursor.u8acc = v.u8acc := by rfl
 
 theorem ua_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : (v.scrollUpIn t b a).u8acc = v.u8acc := by
-  unfold Vt.scrollUpIn; dsimp only; split <;> rfl
+  rfl
 
 theorem ua_scrollUp (v : Vt) : v.scrollUp.u8acc = v.u8acc := ua_scrollUpIn _ _ _ _
 
@@ -715,7 +715,7 @@ theorem dims_applySgr (v : Vt) (ps : List (Nat × Bool)) : dims (v.applySgr ps) 
 theorem dims_backTab (v : Vt) : dims v.backTab = dims v := by rfl
 
 theorem dims_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : dims (v.scrollUpIn t b a) = dims v := by
-  unfold Vt.scrollUpIn; dsimp only; split <;> rfl
+  rfl
 
 theorem dims_scrollUp (v : Vt) : dims v.scrollUp = dims v := dims_scrollUpIn _ _ _ _
 
@@ -1139,8 +1139,7 @@ theorem tsz_applySgr (v : Vt) (ps : List (Nat × Bool)) : tsz (v.applySgr ps) = 
 
 theorem tsz_backTab (v : Vt) : tsz v.backTab = tsz v := by rfl
 
-theorem tsz_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : tsz (v.scrollUpIn t b a) = tsz v := by
-  unfold Vt.scrollUpIn; dsimp only; split <;> rfl
+theorem tsz_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : tsz (v.scrollUpIn t b a) = tsz v := by rfl
 
 theorem tsz_scrollUp (v : Vt) : tsz v.scrollUp = tsz v := tsz_scrollUpIn _ _ _ _
 
@@ -1531,8 +1530,7 @@ theorem org_applySgr (v : Vt) (ps : List (Nat × Bool)) :
 theorem org_backTab (v : Vt) : v.backTab.modes.origin = v.modes.origin := by rfl
 
 theorem org_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) :
-    (v.scrollUpIn t b a).modes.origin = v.modes.origin := by
-  unfold Vt.scrollUpIn; dsimp only; split <;> rfl
+    (v.scrollUpIn t b a).modes.origin = v.modes.origin := by rfl
 
 theorem org_scrollUp (v : Vt) : v.scrollUp.modes.origin = v.modes.origin := org_scrollUpIn _ _ _ _
 

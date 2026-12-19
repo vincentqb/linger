@@ -45,7 +45,7 @@ part 4):
   expansion using validated dimensions. History row widths remain unrestricted:
   a resize legitimately preserves rows wider than the current screen.
 
-Format: `magic "LNGR" ++ version 8 ++ payload`. Bump the version on
+Format: `magic "LNGR" ++ version 9 ++ payload`. Bump the version on
 any layout change, and on any change in what a record's fields mean; old daemons refuse newer
 files (load = none), and a command then starts nothing over the file and keeps it
 (`Linger.App.Recovery.decide`), so a session is never lost to a format. A checkpoint is the
@@ -103,6 +103,15 @@ alternate screen keeps, and while the alternate one is shown, none. A record of 
 holds none of them is version 7's byte for byte but the tag, and every version 7 record reads as
 version 8 reads it, with the alternate screen blank and nothing saved for it
 (`formats_round_trip`).
+
+Version 9 keeps version 8's layout, as a conservative extension of it, and adds what the terminal
+gained: how its rows end, the shown screen's, the stashed main screen's, the kept alternate
+screen's and the history's in storage order. They follow the kept alternate screen, when the bell's
+byte says in its bit 4 that they follow (`wBellTail`, `wEnds`), which it says of a terminal only
+when it holds an end (`endsOf`): a record without them loads with none, every row ending hard
+(`Vt.rowEnd`, `Ring.endsArr`). The ends are taken as written, in arrays of any length. A record
+of a terminal that holds none of them is version 8's byte for byte but the tag, and every version 8
+record reads as version 9 reads it, every row ending hard (`formats_round_trip`).
 -/
 
 namespace Linger.Session.Checkpoint
@@ -551,19 +560,21 @@ def rSlots : R Slots := fun l => do
 
 /-- The flag `bell` in bit 0 of a byte, with, when the terminal holds a character for REP to
 repeat, bit 1 set and the character after it, and, when XTSAVE saved any mode, bit 2 set and what
-it saved after that (`wSlots`), and with bit 3 set when the kept alternate screen follows
-(`kept`, `wKept`): one byte of 0 or 1, as `wBool` writes `bell`, when it holds none of them. -/
-def wBellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept : Bool) : List UInt8 :=
+it saved after that (`wSlots`), with bit 3 set when the kept alternate screen follows (`kept`,
+`wKept`) and bit 4 set when how the rows end follows it (`ends`, `wEnds`): one byte of 0 or 1, as
+`wBool` writes `bell`, when it holds none of them. -/
+def wBellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept ends : Bool) : List UInt8 :=
   [(if bell then 1 else 0) + (if last.isSome then 2 else 0) + (if slots == {} then 0 else 4) +
-        (if kept then 8 else 0)] ++
+        (if kept then 8 else 0) +
+        (if ends then 16 else 0)] ++
     (match last with
     | some c => wChar c
     | none => []) ++
     if slots == {} then [] else wSlots slots
 
 /-- Inverse of `wBellTail` (`rt_bellTail`): bit 0 of a byte, then, when its bit 1 is set, the
-character after it, and, when its bit 2 is set, what XTSAVE saved after that, and bit 3. -/
-def rBellTail : R (Bool × Option Char × Slots × Bool) := fun l =>
+character after it, and, when its bit 2 is set, what XTSAVE saved after that, and bits 3 and 4. -/
+def rBellTail : R (Bool × Option Char × Slots × Bool × Bool) := fun l =>
   match l with
   | [] => none
   | b :: rest => do
@@ -577,7 +588,7 @@ def rBellTail : R (Bool × Option Char × Slots × Bool) := fun l =>
         rSlots rest
       else
         some ({}, rest)
-    some ((b &&& 1 != 0, last, slots, b &&& 8 != 0), rest)
+    some ((b &&& 1 != 0, last, slots, b &&& 8 != 0, b &&& 16 != 0), rest)
 
 /-- The alternate screen kept while the main one is shown, and what DECSC saved for it, that a
 record holding neither loads with: with the main screen shown (`alt` none), a blank screen of
@@ -610,6 +621,55 @@ def rKept (follows : Bool) (l : List UInt8) (maxCols : Option Nat := none)
     some (some (rows.toArray, s), l)
   else some (none, l)
 
+/-- The byte a checkpoint writes of how a row ends: 0 for `End.hard`, 1 for `End.soft` and 2 for
+`End.padded`. -/
+def endByte : End → UInt8
+  | .hard => 0
+  | .soft => 1
+  | .padded => 2
+
+/-- Inverse of `endByte` (`endNamed_endByte`): a byte past 2 names no end. -/
+def endNamed (b : UInt8) : Option End :=
+  if b = 0 then some .hard else if b = 1 then some .soft else if b = 2 then some .padded else none
+
+/-- How a row ends, as its byte (`endByte`). -/
+def wEnd (e : End) : List UInt8 := [endByte e]
+
+/-- Inverse of `wEnd` (`rt_end`): one byte, which fails when it names no end. -/
+def rEnd : R End := fun l =>
+  match l with
+  | [] => none
+  | b :: rest => (endNamed b).map (·, rest)
+
+/-- How the rows of a terminal end, which format version 9 added: the shown screen's, the stashed
+main screen's and the kept alternate screen's, by row, and the history's, in storage order
+(`Ring.ends`), when it holds any end, and none when it holds none, as a record without them
+loads. -/
+def endsOf (v : Vt) : Option (Array End × Array End × Array End × Array End) :=
+  if (v.ends, v.stashEnds, v.keptEnds, v.sb.ends) = (#[], #[], #[], #[]) then none
+  else some (v.ends, v.stashEnds, v.keptEnds, v.sb.ends)
+
+/-- How the rows end, when a record holds it (`endsOf`): the shown screen's, the stashed main
+screen's, the kept alternate screen's and the history's, each a list of ends (`wEnd`). -/
+def wEnds : Option (Array End × Array End × Array End × Array End) → List UInt8
+  | none => []
+  | some (shown, stashed, kept, history) =>
+    wList wEnd shown.toList ++ wList wEnd stashed.toList ++ wList wEnd kept.toList ++
+      wList wEnd history.toList
+
+/-- Inverse of `wEnds` (`rt_ends`), of a record whose bell's byte says that they follow
+(`follows`). Each end is a byte of the record, so a list holds no more of them than the record
+holds bytes, and no count needs a bound. The ends are taken as written, in lists of any length. -/
+def rEnds (follows : Bool) (l : List UInt8) :
+    Option (Option (Array End × Array End × Array End × Array End) × List UInt8) :=
+  if follows then do
+    let (shown, l) ← rList rEnd l
+    let (stashed, l) ← rList rEnd l
+    let (kept, l) ← rList rEnd l
+    let (history, l) ← rList rEnd l
+    some (some (shown.toArray, stashed.toArray, kept.toArray, history.toArray), l)
+  else some (none, l)
+
 /-- The parser state is deliberately not persisted. A poll boundary can bisect
 an escape sequence or a UTF-8 character; loading discards that partial parser
 state while retaining the screen and modes. This is a format choice, separate
@@ -629,8 +689,9 @@ def wVt (v : Vt) (version : Nat := 4) : List UInt8 :=
     wBool v.g0Line ++
     wBool v.g1Line ++
     wBool v.shiftOut ++
-    wBellTail v.bell v.last v.slots (keptOf v).isSome ++
-    wKept (keptOf v)
+    wBellTail v.bell v.last v.slots (keptOf v).isSome (endsOf v).isSome ++
+    wKept (keptOf v) ++
+    wEnds (endsOf v)
 
 /-- **The decoder, which forges nothing.** `rNat` accepts whatever the file says, so a `Vt`
 built field by field out of decoded bytes would let a corrupt or hostile on-disk record
@@ -642,7 +703,8 @@ grids use those dimensions to bound row counts and the sum of encoded cell runs
 before expansion; the tab ruler and history row count are bounded too. The final
 `Vt.ofDecoded` (`packages/terminal/Terminal/CoreCode/Vt.lean`) check still owns exact shapes and cell validity.
 History row widths are not bounded by the current columns: resize keeps their old
-widths, and the existing decoder contract accepts unrestricted history rows.
+widths, and the existing decoder contract accepts unrestricted history rows. How the rows end is
+taken as written (`rEnds`), and a record that holds none of it loads with every row ending hard.
 
 `Vt.ofDecoded` is `private`, reached through this module's friend import — which is
 therefore **permanent, and for reads plus that one checked door**. What must not come
@@ -674,18 +736,24 @@ def rVt (version : Nat) : R Vt := fun l => do
       let (g0Line, l) ← rBool l
       let (g1Line, l) ← rBool l
       let (shiftOut, l) ← rBool l
-      let ((bell, last, slots, follows), l) ← rBellTail l
+      let ((bell, last, slots, follows, endsFollow), l) ← rBellTail l
       let (kept, l) ← rKept follows l (some cols) (some rows)
+      let (endings, l) ← rEnds endsFollow l
       let k := kept.getD (keptDefault cols rows altGrid)
+      let e := endings.getD (#[], #[], #[], #[])
       let v ←
-        Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray sb altGrid saved
-            title g0Line g1Line shiftOut bell last slots k.1 k.2
+        Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray
+            { sb with ends := e.2.2.2 } altGrid saved title g0Line g1Line shiftOut bell last slots
+            k.1 k.2 e.1 e.2.1 e.2.2.1
       some (v, l)
 
 /-! ## The checkpoint record -/
 
 /-- On-disk magic: `"LNGR"` and the format version. What `save` writes. -/
-public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 8] -- "LNGR" v8
+public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 9] -- "LNGR" v9
+
+/-- Format version 8's tag, which `load` still reads and `save` never writes. -/
+def magicV8 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 8] -- "LNGR" v8
 
 /-- Format version 7's tag, which `load` still reads and `save` never writes. -/
 def magicV7 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 7] -- "LNGR" v7
@@ -713,30 +781,36 @@ Loading the record of a live state returns it with its parser quiesced (`load_sa
 def save (c : Ckpt Vt.Vt) : List UInt8 :=
   magic ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 7 wrote: version 8's layout under its own tag, which a terminal
-that holds none of version 8's additions writes as version 7 did. Never written; it states what
-an old checkpoint is (`load_saveV7_live`). -/
+/-- The record format version 8 wrote: version 9's layout under its own tag, which a terminal
+that holds none of version 9's additions writes as version 8 did. Never written; it states what
+an old checkpoint is (`load_saveV8_live`). -/
+def saveV8 (c : Ckpt Vt.Vt) : List UInt8 :=
+  magicV8 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
+
+/-- The record format version 7 wrote: version 9's layout under its own tag, which a terminal
+that holds none of version 8's and 9's additions writes as version 7 did. Never written; it states
+what an old checkpoint is (`load_saveV7_live`). -/
 def saveV7 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV7 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 6 wrote: version 8's layout under its own tag, which a terminal
-that holds none of version 7's and 8's additions writes as version 6 did. Never written; it states
-what an old checkpoint is (`load_saveV6_live`). -/
+/-- The record format version 6 wrote: version 9's layout under its own tag, which a terminal
+that holds none of the additions of versions 7 to 9 writes as version 6 did. Never written; it
+states what an old checkpoint is (`load_saveV6_live`). -/
 def saveV6 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV6 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 5 wrote: version 8's layout under its own tag, which a terminal
-that holds none of the additions of versions 6 to 8 writes as version 5 did. Never written; it
+/-- The record format version 5 wrote: version 9's layout under its own tag, which a terminal
+that holds none of the additions of versions 6 to 9 writes as version 5 did. Never written; it
 states what an old checkpoint is (`load_saveV5_live`). -/
 def saveV5 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV5 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 4 wrote: version 8's layout under its own tag. Never written; it
+/-- The record format version 4 wrote: version 9's layout under its own tag. Never written; it
 states what an old checkpoint is (`load_saveV4_live`). -/
 def saveV4 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV4 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 3 wrote: version 8's layout under its own tag. Never written; it
+/-- The record format version 3 wrote: version 9's layout under its own tag. Never written; it
 states what an old checkpoint is (`load_saveV3_live`). -/
 def saveV3 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV3 ++ wVt c.vt 3 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
@@ -751,7 +825,7 @@ the stashed screen. Never written; it states what an old checkpoint is (`load_sa
 def saveV1 (c : Ckpt Vt.Vt) : List UInt8 :=
   legacyMagic ++ wVt c.vt 1 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- Strip the format tag, and say which format version it is: 8, 7, 6, 5, 4, 3, 2 or 1. A
+/-- Strip the format tag, and say which format version it is: 9, 8, 7, 6, 5, 4, 3, 2 or 1. A
 **named stage** rather than the check inlined in `load`: with the decision inline, `load_save`'s
 round-trip proof carries it through the whole parser chain and times out at two million
 heartbeats, where naming it gives the round trip one rewrite (`stripMagic_magic`) and needs no
@@ -759,29 +833,32 @@ raise at all. Measured both ways — the AGENTS.md rule to design code for prova
 smallest possible thing. -/
 def stripMagic (l : List UInt8) : Option (Nat × List UInt8) :=
   match magic.isPrefixOf? l with
-  | some rest => some (8, rest)
+  | some rest => some (9, rest)
   | none =>
-    match magicV7.isPrefixOf? l with
-    | some rest => some (7, rest)
+    match magicV8.isPrefixOf? l with
+    | some rest => some (8, rest)
     | none =>
-      match magicV6.isPrefixOf? l with
-      | some rest => some (6, rest)
+      match magicV7.isPrefixOf? l with
+      | some rest => some (7, rest)
       | none =>
-        match magicV5.isPrefixOf? l with
-        | some rest => some (5, rest)
+        match magicV6.isPrefixOf? l with
+        | some rest => some (6, rest)
         | none =>
-          match magicV4.isPrefixOf? l with
-          | some rest => some (4, rest)
+          match magicV5.isPrefixOf? l with
+          | some rest => some (5, rest)
           | none =>
-            match magicV3.isPrefixOf? l with
-            | some rest => some (3, rest)
+            match magicV4.isPrefixOf? l with
+            | some rest => some (4, rest)
             | none =>
-              match magicV2.isPrefixOf? l with
-              | some rest => some (2, rest)
-              | none => (legacyMagic.isPrefixOf? l).map (1, ·)
+              match magicV3.isPrefixOf? l with
+              | some rest => some (3, rest)
+              | none =>
+                match magicV2.isPrefixOf? l with
+                | some rest => some (2, rest)
+                | none => (legacyMagic.isPrefixOf? l).map (1, ·)
 
 /-- The fields a record of format `version` holds, as they meant when it was written. Versions 5
-to 8 record them as the session last had them, its starter among them. A record before version 5
+to 9 record them as the session last had them, its starter among them. A record before version 5
 holds no starter: a label `started_by` there is one a person set while labels were generic, and it
 reads as no field. A record before version 4 that has no description reads with the description that
 the tmux import gives its labels, none for a session no import made: an import before a row had
@@ -884,12 +961,12 @@ public def saveBytes (c : Ckpt Vt.Vt) : ByteArray :=
   let acc :=
     acc ++
       (wSaved v.saved ++ wStr v.title ++ wBool v.g0Line ++ wBool v.g1Line ++ wBool v.shiftOut ++
-          wBellTail v.bell v.last v.slots (keptOf v).isSome).toByteArray
+          wBellTail v.bell v.last v.slots (keptOf v).isSome (endsOf v).isSome).toByteArray
   let acc :=
     match keptOf v with
     | none => acc
     | some (screen, s) => listB rowB acc screen.toList ++ (wSaved s).toByteArray
-  acc ++ (wStr c.cwd ++ wList (wPair wStr wStr) c.fields).toByteArray
+  acc ++ (wEnds (endsOf v) ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields).toByteArray
 
 /-! ## Reading from a byte array
 
@@ -1169,7 +1246,7 @@ def rSlotsB : RB Slots := fun b i => do
         i)
 
 /-- `rBellTail` at a position. -/
-def rBellTailB : RB (Bool × Option Char × Slots × Bool) := fun b i =>
+def rBellTailB : RB (Bool × Option Char × Slots × Bool × Bool) := fun b i =>
   if h : i < b.size then do
     let (last, j) ←
       if b[i] &&& 2 != 0 then
@@ -1181,7 +1258,7 @@ def rBellTailB : RB (Bool × Option Char × Slots × Bool) := fun b i =>
         rSlotsB b j
       else
         some ({}, j)
-    some ((b[i] &&& 1 != 0, last, slots, b[i] &&& 8 != 0), j)
+    some ((b[i] &&& 1 != 0, last, slots, b[i] &&& 8 != 0, b[i] &&& 16 != 0), j)
   else none
 
 /-- `rKept` at a position. -/
@@ -1191,6 +1268,20 @@ def rKeptB (follows : Bool) (b : ByteArray) (i : Nat) (maxCols : Option Nat := n
     let (rows, j) ← rListB (fun bytes j => rRowB bytes j maxCols) b i maxRows
     let (s, j) ← rSavedB false b j
     some (some (rows.toArray, s), j)
+  else some (none, i)
+
+/-- `rEnd` at a position. -/
+def rEndB : RB End := fun b i => if h : i < b.size then (endNamed b[i]).map (·, i + 1) else none
+
+/-- `rEnds` at a position. -/
+def rEndsB (follows : Bool) (b : ByteArray) (i : Nat) :
+    Option (Option (Array End × Array End × Array End × Array End) × Nat) :=
+  if follows then do
+    let (shown, j) ← rListB rEndB b i
+    let (stashed, j) ← rListB rEndB b j
+    let (kept, j) ← rListB rEndB b j
+    let (history, j) ← rListB rEndB b j
+    some (some (shown.toArray, stashed.toArray, kept.toArray, history.toArray), j)
   else some (none, i)
 
 /-- `rVt` at a position: the same dimension check before reading any row, the same bounds on
@@ -1216,12 +1307,15 @@ def rVtB (version : Nat) : RB Vt := fun b i => do
       let (g0Line, i) ← rBoolB b i
       let (g1Line, i) ← rBoolB b i
       let (shiftOut, i) ← rBoolB b i
-      let ((bell, last, slots, follows), i) ← rBellTailB b i
+      let ((bell, last, slots, follows, endsFollow), i) ← rBellTailB b i
       let (kept, i) ← rKeptB follows b i (some cols) (some rows)
+      let (endings, i) ← rEndsB endsFollow b i
       let k := kept.getD (keptDefault cols rows altGrid)
+      let e := endings.getD (#[], #[], #[], #[])
       let v ←
-        Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray sb altGrid saved
-            title g0Line g1Line shiftOut bell last slots k.1 k.2
+        Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray
+            { sb with ends := e.2.2.2 } altGrid saved title g0Line g1Line shiftOut bell last slots
+            k.1 k.2 e.1 e.2.1 e.2.2.1
       some (v, i)
 
 /-- `List.isPrefixOf?` at a position: when the array's bytes from the given position start
@@ -1233,26 +1327,29 @@ def prefixB : List UInt8 → ByteArray → Nat → Option Nat
 /-- `stripMagic` on a byte array: the position after the tag, and which format version it is. -/
 def stripMagicB (b : ByteArray) : Option (Nat × Nat) :=
   match prefixB magic b 0 with
-  | some i => some (8, i)
+  | some i => some (9, i)
   | none =>
-    match prefixB magicV7 b 0 with
-    | some i => some (7, i)
+    match prefixB magicV8 b 0 with
+    | some i => some (8, i)
     | none =>
-      match prefixB magicV6 b 0 with
-      | some i => some (6, i)
+      match prefixB magicV7 b 0 with
+      | some i => some (7, i)
       | none =>
-        match prefixB magicV5 b 0 with
-        | some i => some (5, i)
+        match prefixB magicV6 b 0 with
+        | some i => some (6, i)
         | none =>
-          match prefixB magicV4 b 0 with
-          | some i => some (4, i)
+          match prefixB magicV5 b 0 with
+          | some i => some (5, i)
           | none =>
-            match prefixB magicV3 b 0 with
-            | some i => some (3, i)
+            match prefixB magicV4 b 0 with
+            | some i => some (4, i)
             | none =>
-              match prefixB magicV2 b 0 with
-              | some i => some (2, i)
-              | none => (prefixB legacyMagic b 0).map (1, ·)
+              match prefixB magicV3 b 0 with
+              | some i => some (3, i)
+              | none =>
+                match prefixB magicV2 b 0 with
+                | some i => some (2, i)
+                | none => (prefixB legacyMagic b 0).map (1, ·)
 
 /-- `load` on a byte array (`loadBytes_eq`): the same tag check, the same reader chain, and
 the same refusal of unread trailing bytes. -/

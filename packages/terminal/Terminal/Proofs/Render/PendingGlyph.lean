@@ -10,6 +10,19 @@ namespace Terminal.Render
 
 open Terminal.Vt
 
+/-- How the rows of a screen `rows` high, which end as `es` records, end once a print covers the
+last column of row `y`: a row that ended with a pad ends soft (`Vt.printEnds`), and every other
+row as it did. -/
+def marginEnds (es : Array End) (rows y : Nat) : Array End :=
+  if endOf es rows y = .padded then setEndAt es y .soft else es
+
+/-- A print in replacement mode that reaches the last column ends the rows as `marginEnds`
+says. -/
+theorem printEnds_margin {u : Vt} {n : Nat} (hins : u.modes.insert = false)
+    (h : u.cols ≤ u.cursor.x + n) : (u.printEnds n).ends = marginEnds u.ends u.rows u.cursor.y := by
+  unfold Vt.printEnds marginEnds Vt.rowEnd
+  simp [hins, h]
+
 namespace PendingGlyph
 
 theorem pairs_congr {r s : Row} (h : ∀ j, PairOk r j) (hw : ∀ j, (s.at j).width = (r.at j).width)
@@ -196,6 +209,8 @@ theorem base_width {c : Cell} (hc : CellOk c) (hn : c.width ≠ 0) : c.width = 1
   repeat' split at hw
   all_goals omega
 
+/-- Reprinting a canonical margin glyph's base arms deferred wrap at the margin, leaves REP its
+character, and ends a row that ended with a pad soft (`marginEnds`). -/
 theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
     (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
@@ -207,7 +222,8 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
           cursor :=
             { w.cursor with
               x := w.cols - 1, pending := true },
-          last := some (printableChar (w.getCell w.cursor.x w.cursor.y).base) }
+          last := some (printableChar (w.getCell w.cursor.x w.cursor.y).base),
+          ends := marginEnds w.ends w.rows w.cursor.y }
         w.cursor.x w.cursor.y [] := by
   let c := w.getCell w.cursor.x w.cursor.y
   have hc := cellOk_getCell hr w.cursor.x w.cursor.y
@@ -231,9 +247,21 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
         { w with
           cursor :=
             { w.cursor with
-              x := w.cols - 1, pending := true } }
+              x := w.cols - 1, pending := true },
+          ends := marginEnds w.ends w.rows w.cursor.y }
         w.cursor.x w.cursor.y [] := by
-    simp [Vt.printAdvance, markState, Vt.putCell, Vt.getCell, Vt.getRow, hmar]
+    have he :
+      ((markState w w.cursor.x w.cursor.y []).printEnds c.width).ends =
+        marginEnds w.ends w.rows w.cursor.y :=
+      printEnds_margin (u := markState w w.cursor.x w.cursor.y []) hins hmar
+    have hm' :
+      (markState w w.cursor.x w.cursor.y []).cursor.x + c.width ≥
+        (markState w w.cursor.x w.cursor.y []).cols :=
+      hmar
+    unfold Vt.printAdvance
+    dsimp only
+    rw [ite_eq_left hm', he]
+    rfl
   rcases base_width hc hwidth with hw | hw
   · have hcell :
       ({ base := c.base, marks := [], width := 1, pen := w.pen } : Cell) = { c with marks := [] } :=
@@ -275,8 +303,9 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
 end PendingGlyph
 
 /-- Replaying the base and all stored marks of a canonical margin glyph changes
-only the cursor to the margin with wrap pending, and the character REP repeats. The equation
-preserves every other field, including both grids, saved state, parser state and scrollback. -/
+only the cursor to the margin with wrap pending, the character REP repeats, and a row that ended
+with a pad, which now ends soft (`marginEnds`). The equation preserves every other field,
+including both grids, saved state, parser state and scrollback. -/
 theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
     (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
@@ -289,12 +318,13 @@ theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line
           cursor :=
             { w.cursor with
               x := w.cols - 1, pending := true },
-          last := l } := by
+          last := l, ends := marginEnds w.ends w.rows w.cursor.y } := by
   let t : Vt :=
     { w with
       cursor :=
         { w.cursor with
-          x := w.cols - 1, pending := true } }
+          x := w.cols - 1, pending := true },
+      ends := marginEnds w.ends w.rows w.cursor.y }
   have hc := cellOk_getCell hr w.cursor.x w.cursor.y
   have hy : t.cursor.y < t.grid.size := by
     change w.cursor.y < w.grid.size

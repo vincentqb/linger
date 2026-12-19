@@ -489,12 +489,12 @@ theorem crlf_scroll_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
           show v.carriageReturn.bot = v.bot from rfl, hy])]
   rfl
 
-/-- **…and what it pushes: the row that was on top of the screen, exactly once.** The
-hypotheses are the entry state `paint_entry`/`scrollback_entry` establish — full-screen
-region, main screen — so a caller in the walk has them already. -/
+/-- **…and what it pushes: the row that was on top of the screen, exactly once, ending as it
+did.** The hypotheses are part of the entry state `paint_entry`/`scrollback_entry` establish — a
+region from the screen's top, main screen — so a caller in the walk has them already. -/
 theorem crlf_scroll_sb {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
-    (hy : v.cursor.y = v.bot) (htop : v.top = 0) (hbot : v.bot = v.rows - 1)
-    (halt : v.altGrid = none) : (v.feed [0x0D, 0x0A]).sb = v.sb.push (v.getRow 0) := by
+    (hy : v.cursor.y = v.bot) (htop : v.top = 0) (halt : v.altGrid = none) :
+    (v.feed [0x0D, 0x0A]).sb = v.sb.push (v.getRow 0) (v.rowEnd 0) := by
   rw [crlf_scroll_step hg hu hy]
   show v.carriageReturn.scrollUp.sb = _
   unfold Vt.scrollUp
@@ -502,12 +502,12 @@ theorem crlf_scroll_sb {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
       rw [frame_carriageReturn]; exact htop,
     scrollUpIn_sb_push v.carriageReturn v.carriageReturn.bot
       (by
-        rw [frame_carriageReturn]; exact hbot)
-      (by
         rw [frame_carriageReturn]; exact halt)]
   rw [show v.carriageReturn.sb = v.sb from by rw [frame_carriageReturn],
     show v.carriageReturn.getRow 0 = v.getRow 0 from by
-      unfold Vt.getRow; rw [frame_carriageReturn]]
+      unfold Vt.getRow; rw [frame_carriageReturn],
+    show v.carriageReturn.rowEnd 0 = v.rowEnd 0 from by
+      unfold Vt.rowEnd; rw [frame_carriageReturn]]
 
 /-! ### `ED 3` — the erase that is not a `Fixes` lemma because it is not invariance
 
@@ -770,14 +770,14 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
         rw [frame_carriageReturn]; exact hP.top,
       show u.carriageReturn.bot = rows - 1 from by
         rw [frame_carriageReturn]; exact hP.bot]
-  have hsbEq : (u.carriageReturn.scrollUpIn 0 (rows - 1) true).sb = u.sb.push (u.getRow 0) := by
+  have hsbEq :
+    (u.carriageReturn.scrollUpIn 0 (rows - 1) true).sb = u.sb.push (u.getRow 0) (u.rowEnd 0) := by
     rw [scrollUpIn_sb_push u.carriageReturn (rows - 1)
         (by
-          rw [show u.carriageReturn.rows = rows from by
-              rw [frame_carriageReturn]; exact hP.rowsEq])
-        (by
           rw [frame_carriageReturn]; exact hP.alt),
-      show u.carriageReturn.sb = u.sb from by rw [frame_carriageReturn], hcrRow 0]
+      show u.carriageReturn.sb = u.sb from by rw [frame_carriageReturn], hcrRow 0,
+      show u.carriageReturn.rowEnd 0 = u.rowEnd 0 from by
+        unfold Vt.rowEnd; rw [frame_carriageReturn]]
   obtain ⟨hshift, hvac, hout⟩ :=
     scrollUpIn_rows u.carriageReturn 0 (rows - 1) true (by omega)
       (by
@@ -789,7 +789,8 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
       { u with
         cursor := { x := 0, y := u.cursor.y, pending := false }
         grid := (u.carriageReturn.scrollUpIn 0 (rows - 1) true).grid
-        sb := u.sb.push (u.getRow 0)
+        ends := (u.carriageReturn.scrollUpIn 0 (rows - 1) true).ends
+        sb := u.sb.push (u.getRow 0) (u.rowEnd 0)
         last := none } := by
     rw [show (crlfB : Bytes) = [0x0D, 0x0A] from rfl,
       crlf_scroll_step hP.ground hP.u8need (by rw [hP.cury, hP.bot, hy]), hsu, frame_scrollUpIn,
@@ -810,7 +811,7 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
     omega
   have hcap : u.sb.data.size < sbCap := by
     rw [hsize]; omega
-  obtain ⟨hpd, hps⟩ := ring_push_data (r := u.sb) (u.getRow 0) hcap hP.sbStart
+  obtain ⟨hpd, hps⟩ := ring_push_data (r := u.sb) (u.getRow 0) (u.rowEnd 0) hcap hP.sbStart
   refine
     ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by omega, hylt, ?_, ?_, by
         omega⟩,
@@ -844,10 +845,10 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
     rw [hrowEq y', hshift y' (Nat.zero_le _) (by omega), hcrRow (y' + 1),
       hP.known (y' + 1) (by omega), show off + (y' + 1) = off + 1 + y' from by omega]
   · rw [hstate]
-    show (u.sb.push (u.getRow 0)).start = 0
+    show (u.sb.push (u.getRow 0) (u.rowEnd 0)).start = 0
     rw [hps]; exact hP.sbStart
   · rw [hstate]
-    show (u.sb.push (u.getRow 0)).data.toList = B ++ L.take (off + 1)
+    show (u.sb.push (u.getRow 0) (u.rowEnd 0)).data.toList = B ++ L.take (off + 1)
     rw [hpd]
     simp only [Array.toList_push]
     rw [hP.sbData, hP.known 0 (by omega), Nat.add_zero, take_succ_getD L off hoff,

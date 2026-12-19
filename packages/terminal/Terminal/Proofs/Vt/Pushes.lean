@@ -53,10 +53,10 @@ theorem eq_alike {x y : Vt} (h : readable x = readable y) :
     _ = alike y x.sb x.title x.bell (mice x) := rfl
 
 /-- `x` holds `v`'s history and `y` the history `r`, each with the same at most `n` rows pushed
-onto it. -/
+onto it, each ending as it did, alike them but for how the rows end (`Ring.Like`). -/
 def Pushed (n : Nat) (v : Vt) (r : Ring) (x y : Vt) : Prop :=
-  ∃ rows : List Row,
-    rows.length ≤ n ∧ x.sb = rows.foldl Ring.push v.sb ∧ y.sb = rows.foldl Ring.push r
+  ∃ rows : List (Row × End),
+    rows.length ≤ n ∧ x.sb.Like (v.sb.pushAll rows) ∧ y.sb.Like (r.pushAll rows)
 
 /-- `f` pushes at most `n` rows onto `v`'s history, and the same rows onto the history of every
 terminal alike `v`. -/
@@ -65,13 +65,21 @@ abbrev Pushes (f : Vt → Vt) (n : Nat) (v : Vt) : Prop :=
 
 /-- Two terminals whose histories were kept pushed nothing. -/
 theorem Pushed.none {x y : Vt} {n : Nat} {v : Vt} {r : Ring} (h1 : x.sb = v.sb) (h2 : y.sb = r) :
-    Pushed n v r x y := ⟨[], Nat.zero_le _, h1, h2⟩
+    Pushed n v r x y := ⟨[], Nat.zero_le _, .of_eq h1, .of_eq h2⟩
+
+/-- Two terminals whose histories kept their rows pushed nothing. -/
+theorem Pushed.like {x y : Vt} {n : Nat} {v : Vt} {r : Ring} (h1 : x.sb.Like v.sb)
+    (h2 : y.sb.Like r) : Pushed n v r x y := ⟨[], Nat.zero_le _, h1, h2⟩
 
 namespace Pushes
 
 /-- An operation that keeps every history pushes nothing. -/
 theorem keep {f : Vt → Vt} {n : Nat} {v : Vt} (h : ∀ w, (f w).sb = w.sb) : Pushes f n v :=
   fun _ _ _ _ => Pushed.none (h _) (h _)
+
+/-- An operation that keeps every history's rows pushes nothing. -/
+theorem keepLike {f : Vt → Vt} {n : Nat} {v : Vt} (h : ∀ w, (f w).sb.Like w.sb) : Pushes f n v :=
+  fun _ _ _ _ => Pushed.like (h _) (h _)
 
 theorem mono {f : Vt → Vt} {m n : Nat} {v : Vt} (h : Pushes f m v) (hmn : m ≤ n) : Pushes f n v :=
   fun r t bl k =>
@@ -95,10 +103,12 @@ theorem comp {f g : Vt → Vt} {m n : Nat} {v : Vt} (hf : Pushes f m v) (hr : Re
     rw [List.length_append]
     omega
   refine ⟨rf ++ rg, hl, ?_, ?_⟩
-  · show (g (f v)).sb = _
-    rw [eg, ef, List.foldl_append]
-  · show (g (f (alike v r t bl k))).sb = _
-    rw [congrArg (fun w => (g w).sb) he, ag, af, List.foldl_append]
+  · show (g (f v)).sb.Like _
+    rw [Ring.pushAll_append]
+    exact eg.trans (ef.pushAll rg)
+  · show (g (f (alike v r t bl k))).sb.Like _
+    rw [congrArg (fun w => (g w).sb) he, Ring.pushAll_append]
+    exact ag.trans (af.pushAll rg)
 
 /-! ## Operations that keep the history -/
 
@@ -115,10 +125,6 @@ theorem sb_eraseLine (w : Vt) (m : Nat) : (w.eraseLine m).sb = w.sb := by rw [fr
 
 theorem sb_clearPending (w : Vt) : w.clearPending.sb = w.sb := rfl
 
-theorem sb_insertLines (w : Vt) (n : Nat) : (w.insertLines n).sb = w.sb := by rw [frame_insertLines]
-
-theorem sb_deleteLines (w : Vt) (n : Nat) : (w.deleteLines n).sb = w.sb := by rw [frame_deleteLines]
-
 theorem sb_eraseChars (w : Vt) (n : Nat) : (w.eraseChars n).sb = w.sb := by
   unfold Vt.eraseChars; rw [frame_eraseRowSpan]
 
@@ -131,10 +137,19 @@ theorem sb_backTab (w : Vt) : w.backTab.sb = w.sb := by rw [frame_backTab]
 
 theorem sb_backspace (w : Vt) : w.backspace.sb = w.sb := by rw [frame_backspace]
 
-theorem sb_scrollDown (w : Vt) : w.scrollDown.sb = w.sb := by
-  unfold Vt.scrollDown; rw [frame_scrollDownIn]
+/-- SD keeps the history's rows. -/
+theorem like_scrollDown (w : Vt) : w.scrollDown.sb.Like w.sb := like_scrollDownIn w w.top w.bot
 
-theorem sb_reverseIndex (w : Vt) : w.reverseIndex.sb = w.sb := by rw [frame_reverseIndex]
+/-- Operations that keep the history's rows, one after another, keep them. -/
+theorem like_foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, (f w a).sb.Like w.sb) :
+    ∀ (l : List α) (w : Vt), (l.foldl f w).sb.Like w.sb
+  | [], w => .refl w.sb
+  | a :: l, w => (like_foldl hf l (f w a)).trans (hf w a)
+
+/-- An operation that keeps the history's rows, repeated, keeps them. -/
+theorem like_repeatAtMost (w : Vt) (cap count : Nat) {f : Vt → Vt} (hf : ∀ x, (f x).sb.Like x.sb) :
+    (w.repeatAtMost cap count f).sb.Like w.sb :=
+  like_foldl (f := fun x (_ : Nat) => f x) (fun x _ => hf x) _ w
 
 /-- Every erase of the screen but `ED 3` keeps the history. -/
 theorem sb_eraseScreen (w : Vt) (m : Nat) (hm : m ≠ 3) : (w.eraseScreen m).sb = w.sb := by
@@ -211,7 +226,9 @@ theorem high (v : Vt) (p : PState) (b : UInt8) : Pushes (·.high p b) 0 v := kee
 /-- What a terminal pushed depends only on its history. -/
 theorem _root_.Terminal.Vt.Pushed.of_sb {n : Nat} {v w : Vt} {r : Ring} {x y : Vt}
     (h : w.sb = v.sb) : Pushed n w r x y → Pushed n v r x y
-  | ⟨rows, hl, e1, e2⟩ => ⟨rows, hl, by rw [e1, h], e2⟩
+  | ⟨rows, hl, e1, e2⟩ =>
+    ⟨rows, hl, by
+      rw [← h]; exact e1, e2⟩
 
 /-- REP's character, the one field a step settles after its arm, is no part of the history. -/
 theorem _root_.Terminal.Vt.Pushed.settle {n : Nat} {v : Vt} {r : Ring} {x y : Vt} (p q : Bool) :
@@ -220,14 +237,22 @@ theorem _root_.Terminal.Vt.Pushed.settle {n : Nat} {v : Vt} {r : Ring} {x y : Vt
 
 /-! ## Operations that push -/
 
-/-- A scroll up of the whole main screen pushes its top row. -/
-theorem scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : Pushes (·.scrollUpIn t b a) 1 v := by
+/-- A scroll up of a region at the main screen's top pushes its top row, ending `e`, or, when it
+may not (DL), ends the history's newest row hard. -/
+theorem scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
+    Pushes (·.scrollUpPush t b a e) 1 v := by
   intro r ti bl m
-  unfold Vt.scrollUpIn
+  unfold Vt.scrollUpPush
   dsimp only
   split
-  · exact ⟨[v.getRow t], by simp, rfl, rfl⟩
+  · split
+    · exact ⟨[(v.getRow t, e)], by simp, .refl _, .refl _⟩
+    · exact Pushed.like (Ring.like_hardenNewest _) (Ring.like_hardenNewest _)
   · exact Pushed.none rfl rfl
+
+/-- …the top row ending as it does. -/
+theorem scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : Pushes (·.scrollUpIn t b a) 1 v :=
+  fun r ti bl m => scrollUpPush v t b a (v.rowEnd t) r ti bl m
 
 theorem scrollUp (v : Vt) : Pushes Vt.scrollUp 1 v := scrollUpIn v v.top v.bot true
 
@@ -242,11 +267,32 @@ theorem lineFeed (v : Vt) : Pushes Vt.lineFeed 1 v := by
 theorem crlf (v : Vt) : Pushes (fun w => w.carriageReturn.lineFeed) 1 v :=
   (carriageReturn v).comp respects_carriageReturn (lineFeed _)
 
+theorem setEnd (v : Vt) (y : Nat) (e : End) : Pushes (·.setEnd y e) 0 v := keep fun _ => rfl
+
+/-- A wrap pushes at most the row a scroll evicts. -/
+theorem wrapEnding (v : Vt) (e : End) : Pushes (·.wrapEnding e) 1 v := by
+  intro r t bl m
+  unfold Vt.wrapEnding
+  dsimp only
+  split
+  · split
+    · exact
+        ((crlf v).comp (respects_carriageReturn.comp respects_lineFeed) (setEnd _ _ _)).mono
+          (by omega) r t bl m
+    · exact
+        ((carriageReturn v).comp respects_carriageReturn (scrollUpPush _ _ _ _ _)).mono (by omega) r
+          t bl m
+  · split
+    · exact
+        ((crlf v).comp (respects_carriageReturn.comp respects_lineFeed) (setEnd _ _ _)).mono
+          (by omega) r t bl m
+    · exact crlf v r t bl m
+
 theorem printWrap (v : Vt) : Pushes Vt.printWrap 1 v := by
   intro r t bl m
   unfold Vt.printWrap
   split
-  · exact crlf v r t bl m
+  · exact wrapEnding v _ r t bl m
   · exact Pushed.none rfl rfl
 
 theorem printWideWrap (v : Vt) (w : Nat) : Pushes (·.printWideWrap w) 1 v := by
@@ -254,7 +300,12 @@ theorem printWideWrap (v : Vt) (w : Nat) : Pushes (·.printWideWrap w) 1 v := by
   unfold Vt.printWideWrap
   dsimp only
   split
-  · exact crlf v r t bl m
+  · exact
+      ((keep (n := 0) (f := fun x =>
+                (x.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x v.cursor.y)
+                (v := v) fun _ => rfl).comp
+            ((respects_putCell _ _ _).comp (respects_mendRow _ _)) (wrapEnding _ _)).mono
+        (by omega) r t bl m
   · exact Pushed.none rfl rfl
 
 /-- A print wraps at most twice: a pending wrap, then a wide character at the margin. -/
@@ -374,7 +425,7 @@ theorem cursor_printPut (u : Vt) (c : Char) (w : Nat) : (u.printPut c w).cursor 
 theorem cursor_printMark (u : Vt) (c : Char) : (u.printMark c).cursor = u.cursor := by
   rw [frame_printMark]
 
-/-- A wrap leaves the cursor at the start of a row with nothing pending. -/
+/-- A CR and LF leave the cursor at the start of a row with nothing pending. -/
 theorem crlf_cursor (u : Vt) :
     u.carriageReturn.lineFeed.cursor.x = 0 ∧ u.carriageReturn.lineFeed.cursor.pending = false := by
   unfold Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
@@ -382,24 +433,41 @@ theorem crlf_cursor (u : Vt) :
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
 
+/-- A wrap leaves the cursor at the start of a row with nothing pending. -/
+theorem wrapEnding_cursor (u : Vt) (e : End) :
+    (u.wrapEnding e).cursor.x = 0 ∧ (u.wrapEnding e).cursor.pending = false := by
+  unfold Vt.wrapEnding
+  split
+  · split
+    · exact crlf_cursor u
+    · exact ⟨rfl, rfl⟩
+  · split
+    · exact crlf_cursor u
+    · exact crlf_cursor u
+
 /-- A pending wrap pushes a row only under autowrap, -/
 theorem printWrap_le (v : Vt) :
     Pushes Vt.printWrap (if v.cursor.pending && v.modes.wrap then 1 else 0) v := by
   intro r t bl m
   unfold Vt.printWrap
   split
-  · exact crlf v r t bl m
+  · exact wrapEnding v _ r t bl m
   · exact Pushed.none rfl rfl
 
 /-- …and so does a wide character at the margin. -/
 theorem printWideWrap_le (v : Vt) (w : Nat) :
-    Pushes (·.printWideWrap w) (if w == 2 && v.cursor.x + 1 ≥ v.cols && v.modes.wrap then 1 else 0)
-      v := by
+    Pushes (·.printWideWrap w)
+      (if w == 2 && 2 ≤ v.cols && v.cursor.x + 1 ≥ v.cols && v.modes.wrap then 1 else 0) v := by
   intro r t bl m
   unfold Vt.printWideWrap
   dsimp only
   split
-  · exact crlf v r t bl m
+  · exact
+      ((keep (n := 0) (f := fun x =>
+                (x.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x v.cursor.y)
+                (v := v) fun _ => rfl).comp
+            ((respects_putCell _ _ _).comp (respects_mendRow _ _)) (wrapEnding _ _)).mono
+        (by omega) r t bl m
   · exact Pushed.none rfl rfl
 
 /-- A pending wrap, resolved, pushes at most one row, and only by taking the cursor back from the
@@ -416,8 +484,8 @@ theorem printWrap_reach {u : Vt} (h : Good u) :
       have hc' := hc
       rw [Bool.and_eq_true] at hc'
       exact hc'.1
-    obtain ⟨h1, h2⟩ := crlf_cursor u
-    have e : u.printWrap = u.carriageReturn.lineFeed := by
+    obtain ⟨h1, h2⟩ := wrapEnding_cursor u .soft
+    have e : u.printWrap = u.wrapEnding .soft := by
       unfold Vt.printWrap
       exact ite_eq_left hc
     rw [e, ite_eq_left hc, reach_settled h2, h1, reach_pending hp]
@@ -441,13 +509,20 @@ theorem printWideWrap_reach {u : Vt} (hp : u.cursor.pending = false) (w : Nat) :
         (u.printWideWrap w).cursor.pending = false := by
   refine ⟨_, printWideWrap_le u w, by split <;> omega, ?_⟩
   rw [reach_settled hp]
-  by_cases hc : (w == 2 && u.cursor.x + 1 ≥ u.cols && u.modes.wrap) = true
+  by_cases hc : (w == 2 && 2 ≤ u.cols && u.cursor.x + 1 ≥ u.cols && u.modes.wrap) = true
   · have hx : u.cols ≤ u.cursor.x + 1 := by
       have hc' := hc
-      rw [Bool.and_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc'
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc'
       exact hc'.1.2
-    obtain ⟨h1, h2⟩ := crlf_cursor u
-    have e : u.printWideWrap w = u.carriageReturn.lineFeed := by
+    obtain ⟨h1, h2⟩ :=
+      wrapEnding_cursor
+        ((u.putCell u.cursor.x u.cursor.y (Cell.erased u.pen)).mendRow u.cursor.x u.cursor.y)
+        .padded
+    have e :
+      u.printWideWrap w =
+        ((u.putCell u.cursor.x u.cursor.y (Cell.erased u.pen)).mendRow u.cursor.x
+              u.cursor.y).wrapEnding
+          .padded := by
       unfold Vt.printWideWrap
       exact ite_eq_left hc
     rw [e, ite_eq_left hc, reach_settled h2, h1]
@@ -631,8 +706,8 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
             | exact Pushed.none (sb_setCol _ _) (sb_setCol _ _)
             | exact Pushed.none (sb_moveTo _ _ _) (sb_moveTo _ _ _)
             | exact Pushed.none (sb_eraseLine _ _) (sb_eraseLine _ _)
-            | exact Pushed.none (sb_insertLines _ _) (sb_insertLines _ _)
-            | exact Pushed.none (sb_deleteLines _ _) (sb_deleteLines _ _)
+            | exact Pushed.like (like_insertLines _ _) (like_insertLines _ _)
+            | exact Pushed.like (like_deleteLines _ _) (like_deleteLines _ _)
             | exact Pushed.none (sb_eraseChars _ _) (sb_eraseChars _ _)
             |
               exact
@@ -651,8 +726,8 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
                 Pushed.none (sb_repeatAtMost _ _ _ sb_backTab) (sb_repeatAtMost _ _ _ sb_backTab)
             |
               exact
-                Pushed.none (sb_repeatAtMost _ _ _ sb_scrollDown)
-                  (sb_repeatAtMost _ _ _ sb_scrollDown)
+                Pushed.like (like_repeatAtMost _ _ _ like_scrollDown)
+                  (like_repeatAtMost _ _ _ like_scrollDown)
             |
               exact
                 Pushed.none (sb_foldl (fun w (p : Nat × Bool) => sb_restoreMode w p.1) _ _)
@@ -756,7 +831,7 @@ theorem stepEsc (v : Vt) (b : UInt8) (hb : fold b ≠ 0x63) : Pushes (·.stepEsc
       first
       | exact absurd rfl hb
       | exact Pushed.none rfl rfl
-      | exact Pushed.none (sb_reverseIndex _) (sb_reverseIndex _)
+      | exact Pushed.like (like_reverseIndex _) (like_reverseIndex _)
       | exact ((lineFeed v).comp respects_lineFeed (setPstate _ _)).mono (by omega) r t bl m
       |
         exact
@@ -930,30 +1005,28 @@ end Pushes
 
 /-- Rows pushed onto a full ring leave it full, its oldest row moved on by as many places. -/
 theorem ring_pushAll_full (r : Ring) (h : r.data.size = sbCap) :
-    ∀ rows : List Row,
+    ∀ rows : List (Row × End),
       rows ≠ [] →
-        (rows.foldl Ring.push r).data.size = sbCap ∧
-          (rows.foldl Ring.push r).start =
+        (r.pushAll rows).data.size = sbCap ∧
+          (r.pushAll rows).start =
             ((if r.start < r.data.size then r.start else 0) + rows.length) % sbCap
   | [], hne => absurd rfl hne
-  | row :: rest, _ => by
+  | p :: rest, _ => by
     have hc : sbCap = 10000 := rfl
-    have h1 : (r.push row).data.size = sbCap := by
+    have h1 : (r.push p.1 p.2).data.size = sbCap := by
       unfold Ring.push
       rw [ite_eq_right (by omega)]
       simp [h]
     have h2 :
-      (r.push row).start = ((if r.start < r.data.size then r.start else 0) + 1) % sbCap := by
+      (r.push p.1 p.2).start = ((if r.start < r.data.size then r.start else 0) + 1) % sbCap := by
       unfold Ring.push
       rw [ite_eq_right (by omega)]
-    show
-      (rest.foldl Ring.push (r.push row)).data.size = sbCap ∧
-        (rest.foldl Ring.push (r.push row)).start = _
+    rw [Ring.pushAll_cons]
     cases rest with
     | nil => exact ⟨h1, h2⟩
-    | cons row'
+    | cons p'
       rest' =>
-      obtain ⟨e1, e2⟩ := ring_pushAll_full (r.push row) h1 (row' :: rest') (List.cons_ne_nil _ _)
+      obtain ⟨e1, e2⟩ := ring_pushAll_full (r.push p.1 p.2) h1 (p' :: rest') (List.cons_ne_nil _ _)
       refine ⟨e1, ?_⟩
       rw [e2, h1, h2]
       simp only [List.length_cons, hc]
@@ -973,20 +1046,31 @@ theorem newest_ne_nil {α : Type} (l : List α) : newest sbCap l ≠ [] ↔ l �
 
 /-! ## A history of blank rows -/
 
-/-- A line feed on a terminal of one cell scrolls its blank row into the history. -/
-theorem step_lineFeed_cell (R : Ring) :
-    Vt.step { Vt.init 1 1 with sb := R } 0x0A =
-      { Vt.init 1 1 with sb := R.push (blankRow 1 {}) } := rfl
+/-- A line feed on a terminal of one cell scrolls its blank row into the history, where it ends
+hard, as the last row of a screen does, however the screen's rows ended. -/
+theorem step_lineFeed_cell (R : Ring) (E : Array End) :
+    ∃ E' : Array End,
+      Vt.step
+          { Vt.init 1 1 with
+            sb := R, ends := E }
+          0x0A =
+        { Vt.init 1 1 with
+          sb := R.push (blankRow 1 {}) .hard, ends := E' } := ⟨_, rfl⟩
 
 /-- …so line feeds fill the history of a fresh terminal of one cell with blank rows. -/
 theorem feed_lineFeeds_cell (n : Nat) :
-    (Vt.init 1 1).feed (List.replicate n 0x0A) =
-      { Vt.init 1 1 with sb := (List.replicate n (blankRow 1 {})).foldl Ring.push {} } := by
+    ∃ E : Array End,
+      (Vt.init 1 1).feed (List.replicate n 0x0A) =
+        { Vt.init 1 1 with
+          sb := Ring.pushAll {} (List.replicate n (blankRow 1 {}, .hard)), ends := E } := by
   induction n with
-  | zero => rfl
-  | succ n
-    ih =>
-    rw [List.replicate_succ', feed_append, ih, List.replicate_succ', List.foldl_append]
-    exact step_lineFeed_cell _
+  | zero => exact ⟨#[], rfl⟩
+  | succ n ih =>
+    obtain ⟨E, hE⟩ := ih
+    obtain ⟨E', hE'⟩ :=
+      step_lineFeed_cell (Ring.pushAll {} (List.replicate n (blankRow 1 {}, .hard))) E
+    refine ⟨E', ?_⟩
+    rw [List.replicate_succ', feed_append, hE, List.replicate_succ', Ring.pushAll_append]
+    exact hE'
 
 end Terminal.Vt

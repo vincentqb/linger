@@ -55,10 +55,10 @@ theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cu
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     v.Decodable := by
   have hq : v.quiesce = v := by
@@ -183,10 +183,10 @@ theorem ofDecoded_u8Ok {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     U8Ok v := by
   unfold Vt.ofDecoded at h
@@ -203,7 +203,7 @@ theorem u8Ok_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ok v := by
   | feed _ bytes ih => exact u8Ok_feed bytes ih
   | @resize w _ c r
     ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ =>
@@ -591,10 +591,10 @@ theorem ofDecoded_csiOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     CsiOk v := by
   unfold Vt.ofDecoded at h
@@ -612,7 +612,7 @@ theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
   | feed _ bytes ih => exact csiOk_feed bytes ih
   | @resize w _ c r
     ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ => exact csiOk_of_plain (.inl rfl)
@@ -750,15 +750,12 @@ theorem getD_foldl_setRange_of_ne {α} [Inhabited α] (f : Nat → α) (top : Na
     rw [getD_set_ne _ (top + n) j (f n) d (h n (by omega))]
     exact getD_foldl_setRange_of_ne f top d n a j fun i hi => h i (by omega)
 
-/-- The two branches of `scrollUpIn` differ only in `sb`, so its grid is one term. -/
+/-- The grid `scrollUpIn` leaves, as one term. -/
 theorem grid_scrollUpIn (v : Vt) (top bot : Nat) (a : Bool) :
     (v.scrollUpIn top bot a).grid =
       ((List.range (bot - top)).foldl
             (fun g i => g.setIfInBounds (top + i) (v.getRow (top + i + 1))) v.grid).setIfInBounds
-        bot (blankRow v.cols v.pen) := by
-  unfold Vt.scrollUpIn
-  dsimp only
-  split <;> rfl
+        bot (blankRow v.cols v.pen) := rfl
 
 /-- **What a scroll writes.** Row `y'` inside the region becomes the row below it, the
 vacated bottom row is blank **in the pen currently in effect** (stated, not hidden — a
@@ -806,16 +803,17 @@ theorem scrollUpIn_rows (v : Vt) (top bot : Nat) (a : Bool) (htb : top ≤ bot)
     unfold Vt.getRow
     rfl
 
-/-- **What a scroll pushes**: the evicted top row, once, when the region is the whole
-screen and the alt screen is not up. The `getRow 0` is the row the guard's `top = 0`
-makes it. -/
-theorem scrollUpIn_sb_push (v : Vt) (bot : Nat) (hbot : bot = v.rows - 1)
-    (halt : v.altGrid = none) : (v.scrollUpIn 0 bot true).sb = v.sb.push (v.getRow 0) := by
-  unfold Vt.scrollUpIn
-  dsimp only
-  rw [ite_eq_left
-      (show (true && (0 : Nat) == 0 && bot == v.rows - 1 && v.altGrid.isNone) = true from by
-        simp [hbot, halt])]
+/-- **What a scroll pushes**: the evicted top row, once, ending as it did, when the region's top
+is the screen's, whatever its bottom, and the alt screen is not up. The `getRow 0` is the row
+the guard's `top = 0` makes it. -/
+theorem scrollUpIn_sb_push (v : Vt) (bot : Nat) (halt : v.altGrid = none) :
+    (v.scrollUpIn 0 bot true).sb = v.sb.push (v.getRow 0) (v.rowEnd 0) := by
+  show
+    (if ((0 : Nat) == 0 && v.altGrid.isNone) = true then
+        if true = true then v.sb.push (v.getRow 0) (v.rowEnd 0) else v.sb.hardenNewest
+      else v.sb) =
+      _
+  rw [ite_eq_left (by simp [halt]), ite_eq_left rfl]
 
 /-- **A line feed at the region bottom scrolls**: `lineFeed_interior`'s twin, and the
 bridge `crlf_scroll_step` composes with the two theorems above. -/
@@ -835,8 +833,9 @@ three facts that let a push be read as an append. -/
 
 /-- Below the cap a push into a ring stored oldest first is an append, and the oldest index does
 not move. -/
-theorem ring_push_data {r : Ring} (row : Row) (h : r.data.size < sbCap) (h0 : r.start = 0) :
-    (r.push row).data = r.data.push row ∧ (r.push row).start = r.start := by
+theorem ring_push_data {r : Ring} (row : Row) (e : End) (h : r.data.size < sbCap)
+    (h0 : r.start = 0) :
+    (r.push row e).data = r.data.push row ∧ (r.push row e).start = r.start := by
   unfold Ring.push
   rw [ite_eq_left h, ite_eq_left h0]
   exact ⟨rfl, rfl⟩
@@ -1682,10 +1681,10 @@ theorem ofDecoded_u8Ground {cols rows : Nat} {grid : Array Row} {cursor : Cursor
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     U8Ground v := by
   unfold Vt.ofDecoded at h
@@ -1702,7 +1701,7 @@ theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v 
   | feed _ bytes ih => exact u8Ground_feed bytes ih
   | @resize w _ c r
     ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ => exact .inl rfl
@@ -1870,25 +1869,30 @@ theorem csiDispatch_tab_saturates (v : Vt) {s t : CsiState} (hs : s.ignore = fal
 history is the old ring with at most `v.bot - v.top + 1` rows pushed, one region's rows
 rather than a ring of blanks. -/
 theorem csiDispatch_su_history (v : Vt) (s : CsiState) :
-    ∃ rows : List Row,
-      rows.length ≤ v.bot - v.top + 1 ∧ (v.csiDispatch s 0x53).sb = rows.foldl Ring.push v.sb := by
-  -- each scroll pushes the evicted row or nothing
-  have one (w : Vt) : w.scrollUp.sb = w.sb ∨ ∃ r, w.scrollUp.sb = w.sb.push r := by
-    unfold Vt.scrollUp Vt.scrollUpIn
-    dsimp only
-    split
-    · exact Or.inr ⟨_, rfl⟩
-    · exact Or.inl rfl
+    ∃ rows : List (Row × End),
+      rows.length ≤ v.bot - v.top + 1 ∧ (v.csiDispatch s 0x53).sb = v.sb.pushAll rows := by
+  -- each scroll pushes the evicted row, with how it ends, or nothing
+  have one (w : Vt) : w.scrollUp.sb = w.sb ∨ ∃ r e, w.scrollUp.sb = w.sb.push r e := by
+    have hsb :
+      w.scrollUp.sb =
+        if (w.top == 0 && w.altGrid.isNone) = true then
+          if true = true then w.sb.push (w.getRow w.top) (w.rowEnd w.top) else w.sb.hardenNewest
+        else w.sb :=
+      rfl
+    by_cases h : (w.top == 0 && w.altGrid.isNone) = true
+    · exact Or.inr ⟨w.getRow w.top, w.rowEnd w.top, by rw [hsb, ite_eq_left h, ite_eq_left rfl]⟩
+    · exact Or.inl (by rw [hsb, ite_eq_right h])
   have pushes (k : Nat) :
-    ∃ rows : List Row,
-      rows.length ≤ k ∧ (Nat.repeat Vt.scrollUp k v).sb = rows.foldl Ring.push v.sb := by
+    ∃ rows : List (Row × End),
+      rows.length ≤ k ∧ (Nat.repeat Vt.scrollUp k v).sb = v.sb.pushAll rows := by
     induction k with
     | zero => exact ⟨[], Nat.le_refl 0, rfl⟩
     | succ k ih =>
       obtain ⟨rows, hl, he⟩ := ih
-      rcases one (Nat.repeat Vt.scrollUp k v) with h | ⟨r, h⟩
+      rcases one (Nat.repeat Vt.scrollUp k v) with h | ⟨r, e, h⟩
       · exact ⟨rows, by omega, h.trans he⟩
-      · refine ⟨rows ++ [r], by simpa using Nat.succ_le_succ hl, ?_⟩
+      · refine ⟨rows ++ [(r, e)], by simpa using Nat.succ_le_succ hl, ?_⟩
+        unfold Ring.pushAll at he ⊢
         rw [List.foldl_append, ← he]
         exact h
   unfold Vt.csiDispatch
@@ -2178,7 +2182,7 @@ theorem resize_observed (v : Vt) (cols rows : Nat) :
       (v.resize cols rows).getPen = v.getPen ∧
       (v.resize cols rows).windowTitle = v.windowTitle ∧
       (v.resize cols rows).atBoundary = v.atBoundary := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
   exact ⟨rfl, rfl, by split <;> rfl, rfl, rfl, rfl⟩
 
@@ -2187,7 +2191,7 @@ resized with the session, closes its own. -/
 theorem resize_sync (v : Vt) (cols rows : Nat)
     (resized : clampDim cols ≠ v.colCount ∨ clampDim rows ≠ v.rowCount) :
     (v.resize cols rows).getModes.synchronized = false := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
   show
     (if clampDim cols = v.cols ∧ clampDim rows = v.rows then v.modes
