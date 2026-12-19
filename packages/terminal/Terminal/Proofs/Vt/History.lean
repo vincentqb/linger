@@ -1,5 +1,6 @@
 module
 
+public import Terminal.CoreSpec
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
@@ -160,58 +161,6 @@ theorem ring_size_pushAll (r : Ring) (rows : List (Row × End)) (h : r.data.size
     rw [ih (r.push p.1 p.2) (ring_push_le p.1 p.2 h), hpush]
     omega
 
-/-! ## Rings alike but for how their rows end -/
-
-/-- Two rings that hold the same rows in the same places, however those rows end: an operation
-that ends the history's newest row hard keeps its rows (`Ring.like_ends`). -/
-def Ring.Like (a b : Ring) : Prop := a.data = b.data ∧ a.start = b.start
-
-/-- A ring is alike itself. -/
-theorem Ring.Like.refl (r : Ring) : r.Like r := ⟨rfl, rfl⟩
-
-/-- Rings alike are alike either way. -/
-theorem Ring.Like.symm {a b : Ring} (h : a.Like b) : b.Like a := ⟨h.1.symm, h.2.symm⟩
-
-/-- Rings alike a third are alike. -/
-theorem Ring.Like.trans {a b c : Ring} (h₁ : a.Like b) (h₂ : b.Like c) : a.Like c :=
-  ⟨h₁.1.trans h₂.1, h₁.2.trans h₂.2⟩
-
-/-- Equal rings are alike. -/
-theorem Ring.Like.of_eq {a b : Ring} (h : a = b) : a.Like b := h ▸ .refl a
-
-/-- A ring whose rows end otherwise is alike it. -/
-theorem Ring.like_ends (r : Ring) (es : Array End) : Ring.Like { r with ends := es } r := ⟨rfl, rfl⟩
-
-/-- A ring whose newest row ends hard is alike it. -/
-theorem Ring.like_hardenNewest (r : Ring) : r.hardenNewest.Like r := ⟨rfl, rfl⟩
-
-/-- Rings alike hold the same history. -/
-theorem Ring.Like.toList {a b : Ring} (h : a.Like b) : a.toList = b.toList := by
-  unfold Ring.toList
-  rw [h.1, h.2]
-
-/-- Rings alike hold as many rows. -/
-theorem Ring.Like.size {a b : Ring} (h : a.Like b) : a.data.size = b.data.size := by rw [h.1]
-
-/-- The same row pushed onto rings alike, however it ends, leaves them alike: where a push stores
-the row and where the oldest then sits depend only on the rows held and where the oldest sits. -/
-theorem Ring.Like.push {a b : Ring} (h : a.Like b) (row : Row) (e e' : End) :
-    (a.push row e).Like (b.push row e') := by
-  obtain ⟨da, sa, ea⟩ := a
-  obtain ⟨db, sb, eb⟩ := b
-  obtain ⟨hd, hs⟩ := h
-  dsimp only at hd hs
-  subst hd hs
-  unfold Ring.push
-  by_cases h1 : da.size < sbCap
-  · by_cases h2 : sa = 0
-    · simp only [h1, h2, ↓reduceIte]
-      exact ⟨rfl, rfl⟩
-    · simp only [h1, h2, ↓reduceIte]
-      exact ⟨rfl, rfl⟩
-  · simp only [h1, ↓reduceIte]
-    exact ⟨rfl, rfl⟩
-
 /-- The same rows pushed onto rings alike leave them alike. -/
 theorem Ring.Like.pushAll {a b : Ring} (h : a.Like b) (rows : List (Row × End)) :
     (a.pushAll rows).Like (b.pushAll rows) := by
@@ -325,16 +274,14 @@ theorem ring_endsList_push (r : Ring) (row : Row) (e : End) (h : r.data.size ≤
         (by
           simp [hA]; omega)
 
-/-- Ending a ring's newest row hard ends the last of its ends hard. -/
-theorem ring_endsList_hardenNewest (r : Ring) :
-    r.hardenNewest.endsList = r.endsList.set (r.data.size - 1) .hard := by
+/-- Ending a ring's newest row as `x` ends the last of its ends as `x`. -/
+theorem ring_endsList_setNewest (r : Ring) (x : End) :
+    Ring.endsList
+        { data := r.data, start := r.start, ends := r.endsArr.setIfInBounds r.newestAt x } =
+      r.endsList.set (r.data.size - 1) x := by
   have hA := Ring.endsArr_size r
-  have hsz : (r.endsArr.setIfInBounds r.newestAt End.hard).size = r.data.size := by simp [hA]
-  rw [show
-      r.hardenNewest =
-        { data := r.data, start := r.start, ends := r.endsArr.setIfInBounds r.newestAt .hard }
-      from rfl,
-    Ring.endsList_mk _ _ _ hsz, Array.toList_setIfInBounds]
+  have hsz : (r.endsArr.setIfInBounds r.newestAt x).size = r.data.size := by simp [hA]
+  rw [Ring.endsList_mk _ _ _ hsz, Array.toList_setIfInBounds]
   unfold Ring.endsList
   have hl : r.endsArr.toList.length = r.data.size := by simp [hA]
   unfold Ring.newestAt
@@ -359,6 +306,27 @@ theorem ring_endsList_hardenNewest (r : Ring) :
             simp; omega),
         List.drop_eq_nil_of_le (by omega), List.take_of_length_le (by omega)]
       simp
+
+/-- Ending a ring's newest row hard ends the last of its ends hard. -/
+theorem ring_endsList_hardenNewest (r : Ring) :
+    r.hardenNewest.endsList = r.endsList.set (r.data.size - 1) .hard :=
+  ring_endsList_setNewest r .hard
+
+/-- The last of a ring's ends, its newest row's, is the one stored at `newestAt`. -/
+theorem ring_endsList_getLast? (r : Ring) (h : r.data.size ≠ 0) :
+    r.endsList.getLast? = some (r.endsArr.getD r.newestAt .hard) := by
+  have hA := Ring.endsArr_size r
+  have hfix : r.endsArr.setIfInBounds r.newestAt (r.endsArr.getD r.newestAt .hard) = r.endsArr := by
+    by_cases hi : r.newestAt < r.endsArr.size
+    · simp only [Array.getD, hi, dite_true, Array.setIfInBounds]
+      exact Array.set_getElem_self hi
+    · exact Array.setIfInBounds_eq_of_size_le (by omega)
+  have hset := ring_endsList_setNewest r (r.endsArr.getD r.newestAt .hard)
+  rw [hfix, Ring.endsList_mk _ _ _ hA] at hset
+  have hl : r.endsList = r.endsList.set (r.data.size - 1) (r.endsArr.getD r.newestAt .hard) := hset
+  have hlt : r.data.size - 1 < r.endsList.length := by
+    rw [ring_endsList_length]; omega
+  rw [List.getLast?_eq_getElem?, ring_endsList_length, hl, List.getElem?_set_self hlt]
 
 /-! ## A ring's history, each row with how it ends -/
 
@@ -431,25 +399,85 @@ theorem zip_set_last {α β : Type} (l : List α) (m : List β) (x : β) (h : l.
         List.zip_append h', List.zip_append h']
       simp
 
-/-- Ending a ring's newest row hard ends its history's newest row hard. -/
-theorem historyOf_hardenNewest (r : Ring) :
-    historyOf r.hardenNewest = Ref.hardenNewest (historyOf r) := by
-  unfold historyOf Ref.hardenNewest
-  rw [show r.hardenNewest.toList = r.toList from rfl, ring_endsList_hardenNewest, ←
-    ring_endsList_length r]
+/-- Ending a ring's newest row as `x` ends its history's newest row as `x`. -/
+theorem historyOf_setNewest (r : Ring) (x : End) :
+    historyOf { data := r.data, start := r.start, ends := r.endsArr.setIfInBounds r.newestAt x } =
+      (historyOf r).dropLast ++ (historyOf r).getLast?.toList.map fun p => (p.1, x) := by
+  unfold historyOf
+  rw [show
+      Ring.toList
+          { data := r.data, start := r.start, ends := r.endsArr.setIfInBounds r.newestAt x } =
+        r.toList
+      from rfl,
+    ring_endsList_setNewest, ← ring_endsList_length r]
   exact zip_set_last _ _ _ (by rw [ring_toList_length, ring_endsList_length])
 
-/-- Ending the history's newest row hard twice ends it hard once. -/
-theorem hardenNewest_hardenNewest (h : List (Row × End)) :
-    Ref.hardenNewest (Ref.hardenNewest h) = Ref.hardenNewest h := by
-  rcases List.eq_nil_or_concat h with hh | ⟨h', p, hh⟩
+/-- Ending a ring's newest row hard ends its history's newest row hard. -/
+theorem historyOf_hardenNewest (r : Ring) :
+    historyOf r.hardenNewest =
+      (historyOf r).dropLast ++ (historyOf r).getLast?.toList.map fun p => (p.1, End.hard) :=
+  historyOf_setNewest r .hard
+
+/-- The newest row of a ring's history ends as stored at `newestAt`. -/
+theorem historyOf_getLast?_snd (r : Ring) :
+    ∀ p ∈ (historyOf r).getLast?, p.2 = r.endsArr.getD r.newestAt .hard := by
+  intro p hp
+  have hsome : (historyOf r).getLast? = some p := hp
+  have h0 : r.data.size ≠ 0 := by
+    intro h0
+    have hnil : historyOf r = [] := List.eq_nil_of_length_eq_zero (by rw [historyOf_length, h0])
+    rw [hnil] at hsome
+    exact absurd hsome (by simp)
+  have hm := congrArg (Option.map Prod.snd) hsome
+  rw [← List.getLast?_map, historyOf_snd, ring_endsList_getLast? r h0] at hm
+  simpa using hm.symm
+
+/-- Unpadding a history whose newest row does not end padded leaves it as it is. -/
+theorem unpadNewest_of_not_padded (h : List (Row × End)) (hl : ∀ p ∈ h.getLast?, p.2 ≠ .padded) :
+    Ref.unpadNewest h = h := by
+  unfold Ref.unpadNewest
+  rcases List.eq_nil_or_concat h with hh | ⟨h', q, hh⟩
   · subst hh; rfl
-  · subst hh; simp [Ref.hardenNewest]
+  · subst hh
+    obtain ⟨row, e⟩ := q
+    have he : e ≠ .padded := hl (row, e) (by simp)
+    cases e <;> simp_all [Ref.unpadded]
+
+/-- Softening a ring's newest row when it ends padded (`Ring.newestPadded`) unpads its history's
+newest row (`Ref.unpadNewest`). -/
+theorem historyOf_softenNewest (r : Ring) :
+    historyOf (r.softenNewest r.newestPadded) = Ref.unpadNewest (historyOf r) := by
+  have hlast := historyOf_getLast?_snd r
+  cases hp : r.newestPadded
+  · rw [Ring.softenNewest_false]
+    refine (unpadNewest_of_not_padded _ fun p hpm => ?_).symm
+    rw [hlast p hpm]
+    unfold Ring.newestPadded at hp
+    unfold Ring.endsArr
+    split
+    · rename_i hsz
+      simpa [hsz] using hp
+    · simp [Array.getD]
+  · unfold Ring.newestPadded at hp
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    obtain ⟨hsz, hpad⟩ := hp
+    have hE : r.endsArr = r.ends := ite_eq_left hsz
+    have hs :
+      r.softenNewest true =
+        { data := r.data, start := r.start, ends := r.endsArr.setIfInBounds r.newestAt .soft } := by
+      rw [hE]; rfl
+    rw [hs, historyOf_setNewest]
+    unfold Ref.unpadNewest
+    congr 1
+    apply List.map_congr_left
+    intro p hpm
+    rw [hlast p (Option.mem_toList.mp hpm), hE, hpad]
+    rfl
 
 /-! ## The relation every operation but an erase moves along -/
 
 /-- `w`'s history is `v`'s ring with rows pushed onto it, one by one, each with how it ends, alike
-it but for how the rows end: an operation may end the history's newest row hard. -/
+it but for how the rows end: an operation may change how the history's newest row ends. -/
 def Grows (v w : Vt) : Prop := ∃ added : List (Row × End), w.sb.Like (v.sb.pushAll added)
 
 /-- An operation that keeps the history's rows moves along `Grows`. -/
@@ -483,15 +511,14 @@ theorem Grows.toList {v w : Vt} (h : v.sb.data.size ≤ sbCap) (hg : Grows v w) 
   obtain ⟨added, he⟩ := hg
   exact ⟨added.map Prod.fst, by rw [he.toList, ring_toList_pushAll v.sb added h]⟩
 
-/-! ## The scrolls that end the history's newest row hard keep its rows -/
+/-! ## The scrolls keep the history's rows, but for the row a scroll up pushes -/
 
 /-- The history a scroll up leaves: the evicted row pushed, ending `e`, at the main screen's top
-when it may, and the newest row ending hard there when it may not. -/
-theorem sb_scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
-    (v.scrollUpPush t b a e).sb =
-      if (t == 0 && v.altGrid.isNone) = true then
-        if a = true then v.sb.push (v.getRow t) e else v.sb.hardenNewest
-      else v.sb := rfl
+when it may, and the history's rows otherwise. -/
+theorem like_scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
+    (v.scrollUpPush t b a e).sb.Like
+      (if (t == 0 && v.altGrid.isNone && a) = true then v.sb.push (v.getRow t) e else v.sb) :=
+  ⟨rfl, rfl⟩
 
 /-- A scroll that pushes nothing (DL) keeps the history's rows. -/
 theorem like_scrollUpIn_false (v : Vt) (t b : Nat) : (v.scrollUpIn t b false).sb.Like v.sb := by
@@ -600,17 +627,15 @@ theorem tab {v : Vt} (h : Good v) : Grows v v.tab := frame h (by rw [frame_tab])
 
 theorem backTab {v : Vt} (h : Good v) : Grows v v.backTab := frame h (by rw [frame_backTab])
 
-/-- A scroll up pushes the evicted row, or ends the history's newest row hard, or keeps the
-history. -/
+/-- A scroll up pushes the evicted row, or keeps the history's rows. -/
 theorem scrollUpPush {v : Vt} (_ : Good v) (t b : Nat) (a : Bool) (e : End) :
     Grows v (v.scrollUpPush t b a e) := by
-  by_cases ht : (t == 0 && v.altGrid.isNone) = true
-  · by_cases ha : a = true
-    · exact .push (v.getRow t) e (by rw [sb_scrollUpPush, ite_eq_left ht, ite_eq_left ha])
-    · refine .of_like ?_
-      rw [sb_scrollUpPush, ite_eq_left ht, ite_eq_right ha]
-      exact Ring.like_hardenNewest _
-  · exact .of_eq (by rw [sb_scrollUpPush, ite_eq_right ht])
+  have hl := like_scrollUpPush v t b a e
+  by_cases hc : (t == 0 && v.altGrid.isNone && a) = true
+  · rw [ite_eq_left hc] at hl
+    exact ⟨[(v.getRow t, e)], hl⟩
+  · rw [ite_eq_right hc] at hl
+    exact .of_like hl
 
 theorem scrollUpIn {v : Vt} (h : Good v) (t b : Nat) (a : Bool) : Grows v (v.scrollUpIn t b a) :=
   scrollUpPush h t b a _
@@ -637,13 +662,15 @@ theorem reverseIndex {v : Vt} (h : Good v) : Grows v v.reverseIndex :=
   frameLike h (like_reverseIndex v)
 
 theorem eraseLine {v : Vt} (h : Good v) (m : Nat) : Grows v (v.eraseLine m) :=
-  frame h (by rw [frame_eraseLine])
-
-/-- Every erase of the screen but `ED 3` keeps the history. -/
-theorem eraseScreen {v : Vt} (h : Good v) (m : Nat) (hm : m ≠ 3) : Grows v (v.eraseScreen m) :=
-  frame h
+  frameLike h
     (by
-      rw [frame_eraseScreen]; simp [hm])
+      rw [frame_eraseLine]; exact Ring.like_ends v.sb _)
+
+/-- Every erase of the screen but `ED 3` keeps the history's rows. -/
+theorem eraseScreen {v : Vt} (h : Good v) (m : Nat) (hm : m ≠ 3) : Grows v (v.eraseScreen m) :=
+  frameLike h
+    (by
+      rw [frame_eraseScreen, ite_eq_right hm]; exact Ring.like_ends v.sb _)
 
 theorem insertLines {v : Vt} (h : Good v) (n : Nat) : Grows v (v.insertLines n) :=
   frameLike h (like_insertLines v n)
@@ -651,14 +678,18 @@ theorem insertLines {v : Vt} (h : Good v) (n : Nat) : Grows v (v.insertLines n) 
 theorem deleteLines {v : Vt} (h : Good v) (n : Nat) : Grows v (v.deleteLines n) :=
   frameLike h (like_deleteLines v n)
 
-theorem deleteChars {v : Vt} (h : Good v) (n : Nat) : Grows v (v.deleteChars n) := frame h rfl
+theorem deleteChars {v : Vt} (h : Good v) (n : Nat) : Grows v (v.deleteChars n) :=
+  frameLike h ⟨rfl, rfl⟩
 
-theorem insertChars {v : Vt} (h : Good v) (n : Nat) : Grows v (v.insertChars n) := frame h rfl
+theorem insertChars {v : Vt} (h : Good v) (n : Nat) : Grows v (v.insertChars n) :=
+  frameLike h ⟨rfl, rfl⟩
 
 theorem eraseChars {v : Vt} (h : Good v) (n : Nat) : Grows v (v.eraseChars n) :=
-  frame h
-    (by
-      unfold Vt.eraseChars; rw [frame_eraseRowSpan])
+  frameLike h ⟨rfl, rfl⟩
+
+/-- Rule A keeps the history's rows. -/
+theorem unpadAbove (v : Vt) (y : Nat) (on : Bool) : Grows v (v.unpadAbove y on) :=
+  .of_like (like_unpadAbove v y on)
 
 theorem applySgr {v : Vt} (h : Good v) (ps : List (Nat × Bool)) : Grows v (v.applySgr ps) :=
   frame h (by rw [frame_applySgr])
@@ -755,9 +786,11 @@ theorem printWideWrap {v : Vt} (h : Good v) (w : Nat) : Grows v (v.printWideWrap
   unfold Vt.printWideWrap
   split
   · have h1 := Good.putCell v.cursor.x v.cursor.y (Cell.erased v.pen) h
+    have h2 := Good.mendRow v.cursor.x v.cursor.y h1
     exact
       (putCell h _ _ _).trans
-        ((mendRow h1 _ _).trans (wrapEnding (Good.mendRow v.cursor.x v.cursor.y h1) _))
+        ((mendRow h1 _ _).trans
+          ((unpadAbove _ _ _).trans (wrapEnding (Good.unpadAbove v.cursor.y true h2) _)))
   · exact refl
 
 theorem printShift {v : Vt} (h : Good v) (w : Nat) : Grows v (v.printShift w) :=
@@ -787,7 +820,8 @@ theorem print {v : Vt} (h : Good v) (ch : Char) : Grows v (v.print ch) := by
       Grows.withLast
         ((printWrap h).trans
           ((printWideWrap h1 _).trans
-            ((printShift h2 _).trans ((printPut h3 _ _).trans (printAdvance h4 _)))))
+            ((printShift h2 _).trans
+              ((printPut h3 _ _).trans ((printAdvance h4 _).trans (unpadAbove _ _ _))))))
         _
 
 theorem acceptChar {v : Vt} (h : Good v) (n : Nat) : Grows v (v.acceptChar n) := by
@@ -812,6 +846,10 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
         split
         · exact (eraseScreen h _ (hsafe rfl hi')).trans (clearPending (Good.eraseScreen _ h))
         · exact eraseScreen h _ (hsafe rfl hi')
+      -- ICH, DCH and ECH, the first, fifteenth and eighteenth, drop a pending wrap
+      case h_1 => exact (insertChars h _).trans (clearPending (Good.insertChars _ h))
+      case h_15 => exact (deleteChars h _).trans (clearPending (Good.deleteChars _ h))
+      case h_18 => exact (eraseChars h _).trans (clearPending (Good.eraseChars _ h))
       all_goals
         repeat' split
         all_goals
@@ -831,9 +869,6 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
             | exact deleteLines h _
             | exact deleteChars h _
             | exact eraseChars h _
-            | exact (insertChars h _).trans (clearPending (Good.insertChars _ h))
-            | exact (deleteChars h _).trans (clearPending (Good.deleteChars _ h))
-            | exact (eraseChars h _).trans (clearPending (Good.eraseChars _ h))
             | exact (eraseLine h _).trans (clearPending (Good.eraseLine _ h))
             | exact setModes h _ _ _
             | exact applySgr h _

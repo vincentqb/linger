@@ -11,13 +11,15 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.Pushes
+import all Terminal.Proofs.Vt.Pads
 
 /-! # What a resize keeps
 
 `Vt.resize` keeps what xterm 414's `ScreenResize` and tmux 3.8's `screen_resize_y` keep of the
 main screen: a shrink drops the rows below the cursor and moves the rows above it that leave the
 top into history, and a grow takes the history's newest rows back onto the top. `resized_resize`
-states it as `Resized`, of every terminal the emulator can reach, and `resize_margin` where a
+states it as `Resized`, of every terminal the emulator can reach, `resizedEnds_resize` how each
+row of the screen and of the history ends after it as `ResizedEnds`, and `resize_margin` where a
 resize leaves a cursor whose wrap is pending. -/
 
 namespace Terminal.Vt
@@ -205,8 +207,8 @@ theorem pairsKept_reshape {v : Vt} (hr : Renderable v) (back : List Row) (p k r 
   exact pairsKept_resizeRow _ _ (rowOk_grid hr hs)
 
 /-- The rows `topRows` takes, without how they end, are the top `k` rows. -/
-theorem topRows_fst (g : Array Row) (es : Array End) (rows0 k : Nat) (same : Bool) :
-    (topRows g es rows0 k same).map Prod.fst = g.toList.take k := by
+theorem topRows_fst (g : Array Row) (es : Array End) (rows0 k : Nat) :
+    (topRows g es rows0 k).map Prod.fst = g.toList.take k := by
   unfold topRows
   rw [List.map_fst_zip]
   simp only [List.length_take, List.length_map, List.length_range]
@@ -216,6 +218,10 @@ theorem toList_pushAll_dropNewest {v : Vt} (h : Good v) (rows' : List (Row × En
     ((v.sb.dropNewest p).pushAll rows').toList =
       newest sbCap (v.sb.toList.take (v.sb.toList.length - p) ++ rows'.map Prod.fst) := by
   rw [ring_toList_pushAll _ _ (dropNewest_size _ _ h.sbLe), dropNewest_toList]
+
+/-- The ends a resize leaves the history change none of its rows. -/
+theorem toList_resized (r : Ring) (c : Nat) (same taken : Bool) :
+    (r.resized c same taken).toList = r.toList := rfl
 
 /-! ## The claim -/
 
@@ -285,7 +291,7 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : N
               rowKept_reshape hr _ _ _ _ _ _ i _ (length_back _ _ _ hpH)
                 (fun j hj => getD_back _ _ j _ hpH hj) hi
           · exact pairsKept_reshape hr _ _ _ _ _ i _ (length_back _ _ _ hpH) hi hpi hs
-          · rw [toList_pushAll_dropNewest hg, topRows_fst, ←
+          · rw [toList_resized, toList_pushAll_dropNewest hg, topRows_fst, ←
               map_getD_range v.grid (blankRow v.cols v.pen) _ (by omega)]
             rfl
       · next g s hv =>
@@ -299,7 +305,253 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : N
           · exact
               rowKept_reshape hr [] _ 0 _ _ _ i _ rfl (fun j hj => absurd hj (Nat.not_lt_zero j)) hi
           · exact pairsKept_reshape hr [] 0 _ _ _ i _ rfl hi hpi hs
-          · exact ⟨_, _, Nat.le_refl _, toList_pushAll_dropNewest hg _ _⟩
+          · exact
+              ⟨_, _, Nat.le_refl _,
+                (toList_resized _ _ _ _).trans (toList_pushAll_dropNewest hg _ _)⟩
+    exact key _ rfl
+
+/-! ## How each row ends -/
+
+/-- A terminal's history, each row with how it ends, is its ring's. -/
+theorem ended_history (v : Vt) : ended (Vt.scrollback v) (Vt.historyEnds v) = historyOf v.sb :=
+  ended_eq_zip _ _ ((ring_toList_length v.sb).trans (ring_endsList_length v.sb).symm)
+
+theorem historyOf_length_toList (r : Ring) : (historyOf r).length = r.toList.length := by
+  rw [historyOf_length, ring_toList_length]
+
+theorem beq_eq_decide_nat (a b : Nat) : (a == b) = decide (a = b) := by
+  by_cases h : a = b
+  · rw [decide_eq_true h, beq_iff_eq.mpr h]
+  · rw [decide_eq_false h, beq_eq_false_iff_ne.mpr h]
+
+/-- `hardenNewest` ends the last entry of a history as it says and leaves the others. -/
+theorem hardenNewest_concat (a t : Bool) (c : Nat) (row : Row) (e : End) :
+    ∀ L : List (Row × End),
+      hardenNewest a t c (L ++ [(row, e)]) =
+        L ++ [(row, if a || (t && row.size != c) then End.hard else e)]
+  | [] => rfl
+  | [_] => rfl
+  | x :: y :: L => congrArg (x :: ·) (hardenNewest_concat a t c row e (y :: L))
+
+theorem hardenNewest_false (c : Nat) : ∀ L : List (Row × End), hardenNewest false false c L = L
+  | [] => rfl
+  | [(_, _)] => rfl
+  | x :: y :: L => congrArg (x :: ·) (hardenNewest_false c (y :: L))
+
+/-- Keeping a history's newest `n` entries, `n` at least one, commutes with `hardenNewest`. -/
+theorem newest_hardenNewest {n : Nat} (hn : 0 < n) (a t : Bool) (c : Nat) (L : List (Row × End)) :
+    newest n (hardenNewest a t c L) = hardenNewest a t c (newest n L) := by
+  rcases List.eq_nil_or_concat L with hL | ⟨L', ⟨row, e⟩, hL⟩
+  · subst hL
+    have h0 : newest n ([] : List (Row × End)) = [] := List.drop_nil
+    show newest n [] = hardenNewest a t c (newest n [])
+    rw [h0]
+    rfl
+  · rw [hL, List.concat_eq_append, hardenNewest_concat]
+    unfold newest
+    simp only [List.length_append, List.length_singleton]
+    rw [List.drop_append_of_le_length (by omega), List.drop_append_of_le_length (by omega),
+      hardenNewest_concat]
+
+/-- The ends a resize leaves a ring end its history's newest row as `hardenNewest` says. -/
+theorem historyOf_resized (r : Ring) (c : Nat) (same taken : Bool) :
+    historyOf (r.resized c same taken) = hardenNewest (!same) taken c (historyOf r) := by
+  rcases List.eq_nil_or_concat (historyOf r) with hL | ⟨L, ⟨row, e⟩, hL⟩
+  · have h0 : r.data.size = 0 := by rw [← historyOf_length r, hL, List.length_nil]
+    have h1 : historyOf (r.resized c same taken) = [] :=
+      List.eq_nil_of_length_eq_zero
+        (by
+          rw [historyOf_length]; exact h0)
+    rw [hL, h1]
+    rfl
+  · rw [List.concat_eq_append] at hL
+    have h0 : r.data.size ≠ 0 := by
+      intro h0
+      have hl := historyOf_length r
+      rw [hL, h0] at hl
+      simp at hl
+    have hrow : r.data.getD r.newestAt #[] = row := by
+      have hm := congrArg List.getLast? (historyOf_fst r)
+      rw [ring_toList_getLast? r h0, hL] at hm
+      simpa using hm.symm
+    subst hrow
+    rw [hL, hardenNewest_concat]
+    cases hC : (!same || (taken && (r.data.getD r.newestAt #[]).size != c))
+    · rw [resized_keep hC]
+      exact hL.trans rfl
+    · rw [resized_harden hC, historyOf_hardenNewest, hL]
+      simp
+
+/-- The history a resize leaves, each row with how it ends: the old one less the newest `p` rows a
+grow takes back, then the screen's top `k` rows, of which it keeps the newest `sbCap`, its newest
+ending as `resizedHistory` says. -/
+theorem historyOf_resize {sb : Ring} (hsb : sb.data.size ≤ sbCap) {g : Array Row} (es : Array End)
+    (rows0 : Nat) {k : Nat} (hk : k ≤ g.size) (d : Row) (c p : Nat) (same : Bool) :
+    historyOf (((sb.dropNewest p).pushAll (topRows g es rows0 k)).resized c same (decide (0 < p))) =
+      resizedHistory sbCap c same (decide (0 < p)) ((historyOf sb).take (sb.toList.length - p))
+        ((List.range k).map fun i => (g.getD i d, endOf es rows0 i)) := by
+  have hm :
+    ((List.range k).map fun i => (g.getD i d, endOf es rows0 i)) =
+      (List.range k).map fun i => (g.getD i #[], endOf es rows0 i) := by
+    apply List.map_congr_left
+    intro i hi
+    show (g.getD i d, endOf es rows0 i) = (g.getD i #[], endOf es rows0 i)
+    rw [getD_in d #[] (Nat.lt_of_lt_of_le (List.mem_range.mp hi) hk)]
+  rw [historyOf_resized, historyOf_pushAll _ _ (dropNewest_size sb p hsb), historyOf_dropNewest,
+    topRows_eq g es rows0 hk, ring_toList_length, hm]
+  exact (newest_hardenNewest (by decide) _ _ _ _).symm
+
+/-- How a row of a reshaped screen ends: hard at another width and on the last row, else as the
+row it shows ended, a row taken back from the history as `backEnds` lists it. -/
+theorem endOf_reshapeEnds (es : Array End) (rows0 : Nat) (backEnds : List End) (k r c c0 i : Nat) :
+    endOf (reshapeEnds es rows0 backEnds k r (decide (c = c0))) r i =
+      if !(c == c0) || decide (r ≤ i + 1) then End.hard
+      else
+        if i < backEnds.length then backEnds.getD i .hard
+        else
+          if i - backEnds.length + k < rows0 then endOf es rows0 (i - backEnds.length + k)
+          else .hard := by
+  unfold reshapeEnds
+  by_cases hc : c = c0
+  · rw [ite_eq_left (decide_eq_true hc), endOf_endsBy, beq_iff_eq.mpr hc, Bool.not_true,
+      Bool.false_or]
+    by_cases hl : r ≤ i + 1
+    · rw [ite_eq_right (by omega), ite_eq_left (decide_eq_true hl)]
+    · rw [ite_eq_left (by omega), ite_eq_right (fun h => hl (of_decide_eq_true h))]
+      by_cases hb : i < backEnds.length
+      · rw [ite_eq_left hb, ite_eq_left hb]
+      · rw [ite_eq_right hb, ite_eq_right hb]
+        by_cases hs : i - backEnds.length + k < rows0
+        · rw [ite_eq_left hs]
+        · rw [ite_eq_right hs]
+          unfold endOf
+          rw [ite_eq_right (by omega)]
+  · rw [ite_eq_right (fun h => hc (of_decide_eq_true h)), endOf_empty, beq_eq_false_iff_ne.mpr hc,
+      Bool.not_false, Bool.true_or, ite_eq_left rfl]
+
+/-- How a row of the screen a resize reshapes ends, the screen taking back the rows `back` of the
+history `sb`: a row taken back as `takenEnd` says of the end the history gave it. -/
+theorem endOf_reshaped {sb : Ring} {g : Array Row} {es : Array End} {c c0 r rows0 k p i : Nat}
+    {back : List Row} {backEnds : List End} (d : Row) (hp : p ≤ sb.toList.length) (hi : i < r)
+    (hback : back = (sb.toList.drop (sb.toList.length - p)).map (fitRow · c))
+    (hends :
+      backEnds =
+        (back.zip (sb.endsList.drop (sb.endsList.length - p))).map fun re => takenEnd c re.1 re.2) :
+    endOf (reshapeEnds es rows0 backEnds k r (decide (c = c0))) r i =
+      if !(c == c0) || decide (r ≤ i + 1) then End.hard
+      else
+        if i < p then
+          takenEnd c ((reshape g back k r c).getD i d)
+            ((historyOf sb).getD (sb.toList.length - p + i) (#[], .hard)).2
+        else if i - p + k < rows0 then endOf es rows0 (i - p + k) else .hard := by
+  have hn : sb.toList.length = sb.data.size := ring_toList_length sb
+  have hne : sb.endsList.length = sb.data.size := ring_endsList_length sb
+  have hlen : back.length = p := by
+    rw [hback, List.length_map, List.length_drop]; omega
+  have hlenE : backEnds.length = p := by
+    rw [hends, List.length_map, List.length_zip, List.length_drop, hlen]; omega
+  rw [endOf_reshapeEnds, hlenE]
+  by_cases hip : i < p
+  · have hE :
+      backEnds.getD i .hard =
+        takenEnd c ((reshape g back k r c).getD i d)
+          ((historyOf sb).getD (sb.toList.length - p + i) (#[], .hard)).2 := by
+      have hb : (reshape g back k r c).getD i d = back.getD i #[] := by
+        rw [getD_reshape, ite_eq_left hi, ite_eq_left (by omega)]
+      have hh :
+        ((historyOf sb).getD (sb.toList.length - p + i) (#[], .hard)).2 =
+          sb.endsList.getD (sb.endsList.length - p + i) .hard := by
+        rw [show ((#[] : Row), End.hard) = default from rfl, getD_historyOf sb (by omega), hn, hne]
+      rw [hb, hh, hends,
+        getD_backEnds (by omega)
+          (by
+            rw [List.length_drop]; omega),
+        getD_drop_eq]
+    rw [ite_eq_left hip, ite_eq_left hip, hE]
+  · rw [ite_eq_right hip, ite_eq_right hip]
+
+theorem resizedHistory_same {sb : Ring} (hsb : sb.data.size ≤ sbCap) (c : Nat) :
+    resizedHistory sbCap c true (decide (0 < 0)) (historyOf sb) [] = historyOf sb := by
+  unfold resizedHistory
+  rw [List.append_nil, Bool.not_true, show decide (0 < 0) = false by decide, hardenNewest_false,
+    newest_of_le
+      (by
+        rw [historyOf_length]; exact hsb)]
+
+/-- **A resize leaves each row's end as `ResizedEnds` says**, of every terminal a repaint can
+reproduce. -/
+theorem resizedEnds_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : Nat) :
+    ResizedEnds sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.rowEnd Vt.scrollback
+      Vt.historyEnds stick v (v.resize cols rows) := by
+  have hgs : v.grid.size = v.rows := hr.main.1
+  have hy := hg.curY
+  have hsb : v.sb.data.size ≤ sbCap := hg.sbLe
+  by_cases hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows
+  · rw [resize_same hsame]
+    unfold ResizedEnds
+    dsimp only
+    rw [ended_history]
+    have hk : (Vt.cursorPos v).2 + 1 - Vt.rowCount v = 0 := by
+      simp only [Vt.cursorPos, Vt.rowCount]; omega
+    have hp :
+      (if (stick v).alt = true then 0
+        else min (Vt.rowCount v - Vt.rowCount v) (historyOf v.sb).length) =
+        0 := by
+      split <;> simp
+    rw [hk, hp]
+    refine ⟨fun i hi => ?_, fun _ => ?_, fun _ => ⟨0, [], Nat.zero_le _, ?_⟩⟩
+    · rw [beq_self_eq_true, Bool.not_true, Bool.false_or]
+      by_cases hl : Vt.rowCount v ≤ i + 1
+      · rw [ite_eq_left (decide_eq_true hl)]
+        unfold Vt.rowEnd endOf
+        rw [ite_eq_right
+            (by
+              simp only [Vt.rowCount] at hl; omega)]
+      · rw [ite_eq_right (fun h => hl (of_decide_eq_true h)), ite_eq_right (Nat.not_lt_zero i),
+          Nat.sub_zero, Nat.add_zero, ite_eq_left hi]
+    · rw [beq_self_eq_true, Nat.sub_zero, List.take_length, List.range_zero, List.map_nil]
+      exact (resizedHistory_same hsb _).symm
+    · rw [beq_self_eq_true, Nat.sub_zero, List.take_length]
+      exact (resizedHistory_same hsb _).symm
+  · have key :
+      ∀ u,
+        u = v.resize cols rows →
+          ResizedEnds sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.rowEnd Vt.scrollback
+            Vt.historyEnds stick v u := by
+      intro u hu
+      unfold Vt.resize at hu
+      dsimp only at hu
+      rw [ite_eq_right hsame] at hu
+      split at hu
+      · next hv =>
+          subst hu
+          have halt : (stick v).alt = false := by simp [stick, hv]
+          unfold ResizedEnds
+          dsimp only
+          rw [ended_history, ended_history, halt, ite_eq_right Bool.false_ne_true,
+            historyOf_length_toList]
+          dsimp only [Vt.colCount, Vt.rowCount, Vt.cursorPos, Vt.rowEnd, Vt.getRow]
+          refine
+            ⟨fun i hi => endOf_reshaped _ (by omega) hi rfl rfl, fun _ => ?_, fun h => nomatch h⟩
+          rw [beq_eq_decide_nat]
+          exact historyOf_resize hsb v.ends v.rows (by omega) _ _ _ _
+      · next g s hv =>
+          subst hu
+          have halt : (stick v).alt = true := by simp [stick, hv]
+          have hgs' : g.size = v.rows := (hr.alt g s hv).1
+          have hy' := (hg.altCur g s hv).2
+          unfold ResizedEnds
+          dsimp only
+          rw [ended_history, ended_history, halt, ite_eq_left (rfl : true = true),
+            historyOf_length_toList]
+          dsimp only [Vt.colCount, Vt.rowCount, Vt.cursorPos, Vt.rowEnd, Vt.getRow]
+          refine ⟨fun i _ => ?_, (fun h => nomatch h), fun _ => ?_⟩
+          · rw [endOf_reshapeEnds, List.length_nil, ite_eq_right (Nat.not_lt_zero i),
+              ite_eq_right (Nat.not_lt_zero i)]
+            rfl
+          · rw [beq_eq_decide_nat]
+            exact
+              ⟨_, _, Nat.le_refl _, historyOf_resize hsb v.stashEnds v.rows (by omega) #[] _ _ _⟩
     exact key _ rfl
 
 /-! ## A pending wrap -/
@@ -345,7 +597,8 @@ theorem print_margin {w : Vt} {ch : Char} (hw : charWidth (w.printChar ch) = 1)
     ((w.clearPending.printShift 1).printPut (w.printChar ch) 1).cursor =
       { w.cursor with pending := false } := by
     rw [Pushes.cursor_printPut, Pushes.cursor_printShift]; rfl
-  rw [cursor_printAdvance_ge _ 1
+  rw [cursor_unpadAbove,
+    cursor_printAdvance_ge _ 1
       (by
         rw [hcur, hcols]; exact hmar),
     hcur, hcols]

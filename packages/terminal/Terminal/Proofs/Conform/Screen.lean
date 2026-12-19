@@ -50,6 +50,11 @@ local macro "bool_omega" : tactic =>
       simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
       simp <;> omega))
 
+/-- No row of the screen ends padded, nor, while the main screen is shown, the history's newest
+row. -/
+abbrev NoPad (v : Vt) : Prop :=
+  (∀ j, v.rowEnd j ≠ .padded) ∧ (v.altGrid = none → ∀ p ∈ (historyOf v.sb).getLast?, p.2 ≠ .padded)
+
 /-- What the proofs use of a live, plain terminal. -/
 structure Facts (v : Vt) : Prop where
   colsPos : 1 ≤ v.cols
@@ -73,6 +78,7 @@ structure Facts (v : Vt) : Prop where
   altSize : ∀ g s, v.altGrid = some (g, s) → g.size = v.rows
   keptSize : v.altGrid = none → v.altKept.size = v.rows
   sbLe : v.sb.data.size ≤ sbCap
+  noPad : NoPad v
 
 theorem screenOf_pstate (v : Vt) (p : PState) : screenOf { v with pstate := p } = screenOf v := rfl
 
@@ -83,42 +89,6 @@ theorem getD_blankRow (cols : Nat) (p : Pen) (x : Nat) :
     (blankRow cols p).getD x default = if x < cols then Cell.erased p else default := by
   unfold blankRow
   by_cases hx : x < cols <;> simp [Array.getD, hx]
-
-theorem facts_of_live {v : Vt} (hv : LiveReachableVt v) {s : Ref.Seq}
-    (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v s) : Facts v := by
-  have hg := good_of_liveReachable hv
-  have hr := renderable_of_liveReachable hv
-  have ht := tabsOk_of_liveReachable hv
-  obtain ⟨hn, hi, -⟩ := hp
-  refine
-    { colsPos := hg.colsPos, rowsPos := hg.rowsPos, curX := hg.curX, curY := hg.curY,
-      topLe := hg.topLe, botLt := hg.botLt, region := hg.region, originIn := hg.originIn,
-      pendX := hg.pendX, savX := hg.savX, savY := hg.savY, gridSize := hr.main.1,
-      rowSize := fun y _ => ?_, narrow := fun y x => ?_, tabsSize := ht, insertOff := hi,
-      colsLe := hg.colsLe, rowsLe := hg.rowsLe, altSize := fun g s hg => (hr.alt g s hg).1,
-      keptSize := fun hn => (hr.kept hn).1, sbLe := hg.sbLe }
-  · have := (hr.main.2 y).size
-    by_cases hy : y < v.grid.size
-    · rwa [getD_of_lt v.grid y _ (blankRow v.cols {}) hy]
-    · simp [Array.getD, hy, blankRow]
-  · by_cases hy : y < v.rows
-    · by_cases hx : x < v.cols
-      · exact hn y hy x hx
-      · have hs := (hr.main.2 y).size
-        rw [getD_of_lt v.grid y _ (blankRow v.cols {})
-            (by
-              rw [hr.main.1]; exact hy)]
-        rw [getD_of_lt v.grid y _ (blankRow v.cols {})
-            (by
-              rw [hr.main.1]; exact hy)] at hs
-        have hd := at_of_size_le _ x (by omega : (v.grid.getD y (blankRow v.cols {})).size ≤ x)
-        unfold Row.at at hd
-        rw [hd]
-        rfl
-    · rw [show v.grid.getD y (blankRow v.cols v.pen) = blankRow v.cols v.pen from by
-          simp [Array.getD, hr.main.1, hy],
-        getD_blankRow]
-      split <;> rfl
 
 /-- Two screens alike but for their cells and how their rows end, which agree on the screen. -/
 theorem same_with (b : Ref.Screen) (c c' : Ref.Grid) (e e' : Nat → End)
@@ -188,40 +158,6 @@ theorem endOf_endsBy (rows : Nat) (f : Nat → End) (y : Nat) :
   · rename_i h
     simp [Array.getD, show y < rows by omega]
   · rfl
-
-/-- One row's end set, read back. -/
-theorem getD_setEndAt (es : Array End) (y y' : Nat) (e : End) :
-    (setEndAt es y e).getD y' .hard = if y' = y then e else es.getD y' .hard := by
-  unfold setEndAt
-  split
-  · rename_i h
-    simp only [Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds]
-    by_cases h1 : y = y'
-    · subst h1; simp [h]
-    · simp [h1, Ne.symm h1]
-  · rename_i h
-    have hy : es.size + (y - es.size) = y := by omega
-    simp only [Array.getD_eq_getD_getElem?, Array.getElem?_push, Array.size_append,
-      Array.size_replicate, hy, Array.getElem?_append, Array.getElem?_replicate]
-    by_cases h1 : y' = y
-    · simp [h1]
-    · rw [ite_eq_right h1, ite_eq_right h1]
-      by_cases h2 : y' < es.size
-      · rw [ite_eq_left h2]
-      · rw [ite_eq_right h2, Array.getElem?_eq_none (by omega)]
-        split <;> rfl
-
-/-- Row `y`'s end set, read back on a screen `rows` high. -/
-theorem endOf_setEndAt (es : Array End) (rows y y' : Nat) (e : End) :
-    endOf (setEndAt es y e) rows y' = if y' = y ∧ y' + 1 < rows then e else endOf es rows y' := by
-  unfold endOf
-  rw [getD_setEndAt]
-  by_cases h1 : y' + 1 < rows
-  · rw [ite_eq_left h1, ite_eq_left h1]
-    by_cases h2 : y' = y
-    · rw [ite_eq_left h2, ite_eq_left ⟨h2, h1⟩]
-    · rw [ite_eq_right h2, ite_eq_right (fun h => h2 h.1)]
-  · rw [ite_eq_right h1, ite_eq_right (fun h => h1 h.2), ite_eq_right h1]
 
 /-- Setting the end of a row above the last is setting it in the reference. -/
 theorem setEnd_ok (u : Vt) (y : Nat) (e : End) (hy : y + 1 < u.rows) :
@@ -425,6 +361,295 @@ theorem narrow_blankRow (cols : Nat) (p : Pen) : Narrow (blankRow cols p) := by
   rw [getD_blankRow]
   split <;> rfl
 
+/-! ## Rows that end padded
+
+What `PadsKept` holds of a live terminal of narrow cells leaves no row ending padded (`NoPad`),
+and rule A (`Vt.unpadAbove`) changes nothing an edit leaves. The ends a scroll leaves are stated
+for narrow rows alone. -/
+
+/-- A row that ends padded is above the last. -/
+theorem lt_of_rowEnd_padded {v : Vt} {y : Nat} (h : v.rowEnd y = .padded) : y + 1 < v.rows := by
+  by_cases hy : y + 1 < v.rows
+  · exact hy
+  · have he : v.rowEnd y = .hard := endOf_of_not_lt hy
+    rw [he] at h
+    cases h
+
+/-- No row keeps a pad before a row that begins with a cell of one column. -/
+theorem padsBefore_of_head (row : Row) {next : Row} (h : (next.getD 0 default).width = 1) :
+    Ref.padsBefore row next = false := by
+  have h' : (next[0]?.getD default).width = 1 := by simpa using h
+  simp [Ref.padsBefore, h']
+
+/-- A ring whose history's newest row does not end padded has no padded newest row. -/
+theorem newestPadded_false {r : Ring} (h : ∀ p ∈ (historyOf r).getLast?, p.2 ≠ .padded) :
+    r.newestPadded = false := by
+  cases hp : r.newestPadded with
+  | false => rfl
+  | true =>
+    exfalso
+    unfold Ring.newestPadded at hp
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    obtain ⟨hs, hpad⟩ := hp
+    have hea : r.endsArr = r.ends := by
+      unfold Ring.endsArr; exact ite_eq_left hs
+    cases hl : (historyOf r).getLast? with
+    | none =>
+      have h0 : r.data.size = 0 := by
+        have hlen := historyOf_length r
+        rw [List.getLast?_eq_none_iff.mp hl] at hlen
+        exact hlen.symm
+      have hz : r.ends.size = 0 := hs.trans h0
+      have hd : r.ends.getD r.newestAt .hard = .hard := by
+        rw [Array.getD,
+          dite_eq_right
+            (show ¬r.newestAt < r.ends.size by
+              rw [hz]; omega)]
+      rw [hd] at hpad
+      cases hpad
+    | some p =>
+      have hq := historyOf_getLast?_snd r p (Option.mem_def.mpr hl)
+      rw [hea, hpad] at hq
+      exact h p (Option.mem_def.mpr hl) hq
+
+/-- Rule A leaves a terminal as it is when no row of its screen ends padded and, where it would
+read the history, its newest row does not either. -/
+theorem unpadAbove_self {v : Vt} (y : Nat) (on : Bool) (he : ∀ j, v.rowEnd j ≠ .padded)
+    (hh : on = true → y = 0 → v.altGrid = none → ∀ p ∈ (historyOf v.sb).getLast?, p.2 ≠ .padded) :
+    v.unpadAbove y on = v := by
+  have h1 :
+    (on && y != 0 && v.rowEnd (y - 1) == .padded &&
+        !Ref.padsBefore (v.getRow (y - 1)) (v.getRow y)) =
+      false := by
+    rw [beq_eq_false_iff_ne.mpr (he (y - 1))]
+    simp
+  have h2 :
+    (on && y == 0 && v.altGrid.isNone && v.sb.newestPadded &&
+        !Ref.padsBefore (v.sb.data.getD v.sb.newestAt #[]) (v.getRow 0)) =
+      false := by
+    cases ho : on
+    · simp
+    · by_cases hy : y = 0
+      · cases ha : v.altGrid with
+        | none =>
+          rw [newestPadded_false (hh ho hy ha)]
+          simp
+        | some g => simp
+      · have h0 : (y == 0) = false := by simp [hy]
+        simp only [h0, Bool.and_false, Bool.false_and]
+  have hv :
+    v.unpadAbove y on =
+      { v with
+        ends := v.ends, sb := v.sb } := by
+    unfold Vt.unpadAbove
+    rw [h1, h2, Ring.softenNewest_false, ite_eq_right Bool.false_ne_true]
+  exact hv
+
+/-- Rule A leaves a terminal of which no row ends padded as it is. -/
+theorem NoPad.unpadAbove {v : Vt} (hn : NoPad v) (y : Nat) (on : Bool) : v.unpadAbove y on = v :=
+  unpadAbove_self y on hn.1 fun _ _ ha => hn.2 ha
+
+theorem unpadded_ne_padded (e : End) : Ref.unpadded e ≠ .padded := by cases e <;> decide
+
+theorem unpadded_of_ne {e : End} (h : e ≠ .padded) : Ref.unpadded e = e := by
+  cases e
+  · rfl
+  · rfl
+  · exact absurd rfl h
+
+theorem unpadded_unpadded (e : End) : Ref.unpadded (Ref.unpadded e) = Ref.unpadded e := by
+  cases e <;> rfl
+
+theorem unpadNewest_unpadNewest (h : List (Row × End)) :
+    Ref.unpadNewest (Ref.unpadNewest h) = Ref.unpadNewest h := by
+  rcases List.eq_nil_or_concat h with hh | ⟨h', q, hh⟩
+  · subst hh; rfl
+  · subst hh
+    simp [Ref.unpadNewest, unpadded_unpadded]
+
+/-- How the rows end after rule A at a row whose head is narrow: the row above it keeps its end as
+`Ref.unpadded` keeps it, when `on`. -/
+theorem rowEnd_unpadAbove (v : Vt) (y : Nat) (on : Bool) (j : Nat) (hy : Narrow (v.getRow y)) :
+    (v.unpadAbove y on).rowEnd j =
+      if on = true ∧ y ≠ 0 ∧ j + 1 = y then Ref.unpadded (v.rowEnd j) else v.rowEnd j := by
+  have hp : Ref.padsBefore (v.getRow (y - 1)) (v.getRow y) = false := padsBefore_of_head _ (hy 0)
+  have hr : endOf v.ends v.rows j = v.rowEnd j := rfl
+  have hu : Ref.unpadded End.padded = .soft := rfl
+  show
+    endOf
+        (if
+            on && y != 0 && v.rowEnd (y - 1) == .padded &&
+              !Ref.padsBefore (v.getRow (y - 1)) (v.getRow y) then
+          setEndAt v.ends (y - 1) .soft
+        else v.ends)
+        v.rows j =
+      _
+  rw [hp, Bool.not_false, Bool.and_true]
+  by_cases hc : on = true ∧ y ≠ 0 ∧ j + 1 = y
+  · obtain ⟨ho, hy0, hj⟩ := hc
+    have hj' : y - 1 = j := by omega
+    rw [ite_eq_left (show on = true ∧ y ≠ 0 ∧ j + 1 = y from ⟨ho, hy0, hj⟩), hj', ho]
+    by_cases hpad : v.rowEnd j = .padded
+    · rw [ite_eq_left (show (true && y != 0 && v.rowEnd j == .padded) = true by simp [hy0, hpad]),
+        endOf_setEndAt,
+        ite_eq_left (show j = j ∧ j + 1 < v.rows from ⟨rfl, lt_of_rowEnd_padded hpad⟩), hpad, hu]
+    · rw [ite_eq_right (show ¬(true && y != 0 && v.rowEnd j == .padded) = true by simp [hpad]),
+        unpadded_of_ne hpad, hr]
+  · rw [ite_eq_right hc]
+    split
+    · rename_i hcond
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at hcond
+      obtain ⟨⟨ho, hy0⟩, -⟩ := hcond
+      rw [endOf_setEndAt,
+        ite_eq_right
+          (fun h' =>
+            hc
+              ⟨ho, hy0, by
+                have := h'.1; omega⟩),
+        hr]
+    · exact hr
+
+/-- The history after rule A at the main screen's row 0, when that row's head is narrow: its newest
+row keeps its end as `Ref.unpadNewest` keeps it, when `on`. -/
+theorem historyOf_unpadAbove (v : Vt) (y : Nat) (on : Bool) (h0 : Narrow (v.getRow 0)) :
+    historyOf (v.unpadAbove y on).sb =
+      if on = true ∧ y = 0 ∧ v.altGrid.isNone = true then Ref.unpadNewest (historyOf v.sb)
+      else historyOf v.sb := by
+  have hp : Ref.padsBefore (v.sb.data.getD v.sb.newestAt #[]) (v.getRow 0) = false :=
+    padsBefore_of_head _ (h0 0)
+  show
+    historyOf
+        (v.sb.softenNewest
+          (on && y == 0 && v.altGrid.isNone && v.sb.newestPadded &&
+            !Ref.padsBefore (v.sb.data.getD v.sb.newestAt #[]) (v.getRow 0))) =
+      _
+  rw [hp, Bool.not_false, Bool.and_true]
+  by_cases hc : on = true ∧ y = 0 ∧ v.altGrid.isNone = true
+  · obtain ⟨ho, hy, ha⟩ := hc
+    have hb : (on && y == 0 && v.altGrid.isNone && v.sb.newestPadded) = v.sb.newestPadded := by
+      simp [ho, hy, ha]
+    rw [ite_eq_left (show on = true ∧ y = 0 ∧ v.altGrid.isNone = true from ⟨ho, hy, ha⟩), hb,
+      historyOf_softenNewest]
+  · have hf : (on && y == 0 && v.altGrid.isNone && v.sb.newestPadded) = false := by
+      rw [Bool.eq_false_iff]
+      intro ht
+      simp only [Bool.and_eq_true, beq_iff_eq] at ht
+      exact hc ⟨ht.1.1.1, ht.1.1.2, ht.1.2⟩
+    rw [ite_eq_right hc, hf, Ring.softenNewest_false]
+
+/-- The screen's rows with how they end, as `PadsKept` lists them, read one at a time. -/
+theorem getD_screenRows (v : Vt) (i : Nat) (hi : i < v.rows) :
+    ((List.range (Vt.rowCount v)).map fun y => (Vt.getRow v y, Vt.rowEnd v y)).getD i default =
+      (v.getRow i, v.rowEnd i) := by
+  simp [List.getD_eq_getElem?_getD, Vt.rowCount, hi]
+
+theorem getD_append_at {α : Type} [Inhabited α] (l l' : List α) (i j : Nat) (h : j = l.length + i) :
+    (l ++ l').getD j default = l'.getD i default := by
+  subst h
+  rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD,
+    List.getElem?_append_right (show l.length ≤ l.length + i by omega), Nat.add_sub_cancel_left]
+
+/-- A row of a list of rows every padded one of which keeps its pad, ending padded, keeps it
+before the row after it. -/
+theorem padsBefore_mid {a : List (Row × End)} {p q : Row × End} {rest : List (Row × End)}
+    (hl : PadsBefore (a ++ p :: q :: rest)) (hp : p.2 = .padded) :
+    Ref.padsBefore p.1 q.1 = true := by
+  have e0 : (a ++ p :: q :: rest).getD a.length default = p :=
+    getD_append_at a (p :: q :: rest) 0 a.length (by omega)
+  have e1 : (a ++ p :: q :: rest).getD (a.length + 1) default = q :=
+    getD_append_at a (p :: q :: rest) 1 (a.length + 1) rfl
+  have hlen : a.length + 1 < (a ++ p :: q :: rest).length := by
+    simp only [List.length_append, List.length_cons]; omega
+  have h :=
+    hl a.length hlen
+      (by
+        rw [e0]; exact hp)
+  rw [e0, e1] at h
+  exact h
+
+theorem ended_of_length :
+    ∀ (l : List Row) (es : List End), l.length = es.length → ended l es = l.zip es
+  | [], _, _ => by simp [ended]
+  | _ :: _, [], h => by simp at h
+  | r :: rs, e :: es, h => by
+    show (r, e) :: ended rs es = (r, e) :: rs.zip es
+    rw [ended_of_length rs es (by simpa using h)]
+
+/-- What `PadsKept` leaves of a terminal of narrow rows: no row ends padded, nor, while the main
+screen is shown, does the history's newest row. -/
+theorem noPad_of_padsKept {v : Vt}
+    (hk : PadsKept Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds stick v)
+    (hr1 : 1 ≤ v.rows) (hn : ∀ y, Narrow (v.getRow y)) : NoPad v := by
+  obtain ⟨-, -, hs, hh⟩ := hk
+  refine ⟨fun j hj => ?_, fun ha p hp hpp => ?_⟩
+  · have hr := lt_of_rowEnd_padded hj
+    have h1 :=
+      hs j (by simpa [Vt.rowCount] using hr)
+        (by
+          rw [getD_screenRows v j (by omega)]; exact hj)
+    rw [getD_screenRows v j (by omega), getD_screenRows v (j + 1) hr] at h1
+    dsimp only at h1
+    rw [padsBefore_of_head _ (hn (j + 1) 0)] at h1
+    exact Bool.false_ne_true h1
+  · have hst : (stick v).alt = false := by simp [stick, ha]
+    have hend : ended (Vt.scrollback v) (Vt.historyEnds v) = historyOf v.sb :=
+      ended_of_length _ _
+        (by
+          unfold Vt.scrollback Vt.historyEnds
+          rw [ring_toList_length, ring_endsList_length])
+    obtain ⟨H, hH⟩ := List.getLast?_eq_some_iff.mp (Option.mem_def.mp hp)
+    obtain ⟨r, hr⟩ : ∃ r, Vt.rowCount v = r + 1 :=
+      ⟨v.rows - 1, by
+        unfold Vt.rowCount; omega⟩
+    rw [hst, ite_eq_right Bool.false_ne_true, hend, hH, hr, List.range_succ_eq_map, List.map_cons,
+      List.append_assoc, List.singleton_append] at hh
+    have h1 := padsBefore_mid hh hpp
+    dsimp only at h1
+    rw [padsBefore_of_head _ (hn 0 0)] at h1
+    exact Bool.false_ne_true h1
+
+theorem facts_of_live {v : Vt} (hv : LiveReachableVt v) {s : Ref.Seq}
+    (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v s)
+    (hk :
+      PadsKept Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds stick v) :
+    Facts v := by
+  have hg := good_of_liveReachable hv
+  have hr := renderable_of_liveReachable hv
+  have ht := tabsOk_of_liveReachable hv
+  obtain ⟨hn, hi, -⟩ := hp
+  have hnar : ∀ y x, ((v.grid.getD y (blankRow v.cols v.pen)).getD x default).width = 1 := by
+    intro y x
+    by_cases hy : y < v.rows
+    · by_cases hx : x < v.cols
+      · exact hn y hy x hx
+      · have hs := (hr.main.2 y).size
+        rw [getD_of_lt v.grid y _ (blankRow v.cols {})
+            (by
+              rw [hr.main.1]; exact hy)]
+        rw [getD_of_lt v.grid y _ (blankRow v.cols {})
+            (by
+              rw [hr.main.1]; exact hy)] at hs
+        have hd := at_of_size_le _ x (by omega : (v.grid.getD y (blankRow v.cols {})).size ≤ x)
+        unfold Row.at at hd
+        rw [hd]
+        rfl
+    · rw [show v.grid.getD y (blankRow v.cols v.pen) = blankRow v.cols v.pen from by
+          simp [Array.getD, hr.main.1, hy],
+        getD_blankRow]
+      split <;> rfl
+  refine
+    { colsPos := hg.colsPos, rowsPos := hg.rowsPos, curX := hg.curX, curY := hg.curY,
+      topLe := hg.topLe, botLt := hg.botLt, region := hg.region, originIn := hg.originIn,
+      pendX := hg.pendX, savX := hg.savX, savY := hg.savY, gridSize := hr.main.1,
+      rowSize := fun y _ => ?_, narrow := hnar, tabsSize := ht, insertOff := hi,
+      colsLe := hg.colsLe, rowsLe := hg.rowsLe, altSize := fun g s hg => (hr.alt g s hg).1,
+      keptSize := fun hn => (hr.kept hn).1, sbLe := hg.sbLe,
+      noPad := noPad_of_padsKept hk hg.rowsPos hnar }
+  have := (hr.main.2 y).size
+  by_cases hy : y < v.grid.size
+  · rwa [getD_of_lt v.grid y _ (blankRow v.cols {}) hy]
+  · simp [Array.getD, hy, blankRow]
+
 /-! ## Erasing -/
 
 /-- A grid of `rows` narrow rows of `cols` cells. -/
@@ -446,15 +671,48 @@ theorem Shape.size_getRow {v : Vt} (hs : Shape v) (j : Nat) : (v.getRow j).size 
 theorem gridOf_getRow (v : Vt) (x y : Nat) :
     gridOf v.grid v.cols v.pen x y = (v.getRow y).getD x default := rfl
 
-theorem eraseRowSpan_fields (v : Vt) (y a b : Nat) :
+/-- An erase on a terminal of which no row ends padded, with rule A left out. -/
+theorem eraseRowSpan_pre {v : Vt} (hn : NoPad v) (y a b : Nat) :
     v.eraseRowSpan y a b =
       { v with
-        grid := (v.eraseRowSpan y a b).grid, ends := (v.eraseRowSpan y a b).ends } := rfl
+        grid :=
+          v.grid.modify y fun row =>
+            ((List.range (b - a)).foldl
+                (fun (r : Row) i => r.setIfInBounds (a + i) (Cell.erased v.pen)) row).mend,
+        ends := if a ≤ v.cols - 1 ∧ v.cols - 1 < b then setEndAt v.ends y .hard else v.ends } := by
+  refine unpadAbove_self y true (fun j => ?_) fun _ _ ha => hn.2 ha
+  show
+    endOf (if a ≤ v.cols - 1 ∧ v.cols - 1 < b then setEndAt v.ends y .hard else v.ends) v.rows j ≠
+      .padded
+  split
+  · rw [endOf_setEndAt]
+    split
+    · decide
+    · exact hn.1 j
+  · exact hn.1 j
+
+theorem eraseRowSpan_fields {v : Vt} (hn : NoPad v) (y a b : Nat) :
+    v.eraseRowSpan y a b =
+      { v with
+        grid := (v.eraseRowSpan y a b).grid, ends := (v.eraseRowSpan y a b).ends } := by
+  rw [eraseRowSpan_pre hn]
+
+/-- A terminal whose rows end hard or as another's do, with the other's history and screens, ends
+no row padded when the other ends none. -/
+theorem NoPad.of_ends {v u : Vt} (hn : NoPad v)
+    (he : ∀ j, u.rowEnd j = .hard ∨ u.rowEnd j = v.rowEnd j) (ha : u.altGrid = v.altGrid)
+    (hsb : u.sb = v.sb) : NoPad u := by
+  refine ⟨fun j hj => ?_, fun hu => ?_⟩
+  · rcases he j with h | h
+    · rw [h] at hj; cases hj
+    · exact hn.1 j (h.symm.trans hj)
+  · rw [hsb]; exact hn.2 (ha.symm.trans hu)
 
 /-- An erase that reaches the last column ends its row hard. -/
-theorem rowEnd_eraseRowSpan (v : Vt) (y a b j : Nat) :
+theorem rowEnd_eraseRowSpan {v : Vt} (hn : NoPad v) (y a b j : Nat) :
     (v.eraseRowSpan y a b).rowEnd j =
       if j = y ∧ a ≤ v.cols - 1 ∧ v.cols - 1 < b then .hard else v.rowEnd j := by
+  rw [eraseRowSpan_pre hn]
   show
     endOf (if a ≤ v.cols - 1 ∧ v.cols - 1 < b then setEndAt v.ends y .hard else v.ends) v.rows j = _
   by_cases hab : a ≤ v.cols - 1 ∧ v.cols - 1 < b
@@ -465,6 +723,15 @@ theorem rowEnd_eraseRowSpan (v : Vt) (y a b j : Nat) :
       · rw [ite_eq_right (fun h => hr h.2), ite_eq_left ⟨hj, hab⟩]; exact endOf_of_not_lt hr
     · rw [ite_eq_right (fun h => hj h.1), ite_eq_right (fun h => hj h.1)]; rfl
   · rw [ite_eq_right hab, ite_eq_right (fun h => hab h.2)]; rfl
+
+theorem NoPad.eraseRowSpan {v : Vt} (hn : NoPad v) (y a b : Nat) : NoPad (v.eraseRowSpan y a b) :=
+  hn.of_ends
+    (fun j => by
+      rw [rowEnd_eraseRowSpan hn]
+      split
+      · exact Or.inl rfl
+      · exact Or.inr rfl)
+    rfl (by rw [eraseRowSpan_pre hn])
 
 /-- A terminal whose grid and row ends are replaced, as the reference reads it. -/
 theorem screenOf_gridEnds (v : Vt) (g : Array Row) (es : Array End) :
@@ -529,12 +796,13 @@ theorem cell_eraseRowSpan {v : Vt} (hs : Shape v) (y a b x j : Nat) (hx : x < v.
 def eraseRows (v : Vt) (b k : Nat) : Vt :=
   (List.range k).foldl (fun v' i => v'.eraseRowSpan (b + i) 0 v'.cols) v
 
-theorem eraseRows_fields (v : Vt) (b k : Nat) :
+theorem eraseRows_frame (v : Vt) (b k : Nat) :
     eraseRows v b k =
       { v with
-        grid := (eraseRows v b k).grid, ends := (eraseRows v b k).ends } := by
+        grid := (eraseRows v b k).grid, ends := (eraseRows v b k).ends,
+        sb := { v.sb with ends := (eraseRows v b k).sb.ends } } := by
   unfold eraseRows
-  exact frame_gridEnds_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v
+  exact frame_screen_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v
 
 theorem eraseRows_succ (v : Vt) (b k : Nat) :
     eraseRows v b (k + 1) = (eraseRows v b k).eraseRowSpan (b + k) 0 v.cols := by
@@ -545,9 +813,29 @@ theorem eraseRows_succ (v : Vt) (b k : Nat) :
       rw [show
           (List.range k).foldl (fun v' i => v'.eraseRowSpan (b + i) 0 v'.cols) v = eraseRows v b k
           from rfl,
-        eraseRows_fields]]
+        eraseRows_frame]]
 
-theorem eraseRows_cell {v : Vt} (hs : Shape v) (hc1 : 1 ≤ v.cols) (b k : Nat) :
+/-- Erasing whole rows of a terminal of which no row ends padded ends none padded, and leaves the
+history as it is. -/
+theorem eraseRows_noPad {v : Vt} (hn : NoPad v) (b k : Nat) :
+    NoPad (eraseRows v b k) ∧ (eraseRows v b k).sb = v.sb := by
+  induction k with
+  | zero => exact ⟨hn, rfl⟩
+  | succ k ih =>
+    rw [eraseRows_succ]
+    refine ⟨ih.1.eraseRowSpan _ _ _, ?_⟩
+    rw [eraseRowSpan_pre ih.1]
+    exact ih.2
+
+theorem eraseRows_fields {v : Vt} (hn : NoPad v) (b k : Nat) :
+    eraseRows v b k =
+      { v with
+        grid := (eraseRows v b k).grid, ends := (eraseRows v b k).ends } := by
+  have hf := eraseRows_frame v b k
+  rw [(eraseRows_noPad hn b k).2] at hf
+  exact hf
+
+theorem eraseRows_cell {v : Vt} (hs : Shape v) (hn : NoPad v) (hc1 : 1 ≤ v.cols) (b k : Nat) :
     Shape (eraseRows v b k) ∧
       (∀ x < v.cols,
         ∀ j < v.rows,
@@ -562,7 +850,7 @@ theorem eraseRows_cell {v : Vt} (hs : Shape v) (hc1 : 1 ≤ v.cols) (b k : Nat) 
         rw [ite_eq_right (by omega)]; rfl⟩
   | succ k ih =>
     obtain ⟨hs', hc, he⟩ := ih
-    have hf := eraseRows_fields v b k
+    have hf := eraseRows_frame v b k
     rw [eraseRows_succ]
     refine ⟨shape_eraseRowSpan hs' _ _ _, fun x hx j hj => ?_, fun j => ?_⟩
     · have hx' : x < (eraseRows v b k).cols := by
@@ -576,7 +864,8 @@ theorem eraseRows_cell {v : Vt} (hs : Shape v) (hc1 : 1 ≤ v.cols) (b k : Nat) 
         first
         | rfl
         | (exfalso; omega)
-    · rw [rowEnd_eraseRowSpan, he j, show (eraseRows v b k).cols = v.cols by rw [hf]]
+    · rw [rowEnd_eraseRowSpan (eraseRows_noPad hn b k).1, he j,
+        show (eraseRows v b k).cols = v.cols by rw [hf]]
       by_cases h1 : j = b + k
       · rw [ite_eq_left ⟨h1, by omega, by omega⟩, ite_eq_left (by omega)]
       · rw [ite_eq_right (fun h => h1 h.1)]
@@ -614,7 +903,7 @@ theorem span_ok {w : Vt} (h : Facts w) (a b : Nat) (f : Nat → Nat → Bool)
     Ref.Same (screenOf (w.eraseRowSpan w.cursor.y a b).clearPending) ((screenOf w).erase f) := by
   have hc1 := h.colsPos
   refine same_erase ?_
-  rw [eraseRowSpan_fields, screenOf_gridEnds]
+  rw [eraseRowSpan_fields h.noPad, screenOf_gridEnds]
   refine same_with _ _ _ _ _ (fun y hy x hx => ?_) (fun y hy => ?_)
   · show ((w.eraseRowSpan _ a b).getRow y).getD x default = _
     rw [cell_eraseRowSpan h.shape _ _ _ x y hx hy, hf x hx y hy]
@@ -626,7 +915,7 @@ theorem span_ok {w : Vt} (h : Facts w) (a b : Nat) (f : Nat → Nat → Bool)
             simp; omega)];
       rfl
   · show (w.eraseRowSpan w.cursor.y a b).rowEnd y = _
-    rw [rowEnd_eraseRowSpan, hf (w.cols - 1) (by omega) y hy]
+    rw [rowEnd_eraseRowSpan h.noPad, hf (w.cols - 1) (by omega) y hy]
     by_cases hc : y = w.cursor.y ∧ a ≤ w.cols - 1 ∧ w.cols - 1 < b
     · rw [ite_eq_left hc, ite_eq_left (by simp [hc])]
     · rw [ite_eq_right hc,
@@ -698,6 +987,10 @@ theorem rows_ok {w : Vt} (g : Array Row) (es : Array End)
       Shape
         { w with
           grid := g, ends := es })
+    (hnu :
+      NoPad
+        { w with
+          grid := g, ends := es })
     (hc1 : 1 ≤ w.cols) (base k : Nat) (f : Nat → Nat → Bool)
     (hf :
       ∀ x < w.cols,
@@ -719,12 +1012,8 @@ theorem rows_ok {w : Vt} (g : Array Row) (es : Array End)
             base k).clearPending)
       ((screenOf w).erase f) := by
   refine same_erase ?_
-  obtain ⟨hsh, hcl, hen⟩ := eraseRows_cell hsu hc1 base k
-  have hfr :=
-    eraseRows_fields
-      { w with
-        grid := g, ends := es }
-      base k
+  obtain ⟨hsh, hcl, hen⟩ := eraseRows_cell hsu hnu hc1 base k
+  have hfr := eraseRows_fields hnu base k
   refine
     same_of_frameEnds (v := w) _ _ hfr (by rw [hsh.size, hfr]) (fun y hy x hx => ?_)
       (fun y hy => ?_)
@@ -767,10 +1056,11 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
           (eraseRows (w.eraseRowSpan w.cursor.y w.cursor.x w.cols) (w.cursor.y + 1)
               (w.rows - w.cursor.y - 1)).clearPending)
         _
-    rw [eraseRowSpan_fields]
+    have hsu := shape_eraseRowSpan hs w.cursor.y w.cursor.x w.cols
+    have hnu := h.noPad.eraseRowSpan w.cursor.y w.cursor.x w.cols
+    rw [eraseRowSpan_fields h.noPad] at hsu hnu ⊢
     refine
-      rows_ok _ _ (shape_eraseRowSpan hs w.cursor.y w.cursor.x w.cols) hc1 _ _ _
-        (fun x hx' y hy => ?_)
+      rows_ok _ _ hsu hnu hc1 _ _ _ (fun x hx' y hy => ?_)
         (fun x _ y _ hb => by
           revert hb; bool_omega)
         (fun y hy => ?_)
@@ -786,7 +1076,7 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
             (by
               simp; omega)]
     · show (w.eraseRowSpan w.cursor.y w.cursor.x w.cols).rowEnd y = _
-      rw [rowEnd_eraseRowSpan]
+      rw [rowEnd_eraseRowSpan h.noPad]
       by_cases hc : y = w.cursor.y ∧ w.cursor.x ≤ w.cols - 1 ∧ w.cols - 1 < w.cols
       · rw [ite_eq_left hc,
           ite_eq_left
@@ -806,10 +1096,11 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
         (fun (v' : Vt) (y : Nat) => v'.eraseRowSpan y 0 v'.cols) =
           (fun (v' : Vt) (i : Nat) => v'.eraseRowSpan (0 + i) 0 v'.cols)
         from by simp]
-    rw [eraseRowSpan_fields]
+    have hsu := shape_eraseRowSpan hs w.cursor.y 0 (w.cursor.x + 1)
+    have hnu := h.noPad.eraseRowSpan w.cursor.y 0 (w.cursor.x + 1)
+    rw [eraseRowSpan_fields h.noPad] at hsu hnu ⊢
     refine
-      rows_ok _ _ (shape_eraseRowSpan hs w.cursor.y 0 (w.cursor.x + 1)) hc1 0 w.cursor.y _
-        (fun x hx' y hy => ?_)
+      rows_ok _ _ hsu hnu hc1 0 w.cursor.y _ (fun x hx' y hy => ?_)
         (fun x _ y _ hb => by
           revert hb; bool_omega)
         (fun y hy => ?_)
@@ -825,7 +1116,7 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
             (by
               simp; omega)]
     · show (w.eraseRowSpan w.cursor.y 0 (w.cursor.x + 1)).rowEnd y = _
-      rw [rowEnd_eraseRowSpan]
+      rw [rowEnd_eraseRowSpan h.noPad]
       by_cases hc : y = w.cursor.y ∧ 0 ≤ w.cols - 1 ∧ w.cols - 1 < w.cursor.x + 1
       · rw [ite_eq_left hc,
           ite_eq_left
@@ -845,7 +1136,7 @@ theorem eraseScreen_ok {w : Vt} (h : Facts w) (m : Fin 3) :
           (fun (v' : Vt) (i : Nat) => v'.eraseRowSpan (0 + i) 0 v'.cols)
         from by simp]
     refine
-      rows_ok w.grid w.ends hs hc1 0 w.rows _ (fun x _ y hy => ?_)
+      rows_ok w.grid w.ends hs h.noPad hc1 0 w.rows _ (fun x _ y hy => ?_)
         (fun x _ y _ hb => by
           revert hb; bool_omega)
         (fun y hy => ?_)
@@ -1002,57 +1293,87 @@ theorem cell_scrollDownIn {v : Vt} (hs : Shape v) (top bot : Nat) (htb : top ≤
     · rw [ite_eq_left ⟨by omega, h2.2, hj⟩, ite_eq_left h2]
     · rw [ite_eq_right (by omega), ite_eq_right h2, ite_eq_right h1]
 
-/-- How the rows of a region scrolled up end, as the reference reads them once the region's top
-row ends `e`: the region's rows keep how they end as they move, and the row above the region and
-the region's last two rows end hard. -/
-theorem rowEnd_scrollUpPush (v : Vt) (top bot : Nat) (a : Bool) (e : End) (htb : top ≤ bot)
-    (hb : bot < v.rows) (y : Nat) :
+/-- How the rows of a region of narrow rows scrolled up end: the region's rows keep how they end
+as they move, the blank row ends hard, and the row the scroll leaves over it, when the scroll keeps
+history, and the row above the region keep theirs as `Ref.unpadded` keeps them. -/
+theorem rowEnd_scrollUpPush {v : Vt} (hs : Shape v) (top bot : Nat) (a : Bool) (e : End)
+    (htb : top ≤ bot) (hb : bot < v.rows) (y : Nat) :
     (v.scrollUpPush top bot a e).rowEnd y =
-      if top ≤ y ∧ y + 1 < bot then (if y + 1 = top then e else v.rowEnd (y + 1))
+      if top ≤ y ∧ y < bot then
+        if y + 1 < bot then v.rowEnd (y + 1) else if a then Ref.unpadded (v.rowEnd bot) else .hard
       else
-        if y + 1 = top ∨ top ≤ y ∧ y ≤ bot then .hard else if y = top then e else v.rowEnd y := by
-  show
-    endOf
-        (endsBy v.rows fun y =>
-          if top ≤ y ∧ y + 1 < bot then v.rowEnd (y + 1)
-          else if y + 1 = top ∨ top ≤ y ∧ y ≤ bot then .hard else v.rowEnd y)
-        v.rows y =
-      _
+        if y = bot then .hard
+        else if y + 1 = top then Ref.unpadded (v.rowEnd y) else v.rowEnd y := by
+  have hn := (shape_scrollUpPush hs top bot a e).narrow top
+  unfold Vt.scrollUpPush at hn ⊢
+  dsimp only at hn ⊢
+  rw [getRow_unpadAbove] at hn
+  rw [rowEnd_unpadAbove _ _ _ _ hn]
+  unfold Vt.rowEnd
+  dsimp only
   rw [endOf_endsBy]
-  by_cases h1 : y + 1 < v.rows
-  · rw [ite_eq_left h1]
-    by_cases h2 : top ≤ y ∧ y + 1 < bot
-    · rw [ite_eq_left h2, ite_eq_left h2, ite_eq_right (by omega)]
-    · rw [ite_eq_right h2, ite_eq_right h2]
-      by_cases h3 : y + 1 = top ∨ top ≤ y ∧ y ≤ bot
-      · rw [ite_eq_left h3, ite_eq_left h3]
-      · rw [ite_eq_right h3, ite_eq_right h3, ite_eq_right (by omega)]
-  · rw [ite_eq_right h1, ite_eq_right (by omega)]
-    by_cases h3 : y + 1 = top ∨ top ≤ y ∧ y ≤ bot
-    · rw [ite_eq_left h3]
-    · rw [ite_eq_right h3, ite_eq_right (by omega)]
-      exact (endOf_of_not_lt h1).symm
+  by_cases h1 : y + 1 = top
+  · rw [ite_eq_left
+        (show (!(top == 0 && a)) = true ∧ top ≠ 0 ∧ y + 1 = top from
+          ⟨by simp [show top ≠ 0 by omega], by omega, h1⟩)]
+    repeat' split
+    all_goals
+      first
+      | rfl
+      | (exfalso; omega)
+  · rw [ite_eq_right
+        (show ¬((!(top == 0 && a)) = true ∧ top ≠ 0 ∧ y + 1 = top) from fun h => h1 h.2.2)]
+    repeat' split
+    all_goals
+      first
+      | rfl
+      | (exfalso; omega)
+      | exact (endOf_of_not_lt (by omega)).symm
 
 /-- How the rows of a region scrolled down end, as the reference reads them. -/
 theorem rowEnd_scrollDownIn (v : Vt) (top bot : Nat) (hb : bot < v.rows) (y : Nat) :
     (v.scrollDownIn top bot).rowEnd y =
       if top < y ∧ y < bot then v.rowEnd (y - 1)
-      else if y + 1 = top ∨ top ≤ y ∧ y ≤ bot then .hard else v.rowEnd y := by
+      else
+        if top ≤ y ∧ y ≤ bot then .hard
+        else if y + 1 = top then Ref.unpadded (v.rowEnd y) else v.rowEnd y := by
   show
     endOf
         (endsBy v.rows fun y =>
           if top < y ∧ y < bot then v.rowEnd (y - 1)
-          else if y + 1 = top ∨ top ≤ y ∧ y ≤ bot then .hard else v.rowEnd y)
+          else
+            if top ≤ y ∧ y ≤ bot then .hard
+            else if y + 1 = top then Ref.unpadded (v.rowEnd y) else v.rowEnd y)
         v.rows y =
       _
   rw [endOf_endsBy]
   by_cases h1 : y + 1 < v.rows
   · rw [ite_eq_left h1]
-  · rw [ite_eq_right h1, ite_eq_right (by omega)]
-    by_cases h3 : y + 1 = top ∨ top ≤ y ∧ y ≤ bot
-    · rw [ite_eq_left h3]
-    · rw [ite_eq_right h3]
-      exact (endOf_of_not_lt h1).symm
+  · rw [ite_eq_right h1, ite_eq_right (show ¬(top < y ∧ y < bot) by omega),
+      show v.rowEnd y = .hard from endOf_of_not_lt h1]
+    split
+    · rfl
+    · split <;> rfl
+
+/-- What a scroll up that keeps history does to it: it pushes the evicted row, ending `e`, at the
+main screen's top, and leaves it otherwise. -/
+theorem sb_scrollUpPush_true (v : Vt) (top bot : Nat) (e : End) :
+    (v.scrollUpPush top bot true e).sb =
+      if (top == 0 && v.altGrid.isNone) = true then v.sb.push (v.getRow top) e else v.sb := by
+  by_cases ht : top = 0
+  · subst ht
+    show
+      (if ((0 : Nat) == 0 && v.altGrid.isNone && true) = true then v.sb.push (v.getRow 0) e
+        else v.sb) =
+        _
+    rw [Bool.and_true]
+  · unfold Vt.scrollUpPush
+    dsimp only
+    rw [sb_unpadAbove_ne _ _ _ ht]
+    show
+      (if (top == 0 && v.altGrid.isNone && true) = true then v.sb.push (v.getRow top) e else v.sb) =
+        _
+    rw [Bool.and_true]
 
 /-- The history a scroll up leaves: the region's top row, ending `e`, joins it at the main
 screen's top. -/
@@ -1060,16 +1381,12 @@ theorem historyOf_scrollUpPush (u : Vt) (top bot : Nat) (e : End) (hle : u.sb.da
     historyOf (u.scrollUpPush top bot true e).sb =
       if top = 0 ∧ u.altGrid.isNone then newest sbCap (historyOf u.sb ++ [(u.getRow top, e)])
       else historyOf u.sb := by
-  show
-    historyOf
-        (if top == 0 && u.altGrid.isNone then
-          if true then u.sb.push (u.getRow top) e else u.sb.hardenNewest
-        else u.sb) =
-      _
+  rw [sb_scrollUpPush_true]
   by_cases ht : top = 0 ∧ u.altGrid.isNone
-  · rw [ite_eq_left (by simp [ht.1, ht.2]), ite_eq_left rfl, ite_eq_left ht,
-      historyOf_push _ _ _ hle]
-  · rw [ite_eq_right (by simpa using ht), ite_eq_right ht]
+  · rw [ite_eq_left (show (top == 0 && u.altGrid.isNone) = true by simp [ht.1, ht.2]),
+      ite_eq_left ht, historyOf_push _ _ _ hle]
+  · rw [ite_eq_right (show ¬(top == 0 && u.altGrid.isNone) = true by simpa using ht),
+      ite_eq_right ht]
 
 /-- The screen shows the main screen exactly when the terminal does. -/
 theorem main_isNone (u : Vt) : (screenOf u).main.isNone = u.altGrid.isNone := by
@@ -1148,10 +1465,25 @@ theorem scrollUpPush_ok {u : Vt} (hs : Shape u) (htb : u.top ≤ u.bot) (hb : u.
       ((screenOf u).setEnd u.top e).scrollUp := by
   refine
     same_of_frameAll (v := u) _ _ _ (scrollUpPush_fields u _ _ _ _)
-      (shape_scrollUpPush hs _ _ _ _).size (fun y hy x hx => ?_)
-      (fun y _ => rowEnd_scrollUpPush u _ _ _ e htb hb y) ?_
+      (shape_scrollUpPush hs _ _ _ _).size (fun y hy x hx => ?_) (fun y _ => ?_) ?_
   · rw [cell_scrollUpPush hs _ _ _ _ htb hb x y hx hy]
     rfl
+  · rw [rowEnd_scrollUpPush hs _ _ _ e htb hb y, ite_eq_left (show true = true from rfl)]
+    show
+      _ =
+        if u.top ≤ y ∧ y < u.bot then
+          if y + 1 < u.bot then if y + 1 = u.top then e else endOf u.ends u.rows (y + 1)
+          else Ref.unpadded (if u.bot = u.top then e else endOf u.ends u.rows u.bot)
+        else
+          if y = u.bot then .hard
+          else
+            if y + 1 = u.top then Ref.unpadded (if y = u.top then e else endOf u.ends u.rows y)
+            else if y = u.top then e else endOf u.ends u.rows y
+    repeat' split
+    all_goals
+      first
+      | rfl
+      | (exfalso; omega)
   · rw [historyOf_scrollUpPush _ _ _ _ hle]
     show
       _ =
@@ -1173,6 +1505,19 @@ theorem scrollUp_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb : w.bot 
       setEnd_self (screenOf w) w.top] at h
   exact h
 
+/-- The history a scroll down leaves: at the main screen's top its newest row, ending padded,
+ends soft. -/
+theorem historyOf_scrollDownIn (u : Vt) (top bot : Nat) :
+    historyOf (u.scrollDownIn top bot).sb =
+      if top = 0 ∧ u.altGrid.isNone then Ref.unpadNewest (historyOf u.sb) else historyOf u.sb := by
+  show historyOf (u.sb.softenNewest (top == 0 && u.altGrid.isNone && u.sb.newestPadded)) = _
+  by_cases ht : top = 0 ∧ u.altGrid.isNone
+  · rw [ite_eq_left ht, show (top == 0 && u.altGrid.isNone) = true by simp [ht.1, ht.2],
+      Bool.true_and, historyOf_softenNewest]
+  · have hf : (top == 0 && u.altGrid.isNone) = false := by
+      rw [Bool.eq_false_iff]; simpa using ht
+    rw [ite_eq_right ht, hf, Bool.false_and, Ring.softenNewest_false]
+
 theorem scrollDown_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb : w.bot < w.rows) :
     Ref.Same (screenOf w.scrollDown) (screenOf w).scrollDown := by
   refine
@@ -1181,13 +1526,11 @@ theorem scrollDown_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb : w.bo
   · rw [Vt.scrollDown, cell_scrollDownIn hs _ _ htb hb x y hx hy]
     rfl
   · show
-      historyOf (if w.top == 0 && w.altGrid.isNone then w.sb.hardenNewest else w.sb) =
-        if w.top = 0 ∧ (screenOf w).main.isNone = true then Ref.hardenNewest (historyOf w.sb)
+      historyOf (w.scrollDownIn w.top w.bot).sb =
+        if w.top = 0 ∧ (screenOf w).main.isNone = true then Ref.unpadNewest (historyOf w.sb)
         else historyOf w.sb
     rw [main_isNone]
-    by_cases ht : w.top = 0 ∧ w.altGrid.isNone = true
-    · rw [ite_eq_left (by simp [ht.1, ht.2]), ite_eq_left ht, historyOf_hardenNewest]
-    · rw [ite_eq_right (by simpa using ht), ite_eq_right ht]
+    exact historyOf_scrollDownIn w _ _
 
 theorem same_trans {a b d : Ref.Screen} (h : Ref.Same a b) (h' : Ref.Same b d) : Ref.Same a d := by
   obtain
@@ -1242,17 +1585,29 @@ theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows
       · rw [ite_eq_left e2, ite_eq_left e2]
       · rw [ite_eq_right e2, ite_eq_right e2]; exact h3 y hy x hx
   · show
-      (if a.top ≤ y ∧ y + 1 < a.bot then a.ends (y + 1)
-        else if y + 1 = a.top ∨ a.top ≤ y ∧ y ≤ a.bot then End.hard else a.ends y) =
-        if b.top ≤ y ∧ y + 1 < b.bot then b.ends (y + 1)
-        else if y + 1 = b.top ∨ b.top ≤ y ∧ y ≤ b.bot then End.hard else b.ends y
+      (if a.top ≤ y ∧ y < a.bot then
+          if y + 1 < a.bot then a.ends (y + 1) else Ref.unpadded (a.ends a.bot)
+        else
+          if y = a.bot then End.hard
+          else if y + 1 = a.top then Ref.unpadded (a.ends y) else a.ends y) =
+        if b.top ≤ y ∧ y < b.bot then
+          if y + 1 < b.bot then b.ends (y + 1) else Ref.unpadded (b.ends b.bot)
+        else
+          if y = b.bot then End.hard
+          else if y + 1 = b.top then Ref.unpadded (b.ends y) else b.ends y
     rw [← h9, ← h10]
-    by_cases e1 : a.top ≤ y ∧ y + 1 < a.bot
-    · rw [ite_eq_left e1, ite_eq_left e1]; exact h24 (y + 1) (by omega)
+    by_cases e1 : a.top ≤ y ∧ y < a.bot
+    · rw [ite_eq_left e1, ite_eq_left e1]
+      by_cases e2 : y + 1 < a.bot
+      · rw [ite_eq_left e2, ite_eq_left e2]; exact h24 (y + 1) (by omega)
+      · rw [ite_eq_right e2, ite_eq_right e2, h24 a.bot hb]
     · rw [ite_eq_right e1, ite_eq_right e1]
-      by_cases e2 : y + 1 = a.top ∨ a.top ≤ y ∧ y ≤ a.bot
+      by_cases e2 : y = a.bot
       · rw [ite_eq_left e2, ite_eq_left e2]
-      · rw [ite_eq_right e2, ite_eq_right e2]; exact h24 y hy
+      · rw [ite_eq_right e2, ite_eq_right e2]
+        by_cases e3 : y + 1 = a.top
+        · rw [ite_eq_left e3, ite_eq_left e3, h24 y hy]
+        · rw [ite_eq_right e3, ite_eq_right e3]; exact h24 y hy
   · show
       (if a.top = 0 ∧ a.main.isNone = true then newest a.cap (a.history ++ [(a.rowOf 0, a.ends 0)])
         else a.history) =
@@ -1347,43 +1702,31 @@ theorem reverseIndex_ok {w : Vt} (h : Facts w) :
 
 /-! ## Inserting and deleting lines -/
 
-/-- The history a scroll down leaves: at the main screen's top its newest row ends hard. -/
-theorem historyOf_scrollDownIn (u : Vt) (top bot : Nat) :
-    historyOf (u.scrollDownIn top bot).sb =
-      if top = 0 ∧ u.altGrid.isNone then Ref.hardenNewest (historyOf u.sb) else historyOf u.sb := by
-  show historyOf (if top == 0 && u.altGrid.isNone then u.sb.hardenNewest else u.sb) = _
-  by_cases ht : top = 0 ∧ u.altGrid.isNone
-  · rw [ite_eq_left (by simp [ht.1, ht.2]), ite_eq_left ht, historyOf_hardenNewest]
-  · rw [ite_eq_right (by simpa using ht), ite_eq_right ht]
-
-/-- The history a scroll up that pushes nothing leaves: at the main screen's top its newest row
-ends hard. -/
-theorem historyOf_scrollUpIn_false (u : Vt) (top bot : Nat) :
+/-- The history a scroll up that pushes nothing leaves: at the main screen's top its newest row,
+ending padded, ends soft. -/
+theorem historyOf_scrollUpIn_false {u : Vt} (hs : Shape u) (top bot : Nat) :
     historyOf (u.scrollUpIn top bot false).sb =
-      if top = 0 ∧ u.altGrid.isNone then Ref.hardenNewest (historyOf u.sb) else historyOf u.sb := by
-  show
-    historyOf
-        (if top == 0 && u.altGrid.isNone then
-          if false then u.sb.push (u.getRow top) (u.rowEnd top) else u.sb.hardenNewest
-        else u.sb) =
-      _
-  by_cases ht : top = 0 ∧ u.altGrid.isNone
-  · rw [ite_eq_left (by simp [ht.1, ht.2]), ite_eq_right (by simp), ite_eq_left ht,
-      historyOf_hardenNewest]
-  · rw [ite_eq_right (by simpa using ht), ite_eq_right ht]
+      if top = 0 ∧ u.altGrid.isNone then Ref.unpadNewest (historyOf u.sb) else historyOf u.sb := by
+  have hn := (shape_scrollUpPush hs top bot false (u.rowEnd top)).narrow 0
+  show historyOf (u.scrollUpPush top bot false (u.rowEnd top)).sb = _
+  unfold Vt.scrollUpPush at hn ⊢
+  dsimp only at hn ⊢
+  rw [getRow_unpadAbove] at hn
+  rw [historyOf_unpadAbove _ _ _ hn]
+  dsimp only
+  rw [Bool.and_false, Bool.and_false, Bool.not_false, ite_eq_right Bool.false_ne_true]
+  by_cases ht : top = 0 ∧ u.altGrid.isNone = true
+  · rw [ite_eq_left (show true = true ∧ top = 0 ∧ u.altGrid.isNone = true from ⟨rfl, ht⟩),
+      ite_eq_left ht]
+  · rw [ite_eq_right (show ¬(true = true ∧ top = 0 ∧ u.altGrid.isNone = true) from fun h => ht h.2),
+      ite_eq_right ht]
 
 /-- A scroll keeps the history within its cap. -/
 theorem sbLe_scrollUpPush (u : Vt) (top bot : Nat) (a : Bool) (e : End)
     (h : u.sb.data.size ≤ sbCap) : (u.scrollUpPush top bot a e).sb.data.size ≤ sbCap := by
-  show
-    (if top == 0 && u.altGrid.isNone then
-          if a then u.sb.push (u.getRow top) e else u.sb.hardenNewest
-        else u.sb).data.size ≤
-      sbCap
+  rw [(like_scrollUpPush u top bot a e).size]
   split
-  · split
-    · exact ring_push_le _ _ h
-    · exact h
+  · exact ring_push_le _ _ h
   · exact h
 
 /-- A terminal read against a screen with its cells, row ends and history replaced, when its
@@ -1420,9 +1763,9 @@ theorem repeat_scrollDown {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot
         (∀ j,
             ((List.range k).foldl (fun w _ => w.scrollDownIn y bot) v).rowEnd j =
               if y ≤ j ∧ j ≤ bot then if y + k ≤ j ∧ j < bot then v.rowEnd (j - k) else .hard
-              else if j + 1 = y then .hard else v.rowEnd j) ∧
+              else if j + 1 = y then Ref.unpadded (v.rowEnd j) else v.rowEnd j) ∧
           historyOf ((List.range k).foldl (fun w _ => w.scrollDownIn y bot) v).sb =
-            if y = 0 ∧ v.altGrid.isNone then Ref.hardenNewest (historyOf v.sb)
+            if y = 0 ∧ v.altGrid.isNone then Ref.unpadNewest (historyOf v.sb)
             else historyOf v.sb) := by
   induction k with
   | zero =>
@@ -1478,6 +1821,7 @@ theorem repeat_scrollDown {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot
           | rfl
           | (exfalso; omega)
           | (congr 1; omega)
+          | exact unpadded_unpadded _
     · rw [historyOf_scrollDownIn, ha]
       rcases Nat.eq_zero_or_pos k with hk | hk
       · subst hk
@@ -1486,7 +1830,7 @@ theorem repeat_scrollDown {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot
         rfl
       · rw [(hE hk).2]
         by_cases hC : y = 0 ∧ v.altGrid.isNone = true
-        · rw [ite_eq_left hC, ite_eq_left hC, hardenNewest_hardenNewest]
+        · rw [ite_eq_left hC, ite_eq_left hC, unpadNewest_unpadNewest]
         · rw [ite_eq_right hC, ite_eq_right hC]
 
 theorem repeat_scrollUp {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot) (hb : bot < v.rows)
@@ -1507,9 +1851,9 @@ theorem repeat_scrollUp {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot) 
         (∀ j,
             ((List.range k).foldl (fun w _ => w.scrollUpIn y bot false) v).rowEnd j =
               if y ≤ j ∧ j ≤ bot then if j + k < bot then v.rowEnd (j + k) else .hard
-              else if j + 1 = y then .hard else v.rowEnd j) ∧
+              else if j + 1 = y then Ref.unpadded (v.rowEnd j) else v.rowEnd j) ∧
           historyOf ((List.range k).foldl (fun w _ => w.scrollUpIn y bot false) v).sb =
-            if y = 0 ∧ v.altGrid.isNone then Ref.hardenNewest (historyOf v.sb)
+            if y = 0 ∧ v.altGrid.isNone then Ref.unpadNewest (historyOf v.sb)
             else historyOf v.sb) := by
   induction k with
   | zero =>
@@ -1548,7 +1892,8 @@ theorem repeat_scrollUp {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot) 
           | rfl
           | (exfalso; omega)
     · show (u.scrollUpPush y bot false (u.rowEnd y)).rowEnd j = _
-      rw [rowEnd_scrollUpPush u _ _ _ _ hyb hb' j]
+      rw [rowEnd_scrollUpPush hs' _ _ _ _ hyb hb' j,
+        ite_eq_right (show ¬false = true from Bool.false_ne_true)]
       rcases Nat.eq_zero_or_pos k with hk | hk
       · subst hk
         simp only [List.range_zero, List.foldl_nil] at hu
@@ -1565,7 +1910,8 @@ theorem repeat_scrollUp {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot) 
           | rfl
           | (exfalso; omega)
           | (congr 1; omega)
-    · rw [historyOf_scrollUpIn_false, ha]
+          | exact unpadded_unpadded _
+    · rw [historyOf_scrollUpIn_false hs', ha]
       rcases Nat.eq_zero_or_pos k with hk | hk
       · subst hk
         simp only [List.range_zero, List.foldl_nil] at hu
@@ -1573,7 +1919,7 @@ theorem repeat_scrollUp {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot) 
         rfl
       · rw [(hE hk).2]
         by_cases hC : y = 0 ∧ v.altGrid.isNone = true
-        · rw [ite_eq_left hC, ite_eq_left hC, hardenNewest_hardenNewest]
+        · rw [ite_eq_left hC, ite_eq_left hC, unpadNewest_unpadNewest]
         · rw [ite_eq_right hC, ite_eq_right hC]
 
 theorem insertLines_ok {w : Vt} (h : Facts w) (n : Nat) :
@@ -1631,7 +1977,7 @@ theorem insertLines_ok {w : Vt} (h : Facts w) (n : Nat) :
         rfl
     · show
         historyOf u.sb =
-          if w.cursor.y = 0 ∧ (screenOf w).main.isNone = true then Ref.hardenNewest (historyOf w.sb)
+          if w.cursor.y = 0 ∧ (screenOf w).main.isNone = true then Ref.unpadNewest (historyOf w.sb)
           else historyOf w.sb
       rw [hH, main_isNone]
 
@@ -1690,7 +2036,7 @@ theorem deleteLines_ok {w : Vt} (h : Facts w) (n : Nat) :
         rfl
     · show
         historyOf u.sb =
-          if w.cursor.y = 0 ∧ (screenOf w).main.isNone = true then Ref.hardenNewest (historyOf w.sb)
+          if w.cursor.y = 0 ∧ (screenOf w).main.isNone = true then Ref.unpadNewest (historyOf w.sb)
           else historyOf w.sb
       rw [hH, main_isNone]
 
@@ -1720,19 +2066,26 @@ theorem same_scrollDown {a b : Ref.Screen} (h : Ref.Same a b) :
       · rw [ite_eq_right e2, ite_eq_right e2]; exact h3 y hy x hx
   · show
       (if a.top < y ∧ y < a.bot then a.ends (y - 1)
-        else if y + 1 = a.top ∨ a.top ≤ y ∧ y ≤ a.bot then End.hard else a.ends y) =
+        else
+          if a.top ≤ y ∧ y ≤ a.bot then End.hard
+          else if y + 1 = a.top then Ref.unpadded (a.ends y) else a.ends y) =
         if b.top < y ∧ y < b.bot then b.ends (y - 1)
-        else if y + 1 = b.top ∨ b.top ≤ y ∧ y ≤ b.bot then End.hard else b.ends y
+        else
+          if b.top ≤ y ∧ y ≤ b.bot then End.hard
+          else if y + 1 = b.top then Ref.unpadded (b.ends y) else b.ends y
     rw [← h9, ← h10]
     by_cases e1 : a.top < y ∧ y < a.bot
     · rw [ite_eq_left e1, ite_eq_left e1]; exact h24 (y - 1) (by omega)
     · rw [ite_eq_right e1, ite_eq_right e1]
-      by_cases e2 : y + 1 = a.top ∨ a.top ≤ y ∧ y ≤ a.bot
+      by_cases e2 : a.top ≤ y ∧ y ≤ a.bot
       · rw [ite_eq_left e2, ite_eq_left e2]
-      · rw [ite_eq_right e2, ite_eq_right e2]; exact h24 y hy
+      · rw [ite_eq_right e2, ite_eq_right e2]
+        by_cases e3 : y + 1 = a.top
+        · rw [ite_eq_left e3, ite_eq_left e3, h24 y hy]
+        · rw [ite_eq_right e3, ite_eq_right e3]; exact h24 y hy
   · show
-      (if a.top = 0 ∧ a.main.isNone = true then Ref.hardenNewest a.history else a.history) =
-        if b.top = 0 ∧ b.main.isNone = true then Ref.hardenNewest b.history else b.history
+      (if a.top = 0 ∧ a.main.isNone = true then Ref.unpadNewest a.history else a.history) =
+        if b.top = 0 ∧ b.main.isNone = true then Ref.unpadNewest b.history else b.history
     rw [← h9, ← hn, ← h27]
 
 /-- SU's scrolls, one at a time, as the reference repeats them. -/
@@ -1830,22 +2183,56 @@ theorem same_on_ends (B : Ref.Screen) (u : Vt) (c : Ref.Grid) (e : Nat → End)
   rw [hf]
   exact same_with B _ c _ e hcell hend
 
-/-- A row that ends padded is above the last. -/
-theorem lt_of_rowEnd_padded {v : Vt} {y : Nat} (h : v.rowEnd y = .padded) : y + 1 < v.rows := by
-  by_cases hy : y + 1 < v.rows
-  · exact hy
-  · have he : v.rowEnd y = .hard := endOf_of_not_lt hy
-    rw [he] at h
-    cases h
+/-- ICH on a terminal of which no row ends padded, with rule A left out. -/
+theorem insertChars_pre {w : Vt} (hn : NoPad w) (c : Nat) :
+    w.insertChars c =
+      { w with
+        grid := (w.insertChars c).grid,
+        ends :=
+          if w.cols ≤ w.cursor.x + min c (w.cols - w.cursor.x) then setEndAt w.ends w.cursor.y .hard
+          else
+            if w.rowEnd w.cursor.y = .padded then setEndAt w.ends w.cursor.y .soft
+            else w.ends } := by
+  refine unpadAbove_self w.cursor.y true (fun j => ?_) fun _ _ ha => hn.2 ha
+  show
+    endOf
+        (if w.cols ≤ w.cursor.x + min c (w.cols - w.cursor.x) then setEndAt w.ends w.cursor.y .hard
+        else if w.rowEnd w.cursor.y = .padded then setEndAt w.ends w.cursor.y .soft else w.ends)
+        w.rows j ≠
+      .padded
+  split
+  · rw [endOf_setEndAt]
+    split
+    · decide
+    · exact hn.1 j
+  · split
+    · rw [endOf_setEndAt]
+      split
+      · decide
+      · exact hn.1 j
+    · exact hn.1 j
+
+/-- DCH on a terminal of which no row ends padded, with rule A left out. -/
+theorem deleteChars_pre {w : Vt} (hn : NoPad w) (c : Nat) :
+    w.deleteChars c =
+      { w with
+        grid := (w.deleteChars c).grid, ends := setEndAt w.ends w.cursor.y .hard } := by
+  refine unpadAbove_self w.cursor.y true (fun j => ?_) fun _ _ ha => hn.2 ha
+  show endOf (setEndAt w.ends w.cursor.y .hard) w.rows j ≠ .padded
+  rw [endOf_setEndAt]
+  split
+  · decide
+  · exact hn.1 j
 
 /-- How the rows end after ICH: the cursor's row hard when every cell from the cursor is blank,
 and soft when it ended with a pad. -/
-theorem rowEnd_insertChars (w : Vt) (c j : Nat) :
+theorem rowEnd_insertChars {w : Vt} (hn : NoPad w) (c j : Nat) :
     (w.insertChars c).rowEnd j =
       if j = w.cursor.y then
         if w.cols ≤ w.cursor.x + c then .hard
         else if w.rowEnd j = .padded then .soft else w.rowEnd j
       else w.rowEnd j := by
+  rw [insertChars_pre hn]
   show
     endOf
         (if w.cols ≤ w.cursor.x + min c (w.cols - w.cursor.x) then setEndAt w.ends w.cursor.y .hard
@@ -1878,8 +2265,9 @@ theorem rowEnd_insertChars (w : Vt) (c j : Nat) :
       · rfl
 
 /-- How the rows end after DCH: the cursor's row hard. -/
-theorem rowEnd_deleteChars (w : Vt) (c j : Nat) :
+theorem rowEnd_deleteChars {w : Vt} (hn : NoPad w) (c j : Nat) :
     (w.deleteChars c).rowEnd j = if j = w.cursor.y then .hard else w.rowEnd j := by
+  rw [deleteChars_pre hn]
   show endOf (setEndAt w.ends w.cursor.y .hard) w.rows j = _
   rw [endOf_setEndAt]
   by_cases hj : j = w.cursor.y
@@ -1897,11 +2285,15 @@ theorem insertChars_ok {w : Vt} (h : Facts w) (n : Nat) :
   have hp := count_pos n
   simp only [Ref.Seq.act]
   refine
-    same_on_ends { screenOf w with pending := false } _ _ _ rfl (fun j hj x' hx' => ?_) fun j _ =>
-      ?ends
-  case ends => exact (rowEnd_insertChars w (Ref.count n) j).trans rfl
+    same_on_all { screenOf w with pending := false } _ _ _ _ rfl (fun j hj x' hx' => ?_)
+      (fun j _ => ?ends) ?hist
+  case ends => exact (rowEnd_insertChars h.noPad (Ref.count n) j).trans rfl
+  case hist =>
+    show historyOf (w.insertChars (Ref.count n)).sb = historyOf w.sb
+    rw [insertChars_pre h.noPad]
   change ((w.insertChars (Ref.count n)).getRow j).getD x' default = _
   unfold Vt.insertChars
+  rw [getRow_unpadAbove]
   change j < w.rows at hj
   change x' < w.cols at hx'
   rw [cell_setRow hs _
@@ -1934,11 +2326,15 @@ theorem deleteChars_ok {w : Vt} (h : Facts w) (n : Nat) :
   have hp := count_pos n
   simp only [Ref.Seq.act]
   refine
-    same_on_ends { screenOf w with pending := false } _ _ _ rfl (fun j hj x' hx' => ?_) fun j _ =>
-      ?ends
-  case ends => exact (rowEnd_deleteChars w (Ref.count n) j).trans rfl
+    same_on_all { screenOf w with pending := false } _ _ _ _ rfl (fun j hj x' hx' => ?_)
+      (fun j _ => ?ends) ?hist
+  case ends => exact (rowEnd_deleteChars h.noPad (Ref.count n) j).trans rfl
+  case hist =>
+    show historyOf (w.deleteChars (Ref.count n)).sb = historyOf w.sb
+    rw [deleteChars_pre h.noPad]
   change ((w.deleteChars (Ref.count n)).getRow j).getD x' default = _
   unfold Vt.deleteChars
+  rw [getRow_unpadAbove]
   change j < w.rows at hj
   change x' < w.cols at hx'
   rw [cell_setRow hs _
@@ -2035,6 +2431,55 @@ theorem lineFeed_sbLe {w : Vt} (h : w.sb.data.size ≤ sbCap) : w.lineFeed.sb.da
     · exact h
     · exact h
 
+/-- The newest rows of a list that gains one, when the cap keeps at least one, end with it. -/
+theorem getLast?_newest_concat {α : Type} {n : Nat} (hn : 1 ≤ n) (l : List α) (a : α) :
+    (newest n (l ++ [a])).getLast? = some a := by
+  unfold newest
+  rw [List.getLast?_drop,
+    ite_eq_right
+      (by
+        simp only [List.length_append, List.length_singleton]; omega),
+    List.getLast?_concat]
+
+/-- A scroll up of narrow rows that keeps history, the evicted row ending `e`, which is not
+padded, ends no row padded when the terminal ends none. -/
+theorem NoPad.scrollUpPush {u : Vt} (hn : NoPad u) (hs : Shape u) {top bot : Nat} {e : End}
+    (he : e ≠ .padded) (htb : top ≤ bot) (hb : bot < u.rows) (hle : u.sb.data.size ≤ sbCap) :
+    NoPad (u.scrollUpPush top bot true e) := by
+  refine ⟨fun j => ?_, fun ha p hp => ?_⟩
+  · rw [rowEnd_scrollUpPush hs top bot true e htb hb j]
+    repeat' split
+    all_goals
+      first
+      | exact hn.1 _
+      | exact unpadded_ne_padded _
+      | decide
+  · have ha' : u.altGrid = none := ha
+    rw [historyOf_scrollUpPush u top bot e hle] at hp
+    by_cases ht : top = 0 ∧ u.altGrid.isNone = true
+    · rw [ite_eq_left ht, getLast?_newest_concat (by decide)] at hp
+      rw [(Option.some.inj (Option.mem_def.mp hp)).symm]
+      exact he
+    · rw [ite_eq_right ht] at hp
+      exact hn.2 ha' p hp
+
+/-- The end a print gives the cursor's row, on a terminal of which no row ends padded: none. -/
+theorem printEnds_self {u : Vt} (hn : NoPad u) (w : Nat) : u.printEnds w = u := by
+  have hp : (u.rowEnd u.cursor.y == End.padded) = false := beq_eq_false_iff_ne.mpr (hn.1 _)
+  unfold Vt.printEnds
+  rw [hp, Bool.and_false, ite_eq_right Bool.false_ne_true]
+
+/-- LF ends no row padded on a terminal that ends none. -/
+theorem noPad_lineFeed {w : Vt} (h : Facts w) : NoPad w.lineFeed := by
+  have hn : NoPad w.clearPending := h.noPad
+  unfold Vt.lineFeed
+  dsimp only
+  split
+  · exact hn.scrollUpPush (h.shape.cursor _) (hn.1 _) h.topLe h.botLt h.sbLe
+  · split
+    · exact h.noPad
+    · exact hn
+
 theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
   have hs := shape_lineFeed h.shape
   have hy := lineFeed_cursor h
@@ -2042,8 +2487,9 @@ theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
   have hp := lineFeed_pending w
   have ho := lineFeed_origin h
   have hl := lineFeed_sbLe h.sbLe
+  have hn := noPad_lineFeed h
   have := h.curX
-  rw [frame_lineFeed] at hs ⊢
+  rw [frame_lineFeed] at hs hn ⊢
   exact
     { h with
       curX :=
@@ -2055,29 +2501,49 @@ theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
       gridSize := hs.size
       rowSize := hs.rowSize
       narrow := fun y x => hs.narrow y x
-      sbLe := hl }
+      sbLe := hl
+      noPad := hn }
 
 theorem Facts.clearPending {w : Vt} (h : Facts w) : Facts w.clearPending :=
   { h with pendX := fun hp => absurd hp (by simp [Vt.clearPending]) }
 
-theorem Facts.setEnd {u : Vt} (h : Facts u) (y : Nat) (e : End) : Facts (u.setEnd y e) := { h with }
+/-- A row set to end other than padded leaves no row ending padded when none did. -/
+theorem NoPad.setEnd {u : Vt} (hn : NoPad u) (y : Nat) {e : End} (he : e ≠ .padded) :
+    NoPad (u.setEnd y e) := by
+  refine ⟨fun j => ?_, hn.2⟩
+  show endOf (setEndAt u.ends y e) u.rows j ≠ .padded
+  rw [endOf_setEndAt]
+  split
+  · exact he
+  · exact hn.1 j
 
-theorem Facts.scrollUpPush {u : Vt} (h : Facts u) (top bot : Nat) (e : End) :
-    Facts (u.scrollUpPush top bot true e) :=
+theorem Facts.setEnd {u : Vt} (h : Facts u) (y : Nat) {e : End} (he : e ≠ .padded) :
+    Facts (u.setEnd y e) := { h with noPad := h.noPad.setEnd y he }
+
+theorem Facts.scrollUpPush {u : Vt} (h : Facts u) (top bot : Nat) {e : End} (he : e ≠ .padded)
+    (htb : top ≤ bot) (hb : bot < u.rows) : Facts (u.scrollUpPush top bot true e) :=
   have hs := shape_scrollUpPush h.shape top bot true e
   { h with
     gridSize := hs.size, rowSize := hs.rowSize, narrow := fun y x => hs.narrow y x,
-    sbLe := sbLe_scrollUpPush u top bot true e h.sbLe }
+    sbLe := sbLe_scrollUpPush u top bot true e h.sbLe,
+    noPad := h.noPad.scrollUpPush h.shape he htb hb h.sbLe }
 
-theorem Facts.wrapEnding {w : Vt} (h : Facts w) (e : End) : Facts (w.wrapEnding e) := by
+theorem Facts.wrapEnding {w : Vt} (h : Facts w) {e : End} (he : e ≠ .padded) :
+    Facts (w.wrapEnding e) := by
   unfold Vt.wrapEnding
   split
   · split
-    · exact h.cr.lineFeed.setEnd _ _
-    · exact h.cr.scrollUpPush _ _ _
+    · exact h.cr.lineFeed.setEnd _ he
+    · exact h.cr.scrollUpPush _ _ he h.topLe h.botLt
   · split
-    · exact h.cr.lineFeed.setEnd _ _
+    · exact h.cr.lineFeed.setEnd _ he
     · exact h.cr.lineFeed
+
+theorem Facts.printWrap {w : Vt} (h : Facts w) : Facts w.printWrap := by
+  unfold Vt.printWrap
+  split
+  · exact h.wrapEnding (e := .soft) (by decide)
+  · exact h.clearPending
 
 theorem screen_lineFeed_pending (s : Ref.Screen) : s.lineFeed.pending = false := by
   unfold Ref.Screen.lineFeed
@@ -2239,6 +2705,7 @@ theorem Facts.advance {u : Vt} (h : Facts u) : Facts (u.printAdvance 1) := by
   have := h.colsPos
   unfold Vt.printAdvance
   dsimp only
+  rw [printEnds_self h.noPad]
   split
   · exact
       { h with
@@ -2457,18 +2924,22 @@ theorem printMark_narrow {w : Vt} (h : Facts w) (c : Char) :
             8 then
         w
       else
-        (w.putCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y
-              { w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y with
-                marks :=
-                  (w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1)
-                        w.cursor.y).marks ++
-                    [c] }).mendRow
-          (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y := by
+        { (w.putCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y
+                { w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1)
+                    w.cursor.y with
+                  marks :=
+                    (w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1)
+                          w.cursor.y).marks ++
+                      [c] }).mendRow
+            (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y with
+          ends := w.ends } := by
   have hw :
     (w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y).width = 1 :=
     h.narrow _ _
+  have hp : (w.rowEnd w.cursor.y == End.padded) = false := beq_eq_false_iff_ne.mpr (h.noPad.1 _)
   unfold Vt.printMark
-  simp only [hw, show (1 == 0) = false from rfl, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+  simp only [hw, hp, show (1 == 0) = false from rfl, Bool.false_and, Bool.and_false,
+    Bool.false_eq_true, ↓reduceIte]
 
 /-- **A mark the emulator attaches is the one the reference attaches**, on a terminal of narrow
 cells. -/
@@ -2615,7 +3086,7 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw
         rw [printWrap_modes]; exact h.insertOff)]
   unfold Vt.printPut
   simp only [show (1 == 2) = false from rfl, Bool.false_eq_true, Bool.false_and, ↓reduceIte]
-  rw [hd]
+  rw [NoPad.unpadAbove ((h.printWrap.put _).advance).noPad, hd]
   unfold Ref.Screen.print
   dsimp only
   unfold Vt.printWrap
@@ -2624,7 +3095,7 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw
       ite_eq_left
         (show R.pending = true ∧ R.modes.wrap = true by
           rw [← e6, ← e8]; exact hp)]
-    have hu := h.wrapEnding .soft
+    have hu := h.wrapEnding (e := .soft) (by decide)
     exact
       putAdvance_ok hu.shape hu.curX hu.curY hu.insertOff _ c
         (same_trans (wrapEnding_ok h .soft) (same_wrapEnding hR h.botLt .soft))
@@ -2639,11 +3110,7 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw
 
 theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c)
     (hw : Ref.width c = 1) : Facts (w.print c) := by
-  have hu : Facts w.printWrap := by
-    unfold Vt.printWrap
-    split
-    · exact h.wrapEnding .soft
-    · exact h.clearPending
+  have hu := h.printWrap
   unfold Vt.print
   dsimp only
   rw [printChar_width w c hc hw]
@@ -2654,6 +3121,7 @@ theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c)
         rw [printWrap_modes]; exact h.insertOff)]
   unfold Vt.printPut
   simp only [show (1 == 2) = false from rfl, Bool.false_eq_true, Bool.false_and, ↓reduceIte]
+  rw [NoPad.unpadAbove ((hu.put _).advance).noPad]
   exact ((hu.put _).advance).withLast (some c)
 
 theorem repeat_succ {α : Type} (f : α → α) (n : Nat) (a : α) :

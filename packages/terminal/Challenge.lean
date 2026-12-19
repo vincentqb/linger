@@ -659,6 +659,40 @@ theorem history_kept_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
+theorem resize_ends (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (cols rows : Nat) :
+    Vt.ResizedEnds Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.rowEnd
+      Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick v (v.resize cols rows) := by
+  sorry
+
+@[kills resize_ends]
+theorem resize_ends_rejects_newest_kept :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          ∀ (cols rows : Nat),
+            Vt.ResizedEnds Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+              Vt.Vt.rowEnd Vt.Vt.scrollback
+              (Vt.Ref.newestKept Vt.Vt.colCount Vt.Vt.scrollback Vt.Vt.historyEnds) Vt.stick v
+              (v.resize cols rows) := by
+  sorry
+
+@[kills resize_ends]
+theorem resize_ends_rejects_all_hardened :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          ∀ (cols rows : Nat),
+            Vt.ResizedEnds Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+              Vt.Vt.rowEnd Vt.Vt.scrollback
+              (Vt.Ref.hardenedAtWidth Vt.Vt.colCount Vt.Vt.scrollback Vt.Vt.historyEnds) Vt.stick v
+              (v.resize cols rows) := by
+  sorry
+
+@[witness resize_ends]
+theorem resize_ends_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
+  sorry
+
 theorem live_shape (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
     1 ≤ v.colCount ∧
@@ -4261,7 +4295,8 @@ theorem wraps_early (v : Vt.Vt) (c : Char) (y : Nat)
     (absolute : v.getModes.origin = false) (room : 2 ≤ v.colCount)
     (below :
       y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot) :
-    Vt.Ref.WrapsEarly Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.getPen Vt.stick c y v
+    Vt.Ref.WrapsEarly Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.stick
+      ({ base := c, width := 2, pen := v.getPen } : Vt.Cell) y v
       (v.feed (Vt.Ref.Seq.bytes (.cup (y + 1) v.colCount) ++ Vt.Ref.Seq.bytes (.print c))) := by
   sorry
 
@@ -4277,7 +4312,7 @@ theorem wraps_early_rejects_hard :
           (y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨
             (Vt.stick v).top < y ∧ y = (Vt.stick v).bot) →
           Vt.Ref.WrapsEarly Vt.Vt.colCount Vt.Vt.getRow (fun (_ : Vt.Vt) (_ : Nat) => Vt.End.hard)
-            Vt.Vt.getPen Vt.stick c y v
+            Vt.stick ({ base := c, width := 2, pen := v.getPen } : Vt.Cell) y v
             (v.feed
               (Vt.Ref.Seq.bytes (.cup (y + 1) v.colCount) ++ Vt.Ref.Seq.bytes (.print c))) := by
   sorry
@@ -4289,6 +4324,181 @@ theorem wraps_early_applies :
       v.atBoundary = true) (_ : Vt.Ref.width c = 2) (_ : v.getModes.wrap = true) (_ :
       v.getModes.origin = false) (_ : 2 ≤ v.colCount),
       y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot := by
+  sorry
+
+theorem pad_softens (v : Vt.Vt) (k : Vt.Ref.Unpad)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true)
+    (padded :
+      Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.rowEnd Vt.Vt.historyEnds
+        Vt.Vt.getModes Vt.stick k v) :
+    Vt.Ref.Unpad.Unpadded Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.historyEnds Vt.stick k v
+        (v.feed (k.bytes (Vt.stick v))) ∧
+      ∀ c : Vt.Ref.Unpad,
+        ∃ (w : Vt.Vt) (j : Vt.Ref.Unpad),
+          c.like j = true ∧
+            Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w ∧
+            w.atBoundary = true ∧
+            Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.rowEnd Vt.Vt.historyEnds
+              Vt.Vt.getModes Vt.stick j w ∧
+            Vt.Ref.Unpad.Softens Vt.Vt.rowEnd Vt.Vt.historyEnds Vt.stick j w
+              (w.feed (j.bytes (Vt.stick w))) := by
+  sorry
+
+@[kills pad_softens]
+theorem pad_softens_rejects_hardened :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Unpad),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount (Vt.Ref.softHard Vt.Vt.rowEnd)
+            Vt.Vt.historyEnds Vt.Vt.getModes Vt.stick k v →
+          Vt.Ref.Unpad.Unpadded Vt.Vt.getRow (Vt.Ref.softHard Vt.Vt.rowEnd) Vt.Vt.historyEnds
+              Vt.stick k v (v.feed (k.bytes (Vt.stick v))) ∧
+            ∀ c : Vt.Ref.Unpad,
+              ∃ (w : Vt.Vt) (j : Vt.Ref.Unpad),
+                c.like j = true ∧
+                  Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w ∧
+                  w.atBoundary = true ∧
+                  Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount (Vt.Ref.softHard Vt.Vt.rowEnd)
+                    Vt.Vt.historyEnds Vt.Vt.getModes Vt.stick j w ∧
+                  Vt.Ref.Unpad.Softens (Vt.Ref.softHard Vt.Vt.rowEnd) Vt.Vt.historyEnds Vt.stick j w
+                    (w.feed (j.bytes (Vt.stick w))) := by
+  sorry
+
+@[kills pad_softens]
+theorem pad_softens_rejects_history_hardened :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Unpad),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.rowEnd
+            (Vt.Ref.historySoftHard Vt.Vt.historyEnds) Vt.Vt.getModes Vt.stick k v →
+          Vt.Ref.Unpad.Unpadded Vt.Vt.getRow Vt.Vt.rowEnd (Vt.Ref.historySoftHard Vt.Vt.historyEnds)
+              Vt.stick k v (v.feed (k.bytes (Vt.stick v))) ∧
+            ∀ c : Vt.Ref.Unpad,
+              ∃ (w : Vt.Vt) (j : Vt.Ref.Unpad),
+                c.like j = true ∧
+                  Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w ∧
+                  w.atBoundary = true ∧
+                  Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.rowEnd
+                    (Vt.Ref.historySoftHard Vt.Vt.historyEnds) Vt.Vt.getModes Vt.stick j w ∧
+                  Vt.Ref.Unpad.Softens Vt.Vt.rowEnd (Vt.Ref.historySoftHard Vt.Vt.historyEnds)
+                    Vt.stick j w (w.feed (j.bytes (Vt.stick w))) := by
+  sorry
+
+@[kills pad_softens]
+theorem pad_softens_rejects_padded :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Unpad),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount
+            (fun (_ : Vt.Vt) (_ : Nat) => Vt.End.padded) Vt.Vt.historyEnds Vt.Vt.getModes Vt.stick k
+            v →
+          Vt.Ref.Unpad.Unpadded Vt.Vt.getRow (fun (_ : Vt.Vt) (_ : Nat) => Vt.End.padded)
+              Vt.Vt.historyEnds Vt.stick k v (v.feed (k.bytes (Vt.stick v))) ∧
+            ∀ c : Vt.Ref.Unpad,
+              ∃ (w : Vt.Vt) (j : Vt.Ref.Unpad),
+                c.like j = true ∧
+                  Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w ∧
+                  w.atBoundary = true ∧
+                  Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount
+                    (fun (_ : Vt.Vt) (_ : Nat) => Vt.End.padded) Vt.Vt.historyEnds Vt.Vt.getModes
+                    Vt.stick j w ∧
+                  Vt.Ref.Unpad.Softens (fun (_ : Vt.Vt) (_ : Nat) => Vt.End.padded)
+                    Vt.Vt.historyEnds Vt.stick j w (w.feed (j.bytes (Vt.stick w))) := by
+  sorry
+
+@[witness pad_softens]
+theorem pad_softens_applies :
+    ∃ (v : Vt.Vt) (k : Vt.Ref.Unpad) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true),
+      Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.rowEnd Vt.Vt.historyEnds
+        Vt.Vt.getModes Vt.stick k v := by
+  sorry
+
+theorem pads_kept (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Vt.PadsKept Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.scrollback
+      Vt.Vt.historyEnds Vt.stick v := by
+  sorry
+
+@[kills pads_kept]
+theorem pads_kept_rejects_open :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce (fun (_ : Vt.Vt) => True) v →
+          Vt.PadsKept Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.scrollback
+            Vt.Vt.historyEnds Vt.stick v := by
+  sorry
+
+@[kills pads_kept]
+theorem pads_kept_rejects_padded :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.PadsKept Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow
+            (fun (_ : Vt.Vt) (_ : Nat) => Vt.End.padded) Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick
+            v := by
+  sorry
+
+@[kills pads_kept]
+theorem pads_kept_rejects_first_padded :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.PadsKept Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow
+            (fun (v : Vt.Vt) (y : Nat) => if y = 0 then Vt.End.padded else Vt.Vt.rowEnd v y)
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick v := by
+  sorry
+
+@[kills pads_kept]
+theorem pads_kept_rejects_history_padded :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.PadsKept Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.scrollback
+            (fun (v : Vt.Vt) => (Vt.Vt.historyEnds v).map fun _ => Vt.End.padded) Vt.stick v := by
+  sorry
+
+@[kills pads_kept]
+theorem pads_kept_rejects_oldest_padded :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.PadsKept Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.scrollback
+            (fun (_ : Vt.Vt) => [Vt.End.padded]) Vt.stick v := by
+  sorry
+
+@[witness pads_kept]
+theorem pads_kept_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
+  sorry
+
+theorem cells_fit (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Vt.CellsFit Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.scrollback v := by sorry
+
+@[kills cells_fit]
+theorem cells_fit_rejects_open :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce (fun (_ : Vt.Vt) => True) v →
+          Vt.CellsFit Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.scrollback v := by
+  sorry
+
+@[kills cells_fit]
+theorem cells_fit_rejects_screen_shadow :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.CellsFit Vt.Vt.rowCount (fun (_ : Vt.Vt) (_ : Nat) => #[({ width := 0 } : Vt.Cell)])
+            Vt.Vt.scrollback v := by
+  sorry
+
+@[kills cells_fit]
+theorem cells_fit_rejects_history_shadow :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.CellsFit Vt.Vt.rowCount Vt.Vt.getRow
+            (fun (_ : Vt.Vt) => [#[({ width := 0 } : Vt.Cell)]]) v := by
+  sorry
+
+@[witness cells_fit]
+theorem cells_fit_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
 theorem erase_saved (v : Vt.Vt) (between : v.atBoundary = true) :

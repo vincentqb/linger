@@ -264,10 +264,18 @@ else the last. -/
 private def Ring.newestAt (r : Ring) : Nat :=
   if 0 < r.start ∧ r.start < r.data.size then r.start - 1 else r.data.size - 1
 
-/-- The ring with its newest row ending hard: the row its line ran on into has stopped being the
-screen's top row. -/
+/-- The ring with its newest row ending hard. -/
 private def Ring.hardenNewest (r : Ring) : Ring :=
   { r with ends := r.endsArr.setIfInBounds r.newestAt .hard }
+
+/-- Whether the newest row ends padded, every row of a ring whose ends do not match its rows ending
+hard. -/
+private def Ring.newestPadded (r : Ring) : Bool :=
+  r.ends.size == r.data.size && r.ends.getD r.newestAt .hard == .padded
+
+/-- The ring with its newest row ending soft when `on`, its rows as they are. -/
+private def Ring.softenNewest (r : Ring) (on : Bool) : Ring :=
+  { r with ends := if on then r.ends.setIfInBounds r.newestAt .soft else r.ends }
 
 /-- Number of rows retained. -/
 private def Ring.size (r : Ring) : Nat := r.data.size
@@ -739,23 +747,46 @@ widths wrote, or a damaged record, loads with none, as a fresh terminal holds. -
 def Vt.repeatable (c : Char) : Bool :=
   decide (Render.Printable c) && charWidth c != 0 && charWidth (Ref.decGraphic c) != 0
 
+/-- The rows of grid `g`, `rows` of them, each with how it ends as `es` records it (`endOf`), a
+missing row blank in pen `p`, as `Vt.getRow` and `Vt.rowEnd` read them. -/
+private def rowsEnded (g : Array Row) (es : Array End) (rows cols : Nat) (p : Pen) :
+    List (Row × End) := (List.range rows).map fun y => (g.getD y (blankRow cols p), endOf es rows y)
+
+/-- Whether each of `rows` ends as the decoder's door loads it before the row after it
+(`Ref.loadedEnd`), and the last ends hard: rows the door's ends keep as they are
+(`Ref.loadedEnds`). -/
+private def endsLoaded : List (Row × End) → Bool
+  | [] => true
+  | [(_, e)] => decide (e = .hard)
+  | (row, e) :: next :: rest => decide (Ref.loadedEnd row next.1 e = e) && endsLoaded (next :: rest)
+
+/-- Whether every grid of `v` ends as the decoder's door loads it (`endsLoaded`): the main screen,
+shown or stashed behind the alternate one, with the history before it, whose newest row the
+screen's first continues, and the alternate screen, shown or kept, alone, each row read as
+`Vt.getRow` and `Vt.rowEnd` read it (`rowsEnded`). -/
+private def Vt.endsJudged (v : Vt) : Bool :=
+  match v.altGrid with
+  | none =>
+    endsLoaded (ended v.sb.toList v.sb.endsList ++ rowsEnded v.grid v.ends v.rows v.cols v.pen) &&
+      endsLoaded (rowsEnded v.altKept v.keptEnds v.rows v.cols v.pen)
+  | some (g, _) =>
+    endsLoaded (rowsEnded v.grid v.ends v.rows v.cols v.pen) &&
+      endsLoaded (ended v.sb.toList v.sb.endsList ++ rowsEnded g v.stashEnds v.rows v.cols v.pen)
+
 /-- Whether `v`'s screens and history are laid out as these widths lay glyphs out (`Ref.laid`): the
 screen shown and the other one (the stash, or the alternate screen kept) each of `rows` rows, each
-row laid out so, and the history too, of `sbCap` rows at most: a state `Vt.fit` keeps as it is. Each
-array is read through its list (`Array.toList`), which the kernel evaluates where it cannot evaluate
-`Array.all`'s loop, as the proofs of the frozen references evaluate the door. -/
+row laid out so, and the history too, of `sbCap` rows at most, every row ending as the decoder's
+door loads it (`Vt.endsJudged`): a state `Vt.fit` keeps as it is. Each array is read through its
+list (`Array.toList`), which the kernel evaluates where it cannot evaluate `Array.all`'s loop, as
+the proofs of the frozen references evaluate the door. -/
 private def Vt.laidOut (v : Vt) : Bool :=
   v.grid.size == v.rows && v.grid.toList.all Ref.laid &&
     (match v.altGrid with
     | none => v.altKept.size == v.rows && v.altKept.toList.all Ref.laid
     | some (g, _) => g.size == v.rows && g.toList.all Ref.laid) &&
     v.sb.data.toList.all Ref.laid &&
-    decide (v.sb.data.size ≤ sbCap)
-
-/-- The rows of grid `g`, `rows` of them, each with how it ends as `es` records it (`endOf`), a
-missing row blank in pen `p`, as `Vt.getRow` and `Vt.rowEnd` read them. -/
-private def rowsEnded (g : Array Row) (es : Array End) (rows cols : Nat) (p : Pen) :
-    List (Row × End) := (List.range rows).map fun y => (g.getD y (blankRow cols p), endOf es rows y)
+    decide (v.sb.data.size ≤ sbCap) &&
+    v.endsJudged
 
 /-- A history that holds the rows of `h`, oldest first, each ending as `h` says. -/
 private def Ring.ofEnded (h : List (Row × End)) : Ring :=
@@ -793,12 +824,13 @@ private def Vt.clipped (v : Vt) (origin : Bool) (row : Row) (c : Cursor) : Curso
     { c with
       x := p.1, pending := p.2 }
 
-/-- The state laid out at these widths: the main screen's rows laid out with the history before
-them, at two columns at least or the terminal's width when that is fewer, the rows it shows
-(`Ref.mainShown`) and the newest `sbCap` before them (`Ref.mainKept`), its cursor and what DECSC
-saved for it going where their cells go (`Vt.relaid`), each among the rows read in its own pen, as
-DECRC leaves the pen; and the alternate screen laid out in place (`Ref.altRelaid`), its cursor and
-what DECSC saved for it going where theirs go (`Vt.clipped`), whichever screen is shown. -/
+/-- The state laid out at these widths, every row ending as the decoder's door loads it
+(`Ref.loadedEnds`): the main screen's rows laid out with the history before them, at two columns at
+least or the terminal's width when that is fewer, the rows it shows (`Ref.mainShown`) and the
+newest `sbCap` before them (`Ref.mainKept`), its cursor and what DECSC saved for it going where
+their cells go (`Vt.relaid`), each among the rows read in its own pen, as DECRC leaves the pen; and
+the alternate screen laid out in place (`Ref.altRelaid`), its cursor and what DECSC saved for it
+going where theirs go (`Vt.clipped`), whichever screen is shown. -/
 private def Vt.relayout (v : Vt) : Vt :=
   let H := ended v.sb.toList v.sb.endsList
   let least := min 2 v.cols
@@ -835,8 +867,8 @@ private def Vt.relayout (v : Vt) : Vt :=
       sb := Ring.ofEnded (Ref.mainKept sbCap least H (S v.pen)) }
 
 /-- The state with its screens and history laid out at these widths (`Vt.relayout`), unless they
-are laid out so already (`Vt.laidOut`), when it is kept as it is: what a record an emulator of
-other widths wrote, or a damaged one, loads as. -/
+are laid out so already, each row ending as the decoder's door loads it (`Vt.laidOut`), when it is
+kept as it is: what a record an emulator of other widths wrote, or a damaged one, loads as. -/
 def Vt.fit (v : Vt) : Vt := if v.laidOut then v else v.relayout
 
 /-- The fit (`Vt.fit`) of a state whose dimensions are ones linger keeps (`Vt.dimsOk`): the door's
@@ -854,8 +886,10 @@ dimensions, and `decodedOk` checks them again, so that the door returns what fit
 checking returns. Three of `Good`'s clauses need no check because this constructor *fixes* the
 fields they are about — `pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0` forces
 `u8Le`. Parser state is deliberately not persisted (`Checkpoint.wVt`), so there is nothing on disk
-to validate. How the rows end is taken as written: an array of ends of any length reads every row
-past it as ending hard (`endOf`, `Ring.endsArr`), so none is refused.
+to validate. How the rows end is read as written, an array of ends of any length reading every row
+past it as ending hard (`endOf`, `Ring.endsArr`), so none is refused, and loads as the fit leaves
+it: a padded end keeps its pad only before a glyph of two columns, and a soft or padded one between
+rows of two widths loads hard (`Ref.loadedEnds`).
 
 Claimed by `Vt.ofDecoded_good` and `Vt.ofDecoded_renderable`/`Vt.ofDecoded_tabsOk`
 (nothing bad comes out), `Vt.ofDecoded_of_good` (nothing good is rejected),
@@ -922,35 +956,57 @@ private def setEndAt (es : Array End) (y : Nat) (e : End) : Array End :=
 /-- The state with row `y` ending `e`. -/
 private def Vt.setEnd (v : Vt) (y : Nat) (e : End) : Vt := { v with ends := setEndAt v.ends y e }
 
+/-- Once the head of row `y` may have changed, when `on`: the row above it, or, when `y` is the
+main screen's row 0, the history's newest row, ending padded, ends soft unless it keeps its pad
+before row `y` (`Ref.padsBefore`). -/
+private def Vt.unpadAbove (v : Vt) (y : Nat) (on : Bool := true) : Vt :=
+  { v with
+    ends :=
+      if
+          on && y != 0 && v.rowEnd (y - 1) == .padded &&
+            !Ref.padsBefore (v.getRow (y - 1)) (v.getRow y) then
+        setEndAt v.ends (y - 1) .soft
+      else v.ends,
+    sb :=
+      v.sb.softenNewest
+        (on && y == 0 && v.altGrid.isNone && v.sb.newestPadded &&
+          !Ref.padsBefore (v.sb.data.getD v.sb.newestAt #[]) (v.getRow 0)) }
+
 /-- Scroll rows [top, bot] up by one, no questions asked about the current region: the grid, how
 its rows end and the history, never the cursor (`Ref.Screen.scrollUp`). Rows that move together
-keep how they end; the row above the region and the two the scroll leaves at its bottom end hard.
-At the main screen's top the evicted row goes into the history ending `e` when `allowSb` (LF, IND,
-NEL, a wrap and SU, whatever the region's bottom), and when not (DL) the history's newest row ends
-hard, its line no longer running on into the screen's top row. -/
+keep how they end, and the blank row ends hard. The row the scroll leaves over the blank one keeps
+its end, a padded one turning soft (`Ref.unpadded`), but under DL, which ends it hard; the row
+above the region keeps its end, as the history's newest does when DL deletes the main screen's row
+0, ending padded only before a glyph of two columns (`unpadAbove`). At the main screen's top the
+evicted row goes into the history ending `e` when `allowSb` (LF, IND, NEL, a wrap and SU, whatever
+the region's bottom); DL (not `allowSb`) drops it. -/
 private def Vt.scrollUpPush (v : Vt) (top bot : Nat) (allowSb : Bool) (e : End) : Vt :=
   let evicted := v.getRow top
   let g :=
     (List.range (bot - top)).foldl (fun g i => g.setIfInBounds (top + i) (v.getRow (top + i + 1)))
       v.grid
   let g := g.setIfInBounds bot (blankRow v.cols v.pen)
-  { v with
-    grid := g,
-    ends :=
-      endsBy v.rows fun y =>
-        if top ≤ y ∧ y + 1 < bot then v.rowEnd (y + 1)
-        else if y + 1 = top ∨ top ≤ y ∧ y ≤ bot then .hard else v.rowEnd y,
-    sb :=
-      if top == 0 && v.altGrid.isNone then
-        if allowSb then v.sb.push evicted e else v.sb.hardenNewest
-      else v.sb }
+  let w : Vt :=
+    { v with
+      grid := g,
+      ends :=
+        endsBy v.rows fun y =>
+          if top ≤ y ∧ y < bot then
+            if y + 1 < bot then v.rowEnd (y + 1)
+            else if allowSb then Ref.unpadded (v.rowEnd bot) else .hard
+          else if y = bot then .hard else v.rowEnd y,
+      sb := if top == 0 && v.altGrid.isNone && allowSb then v.sb.push evicted e else v.sb }
+  w.unpadAbove top (!(top == 0 && allowSb))
 
 /-- `scrollUpPush` with the evicted row ending as it does. -/
 private def Vt.scrollUpIn (v : Vt) (top bot : Nat) (allowSb : Bool) : Vt :=
   v.scrollUpPush top bot allowSb (v.rowEnd top)
 
-/-- Scroll rows [top, bot] down by one: the grid and how its rows end, as `scrollUpPush` keeps
-them (`Ref.Screen.scrollDown`), and at the main screen's top the history's newest row ends hard. -/
+/-- Scroll rows [top, bot] down by one: the grid and how its rows end (`Ref.Screen.scrollDown`).
+Rows that move together keep how they end; the blank row and the row the scroll moves to the
+region's bottom end hard, and the row above the region keeps its end, as the history's newest does
+when the region's top is the main screen's row 0, a padded one turning soft before the blank row
+(`Ref.unpadded`, `Ring.softenNewest`). -/
 private def Vt.scrollDownIn (v : Vt) (top bot : Nat) : Vt :=
   let g :=
     (List.range (bot - top)).foldl (fun g i => g.setIfInBounds (bot - i) (v.getRow (bot - i - 1)))
@@ -961,8 +1017,10 @@ private def Vt.scrollDownIn (v : Vt) (top bot : Nat) : Vt :=
     ends :=
       endsBy v.rows fun y =>
         if top < y ∧ y < bot then v.rowEnd (y - 1)
-        else if y + 1 = top ∨ top ≤ y ∧ y ≤ bot then .hard else v.rowEnd y,
-    sb := if top == 0 && v.altGrid.isNone then v.sb.hardenNewest else v.sb }
+        else
+          if top ≤ y ∧ y ≤ bot then .hard
+          else if y + 1 = top then Ref.unpadded (v.rowEnd y) else v.rowEnd y,
+    sb := v.sb.softenNewest (top == 0 && v.altGrid.isNone && v.sb.newestPadded) }
 
 /-- Scroll the active region up; the evicted line goes to scrollback iff the region's top is the
 screen's and we're not in alt. -/
@@ -1104,10 +1162,13 @@ private def Vt.printWrap (v : Vt) : Vt :=
 /-- A wide character that cannot fit in the last column wraps early under autowrap, as Ghostty
 1.4.0, kitty 0.51.1 and xterm 414 wrap it: the last cell becomes a pad, blank in the pen's
 background, and the row ends padded. On a screen one column wide no row fits it, so it does not
-wrap (`Ref.WrapsEarly`). -/
+wrap (`Ref.WrapsEarly`). The row above ends padded only before a glyph of two columns
+(`unpadAbove`). -/
 private def Vt.printWideWrap (v : Vt) (w : Nat) : Vt :=
   if w == 2 && 2 ≤ v.cols && v.cursor.x + 1 ≥ v.cols && v.modes.wrap then
-    ((v.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x v.cursor.y).wrapEnding
+    (((v.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x
+              v.cursor.y).unpadAbove
+          v.cursor.y).wrapEnding
       .padded
   else v
 
@@ -1201,19 +1262,28 @@ cursor sits on the shadow with wrap pending — the one position no absolute
 cursor move can address.
 
 Under `Renderable` (preserved by `renderable_step`) a column-0 shadow cannot occur; the
-`cx0 != 0` guard keeps the step-left total without that hypothesis. -/
+`cx0 != 0` guard keeps the step-left total without that hypothesis.
+
+A mark on the last cell of a row that ends padded, its pad, ends the row soft (`printEnds`). -/
 private def Vt.printMark (v : Vt) (ch : Char) : Vt :=
   let cx0 := if v.cursor.pending then v.cursor.x else v.cursor.x - 1
   let cx := if (v.getCell cx0 v.cursor.y).width == 0 && cx0 != 0 then cx0 - 1 else cx0
   let cell := v.getCell cx v.cursor.y
   if cell.marks.length ≥ 8 then v
-  else (v.putCell cx v.cursor.y { cell with marks := cell.marks ++ [ch] }).mendRow cx v.cursor.y
+  else
+    let u :=
+      (v.putCell cx v.cursor.y { cell with marks := cell.marks ++ [ch] }).mendRow cx v.cursor.y
+    { u with
+      ends :=
+        if cx + 1 ≥ v.cols && v.rowEnd v.cursor.y == .padded then setEndAt v.ends v.cursor.y .soft
+        else v.ends }
 
 /-- Place one printable character at the cursor, handling wrap-pending, wide characters, insert
-mode, a row that ends with a pad (`printAdvance`), and combining marks. A character that takes a
-cell is then the one REP repeats, as it came, before its character set draws it, as xterm keeps it,
-when REP may repeat it (`Vt.repeatable`), as the door asks of a restored one and as every character
-that takes a cell is (`repeatable_print`); a mark leaves the one before it, and a format character
+mode, a row that ends with a pad (`printAdvance`), the row above, which ends padded only before a
+glyph of two columns (`unpadAbove`), and combining marks. A character that takes a cell is then
+the one REP repeats, as it came, before its character set draws it, as xterm keeps it, when REP
+may repeat it (`Vt.repeatable`), as the door asks of a restored one and as every character that
+takes a cell is (`repeatable_print`); a mark leaves the one before it, and a format character
 leaves none (`isFormatter`). -/
 private def Vt.print (v : Vt) (ch : Char) : Vt :=
   let c := v.printChar ch
@@ -1223,22 +1293,25 @@ private def Vt.print (v : Vt) (ch : Char) : Vt :=
     if isFormatter c.toNat then { v with last := none } else v
   else
     let r := printableChar ch
-    { ((((v.printWrap).printWideWrap w).printShift w).printPut c w).printAdvance w with
-      last := if Vt.repeatable r then some r else none }
+    let u := ((((v.printWrap).printWideWrap w).printShift w).printPut c w).printAdvance w
+    { u.unpadAbove u.cursor.y with last := if Vt.repeatable r then some r else none }
 
 /-! ## Erase / insert / delete -/
 
 /-- Erase columns `[from_, to_)` of row `y` in place, every column sharing one blank
-cell, the row ending hard when its last cell is erased (`Ref.Screen.erase`). `eraseRowSpan_eq`
-states the read-then-write form with a blank per column. -/
+cell, the row ending hard when its last cell is erased (`Ref.Screen.erase`), and the row above
+ending padded only before a glyph of two columns (`unpadAbove`). `eraseRowSpan_eq` states the
+read-then-write form with a blank per column. -/
 private def Vt.eraseRowSpan (v : Vt) (y from_ to_ : Nat) : Vt :=
   let blank := Cell.erased v.pen
-  { v with
-    grid :=
-      v.grid.modify y fun row =>
-        ((List.range (to_ - from_)).foldl (fun (r : Row) i => r.setIfInBounds (from_ + i) blank)
-            row).mend,
-    ends := if from_ ≤ v.cols - 1 ∧ v.cols - 1 < to_ then setEndAt v.ends y .hard else v.ends }
+  let w : Vt :=
+    { v with
+      grid :=
+        v.grid.modify y fun row =>
+          ((List.range (to_ - from_)).foldl (fun (r : Row) i => r.setIfInBounds (from_ + i) blank)
+              row).mend,
+      ends := if from_ ≤ v.cols - 1 ∧ v.cols - 1 < to_ then setEndAt v.ends y .hard else v.ends }
+  w.unpadAbove y
 
 /-- EL: erase right of the cursor (0), left of it (1) or all of the line (2), with the pen
 (ECMA-48 8.3.41); any other mode, which ECMA-48 does not define, erases nothing, as Ghostty,
@@ -1282,7 +1355,8 @@ private def Vt.deleteLines (v : Vt) (n : Nat) : Vt :=
     (v.repeatAtMost (v.bot - v.cursor.y + 1) n (·.scrollUpIn v.cursor.y v.bot false)).carriageReturn
 
 /-- DCH: delete `n` characters at the cursor, the rest of the row moving left and blanks coming in
-at its end, which ends hard. -/
+at its end, which ends hard, and the row above ending padded only before a glyph of two columns
+(`unpadAbove`). -/
 private def Vt.deleteChars (v : Vt) (n : Nat) : Vt :=
   let x := v.cursor.x
   let y := v.cursor.y
@@ -1294,12 +1368,15 @@ private def Vt.deleteChars (v : Vt) (n : Nat) : Vt :=
         let src := x + i + n
         r.setIfInBounds (x + i) (if src < v.cols then row.getD src default else Cell.erased v.pen))
       row
-  { v with
-    grid := v.grid.setIfInBounds y row.mend, ends := setEndAt v.ends y .hard }
+  let w : Vt :=
+    { v with
+      grid := v.grid.setIfInBounds y row.mend, ends := setEndAt v.ends y .hard }
+  w.unpadAbove y
 
 /-- ICH: insert `n` blank characters at the cursor, the rest of the row moving right and off its
 end: the row ends hard when every cell from the cursor is blank, and soft when it ended with a
-pad, which the move pushes off. -/
+pad, which the move pushes off; the row above ends padded only before a glyph of two columns
+(`unpadAbove`). -/
 private def Vt.insertChars (v : Vt) (n : Nat) : Vt :=
   let x := v.cursor.x
   let y := v.cursor.y
@@ -1311,11 +1388,13 @@ private def Vt.insertChars (v : Vt) (n : Nat) : Vt :=
         let i := v.cols - 1 - iRev
         r.setIfInBounds i (if i ≥ x + n then row.getD (i - n) default else Cell.erased v.pen))
       row
-  { v with
-    grid := v.grid.setIfInBounds y row.mend,
-    ends :=
-      if v.cols ≤ x + n then setEndAt v.ends y .hard
-      else if v.rowEnd y = .padded then setEndAt v.ends y .soft else v.ends }
+  let w : Vt :=
+    { v with
+      grid := v.grid.setIfInBounds y row.mend,
+      ends :=
+        if v.cols ≤ x + n then setEndAt v.ends y .hard
+        else if v.rowEnd y = .padded then setEndAt v.ends y .soft else v.ends }
+  w.unpadAbove y
 
 private def Vt.eraseChars (v : Vt) (n : Nat) : Vt :=
   v.eraseRowSpan v.cursor.y v.cursor.x (min (v.cursor.x + n) v.cols)
@@ -1536,11 +1615,18 @@ private def Ring.dropNewest (rg : Ring) (p : Nat) : Ring :=
       ends := (rg.endsList.take (rg.endsList.length - p)).toArray }
 
 /-- The top `k` rows of `g`, each with how it ends, of a screen `rows0` high whose rows end as
-`es` records: as it did when the width stays (`same`), and hard at another, where the rows are
-cut or padded. -/
-private def topRows (g : Array Row) (es : Array End) (rows0 k : Nat) (same : Bool) :
-    List (Row × End) :=
-  (g.toList.take k).zip ((List.range k).map fun i => if same then endOf es rows0 i else .hard)
+`es` records: as it did, at any width. -/
+private def topRows (g : Array Row) (es : Array End) (rows0 k : Nat) : List (Row × End) :=
+  (g.toList.take k).zip ((List.range k).map fun i => endOf es rows0 i)
+
+/-- The history a resize leaves, `r`, its newest row ending hard at another width (`same` false),
+and when a grow took rows back (`taken`) and left there a row not `c` columns wide
+(`resizedHistory`). -/
+private def Ring.resized (r : Ring) (c : Nat) (same taken : Bool) : Ring :=
+  { r with
+    ends :=
+      if !same || (taken && (r.data.getD r.newestAt #[]).size != c) then r.hardenNewest.ends
+      else r.ends }
 
 /-- How the rows of `reshape g back k r c` end, `g`'s ending as `es` records on a screen `rows0`
 high and the rows `back` as `backEnds` lists: as they did, each moving with its row, when the width
@@ -1583,8 +1669,11 @@ wide character cut in half is mended, where tmux reflows the rows; a pending wra
 `Cursor.refit` says. The scroll region becomes the whole screen, as xterm resets it, where tmux
 keeps it when only the width changes. The tab stops stay at the same width, as in both, and are
 reset to every eighth column at another, as tmux resets them, where xterm keeps them. How each row
-ends moves with it, into the history and back, while the width stays; at another width every row
-of the screens ends hard, those it moves into the history too, and the history's rows keep theirs.
+ends moves with it, into the history and back, while the width stays, but a padded row a grow
+takes back whose pad the fit cuts off ends hard (`takenEnd`); at another width every row of the
+screens ends hard. The rows a shrink moves into the history keep their ends at any width, and so
+do the history's rows, but for its newest, which ends hard at another width and when a grow takes
+rows back and leaves there a row not as wide as the screen (`Ring.resized`).
 
 The alternate screen keeps no history, as in tmux: the rows that leave it are dropped, and a
 grow takes none back onto it. The main screen behind it is resized at once, by the same rule, at
@@ -1609,7 +1698,7 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
     let p := min (r - v.rows) H.length
     let back := (H.drop (H.length - p)).map (fitRow · c)
     let HE := v.sb.endsList
-    let backEnds := HE.drop (HE.length - p)
+    let backEnds := (back.zip (HE.drop (HE.length - p))).map fun re => takenEnd c re.1 re.2
     let same := decide (c = v.cols)
     let saved := { v.saved with cur := v.saved.cur.refit v.cols c (min v.saved.cur.y (r - 1)) }
     let tabs := if c = v.cols then v.tabs else defaultTabs c
@@ -1619,7 +1708,7 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
       let k := v.cursor.y + 1 - r
       { v with
         cols := c, rows := r, grid := reshape v.grid back k r c,
-        sb := (v.sb.dropNewest p).pushAll (topRows v.grid v.ends v.rows k same),
+        sb := ((v.sb.dropNewest p).pushAll (topRows v.grid v.ends v.rows k)).resized c same (0 < p),
         cursor := v.cursor.refit v.cols c (min v.cursor.y (r - 1) + p), saved, top := 0,
         bot := r - 1, tabs, altKept := reshape v.altKept [] 0 r c,
         altSaved :=
@@ -1630,7 +1719,7 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
       let k := s.cur.y + 1 - r
       { v with
         cols := c, rows := r, grid := reshape v.grid [] (v.cursor.y + 1 - r) r c,
-        sb := (v.sb.dropNewest p).pushAll (topRows g v.stashEnds v.rows k same),
+        sb := ((v.sb.dropNewest p).pushAll (topRows g v.stashEnds v.rows k)).resized c same (0 < p),
         altGrid :=
           some
             (reshape g back k r c,

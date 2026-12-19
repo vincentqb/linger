@@ -322,9 +322,8 @@ def droppedNewest {V : Type} (scrollback : V → List Row) (v : V) : List Row :=
   (scrollback v).dropLast
 
 /-- The history's ends with the newest read soft while the screen's row 0 holds only blanks of the
-default pen, as Ghostty 1.4.0, kitty 0.51.1 and xterm 414 show the newest once RI at row 0 has
-blanked that row: still running on into a row that no longer continues it. It errs too where row
-0 is blank for any other reason and the newest ends hard. -/
+default pen, as an emulator that took such a row for one the newest's line runs on into would read
+them. -/
 @[expose]
 def newestSoft {V : Type} (getRow : V → Nat → Row) (historyEnds : V → List End) (v : V) :
     List End :=
@@ -386,6 +385,33 @@ def neverWaits {V : Type} (_ : V) : Bool := false
 read. -/
 @[expose]
 def alwaysWaits {V : Type} (_ : V) : Bool := true
+
+/-- The history's ends with the newest read soft while its row is not as wide as the screen, as a
+resize to another width that kept a soft newest end would leave them. -/
+@[expose]
+def newestKept {V : Type} (colCount : V → Nat) (scrollback : V → List Row)
+    (historyEnds : V → List End) (v : V) : List End :=
+  if ((scrollback v).getLast?.map (·.size)) = some (colCount v) then historyEnds v
+  else (historyEnds v).dropLast ++ ((historyEnds v).getLast?.map fun _ => End.soft).toList
+
+/-- The history's ends, every one hard while the newest row is not as wide as the screen, as a
+resize to another width that hardened every end of the history would leave them. -/
+@[expose]
+def hardenedAtWidth {V : Type} (colCount : V → Nat) (scrollback : V → List Row)
+    (historyEnds : V → List End) (v : V) : List End :=
+  if ((scrollback v).getLast?.map (·.size)) = some (colCount v) then historyEnds v
+  else (historyEnds v).map fun _ => End.hard
+
+/-- An emulator that ends hard each row it would end soft, such as the row above a scroll, IL or DL,
+and the row above one an edit takes its leading glyph of two columns from. -/
+@[expose]
+def softHard {V : Type} (rowEnd : V → Nat → End) (v : V) (y : Nat) : End :=
+  if rowEnd v y = .soft then .hard else rowEnd v y
+
+/-- An emulator whose history ends hard each row it would end soft, its newest row among them. -/
+@[expose]
+def historySoftHard {V : Type} (historyEnds : V → List End) (v : V) : List End :=
+  (historyEnds v).map fun e => if e = .soft then .hard else e
 
 end Ref
 

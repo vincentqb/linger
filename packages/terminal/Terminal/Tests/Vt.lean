@@ -4,6 +4,7 @@ module
 import all Terminal.CoreCode.Vt
 import Terminal.CoreCode.Render
 meta import Terminal.CoreCode.Render
+import Terminal.Tests.Relay
 
 /-! # Vt behavior tests
 
@@ -378,6 +379,42 @@ example :
      v.rowEnd 0 == .padded && v.getCell 2 0 == ({ pen := { bg := .idx 4 } } : Cell) &&
        v.getCell 0 1 == ({ base := '漢', width := 2, pen := p } : Cell) &&
        v.getCell 1 1 == ({ width := 0, pen := p } : Cell)) =
+      true := by
+  native_decide
+
+/-- A padded row keeps its pad only before a glyph of two columns (`Ref.padsBefore`): a print over
+the glyph the early wrap laid, or EL over it, ends the row soft, and a print past it keeps the pad
+(`pad_softens`). -/
+example :
+    ((screen 3 2 "ab漢\x1b[2;1Hx").rowEnd 0 == .soft &&
+        (screen 3 2 "ab漢\x1b[2;1H\x1b[K").rowEnd 0 == .soft &&
+        (screen 4 2 "abc漢\x1b[2;3Hx").rowEnd 0 == .padded) =
+      true := by
+  native_decide
+
+/-- The history's newest row, padded before the glyph on the main screen's row 0, ends soft once
+ED 2 erases that row, and a soft one stays soft when RI moves row 0 away. -/
+example :
+    ((screen 3 1 "ab漢").historyEnds == [.padded] &&
+        (screen 3 1 "ab漢\x1b[2J").historyEnds == [.soft] &&
+        (screen 3 1 "abcd\x1bM").historyEnds == [.soft]) =
+      true := by
+  native_decide
+
+/-- The row above a region keeps its wrap when SU moves the region, and the row above the cursor's
+when IL moves that row. -/
+example :
+    ((screen 3 3 "abcd\x1b[2;3r\x1b[S").rowEnd 0 == .soft &&
+        (screen 3 3 "abcd\x1b[2;1H\x1b[L").rowEnd 0 == .soft) =
+      true := by
+  native_decide
+
+/-- A shrink to another width moves rows into the history with their ends, but for the newest, which
+ends hard (`resizedHistory`); a padded row a grow takes back whose pad the fit cuts off ends hard
+(`takenEnd`). -/
+example :
+    (((screen 3 3 "abcdefg").resize 2 1).historyEnds == [.soft, .hard] &&
+        (((screen 3 1 "ab漢c\r\n").resize 2 1).resize 2 3).rowEnd 0 == .hard) =
       true := by
   native_decide
 

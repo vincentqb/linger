@@ -77,6 +77,9 @@ theorem respects_scrollDownIn (t b : Nat) : Respects (·.scrollDownIn t b) := fu
 
 theorem respects_scrollDown : Respects Vt.scrollDown := fun _ => rfl
 
+/-- Rule A at the cursor's row respects what later output reads. -/
+theorem respects_unpadAboveCursor : Respects (fun v => v.unpadAbove v.cursor.y) := fun _ => rfl
+
 theorem respects_putCell (x y : Nat) (c : Cell) : Respects (·.putCell x y c) := fun _ => rfl
 
 theorem respects_mendRow (x y : Nat) : Respects (·.mendRow x y) := fun _ => rfl
@@ -147,8 +150,9 @@ theorem respects_printWideWrap (w : Nat) : Respects (·.printWideWrap w) := by
   dsimp only
   split
   · exact
-      (((respects_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
-              (respects_mendRow v.cursor.x v.cursor.y)).comp
+      ((((respects_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
+                  (respects_mendRow v.cursor.x v.cursor.y)).comp
+              (show Respects (·.unpadAbove v.cursor.y true) from fun _ => rfl)).comp
           (respects_wrapEnding _))
         v
   · rfl
@@ -175,10 +179,11 @@ theorem respects_printAdvance (w : Nat) : Respects (·.printAdvance w) := by
   dsimp only
   split <;> rfl
 
-/-- The cells a mark reads are read through `getCell`, unfolded so the two sides' tests match. -/
+/-- The cells a mark reads, and how their row ends, are read through `getCell` and `rowEnd`,
+unfolded so the two sides' tests match. -/
 theorem respects_printMark (ch : Char) : Respects (·.printMark ch) := by
   intro v
-  unfold Vt.printMark Vt.getCell Vt.getRow
+  unfold Vt.printMark Vt.getCell Vt.getRow Vt.rowEnd
   dsimp only
   repeat' split
   all_goals rfl
@@ -195,10 +200,11 @@ theorem respects_print (ch : Char) : Respects (·.print ch) := by
       | exact (respects_printMark _).set_last _ v
       |
         exact
-          (((((respects_printWrap.comp (respects_printWideWrap _)).comp
-                          (respects_printShift _)).comp
-                      (respects_printPut _ _)).comp
-                  (respects_printAdvance _)).set_last
+          ((((((respects_printWrap.comp (respects_printWideWrap _)).comp
+                              (respects_printShift _)).comp
+                          (respects_printPut _ _)).comp
+                      (respects_printAdvance _)).comp
+                  respects_unpadAboveCursor).set_last
               _)
             v
 

@@ -168,7 +168,7 @@ theorem print_getRow {u : Vt} {ch : Char} (hpc : u.printChar ch = ch) (hw : char
     Conform.printShift_off (v := u.printWrap)
       (by
         rw [Conform.printWrap_modes]; exact hins),
-    h4, getRow_withLast, getRow_printAdvance]
+    h4, getRow_withLast, getRow_unpadAbove, getRow_printAdvance]
 
 /-- The write and its repair leave each other column of every row its base, or a blank. -/
 theorem write_base (s : Vt) (cell : Cell) (y x : Nat) (hx : x ≠ s.cursor.x) :

@@ -710,13 +710,33 @@ theorem glyphLines_relaidRun (least : Nat) (hl : 2 ≤ least) (run : List (Vt.Ro
 
 /-! ### `relay` -/
 
+/-- Rows that end as the decoder's door loads them load as themselves. -/
+theorem loadedEnds_of_endsLoaded :
+    ∀ {l : List (Vt.Row × Vt.End)}, Vt.endsLoaded l = true → Vt.Ref.loadedEnds l = l
+  | [], _ => rfl
+  | [(row, e)], h => by
+    have he : e = .hard := of_decide_eq_true h
+    subst he
+    rfl
+  | (row, e) :: next :: rest, h => by
+    obtain ⟨h1, h2⟩ := (Vt.endsLoaded_cons _ _).mp h
+    have h1' : Vt.Ref.loadedEnd row next.1 e = e := h1
+    show (row, Vt.Ref.loadedEnd row next.1 e) :: Vt.Ref.loadedEnds (next :: rest) = _
+    rw [h1', loadedEnds_of_endsLoaded h2]
+
+/-- The door's load keeps each row, changing at most how it ends. -/
+theorem getElem?_loadedEnds (X : List (Vt.Row × Vt.End)) (k : Nat) :
+    ((Vt.Ref.loadedEnds X)[k]?).map (·.1) = (X[k]?).map (·.1) := by
+  rw [← List.getElem?_map, ← List.getElem?_map, Vt.map_fst_loadedEnds]
+
 theorem glyphLines_relay (least : Nat) (hl : 2 ≤ least) (L : List (Vt.Row × Vt.End)) :
-    Vt.Ref.glyphLines (Vt.Ref.relay least L) = Vt.Ref.glyphLines L := by
+    Vt.Ref.glyphLines (Vt.Ref.relay least L) = Vt.Ref.glyphLines (Vt.Ref.loadedEnds L) := by
+  unfold Vt.Ref.relay
+  generalize Vt.Ref.loadedEnds L = L
   have hflat := runs_flatten L
   have hne := runsOf_ne_nil L []
   have hsoft := runsOf_soft L [] (by simp)
   have hhard := runsOf_hard L []
-  unfold Vt.Ref.relay
   have e1 :
     Vt.Ref.glyphLines ((Vt.Ref.runs L).flatMap (Vt.Ref.relaidRun least)) =
       ((Vt.Ref.runs L).map (Vt.Ref.relaidRun least)).flatMap Vt.Ref.glyphLines := by
@@ -746,8 +766,10 @@ theorem length_relaidRun (least : Nat) (run : List (Vt.Row × Vt.End)) :
 
 theorem length_relay (least : Nat) (L : List (Vt.Row × Vt.End)) :
     L.length ≤ (Vt.Ref.relay least L).length := by
-  have hflat := runs_flatten L
   unfold Vt.Ref.relay
+  rw [← Vt.length_loadedEnds L]
+  generalize Vt.Ref.loadedEnds L = L
+  have hflat := runs_flatten L
   conv =>
     lhs; rw [← hflat]
   generalize Vt.Ref.runs L = segs
@@ -793,11 +815,15 @@ theorem shown_length (least : Nat) (H S : List (Vt.Row × Vt.End)) :
 
 theorem text_fit (cap least : Nat) (hl : 2 ≤ least) (H S : List (Vt.Row × Vt.End)) :
     ((Vt.Ref.mainKept cap least H S).length < cap →
-        Vt.Ref.glyphLines (Vt.Ref.mainKept cap least H S ++ Vt.Ref.mainShown least H S) =
-          Vt.Ref.glyphLines (H ++ S)) ∧
-      (Vt.Ref.glyphLines (Vt.Ref.mainKept cap least H S ++ Vt.Ref.mainShown least H S)).tail <:+
-        Vt.Ref.glyphLines (H ++ S) := by
-  rw [kept_shown]
+        Vt.Ref.glyphLines
+            (Vt.Ref.loadedEnds (Vt.Ref.mainKept cap least H S ++ Vt.Ref.mainShown least H S)) =
+          Vt.Ref.glyphLines (Vt.Ref.loadedEnds (H ++ S))) ∧
+      (Vt.Ref.glyphLines
+            (Vt.Ref.loadedEnds
+              (Vt.Ref.mainKept cap least H S ++ Vt.Ref.mainShown least H S))).tail <:+
+        Vt.Ref.glyphLines (Vt.Ref.loadedEnds (H ++ S)) := by
+  rw [kept_shown,
+    loadedEnds_of_endsLoaded (Vt.endsLoaded_drop (Vt.endsLoaded_relay least (H ++ S)) _)]
   refine ⟨fun hlt => ?_, ?_⟩
   · rw [kept_length] at hlt
     have h0 : (Vt.Ref.relay least (H ++ S)).length - S.length - cap = 0 := by omega
@@ -859,15 +885,21 @@ theorem relayed_text {V : Type} (cap : Nat) (colCount rowCount : V → Nat)
     (halt : (stick v).alt = false) (hc : 2 ≤ colCount v) :
     ((scrollback u).length < cap →
         Vt.Ref.glyphLines
-            (Vt.ended (scrollback u) (historyEnds u) ++ Vt.Ref.screenOf rowCount getRow rowEnd u) =
+            (Vt.Ref.loadedEnds
+              (Vt.ended (scrollback u) (historyEnds u) ++
+                Vt.Ref.screenOf rowCount getRow rowEnd u)) =
           Vt.Ref.glyphLines
-            (Vt.ended (scrollback v) (historyEnds v) ++ Vt.Ref.screenOf rowCount getRow rowEnd v)) ∧
+            (Vt.Ref.loadedEnds
+              (Vt.ended (scrollback v) (historyEnds v) ++
+                Vt.Ref.screenOf rowCount getRow rowEnd v))) ∧
       (Vt.Ref.glyphLines
-            (Vt.ended (scrollback u) (historyEnds u) ++
-              Vt.Ref.screenOf rowCount getRow rowEnd u)).tail <:+
+            (Vt.Ref.loadedEnds
+              (Vt.ended (scrollback u) (historyEnds u) ++
+                Vt.Ref.screenOf rowCount getRow rowEnd u))).tail <:+
         Vt.Ref.glyphLines
-          (Vt.ended (scrollback v) (historyEnds v) ++
-            Vt.Ref.screenOf rowCount getRow rowEnd v) := by
+          (Vt.Ref.loadedEnds
+            (Vt.ended (scrollback v) (historyEnds v) ++
+              Vt.Ref.screenOf rowCount getRow rowEnd v)) := by
   obtain ⟨h1, h2⟩ :=
     shows_text cap colCount rowCount getRow rowEnd scrollback historyEnds stick u v hf halt
   have hl : 2 ≤ min 2 (colCount v) := by omega
@@ -1129,19 +1161,28 @@ theorem fitCursor_col (cols : Nat) (H S : List (Vt.Row × Vt.End)) (x y : Nat) (
   dsimp only
   refine placeIn_col (min 2 cols) cols (Nat.min_le_right _ _) hc _ 0 _ x p hx hp ?_
   intro j run hj hlt
-  refine runWidth_late (H ++ S) H.length cols ?_ j run hj (by omega)
+  refine runWidth_late (Vt.Ref.loadedEnds (H ++ S)) H.length cols ?_ j run hj (by omega)
   intro k r hk hle
-  rw [List.getElem?_append_right hle] at hk
-  exact hS r (List.mem_of_getElem? hk)
+  have hm := getElem?_loadedEnds (H ++ S) k
+  rw [hk, List.getElem?_append_right hle] at hm
+  cases hs : S[k - H.length]? with
+  | none =>
+    rw [hs] at hm
+    simp at hm
+  | some r' =>
+    rw [hs] at hm
+    simp only [Option.map_some, Option.some.injEq] at hm
+    rw [hm]
+    exact hS r' (List.mem_of_getElem? hs)
 
 theorem fitCursor_row (cols : Nat) (H S : List (Vt.Row × Vt.End)) (x y : Nat) (p : Bool)
     (hy : y < S.length) : (Vt.Ref.fitCursor cols H S x y p).1 < S.length := by
   unfold Vt.Ref.fitCursor
   dsimp only
   have h :=
-    placeIn_row (min 2 cols) (Vt.Ref.runs (H ++ S)) 0 (H.length + y) x p
+    placeIn_row (min 2 cols) (Vt.Ref.runs (Vt.Ref.loadedEnds (H ++ S))) 0 (H.length + y) x p
       (by
-        rw [runs_flatten, List.length_append]; omega)
+        rw [runs_flatten, Vt.length_loadedEnds, List.length_append]; omega)
   have hR := length_relay (min 2 cols) (H ++ S)
   unfold Vt.Ref.relay at hR ⊢
   rw [List.length_append] at hR
@@ -1167,11 +1208,11 @@ theorem relaidRun_laid (least : Nat) (run : List (Vt.Row × Vt.End))
   unfold Vt.Ref.relaidRun
   rw [ite_eq_left (List.all_eq_true.mpr h)]
 
-theorem relay_laid (least : Nat) (L : List (Vt.Row × Vt.End))
-    (h : ∀ r ∈ L, Vt.Ref.laid r.1 = true) : Vt.Ref.relay least L = L := by
+theorem relay_laid (least : Nat) (L : List (Vt.Row × Vt.End)) (h : ∀ r ∈ L, Vt.Ref.laid r.1 = true)
+    (hj : Vt.endsLoaded L = true) : Vt.Ref.relay least L = L := by
   have hflat := runs_flatten L
   unfold Vt.Ref.relay
-  rw [List.flatMap_def]
+  rw [loadedEnds_of_endsLoaded hj, List.flatMap_def]
   have hmap : (Vt.Ref.runs L).map (Vt.Ref.relaidRun least) = (Vt.Ref.runs L).map id := by
     apply List.map_congr_left
     intro run hrun
@@ -1225,30 +1266,33 @@ of the fit that keeps a state laid out rests on these. -/
 section
 
 theorem mainShown_laid (least : Nat) (H S : List (Vt.Row × Vt.End))
-    (h : ∀ r ∈ H ++ S, Vt.Ref.laid r.1 = true) : Vt.Ref.mainShown least H S = S := by
+    (h : ∀ r ∈ H ++ S, Vt.Ref.laid r.1 = true) (hj : Vt.endsLoaded (H ++ S) = true) :
+    Vt.Ref.mainShown least H S = S := by
   unfold Vt.Ref.mainShown Vt.newest
-  rw [relay_laid _ _ h]
+  rw [relay_laid _ _ h hj]
   have : (H ++ S).length - S.length = H.length := by simp
   rw [this, List.drop_left]
 
 theorem mainKept_laid (cap least : Nat) (H S : List (Vt.Row × Vt.End))
-    (h : ∀ r ∈ H ++ S, Vt.Ref.laid r.1 = true) (hc : H.length ≤ cap) :
-    Vt.Ref.mainKept cap least H S = H := by
+    (h : ∀ r ∈ H ++ S, Vt.Ref.laid r.1 = true) (hj : Vt.endsLoaded (H ++ S) = true)
+    (hc : H.length ≤ cap) : Vt.Ref.mainKept cap least H S = H := by
   unfold Vt.Ref.mainKept Vt.newest
-  rw [relay_laid _ _ h]
+  rw [relay_laid _ _ h hj]
   have : (H ++ S).length - S.length = H.length := by simp
   rw [this, List.take_left, Nat.sub_eq_zero_of_le hc, List.drop_zero]
 
-theorem altRelaid_laid (S : List (Vt.Row × Vt.End)) (h : ∀ r ∈ S, Vt.Ref.laid r.1 = true) :
-    Vt.Ref.altRelaid S = S := by
+theorem altRelaid_laid (S : List (Vt.Row × Vt.End)) (h : ∀ r ∈ S, Vt.Ref.laid r.1 = true)
+    (hj : Vt.endsLoaded S = true) : Vt.Ref.altRelaid S = S := by
   unfold Vt.Ref.altRelaid
-  conv =>
-    rhs; rw [← List.map_id S]
-  apply List.map_congr_left
-  intro r hr
-  unfold Vt.Ref.clipped
-  rw [ite_eq_left (h r hr)]
-  rfl
+  have hm : S.map (fun r => Vt.Ref.clipped r.1 r.2) = S := by
+    conv =>
+      rhs; rw [← List.map_id S]
+    apply List.map_congr_left
+    intro r hr
+    unfold Vt.Ref.clipped
+    rw [ite_eq_left (h r hr)]
+    rfl
+  rw [hm, loadedEnds_of_endsLoaded hj]
 
 theorem ended_laid (rows : List Vt.Row) (es : List Vt.End) (h : ∀ r ∈ rows, Vt.Ref.laid r = true) :
     ∀ r ∈ Vt.ended rows es, Vt.Ref.laid r.1 = true := by
@@ -1271,12 +1315,19 @@ theorem screenOf_getD {V : Type} (rowCount : V → Nat) (getRow : V → Nat → 
   simp [Vt.Ref.screenOf, hy]
 
 /-- **A state laid out shows what it shows laid out**: with its screen's rows and its history's
-laid out, and its history within the cap. -/
+laid out, ending as the door loads them, the alternate screen's alone and the main screen's after
+the history's, and its history within the cap. -/
 theorem fitShows_self {V : Type} (cap : Nat) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Vt.Row) (rowEnd : V → Nat → Vt.End) (scrollback : V → List Vt.Row)
     (historyEnds : V → List Vt.End) (stick : V → Vt.Sticky) (v : V)
     (hS : ∀ y < rowCount v, Vt.Ref.laid (getRow v y) = true)
-    (hH : ∀ r ∈ scrollback v, Vt.Ref.laid r = true) (hcap : (scrollback v).length ≤ cap) :
+    (hH : ∀ r ∈ scrollback v, Vt.Ref.laid r = true) (hcap : (scrollback v).length ≤ cap)
+    (hjA : (stick v).alt = true → Vt.endsLoaded (Vt.Ref.screenOf rowCount getRow rowEnd v) = true)
+    (hjM :
+      (stick v).alt = false →
+        Vt.endsLoaded
+            (Vt.ended (scrollback v) (historyEnds v) ++ Vt.Ref.screenOf rowCount getRow rowEnd v) =
+          true) :
     Vt.Ref.FitShows cap colCount rowCount getRow rowEnd scrollback historyEnds stick v v := by
   have hS' := screenOf_laid rowCount getRow rowEnd v hS
   have hH' := ended_laid (scrollback v) (historyEnds v) hH
@@ -1291,10 +1342,12 @@ theorem fitShows_self {V : Type} (cap : Nat) (colCount rowCount : V → Nat)
   · intro y hy
     unfold Vt.Ref.fitRows
     by_cases ha : (stick v).alt = true
-    · rw [ite_eq_left ha, altRelaid_laid _ hS', screenOf_getD rowCount getRow rowEnd v y hy]
-    · rw [ite_eq_right ha, mainShown_laid _ _ _ hall, screenOf_getD rowCount getRow rowEnd v y hy]
-  · intro _
-    rw [mainKept_laid cap _ _ _ hall
+    · rw [ite_eq_left ha, altRelaid_laid _ hS' (hjA ha),
+        screenOf_getD rowCount getRow rowEnd v y hy]
+    · rw [ite_eq_right ha, mainShown_laid _ _ _ hall (hjM (Bool.eq_false_iff.mpr ha)),
+        screenOf_getD rowCount getRow rowEnd v y hy]
+  · intro halt
+    rw [mainKept_laid cap _ _ _ hall (hjM halt)
         (by
           rw [ended_length]; exact hcap)]
 
@@ -1314,7 +1367,8 @@ theorem placeIn_laid (least : Nat) :
       omega
 
 theorem fitCursor_laid (cols : Nat) (H S : List (Vt.Row × Vt.End)) (x y : Nat) (p : Bool)
-    (h : ∀ r ∈ H ++ S, Vt.Ref.laid r.1 = true) : Vt.Ref.fitCursor cols H S x y p = (y, x, p) := by
+    (h : ∀ r ∈ H ++ S, Vt.Ref.laid r.1 = true) (hj : Vt.endsLoaded (H ++ S) = true) :
+    Vt.Ref.fitCursor cols H S x y p = (y, x, p) := by
   unfold Vt.Ref.fitCursor
   have hruns : ∀ run ∈ Vt.Ref.runs (H ++ S), ∀ r ∈ run, Vt.Ref.laid r.1 = true := by
     intro run hrun r hr
@@ -1322,20 +1376,26 @@ theorem fitCursor_laid (cols : Nat) (H S : List (Vt.Row × Vt.End)) (x y : Nat) 
     rw [← runs_flatten (H ++ S)]
     exact List.mem_flatten.mpr ⟨run, hrun, hr⟩
   dsimp only
-  rw [placeIn_laid _ _ 0 _ x p hruns, relay_laid _ _ h]
+  rw [loadedEnds_of_endsLoaded hj, placeIn_laid _ _ 0 _ x p hruns, relay_laid _ _ h hj]
   simp only [List.length_append]
   congr 1
   omega
 
 /-- **A state laid out keeps its place**: its cursor, waiting as it waits, with its screen's rows,
-its history's and the cursor's row laid out. -/
+its history's and the cursor's row laid out, and the main screen's rows ending as the door loads
+them after the history's. -/
 theorem fitPlace_laid {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Vt.Row) (rowEnd : V → Nat → Vt.End) (cursorPos : V → Nat × Nat)
     (cursorWaits : V → Bool) (scrollback : V → List Vt.Row) (historyEnds : V → List Vt.End)
     (stick : V → Vt.Sticky) (getModes : V → Vt.Modes) (v : V)
     (hS : ∀ y < rowCount v, Vt.Ref.laid (getRow v y) = true)
     (hH : ∀ r ∈ scrollback v, Vt.Ref.laid r = true)
-    (hrow : Vt.Ref.laid (getRow v (cursorPos v).2) = true) :
+    (hrow : Vt.Ref.laid (getRow v (cursorPos v).2) = true)
+    (hjM :
+      (stick v).alt = false →
+        Vt.endsLoaded
+            (Vt.ended (scrollback v) (historyEnds v) ++ Vt.Ref.screenOf rowCount getRow rowEnd v) =
+          true) :
     Vt.Ref.fitPlace feed colCount rowCount getRow rowEnd cursorPos cursorWaits scrollback
         historyEnds stick getModes v =
       (cursorPos v, cursorWaits v) := by
@@ -1357,19 +1417,20 @@ theorem fitPlace_laid {V : Type} (feed : V → List UInt8 → V) (colCount rowCo
     · unfold Vt.Ref.clippedAt
       simp only [hrow, ite_true]
     · split
-      · rename_i ho
+      · rename_i hna ho
         have hr1 : (Vt.Ref.region feed cursorPos v).1 ≤ (cursorPos v).2 :=
           Decidable.byContradiction fun hn => hs (by simp [ho, hn])
         have hr2 : (cursorPos v).2 ≤ (Vt.Ref.region feed cursorPos v).2 :=
           Decidable.byContradiction fun hn => hs (by simp [ho, hn])
-        rw [fitCursor_laid _ _ _ _ _ _ hall]
+        rw [fitCursor_laid _ _ _ _ _ _ hall (hjM (Bool.eq_false_iff.mpr hna))]
         dsimp only
         rw [show
             min (max (cursorPos v).2 (Vt.Ref.region feed cursorPos v).1)
                 (Vt.Ref.region feed cursorPos v).2 =
               (cursorPos v).2
             by omega]
-      · rw [fitCursor_laid _ _ _ _ _ _ hall]
+      · rename_i hna _
+        rw [fitCursor_laid _ _ _ _ _ _ hall (hjM (Bool.eq_false_iff.mpr hna))]
 
 end
 
@@ -1598,31 +1659,21 @@ theorem rowsEnded_endsHard (g : Array Row) (es : Array End) (rows cols : Nat) (p
   unfold endOf
   rw [ite_eq_right (by omega)]
 
+/-- Rows that end as the door loads them, some at least, end hard. -/
+theorem endsHard_of_endsLoaded {L : List (Row × End)} (h : endsLoaded L = true)
+    (hL : 0 < L.length) : EndsHard L := by
+  unfold EndsHard
+  cases hr : L.getLast? with
+  | none =>
+    rw [List.getLast?_eq_none_iff] at hr
+    rw [hr, List.length_nil] at hL
+    exact absurd hL (Nat.lt_irrefl 0)
+  | some r => rw [Option.map_some, hard_of_endsLoaded h hr]
+
 theorem relay_endsHard (least : Nat) (L : List (Row × End)) (h : EndsHard L) :
-    EndsHard (Ref.relay least L) := by
-  have hflat := runs_flatten L
-  have hne : ∀ s ∈ Ref.runs L, s ≠ [] := runsOf_ne_nil L []
-  unfold Ref.relay
-  generalize Ref.runs L = segs at hflat hne ⊢
-  rcases List.eq_nil_or_concat segs with h0 | ⟨init, last, rfl⟩
-  · subst h0
-    simp only [List.flatten_nil] at hflat
-    subst hflat
-    simp [EndsHard] at h
-  · rw [List.concat_eq_append, List.flatMap_append, List.flatMap_singleton]
-    apply endsHard_append
-    apply relaidRun_endsHard
-    simp only [List.concat_eq_append, List.flatten_append, List.flatten_cons, List.flatten_nil,
-      List.append_nil] at hflat
-    rw [← hflat] at h
-    have hl : last ≠ [] := hne last (by simp)
-    unfold EndsHard at h ⊢
-    rw [List.getLast?_append] at h
-    cases hl' : last.getLast? with
-    | none => exact absurd (List.getLast?_eq_none_iff.mp hl') hl
-    | some r =>
-      rw [hl'] at h
-      simpa using h
+    EndsHard (Ref.relay least L) :=
+  endsHard_of_endsLoaded (endsLoaded_relay least L)
+    (Nat.lt_of_lt_of_le (List.length_pos_iff.mpr (endsHard_ne h)) (length_relay least L))
 
 theorem mainShown_endsHard (least : Nat) (H S : List (Row × End)) (h : EndsHard S) :
     EndsHard (Ref.mainShown least H S) := by
@@ -1637,26 +1688,13 @@ theorem mainShown_endsHard (least : Nat) (H S : List (Row × End)) (h : EndsHard
         simp only [List.length_append] at hlen; omega)]
   exact hR
 
-theorem altRelaid_endsHard (S : List (Row × End)) (h : EndsHard S) :
-    EndsHard (Ref.altRelaid S) := by
-  unfold EndsHard at h ⊢
-  unfold Ref.altRelaid
-  rw [List.getLast?_map]
-  cases hS : S.getLast? with
-  | none =>
-    rw [hS] at h; simp at h
-  | some r =>
-    rw [hS] at h
-    have hr : r.2 = .hard := by simpa using h
-    show some (Ref.clipped r.1 r.2).2 = some .hard
-    unfold Ref.clipped
-    split
-    · show some r.2 = some .hard
-      rw [hr]
-    · rfl
+theorem altRelaid_endsHard (S : List (Row × End)) (h : EndsHard S) : EndsHard (Ref.altRelaid S) :=
+  endsHard_of_endsLoaded (endsLoaded_altRelaid S)
+    (by
+      rw [length_altRelaid]; exact List.length_pos_iff.mpr (endsHard_ne h))
 
-theorem altRelaid_length (S : List (Row × End)) : (Ref.altRelaid S).length = S.length := by
-  simp [Ref.altRelaid]
+theorem altRelaid_length (S : List (Row × End)) : (Ref.altRelaid S).length = S.length :=
+  length_altRelaid S
 
 /-! ### Laid out already -/
 
@@ -1666,18 +1704,48 @@ theorem laidOut_parts {v : Vt} (h : v.laidOut = true) :
       (∀ r ∈ v.sb.data, Ref.laid r = true) ∧
       v.sb.data.size ≤ sbCap ∧
       (v.altGrid = none → v.altKept.size = v.rows ∧ ∀ r ∈ v.altKept, Ref.laid r = true) ∧
-      (∀ g s, v.altGrid = some (g, s) → g.size = v.rows ∧ ∀ r ∈ g, Ref.laid r = true) := by
+      (∀ g s, v.altGrid = some (g, s) → g.size = v.rows ∧ ∀ r ∈ g, Ref.laid r = true) ∧
+      v.endsJudged = true := by
   unfold Vt.laidOut at h
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.mem_toList_iff,
     decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
-  refine ⟨h1, h2, h4, h5, ?_, ?_⟩
+  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h
+  refine ⟨h1, h2, h4, h5, ?_, ?_, h6⟩
   · intro hn
     rw [hn] at h3
     simpa only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.mem_toList_iff] using h3
   · intro g s hs
     rw [hs] at h3
     simpa only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.mem_toList_iff] using h3
+
+/-- With its ends judged and the main screen shown, a state's history's rows and its screen's end
+as the door loads them. -/
+theorem judged_main {v : Vt} (hj : v.endsJudged = true) (h : v.altGrid = none) :
+    endsLoaded
+        (ended v.scrollback v.historyEnds ++ Ref.screenOf Vt.rowCount Vt.getRow Vt.rowEnd v) =
+      true := by
+  unfold Vt.endsJudged at hj
+  rw [h] at hj
+  dsimp only at hj
+  rw [Bool.and_eq_true] at hj
+  exact hj.1
+
+/-- A state that does not show the alternate screen stashes none. -/
+theorem altGrid_of_stick {v : Vt} (ha : (stick v).alt = false) : v.altGrid = none := by
+  cases hv : v.altGrid with
+  | none => rfl
+  | some _ => simp [stick, hv] at ha
+
+/-- With its ends judged, the rows of the screen a state shows end as the door loads them. -/
+theorem judged_shown {v : Vt} (hj : v.endsJudged = true) :
+    endsLoaded (Ref.screenOf Vt.rowCount Vt.getRow Vt.rowEnd v) = true := by
+  rcases h : v.altGrid with _ | ⟨_, _⟩
+  · exact endsLoaded_of_append (judged_main hj h)
+  · unfold Vt.endsJudged at hj
+    rw [h] at hj
+    dsimp only at hj
+    rw [Bool.and_eq_true] at hj
+    exact hj.1
 
 theorem width_space : Ref.width ' ' = 1 := by decide +kernel
 
@@ -1742,11 +1810,12 @@ theorem screenOf_eq (v : Vt) :
 theorem shows_laid {v : Vt} (h : v.laidOut = true) :
     Ref.FitShows sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds
       stick v v := by
-  obtain ⟨_, hl, hsb, hcap, _, _⟩ := laidOut_parts h
+  obtain ⟨_, hl, hsb, hcap, _, _, hj⟩ := laidOut_parts h
   exact
     fitShows_self sbCap _ _ _ _ _ _ _ v (fun y _ => getRow_laid hl y) (scrollback_laid hsb)
       (by
         rw [scrollback_length]; exact hcap)
+      (fun _ => judged_shown hj) (fun ha => judged_main hj (altGrid_of_stick ha))
 
 theorem shows_none {v : Vt} (h : v.altGrid = none) :
     Ref.FitShows sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds
@@ -1972,10 +2041,11 @@ theorem fit_place {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
       unfold Vt.clipped
       cases v.stays v.modes.origin v.cursor <;> exact ⟨rfl, rfl⟩
   · rw [fit_of_laid hl]
-    obtain ⟨_, hgl, hsb, _, _, _⟩ := laidOut_parts hl
+    obtain ⟨_, hgl, hsb, _, _, _, hj⟩ := laidOut_parts hl
     rw [fitPlace_laid Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos
         Vt.cursorWaits Vt.scrollback Vt.historyEnds stick Vt.getModes v
-        (fun y _ => getRow_laid hgl y) (scrollback_laid hsb) (getRow_laid hgl _)]
+        (fun y _ => getRow_laid hgl y) (scrollback_laid hsb) (getRow_laid hgl _)
+        (fun ha => judged_main hj (altGrid_of_stick ha))]
     exact ⟨rfl, rfl⟩
 
 /-! ### The other screen (mode 47) -/
@@ -2001,6 +2071,24 @@ theorem toMain_some {w : Vt} {g : Array Row} {s : Saved} (h : w.altGrid = some (
         ends := w.stashEnds, keptEnds := w.ends, stashEnds := #[] } := by
   simp only [Vt.toMain, h]
 
+/-- Showing the alternate screen keeps every end as judged as it was. -/
+theorem endsJudged_toAlt_none {w : Vt} (h : w.altGrid = none) :
+    w.toAlt.endsJudged = w.endsJudged := by
+  rw [toAlt_none h]
+  unfold Vt.endsJudged
+  rw [h]
+  dsimp only
+  rw [Bool.and_comm]
+
+/-- Showing the main screen again keeps every end as judged as it was. -/
+theorem endsJudged_toMain_some {w : Vt} {g : Array Row} {s : Saved} (h : w.altGrid = some (g, s)) :
+    w.toMain.endsJudged = w.endsJudged := by
+  rw [toMain_some h]
+  unfold Vt.endsJudged
+  rw [h]
+  dsimp only
+  rw [Bool.and_comm]
+
 /-- What a record shows does not hang on the parser's state or on REP's character. -/
 theorem fitShows_ground {u w : Vt}
     (h : Ref.FitShows sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback
@@ -2021,13 +2109,15 @@ theorem shows_toAlt_none {v : Vt} (ha : v.altGrid = none) :
     exact read_rows _ v.rows v.cols v.pen (by rw [altRelaid_length, rowsEnded_length])
       (fun hr => altRelaid_endsHard _ (rowsEnded_endsHard _ _ _ _ _ hr)) y hy
   · rw [fit_of_laid hl]
-    obtain ⟨_, _, hsb, hcap, hK, _⟩ := laidOut_parts hl
+    obtain ⟨_, _, hsb, hcap, hK, _, hj⟩ := laidOut_parts hl
     obtain ⟨_, hK'⟩ := hK ha
     have hg : ∀ r ∈ v.toAlt.grid, Ref.laid r = true := by rw [toAlt_none ha]; exact hK'
     have hs : ∀ r ∈ v.toAlt.sb.data, Ref.laid r = true := by rw [toAlt_none ha]; exact hsb
     have hc : v.toAlt.sb.data.size ≤ sbCap := by rw [toAlt_none ha]; exact hcap
+    have hj' : v.toAlt.endsJudged = true := (endsJudged_toAlt_none ha).trans hj
     exact fitShows_self sbCap _ _ _ _ _ _ _ v.toAlt (fun y _ => getRow_laid hg y)
       (scrollback_laid hs) (by rw [scrollback_length]; exact hc)
+      (fun _ => judged_shown hj') (fun ha' => judged_main hj' (altGrid_of_stick ha'))
 
 theorem shows_toMain_some {v : Vt} {g : Array Row} {s : Saved} (ha : v.altGrid = some (g, s)) :
     Ref.FitShows sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds
@@ -2044,13 +2134,15 @@ theorem shows_toMain_some {v : Vt} {g : Array Row} {s : Saved} (ha : v.altGrid =
       rw [screenOf_eq]
       exact ended_ofEnded _
   · rw [fit_of_laid hl]
-    obtain ⟨_, _, hsb, hcap, _, hG⟩ := laidOut_parts hl
+    obtain ⟨_, _, hsb, hcap, _, hG, hj⟩ := laidOut_parts hl
     obtain ⟨_, hG'⟩ := hG g s ha
     have hg : ∀ r ∈ v.toMain.grid, Ref.laid r = true := by rw [toMain_some ha]; exact hG'
     have hs : ∀ r ∈ v.toMain.sb.data, Ref.laid r = true := by rw [toMain_some ha]; exact hsb
     have hc : v.toMain.sb.data.size ≤ sbCap := by rw [toMain_some ha]; exact hcap
+    have hj' : v.toMain.endsJudged = true := (endsJudged_toMain_some ha).trans hj
     exact fitShows_self sbCap _ _ _ _ _ _ _ v.toMain (fun y _ => getRow_laid hg y)
       (scrollback_laid hs) (by rw [scrollback_length]; exact hc)
+      (fun _ => judged_shown hj') (fun ha' => judged_main hj' (altGrid_of_stick ha'))
 
 /-- **A fit lays the other screen out too**: mode 47 shows the same screen, laid out, after a fit
 as before it. -/
@@ -2116,17 +2208,70 @@ theorem saved_eta {s : Saved} (h : s.origin = false) : s = { s with origin := fa
   cases h
   rfl
 
-theorem laidOut_toAlt {v : Vt} (ha : v.altGrid = none) : v.toAlt.laidOut = v.laidOut := by
-  rw [toAlt_none ha]
+/-- `a && b` and `a && c` agree when `b` and `c` agree wherever `a` holds. -/
+theorem and_congr_of {a b c : Bool} (h : a = true → b = c) : (a && b) = (a && c) := by
+  cases a
+  · rfl
+  · rw [h rfl]
+
+/-- The rows of a screen that holds as many as it shows do not hang on the pen that would blank
+more. -/
+theorem rowsEnded_pen {g : Array Row} {es : Array End} {rows cols : Nat} (p q : Pen)
+    (h : g.size = rows) : rowsEnded g es rows cols p = rowsEnded g es rows cols q := by
+  unfold rowsEnded
+  apply List.map_congr_left
+  intro y hy
+  have hy' : y < g.size := by
+    rw [List.mem_range] at hy
+    omega
+  simp only [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hy', Option.getD_some]
+
+/-- Whether the rows of screens that hold as many as they show end as the door judges them does
+not hang on the pen. -/
+theorem endsJudged_pen {v : Vt} (p : Pen) (hg : v.grid.size = v.rows)
+    (hk : v.altGrid = none → v.altKept.size = v.rows)
+    (ha : ∀ g s, v.altGrid = some (g, s) → g.size = v.rows) :
+    Vt.endsJudged { v with pen := p } = v.endsJudged := by
+  unfold Vt.endsJudged
+  dsimp only
+  cases h : v.altGrid with
+  | none =>
+    dsimp only
+    rw [rowsEnded_pen p v.pen hg, rowsEnded_pen p v.pen (hk h)]
+  | some x =>
+    obtain ⟨g, s⟩ := x
+    dsimp only
+    rw [rowsEnded_pen p v.pen hg, rowsEnded_pen p v.pen (ha g s h)]
+
+/-- Whether a state is laid out does not hang on its pen. -/
+theorem laidOut_pen (v : Vt) (p : Pen) : Vt.laidOut { v with pen := p } = v.laidOut := by
   unfold Vt.laidOut
-  rw [ha]
+  dsimp only
+  apply and_congr_of
+  intro hP
+  simp only [Bool.and_eq_true, beq_iff_eq] at hP
+  obtain ⟨⟨⟨⟨h1, _⟩, h3⟩, _⟩, _⟩ := hP
+  refine endsJudged_pen p h1 (fun hn => ?_) (fun g s hs => ?_)
+  · rw [hn] at h3
+    simp only [Bool.and_eq_true, beq_iff_eq] at h3
+    exact h3.1
+  · rw [hs] at h3
+    simp only [Bool.and_eq_true, beq_iff_eq] at h3
+    exact h3.1
+
+theorem laidOut_toAlt {v : Vt} (ha : v.altGrid = none) : v.toAlt.laidOut = v.laidOut := by
+  unfold Vt.laidOut
+  rw [endsJudged_toAlt_none ha]
+  congr 1
+  rw [toAlt_none ha, ha]
   simp only [Bool.and_comm, Bool.and_left_comm]
 
 theorem laidOut_toMain {v : Vt} {g : Array Row} {s : Saved} (ha : v.altGrid = some (g, s)) :
     v.toMain.laidOut = v.laidOut := by
-  rw [toMain_some ha]
   unfold Vt.laidOut
-  rw [ha]
+  rw [endsJudged_toMain_some ha]
+  congr 1
+  rw [toMain_some ha, ha]
   simp only [Bool.and_comm, Bool.and_left_comm]
 
 theorem laidOut_restore {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (on : Bool) :
@@ -2134,14 +2279,16 @@ theorem laidOut_restore {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (
       v.laidOut := by
   cases on
   · rw [restore_off_feed hg hu]
-    show v.toMain.laidOut = v.laidOut
+    show Vt.laidOut { v.toMain with pen := v.toMain.saved.pen } = v.laidOut
+    rw [laidOut_pen v.toMain]
     cases ha : v.altGrid with
     | none => rw [toMain_none ha]
     | some p =>
       obtain ⟨g, s⟩ := p
       exact laidOut_toMain ha
   · rw [restore_on_feed hg hu]
-    show v.toAlt.laidOut = v.laidOut
+    show Vt.laidOut { v.toAlt with pen := v.toAlt.saved.pen } = v.laidOut
+    rw [laidOut_pen v.toAlt]
     cases ha : v.altGrid with
     | none => exact laidOut_toAlt ha
     | some p =>
@@ -2258,7 +2405,8 @@ theorem fit_list : Vt.fit = fun v =>
     if (v.grid.size == v.rows && v.grid.toList.all Ref.laid &&
         v.altGrid.elim (v.altKept.size == v.rows && v.altKept.toList.all Ref.laid)
           (fun p => p.1.size == v.rows && p.1.toList.all Ref.laid) &&
-        v.sb.data.toList.all Ref.laid && decide (v.sb.data.size ≤ sbCap)) = true then v
+        v.sb.data.toList.all Ref.laid && decide (v.sb.data.size ≤ sbCap) &&
+        v.endsJudged) = true then v
     else v.relayout := by
   funext v
   unfold Vt.fit Vt.laidOut

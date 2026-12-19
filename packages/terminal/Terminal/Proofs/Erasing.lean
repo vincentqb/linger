@@ -931,10 +931,10 @@ theorem fixes_sb_syncBegin : Fixes (fun v : Vt => v.sb) syncBegin := by
   exact fixes_sb_modeSet 2026 true
 
 /-- **A repaint of a session with no history keeps the history of a receiver a session holds**,
-of its size and fed it between sequences and characters. -/
+of its size and fed it between sequences and characters: its rows, where they are. -/
 theorem synced_sb_keeps (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
     (hb : w.atBoundary = true) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows)
-    (hne : (sbRows v).isEmpty = true) : (w.feed (synced v)).sb = w.sb := by
+    (hne : (sbRows v).isEmpty = true) : (w.feed (synced v)).sb.Like w.sb := by
   obtain ⟨hc, hr, hlive⟩ := syncBegin_keeps w
   obtain ⟨hg, hu⟩ := (atBoundary_iff w).mp hb
   obtain ⟨hg', hu', hsb⟩ := fixes_sb_syncBegin w hg hu
@@ -945,7 +945,7 @@ theorem synced_sb_keeps (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableV
       (hr.trans hrows) (u8Ok_of_liveReachable hw' hu') hu' hg' hne
   rw [feed_synced]
   generalize (w.feed syncBegin).feed (restore v) = U at h ⊢
-  exact h.trans hsb
+  exact h.trans (.of_eq hsb)
 
 /-! ## The handback keeps the client's history -/
 

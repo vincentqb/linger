@@ -44,6 +44,7 @@ import all Terminal.Proofs.Keys.Repaint
 import all Terminal.Proofs.Pends
 import all Terminal.Proofs.Refit
 import all Terminal.Proofs.Relayed
+import all Terminal.Proofs.Unfitted
 import all Terminal.Proofs.Erasing
 
 /-! # Part 1 of `Challenge.lean`: replay and the live terminal
@@ -589,8 +590,8 @@ theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
   refine ⟨Render.synced v, ?_, ?_, ?_⟩
   · rw [← Replay.start_faithful v]
     exact Replay.emits_remaining budget positive (Replay.start v)
-  · rw [Render.keeping_synced v w keeps keep above (.inl empty), Vt.scrollback_eq, Vt.scrollback_eq,
-      Render.synced_sb_keeps v w hw hv between hcols hrows empty]
+  · rw [Render.keeping_synced v w keeps keep above (.inl empty), Vt.scrollback_eq, Vt.scrollback_eq]
+    exact (Render.synced_sb_keeps v w hw hv between hcols hrows empty).toList
   · -- from an empty history, the repaint scrolls nothing into linger's terminal's
     have kept :=
       Render.synced_sb_keeps v (w.feed Vt.Ref.eraseSaved) (.feed hw _) hv
@@ -601,7 +602,7 @@ theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
         (by
           rw [erased]; exact hrows)
         empty
-    rw [Vt.feed_append, Vt.scrollback_eq, kept, erased]
+    rw [Vt.feed_append, Vt.scrollback_eq, kept.toList, erased]
     rfl
 
 theorem replay_keeps_rejects_whole :
@@ -1048,6 +1049,41 @@ theorem history_kept_rejects_wrap_dropped :
         (by decide +kernel))
       (by decide +kernel)
 
+theorem resize_ends (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (cols rows : Nat) :
+    Vt.ResizedEnds Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.rowEnd
+      Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick v (v.resize cols rows) :=
+  Vt.resizedEnds_resize (Vt.good_of_liveReachable hv) (Vt.renderable_of_liveReachable hv) cols rows
+
+theorem resize_ends_rejects_newest_kept :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          ∀ (cols rows : Nat),
+            Vt.ResizedEnds Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+              Vt.Vt.rowEnd Vt.Vt.scrollback
+              (Vt.Ref.newestKept Vt.Vt.colCount Vt.Vt.scrollback Vt.Vt.historyEnds) Vt.stick v
+              (v.resize cols rows) := by
+  intro h
+  have ends := h ((Vt.Vt.init 2 1).feed [0x0A]) (.feed (.init 2 1) [0x0A]) 3 1
+  dsimp only [Vt.ResizedEnds] at ends
+  exact absurd (ends.2.1 (by decide +kernel)) (by decide +kernel)
+
+theorem resize_ends_rejects_all_hardened :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          ∀ (cols rows : Nat),
+            Vt.ResizedEnds Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+              Vt.Vt.rowEnd Vt.Vt.scrollback
+              (Vt.Ref.hardenedAtWidth Vt.Vt.colCount Vt.Vt.scrollback Vt.Vt.historyEnds) Vt.stick v
+              (v.resize cols rows) := by
+  intro h
+  have ends :=
+    h ((Vt.Vt.init 2 2).feed [0x61, 0x62, 0x63, 0x0A, 0x0A])
+      (.feed (.init 2 2) [0x61, 0x62, 0x63, 0x0A, 0x0A]) 3 2
+  dsimp only [Vt.ResizedEnds] at ends
+  exact absurd (ends.2.1 (by decide +kernel)) (by decide +kernel)
+
 theorem live_shape (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
     1 ≤ v.colCount ∧
@@ -1423,9 +1459,7 @@ theorem fit_relays_rejects_unfitted :
           (Vt.Ref.unfitted v).repeats = v.repeats ∧
           (Vt.Ref.unfitted v).atBoundary = v.atBoundary := by
   intro h
-  -- a shadow with no wide character before it is laid out as a blank
-  obtain ⟨⟨⟨-, -, -, hrow, -⟩, -⟩, -⟩ := h { Vt.Vt.init 2 1 with grid := #[#[{ width := 0 }, {}]] }
-  exact absurd (hrow 0 (by decide +kernel)) (by decide +kernel)
+  exact Vt.Relays.not_fitShows_unfitted (h _).1.1
 
 theorem fit_relays_rejects_resets :
     ¬∀ (v : Vt.Vt),

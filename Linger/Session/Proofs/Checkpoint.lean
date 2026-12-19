@@ -39,7 +39,8 @@ earlier resource guards refuse exactly the records whose fields are outside the 
 `Vt.ofDecoded`, which returns `none` unless they describe a `Good` **and** `Renderable`
 state with a ruler the width of the screen, so `rt_vt` and everything above it carries those
 three hypotheses and a fourth, the history the door asks of what it returns, laid out and no
-wider than a screen (`HistoryLaid`) — satisfied by every live session (`load_save_live`), and
+wider than a screen, with every row ending as the door judges it (`HistoryLaid`) — satisfied by
+every live session (`load_save_live`), and
 false of exactly the records the validation exists to refuse. The two directions are
 `rVt_good`/`rVt_shape` and `load_good`/`load_renderable`/`load_tabsOk` (nothing bad is ever
 decoded, for **any** byte string) and `load_save_none_of_cols_zero` (the canonical junk record is
@@ -836,7 +837,7 @@ theorem rt_vt (v : Vt) (h : Good v) (hren : Renderable v) (htabs : TabsOk v) (hh
     (rest : List UInt8) : rVt 4 (wVt v ++ rest) = some (v.quiesce, rest) := by
   rw [rVt_fields]
   simp only [within_of_good h hren htabs hh, ↓reduceIte,
-    ofDecoded_of_good h hren htabs hh.laid hh.narrow, Option.map_some]
+    ofDecoded_of_good h hren htabs hh.laid hh.narrow hh.judged, Option.map_some]
 
 /-- The `Vt` round trip of a terminal within the store's bounds whose fit a session can hold: its
 record reads as its fit, its parser state forgotten (`Vt.ofDecoded_fit`), as `rt_vt` reads a
@@ -925,6 +926,22 @@ theorem renderable_withSavedV1 {v : Vt} (h : Renderable v) :
       obtain ⟨g0, s0⟩ := x
       exact h.keptEmpty g0 s0 hv
 
+/-- …and keeps every end judged. -/
+theorem judged_withSavedV1 {v : Vt} (h : v.endsJudged = true) :
+    Vt.endsJudged
+        { v with
+          modes := { v.modes with cursorShape := 0 },
+          saved := { cur := v.saved.cur, pen := v.saved.pen },
+          altGrid := v.altGrid.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })) } =
+      true := by
+  revert h
+  unfold Vt.endsJudged
+  cases v.altGrid with
+  | none => exact id
+  | some x =>
+    obtain ⟨g0, s0⟩ := x
+    exact id
+
 /-- The format version 1 round trip, for any state a live session can hold: the state with its
 parser quiesced and both saved cursors keeping only their position and pen. -/
 theorem rVtV1_live (v : Vt) (h : LiveReachableVt v) (rest : List UInt8) :
@@ -945,7 +962,8 @@ theorem rVtV1_live (v : Vt) (h : LiveReachableVt v) (rest : List UInt8) :
       (good_withSavedV1 (good_withShape (good_of_liveReachable h) 0))
       (renderable_withSavedV1 (renderable_withShape (renderable_of_liveReachable h) 0))
       (tabsOk_of_liveReachable (v := v) h) (historyLaid_of_liveReachable h).laid
-      (historyLaid_of_liveReachable h).narrow,
+      (historyLaid_of_liveReachable h).narrow
+      (judged_withSavedV1 (historyLaid_of_liveReachable h).judged),
     Option.map_some]
   rfl
 
@@ -959,7 +977,8 @@ theorem rVtV2_live (v : Vt) (h : LiveReachableVt v) (rest : List UInt8) :
   rw [ofDecoded_of_good (v := { v with modes := { v.modes with cursorShape := 0 } })
       (good_withShape (good_of_liveReachable h) 0)
       (renderable_withShape (renderable_of_liveReachable h) 0) (tabsOk_of_liveReachable (v := v) h)
-      (historyLaid_of_liveReachable h).laid (historyLaid_of_liveReachable h).narrow,
+      (historyLaid_of_liveReachable h).laid (historyLaid_of_liveReachable h).narrow
+      (historyLaid_of_liveReachable h).judged,
     Option.map_some]
   rfl
 

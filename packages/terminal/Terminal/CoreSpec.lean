@@ -571,18 +571,22 @@ and kitty wraps at the tab (`Screen.tab`). D.6 also resets it at the reset of au
 where the model keeps it through the one and SUB, which prints `␦`, resolves it as a print does.
 
 A row ends as its wrap left it (`End`). A wrap ends the row the cursor leaves soft, its line
-running on into the row the cursor moves to. A soft end holds while both rows do: a row ends hard
-when its last cell is erased, by an erase that reaches it or by DCH, and when the row below stops
-being the one its line runs on into, as a scroll, IL or DL parts them. Rows that move together keep
-how they end, into the history too, whose newest row the main screen's row 0 continues and which
-ends hard when RI, SD, IL or DL moves that row away; content written into a row's last cell keeps
-how the row ends, a print over a pad ending it soft. A wrap on the last row under the region, where
-the cursor stays, ends no row soft. No row scrolls off the top of the main screen without entering
-its history, whatever the bottom of a region whose top is row 0, as Ghostty, kitty, VTE, tmux and
-xterm do; DL drops the rows it deletes. A region below the top pushes nothing, where tmux also
-pushes its top row: the history holds only the rows that left the top of the main screen, in
-order, and a row pushed from mid-screen, above rows still shown, would come out of order in the
-history an attach paints.
+running on into the row the cursor moves to, or padded, where a glyph of two columns that does not
+fit in the last column wraps early and leaves a pad there (`WrapsEarly`). A row ends hard when its
+last cell is erased, by an erase that reaches it or by DCH, when SD, RI or IL moves it to the
+region's bottom, and when DL brings it up from there. A row keeps how it ends when the row below
+leaves or moves away: the row above a region a scroll moves, the row above the cursor's when IL or
+DL moves that row, the row a scroll at the region's bottom leaves over the blank one, and the
+history's newest row, which the main screen's row 0 continues, when RI, SD, IL or DL moves row 0
+away. A padded end keeps its pad only before a glyph of two columns (`padsBefore`) and ends soft
+once the row below stops beginning with one. Rows that move together keep how they end, into the
+history too; content written into a row's last cell keeps how the row ends, a print over a pad
+ending it soft. A wrap on the last row under the region, where the cursor stays, ends no row soft.
+No row scrolls off the top of the main screen without entering its history, whatever the bottom
+of a region whose top is row 0, as Ghostty, kitty, VTE, tmux and xterm do; DL drops the rows it
+deletes. A region below the top pushes nothing, where tmux also pushes its top row: the history
+holds only the rows that left the top of the main screen, in order, and a row pushed from
+mid-screen, above rows still shown, would come out of order in the history an attach paints.
 
 Where the model departs from a standard, or from a member that reads a sequence otherwise, it says
 so: under origin mode, DECRC and leaving the alternate screen (1049) bring a row saved above the
@@ -612,8 +616,7 @@ row soft after EL 1 from its last column and harden it after ECH short of that c
 hardens every row IL, DL, SD and RI move, and every row SU moves but in a region that starts at the
 main screen's top or fills the alternate screen; kitty hardens a row whose last cell a print writes
 and loses how a row ends to ICH; xterm keeps a row soft after EL 2; and all three end the last row
-under the region soft at a wrap there, and keep the history's newest row as it was after RI, SD,
-IL or DL at row 0. -/
+under the region soft at a wrap there. -/
 
 namespace Ref
 
@@ -771,11 +774,17 @@ def count (n : Nat) : Nat := if n = 0 then 1 else n
 def nextStop (tabs : Nat → Bool) (cols i : Nat) : Nat :=
   ((List.range' i (cols - i)).find? tabs).getD (cols - 1)
 
-/-- The history with its newest row ending hard: the main screen's row 0, which that row's line
-ran on into, has stopped being the row its wrap moved to. -/
+/-- An end as a row keeps it once the row below it has changed: soft for a padded end, and else the
+end itself. -/
 @[expose]
-def hardenNewest (h : List (Row × End)) : List (Row × End) :=
-  h.dropLast ++ h.getLast?.toList.map fun p => (p.1, .hard)
+def unpadded : End → End
+  | .padded => .soft
+  | e => e
+
+/-- The history `h` with its newest row's end as `unpadded` leaves it. -/
+@[expose]
+def unpadNewest (h : List (Row × End)) : List (Row × End) :=
+  h.dropLast ++ h.getLast?.toList.map fun p => (p.1, unpadded p.2)
 
 namespace Screen
 
@@ -802,7 +811,8 @@ def cursor (s : Screen) : Saved :=
 /-- Scroll the region up a row: its top row leaves, into the history with how it ends when it is
 the main screen's row 0, whatever the region's bottom, and its bottom row comes in blank. Rows
 that move together keep how they end; the row above the region, whose line the region's top row
-continued, and the row the scroll leaves over the blank one end hard, as the blank one does. -/
+continued, and the row the scroll leaves over the blank one keep theirs, a padded end turning soft
+(`unpadded`), and the blank row ends hard. -/
 @[expose]
 def scrollUp (s : Screen) : Screen :=
   { s with
@@ -810,16 +820,18 @@ def scrollUp (s : Screen) : Screen :=
       if s.top ≤ y ∧ y < s.bot then s.cell x (y + 1)
       else if y = s.bot then blank s.pen else s.cell x y,
     ends := fun y =>
-      if s.top ≤ y ∧ y + 1 < s.bot then s.ends (y + 1)
-      else if y + 1 = s.top ∨ s.top ≤ y ∧ y ≤ s.bot then .hard else s.ends y,
+      if s.top ≤ y ∧ y < s.bot then
+        if y + 1 < s.bot then s.ends (y + 1) else unpadded (s.ends s.bot)
+      else if y = s.bot then .hard else if y + 1 = s.top then unpadded (s.ends y) else s.ends y,
     history :=
       if s.top = 0 ∧ s.main.isNone then newest s.cap (s.history ++ [(s.rowOf 0, s.ends 0)])
       else s.history }
 
 /-- Scroll the region down a row: its bottom row leaves, and its top row comes in blank. Rows that
-move together keep how they end; the row above the region, the blank row and the row the scroll
-moves to the region's bottom, whose line ran on into the row that left, end hard, and so does the
-history's newest row when the region's top is the main screen's row 0. -/
+move together keep how they end; the blank row and the row the scroll moves to the region's
+bottom, whose line ran on into the row that left, end hard, and the row above the region keeps its
+end, as the history's newest row does when the region's top is the main screen's row 0, a padded
+end turning soft (`unpadded`, `unpadNewest`). -/
 @[expose]
 def scrollDown (s : Screen) : Screen :=
   { s with
@@ -828,8 +840,10 @@ def scrollDown (s : Screen) : Screen :=
       else if y = s.top then blank s.pen else s.cell x y,
     ends := fun y =>
       if s.top < y ∧ y < s.bot then s.ends (y - 1)
-      else if y + 1 = s.top ∨ s.top ≤ y ∧ y ≤ s.bot then .hard else s.ends y,
-    history := if s.top = 0 ∧ s.main.isNone then hardenNewest s.history else s.history }
+      else
+        if s.top ≤ y ∧ y ≤ s.bot then .hard
+        else if y + 1 = s.top then unpadded (s.ends y) else s.ends y,
+    history := if s.top = 0 ∧ s.main.isNone then unpadNewest s.history else s.history }
 
 /-- CR: to the first column (ECMA-48 8.3.15). -/
 @[expose]
@@ -1474,8 +1488,8 @@ def Seq.act (s : Screen) : Seq → Screen
         ends := fun y =>
           if s.y ≤ y ∧ y ≤ s.bot then
             if s.y + count n ≤ y ∧ y < s.bot then s.ends (y - count n) else .hard
-          else if y + 1 = s.y then .hard else s.ends y,
-        history := if s.y = 0 ∧ s.main.isNone then hardenNewest s.history else s.history, x := 0,
+          else if y + 1 = s.y then unpadded (s.ends y) else s.ends y,
+        history := if s.y = 0 ∧ s.main.isNone then unpadNewest s.history else s.history, x := 0,
         pending := false }
   | .dl n =>
     if s.y < s.top ∨ s.bot < s.y then s
@@ -1487,8 +1501,8 @@ def Seq.act (s : Screen) : Seq → Screen
           else s.cell x y,
         ends := fun y =>
           if s.y ≤ y ∧ y ≤ s.bot then if y + count n < s.bot then s.ends (y + count n) else .hard
-          else if y + 1 = s.y then .hard else s.ends y,
-        history := if s.y = 0 ∧ s.main.isNone then hardenNewest s.history else s.history, x := 0,
+          else if y + 1 = s.y then unpadded (s.ends y) else s.ends y,
+        history := if s.y = 0 ∧ s.main.isNone then unpadNewest s.history else s.history, x := 0,
         pending := false }
   | .su n => Nat.repeat Screen.scrollUp (min (count n) (s.bot - s.top + 1)) s
   | .sd n => Nat.repeat Screen.scrollDown (min (count n) (s.bot - s.top + 1)) s
@@ -1670,25 +1684,194 @@ def Plain {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
     (getModes v).insert = false ∧
     ((∀ c, repeats v = some c → Render.Printable c ∧ width c = 1) ∨ ∀ n, s ≠ .rep n)
 
-/-- What a character two columns wide, printed with the pen `getPen v` in the last column of row
-`y` of `v`, leaves in `u`, through the emulator's accessors: it does not fit, and it wraps early,
-as Ghostty 1.4.0, kitty 0.51.1 and xterm 414 wrap it under autowrap. The row it leaves ends
-padded: its last cell is a pad, which the line's text does not hold, blank in the pen's background
-as an erase leaves a cell, where Ghostty writes the pad in the whole pen, with a note that a pad
-should take the background alone (`Terminal.zig` 1684), and kitty and xterm keep the cell as it
-was. The character takes the first two cells of the row below; at the region's bottom the region
-scrolls up a row first, so the row that ends padded is the one above. On a screen one column wide
-no row fits the character, so it does not wrap, as Ghostty does not (`Terminal.zig` 1594,
-1624-1628). -/
+/-- The shadow of a glyph `c` of two columns: the cell to its right, of no column, blank in `c`'s
+pen. -/
+@[expose]
+def shadowOf (c : Cell) : Cell := { width := 0, pen := c.pen }
+
+/-- What a glyph `g` of two columns, printed in the last column of row `y` of `v`, leaves in `u`,
+through the emulator's accessors: the row it leaves ends padded, its last cell blank in `g`'s pen,
+and `g` and its shadow (`shadowOf`) begin the row below. At the region's bottom the region scrolls
+up a row first, so the row that ends padded is the one above `y`. -/
 @[expose]
 def WrapsEarly {V : Type} (colCount : V → Nat) (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
-    (getPen : V → Pen) (stick : V → Sticky) (c : Char) (y : Nat) (v u : V) : Prop :=
+    (stick : V → Sticky) (g : Cell) (y : Nat) (v u : V) : Prop :=
   let left := if y = (stick v).bot then y - 1 else y
   let next := if y = (stick v).bot then y else y + 1
   rowEnd u left = .padded ∧
-    (getRow u left).getD (colCount v - 1) default = blank (getPen v) ∧
-    (getRow u next).getD 0 default = { base := c, width := 2, pen := getPen v } ∧
-    (getRow u next).getD 1 default = { width := 0, pen := getPen v }
+    (getRow u left).getD (colCount v - 1) default = blank g.pen ∧
+    (getRow u next).getD 0 default = g ∧ (getRow u next).getD 1 default = shadowOf g
+
+/-- Whether `row`, ending padded, keeps its pad before `next`, the row it runs into: `row` is two
+columns wide at least, its last cell is blank in its pen's background (`blank`), and `next` begins
+with a glyph of two columns. -/
+@[expose]
+def padsBefore (row next : Row) : Bool :=
+  decide (2 ≤ row.size) &&
+    decide (row.getD (row.size - 1) default = blank (row.getD (row.size - 1) default).pen) &&
+    (next.getD 0 default).width == 2
+
+/-- The end a row that ends `e` keeps before `next`, the row it runs into, as the decoder's door
+loads it: hard between rows of two widths, soft for a padded end without its pad before a glyph of
+two columns (`Ref.padsBefore`), and else `e`. -/
+@[expose]
+def loadedEnd (row next : Row) : End → End
+  | .soft => if row.size = next.size then .soft else .hard
+  | .padded =>
+    if row.size = next.size then if Ref.padsBefore row next then .padded else .soft else .hard
+  | .hard => .hard
+
+/-- `rows`, each ending as the decoder's door loads it before the row after it (`loadedEnd`), and
+the last ending hard. -/
+@[expose]
+def loadedEnds : List (Row × End) → List (Row × End)
+  | [] => []
+  | [(row, _)] => [(row, .hard)]
+  | (row, e) :: next :: rest => (row, loadedEnd row next.1 e) :: loadedEnds (next :: rest)
+
+/-! ### What leaves a padded end without its glyph -/
+
+/-- A sequence that leaves the cells of a row `R` that ends padded as they are while the row after
+it, `S`, loses the glyph of two columns that begins it: an edit or erase of `S`'s first two
+columns, IL or DL on `S`, ED 2 under a history whose newest row is `R`, or a scroll that parts the
+two rows. `S` is the row `next` names, and `R` the row above it, or the history's newest when `S`
+is the main screen's first row. -/
+inductive Unpad where
+  /-- CUP to column `x` of row `y`, then a print of `c`: one column wide in column 0 or 1, or two
+  in column 1. -/
+  | print (y x : Nat) (c : Char)
+  /-- The print of `print` under insert mode (IRM), set before it and reset after. -/
+  | insert (y x : Nat) (c : Char)
+  /-- CUP to column `x` of row `y`, 0 or 1, then EL `m`. -/
+  | el (y x : Nat) (m : Fin 3)
+  /-- CUP to column `x` of row `y`, 0 or 1, then ED 0. -/
+  | ed (y x : Nat)
+  /-- CUP to column `x` of row `y`, 0 or 1, then ECH `n`. -/
+  | ech (y x n : Nat)
+  /-- CUP to column `x` of row `y`, 0 or 1, then ICH `n`. -/
+  | ich (y x n : Nat)
+  /-- CUP to column `x` of row `y`, 0 or 1, then DCH `n`. -/
+  | dch (y x n : Nat)
+  /-- CUP to row `y`, in the region, then IL `n`. -/
+  | il (y n : Nat)
+  /-- CUP to row `y`, in the region, then DL `n`. -/
+  | dl (y n : Nat)
+  /-- ED 2, `S` the main screen's first row and `R` the history's newest. -/
+  | clear
+  /-- SU `n`: `S` is the region's top row, below the screen's first, or, `below`, the row below
+  the region, `R` then its bottom row, which the scroll leaves in the region. -/
+  | su (below : Bool) (n : Nat)
+  /-- CUP to the region's bottom row, then IND, `S` as `su` has it. -/
+  | ind (below : Bool)
+  /-- CUP to the region's bottom row, then LF, `S` as `su` has it. -/
+  | lf (below : Bool)
+  /-- CUP to the region's bottom row, then NEL, `S` as `su` has it. -/
+  | nel (below : Bool)
+  /-- SD `n`, `S` the region's top row. -/
+  | sd (n : Nat)
+  /-- CUP to the region's top row, then RI, `S` that row. -/
+  | ri
+
+/-- The row `S` of `k` on a screen whose region `s` gives: the row an edit, IL or DL names, the
+main screen's first for `clear`, and the region's top for a scroll, or the row below the region
+for a scroll up that names it (`below`). -/
+@[expose]
+def Unpad.next (s : Sticky) : Unpad → Nat
+  | .print y _ _ | .insert y _ _ | .el y _ _ | .ed y _ | .ech y _ _ | .ich y _ _ | .dch y _ _ |
+    .il y _ | .dl y _ => y
+  | .clear => 0
+  | .su b _ | .ind b | .lf b | .nel b => if b then s.bot + 1 else s.top
+  | .sd _ | .ri => s.top
+
+/-- The rows `k` moves `R` up: those a scroll up that names the row below the region moves the
+region's bottom row, and none for any other. -/
+@[expose]
+def Unpad.rise : Unpad → Nat
+  | .su true n => count n
+  | .ind true | .lf true | .nel true => 1
+  | _ => 0
+
+/-- The bytes of `k` on a screen whose region `s` gives. -/
+@[expose]
+def Unpad.bytes (s : Sticky) : Unpad → List UInt8
+  | .print y x c => Seq.bytes (.cup (y + 1) (x + 1)) ++ Seq.bytes (.print c)
+  | .insert y x c =>
+    csi [4] 0x68 ++ Seq.bytes (.cup (y + 1) (x + 1)) ++ Seq.bytes (.print c) ++ csi [4] 0x6C
+  | .el y x m => Seq.bytes (.cup (y + 1) (x + 1)) ++ Seq.bytes (.el m)
+  | .ed y x => Seq.bytes (.cup (y + 1) (x + 1)) ++ Seq.bytes (.ed 0)
+  | .ech y x n => Seq.bytes (.cup (y + 1) (x + 1)) ++ Seq.bytes (.ech n)
+  | .ich y x n => Seq.bytes (.cup (y + 1) (x + 1)) ++ Seq.bytes (.ich n)
+  | .dch y x n => Seq.bytes (.cup (y + 1) (x + 1)) ++ Seq.bytes (.dch n)
+  | .il y n => Seq.bytes (.cup (y + 1) 1) ++ Seq.bytes (.il n)
+  | .dl y n => Seq.bytes (.cup (y + 1) 1) ++ Seq.bytes (.dl n)
+  | .clear => Seq.bytes (.ed 2)
+  | .su _ n => Seq.bytes (.su n)
+  | .ind _ => Seq.bytes (.cup (s.bot + 1) 1) ++ Seq.bytes .ind
+  | .lf _ => Seq.bytes (.cup (s.bot + 1) 1) ++ Seq.bytes .lf
+  | .nel _ => Seq.bytes (.cup (s.bot + 1) 1) ++ Seq.bytes .nel
+  | .sd n => Seq.bytes (.sd n)
+  | .ri => Seq.bytes (.cup (s.top + 1) 1) ++ Seq.bytes .ri
+
+/-- Whether `k` names rows and columns that a screen of `cols` columns and `rows` rows, whose region
+`s` gives, has as `k` says: `S` on the screen, an edit at column 0 or 1, a print of a printable
+character one column wide, or two wide in column 1 where they fit, IL and DL on a row of the
+region, and a scroll up below the screen's first row, or, naming the row below the region, which
+the screen has, one that leaves the region's bottom row in it. -/
+@[expose]
+def Unpad.Fits (cols rows : Nat) (s : Sticky) : Unpad → Prop
+  | .print y x c | .insert y x c =>
+    y < rows ∧ Render.Printable c ∧ (width c = 1 ∧ x ≤ 1 ∨ width c = 2 ∧ x = 1 ∧ 3 ≤ cols)
+  | .el y x _ | .ed y x | .ech y x _ | .ich y x _ | .dch y x _ => y < rows ∧ x ≤ 1
+  | .il y _ | .dl y _ => s.top ≤ y ∧ y ≤ s.bot
+  | .clear | .sd _ | .ri => True
+  | .su b n => if b then s.top + count n ≤ s.bot ∧ s.bot + 1 < rows else 0 < s.top
+  | .ind b | .lf b | .nel b => if b then s.top < s.bot ∧ s.bot + 1 < rows else 0 < s.top
+
+/-- Whether `k` applies to `v`, through the emulator's accessors: origin mode is off, `k` fits the
+screen (`Fits`), and `R`, the row above `S`, or the history's newest while the main screen is
+shown when `S` is its first row, ends padded. -/
+@[expose]
+def Unpad.Padded {V : Type} (colCount rowCount : V → Nat) (rowEnd : V → Nat → End)
+    (historyEnds : V → List End) (getModes : V → Modes) (stick : V → Sticky) (k : Unpad) (v : V) :
+    Prop :=
+  (getModes v).origin = false ∧
+    k.Fits (colCount v) (rowCount v) (stick v) ∧
+    if k.next (stick v) = 0 then (stick v).alt = false ∧ (historyEnds v).getLast? = some .padded
+    else rowEnd v (k.next (stick v) - 1) = .padded
+
+/-- How `k`, applied to `v`, leaves `R` in `u`, through the emulator's accessors: ending soft, or
+padded while the row below still begins with a glyph of two columns. `R` is the history's newest
+when `S` is the main screen's first row, and else the row above `S`, moved up by the rows `k` moves
+it (`rise`). -/
+@[expose]
+def Unpad.Unpadded {V : Type} (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
+    (historyEnds : V → List End) (stick : V → Sticky) (k : Unpad) (v u : V) : Prop :=
+  if k.next (stick v) = 0 then
+    (historyEnds u).getLast? = some .soft ∨
+      (historyEnds u).getLast? = some .padded ∧ ((getRow u 0).getD 0 default).width = 2
+  else
+    rowEnd u (k.next (stick v) - 1 - k.rise) = .soft ∨
+      rowEnd u (k.next (stick v) - 1 - k.rise) = .padded ∧
+        ((getRow u (k.next (stick v) - k.rise)).getD 0 default).width = 2
+
+/-- How `k`, applied to `v`, leaves `R` in `u` where it took the glyph away: ending soft. -/
+@[expose]
+def Unpad.Softens {V : Type} (rowEnd : V → Nat → End) (historyEnds : V → List End)
+    (stick : V → Sticky) (k : Unpad) (v u : V) : Prop :=
+  if k.next (stick v) = 0 then (historyEnds u).getLast? = some .soft
+  else rowEnd u (k.next (stick v) - 1 - k.rise) = .soft
+
+/-- Whether `j` is of `k`'s kind: the same edit, of a character as wide or not as two columns for
+a print and of the same mode for EL, the same row move, or the same scroll, of the region's top row
+or of the row below it, whatever the rows, columns and counts. -/
+@[expose]
+def Unpad.like : Unpad → Unpad → Bool
+  | .print _ _ c, .print _ _ d | .insert _ _ c, .insert _ _ d => (width c == 2) == (width d == 2)
+  | .el _ _ m, .el _ _ n => m == n
+  | .ed .., .ed .. | .ech .., .ech .. | .ich .., .ich .. | .dch .., .dch .. | .il .., .il .. |
+    .dl .., .dl .. | .clear, .clear | .sd _, .sd _ | .ri, .ri => true
+  | .su b _, .su c _ | .ind b, .ind c | .lf b, .lf c | .nel b, .nel c => b == c
+  | _, _ => false
 
 /-- The resets of every mouse protocol, X10's (9), 1000, highlight tracking (1001), 1002 and
 1003, which leave a terminal tracking none, whichever it tracked. -/
@@ -1859,11 +2042,6 @@ def wrapLine (cols : Nat) (e : End) (pad : Pen) (line : List Cell) : List (Row �
 
 namespace Ref
 
-/-- The shadow of a glyph `c` of two columns: the cell to its right, of no column, blank in `c`'s
-pen. -/
-@[expose]
-def shadowOf (c : Cell) : Cell := { width := 0, pen := c.pen }
-
 /-- A mark a glyph keeps: a printable character of no column. -/
 @[expose]
 def isMark (m : Char) : Bool := decide (Render.Printable m) && width m == 0
@@ -1939,9 +2117,11 @@ when it is laid out so (`laid`); and else its glyphs (`glyphs`) put from its fir
 def clipped (row : Row) (e : End) : Row × End :=
   if laid row then (row, e) else ((placeFrom row.size 0 (glyphs row)).toArray, .hard)
 
-/-- The alternate screen's rows as these widths lay them out, each in place (`clipped`). -/
+/-- The alternate screen's rows as these widths lay them out, each in place (`clipped`), and each
+ending as the decoder's door loads it before the row after it (`loadedEnds`). -/
 @[expose]
-def altRelaid (rows : List (Row × End)) : List (Row × End) := rows.map fun r => clipped r.1 r.2
+def altRelaid (rows : List (Row × End)) : List (Row × End) :=
+  loadedEnds (rows.map fun r => clipped r.1 r.2)
 
 /-- Where the alternate screen's cursor at column `x` of `row`, waiting to wrap when `pending` says
 so, goes as the row is laid out in place (`clipped`), as a column and whether it waits to wrap:
@@ -1991,12 +2171,12 @@ def relaidRun (least : Nat) (run : List (Row × End)) : List (Row × End) :=
           (wrapLine (max least (runWidth run)) .hard default (glyphsOf (lines run).flatten)).length)
         (Array.replicate (max least (runWidth run)) default, End.hard)
 
-/-- Rows as these widths lay them out, run by run, at `least` columns at least (`relaidRun`): each
-line that holds a row other widths laid out is printed anew at its width, and every other line is
-kept. -/
+/-- Rows as these widths lay them out, each ending as the decoder's door loads it before the row
+after it (`loadedEnds`), run by run, at `least` columns at least (`relaidRun`): each line that
+holds a row other widths laid out is printed anew at its width, and every other line is kept. -/
 @[expose]
 def relay (least : Nat) (rows : List (Row × End)) : List (Row × End) :=
-  (runs rows).flatMap (relaidRun least)
+  (runs (loadedEnds rows)).flatMap (relaidRun least)
 
 /-- The rows the main screen shows once its history `H` and its rows `S`, with how each ends, are
 laid out together at `least` columns at least (`relay`): the last as many as it has. -/
@@ -2062,11 +2242,12 @@ def placeIn (least : Nat) : List (List (Row × End)) → Nat → Nat → Nat →
 waiting to wrap when `pending` says so, goes once its history `H` and its rows `S`, with how each
 ends, are laid out together at two columns at least, or `cols` when that is fewer (`relay`), as a
 row of those it shows (`mainShown`), the first when its row went up into the history, a column and
-whether it waits to wrap (`placeIn`). -/
+whether it waits to wrap (`placeIn`), among the runs of the rows ending as the decoder's door loads
+them (`loadedEnds`). -/
 @[expose]
 def fitCursor (cols : Nat) (H S : List (Row × End)) (x y : Nat) (pending : Bool) :
     Nat × Nat × Bool :=
-  let p := placeIn (min 2 cols) (runs (H ++ S)) 0 (H.length + y) x pending
+  let p := placeIn (min 2 cols) (runs (loadedEnds (H ++ S))) 0 (H.length + y) x pending
   (p.1 - ((relay (min 2 cols) (H ++ S)).length - S.length), p.2)
 
 /-! #### A state laid out -/
@@ -2155,13 +2336,14 @@ end Ref
 size, rows, how each ends, cursor, whether it waits to wrap, history and how each of its rows ends:
 `fit v` shows what `v` shows laid out (`Ref.FitShows`); with the main screen shown, on a terminal
 two columns wide or more, it keeps the glyphs of every line of the main screen and its history
-(`Ref.glyphLines`), all of them while the history holds fewer than `cap` rows, and else all but the
-first line, which the cap may cut; it leaves a cursor that waits to wrap away from the last column,
-which no print leaves, where it is, waiting; and between sequences, where the screen's rows are as
-wide as the terminal, it puts the cursor where its cell goes, waiting to wrap where it waits to
-wrap (`Ref.fitPlace`); lays the other screen out too (mode 47); puts the cursor DECSC saved for
-each screen where its cell goes, waiting where it waits, as DECRC restores it without origin mode;
-and keeps the tab stops (CHA, then HT). -/
+(`Ref.glyphLines`), each row ending as the decoder's door loads it (`Ref.loadedEnds`), all of them
+while the history holds fewer than `cap` rows, and else all but the first line, which the cap may
+cut; it leaves a cursor that waits to wrap away from the last column, which no print leaves, where
+it is, waiting; and between sequences, where the screen's rows are as wide as the terminal, it puts
+the cursor where its cell goes, waiting to wrap where it waits to wrap (`Ref.fitPlace`); lays the
+other screen out too (mode 47); puts the cursor DECSC saved for each screen where its cell goes,
+waiting where it waits, as DECRC restores it without origin mode; and keeps the tab stops (CHA,
+then HT). -/
 @[expose]
 def Relayed {V : Type} (cap : Nat) (feed : V → List UInt8 → V) (fit : V → V)
     (colCount rowCount : V → Nat) (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
@@ -2172,7 +2354,9 @@ def Relayed {V : Type} (cap : Nat) (feed : V → List UInt8 → V) (fit : V → 
   let restore := fun (on : Bool) => Ref.Seq.bytes (.set .altScreen on) ++ Ref.Seq.bytes .decrc
   let tab := fun (x : Nat) => Ref.Seq.bytes (.cha (x + 1)) ++ Ref.Seq.bytes .ht
   let text := fun (u : V) =>
-    Ref.glyphLines (ended (scrollback u) (historyEnds u) ++ Ref.screenOf rowCount getRow rowEnd u)
+    Ref.glyphLines
+      (Ref.loadedEnds
+        (ended (scrollback u) (historyEnds u) ++ Ref.screenOf rowCount getRow rowEnd u))
   let place :=
     Ref.fitPlace feed colCount rowCount getRow rowEnd cursorPos cursorWaits scrollback historyEnds
       stick getModes v
@@ -2195,6 +2379,114 @@ def Relayed {V : Type} (cap : Nat) (feed : V → List UInt8 → V) (fit : V → 
             cursorPos (feed (fit v) (restore on)) = cursorPos (fit (feed v (restore on))) ∧
               cursorWaits (feed (fit v) (restore on)) = cursorWaits (fit (feed v (restore on)))) ∧
         ∀ x : Nat, (cursorPos (feed (fit v) (tab x))).1 = (cursorPos (feed v (tab x))).1)
+
+/-! ## The pads a row ends in -/
+
+/-- A row ends in a pad at a width of `cols` columns: `cols` is at least two, and the row's last
+cell is blank in some pen's background (`Ref.blank`). -/
+@[expose]
+def EndsInPad (cols : Nat) (row : Row) : Prop :=
+  2 ≤ cols ∧ ∃ p, row.getD (cols - 1) default = Ref.blank p
+
+/-- Each of `rows` that ends padded keeps its pad before the row after it (`Ref.padsBefore`); how
+the last row ends is left open. -/
+@[expose]
+def PadsBefore (rows : List (Row × End)) : Prop :=
+  ∀ i,
+    i + 1 < rows.length →
+      (rows.getD i default).2 = .padded →
+      Ref.padsBefore (rows.getD i default).1 (rows.getD (i + 1) default).1 = true
+
+/-- Every row of `v` that ends padded ends in a pad (`EndsInPad`), each row of its screen at the
+screen's width and each row of its history at the row's own width. Each pad comes before a glyph of
+two columns (`PadsBefore`): each row of the screen before the next, each row of the history before
+the next, and the history's newest, while the main screen is shown, before the screen's first
+row. -/
+@[expose]
+def PadsKept {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
+    (rowEnd : V → Nat → End) (scrollback : V → List Row) (historyEnds : V → List End)
+    (stick : V → Sticky) (v : V) : Prop :=
+  (∀ y, y < rowCount v → rowEnd v y = .padded → EndsInPad (colCount v) (getRow v y)) ∧
+    (∀ row e,
+      (row, e) ∈ (scrollback v).zip (historyEnds v) → e = .padded → EndsInPad row.size row) ∧
+    PadsBefore ((List.range (rowCount v)).map fun y => (getRow v y, rowEnd v y)) ∧
+    PadsBefore
+      (ended (scrollback v) (historyEnds v) ++
+        if (stick v).alt then []
+        else (List.range (rowCount v)).map fun y => (getRow v y, rowEnd v y))
+
+/-! ## Rows a print lays out -/
+
+/-- A row laid out as a print lays it out (`Ref.laid`). -/
+@[expose]
+def RowFits (row : Row) : Prop := Ref.laid row = true
+
+/-- Every row of `v`'s screen and of its history fits (`RowFits`): each cell is one a print
+writes. -/
+@[expose]
+def CellsFit {V : Type} (rowCount : V → Nat) (getRow : V → Nat → Row) (scrollback : V → List Row)
+    (v : V) : Prop := (∀ y < rowCount v, RowFits (getRow v y)) ∧ ∀ row ∈ scrollback v, RowFits row
+
+/-! ## The ends a resize leaves -/
+
+/-- How a row a grow takes back ends once the fit leaves it `cols` columns wide, the history having
+it end `e`: hard when it ended padded and no longer ends in a pad (`EndsInPad`), and `e`
+otherwise. -/
+@[expose]
+def takenEnd (cols : Nat) (row : Row) (e : End) : End :=
+  if
+      e = .padded ∧
+        ¬(2 ≤ cols ∧ row.getD (cols - 1) default = Ref.blank (row.getD (cols - 1) default).pen) then
+    .hard
+  else e
+
+/-- `rs` with its last row ending hard when `always` says so, or when a grow took rows back
+(`taken`) and that row is not `cols` columns wide. -/
+@[expose]
+def hardenNewest (always taken : Bool) (cols : Nat) : List (Row × End) → List (Row × End)
+  | [] => []
+  | [(row, e)] => [(row, if always || (taken && row.size != cols) then End.hard else e)]
+  | r :: rest => r :: hardenNewest always taken cols rest
+
+/-- The history a resize leaves, oldest first, with how each row ends: the old history's rows
+`kept`, then the rows the screen moves into it, `added`, of which it keeps the newest `cap`. Its
+newest row ends hard at another width (`same` false), and when a grow took rows back (`taken`) and
+left there a row not `cols` columns wide. -/
+@[expose]
+def resizedHistory (cap cols : Nat) (same taken : Bool) (kept added : List (Row × End)) :
+    List (Row × End) := newest cap (hardenNewest (!same) taken cols (kept ++ added))
+
+/-- How a resize from `v` to `u` leaves each row's end, its rows moving as `Resized` says: at
+another width every row of the screen ends hard, and at the same width each keeps its end as it
+moves, but the last row and a padded row a grow takes back without its pad (`takenEnd`), which end
+hard. The history keeps the ends of its rows and of the rows the screen moves into it, but for its
+newest (`resizedHistory`), and with the alternate screen shown the main screen behind it moves
+rows into the history and back as `Resized` leaves open. -/
+@[expose]
+def ResizedEnds {S : Type} (cap : Nat) (colCount rowCount : S → Nat) (getRow : S → Nat → Row)
+    (cursorPos : S → Nat × Nat) (rowEnd : S → Nat → End) (scrollback : S → List Row)
+    (historyEnds : S → List End) (stick : S → Sticky) (v u : S) : Prop :=
+  let same := colCount u == colCount v
+  let y := (cursorPos v).2
+  let H := ended (scrollback v) (historyEnds v)
+  let k := y + 1 - rowCount u
+  let p := if (stick v).alt then 0 else min (rowCount u - rowCount v) H.length
+  (∀ i < rowCount u,
+      rowEnd u i =
+        if !same || decide (rowCount u ≤ i + 1) then End.hard
+        else
+          if i < p then
+            takenEnd (colCount u) (getRow u i) (H.getD (H.length - p + i) (#[], .hard)).2
+          else if i - p + k < rowCount v then rowEnd v (i - p + k) else .hard) ∧
+    ((stick v).alt = false →
+      ended (scrollback u) (historyEnds u) =
+        resizedHistory cap (colCount u) same (decide (0 < p)) (H.take (H.length - p))
+          ((List.range k).map fun i => (getRow v i, rowEnd v i))) ∧
+    ((stick v).alt = true →
+      ∃ (q : Nat) (added : List (Row × End)),
+        q ≤ min (rowCount u - rowCount v) H.length ∧
+          ended (scrollback u) (historyEnds u) =
+            resizedHistory cap (colCount u) same (decide (0 < q)) (H.take (H.length - q)) added)
 
 end Terminal.Vt
 

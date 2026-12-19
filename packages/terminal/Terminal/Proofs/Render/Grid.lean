@@ -38,17 +38,28 @@ structure OffRow (y : Nat) (u u' : Vt) : Prop where
   sizes : ∀ y', (u'.getRow y').size = (u.getRow y').size
   gridSize : u'.grid.size = u.grid.size
   cols : u'.cols = u.cols
-  /-- A row's paint pushes nothing to scrollback. `cells` cannot supply this: at
-  `rows = 1` a scroll rewrites only row `y`, so `cells` is vacuous while the ring grows —
-  which is exactly the confusion this field exists to make impossible. -/
-  sb : u'.sb = u.sb
+  /-- A row's paint pushes nothing to scrollback: the history keeps its rows where they are,
+  however they end. `cells` cannot supply this: at `rows = 1` a scroll rewrites only row `y`, so
+  `cells` is vacuous while the ring grows — which is exactly the confusion this field exists to
+  make impossible. -/
+  sb : u'.sb.Like u.sb
 
 theorem OffRow.refl (y : Nat) (u : Vt) : OffRow y u u :=
-  ⟨fun _ _ _ _ => rfl, fun _ => rfl, rfl, rfl, rfl⟩
+  ⟨fun _ _ _ _ => rfl, fun _ => rfl, rfl, rfl, .refl _⟩
 
 /-- REP's character is no cell's: setting it keeps a row frame. -/
 theorem OffRow.set_last {y : Nat} {u u' : Vt} (l : Option Char) (h : OffRow y u u') :
     OffRow y u { u' with last := l } := ⟨h.cells, h.sizes, h.gridSize, h.cols, h.sb⟩
+
+/-- How the rows end is no cell's either: setting it with REP's character keeps a row frame. -/
+theorem OffRow.set_last_ends {y : Nat} {u u' : Vt} (l : Option Char) (e : Array End)
+    (h : OffRow y u u') : OffRow y u { u' with last := l, ends := e } :=
+  ⟨h.cells, h.sizes, h.gridSize, h.cols, h.sb⟩
+
+/-- Rule A keeps a row frame. -/
+theorem OffRow.unpadAbove {y : Nat} {u u' : Vt} (y' : Nat) (on : Bool) (h : OffRow y u u') :
+    OffRow y u (u'.unpadAbove y' on) :=
+  ⟨h.cells, h.sizes, h.gridSize, h.cols, (like_unpadAbove u' y' on).trans h.sb⟩
 
 theorem OffRow.trans {y : Nat} {u u' u'' : Vt} (h1 : OffRow y u u') (h2 : OffRow y u' u'') :
     OffRow y u u'' :=
@@ -64,7 +75,7 @@ theorem OffRow.trans {y : Nat} {u u' u'' : Vt} (h1 : OffRow y u u') (h2 : OffRow
 prefix. -/
 theorem OffRow.of_grid_eq {y : Nat} {u u' : Vt} (hg : u'.grid = u.grid) (hc : u'.cols = u.cols)
     (hsb : u'.sb = u.sb) : OffRow y u u' := by
-  refine ⟨fun i y' _ hlt => ?_, fun y' => ?_, by rw [hg], hc, hsb⟩
+  refine ⟨fun i y' _ hlt => ?_, fun y' => ?_, by rw [hg], hc, .of_eq hsb⟩
   · show
       Array.getD (u'.grid.getD y' (blankRow u'.cols u'.pen)) i default =
         Array.getD (u.grid.getD y' (blankRow u.cols u.pen)) i default
@@ -119,11 +130,11 @@ theorem offRow_narrow {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowO
     show w.cursor.y < w.grid.size
     rw [hm.curY]; exact hm.inGrid
   rw [hfeed, print_narrow_eq hpc hcw hm.ins hpd]
-  refine OffRow.set_last _ ?_
+  refine OffRow.set_last _ (OffRow.unpadAbove _ _ ?_)
   obtain ⟨hc, hgz, hr⟩ :=
     write_shape w.clearPending w.cursor.x w.cursor.y
       { base := (g.at k).base, marks := [], width := 1, pen := w.pen } 1 hgs
-  refine ⟨fun i y' hne _ => ?_, fun y' => ?_, ?_, ?_, ?_⟩
+  refine ⟨fun i y' hne _ => ?_, fun y' => ?_, ?_, ?_, .of_eq ?_⟩
   · rw [getCell_write_off w.clearPending w.cursor.x w.cursor.y _ 1 i y'
         (by
           rw [hm.curY]; exact hne)]
@@ -160,12 +171,12 @@ theorem offRow_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk 
     show w.cursor.y < w.grid.size
     rw [hm.curY]; exact hm.inGrid
   rw [hfeed, print_wide_eq hpc hcw hm.ins hpd hfitc]
-  refine OffRow.set_last _ ?_
+  refine OffRow.set_last _ (OffRow.unpadAbove _ _ ?_)
   obtain ⟨hc, hgz, hr⟩ :=
     write_shape2 w.clearPending w.cursor.x w.cursor.y
       { base := (g.at k).base, marks := [], width := 2, pen := w.pen }
       (Cell.shadow { base := (g.at k).base, marks := [], width := 2, pen := w.pen }) 2 hgs
-  refine ⟨fun i y' hne _ => ?_, fun y' => ?_, ?_, ?_, ?_⟩
+  refine ⟨fun i y' hne _ => ?_, fun y' => ?_, ?_, ?_, .of_eq ?_⟩
   · rw [getCell_write2_off w.clearPending w.cursor.x w.cursor.y _ _ 2 i y'
         (by
           rw [hm.curY]; exact hne)]
@@ -209,7 +220,8 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
               { w.getCell wcol Q.y with
                 marks := (w.getCell wcol Q.y).marks ++ [safeChar m] }).mendRow
           wcol Q.y with
-        last := if isFormatter (safeChar m).toNat then none else w.last } := by
+        last := if isFormatter (safeChar m).toNat then none else w.last
+        ends := w.markEnds wcol } := by
     rcases hdisj with ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩ | ⟨hsw, hsk, ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩⟩
     · have hx : w.cursor.x = wcol + 1 := by rw [hm.curX, hQx]
       have hpd : w.cursor.pending = false := by rw [hm.pend, hQp]
@@ -246,8 +258,9 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
         rw [hx1, hyk]; exact hcapk
       rw [print_mark_pending_shadow_eq hpc hcw hpd hsh (by omega) hcapp, hx1, hyk]
   rw [hpm]
-  refine OffRow.set_last _ ?_
-  refine ⟨fun i y' hne _ => getCell_mark_off w wcol Q.y _ i y' hne, fun y' => ?_, ?_, ?_, ?_⟩
+  refine OffRow.set_last_ends _ _ ?_
+  refine
+    ⟨fun i y' hne _ => getCell_mark_off w wcol Q.y _ i y' hne, fun y' => ?_, ?_, ?_, .of_eq ?_⟩
   · rw [size_getRow_mendRow _ Q.y
         (by
           rw [grid_size_putCell]; exact hgs)
@@ -817,7 +830,7 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hpos : 0 < cols) :
           (w.feed (joinCRLF (rowsAnsi rs p))).u8acc = 0 ∧
           (w.feed (joinCRLF (rowsAnsi rs p))).modes.insert = false ∧
           (w.feed (joinCRLF (rowsAnsi rs p))).modes.wrap = true ∧
-          (w.feed (joinCRLF (rowsAnsi rs p))).sb = w.sb
+          (w.feed (joinCRLF (rowsAnsi rs p))).sb.Like w.sb
   | [], Y, w, p, hw, hsum, _, _ => by
     have hYrows : Y = rows := by simpa using hsum
     subst hYrows
@@ -831,7 +844,7 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hpos : 0 < cols) :
       show joinCRLF ([] : List Bytes) = [] from rfl, feed_nil]
     exact
       ⟨fun y' x h => hw.done y' x h, hw.gsz, hw.rlens, hw.ground, hw.u8need, hw.u8acc, hw.ins,
-        hw.wrap, rfl⟩
+        hw.wrap, .refl _⟩
   | r :: rest, Y, w, p, hw, hsum, hrsok, hrstg => by
     have hYrows : Y < rows := by
       simp only [List.length_cons] at hsum; omega
@@ -1000,12 +1013,12 @@ cell. This is the heart of the grid claim; `restore_grid_of_paint` bolts the cle
 tail onto it. Origin mode may be either: with the region the whole screen, the home is the
 screen's first cell under DECOM as without it.
 
-The seventh conjunct is the **history**, and it is here rather than in a `Fixes (·.sb)` lemma
-because `gridAnsi` cannot have one: the stage ends in `joinCRLF`, and a `CRLF` with the cursor
-at the region bottom scrolls with `allowSb := true` and pushes the evicted row. Invariance is
-therefore conditional on the row count, which this hypothesis list already carries — `hvsz` is
-the load-bearing one, and the claim is false without it (a target taller than the receiver
-pushes exactly `v.grid.size - v.rows` rows). -/
+The seventh conjunct is the **history**, its rows where they are however they end, and it is here
+rather than in a `Fixes (·.sb)` lemma because `gridAnsi` cannot have one: the stage ends in
+`joinCRLF`, and a `CRLF` with the cursor at the region bottom scrolls with `allowSb := true` and
+pushes the evicted row. Invariance is therefore conditional on the row count, which this
+hypothesis list already carries — `hvsz` is the load-bearing one, and the claim is false without
+it (a target taller than the receiver pushes exactly `v.grid.size - v.rows` rows). -/
 theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.rows = v.rows)
     (hpos : 0 < v.cols) (htop : u.top = 0) (hbot : u.bot = v.rows - 1) (hg : u.pstate = .ground)
     (hun : u.u8need = 0) (hua : u.u8acc = 0) (hins : u.modes.insert = false)
@@ -1018,7 +1031,7 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
       (u.feed (gridAnsi v.grid)).u8need = 0 ∧
       (u.feed (gridAnsi v.grid)).u8acc = 0 ∧
       (u.feed (gridAnsi v.grid)).modes.insert = false ∧
-      (u.feed (gridAnsi v.grid)).modes.wrap = true ∧ (u.feed (gridAnsi v.grid)).sb = u.sb := by
+      (u.feed (gridAnsi v.grid)).modes.wrap = true ∧ (u.feed (gridAnsi v.grid)).sb.Like u.sb := by
   -- `insert`/`wrap` are `Walking` invariants the walk re-establishes, surfaced by
   -- `paint_rows`. (origin rides the `Quiet` family instead — `quiet_gridAnsi` — since it is
   -- about the whole `gridAnsi` term and would not survive `gridAnsi_eq`'s rewrite here.)
@@ -1121,7 +1134,7 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
       (fun i hi => by rw [htlist i hi, Nat.zero_add])
   refine
     ⟨grid_eq_of_cells (cols := v.cols) (rows := v.rows) hgsz' hvsz ?_ (fun y' _ => hrl' y') ?_,
-      hpg', hpu', hpa', hpi', hpw', hpsb.trans (by rw [frame_moveTo])⟩
+      hpg', hpu', hpa', hpi', hpw', hpsb.trans (.of_eq (by rw [frame_moveTo]))⟩
   · intro y' hyr x _; exact hcell y' x hyr
   · intro y' _; exact (hvok y').size
 
@@ -1141,7 +1154,7 @@ theorem gridAnsi_writes_rows {u : Vt} {tg : Array Row} {cols rows : Nat} (hcols 
       (u.feed (gridAnsi tg)).u8need = 0 ∧
       (u.feed (gridAnsi tg)).u8acc = 0 ∧
       (u.feed (gridAnsi tg)).modes.insert = false ∧
-      (u.feed (gridAnsi tg)).modes.wrap = true ∧ (u.feed (gridAnsi tg)).sb = u.sb :=
+      (u.feed (gridAnsi tg)).modes.wrap = true ∧ (u.feed (gridAnsi tg)).sb.Like u.sb :=
   gridAnsi_writes_grid (u := u) (v :=
     { u with
       grid := tg, cols := cols, rows := rows })
@@ -1644,15 +1657,17 @@ needs the emitted parameter identified with the parsed one — the digit bridge,
 
 namespace Terminal.Vt
 
-theorem sb_eraseRowSpan (v : Vt) (y f t : Nat) : (v.eraseRowSpan y f t).sb = v.sb := by
-  unfold Vt.eraseRowSpan
-  dsimp only
+/-- An erase keeps the history's rows where they are, however they end. -/
+theorem sb_eraseRowSpan (v : Vt) (y f t : Nat) : (v.eraseRowSpan y f t).sb.Like v.sb := by
+  rw [frame_eraseRowSpan]; exact Ring.like_ends v.sb _
 
 theorem foldl_eraseRowSpan_sb :
-    ∀ (l : List Nat) (v : Vt), (l.foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v).sb = v.sb
-  | [], _ => rfl
+    ∀ (l : List Nat) (v : Vt),
+      (l.foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v).sb.Like v.sb
+  | [], v => .refl v.sb
   | i :: is, v => by
-    rw [List.foldl_cons, foldl_eraseRowSpan_sb is (v.eraseRowSpan i 0 v.cols), sb_eraseRowSpan]
+    rw [List.foldl_cons]
+    exact (foldl_eraseRowSpan_sb is (v.eraseRowSpan i 0 v.cols)).trans (sb_eraseRowSpan v i 0 _)
 
 /-- `ED 1` is the `1` arm of the match, so this is definitional. Having the equation as a lemma
 keeps the match out of callers' proofs, where an in-tactic split leaves an unreduced
@@ -1663,12 +1678,13 @@ theorem eraseScreen_one_eq (v : Vt) :
         (v.eraseLine 1) := by
   rfl
 
-/-- **`ED 1` clears cells and keeps history**, which is the whole difference between it and
-`ED 3` and the reason `restore` can start with a clean slate without discarding the ring it
-is about to replay. -/
-theorem sb_eraseScreen_one (v : Vt) : (v.eraseScreen 1).sb = v.sb := by
-  rw [eraseScreen_one_eq, foldl_eraseRowSpan_sb]
-  show (v.eraseRowSpan v.cursor.y 0 (v.cursor.x + 1)).sb = v.sb
+/-- **`ED 1` clears cells and keeps history**, its rows where they are however they end, which is
+the whole difference between it and `ED 3` and the reason `restore` can start with a clean slate
+without discarding the ring it is about to replay. -/
+theorem sb_eraseScreen_one (v : Vt) : (v.eraseScreen 1).sb.Like v.sb := by
+  rw [eraseScreen_one_eq]
+  refine (foldl_eraseRowSpan_sb _ _).trans ?_
+  show (v.eraseRowSpan v.cursor.y 0 (v.cursor.x + 1)).sb.Like v.sb
   exact sb_eraseRowSpan v v.cursor.y 0 (v.cursor.x + 1)
 
 end Terminal.Vt
@@ -1677,34 +1693,59 @@ namespace Terminal.Render
 
 open Terminal.Vt
 
+/-- The history's rows in their places, however they end: the projection whose equality is
+`Ring.Like`. -/
+def sbPlaced (v : Vt) : Array Row × Nat := (v.sb.data, v.sb.start)
+
+theorem psBlind_sbPlaced : PsBlind sbPlaced := fun _ _ _ => rfl
+
+/-- Rings alike place their rows alike. -/
+theorem sbPlaced_eq {v w : Vt} (h : v.sb.Like w.sb) : sbPlaced v = sbPlaced w := by
+  unfold sbPlaced; rw [h.1, h.2]
+
+/-- Rows placed alike are rings alike. -/
+theorem like_of_sbPlaced {v w : Vt} (h : sbPlaced v = sbPlaced w) : v.sb.Like w.sb :=
+  Prod.mk.inj h
+
+/-- What keeps the history keeps its rows in their places. -/
+theorem Fixes.placed {bs : Bytes} (h : Fixes (fun v : Vt => v.sb) bs) : Fixes sbPlaced bs :=
+  fun v hg hu =>
+    let ⟨h1, h2, h3⟩ := h v hg hu
+    ⟨h1, h2, sbPlaced_eq (.of_eq h3)⟩
+
 theorem sb_csiDispatch_ed1 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 1) :
-    (v.csiDispatch s 0x4A).sb = v.sb := by
+    (v.csiDispatch s 0x4A).sb.Like v.sb := by
   by_cases hi : (s.ignore || !s.takes 0x4A) = true
-  · rw [csiDispatch_skipped _ hi]
+  · rw [csiDispatch_skipped _ hi]; exact .refl _
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
     show
       (if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
-          else v.eraseScreen (s.arg 0 0)).sb =
+          else v.eraseScreen (s.arg 0 0)).sb.Like
         v.sb
     rw [ha, ite_eq_left (show 1 ≤ 2 by decide)]
     exact sb_eraseScreen_one v
 
-theorem fixes_sb_ed1 : Fixes (fun v : Vt => v.sb) (csiNum 1 0x4A) :=
-  fixes_csiNum_arg psBlind_sb 1 0x4A (by decide) (by decide) (by omega) fun w t sub ha =>
-    sb_csiDispatch_ed1 w t
-      (by
-        rw [arg_of_one_of 0 (by simpa using ha)]; rfl)
+theorem fixes_sb_ed1 : Fixes sbPlaced (csiNum 1 0x4A) :=
+  fixes_csiNum_arg psBlind_sbPlaced 1 0x4A (by decide) (by decide) (by omega) fun w t sub ha =>
+    sbPlaced_eq
+      (sb_csiDispatch_ed1 w t
+        (by
+          rw [arg_of_one_of 0 (by simpa using ha)]; rfl))
 
-/-- **The clean slate keeps the ring**: its CUPs move the cursor and its `ED 1` erases cells. -/
-theorem fixes_sb_cleanAnsi : Fixes (fun v : Vt => v.sb) cleanAnsi := by
+/-- **The clean slate keeps the ring's rows**: its CUPs move the cursor and its `ED 1` erases
+cells. -/
+theorem fixes_sb_cleanAnsi : Fixes sbPlaced cleanAnsi := by
   unfold cleanAnsi
   refine
-    ((fixes_csiNum2 psBlind_sb 9999 9999 0x48 (by decide) (by decide) sb_csiDispatch_cup).append
+    ((fixes_csiNum2 psBlind_sb 9999 9999 0x48 (by decide) (by decide)
+            sb_csiDispatch_cup).placed.append
           fixes_sb_ed1).append
       ?_
   rw [show csiPlain 0x48 = csiB ++ [] ++ [0x48] from by simp [csiPlain]]
-  exact fixes_csi_seq psBlind_sb [] 0x48 ParamBytes.nil (by decide) (by decide) sb_csiDispatch_cup
+  exact
+    (fixes_csi_seq psBlind_sb [] 0x48 ParamBytes.nil (by decide) (by decide)
+        sb_csiDispatch_cup).placed
 
 /-! ### The kept alternate screen, between the history and the main paint
 
@@ -1805,7 +1846,8 @@ theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
       A.modes.origin = false ∧
       A.g0Line = false ∧
       A.g1Line = false ∧
-      A.shiftOut = false ∧ A.grid = v.altKept ∧ (∃ g s, A.altGrid = some (g, s)) ∧ A.sb = z.sb := by
+      A.shiftOut = false ∧
+      A.grid = v.altKept ∧ (∃ g s, A.altGrid = some (g, s)) ∧ A.sb.Like z.sb := by
   intro A
   have ht : z.top = 0 := by rw [← stick_top, hst]
   have hb : z.bot = v.rows - 1 := by rw [← stick_bot, hst]
@@ -1832,7 +1874,7 @@ theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
     subst e1; rfl
   -- `SGR 0` and the slate, on the alternate screen
   have hF :=
-    ((fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr).append
+    ((fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr).placed.append
         fixes_sb_cleanAnsi)
       z1 z1g z1n
   have hS := (SMap.append (smap_id_sgrNum 0) smap_id_cleanAnsi) z1 z1g
@@ -1892,12 +1934,13 @@ theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
   rw [hpeel]
   have Ar : A'.rows = v.rows := by
     rw [← dims_snd A', dA, dims_snd]; exact z2r
+  have Asb : A'.sb.Like z.sb := hAsb.trans ((like_of_sbPlaced z2sb).trans (.of_eq z1sb))
   refine
     ⟨by
       rw [← dims_fst A', dA, dims_fst]; exact z2c, Ar, by rw [← stick_top, hAst, stick_top, z2t], by
       rw [← stick_bot, hAst, stick_bot, z2b, Ar], hAg, hAn, hAa, hAins, hAwrap, hAo, by
       rw [← stick_g0, hAst, stick_g0, z20], by rw [← stick_g1, hAst, stick_g1, z21], by
-      rw [← stick_so, hAst, z2st]; exact hso, hAgrid, ?_, hAsb.trans (z2sb.trans z1sb)⟩
+      rw [← stick_so, hAst, z2st]; exact hso, hAgrid, ?_, Asb⟩
   have hi : A'.altGrid.isSome = true := by rw [← stick_alt, hAst, z2st]
   obtain ⟨⟨g, s⟩, h⟩ := Option.isSome_iff_exists.mp hi
   exact ⟨g, s, h⟩
@@ -1928,7 +1971,7 @@ theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
       k.grid.size = v.rows ∧
       (∀ y', (k.getRow y').size = v.cols) ∧
       k.altGrid = none ∧
-      stick k = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ ∧ k.sb = z.sb := by
+      stick k = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ ∧ k.sb.Like z.sb := by
   intro k
   -- the whole stage: the sticky bundle, origin mode, the dimensions and the rows
   obtain ⟨hkg, hks⟩ := smap_keptAnsi v z hg
@@ -1962,20 +2005,20 @@ theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
   generalize hA : z.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept) =
     A at Ac At Ab Ag An Aa Ains Awrap A0 A1 Agrid Aalt Asb gA rA hsplit
   -- the park, the save and DECOM off
-  obtain ⟨pc, pp, pes, hpk⟩ := parkAnsi_frame A v.altSaved gA rA A0 A1 Ains At Ab Ag An Aa
+  obtain ⟨pc, pp, pes, pse, hpk⟩ := parkAnsi_frame A v.altSaved gA rA A0 A1 Ains At Ab Ag An Aa
   have hpark :
     A.feed (parkAnsi v.cols v.altKept v.altSaved) =
       { A with
         cursor := pc, pen := pp,
         modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
-        last := none, ends := pes } := by
+        last := none, ends := pes, sb := { A.sb with ends := pse } } := by
     rw [← Ac, ← Agrid]; exact hpk
   rw [hpark] at hsplit
   generalize hP :
     ({ A with
         cursor := pc, pen := pp,
         modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
-        last := none, ends := pes } :
+        last := none, ends := pes, sb := { A.sb with ends := pse } } :
       Vt) =
     P at hsplit
   have Pg : P.pstate = .ground := by
@@ -2031,7 +2074,7 @@ theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
       show (blankRow k.cols k.pen).size = v.cols
       rw [show (blankRow k.cols k.pen).size = k.cols from by simp [blankRow]]; exact hkc
   · rw [hsplit, ← hR, ← hQ, ← hP]
-    exact Asb
+    exact (Ring.like_ends A.sb pse).trans Asb
 
 /-- The post-paint receiver retains the prologue's geometry, region and ASCII
 translation. The alt branch resets the same full-screen region at its switch. -/
@@ -2104,8 +2147,9 @@ discharges both, since `restore` opens with `ESC`, whose decoder step leaves not
 
 /-- **The screens, painted — main screen.** After the clear-and-paint prefix and
 `screensAnsi`, any `Good`/`Renderable` receiver of the session's dimensions is ground and
-quiesced, holds `v.grid` in the paint modes, and holds the ring the history stage built: the
-paint's last `CRLF` does not scroll because `hvren.main.1` pins the row count. -/
+quiesced, holds `v.grid` in the paint modes, and holds the rows of the ring the history stage
+built where it put them, however rule A then ends the newest: the paint's last `CRLF` does not
+scroll because `hvren.main.1` pins the row count. -/
 theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (halt : v.altGrid = none) (hpos : 0 < v.cols) (hvren : Renderable v) :
@@ -2115,7 +2159,7 @@ theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
       u.grid = v.grid ∧
       u.modes.insert = false ∧
       u.modes.wrap = true ∧
-      u.sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
+      u.sb.Like (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   intro u
   obtain ⟨e1, e2, -, -, e5, -, e7, -, -, -, -, -, -, -, -, est⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
@@ -2337,7 +2381,8 @@ theorem getRow_size_replicate {u : Vt} {n c : Nat} {p : Pen}
 /-- **The state the discarded main paint leaves.** Feed a receiver `z` in the prologue's
 canonical entry state the main paint `gridAnsi mg`: the grid becomes `mg` and every field the
 park and the second paint read is left intact — dimensions, region, no alt screen, the decoder
-quiesced, the three paint modes and the ASCII charsets. -/
+quiesced, the three paint modes and the ASCII charsets — and the history keeps its rows where
+they are. -/
 theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols = cols)
     (hrows : z.rows = rows) (htop : z.top = 0) (hbot : z.bot = rows - 1) (hg : z.pstate = .ground)
     (hun : z.u8need = 0) (hua : z.u8acc = 0) (hins : z.modes.insert = false)
@@ -2356,7 +2401,8 @@ theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols
       s.u8acc = 0 ∧
       s.modes.insert = false ∧
       s.modes.wrap = true ∧
-      s.modes.origin = false ∧ s.g0Line = false ∧ s.g1Line = false ∧ s.grid = mg ∧ s.sb = z.sb := by
+      s.modes.origin = false ∧
+      s.g0Line = false ∧ s.g1Line = false ∧ s.grid = mg ∧ s.sb.Like z.sb := by
   intro s
   obtain ⟨hAgrid, -, hAun, hAua, hAins, hAwrap, hAsb⟩ :=
     gridAnsi_writes_rows (u := z) (tg := mg) hcols hrows hpos htop hbot hg hun hua hins hwrap hg0
@@ -2397,7 +2443,7 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
       u.grid = v.grid ∧
       u.modes.insert = false ∧
       u.modes.wrap = true ∧
-      u.sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
+      u.sb.Like (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   intro u
   obtain ⟨e1, e2, -, -, e5, -, e7, -, -, -, -, -, -, -, -, est⟩ :=
     paint_entry v w hgood hren hcols hrows hua hun
@@ -2426,13 +2472,14 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
       (gridAnsi mainGrid) =
     s at sc sr st sbt salt sg sn sa sins swrap sorg s0 s1 sgrid ssb hgs hrs
   -- the park: cursor, pen, origin mode and how the rows end only
-  obtain ⟨pc, pp, pes, hpk⟩ := parkAnsi_frame s ms hgs hrs s0 s1 sins st (by rw [sbt, sr]) sg sn sa
+  obtain ⟨pc, pp, pes, pse, hpk⟩ :=
+    parkAnsi_frame s ms hgs hrs s0 s1 sins st (by rw [sbt, sr]) sg sn sa
   have hpark :
     s.feed (parkAnsi v.cols mainGrid ms) =
       { s with
         cursor := pc, pen := pp,
         modes := if ms.origin then { s.modes with origin := true } else s.modes, last := none,
-        ends := pes } := by
+        ends := pes, sb := { s.sb with ends := pse } } := by
     rw [← sc, ← sgrid]; exact hpk
   -- the switch: a blank grid of the receiver's shape, the region whole, ASCII around it
   obtain ⟨hZcols, hZrows, hZtop, hZbot, hZg, hZun, hZua, hZmodes, hZg0, hZg1, hZgrid, hZsb⟩ :=
@@ -2479,7 +2526,8 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     rw [hpark]; exact sa
   have hpn : (s.feed (parkAnsi v.cols mainGrid ms)).u8need = 0 := by
     rw [hpark]; exact sn
-  have hpsb : (s.feed (parkAnsi v.cols mainGrid ms)).sb = s.sb := by rw [hpark]
+  have hpsb : (s.feed (parkAnsi v.cols mainGrid ms)).sb.Like s.sb := by
+    rw [hpark]; exact Ring.like_ends s.sb pse
   have hfin :=
     gridAnsi_writes_rows (u := z.feed (originOffAnsi ms)) (tg := v.grid) (cols := v.cols) (rows :=
       v.rows)
@@ -2535,7 +2583,7 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
   have hoffsb : (z.feed (originOffAnsi ms)).sb = z.sb := by rw [hoff]
   exact
     ⟨hfin.2.1, hfin.2.2.1, hfin.1, hfin.2.2.2.2.1, hfin.2.2.2.2.2.1,
-      hfin.2.2.2.2.2.2.trans (hoffsb.trans (hZsb.trans (hpsb.trans ssb)))⟩
+      hfin.2.2.2.2.2.2.trans ((Ring.Like.of_eq (hoffsb.trans hZsb)).trans (hpsb.trans ssb))⟩
 
 /-- **The screens, painted**, on either screen; the paint's column bounds come from `Good w`
 through `hcols`. -/
@@ -2547,7 +2595,7 @@ theorem screens_paint (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
       u.grid = v.grid ∧
       u.modes.insert = false ∧
       u.modes.wrap = true ∧
-      u.sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
+      u.sb.Like (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   have hpos : 0 < v.cols := by
     rw [← hcols]; exact hgood.colsPos
   match halt : v.altGrid with

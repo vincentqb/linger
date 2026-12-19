@@ -938,10 +938,12 @@ theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : c
     (hins : v.modes.insert = false) (hpend : v.cursor.pending = false) :
     v.print ch =
       {
-        ((v.clearPending.putCell v.cursor.x v.cursor.y
-                  { base := ch, marks := [], width := 1, pen := v.pen }).mendRow
-              v.cursor.x v.cursor.y).printAdvance
-          1 with
+        Vt.unpadAbove
+          (((v.clearPending.putCell v.cursor.x v.cursor.y
+                    { base := ch, marks := [], width := 1, pen := v.pen }).mendRow
+                v.cursor.x v.cursor.y).printAdvance
+            1)
+          v.cursor.y with
         last := some (printableChar ch) } := by
   unfold Vt.print
   simp only [hpc, hw]
@@ -971,6 +973,7 @@ theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : c
       (repeatable_print v ch
         (by
           rw [hpc, hw]; decide))]
+  rw [cursorY_printAdvance]
   rfl
 
 theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : charWidth ch = 2)
@@ -978,12 +981,14 @@ theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : cha
     (hfit : v.cursor.x + 1 < v.cols) :
     v.print ch =
       {
-        (((v.clearPending.putCell v.cursor.x v.cursor.y
-                      { base := ch, marks := [], width := 2, pen := v.pen }).putCell
-                  (v.cursor.x + 1) v.cursor.y
-                  (Cell.shadow { base := ch, marks := [], width := 2, pen := v.pen })).mendRow
-              v.cursor.x v.cursor.y).printAdvance
-          2 with
+        Vt.unpadAbove
+          ((((v.clearPending.putCell v.cursor.x v.cursor.y
+                        { base := ch, marks := [], width := 2, pen := v.pen }).putCell
+                    (v.cursor.x + 1) v.cursor.y
+                    (Cell.shadow { base := ch, marks := [], width := 2, pen := v.pen })).mendRow
+                v.cursor.x v.cursor.y).printAdvance
+            2)
+          v.cursor.y with
         last := some (printableChar ch) } := by
   unfold Vt.print
   simp only [hpc, hw]
@@ -1035,6 +1040,7 @@ theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : cha
       (repeatable_print v ch
         (by
           rw [hpc, hw]; decide))]
+  rw [cursorY_printAdvance]
   rfl
 
 theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWidth m = 0)
@@ -1045,8 +1051,10 @@ theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWi
         (v.putCell (v.cursor.x - 1) v.cursor.y
               { v.getCell (v.cursor.x - 1) v.cursor.y with
                 marks := (v.getCell (v.cursor.x - 1) v.cursor.y).marks ++ [m] }).mendRow
-          (v.cursor.x - 1) v.cursor.y with
-        last := if isFormatter m.toNat then none else v.last } := by
+          (v.cursor.x - 1)
+          v.cursor.y with
+        last := if isFormatter m.toNat then none else v.last
+        ends := v.markEnds (v.cursor.x - 1) } := by
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_left (by decide)]
@@ -1075,7 +1083,8 @@ theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw 
               { v.getCell v.cursor.x v.cursor.y with
                 marks := (v.getCell v.cursor.x v.cursor.y).marks ++ [m] }).mendRow
           v.cursor.x v.cursor.y with
-        last := if isFormatter m.toNat then none else v.last } := by
+        last := if isFormatter m.toNat then none else v.last
+        ends := v.markEnds v.cursor.x } := by
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_left (by decide)]
@@ -1101,8 +1110,10 @@ theorem print_mark_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw :
         (v.putCell (v.cursor.x - 1 - 1) v.cursor.y
               { v.getCell (v.cursor.x - 1 - 1) v.cursor.y with
                 marks := (v.getCell (v.cursor.x - 1 - 1) v.cursor.y).marks ++ [m] }).mendRow
-          (v.cursor.x - 1 - 1) v.cursor.y with
-        last := if isFormatter m.toNat then none else v.last } := by
+          (v.cursor.x - 1 - 1)
+          v.cursor.y with
+        last := if isFormatter m.toNat then none else v.last
+        ends := v.markEnds (v.cursor.x - 1 - 1) } := by
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_left (by decide)]
@@ -1129,8 +1140,10 @@ theorem print_mark_pending_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = 
         (v.putCell (v.cursor.x - 1) v.cursor.y
               { v.getCell (v.cursor.x - 1) v.cursor.y with
                 marks := (v.getCell (v.cursor.x - 1) v.cursor.y).marks ++ [m] }).mendRow
-          (v.cursor.x - 1) v.cursor.y with
-        last := if isFormatter m.toNat then none else v.last } := by
+          (v.cursor.x - 1)
+          v.cursor.y with
+        last := if isFormatter m.toNat then none else v.last
+        ends := v.markEnds (v.cursor.x - 1) } := by
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_left (by decide)]
@@ -1358,10 +1371,10 @@ theorem all_laid_of_gridOk {cols rows : Nat} {g : Array Row} (h : GridOk cols ro
   intro x hx
   exact laid_of_rowOk (rowOk_of_mem h hx)
 
-/-- **A state a repaint can reproduce, whose bounds hold and whose history is laid out, is laid
-out** (`Vt.laidOut`). -/
+/-- **A state a repaint can reproduce, whose bounds hold, whose history is laid out and whose rows
+end as the door keeps them, is laid out** (`Vt.laidOut`, `Vt.endsJudged`). -/
 theorem laidOut_of {v : Vt} (h : Renderable v) (hg : Good v)
-    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) : v.laidOut = true := by
+    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hj : v.endsJudged = true) : v.laidOut = true := by
   unfold Vt.laidOut
   have hsb : v.sb.data.toList.all Ref.laid = true :=
     List.all_eq_true.2 fun x hx => hh x (ring_mem_toList.2 hx)
@@ -1382,7 +1395,7 @@ theorem laidOut_of {v : Vt} (h : Renderable v) (hg : Good v)
       exact ⟨ha.1, all_laid_of_gridOk ha⟩
   have hle : v.sb.data.size ≤ sbCap := hg.sbLe
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
-  exact ⟨⟨⟨⟨h.main.1, all_laid_of_gridOk h.main⟩, halt⟩, hsb⟩, hle⟩
+  exact ⟨⟨⟨⟨⟨h.main.1, all_laid_of_gridOk h.main⟩, halt⟩, hsb⟩, hle⟩, hj⟩
 
 /-- A state laid out is its own fit. -/
 theorem fit_of_laidOut {v : Vt} (h : v.laidOut = true) : v.fit = v := by simp [Vt.fit, h]
@@ -1392,14 +1405,16 @@ theorem sb_laid_of_laidOut {v : Vt} (h : v.laidOut = true) :
     ∀ r ∈ v.sb.toList, Ref.laid r = true := by
   unfold Vt.laidOut at h
   simp only [Bool.and_eq_true] at h
-  have hsb : v.sb.data.toList.all Ref.laid = true := h.1.2
+  have hsb : v.sb.data.toList.all Ref.laid = true := h.1.1.2
   intro r hr
   exact List.all_eq_true.1 hsb r (ring_mem_toList.1 hr)
 
-/-- **A state a repaint can reproduce, whose bounds hold and whose history is laid out, is its own
-fit**, and so is every live one (`historyLaid_of_liveReachable`). -/
+/-- **A state a repaint can reproduce, whose bounds hold, whose history is laid out and whose rows
+end as the door keeps them, is its own fit**, and so is every live one
+(`historyLaid_of_liveReachable`). -/
 theorem fit_of_renderable {v : Vt} (h : Renderable v) (hg : Good v)
-    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) : v.fit = v := fit_of_laidOut (laidOut_of h hg hh)
+    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hj : v.endsJudged = true) : v.fit = v :=
+  fit_of_laidOut (laidOut_of h hg hh hj)
 
 /-! ### The decoder's door, part two — the shape half
 
@@ -1601,9 +1616,9 @@ theorem ofDecoded_narrow {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
   exact fun r hr => hn r (Array.mem_toList_iff.1 (ring_mem_toList.1 hr))
 
 /-- **Nothing good is rejected.** The other half of the door: a `Vt` that is `Good`,
-`Renderable` and ruler-consistent and whose history is laid out, no row of it over 1000 cells —
-which every live session's is, by `good_init`, `renderable_init` and the frame lemmas, and
-uniformly by
+`Renderable` and ruler-consistent, whose history is laid out, no row of it over 1000 cells, and
+whose rows end as the door keeps them (`Vt.endsJudged`) — which every live session's is, by
+`good_init`, `renderable_init` and the frame lemmas, and uniformly by
 `good_of_liveReachable`/`renderable_of_liveReachable`/`tabsOk_of_liveReachable`/
 `historyLaid_of_liveReachable` — survives the door unchanged, modulo the parser state a
 checkpoint deliberately forgets: the fit keeps it as it is (`fit_of_laidOut`).
@@ -1615,13 +1630,14 @@ It is also exactly what `Checkpoint.rt_vt` needs, which is why the round-trip th
 the same hypotheses.
 
 **This is the mirror**, and the hypotheses beyond `Good` are its whole cost: `hren`, `htabs`,
-`hh` and `hn` propagate from here to `rt_vt`, `load_save`, `load_save_exact` and the `resume_*`
-claims. `hren` and `htabs` cannot be dropped in favour of deriving them at the door — that is
-what "validate, not clamp" means, and establishing `Renderable` from a bad record would mean
-rebuilding the grid, which is `Vt.resize`, which the resume path refuses. `hh` is what keeps the
-fit from laying the history out anew, and `hn` the door's bound on the history's rows. -/
+`hh`, `hn` and `hj` propagate from here to `rt_vt`, `load_save`, `load_save_exact` and the
+`resume_*` claims. `hren` and `htabs` cannot be dropped in favour of deriving them at the door —
+that is what "validate, not clamp" means, and establishing `Renderable` from a bad record would
+mean rebuilding the grid, which is `Vt.resize`, which the resume path refuses. `hh` is what keeps
+the fit from laying the history out anew, and `hn` the door's bound on the history's rows. -/
 theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v)
-    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hn : ∀ r ∈ v.sb.toList, r.size ≤ 1000) :
+    (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hn : ∀ r ∈ v.sb.toList, r.size ≤ 1000)
+    (hj : v.endsJudged = true) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
         v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
         v.ends v.stashEnds v.keptEnds =
@@ -1638,7 +1654,7 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
         { v with
           pstate := .ground, u8need := 0, u8acc := 0 } =
       v.quiesce :=
-    fit_of_laidOut (laidOut_of hren h hh : v.laidOut = true)
+    fit_of_laidOut (laidOut_of hren h hh hj : v.laidOut = true)
   unfold Vt.ofDecoded Vt.fitWithin
   simp only [hd, ↓reduceDIte]
   rw [hl, hq]
@@ -2019,9 +2035,9 @@ theorem renderable_printMark {v : Vt} (h : Renderable v) (ch : Char)
   unfold Vt.printMark
   dsimp only
   repeat' split
-  all_goals with_reducible first
-    | exact h
-    | exact renderable_addMark h _ _ _ hpc hw (by omega)
+  all_goals first
+    | with_reducible exact h
+    | exact renderable_congr (renderable_addMark h _ _ _ hpc hw (by omega)) rfl rfl rfl rfl rfl
 
 /-! #### Whole-row moves, and the stages around a write -/
 
@@ -2124,6 +2140,11 @@ theorem renderable_setEnd {v : Vt} (h : Renderable v) (y : Nat) (e : End) :
     Renderable (v.setEnd y e) :=
   renderable_congr h rfl rfl rfl rfl rfl
 
+/-- Nor is how the row above a row, or the history's newest row, ends (`Vt.unpadAbove`). -/
+theorem renderable_unpadAbove {v : Vt} (h : Renderable v) (y : Nat) (on : Bool) :
+    Renderable (v.unpadAbove y on) :=
+  renderable_congr h rfl rfl rfl rfl rfl
+
 theorem renderable_printEnds {v : Vt} (h : Renderable v) (w : Nat) :
     Renderable (v.printEnds w) :=
   renderable_congr h rfl rfl rfl rfl rfl
@@ -2158,7 +2179,7 @@ theorem renderable_printWideWrap {v : Vt} (h : Renderable v) (w : Nat) :
         (fun u => u.putCell v.cursor.x v.cursor.y (Cell.erased v.pen))
         (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ (cellOk_erased v.pen))
         (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
-    exact renderable_wrapEnding hm _
+    exact renderable_wrapEnding (renderable_unpadAbove hm _ _) _
   · exact h
 
 /-- Insert mode shifts cells within a row and then repairs it. Every cell it
@@ -2196,9 +2217,16 @@ theorem renderable_print {v : Vt} (h : Renderable v) (ch : Char) :
     split
     · exact renderable_set_last hm _
     · exact hm
-  · exact renderable_set_last (renderable_printAdvance (renderable_printPut
-      (renderable_printShift (renderable_printWideWrap (renderable_printWrap h) _) _) _ _
-        (hpc' v ch) rfl) _) _
+  · exact
+      renderable_set_last
+        (renderable_unpadAbove
+          (renderable_printAdvance
+            (renderable_printPut
+              (renderable_printShift (renderable_printWideWrap (renderable_printWrap h) _) _) _ _
+              (hpc' v ch) rfl)
+            _)
+          _ _)
+        _
 
 /-! #### Erase, insert, delete -/
 

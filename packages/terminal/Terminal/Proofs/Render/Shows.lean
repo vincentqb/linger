@@ -87,19 +87,20 @@ theorem pendingAnsi_ne_nil {cols rows : Nat} {grid : Array Row} {cur : Cursor} (
 
 /-- **A park establishes its saved cursor exactly**, deferred wrap included, on a receiver in the
 paint's state whose grid can be repainted: the cursor, the pen and origin mode, which it turns on
-with the saved one, and, its sequences, REP's character, and nothing else but how the row of a
-deferred wrap ends, which the reprint of its margin glyph ends soft if it ended with a pad
-(`marginEnds`). -/
+with the saved one, and, its sequences, REP's character, and nothing else but how the rows and the
+history's rows end, which the reprint of a deferred wrap's margin glyph may change (`marginEnds`,
+rule A). -/
 theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hins : w.modes.insert = false) (htop : w.top = 0)
     (hbot : w.bot = w.rows - 1) (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0)
     (hx : sv.cur.x < w.cols) (hy : sv.cur.y < w.rows)
     (hpx : sv.cur.pending = true → sv.cur.x + 1 = w.cols) :
-    w.feed (parkAnsi w.cols w.grid sv) =
-      { w with
-        cursor := sv.cur, pen := sv.pen,
-        modes := if sv.origin then { w.modes with origin := true } else w.modes, last := none,
-        ends := if sv.cur.pending then marginEnds w.ends w.rows sv.cur.y else w.ends } := by
+    ∃ es se : Array End,
+      w.feed (parkAnsi w.cols w.grid sv) =
+        { w with
+          cursor := sv.cur, pen := sv.pen,
+          modes := if sv.origin then { w.modes with origin := true } else w.modes, last := none,
+          ends := es, sb := { w.sb with ends := se } } := by
   generalize hm : (if sv.origin then { w.modes with origin := true } else w.modes) = M
   obtain ⟨c1, l1, hw1⟩ :
     ∃ c1 l1,
@@ -154,7 +155,7 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
   have r3 : Renderable u := e3 ▸ renderable_feed hr _
   have huc : u.cols = w.cols := by rw [← hu]
   have hug : u.grid = w.grid := by rw [← hu]
-  have he :=
+  obtain ⟨es, se, he⟩ :=
     pendingAnsi_feed_eq u sv.cur (sv.cur.y + 1) sv.pen g3 r3
       (by
         rw [← hu]; exact h0)
@@ -190,10 +191,9 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
             rw [← hu]; exact hy)
           hp
           (by
-            rw [← hu]; exact hpx hp)),
-      ite_eq_left hp]
+            rw [← hu]; exact hpx hp))]
     subst hu
-    rfl
+    exact ⟨es, se, rfl⟩
   · have hnil : pendingAnsi u.cols u.grid sv.cur (sv.cur.y + 1) sv.pen = [] := by
       unfold pendingAnsi
       simp [hp]
@@ -203,7 +203,8 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
       revert hp
       cases sv.cur
       simp
-    rw [hc, ite_eq_right hp]
+    rw [hc]
+    exact ⟨w.ends, w.sb.ends, rfl⟩
 
 /-- `G0` as `charsetsAround` designates it before its save: DEC Special Graphics when the stash
 holds it, and nothing otherwise. -/
@@ -397,24 +398,23 @@ theorem charsetsSwitch_stash (s : Saved) {X : Vt} (halt : X.altGrid = none)
 
 /-- **The DECSC slot's replay installs the session's slot exactly**, cursor with its deferred
 wrap, pen, origin mode and character sets, on a receiver in the paint's state that already shows
-the session's grid; it changes nothing else but the cursor, the pen, how the rows end and REP's
-character. -/
+the session's grid; it changes nothing else but the cursor, the pen, how the rows and the
+history's rows end and REP's character. -/
 theorem savedAnsi_eq (v w : Vt) (hgv : Good v) (hg : Good w) (hr : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hgrid : w.grid = v.grid)
     (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hso : w.shiftOut = false)
     (hins : w.modes.insert = false) (ho : w.modes.origin = false) (htop : w.top = 0)
     (hbot : w.bot = w.rows - 1) (hps : w.pstate = .ground) (hun : w.u8need = 0)
     (hua : w.u8acc = 0) :
-    ∃ c p es,
+    ∃ c p es se,
       w.feed (savedAnsi v) =
         { w with
-          cursor := c, pen := p, saved := v.saved, last := none, ends := es } := by
-  have hpk :=
+          cursor := c, pen := p, saved := v.saved, last := none, ends := es,
+          sb := { w.sb with ends := se } } := by
+  obtain ⟨E, S, hpk⟩ :=
     parkAnsi_eq w v.saved hg hr h0 h1 hins htop hbot hps hun hua (hcols ▸ hgv.savX)
       (hrows ▸ hgv.savY) (fun h => hcols ▸ hgv.savPendX h)
   generalize hM : (if v.saved.origin then { w.modes with origin := true } else w.modes) = M at hpk
-  generalize hE : (if v.saved.cur.pending then marginEnds w.ends w.rows v.saved.cur.y else w.ends) =
-    E at hpk
   rw [show
       savedAnsi v =
         parkAnsi w.cols w.grid v.saved ++ charsetsAround v.saved (escSeq 0x37) ++
@@ -424,7 +424,8 @@ theorem savedAnsi_eq (v w : Vt) (hgv : Good v) (hg : Good w) (hr : Renderable w)
     feed_append, feed_append, hpk,
     charsetsSave_feed v.saved (X :=
       { w with
-        cursor := v.saved.cur, pen := v.saved.pen, modes := M, last := none, ends := E })
+        cursor := v.saved.cur, pen := v.saved.pen, modes := M, last := none, ends := E,
+        sb := { w.sb with ends := S } })
       hps hun h0 h1 hso]
   have hmeq : ({ w.modes with origin := false } : Modes) = w.modes := by rw [← ho]
   have hsv :
@@ -439,7 +440,7 @@ theorem savedAnsi_eq (v w : Vt) (hgv : Good v) (hg : Good w) (hr : Renderable w)
     simp only [Bool.false_eq_true, ↓reduceIte] at hM ⊢
     subst hM
     exact
-      ⟨v.saved.cur, v.saved.pen, E, by
+      ⟨v.saved.cur, v.saved.pen, E, S, by
         rw [hsv w.modes.origin (ho.trans hs.symm)]; rfl⟩
   · rw [hs] at hM
     simp only [↓reduceIte] at hM ⊢
@@ -447,7 +448,7 @@ theorem savedAnsi_eq (v w : Vt) (hgv : Good v) (hg : Good w) (hr : Renderable w)
     rw [modeSet_feed_eq 6 false (by decide) (by decide) ?hg ?hu]
     · simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hps]
       rw [hmeq, hsv true hs.symm]
-      exact ⟨_, _, _, rfl⟩
+      exact ⟨_, _, _, _, rfl⟩
     · exact hps
     · exact hun
 
@@ -481,16 +482,15 @@ theorem kept_slot {z v : Vt} (hgv : Good v) (hgood : Good z) (hren : Renderable 
   generalize hA : z.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept) =
     A at Ac Ar At Ab Ag An Aa Ains Ao A0 A1 Aso Agrid Aalt gA rA hsplit
   rw [hsplit]
-  -- the park, exactly
-  have hpark :
-    A.feed (parkAnsi v.cols v.altKept v.altSaved) =
-      { A with
-        cursor := v.altSaved.cur, pen := v.altSaved.pen,
-        modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
-        last := none,
-        ends :=
-          if v.altSaved.cur.pending then marginEnds A.ends A.rows v.altSaved.cur.y
-          else A.ends } := by
+  -- the park, exactly but for how the rows end
+  obtain ⟨es, se, hpark⟩ :
+    ∃ es se : Array End,
+      A.feed (parkAnsi v.cols v.altKept v.altSaved) =
+        { A with
+          cursor := v.altSaved.cur, pen := v.altSaved.pen,
+          modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
+          last := none, ends := es, sb := { A.sb with ends := se } } :=
+    by
     rw [← Ac, ← Agrid]
     exact
       parkAnsi_eq A v.altSaved gA rA A0 A1 Ains At Ab Ag An Aa
@@ -504,9 +504,7 @@ theorem kept_slot {z v : Vt} (hgv : Good v) (hgood : Good z) (hren : Renderable 
     ({ A with
         cursor := v.altSaved.cur, pen := v.altSaved.pen,
         modes := if v.altSaved.origin then { A.modes with origin := true } else A.modes,
-        last := none,
-        ends :=
-          if v.altSaved.cur.pending then marginEnds A.ends A.rows v.altSaved.cur.y else A.ends } :
+        last := none, ends := es, sb := { A.sb with ends := se } } :
       Vt) =
     P at hpark
   rw [hpark]
@@ -888,13 +886,15 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
         (gridAnsi mainGrid) =
       s at sc sr st sbt salt sg sn sa sins sorg s0 s1 sgrid hgs hrs sso
     obtain ⟨hmx, hmy⟩ := hgv.altCur mainGrid ms halt
-    -- the park, exactly
-    have hpark :
-      s.feed (parkAnsi v.cols mainGrid ms) =
-        { s with
-          cursor := ms.cur, pen := ms.pen,
-          modes := if ms.origin then { s.modes with origin := true } else s.modes, last := none,
-          ends := if ms.cur.pending then marginEnds s.ends s.rows ms.cur.y else s.ends } := by
+    -- the park, exactly but for how the rows end
+    obtain ⟨es, se, hpark⟩ :
+      ∃ es se : Array End,
+        s.feed (parkAnsi v.cols mainGrid ms) =
+          { s with
+            cursor := ms.cur, pen := ms.pen,
+            modes := if ms.origin then { s.modes with origin := true } else s.modes, last := none,
+            ends := es, sb := { s.sb with ends := se } } :=
+      by
       rw [← sc, ← sgrid]
       exact
         parkAnsi_eq s ms hgs hrs s0 s1 sins st (by rw [sbt, sr]) sg sn sa (by omega) (by omega)
@@ -1052,7 +1052,7 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
     rw [hsu]
     cases v.shiftOut <;> rfl
   -- the DECSC slot
-  obtain ⟨c1, p1, e1, hsa⟩ :=
+  obtain ⟨c1, p1, e1, se1, hsa⟩ :=
     savedAnsi_eq v u hgv hg hr hcols hrows hgrid h0 h1 hso hins ho ht (hb.trans (by rw [hrows])) hp
       hn ha
   have hdeq :
@@ -1193,7 +1193,7 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
       { b with
         cursor := { x := v.cursor.x, y := v.cursor.y, pending := false }, last := none } :=
     renderable_congr hren rfl rfl rfl rfl rfl
-  have hpd :=
+  obtain ⟨pe, pse, hpd⟩ :=
     cursorPendingAnsi_feed_eq v
       { b with
         cursor := { x := v.cursor.x, y := v.cursor.y, pending := false }, last := none }

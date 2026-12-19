@@ -70,9 +70,12 @@ theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cu
   have hh : ∀ r ∈ v.sb.toList, Ref.laid r = true := by
     rw [hv]
     exact sb_laid_of_laidOut (laidOut_fit _)
+  have hj : v.endsJudged = true := by
+    rw [hv]
+    exact endsJudged_of_laidOut (laidOut_fit _)
   unfold Vt.Decodable
   rw [ofDecoded_of_good (ofDecoded_good h) (ofDecoded_renderable h) (ofDecoded_tabsOk h) hh
-      (ofDecoded_narrow h),
+      (ofDecoded_narrow h) hj,
     hq]
 
 /-- **The shape hypothesis, discharged.** Every state a live session can hold is
@@ -805,11 +808,33 @@ the guard's `top = 0` makes it. -/
 theorem scrollUpIn_sb_push (v : Vt) (bot : Nat) (halt : v.altGrid = none) :
     (v.scrollUpIn 0 bot true).sb = v.sb.push (v.getRow 0) (v.rowEnd 0) := by
   show
-    (if ((0 : Nat) == 0 && v.altGrid.isNone) = true then
-        if true = true then v.sb.push (v.getRow 0) (v.rowEnd 0) else v.sb.hardenNewest
+    (if ((0 : Nat) == 0 && v.altGrid.isNone && true) = true then v.sb.push (v.getRow 0) (v.rowEnd 0)
       else v.sb) =
       _
-  rw [ite_eq_left (by simp [halt]), ite_eq_left rfl]
+  rw [ite_eq_left (by simp [halt])]
+
+/-- **What a scroll that keeps history does to it**: it pushes the evicted row, ending as it did,
+when the region's top is the main screen's, and leaves the history alone otherwise. -/
+theorem sb_scrollUpIn_true (v : Vt) (top bot : Nat) :
+    (v.scrollUpIn top bot true).sb =
+      if (top == 0 && v.altGrid.isNone) = true then v.sb.push (v.getRow top) (v.rowEnd top)
+      else v.sb := by
+  by_cases ht : top = 0
+  · subst ht
+    show
+      (if ((0 : Nat) == 0 && v.altGrid.isNone && true) = true then
+          v.sb.push (v.getRow 0) (v.rowEnd 0)
+        else v.sb) =
+        _
+    rw [Bool.and_true]
+  · unfold Vt.scrollUpIn Vt.scrollUpPush
+    dsimp only
+    rw [sb_unpadAbove_ne _ _ _ ht]
+    show
+      (if (top == 0 && v.altGrid.isNone && true) = true then v.sb.push (v.getRow top) (v.rowEnd top)
+        else v.sb) =
+        _
+    rw [Bool.and_true]
 
 /-- **A line feed at the region bottom scrolls**: `lineFeed_interior`'s twin, and the
 bridge `crlf_scroll_step` composes with the two theorems above. -/
@@ -927,6 +952,7 @@ theorem cursor_print_narrow_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch
       { v.cursor with
         x := v.cursor.x + 1, pending := false } := by
   rw [print_narrow_eq hpc hw hins hpend]
+  simp only [cursor_unpadAbove]
   obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
       (fun u =>
@@ -948,6 +974,7 @@ theorem cursor_print_narrow_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = 
       { v.cursor with
         x := v.cols - 1, pending := true } := by
   rw [print_narrow_eq hpc hw hins hpend]
+  simp only [cursor_unpadAbove]
   obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
       (fun u =>
@@ -969,6 +996,7 @@ theorem cursor_print_wide_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
       { v.cursor with
         x := v.cursor.x + 2, pending := false } := by
   rw [print_wide_eq hpc hw hins hpend hfit]
+  simp only [cursor_unpadAbove]
   obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
       (fun u =>
@@ -995,6 +1023,7 @@ theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch
       { v.cursor with
         x := v.cols - 1, pending := true } := by
   rw [print_wide_eq hpc hw hins hpend hfit]
+  simp only [cursor_unpadAbove]
   obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
       (fun u =>
@@ -1867,12 +1896,11 @@ theorem csiDispatch_su_history (v : Vt) (s : CsiState) :
   have one (w : Vt) : w.scrollUp.sb = w.sb ∨ ∃ r e, w.scrollUp.sb = w.sb.push r e := by
     have hsb :
       w.scrollUp.sb =
-        if (w.top == 0 && w.altGrid.isNone) = true then
-          if true = true then w.sb.push (w.getRow w.top) (w.rowEnd w.top) else w.sb.hardenNewest
+        if (w.top == 0 && w.altGrid.isNone) = true then w.sb.push (w.getRow w.top) (w.rowEnd w.top)
         else w.sb :=
-      rfl
+      sb_scrollUpIn_true w w.top w.bot
     by_cases h : (w.top == 0 && w.altGrid.isNone) = true
-    · exact Or.inr ⟨w.getRow w.top, w.rowEnd w.top, by rw [hsb, ite_eq_left h, ite_eq_left rfl]⟩
+    · exact Or.inr ⟨w.getRow w.top, w.rowEnd w.top, by rw [hsb, ite_eq_left h]⟩
     · exact Or.inl (by rw [hsb, ite_eq_right h])
   have pushes (k : Nat) :
     ∃ rows : List (Row × End),

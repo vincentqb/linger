@@ -121,12 +121,20 @@ theorem sb_setCol (w : Vt) (x : Nat) : (w.setCol x).sb = w.sb := by rw [frame_se
 
 theorem sb_moveTo (w : Vt) (x y : Nat) : (w.moveTo x y).sb = w.sb := by rw [frame_moveTo]
 
-theorem sb_eraseLine (w : Vt) (m : Nat) : (w.eraseLine m).sb = w.sb := by rw [frame_eraseLine]
+/-- An erase in the line keeps the history's rows. -/
+theorem like_eraseLine (w : Vt) (m : Nat) : (w.eraseLine m).sb.Like w.sb := by
+  rw [frame_eraseLine]; exact Ring.like_ends w.sb _
 
 theorem sb_clearPending (w : Vt) : w.clearPending.sb = w.sb := rfl
 
-theorem sb_eraseChars (w : Vt) (n : Nat) : (w.eraseChars n).sb = w.sb := by
-  unfold Vt.eraseChars; rw [frame_eraseRowSpan]
+/-- ECH keeps the history's rows. -/
+theorem like_eraseChars (w : Vt) (n : Nat) : (w.eraseChars n).sb.Like w.sb := ⟨rfl, rfl⟩
+
+/-- ICH keeps the history's rows. -/
+theorem like_insertChars (w : Vt) (n : Nat) : (w.insertChars n).sb.Like w.sb := ⟨rfl, rfl⟩
+
+/-- DCH keeps the history's rows. -/
+theorem like_deleteChars (w : Vt) (n : Nat) : (w.deleteChars n).sb.Like w.sb := ⟨rfl, rfl⟩
 
 theorem sb_applySgr (w : Vt) (ps : List (Nat × Bool)) : (w.applySgr ps).sb = w.sb := by
   rw [frame_applySgr]
@@ -151,9 +159,9 @@ theorem like_repeatAtMost (w : Vt) (cap count : Nat) {f : Vt → Vt} (hf : ∀ x
     (w.repeatAtMost cap count f).sb.Like w.sb :=
   like_foldl (f := fun x (_ : Nat) => f x) (fun x _ => hf x) _ w
 
-/-- Every erase of the screen but `ED 3` keeps the history. -/
-theorem sb_eraseScreen (w : Vt) (m : Nat) (hm : m ≠ 3) : (w.eraseScreen m).sb = w.sb := by
-  rw [frame_eraseScreen]; simp [hm]
+/-- Every erase of the screen but `ED 3` keeps the history's rows. -/
+theorem like_eraseScreen (w : Vt) (m : Nat) (hm : m ≠ 3) : (w.eraseScreen m).sb.Like w.sb := by
+  rw [frame_eraseScreen, ite_eq_right hm]; exact Ring.like_ends w.sb _
 
 theorem sb_setMode (w : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     (w.setMode priv n on).sb = w.sb := by
@@ -205,6 +213,10 @@ theorem printAdvance (v : Vt) (w : Nat) : Pushes (·.printAdvance w) 0 v :=
 /-- REP's character is no part of the history. -/
 theorem setLast (l : Option Char) (v : Vt) : Pushes ({ · with last := l }) 0 v := keep fun _ => rfl
 
+/-- Rule A at the cursor's row keeps the history's rows. -/
+theorem unpadAboveCursor (v : Vt) : Pushes (fun w => w.unpadAbove w.cursor.y) 0 v :=
+  keepLike fun w => like_unpadAbove w _ _
+
 /-- A held C1 byte meets the byte after it, which keeps the history. -/
 theorem sb_resume (w : Vt) (b : UInt8) : (w.resume b).sb = w.sb := by
   unfold Vt.resume
@@ -238,17 +250,20 @@ theorem _root_.Terminal.Vt.Pushed.settle {n : Nat} {v : Vt} {r : Ring} {x y : Vt
 /-! ## Operations that push -/
 
 /-- A scroll up of a region at the main screen's top pushes its top row, ending `e`, or, when it
-may not (DL), ends the history's newest row hard. -/
+may not (DL), keeps the history's rows. -/
 theorem scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
     Pushes (·.scrollUpPush t b a e) 1 v := by
   intro r ti bl m
-  unfold Vt.scrollUpPush
-  dsimp only
-  split
-  · split
-    · exact ⟨[(v.getRow t, e)], by simp, .refl _, .refl _⟩
-    · exact Pushed.like (Ring.like_hardenNewest _) (Ring.like_hardenNewest _)
-  · exact Pushed.none rfl rfl
+  have h1 := like_scrollUpPush v t b a e
+  have h2 :
+    ((alike v r ti bl m).scrollUpPush t b a e).sb.Like
+      (if (t == 0 && v.altGrid.isNone && a) = true then r.push (v.getRow t) e else r) :=
+    like_scrollUpPush (alike v r ti bl m) t b a e
+  by_cases hc : (t == 0 && v.altGrid.isNone && a) = true
+  · rw [ite_eq_left hc] at h1 h2
+    exact ⟨[(v.getRow t, e)], by simp, h1, h2⟩
+  · rw [ite_eq_right hc] at h1 h2
+    exact Pushed.like h1 h2
 
 /-- …the top row ending as it does. -/
 theorem scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : Pushes (·.scrollUpIn t b a) 1 v :=
@@ -301,10 +316,14 @@ theorem printWideWrap (v : Vt) (w : Nat) : Pushes (·.printWideWrap w) 1 v := by
   dsimp only
   split
   · exact
-      ((keep (n := 0) (f := fun x =>
-                (x.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x v.cursor.y)
-                (v := v) fun _ => rfl).comp
-            ((respects_putCell _ _ _).comp (respects_mendRow _ _)) (wrapEnding _ _)).mono
+      ((keepLike (n := 0) (f := fun x =>
+                ((x.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x
+                      v.cursor.y).unpadAbove
+                  v.cursor.y)
+                (v := v) fun _ => like_unpadAbove _ _ _).comp
+            (((respects_putCell _ _ _).comp (respects_mendRow _ _)).comp
+              (show Respects (·.unpadAbove v.cursor.y) from fun _ => rfl))
+            (wrapEnding _ _)).mono
         (by omega) r t bl m
   · exact Pushed.none rfl rfl
 
@@ -324,7 +343,8 @@ theorem print (v : Vt) (ch : Char) : Pushes (·.print ch) 2 v := by
               ((printWideWrap _ _).comp (respects_printWideWrap _)
                 ((printShift _ _).comp (respects_printShift _)
                   ((printPut _ _ _).comp (respects_printPut _ _)
-                    ((printAdvance _ _).comp (respects_printAdvance _) (setLast _ _))))))
+                    ((printAdvance _ _).comp (respects_printAdvance _)
+                      ((unpadAboveCursor _).comp respects_unpadAboveCursor (setLast _ _)))))))
             r t bl m
 
 /-- A decoded codepoint prints, or is ignored as a C1 control. -/
@@ -463,10 +483,14 @@ theorem printWideWrap_le (v : Vt) (w : Nat) :
   dsimp only
   split
   · exact
-      ((keep (n := 0) (f := fun x =>
-                (x.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x v.cursor.y)
-                (v := v) fun _ => rfl).comp
-            ((respects_putCell _ _ _).comp (respects_mendRow _ _)) (wrapEnding _ _)).mono
+      ((keepLike (n := 0) (f := fun x =>
+                ((x.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x
+                      v.cursor.y).unpadAbove
+                  v.cursor.y)
+                (v := v) fun _ => like_unpadAbove _ _ _).comp
+            (((respects_putCell _ _ _).comp (respects_mendRow _ _)).comp
+              (show Respects (·.unpadAbove v.cursor.y) from fun _ => rfl))
+            (wrapEnding _ _)).mono
         (by omega) r t bl m
   · exact Pushed.none rfl rfl
 
@@ -516,11 +540,14 @@ theorem printWideWrap_reach {u : Vt} (hp : u.cursor.pending = false) (w : Nat) :
       exact hc'.1.2
     obtain ⟨h1, h2⟩ :=
       wrapEnding_cursor
-        ((u.putCell u.cursor.x u.cursor.y (Cell.erased u.pen)).mendRow u.cursor.x u.cursor.y)
+        (((u.putCell u.cursor.x u.cursor.y (Cell.erased u.pen)).mendRow u.cursor.x
+              u.cursor.y).unpadAbove
+          u.cursor.y)
         .padded
     have e :
       u.printWideWrap w =
-        ((u.putCell u.cursor.x u.cursor.y (Cell.erased u.pen)).mendRow u.cursor.x
+        (((u.putCell u.cursor.x u.cursor.y (Cell.erased u.pen)).mendRow u.cursor.x
+                  u.cursor.y).unpadAbove
               u.cursor.y).wrapEnding
           .padded := by
       unfold Vt.printWideWrap
@@ -548,13 +575,17 @@ theorem printAdvance_reach (u : Vt) (w : Nat) : reach (u.printAdvance w) ≤ u.c
     have h2 : (u.printAdvance w).cursor.x = u.cursor.x + w := congrArg Cursor.x e
     exact Nat.le_of_eq ((reach_settled h1).trans h2)
 
-/-- A print of a character that takes a cell, stage by stage. -/
+/-- A print of a character that takes a cell, stage by stage, then rule A at the cursor's row. -/
 theorem print_eq {u : Vt} {ch c : Char} (hc : u.printChar ch = c) (hw : charWidth c ≠ 0) :
     u.print ch =
       {
-        ((((u.printWrap).printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
-              (charWidth c)).printAdvance
-          (charWidth c) with
+        Vt.unpadAbove
+          (((((u.printWrap).printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
+                (charWidth c)).printAdvance
+            (charWidth c))
+          (((((u.printWrap).printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
+                  (charWidth c)).printAdvance
+              (charWidth c)).cursor.y with
         last := if Vt.repeatable (printableChar ch) then some (printableChar ch) else none } := by
   unfold Vt.print
   rw [hc]
@@ -617,7 +648,9 @@ theorem print_reach {v : Vt} (h : Good v) (ch : Char) :
                 (P2.comp (respects_printWideWrap _)
                   ((printShift _ _).comp (respects_printShift _)
                     ((printPut _ _ _).comp (respects_printPut _ _)
-                      ((printAdvance _ _).comp (respects_printAdvance _) (setLast _ _)))))).mono
+                      ((printAdvance _ _).comp (respects_printAdvance _)
+                        ((unpadAboveCursor _).comp respects_unpadAboveCursor
+                          (setLast _ _))))))).mono
             (by omega))
           r t bl m
     · rw [Nat.add_mul, r6]
@@ -687,7 +720,8 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
       case h_11 =>
         split <;>
           exact
-            Pushed.none (sb_eraseScreen _ _ (hsafe rfl hi')) (sb_eraseScreen _ _ (hsafe rfl hi'))
+            Pushed.like (like_eraseScreen _ _ (hsafe rfl hi'))
+              (like_eraseScreen _ _ (hsafe rfl hi'))
       case h_16 =>
         have := h.botLt
         have := h.rowsLe
@@ -697,6 +731,19 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
         split
         · exact (rep h _ _).mono (by omega) r t bl m
         · exact Pushed.none rfl rfl
+      -- ICH, DCH and ECH, the first, fifteenth and eighteenth, keep the history's rows
+      case h_1 =>
+        exact
+          Pushed.like ((Ring.Like.of_eq (sb_clearPending _)).trans (like_insertChars _ _))
+            ((Ring.Like.of_eq (sb_clearPending _)).trans (like_insertChars _ _))
+      case h_15 =>
+        exact
+          Pushed.like ((Ring.Like.of_eq (sb_clearPending _)).trans (like_deleteChars _ _))
+            ((Ring.Like.of_eq (sb_clearPending _)).trans (like_deleteChars _ _))
+      case h_18 =>
+        exact
+          Pushed.like ((Ring.Like.of_eq (sb_clearPending _)).trans (like_eraseChars _ _))
+            ((Ring.Like.of_eq (sb_clearPending _)).trans (like_eraseChars _ _))
       all_goals
         repeat' split
         all_goals
@@ -705,18 +752,13 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
             | exact Pushed.none rfl rfl
             | exact Pushed.none (sb_setCol _ _) (sb_setCol _ _)
             | exact Pushed.none (sb_moveTo _ _ _) (sb_moveTo _ _ _)
-            | exact Pushed.none (sb_eraseLine _ _) (sb_eraseLine _ _)
+            | exact Pushed.like (like_eraseLine _ _) (like_eraseLine _ _)
             | exact Pushed.like (like_insertLines _ _) (like_insertLines _ _)
             | exact Pushed.like (like_deleteLines _ _) (like_deleteLines _ _)
-            | exact Pushed.none (sb_eraseChars _ _) (sb_eraseChars _ _)
             |
               exact
-                Pushed.none ((sb_clearPending _).trans (sb_eraseLine _ _))
-                  ((sb_clearPending _).trans (sb_eraseLine _ _))
-            |
-              exact
-                Pushed.none ((sb_clearPending _).trans (sb_eraseChars _ _))
-                  ((sb_clearPending _).trans (sb_eraseChars _ _))
+                Pushed.like ((Ring.Like.of_eq (sb_clearPending _)).trans (like_eraseLine _ _))
+                  ((Ring.Like.of_eq (sb_clearPending _)).trans (like_eraseLine _ _))
             | exact Pushed.none ((sb_clearPending _).trans rfl) ((sb_clearPending _).trans rfl)
             | exact Pushed.none (sb_applySgr _ _) (sb_applySgr _ _)
             | exact Pushed.none (sb_setModes _ _ _ _) (sb_setModes _ _ _ _)

@@ -9,16 +9,18 @@ import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Relaid
+import all Terminal.Proofs.Vt.Judged
 
-/-! # Every row of a live terminal's history is laid out, and no wider than a screen
+/-! # A live terminal's history is laid out, no wider than a screen, and its ends judged
 
 A row output pushes onto the history is a row of the screen, which the emulator lays out as the
 spec's widths lay glyphs out (`laid_of_rowOk`), as wide as the screen, at most 1000 cells; a
 resize pushes the screen's top rows and drops the history's newest; `ED 3` and RIS empty it; and
 the door's states are fits, which lay every row out (`laidOut_fit`), of a history the door holds
 to 1000 cells (`ofDecoded_narrow`). So every state a live session can hold has its history laid
-out and narrow (`historyLaid_of_liveReachable`), and is its own fit (`fit_of_renderable`): what a
-live emulator saves loads as itself (`quiesce_decodable`). -/
+out and narrow (`historyRows_of_liveReachable`) and its ends judged (`judged_of_liveReachable`),
+and is its own fit (`fit_of_renderable`): what a live emulator saves loads as itself
+(`quiesce_decodable`). -/
 
 namespace Terminal.Vt
 
@@ -86,93 +88,111 @@ theorem narrow_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) (hc : cols
 /-- **Every row of a terminal's history is laid out** as the spec's widths lay glyphs out
 (`Ref.laid`), **and is at most 1000 cells**, as wide as the widest screen (`clampDim`). A
 structure, so that an invariant of the history that needs it can extend it. -/
-structure HistoryLaid (v : Vt) : Prop where
+structure HistoryRows (v : Vt) : Prop where
   /-- Each row of the history is laid out. -/
   laid : ∀ r ∈ v.sb.toList, Ref.laid r = true
   /-- Each row of the history is at most 1000 cells: the history keeps a row at the width of the
   screen it left. -/
   narrow : ∀ r ∈ v.sb.toList, r.size ≤ 1000
 
-namespace HistoryLaid
+namespace HistoryRows
 
 /-- A history each of whose rows is one of a laid-out history's, or is laid out and at most 1000
 cells, is laid out. -/
-theorem of_mem {v w : Vt} (hh : HistoryLaid v)
+theorem of_mem {v w : Vt} (hh : HistoryRows v)
     (hm : ∀ r ∈ w.sb.toList, r ∈ v.sb.toList ∨ (Ref.laid r = true ∧ r.size ≤ 1000)) :
-    HistoryLaid w :=
+    HistoryRows w :=
   ⟨fun r hr => (hm r hr).elim (hh.laid r) And.left, fun r hr =>
     (hm r hr).elim (hh.narrow r) And.right⟩
 
 /-- An operation that keeps the history keeps it laid out. -/
-theorem of_sb {v w : Vt} (hh : HistoryLaid v) (hsb : w.sb = v.sb) : HistoryLaid w :=
+theorem of_sb {v w : Vt} (hh : HistoryRows v) (hsb : w.sb = v.sb) : HistoryRows w :=
   hh.of_mem fun _ hr => .inl (hsb ▸ hr)
 
 /-- An operation that keeps the history's rows, changing at most how they end, keeps it laid
 out. -/
-theorem of_like {v w : Vt} (hh : HistoryLaid v) (hsb : w.sb.Like v.sb) : HistoryLaid w :=
+theorem of_like {v w : Vt} (hh : HistoryRows v) (hsb : w.sb.Like v.sb) : HistoryRows w :=
   hh.of_mem fun _ hr =>
     .inl
       (by
         rw [← hsb.toList]; exact hr)
 
 /-- An empty history is laid out. -/
-theorem of_empty {w : Vt} (hsb : w.sb = {}) : HistoryLaid w :=
+theorem of_empty {w : Vt} (hsb : w.sb = {}) : HistoryRows w :=
   ⟨fun r hr => absurd (hsb ▸ hr) (ring_not_mem_empty r), fun r hr =>
     absurd (hsb ▸ hr) (ring_not_mem_empty r)⟩
 
 /-- Pushing a laid-out row of at most 1000 cells keeps the history laid out. -/
-theorem push {v w : Vt} (hh : HistoryLaid v) {row : Row} {e : End} (hrow : Ref.laid row = true)
-    (hsize : row.size ≤ 1000) (hsb : w.sb = v.sb.push row e) : HistoryLaid w :=
+theorem push {v w : Vt} (hh : HistoryRows v) {row : Row} {e : End} (hrow : Ref.laid row = true)
+    (hsize : row.size ≤ 1000) (hsb : w.sb = v.sb.push row e) : HistoryRows w :=
   hh.of_mem fun r hr => by
     rw [hsb] at hr
     rcases ring_mem_push hr with hr | hr
     · exact .inl hr
     · exact .inr (hr ▸ And.intro hrow hsize)
 
+/-- …and so does a step whose history holds the rows of such a push, however they end. -/
+theorem push_like {v w : Vt} (hh : HistoryRows v) {row : Row} {e : End} (hrow : Ref.laid row = true)
+    (hsize : row.size ≤ 1000) (hsb : w.sb.Like (v.sb.push row e)) : HistoryRows w :=
+  hh.of_mem fun r hr => by
+    rw [hsb.toList] at hr
+    rcases ring_mem_push hr with hr | hr
+    · exact .inl hr
+    · exact .inr (hr ▸ And.intro hrow hsize)
+
+/-- Rule A keeps the history laid out. -/
+theorem unpadAbove {v : Vt} (hh : HistoryRows v) (y : Nat) (on : Bool) :
+    HistoryRows (v.unpadAbove y on) := hh.of_like (like_unpadAbove v y on)
+
+/-- The end of a print keeps the history laid out, whatever character it keeps for REP. -/
+theorem printEnd {u : Vt} {l : Option Char} (hh : HistoryRows u) :
+    HistoryRows { u.unpadAbove u.cursor.y with last := l } :=
+  (hh.unpadAbove u.cursor.y true).of_sb rfl
+
+/-- Dropping a pending wrap keeps the history laid out. -/
+theorem clearPending {v : Vt} (hh : HistoryRows v) : HistoryRows v.clearPending := hh.of_sb rfl
+
 /-- Steps that keep both invariants and the screen's size keep the history laid out over a
 list. -/
 theorem foldl {α : Type} {f : Vt → α → Vt}
-    (hf : ∀ w a, Renderable w → HistoryLaid w → w.cols ≤ 1000 → HistoryLaid (f w a))
+    (hf : ∀ w a, Renderable w → HistoryRows w → w.cols ≤ 1000 → HistoryRows (f w a))
     (hg : ∀ w a, Renderable w → Renderable (f w a)) (hd : ∀ w a, dims (f w a) = dims w) (l : List α)
-    {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) :
-    HistoryLaid (l.foldl f v) := by
+    {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) :
+    HistoryRows (l.foldl f v) := by
   induction l generalizing v with
   | nil => exact hh
   | cons a l ih => exact ih (hg v a h) (hf v a h hh hc) (colsLe_of_dims (hd v a) hc)
 
 /-- Steps that keep the history keep it laid out over a list. -/
 theorem foldl_sb {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, (f w a).sb = w.sb) (l : List α) {v : Vt}
-    (hh : HistoryLaid v) : HistoryLaid (l.foldl f v) := hh.of_sb (Pushes.sb_foldl hf l v)
+    (hh : HistoryRows v) : HistoryRows (l.foldl f v) := hh.of_sb (Pushes.sb_foldl hf l v)
 
 /-! ### The scrolls -/
 
 /-- A scroll up pushes the screen's row it evicts, which the emulator lays out, as wide as the
-screen, or ends the history's newest row hard, or keeps the history. -/
-theorem scrollUpPush {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (t b : Nat) (a : Bool) (e : End) : HistoryLaid (v.scrollUpPush t b a e) := by
-  by_cases ht : (t == 0 && v.altGrid.isNone) = true
-  · by_cases ha : a = true
-    · exact
-        hh.push (laid_of_rowOk (rowOk_getRow h t)) (narrow_of_rowOk (rowOk_getRow h t) hc)
-          (by rw [sb_scrollUpPush, ite_eq_left ht, ite_eq_left ha])
-    · refine hh.of_like ?_
-      rw [sb_scrollUpPush, ite_eq_left ht, ite_eq_right ha]
-      exact Ring.like_hardenNewest _
-  · exact hh.of_sb (by rw [sb_scrollUpPush, ite_eq_right ht])
+screen, or keeps the history's rows, changing at most how they end. -/
+theorem scrollUpPush {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (t b : Nat) (a : Bool) (e : End) : HistoryRows (v.scrollUpPush t b a e) := by
+  have hl := like_scrollUpPush v t b a e
+  by_cases hp : (t == 0 && v.altGrid.isNone && a) = true
+  · rw [ite_eq_left hp] at hl
+    exact hh.push_like (laid_of_rowOk (rowOk_getRow h t)) (narrow_of_rowOk (rowOk_getRow h t) hc) hl
+  · rw [ite_eq_right hp] at hl
+    exact hh.of_like hl
 
-theorem scrollUpIn {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (t b : Nat)
-    (a : Bool) : HistoryLaid (v.scrollUpIn t b a) := scrollUpPush h hh hc t b a _
+theorem scrollUpIn {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (t b : Nat)
+    (a : Bool) : HistoryRows (v.scrollUpIn t b a) := scrollUpPush h hh hc t b a _
 
-theorem scrollUp {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) :
-    HistoryLaid v.scrollUp := scrollUpIn h hh hc _ _ _
+theorem scrollUp {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) :
+    HistoryRows v.scrollUp := scrollUpIn h hh hc _ _ _
 
-theorem scrollDown {v : Vt} (hh : HistoryLaid v) : HistoryLaid v.scrollDown :=
+theorem scrollDown {v : Vt} (hh : HistoryRows v) : HistoryRows v.scrollDown :=
   hh.of_like (Pushes.like_scrollDown v)
 
-theorem lineFeed {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) :
-    HistoryLaid v.lineFeed := by
+theorem lineFeed {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) :
+    HistoryRows v.lineFeed := by
   have hr := renderable_clearPending h
-  have hhc : HistoryLaid v.clearPending := hh.of_sb rfl
+  have hhc : HistoryRows v.clearPending := hh.of_sb rfl
   unfold Vt.lineFeed
   dsimp only
   split
@@ -181,72 +201,72 @@ theorem lineFeed {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols �
     · exact hhc.of_sb rfl
     · exact hhc
 
-theorem reverseIndex {v : Vt} (hh : HistoryLaid v) : HistoryLaid v.reverseIndex :=
+theorem reverseIndex {v : Vt} (hh : HistoryRows v) : HistoryRows v.reverseIndex :=
   hh.of_like (like_reverseIndex v)
 
-theorem insertLines {v : Vt} (hh : HistoryLaid v) (n : Nat) : HistoryLaid (v.insertLines n) :=
+theorem insertLines {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.insertLines n) :=
   hh.of_like (like_insertLines v n)
 
-theorem deleteLines {v : Vt} (hh : HistoryLaid v) (n : Nat) : HistoryLaid (v.deleteLines n) :=
+theorem deleteLines {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.deleteLines n) :=
   hh.of_like (like_deleteLines v n)
 
 /-! ### The operations that keep the history -/
 
-theorem backspace {v : Vt} (hh : HistoryLaid v) : HistoryLaid v.backspace :=
+theorem backspace {v : Vt} (hh : HistoryRows v) : HistoryRows v.backspace :=
   hh.of_sb (Pushes.sb_backspace v)
 
-theorem tab {v : Vt} (hh : HistoryLaid v) : HistoryLaid v.tab := hh.of_sb (Pushes.sb_tab v)
+theorem tab {v : Vt} (hh : HistoryRows v) : HistoryRows v.tab := hh.of_sb (Pushes.sb_tab v)
 
-theorem backTab {v : Vt} (hh : HistoryLaid v) : HistoryLaid v.backTab :=
+theorem backTab {v : Vt} (hh : HistoryRows v) : HistoryRows v.backTab :=
   hh.of_sb (Pushes.sb_backTab v)
 
-theorem moveTo {v : Vt} (hh : HistoryLaid v) (x y : Nat) : HistoryLaid (v.moveTo x y) :=
+theorem moveTo {v : Vt} (hh : HistoryRows v) (x y : Nat) : HistoryRows (v.moveTo x y) :=
   hh.of_sb (Pushes.sb_moveTo v x y)
 
-theorem eraseLine {v : Vt} (hh : HistoryLaid v) (m : Nat) : HistoryLaid (v.eraseLine m) :=
-  hh.of_sb (Pushes.sb_eraseLine v m)
+theorem eraseLine {v : Vt} (hh : HistoryRows v) (m : Nat) : HistoryRows (v.eraseLine m) :=
+  hh.of_like (Pushes.like_eraseLine v m)
 
 /-- An erase of the screen keeps the history, or, for `ED 3`, empties it. -/
-theorem eraseScreen {v : Vt} (hh : HistoryLaid v) (m : Nat) : HistoryLaid (v.eraseScreen m) := by
+theorem eraseScreen {v : Vt} (hh : HistoryRows v) (m : Nat) : HistoryRows (v.eraseScreen m) := by
   by_cases hm : m = 3
   · exact
       of_empty
         (by
           rw [frame_eraseScreen]; simp [hm])
-  · exact hh.of_sb (Pushes.sb_eraseScreen v m hm)
+  · exact hh.of_like (Pushes.like_eraseScreen v m hm)
 
-theorem deleteChars {v : Vt} (hh : HistoryLaid v) (n : Nat) : HistoryLaid (v.deleteChars n) :=
-  hh.of_sb rfl
+theorem deleteChars {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.deleteChars n) :=
+  hh.of_like (Pushes.like_deleteChars v n)
 
-theorem insertChars {v : Vt} (hh : HistoryLaid v) (n : Nat) : HistoryLaid (v.insertChars n) :=
-  hh.of_sb rfl
+theorem insertChars {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.insertChars n) :=
+  hh.of_like (Pushes.like_insertChars v n)
 
-theorem eraseChars {v : Vt} (hh : HistoryLaid v) (n : Nat) : HistoryLaid (v.eraseChars n) :=
-  hh.of_sb (Pushes.sb_eraseChars v n)
+theorem eraseChars {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.eraseChars n) :=
+  hh.of_like (Pushes.like_eraseChars v n)
 
-theorem applySgr {v : Vt} (hh : HistoryLaid v) (ps : List (Nat × Bool)) :
-    HistoryLaid (v.applySgr ps) := hh.of_sb (Pushes.sb_applySgr v ps)
+theorem applySgr {v : Vt} (hh : HistoryRows v) (ps : List (Nat × Bool)) :
+    HistoryRows (v.applySgr ps) := hh.of_sb (Pushes.sb_applySgr v ps)
 
-theorem setModes {v : Vt} (hh : HistoryLaid v) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
-    HistoryLaid (v.setModes priv ps on) := hh.of_sb (Pushes.sb_setModes v priv ps on)
+theorem setModes {v : Vt} (hh : HistoryRows v) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
+    HistoryRows (v.setModes priv ps on) := hh.of_sb (Pushes.sb_setModes v priv ps on)
 
-theorem restoreMode {v : Vt} (hh : HistoryLaid v) (n : Nat) : HistoryLaid (v.restoreMode n) :=
+theorem restoreMode {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.restoreMode n) :=
   hh.of_sb (Pushes.sb_restoreMode v n)
 
-theorem saveMode {v : Vt} (hh : HistoryLaid v) (n : Nat) : HistoryLaid (v.saveMode n) :=
+theorem saveMode {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.saveMode n) :=
   hh.of_sb (Pushes.sb_saveMode v n)
 
-theorem oscFinish {v : Vt} (hh : HistoryLaid v) (acc : Array UInt8) :
-    HistoryLaid (v.oscFinish acc) := hh.of_sb (Pushes.sb_oscFinish v acc)
+theorem oscFinish {v : Vt} (hh : HistoryRows v) (acc : Array UInt8) :
+    HistoryRows (v.oscFinish acc) := hh.of_sb (Pushes.sb_oscFinish v acc)
 
 /-! ### Printing -/
 
 /-- A wrap moves to the next row, scrolling at the region's bottom, which pushes the row the
 scroll evicts. -/
-theorem wrapEnding {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (e : End) :
-    HistoryLaid (v.wrapEnding e) := by
+theorem wrapEnding {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (e : End) :
+    HistoryRows (v.wrapEnding e) := by
   have hr := renderable_carriageReturn h
-  have hhc : HistoryLaid v.carriageReturn := hh.of_sb rfl
+  have hhc : HistoryRows v.carriageReturn := hh.of_sb rfl
   have hl := lineFeed hr hhc hc
   unfold Vt.wrapEnding
   split
@@ -257,15 +277,15 @@ theorem wrapEnding {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols
     · exact hl.of_sb rfl
     · exact hl
 
-theorem printWrap {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) :
-    HistoryLaid v.printWrap := by
+theorem printWrap {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) :
+    HistoryRows v.printWrap := by
   unfold Vt.printWrap
   split
   · exact wrapEnding h hh hc _
   · exact hh.of_sb rfl
 
-theorem printWideWrap {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (w : Nat) : HistoryLaid (v.printWideWrap w) := by
+theorem printWideWrap {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (w : Nat) : HistoryRows (v.printWideWrap w) := by
   unfold Vt.printWideWrap
   split
   · have hm :
@@ -275,12 +295,15 @@ theorem printWideWrap {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.c
         (fun u => u.putCell v.cursor.x v.cursor.y (Cell.erased v.pen))
         (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ (cellOk_erased v.pen))
         (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
-    exact wrapEnding hm (hh.of_sb (by rw [frame_mendRow, frame_putCell])) hc _
+    exact
+      wrapEnding (renderable_unpadAbove hm _ _)
+        ((hh.of_sb (by rw [frame_mendRow, frame_putCell])).unpadAbove _ _)
+        (colsLe_of_off (off_unpadAbove _ _ _) hc) _
   · exact hh
 
 /-- Printing pushes at most the rows its wraps evict. -/
-theorem print {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (ch : Char) :
-    HistoryLaid (v.print ch) := by
+theorem print {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (ch : Char) :
+    HistoryRows (v.print ch) := by
   unfold Vt.print
   dsimp only
   split
@@ -290,10 +313,10 @@ theorem print {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 
   · have hw :=
       printWideWrap (renderable_printWrap h) (printWrap h hh hc)
         (colsLe_of_off (off_printWrap v) hc) (charWidth (v.printChar ch))
-    exact hw.of_sb (by rw [frame_printAdvance, frame_printPut, frame_printShift])
+    exact printEnd (hw.of_sb (by rw [frame_printAdvance, frame_printPut, frame_printShift]))
 
-theorem acceptChar {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (n : Nat) :
-    HistoryLaid (v.acceptChar n) := by
+theorem acceptChar {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (n : Nat) :
+    HistoryRows (v.acceptChar n) := by
   unfold Vt.acceptChar
   split
   · exact hh
@@ -303,8 +326,8 @@ theorem acceptChar {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols
 
 /-- Every dispatch keeps the history laid out: `ED 3` empties it, and a scroll pushes a row of the
 screen. -/
-theorem csiDispatch {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (s : CsiState) (final : UInt8) : HistoryLaid (v.csiDispatch s final) := by
+theorem csiDispatch {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (s : CsiState) (final : UInt8) : HistoryRows (v.csiDispatch s final) := by
   unfold Vt.csiDispatch Vt.repeatAtMost
   split
   · exact hh
@@ -324,6 +347,9 @@ theorem csiDispatch {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.col
               (fun w _ => dims_scrollDown w) _ h hh hc
         | exact foldl_sb (fun w _ => Pushes.sb_backTab w) _ hh
         | exact hh.of_sb rfl
+        | exact (insertChars hh _).clearPending
+        | exact (deleteChars hh _).clearPending
+        | exact (eraseChars hh _).clearPending
         | exact insertChars hh _
         | exact moveTo hh _ _
         | exact eraseScreen hh _
@@ -332,9 +358,6 @@ theorem csiDispatch {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.col
         | exact deleteLines hh _
         | exact deleteChars hh _
         | exact eraseChars hh _
-        | exact (insertChars hh _).of_sb rfl
-        | exact (deleteChars hh _).of_sb rfl
-        | exact (eraseChars hh _).of_sb rfl
         |
           (split <;>
               with_reducible
@@ -379,8 +402,8 @@ theorem csiDispatch {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.col
                       (fun _ _ hw => renderable_scrollDown hw) (fun w _ => dims_scrollDown w) _ h hh
                       hc)
 
-theorem ctl {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (b : UInt8) :
-    HistoryLaid (v.ctl b) := by
+theorem ctl {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (b : UInt8) :
+    HistoryRows (v.ctl b) := by
   unfold Vt.ctl
   split
   all_goals
@@ -392,21 +415,21 @@ theorem ctl {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 10
       | exact lineFeed h hh hc
       | exact print h hh hc _
 
-theorem cancel {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (b : UInt8) :
-    HistoryLaid (v.cancel b) := by
+theorem cancel {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (b : UInt8) :
+    HistoryRows (v.cancel b) := by
   unfold Vt.cancel
   refine ctl ?_ ?_ ?_ b
   · exact renderable_congr h rfl rfl rfl rfl rfl
   · exact hh.of_sb rfl
   · exact hc
 
-theorem csiFinish {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (s : CsiState) (final : UInt8) : HistoryLaid (v.csiFinish s final) := by
+theorem csiFinish {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (s : CsiState) (final : UInt8) : HistoryRows (v.csiFinish s final) := by
   unfold Vt.csiFinish
   exact (csiDispatch h hh hc _ _).of_sb rfl
 
-theorem stepGround {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (b : UInt8) : HistoryLaid (v.stepGround b) := by
+theorem stepGround {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (b : UInt8) : HistoryRows (v.stepGround b) := by
   unfold Vt.stepGround
   split
   · exact hh.of_sb rfl
@@ -435,8 +458,8 @@ theorem stepGround {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols
   · exact print h hh hc _
 
 /-- After ESC, a byte keeps the history laid out: RIS empties it. -/
-theorem stepEsc {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (b : UInt8) :
-    HistoryLaid (v.stepEsc b) := by
+theorem stepEsc {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (b : UInt8) :
+    HistoryRows (v.stepEsc b) := by
   have hcr : v.carriageReturn.cols ≤ 1000 := colsLe_of_dims (dims_carriageReturn v) hc
   unfold Vt.stepEsc
   dsimp only
@@ -460,8 +483,8 @@ theorem stepEsc {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols �
             | exact hh.of_sb rfl
             | exact ctl h hh hc _)
 
-theorem stepEscInter {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (i b : UInt8) : HistoryLaid (v.stepEscInter i b) := by
+theorem stepEscInter {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (i b : UInt8) : HistoryRows (v.stepEscInter i b) := by
   unfold Vt.stepEscInter
   dsimp only
   repeat' split
@@ -471,8 +494,8 @@ theorem stepEscInter {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.co
     | exact cancel h hh hc _
     | exact ctl h hh hc _
 
-theorem stepCsi {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (s : CsiState)
-    (b : UInt8) : HistoryLaid (v.stepCsi s b) := by
+theorem stepCsi {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (s : CsiState)
+    (b : UInt8) : HistoryRows (v.stepCsi s b) := by
   fun_cases Vt.stepCsi v s b
   all_goals
     with_reducible
@@ -483,8 +506,8 @@ theorem stepCsi {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols �
       | exact ctl h hh hc _
       | exact cancel h hh hc _
 
-theorem oscEscape {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (acc : Array UInt8) (b : UInt8) : HistoryLaid (v.oscEscape acc b) := by
+theorem oscEscape {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (acc : Array UInt8) (b : UInt8) : HistoryRows (v.oscEscape acc b) := by
   unfold Vt.oscEscape
   split
   · exact hh.of_sb rfl
@@ -499,8 +522,8 @@ theorem oscEscape {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols 
     · exact hh.of_sb rfl
     · exact hc
 
-theorem stepOsc {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (acc : Array UInt8) (e : Bool) (b : UInt8) : HistoryLaid (v.stepOsc acc e b) := by
+theorem stepOsc {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (acc : Array UInt8) (e : Bool) (b : UInt8) : HistoryRows (v.stepOsc acc e b) := by
   unfold Vt.stepOsc
   split
   · exact cancel h hh hc _
@@ -513,8 +536,8 @@ theorem stepOsc {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols �
       | exact oscFinish hh _
       | exact hh.of_sb rfl
 
-theorem strEscape {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (sos : Bool)
-    (b : UInt8) : HistoryLaid (v.strEscape sos b) := by
+theorem strEscape {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (sos : Bool)
+    (b : UInt8) : HistoryRows (v.strEscape sos b) := by
   unfold Vt.strEscape
   split
   · exact hh.of_sb rfl
@@ -529,8 +552,8 @@ theorem strEscape {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols 
     · exact hh.of_sb rfl
     · exact hc
 
-theorem stepStr {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (sos e : Bool)
-    (b : UInt8) : HistoryLaid (v.stepStr sos e b) := by
+theorem stepStr {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (sos e : Bool)
+    (b : UInt8) : HistoryRows (v.stepStr sos e b) := by
   unfold Vt.stepStr
   split
   · exact cancel h hh hc _
@@ -542,8 +565,8 @@ theorem stepStr {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols �
     | exact hh.of_sb rfl
     | exact ctl h hh hc _
 
-theorem abortUtf8 {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (b : UInt8) : HistoryLaid (v.abortUtf8 b) := by
+theorem abortUtf8 {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (b : UInt8) : HistoryRows (v.abortUtf8 b) := by
   unfold Vt.abortUtf8
   split
   · refine print ?_ ?_ ?_ _
@@ -553,16 +576,16 @@ theorem abortUtf8 {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols 
   · exact hh
 
 /-- REP's character, the one field a step settles after its arm, is no part of the history. -/
-theorem settle {w : Vt} (p : Bool) (hh : HistoryLaid w) : HistoryLaid (Vt.settle p w) :=
+theorem settle {w : Vt} (p : Bool) (hh : HistoryRows w) : HistoryRows (Vt.settle p w) :=
   hh.of_sb rfl
 
 /-- **One byte keeps the history laid out.** -/
-theorem step {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000) (b : UInt8) :
-    HistoryLaid (v.step b) := by
+theorem step {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (b : UInt8) :
+    HistoryRows (v.step b) := by
   have hr := renderable_resume h b
   have hrc : (v.resume b).cols ≤ 1000 := colsLe_of_dims (dims_resume v b) hc
   have h' : Renderable ((v.resume b).abortUtf8 b) := renderable_abortUtf8 hr b
-  have hh' : HistoryLaid ((v.resume b).abortUtf8 b) :=
+  have hh' : HistoryRows ((v.resume b).abortUtf8 b) :=
     abortUtf8 hr (hh.of_sb (Pushes.sb_resume v b)) hrc b
   have hc' : ((v.resume b).abortUtf8 b).cols ≤ 1000 :=
     colsLe_of_dims (dims_abortUtf8 (v.resume b) b) hrc
@@ -582,16 +605,16 @@ theorem step {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1
       | exact hh'.of_sb rfl
 
 /-- …and so does output, of a screen at most 1000 columns wide, as every one is (`Good`). -/
-theorem feed {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hg : Good v) (bytes : List UInt8) :
-    HistoryLaid (v.feed bytes) := by
+theorem feed {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hg : Good v) (bytes : List UInt8) :
+    HistoryRows (v.feed bytes) := by
   induction bytes generalizing v with
   | nil => exact hh
   | cons b bs ih => exact ih (renderable_step h b) (step h hh hg.colsLe b) (Good.step b hg)
 
 /-- A resize keeps the history laid out: it drops its newest rows onto the screen, and pushes the
 rows that leave the screen's top, which the emulator lays out, as wide as the screen. -/
-theorem resize {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤ 1000)
-    (cols rows : Nat) : HistoryLaid (v.resize cols rows) := by
+theorem resize {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (cols rows : Nat) : HistoryRows (v.resize cols rows) := by
   unfold Vt.resize
   dsimp only
   split
@@ -610,37 +633,49 @@ theorem resize {v : Vt} (h : Renderable v) (hh : HistoryLaid v) (hc : v.cols ≤
           exact .inr ⟨laid_of_rowOk hx, narrow_of_rowOk hx hc⟩
 
 /-- Forgetting partial parser state keeps the history. -/
-theorem quiesce {v : Vt} (hh : HistoryLaid v) : HistoryLaid v.quiesce := hh.of_sb rfl
+theorem quiesce {v : Vt} (hh : HistoryRows v) : HistoryRows v.quiesce := hh.of_sb rfl
 
 /-- A fresh terminal has no history. -/
-theorem init (cols rows : Nat) : HistoryLaid (Vt.init cols rows) := of_empty rfl
+theorem init (cols rows : Nat) : HistoryRows (Vt.init cols rows) := of_empty rfl
 
 /-- The door's states are fits, which lay every row out, of a history it holds to 1000 cells. -/
-theorem ofDecoded {v : Vt} (hd : v.Decodable) : HistoryLaid v := by
+theorem ofDecoded {v : Vt} (hd : v.Decodable) : HistoryRows v := by
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd
   refine ⟨?_, ofDecoded_narrow hd⟩
   rw [hv]
   exact sb_laid_of_laidOut (laidOut_fit _)
 
-end HistoryLaid
+end HistoryRows
 
 /-- **Every state a live session can hold has its history laid out**, no row of it wider than
 1000 cells. -/
-theorem historyLaid_of_liveReachable {v : Vt} (h : LiveReachableVt v) : HistoryLaid v := by
+theorem historyRows_of_liveReachable {v : Vt} (h : LiveReachableVt v) : HistoryRows v := by
   induction h with
-  | init c r => exact HistoryLaid.init c r
+  | init c r => exact HistoryRows.init c r
   | feed hv bytes ih =>
-    exact HistoryLaid.feed (renderable_of_liveReachable hv) ih (good_of_liveReachable hv) bytes
+    exact HistoryRows.feed (renderable_of_liveReachable hv) ih (good_of_liveReachable hv) bytes
   | resize hv c r ih =>
     exact
-      HistoryLaid.resize (renderable_of_liveReachable hv) ih (good_of_liveReachable hv).colsLe c r
-  | quiesce _ ih => exact HistoryLaid.quiesce ih
-  | ofDecoded hd => exact HistoryLaid.ofDecoded hd
+      HistoryRows.resize (renderable_of_liveReachable hv) ih (good_of_liveReachable hv).colsLe c r
+  | quiesce _ ih => exact HistoryRows.quiesce ih
+  | ofDecoded hd => exact HistoryRows.ofDecoded hd
+
+/-- **A terminal's history is laid out and narrow** (`HistoryRows`), **and the rows of every grid
+it holds end as the decoder's door judges them** (`Vt.endsJudged`): the main screen's after the
+history's, whether shown or stashed, and the alternate screen's, whether shown or kept. -/
+structure HistoryLaid (v : Vt) : Prop extends HistoryRows v where
+  /-- Every grid's rows end as the door judges them. -/
+  judged : v.endsJudged = true
+
+/-- **Every state a live session can hold has its history laid out**, no row of it wider than
+1000 cells, **and its ends judged**. -/
+theorem historyLaid_of_liveReachable {v : Vt} (h : LiveReachableVt v) : HistoryLaid v :=
+  { historyRows_of_liveReachable h with judged := judged_of_liveReachable h }
 
 /-- **A live state is its own fit**: the door lays out no row of a state a session holds. -/
 theorem fit_of_liveReachable {v : Vt} (h : LiveReachableVt v) : v.fit = v :=
   fit_of_renderable (renderable_of_liveReachable h) (good_of_liveReachable h)
-    (historyLaid_of_liveReachable h).laid
+    (historyLaid_of_liveReachable h).laid (historyLaid_of_liveReachable h).judged
 
 /-- **A checkpoint can hold every terminal a session can hold**, with its partial parser state
 forgotten: the decoder's door accepts it. -/
@@ -648,7 +683,7 @@ theorem quiesce_decodable {v : Vt} (h : LiveReachableVt v) : v.quiesce.Decodable
   decodable_of_ofDecoded
     (ofDecoded_of_good (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h).laid
-      (historyLaid_of_liveReachable h).narrow)
+      (historyLaid_of_liveReachable h).narrow (historyLaid_of_liveReachable h).judged)
 
 /-- **The fit reads neither REP's character nor the parser's state, and keeps both**: fitting a
 state with them replaced is fitting it, then replacing them. -/
@@ -682,7 +717,7 @@ theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs
         v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
         v.ends v.stashEnds v.keptEnds =
       some v.fit.quiesce := by
-  rw [← ofDecoded_of_good h hren htabs hh.laid hh.narrow]
+  rw [← ofDecoded_of_good h hren htabs hh.laid hh.narrow hh.judged]
   have hd' : Vt.dimsOk v.fit.cols v.fit.rows = true := by
     simp only [Vt.dimsOk, Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨⟨⟨h.colsPos, h.colsLe⟩, h.rowsPos⟩, h.rowsLe⟩

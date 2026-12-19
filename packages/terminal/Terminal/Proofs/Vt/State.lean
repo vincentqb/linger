@@ -702,6 +702,8 @@ theorem set_grid {v : Vt} (g : Array Row) (h : Good v) : Good { v with grid := g
 
 theorem set_pen {v : Vt} (p : Pen) (h : Good v) : Good { v with pen := p } := { h with }
 
+theorem set_ends {v : Vt} (e : Array End) (h : Good v) : Good { v with ends := e } := { h with }
+
 theorem set_modes {v : Vt} (m : Modes) (ho : m.origin = v.modes.origin) (h : Good v) :
     Good { v with modes := m } := { h with originIn := fun hm => h.originIn (ho ▸ hm) }
 
@@ -844,29 +846,25 @@ theorem backTab {v : Vt} (h : Good v) : Good v.backTab := by
 /-- How a row ends is no part of `Good`. -/
 theorem setEnd {v : Vt} (y : Nat) (e : End) (h : Good v) : Good (v.setEnd y e) := { h with }
 
+/-- Nor is how the row above a row, or the history's newest row, ends (`Vt.unpadAbove`). -/
+theorem unpadAbove {v : Vt} (y : Nat) (on : Bool) (h : Good v) : Good (v.unpadAbove y on) :=
+  { h with }
+
 theorem scrollUpPush {v : Vt} (t b : Nat) (allowSb : Bool) (e : End) (h : Good v) :
     Good (v.scrollUpPush t b allowSb e) := by
   have hsb : (v.scrollUpPush t b allowSb e).sb.size ≤ sbCap := by
-    unfold Vt.scrollUpPush
-    dsimp only
+    show
+      (if t == 0 && v.altGrid.isNone && allowSb then v.sb.push (v.getRow t) e else v.sb).size ≤
+        sbCap
     split
-    · split
-      · exact ring_push_le _ _ h.sbLe
-      · exact h.sbLe
+    · exact ring_push_le _ _ h.sbLe
     · exact h.sbLe
   exact { h with sbLe := hsb }
 
 theorem scrollUpIn {v : Vt} (t b : Nat) (allowSb : Bool) (h : Good v) :
     Good (v.scrollUpIn t b allowSb) := scrollUpPush t b allowSb _ h
 
-theorem scrollDownIn {v : Vt} (t b : Nat) (h : Good v) : Good (v.scrollDownIn t b) := by
-  have hsb : (v.scrollDownIn t b).sb.size ≤ sbCap := by
-    unfold Vt.scrollDownIn
-    dsimp only
-    split
-    · exact h.sbLe
-    · exact h.sbLe
-  exact { h with sbLe := hsb }
+theorem scrollDownIn {v : Vt} (t b : Nat) (h : Good v) : Good (v.scrollDownIn t b) := { h with }
 
 theorem scrollUp {v : Vt} (h : Good v) : Good v.scrollUp := scrollUpIn _ _ _ h
 
@@ -1108,7 +1106,7 @@ theorem printWrap {v : Vt} (h : Good v) : Good v.printWrap := by
 theorem printWideWrap {v : Vt} (w : Nat) (h : Good v) : Good (v.printWideWrap w) := by
   unfold Vt.printWideWrap
   split
-  · exact wrapEnding _ (mendRow _ _ (putCell _ _ _ h))
+  · exact wrapEnding _ (unpadAbove _ _ (mendRow _ _ (putCell _ _ _ h)))
   · exact h
 
 theorem printEnds {v : Vt} (w : Nat) (h : Good v) : Good (v.printEnds w) := { h with }
@@ -1156,10 +1154,9 @@ theorem printMark {v : Vt} (ch : Char) (h : Good v) : Good (v.printMark ch) := b
   dsimp only
   repeat' split
   all_goals
-    with_reducible
-      first
-      | exact h
-      | exact mendRow _ _ (putCell _ _ _ h)
+    first
+    | with_reducible exact h
+    | exact set_ends _ (mendRow _ _ (putCell _ _ _ h))
 
 theorem print {v : Vt} (ch : Char) (h : Good v) : Good (v.print ch) := by
   have hm := printMark (v.printChar ch) h
@@ -1174,7 +1171,7 @@ theorem print {v : Vt} (ch : Char) (h : Good v) : Good (v.print ch) := by
   · split
     · exact set_last_none hm
     · exact hm
-  · exact set_last _ (repeatable_kept _) ha
+  · exact set_last _ (repeatable_kept _) (unpadAbove _ _ ha)
 
 theorem acceptChar {v : Vt} (n : Nat) (h : Good v) : Good (v.acceptChar n) := by
   unfold Vt.acceptChar
@@ -1734,21 +1731,27 @@ theorem mendRow_eq (v : Vt) (x y : Nat) :
 theorem frame_moveTo (v : Vt) (x y : Nat) :
     v.moveTo x y = { v with cursor := (v.moveTo x y).cursor } := by rfl
 
+/-- An erase writes the grid, how its rows end and, of the history, how its newest row ends
+(`Vt.unpadAbove`). -/
 theorem frame_eraseRowSpan (v : Vt) (y a b : Nat) :
     v.eraseRowSpan y a b =
-      { v with grid := (v.eraseRowSpan y a b).grid, ends := (v.eraseRowSpan y a b).ends } := by
+      { v with
+        grid := (v.eraseRowSpan y a b).grid, ends := (v.eraseRowSpan y a b).ends,
+        sb := { v.sb with ends := (v.eraseRowSpan y a b).sb.ends } } := by
   rfl
 
 /-- The in-place erase is the read-then-write, as `putCell_eq` is for one cell. -/
 theorem eraseRowSpan_eq (v : Vt) (y a b : Nat) :
     v.eraseRowSpan y a b =
-      { v with
-        grid :=
-          v.grid.setIfInBounds y
-            ((List.range (b - a)).foldl
-                (fun (r : Row) i => r.setIfInBounds (a + i) (Cell.erased v.pen))
-                (v.getRow y)).mend,
-        ends := if a ≤ v.cols - 1 ∧ v.cols - 1 < b then setEndAt v.ends y .hard else v.ends } := by
+      Vt.unpadAbove
+        { v with
+          grid :=
+            v.grid.setIfInBounds y
+              ((List.range (b - a)).foldl
+                  (fun (r : Row) i => r.setIfInBounds (a + i) (Cell.erased v.pen))
+                  (v.getRow y)).mend,
+          ends := if a ≤ v.cols - 1 ∧ v.cols - 1 < b then setEndAt v.ends y .hard else v.ends }
+        y := by
   rw [Vt.eraseRowSpan, Vt.getRow,
     setIfInBounds_getD_eq_modify v.grid y _ fun row =>
       ((List.range (b - a)).foldl (fun (r : Row) i => r.setIfInBounds (a + i) (Cell.erased v.pen))
@@ -1778,8 +1781,8 @@ theorem frame_scrollUpIn_false (v : Vt) (t b : Nat) :
         sb := { v.sb with ends := (v.scrollUpIn t b false).sb.ends } } := by
   unfold Vt.scrollUpIn Vt.scrollUpPush
   dsimp only
-  simp only [Bool.false_eq_true, ↓reduceIte]
-  split <;> rfl
+  simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+  rfl
 
 /-- Composite over stages: `lineFeed` moves the cursor and may scroll. -/
 theorem frame_lineFeed (v : Vt) :
@@ -1843,9 +1846,7 @@ theorem frame_scrollDownIn (v : Vt) (t b : Nat) :
       { v with
         grid := (v.scrollDownIn t b).grid, ends := (v.scrollDownIn t b).ends,
         sb := { v.sb with ends := (v.scrollDownIn t b).sb.ends } } := by
-  unfold Vt.scrollDownIn
-  dsimp only
-  split <;> rfl
+  rfl
 
 theorem frame_applySgr (v : Vt) (ps : List (Nat × Bool)) :
     v.applySgr ps = { v with pen := (v.applySgr ps).pen } := by rfl
@@ -1869,7 +1870,10 @@ theorem frame_backspace (v : Vt) : v.backspace = { v with cursor := v.backspace.
 theorem frame_tab (v : Vt) : v.tab = { v with cursor := v.tab.cursor } := by rfl
 
 theorem frame_eraseLine (v : Vt) (m : Nat) :
-    v.eraseLine m = { v with grid := (v.eraseLine m).grid, ends := (v.eraseLine m).ends } := by
+    v.eraseLine m =
+      { v with
+        grid := (v.eraseLine m).grid, ends := (v.eraseLine m).ends,
+        sb := { v.sb with ends := (v.eraseLine m).sb.ends } } := by
   unfold Vt.eraseLine; repeat' split
   all_goals rfl
 
@@ -1946,28 +1950,33 @@ theorem frame_deleteLines (v : Vt) (n : Nat) :
   · rw [frame_screen_foldl _ (fun w _ => frame_scrollUpIn_false w _ _) _ _]
     rfl
 
-/-- Screen erasure writes only cells and how rows end, and in mode 3 only clears the history.
-Every other field, including complete tab contents and saved state, is exact. -/
+/-- Screen erasure writes only cells, how rows end and how the history's newest row ends, and in
+mode 3 only clears the history. Every other field, including complete tab contents and saved
+state, is exact. -/
 theorem frame_eraseScreen (v : Vt) (m : Nat) :
     v.eraseScreen m =
       { v with
         grid := (v.eraseScreen m).grid, ends := (v.eraseScreen m).ends,
-        sb := if m = 3 then {} else v.sb } := by
+        sb := if m = 3 then {} else { v.sb with ends := (v.eraseScreen m).sb.ends } } := by
   unfold Vt.eraseScreen
   split
   · exact
-      (frame_gridEnds_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
+      (frame_screen_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
         (congrArg
           (fun (w : Vt) =>
-            { w with grid := (v.eraseScreen 0).grid, ends := (v.eraseScreen 0).ends })
+            { w with
+              grid := (v.eraseScreen 0).grid, ends := (v.eraseScreen 0).ends,
+              sb := { w.sb with ends := (v.eraseScreen 0).sb.ends } })
           (frame_eraseLine v 0))
   · exact
-      (frame_gridEnds_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
+      (frame_screen_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
         (congrArg
           (fun (w : Vt) =>
-            { w with grid := (v.eraseScreen 1).grid, ends := (v.eraseScreen 1).ends })
+            { w with
+              grid := (v.eraseScreen 1).grid, ends := (v.eraseScreen 1).ends,
+              sb := { w.sb with ends := (v.eraseScreen 1).sb.ends } })
           (frame_eraseLine v 1))
-  · exact frame_gridEnds_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v
+  · exact frame_screen_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v
   · rfl
   · simp only [ite_eq_right (by assumption : m ≠ 3)]
 
@@ -1983,6 +1992,161 @@ theorem frame_reverseIndex (v : Vt) :
 
 theorem frame_setEnd (v : Vt) (y : Nat) (e : End) :
     v.setEnd y e = { v with ends := (v.setEnd y e).ends } := by rfl
+
+/-- Rule A writes how the rows end and how the history's rows end, and nothing else. -/
+theorem frame_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
+    v.unpadAbove y on =
+      { v with
+        ends := (v.unpadAbove y on).ends,
+        sb := { v.sb with ends := (v.unpadAbove y on).sb.ends } } := by
+  rfl
+
+theorem grid_unpadAbove (v : Vt) (y : Nat) (on : Bool) : (v.unpadAbove y on).grid = v.grid :=
+  rfl
+
+theorem cursor_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
+    (v.unpadAbove y on).cursor = v.cursor :=
+  rfl
+
+theorem getRow_unpadAbove (v : Vt) (y : Nat) (on : Bool) (z : Nat) :
+    (v.unpadAbove y on).getRow z = v.getRow z :=
+  rfl
+
+theorem getCell_unpadAbove (v : Vt) (y : Nat) (on : Bool) (x z : Nat) :
+    (v.unpadAbove y on).getCell x z = v.getCell x z :=
+  rfl
+
+theorem sbData_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
+    (v.unpadAbove y on).sb.data = v.sb.data :=
+  rfl
+
+theorem sbStart_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
+    (v.unpadAbove y on).sb.start = v.sb.start :=
+  rfl
+
+theorem sbToList_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
+    (v.unpadAbove y on).sb.toList = v.sb.toList :=
+  rfl
+
+theorem Ring.softenNewest_false (r : Ring) : r.softenNewest false = r := rfl
+
+/-- Rule A below the screen's top row leaves the history alone. -/
+theorem sb_unpadAbove_ne (v : Vt) (y : Nat) (on : Bool) (hy : y ≠ 0) :
+    (v.unpadAbove y on).sb = v.sb := by
+  have h0 : (y == 0) = false := by simp [hy]
+  show
+    v.sb.softenNewest
+        (on && y == 0 && v.altGrid.isNone && v.sb.newestPadded &&
+          !Ref.padsBefore (v.sb.data.getD v.sb.newestAt #[]) (v.getRow 0)) =
+      v.sb
+  simp only [h0, Bool.and_false, Bool.false_and, Ring.softenNewest_false]
+
+/-- One row's end set, read back. -/
+theorem getD_setEndAt (es : Array End) (y y' : Nat) (e : End) :
+    (setEndAt es y e).getD y' .hard = if y' = y then e else es.getD y' .hard := by
+  unfold setEndAt
+  split
+  · rename_i h
+    simp only [Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds]
+    by_cases h1 : y = y'
+    · subst h1; simp [h]
+    · simp [h1, Ne.symm h1]
+  · rename_i h
+    have hy : es.size + (y - es.size) = y := by omega
+    simp only [Array.getD_eq_getD_getElem?, Array.getElem?_push, Array.size_append,
+      Array.size_replicate, hy, Array.getElem?_append, Array.getElem?_replicate]
+    by_cases h1 : y' = y
+    · simp [h1]
+    · rw [ite_eq_right h1, ite_eq_right h1]
+      by_cases h2 : y' < es.size
+      · rw [ite_eq_left h2]
+      · rw [ite_eq_right h2, Array.getElem?_eq_none (by omega)]
+        split <;> rfl
+
+/-- Row `y`'s end set, read back on a screen `rows` high. -/
+theorem endOf_setEndAt (es : Array End) (rows y y' : Nat) (e : End) :
+    endOf (setEndAt es y e) rows y' = if y' = y ∧ y' + 1 < rows then e else endOf es rows y' := by
+  unfold endOf
+  rw [getD_setEndAt]
+  by_cases h1 : y' + 1 < rows
+  · rw [ite_eq_left h1, ite_eq_left h1]
+    by_cases h2 : y' = y
+    · rw [ite_eq_left h2, ite_eq_left ⟨h2, h1⟩]
+    · rw [ite_eq_right h2, ite_eq_right (fun h => h2 h.1)]
+  · rw [ite_eq_right h1, ite_eq_right (fun h => h1 h.2), ite_eq_right h1]
+
+/-- Rule A at row `y` leaves how row `y` itself ends. -/
+theorem rowEnd_unpadAbove_self (v : Vt) (y : Nat) (on : Bool) :
+    (v.unpadAbove y on).rowEnd y = v.rowEnd y := by
+  unfold Vt.unpadAbove Vt.rowEnd
+  dsimp only
+  split
+  · rename_i h
+    have hy0 : y ≠ 0 := by
+      intro h0
+      subst h0
+      simp at h
+    rw [endOf_setEndAt, ite_eq_right (fun h' => by omega)]
+  · rfl
+
+/-! ## Rings alike but for how their rows end -/
+
+/-- Two rings that hold the same rows in the same places, however those rows end: an operation
+that changes only how the history's rows end keeps its rows (`Ring.like_ends`). -/
+def Ring.Like (a b : Ring) : Prop := a.data = b.data ∧ a.start = b.start
+
+/-- A ring is alike itself. -/
+theorem Ring.Like.refl (r : Ring) : r.Like r := ⟨rfl, rfl⟩
+
+/-- Rings alike are alike either way. -/
+theorem Ring.Like.symm {a b : Ring} (h : a.Like b) : b.Like a := ⟨h.1.symm, h.2.symm⟩
+
+/-- Rings alike a third are alike. -/
+theorem Ring.Like.trans {a b c : Ring} (h₁ : a.Like b) (h₂ : b.Like c) : a.Like c :=
+  ⟨h₁.1.trans h₂.1, h₁.2.trans h₂.2⟩
+
+/-- Equal rings are alike. -/
+theorem Ring.Like.of_eq {a b : Ring} (h : a = b) : a.Like b := h ▸ .refl a
+
+/-- A ring whose rows end otherwise is alike it. -/
+theorem Ring.like_ends (r : Ring) (es : Array End) : Ring.Like { r with ends := es } r := ⟨rfl, rfl⟩
+
+/-- A ring whose newest row ends hard is alike it. -/
+theorem Ring.like_hardenNewest (r : Ring) : r.hardenNewest.Like r := ⟨rfl, rfl⟩
+
+/-- Rings alike hold the same history. -/
+theorem Ring.Like.toList {a b : Ring} (h : a.Like b) : a.toList = b.toList := by
+  unfold Ring.toList
+  rw [h.1, h.2]
+
+/-- Rings alike hold as many rows. -/
+theorem Ring.Like.size {a b : Ring} (h : a.Like b) : a.data.size = b.data.size := by rw [h.1]
+
+/-- The same row pushed onto rings alike, however it ends, leaves them alike: where a push stores
+the row and where the oldest then sits depend only on the rows held and where the oldest sits. -/
+theorem Ring.Like.push {a b : Ring} (h : a.Like b) (row : Row) (e e' : End) :
+    (a.push row e).Like (b.push row e') := by
+  obtain ⟨da, sa, ea⟩ := a
+  obtain ⟨db, sb, eb⟩ := b
+  obtain ⟨hd, hs⟩ := h
+  dsimp only at hd hs
+  subst hd hs
+  unfold Ring.push
+  by_cases h1 : da.size < sbCap
+  · by_cases h2 : sa = 0
+    · simp only [h1, h2, ↓reduceIte]
+      exact ⟨rfl, rfl⟩
+    · simp only [h1, h2, ↓reduceIte]
+      exact ⟨rfl, rfl⟩
+  · simp only [h1, ↓reduceIte]
+    exact ⟨rfl, rfl⟩
+
+/-- A ring whose newest row ends soft is alike it. -/
+theorem Ring.like_softenNewest (r : Ring) (on : Bool) : (r.softenNewest on).Like r := ⟨rfl, rfl⟩
+
+/-- Rule A leaves the history's rows where they are. -/
+theorem like_unpadAbove (v : Vt) (y : Nat) (on : Bool) : (v.unpadAbove y on).sb.Like v.sb :=
+  ⟨rfl, rfl⟩
 
 theorem frame_wrapEnding (v : Vt) (e : End) :
     v.wrapEnding e =
@@ -2035,15 +2199,31 @@ theorem frame_printPut (v : Vt) (ch : Char) (w : Nat) :
   all_goals (rw [frame_mendRow]; rfl)
 
 theorem frame_printMark (v : Vt) (ch : Char) :
-    v.printMark ch = { v with grid := (v.printMark ch).grid } := by
+    v.printMark ch = { v with grid := (v.printMark ch).grid, ends := (v.printMark ch).ends } := by
   unfold Vt.printMark
   dsimp only
   repeat' split
   all_goals rfl
 
+/-- How the rows end after a mark on column `cx` of the cursor's row (`Vt.printMark`): a mark on
+the last cell of a row that ends padded, its pad, ends the row soft, and any other mark leaves
+every end. -/
+def Vt.markEnds (v : Vt) (cx : Nat) : Array End :=
+  if cx + 1 ≥ v.cols && v.rowEnd v.cursor.y == .padded then setEndAt v.ends v.cursor.y .soft
+  else v.ends
+
+/-- A mark on a row that does not end padded leaves every end. -/
+theorem markEnds_of_unpadded (v : Vt) (cx : Nat) (h : (v.rowEnd v.cursor.y == .padded) = false) :
+    v.markEnds cx = v.ends := by
+  unfold Vt.markEnds
+  simp only [h, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+
 theorem frame_printAdvance (v : Vt) (w : Nat) :
     v.printAdvance w =
       { v with cursor := (v.printAdvance w).cursor, ends := (v.printAdvance w).ends } := by
+  unfold Vt.printAdvance; dsimp only; split <;> rfl
+
+theorem cursorY_printAdvance (v : Vt) (w : Nat) : (v.printAdvance w).cursor.y = v.cursor.y := by
   unfold Vt.printAdvance; dsimp only; split <;> rfl
 
 theorem frame_toAlt (v : Vt) :
@@ -2285,6 +2465,11 @@ theorem off_printAdvance (v : Vt) (w : Nat) : offScreen (v.printAdvance w) = off
 theorem off_printMark (v : Vt) (ch : Char) : offScreen (v.printMark ch) = offScreen v := by
   rw [frame_printMark]; rfl
 
+/-- How the row above a row, or the history's newest row, ends is not off the screen's record. -/
+theorem off_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
+    offScreen (v.unpadAbove y on) = offScreen v :=
+  rfl
+
 /-- Printing preserves every field outside the grid, how its rows end, the cursor and history. -/
 theorem off_print (v : Vt) (ch : Char) : offScreen (v.print ch) = offScreen v := by
   unfold Vt.print
@@ -2294,7 +2479,7 @@ theorem off_print (v : Vt) (ch : Char) : offScreen (v.print ch) = offScreen v :=
     · exact (off_set_last _ _).trans (off_printMark _ _)
     · exact off_printMark _ _
   · exact
-      (off_set_last _ _).trans
+      ((off_set_last _ _).trans (off_unpadAbove _ _ _)).trans
         (((((off_printAdvance _ _).trans (off_printPut _ _ _)).trans (off_printShift _ _)).trans
               (off_printWideWrap _ _)).trans
           (off_printWrap _))

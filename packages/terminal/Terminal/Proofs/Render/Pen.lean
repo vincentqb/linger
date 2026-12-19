@@ -910,6 +910,25 @@ theorem getCell_last (w : Vt) (l : Option Char) (x y : Nat) :
 theorem getRow_last (w : Vt) (l : Option Char) (y : Nat) :
     Vt.getRow { w with last := l } y = w.getRow y := rfl
 
+/-- …nor any part of the grid. -/
+theorem grid_last (w : Vt) (l : Option Char) : ({ w with last := l } : Vt).grid = w.grid := rfl
+
+/-- How the rows end is no cell either. -/
+theorem getCell_lastEnds (w : Vt) (l : Option Char) (e : Array End) (x y : Nat) :
+    Vt.getCell
+        { w with
+          last := l, ends := e }
+        x y =
+      w.getCell x y := rfl
+
+/-- …and no row. -/
+theorem getRow_lastEnds (w : Vt) (l : Option Char) (e : Array End) (y : Nat) :
+    Vt.getRow
+        { w with
+          last := l, ends := e }
+        y =
+      w.getRow y := rfl
+
 /-- **One narrow glyph writes one cell.** `hpc` says the glyph is stored as
 itself: no charset translation is in effect — true of a fresh emulator, and the
 reason `charsetAnsi` is emitted *after* the repaint, since with `ESC ( 0` in
@@ -921,7 +940,7 @@ theorem print_narrow {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : char
     (hx : v.cursor.x < v.cols) (hy : v.cursor.y < v.rows) :
     (v.print ch).getCell v.cursor.x v.cursor.y =
       { base := ch, marks := [], width := 1, pen := v.pen } := by
-  rw [print_narrow_eq hpc hw hins hpend, getCell_last, getCell_printAdvance]
+  rw [print_narrow_eq hpc hw hins hpend, getCell_last, getCell_unpadAbove, getCell_printAdvance]
   refine getCell_write_mendRow_narrow _ _ _ _ rfl ?_ ?_
   · show v.cursor.y < v.grid.size
     rw [hgrid]; exact hy
@@ -936,7 +955,7 @@ where the row is known pair-consistent (`Renderable`), not here. -/
 theorem print_narrow_frame {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
     (hins : v.modes.insert = false) (hpend : v.cursor.pending = false) (x' y' : Nat)
     (hne : y' ≠ v.cursor.y) : (v.print ch).getCell x' y' = v.getCell x' y' := by
-  rw [print_narrow_eq hpc hw hins hpend, getCell_last, getCell_printAdvance]
+  rw [print_narrow_eq hpc hw hins hpend, getCell_last, getCell_unpadAbove, getCell_printAdvance]
   rw [getCell_write_mendRow_other _ _ _ _ _ _ (show y' ≠ v.cursor.y from hne)]
   rfl
 
@@ -953,7 +972,7 @@ theorem print_wide {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWi
       (v.print ch).getCell (v.cursor.x + 1) v.cursor.y =
         { base := ' ', marks := [], width := 0, pen := v.pen } := by
   rw [print_wide_eq hpc hw hins hpend hfit]
-  simp only [getCell_last, getCell_printAdvance]
+  simp only [getCell_last, getCell_unpadAbove, getCell_printAdvance]
   refine getCell_write_mendRow_wide _ _ _ _ rfl ?_ ?_
   · show v.cursor.y < v.grid.size
     rw [hgrid]; exact hy

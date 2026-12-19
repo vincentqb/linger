@@ -155,7 +155,11 @@ theorem bare_printWideWrap (w : Nat) : Bare (·.printWideWrap w) := by
   unfold Vt.printWideWrap
   dsimp only
   split
-  · exact (((bare_putCell _ _ _).comp (bare_mendRow _ _)).comp (bare_wrapEnding _)) v
+  · exact
+      ((((bare_putCell _ _ _).comp (bare_mendRow _ _)).comp
+              (show Bare (·.unpadAbove v.cursor.y) from fun _ => ⟨rfl, rfl⟩)).comp
+          (bare_wrapEnding _))
+        v
   · exact ⟨rfl, rfl⟩
 
 theorem bare_printEnds (w : Nat) : Bare (·.printEnds w) := fun _ => ⟨rfl, rfl⟩
@@ -180,6 +184,8 @@ theorem bare_printAdvance (w : Nat) : Bare (·.printAdvance w) := by
   dsimp only
   split <;> exact ⟨rfl, rfl⟩
 
+theorem bare_unpadAboveCursor : Bare (fun v => v.unpadAbove v.cursor.y) := fun _ => ⟨rfl, rfl⟩
+
 theorem bare_printMark (ch : Char) : Bare (·.printMark ch) := by
   intro v
   unfold Vt.printMark Vt.getCell Vt.getRow
@@ -199,9 +205,10 @@ theorem bare_print (ch : Char) : Bare (·.print ch) := by
       | exact (bare_printMark _).set_last _ v
       |
         exact
-          (((((bare_printWrap.comp (bare_printWideWrap _)).comp (bare_printShift _)).comp
-                      (bare_printPut _ _)).comp
-                  (bare_printAdvance _)).set_last
+          ((((((bare_printWrap.comp (bare_printWideWrap _)).comp (bare_printShift _)).comp
+                          (bare_printPut _ _)).comp
+                      (bare_printAdvance _)).comp
+                  bare_unpadAboveCursor).set_last
               _)
             v
 

@@ -250,6 +250,225 @@ theorem laid_blanks {pre : List Cell} (hp : Ref.laid pre.toArray = true) (k : Na
     Ref.laid (pre ++ List.replicate k default).toArray = true :=
   laid_append hp (laid_replicate glyph_default (by decide) k)
 
+/-! ## How rows end, as the door loads them
+
+The decoder's door loads each row's end as `Ref.loadedEnd` judges it before the row after it, the
+last hard (`Ref.loadedEnds`), and keeps rows that end as it would load them (`endsLoaded`). Rows
+that end so end so in each run of them, each part of them that ends hard and each newest part, and
+parts that end so end so side by side. -/
+
+/-- How a row and its end `r` end before the rows `l` after it, as the door keeps them: as
+`Ref.loadedEnd` judges before the first of them, and hard when none follows. -/
+def LoadsBefore (r : Row × End) : List (Row × End) → Prop
+  | [] => r.2 = .hard
+  | next :: _ => Ref.loadedEnd r.1 next.1 r.2 = r.2
+
+/-- Rows end as the door keeps them when the first does before the others and the others do. -/
+theorem endsLoaded_cons (r : Row × End) (l : List (Row × End)) :
+    endsLoaded (r :: l) = true ↔ LoadsBefore r l ∧ endsLoaded l = true := by
+  obtain ⟨row, e⟩ := r
+  cases l with
+  | nil => simp [endsLoaded, LoadsBefore]
+  | cons next l => simp [endsLoaded, LoadsBefore]
+
+/-- A row that ends hard ends so before any rows. -/
+theorem loadsBefore_of_hard {r : Row × End} (h : r.2 = .hard) (l : List (Row × End)) :
+    LoadsBefore r l := by
+  cases l with
+  | nil => exact h
+  | cons next l =>
+    show Ref.loadedEnd r.1 next.1 r.2 = r.2
+    rw [h]
+    rfl
+
+/-- The door judges an end it judged as it is. -/
+theorem loadedEnd_loadedEnd (row next : Row) (e : End) :
+    Ref.loadedEnd row next (Ref.loadedEnd row next e) = Ref.loadedEnd row next e := by
+  cases e with
+  | hard => rfl
+  | soft =>
+    by_cases hs : row.size = next.size
+    · simp [Ref.loadedEnd, hs]
+    · simp [Ref.loadedEnd, hs]
+  | padded =>
+    by_cases hs : row.size = next.size
+    · by_cases hp : Ref.padsBefore row next = true
+      · simp [Ref.loadedEnd, hs, hp]
+      · simp [Ref.loadedEnd, hs, hp]
+    · simp [Ref.loadedEnd, hs]
+
+/-- The door judges an end as it did before a row as wide that begins with the same cell, or one
+as wide alone when the end is not padded. -/
+theorem loadedEnd_congr {row next next' : Row} {e : End} (h : Ref.loadedEnd row next e = e)
+    (hs : next'.size = next.size) (h0 : next'.getD 0 default = next.getD 0 default ∨ e ≠ .padded) :
+    Ref.loadedEnd row next' e = e := by
+  cases e with
+  | hard => rfl
+  | soft =>
+    simp only [Ref.loadedEnd] at h ⊢
+    rw [hs]
+    exact h
+  | padded =>
+    rcases h0 with h0 | h0
+    · have hp : Ref.padsBefore row next' = Ref.padsBefore row next := by
+        unfold Ref.padsBefore
+        rw [h0]
+      simp only [Ref.loadedEnd] at h ⊢
+      rw [hs, hp]
+      exact h
+    · exact absurd rfl h0
+
+/-- The door keeps the rows, judging their ends alone (`Ref.loadedEnds`). -/
+theorem map_fst_loadedEnds : ∀ l : List (Row × End), (Ref.loadedEnds l).map (·.1) = l.map (·.1)
+  | [] => rfl
+  | [(_, _)] => rfl
+  | (row, _) :: next :: rest => by
+    show row :: (Ref.loadedEnds (next :: rest)).map (·.1) = row :: (next :: rest).map (·.1)
+    rw [map_fst_loadedEnds (next :: rest)]
+
+/-- …and as many of them. -/
+theorem length_loadedEnds (l : List (Row × End)) : (Ref.loadedEnds l).length = l.length := by
+  rw [← List.length_map (f := (·.1)), map_fst_loadedEnds, List.length_map]
+
+/-- **The door's ends are kept as they are** (`Ref.loadedEnds`): each judged before the row after
+it, and the last hard. -/
+theorem endsLoaded_loadedEnds : ∀ l : List (Row × End), endsLoaded (Ref.loadedEnds l) = true
+  | [] => rfl
+  | [(_, _)] => rfl
+  | (row, e) :: next :: rest => by
+    have ih := endsLoaded_loadedEnds (next :: rest)
+    show endsLoaded ((row, Ref.loadedEnd row next.1 e) :: Ref.loadedEnds (next :: rest)) = true
+    rw [endsLoaded_cons]
+    refine ⟨?_, ih⟩
+    obtain ⟨n, ne⟩ := next
+    cases rest with
+    | nil => exact loadedEnd_loadedEnd row n e
+    | cons m rest => exact loadedEnd_loadedEnd row n e
+
+/-- Rows that end as the door keeps them, then more that do: rows that do. -/
+theorem endsLoaded_append {A B : List (Row × End)} (hA : endsLoaded A = true)
+    (hB : endsLoaded B = true) : endsLoaded (A ++ B) = true := by
+  induction A with
+  | nil => exact hB
+  | cons a A ih =>
+    rw [endsLoaded_cons] at hA
+    rw [List.cons_append, endsLoaded_cons]
+    refine ⟨?_, ih hA.2⟩
+    cases A with
+    | nil => exact loadsBefore_of_hard hA.1 B
+    | cons n A => exact hA.1
+
+/-- Parts that each end as the door keeps them, side by side, end so. -/
+theorem endsLoaded_flatMap {α : Type} (L : List α) (f : α → List (Row × End))
+    (h : ∀ x ∈ L, endsLoaded (f x) = true) : endsLoaded (L.flatMap f) = true := by
+  induction L with
+  | nil => rfl
+  | cons x L ih =>
+    rw [List.flatMap_cons]
+    exact
+      endsLoaded_append (h x (List.mem_cons_self ..))
+        (ih fun y hy => h y (List.mem_cons_of_mem _ hy))
+
+/-- Rows end as the door keeps them through a row `r` when those before `r` do, the last before
+`r`'s row, and `r` with those after it do. -/
+theorem endsLoaded_append_cons (A : List (Row × End)) (r : Row × End) (B : List (Row × End)) :
+    endsLoaded (A ++ r :: B) = true ↔
+      endsLoaded (A ++ [(r.1, .hard)]) = true ∧ endsLoaded (r :: B) = true := by
+  induction A with
+  | nil => exact ⟨fun h => ⟨rfl, h⟩, fun h => h.2⟩
+  | cons a A
+    ih =>
+    rw [List.cons_append, List.cons_append, endsLoaded_cons a (A ++ r :: B),
+      endsLoaded_cons a (A ++ [(r.1, End.hard)]), ih]
+    have h : LoadsBefore a (A ++ r :: B) ↔ LoadsBefore a (A ++ [(r.1, .hard)]) := by
+      cases A <;> exact Iff.rfl
+    rw [h, and_assoc]
+
+/-- The rows after some that end as the door keeps them end so. -/
+theorem endsLoaded_of_append {A B : List (Row × End)} (h : endsLoaded (A ++ B) = true) :
+    endsLoaded B = true := by
+  induction A with
+  | nil => exact h
+  | cons a A ih => exact ih ((endsLoaded_cons a (A ++ B)).1 h).2
+
+/-- …so the newest of them do. -/
+theorem endsLoaded_drop {l : List (Row × End)} (h : endsLoaded l = true) (n : Nat) :
+    endsLoaded (l.drop n) = true := by
+  rw [← List.take_append_drop n l] at h
+  exact endsLoaded_of_append h
+
+/-- The rows up to one that ends hard, of rows that end as the door keeps them, end so. -/
+theorem endsLoaded_left {A B : List (Row × End)} {r : Row × End}
+    (h : endsLoaded (A ++ r :: B) = true) (hr : r.2 = .hard) : endsLoaded (A ++ [r]) = true := by
+  have h1 := ((endsLoaded_append_cons A r B).1 h).1
+  obtain ⟨row, e⟩ := r
+  cases hr
+  exact h1
+
+/-- Rows that end as the door keeps them end hard. -/
+theorem hard_of_endsLoaded {l : List (Row × End)} (h : endsLoaded l = true) {r : Row × End}
+    (hr : l.getLast? = some r) : r.2 = .hard := by
+  induction l with
+  | nil => simp at hr
+  | cons a l ih =>
+    rw [endsLoaded_cons] at h
+    cases l with
+    | nil =>
+      rw [List.getLast?_singleton, Option.some.injEq] at hr
+      subst hr
+      exact h.1
+    | cons n l =>
+      rw [List.getLast?_cons_cons] at hr
+      exact ih h.2 hr
+
+/-- Rows that end hard end as the door keeps them. -/
+theorem endsLoaded_replicate (n : Nat) (row : Row) :
+    endsLoaded (List.replicate n (row, .hard)) = true := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    rw [List.replicate_succ, endsLoaded_cons]
+    exact ⟨loadsBefore_of_hard rfl _, ih⟩
+
+/-- The runs of rows that end as the door keeps them end so (`Ref.runsOf`). -/
+theorem endsLoaded_of_mem_runsOf :
+    ∀ (rows acc : List (Row × End)),
+      endsLoaded (acc ++ rows) = true → ∀ run ∈ Ref.runsOf acc rows, endsLoaded run = true
+  | [], acc, h, run, hr => by
+    unfold Ref.runsOf at hr
+    split at hr
+    · exact nomatch hr
+    · rw [List.mem_singleton] at hr
+      subst hr
+      rwa [List.append_nil] at h
+  | r :: rest, acc, h, run, hr => by
+    unfold Ref.runsOf at hr
+    split at hr
+    · rename_i hh
+      rcases List.mem_cons.1 hr with rfl | hr
+      · exact endsLoaded_left h hh
+      · rw [← List.singleton_append, ← List.append_assoc] at h
+        exact endsLoaded_of_mem_runsOf rest [] (endsLoaded_of_append h) run hr
+    · rw [← List.singleton_append, ← List.append_assoc] at h
+      exact endsLoaded_of_mem_runsOf rest (acc ++ [r]) h run hr
+
+/-- …and so do those of `Ref.runs`. -/
+theorem endsLoaded_of_mem_runs {rows : List (Row × End)} (h : endsLoaded rows = true) :
+    ∀ run ∈ Ref.runs rows, endsLoaded run = true := endsLoaded_of_mem_runsOf rows [] h
+
+/-- Rows that end as the door keeps them before a row `r` that ends hard do so before a row as
+wide as `r` that begins as `r` does, or one as wide alone when the last of them does not end
+padded. -/
+theorem endsLoaded_last {l : List (Row × End)} {r r' : Row}
+    (h : endsLoaded (l ++ [(r, .hard)]) = true) (hs : r'.size = r.size)
+    (h0 : r'.getD 0 default = r.getD 0 default ∨ ∀ d, l.getLast? = some d → d.2 ≠ .padded) :
+    endsLoaded (l ++ [(r', .hard)]) = true := by
+  rcases List.eq_nil_or_concat l with rfl | ⟨l₀, d, rfl⟩
+  · rfl
+  · rw [List.concat_eq_append, List.append_assoc, List.singleton_append, endsLoaded_append_cons,
+      endsLoaded_cons] at h ⊢
+    exact ⟨h.1, loadedEnd_congr h.2.1 hs (h0.imp_right fun hd => hd d (by simp)), rfl⟩
+
 /-! ## The alternate screen's rows -/
 
 /-- **Glyphs put from a column are laid out** (`Ref.placeFrom`): each that fits with its shadow
@@ -280,7 +499,12 @@ out, and any other is its glyphs put from its first column. -/
 theorem laid_of_mem_altRelaid (rows : List (Row × End)) :
     ∀ r ∈ Ref.altRelaid rows, Ref.laid r.1 = true := by
   intro r hr
-  obtain ⟨q, -, rfl⟩ := List.mem_map.1 hr
+  have h1 : r.1 ∈ (rows.map fun r => Ref.clipped r.1 r.2).map (·.1) := by
+    rw [← map_fst_loadedEnds]
+    exact List.mem_map_of_mem hr
+  obtain ⟨q, hq, hq1⟩ := List.mem_map.1 h1
+  obtain ⟨p, -, rfl⟩ := List.mem_map.1 hq
+  rw [← hq1]
   unfold Ref.clipped
   split
   · assumption
@@ -288,7 +512,12 @@ theorem laid_of_mem_altRelaid (rows : List (Row × End)) :
 
 /-- The alternate screen laid out in place keeps its rows' count. -/
 theorem length_altRelaid (rows : List (Row × End)) : (Ref.altRelaid rows).length = rows.length := by
-  simp [Ref.altRelaid]
+  rw [Ref.altRelaid, length_loadedEnds, List.length_map]
+
+/-- **The alternate screen laid out in place ends its rows as the door keeps them**
+(`Ref.altRelaid`). -/
+theorem endsLoaded_altRelaid (rows : List (Row × End)) : endsLoaded (Ref.altRelaid rows) = true :=
+  endsLoaded_loadedEnds _
 
 /-! ## A line printed anew -/
 
@@ -538,6 +767,184 @@ theorem wrapLine_laid (cols : Nat) (e : End) (pad : Pen) (line : List Cell)
     (hg : ∀ c ∈ line, Ref.glyphOf c = c) : ∀ r ∈ wrapLine cols e pad line, Ref.laid r.1 = true :=
   close_laid (printInv_foldl line hg _ (printInv_start cols)) e pad
 
+/-! ### How the rows of a line printed anew end -/
+
+/-- A line's print whose rows end as the door keeps them (`endsLoaded`), the row it prints into
+ending hard; that row is as wide as the terminal, the next character prints within it unless one
+waits to wrap, and it follows no padded row when the next character prints at its first column. -/
+structure EndsInv (cols : Nat) (s : LinePrint) : Prop where
+  /-- The row printed into is as wide as the terminal. -/
+  size : s.row.size = cols
+  /-- The rows end as the door keeps them, the row printed into ending hard. -/
+  loaded : endsLoaded (s.done ++ [(s.row, .hard)]) = true
+  /-- The next character prints within the row, unless one waits to wrap. -/
+  room : s.pending = false → s.x < cols ∨ cols = 0
+  /-- A row whose next character prints at its first column follows no padded row. -/
+  head : s.pending = false → s.x = 0 → ∀ d, s.done.getLast? = some d → d.2 ≠ .padded
+
+/-- A line's print before its first character is as `EndsInv` says. -/
+theorem endsInv_start (cols : Nat) : EndsInv cols (LinePrint.start cols) where
+  size := Array.size_replicate
+  loaded := rfl
+  room _ := by
+    show 0 < cols ∨ cols = 0
+    omega
+  head _ _ _ hd := nomatch hd
+
+theorem endsInv_wrapFirst {cols : Nat} {s : LinePrint} (h : EndsInv cols s) :
+    EndsInv cols (wrapFirst cols s) ∧ (wrapFirst cols s).pending = false := by
+  unfold wrapFirst
+  split
+  · refine ⟨⟨Array.size_replicate, ?_, fun _ => ?_, fun _ _ d hd => ?_⟩, rfl⟩
+    · show
+        endsLoaded ((s.done ++ [(s.row, .soft)]) ++ [(Array.replicate cols default, .hard)]) = true
+      rw [List.append_assoc, List.singleton_append, endsLoaded_append_cons, endsLoaded_cons]
+      refine ⟨h.loaded, ?_, rfl⟩
+      show Ref.loadedEnd s.row (Array.replicate cols default) .soft = .soft
+      simp [Ref.loadedEnd, h.size]
+    · show 0 < cols ∨ cols = 0
+      omega
+    · change (s.done ++ [(s.row, End.soft)]).getLast? = some d at hd
+      rw [List.getLast?_concat, Option.some.injEq] at hd
+      subst hd
+      exact nofun
+  · rename_i hp
+    exact ⟨h, by simpa using hp⟩
+
+/-- A glyph written where the next character prints, with no pad before it, keeps a line's print
+as `EndsInv` says. -/
+theorem endsInv_put {cols : Nat} {s : LinePrint} (h : EndsInv cols s) (hp : s.pending = false)
+    {c : Cell} (hw : c.width ≠ 0) : EndsInv cols (putGlyph cols s c) := by
+  have hsize : (putRow cols s c).size = cols := by
+    unfold putRow
+    split
+    · rw [Array.size_setIfInBounds, h.size]
+    · split
+      · rw [Array.size_setIfInBounds, Array.size_setIfInBounds, h.size]
+      · rw [Array.size_setIfInBounds, h.size]
+  have hloaded : endsLoaded (s.done ++ [(putRow cols s c, .hard)]) = true := by
+    refine endsLoaded_last h.loaded (hsize.trans h.size.symm) ?_
+    by_cases hx : s.x = 0
+    · exact Or.inr (h.head hp hx)
+    · left
+      have hx1 : s.x + 1 ≠ 0 := by omega
+      rw [Array.getD_eq_getD_getElem?, Array.getD_eq_getD_getElem?]
+      unfold putRow
+      split
+      · rw [Array.getElem?_setIfInBounds_ne hx]
+      · split
+        · rw [Array.getElem?_setIfInBounds_ne hx1, Array.getElem?_setIfInBounds_ne hx]
+        · rw [Array.getElem?_setIfInBounds_ne hx]
+  unfold putGlyph
+  split
+  · exact ⟨hsize, hloaded, nofun, nofun⟩
+  · rename_i hn
+    refine ⟨hsize, hloaded, fun _ => Or.inl ?_, fun _ hx => ?_⟩
+    · show s.x + c.width < cols
+      omega
+    · have hx' : s.x + c.width = 0 := hx
+      omega
+
+/-- A glyph of two columns that wraps early, its pad `R` done before it, keeps a line's print as
+`EndsInv` says. -/
+theorem endsInv_pad {cols : Nat} {s : LinePrint} {R : Row} {c : Cell}
+    (hR : endsLoaded (s.done ++ [(R, .hard)]) = true) (hRs : R.size = cols)
+    (hRl : R.getD (cols - 1) default = Ref.blank c.pen) (h2 : c.width = 2) (hcols : 2 ≤ cols) :
+    EndsInv cols (putGlyph cols (s.next cols R .padded) c) := by
+  have hrow :
+    putRow cols (s.next cols R .padded) c =
+      ((Array.replicate cols default).setIfInBounds 0 c).setIfInBounds 1
+        { width := 0, pen := c.pen } := by
+    unfold putRow
+    dsimp only [LinePrint.next]
+    split
+    · rename_i h
+      omega
+    · rfl
+  have hs2 : (putRow cols (s.next cols R .padded) c).size = cols := by
+    rw [hrow, Array.size_setIfInBounds, Array.size_setIfInBounds, Array.size_replicate]
+  have h0 : (putRow cols (s.next cols R .padded) c).getD 0 default = c := by
+    have h10 : (1 : Nat) ≠ 0 := by decide
+    have h0c : 0 < (Array.replicate cols (default : Cell)).size := by
+      rw [Array.size_replicate]
+      omega
+    rw [hrow, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds_ne h10,
+      Array.getElem?_setIfInBounds_self_of_lt h0c, Option.getD_some]
+  have hp : Ref.padsBefore R (putRow cols (s.next cols R .padded) c) = true := by
+    unfold Ref.padsBefore
+    rw [hRs, hRl, h0, h2, decide_eq_true hcols,
+      decide_eq_true (show Ref.blank c.pen = Ref.blank (Ref.blank c.pen).pen from rfl)]
+    rfl
+  have hpair : Ref.loadedEnd R (putRow cols (s.next cols R .padded) c) .padded = .padded := by
+    simp only [Ref.loadedEnd]
+    rw [ite_eq_left (hRs.trans hs2.symm), ite_eq_left hp]
+  have hloaded :
+    endsLoaded ((s.done ++ [(R, .padded)]) ++ [(putRow cols (s.next cols R .padded) c, .hard)]) =
+      true := by
+    rw [List.append_assoc, List.singleton_append, endsLoaded_append_cons, endsLoaded_cons]
+    exact ⟨hR, hpair, rfl⟩
+  unfold putGlyph
+  split
+  · exact ⟨hs2, hloaded, nofun, nofun⟩
+  · rename_i hn
+    have hn' : ¬cols ≤ 0 + c.width := hn
+    refine ⟨hs2, hloaded, fun _ => Or.inl ?_, fun _ hx => ?_⟩
+    · show 0 + c.width < cols
+      omega
+    · have hx' : 0 + c.width = 0 := hx
+      omega
+
+/-- A print keeps a line's print as `EndsInv` says. -/
+theorem endsInv_print {cols : Nat} {s : LinePrint} (h : EndsInv cols s) (c : Cell) :
+    EndsInv cols (s.print cols c) := by
+  by_cases hw : c.width = 0
+  · unfold LinePrint.print
+    rw [ite_eq_left hw]
+    exact h
+  rw [linePrint_eq hw]
+  obtain ⟨h1, hp1⟩ := endsInv_wrapFirst h
+  unfold padFirst
+  split
+  · rename_i hc
+    obtain ⟨h2, hcols, hx⟩ := hc
+    have hx' : (wrapFirst cols s).x = cols - 1 := by rcases h1.room hp1 with h' | h' <;> omega
+    have hlt : (wrapFirst cols s).x < (wrapFirst cols s).row.size := by
+      rw [h1.size]
+      omega
+    have hx0 : (wrapFirst cols s).x ≠ 0 := by omega
+    have hR :
+      endsLoaded
+          ((wrapFirst cols s).done ++
+            [((wrapFirst cols s).row.setIfInBounds (wrapFirst cols s).x (Ref.blank c.pen),
+                .hard)]) =
+        true := by
+      refine endsLoaded_last h1.loaded Array.size_setIfInBounds (Or.inl ?_)
+      rw [Array.getD_eq_getD_getElem?, Array.getD_eq_getD_getElem?,
+        Array.getElem?_setIfInBounds_ne hx0]
+    have hRl :
+      ((wrapFirst cols s).row.setIfInBounds (wrapFirst cols s).x (Ref.blank c.pen)).getD (cols - 1)
+          default =
+        Ref.blank c.pen := by
+      rw [Array.getD_eq_getD_getElem?, ← hx', Array.getElem?_setIfInBounds_self_of_lt hlt,
+        Option.getD_some]
+    exact endsInv_pad hR (by rw [Array.size_setIfInBounds, h1.size]) hRl h2 hcols
+  · exact endsInv_put h1 hp1 hw
+
+/-- …and so does a print of characters, one by one. -/
+theorem endsInv_foldl {cols : Nat} (line : List Cell) :
+    ∀ s, EndsInv cols s → EndsInv cols (line.foldl (LinePrint.print cols) s) := by
+  induction line with
+  | nil => exact fun s h => h
+  | cons c rest ih => exact fun s h => ih _ (endsInv_print h c)
+
+/-- **A line printed anew ends its rows as the door keeps them** (`wrapLine`), at every width and
+with any pad. -/
+theorem endsLoaded_wrapLine (cols : Nat) (pad : Pen) (line : List Cell) :
+    endsLoaded (wrapLine cols .hard pad line) = true := by
+  unfold wrapLine LinePrint.close
+  rw [ite_eq_right fun h => h.1 rfl, ite_eq_right fun h => h.1 rfl]
+  exact (endsInv_foldl line _ (endsInv_start cols)).loaded
+
 /-! ## The main screen and its history -/
 
 /-- The runs of rows hold the rows, in order (`Ref.runsOf`). -/
@@ -582,10 +989,10 @@ theorem length_le_relaidRun (least : Nat) (run : List (Row × End)) :
 theorem length_le_relay (least : Nat) (rows : List (Row × End)) :
     rows.length ≤ (Ref.relay least rows).length := by
   have h :=
-    length_le_flatMap (Ref.runs rows) (Ref.relaidRun least)
+    length_le_flatMap (Ref.runs (Ref.loadedEnds rows)) (Ref.relaidRun least)
       (fun run _ => length_le_relaidRun least run)
   unfold Ref.runs at h
-  rw [runsOf_flatten, List.nil_append] at h
+  rw [runsOf_flatten, List.nil_append, length_loadedEnds] at h
   exact h
 
 /-- A run laid out is laid out: kept when each of its rows is, and else its line printed anew
@@ -610,6 +1017,20 @@ theorem laid_of_mem_relay (least : Nat) (rows : List (Row × End)) :
   intro r hr
   obtain ⟨run, -, hr⟩ := List.mem_flatMap.1 hr
   exact laid_of_mem_relaidRun least run r hr
+
+/-- A run that ends as the door keeps it does so laid out. -/
+theorem endsLoaded_relaidRun (least : Nat) {run : List (Row × End)} (h : endsLoaded run = true) :
+    endsLoaded (Ref.relaidRun least run) = true := by
+  unfold Ref.relaidRun
+  split
+  · exact h
+  · exact endsLoaded_append (endsLoaded_wrapLine _ _ _) (endsLoaded_replicate _ _)
+
+/-- **Rows as these widths lay them out end as the door keeps them** (`Ref.relay`). -/
+theorem endsLoaded_relay (least : Nat) (rows : List (Row × End)) :
+    endsLoaded (Ref.relay least rows) = true :=
+  endsLoaded_flatMap _ _ fun run hr =>
+    endsLoaded_relaidRun least (endsLoaded_of_mem_runs (endsLoaded_loadedEnds rows) run hr)
 
 /-- The newest `n` entries of a list that holds `n` at least are `n` entries. -/
 theorem length_newest {α : Type} (n : Nat) (l : List α) (h : n ≤ l.length) :
@@ -647,6 +1068,35 @@ theorem mainKept_relaid (cap least : Nat) (H S : List (Row × End)) :
   ⟨length_newest_le _ _, fun r hr =>
     laid_of_mem_relay least (H ++ S) r (List.mem_of_mem_take (mem_of_mem_newest hr))⟩
 
+/-- The history the main screen keeps once laid out, and then the rows it shows, are the newest
+rows laid out (`Ref.mainKept`, `Ref.mainShown`). -/
+theorem kept_shown (cap least : Nat) (H S : List (Row × End)) :
+    Ref.mainKept cap least H S ++ Ref.mainShown least H S =
+      (Ref.relay least (H ++ S)).drop ((Ref.relay least (H ++ S)).length - S.length - cap) := by
+  unfold Ref.mainKept Ref.mainShown newest
+  generalize Ref.relay least (H ++ S) = R
+  rw [List.length_take]
+  have hm : min (R.length - S.length) R.length = R.length - S.length := by omega
+  rw [hm]
+  have hk : R.length - S.length - cap ≤ (R.take (R.length - S.length)).length := by
+    rw [List.length_take]
+    omega
+  have := List.drop_append_of_le_length (l₂ := R.drop (R.length - S.length)) hk
+  rw [List.take_append_drop] at this
+  rw [this]
+
+/-- **The history the main screen keeps once laid out, and then the rows it shows, end as the
+door keeps them** (`Ref.mainKept`, `Ref.mainShown`). -/
+theorem endsLoaded_kept_shown (cap least : Nat) (H S : List (Row × End)) :
+    endsLoaded (Ref.mainKept cap least H S ++ Ref.mainShown least H S) = true := by
+  rw [kept_shown]
+  exact endsLoaded_drop (endsLoaded_relay least (H ++ S)) _
+
+/-- …and so do the rows it shows alone. -/
+theorem endsLoaded_mainShown (least : Nat) (H S : List (Row × End)) :
+    endsLoaded (Ref.mainShown least H S) = true :=
+  endsLoaded_of_append (endsLoaded_kept_shown 0 least H S)
+
 /-! ## The state laid out -/
 
 /-- The rows of a grid with their ends are `rows` of them (`rowsEnded`). -/
@@ -661,15 +1111,96 @@ theorem all_laid_map (l : List (Row × End)) (h : ∀ r ∈ l, Ref.laid r.1 = tr
   obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx
   exact h r hr
 
-/-- **The relayout lays a state out** (`Vt.relayout`, `Vt.laidOut`): each screen holds the rows
-the state says, every row of the screens and the history is laid out, and the history is `sbCap`
-rows at most. -/
-theorem laidOut_relayout (v : Vt) : v.relayout.laidOut = true := by
+/-- Rows with their ends, split into the rows and the ends and paired again, are themselves. -/
+theorem ended_unzip : ∀ h : List (Row × End), ended (h.map Prod.fst) (h.map Prod.snd) = h
+  | [] => rfl
+  | (r, e) :: t => by
+    show (r, e) :: ended (t.map Prod.fst) (t.map Prod.snd) = (r, e) :: t
+    rw [ended_unzip t]
+
+/-- A history made of rows with their ends reads back their rows (`Ring.ofEnded`)… -/
+theorem ofEnded_toList (h : List (Row × End)) : (Ring.ofEnded h).toList = h.map Prod.fst := by
+  simp [Ring.ofEnded, Ring.toList]
+
+/-- …and their ends… -/
+theorem ofEnded_endsList (h : List (Row × End)) : (Ring.ofEnded h).endsList = h.map Prod.snd := by
+  simp [Ring.ofEnded, Ring.endsList, Ring.endsArr]
+
+/-- …so the rows with their ends. -/
+theorem ended_ofEnded (h : List (Row × End)) :
+    ended (Ring.ofEnded h).toList (Ring.ofEnded h).endsList = h := by
+  rw [ofEnded_toList, ofEnded_endsList, ended_unzip]
+
+/-- Rows that end as the door keeps them, a screen's worth, stored as an array of rows and one of
+ends, read back as `Vt.getRow` and `Vt.rowEnd` read them (`rowsEnded`): themselves. -/
+theorem rowsEnded_of_endsLoaded {l : List (Row × End)} {rows : Nat} (hl : l.length = rows)
+    (hj : endsLoaded l = true) (cols : Nat) (p : Pen) :
+    rowsEnded (l.map (·.1)).toArray (l.map (·.2)).toArray rows cols p = l := by
+  apply List.ext_getElem
+  · rw [length_rowsEnded, hl]
+  · intro y _ h2
+    simp only [rowsEnded, List.getElem_map, List.getElem_range]
+    refine Prod.ext ?_ ?_
+    · show (l.map (·.1)).toArray.getD y (blankRow cols p) = l[y].1
+      rw [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
+        List.getElem?_eq_getElem h2]
+      rfl
+    · show endOf (l.map (·.2)).toArray rows y = l[y].2
+      unfold endOf
+      split
+      · rw [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
+          List.getElem?_eq_getElem h2]
+        rfl
+      · have hy : y = l.length - 1 := by omega
+        refine (hard_of_endsLoaded hj ?_).symm
+        rw [List.getLast?_eq_getElem?, ← hy, List.getElem?_eq_getElem h2]
+
+/-- **The relayout ends its rows as the door keeps them** (`Vt.relayout`, `Vt.endsJudged`): the
+main screen's with the history before them, and the alternate screen's, shown, kept or
+stashed. -/
+theorem endsJudged_relayout (v : Vt) : v.relayout.endsJudged = true := by
   unfold Vt.relayout
   dsimp only
   split
   · rename_i hv
+    unfold Vt.endsJudged
+    dsimp only
+    rw [hv]
+    dsimp only
+    rw [ended_ofEnded, Bool.and_eq_true,
+      rowsEnded_of_endsLoaded ((mainShown_relaid _ _ _).1.trans (length_rowsEnded _ _ _ _ _))
+        (endsLoaded_mainShown _ _ _),
+      rowsEnded_of_endsLoaded ((length_altRelaid _).trans (length_rowsEnded _ _ _ _ _))
+        (endsLoaded_altRelaid _)]
+    exact ⟨endsLoaded_kept_shown _ _ _ _, endsLoaded_altRelaid _⟩
+  · unfold Vt.endsJudged
+    dsimp only
+    rw [ended_ofEnded, Bool.and_eq_true,
+      rowsEnded_of_endsLoaded ((mainShown_relaid _ _ _).1.trans (length_rowsEnded _ _ _ _ _))
+        (endsLoaded_mainShown _ _ _),
+      rowsEnded_of_endsLoaded ((length_altRelaid _).trans (length_rowsEnded _ _ _ _ _))
+        (endsLoaded_altRelaid _)]
+    exact ⟨endsLoaded_altRelaid _, endsLoaded_kept_shown _ _ _ _⟩
+
+/-- A state laid out ends its rows as the door keeps them (`Vt.laidOut`, `Vt.endsJudged`). -/
+theorem endsJudged_of_laidOut {v : Vt} (h : v.laidOut = true) : v.endsJudged = true := by
+  unfold Vt.laidOut at h
+  rw [Bool.and_eq_true] at h
+  exact h.2
+
+/-- **The relayout lays a state out** (`Vt.relayout`, `Vt.laidOut`): each screen holds the rows
+the state says, every row of the screens and the history is laid out, the history is `sbCap`
+rows at most, and every row ends as the door keeps it. -/
+theorem laidOut_relayout (v : Vt) : v.relayout.laidOut = true := by
+  have hj := endsJudged_relayout v
+  revert hj
+  unfold Vt.relayout
+  dsimp only
+  split
+  · rename_i hv
+    intro hj
     unfold Vt.laidOut
+    rw [hj, Bool.and_true]
     dsimp only
     rw [hv]
     dsimp only
@@ -682,7 +1213,9 @@ theorem laidOut_relayout (v : Vt) : v.relayout.laidOut = true := by
     · exact all_laid_map _ (laid_of_mem_altRelaid _)
     · exact all_laid_map _ (mainKept_relaid _ _ _ _).2
     · exact (mainKept_relaid _ _ _ _).1
-  · unfold Vt.laidOut
+  · intro hj
+    unfold Vt.laidOut
+    rw [hj, Bool.and_true]
     dsimp only
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.size_toArray, List.length_map,
       Ring.ofEnded]

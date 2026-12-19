@@ -152,9 +152,11 @@ theorem blind_printWideWrap (w : Nat) : Blind (·.printWideWrap w) := by
   dsimp only
   split
   · exact
-      ((blind_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
-            (blind_mendRow v.cursor.x v.cursor.y)).comp
-        (blind_wrapEnding .padded) v
+      ((((blind_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
+                  (blind_mendRow v.cursor.x v.cursor.y)).comp
+              (show Blind (·.unpadAbove v.cursor.y) from fun _ => rfl)).comp
+          (blind_wrapEnding .padded))
+        v
   · rfl
 
 theorem blind_printShift (w : Nat) : Blind (·.printShift w) := by
@@ -177,10 +179,13 @@ theorem blind_printAdvance (w : Nat) : Blind (·.printAdvance w) := by
   dsimp only
   split <;> rfl
 
-/-- The cells a mark reads are read through `getCell`, unfolded so the two sides' tests match. -/
+theorem blind_unpadAboveCursor : Blind (fun v => v.unpadAbove v.cursor.y) := fun _ => rfl
+
+/-- The cells a mark reads, and how their row ends, are read through `getCell` and `rowEnd`,
+unfolded so the two sides' tests match. -/
 theorem blind_printMark (ch : Char) : Blind (·.printMark ch) := by
   intro v
-  unfold Vt.printMark Vt.getCell Vt.getRow
+  unfold Vt.printMark Vt.getCell Vt.getRow Vt.rowEnd
   dsimp only
   repeat' split
   all_goals rfl
@@ -197,9 +202,10 @@ theorem blind_print (ch : Char) : Blind (·.print ch) := by
       | exact (blind_printMark _).set_last _ v
       |
         exact
-          (((((blind_printWrap.comp (blind_printWideWrap _)).comp (blind_printShift _)).comp
-                      (blind_printPut _ _)).comp
-                  (blind_printAdvance _)).set_last
+          ((((((blind_printWrap.comp (blind_printWideWrap _)).comp (blind_printShift _)).comp
+                          (blind_printPut _ _)).comp
+                      (blind_printAdvance _)).comp
+                  blind_unpadAboveCursor).set_last
               _)
             v
 

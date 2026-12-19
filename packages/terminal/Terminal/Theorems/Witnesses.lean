@@ -34,6 +34,7 @@ import all Terminal.Proofs.Held
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
+import all Terminal.Proofs.Softens
 
 /-! # The witnesses of the headline theorems' hypotheses
 
@@ -89,6 +90,10 @@ theorem replay_marks_joined_applies :
       Replay.Emits Replay.next budget (Replay.start v) bytes := replay_synchronized_applies
 
 theorem history_kept_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem resize_ends_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
@@ -226,6 +231,21 @@ theorem wraps_early_applies :
       y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot :=
   ⟨Vt.Vt.init 2 2, '\u4E2D', 0, .init 2 2, by decide +kernel, by decide +kernel, by decide +kernel,
     by decide +kernel, by decide +kernel, by decide +kernel⟩
+
+theorem pad_softens_applies :
+    ∃ (v : Vt.Vt) (k : Vt.Ref.Unpad) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true),
+      Vt.Ref.Unpad.Padded Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.rowEnd Vt.Vt.historyEnds
+        Vt.Vt.getModes Vt.stick k v := Vt.Softens.applies
+
+theorem pads_kept_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem cells_fit_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
 theorem erase_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩

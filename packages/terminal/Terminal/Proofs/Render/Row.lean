@@ -215,16 +215,16 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
   · -- the painted row is still `cols` long: a write and a sweep resize nothing
     rw [hy]
     show ((w.feed (cellText (g.at k))).getRow P.y).size = (w.feed (cellText (g.at k))).cols
-    rw [hfeed, hwrite, getRow_last]
-    obtain ⟨hcl, -, hrw⟩ :=
+    rw [hfeed, cols_print, hwrite, getRow_last, getRow_unpadAbove]
+    obtain ⟨-, -, hrw⟩ :=
       write_shape w.clearPending w.cursor.x w.cursor.y
         { base := (g.at k).base, marks := [], width := 1, pen := w.pen } 1 hgs
-    rw [hcl, hrw P.y]
+    rw [hrw P.y]
     show (w.getRow P.y).size = w.cols
     exact hm.rowLen
   · rw [hy]
     show P.y < (w.feed (cellText (g.at k))).grid.size
-    rw [hfeed, hwrite]
+    rw [hfeed, hwrite, grid_last, grid_unpadAbove]
     obtain ⟨-, hgz, -⟩ :=
       write_shape w.clearPending w.cursor.x w.cursor.y
         { base := (g.at k).base, marks := [], width := 1, pen := w.pen } 1 hgs
@@ -239,7 +239,8 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
     intro j hj
     rw [hy]
     show (w.feed (cellText (g.at k))).getCell j P.y = g.at j
-    rw [hfeed, hwrite, getCell_last, getCell_printAdvance, show P.y = w.cursor.y from hm.curY.symm]
+    rw [hfeed, hwrite, getCell_last, getCell_unpadAbove, getCell_printAdvance,
+      show P.y = w.cursor.y from hm.curY.symm]
     rcases Nat.lt_or_ge j k with hjk | hjk
     · have hcellsW :
         ∀ i,
@@ -366,17 +367,17 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
   · rw [hfeed, g1_print]; exact hm.ascii1
   · rw [hy]
     show ((w.feed (cellText (g.at k))).getRow P.y).size = (w.feed (cellText (g.at k))).cols
-    rw [hfeed, hwrite, getRow_last]
-    obtain ⟨hcl, -, hrw⟩ :=
+    rw [hfeed, cols_print, hwrite, getRow_last, getRow_unpadAbove]
+    obtain ⟨-, -, hrw⟩ :=
       write_shape2 w.clearPending w.cursor.x w.cursor.y
         { base := (g.at k).base, marks := [], width := 2, pen := w.pen }
         (Cell.shadow { base := (g.at k).base, marks := [], width := 2, pen := w.pen }) 2 hgs
-    rw [hcl, hrw P.y]
+    rw [hrw P.y]
     show (w.getRow P.y).size = w.cols
     exact hm.rowLen
   · rw [hy]
     show P.y < (w.feed (cellText (g.at k))).grid.size
-    rw [hfeed, hwrite]
+    rw [hfeed, hwrite, grid_last, grid_unpadAbove]
     obtain ⟨-, hgz, -⟩ :=
       write_shape2 w.clearPending w.cursor.x w.cursor.y
         { base := (g.at k).base, marks := [], width := 2, pen := w.pen }
@@ -392,7 +393,8 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
   · intro j hj
     rw [hy]
     show (w.feed (cellText (g.at k))).getCell j P.y = g.at j
-    rw [hfeed, hwrite, getCell_last, getCell_printAdvance, show P.y = w.cursor.y from hm.curY.symm]
+    rw [hfeed, hwrite, getCell_last, getCell_unpadAbove, getCell_printAdvance,
+      show P.y = w.cursor.y from hm.curY.symm]
     rcases Nat.lt_or_ge j k with hjk | hjk
     · -- the prefix: both writes are above it, then the sweep keeps it
       have hcellsW :
@@ -773,7 +775,8 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
         {
           (w.putCell wcol Q.y { g.at wcol with marks := done ++ [safeChar m] }).mendRow wcol
             Q.y with
-          last := if isFormatter (safeChar m).toNat then none else w.last } ∧
+          last := if isFormatter (safeChar m).toNat then none else w.last
+          ends := w.markEnds wcol } ∧
       (w.print (safeChar m)).cursor = w.cursor :=
     by
     rcases hdisj with ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩ | ⟨hsw, hsk, ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩⟩
@@ -858,7 +861,7 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
   · rw [g0_print]; exact hm.ascii0
   · rw [g1_print]; exact hm.ascii1
   · show ((w.print (safeChar m)).getRow Q.y).size = (w.print (safeChar m)).cols
-    rw [hpm, getRow_last,
+    rw [hpm, getRow_lastEnds,
       show
         ((w.putCell wcol Q.y { g.at wcol with marks := done ++ [safeChar m] }).mendRow wcol
               Q.y).cols =
@@ -871,7 +874,7 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
     rw [hpm, grid_size_mendRow, grid_size_putCell]; exact hgs
   · intro j hj
     show (w.print (safeChar m)).getCell j Q.y = (withMarks g wcol (done ++ [safeChar m])).at j
-    rw [hpm, getCell_last]
+    rw [hpm, getCell_lastEnds]
     have hcellsW :
       ∀ i,
         i < kf →

@@ -584,12 +584,12 @@ theorem fixes_sb_prologueAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (prologueAns
       (Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3C) (final := 0x75) (by decide) (by decide)
         [99] (by decide) (by decide))
 
-/-- **The whole clear-and-paint prefix keeps the ring** — the prefix `ascii_paint_prefix`
-quotes, which is what lets `restore_sb_keeps_of_empty` walk past it in one rewrite. -/
+/-- **The whole clear-and-paint prefix keeps the ring's rows where they are** — the prefix
+`ascii_paint_prefix` quotes, which is what lets `restore_sb_keeps_of_empty` walk past it. -/
 theorem fixes_sb_paint_prefix (v : Vt) :
-    Fixes (fun v : Vt => v.sb) (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) :=
-  ((fixes_sb_prologueAnsi v).append
-        (fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr)).append
+    Fixes sbPlaced (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) :=
+  ((fixes_sb_prologueAnsi v).placed.append
+        (fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr).placed).append
     fixes_sb_cleanAnsi
 
 /-- The history walk's byte stream, one unit per row: paint the row, then a `CRLF`. -/
@@ -720,8 +720,8 @@ theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen}
     · have hyY : y' = Y := by omega
       subst hyY
       rw [hrowY, hval]
-  · rw [hO.sb]; exact hP.sbStart
-  · rw [hO.sb]; exact hP.sbData
+  · rw [hO.sb.2]; exact hP.sbStart
+  · rw [hO.sb.1]; exact hP.sbData
 
 /-- **The interior `CRLF`.** Above the region bottom the line feed only moves the cursor
 down, so nothing but the cursor changes — `off` and `D` are untouched. -/
@@ -1377,21 +1377,21 @@ context into those reprints; its ring counterpart does the same below. The scree
 paint establishes the grid while preserving the history built by the earlier stage. -/
 
 /-- The ring claim follows from the paint's canonical receiver and exact grid.
-The two margin reprints preserve the ring by complete-state equations; the
-intervening control sequences preserve it independently of cell contents. -/
+The two margin reprints keep the ring's rows where they are by complete-state equations; the
+intervening control sequences preserve the ring independently of cell contents. -/
 theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hps :
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).pstate = .ground)
     (hn : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).u8need = 0)
     (hsb :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).sb =
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).sb.Like
         (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb)
     (hgrid : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).grid = v.grid)
     (hins :
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).modes.insert =
         false) :
-    (w.feed (restore v)).sb =
+    (w.feed (restore v)).sb.Like
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
   obtain ⟨uc, ur, ut, ub, u0, u1, uo⟩ := restore_paint_canonical v w hgood hren hcols hrows hua hun
@@ -1411,17 +1411,17 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
           (fixes_penSgr psBlind_sb v.pen sb_csiDispatch_sgr)).append
       (fixes_sb_cursorAnsi v) a hf.1 hf.2.1
   have he :
-    (c.feed (cursorPendingAnsi v)).sb =
+    (c.feed (cursorPendingAnsi v)).sb.Like
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb :=
-    hf.2.2.2.2.2.2.2.trans (hc.2.2.trans (hf.2.2.2.1.trans hsb))
+    hf.2.2.2.2.2.2.2.trans ((Ring.Like.of_eq hc.2.2).trans (hf.2.2.2.1.trans hsb))
   simpa only [restore_split, u, a, c, feed_append] using he
 
-/-- **The ring `restore` leaves is the ring the history stage built.** Everything after
+/-- **The ring `restore` leaves holds the rows the history stage built.** Everything after
 `scrollbackAnsi` — one or two screen paints, the alt switch, the region, the ruler, the DECSC
 slot, the title, the modes, the charsets, the pen and the final cursor address — leaves the
-receiver's scrollback exactly as the history stage left it. With `push_walk` this is the whole
-of what `restore` does to the ring: the walk says what goes in, and this says nothing else
-touches it.
+receiver's scrollback's rows exactly where the history stage left them. With `push_walk` this is
+the whole of what `restore` does to the ring's rows: the walk says what goes in, and this says
+nothing else moves them.
 
 `Renderable v` is the load-bearing hypothesis: its `.1` pins `v.grid.size = v.rows`, and a
 target taller than the receiver keeps emitting separators past the last row, each of which
@@ -1433,7 +1433,7 @@ the chain any more, since `prologue_sticky` derives it the same way. -/
 theorem restore_sb_of_stage (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hvren : Renderable v) :
-    (w.feed (restore v)).sb =
+    (w.feed (restore v)).sb.Like
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   obtain ⟨hps, hn, hgrid, hins, -, hsb⟩ := screens_paint v w hgood hren hcols hrows hua hun hvren
   exact restore_sb_of_paint v w hgood hren hcols hrows hua hun hps hn hsb hgrid hins
@@ -1457,7 +1457,7 @@ theorem restore_sb_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : 
     (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
     (hun : w.u8need = 0) (hne : (sbRows v).isEmpty = false) :
     (w.feed (restore v)).sb.toList = (sbRows v).toList := by
-  rw [restore_sb_of_stage v w hgood hren hcols hrows hua hun hvren]
+  rw [(restore_sb_of_stage v w hgood hren hcols hrows hua hun hvren).toList]
   exact restore_sb_stage v w hgood hren hgv hcols hrows hua hun hne
 
 /-- **The other branch, hypothesis-free in the receiver's parser state.** With no history to
@@ -1470,9 +1470,9 @@ hypothesis openly. -/
 theorem restore_sb_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (hvren : Renderable v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hne : (sbRows v).isEmpty = true) :
-    (w.feed (restore v)).sb = (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).sb := by
-  rw [restore_sb_of_stage v w hgood hren hcols hrows hua hun hvren,
-    show
+    (w.feed (restore v)).sb.Like (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).sb := by
+  refine (restore_sb_of_stage v w hgood hren hcols hrows hua hun hvren).trans (.of_eq ?_)
+  rw [show
       w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v) =
         (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)
       from by simp only [feed_append]]
@@ -1480,11 +1480,11 @@ theorem restore_sb_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (h
     scrollback_sb_empty (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.1
       (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.2.1 hne
 
-/-- **A session with no history leaves the client's own scrollback alone.** The user-facing half
-of the `ED 3` guard: an unconditional erase would discard the history of any window a session is
-attached in, including the common case of a session with nothing to put there. This is what
-`restore` promises being two branches rather than one buys, and it is why the guard is a
-user-facing decision and not an optimization.
+/-- **A session with no history leaves the client's own scrollback alone**: its rows, where they
+are. The user-facing half of the `ED 3` guard: an unconditional erase would discard the history of
+any window a session is attached in, including the common case of a session with nothing to put
+there. This is what `restore` promises being two branches rather than one buys, and it is why the
+guard is a user-facing decision and not an optimization.
 
 `hg : w.pstate = .ground` is real here and is **not** discharged by reachability — a live client
 can be mid-sequence. It buys the prefix's own invariance (`fixes_sb_paint_prefix`), which the
@@ -1492,9 +1492,9 @@ grid claim never needs because the grid is overwritten regardless. -/
 theorem restore_sb_keeps_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
     (hun : w.u8need = 0) (hg : w.pstate = .ground) (hne : (sbRows v).isEmpty = true) :
-    (w.feed (restore v)).sb = w.sb := by
-  rw [restore_sb_of_empty v w hgood hren hvren hcols hrows hua hun hne]
-  exact (fixes_sb_paint_prefix v w hg hun).2.2
+    (w.feed (restore v)).sb.Like w.sb :=
+  (restore_sb_of_empty v w hgood hren hvren hcols hrows hua hun hne).trans
+    (like_of_sbPlaced (fixes_sb_paint_prefix v w hg hun).2.2)
 
 /-- **The history claim with the receiver's invariants discharged from reachability.** The
 `restore_grid_reachable` shape: `Good`, `Renderable` and the decoder are not assumptions about a

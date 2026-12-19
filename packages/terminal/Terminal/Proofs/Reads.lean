@@ -177,9 +177,11 @@ theorem parsed_printWideWrap (w : Nat) : Parsed (·.printWideWrap w) := by
   dsimp only
   split
   · exact
-      ((parsed_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
-            (parsed_mendRow v.cursor.x v.cursor.y)).comp
-        (parsed_wrapEnding .padded) v
+      ((((parsed_putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).comp
+                  (parsed_mendRow v.cursor.x v.cursor.y)).comp
+              (show Parsed (·.unpadAbove v.cursor.y) from fun _ => rfl)).comp
+          (parsed_wrapEnding .padded))
+        v
   · rfl
 
 theorem parsed_printShift (w : Nat) : Parsed (·.printShift w) := by
@@ -202,10 +204,13 @@ theorem parsed_printAdvance (w : Nat) : Parsed (·.printAdvance w) := by
   dsimp only
   split <;> rfl
 
-/-- The cells a mark reads are read through `getCell`, unfolded so the two sides' tests match. -/
+theorem parsed_unpadAboveCursor : Parsed (fun v => v.unpadAbove v.cursor.y) := fun _ => rfl
+
+/-- The cells a mark reads, and how their row ends, are read through `getCell` and `rowEnd`,
+unfolded so the two sides' tests match. -/
 theorem parsed_printMark (ch : Char) : Parsed (·.printMark ch) := by
   intro v
-  unfold Vt.printMark Vt.getCell Vt.getRow
+  unfold Vt.printMark Vt.getCell Vt.getRow Vt.rowEnd
   dsimp only
   repeat' split
   all_goals rfl
@@ -222,9 +227,10 @@ theorem parsed_print (ch : Char) : Parsed (·.print ch) := by
       | exact (parsed_printMark _).set_last _ v
       |
         exact
-          (((((parsed_printWrap.comp (parsed_printWideWrap _)).comp (parsed_printShift _)).comp
-                      (parsed_printPut _ _)).comp
-                  (parsed_printAdvance _)).set_last
+          ((((((parsed_printWrap.comp (parsed_printWideWrap _)).comp (parsed_printShift _)).comp
+                          (parsed_printPut _ _)).comp
+                      (parsed_printAdvance _)).comp
+                  parsed_unpadAboveCursor).set_last
               _)
             v
 
