@@ -5,7 +5,7 @@ meta import Terminal.CoreCode.Title
 
 namespace Terminal.Title.Tests
 
-open Terminal.Vt (Vt)
+open Terminal.Vt (Vt Parser)
 
 example :
     payload "a\x1b]2;forged\x07\u009Cb" =
@@ -14,19 +14,19 @@ example :
 
 example : (payload (String.ofList (List.replicate 700 '😀'))).length = 500 := by native_decide
 
-example : update ((Vt.init 1 1).observe "\x1b]2;half".toUTF8.toList) "linger" = [] := by
+example : update ((Parser.of (Vt.init 1 1)).feed "\x1b]2;half".toUTF8.toList) "linger" = [] := by
   native_decide
 
-example : update ((Vt.init 1 1).observe "\x1bPgraphics".toUTF8.toList) "linger" = [] := by
+example : update ((Parser.of (Vt.init 1 1)).feed "\x1bPgraphics".toUTF8.toList) "linger" = [] := by
   native_decide
 
-example : update ((Vt.init 1 1).observe [0xE2, 0x82]) "linger" = [] := by native_decide
+example : update ((Parser.of (Vt.init 1 1)).feed [0xE2, 0x82]) "linger" = [] := by native_decide
 
-example : update ((Vt.init 1 1).observe [0xE2, 0x82, 0xAC]) "linger" = ansi "linger" := by
+example : update ((Parser.of (Vt.init 1 1)).feed [0xE2, 0x82, 0xAC]) "linger" = ansi "linger" := by
   native_decide
 
 example :
-    (((Vt.init 1 1).observe "\x1b]2;half".toUTF8.toList).observe
+    (((Parser.of (Vt.init 1 1)).feed "\x1b]2;half".toUTF8.toList).feed
           " title\x1b\\".toUTF8.toList).windowTitle =
       "half title" := by
   native_decide

@@ -66,9 +66,9 @@ def FieldsFromOwners.of {V Plan : Type} (C : Cli) (M : Session.Machine V Plan)
 /-- **What linger writes to a terminal is clean text** (`WritesClean`), of a session machine `M`:
 how it boots, loads a handoff and steps, and the text its `info` answer carries. -/
 @[expose, reducible]
-def WritesClean.of {V Plan : Type} (L : Display.Listings) (J : Serve.Json)
+def WritesClean.of {V P Plan : Type} (L : Display.Listings) (J : Serve.Json)
     (M : Session.Machine V Plan) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
-    (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
+    (titleUpdate : P → String → List UInt8) (screenText history : V → List UInt8)
     (leaveFrom : Bool → Nat → List UInt8) : Prop :=
   WritesClean L J M.boot M.load M.step M.infoText Sel titleAnsi titleUpdate screenText history
     leaveFrom

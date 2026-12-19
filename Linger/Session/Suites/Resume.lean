@@ -63,7 +63,11 @@ when it was set, so only a pathological regression exceeds it. Memory does not g
 host's load. -/
 def scaleBudgetKb : Nat := 1600000
 
-/-- What `scaleRun` saw: whether each step completed, what it produced and how long it took. -/
+/-- The most user-mode CPU milliseconds the attach client of `scaleRun` may spend from its start to
+the replayed marker. -/
+def attachCpuBudgetMs : Nat := 100
+
+/-- What `scaleRun` saw: whether each step completed, what it produced and what it cost. -/
 structure Scale where
   /-- Whether the screen showed the marker printed after the 10,050 lines. -/
   filled : Bool
@@ -73,6 +77,9 @@ structure Scale where
   historyLines : Nat
   /-- Whether a reattach at 200x50 replayed the marker. -/
   replayed : Bool
+  /-- The reattach client's own user-mode CPU milliseconds from its start to the replayed marker,
+  where `/proc` reports it. -/
+  clientCpuMs : Option Nat
   /-- Whether the detach checkpoint on disk came to hold the full ring. -/
   saved : Bool
   /-- That checkpoint's size in bytes. -/
@@ -88,11 +95,9 @@ structure Scale where
   /-- Milliseconds from the detach to the full checkpoint on disk. -/
   saveMs : Nat
 
-/-- A 200-column session with its 10,000-row history ring full of varied text, which neither
-run-length coding nor trailing blanks shorten: fill it, export it with `capture --history`,
-replay it to a reattach and checkpoint it on the detach. Every wait is `hangMs`, which only a
-hang outlasts. Theorems bound what the model computes; the resume suite checks what this
-produced and `Linger.Session.Suites.Perf` reports what it cost. -/
+/-- A 200-column session with its 10,000-row history ring full of varied text: fill it, export it
+with `capture --history`, replay it to a reattach and checkpoint it on the detach, each wait
+`hangMs`. -/
 def scaleRun (e : Env) : IO Scale := do
   let name := "scale"
   try
@@ -109,11 +114,12 @@ def scaleRun (e : Env) : IO Scale := do
     let history ← e.cliTimeout #["capture", "--history", name] hangMs
     let captureMs := (← Os.Shell.monotonicMs) - start
     let client ← e.spawn #["attach", name] 200 50
-    let (replayed, replayMs, saved, saveMs, size) ←
+    let (replayed, clientCpuMs, replayMs, saved, saveMs, size) ←
       try
         let start ← Os.Shell.monotonicMs
         let replayed ← client.awaitNeedle "SCALE-42" hangMs
         let replayMs := (← Os.Shell.monotonicMs) - start
+        let clientCpuMs ← processUserMs client.pid
         let start ← Os.Shell.monotonicMs
         client.detach
         -- The detach save runs on its own thread, so the daemon answers at once: the save is
@@ -125,7 +131,7 @@ def scaleRun (e : Env) : IO Scale := do
         let saved ←
           await s!"the checkpoint of {name} to hold the full ring" (return (← sizeOf) ≥ full)
         let saveMs := (← Os.Shell.monotonicMs) - start
-        pure (replayed, replayMs, saved, saveMs, ← sizeOf)
+        pure (replayed, clientCpuMs, replayMs, saved, saveMs, ← sizeOf)
       finally
         client.bye (sendDetach := false)
     -- A daemon that did not answer cannot be measured, so its check fails.
@@ -137,13 +143,13 @@ def scaleRun (e : Env) : IO Scale := do
     let scale : Scale :=
       { filled, historyRc := history.map (·.1),
         historyLines := (history.map fun (_, text, _) => (lines text).length).getD 0, replayed,
-        saved, size, peak, fillMs, captureMs, replayMs, saveMs }
+        clientCpuMs, saved, size, peak, fillMs, captureMs, replayMs, saveMs }
     return scale
   finally
     e.killAll #[name]
 
-/-- What `scaleRun` produced, whatever it cost: the full ring exported, replayed and saved, and
-the daemon's peak resident set where `/proc` reports it. -/
+/-- What `scaleRun` produced: the full ring exported, replayed and saved, and the daemon's peak
+resident set and the reattach client's user-mode CPU, where `/proc` reports them. -/
 private def scaleChecks (e : Env) : IO Unit := do
   let s ← scaleRun e
   expect (s.filled && s.historyRc == some 0 && s.historyLines ≥ Terminal.Vt.sbCap + 50)
@@ -152,6 +158,8 @@ private def scaleChecks (e : Env) : IO Unit := do
       s!"reattach replays a full ring and detach checkpoints it ({s.size} bytes)"
   expectMeasured s.peak.isSome (s.saved && s.peak.all (· ≤ scaleBudgetKb))
       s!"the daemon's peak resident set stays within {scaleBudgetKb} KiB ({s.peak} KiB)"
+  expectMeasured s.clientCpuMs.isSome (s.replayed && s.clientCpuMs.all (· ≤ attachCpuBudgetMs))
+      s!"an attach that replays a full ring costs its client at most {attachCpuBudgetMs} ms of user CPU ({s.clientCpuMs.getD 0} ms)"
 
 /-- A resume runs in its saved directory, or in `$HOME` when that is gone, and says so; with
 HOME unset or empty, a resume and an attach refuse it before a daemon begins, exit 1 on the line

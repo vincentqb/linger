@@ -1754,31 +1754,15 @@ namespace Linger.App
 /-! ## What linger writes to a terminal -/
 
 /-- **Everything linger writes to a terminal is clean text** (`Display.Clean`), and what it
-draws is drawn as written (`Display.Drawn`), given listings (`Display.Listings`), which lay out a
-row, print rows, write a notification and compose a title, and what `serve` reads and writes as
-JSON (`Serve.Json`), whose records `serve` and `ls --porcelain` give; how a session boots, loads a
-handoff and steps, and what its `info` replies say; a chooser (`Selector.Machine`), which steps on
-a key, enters with its first listing, lists its rows again, paints them and takes the terminal and
-gives it back with its two sequences; and how the terminal toolkit writes a title, a title's
-update, a screen's text, its history and what a client writes to leave it, from where what the
-client was shown left it, between sequences and characters or not: a row's text is drawable
-(`Display.Drawable`), printable and free of bidirectional controls, and a listing and a
-notification are drawn as written; each key and field of a record is printable, so of the
-characters JSON escapes it holds only the line and paragraph separators, and keeps a bidirectional
-control as data; at every state a daemon runs, its `info` reply is the UTF-8 of tabs, newlines and
-printable characters; at every state a chooser holds (`Selector.Picker.Reached`), each frame and
-each of its rows is drawn as written, and so is an update to such rows, and the chooser's two
-sequences are clean; titles and their updates are clean, and the update to a title the listings
-compose, of a summary free of bidirectional controls, as linger's glyphs are, is drawn as written;
-and a screen's text and its history are clean, and so is the leave sequence for a terminal of any
-width from between sequences and characters, and the leave sequence from inside one is CAN, which
-cancels it, then that. -/
+draws is drawn as written (`Display.Drawn`): the rows, listings, notifications and records of
+`L` and `J`, the `info` replies of a session's states, the chooser `Sel`'s frames, rows and
+sequences, titles and their updates, a screen's text, its history and the leave sequences. -/
 @[expose, reducible]
-def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
+def WritesClean {V P S W F : Type} (L : Display.Listings) (J : Serve.Json)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List F)
     (infoText : S → List UInt8) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
-    (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
+    (titleUpdate : P → String → List UInt8) (screenText history : V → List UInt8)
     (leaveFrom : Bool → Nat → List UInt8) : Prop :=
   (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Drawable c) ∧
     (∀ paint width rows, Display.Drawn (L.terminalListing paint width rows)) ∧

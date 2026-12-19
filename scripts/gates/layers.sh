@@ -38,7 +38,7 @@ module_imports ':(glob)Linger/Session/*.lean' 'Linger/Session/CoreCode/*' 'Linge
     Linger/Os/CoreCode/Env.lean Linger/Target/CoreCode/Name.lean Linger/Target/CoreCode/Remote.lean Linger/Display/CoreCode/Status.lean \
     Linger/Display/CoreCode/Title.lean Linger/Display/CoreCode/Listing.lean packages/terminal/Terminal/CoreCode/Vt.lean \
     packages/terminal/Terminal/CoreCode/Render.lean packages/terminal/Terminal/CoreCode/Mediation.lean packages/terminal/Terminal/CoreCode/Title.lean \
-    packages/terminal/Terminal/CoreCode/Replay.lean Linger.lean \
+    packages/terminal/Terminal/CoreCode/Replay.lean packages/terminal/Terminal/CoreCode/Parser.lean Linger.lean \
 | awk -F: "$IMPORT_AWK"'
   { mod = import_mod($3)
     if (mod !~ /^(Linger[.](Session|Os|Target|Display)[.][[:alnum:]_.]+|Terminal[.][[:alnum:]_.]+|Os[.][[:alnum:]_.]+|Linger[.]App[.](WorldCode([.](Api|Remote))?|CoreSpec|CoreCode[.](Cli|Client|Commands|Fields|Wait|Kill|Recovery|Capture|Api|Handover|Serve|Codec|RemoteClient))|ExactJSON[.](Codec|Value)|Std[.](Async[.](System|Signal)|Sync[.]Mutex))$/ \

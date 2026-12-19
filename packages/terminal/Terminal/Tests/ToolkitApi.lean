@@ -22,7 +22,7 @@ example (budget : Nat) (positive : 0 < budget) (v : Vt) :
     Replay.drain budget positive (Replay.start v) = Render.synced v :=
   Replay.drain_start budget positive v
 
-example (v : Vt) (title : String) : Title.update v title ≠ [] ↔ v.atBoundary = true :=
+example (v : Parser) (title : String) : Title.update v title ≠ [] ↔ v.atBoundary = true :=
   Title.update_nonempty_iff v title
 
 example (title : String) (c : Char) (h : c ∈ Title.payload title) :

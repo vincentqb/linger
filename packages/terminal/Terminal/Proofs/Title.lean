@@ -5,6 +5,7 @@ public import Terminal.CoreCode.Render
 import all Terminal.CoreCode.Title
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
+import all Terminal.Proofs.Parser
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Pen
 
@@ -13,7 +14,7 @@ application composes its title. Parser observations stay with the VT. -/
 
 namespace Terminal.Title
 
-open Terminal.Vt (Vt)
+open Terminal.Vt (Parser)
 open Terminal.Render
 
 /-- A title payload never exceeds `maxChars` characters. -/
@@ -56,22 +57,22 @@ theorem ansi_ends (title : String) : Ends (ansi title) := by
     ends_osc (payload title)
 
 /-- An observer away from a boundary gets no title update. -/
-public theorem update_waits (v : Vt) (title : String) (h : v.atBoundary = false) :
+public theorem update_waits (v : Parser) (title : String) (h : v.atBoundary = false) :
     update v title = [] := by simp [update, h]
 
 /-- At a boundary the update is the complete title sequence. -/
-public theorem update_complete (v : Vt) (title : String) (h : v.atBoundary = true) :
+public theorem update_complete (v : Parser) (title : String) (h : v.atBoundary = true) :
     update v title = ansi title := by simp [update, h]
 
 /-- An update emits a complete title exactly when the observer permits it. -/
-public theorem update_nonempty_iff (v : Vt) (title : String) :
+public theorem update_nonempty_iff (v : Parser) (title : String) :
     update v title ≠ [] ↔ v.atBoundary = true := by
   cases hb : v.atBoundary <;> simp [update, hb, ansi]
 
 /-- Any actual title write requires both parser and character completion. -/
-theorem update_requires_boundary (v : Vt) (title : String) (h : update v title ≠ []) :
+theorem update_requires_boundary (v : Parser) (title : String) (h : update v title ≠ []) :
     v.pstate = .ground ∧ v.u8need = 0 :=
-  (Terminal.Vt.atBoundary_iff v).mp ((update_nonempty_iff v title).mp h)
+  (Terminal.Vt.Parser.atBoundary_iff v).mp ((update_nonempty_iff v title).mp h)
 
 /-- **The title is the one the specification states**: OSC 2 of the title's first `maxChars`
 characters, each scrubbed, ended by BEL. -/
@@ -80,7 +81,7 @@ public theorem ansi_stated (title : String) : ansi title = (Write.title (shown t
     List.cons_append, List.nil_append, safeChar_scrub, utf8_eq_utf8EncodeChar, textChar_eq_scrub]
 
 /-- **An update writes the title at a boundary of the output it follows, and nothing elsewhere.** -/
-public theorem update_stated (v : Vt) (title : String) :
+public theorem update_stated (v : Parser) (title : String) :
     update v title = if v.atBoundary then (Write.title (shown title)).bytes else [] := by
   rw [update, ansi_stated]
 

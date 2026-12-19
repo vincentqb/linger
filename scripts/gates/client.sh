@@ -232,9 +232,10 @@ done
 code_grep '^[[:space:]]+let r ← unixConnect path nonblocking$' Linger/Session/WorldCode/Client.lean >/dev/null \
   || fail "status connect lost its nonblocking boundary"
 
-# Title writes use the bounded, control-free encoder and the existing VT
-# observer. Observe raw application bytes only, reassert repeated OSC titles,
-# and defer every injected title until the parser and UTF-8 decoder are idle.
+# Title writes use the bounded, control-free encoder and the terminal's parser alone
+# (`Terminal.Vt.Parser`, `parser_agrees`). Observe raw application bytes only, reassert
+# repeated OSC titles, and defer every injected title until the parser and UTF-8 decoder are
+# idle.
 # Attention is sampled in the client's process, one task at a time, and an
 # outstanding sample is joined after the socket closes; a sample's notifications are written
 # only between the program's sequences, and tell only of an ask that began after the client asked
@@ -250,9 +251,9 @@ code_grep '^[[:space:]]+let r ← unixConnect path nonblocking$' Linger/Session/
 # Linger.Session.Suites.Attach detaches from inside a title the program left unfinished.
 client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)"
 for tie in \
-  'let mut observer := Terminal[.]Vt[.]Vt[.]init 1 1' \
+  'let mut observer := Terminal[.]Vt[.]Parser[.]of [(]Terminal[.]Vt[.]Vt[.]init 1 1[)]' \
   'while !leaving do if let some task[[:space:]]*← pending[.]get then if ← IO[.]hasFinished task then pending[.]set none let fresh ← match ← IO[.]wait task with [|] [.]ok sampled => previous := some sampled[.]statuses known := sampled[.]known alerts := [(]alerts [+][+] sampled[.]alerts[)][.]take alertCap pure sampled[.]summary [|] [.]error _ => pure [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon [.]unknown[)][)] titleDirty := titleDirty [|][|] fresh != summary summary := fresh nextSummary := [(]← monotonicMs[)] [+] 1000 if [(]← pending[.]get[)][.]isNone && [(]← monotonicMs[)] ≥ nextSummary then pending[.]set [(]some [(]← IO[.]asTask [(]sample since previous known[)] Task[.]Priority[.]dedicated[)][)] let revs ← poll #[[]stdinFd, fd[]] #[[]POLLIN, POLLIN[]] 200' \
-  'writeAll stdoutFd [(]ByteArray[.]mk shown[.]toArray[)] observer := observer[.]observe shown atEdge[.]set observer[.]atBoundary receivedOutput := true' \
+  'writeAll stdoutFd [(]ByteArray[.]mk shown[.]toArray[)] observer := observer[.]feed shown atEdge[.]set observer[.]atBoundary receivedOutput := true' \
   'let atEdge ← IO[.]mkRef true try' \
   'let lastWidth ← IO[.]mkRef cols[.]toNat let saved ← termRaw stdinFd' \
   'let size ← winsizeGet stdinFd lastWidth[.]set size[.]1[.]toNat if size != lastSize && !readOnly then' \
@@ -281,7 +282,7 @@ done
 # process.
 ! code_grep 'IO[.]Process|Command[.]|spawnDetached|spawnPty|appPath' Linger/Session/WorldCode/Client.lean \
   || fail "the attach client starts a process other than its terminal's stty; it samples title attention in its own process"
-[ "$(code_count 'observer := observer[.]observe' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
+[ "$(code_count 'observer := observer[.]feed' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
   || fail "title observer must consume application output exactly once"
 [ "$(code_count '(^|[[:space:]])observer([[:space:]]+:[^=]*)?[[:space:]]*(:=|←)' Linger/Session/WorldCode/Client.lean)" -eq 2 ] \
   || fail "title observer may only initialize once and consume application output"

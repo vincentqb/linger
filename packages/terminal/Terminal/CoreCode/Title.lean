@@ -1,6 +1,6 @@
 module
 
-public import Terminal.CoreCode.Vt
+public import Terminal.CoreCode.Parser
 import Terminal.CoreCode.Render
 
 public section
@@ -12,7 +12,7 @@ arbitrary text; application-specific title composition stays with its caller. -/
 
 namespace Terminal.Title
 
-open Terminal.Vt (Vt)
+open Terminal.Vt (Parser)
 open Terminal.Render
 
 /-- Unicode scalar budget shared with callers that reserve parts of a title. -/
@@ -26,8 +26,8 @@ def payload (title : String) : List Char := title.toList.take maxChars |>.map Re
 /-- Set the title, with all externally supplied content confined to the payload. -/
 def ansi (title : String) : Bytes := [0x1B, 0x5D, 0x32, 0x3B] ++ utf8s (payload title) ++ [0x07]
 
-/-- A refresh must not interrupt an application's OSC, DCS or UTF-8 character. -/
-def update (observer : Vt) (title : String) : Bytes :=
+/-- `ansi title` if the parser `observer` stands at a boundary, and no bytes otherwise. -/
+def update (observer : Parser) (title : String) : Bytes :=
   if observer.atBoundary then ansi title else []
 
 end Terminal.Title

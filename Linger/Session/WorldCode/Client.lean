@@ -283,16 +283,9 @@ inductive Outcome where
   | stopped (signal : UInt8)
   deriving Repr, Inhabited
 
-/-- A fixed checkpoint view. Redraw from the original snapshot on each resize SIGWINCH tells, one
-that ended at the size it began at too, or, where SIGWINCH is not heard, on a change of the
-terminal's size (`Os.Shell.Resizes`); discard input except the detach key. The title shows the
-glyph of `status`'s state, the saved session's.
-Ownership was released after loading, so this viewer cannot block another process from
-resuming the session. A signal of `handbackSignals` ends it as the detach key does, and it answers
-`stopped` with the first that came, even during the handback (`watching`). It writes whole repaints,
-each of which leaves the terminal between sequences and characters (`replay_restores`), and whole
-titles, so its handback is `Terminal.Render.leaveFrom true`, with no CAN, its tab stops for the
-width the viewer last read of its terminal, 0 before it reads one (`lastWidth`). -/
+/-- A view of the saved session `name` from its checkpoint `snapshot`, titled with the glyph of
+`status`'s state and redrawn at each size its terminal takes, until the detach key or a signal of
+`handbackSignals`, which it answers with `detached` or `stopped`. -/
 def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Display.Status.Status) :
     IO Outcome :=
   watching handbackSignals Outcome.stopped fun stops => do
@@ -328,7 +321,7 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
           let title :=
             Linger.Display.listing.compose name view.windowTitle
               (String.singleton (Linger.Display.status.icon status.state)) Terminal.Title.maxChars
-          writeAll stdoutFd (ByteArray.mk (Terminal.Title.update view title).toArray)
+          writeAll stdoutFd (ByteArray.mk (Terminal.Title.update (.of view) title).toArray)
           lastSize := some size
         let ready ← poll fds events 200
         if let some signal← stops.came then
@@ -370,20 +363,10 @@ structure Sample where
 own, which a notification must not interrupt: one sample's worth of sessions is rarely more. -/
 def alertCap : Nat := 16
 
-/-- One attach conversation; it owns the socket. It asks to attach only once its terminal is raw,
-where ctrl-C and the detach key are bytes it reads, so that the daemon lists no client whose keys a
-cooked terminal would turn into signals, and a request that fails still hands the terminal back.
-`sample` computes the title's
-attention summary on its own task, one second after the previous sample completed, from when the
-client asked to attach, by the host's monotonic clock, and the statuses and the asks known of the
-previous successful sample, `none` and none for the first; a failed sample shows the unknown
-icon. The notifications a sample brings are written whole, once the terminal is between
-the program's sequences, as a title is (`Terminal.Title.update`), at most `alertCap` held. A signal of `handbackSignals` ends it as a detach does,
-the terminal handed back on the same path, and it answers `stopped` with the first that came,
-even during the handback (`watching`). The handback begins with CAN when the program's output left
-the terminal inside a sequence or a character, as the observer saw it, so that no prefix of it
-changes the title (`Terminal.Render.leaveFrom`, `leave_titles_last`), and its tab stops are for
-the width the client last read of its terminal. -/
+/-- One attach over the socket `fd`, which it owns: the terminal's keys and size go to the daemon,
+and the session's output, its title and other sessions' notifications to the terminal. It ends at
+a detach, the session's end, a lost connection or a signal of `handbackSignals`, and hands the
+terminal back. -/
 private def converse (name : String) (fd : UInt32)
     (sample :
       Nat →
@@ -407,7 +390,7 @@ private def converse (name : String) (fd : UInt32)
         let mut leaving := false
         let mut nextSummary : Nat := 0
         let mut summary := ""
-        let mut observer := Terminal.Vt.Vt.init 1 1
+        let mut observer := Terminal.Vt.Parser.of (Terminal.Vt.Vt.init 1 1)
         let mut receivedOutput := false
         -- whether the daemon sent anything: one that closes first never let the attach in
         let mut heard := false
@@ -485,7 +468,7 @@ private def converse (name : String) (fd : UInt32)
                     let shown := Linger.Session.Wire.shown msgs
                     if !shown.isEmpty then
                       writeAll stdoutFd (ByteArray.mk shown.toArray)
-                      observer := observer.observe shown
+                      observer := observer.feed shown
                       atEdge.set observer.atBoundary
                       receivedOutput := true
                       -- Reassert even if the application repeats the same OSC title.

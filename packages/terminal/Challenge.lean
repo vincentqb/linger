@@ -71,9 +71,19 @@ def Terminal.Render.leaveAnsi : Nat → Render.Bytes := sorry
 
 def Terminal.Render.leaveFrom : Bool → Nat → Render.Bytes := sorry
 
+def Terminal.Vt.Parser : Type := sorry
+
+def Terminal.Vt.Parser.of : Vt.Vt → Vt.Parser := sorry
+
+def Terminal.Vt.Parser.feed : Vt.Parser → List UInt8 → Vt.Parser := sorry
+
+def Terminal.Vt.Parser.atBoundary : Vt.Parser → Bool := sorry
+
+def Terminal.Vt.Parser.windowTitle : Vt.Parser → String := sorry
+
 def Terminal.Title.ansi : String → Render.Bytes := sorry
 
-def Terminal.Title.update : Vt.Vt → String → Render.Bytes := sorry
+def Terminal.Title.update : Vt.Parser → String → Render.Bytes := sorry
 
 def Terminal.Mediation.feed :
     Vt.Vt → Mediation.Scan → Render.Bytes → Mediation.Result Vt.Vt := sorry
@@ -2581,7 +2591,7 @@ theorem history_rows_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
-theorem writes_stated (v : Vt.Vt) (title : String) (width : Nat) :
+theorem writes_stated (v : Vt.Parser) (title : String) (width : Nat) :
     Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
       Title.update v title =
         (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2592,7 +2602,7 @@ theorem writes_stated (v : Vt.Vt) (title : String) (width : Nat) :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_escape :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.passesEscape title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2603,7 +2613,7 @@ theorem writes_stated_rejects_escape :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_bell :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.passesBell title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2614,7 +2624,7 @@ theorem writes_stated_rejects_bell :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_c1 :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.passesC1 title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2625,7 +2635,7 @@ theorem writes_stated_rejects_c1 :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_eager :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.eager v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2636,7 +2646,7 @@ theorem writes_stated_rejects_eager :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_soft_reset :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2648,7 +2658,7 @@ theorem writes_stated_rejects_soft_reset :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_earlier :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2659,7 +2669,7 @@ theorem writes_stated_rejects_earlier :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_without_margins :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2670,7 +2680,7 @@ theorem writes_stated_rejects_without_margins :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_without_visit :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2682,7 +2692,7 @@ theorem writes_stated_rejects_without_visit :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_stops_late :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2693,7 +2703,7 @@ theorem writes_stated_rejects_stops_late :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_link_first :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2705,7 +2715,7 @@ theorem writes_stated_rejects_link_first :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_without_palette :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2716,7 +2726,7 @@ theorem writes_stated_rejects_without_palette :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_without_foreground :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2728,7 +2738,7 @@ theorem writes_stated_rejects_without_foreground :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_without_background :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2740,7 +2750,7 @@ theorem writes_stated_rejects_without_background :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_without_cursor_colour :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -2752,7 +2762,7 @@ theorem writes_stated_rejects_without_cursor_colour :
 
 @[kills writes_stated]
 theorem writes_stated_rejects_shape_first :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -5792,6 +5802,87 @@ theorem lines_pushed_applies :
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
       v.atBoundary = true) (_ : Vt.mayErase bytes = false),
       v.repeats = none ∨ Vt.repLed bytes = false := by
+  sorry
+
+theorem parser_agrees (v : Vt.Vt) (chunks : List (List UInt8)) :
+    (chunks.foldl Vt.Parser.feed (Vt.Parser.of v)).atBoundary =
+        (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+      (chunks.foldl Vt.Parser.feed (Vt.Parser.of v)).windowTitle =
+        (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+@[kills parser_agrees]
+theorem parser_agrees_rejects_oscless :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.oscless Vt.Parser.feed) (Vt.Parser.of v)).atBoundary =
+            (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+          (chunks.foldl (Vt.Ref.oscless Vt.Parser.feed) (Vt.Parser.of v)).windowTitle =
+            (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+@[kills parser_agrees]
+theorem parser_agrees_rejects_undecoded :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.undecoded Vt.Parser.feed) (Vt.Parser.of v)).atBoundary =
+            (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+          (chunks.foldl (Vt.Ref.undecoded Vt.Parser.feed) (Vt.Parser.of v)).windowTitle =
+            (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+@[kills parser_agrees]
+theorem parser_agrees_rejects_end_unseen :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.unkept .endUnseen Vt.Parser.feed) (Vt.Parser.of v)).atBoundary =
+            (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+          (chunks.foldl (Vt.Ref.unkept .endUnseen Vt.Parser.feed) (Vt.Parser.of v)).windowTitle =
+            (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+@[kills parser_agrees]
+theorem parser_agrees_rejects_uncancelled :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.uncancelled Vt.Parser.feed) (Vt.Parser.of v)).atBoundary =
+            (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+          (chunks.foldl (Vt.Ref.uncancelled Vt.Parser.feed) (Vt.Parser.of v)).windowTitle =
+            (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+@[kills parser_agrees]
+theorem parser_agrees_rejects_c1_dropped :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.c1Dropped Vt.Parser.feed) (Vt.Parser.of v)).atBoundary =
+            (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+          (chunks.foldl (Vt.Ref.c1Dropped Vt.Parser.feed) (Vt.Parser.of v)).windowTitle =
+            (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+@[kills parser_agrees]
+theorem parser_agrees_rejects_link_titles :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.unkept .linkTitles Vt.Parser.feed) (Vt.Parser.of v)).atBoundary =
+            (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+          (chunks.foldl (Vt.Ref.unkept .linkTitles Vt.Parser.feed) (Vt.Parser.of v)).windowTitle =
+            (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+@[kills parser_agrees]
+theorem parser_agrees_rejects_ris_untitles :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.risUntitles Vt.Parser.feed) (Vt.Parser.of v)).atBoundary =
+            (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+          (chunks.foldl (Vt.Ref.risUntitles Vt.Parser.feed) (Vt.Parser.of v)).windowTitle =
+            (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+@[kills parser_agrees]
+theorem parser_agrees_rejects_fresh :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.fresh (Vt.Parser.of (Vt.Vt.init 1 1)) Vt.Parser.feed)
+                (Vt.Parser.of v)).atBoundary =
+            (chunks.foldl Vt.Vt.feed v).atBoundary ∧
+          (chunks.foldl (Vt.Ref.fresh (Vt.Parser.of (Vt.Vt.init 1 1)) Vt.Parser.feed)
+                (Vt.Parser.of v)).windowTitle =
+            (chunks.foldl Vt.Vt.feed v).windowTitle := by
   sorry
 
 end Terminal

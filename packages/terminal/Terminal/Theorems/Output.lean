@@ -177,7 +177,7 @@ theorem history_rows_rejects_blank :
   rw [one, none] at blank
   simp [List.flatMap_append] at blank
 
-theorem writes_stated (v : Vt.Vt) (title : String) (width : Nat) :
+theorem writes_stated (v : Vt.Parser) (title : String) (width : Nat) :
     Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
       Title.update v title =
         (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -188,7 +188,7 @@ theorem writes_stated (v : Vt.Vt) (title : String) (width : Nat) :
     Render.leaveFrom_stated width⟩
 
 theorem writes_stated_rejects_escape :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.passesEscape title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -197,10 +197,11 @@ theorem writes_stated_rejects_escape :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- `ESC \` would end the title, and `ESC ] 52 ; c ; aGk= ESC \` set the clipboard to `hi`
-  exact absurd (h (Vt.Vt.init 1 1) "\x1b\\\x1b]52;c;aGk=\x1b\\" 0).1 (by decide +kernel)
+  exact
+    absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "\x1b\\\x1b]52;c;aGk=\x1b\\" 0).1 (by decide +kernel)
 
 theorem writes_stated_rejects_bell :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.passesBell title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -209,10 +210,10 @@ theorem writes_stated_rejects_bell :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- BEL would end the title at `x`, and `y` show as text
-  exact absurd (h (Vt.Vt.init 1 1) "x\x07y" 0).1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "x\x07y" 0).1 (by decide +kernel)
 
 theorem writes_stated_rejects_c1 :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.passesC1 title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -222,10 +223,11 @@ theorem writes_stated_rejects_c1 :
   intro h
   -- a terminal that executes C1 controls would end the title at U+009C, ST, and take U+009D, OSC,
   -- `52;c;aGk=` and U+009C for a write of `hi` to the clipboard
-  exact absurd (h (Vt.Vt.init 1 1) "\u009C\u009D52;c;aGk=\u009C" 0).1 (by decide +kernel)
+  exact
+    absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "\u009C\u009D52;c;aGk=\u009C" 0).1 (by decide +kernel)
 
 theorem writes_stated_rejects_eager :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.eager v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -235,10 +237,12 @@ theorem writes_stated_rejects_eager :
   intro h
   -- after `ESC [ 3`, the start of a program's `ESC [ 31 m`, the title's ESC would cut the SGR
   -- short, and the program's `1m` would show as text
-  exact absurd (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x33]) "linger" 0).2.1 (by decide +kernel)
+  exact
+    absurd (h ((Vt.Parser.of (Vt.Vt.init 1 1)).feed [0x1B, 0x5B, 0x33]) "linger" 0).2.1
+      (by decide +kernel)
 
 theorem writes_stated_rejects_soft_reset :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -247,12 +251,12 @@ theorem writes_stated_rejects_soft_reset :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  have same := congrArg List.length (h (Vt.Vt.init 1 1) "" 0).2.2.1
+  have same := congrArg List.length (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1
   rw [Render.softReset, Render.leave_stated, List.length_append] at same
   simp [Render.Write.bytes] at same
 
 theorem writes_stated_rejects_earlier :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -263,10 +267,10 @@ theorem writes_stated_rejects_earlier :
   -- the handback linger wrote before it ended a hyperlink and reset reverse video, the cursor's
   -- blinking, X10's mouse reports, the meta key's eighth bit, a synchronized update, the margins,
   -- the colours and the tab stops
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_margins :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -275,10 +279,10 @@ theorem writes_stated_rejects_without_margins :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- the handback without `?69l`, after which a program's left and right margins outlast it
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_visit :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -289,10 +293,10 @@ theorem writes_stated_rejects_without_visit :
   intro h
   -- the handback without the visit's `?1049h`, after which a terminal that keeps each screen's
   -- tab stops apart keeps those a program set on its alternate screen
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_stops_late :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -301,10 +305,10 @@ theorem writes_stated_rejects_stops_late :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- the handback without the DECST8C of its visit to the alternate screen
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_link_first :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -315,10 +319,10 @@ theorem writes_stated_rejects_link_first :
   intro h
   -- the handback with the end of a hyperlink before `?1049l`, at which tmux gives back the
   -- hyperlink it saved at `?1049h`
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_palette :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -327,10 +331,10 @@ theorem writes_stated_rejects_without_palette :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- the handback without `OSC 104`, after which a program's palette outlasts it
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_foreground :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -340,10 +344,10 @@ theorem writes_stated_rejects_without_foreground :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- the handback without `OSC 110`, after which a program's default foreground outlasts it
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_background :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -353,10 +357,10 @@ theorem writes_stated_rejects_without_background :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- the handback without `OSC 111`, after which a program's default background outlasts it
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_cursor_colour :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -366,10 +370,10 @@ theorem writes_stated_rejects_without_cursor_colour :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- the handback without `OSC 112`, after which a program's cursor colour outlasts it
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_shape_first :
-    ¬∀ (v : Vt.Vt) (title : String) (width : Nat),
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
           Title.update v title =
             (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
@@ -380,7 +384,7 @@ theorem writes_stated_rejects_shape_first :
   intro h
   -- the handback with `0 SP q` before `?12l`, after which tmux, VTE and kitty hold the cursor
   -- steady
-  exact absurd (h (Vt.Vt.init 1 1) "" 0).2.2.1 (by decide +kernel)
+  exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) (width : Nat) :
     (w.feed (Render.leaveAnsi width)).atBoundary = true ∧

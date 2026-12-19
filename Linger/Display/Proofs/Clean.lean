@@ -565,7 +565,7 @@ theorem title_ansi_clean (title : String) : Clean (Terminal.Title.ansi title) :=
   refine ⟨[.title (Terminal.Title.payload title)], by simpa [Piece.Ok] using printable, ?_⟩
   simp [Terminal.Title.ansi, Piece.bytes, (utf8s_printable printable).symm]
 
-theorem title_update_clean (v : Terminal.Vt.Vt) (title : String) :
+theorem title_update_clean (v : Terminal.Vt.Parser) (title : String) :
     Clean (Terminal.Title.update v title) := by
   unfold Terminal.Title.update
   split
@@ -591,7 +591,7 @@ theorem title_ansi_drawn (title : String)
   · simp [Terminal.Title.ansi, Piece.bytes, (utf8s_printable printable).symm]
 
 /-- A title's update is drawn as written when its title holds no bidirectional control. -/
-theorem title_update_drawn (v : Terminal.Vt.Vt) (title : String)
+theorem title_update_drawn (v : Terminal.Vt.Parser) (title : String)
     (free : ∀ c ∈ title.toList, Target.Name.bidiControl c = false) :
     Drawn (Terminal.Title.update v title) := by
   unfold Terminal.Title.update

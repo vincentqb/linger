@@ -1585,6 +1585,12 @@ def hugePagesSaid (unshown : Option String) (read : String) : String :=
   | some why => s!"skipped: {why}"
   | none => read
 
+/-- The fields of `/proc/<pid>/stat` from its third, the state, on. -/
+private def statFields (pid : UInt32) : IO (List String) := do
+  let stat ← IO.FS.readFile s!"/proc/{pid}/stat"
+  -- The parenthesized command name may hold spaces; the fields after it start at state.
+  return (((stat.splitOn ")").getLastD "").splitOn " ").filter (· != "")
+
 /-- What process `pid` and the children it has reaped have used, from one read of
 `/proc/<pid>/stat`: its CPU milliseconds and theirs, in USER_HZ ticks of 10 ms, and their minor
 faults, a count that a child raises however little CPU it is charged. `none` on a platform without
@@ -1592,14 +1598,25 @@ faults, a count that a child raises however little CPU it is charged. `none` on 
 def processUsage (pid : UInt32) : IO (Option (Nat × Nat × Nat)) := do
   unless ← System.FilePath.pathExists "/proc/self/stat" do
     return none
-  let stat ← IO.FS.readFile s!"/proc/{pid}/stat"
-  -- The parenthesized command name may hold spaces; the fields after it start at state.
-  let fields := (((stat.splitOn ")").getLastD "").splitOn " ").filter (· != "")
+  let fields ← statFields pid
   -- cminflt is field 11, and utime, stime, cutime and cstime are fields 14 to 17; state is field 3.
   match fields[8]?.bind String.toNat?, ((fields.drop 11).take 4).mapM String.toNat? with
   | some cminflt, some [utime, stime, cutime, cstime] =>
     return some ((utime + stime) * 10, (cutime + cstime) * 10, cminflt)
   | _, _ =>
+    throw (IO.userError s!"unreadable /proc/{pid}/stat")
+
+/-- The user-mode CPU milliseconds of process `pid`, from the utime of `/proc/<pid>/stat` in
+USER_HZ ticks of 10 ms; `none` on a platform without `/proc`, and an error where it exists but
+cannot be read. -/
+def processUserMs (pid : UInt32) : IO (Option Nat) := do
+  unless ← System.FilePath.pathExists "/proc/self/stat" do
+    return none
+  -- utime is field 14; state is field 3.
+  match (← statFields pid)[11]?.bind String.toNat? with
+  | some utime =>
+    return some (utime * 10)
+  | none =>
     throw (IO.userError s!"unreadable /proc/{pid}/stat")
 
 /-- SIGKILL the daemon behind `name` through its pin (`Env.daemon`), leaving its socket as a real

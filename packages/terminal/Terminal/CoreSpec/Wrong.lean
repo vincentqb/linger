@@ -413,6 +413,39 @@ def softHard {V : Type} (rowEnd : V → Nat → End) (v : V) (y : Nat) : End :=
 def historySoftHard {V : Type} (historyEnds : V → List End) (v : V) : List End :=
   (historyEnds v).map fun e => if e = .soft then .hard else e
 
+/-! ### Wrong scans of a terminal's parser -/
+
+/-- A scan that reads OSC's `ESC ]` as a string's `ESC P`, so that no OSC sets a title. -/
+@[expose]
+def oscless {P : Type} (feed : P → List UInt8 → P) (p : P) (bytes : List UInt8) : P :=
+  feed p (bytes.map fun b => if b == 0x5D then 0x50 else b)
+
+/-- A scan that drops every byte from 0x80, so that it holds no part of a character. -/
+@[expose]
+def undecoded {P : Type} (feed : P → List UInt8 → P) (p : P) (bytes : List UInt8) : P :=
+  feed p (bytes.filter (· < 0x80))
+
+/-- A scan that drops CAN and SUB, so that neither cancels a sequence. -/
+@[expose]
+def uncancelled {P : Type} (feed : P → List UInt8 → P) (p : P) (bytes : List UInt8) : P :=
+  feed p (bytes.filter fun b => b != 0x18 && b != 0x1A)
+
+/-- A scan that drops the C1 bytes, 80 to 9F. -/
+@[expose]
+def c1Dropped {P : Type} (feed : P → List UInt8 → P) (p : P) (bytes : List UInt8) : P :=
+  feed p (bytes.filter fun b => b < 0x80 || 0xA0 ≤ b)
+
+/-- A scan whose RIS (`ESC c`) also clears the title: it reads a read that is RIS as RIS and an
+OSC 2 without text. -/
+@[expose]
+def risUntitles {P : Type} (feed : P → List UInt8 → P) (p : P) (bytes : List UInt8) : P :=
+  readsAs (Seq.bytes .ris) (Seq.bytes .ris ++ [0x1B, 0x5D, 0x32, 0x07]) feed p bytes
+
+/-- A scan that reads each read from `start`, whatever the reads before it left. -/
+@[expose]
+def fresh {P : Type} (start : P) (feed : P → List UInt8 → P) (_ : P) (bytes : List UInt8) : P :=
+  feed start bytes
+
 end Ref
 
 /-! ### Wrong parts of a live terminal's history and shape -/

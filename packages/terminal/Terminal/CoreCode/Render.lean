@@ -304,23 +304,8 @@ inside a literal. CR **then** LF, which is also why a full-width row does not
 push twice — `carriageReturn` clears the wrap-pending flag the last glyph set. -/
 def crlfB : Bytes := [0x0D, 0x0A]
 
-/-- The replay budget, as a bound on Σ `sbRowCost` — **not** on emitted bytes.
-The emitted stage is bounded by `sbReplayBytes + 2 * v.rows + 19` and does
-exceed `sbReplayBytes` by up to that much (`scrollbackAnsi_le`; the 19 is `ED 3` +
-the paint's `SGR 0`/`CUP` + the mode tail, less the per-row CRLF credit the
-separators do not use).
-
-A row cap would bound nothing that matters. `Cell.erased` emits one space and no
-SGR, so a blank 80-column row costs 86 counted (82 emitted); per-cell truecolour
-costs 40 bytes a column, 57 with all seven attributes. A full `sbCap = 10000`
-ring is therefore 32–46 MB at 80 columns and ~86 MB at 150 — against an
-`outbufCap` of 4 MiB that **disconnects** the client (`Linger/Session/WorldCode/Daemon.lean`).
-Without a byte budget, attach becomes attach-then-instant-drop.
-
-262144 admits 3,048 blank 80-column rows, or 2,383 of a realistic mixed
-row. The binding constraint is time on a slow link (256 KiB over 1 MB/s ssh is
-a quarter-second stall on every attach); that has not been measured over a real
-ssh path, and 131072 is the safer number if attach latency wins. -/
+/-- The replay's budget: the most that the history rows a replay paints may cost, summed by
+`sbRowCost`. -/
 def sbReplayBytes : Nat := 262144
 
 /-- What one replayed row costs the budget: its paint from the **default** pen,

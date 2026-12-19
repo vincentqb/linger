@@ -371,7 +371,7 @@ for the same reason: with a public constructor an importer could hold a `Vt` wit
 what a client can actually have and would prove nothing about the rest. The seal
 is what turns those predicates from decoration into guarantees.
 
-The friend set is `import all Terminal.Vt`: `Render`/`Mediation`/`Replay` (the toolkit
+The friend set is `import all Terminal.Vt`: `Render`/`Mediation`/`Replay`/`Parser` (the toolkit
 modules built on this one, except `Title`, which reads only the public surface), `Theorems/**`,
 the package's `Solution.lean`, each component's `Proofs/**` and `Tests/**`, and `Checkpoint` —
 the last **permanently**, for `wVt`'s field reads and the one validating door below; its
@@ -397,10 +397,9 @@ changes:
   `LiveReachableVt` is that closure written as an inductive (`step` is a singleton
   feed and `feedBytes` converts to a list). The `*_of_liveReachable` lemmas are
   the payoff.
-* `Vt.observe` — the attach client's history-free observer. It uses the same
-  parser step and discards scrollback after each byte. `observe_good` and
+* `Vt.observe` — `Vt.feed`, with the scrollback emptied after every byte. `observe_good` and
   `observe_invariants` preserve those same five invariants, while `observe_dims`
-  and `observe_no_history` bound its storage at the client's initial geometry.
+  and `observe_no_history` bound its storage at its initial geometry.
   It is not a session restoration path.
 
 `colCount`, `rowCount`, `cursorPos`, `inAlt`, `getRow`, `getCell`, `windowTitle`, `atBoundary`,
@@ -2311,10 +2310,7 @@ def Vt.step (v : Vt) (b : UInt8) : Vt :=
 /-- Feed a chunk. Re-chunking invariance holds definitionally: `List.foldl_append`. -/
 def Vt.feed (v : Vt) (bytes : List UInt8) : Vt := bytes.foldl Vt.step v
 
-/-- Observe output with the same parser while discarding history after every byte.
-The attach client's one-cell observer needs the title and parser boundary, not
-scrollback. Keeping the existing parser also keeps OSC, DCS and UTF-8 chunking
-semantics in one place. -/
+/-- `Vt.feed`, with the scrollback emptied after every byte. -/
 def Vt.observe (v : Vt) (bytes : List UInt8) : Vt :=
   bytes.foldl (fun w b => { (w.step b) with sb := {} }) v
 
