@@ -543,8 +543,11 @@ starts, and a report it writes once the command's wait ended, which nothing read
 whether the daemon lives, so that a look after its end sees all that came before it: its report,
 or another daemon that took the name, and the last comes once the wait's deadline has passed. A
 command that reaches another daemon once its own has ended takes its own's ticket and removes its
-report, which nothing else reads, so that nothing of its request is left; while its own lives,
-that daemon decides its ticket (`serveDaemon`). -/
+report, which nothing else reads, so that nothing of its request is left, and a report it reads
+once its daemon has ended gives way to another daemon that answers, which took the name since, as
+the look after that end would find it: where a look was held, as between its look at the socket
+and its look at the report, changes nothing. While its own lives, that daemon decides its ticket
+(`serveDaemon`). -/
 private def awaitReport (pid : UInt32) (report : String) (capMs : Nat := startWaitMs)
     (answers : IO (Option UInt32) := pure none) : IO Waited := do
   let deadline := (← monotonicMs) + capMs
@@ -560,6 +563,9 @@ private def awaitReport (pid : UInt32) (report : String) (capMs : Nat := startWa
           pure ()
       return .answered fd
     if let some told← takeReport report then
+      unless ← alive pid do
+        if let some fd← answers then
+          return .answered fd
       return .told told
     if ended then
       return if ← takeTicket report then .took false else .silent

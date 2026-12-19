@@ -434,10 +434,11 @@ done
 # answers on the name's socket. Each look asks first whether the daemon lives, so that the look
 # after its end sees all that came before it, and then the command takes the ticket, which a daemon
 # that ended before its commit point left; an attach that reaches another daemon once its own has
-# ended takes its own's ticket and removes its report. A command whose daemon took the ticket
-# waits on while it lives at most `takenWaitMs` more, and then says that it cannot tell whether
-# the program started (`said` is `none`). An attach waits so for the daemon it began, within
-# `socketWaitCapMs` (`connectUpsert`), and takes that daemon's ticket however it ends
+# ended takes its own's ticket and removes its report, and one that reads its own's report once that
+# daemon has ended takes another daemon that answers, as its next look would. A command whose daemon
+# took the ticket waits on while it lives at most `takenWaitMs` more, and then says that it cannot
+# tell whether the program started (`said` is `none`). An attach waits so for the daemon it began,
+# within `socketWaitCapMs` (`connectUpsert`), and takes that daemon's ticket however it ends
 # (`cmdAttach`). The command holds the request's wait lock from before it makes the ticket
 # (`holdWait`) until its wait ends, when it lets it go and removes what the daemon reported, which
 # nothing reads then (`endWait`); a daemon that reported, and one that ends, removes its report and
@@ -454,7 +455,7 @@ for tie in \
   'private def holdWait [(]report : String[)] : IO UInt32 := do let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode [(]waitPath report[)] if fd < 0 then throw' \
   'private def endWait [(]report : String[)] [(]fd : UInt32[)] : IO Unit := do try Os[.]Shell[.]unlinkHeld fd [(]waitPath report[)] catch _ => pure [(][)] close fd try IO[.]FS[.]removeFile report catch _ => pure [(][)]' \
   'private def settle [(]report : String[)] : IO Unit := do try unless ← Os[.]Shell[.]lockHeld [(]waitPath report[)] do try IO[.]FS[.]removeFile report catch _ => pure [(][)] if ← System[.]FilePath[.]pathExists [(]waitPath report[)] then let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode [(]waitPath report[)] if fd ≥ 0 then let held := fd[.]toUInt64[.]toUInt32 try Os[.]Shell[.]unlinkHeld held [(]waitPath report[)] finally close held catch _ => pure [(][)]' \
-  'repeat let ended := ![(]← alive pid[)] if let some fd← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered fd if let some told← takeReport report then return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else unless ← nap [(]deadline [+] takenWaitMs[)] 10 do return [.]untold return [.]silent' \
+  'repeat let ended := ![(]← alive pid[)] if let some fd← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered fd if let some told← takeReport report then unless ← alive pid do if let some fd← answers then return [.]answered fd return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else unless ← nap [(]deadline [+] takenWaitMs[)] 10 do return [.]untold return [.]silent' \
   'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd' \
   'let said := if waited matches [.]untold then none else some [(]waited matches [.]told [(]some [.]started[)][)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] let said := if waited matches [.]untold then none else some runs match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \

@@ -967,6 +967,101 @@ private def attachOvertakenChecks (e : Env) : IO Unit := do
         ran={refusedRan}, left {refusedAttached} attached, {refusedAfter} after; killed: \
         {killedSteps}; refused: {refusedSteps})"
 
+/-- What an attach of `name` in `a` did and left once it read the refusal of the daemon it began
+after that daemon had ended, while the daemon of a session `start` began answered the name. A FIFO
+takes the place of the attach's report, so that the attach's next look opens it and waits there,
+between its look at the name's socket and its look at the report, where a stop can hold it
+(`overtakenAttach`); a feeder holds the FIFO's other end and says so. The attach's daemon, blocked
+on the name's checkpoint, another FIFO, is then fed no bytes, which do not decode, so that it
+refuses them, writing its report onto the report's name, and ends; the checkpoint goes and `start`
+starts the session, whose program prints; only then does the feeder give the attach its daemon's
+report, whole. Whether each step came, the attach then detached, exiting 0, what each step gave,
+and the files of the name's requests (`startFiles`) while the attach was attached and once it had
+ended. -/
+private def heldReportAttach (a : Env) (name : String) :
+    IO (Bool × String × List String × List String) := do
+  let fifo := s!"{a.dir}/{name}.ckpt"
+  let opened := s!"{a.dir}/{name}.opened"
+  let gate := s!"{a.dir}/{name}.gate"
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  let gated ← IO.Process.output { cmd := "mkfifo", args := #[gate] }
+  let fifos := s!"fifos={made.exitCode},{gated.exitCode}"
+  let client ← a.spawn #["attach", name]
+  try
+    let some report ← requestOf a name | return (false, s!"{fifos}, no request", [], [])
+    let path := s!"{a.dir}/logs/{report}"
+    let daemon ← daemonAt report
+    let planted ← IO.Process.output { cmd := "mkfifo", args := #[path] }
+    let feeder ←
+      launch <|
+          IO.Process.spawn
+            { cmd := "/bin/sh",
+              args :=
+                #["-c", "exec 3>\"$1\"; : >\"$2\"; read go <\"$3\"; exec cat \"$1\" >&3", "sh",
+                  path, opened, gate],
+              stdin := .null, stdout := .null, stderr := .null }
+    let gave ← IO.mkRef (none : Option UInt32)
+    let steps : IO (Bool × Option UInt32 × Bool × Bool × Option UInt32) := do
+      let held ←
+        await s!"the attach of {name} to open its report" (System.FilePath.pathExists opened)
+      let some pid := daemon | return (held, none, false, false, none)
+      let fed ← feedFifo "/dev/null" fifo
+      let gone ←
+        await s!"the daemon of {name} to end and let the name go" do
+            return (← hasEnded pid) && (← lockFree s!"{a.dir}/{name}.lock")
+      try
+        IO.FS.removeFile fifo
+      catch _ =>
+        pure ()
+      let (rc, _, _) ←
+        a.cli #["start", name, "/bin/sh", "-c", s!"printf '{name}-%s' $((6*7)); exec sleep 600"]
+      return (held, fed, gone, rc == 0, ← feedFifo "/dev/null" gate)
+    let (held, fed, gone, started, released) ←
+      try
+        steps
+      finally
+        gave.set (← waitOrKill feeder hangMs)
+    let showed ← client.awaitNeedle s!"{name}-42"
+    let attached ← startFiles a name
+    if showed then
+      client.detach
+    discard <| drainToEnd client.fd s!"the attach of {name} to end its output"
+    let ending ← client.awaitEnding s!"the attach of {name} to end"
+    let gave ← gave.get
+    let feeds := [fed, released, gave].all (· == some 0)
+    pure
+        ([made, gated, planted].all (·.exitCode == 0) && daemon.isSome && held && gone && started &&
+            feeds &&
+            showed &&
+            ending == some (.exited 0),
+          s!"{fifos},{planted.exitCode}, daemon={daemon}, held={held}, fed={fed}, gone={gone}, \
+            started={started}, released={released}, gave={gave}, showed={showed}, {repr ending}",
+          attached, ← startFiles a name)
+  finally
+    client.bye (sendDetach := false)
+    for file in [fifo, opened, gate] do
+      try
+        IO.FS.removeFile file
+      catch _ =>
+        pure ()
+
+/-- An attach that reads the refusal of the daemon it began once that daemon has ended, while a
+session `start` began answers the name, attaches to that session, as it does when it looks at the
+name's socket first (`attachOvertakenChecks`), and leaves nothing of its request in the logs
+directory, as it attaches and after: where within a look the attach was held changes nothing
+(`awaitReport`). The attach is held in its look at the report, which a FIFO takes the place of,
+until the session runs (`heldReportAttach`). It runs in a directory of its own, beside the rest
+(`together`). -/
+private def attachReadChecks (e : Env) : IO Unit := do
+  let a ← e.apart "attach-read"
+  let (ran, steps, attached, after) ← heldReportAttach a "atrr"
+  a.endSessions
+  expect (ran && attached.isEmpty && after.isEmpty)
+      s!"an attach that reads the refusal of the daemon it began once that daemon has ended, while \
+        a session start began answers the name, attaches to that session and leaves nothing of its \
+        request in the logs directory, as it attaches and after ({steps}; left {attached} \
+        attached, {after} after)"
+
 /-- Listen at `path` on a task of its own and hang up on every connection at once, as a daemon that
 ends hangs up on those it has not answered, until `stop` is set, or until `Wait.heldNameMs` and
 the hang guard have passed: the task gives how many it hung up on. The listener closes as the task
@@ -1809,14 +1904,14 @@ stopped past its commit point, which wait out their commands' waits and `takenWa
 whose daemon's first save is late, the start killed as it waits for a daemon whose first save
 hangs, the resume killed as it waits for a daemon short of its commit point,
 the attach that gives up on a held name, which waits out `Wait.heldNameMs`, the attaches whose
-daemon ends before they look again, or that fail, and the silent session's save run beside the
-rest (`together`). -/
+daemon ends before they look again, or while they look, or that fail, and the silent session's save
+run beside the rest (`together`). -/
 def run : IO UInt32 :=
   Env.suite "resume" fun e =>
     together
       [lateChecks e, attachLateChecks e, untoldStartChecks e, untoldAttachChecks e,
         lateFirstAttachChecks e, killedStartChecks e, killedResumeChecks e, attachEndedChecks e,
-        attachOvertakenChecks e, attachGaveUpChecks e, attachThrewChecks e, silentChecks e,
-        mainChecks e]
+        attachOvertakenChecks e, attachReadChecks e, attachGaveUpChecks e, attachThrewChecks e,
+        silentChecks e, mainChecks e]
 
 end Linger.Session.Suites.Resume
