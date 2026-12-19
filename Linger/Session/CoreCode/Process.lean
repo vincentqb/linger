@@ -15,8 +15,8 @@ What the headlines state of a session's daemon apart from its state machine
 long its poll waits, what it makes of the signals its signal pipe carried (`stopOf`), when a poll
 round asks after its program's end (`asksOf`), what it does at the end of a poll round
 (`endOfRound`) and how it decides its off-loop writes (`Linger.Session`); what one ask of a daemon's
-`info` tells of it, what a start of a name comes to, how a request's ticket and a save of its
-session decide whether its program runs and what the command that asked answers, the program,
+`info` tells of it, what a start and a resume of a name come to, how a request's ticket and a save
+of its session decide whether its program runs and what the command that asked answers, the program,
 environment, reset, metadata, record fields and failure status a start gives, what one whose first
 writes did not reach the disk answers, and how a command hands its environment to the daemon it
 begins and how much of it, and how, the daemon reads, and what it reads there of SHELL and HOME
@@ -35,10 +35,10 @@ namespace Linger.Session
 `environment_exact`, `stops_exactly`, `answers_true`, `bounded`, `handed_fits`, `patient`,
 `upgrade_continues`, `signals_standard`, `stop_heard`, `end_heard`, `disk_waits_bounded`,
 `late_disk_told` and `late_writes_undone` state: each field is the
-function of its name, `asks` the round's decision `asksOf`, `runs` the daemon's decision
-`Start.proceeds`, `begins` its decision `Start.begins` and `programEnv` the environment
-`Start.programEnv` gives for this linger's version, which the pure code calls by those names and
-the `WorldCode` modules through the bundle. -/
+function of its name, `asks` the round's decision `asksOf`, `resumes` a resume's plan
+`Start.resumePlan`, `runs` the daemon's decision `Start.proceeds`, `begins` its decision
+`Start.begins` and `programEnv` the environment `Start.programEnv` gives for this linger's version,
+which the pure code calls by those names and the `WorldCode` modules through the bundle. -/
 @[expose]
 def process : Process where
   ending := Stop.ending
@@ -51,6 +51,7 @@ def process : Process where
   done := Offloop.done
   heard := Start.heard
   result := Start.result
+  resumes := Start.resumePlan
   programOf := Start.programOf
   runs := Start.proceeds
   begins := Start.begins

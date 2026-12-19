@@ -1296,26 +1296,30 @@ def NamesOneToOne
 system grants, a names directory (`Session.Names.Directory`), which tells how a process decides to
 enter a session's lease from the locks it holds and what it leaves of the lock files as it lets a
 name's locks go, the session's process (`P`), which tells what one ask of a daemon's `info` tells of
-it and what a start of a name comes to, how a daemon decides to run a request's program and to begin
-it and what the command that asked answers, and linger's import (`I`), which tells which panes of a
-tmux-resurrect save it offers, what an attach or a resume of a saved pane writes and the checkpoint
-it gives a pane: at every state the leases reach no two processes have entered leases that share a
-resource; a start of a name comes to what `Session.Start.expected` says of what it heard of the
-daemon that answers for the name, which one ask of that daemon's `info` tells as
+it and what a start and a resume of a name come to, how a daemon decides to run a request's program
+and to begin it and what the command that asked answers, and linger's import (`I`), which tells
+which panes of a tmux-resurrect save it offers, what an attach or a resume of a saved pane writes
+and the checkpoint it gives a pane: at every state the leases reach no two processes have entered
+leases that share a resource; a start of a name comes to what `Session.Start.expected` says of what
+it heard of the daemon that answers for the name, which one ask of that daemon's `info` tells as
 `Session.Start.heardOf` says, and a connection lost or silent does not: a session that holds the
 name keeps it, a live one before one that ended, whose daemon holds the name until its last writes
 are over, and that before a saved one (`Session.Start.planOf`), so a program starts only under a
 name no session holds and a start says that a session runs only once its daemon answered for it
-live; a command says the program started exactly when it runs, and only once a save on disk holds
-its session, at every state a request reaches, and at every state where the daemon holds the
-request's ticket undecided, its decision with a save on disk and a program that could start runs
-the program, so that linger starts what it is asked for; a command says that it cannot tell whether
-the program started only when the daemon took the ticket and its waits ran out before that daemon
-said, so that it tells whatever it knows; an import offers exactly the panes no record holds, in
-their order, and writes a pane's checkpoint only when no record holds its name; a release keeps
-every other name's locks and each of the name's that a record still holds
-(`Session.Locks.releaseOf`); and a process acts as a session's owner exactly when it holds both its
-locks (`Session.Claim.entersOf`), so that a start and an offline read go on once they hold them. -/
+live; a resume of a name comes to what `Session.Start.resumeOf` says of the same, which that order
+decides too, so that it runs a saved session's program again only where a saved session alone
+holds the name, never a live session's nor one whose daemon holds the name for its last writes,
+and starts nothing under a name no session holds; a command says the program started exactly when
+it runs, and only once a save on disk holds its session, at every state a request reaches, and at
+every state where the daemon holds the request's ticket undecided, its decision with a save on disk
+and a program that could start runs the program, so that linger starts what it is asked for; a
+command says that it cannot tell whether the program started only when the daemon took the ticket
+and its waits ran out before that daemon said, so that it tells whatever it knows; an import offers
+exactly the panes no record holds, in their order, and writes a pane's checkpoint only when no
+record holds its name; a release keeps every other name's locks and each of the name's that a
+record still holds (`Session.Locks.releaseOf`); and a process acts as a session's owner exactly
+when it holds both its locks (`Session.Claim.entersOf`), so that a start and an offline read go on
+once they hold them. -/
 @[expose, reducible]
 def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
     (N : Session.Names.Directory) (P : Session.Process) (I : Import.Importer V) : Prop :=
@@ -1325,7 +1329,8 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
           s.active a = some left →
             s.active b = some right → left.Uses resource → right.Uses resource → a = b) ∧
     ((∀ look, P.heard look = Session.Start.heardOf look) ∧
-      ∀ heard saved fails, P.result heard saved fails = Session.Start.expected heard saved fails) ∧
+      (∀ heard saved fails, P.result heard saved fails = Session.Start.expected heard saved fails) ∧
+      ∀ heard saved, P.resumes heard saved = Session.Start.resumeOf heard saved) ∧
     (∀ r,
       Session.Start.Reachable P.runs P.begins P.answer r →
         (r.answer = some .started → r.runs = true) ∧

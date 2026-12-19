@@ -591,7 +591,7 @@ inductive Act where
   | list (view : View)
   /-- Start a new session running this program with these arguments, as `Start.plan` decides. -/
   | start (program : String) (args : List String)
-  /-- Run a saved session's program again, as `Start.resumePlan` decides. -/
+  /-- Run a saved session's program again, as `Session.Start.resumeOf` decides. -/
   | resume
   /-- Ask the session's daemon its wire level, `Wire.Msg.info`, and, once it said that it speaks
   this linger's, deliver these bytes to the program, in the input frames `Wire.inputFrames` cuts,

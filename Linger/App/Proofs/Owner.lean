@@ -43,7 +43,7 @@ theorem OneOwner.start_plan (h : OneOwner grant N P I) (heard : Session.Start.He
       (P.result heard saved fails = .held .running ↔ heard = .live) ∧
       (P.result heard saved fails = .held .ending ↔ heard = .ended) ∧
       (P.result heard saved fails = .held .saved ↔ heard = .nobody ∧ saved = true) := by
-  rw [h.2.1.2]
+  rw [h.2.1.2.1]
   cases heard <;> cases saved <;> cases fails <;>
     simp [Session.Start.expected, Session.Start.planOf]
 
@@ -59,10 +59,23 @@ theorem OneOwner.start_one_owner (h : OneOwner grant N P I) (heard : Session.Sta
       ∀ why,
         P.result heard saved fails = .failed why ↔
           heard = .nobody ∧ saved = false ∧ fails = some why := by
-  rw [h.2.1.2]
+  rw [h.2.1.2.1]
   refine ⟨?_, fun p => ?_, fun why => ?_⟩ <;> cases heard <;> cases saved <;> cases fails <;>
     (try cases p) <;>
     simp [Session.Start.expected, Session.Start.planOf]
+
+/-- Of any parts that meet `one_owner`, a resume runs a saved session's program again exactly when
+no daemon answers for the name and a saved session holds it, finds no session exactly when neither
+holds it, and otherwise leaves the session that holds the name as it is, a live one first, then one
+whose daemon holds the name for its last writes. -/
+theorem OneOwner.resume_plan (h : OneOwner grant N P I) (heard : Session.Start.Heard)
+    (saved : Bool) :
+    (P.resumes heard saved = .resume ↔ heard = .nobody ∧ saved = true) ∧
+      (P.resumes heard saved = .missing ↔ heard = .nobody ∧ saved = false) ∧
+      (P.resumes heard saved = .running ↔ heard = .live) ∧
+      (P.resumes heard saved = .ending ↔ heard = .ended) := by
+  rw [h.2.1.2.2]
+  cases heard <;> cases saved <;> simp [Session.Start.resumeOf, Session.Start.planOf]
 
 /-- Of any parts that meet `one_owner`, an ask of a daemon's `info` whose connection was lost, or
 silent through its wait, tells nothing of the daemon that answers for the name. -/
@@ -222,6 +235,11 @@ theorem result_expected (heard : Session.Start.Heard) (saved : Bool)
 theorem heard_heardOf (look : Session.Start.Look) :
     Session.Start.heard look = Session.Start.heardOf look := by cases look <;> rfl
 
+/-- linger's resume comes to what `Session.Start.resumeOf` says. -/
+theorem resumePlan_resumeOf (heard : Session.Start.Heard) (saved : Bool) :
+    Session.Start.resumePlan heard saved = Session.Start.resumeOf heard saved := by
+  cases heard <;> cases saved <;> rfl
+
 /-- linger's session has at most one owner, where the operating system grants each lock to one
 process at a time. -/
 theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
@@ -229,7 +247,7 @@ theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
     OneOwner grant Session.names Session.process Import.impl :=
   ⟨fun _ reached _ _ _ _ _ ha hb leftUses rightUses =>
     Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses,
-    ⟨heard_heardOf, result_expected⟩, fun _ reached =>
+    ⟨heard_heardOf, result_expected, resumePlan_resumeOf⟩, fun _ reached =>
       have ⟨runs, saved, idle⟩ := Session.Start.answer_true reached
       ⟨runs, saved, idle, Session.Start.daemon_runs⟩,
     fun took said => (Session.Start.answer_eq_unknown_iff took said).mp, fun _ _ => rfl,

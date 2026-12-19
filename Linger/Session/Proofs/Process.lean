@@ -66,6 +66,10 @@ theorem process_done {R W : Type} (o : Offloop R W) : process.done o = Offloop.d
 @[simp]
 theorem process_result : process.result = Start.result := rfl
 
+/-- linger's session process comes to what `Start.resumePlan` says of a resume. -/
+@[simp]
+theorem process_resumes : process.resumes = Start.resumePlan := rfl
+
 /-- linger's session process reads one ask of a daemon's `info` as `Start.heard` does. -/
 @[simp]
 theorem process_heard : process.heard = Start.heard := rfl

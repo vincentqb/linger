@@ -52,23 +52,10 @@ def result (heard : Heard) (saved : Bool) (fails : Option Spawn.Failure) : Resul
     | some why => .failed why
   | holder => .held holder
 
-/-- What `resume` does with a name. -/
-inductive Resumption where
-  /-- A live session holds the name: its program already runs, and nothing changes. -/
-  | running
-  /-- A saved session holds the name, an ended one included: its program runs again, in its
-  saved directory and on its last screen. -/
-  | resume
-  /-- No session holds the name, and none starts. -/
-  | missing
-  /-- A session that ended holds the name, its daemon only until its last writes are over: none
-  starts, and the command says so. -/
-  | ending
-  deriving Repr, DecidableEq
-
 /-- What `resume` does with a name, given what it heard of the daemon that answers for it and
 whether a saved session holds it: it starts only a saved session, never a new one, a live session
-coming first and then one that ended, whose daemon holds the name until its last writes are over. -/
+coming first and then one that ended, whose daemon holds the name until its last writes are over,
+as the start's `plan` orders them (`resumeOf`). -/
 def resumePlan (heard : Heard) (saved : Bool) : Resumption :=
   match heard with
   | .live => .running

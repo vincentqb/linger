@@ -875,15 +875,15 @@ private def refuseBeforeStart (s : Names.Ref) (cmd : List String) : IO Unit := d
 this command takes them at once and, holding them, reads the name as the daemon `resume` begins
 reads it holding them, through one ask of the `info` of a daemon that answers for it (`lookFor`),
 read as the process reads a look (`Process.heard`), and whether a checkpoint is there, and finds it
-missing exactly when that daemon's plan of them does (`Start.resumePlan`); `false` when another
-process holds them, as the daemon of a session that starts or resumes does, which the daemon
-`resume` begins then waits for. -/
+missing exactly when that daemon's resume of them does (`Process.resumes`, `Start.resumeOf`);
+`false` when another process holds them, as the daemon of a session that starts or resumes does,
+which the daemon `resume` begins then waits for. -/
 private def noneHolds (s : Names.Ref) : IO Bool := do
   try
     Paths.withSessionLock s.id do
         let look ← lookFor s.id ((← monotonicMs) + Client.replySilenceMs.toNatClampNeg)
         let saved ← System.FilePath.pathExists (← Paths.ckptPath s.id)
-        return (Linger.Session.process.heard look).map (Linger.Session.Start.resumePlan · saved) ==
+        return (Linger.Session.process.heard look).map (Linger.Session.process.resumes · saved) ==
             some .missing
   catch _ =>
     return false
@@ -897,7 +897,7 @@ the name until its last writes are over (`endingHeld`), each as one ask of its `
 session holds it: of a name with no checkpoint, `resume` itself, when it takes them at once and
 finds none there, so that it begins no daemon for a name nothing holds (`noneHolds`), and else the
 daemon it begins, which resumes only a saved session and says, holding them, that no session holds
-the name when none does (`Start.resumePlan`), so that no session that starts meanwhile is taken
+the name when none does (`Start.resumeOf`), so that no session that starts meanwhile is taken
 for none. What the daemon would refuse to resume a saved session with, a HOME that is unset or
 empty where its saved directory is gone, or a HOME or SHELL its session would read whose bytes are
 not UTF-8, is refused before the daemon begins (`refuseBeforeStart`), and before a pane's

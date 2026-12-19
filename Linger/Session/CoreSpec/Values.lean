@@ -212,6 +212,20 @@ inductive Plan where
   | ending
   deriving Repr, DecidableEq
 
+/-- What `resume` does with the name it is given. -/
+inductive Resumption where
+  /-- A live session holds the name: its program already runs, and nothing changes. -/
+  | running
+  /-- A saved session holds the name, an ended one included: its program runs again, in its
+  saved directory and on its last screen. -/
+  | resume
+  /-- No session holds the name, and none starts. -/
+  | missing
+  /-- A session that ended holds the name, its daemon only until its last writes are over, which
+  would otherwise land on the resumed session's files: none starts, and the command says so. -/
+  | ending
+  deriving Repr, DecidableEq
+
 /-- What a command that would begin a daemon for a name, or the daemon it begins, heard of the
 daemon that answers for the name. -/
 inductive Heard where

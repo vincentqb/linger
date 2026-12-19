@@ -2219,7 +2219,7 @@ that goes, since a session that holds the name keeps it whatever the start would
 (`Start.result`), runs the program in `cwd` or not at all, and tells `start` what it did. With
 `resume` as well, it runs only a saved session's program again, an ended one included, as `recover
 false` decides, and starts nothing for a live session or one whose daemon still holds its name as
-it ends, a name no session holds (`Start.resumePlan`) or a checkpoint that does not decode.
+it ends, a name no session holds (`Start.resumeOf`) or a checkpoint that does not decode.
 Whichever command began it, it takes that command's ticket before the session is visible, and
 starts nothing when the command took it first (`Start.proceeds`). -/
 def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : String)
@@ -2264,7 +2264,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       if let some req := start then
         let saved ← System.FilePath.pathExists (← Paths.ckptPath id)
         if resume then
-          match Start.resumePlan heard saved with
+          match Linger.Session.process.resumes heard saved with
           | .running =>
             req.tell .running
             return

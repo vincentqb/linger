@@ -1968,6 +1968,20 @@ own reason. -/
 def expected (heard : Heard) (saved : Bool) (fails : Option Spawn.Failure) : Result :=
   if heard != .nobody || saved then .held (planOf heard saved) else fails.elim .started .failed
 
+/-- What a resume of a name comes to, from what it heard of the daemon that answers for it and
+whether a saved session holds it: the session a start would find holding the name (`planOf`)
+decides, a live one before one that ended, whose daemon holds the name until its last writes are
+over, and that before a saved one, so that a resume runs a saved session's program again exactly
+where a start would refuse the name for that saved session, and starts nothing where a start would
+take the name. -/
+@[expose]
+def resumeOf (heard : Heard) (saved : Bool) : Resumption :=
+  match planOf heard saved with
+  | .running => .running
+  | .ending => .ending
+  | .saved => .resume
+  | .take => .missing
+
 end Linger.Session.Start
 
 namespace Linger.Session.Driver
@@ -4154,17 +4168,17 @@ end Disk
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of
 the signals its signal pipe carried, when a poll round asks after its program's end and what it
 does at the end of a poll round, and how it decides its off-loop writes; what one ask of a daemon's
-`info` tells of it and what a start of a name comes to, how a request's ticket decides whether its
-program runs and what the command that asked answers; the program, environment, reset, metadata and
-record fields a start gives and the status of a program that could not start and of a start whose
-first writes did not reach the disk; how a command hands its environment to the daemon it begins and
-how much of it the daemon reads, and how, and how long it waits for each part; the descriptors an
-upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds, what a
-binary's probes print and how a daemon reads them, and how much of a probe's answer it reads and
-holds; what a session's daemon listens on; what a daemon that takes a session over from one that
-hands nothing over does next; and how long its fences wait for its writes, what it holds of a
-fence, how a fence opens and what it does with what it hears, and whether a fence bars an
-upgrade. -/
+`info` tells of it and what a start and a resume of a name come to, how a request's ticket decides
+whether its program runs and what the command that asked answers; the program, environment, reset,
+metadata and record fields a start gives and the status of a program that could not start and of a
+start whose first writes did not reach the disk; how a command hands its environment to the daemon
+it begins and how much of it the daemon reads, and how, and how long it waits for each part; the
+descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
+proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's
+answer it reads and holds; what a session's daemon listens on; what a daemon that takes a session
+over from one that hands nothing over does next; and how long its fences wait for its writes, what
+it holds of a fence, how a fence opens and what it does with what it hears, and whether a fence
+bars an upgrade. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -4197,6 +4211,9 @@ structure Process where
   /-- What a start of a name comes to, from what it heard of the daemon that answers for it,
   whether a saved session holds it and how its program's start went, `none` when it started. -/
   result : Start.Heard → Bool → Option Spawn.Failure → Start.Result
+  /-- What a resume of a name comes to, from what it heard of the daemon that answers for it and
+  whether a saved session holds it. -/
+  resumes : Start.Heard → Bool → Start.Resumption
   /-- The program a daemon starts, and its arguments, from the session's shell and the words the
   start was given. -/
   programOf : String → List String → String × Array String

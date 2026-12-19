@@ -293,13 +293,15 @@ flat_has "$names_code" 'let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fi
 # the session `Start.planOf` names, decided before the program's start, by the command and again
 # by the daemon holding the name, which reads a saved session's checkpoint and end record only to
 # say its line (`savedLine`), and never resumes a checkpoint; a resume runs only a saved session's
-# program, by Start.resumePlan, or nothing. Every other daemon starts from what the name's
-# checkpoint holds as `Recovery.decide` says (`resume_restores`), holding the name: a refusal starts
-# nothing over a checkpoint that does not decode, and the command's daemon, the offline readers and
-# an attach whose daemon refused all ask it of the file's bytes. Linger.Session.Suites.Resume writes
-# damaged checkpoints at a saved session's path.
+# program, by the process's `resumes` (`one_owner`, as `Start.resumeOf` says), or nothing, and the
+# command begins no daemon for a name the same finds no session holding (`noneHolds`). Every other
+# daemon starts from what the name's checkpoint holds as `Recovery.decide` says
+# (`resume_restores`), holding the name: a refusal starts nothing over a checkpoint that does not
+# decode, and the command's daemon, the offline readers and an attach whose daemon refused all ask
+# it of the file's bytes. Linger.Session.Suites.Resume writes damaged checkpoints at a saved
+# session's path.
 for tie in \
-  'if let some req := start then let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath id[)] if resume then match Start[.]resumePlan heard saved with' \
+  'if let some req := start then let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath id[)] if resume then match Linger[.]Session[.]process[.]resumes heard saved with' \
   '[|] [.]resume => pure [(][)] else if let [.]held plan := Linger[.]Session[.]process[.]result heard saved none then match plan with [|] [.]saved =>' \
   'match ← recover false with [|] [.]error [(]status, why[)] => req[.]tell [(][.]failed status why[.]toUTF8[.]toList[)] [|] [.]ok _ => let line := savedLine name [(]← record[.]load[.]toBaseIO[)][.]toOption[.]join req[.]tell [(][.]saved line[.]toUTF8[.]toList[)] [|] [.]ending => req[.]tell [(][.]failed Linger[.]Os[.]Answer[.]notDone[.]code[.]toUInt8 [(]endingLine name[)][.]toUTF8[.]toList[)] [|] _ => req[.]tell [.]running return' \
   'if heard != [.]nobody then discard <[|] asks[.]take return' \
@@ -311,6 +313,10 @@ flat_has "$cli_code" 'if let some heard[[:space:]]*← heardOf s then if let [.]
   || fail "start began a daemon for a name other than as Session.process.result decides"
 [ "$(code_count '(process|Start)[.](plan|result)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean' ':!Linger/Session/CoreCode/Process.lean')" -eq 2 ] \
   || fail "a start is decided outside the command's and the daemon's Session.process.result"
+flat_has "$cli_code" 'return [(]Linger[.]Session[.]process[.]heard look[)][.]map [(]Linger[.]Session[.]process[.]resumes · saved[)] == some [.]missing' \
+  || fail "resume began no daemon for a name other than as Session.process.resumes decides"
+[ "$(code_count '(process|Start)[.](resumes|resumePlan)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean' ':!Linger/Session/CoreCode/Process.lean')" -eq 2 ] \
+  || fail "a resume is decided outside the command's and the daemon's Session.process.resumes"
 for tie in \
   'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do match Linger[.]App[.]client[.]recover create [(]← Resume[.]readCkpt s[.]id[)] with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer => return [.]error [(][(]Linger[.]App[.]cli[.]code answer[)][.]toUInt8, ← refusalText s answer[)]' \
   'match Linger[.]App[.]client[.]recover true file with [|] [.]refuse answer => return some answer'; do

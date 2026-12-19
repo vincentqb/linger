@@ -1571,6 +1571,30 @@ owner rejects it. -/
 def lostIsLive (P : Process) : Process :=
   { P with heard := fun look => some ((P.heard look).getD .live) }
 
+/-- A wrong process: a resume comes to what `P`'s comes to as though no daemon answered for a name
+whose daemon said that its session ended, so that it runs the saved session's program again while
+that daemon still holds the name for its last writes, which land on the resumed session's files.
+The headline that a session has at most one owner rejects it. -/
+@[expose]
+def resumesEnding (P : Process) : Process :=
+  { P with
+    resumes := fun heard saved => P.resumes (if heard = .ended then .nobody else heard) saved }
+
+/-- A wrong process: a resume comes to what `P`'s comes to as though no daemon answered for a live
+session, so that it runs that session's program a second time, beside the daemon that owns it.
+The headline that a session has at most one owner rejects it. -/
+@[expose]
+def resumesLive (P : Process) : Process :=
+  { P with
+    resumes := fun heard saved => P.resumes (if heard = .live then .nobody else heard) saved }
+
+/-- A wrong process: a resume of a name no session holds comes to what `P`'s comes to as though a
+saved session held it, so that it starts a fresh session where `resume` runs only a saved one again.
+The headline that a session has at most one owner rejects it. -/
+@[expose]
+def resumesFresh (P : Process) : Process :=
+  { P with resumes := fun heard saved => P.resumes heard (saved || heard = .nobody) }
+
 /-- A wrong process: its daemon runs a request's program whether it took the request's ticket or
 not. The headline that a session has at most one owner rejects it. -/
 @[expose]

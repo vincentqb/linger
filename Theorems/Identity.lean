@@ -464,7 +464,7 @@ theorem one_owner_rejects_saved :
           App.OneOwner grant Session.names (Process.ignoresSaved Session.process) Import.impl := by
   intro h
   -- the wrong start takes the name a saved session holds
-  have taken := (h _ App.freeGrant_exclusive).2.1.2 .nobody true none
+  have taken := (h _ App.freeGrant_exclusive).2.1.2.1 .nobody true none
   simp [Process.ignoresSaved, App.result_expected, Start.expected, Start.planOf] at taken
 
 theorem one_owner_rejects_takes_ending :
@@ -473,7 +473,7 @@ theorem one_owner_rejects_takes_ending :
           App.OneOwner grant Session.names (Process.takesEnding Session.process) Import.impl := by
   intro h
   -- the wrong start takes the name a daemon holds for its last writes
-  have taken := (h _ App.freeGrant_exclusive).2.1.2 .ended false none
+  have taken := (h _ App.freeGrant_exclusive).2.1.2.1 .ended false none
   simp [Process.takesEnding, App.result_expected, Start.expected, Start.planOf] at taken
 
 theorem one_owner_rejects_ending_runs :
@@ -482,7 +482,7 @@ theorem one_owner_rejects_ending_runs :
           App.OneOwner grant Session.names (Process.endingRuns Session.process) Import.impl := by
   intro h
   -- the wrong start says that a session that ended runs
-  have taken := (h _ App.freeGrant_exclusive).2.1.2 .ended false none
+  have taken := (h _ App.freeGrant_exclusive).2.1.2.1 .ended false none
   simp [Process.endingRuns, App.result_expected, Start.expected, Start.planOf] at taken
 
 theorem one_owner_rejects_lost_live :
@@ -493,6 +493,33 @@ theorem one_owner_rejects_lost_live :
   -- the wrong ask reads a connection lost before the daemon answered as a live session
   have heard := (h _ App.freeGrant_exclusive).2.1.1 .lost
   simp [Process.lostIsLive, Start.heardOf] at heard
+
+theorem one_owner_rejects_resumes_ending :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.resumesEnding Session.process) Import.impl := by
+  intro h
+  -- the wrong resume runs a saved session again while a daemon holds the name for its last writes
+  have resumed := (h _ App.freeGrant_exclusive).2.1.2.2 .ended true
+  simp [Process.resumesEnding, App.resumePlan_resumeOf, Start.resumeOf, Start.planOf] at resumed
+
+theorem one_owner_rejects_resumes_live :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.resumesLive Session.process) Import.impl := by
+  intro h
+  -- the wrong resume runs a live session's program a second time
+  have resumed := (h _ App.freeGrant_exclusive).2.1.2.2 .live true
+  simp [Process.resumesLive, App.resumePlan_resumeOf, Start.resumeOf, Start.planOf] at resumed
+
+theorem one_owner_rejects_resumes_fresh :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.resumesFresh Session.process) Import.impl := by
+  intro h
+  -- the wrong resume starts a session under a name no session holds
+  have resumed := (h _ App.freeGrant_exclusive).2.1.2.2 .nobody false
+  simp [Process.resumesFresh, App.resumePlan_resumeOf, Start.resumeOf, Start.planOf] at resumed
 
 theorem one_owner_rejects_proceed :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),

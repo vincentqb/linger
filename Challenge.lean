@@ -3996,6 +3996,27 @@ theorem one_owner_rejects_lost_live :
   sorry
 
 @[kills one_owner]
+theorem one_owner_rejects_resumes_ending :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.resumesEnding Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_resumes_live :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.resumesLive Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_resumes_fresh :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.resumesFresh Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
 theorem one_owner_rejects_denying_untold :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
