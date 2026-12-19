@@ -7,6 +7,7 @@ import Os.WorldCode.Checks.Guard
 public import Linger.Display.CoreCode.Status
 public import Linger.Display.CoreCode.Listing
 import Linger.Selector.CoreCode.Picker
+import Linger.App.CoreCode.Client
 public import ExactJSON.Codec
 public import Terminal.CoreCode.Render
 import Std.Sync.Mutex
@@ -65,6 +66,8 @@ private structure Bearing where
   /-- What each listing that lacked what a check read of it held, latest first, under its key, the
   session and what was read of it: the latest for each key, and at most `misreadsKept` keys. -/
   misreads : List (String × String) := []
+  /-- What each step the checks rest on that failed was (`failed`), latest first. -/
+  failures : List String := []
   /-- Whether a check has printed since the latest. -/
   checked : Bool := false
 
@@ -101,21 +104,25 @@ private def bear (add : Bearing → Bearing) : IO Unit := do
 
 /-- One check: print its `PASS` or `FAIL` line, recording a failure for `FAIL`. A failed check
 says in its `FAIL` line what bears on it, on its thread since the thread last began a wait after a
-check (`beginWait`): what each wait whose hang guard expired was for (`hung`), and what each
-listing that lacked what a check read of it held (`misread`), oldest first; a check that saw a
-wrong result after waits that held and listings that had what it read says nothing more. -/
+check (`beginWait`): what each step it rests on that failed was (`failed`), what each wait whose
+hang guard expired was for (`hung`), and what each listing that lacked what a check read of it
+held (`misread`), oldest first; a check that saw a wrong result after steps that succeeded, waits
+that held and listings that had what it read says nothing more. -/
 def expect (cond : Bool) (name : String) : IO Unit := do
   let bears ← bearing
   if cond then
     IO.println s!"PASS {name}"
   else
+    let failures :=
+      if bears.failures.isEmpty then ""
+      else s!" [failed: {"; ".intercalate bears.failures.reverse}]"
     let hangs :=
       if bears.hangs.isEmpty then ""
       else s!" [hang guard expired: {"; ".intercalate bears.hangs.reverse}]"
     let misreads :=
       if bears.misreads.isEmpty then ""
       else s!" [read: {"; ".intercalate (bears.misreads.reverse.map (·.2))}]"
-    IO.println s!"FAIL {name}{hangs}{misreads}"
+    IO.println s!"FAIL {name}{failures}{hangs}{misreads}"
     recordFailure
 
 /-- One check whose claim rests on a measurement the platform may not offer, as `/proc` on
@@ -182,6 +189,14 @@ the hang guard of the check that waits for it, which a regression that only slow
 could otherwise pass: twice the guard. -/
 def outlastMs : Nat := 2 * hangMs
 
+/-- The guard of a one-shot command (`Env.cliEnv`): the longest linger's commands wait for their
+daemons (`Linger.App.client`), a hand-over's answer, `upgradeWaitMs`, and then a start's report,
+`startWaitMs`, and the further wait for a daemon that took the ticket, `takenWaitMs`, one after
+another, and then the hang guard, which only a command that hangs outlasts. -/
+def commandMs : Nat :=
+  Linger.App.client.upgradeWaitMs + Linger.App.client.startWaitMs + Linger.App.client.takenWaitMs +
+    hangMs
+
 /-- Say that the hang guard of a wait for `what` expired after `ms`: on a line of its own, which
 no check's line begins as, and in each `FAIL` line this thread prints until it begins another
 wait after a check (`expect`, `beginWait`), so that a check that failed because something never
@@ -191,6 +206,15 @@ def hung (what : String) (ms : Nat := hangMs) : IO Unit := do
   let note := s!"{what}, not within {ms} ms"
   bear fun bears => { bears with hangs := note :: bears.hangs }
   IO.println s!"hang guard expired: {note}"
+
+/-- Say that a step the checks after it rest on failed, as `what` says: on a line of its own, which
+no check's line begins as, and in each `FAIL` line this thread prints until it begins another wait
+after a check (`expect`, `beginWait`), as `hung` says a hang; and record a failure
+(`recordFailure`), since a check after it may pass without what the step was for. -/
+def failed (what : String) : IO Unit := do
+  bear fun bears => { bears with failures := what :: bears.failures }
+  IO.println s!"step failed: {what}"
+  recordFailure
 
 /-- Wait for an event, `p`, under the hang guard alone: poll it until it holds, or until `ms`
 have passed, a hang, which `hung` reports as the wait for `what`. The result is whether it
@@ -214,14 +238,18 @@ def awaitBy {α : Type} (what : String) (act : Nat → IO α) (ms : Nat := hangM
       hung what ms
     return none
 
-/-- Wait for a spawned process without letting a regression hang the suite. -/
+/-- Wait for a spawned process without letting a regression hang the suite. It looks at once, then
+after a millisecond and after twice as long each time, up to 50 ms, so that a command that ends
+soon is reaped soon after. -/
 def waitProcess {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg) (ms : Nat) :
     IO (Option UInt32) := do
   beginWait
   let deadline := (← monotonicMs) + ms
   let mut code ← child.tryWait
+  let mut pause : UInt32 := 1
   while code.isNone && (← monotonicMs) < deadline do
-    IO.sleep 50
+    IO.sleep pause
+    pause := min 50 (2 * pause)
     code ← child.tryWait
   return code
 
@@ -1041,16 +1069,19 @@ def Client.bye (c : Client) (sendDetach : Bool := true) : IO Unit := do
   let _ ← c.reap
   pure ()
 
-/-- Run a one-shot verb in the home with extra environment on top of `procEnv`. Returns exit
-code, stdout, stderr — the three things the suites assert on.
+/-- Run a one-shot verb in the home with extra environment on top of `procEnv`, under the guard of
+a command (`commandMs`). Returns exit code, stdout, stderr — the three things the suites assert on.
+A verb still running at the guard is killed and fails the run (`recordFailure`), whatever a check
+then finds in what this returns for it, the status 137, as a shell reports a program SIGKILL
+ended, and no output: no check rests on a command that never ended (`hung`).
 
 `IO.Process.SpawnArgs.env` is processed left to right over the inherited
 environment, of which `procEnv` leaves only what `passedOn` names, so `extra` last is an override
 and `("K", none)` removes a variable outright. Both are load-bearing for a suite whose SUBJECT is
 the environment: `Linger.Terminal.Suites.Mediation` needs `TERM` inherited as one value, as
 another, and then absent entirely, and `Linger.Target.Suites.Remote` needs a `PATH` whose first
-entry holds a fake `ssh`. It runs as `IO.Process.output` does, its spawn under the launch lock
-(`launch`). -/
+entry holds a fake `ssh`. It spawns under the launch lock (`launch`) and reads both pipes while the
+verb runs. -/
 def Env.cliEnv (e : Env) (extra : Array (String × Option String)) (args : Array String) :
     IO (UInt32 × String × String) := do
   let child ←
@@ -1059,9 +1090,15 @@ def Env.cliEnv (e : Env) (extra : Array (String × Option String)) (args : Array
           { cmd := e.bin, args, cwd := some e.home, env := e.procEnv ++ extra, stdin := .null,
             stdout := .piped, stderr := .piped })
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
-  let err ← child.stderr.readToEnd
-  let code ← child.wait
-  return (code, ← IO.ofExcept out.get, err)
+  let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
+  match ← waitOrKill child commandMs with
+  | some code =>
+    return (code, ← IO.ofExcept (← IO.wait out), ← IO.ofExcept (← IO.wait err))
+  | none =>
+    -- the reads are not waited for, since a descendant may still hold a pipe
+    hung s!"linger {" ".intercalate args.toList} to end" commandMs
+    recordFailure
+    return (137, "", "")
 
 /-- `Env.cliEnv` with no extra environment. -/
 def Env.cli (e : Env) (args : Array String) : IO (UInt32 × String × String) := e.cliEnv #[] args
@@ -1084,8 +1121,8 @@ def rawEntry (name : String) (bytes : List UInt8) : ByteArray :=
 /-- Type `words`, joined by spaces and ended with a newline, into session `name`'s shell under
 the extra environment `extra`: a saved session is resumed first, and when no session holds the
 name, a new one starts the shell `extra` names, else `/bin/sh`, in the home (`Env.home`). The status
-is that of the first command that failed, else `send`'s. -/
-def Env.typeInEnv (e : Env) (extra : Array (String × Option String)) (name : String)
+is that of the first command that failed, else `send`'s, for a check that reads it itself. -/
+def Env.typeInStatus (e : Env) (extra : Array (String × Option String)) (name : String)
     (words : Array String) : IO (UInt32 × String × String) := do
   let resumed ← e.cliEnv extra #["resume", name]
   if resumed.1 == 127 then
@@ -1100,8 +1137,17 @@ def Env.typeInEnv (e : Env) (extra : Array (String × Option String)) (name : St
     return resumed
   e.cliEnv extra #["send", name, String.intercalate " " words.toList ++ "\n"]
 
+/-- `Env.typeInStatus`, asserting that the typing succeeded: another status says what failed on a
+line of its own and fails the run (`failed`), since the checks after it read a session the words
+may never have reached. -/
+def Env.typeInEnv (e : Env) (extra : Array (String × Option String)) (name : String)
+    (words : Array String) : IO Unit := do
+  let (code, _, err) ← e.typeInStatus extra name words
+  unless code == 0 do
+    failed s!"typing into {name}, exit {code}: {err.trimAscii.toString.replace "\n" "; "}"
+
 /-- `Env.typeInEnv` with no extra environment. -/
-def Env.typeIn (e : Env) (name : String) (words : Array String) : IO (UInt32 × String × String) :=
+def Env.typeIn (e : Env) (name : String) (words : Array String) : IO Unit :=
   e.typeInEnv #[] name words
 
 /-- `linger <args>` stdout only, for the common case. -/

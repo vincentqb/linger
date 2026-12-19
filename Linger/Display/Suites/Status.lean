@@ -227,8 +227,7 @@ def checkNotify (e : Env) : IO Unit := do
   let row ← rowOf e "notifier"
   expect (sent && ready && status == some "hi" && has row " hi ")
       s!"a program that notifies is ready with its status, which its row shows: {status} {row}"
-  let _ ←
-    e.typeIn "printer" #["printf", "'READY=1\\nSTATUS=printed\\n'", "&&", "echo", "p-$((1+1))"]
+  e.typeIn "printer" #["printf", "'READY=1\\nSTATUS=printed\\n'", "&&", "echo", "p-$((1+1))"]
   let printedOut ← printed e "printer" "p-2"
   expect
       (printedOut && (← e.info "printer" "ready") == some "false" &&
@@ -285,8 +284,8 @@ OSC 777, and its session lists `⚑`, first, until someone looks: an attach, or 
 client is attached. A notification's text is in `info`, the porcelain and the row. Each marker a
 command prints is computed by the shell, so the echo of the typed command cannot show it. -/
 def checkAsks (e : Env) : IO Unit := do
-  let _ ← e.typeIn "a-out" #["seq", "100", "&&", "echo", "out-$((1+1))"]
-  let _ ← e.typeIn "z-bell" #["printf", "'\\a'", "&&", "echo", "bell-$((1+1))"]
+  e.typeIn "a-out" #["seq", "100", "&&", "echo", "out-$((1+1))"]
+  e.typeIn "z-bell" #["printf", "'\\a'", "&&", "echo", "bell-$((1+1))"]
   let rang ← printed e "z-bell" "bell-2"
   expect (rang && (← e.field "z-bell" "attention") == some asksName)
       "a program that rings the bell asks for you"
@@ -301,7 +300,7 @@ def checkAsks (e : Env) : IO Unit := do
   let _ ← await "a-out to be unread" (return (← e.attention "a-out") == .unread)
   expect (← summaryBecomes e (Linger.Display.Status.summary [.asked, .unread] ++ "\n"))
       "summary counts the ask with its own glyph"
-  let _ ← e.typeIn "n9" #["printf", "'\\033]2;fix parser\\007'"]
+  e.typeIn "n9" #["printf", "'\\033]2;fix parser\\007'"]
   let _ ← e.cli #["send", "n9", "printf '\\033]9;edit src/Foo.lean?\\007' && echo n9-$((1+1))\n"]
   let posted ← printed e "n9" "n9-2"
   expect
@@ -311,15 +310,14 @@ def checkAsks (e : Env) : IO Unit := do
   let row ← rowOf e "n9"
   expect (row.startsWith asksGlyph && has row "fix parser  edit src/Foo.lean?")
       s!"the row shows the notification's text right after the caption: {row}"
-  let _ ←
-    e.typeIn "n777"
-        #["printf", "'\\033]777;notify;Claude;needs you\\033\\\\'", "&&", "echo", "n777-$((1+1))"]
+  e.typeIn "n777"
+      #["printf", "'\\033]777;notify;Claude;needs you\\033\\\\'", "&&", "echo", "n777-$((1+1))"]
   let posted ← printed e "n777" "n777-2"
   expect
       (posted && (← e.field "n777" "attention") == some asksName &&
         (← e.info "n777" "notice") == some "Claude: needs you")
       "an OSC 777 notification asks, with its title and body"
-  let _ ← e.typeIn "prog" #["printf", "'\\033]9;4;1;50\\007'", "&&", "echo", "prog-$((1+1))"]
+  e.typeIn "prog" #["printf", "'\\033]9;4;1;50\\007'", "&&", "echo", "prog-$((1+1))"]
   let reported ← printed e "prog" "prog-2"
   let quiet := (← e.field "prog" "attention") != some asksName && (← e.info "prog" "notice").isNone
   let _ ← e.cli #["send", "prog", "printf '\\033]9;done\\033\\\\'\n"]
@@ -337,7 +335,7 @@ def checkAsks (e : Env) : IO Unit := do
       (asked && (← e.field "n9" "attention") != some asksName && (← e.info "n9" "notice").isNone &&
         !has (← rowOf e "n9") "edit src/Foo.lean?")
       "attaching clears the ask and its text"
-  let _ ← e.typeIn "seen-bell" #["true"]
+  e.typeIn "seen-bell" #["true"]
   let watcher ← e.spawn #["attach", "seen-bell"] 80 24
   let _ ← await "seen-bell to count 1 client" (return (← e.info "seen-bell" "clients") == some "1")
   let _ ← e.cli #["send", "seen-bell", "printf '\\a' && echo seen-$((1+1))\n"]
@@ -376,9 +374,8 @@ nothing, and the session's status stays its own. The session's shell is `/bin/sh
 the marks with `printf`; each marker a command prints is computed by the shell, so the echo of
 the typed command cannot show it. -/
 def checkEndings (e : Env) : IO Unit := do
-  let _ ←
-    e.typeIn "mk"
-        #[s!"{mark "A;click_events=1"}; {mark "B"}; {mark "C;cmdline_url=make%%20test"}; (exit 2); \
+  e.typeIn "mk"
+      #[s!"{mark "A;click_events=1"}; {mark "B"}; {mark "C;cmdline_url=make%%20test"}; (exit 2); \
             printf '\\033]133;D;%s\\007' $?; {mark "D;5"}; {mark "A"}; echo mk-$((1+1))"]
   let ran ← printed e "mk" "mk-2"
   let told ← endingOf e "mk"
@@ -416,7 +413,7 @@ def checkEndings (e : Env) : IO Unit := do
   let _ ← e.cli #["send", "mk", s!"{mark "A"}; {mark "D;0"}; echo mk-$((4+4))\n"]
   let prompted ← printed e "mk" "mk-8"
   expect (prompted && (← endingOf e "mk") == untold) "a D with no C since the last A tells nothing"
-  let _ ← e.typeIn "plain" #["(exit 3);", "echo", "plain-$((1+1))"]
+  e.typeIn "plain" #["(exit 3);", "echo", "plain-$((1+1))"]
   let plain ← printed e "plain" "plain-2"
   expect (plain && (← endingOf e "plain") == untold && !has (← rowOf e "plain") "exit")
       "a shell that marks nothing reports no ending"
@@ -458,11 +455,9 @@ until one has it (`Env.reading`), which a check that took one listing for the se
 would read as no progress at all. -/
 def checkDeclared (e : Env) : IO Unit := do
   let read := s!"{e.dir}/decl.read"
-  let _ ←
-    e.typeIn "decl"
-        (#["printf", "'\\033]9;4;3;\\007'", "&&", "echo", "busy-$((1+1))", "&&"] ++
-          holdUntil read ++
-          #["printf", "'\\033]9;4;0;\\007'", "&&", "echo", "done-$((1+1))", "&&", "sleep", "600"])
+  e.typeIn "decl"
+      (#["printf", "'\\033]9;4;3;\\007'", "&&", "echo", "busy-$((1+1))", "&&"] ++ holdUntil read ++
+        #["printf", "'\\033]9;4;0;\\007'", "&&", "echo", "done-$((1+1))", "&&", "sleep", "600"])
   let busy ← printed e "decl" "busy-2"
   let progress ← e.info "decl" "progress"
   let during ← sampleStatus e "decl" 6000
@@ -506,13 +501,12 @@ def checkStates (e : Env) : IO Unit := do
   let report (state : Nat) : Array String := #["printf", s!"'\\033]9;4;{state};\\007'", "&&"]
   let failedRead := s!"{e.dir}/states-failed.read"
   let pausedRead := s!"{e.dir}/states-paused.read"
-  let _ ←
-    e.typeIn "states"
-        (report 2 ++ #["echo", "failed-$((1+1))", "&&"] ++ holdUntil failedRead ++ report 4 ++
-          #["echo", "paused-$((2+2))", "&&"] ++
-          holdUntil pausedRead ++
-          report 0 ++
-          #["echo", "cleared-$((3+3))", "&&", "sleep", "600"])
+  e.typeIn "states"
+      (report 2 ++ #["echo", "failed-$((1+1))", "&&"] ++ holdUntil failedRead ++ report 4 ++
+        #["echo", "paused-$((2+2))", "&&"] ++
+        holdUntil pausedRead ++
+        report 0 ++
+        #["echo", "cleared-$((3+3))", "&&", "sleep", "600"])
   let failed ← printed e "states" "failed-2"
   let errored ← sampleStatus e "states" 2500
   -- a summary reads a session from what its end record says the daemon saw, and asks the daemon
@@ -549,11 +543,10 @@ window title, as an idle agent's status line and a working agent's spinner do, n
 read its status, so every sample falls within the redrawing. -/
 def checkRedraw (e : Env) : IO Unit := do
   let read := s!"{e.dir}/redraw.read"
-  let _ ←
-    e.typeIn "redraw"
-        #["i=0;", "while", "[", "!", "-e", shellQuote read, "];", "do", "printf", "'\\r t-%s'",
-          "$((i+100));", "printf", "'\\033]0;spin %s\\007'", "$i;", "sleep", "0.2;", "i=$((i+1));",
-          "done;", "echo;", "echo", "redrawn-$((1+1));", "sleep", "600"]
+  e.typeIn "redraw"
+      #["i=0;", "while", "[", "!", "-e", shellQuote read, "];", "do", "printf", "'\\r t-%s'",
+        "$((i+100));", "printf", "'\\033]0;spin %s\\007'", "$i;", "sleep", "0.2;", "i=$((i+1));",
+        "done;", "echo;", "echo", "redrawn-$((1+1));", "sleep", "600"]
   let started ← printed e "redraw" "t-10"
   let during ← sampleStatus e "redraw" 4000
   IO.FS.writeFile read ""
@@ -565,7 +558,7 @@ def checkRedraw (e : Env) : IO Unit := do
 /-- A program that prints a hundred lines with nobody attached, more than the screen holds, puts
 new lines in its history: it reads `∙` at every sample, whatever time passes, until an attach. -/
 def checkLines (e : Env) : IO Unit := do
-  let _ ← e.typeIn "lines" #["seq", "100", "&&", "echo", "lines-$((1+1))", "&&", "sleep", "600"]
+  e.typeIn "lines" #["seq", "100", "&&", "echo", "lines-$((1+1))", "&&", "sleep", "600"]
   let printedAll ← printed e "lines" "lines-2"
   let unread ← sampleStatus e "lines" 4000
   let c ← e.spawn #["attach", "lines"] 80 24
@@ -635,13 +628,12 @@ chooser opens, whose column then fits it, a bell another session rings, which th
 tells, and a line it echoes. -/
 def checkLate (e : Env) : IO Unit := do
   for name in lateNames do
-    let _ ←
-      if name == "late-b" then
-        e.typeIn name #["printf", "'\\a'", "&&", "echo", "late-$((1+1))"]
-      else if name == "late-c" then
-        e.typeIn name #["printf", "'\\033]2;late-mark-0\\007'"]
-      else
-        e.typeIn name #["true"]
+    if name == "late-b" then
+      e.typeIn name #["printf", "'\\a'", "&&", "echo", "late-$((1+1))"]
+    else if name == "late-c" then
+      e.typeIn name #["printf", "'\\033]2;late-mark-0\\007'"]
+    else
+      e.typeIn name #["true"]
   let rang ← printed e "late-b" "late-2"
   -- the chooser lays its columns out when it sorts, and until it sorts again it cuts a longer
   -- caption (`Picker.Snapshot.keepColumns`), so `late-c` has one as long as those it is given
@@ -746,7 +738,7 @@ stopped for a while, and its end record unreadable, so that the summary asks the
 def checkLateSummary (e : Env) : IO Unit := do
   let name := "late-sum"
   try
-    let _ ← e.typeIn name #["printf", "'\\a'", "&&", "echo", "sum-$((1+1))"]
+    e.typeIn name #["printf", "'\\a'", "&&", "echo", "sum-$((1+1))"]
     let rang ← printed e name "sum-2"
     let one := Linger.Display.Status.summary [.asked] ++ "\n"
     let published ← summaryBecomes e one
@@ -775,7 +767,7 @@ def run : IO UInt32 :=
     -- a long-lived child, so nothing exits under us and the row stays classifiable
     -- as unread and idle rather than exited-ok, after more lines than the screen holds, which
     -- enter its history
-    let _ ← e.typeIn "st" #["seq", "100", "&&", "echo", "st-$((1+1))", "&&", "sleep", "600"]
+    e.typeIn "st" #["seq", "100", "&&", "echo", "st-$((1+1))", "&&", "sleep", "600"]
     -- the shell prints nothing after its marker while it sleeps, so once the marker is in the
     -- history, `behind` below counts all the output the shell will print
     let _ ← printed e "st" "st-2"

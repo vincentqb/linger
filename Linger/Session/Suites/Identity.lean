@@ -377,7 +377,7 @@ private def lockChecks (e : Env) : IO Unit := do
         !(← System.FilePath.pathExists s!"{e.dir}/orphan.ckpt") &&
         (← locksGone e "orphan"))
       "a saved session's lock files stay while its checkpoint does, and go with the kill that discards it"
-  let _ ← e.typeIn "ended" #["true"]
+  e.typeIn "ended" #["true"]
   let (endRc, _, _) ← e.cli #["kill", "ended"]
   let ended ←
     await "ended's socket to go" do
@@ -406,7 +406,7 @@ private def lockChecks (e : Env) : IO Unit := do
     close fd.toUInt64.toUInt32
   let _ ← e.cli #["ls", "--porcelain"]
   expect (← locksGone e "held") "a lock file nothing names goes once no process holds it"
-  let _ ← e.typeIn "renamed" #["true"]
+  e.typeIn "renamed" #["true"]
   let (renameRc, _, _) ← e.cli #["rename", "renamed", "renamed2"]
   let _ ← e.cli #["ls", "--porcelain"]
   expect
@@ -473,7 +473,7 @@ private def saveTerminal (e : Env) (name : String) : IO (Terminal.Vt.Vt × ByteA
 similar name or another case, and an offline read of a saved session reads its terminal exactly,
 starting nothing, unless another process holds its name's socket lock (`ownedChecks`). -/
 private def targetChecks (e : Env) : IO Unit := do
-  let _ ← e.typeIn "a_b" #["true"]
+  e.typeIn "a_b" #["true"]
   let pid ← e.info "a_b" "pid"
   for name in ["", "   ", "a\tb", "a\u009bb", String.ofList (List.replicate 121 'a')] do
     let (rc, _, _) ← e.cli #["ls", "--porcelain", name]
@@ -527,7 +527,7 @@ private def runtimeChecks (e : Env) : IO Unit := do
   let stateDir := s!"{e.dir}/state/linger/{host}"
   let checkpoint := s!"{stateDir}/work.ckpt"
   let daemonLock := s!"{stateDir}/.locks/work.daemon"
-  let (firstRc, _, _) ← e.typeInEnv (splitEnv e 1) "work" #["true"]
+  let (firstRc, _, _) ← e.typeInStatus (splitEnv e 1) "work" #["true"]
   let saved ← awaitPath checkpoint
   let first ← workRecord e (splitEnv e 1)
   let firstPid := first.find? (·.1 == "pid")
@@ -589,7 +589,7 @@ private def runtimeChecks (e : Env) : IO Unit := do
         (← System.FilePath.pathExists checkpoint))
       "commands in the other runtime cannot delete the live owner's saved state"
   let isolated := isolatedEnv e
-  let (isolatedRc, _, _) ← e.typeInEnv isolated "work" #["true"]
+  let (isolatedRc, _, _) ← e.typeInStatus isolated "work" #["true"]
   let separate ← workRecord e isolated
   let separatePid := separate.find? (·.1 == "pid")
   expect (isolatedRc == 0 && separatePid.isSome && separatePid != firstPid)
@@ -604,7 +604,7 @@ private def runtimeChecks (e : Env) : IO Unit := do
         return !(← System.FilePath.pathExists s!"{e.dir}/r1/linger/work.sock")
   expect (released && !(← lockHeld daemonLock))
       "a daemon lets its daemon lock go before it stops listening"
-  let (handoffRc, _, _) ← e.typeInEnv (splitEnv e 2) "work" #["true"]
+  let (handoffRc, _, _) ← e.typeInStatus (splitEnv e 2) "work" #["true"]
   let successor ← workRecord e (splitEnv e 2)
   expect
       (released && handoffRc == 0 && (successor.find? (·.1 == "pid")).isSome &&
@@ -633,7 +633,7 @@ and state directories are its own (`Env.apart`), so that it runs beside the rest
 private def elsewhereChecks (e : Env) : IO Unit := do
   let d ← e.apart "elsewhere"
   let host := Linger.Target.Name.sanitize (← gethostname)
-  let (startRc, _, _) ← d.typeInEnv (splitEnv d 1) "far" #["true"]
+  let (startRc, _, _) ← d.typeInStatus (splitEnv d 1) "far" #["true"]
   let waiter ←
     launch <|
         IO.Process.spawn

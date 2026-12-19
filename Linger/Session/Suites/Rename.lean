@@ -312,7 +312,7 @@ it and reached by it, as one argument, by every command, here an attach and a ki
 started under one is too, its files keyed by a fresh ID. -/
 private def textNameChecks (e : Env) : IO Unit := do
   let name := "my build · ✓ 世界"
-  let _ ← e.typeIn "plain" #["true"]
+  e.typeIn "plain" #["true"]
   let (rc, _, _) ← e.cli #["rename", "plain", name]
   let shown := (← listed e).contains name
   let c ← e.spawn #["attach", name]

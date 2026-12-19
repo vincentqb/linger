@@ -369,7 +369,7 @@ def run : IO UInt32 :=
     -- pages for them in the background, which is no part of what this checks
     if let some cache := e.homeEnv.toList.lookup "XDG_CACHE_HOME" then
       IO.FS.createDirAll ((System.FilePath.mk cache) / "fish" / "generated_completions")
-    let _ ← e.typeInEnv fishEnv "fish-regression" #["printf", "ok", ">", marker]
+    e.typeInEnv fishEnv "fish-regression" #["printf", "ok", ">", marker]
     expect
         (←
           await "fish to run the command typed before any attach"

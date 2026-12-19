@@ -914,7 +914,7 @@ a session from such a command). `scripts/verify.sh` still refuses that environme
 processes the suites start themselves: see its "SIGINT must be deliverable" check, which holds
 the probe, the measurement and the reasoning. -/
 private def cookedChecks (e : Env) (name : String) : IO Unit := do
-  let _ ← e.typeIn name #["sh -c 'echo RUN\"\"NING-NOW $$; exec sleep 100'"]
+  e.typeIn name #["sh -c 'echo RUN\"\"NING-NOW $$; exec sleep 100'"]
   -- the child announces its pid, a whole line, which the typed line, `$$` unexpanded, never shows
   let announced : IO (Option UInt32) := do
     match (← e.out #["capture", name]).splitOn "RUNNING-NOW " with
@@ -936,7 +936,7 @@ private def cookedChecks (e : Env) (name : String) : IO Unit := do
       await s!"the foreground child {pid} of {name} to end on ^C" (hasEnded pid)
     | none =>
       pure false
-  let _ ← e.typeIn name #["echo", "INTER\"\"RUPTED-OK"]
+  e.typeIn name #["echo", "INTER\"\"RUPTED-OK"]
   expect
       (interrupted &&
         (←
@@ -960,7 +960,7 @@ def run : IO UInt32 :=
     checkInfo e "complete" false
     checkInfo e "empty" false
     -- ── info ──────────────────────────────────────────────────────────────────
-    let _ ← e.typeIn "ag" #["true"] -- upsert a headless session (default shell)
+    e.typeIn "ag" #["true"] -- upsert a headless session (default shell)
     let fresh := Linger.Session.bootVt none
     expect
         ((← e.info "ag" "cols") == some (toString fresh.colCount) &&
@@ -972,7 +972,7 @@ def run : IO UInt32 :=
     expect ((num (← e.info "ag" "outseq")).isSome) "outseq is reported as a number"
     -- outseq moves when output happens — the change cursor
     let before := (num (← e.info "ag" "outseq")).getD 0
-    let _ ← e.typeIn "ag" #["echo", "MOVED"]
+    e.typeIn "ag" #["echo", "MOVED"]
     expect
         (← await "the outseq of ag to grow" (return (num (← e.info "ag" "outseq")).getD 0 > before))
         "outseq increases after output"
@@ -1010,7 +1010,7 @@ def run : IO UInt32 :=
     expect (serverRc == some 0 && mrc == 1 && has merr "invalid response")
         "a malformed daemon response exits 1"
     -- ── capture ───────────────────────────────────────────────────────────────
-    let _ ← e.typeIn "ag" #["echo", "CAPTURED-MARKER"]
+    e.typeIn "ag" #["echo", "CAPTURED-MARKER"]
     -- the command's own output line, then the prompt after it: the shell is idle
     -- again, so the capture below sees everything it printed. `--history` leaves
     -- attention alone for the seen check.
@@ -1029,12 +1029,12 @@ def run : IO UInt32 :=
         ((← e.info "ag" "unseen") == some (toString false) &&
           num (← e.info "ag" "behind") == some 0)
         "capture marks the session seen"
-    let _ ← e.typeIn "ag" #["seq", "100"]
+    e.typeIn "ag" #["seq", "100"]
     expect (← await "ag to read unseen" (return (← e.info "ag" "unseen") == some (toString true)))
         "output after a capture reads unseen again"
     -- capture is the screen, not the transcript: flood past one screen and the
     -- capture stays `rows` lines while history grows beyond it
-    let _ ← e.typeIn "ag" #["seq", "1", "60"]
+    e.typeIn "ag" #["seq", "1", "60"]
     let _ ←
       await s!"the history of ag to outgrow {rows} rows" do
           return ((← e.out #["capture", "--history", "ag"]).splitOn "\n").length > rows + 1
@@ -1064,7 +1064,7 @@ def run : IO UInt32 :=
     -- The sender writes once the program runs, which the typed line says first, `""` keeping
     -- its echo apart: until the line runs, the shell's line editor may hold the terminal, which
     -- then echoes only what the editor reads, and the editor reads no further than the line.
-    let _ ← e.typeIn "send-lost" #["echo", "SLEEP\"\"ING-NOW;", "sleep", "600"]
+    e.typeIn "send-lost" #["echo", "SLEEP\"\"ING-NOW;", "sleep", "600"]
     let running ←
       await "a capture of send-lost to show SLEEPING-NOW"
           (return has (← e.out #["capture", "send-lost"]) "SLEEPING-NOW")
@@ -1098,7 +1098,7 @@ def run : IO UInt32 :=
     -- What ends the session's program, as `exit` ends its shell, its daemon confirms before the
     -- session ends: a send of it is done once stdin ends, though the session's daemon was gone
     -- before, while stdin was still open.
-    let _ ← e.typeIn "send-exit" #["true"]
+    e.typeIn "send-exit" #["true"]
     let some exitPid ←
       e.daemonPid "send-exit" | throw (IO.userError "no daemon answered for 'send-exit'")
     let exiting0 ←
@@ -1152,7 +1152,7 @@ def run : IO UInt32 :=
     e.killAll #["bulk"]
     rawChecks e
     -- ── resize ────────────────────────────────────────────────────────────────
-    let _ ← e.typeIn "rz" #["true"]
+    e.typeIn "rz" #["true"]
     let rzCols : UInt32 := 120
     let rzRows : UInt32 := 40
     let (rrc, _, _) ← e.cli #["resize", "rz", toString rzCols, toString rzRows]
@@ -1166,7 +1166,7 @@ def run : IO UInt32 :=
     -- the pty winsize followed too: the child's own stty sees it (SIGWINCH path).
     -- `stty size` prints rows then cols, so the expected string is built from the
     -- two numbers above rather than being a third copy of them.
-    let _ ← e.typeIn "rz" #["stty", "size"]
+    e.typeIn "rz" #["stty", "size"]
     expect
         (←
           await s!"a capture of rz to show {rzRows} {rzCols}"

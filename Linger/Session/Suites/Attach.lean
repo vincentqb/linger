@@ -334,7 +334,7 @@ private def finalChecks (e : Env) : IO Unit := do
       s!"the next session under a name removes its final screen, and a kill's ending leaves \
         none (rc={startRc}, {liveRc}, {killRc}, {afterRc})"
   -- a kill of an ended session discards its final screen with its checkpoint
-  let _ ← e.typeIn "fin-kill" #["echo kept-$((6*7)); exec sh -c 'exit 5'"]
+  e.typeIn "fin-kill" #["echo kept-$((6*7)); exec sh -c 'exit 5'"]
   let ended ←
     await "fin-kill to be listed as ended with status 5" do
         return (← e.state "fin-kill") == .exitedBad && (← e.field "fin-kill" "exit") == some "5"
@@ -355,10 +355,10 @@ private def finalChecks (e : Env) : IO Unit := do
   let mut said := ""
   for i in [0:6] do
     let name := s!"fin-race-{i}"
-    let _ ← e.typeIn name #[s!"echo race-$((40+{i})); read line; exit 0"]
+    e.typeIn name #[s!"echo race-$((40+{i})); read line; exit 0"]
     let marker := s!"race-{40 + i}"
     let shownLive ← e.awaitCapture name marker
-    let _ ← e.typeIn name #[""]
+    e.typeIn name #[""]
     let (raceRc, raced, raceErr) ← e.cli #["capture", name]
     unless shownLive && raceRc == 0 && has raced marker do
       answered := false
@@ -1111,9 +1111,9 @@ when it attached, which its title counts once a sample reads its ask, however la
 says it. -/
 def alertChecks (e : Env) : IO Unit := do
   let asks := Linger.Display.Status.attentionName .asked
-  let _ ← e.typeIn "alert-early" #["printf", "'\\a'"]
-  let _ ← e.typeIn "alert-other" #["true"]
-  let _ ← e.typeIn "alert-tick" #["true"]
+  e.typeIn "alert-early" #["printf", "'\\a'"]
+  e.typeIn "alert-other" #["true"]
+  e.typeIn "alert-tick" #["true"]
   -- the listing asks the daemon, while a sample reads the end record, which may say the ask
   -- later: an ask that began before the attach is no news, however late its record says it
   let early ←
@@ -1218,7 +1218,7 @@ the session runs on, and a client attached alongside it keeps receiving the sess
 history holds rows long enough that their repaint outgrows the buffers between the two. -/
 def deathChecks (e : Env) : IO Unit := do
   let row := String.join (List.replicate 7 "0123456789")
-  let _ ← e.typeIn "dies" #["yes", row, "| head -n 20000; echo printed-$((6*7))"]
+  e.typeIn "dies" #["yes", row, "| head -n 20000; echo printed-$((6*7))"]
   let printed ←
     await "a capture of dies to show printed-42"
         (return has (← e.out #["capture", "dies"]) "printed-42")
@@ -1259,7 +1259,7 @@ more, which the perf suite reports. -/
 def stubbornKillRun (e : Env) : IO StubbornKill := do
   let name := "stubborn-kill"
   let trapFile := s!"{e.dir}/{name}.trapped"
-  let _ ← e.typeIn name #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
+  e.typeIn name #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
   let trapped ← awaitPath trapFile
   let start ← Os.Shell.monotonicMs
   let (killRc, _, _) ← e.cli #["kill", name]
@@ -1277,9 +1277,8 @@ private def stubbornKillChecks (e : Env) : IO Unit := do
   -- the job sets its trap before the program ignores SIGHUP, which it would otherwise inherit
   let job := s!"(trap ': > {heardFile}; exit 0' HUP; : > {jobFile}; while :; do sleep 1; done) &"
   let started := s!"while [ ! -e {jobFile} ]; do sleep 1; done"
-  let _ ←
-    e.typeIn "w7"
-        #[s!"exec sh -c \"{job} trap '' HUP; {started}; : > {trapFile}; while :; do sleep 1; done\""]
+  e.typeIn "w7"
+      #[s!"exec sh -c \"{job} trap '' HUP; {started}; : > {trapFile}; while :; do sleep 1; done\""]
   let trapped ← awaitPath trapFile
   let (stubbornRc, _, _) ← e.cli #["kill", "w7"]
   let (_, stubbornInfo, _) ← e.cli #["ls", "--porcelain", "w7"]
@@ -1293,7 +1292,7 @@ private def stubbornKillChecks (e : Env) : IO Unit := do
 by itself, at the grace that ends in SIGKILL. -/
 private def stubbornEndChecks (e : Env) : IO Unit := do
   let job9 := s!"{e.dir}/w9.job"
-  let _ ← e.typeIn "w9" #[s!"exec sh -c \"trap '' HUP; sleep 600 & echo \\$! > {job9}; exit 37\""]
+  e.typeIn "w9" #[s!"exec sh -c \"trap '' HUP; sleep 600 & echo \\$! > {job9}; exit 37\""]
   let (ownRc, _, _) ← e.cli #["wait", "w9"]
   let ownEnded ← jobEnds e job9
   expect (ownRc == 37 && ownEnded)
@@ -1308,25 +1307,25 @@ private def waitChecks (e : Env) : IO Unit := do
   -- 7. wait returns the exit status. `typeIn` types its command into the session
   -- shell, so the command must `exec` to make its status the shell's. The status is the
   -- program's, which no wait can return before the program has exited with it.
-  let _ ← e.typeIn "w2" #["exec sh -c \"sleep 0.5; exit 7\""]
+  e.typeIn "w2" #["exec sh -c \"sleep 0.5; exit 7\""]
   let (rc, _, _) ← e.cli #["wait", "w2"]
   expect (rc == 7) s!"wait blocks until exit and returns status (rc={rc})"
   -- A death by signal reads as 128 plus its number, and wait says which signal it was.
-  let _ ← e.typeIn "w3" #["exec sh -c 'sleep 0.5; kill -TERM $$'"]
+  e.typeIn "w3" #["exec sh -c 'sleep 0.5; kill -TERM $$'"]
   let (termRc, _, termErr) ← e.cli #["wait", "w3"]
   expect (termRc == 143 && has termErr "killed by signal 15")
       s!"wait reports a death by signal (rc={termRc})"
   -- The session ends with its program, even while a background job holds its terminal, and
   -- the job ends with it.
   let jobFile := s!"{e.dir}/w4.job"
-  let _ ← e.typeIn "w4" #[s!"sleep 600 & echo $! > {jobFile}; exec sh -c 'sleep 0.5; exit 3'"]
+  e.typeIn "w4" #[s!"sleep 600 & echo $! > {jobFile}; exec sh -c 'sleep 0.5; exit 3'"]
   let waited ← e.cliTimeout #["wait", "w4"] hangMs
   let jobEnded ← jobEnds e jobFile
   expect (waited.map (·.1) == some 3 && jobEnded)
       "a session ends with its program while a background job holds its terminal, and so does the job"
   -- A session that ended with nobody waiting still answers, from its name's end record, and
   -- stays listed as ended with its status.
-  let _ ← e.typeIn "w5" #["exec sh -c 'exit 37'"]
+  e.typeIn "w5" #["exec sh -c 'exit 37'"]
   let ended ←
     await "w5 to be listed as ended with status 37" do
         return (← e.state "w5") == .exitedBad && (← e.field "w5" "exit") == some "37"
@@ -1343,7 +1342,7 @@ private def waitChecks (e : Env) : IO Unit := do
   -- `wait` takes no time limit of its own: `timeout` composes with it, which stops the wait
   -- with 124 and leaves the session running, and `--timeout` is a usage error. Its program
   -- runs for 30 s, so a 124 says the limit, not the program, ended the wait.
-  let _ ← e.typeIn "w6" #["exec sleep 30"]
+  e.typeIn "w6" #["exec sleep 30"]
   let (optionRc, _, optionErr) ← e.cli #["wait", "--timeout", "0.5", "w6"]
   expect (optionRc == 2 && has optionErr "usage: linger wait")
       s!"wait takes no --timeout of its own (rc={optionRc})"
@@ -1372,7 +1371,7 @@ private def waitChecks (e : Env) : IO Unit := do
   -- that kill ends, nor one that ignores SIGHUP after its program exits by itself
   -- (`stubbornEndChecks`).
   let job8 := s!"{e.dir}/w8.job"
-  let _ ← e.typeIn "w8" #[s!"sleep 600 & echo $! > {job8}"]
+  e.typeIn "w8" #[s!"sleep 600 & echo $! > {job8}"]
   let started ← awaitPath job8
   let (bgKillRc, _, _) ← e.cli #["kill", "w8"]
   let bgEnded ← jobEnds e job8
@@ -1418,7 +1417,7 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
   expect (hasBytes lostBytes emptyTitle && lostHanded.windowTitle.isEmpty && lostHanded.atBoundary)
       "connection loss clears the title after an unfinished image"
   lost.bye (sendDetach := false)
-  let _ ← e.typeIn "wait-lost" #["sleep", "600"]
+  e.typeIn "wait-lost" #["sleep", "600"]
   let waiter ←
     launch
         (IO.Process.spawn
@@ -1443,7 +1442,7 @@ SIGKILL ends it, and the wait began longer ago than its patience for a name held
 answering. -/
 private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let trap10 := s!"{e.dir}/w10.trapped"
-  let _ ← e.typeIn "w10" #[s!"exec sh -c \"trap '' HUP; : > {trap10}; while :; do sleep 1; done\""]
+  e.typeIn "w10" #[s!"exec sh -c \"trap '' HUP; : > {trap10}; while :; do sleep 1; done\""]
   let trapped10 ← awaitPath trap10
   let longWaiter ←
     launch
@@ -1709,7 +1708,7 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- second terminal, so attach passes its tty check and enters raw mode; closing that
   -- terminal's only master while attached makes the hand-back write fail. The shells
   -- publish each file the check waits for by rename, so a file that exists is complete.
-  let _ ← e.typeIn "raw-cleanup" #["sleep", "600"]
+  e.typeIn "raw-cleanup" #["sleep", "600"]
   let text (path : String) : IO String := return (← readText path).trimAscii.toString
   let outTty := s!"{e.dir}/raw-cleanup.out-tty"
   let env ← e.ptyEnvWith

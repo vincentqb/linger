@@ -332,14 +332,14 @@ Every wait is `hangMs`, which only a hang outlasts. -/
 def hostileRun (e : Env) : IO Hostile := do
   let name := "hostile"
   try
-    let _ ← e.typeIn name #["true"]
+    e.typeIn name #["true"]
     let _ ← e.cli #["resize", name, "1000", "1000"]
     let counts :=
       String.join (["S", "T", "I", "Z", "@", "L", "M", "P", "X"].map (s!"\\033[65535{·}"))
     let tabs := s!"{e.dir}/hostile-tabs"
     IO.FS.writeFile tabs (String.join (List.replicate 200 "\x1b[999I\x1b[999Z"))
     let start ← Os.Shell.monotonicMs
-    let _ ← e.typeIn name #[s!"printf '{counts}'; cat {tabs}; echo HOSTILE-$((40+2))"]
+    e.typeIn name #[s!"printf '{counts}'; cat {tabs}; echo HOSTILE-$((40+2))"]
     let written ←
       await s!"a capture of {name} to show HOSTILE-42"
           (return has (← e.out #["capture", name]) "HOSTILE-42")
@@ -412,7 +412,7 @@ which only a hang outlasts; `Linger.Session.Suites.Perf` reports how long it too
 def burstRun (e : Env) : IO Burst := do
   let name := "input-burst"
   try
-    let _ ← e.typeIn name #["stty raw -echo; echo BURST-$((40+2)); exec cat > /dev/null"]
+    e.typeIn name #["stty raw -echo; echo BURST-$((40+2)); exec cat > /dev/null"]
     let reading ←
       await s!"capture of {name} to show BURST-42"
           (return has (← e.out #["capture", name]) "BURST-42")
@@ -484,7 +484,7 @@ bytes: the framer reads them as two messages, and the session answers every requ
 private def pipelined (e : Env) : IO Unit := do
   let name := "pipelined"
   try
-    let _ ← e.typeIn name #["echo PIPELINED-$((40+2))"]
+    e.typeIn name #["echo PIPELINED-$((40+2))"]
     let _ ←
       await s!"a capture of {name} to show PIPELINED-42"
           (return has (← e.out #["capture", name]) "PIPELINED-42")
@@ -725,7 +725,7 @@ def heldReads (e : Env) : IO Unit := do
     -- a session whose program ended: either attach shows its screen and, once its viewer
     -- leaves, says how it ended and discards it, and a writable one never runs it again
     for (name, options) in viewed do
-      let _ ← e.typeIn name #["echo held-$((6*7)); exec sh -c 'exit 5'"]
+      e.typeIn name #["echo held-$((6*7)); exec sh -c 'exit 5'"]
       let ended ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedBad)
       let (hold, release) ← nameHold e.dir name
       let visit ←
@@ -748,7 +748,7 @@ def heldReads (e : Env) : IO Unit := do
             {visit.outlasted} {shown}: {told.trimAscii})"
     -- a session whose program ended, seen: the discard once its viewer leaves waits for the
     -- name, which another process took while it was shown
-    let _ ← e.typeIn seen #["echo held-$((6*7)); exec sh -c 'exit 5'"]
+    e.typeIn seen #["echo held-$((6*7)); exec sh -c 'exit 5'"]
     let ended ← await s!"{seen} to be listed as ended" (return (← e.state seen) == .exitedBad)
     let client ← e.spawn #["attach", "--read-only", seen] 80 24
     let (shown, left) ←
@@ -963,7 +963,7 @@ private def stoppedAnswers (e : Env) (name : String) (stopped : Stopped) : IO Un
 what was sent to it once it runs again: the only session of its directory. -/
 private def busyChecks (e : Env) : IO Unit := do
   -- ── 1. busy daemon still lists correctly ──────────────────────────────────
-  let _ ← e.typeIn "busy" #["echo hi"]
+  e.typeIn "busy" #["echo hi"]
   -- pinned while the daemon is still HEALTHY, before the SIGSTOP: `info` has to
   -- be answered for `Env.daemon` to work. Aborts rather than printing a check:
   -- with no pin there is nothing below this line left to mean anything.
@@ -1052,7 +1052,7 @@ private def mainChecks (e : Env) : IO Unit := do
   -- own session of the same name (see the module docstring), the same trick
   -- `Env.make` already uses for the directory.
   let claim := s!"claim-{← Os.Shell.getpid}"
-  let _ ← e.typeIn claim #["echo one"]
+  e.typeIn claim #["echo one"]
   -- a crashed session is a saved one only once its checkpoint is on disk
   unless
     (←
@@ -1105,7 +1105,7 @@ private def mainChecks (e : Env) : IO Unit := do
   -- the lock must be re-acquirable once the owner is gone (kernel released it). The old
   -- daemon unlinks its socket before it releases its locks and exits, so `ps` can list
   -- both daemons for a moment.
-  let (rerun, _, _) ← e.typeIn claim #["echo three"]
+  let (rerun, _, _) ← e.typeInStatus #[] claim #["echo three"]
   expect
       (rerun == 0 && (← await "one daemon to own the re-claimed name" (return (← census).1 == 1)))
       "name is re-claimable after the owner exits (no stale lock)"
@@ -1123,7 +1123,7 @@ private def mainChecks (e : Env) : IO Unit := do
   -- 3 s), because the BSD tty layer discards an over-long canonical line instead
   -- of pushing back, so `ptyIn` never grew and the cap never tripped. With lines
   -- it is EAGAIN after ~1 KB, as on Linux.
-  let _ ← e.typeIn "stall" #["echo STALL-$((40+2)); exec sleep 600"]
+  e.typeIn "stall" #["echo STALL-$((40+2)); exec sleep 600"]
   let _ ←
     await "capture of stall to show STALL-42"
         (return has (← e.out #["capture", "stall"]) "STALL-42")
@@ -1311,7 +1311,7 @@ private def mainChecks (e : Env) : IO Unit := do
   -- ── 8. cancelling an unread reply cannot kill the session ────────────────
   let resetName := "peer-reset"
   try
-    let _ ← e.typeIn resetName #["true"]
+    e.typeIn resetName #["true"]
     let initialPid ← e.info resetName "pid"
     let raw ← Os.Shell.unixConnect s!"{e.dir}/{resetName}.sock"
     unless raw ≥ 0 do
@@ -1343,7 +1343,7 @@ private def mainChecks (e : Env) : IO Unit := do
   -- reports to `start`, so the log is complete when `start` returns.
   let free := "free-claim"
   try
-    let (code, _, _) ← e.typeIn free #["true"]
+    let (code, _, _) ← e.typeInStatus #[] free #["true"]
     let log ← e.log free
     let shown := log.trimAscii.toString.replace "\n" "; "
     expect (code == 0 && !has log (claimWaitLine free))

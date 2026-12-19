@@ -2218,7 +2218,7 @@ private def hostChecks (e : Env) : IO Unit := do
     { far, procPath := #[("PATH", some newPath), ("HOME", some home.toString)],
       ptyPath := #[s!"PATH={newPath}", s!"HOME={home}"], sshLog, queryLog, olderLog, priorInput,
       uncounted, between, remotes, configured, older }
-  let _ ← e.typeInEnv hosts.procPath "localsess" #["echo local-content"]
+  e.typeInEnv hosts.procPath "localsess" #["echo local-content"]
   let (alphaRc, _, _) ← far.cli #["start", "alpha", "sleep", "600"]
   try
     expect (alphaRc == 0) "the far linger starts a session of its own"

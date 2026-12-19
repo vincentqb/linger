@@ -333,6 +333,9 @@ def leakLook : IO Unit := do
     let daemons := (left.daemons.filter fun (_, line) => has line " leak ").map (·.1)
     seen.set (startRc == 0 && left.dirs.contains e.dir && !daemons.isEmpty)
     let _ ← e.cli #["kill", "leak"]
+    -- a daemon removes its own files as it ends, after it has answered the kill, so the directory
+    -- goes once its daemons have ended: a removal beside theirs finds a file they removed gone
+    discard <| await "the session's daemons to end" (daemons.allM fun pid => hasEnded pid.toUInt32)
     IO.FS.removeDirAll e.dir
     gone.set
         (←
@@ -588,15 +591,49 @@ def lakeBuilds (root : String) : IO Unit :=
     check (← build #["--wfail", "--no-build"]) 1 "warning:"
         "cached warnings fail even when warningAsError is locally disabled"
 
-/-- Exercise the real Lake drivers from another directory, including failures. The project holds
-the configurations of the packages its `lakefile.lean` requires by path too: `first` and the
-checkout's own packages. -/
+/-- The variables Lake's drivers run under (`lakeDrivers`), which keep Lake off the network: Git may
+use local repositories alone (`GIT_ALLOW_PROTOCOL`), and every variable that names a proxy names
+one at the loopback address's discard port, 9, exempting no host, so that a Lake that fetched a
+package would fail the check rather than reach it. -/
+def offline : Array (String × Option String) :=
+  let proxy := some "http://127.0.0.1:9"
+  #[("GIT_ALLOW_PROTOCOL", some "file"), ("http_proxy", proxy), ("https_proxy", proxy),
+    ("HTTP_PROXY", proxy), ("HTTPS_PROXY", proxy), ("ALL_PROXY", proxy), ("all_proxy", proxy),
+    ("no_proxy", none), ("NO_PROXY", none)]
+
+/-- Copy `source`, the Git repository of a package the checkout's Lake fetched, to `copy`, at the
+revision it holds and with its origin's URL, so that a Lake that finds the copy at its manifest's
+revision fetches nothing: Git clones it, which only reads it. -/
+def copyPackage (source copy : System.FilePath) : IO Unit := do
+  let git := fun (args : Array String) => do
+    let out ← IO.Process.output { cmd := "git", args, env := fixtureEnv }
+    unless out.exitCode == 0 do
+      throw (IO.userError s!"package copy: git {" ".intercalate args.toList}: {out.stderr}")
+    return out.stdout.trimAscii.toString
+  let held ← git #["-C", source.toString, "rev-parse", "HEAD"]
+  let url ← git #["-C", source.toString, "remote", "get-url", "origin"]
+  discard <|
+      git #["clone", "--quiet", "--no-checkout", "--no-hardlinks", source.toString, copy.toString]
+  discard <| git #["-C", copy.toString, "checkout", "--quiet", "--detach", held]
+  discard <| git #["-C", copy.toString, "remote", "set-url", "origin", url]
+
+/-- Exercise the real Lake drivers, the checkout's toolchain's, from another directory, including
+failures, off the network (`offline`). The project holds the checkout's manifest, the
+configurations of the packages its `lakefile.lean` requires by path, `first` and the checkout's own
+packages, and a copy of each package the checkout's Lake fetched with Git (`copyPackage`), which
+Lake finds at its manifest's revision: it fetches nothing, and it never sees the checkout's
+`.lake/packages`. -/
 def lakeDrivers (root : String) : IO Unit :=
   IO.FS.withTempDir fun base => do
     let project := base / "project with spaces"
     IO.FS.createDirAll (project / "scripts")
-    for file in ["lakefile.lean", "lean-toolchain"] do
+    for file in ["lakefile.lean", "lean-toolchain", "lake-manifest.json"] do
       IO.FS.writeFile (project / file) (← IO.FS.readFile s!"{root}/{file}")
+    -- the manifest's `packagesDir`
+    let fetched := System.FilePath.mk root / ".lake" / "packages"
+    IO.FS.createDirAll (project / ".lake" / "packages")
+    for entry in ← fetched.readDir do
+      copyPackage entry.path (project / ".lake" / "packages" / entry.fileName)
     let mut required : Array (System.FilePath × System.FilePath) :=
       #[(System.FilePath.mk s!"{root}/first", project / "first")]
     for entry in ← System.FilePath.readDir s!"{root}/packages" do
@@ -606,27 +643,35 @@ def lakeDrivers (root : String) : IO Unit :=
       for file in ["lakefile.lean", "lean-toolchain", "lake-manifest.json"] do
         if ← (source / file).pathExists then
           IO.FS.writeFile (copy / file) (← IO.FS.readFile (source / file))
-    -- as `lakeBuilds` runs Lake, with the developer's `HOME` and `ELAN_HOME` alone
+    -- as `lakeBuilds` runs Lake, with the developer's `HOME` and `ELAN_HOME` alone, off the network,
+    -- and with the checkout's toolchain, which elan would otherwise not find from the directory it
+    -- runs in and replace with its default, a channel whose latest release it asks the network for
+    let toolchain := (← IO.FS.readFile s!"{root}/lean-toolchain").trimAscii.toString
     let lake ← lakeVariables
+    let lake := lake ++ offline ++ #[("ELAN_TOOLCHAIN", some toolchain)]
     for (verb, file) in [("test", "verify.sh"), ("lint", "lint.sh")] do
       let script := project / "scripts" / file
       let run :=
         IO.Process.output
           { cmd := s!"{root}/lake", args := #["--dir", project.toString, "--no-ansi", verb]
             cwd := some base.toString, env := lake }
+      let check := fun (out : IO.Process.Output) (ok : Bool) (label : String) => do
+        unless ok do
+          IO.eprintln s!"lake {verb} exited {out.exitCode}:\n{out.stdout}{out.stderr}"
+        expect ok label
       let marker := s!"{verb} driver reached"
       IO.FS.writeFile script
           s!"#!/bin/sh\n[ -f lean-toolchain ] || exit 99\nprintf '%s\\n' '{marker}'\n"
       let passed ← run
-      expect (passed.exitCode == 0 && has passed.stdout marker)
+      check passed (passed.exitCode == 0 && has passed.stdout marker)
           s!"lake {verb} invokes the configured script in its project directory"
       IO.FS.writeFile script s!"#!/bin/sh\nprintf '%s\\n' '{marker}' >&2\nexit 42\n"
       let failed ← run
-      expect (failed.exitCode == 42 && has failed.stderr marker)
+      check failed (failed.exitCode == 42 && has failed.stderr marker)
           s!"lake {verb} preserves the verifier's exit status and diagnostics"
       IO.FS.removeFile script
       let missing ← run
-      expect (missing.exitCode != 0 && has (missing.stdout ++ missing.stderr) file)
+      check missing (missing.exitCode != 0 && has (missing.stdout ++ missing.stderr) file)
           s!"lake {verb} rejects a missing verifier"
 
 /-- A check that changes the process's environment (`withVariables`) has it changed for its action

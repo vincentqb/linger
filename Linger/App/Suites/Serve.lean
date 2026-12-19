@@ -2086,7 +2086,7 @@ private def dropChecks (e : Env) (p : Peer) : IO Unit := do
   let done := some ("done", "0")
   let input (id : Nat) (text : String) : String :=
     request id "session/input" (onAttach 4001 [("data", .str (Base64.encode text.toUTF8.toList))])
-  let _ ← e.typeIn name #["echo DROPS-$((40+2)); exec sleep 600"]
+  e.typeIn name #["echo DROPS-$((40+2)); exec sleep 600"]
   let started ←
     await s!"capture of {name} to show DROPS-42"
         (return has (← e.out #["capture", name]) "DROPS-42")

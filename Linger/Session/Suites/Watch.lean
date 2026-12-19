@@ -424,7 +424,7 @@ def run : IO UInt32 :=
     obs2.bye
     expect (← await "w-seen to be read" (return (← e.attention "w-seen") != .unread))
         "watching marks the session seen (a read-only verb that writes)"
-    let _ ← e.typeIn "watch-lost" #["sleep", "600"]
+    e.typeIn "watch-lost" #["sleep", "600"]
     let lost ← e.spawn #["attach", "--read-only", "watch-lost"] 80 24
     let _ ← lost.awaitFrame "the watcher's attach to watch-lost to draw its first frame"
     unless (← e.crashDaemon "watch-lost") do

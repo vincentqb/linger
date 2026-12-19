@@ -62,7 +62,7 @@ def present (e : Env) : IO Unit :=
     -- without `/proc` no row shows a program or its directory (`Os.Lack.words`): those checks
     -- say SKIP, and the porcelain then carries neither
     let measured := !(← Os.Shell.lacks).contains .words
-    let _ ← e.typeIn "sleeper" #["cd", shellQuote dir, "&&", "sleep", "600"]
+    e.typeIn "sleeper" #["cd", shellQuote dir, "&&", "sleep", "600"]
     let busy ←
       if measured then
         await "the row of sleeper to show sleep 600 and its directory" do
@@ -141,10 +141,9 @@ def aligned (e : Env) : IO Unit :=
     let dir := (← IO.FS.realPath scratch).toString
     for (name, caption) in [("a", "漢字"), ("longer-name", "abcdefgh")] do
       -- the caption is the title the program gives its window
-      let _ ←
-        e.typeIn name
-            #["printf", s!"'\\033]2;{caption}\\007'", "&&", "cd", shellQuote dir, "&&", "sleep",
-              "600"]
+      e.typeIn name
+          #["printf", s!"'\\033]2;{caption}\\007'", "&&", "cd", shellQuote dir, "&&", "sleep",
+            "600"]
     -- without `/proc` no row shows a program (`Os.Lack.words`): the captions still align, and the
     -- check says SKIP
     let measured := !(← Os.Shell.lacks).contains .words
@@ -243,8 +242,8 @@ def run : IO UInt32 :=
       expect (rc == 0 && out.toUTF8 == ByteArray.mk emptyLine.toArray && err.isEmpty)
           "linger ls prints exactly the empty overview and exits"
     -- two live sessions: both names survive in the explicit listing
-    let _ ← e.typeIn "alpha" #["true"]
-    let _ ← e.typeIn "beta" #["true"]
+    e.typeIn "alpha" #["true"]
+    e.typeIn "beta" #["true"]
     match ← e.cliTimeout #["ls"] with
     | none =>
       expect false "linger ls exits (it hung — a picker?)"
@@ -261,7 +260,7 @@ def run : IO UInt32 :=
     e.killAll #["alpha", "beta"]
     -- names as people read them: a number in a name counts by its value, so w2 comes before w10
     for name in ["w10", "w2", "w1"] do
-      let _ ← e.typeIn name #["true"]
+      e.typeIn name #["true"]
     let names :=
       (records (← e.out #["ls", "--porcelain"])).filterMap fun kv =>
         if kv.1 == "name" then some kv.2 else none

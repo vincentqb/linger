@@ -96,12 +96,11 @@ produced and `Linger.Session.Suites.Perf` reports what it cost. -/
 def scaleRun (e : Env) : IO Scale := do
   let name := "scale"
   try
-    let _ ← e.typeIn name #["true"]
+    e.typeIn name #["true"]
     let _ ← e.cli #["resize", name, "200", "50"]
     let start ← Os.Shell.monotonicMs
-    let _ ←
-      e.typeIn name
-          #["awk 'BEGIN { for (i = 0; i < 10050; i++) { s = \"\"; for (j = 0; j < 20; j++) s = s sprintf(\"%09d \", 20 * i + j); print s } }'; echo SCALE-$((40+2))"]
+    e.typeIn name
+        #["awk 'BEGIN { for (i = 0; i < 10050; i++) { s = \"\"; for (j = 0; j < 20; j++) s = s sprintf(\"%09d \", 20 * i + j); print s } }'; echo SCALE-$((40+2))"]
     let filled ←
       await s!"a capture of {name} to show SCALE-42"
           (return has (← e.out #["capture", name]) "SCALE-42")
@@ -1088,7 +1087,7 @@ private def damagedChecks (e : Env) : IO Unit := do
   let name := "damaged"
   let path := s!"{e.dir}/{name}.ckpt"
   -- a saved session: its daemon saves its boot at its first tick, and then crashes
-  let _ ← e.typeIn name #["true"]
+  e.typeIn name #["true"]
   let saved ←
     await s!"the checkpoint of {name} to load" do
         match ← (IO.FS.readBinFile path).toBaseIO with
@@ -1234,7 +1233,7 @@ private def durableChecks (e : Env) : IO Unit := do
       return (Linger.Session.Record.decode bytes.toList).isSome
     | .error _ =>
       return false
-  let _ ← e.typeIn name #["true"]
+  e.typeIn name #["true"]
   askSave 1
   let first ←
     await s!"the checkpoint of {name} to hold generation 1"
@@ -1252,9 +1251,8 @@ private def durableChecks (e : Env) : IO Unit := do
       "a crash while a save waits to write leaves the previous checkpoint whole, and the daemon \
         answers meanwhile"
   -- a full history ring of varied text, so that a save takes a while to write and flush
-  let _ ←
-    e.typeIn name
-        #["awk 'BEGIN { for (i = 0; i < 12000; i++) { s = \"\"; for (j = 0; j < 7; j++) s = s sprintf(\"%09d \", 7 * i + j); print s } }'; echo DURABLE-$((40+2))"]
+  e.typeIn name
+      #["awk 'BEGIN { for (i = 0; i < 12000; i++) { s = \"\"; for (j = 0; j < 7; j++) s = s sprintf(\"%09d \", 7 * i + j); print s } }'; echo DURABLE-$((40+2))"]
   let filled ←
     await s!"a capture of {name} to show DURABLE-42"
         (return has (← e.out #["capture", name]) "DURABLE-42")
@@ -1308,9 +1306,9 @@ its daemon's first tick, so only the daemon's last save can hold the marker prin
 one. -/
 private def signalChecks (e : Env) : IO Unit := do
   let name := "stopped"
-  let _ ← e.typeIn name #["true"]
+  e.typeIn name #["true"]
   let first ← awaitPath s!"{e.dir}/{name}.ckpt"
-  let _ ← e.typeIn name #["printf '\\033[6 q'; echo SIGTERM-$((40+2))"]
+  e.typeIn name #["printf '\\033[6 q'; echo SIGTERM-$((40+2))"]
   let shown ←
     await s!"a capture of {name} to show SIGTERM-42"
         (return has (← e.out #["capture", name]) "SIGTERM-42")
@@ -1351,7 +1349,7 @@ private def signalChecks (e : Env) : IO Unit := do
   -- it hands its terminal back and exits with the signal's status, as `wait` answers, and the
   -- signal, which never reached the client, does not end it
   let attached := "stopped-attached"
-  let _ ← e.typeIn attached #["echo attached-$((40+2))"]
+  e.typeIn attached #["echo attached-$((40+2))"]
   let client ← e.spawn #["attach", attached] 80 24
   let seen ← IO.mkRef ByteArray.empty
   let up ← client.awaitText seen (hasText · "attached-42")
@@ -1566,7 +1564,7 @@ private def mainChecks (e : Env) : IO Unit := do
   -- already a Lean child probe for the terminal suite, so reuse it rather than
   -- embedding a second-language ioctl script.
   let probe ← IO.appPath
-  let _ ← e.typeIn "geom" #[probe.toString, "--winsize-probe", sizePath]
+  e.typeIn "geom" #[probe.toString, "--winsize-probe", sizePath]
   -- `writeFile` creates the file before it writes, so wait for its contents
   let _ ←
     await s!"{sizePath} to hold a size" do
@@ -1645,7 +1643,7 @@ private def mainChecks (e : Env) : IO Unit := do
   e.killAll #["slow"]
   -- Delete failure is observable in the daemon log instead of silently leaving
   -- recovery state behind.
-  let _ ← e.typeIn "drop-fail" #["sleep", "600"]
+  e.typeIn "drop-fail" #["sleep", "600"]
   let dropPath := s!"{e.dir}/drop-fail.ckpt"
   -- a save of the typed line may rename its checkpoint into the path until the path is a
   -- directory, so the path is cleared and made one until it is
