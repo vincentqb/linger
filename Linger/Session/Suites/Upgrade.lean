@@ -1191,12 +1191,49 @@ private def lateHandoff (e : Env) (next : String) : IO Unit := do
   finally
     e.killAll #["late"]
 
+/-- The access and modification times of the entry at `path`, in whole seconds, or `none` when it
+names nothing. -/
+private def timesOf (path : String) : IO (Option (Int × Int)) := do
+  try
+    let info ← System.FilePath.metadata path
+    return some (info.accessed.sec, info.modified.sec)
+  catch _ =>
+    return none
+
+/-- A new image refreshes the times of the files its daemon keeps where a cleaner may clean, its
+sockets and its locks, in its first poll round (`files_outlast_cleaners`): the suite sets the times
+of each of the five files the session's process lists a day back, and reads them so, and once the
+session's daemon has moved onto `next`, each file's times are the upgrade's or later. -/
+private def refreshChecks (e : Env) (next : String) : IO Unit := do
+  try
+    let (startRc, _, _) ← e.cli #["start", "refresh", "/bin/cat"]
+    let files := Linger.Session.process.refreshed e.dir e.dir "refresh"
+    let dayAgo := (← realtimeS).toNat - 86400
+    let ago : Int := dayAgo
+    let mut backdated := files.length == 5
+    for path in files do
+      let set ← setTimes path (some dayAgo)
+      backdated := backdated && set && (← timesOf path) == some (ago, ago)
+    let before : Int := (← realtimeS).toNat
+    let answer ← askUpgrade s!"{e.dir}/refresh.sock" next
+    let fresh ←
+      await "the new image to refresh its files' times" do
+          files.allM fun path => do
+              return (← timesOf path).any fun (accessed, modified) =>
+                  accessed ≥ before && modified ≥ before
+    expect (startRc == 0 && backdated && answer.isNone && fresh)
+        s!"a new image refreshes the times of its daemon's sockets and locks, set a day back, in its \
+          first round ({files}, {answer})"
+  finally
+    e.killAll #["refresh"]
+
 /-- The upgrade suite. The hand-overs and the hand-over of a stopped daemon, which wait out a daemon
 stopped for a while, run beside the upgrades of the suite's directory (`together`), each in a
 directory of its own (`Env.apart`), since a listing there asks every session of its directory, as
 do the upgrades into an image that cannot take over its signal pipe, the upgrades that lose no
-session to what they look at, which change their directory beneath its daemons, and the upgrade
-whose handoff is late, which waits out the replace fence. -/
+session to what they look at, which change their directory beneath its daemons, the upgrade whose
+handoff is late, which waits out the replace fence, and the upgrade whose new image refreshes its
+files' times, which sets them back first. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
     let next := s!"{e.dir}/linger-next"
@@ -1204,6 +1241,7 @@ def run : IO UInt32 :=
     together
         [upgradeChecks e next, handoverChecks (← e.apart "handover"),
           stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next,
-          keptChecks (← e.apart "kept") next, lateHandoff (← e.apart "late") next]
+          keptChecks (← e.apart "kept") next, lateHandoff (← e.apart "late") next,
+          refreshChecks (← e.apart "refresh") next]
 
 end Linger.Session.Suites.Upgrade

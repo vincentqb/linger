@@ -279,6 +279,15 @@ run_checks() {                               # run_checks NAME DIR EXPECTED CMD.
 }
 marked() { cat "$@" | grep -c '^@[[]tests '; }
 run_checks linger . "$(marked Linger/*/WorldCode/Checks.lean)" ./.lake/build/bin/checks
+# The check of `Cleaner.Ages` runs systemd-tmpfiles and says SKIP, and why, where it cannot: where
+# the host has none, as macOS, its one skip, and where it does not run as this user, which fails
+# here, as any skip of it does on a host that has one.
+if [ -x /usr/bin/systemd-tmpfiles ] || [ -x /bin/systemd-tmpfiles ]; then cleaner_skips=0
+else cleaner_skips=1; fi
+cleaner_skipped="$(grep -c '^SKIP Cleaner[.]Ages: ' "$logs/checks-linger.log" || true)"
+[ "$cleaner_skipped" -eq "$cleaner_skips" ] \
+  || { grep '^SKIP Cleaner[.]Ages: ' "$logs/checks-linger.log" || true
+       fail "the check of Cleaner.Ages skipped $cleaner_skipped times, not $cleaner_skips (see $logs/checks-linger.log)"; }
 for dir in packages/*/; do
   dir="${dir%/}"
   [ -n "$(git ls-files -- "$dir/*/WorldCode/Checks.lean")" ] || continue
@@ -294,7 +303,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
-if [ -d /proc/self ]; then shim_want=142; else shim_want=136; fi
+if [ -d /proc/self ]; then shim_want=147; else shim_want=141; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -393,7 +402,7 @@ fi
   resume:67:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:64:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:39 overview:55:$overview_skips \
   remote:94:$remote_skips shells:3 identity:42 \
-  quiet:7:$quiet_skips upgrade:43:$upgrade_skips rename:23 api:11 \
+  quiet:7:$quiet_skips upgrade:44:$upgrade_skips rename:23 api:11 \
   serve:81 table:46 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"

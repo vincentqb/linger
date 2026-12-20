@@ -8,11 +8,12 @@ public section
 
 The world claims the session headlines take as hypotheses, each over the foreign behaviour it
 constrains, which it takes as a parameter, and each with the observation that would falsify it:
-what the file system keeps of what linger saves, what a program in raw mode reads, what a started
-program sees of its start, what a pty reports of its foreground and of its echo, that a terminal's
-master reads its end once no process holds the terminal, how SIGKILL and poll(2) behave, that
-every process on the host reads one monotonic clock, that the effect executor answers every
-effect, and that the operating system grants a lock only when no process holds it.
+what the file system keeps of what linger saves, what a cleaner of a shared directory removes of
+what linger keeps there, what a program in raw mode reads, what a started program sees of its
+start, what a pty reports of its foreground and of its echo, that a terminal's master reads its
+end once no process holds the terminal, how SIGKILL and poll(2) behave, that every process on the
+host reads one monotonic clock, that the effect executor answers every effect, and that the
+operating system grants a lock only when no process holds it.
 The takeover of a session whose daemon's build hands nothing over rests on more, which no headline
 takes, since the takeover's order is pure (`Session.Takeover.next`) and what it does is tested: that
 a connection names the process that listens and its user, that a pidfd refers to its process alone,
@@ -45,6 +46,22 @@ def Disk.Durable (afterCrash : Option ByteArray → ByteArray → Bool → Optio
   ∀ old new,
     afterCrash old new true = some new ∧
       (afterCrash old new false = old ∨ afterCrash old new false = some new)
+
+/-- A cleaner of a shared directory removes only what has aged there. `removes now e` says whether
+a run at `now`, in seconds of the wall clock, of a cleaner of a directory others share, `/tmp` or
+XDG_RUNTIME_DIR, removes the entry `e` it finds there: only an empty directory, or an entry whose
+newest time, of its access, modification and status change times, is at least `Cleaner.leastAge`
+old. systemd-tmpfiles removes what is older than the age of the directory's `tmpfiles.d` line, ten
+days for `/tmp` by default; macOS's daily `110.clean-tmps` removes files and empty directories of
+`/tmp` older than three days by default; and the XDG Base Directory Specification lets a cleaner
+of XDG_RUNTIME_DIR take a file whose access time a program has not refreshed for six hours. A run
+may remove a file a process holds open or locked, as systemd-tmpfiles before 254 and macOS's do,
+and a socket a process listens on. A run that removes an entry, other than an empty directory,
+whose newest time is less than `Cleaner.leastAge` old falsifies it, and so does a host whose
+`tmpfiles.d` ages `/tmp` by less. -/
+@[expose, reducible]
+def Cleaner.Ages (removes : Nat → Cleaner.Entry → Bool) : Prop :=
+  ∀ now e, removes now e = true → e.emptyDirectory = true ∨ e.newest + Cleaner.leastAge ≤ now
 
 /-- The kernel hands a program whose terminal is in raw mode exactly the bytes linger writes to
 its session's pty, in order: `reads mode written` is what a program whose terminal is in `mode`

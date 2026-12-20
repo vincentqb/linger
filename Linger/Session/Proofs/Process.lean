@@ -190,6 +190,18 @@ theorem process_gather : process.gather = Upgrade.gather := rfl
 @[simp]
 theorem process_listens : process.listens = listens := rfl
 
+/-- linger's session process refreshes its files' times every `refreshMs`. -/
+@[simp]
+theorem process_refreshMs : process.refreshMs = refreshMs := rfl
+
+/-- linger's session process decides a refresh of its files' times as `refreshDue` does. -/
+@[simp]
+theorem process_refreshDue : process.refreshDue = refreshDue := rfl
+
+/-- linger's session process refreshes the times of the files `refreshed` lists. -/
+@[simp]
+theorem process_refreshed : process.refreshed = refreshed := rfl
+
 /-- linger's session process waits `claimWaitMs` for a name's locks. -/
 @[simp]
 theorem process_claimWaitMs : process.claimWaitMs = claimWaitMs := rfl

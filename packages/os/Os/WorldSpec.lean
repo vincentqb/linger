@@ -100,6 +100,9 @@ private opaque fchmod (fd mode : UInt32) : IO Unit
 @[extern "linger_rename_new"]
 private opaque renameNew (src dst : @& String) : IO Bool
 
+@[extern "linger_set_times"]
+private opaque setTimes (path : @& String) (now : Bool) (seconds : UInt64) : IO Bool
+
 @[extern "linger_names_held"]
 private opaque namesHeld (fd : UInt32) (path : @& String) : IO Bool
 

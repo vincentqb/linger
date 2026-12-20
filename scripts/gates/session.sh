@@ -528,7 +528,7 @@ flat_has "$daemon_code" 'def handedEnvironment : IO [(]List [(]List UInt8[)][)] 
 # `Linger.Session.process`, as the ties above pin, and none by the name the bundle is built of: the
 # `Offloop.ask` the daemon defines is its own, which runs on a thread the write the process's `ask`
 # lets start.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|handedWaitMs|pollTimeout|Start[.](plan|result|programOf|proceeds|begins|answer|programEnv|handedStep|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)|Disk[.](waitMs|gateOf|hear|bars)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|handedWaitMs|pollTimeout|refreshMs|refreshDue|Start[.](plan|result|programOf|proceeds|begins|answer|programEnv|handedStep|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)|Disk[.](waitMs|gateOf|hear|bars)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
 # The program names the spec's handoff of an environment, what a binary's probes print and how a
 # daemon reads it, and the bounds of both reads, only in the bundle, which `runs_what_was_asked`,

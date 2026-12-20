@@ -84,7 +84,11 @@
 # core's metadata has no owner or mode, and its chmod goes by path.
 # 44: prctl(2)'s PR_SET_THP_DISABLE, so that linger's processes take no transparent huge page;
 # Lean core has no prctl.
-SHIM_CAP=44
+# 45: the times of an entry by path, a link's own (utimensat(2) with AT_SYMLINK_NOFOLLOW), so that
+# a daemon refreshes the times of the sockets and locks it keeps where a cleaner of `/tmp` or
+# XDG_RUNTIME_DIR takes what has aged (`files_outlast_cleaners`, `Cleaner.Ages`); Lean core sets
+# no file's times.
+SHIM_CAP=45
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

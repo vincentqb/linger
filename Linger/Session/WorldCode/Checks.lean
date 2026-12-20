@@ -154,6 +154,120 @@ public def checkDiskDurable : IO Unit := do
         unless ← fsyncPath path do
           refute "a replaced file did not flush"
 
+/-- The age, in seconds, of the line the check of `Cleaner.Ages` gives systemd-tmpfiles. -/
+def cleanAge : Nat := 10
+
+/-- `path`, made absolute against the working directory. -/
+def absolute (path : System.FilePath) : IO System.FilePath := do
+  if path.isAbsolute then
+    return path
+  return (← IO.currentDir) / path
+
+/-- `path` as a `tmpfiles.d` line names it, unless it holds a byte other than an ASCII letter,
+digit, `/`, `.`, `_` or `-`, which a line could read as a separator, a quote or a specifier. -/
+def lineSafe (path : System.FilePath) : Option String :=
+  let safe (c : Char) := c.isAlphanum || c == '/' || c == '.' || c == '_' || c == '-'
+  if path.toString.all safe then some path.toString else none
+
+/-- One run of systemd-tmpfiles at `cleaner` with `--clean` alone and a configuration file of the
+check's own, by its absolute path, which holds one `d` line naming a directory the check just
+created, with the age `cleanAge`: the configuration files a run is given by path are all it reads.
+The directory holds two files whose times the check set a day back, and only those, `aged` and
+`kept`; the check lets the age pass, so that the status change times setting them gave the files
+age too, refreshes `kept`'s times and runs the cleaner. `.ok none` once the run removed `aged` and
+kept `kept`; `.ok (some gap)` once it removed both, `gap` ms after the refresh and no sooner than
+the age less a second: a late end, under load, by which `kept` had aged as well; and `.error why`
+once it did not run as this user, or the directory's path is no path a line names as it is. It
+fails, with the gap, on anything else: a run that kept `aged`, which never reached its removal,
+or one that removed `kept` before it aged. -/
+def cleanOnce (cleaner : String) : IO (Except String (Option Nat)) :=
+  IO.FS.withTempDir fun dir =>
+    IO.FS.withTempDir fun confDir => do
+      let dir ← absolute dir
+      let some named := lineSafe dir
+        | return .error s!"the check's directory {dir} has a byte a tmpfiles.d line reads otherwise"
+      let conf := ((← absolute confDir) / "clean.conf").toString
+      let aged := (dir / "aged").toString
+      let kept := (dir / "kept").toString
+      let dayAgo := (← realtimeS).toNat - 86400
+      let ago : Int := dayAgo
+      for path in [aged, kept] do
+        IO.FS.writeFile path ""
+        unless ← setTimes path (some dayAgo) do
+          refute s!"{path} was gone before its times were set a day back"
+        let info ← System.FilePath.metadata path
+        unless info.accessed.sec == ago && info.modified.sec == ago do
+          refute
+              s!"{path}'s times, set to {dayAgo} s, read back as {info.accessed.sec} and \
+              {info.modified.sec} s"
+      let seeded := ((← dir.readDir).map (·.fileName)).qsort (· < ·)
+      unless seeded == #["aged", "kept"] do
+        refute s!"the check's directory holds {seeded}, not the two files it seeded"
+      let agedAt := (← monotonicMs) + (cleanAge + 1) * 1000
+      repeat
+        unless ← nap agedAt 1000 do
+          break
+      unless ← setTimes kept none do
+        refute s!"{kept} was gone before its times were refreshed"
+      let fresh ← monotonicMs
+      IO.FS.writeFile conf s!"d {named} - - - {cleanAge}s\n"
+      let ran ←
+        Os.Checks.run "systemd-tmpfiles to clean the check's directory"
+            { cmd := cleaner, args := #["--clean", conf] }
+      let gap := (← monotonicMs) - fresh
+      let said := (String.fromUTF8? ran.stderr).getD ""
+      let agedLeft ← System.FilePath.pathExists aged
+      if ran.exitCode != 0 then
+        if agedLeft then
+          return .error s!"systemd-tmpfiles exited with {ran.exitCode} and removed nothing: {said}"
+        refute
+            s!"systemd-tmpfiles removed {aged} but exited with {ran.exitCode}, {gap} ms after \
+            the refresh: {said}"
+      if agedLeft then
+        refute
+            s!"systemd-tmpfiles kept {aged}, whose times were a day old, {gap} ms after the \
+            refresh: the run never reached its removal"
+      if ← System.FilePath.pathExists kept then
+        return .ok none
+      if gap + 1000 < cleanAge * 1000 then
+        refute
+            s!"systemd-tmpfiles removed {kept} {gap} ms after its times were refreshed, before \
+            the age of {cleanAge} s"
+      return .ok (some gap)
+
+/-- systemd-tmpfiles, which cleans `/tmp` and XDG_RUNTIME_DIR on Linux, removes an entry only by
+the newest of its times: run over a directory of the check's own, which holds only what the check
+seeded, with an age of `cleanAge` seconds (`cleanOnce`), it removes the file whose times are a day
+old and whose status change is older than the age, and keeps the one whose times were just
+refreshed. A run that ends late enough for the refreshed file to age as well runs again, at most
+three times, and the check says each such run's gap between the refresh and its end. It covers
+systemd-tmpfiles as this host keeps it, at `/usr/bin` or `/bin`, run by this user, with its
+`--clean` alone and a configuration of the check's own, and reads nothing of the ages this host
+configures; the claim is of every cleaner of a shared directory. Where there is no
+systemd-tmpfiles, as on macOS, or it does not run as this user, the check says SKIP and why; the
+verifier takes the first as a host's one skip of it, and fails on the second. -/
+@[tests Cleaner.Ages]
+public def checkCleanerAges : IO Unit := do
+  let found ←
+    ["/usr/bin/systemd-tmpfiles", "/bin/systemd-tmpfiles"].findM? fun (path : String) =>
+        System.FilePath.pathExists path
+  let some cleaner := found
+    | IO.println "SKIP Cleaner.Ages: no systemd-tmpfiles on this host"
+  let mut gaps : Array Nat := #[]
+  for _ in List.range 3 do
+    match ← cleanOnce cleaner with
+    | .error why =>
+      IO.println s!"SKIP Cleaner.Ages: {why}"
+      return
+    | .ok none =>
+      return
+    | .ok (some gap) =>
+      IO.eprintln
+          s!"systemd-tmpfiles ended {gap} ms after the refresh, once the refreshed file \
+          had aged too; running it again"
+      gaps := gaps.push gap
+  refute s!"systemd-tmpfiles ended too late after the refresh in each of three runs ({gaps} ms)"
+
 /-- A program whose terminal is in raw mode reads every byte written to its pty, one for one and in
 order: the program sets raw mode with `stty raw -echo`, says so, and copies what it reads to a file,
 and the check writes every byte value, the control bytes, DEL and bytes that are no UTF-8 among

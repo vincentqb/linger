@@ -1586,6 +1586,33 @@ rejects it. -/
 def busyNobody (P : Process) : Process :=
   { P with heard := fun look => if look = .busy then some .nobody else P.heard look }
 
+/-- A wrong process: its daemon refreshes its files' times only every three days, so that a
+cleaner of XDG_RUNTIME_DIR, which takes what has aged six hours, takes a live daemon's sockets and
+its socket lock. The headline that a live daemon's files outlast the cleaners rejects it. -/
+@[expose]
+def unrefreshed (P : Process) : Process := { P with refreshMs := 3 * 24 * 60 * 60 * 1000 }
+
+/-- A wrong process: its daemon never refreshes its files' times. The headline that a live
+daemon's files outlast the cleaners rejects it. -/
+@[expose]
+def neverRefreshes (P : Process) : Process := { P with refreshDue := fun _ _ => false }
+
+/-- A wrong process: its daemon's poll waits for an event however long that takes, past the next
+refresh of its files' times. The headline that a live daemon's files outlast the cleaners rejects
+it. -/
+@[expose]
+def sleepsPastRefresh (P : Process) : Process := { P with pollTimeout := fun _ _ => -1 }
+
+/-- A wrong process: its daemon refreshes the times of its locks and not of its sockets, which a
+cleaner of XDG_RUNTIME_DIR then takes. The headline that a live daemon's files outlast the
+cleaners rejects it. -/
+@[expose]
+def refreshesLocksOnly (P : Process) : Process :=
+  { P with
+    refreshed := fun sockets state id =>
+      [sockets ++ "/" ++ id ++ ".lock", state ++ "/.locks/" ++ id ++ ".lock",
+        state ++ "/.locks/" ++ id ++ ".daemon"] }
+
 /-- A wrong process: a resume comes to what `P`'s comes to as though no daemon answered for a name
 whose daemon said that its session ended, so that it runs the saved session's program again while
 that daemon still holds the name for its last writes, which land on the resumed session's files.

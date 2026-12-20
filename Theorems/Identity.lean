@@ -47,6 +47,7 @@ import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import Linger.Session.Proofs.Process
+import Linger.Session.Proofs.Refresh
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
@@ -672,6 +673,47 @@ theorem one_owner_rejects_never_enters :
   intro h
   have entered := (h _ App.freeGrant_exclusive).2.2.2.2.2.2.2 true true
   simp [Names.Directory.neverEnters, Session.Claim.entersOf] at entered
+
+theorem files_outlast_cleaners (removes : Nat → Cleaner.Entry → Bool)
+    (ages : Cleaner.Ages removes) : Refresh.Outlasts removes Session.process :=
+  Refresh.outlasts_holds removes ages
+
+theorem files_outlast_cleaners_rejects_unrefreshed :
+    ¬∀ (removes : Nat → Cleaner.Entry → Bool),
+        Cleaner.Ages removes → Refresh.Outlasts removes (Process.unrefreshed Session.process) := by
+  intro h
+  have kept :=
+    (h (fun now e => decide (e.newest + Cleaner.leastAge ≤ now))
+          (fun _ _ aged => .inr (of_decide_eq_true aged))).2.2.2
+      Cleaner.leastAge { newest := 0, emptyDirectory := false } rfl
+      (by simp [Process.unrefreshed, Cleaner.leastAge])
+  simp [Cleaner.leastAge] at kept
+
+theorem files_outlast_cleaners_rejects_never :
+    ¬∀ (removes : Nat → Cleaner.Entry → Bool),
+        Cleaner.Ages removes →
+          Refresh.Outlasts removes (Process.neverRefreshes Session.process) := by
+  intro h
+  have due := (h (fun _ _ => false) (fun _ _ removed => absurd removed (by simp))).2.1 none 0
+  simp [Process.neverRefreshes, Refresh.dueOf] at due
+
+theorem files_outlast_cleaners_rejects_sleeps_past :
+    ¬∀ (removes : Nat → Cleaner.Entry → Bool),
+        Cleaner.Ages removes →
+          Refresh.Outlasts removes (Process.sleepsPastRefresh Session.process) := by
+  intro h
+  have waits :=
+    (h (fun _ _ => false) (fun _ _ removed => absurd removed (by simp))).2.2.1 0 0
+      [0 + (Process.sleepsPastRefresh Session.process).refreshMs] (List.mem_singleton_self _)
+  simp [Process.sleepsPastRefresh] at waits
+
+theorem files_outlast_cleaners_rejects_locks_only :
+    ¬∀ (removes : Nat → Cleaner.Entry → Bool),
+        Cleaner.Ages removes →
+          Refresh.Outlasts removes (Process.refreshesLocksOnly Session.process) := by
+  intro h
+  have files := (h (fun _ _ => false) (fun _ _ removed => absurd removed (by simp))).1 "" "" ""
+  simp [Process.refreshesLocksOnly, Refresh.filesOf] at files
 
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process :=
   Start.runs_what_was_asked_holds

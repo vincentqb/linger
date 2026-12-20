@@ -2,6 +2,7 @@ module
 
 public import Linger.Session.CoreCode.Disk
 public import Linger.Session.CoreCode.Handoff
+public import Linger.Session.CoreCode.Refresh
 public import Linger.Session.CoreCode.Sockets
 public import Linger.Session.CoreCode.Start
 public import Terminal.CoreCode.Mediation
@@ -23,19 +24,20 @@ answers, and how a command hands its environment to the daemon it begins and how
 how, the daemon reads, and what it reads there of SHELL and HOME (`Start`); the descriptors an
 upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds, what a
 binary's probes print and how a daemon reads them, and how much of a probe's answer it reads and
-holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on (`listens`); how long a daemon
-waits for its name's locks, for an upgrade's probes and for each part of the environment a command
-hands it, and a command for a daemon's reply (`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`);
-what a daemon that takes a session over from one that hands nothing over does next
-(`Takeover.next`); and how long its fences wait for its off-loop writes, what a fence holds and does
-with what it hears, and whether it bars an upgrade (`Disk`). -/
+holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on (`listens`), and which of its
+files' times it refreshes, and when (`Refresh`); how long a daemon waits for its name's locks, for
+an upgrade's probes and for each part of the environment a command hands it, and a command for a
+daemon's reply (`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`); what a daemon that takes a
+session over from one that hands nothing over does next (`Takeover.next`); and how long its fences
+wait for its off-loop writes, what a fence holds and does with what it hears, and whether it bars
+an upgrade (`Disk`). -/
 
 namespace Linger.Session
 
-/-- **linger's session process**, the bundle `user_alone`, `one_owner`, `runs_what_was_asked`,
-`environment_exact`, `stops_exactly`, `answers_true`, `bounded`, `handed_fits`, `patient`,
-`upgrade_continues`, `signals_standard`, `stop_heard`, `end_heard`, `disk_waits_bounded`,
-`late_disk_told` and `late_writes_undone` state: each field is the
+/-- **linger's session process**, the bundle `user_alone`, `one_owner`, `files_outlast_cleaners`,
+`runs_what_was_asked`, `environment_exact`, `stops_exactly`, `answers_true`, `bounded`,
+`handed_fits`, `patient`, `upgrade_continues`, `signals_standard`, `stop_heard`, `end_heard`,
+`disk_waits_bounded`, `late_disk_told` and `late_writes_undone` state: each field is the
 function of its name, `asks` the round's decision `asksOf`, `resumes` a resume's plan
 `Start.resumePlan`, `runs` the daemon's decision `Start.proceeds`, `begins` its decision
 `Start.begins` and `programEnv` the environment `Start.programEnv` gives for this linger's version,
@@ -81,6 +83,9 @@ def process : Process where
   room := Upgrade.room
   gather := Upgrade.gather
   listens := listens
+  refreshMs := refreshMs
+  refreshDue := refreshDue
+  refreshed := refreshed
   claimWaitMs := claimWaitMs
   probeMs := probeMs
   replyMs := replyMs

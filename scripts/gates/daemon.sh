@@ -47,20 +47,33 @@ awk '
   inclose && /if c[.]pending then/ { checked++; if (!guarded) bad = 1 }
   /^  [|] [.]writePty / { inclose = 0 }
   /^def pollRound / { inpoll = 1 }
-  inpoll && /let rt ← expireConns rt now/ { expired = 1 }
+  inpoll && /let rt ← refreshRound rt now/ { refreshed = 1 }
+  inpoll && /let rt ← expireConns rt now/ { expired = 1; if (!refreshed) bad = 1 }
   inpoll && /let polled := rt[.]conns/ { frozen++; if (!expired) bad = 1 }
   /^def drainConns / { inpoll = 0 }
   END { exit (checked != 1 || frozen != 1 || bad) }
 ' Linger/Session/WorldCode/Daemon.lean \
-  || fail "repeated-close guard or expire-before-poll-snapshot ordering changed"
+  || fail "repeated-close guard, refresh-before-expiry or expire-before-poll-snapshot ordering changed"
 code_grep '^[[:space:]]+deadlines := deadline :: deadlines$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "ordinary polling ignores close deadlines"
-# A daemon sleeps until its earliest deadline, or for an event however long that takes when it
-# holds none (`poll_wakes`, over the world claim `Poll.Sleeps`, which its check and the quiet suite test):
-# the round's one poll waits the process's `pollTimeout` of the deadlines it gathered.
+# A daemon sleeps until its earliest deadline (`poll_wakes`, over the world claim `Poll.Sleeps`,
+# which its check and the quiet suite test), the next refresh of the times of the files it keeps
+# where a cleaner may clean among them, so that it never sleeps past it (`files_outlast_cleaners`):
+# the round's one poll waits the process's `pollTimeout` of the deadlines it gathered, the
+# refresh's added last.
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)" \
-  | CG_RE='(^|[[:space:]])let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines let accepting := .* let revs ← poll fds evts timeout([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
-  || fail "a daemon's poll waits other than Session.process.pollTimeout of its deadlines"
+  | CG_RE='(^|[[:space:]])deadlines := [(]rt[.]refreshedAt[.]getD now [+] Linger[.]Session[.]process[.]refreshMs[)] :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines let accepting := .* let revs ← poll fds evts timeout([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a daemon's poll waits other than Session.process.pollTimeout of its deadlines, the next refresh's among them"
+# Each poll round refreshes those files' times first, when the session's process says they are due
+# (`refreshDue`), the files the process lists (`refreshed`), in every runtime a daemon builds for its
+# session: a fresh start's, a takeover's and an upgraded image's, whose first round refreshes them.
+flat_has "$daemon_code" 'private def refreshRound [(]rt : Rt M[)] [(]now : Nat[)] : IO [(]Rt M[)] := do unless Linger[.]Session[.]process[.]refreshDue rt[.]refreshedAt now do return rt try rt[.]refreshFiles catch err => report s!"[^"]*" return [{] rt with refreshedAt := some now [}]' \
+  || fail "a daemon refreshes its files' times other than when the session's process says they are due"
+flat_has "$daemon_code" 'private def refreshFiles [(]id : String[)] : IO Unit := do let dirs ← Paths[.]dirs for path in Linger[.]Session[.]process[.]refreshed dirs[.]sockets dirs[.]state id do discard <[|] Os[.]Shell[.]setTimes path none' \
+  || fail "a daemon refreshes the times of other files than the session's process lists"
+[ "$(code_count 'refreshFiles := refreshFiles id' 'Linger/Session/WorldCode/Daemon.lean')" -eq 3 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])refreshRound([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+  || fail "a runtime a daemon builds for its session does not refresh its files, or a round refreshes them other than first"
 code_grep '^[[:space:]]+let accepting := rt[.]conns[.]length < maxClients && rt[.]acceptAfter[.]all [(]now ≥ ·[)] && !waiting$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "listener admission must count every transport, honor its retry deadline and admit none while an upgrade waits"
 code_grep '^[[:space:]]+#[[][(]if accepting then POLLIN else 0[)],' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
@@ -120,7 +133,7 @@ flat_has "$daemon_code" 'if fenced then for c in rt[.]conns do if !c[.]closing t
   || fail "the daemon releases a connection's fences outside the round that raises the session's ending"
 [ "$(code_count 'read c[.]fd([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
   || fail "the daemon reads a connection outside its round's one read and the ending's one more"
-flat_has "$daemon_code" 'if rt[.]conns[.]any [(]Session[.]framer[.]holds ·[.]framer[)] then deadlines := now :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines' \
+flat_has "$daemon_code" 'if rt[.]conns[.]any [(]Session[.]framer[.]holds ·[.]framer[)] then deadlines := now :: deadlines deadlines := [(]rt[.]refreshedAt[.]getD now [+] Linger[.]Session[.]process[.]refreshMs[)] :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines' \
   || fail "the poll must not wait while a connection's framer holds a message"
 flat_has "$daemon_code" 'evts := evts[.]push [(][(]if c[.]closing [|][|] Session[.]framer[.]holds c[.]framer [|][|] waiting then 0 else POLLIN[)] [|][|][|] [(]if c[.]pending then POLLOUT else 0[)][)]' \
   || fail "a connection whose framer holds a message, or any while an upgrade waits, must not be polled for input"

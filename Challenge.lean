@@ -4076,6 +4076,36 @@ theorem one_owner_rejects_never_enters :
             Import.impl := by
   sorry
 
+theorem files_outlast_cleaners (removes : Nat → Cleaner.Entry → Bool)
+    (ages : Cleaner.Ages removes) : Refresh.Outlasts removes Session.process := by sorry
+
+@[kills files_outlast_cleaners]
+theorem files_outlast_cleaners_rejects_unrefreshed :
+    ¬∀ (removes : Nat → Cleaner.Entry → Bool),
+        Cleaner.Ages removes → Refresh.Outlasts removes (Process.unrefreshed Session.process) := by
+  sorry
+
+@[kills files_outlast_cleaners]
+theorem files_outlast_cleaners_rejects_never :
+    ¬∀ (removes : Nat → Cleaner.Entry → Bool),
+        Cleaner.Ages removes →
+          Refresh.Outlasts removes (Process.neverRefreshes Session.process) := by
+  sorry
+
+@[kills files_outlast_cleaners]
+theorem files_outlast_cleaners_rejects_sleeps_past :
+    ¬∀ (removes : Nat → Cleaner.Entry → Bool),
+        Cleaner.Ages removes →
+          Refresh.Outlasts removes (Process.sleepsPastRefresh Session.process) := by
+  sorry
+
+@[kills files_outlast_cleaners]
+theorem files_outlast_cleaners_rejects_locks_only :
+    ¬∀ (removes : Nat → Cleaner.Entry → Bool),
+        Cleaner.Ages removes →
+          Refresh.Outlasts removes (Process.refreshesLocksOnly Session.process) := by
+  sorry
+
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process := by sorry
 
 @[kills runs_what_was_asked]

@@ -8,13 +8,14 @@ public section
 
 /-! # Linger.Session.Suites.Quiet — an idle session costs no wakeup
 
-Work follows events: a daemon sleeps until something happens or its session's next tick
-(`Session.State.nextTick`), so a session whose program is quiet and whose state is saved, its
-boot's among it, wakes its daemon for nothing at all, and a summary reads what each daemon
-published to its name's end record instead of asking it. That sleep rests on poll(2) waiting out
-its timeout (`Poll.Sleeps`), which the suite times first on polls of its own. Wakeups are the
-context switches `/proc` counts for every thread of the daemon; where there is no `/proc` (macOS)
-the counts are absent and those checks say SKIP (`Verify.Harness.expectMeasured`), as the
+Work follows events: a daemon sleeps until something happens, its session's next tick
+(`Session.State.nextTick`) or the hourly refresh of the times of the files it keeps where a cleaner
+may clean (`files_outlast_cleaners`), so a session whose program is quiet and whose state is saved,
+its boot's among it, wakes its daemon for nothing within the hour, and a summary reads what each
+daemon published to its name's end record instead of asking it. That sleep rests on poll(2)
+waiting out its timeout (`Poll.Sleeps`), which the suite times first on polls of its own. Wakeups
+are the context switches `/proc` counts for every thread of the daemon; where there is no `/proc`
+(macOS) the counts are absent and those checks say SKIP (`Verify.Harness.expectMeasured`), as the
 resident-set check in `Linger.Session.Suites.Resume` does. -/
 
 namespace Linger.Session.Suites.Quiet

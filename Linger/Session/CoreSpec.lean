@@ -4177,9 +4177,10 @@ reach the disk; how a command hands its environment to the daemon it begins and 
 daemon reads, and how, and how long it waits for each part; the descriptors an upgrade's exec keeps,
 whether a binary takes a handoff and whether an upgrade proceeds, what a binary's probes print and
 how a daemon reads them, and how much of a probe's answer it reads and holds; what a session's
-daemon listens on; what a daemon that takes a session over from one that hands nothing over does
-next; and how long its fences wait for its writes, what it holds of a fence, how a fence opens and
-what it does with what it hears, and whether a fence bars an upgrade. -/
+daemon listens on, and which of its files' times it refreshes, and when; what a daemon that takes a
+session over from one that hands nothing over does next; and how long its fences wait for its
+writes, what it holds of a fence, how a fence opens and what it does with what it hears, and
+whether a fence bars an upgrade. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -4293,6 +4294,15 @@ structure Process where
   gather : ByteArray → ByteArray → Option ByteArray
   /-- What the daemon of the session of an ID listens on or is bound to in a directory. -/
   listens : String → String → List Os.Listen.Endpoint
+  /-- How long, in milliseconds, a daemon lets pass between refreshes of the times of the files
+  it keeps where a cleaner may clean, its sockets and its locks. -/
+  refreshMs : Nat
+  /-- Whether a daemon refreshes its files' times in a poll round, of when it last did, `none`
+  before it ever did, and the time now, in milliseconds of the monotonic clock. -/
+  refreshDue : Option Nat → Nat → Bool
+  /-- The files whose times the daemon of the session of an ID refreshes, of the sockets
+  directory, the state directory and the ID. -/
+  refreshed : String → String → String → List String
   /-- How long, in milliseconds, a starting daemon waits for its name's locks, which another
   process holds, as an offline reader does while it loads a checkpoint, before it gives up its
   start. -/
@@ -4431,6 +4441,73 @@ def EnvironmentExact (version : String) (listed : List (List UInt8) → List (Li
           some (programEnv version id notify entries)
 
 end Linger.Session.Start
+
+namespace Linger.Session.Cleaner
+
+/-- An entry of a directory that a cleaner of shared directories cleans, as the cleaner finds it:
+the newest of its access, modification and status change times, in whole seconds of the wall
+clock, and whether it is a directory that holds nothing. -/
+structure Entry where
+  /-- The newest of the entry's access, modification and status change times, in whole seconds
+  of the wall clock. -/
+  newest : Nat
+  /-- Whether the entry is a directory that holds nothing. -/
+  emptyDirectory : Bool
+  deriving Repr, DecidableEq
+
+/-- The least age, in seconds, at which a cleaner of a shared directory removes what is kept
+there: six hours, within which the XDG Base Directory Specification has a program refresh the
+access time of a file it keeps in XDG_RUNTIME_DIR, less than systemd-tmpfiles' ten days and
+macOS's three for `/tmp`. -/
+@[expose]
+def leastAge : Nat := 6 * 60 * 60
+
+end Linger.Session.Cleaner
+
+namespace Linger.Session.Refresh
+
+/-- The files whose times the daemon of the session with ID `id` refreshes, in the sockets
+directory `sockets` and the state directory `state`: its socket and its notifications' socket,
+which it listens on (`listensOf`), and its socket lock, beside them, and its checkpoint lock and
+its daemon lock, in `state`'s `.locks`. These are what it keeps for its life in directories a
+cleaner may clean: the sockets directory is below XDG_RUNTIME_DIR or `/tmp` unless LINGER_DIR
+names another, and the state directory may be below `/tmp` too. -/
+@[expose]
+def filesOf (sockets state id : String) : List String :=
+  [sockets ++ "/" ++ id ++ ".sock", sockets ++ "/" ++ id ++ ".notify",
+    sockets ++ "/" ++ id ++ ".lock", state ++ "/.locks/" ++ id ++ ".lock",
+    state ++ "/.locks/" ++ id ++ ".daemon"]
+
+/-- Whether a daemon refreshes its files' times in a poll round at `now`, in milliseconds of the
+monotonic clock, given when it last did, `last`: in its first round, `none`, as a new image's
+first round is after an upgrade, and then once `refreshMs` has passed since the last. -/
+@[expose]
+def dueOf (refreshMs : Nat) (last : Option Nat) (now : Nat) : Bool := last.all (· + refreshMs ≤ now)
+
+/-- **A live daemon's files outlast the cleaners of shared directories**
+(`files_outlast_cleaners`), given whether a run of a cleaner at a time, in seconds of the wall
+clock, removes an entry it finds (`removes`), and the session's process (`P`): its daemon
+refreshes the times of the files it keeps where a cleaner may clean, its sockets and its locks
+(`filesOf`), in its first poll round and then once `P.refreshMs` has passed since the last
+(`dueOf`); a poll whose deadlines hold the next refresh's waits, and no longer than until it is
+due, so that no poll sleeps past it; and no run of the cleaner removes an entry, other than an
+empty directory, whose newest time is within `P.refreshMs` of the run, and the second whole
+seconds may lose. So a cleaner `Cleaner.Ages` admits, which removes only what has aged
+`Cleaner.leastAge`, removes none of them while the daemon lives, and a live session keeps its
+sockets and its name's locks. -/
+@[expose, reducible]
+def Outlasts (removes : Nat → Cleaner.Entry → Bool) (P : Process) : Prop :=
+  (∀ sockets state id, P.refreshed sockets state id = filesOf sockets state id) ∧
+    (∀ last now, P.refreshDue last now = dueOf P.refreshMs last now) ∧
+    (∀ now last deadlines,
+      last + P.refreshMs ∈ deadlines →
+        0 ≤ (P.pollTimeout now deadlines).toInt ∧
+          (P.pollTimeout now deadlines).toInt ≤ ((last + P.refreshMs - now : Nat) : Int)) ∧
+    ∀ now (e : Cleaner.Entry),
+      e.emptyDirectory = false →
+        now * 1000 < e.newest * 1000 + P.refreshMs + 1000 → removes now e = false
+
+end Linger.Session.Refresh
 
 namespace Linger.Session
 

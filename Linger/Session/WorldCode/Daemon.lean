@@ -318,6 +318,13 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- Remove the name's final screen, as `RecordFile.restoreFinal none` does; nothing in a suite
   that serves without one. -/
   dropFinal : IO Unit := pure ()
+  /-- Refresh the times of the files the daemon keeps where a cleaner may clean, its sockets and
+  its locks, as `refreshFiles` does; nothing in a suite that serves without them. -/
+  refreshFiles : IO Unit := pure ()
+  /-- When the daemon last refreshed its files' times, by the monotonic clock, or `none` before its
+  first poll round, which refreshes them, as a new image's first round does after an upgrade
+  (`Session.process.refreshDue`). -/
+  refreshedAt : Option Nat := none
   /-- Writes of the name's final screen and its removals, off the loop. -/
   finals : Offloop := {}
   /-- Whether the session asked for its end record (`Effect.record`), which then runs off the loop
@@ -1118,15 +1125,30 @@ private def closedFd : UInt32 := 0xFFFFFFFF
 /-- How many reads of the terminal the program's last output may take once it has ended. -/
 private def finalReads : Nat := 16
 
-/-- One poll round: gather events from fd readiness. It sleeps until an event or its first
-deadline (`Session.pollTimeout`): the session's next tick, a retired transport's drain,
-admission's retry, and without a signal pipe a timer that asks whether the program has ended;
-while a connection's framer holds a message it does not sleep. With none, it waits for an event
-however long that takes, unless the caller bounds the wait with `limitMs`, as a release that holds
-the name does (`release`) and a suite that drives the round by hand does. A connection is read
-only while its framer holds nothing, and each gives one release of its framer a round
-(`framing_exact`); while an upgrade waits for the framers, no connection is read and none is
-admitted (`upgradeAsked`). The program's end is asked after as
+/-- Refresh the times of the files the daemon keeps where a cleaner may clean when the session's
+process says they are due (`Session.process.refreshDue`): in the daemon's first poll round, which a
+new image's is after an upgrade, and then once `Session.process.refreshMs` has passed since the
+last, so that no cleaner of `/tmp` or XDG_RUNTIME_DIR takes them while it lives
+(`files_outlast_cleaners`). A failure is reported, and the next refresh is due as though this one
+had been made. -/
+private def refreshRound (rt : Rt M) (now : Nat) : IO (Rt M) := do
+  unless Linger.Session.process.refreshDue rt.refreshedAt now do
+    return rt
+  try
+    rt.refreshFiles
+  catch err =>
+    report s!"linger: refreshing the times of the session's files failed: {err}"
+  return { rt with refreshedAt := some now }
+
+/-- One poll round: gather events from fd readiness. It first refreshes the times of the files the
+daemon keeps where a cleaner may clean once they are due (`refreshRound`), and then sleeps until an
+event or its first deadline (`Session.pollTimeout`): the session's next tick, a retired transport's
+drain, admission's retry, the next refresh, and without a signal pipe a timer that asks whether the
+program has ended; while a connection's framer holds a message it does not sleep. The caller may
+bound the wait with `limitMs`, as a release that holds the name does (`release`) and a suite that
+drives the round by hand does. A connection is read only while its framer holds nothing, and each
+gives one release of its framer a round (`framing_exact`); while an upgrade waits for the framers,
+no connection is read and none is admitted (`upgradeAsked`). The program's end is asked after as
 the session's process decides (`Session.asksOf`): when the signal pipe carried a byte, every round
 without one, in the round that reads the end of the program's terminal, which a program that alone
 held it closes as it ends, and, of a program the daemon took over, which is not its child, when its
@@ -1140,6 +1162,7 @@ writing gets one read more, and a fence behind input or any other request the se
 not step goes unanswered. -/
 def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Event) := do
   let now ← monotonicMs
+  let rt ← refreshRound rt now
   let rt ← expireConns rt now
   -- a write that has ended feeds back first, and the one that waited for it starts
   let (rt, saved) ← collectSave rt
@@ -1166,6 +1189,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- a framer that holds a message releases one each round, which does not wait
   if rt.conns.any (Session.framer.holds ·.framer) then
     deadlines := now :: deadlines
+  deadlines := (rt.refreshedAt.getD now + Linger.Session.process.refreshMs) :: deadlines
   let timeout := Linger.Session.process.pollTimeout now deadlines
   let accepting := rt.conns.length < maxClients && rt.acceptAfter.all (now ≥ ·) && !waiting
   -- snapshot: only these conns are in the poll set; accepts during
@@ -1901,6 +1925,14 @@ private def bindNotify (path : String) : IO (Option UInt32) := do
     report s!"linger: the program's notifications go unread: {err}"
     return none
 
+/-- Refresh the times of the files the daemon of the session `id` keeps where a cleaner may clean,
+as the session's process lists them (`Session.process.refreshed`) in its namespace's directories
+(`Paths.dirs`), each to now (`Os.Shell.setTimes`); a file that is gone stays gone. -/
+private def refreshFiles (id : String) : IO Unit := do
+  let dirs ← Paths.dirs
+  for path in Linger.Session.process.refreshed dirs.sockets dirs.state id do
+    discard <| Os.Shell.setTimes path none
+
 /-- Close the session's notification socket and remove its file, as the session ends. -/
 private def unbindNotify (path : String) (fd : Option UInt32) : IO Unit := do
   if let some fd := fd then
@@ -2059,7 +2091,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
             owned := ← IO.mkRef (conns.map (·.fd)), signals := signals.map (·.1),
             signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
             saveRecord := record.save, saveFinal := record.saveFinal,
-            dropFinal := record.restoreFinal none }
+            dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id }
         let (rt, answered) ← runEffect rt (.send w.asker .done)
         let latest ← IO.mkRef (← pump rt (cut ++ answered))
         return (notifyFd, latest)
@@ -2139,7 +2171,8 @@ def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : 
              childPid := taken.program.pid, programFd := some taken.program, owned := ← IO.mkRef [],
              signals := signals.map (·.1), signalWrite := signals.map (·.2), locks := taken.locks,
              daemonLock := some taken.daemonLock, saveCkpt, dropCkpt, saveRecord := record.save,
-             saveFinal := record.saveFinal, dropFinal := record.restoreFinal none } :
+             saveFinal := record.saveFinal, dropFinal := record.restoreFinal none,
+             refreshFiles := refreshFiles id } :
             Rt M)
     run id login record latest
   finally
@@ -2618,7 +2651,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
                    signals := signals.map (·.1), signalWrite := signals.map (·.2), locks,
                    daemonLock, notifyFd, saveCkpt := saveCkpt (pure true), dropCkpt,
                    saveRecord := record.save, saveFinal := record.saveFinal,
-                   dropFinal := record.restoreFinal none } :
+                   dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id } :
                   Rt M)
           run id argv.isEmpty record latest
         finally

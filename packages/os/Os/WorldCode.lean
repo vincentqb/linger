@@ -464,6 +464,14 @@ def renameNew (src dst : String) : IO Bool := do
   checkCString "renameNew destination" dst
   Boundary.renameNew src dst
 
+/-- Set the access and modification times of the entry at `path` to `seconds` since the epoch, or
+to now with `none`, as utimensat(2) does with `AT_SYMLINK_NOFOLLOW`, so that a link's own times are
+set and not those of what it names; its status change time becomes now: `true` once set, `false`
+when `path` names nothing. Any other failure throws. -/
+def setTimes (path : String) (seconds : Option Nat) : IO Bool := do
+  checkCString "setTimes path" path
+  Boundary.setTimes path seconds.isNone (UInt64.ofNat (seconds.getD 0))
+
 /-- Ask the device to keep what the file system holds of the file at `path`, or with
 `directory` of the directory there, which must be one: open it read-only, flush it and close
 it. That is fsync(2), and on macOS fcntl(F_FULLFSYNC), since fsync there leaves the data in the

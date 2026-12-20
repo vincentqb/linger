@@ -1441,6 +1441,7 @@ def testCStringInputs : IO Unit :=
           (← throws (makeDirs 0o700 ((dir / "made").toString ++ suffix))) &&
           (← throws (openDir ((dir / "made").toString ++ suffix) false)))
     check "fsyncPath rejects a NUL path" (← throws (fsyncPath (file ++ suffix)))
+    check "setTimes rejects a NUL path" (← throws (setTimes (file ++ suffix) none))
     for (kind, prog, args, logPath) in
       #[("program", "/bin/sh" ++ suffix, #["-c", "exit 0"], ""),
         ("argument", "/bin/sh", #["-c", "exit 0" ++ suffix], ""),
@@ -1516,6 +1517,34 @@ def testPlace : IO Unit :=
         ((← linkNew (at_ "a") (at_ "c")) && (← read "a") == some "a" && (← read "c") == some "a")
     check "renameNew onto a free name moves the name"
         ((← renameNew (at_ "c") (at_ "d")) && (← read "c") == none && (← read "d") == some "a")
+
+/-- `setTimes` sets an entry's access and modification times to a given second, or to now, and a
+link's own times rather than those of what it names; on a name that names nothing it answers
+`false` and throws nothing. -/
+def testTimes : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let file := (dir / "file").toString
+    let link := (dir / "link").toString
+    let timesOf (path : String) : IO (Int × Int) := do
+      let info ← System.FilePath.symlinkMetadata path
+      return (info.accessed.sec, info.modified.sec)
+    IO.FS.writeFile file ""
+    let given : Int := 1000000000
+    let set ← orFalse (setTimes file (some given.toNat))
+    check "setTimes sets a file's times to a given second"
+        (set && (← timesOf file) == (given, given))
+    let before : Int := (← realtimeS).toNat
+    let now ← orFalse (setTimes file none)
+    let (accessed, modified) ← timesOf file
+    check "setTimes with none sets a file's times to now"
+        (now && accessed ≥ before - 1 && modified ≥ before - 1)
+    let made ← IO.Process.output { cmd := "ln", args := #["-s", file, link] }
+    let linked ← orFalse (setTimes link (some given.toNat))
+    check "setTimes sets a link's own times and not those of what it names"
+        (made.exitCode == 0 && linked && (← timesOf link) == (given, given) &&
+          (← timesOf file) == (accessed, modified))
+    check "setTimes on a name that names nothing answers false"
+        ((← (setTimes (dir / "missing").toString none).toBaseIO) matches .ok false)
 
 /-- `openDir` says what is at a path and holds a directory it opens: a directory's owner and mode
 come from the descriptor, this user's and the mode it was given; a link at the path's last name is
@@ -2028,6 +2057,7 @@ def allChecks : IO UInt32 := do
   testDeepCwd
   testDurable
   testPlace
+  testTimes
   testOpenDir
   testModes
   testWriteOnce

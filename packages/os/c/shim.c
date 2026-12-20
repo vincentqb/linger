@@ -1301,6 +1301,21 @@ LEAN_EXPORT lean_obj_res linger_rename_new(b_lean_obj_arg src, b_lean_obj_arg ds
     return io_err("rename(no replace)");
 }
 
+/* linger_set_times : @& String -> Bool -> UInt64 -> IO Bool
+ * Set the access and modification times of the entry at `path`, a link itself and not what it
+ * names (AT_SYMLINK_NOFOLLOW), to `seconds` since the epoch, or to now with `now`; its status
+ * change time becomes now. true once set, false when the path names nothing (ENOENT). */
+LEAN_EXPORT lean_obj_res linger_set_times(b_lean_obj_arg path, uint8_t now, uint64_t seconds) {
+    struct timespec times[2];
+    times[0].tv_sec = (time_t)seconds;
+    times[0].tv_nsec = 0;
+    times[1] = times[0];
+    if (utimensat(AT_FDCWD, lean_string_cstr(path), now ? NULL : times, AT_SYMLINK_NOFOLLOW) == 0)
+        return lean_io_result_mk_ok(lean_box(1));
+    if (errno == ENOENT) return lean_io_result_mk_ok(lean_box(0));
+    return io_err("utimensat");
+}
+
 /* -------------------------------------------------------------------- */
 /* processes                                                             */
 
