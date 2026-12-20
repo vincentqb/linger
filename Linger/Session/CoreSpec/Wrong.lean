@@ -1377,6 +1377,54 @@ def takesInUse (N : Directory) : Directory :=
   { N with
     migrate := fun _ t => t.map fun e => if holdsBidi e.1 then (Target.Name.shown e.1, e.2) else e }
 
+/-- A wrong directory: `N`, but a migration takes no live process for a holder of a session's lock,
+as one that tries no lock would, so that it moves the files of a session an older linger's daemon
+still runs and writes. The headline that a migration moves each session ID whole is shown to
+reject it. -/
+@[expose]
+def movesHeld (N : Directory) : Directory :=
+  { N with
+    relocate := fun old target => N.relocate (old.map fun g => { g with held := false }) target }
+
+/-- A wrong directory: `N`, but a migration reads nothing of the state directory it moves to, so
+that it moves a session onto the files a session there holds and gives it the names a session
+there goes by. The headline that a migration moves each session ID whole is shown to reject it. -/
+@[expose]
+def overwrites (N : Directory) : Directory :=
+  { N with relocate := fun old _ => N.relocate old { files := [], ids := [], names := [] } }
+
+/-- A wrong directory: `N`, but a migration removes the records of a session whose files or ID the
+state directory it moves to already holds, as one that takes them for a leftover copy would. The
+headline that a migration moves each session ID whole is shown to reject it. -/
+@[expose]
+def removesRecords (N : Directory) : Directory :=
+  { N with
+    relocate := fun old target =>
+      { N.relocate old target with
+        removes :=
+          (N.relocate old target).removes ++
+            (old.filter fun g => !g.held && g.blocked target).flatMap (·.records) } }
+
+/-- A wrong directory: `N`, but a migration moves only the files of the state directory itself and
+leaves a session's logs, locks and names entries behind, so that the old place's table leads its
+names to an ID that left. The headline that a migration moves each session ID whole is shown to
+reject it. -/
+@[expose]
+def leavesBehind (N : Directory) : Directory :=
+  { N with
+    relocate := fun old target =>
+      { N.relocate old target with
+        moves := (N.relocate old target).moves.filter (·.dir == ""), names := [] } }
+
+/-- A wrong directory: `N`, but a migration leaves in the old place each session that goes by a
+name the target already goes by, as a name or an ID, where only an older linger run without HOME
+reaches it. The headline that a migration moves each session ID whole is shown to reject it. -/
+@[expose]
+def strands (N : Directory) : Directory :=
+  { N with
+    relocate := fun old target =>
+      N.relocate (old.filter fun g => !g.names.any target.taken.contains) target }
+
 end Directory
 
 end Linger.Session.Names

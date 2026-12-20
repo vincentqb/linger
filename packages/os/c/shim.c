@@ -19,6 +19,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pwd.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -1785,6 +1786,36 @@ LEAN_EXPORT lean_obj_res linger_open_image(uint32_t pid) {
 /* getpid, chmod, both clocks, hostname, stdin tty detection, the
  * full-write loop, a detached start, by /bin/sh, and a terminal's raw
  * mode, by /bin/stty, are Lean/core; see packages/os/Os/WorldCode.lean. */
+
+/* linger_account_home : IO ByteArray
+ * The home of the account this process runs as: the pw_dir of the account database's entry for
+ * the real user id (getpwuid_r(3) of getuid(2)), its bytes as they are, or none, empty, where the
+ * database has no entry for the id or the entry names no home. A buffer too small for the entry
+ * (ERANGE) is doubled, up to 1 MiB; any other failure of the lookup throws. */
+LEAN_EXPORT lean_obj_res linger_account_home(void) {
+    long hint = sysconf(_SC_GETPW_R_SIZE_MAX);
+    size_t size = hint > 0 && hint < (1L << 20) ? (size_t)hint : 1024;
+    for (;;) {
+        char *buf = malloc(size);
+        if (!buf) return io_err("malloc");
+        struct passwd entry, *found = NULL;
+        int r = getpwuid_r(getuid(), &entry, buf, size, &found);
+        if (r == ERANGE && size < ((size_t)1 << 20)) {
+            free(buf);
+            size *= 2;
+            continue;
+        }
+        if (r != 0) {
+            free(buf);
+            return io_err_code("getpwuid_r", r);
+        }
+        size_t len = found && found->pw_dir ? strlen(found->pw_dir) : 0;
+        lean_object *home = lean_alloc_sarray(1, len, len);
+        if (len) memcpy(lean_sarray_cptr(home), found->pw_dir, len);
+        free(buf);
+        return lean_io_result_mk_ok(home);
+    }
+}
 
 /* linger_tcgetpgrp : UInt32 -> IO Int64
  * The foreground process group of the terminal open on fd, the session's pty

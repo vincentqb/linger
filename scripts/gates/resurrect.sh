@@ -10,15 +10,15 @@ code_grep '^[[:space:]]+let content ← IO[.]FS[.]readFile path$' Linger/Import/
 code_grep '^[[:space:]]+let panes ← IO[.]ofExcept [(]parseSave home content[)]$' Linger/Import/WorldCode.lean >/dev/null \
   || fail "the save reader no longer consumes the proved whole-save parser"
 import_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/WorldCode.lean)"
-# The import reads HOME, which a save's `~` stands for, and XDG_DATA_HOME, where tmux-resurrect
-# keeps its saves when no other place has one, as linger reads a variable that names a path
-# (`Paths.pathVar`, `Paths.readPath`, `Env.xdgOf`): one whose bytes are not UTF-8 is refused,
-# naming it, and not taken as a foreign save that cannot be read, and `readable` refuses it before
-# the chooser and `serve` draw or write anything. Linger.App.Suites.Manager and
+# The import reads the one home, which a save's `~` stands for (`Paths.home`), and XDG_DATA_HOME,
+# where tmux-resurrect keeps its saves when no other place has one, as linger reads a variable that
+# names a path (`Paths.pathVar`, `Paths.readPath`, `Env.xdgOf`): one whose bytes are not UTF-8 is
+# refused, naming it, and not taken as a foreign save that cannot be read, and `readable` refuses
+# it before the chooser and `serve` draw or write anything. Linger.App.Suites.Manager and
 # Linger.App.Suites.Serve run them with HOME not UTF-8, and Linger.Import.Suites.Interop with a
 # relative XDG_DATA_HOME.
 for tie in \
-  'private def latest : IO [(]Option [(]System[.]FilePath × List Pane[)][)] := do let home ← Paths[.]pathVar "HOME" let data ← Paths[.]readPath Linger[.]Os[.]Env[.]xdgOf "XDG_DATA_HOME"' \
+  'private def latest : IO [(]Option [(]System[.]FilePath × List Pane[)][)] := do let home ← Paths[.]home let data ← Paths[.]readPath Linger[.]Os[.]Env[.]xdgOf "XDG_DATA_HOME"' \
   '[|] [.]ok [(][.]ok found[)] => return found [|] [.]ok [(][.]error why[)] => throw [(]IO[.]userError why[)]' \
   'pure <[|] [(]data[.]value "XDG_DATA_HOME"[)][.]map fun data =>' \
   'def readable : IO Unit := do discard <[|] Paths[.]pathVar "HOME" discard <[|] Paths[.]xdgVar "XDG_DATA_HOME"'; do
@@ -50,10 +50,10 @@ for tie in \
 done
 # An adoption refuses what the resumed session's daemon would refuse right after it finds the pane,
 # before it reads the pane's capture or writes its checkpoint, decided as that daemon decides it, so
-# that the refusal writes nothing: where the pane's directory is gone, a HOME that is unset or empty
-# (`Env.resumeIn`) or whose bytes are not UTF-8, and given no command, a SHELL whose bytes are not
-# UTF-8.
-flat_has "$import_code" 'let some pane := panes[.]find[?] [(]·[.]name == name[)] [|] return [.]none let present ← System[.]FilePath[.]isDir pane[.]dir unless present do discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn name [(]← Paths[.]pathVar "HOME"[)] pane[.]dir present[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL" let contents ← capturedPane [(]← readArchive save[)] pane' \
+# that the refusal writes nothing: where the pane's directory is gone, no home (`Paths.home`,
+# `Env.resumeIn`) or a HOME whose bytes are not UTF-8, and given no command, a SHELL whose bytes are
+# not UTF-8.
+flat_has "$import_code" 'let some pane := panes[.]find[?] [(]·[.]name == name[)] [|] return [.]none let present ← System[.]FilePath[.]isDir pane[.]dir unless present do discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn name [(]← Paths[.]home[)] pane[.]dir present[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL" let contents ← capturedPane [(]← readArchive save[)] pane' \
   || fail "an adoption writes a pane's checkpoint before it refuses what its session's daemon would refuse"
 # Captures belong to the adjacent latest save only. Freeze their revision across
 # reading and extraction, and read the exact proved member to stdout. No saved command is run.

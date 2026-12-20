@@ -112,6 +112,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     exportMs (10 s) and an attached title's sample titleSampleMs (1 s).
 #   Session/WorldCode/Takeover: an older daemon's stop, every 10 ms for at most the hang bound
 #     (`Os.hangMs`, 10 s), and its end once it is killed, as `Pidfd.endsBy` waits, as long.
+#   Session/WorldCode/Migrate: the names lock of the place where an older linger kept its
+#     sessions, which a rename of that linger holds, every 10 ms for at most lockWaitMs (10 s).
 #   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most
 #     lockWaitMs (10 s).
 #   Session/WorldCode/Paths: a daemon's daemon lock, which a probe holds only for its one
@@ -159,6 +161,7 @@ Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Daemon.lean: discard <| nap deadline 10
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Migrate.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Session/WorldCode/Paths.lean: acquire path (Os.Shell.nap deadline 10) listed
 Linger/Session/WorldCode/Paths.lean: Os.Shell.nap deadline 10

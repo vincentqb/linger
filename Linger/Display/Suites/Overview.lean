@@ -4,6 +4,7 @@ public import Verify.Harness
 import Linger.Display.CoreCode.Listing
 import Terminal.CoreCode.Vt
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Target.CoreCode.Name
 
 public section
 
@@ -227,12 +228,11 @@ def columns (e : Env) : IO Unit := do
 /-- The overview suite: explicit `linger ls` lists, exits and never reads stdin. -/
 def run : IO UInt32 :=
   Env.suite "overview" fun e => do
-    -- With every state override absent, fallback storage is still per-user.
-    let uid ← Os.Shell.getuid
-    let (vrc, vout, _) ←
-      e.cliEnv #[("LINGER_DIR", none), ("XDG_STATE_HOME", none), ("HOME", none)] #["--version"]
-    expect (vrc == 0 && has vout s!"state:   /tmp/linger-{uid}/state/")
-        "HOME-less state fallback is namespaced by uid"
+    -- Without LINGER_DIR or XDG_STATE_HOME, the state is the home's, per host.
+    let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+    let (vrc, vout, _) ← e.cliEnv #[("LINGER_DIR", none), ("XDG_STATE_HOME", none)] #["--version"]
+    expect (vrc == 0 && has vout s!"state:   {e.home}/.local/state/linger/{host}\n")
+        "the state without LINGER_DIR or XDG_STATE_HOME is the home's, namespaced by host"
     -- empty state: the explicit listing says so and exits 0 within the deadline
     let emptyLine := terminalListing .plain none []
     match ← e.cliTimeout #["ls"] with

@@ -1268,8 +1268,11 @@ structure Stranded where
   id : String
   /-- Whether an older linger reads the command's environment as another namespace than this one:
   as one that sets `XDG_RUNTIME_DIR` empty and no `LINGER_DIR`, which an older linger reads as the
-  directory `/linger`, or a relative XDG base directory, which an older linger takes as a
-  directory where this one ignores it. -/
+  directory `/linger`, a relative XDG base directory, which an older linger takes as a directory
+  where this one ignores it, or, with no `LINGER_DIR` and no absolute `XDG_STATE_HOME`, a `HOME`
+  that is not an absolute path, below which, or below `/tmp` where it is unset or empty, an older
+  linger keeps its state where this one keeps it in the account's home or nowhere
+  (`Os.Env.stateOf`). -/
   misread : Bool
   /-- Whether the daemon's image is the command's own binary. -/
   self : Bool

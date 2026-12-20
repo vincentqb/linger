@@ -1036,11 +1036,13 @@ def closeInherited : IO Unit := do
       if (flags &&& 0o2000000) == 0 then
         close fd.toUInt32
 
-/-- The account's home directory, as the account database has it, `""` when it has none. It
-reads no environment variable. -/
+/-- The home of the account linger runs as, as the account database has it: the home of the
+entry for the real user id (getpwuid_r(3) of getuid(2)), `""` where there is no entry, it names no
+home, its bytes are not UTF-8 or the lookup fails. It reads no environment variable, and every
+home linger takes from the account comes from here. -/
 def accountHome : IO String := do
   try
-    return ((← Std.Async.System.getCurrentUser).homeDir.map (·.toString)).getD ""
+    return (String.fromUTF8? (← Boundary.accountHome)).getD ""
   catch _ =>
     return ""
 

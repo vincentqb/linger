@@ -2,6 +2,7 @@ module
 
 public import Linger.Display.Suites.Overview
 import Linger.Os.CoreCode.Env
+import Linger.Session.Suites.Migrate
 import Linger.Session.WorldCode.Paths
 import Linger.Target.CoreCode.Name
 
@@ -10,18 +11,20 @@ public section
 /-! # Linger.Session.Suites.Paths — directory fallback checks included in the overview suite
 
 Each probe runs in a fresh process with all four directory variables explicitly
-set or removed, and some set to bytes that are not UTF-8 (`Env.cliBytes`). It only resolves
+set or removed, and some set to bytes that are not UTF-8 (`probeRun`). It only resolves
 names, so a broken fallback cannot create a directory at the filesystem root. One check runs
 linger itself, with a LINGER_DIR that is not UTF-8, in a directory of its own. How linger judges a
 directory it would keep sockets or state in runs on places planted in a scratch directory and at
-`/`, which root owns (`judged`), the fallback `/tmp/linger-$UID/state/<host>` by its shape alone,
-at a scratch path, since its own comes from the user's id; and linger itself refuses a LINGER_DIR
+`/`, which root owns (`judged`), a chain of three directories linger chose by its shape alone, at a
+scratch path; and linger itself refuses a LINGER_DIR
 root owns, one below a file, whose ESC the line that refuses it shows as U+FFFD, and a link where
 it chose its sockets' directory. As root, who owns `/`, neither check of `/` has another user's
 directory to judge, so neither judges it or starts linger there: each fails.
 linger also refuses a LINGER_DIR others may enter and one its owner may not write in, leaving each
 as it was, and reaches HOME's state through a link at `.local/state/linger`, but not at the
-`<host>` it chose below it. -/
+`<host>` it chose below it. Where nothing names a directory for the state, its place is why linger
+refuses; an upgraded image works in the state its handoff is in; and the move of an older linger's
+sessions runs between scratch places (`Linger.Session.Suites.Migrate`). -/
 
 namespace Linger.Session.Suites.Paths
 
@@ -41,24 +44,59 @@ def probe : IO UInt32 := do
     IO.eprintln s!"linger: {e}"
     return 1
 
-private def check (e : Env) (name sockets state : String)
+/-- The probe, this executable run again in the home of `e`, with the changes `extra` to the
+environment `e` gives a program (`Env.procEnv`) and then each of `bytes`' variables set to the
+bytes `printf` writes of its format, by a shell, under the guard of a command (`commandMs`): its
+exit code, standard output and standard error. It resolves names alone and keeps nothing, so it may
+name the places that hold the user's sessions, where no linger a check starts may keep anything
+(`guardRun`). -/
+private def probeRun (e : Env) (extra : Array (String × Option String))
+    (bytes : Array (String × String) := #[]) : IO (UInt32 × String × String) := do
+  let sets :=
+    bytes.toList.map fun (name, format) => s!"{name}=\"$(printf '{format}')\"; export {name}; "
+  let child ←
+    launch
+        (IO.Process.spawn
+          { cmd := "/bin/sh",
+            args := #["-c", String.join sets ++ "exec \"$0\" --paths-probe", e.bin],
+            cwd := some e.home, env := e.procEnv ++ extra, stdin := .null, stdout := .piped,
+            stderr := .piped })
+  let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+  let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
+  match ← waitOrKill child commandMs with
+  | some code =>
+    return (code, ← IO.ofExcept (← IO.wait out), ← IO.ofExcept (← IO.wait err))
+  | none =>
+    hung "the paths probe to end" commandMs
+    recordFailure
+    return (137, "", "")
+
+/-- What the probe writes where it resolves the sockets' directory `sockets` and the state's
+`state`, or, where there is no state's directory, the account having no absolute home, what it
+says on standard error: its exit code, standard output and standard error. -/
+private def resolved (sockets : String) (state : Option String) : UInt32 × String × String :=
+  match state with
+  | some state => (0, s!"{sockets}\n{state}\n", "")
+  | none => (1, "", s!"linger: {Linger.Os.Env.stateRefusal}\n")
+
+private def check (e : Env) (name sockets : String) (state : Option String)
     (override runtime stateHome home : Option String := none) : IO Unit := do
-  let (rc, out, err) ←
-    e.cliEnv
+  let got ←
+    probeRun e
         #[("LINGER_DIR", override), ("XDG_RUNTIME_DIR", runtime), ("XDG_STATE_HOME", stateHome),
           ("HOME", home)]
-        #["--paths-probe"]
-  expect (rc == 0 && out == s!"{sockets}\n{state}\n" && err.isEmpty) name
+  expect (got == resolved sockets state)
+      s!"{name} (rc={got.1}, out={got.2.1.quote}, err={got.2.2.quote})"
 
-/-- `check`, with `bytes`' variables then set to the bytes `printf` writes of each format
-(`Env.cliBytes`): the probe answers `rc` and writes exactly `out` and `err`. -/
+/-- `check`, with `bytes`' variables then set to the bytes `printf` writes of each format: the
+probe answers `rc` and writes exactly `out` and `err`. -/
 private def checkBytes (e : Env) (name : String) (bytes : Array (String × String)) (rc : UInt32)
     (out err : String) (override runtime stateHome home : Option String := none) : IO Unit := do
   let (code, stdout, stderr) ←
-    e.cliBytes
+    probeRun e
         #[("LINGER_DIR", override), ("XDG_RUNTIME_DIR", runtime), ("XDG_STATE_HOME", stateHome),
           ("HOME", home)]
-        bytes #["--paths-probe"]
+        bytes
   expect (code == rc && stdout == out && stderr == err)
       s!"{name} (rc={code}, out={stdout.quote}, err={stderr.quote})"
 
@@ -252,9 +290,11 @@ private def judged (root : System.FilePath) : IO Unit := do
       s!"another user's directory is refused, named or reached through a link the person named \
         (said {rootDir.quote} and {throughLink.quote})"
 
-/-- linger refuses a LINGER_DIR another user owns, `/`, which root owns, saying so on one line,
-and answers 1. As root, who owns `/`, there is no directory of another user's to name, so there the
-check starts no linger and fails. -/
+/-- linger refuses a LINGER_DIR another user owns, `/`, which root owns, reached through a link the
+person named, saying so on one line, and answers 1: a check starts no linger whose LINGER_DIR is
+outside scratch (`guardRun`), and a LINGER_DIR the person named may be a link. As root, who owns
+`/`, there is no directory of another user's to name, so there the check starts no linger and
+fails. -/
 private def refusedRoot : IO Unit := do
   if (← Os.Shell.getuid) == 0 then
     expect false "linger refuses a LINGER_DIR another user owns: not checked as root, who owns `/`"
@@ -263,8 +303,12 @@ private def refusedRoot : IO Unit := do
       let real ←
         Env.at ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString home.toString
             (home / "home").toString
-      let (rc, out, err) ← real.cliEnv #[("LINGER_DIR", some "/")] #["ls"]
-      expect (rc == 1 && out.isEmpty && err == "linger: refusing the directory /: owned by uid 0\n")
+      let link := home / "to root"
+      plant (System.FilePath.mk "/") link
+      let (rc, out, err) ← real.cliEnv #[("LINGER_DIR", some link.toString)] #["ls"]
+      expect
+          (rc == 1 && out.isEmpty &&
+            err == s!"linger: refusing the directory {link}: owned by uid 0\n")
           s!"linger refuses a LINGER_DIR another user owns with one line and answers 1 (rc={rc}, \
           out={out.quote}, err={err.quote})"
 
@@ -402,44 +446,81 @@ private def stateHome : IO Unit :=
         s!"linger refuses a link at the host's directory below HOME's state with one line and \
           answers 1 (rc={rc}, out={out.quote}, err={err.quote}, left {left})"
 
+/-- Where nothing names a directory for the state, linger's place for it is why linger refuses,
+before it keeps anything (`Paths.Place.ofState`, `Env.stateRefusal`), and otherwise the directory
+the person named, or the host's below the base linger chose; and an upgraded image works in the
+state directory that holds the `logs` its handoff is in (`Paths.handedState`), as where an older
+build kept it, and in none of a handoff path of another shape. -/
+private def statePlaces : IO Unit := do
+  let ofState := Linger.Session.Shell.Paths.Place.ofState
+  let refused :=
+    match ofState none with
+    | .error why => why == Linger.Os.Env.stateRefusal
+    | .ok _ => false
+  let named :=
+    match ofState (some (.named "/named")) with
+    | .ok p => p == .ofNamed "/named"
+    | .error _ => false
+  let chosen :=
+    match ofState (some (.chosen "/base" "host")) with
+    | .ok p => p == { base := "/base", named := false, chosen := ["host"] }
+    | .error _ => false
+  expect (refused && named && chosen)
+      s!"where nothing names a directory for the state, linger refuses, saying why, before it \
+        keeps anything (refused {refused}, named {named}, chosen {chosen})"
+  let handed := Linger.Session.Shell.Paths.handedState
+  expect
+      (handed "a1" "/old/state/host/logs/a1.handoff" == some "/old/state/host" &&
+        handed "a1" "/old/state/host/logs/b2.handoff" == none &&
+        handed "a1" "/old/state/host/a1.handoff" == none)
+      "an upgraded image works in the state directory whose logs hold its handoff, and in none of \
+        a handoff path of another shape"
+
 /-- The directory fallbacks' probes, which `e` runs in its home: every probe overrides the
-harness's LINGER_DIR, and no fixture directory is used. -/
+harness's LINGER_DIR, and no fixture directory is used. Without HOME, or with one that is empty or
+relative, the state is the home of the user's entry in the account database
+(`Os.Shell.accountHome`), and where that is no absolute path, nowhere, which the probe refuses. -/
 private def probes (e : Env) : IO Unit := do
   let uid ← Os.Shell.getuid
   let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
   let sockets := s!"/tmp/linger-{uid}"
-  let state := s!"{sockets}/state/{host}"
+  let account ← Os.Shell.accountHome
+  let state :=
+    if account.startsWith "/" then some s!"{account}/.local/state/linger/{host}" else none
   let home := "/tmp/linger paths/home"
-  let homeState := s!"{home}/.local/state/linger/{host}"
+  let homeState := some s!"{home}/.local/state/linger/{host}"
   let runtime := "/tmp/linger paths/runtime"
   let stateHome := "/tmp/linger paths/state"
   let xdgState := s!"{stateHome}/linger/{host}"
-  check e "unset directory variables use uid and host fallbacks" sockets state
+  check e "unset directory variables use the uid fallback and the account's home" sockets state
   check e "empty XDG_RUNTIME_DIR uses the uid fallback" sockets state (runtime := some "")
   check e "empty XDG_STATE_HOME falls through to HOME" sockets homeState (stateHome := some "")
       (home := some home)
-  check e "empty HOME uses the uid and host state fallback" sockets state (home := some "")
+  check e "empty HOME uses the account's home" sockets state (home := some "")
   check e "all empty fallback variables behave as absent" sockets state (runtime := some "")
       (stateHome := some "") (home := some "")
   check e "nonempty XDG directories take precedence and preserve spaces" s!"{runtime}/linger"
-      xdgState (runtime := some runtime) (stateHome := some stateHome) (home := some home)
+      (some xdgState) (runtime := some runtime) (stateHome := some stateHome) (home := some home)
   check e "nonempty HOME supplies state when XDG_STATE_HOME is absent" sockets homeState (home :=
       some home)
-  check e "nonempty XDG_STATE_HOME takes precedence over empty HOME" sockets xdgState (stateHome :=
-      some stateHome) (home := some "")
+  check e "nonempty XDG_STATE_HOME takes precedence over empty HOME" sockets (some xdgState)
+      (stateHome := some stateHome) (home := some "")
   check e "LINGER_DIR overrides all fallback variables verbatim" "relative/override"
-      "relative/override" (override := some "relative/override") (runtime := some runtime)
+      (some "relative/override") (override := some "relative/override") (runtime := some runtime)
       (stateHome := some stateHome) (home := some home)
-  check e "explicitly empty LINGER_DIR remains an override" "" "" (override := some "") (runtime :=
-      some runtime) (stateHome := some stateHome) (home := some home)
-  -- the XDG Base Directory Specification ignores a relative base directory, so linger does
+  check e "explicitly empty LINGER_DIR remains an override" "" (some "") (override := some "")
+      (runtime := some runtime) (stateHome := some stateHome) (home := some home)
+  -- the XDG Base Directory Specification ignores a relative base directory, so linger does, and a
+  -- relative HOME names no home
   check e "a relative XDG_RUNTIME_DIR is ignored and uses the uid fallback" sockets state
       (runtime := some "relative/runtime")
   check e "a relative XDG_STATE_HOME is ignored and HOME supplies state" sockets homeState
       (stateHome := some "relative/state") (home := some home)
+  check e "a relative HOME is ignored and the account's home supplies state" sockets state (home :=
+      some "relative/home")
+  let (rc, out, err) := resolved sockets state
   checkBytes e "relative XDG directories that are not UTF-8 are ignored, not refused"
-      #[("XDG_RUNTIME_DIR", "relative\\377"), ("XDG_STATE_HOME", "relative\\377")] 0
-      s!"{sockets}\n{state}\n" ""
+      #[("XDG_RUNTIME_DIR", "relative\\377"), ("XDG_STATE_HOME", "relative\\377")] rc out err
   -- a variable that names a path and is not UTF-8 is refused where it is read, and never read
   -- as unset or as another text
   let unreadable := "/tmp/linger paths/\\377"
@@ -463,7 +544,9 @@ directory, which they leave empty. -/
 def run : IO UInt32 := do
   let bin := (← IO.appPath).toString
   IO.FS.withTempDir fun home => do
-      probes (← Env.at bin "" home.toString)
+      -- no linger runs in this `Env`, which names no state directory: the probe runs alone
+      -- (`probeRun`), never through `Env.cli`, which would refuse it
+      probes { bin, dir := "", home := home.toString, unpassed := ← unpassedNames }
   unreadableStart
   IO.FS.withTempDir judged
   refusedRoot
@@ -472,6 +555,8 @@ def run : IO UInt32 := do
   refusedOpen
   refusedUnwritable
   stateHome
+  statePlaces
+  Linger.Session.Suites.Migrate.run
   -- The overview's verdict counts these checks' failures too.
   Linger.Display.Suites.Overview.run
 

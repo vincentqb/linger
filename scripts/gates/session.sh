@@ -92,8 +92,10 @@ for tie in \
   'private def valueAs [(]policy : Option [(]List UInt8[)] → Linger[.]Os[.]Env[.]PathRead[)] [(]name : String[)] : IO [(]Option String[)] := do match [(]← readPath policy name[)][.]value name with [|] [.]ok value => return value [|] [.]error why => throw [(]IO[.]userError why[)]' \
   'def pathVar [(]name : String[)] : IO [(]Option String[)] := valueAs Linger[.]Os[.]Env[.]pathOf name' \
   'def xdgVar [(]name : String[)] : IO [(]Option String[)] := valueAs Linger[.]Os[.]Env[.]xdgOf name' \
-  'if let some d← pathVar "LINGER_DIR" then return [.]ofNamed d if let some d← xdgVar "XDG_RUNTIME_DIR" then return [{] base := d, named := false, chosen := [[]"linger"[]] [}] return [{] base := "[/]tmp", named := false, chosen := [[]s!"linger-[{]← Os[.]Shell[.]getuid[}]"[]] [}]' \
-  'if let some d← xdgVar "XDG_STATE_HOME" then return [{] base := s!"[{]d[}]/linger", named := false, chosen := [[]host[]] [}] if let some home← pathVar "HOME" then unless home[.]isEmpty do return [{] base := s!"[{]home[}]/[.]local/state/linger", named := false, chosen := [[]host[]] [}] return [{] base := "[/]tmp", named := false, chosen := [[]s!"linger-[{]← Os[.]Shell[.]getuid[}]", "state", host[]] [}]' \
+  'def Place[.]ofSockets [(]dir runtime : Option String[)] [(]uid : UInt32[)] : Place := match dir, runtime with [|] some dir, _ => [.]ofNamed dir [|] none, some runtime => [{] base := runtime, named := false, chosen := [[]"linger"[]] [}] [|] none, none => [{] base := "[/]tmp", named := false, chosen := [[]s!"linger-[{]uid[}]"[]] [}]' \
+  'private def socketPlace : IO Place := do let dir ← pathVar "LINGER_DIR" let runtime ← if dir[.]isSome then pure none else xdgVar "XDG_RUNTIME_DIR" return Place[.]ofSockets dir runtime [(]← Os[.]Shell[.]getuid[)]' \
+  'def home : IO [(]Option String[)] := do return Linger[.]Os[.]Env[.]homeDir [(]← pathVar "HOME"[)] [(]some [(]← entryHome[)][)]' \
+  'private def statePlace : IO Place := do let dir ← pathVar "LINGER_DIR" let stateHome ← if dir[.]isSome then pure none else xdgVar "XDG_STATE_HOME" let reached ← if dir[.]isSome [|][|] stateHome[.]isSome then pure none else home let host := sanitize [(]← Os[.]Shell[.]gethostname[)] IO[.]ofExcept [(]Place[.]ofState [(]Linger[.]Os[.]Env[.]stateDir dir stateHome reached host[)][)]' \
   'private def olderDirs [(]early : Bool[)] : IO Dirs := do if let some d← IO[.]getEnv "LINGER_DIR" then return [{] sockets := d, state := d [}] let uid ← Os[.]Shell[.]getuid let host := sanitize [(]← Os[.]Shell[.]gethostname[)] let runtime := [(]← IO[.]getEnv "XDG_RUNTIME_DIR"[)][.]filter fun d => early [|][|] !d[.]isEmpty let stateHome := [(]← IO[.]getEnv "XDG_STATE_HOME"[)][.]filter [(]!·[.]isEmpty[)] let home := [(]← IO[.]getEnv "HOME"[)][.]filter [(]!·[.]isEmpty[)]' \
   'def misreadByOlder : IO Bool := do let now ← dirs return [(]← olderDirs true[)] != now [|][|] [(]← olderDirs false[)] != now'; do
   flat_has "$paths_code" "$tie" \
@@ -114,8 +116,11 @@ path_vars='getEnv "(LINGER_DIR|HOME|SHELL|XDG_[A-Z_]+)"'
 # tells apart. These tie what runs to the parts: each writer of the os package takes the mode it
 # gives first, and the program passes `fileMode` to each writer of a file and `dirMode` to the one
 # of directories and to `Os.Shell.fchmod`, in `Paths.makeAbove` and `Paths.settle` alone, which
-# `Paths.ensureDir` alone reaches, makes no file or directory and sets no mode another way, and
-# spells no mode outside `Linger.Os.Env`, the policy's code and the wrong policies
+# `Paths.ensureDir` alone reaches, and in the move of an older linger's sessions, which makes only
+# the `names` and `.locks` of the state directory that linger kept them in, once it judged it and
+# each directory above it and found a file of a session there (`Shell.Migrate.run`), makes no file
+# or directory and sets no mode another way, and spells no mode outside `Linger.Os.Env`, the
+# policy's code and the wrong policies
 # `Linger.Os.CoreSpec.Wrong` gives `user_alone`'s kills; and its daemon binds only the two
 # sockets `Paths` names by `Session.listenPath` of the process bundle's `listens`, which
 # `user_alone` states is `Session.listensOf`, whose names no other program module spells but the
@@ -137,11 +142,14 @@ access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|floc
 [ -z "$access_bad" ] || {
   printf '%s\n' "$access_bad" >&2
   fail "a file or a directory linger makes takes a mode other than Linger.Os.Env.fileMode or Linger.Os.Env.dirMode (user_alone)"; }
+migrate_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Migrate.lean)"
 [ "$(code_count '(^|[^[:alnum:]_])(makeDirs?|fchmod)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
-    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 3 ] \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 4 ] \
   && [ "$(code_count '(^|[^[:alnum:]_])(makeDirs?|fchmod)([^[:alnum:]_]|$)' Linger/Session/WorldCode/Paths.lean)" -eq 3 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_])(makeDirs?|fchmod)([^[:alnum:]_]|$)' Linger/Session/WorldCode/Migrate.lean)" -eq 1 ] \
   && flat_has "$paths_code" 'def ensureDir [(]d : String[)] : IO Unit := do ensurePlace [(]← placeOf d[)]' \
-  || fail "a directory linger keeps its sessions in is made, or given a mode, other than by Paths.ensureDir, with Linger.Os.Env.dirMode (user_alone)"
+  && flat_has "$migrate_code" 'let first ← contents old if first[.]files[.]all [(]·[.]id[.]isNone[)] && first[.]entries[.]isEmpty then removeEmpty levels old return [[][]] for sub in [[]"names", "[.]locks"[]] do discard <[|] Os[.]Shell[.]makeDir Linger[.]Os[.]Env[.]dirMode s!"[{]old[}]/[{]sub[}]"' \
+  || fail "a directory linger keeps its sessions in is made, or given a mode, other than by Paths.ensureDir, with Linger.Os.Env.dirMode, or than the names and .locks of the judged state directory an older linger kept sessions in (user_alone)"
 # A directory linger keeps sockets or state in is judged as `user_alone` states
 # (`Linger.Os.Env.dirUse`, `Env.dirPolicy`): `Paths.settle` opens it with `Os.Shell.openDir`,
 # through a link only where the policy says so, judges what the descriptor holds by the policy, as
@@ -150,7 +158,10 @@ access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|floc
 # then each name linger chose below it, and `Paths.placeOf` keeps a directory of the environment's
 # chosen where a named namespace is the environment's, as the command line's is. No other program
 # module opens a directory so or judges one, and the names table judges its directory, if there is
-# one, before it reads it.
+# one, before it reads it. The move of an older linger's sessions opens each directory of the place
+# that linger kept them in through no link (`Shell.Migrate.entryAt`) and judges it before it reads
+# it or makes anything there, outermost first (`Migrate.judge`, `Shell.Migrate.run`): it reads none
+# that is not a directory of the user's own that no one else may write in, and makes none there.
 for tie in \
   'private def entryOf [(]follow : Bool[)] : Os[.]Shell[.]DirFound → Linger[.]Os[.]Env[.]Entry [|] [.]missing => if follow then [.]other else [.]missing [|] [.]link => [.]link [|] [.]other => [.]other [|] [.]directory _ owner mode => [.]directory owner mode' \
   'let first ← Os[.]Shell[.]openDir path false let decided := Linger[.]Os[.]Env[.]dirUse uid named [(]entryOf false first[)] if decided == [.]make then makeAbove path discard <[|] Os[.]Shell[.]makeDir Linger[.]Os[.]Env[.]dirMode path let follow := decided == [.]follow let found ← if decided == [.]make [|][|] follow then Os[.]Shell[.]openDir path follow else pure first try match Linger[.]Os[.]Env[.]dirUse uid named [(]entryOf follow found[)], found with [|] [.]use, _ => pure [(][)] [|] [.]close, [.]directory fd _ _ => Os[.]Shell[.]fchmod fd Linger[.]Os[.]Env[.]dirMode [|] [.]refuse why, _ => throw [(]IO[.]userError s!"refusing the directory [{]path[}]: [{]why[.]words[}]"[)] [|] _, _ => throw [(]IO[.]userError s!"refusing the directory [{]path[}]: it changed as linger made it"[)] finally if let [.]directory fd _ _ := found then Os[.]Shell[.]close fd' \
@@ -160,12 +171,21 @@ for tie in \
   flat_has "$paths_code" "$tie" \
     || fail "a directory linger keeps sockets or state in is used other than as Linger.Os.Env.dirUse judges it (user_alone): $tie"
 done
+for tie in \
+  'private def entryAt [(]path : String[)] : IO Linger[.]Os[.]Env[.]Entry := do match ← Os[.]Shell[.]openDir path false with [|] [.]missing => return [.]missing [|] [.]link => return [.]link [|] [.]other => return [.]other [|] [.]directory fd owner mode => Os[.]Shell[.]close fd return [.]directory owner mode' \
+  'def run [(]levels : List String[)] [(]target : Paths[.]Dirs[)] [(]look : String → IO Contents := contents[)] [(]link : String → String → IO Bool := Os[.]Shell[.]linkNew[)] : IO [(]List String[)] := do let uid ← Os[.]Shell[.]getuid let some old := levels[.]getLast[?] [|] return [[][]] for dir in levels do match Linger[.]Session[.]Migrate[.]judge uid dir [(]← entryAt dir[)] with [|] [.]read => pure [(][)] [|] [.]absent => return [[][]] [|] [.]skip why => return [[]Linger[.]Session[.]Migrate[.]skipTell dir why[]] for sub in [[]"[.]locks", "logs", "names"[]] do let dir := s!"[{]old[}]/[{]sub[}]" if let [.]skip why := Linger[.]Session[.]Migrate[.]judge uid dir [(]← entryAt dir[)] then return [[]Linger[.]Session[.]Migrate[.]skipTell dir why[]] let first ← contents old'; do
+  flat_has "$migrate_code" "$tie" \
+    || fail "the place an older linger kept its sessions in is read before each of its directories is judged (user_alone): $tie"
+done
 [ "$(code_count 'Os[.]Shell[.]openDir' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' \
-    ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+    ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 3 ] \
+  && [ "$(code_count 'Os[.]Shell[.]openDir' Linger/Session/WorldCode/Migrate.lean)" -eq 1 ] \
+  && [ "$(code_count 'entryAt' Linger/Session/WorldCode/Migrate.lean)" -eq 3 ] \
   && [ "$(code_count 'Linger[.]Os[.]Env[.]dirUse' 'Linger/*.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
-  || fail "a directory linger keeps sockets or state in is opened or judged outside Paths.settle (user_alone)"
-! code_grep '(^|[^[:alnum:]_])(IO[.]FS[.](writeFile|writeBinFile|createDir|createDirAll|withFile|Handle[.]mk|createTempFile|withTempFile|createTempDir|withTempDir)|setAccessRights|chmod)([^[:alnum:]_]|$)' \
+  || fail "a directory linger keeps sockets or state in is opened or judged outside Paths.settle and the move of an older linger's sessions (user_alone)"
+# A tell that asks the person to run `chmod go-w` on a directory is no call of it.
+! code_grep '(^|[^[:alnum:]_])((IO[.]FS[.](writeFile|writeBinFile|createDir|createDirAll|withFile|Handle[.]mk|createTempFile|withTempFile|createTempDir|withTempDir)|setAccessRights)([^[:alnum:]_]|$)|chmod([^[:alnum:]_ ]|$| [^g]| g[^o]| go[^-]))' \
     'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
   || fail "the program makes a file or a directory, or sets a mode, other than through the os package's writers, which take the mode Linger.Os.Env gives (user_alone)"
@@ -242,13 +262,53 @@ done
 # A session's name is placed only where none is (`one_name`, `Os.Place.NoReplace`): every entry and
 # every fresh ID's lock is placed through the names directory's `call` (`Linger.Session.names`),
 # which never replaces a name, and nothing else in the session library links or renames without
-# replacing. `rename` decides by its `renamePlan` (`rename_plan`) from what it read holding the
-# names lock.
+# replacing but the move of an older linger's sessions, which places each file of one where no file
+# is, a link, `Os.Shell.linkNew` as `Shell.Migrate.run` passes it but where a check fails it as across
+# file systems, or else a copy that `Os.Shell.createFile` places so (`Shell.Migrate.place`), and each
+# of its names through the names directory's own write (`Shell.Names.create`). `rename` decides by
+# its `renamePlan` (`rename_plan`) from what it read holding the names lock.
 names_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Names.lean)"
 flat_has "$names_code" 'private def place [(]op : Linger[.]Session[.]Names[.]Op[)] [(]src dst : String[)] : IO Bool := do match Linger[.]Session[.]names[.]call op with [|] [.]link => Os[.]Shell[.]linkNew src dst [|] [.]renameNew => Os[.]Shell[.]renameNew src dst [|] [.]replace => throw' \
   || fail "a session's name is placed other than through Linger.Session.names.call, which never replaces one"
-[ "$(code_count 'Os[.]Shell[.](linkNew|renameNew)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
-  || fail "a link or a rename that may not replace is made outside Names.place"
+flat_has "$migrate_code" 'private def place [(]src dst : String[)] [(]lock : Option UInt32[)] [(]link : String → String → IO Bool[)] : IO [(]Option Placed[)] := do match ← [(]link src dst[)][.]toBaseIO with [|] [.]ok true => return some [{] path := dst, holder := lock, own := false [}] [|] [.]ok false => return none [|] [.]error _ => let bytes ← if lock[.]isSome then pure ByteArray[.]empty else IO[.]FS[.]readBinFile src unless ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode dst bytes do return none' \
+  || fail "a file of an older linger's session is placed other than where no file is (state_moves_whole)"
+[ "$(code_count 'Os[.]Shell[.](linkNew|renameNew)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 3 ] \
+  && [ "$(code_count 'Os[.]Shell[.](linkNew|renameNew)' Linger/Session/WorldCode/Migrate.lean)" -eq 1 ] \
+  || fail "a link or a rename that may not replace is made outside Names.place and Migrate.place"
+# An older linger's sessions move as the names directory plans it (`state_moves_whole`,
+# `Linger.Session.names.relocate`), of the groups of what the old place holds, read again once this
+# process took the locks of each ID there, and of what the target holds: each ID the plan moves
+# moves the files the plan names and takes the names it gives, and each that has nothing else loses
+# the lock files and the entries the plan removes. The move holds the old place's names lock from
+# before it takes the first lock of an ID to after it lets the last go (`run`), as an older linger's
+# rename holds it, and takes the target's names lock only within that, as it places an ID's entries
+# (`Shell.Names.withLock`); no process takes them in the other order, since the move begins only as
+# a command starts (`atStart`), holding no lock, from `main` and the chooser's route. It moves only
+# into a state directory that is the account's home's, `<home>/.local/state/linger/<host>` of the
+# account database's home, where no caller named the namespace, and only what an older linger run
+# with HOME unset or empty kept in `/tmp/linger-$UID/state/<host>`. Linger.Session.Suites.Migrate
+# moves each case of the plan between scratch places.
+for tie in \
+  'let now ← contents old let groups := groupsOf now [(][(]← locks[.]get[)][.]map [(]·[.]id[)][)] let theirs ← look target[.]state let plan := Linger[.]Session[.]names[.]relocate groups [(]targetOf theirs[)]' \
+  'let files := plan[.]moves[.]filter g[.]files[.]contains let names := plan[.]names[.]filter [(]g[.]names[.]contains ·[.]1[)] if g[.]held then' \
+  'for name in plan[.]unnames[.]filter g[.]names[.]contains do' \
+  'if plan[.]removes[.]contains l[.]file then Os[.]Shell[.]unlinkHeld l[.]fd l[.]path' \
+  'let lock := s!"[{]old[}]/names/[.]lock" let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode lock while fd < 0 do unless ← Os[.]Shell[.]nap deadline 10 do break fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode lock if fd < 0 then removeEmpty levels old return [[]Linger[.]Session[.]Migrate[.]busyTell old[]] let held := fd[.]toUInt64[.]toUInt32 let told ← try moveHeld old target look link finally try Os[.]Shell[.]unlinkHeld held lock finally Os[.]Shell[.]close held' \
+  'Paths[.]withDirs target <[|] Shell[.]Names[.]withLock do' \
+  'def atStart : IO Unit := do try if ← Paths[.]isNamed then return let home ← Paths[.]entryHome unless home[.]startsWith "/" do return let [.]ok state ← Paths[.]stateDir[.]toBaseIO [|] return let host := Linger[.]Target[.]Name[.]sanitize [(]← Os[.]Shell[.]gethostname[)] unless state == s!"[{]home[}]/[.]local/state/linger/[{]host[}]" do return let sockets ← Paths[.]socketDir let top := s!"[/]tmp/linger-[{]← Os[.]Shell[.]getuid[}]" for line in ← run [[]top, s!"[{]top[}]/state", s!"[{]top[}]/state/[{]host[}]"[]] [{] sockets, state [}] do IO[.]eprintln line'; do
+  flat_has "$migrate_code" "$tie" \
+    || fail "an older linger's sessions move other than as the names directory plans it, holding the old place's names lock and then the target's, from where that linger kept them into the account's home's state (state_moves_whole): $tie"
+done
+[ "$(code_count 'relocate' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
+  && [ "$(code_count 'names/[.]lock' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' \
+    ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
+  && [ "$(code_count 'withLock' Linger/Session/WorldCode/Migrate.lean)" -eq 1 ] \
+  && [ "$(code_count 'Os[.]Shell[.]flock' Linger/Session/WorldCode/Migrate.lean)" -eq 4 ] \
+  && [ "$(code_count 'Migrate[.]atStart' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+  && [ "$(code_count 'Migrate[.](run|moveHeld)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/WorldCode/Checks.lean')" -eq 0 ] \
+  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" '[|] [.]request request, _ => let dirs ← Paths[.]dirs Linger[.]Session[.]Shell[.]Migrate[.]atStart let env : Linger[.]App[.]Api[.]Env :=' \
+  || fail "an older linger's sessions are planned elsewhere than as the move holds the old place's locks, its names locks are taken another way, or the move begins elsewhere than as a command starts (state_moves_whole)"
 # The names directory reads as `names_one_to_one` states it (`NamesReadAsWritten`): its files as
 # `Session.Names.readOf` reads them through the names directory `Linger.Session.names`, each
 # entry's file by its `entryName` and its bytes by its `idOf`, both where `load` reads the table

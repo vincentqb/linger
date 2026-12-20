@@ -200,7 +200,7 @@ say "2c. verifier regression tests (CI policy, caches and suite isolation)"
 # against a temporary project.
 # The same runner checks exit status, final verdict, every assertion and both
 # streams. Intentional failures inside these tests stay in their captured logs.
-./.lake/build/bin/suites --suites ci:69 hygiene:73 \
+./.lake/build/bin/suites --suites ci:72 hygiene:73 \
   || fail "verifier regression checks (see $logs/linger-ci.out and linger-hygiene.out)"
 
 say "2d. headline theorems (Challenge.lean against Theorems/Solution.lean)"
@@ -328,12 +328,17 @@ LINGER_DIR="$sentinel_dir" ./.lake/build/bin/linger ls --porcelain "$sentinel_na
 # A suite changes only the directories it creates, never one a plain `linger` here uses, which
 # holds the user's own sessions, whose lock files only their holder removes. linger names those
 # directories itself, with LINGER_DIR unset and with every variable they follow unset, as a
-# check of the defaults runs: each one's listing, or its absence, must be the same after the
-# live suites as before. A session the user starts or ends meanwhile, or another checkout's
-# suites, change them too.
+# check of the defaults runs, and the state an older linger kept below the sockets of a run with
+# every variable unset, `state/<host>`, out of which this one moves its sessions: each one's
+# listing, or its absence, must be the same after the live suites as before. A session the user
+# starts or ends meanwhile, or another checkout's suites, change them too.
 default_dirs() {
   { env -u LINGER_DIR ./.lake/build/bin/linger --version
-    env -u LINGER_DIR -u XDG_RUNTIME_DIR -u XDG_STATE_HOME -u HOME ./.lake/build/bin/linger --version
+    env -u LINGER_DIR -u XDG_RUNTIME_DIR -u XDG_STATE_HOME -u HOME ./.lake/build/bin/linger --version \
+      | awk '{ print }
+          /^sockets: / { sockets = substr($0, 10) }
+          /^state: / { host = substr($0, 10); sub(/.*\//, "", host) }
+          END { if (sockets != "" && host != "") print "state: " sockets "/state/" host }'
   } | sed -n 's/^sockets: //p; s/^state: *//p' | sort -u
 }
 default_listing() {
@@ -399,9 +404,9 @@ fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
   manager:172 delivery:53 attach:140:$attach_skips agent:83:$agent_skips \
-  resume:69:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:64:$robust_skips \
-  interop:78:$interop_skips recipes:35 status:51 terminal:39 overview:55:$overview_skips \
-  remote:94:$remote_skips shells:3 identity:42 \
+  resume:67:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:64:$robust_skips \
+  interop:78:$interop_skips recipes:35 status:51 terminal:39 overview:74:$overview_skips \
+  remote:93:$remote_skips shells:3 identity:42 \
   quiet:7:$quiet_skips upgrade:44:$upgrade_skips rename:23 api:11 \
   serve:81 table:46 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"

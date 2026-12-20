@@ -79,12 +79,16 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   and a connection's `Framer`, whose framing is one bundle, `Linger.Session.framer`, of the spec's
   `Framing`, `Buf` queues, one bundle, `Linger.Session.queue`, `Checkpoint`s and end `Record`s,
   whose store is one bundle, `Linger.Session.store`, the `Handoff` an upgrade carries to the
-  daemon's new image, the `Names` that lead to sessions' IDs and the `Claim`s of their locks, whose
-  directory is one bundle, `Linger.Session.names`, the `Sockets` a daemon listens on, and how a
+  daemon's new image, the `Names` that lead to sessions' IDs, the `Claim`s of their locks and the
+  plan that moves an older linger's sessions into this one's state (`Migrate`), whose directory is
+  one bundle, `Linger.Session.names`, the `Sockets` a daemon listens on, and how a
   daemon runs its program and itself, its `Start`, its ending, its polls, its off-loop writes and
   its upgrade, one bundle, `Linger.Session.process` (`CoreCode/`);
   `WorldCode/` holds the daemon, the attach client, checkpoint files, state paths, keyed by ID,
-  and the names directory. `CoreSpec/Values.lean`, which `CoreSpec.lean` imports, holds the values
+  the names directory and the move of an older linger's sessions out of `/tmp`
+  (`WorldCode/Migrate.lean`). `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what
+  a move reads of the old place and the target and the plan it makes, which
+  `state_moves_whole` states. `CoreSpec/Values.lean`, which `CoreSpec.lean` imports, holds the values
   a session exchanges, a start's answer, how its processes end, the wire and the end record's
   bytes. `CoreSpec/Frozen.lean` holds what older lingers wrote, byte for byte, which
   `formats_round_trip` and `names_one_to_one` state read as each meant; a new format adds its
@@ -264,7 +268,8 @@ size: Lean erases proofs regardless of file placement.
   keystroke repaints only the rows it changed, a refresh does not reorder the chooser, printing or
   going quiet does not move a row, a steady redraw keeps one status, and an alert fires once per
   change into asking.
-- Read SHELL, HOME for remote hosts and for a resume, and LINGER_NO_DETACH_KEY once,
+- Read SHELL, the one home (`Paths.home`: HOME where it is an absolute path, else the account's)
+  for the state, remote hosts and a resume, and LINGER_NO_DETACH_KEY once,
   NO_COLOR and TERM once for each of `ls` and the chooser, and TERM once for an attach, into the
   pure policies of `Linger/Os/CoreCode/Env.lean`, which `scripts/gates.sh` ties to each read, read
   every variable that names a path through `Paths.readPath`, which refuses one that is not UTF-8,
@@ -295,7 +300,10 @@ size: Lean erases proofs regardless of file placement.
   `TMPDIR` alone takes about 49 of a socket path's 104 bytes; `scripts/gates.sh` rejects
   any other hard-coded `/tmp` there and in the CI workflow, except in
   `Linger/Session/Suites/Paths.lean` and `Linger/Display/Suites/Overview.lean`, which
-  assert product defaults.
+  assert product defaults. A check starts a linger, or a program that starts one, only through the
+  harness's guarded starts (`Verify.Harness.spawnGuarded`, `outputGuarded`, `spawnPtyGuarded`,
+  `Env.at`), which refuse one that would keep its sockets or its state outside the suites' scratch
+  or in a directory that holds the developer's sessions.
 - No `partial def`, fuel parameter or `set_option` in any Lean file (`scripts/gates.sh`):
   options come from `lakefile.lean`. Proofs add no axioms: `scripts/gates.sh` rejects an axiom
   and native evaluation (`native_decide`, `decide +native`, `bv_decide`) outside the unit tests'

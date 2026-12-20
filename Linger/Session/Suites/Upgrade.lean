@@ -94,7 +94,7 @@ def runAs (e : Env) (bin : String) (args : Array String) : IO (Option (UInt32 ×
   do
   let child ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { cmd := bin, args, env := e.procEnv, stdin := .null, stdout := .piped,
             stderr := .piped })
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
@@ -262,7 +262,7 @@ def copyAsBuild (src dst : String) (build : Nat) : IO Bool := do
 environment `Env.spawn` runs the built binary on, under the launch lock (`launch`). -/
 def spawnAs (e : Env) (bin : String) (args : Array String) : IO Client := do
   let env ← e.ptyEnvWith
-  let (pid, fd) ← launch (spawnPty 80 24 e.home bin args (env := some env))
+  let (pid, fd) ← launch (spawnPtyGuarded 80 24 e.home bin args (env := some env))
   return { pid, fd }
 
 /-- What a connection that asked many requests heard: its decoder, the `done` replies and the `info`
@@ -369,7 +369,7 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   let started ← client.awaitText seen (fun b => (ticks (String.fromUTF8? b |>.getD "")).length ≥ 3)
   let waiter ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { cmd := e.bin, args := #["wait", "u"], env := e.procEnv, stdin := .null, stdout := .null,
             stderr := .piped })
   let (sendRc, _, _) ← e.cli #["send", "c", "before\n"]

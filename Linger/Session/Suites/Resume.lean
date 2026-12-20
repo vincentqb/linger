@@ -269,9 +269,9 @@ private def shortChecks (e : Env) : IO Unit := do
       s!"{reattaches} attaches that replay a full ring of short lines cost its daemon's loop at most {shortCpuBudgetMs} ms of user CPU ({s.daemonCpuMs.getD 0} ms)"
 
 /-- A resume runs in its saved directory, or in `$HOME` when that is gone, and says so; with
-HOME unset or empty, a resume and an attach refuse it before a daemon begins, exit 1 on the line
-its daemon would say (`Env.resumeIn`), and leave the saved session as it was, a resume writing
-nothing, no lock of the name included. A HOME or SHELL that is not UTF-8, which a resume reads for
+HOME unset, empty or relative, which name no home, a resume and an attach run it in the home of the
+user's entry in the account database (`Os.Shell.accountHome`), the one home (`Env.homeDir`), and a
+resume says so. A HOME or SHELL that is not UTF-8, which a resume reads for
 a path, refuses it on one line that names the variable, leaving the saved session as it was, and a
 HOME it does not read changes nothing (`Env.pathOf`). A resume whose program cannot be found says
 so as `start` does, and returns 127 as `env` does, keeping the saved session as it was. -/
@@ -297,56 +297,29 @@ private def directoryChecks (e : Env) : IO Unit := do
         (← e.info "rm" "start_dir") == some home &&
         (← e.info "rm" "saved_dir") == some gone)
       s!"a resume whose directory is gone runs in HOME, and says so (rc={movedRc})"
-  -- the files that name the session, beside its checkpoint and among the locks
-  let filesOf (name : String) : IO (List String) := do
-    let mut found := []
-    for dir in [e.dir, s!"{e.dir}/.locks"] do
-      if ← System.FilePath.isDir dir then
-        for entry in ← System.FilePath.readDir dir do
-          if entry.fileName.startsWith s!"{name}." then
-            found := found ++ [s!"{dir}/{entry.fileName}"]
-    return found
-  let mut refused := true
-  let mut wrote : List String := []
-  let mut answers : List UInt32 := []
-  let mut attachRefused := true
-  let mut said : List (String × Option Os.Shell.Reaped) := []
-  for (name, value) in [("ru", none), ("re", some "")] do
+  -- HOME unset, empty or relative names no home, so the account's is the one home
+  let account ← Os.Shell.accountHome
+  let mut ranThere := account.startsWith "/"
+  let mut answers : List (UInt32 × Option String) := []
+  for (name, value) in [("ru", none), ("re", some ""), ("rr", some "relative")] do
     save name gone
-    let saved ← IO.FS.readBinFile s!"{e.dir}/{name}.ckpt"
-    let intact : IO Bool := do
-      return (← e.info name "pid").isNone &&
-          (← IO.FS.readBinFile s!"{e.dir}/{name}.ckpt").toList == saved.toList
-    let before ← filesOf name
-    let why :=
-      match Linger.Os.Env.resumeIn name value gone false with
-      | .error why => why
-      | .ok run => s!"no refusal: it would run in {run}"
     let (rc, _, err) ← e.cliEnv #[("HOME", value)] #["resume", name]
-    wrote := wrote ++ (← filesOf name).filter (!before.contains ·)
-    answers := answers ++ [rc]
-    refused := refused && rc == 1 && err == s!"linger: {why}\n" && (← intact)
-    -- an attach holds the name while it reads the session's end record, and leaves its locks
-    let client ← e.spawnEnv #[(value.map (s!"HOME={·}")).getD "HOME"] #["attach", name]
-    let (shown, ended) ←
-      try
-        let shown ← drainToEnd client.fd s!"the attach of {name} to end its output"
-        pure (shown, ← client.awaitEnding s!"the attach of {name} to end")
-      finally
-        client.bye (sendDetach := false)
-    let text := (String.fromUTF8? shown).getD ""
-    said := said ++ [(text, ended)]
-    attachRefused :=
-      attachRefused && has text s!"linger: {why}" && ended == some (.exited 1) && (← intact)
-    IO.FS.removeFile s!"{e.dir}/{name}.ckpt"
-  expect (refused && wrote.isEmpty)
-      s!"a resume whose directory is gone refuses when HOME is unset or empty before a daemon \
-        begins, exits 1 on the line its daemon would say and writes nothing ({answers}, wrote \
-        {wrote})"
-  expect attachRefused
-      s!"an attach whose saved directory is gone refuses when HOME is unset or empty before a \
-        daemon begins, exits 1 on the line its daemon would say and keeps the saved session \
-        ({repr said})"
+    let dir ← e.info name "start_dir"
+    answers := answers ++ [(rc, dir)]
+    ranThere := ranThere && rc == 0 && has err s!"resumed in {account}" && dir == some account
+  expect ranThere
+      s!"a resume whose directory is gone runs in the account's home when HOME is unset, empty or \
+        relative, and says so ({answers})"
+  save "ra" gone
+  let client ← e.spawnEnv #["HOME"] #["attach", "ra"]
+  let attached ←
+    try
+      await "the attach of ra to resume it in the account's home" do
+          return (← e.info "ra" "start_dir") == some account
+    finally
+      client.bye
+  expect (account.startsWith "/" && attached)
+      "an attach whose saved directory is gone resumes it in the account's home when HOME is unset"
   let line (name : String) := s!"linger: {Linger.Os.Env.unreadableWhy name}"
   let unchanged (name : String) : IO Bool := do
     return (← e.info name "pid").isNone && (← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt")
@@ -378,7 +351,7 @@ private def directoryChecks (e : Env) : IO Unit := do
         (← IO.FS.readBinFile s!"{e.dir}/rx.ckpt").toList == missingSaved.toList)
       s!"a resume whose program cannot be found says so, returns 127 and keeps the saved session \
         (rc={missingRc}: {missingErr.trimAscii})"
-  e.killAll #["rk", "rm", "rh", "rp", "rs", "rx"]
+  e.killAll #["rk", "rm", "ru", "re", "rr", "ra", "rh", "rp", "rs", "rx"]
   for name in ["rh", "rs", "rx"] do
     try
       IO.FS.removeFile s!"{e.dir}/{name}.ckpt"
@@ -441,30 +414,17 @@ private def overFifo {α : Type} (e : Env) (source name : String) (command : IO 
       pure ()
   return (ran, made.exitCode == 0 && (← ended.get) == some 0, wrote, settled && !listened)
 
-/-- A resume and an attach whose saved directory is gone refuse HOME as their daemon reads it, on
-the line a refusal before a daemon begins says, exiting 1: HOME unset, and one that is not UTF-8.
-The command reads no checkpoint that is no regular file (`resumesHome`), and a FIFO holds this
-one, which only the daemon loads (`overFifo`). That daemon took the name's locks before it read
-HOME, so their files stay, as a daemon leaves them while a record names the name, and they are all
-it wrote. -/
+/-- A resume whose saved directory is gone refuses HOME as its daemon reads it where it is not
+UTF-8, on the line a refusal before a daemon begins says, exiting 1. The command reads no
+checkpoint that is no regular file (`resumesHome`), and a FIFO holds this one, which only the daemon
+loads (`overFifo`). That daemon took the name's locks before it read HOME, so their files stay, as a
+daemon leaves them while a record names the name, and they are all it wrote. -/
 private def handedHomeChecks (e : Env) : IO Unit := do
   let gone := s!"{e.dir}/gone"
   let source := s!"{e.dir}/handed-home.src"
   IO.FS.writeBinFile source
       (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, gone, []⟩)
   let locks := lockFiles e
-  let unsetWhy (name : String) :=
-    match Linger.Os.Env.resumeIn name none gone false with
-    | .error why => why
-    | .ok run => s!"no refusal: it would run in {run}"
-  let ((unsetRc, _, unsetErr), unsetFed, unsetWrote, unsetLeft) ←
-    overFifo e source "fu" (e.cliEnv #[("HOME", none)] #["resume", "fu"])
-  expect
-      (unsetRc == 1 && unsetErr == s!"linger: {unsetWhy "fu"}\n" && unsetFed && unsetLeft &&
-        unsetWrote.all (locks "fu").contains)
-      s!"a resume whose daemon finds HOME unset where its saved directory is gone refuses on the \
-        line a refusal before a daemon begins says, exits 1 and writes only the name's locks \
-        (rc={unsetRc}: {unsetErr.trimAscii}, fed={unsetFed}, wrote {unsetWrote})"
   let ((bytesRc, _, bytesErr), bytesFed, bytesWrote, bytesLeft) ←
     overFifo e source "fh" (e.cliBytes #[] #[("HOME", "/\\377")] #["resume", "fh"])
   expect
@@ -474,21 +434,6 @@ private def handedHomeChecks (e : Env) : IO Unit := do
       s!"a resume whose daemon finds a HOME that is not UTF-8 where its saved directory is gone \
         refuses on the line a refusal before a daemon begins says, exits 1 and writes only the \
         name's locks (rc={bytesRc}: {bytesErr.trimAscii}, fed={bytesFed}, wrote {bytesWrote})"
-  let ((attachText, attachEnded), attachFed, attachWrote, attachLeft) ←
-    overFifo e source "fa" do
-        let client ← e.spawnEnv #["HOME"] #["attach", "fa"]
-        try
-          let shown ← drainToEnd client.fd "the attach of fa to end its output"
-          pure ((String.fromUTF8? shown).getD "", ← client.awaitEnding "the attach of fa to end")
-        finally
-          client.bye (sendDetach := false)
-  expect
-      (has attachText s!"linger: {unsetWhy "fa"}" && attachEnded == some (.exited 1) && attachFed &&
-        attachLeft &&
-        attachWrote.all (locks "fa").contains)
-      s!"an attach whose daemon finds HOME unset where its saved directory is gone refuses on the \
-        line a refusal before a daemon begins says, exits 1 and writes only the name's locks \
-        ({repr attachEnded}, fed={attachFed}, wrote {attachWrote}: {attachText.quote})"
   IO.FS.removeFile source
 
 /-- A request's answer is true (`start_answer_true`): a daemon whose request's ticket is gone, as

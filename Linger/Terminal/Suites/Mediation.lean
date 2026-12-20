@@ -223,7 +223,7 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
   let probeBin ← IO.appPath
   IO.FS.writeFile (caseDir / "report.ticket") ""
   let daemon ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := e.bin, env := env, cwd := some e.home,
           args :=
             #["__daemon", (caseDir / "report").toString, name, name, e.home, "cli",

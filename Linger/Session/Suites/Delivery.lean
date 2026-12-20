@@ -471,7 +471,7 @@ private def serveTail (dir : String) : IO Unit := do
   makeClosed dir
   let bin ← IO.appPath
   let server ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := bin.toString, args := #["--delivery-server", dir]
           env := #[("LINGER_DIR", some dir)]
           stdin := .null, stdout := .null, stderr := .inherit }

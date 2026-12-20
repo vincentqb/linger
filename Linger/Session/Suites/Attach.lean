@@ -1350,7 +1350,7 @@ private def waitChecks (e : Env) : IO Unit := do
   -- the session runs on
   let waiter ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { cmd := e.bin, args := #["wait", "w6"], env := e.procEnv, stdin := .null,
             stdout := .null, stderr := .null })
   -- the signal stops a wait in progress only once the wait has connected to the session
@@ -1420,7 +1420,7 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
   e.typeIn "wait-lost" #["sleep", "600"]
   let waiter ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { cmd := e.bin, args := #["wait", "wait-lost"], env := e.procEnv, stdout := .null,
             stderr := .piped })
   -- a wait the crash finds waiting hears its daemon go, and one that starts after it finds the
@@ -1446,7 +1446,7 @@ private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let trapped10 ← awaitPath trap10
   let longWaiter ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { cmd := e.bin, args := #["wait", "w10"], env := e.procEnv, stdout := .null,
             stderr := .piped })
   let viewer ← e.spawn #["attach", "--read-only", "w10"] cols rows
@@ -1728,7 +1728,7 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
        printf '%s\\n%s\\n%s\\n' \"$before\" \"$after\" \"$rc\" > {modesPath}.tmp && \
        mv {modesPath}.tmp {modesPath}"
   let (rawPid, rawFd) ←
-    launch (Os.Shell.spawnPty cols rows "" "sh" #["-c", cleanupScript] (env := some env))
+    launch (spawnPtyGuarded cols rows "" "sh" #["-c", cleanupScript] (env := some env))
   let rawProbe : Verify.Harness.Client := { pid := rawPid, fd := rawFd }
   -- attach registers before it enters raw mode, so wait for the mode itself. The tty
   -- path is written before `before`, and only a successful, nonempty read counts.

@@ -61,8 +61,7 @@ UTF-8 would need `spawn` + `takeStdin` + `Handle.write` on a `ByteArray`; nothin
 here does. -/
 def sendStdin (e : Env) (name payload : String) : IO UInt32 := do
   let out ←
-    IO.Process.output { cmd := e.bin, args := #["send", name, "-"], env := e.procEnv }
-        (some payload)
+    outputGuarded { cmd := e.bin, args := #["send", name, "-"], env := e.procEnv } (some payload)
   return out.exitCode
 
 /-- `linger send <name> -` with any bytes on its stdin, as `sendStdin` with a string: its exit
@@ -70,7 +69,7 @@ status, `none` if it outlived `hangMs`. The pipe's handle goes out of scope once
 flushed, which closes it, so the sender reads its input's end. -/
 def sendBytes (e : Env) (name : String) (payload : ByteArray) : IO (Option UInt32) := do
   let sender0 ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := e.bin, args := #["send", name, "-"], env := e.procEnv, stdin := .piped,
           stdout := .null, stderr := .null }
   let sender ←
@@ -245,7 +244,7 @@ private def checkInfo (e : Env) (mode : String) (failed : Bool) : IO Unit := do
 private def startIn (e : Env) (cwd : String) (extra : Array (String × Option String))
     (args : Array String) : IO (UInt32 × String) := do
   let out ←
-    IO.Process.output
+    outputGuarded
         { cmd := e.bin, args := #["start"] ++ args, env := e.procEnv ++ extra, cwd := some cwd }
   return (out.exitCode, out.stderr)
 
@@ -286,7 +285,7 @@ private def handed (e : Env) (report said socket : String) (entries : List (List
     IO.FS.writeFile s!"{report}.ticket" ""
     let child ←
       launch <|
-          IO.Process.spawn
+          spawnGuarded
             { cmd := "/bin/sh",
               args :=
                 #["-c", "exec 3<&0 </dev/null 2>\"$1\"; shift; exec \"$0\" __handed \"$@\"", e.bin,
@@ -382,7 +381,7 @@ private def handedPathChecks (e : Env) : IO Unit := do
           why, 1, and says why in its log ({repr attachTold}, {attachSaid.quote})"
     let entries := (← e.ptyEnvWith #["SHELL"]).push (rawEntry "SHELL" [0x2F, 0xFF])
     let (pid, fd) ←
-      launch (Os.Shell.spawnPty 80 24 work e.bin #["attach", "hnew"] (env := some entries))
+      launch (spawnPtyGuarded 80 24 work e.bin #["attach", "hnew"] (env := some entries))
     let client : Client := { pid, fd }
     let output ← IO.mkRef ByteArray.empty
     let line := s!"linger: {Linger.Os.Env.unreadableWhy "SHELL"}"
@@ -439,6 +438,7 @@ private def startChecks (e : Env) : IO Unit := do
   let caller :=
     callers ++
       [s!"LINGER_DIR={e.dir}", s!"LINGER_TMUX_CALLS={work}/calls", "NOTIFY_SOCKET=/run/caller.sock"]
+  guardEntries "linger start st0" work (caller.map (·.toUTF8.data.toList))
   let exact ←
     IO.Process.output
         { cmd := "/usr/bin/env",
@@ -465,13 +465,15 @@ private def startChecks (e : Env) : IO Unit := do
   -- which bash, for one, adds, sets, drops or resets
   let probeFile := s!"{work}/probe.env"
   let probeCallers := callers ++ [s!"OLDPWD={e.dir}", "IFS=:"]
+  let probeEntries :=
+    probeCallers ++
+      [s!"LINGER_DIR={e.dir}", s!"LINGER_TMUX_CALLS={work}/calls", "NOTIFY_SOCKET=/run/caller.sock"]
+  guardEntries "linger start st2" work (probeEntries.map (·.toUTF8.data.toList))
   let probed ←
     IO.Process.output
         { cmd := "/usr/bin/env",
           args :=
-            #["-i"] ++ probeCallers.toArray ++
-              #[s!"LINGER_DIR={e.dir}", s!"LINGER_TMUX_CALLS={work}/calls",
-                "NOTIFY_SOCKET=/run/caller.sock"] ++
+            #["-i"] ++ probeEntries.toArray ++
               #[e.bin, "start", "st2", (← IO.appPath).toString, "--env-probe", probeFile],
           cwd := some work }
   let (probeRc, _, _) ← e.cli #["wait", "st2"]
@@ -501,7 +503,7 @@ private def startChecks (e : Env) : IO Unit := do
     (← e.ptyEnvWith #[s!"LINGER_TMUX_CALLS={work}/calls"]) ++ (odd.map List.toByteArray).toArray
   let (oddPid, oddFd) ←
     launch
-        (Os.Shell.spawnPty 80 24 work e.bin
+        (spawnPtyGuarded 80 24 work e.bin
           #["start", "st3", (← IO.appPath).toString, "--env-probe", oddFile] (env := some oddEnv))
   let oddStart : Client := { pid := oddPid, fd := oddFd }
   let oddRc ← oddStart.awaitExit "the start of a command whose environment holds odd entries"
@@ -521,7 +523,7 @@ private def startChecks (e : Env) : IO Unit := do
   -- why and ends, and never waits on it for good
   let stalledErr := s!"{work}/stalled.err"
   let stalled ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := "/bin/sh",
           args :=
             #["-c",
@@ -663,7 +665,7 @@ private def startChecks (e : Env) : IO Unit := do
   IO.FS.createDirAll locked
   let root := (← Os.Shell.getuid) == 0
   let lockedRun ←
-    IO.Process.output
+    outputGuarded
         { cmd := "/bin/sh", args := #["-c", "chmod 000 . && exec \"$0\" start stc true", e.bin],
           env := e.procEnv, cwd := some locked }
   let lockedLeft ← filesOf e "stc"
@@ -721,7 +723,7 @@ private def cleanChecks (e : Env) : IO Unit := do
       " > \"$2.parent\"; exec \"$0\" start fresh /bin/sh -c \"$1\" sh \"$2\""
   let program := stateProbe ++ " > \"$1.part\" && mv \"$1.part\" \"$1\"; exec sleep 600"
   let child ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := "/bin/bash", args := #["-c", parent, e.bin, program, out],
           env := e.procEnv.push ("BASH_ENV", none), stdin := .null, stdout := .piped,
           stderr := .piped }
@@ -1088,7 +1090,7 @@ def run : IO UInt32 :=
       await "a capture of send-lost to show SLEEPING-NOW"
           (return has (← e.out #["capture", "send-lost"]) "SLEEPING-NOW")
     let sender0 ←
-      IO.Process.spawn
+      spawnGuarded
           { cmd := e.bin, args := #["send", "send-lost", "-"], env := e.procEnv, stdin := .piped,
             stdout := .null, stderr := .piped }
     let (senderIn, sender) ← sender0.takeStdin
@@ -1121,7 +1123,7 @@ def run : IO UInt32 :=
     let some exitPid ←
       e.daemonPid "send-exit" | throw (IO.userError "no daemon answered for 'send-exit'")
     let exiting0 ←
-      IO.Process.spawn
+      spawnGuarded
           { cmd := e.bin, args := #["send", "send-exit", "-"], env := e.procEnv, stdin := .piped,
             stdout := .null, stderr := .piped }
     let (exiting, gone) ←
@@ -1230,7 +1232,7 @@ def run : IO UInt32 :=
       let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "exit 0"]
       let ended ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedOk)
       let resumed ←
-        IO.Process.output
+        outputGuarded
             { cmd := e.bin, args := #["resume", name], env := e.procEnv.push ("SHELL", shell),
               cwd := some e.home }
       let (sendRc, _, _) ← e.cli #["send", name, s!"echo {kind}-shell-$((40+2))\n"]

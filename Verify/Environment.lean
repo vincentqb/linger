@@ -80,6 +80,19 @@ programs. Empty in a process `onAllowlist` has not run in, whose own variables t
 def lakeVariables : IO (Array (String × Option String)) :=
   started.get
 
+/-- The entries of the environment this process was started with, which `onAllowlist` keeps before
+it reduces the environment, or none before it runs. -/
+private initialize startedEntries : IO.Ref (Option (Array ByteArray)) ←
+  IO.mkRef none
+
+/-- The entries of the environment this process was started with, each as its exec gave it
+(`Os.Shell.environ`), before `onAllowlist` gave it settings of its own: the developer's own, of
+which the harness reads where the developer's sessions are (`Verify.Harness.ownPlaces`). None in a
+process `onAllowlist` has not run in, a probe a check starts with an environment of the check's,
+which is no developer's. -/
+def startedEnviron : IO (Array ByteArray) := do
+  return (← startedEntries.get).getD #[]
+
 /-- The directory a verification executable whose pid is `pid` keeps its own settings in
 (`onAllowlist`): `linger-process-<pid>` under `socketRoot`, since a tmux may keep a socket there. -/
 def processRootOf (pid : UInt32) : System.FilePath :=
@@ -125,10 +138,12 @@ each suite it runs (`Verify.Runner.run`), or one another user made. Every progra
 inherits these, with whatever its check gives it over them: none of the developer's own variables
 reaches it, nor the session it may run in (`LINGER_SESSION`, `NOTIFY_SOCKET`) nor the developer's
 locale, and a shell's history, a prompt's configuration and caches, a linger's directories without
-`LINGER_DIR` and a tmux's servers are there, never in the developer's home or directories. It writes
-the environment before `act` starts any task, since a write races any read another thread makes;
+`LINGER_DIR` and a tmux's servers are there, never in the developer's home or directories. It keeps
+the entries it was started with, the developer's (`startedEnviron`), and writes the environment
+before `act` starts any task, since a write races any read another thread makes;
 `Verify.Harness.withVariables` changes it later, while no checks run at once. -/
 def onAllowlist (act : IO UInt32) : IO UInt32 := do
+  startedEntries.set (some (← Os.Shell.environ))
   started.set #[("HOME", ← IO.getEnv "HOME"), ("ELAN_HOME", ← IO.getEnv "ELAN_HOME")]
   let root ← makeOwn (← processRoot)
   for dir in ["home", "run", "tmux"] do

@@ -111,7 +111,7 @@ racing start waits for the locks only until its deadline, which load can bring b
 and then the name is still to be had. -/
 private def startRace (e : Env) (name : String) : IO (Nat × Nat × Nat × Bool) := do
   let spawn := fun (args : Array String) =>
-    IO.Process.spawn
+    spawnGuarded
       { cmd := e.bin, args, cwd := some e.home, env := e.procEnv, stdin := .null, stdout := .null,
         stderr := .null }
   -- each starting daemon logs once that it found the name's locks held
@@ -237,7 +237,7 @@ private def play (e : Env) (name : String) : IO Played := do
           pure ()
     let killer ←
       launch <|
-          IO.Process.spawn
+          spawnGuarded
             { cmd := e.bin, args := #["kill", name], env := e.procEnv, stdin := .null,
               stdout := .null, stderr := .piped }
     return { listener, killer, socket, stopListening, release }
@@ -636,7 +636,7 @@ private def elsewhereChecks (e : Env) : IO Unit := do
   let (startRc, _, _) ← d.typeInStatus (splitEnv d 1) "far" #["true"]
   let waiter ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := d.bin, args := #["wait", "far"], env := d.procEnv ++ splitEnv d 2,
             stdin := .null, stdout := .null, stderr := .piped }
   try
@@ -644,7 +644,7 @@ private def elsewhereChecks (e : Env) : IO Unit := do
     let ms := Linger.App.client.heldNameMs + 1000
     let probe ←
       launch <|
-          IO.Process.spawn
+          spawnGuarded
             { cmd := (← IO.appPath).toString,
               args :=
                 #["--wait-probe", s!"{d.dir}/r2/linger", s!"{d.dir}/state/linger/{host}", d.bin,

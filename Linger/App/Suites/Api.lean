@@ -115,7 +115,7 @@ private def apiChecks (e : Env) : IO Unit := do
   chmod s!"{bins}/ssh" 0o755
   let path := ((← IO.getEnv "PATH").getD "/usr/bin:/bin")
   let child ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := (← IO.appPath).toString, args := #["--api-probe", e.dir, e.bin, report],
           stdin := .null, stdout := .piped, stderr := .piped,
           env :=
@@ -188,7 +188,7 @@ private def accessChecks (e : Env) : IO Unit := do
   let dir := s!"{e.dir}/access"
   let cli (args : Array String) : IO UInt32 := do
     let out ←
-      IO.Process.output
+      outputGuarded
           { cmd := "/bin/sh", args := #["-c", "umask 0; exec \"$0\" \"$@\"", e.bin] ++ args,
             env := e.procEnv ++ #[("LINGER_DIR", some dir)] }
     return out.exitCode

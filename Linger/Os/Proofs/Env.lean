@@ -124,6 +124,27 @@ theorem env_detachEnabled : env.detachEnabled = detachEnabled := rfl
 /-- The program's `resumeDir`, where a resume starts, is the policy's. -/
 theorem env_resumeDir : env.resumeDir = resumeDir := rfl
 
+/-- The program's `homeDir`, the one home, is the policy's. -/
+theorem env_homeDir : env.homeDir = homeDir := rfl
+
+/-- The program's `stateDir`, where linger keeps its state, is the policy's. -/
+theorem env_stateDir : env.stateDir = stateDir := rfl
+
+/-- The one home is HOME when it is an absolute path, and otherwise the account entry's home when
+that is one (`Env.homeOf`). -/
+theorem env_homeDir_eq : env.homeDir = homeOf := by
+  funext home account
+  cases given : home.filter absolute <;> simp [env, homeOf, given]
+
+/-- linger keeps its state where `Env.stateOf` says: the directory LINGER_DIR names, else `<host>`
+below `$XDG_STATE_HOME/linger` when XDG_STATE_HOME is an absolute path, else below
+`<home>/.local/state/linger`, and nowhere without a home. -/
+theorem env_stateDir_eq : env.stateDir = stateOf := by
+  funext dir stateHome home host
+  cases dir with
+  | some named => rfl
+  | none => cases base : stateHome.filter absolute <;> cases home <;> simp [env, stateOf, base]
+
 /-- The program's `escapes`, what TERM means, is the policy's. -/
 theorem env_escapes : env.escapes = escapes := rfl
 

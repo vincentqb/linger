@@ -252,7 +252,7 @@ private def layoutChecks (e : Env) : IO Unit := do
   let (startRc, _, startErr) ← e.cli #["start", "w", "/bin/sh", "-c", "read line; exit 7"]
   let startMs := (← IO.monoMsNow) - began
   let waiter ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := e.bin, args := #["wait", "w"], env := e.procEnv, stdin := .null, stdout := .null,
           stderr := .piped }
   -- nothing the session reports says a wait is under way, but the waiter connects to the daemon

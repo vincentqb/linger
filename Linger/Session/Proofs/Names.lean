@@ -612,6 +612,11 @@ theorem names_onLock : names.onLock = Claim.move := rfl
 @[simp]
 theorem names_migrate : names.migrate = Names.migrate := rfl
 
+/-- linger's names directory plans a migration of an older linger's state as `Migrate.plan`
+does. -/
+@[simp]
+theorem names_relocate : names.relocate = Migrate.plan := rfl
+
 end Linger.Session
 
 /-! ## The names directories older lingers left

@@ -679,7 +679,7 @@ the session go, and the session runs on. -/
 private def deafChecks (e : Env) : IO Unit := do
   let ready ← started e "deaf" "printf 'deaf-ready'; read a" "deaf-ready"
   let child0 ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := "/bin/sh", args := #["-c", "\"$0\" serve-table deaf | head -c 1 >/dev/null", e.bin]
           env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
   let (held, child) ← child0.takeStdin

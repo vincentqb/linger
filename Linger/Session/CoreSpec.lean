@@ -2,6 +2,7 @@ module
 
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec.Frozen
+public import Linger.Session.CoreSpec.Migrate
 public import Linger.Session.CoreSpec.Values
 public import Linger.Target.CoreSpec
 public import Os.CoreSpec
@@ -3744,8 +3745,9 @@ what a start's claim of a name and a rename leave of the table, what a rename do
 operation places a name on disk, the file a name's entry is in and the name a file holds, whether a
 process that holds a session's locks may act as its owner, what a process leaves of the lock
 files as it lets a name's locks go, what a process does about a session's lock it tried, from
-who holds it, how long a rename waits for the names lock, and what a command's load leaves of the
-table, each name that holds a bidirectional control moved. -/
+who holds it, how long a rename waits for the names lock, what a command's load leaves of the
+table, each name that holds a bidirectional control moved, and what a migration moves of an older
+linger's state and removes of it. -/
 structure Directory where
   /-- The ID a name leads to in a table, if any. -/
   resolve : Table → String → Option String
@@ -3784,6 +3786,11 @@ structure Directory where
   session's files have: each name that holds a bidirectional control moved to one a person can
   type. -/
   migrate : List String → Table → Table
+  /-- What a migration does with an older linger's state, of the old place's groups, one for each
+  session ID, and of what the state directory they move to holds: the files that move, each to the
+  same name there, and the files that go, and the names entries that move, each under the name it
+  takes there, and those that go. -/
+  relocate : List Migrate.Group → Migrate.Target → Migrate.Plan
 
 /-- **The names table a names directory reads as**, of a names directory `N`, from each file in
 it, its name and then its bytes, in the directory's order: each file whose name holds a name
@@ -4694,3 +4701,86 @@ def EndedAnswers.of {V Plan : Type} [DecidableEq Plan] (M : Machine V Plan) : Pr
   EndedAnswers M.boot M.load M.step M.client?
 
 end Linger.Session
+
+namespace Linger.Session.Migrate
+
+/-! ## An older linger's state, moved whole
+
+Each command whose state is in the account's home moves into it what an older linger left below
+`/tmp/linger-$UID/state/<host>`, each session ID's files and names entries as a whole
+(`MovesWhole`): a session keeps each name its new place does not go by, and takes for each other
+the first of that name's candidates that is free (`Names.candidate`), as a command's load moves a
+name that holds a bidirectional control. -/
+
+/-- Whether `new` is the first of the candidates of `name` (`Names.candidate`), for k = 1, 2 and
+on, that `taken` does not hold. -/
+@[expose]
+def FirstFree (taken : List String) (name new : String) : Prop :=
+  ∃ k,
+    1 ≤ k ∧
+      new = Names.candidate name k ∧
+      new ∉ taken ∧ ∀ j, 1 ≤ j → j < k → Names.candidate name j ∈ taken
+
+/-- Whether each pair of `names`, in order, gives the name it moves the first of that name's
+candidates (`FirstFree`) that `taken` does not hold, nor a pair before it gave, nor one of the IDs
+`ids` of the sessions that arrive with it, but the name itself where it is one of those IDs, as a
+session's ID is the name of a session that no entry names. -/
+@[expose]
+def Assigns (ids : List String) : List String → List (String × String) → Prop
+  | _, [] => True
+  | taken, p :: rest =>
+    FirstFree (taken ++ ids.filter (· != p.1)) p.1 p.2 ∧ Assigns ids (taken ++ [p.2]) rest
+
+/-- **A migration moves each session ID whole**, as it plans (`relocate`) from the old place's
+groups, one for each session ID, with no file in two of them or twice in one and no name twice,
+and from what the target holds: every file of an ID a live process holds a lock of stays; the lock
+files of an ID that no process holds and that has no record go, and none of them moves, and so do
+its names entries, which lead nowhere; every file of an ID that no process holds and that has
+records stays, if the target holds one of its files or its ID (`Group.blocked`), and otherwise
+moves exactly once, to the same name in the target, and none goes; nothing moves onto a file the
+target holds, and nothing moves but a file of an ID; the plan moves a names entry exactly once for
+each name of an ID that moves and for no other, the old place's entry going and the target gaining
+one that leads to the ID unless the name it takes is the ID, each the first of that name's
+candidates that the target does not go by, that no name the plan gave before took and that is no
+ID arriving with it but its own (`Assigns`), so that a session whose name the target goes by moves
+under another; nothing goes but the lock files and names entries of an ID that no process holds
+and that has no record; and each ID moves as a whole or not at all. -/
+@[expose]
+def MovesWhole (relocate : List Group → Target → Plan) : Prop :=
+  ∀ (old : List Group) (target : Target),
+    (old.flatMap Group.files).Nodup →
+      (old.flatMap Group.names).Nodup →
+      (∀ g ∈ old,
+          g.held = true →
+            ∀ f ∈ g.files, f ∉ (relocate old target).moves ∧ f ∉ (relocate old target).removes) ∧
+        (∀ g ∈ old,
+          g.held = false →
+            g.records = [] →
+            (∀ f ∈ g.locks, f ∈ (relocate old target).removes ∧ f ∉ (relocate old target).moves) ∧
+              ∀ n ∈ g.names, n ∈ (relocate old target).unnames) ∧
+        (∀ g ∈ old,
+          g.held = false →
+            g.records ≠ [] →
+            g.blocked target = true →
+            ∀ f ∈ g.files, f ∉ (relocate old target).moves ∧ f ∉ (relocate old target).removes) ∧
+        (∀ g ∈ old,
+          g.held = false →
+            g.records ≠ [] →
+            g.blocked target = false →
+            (∀ f ∈ g.files,
+                (relocate old target).moves.count f = 1 ∧ f ∉ (relocate old target).removes) ∧
+              ∀ n ∈ g.names, ((relocate old target).names.map Prod.fst).count n = 1) ∧
+        (∀ f ∈ (relocate old target).moves, f ∉ target.files ∧ ∃ g ∈ old, f ∈ g.files) ∧
+        (∀ p ∈ (relocate old target).names,
+          ∃ g ∈ old, g.held = false ∧ g.records ≠ [] ∧ g.blocked target = false ∧ p.1 ∈ g.names) ∧
+        Assigns ((old.filter (·.moving target)).map Group.id) target.taken
+          (relocate old target).names ∧
+        (∀ f ∈ (relocate old target).removes,
+          ∃ g ∈ old, g.held = false ∧ g.records = [] ∧ f ∈ g.locks) ∧
+        (∀ n ∈ (relocate old target).unnames,
+          ∃ g ∈ old, g.held = false ∧ g.records = [] ∧ n ∈ g.names) ∧
+        ∀ g ∈ old,
+          (∀ f ∈ g.files, f ∈ (relocate old target).moves) ∨
+            ∀ f ∈ g.files, f ∉ (relocate old target).moves
+
+end Linger.Session.Migrate

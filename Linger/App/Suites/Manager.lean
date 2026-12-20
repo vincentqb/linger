@@ -253,7 +253,7 @@ private def launch (root : System.FilePath) (manager mode : String) (args : List
   let session ← valueOf "linger-session"
   let child ←
     withLaunchLock <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd, args,
             env :=
               #[("LINGER_SESSION", session), ("LINGER_NO_DETACH_KEY", none), ("NO_COLOR", noColor),
@@ -418,7 +418,7 @@ private def Fixture.afterAttach (f : Fixture) (text : String) (rc : Nat := 0) : 
 private def Fixture.piped (f : Fixture) (args : Array String) : IO (UInt32 × String × String) := do
   let child ←
     withLaunchLock <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := f.manager, args := f.managerArgs ++ args, cwd := f.cwd, env := f.env,
             stdin := .null, stdout := .piped, stderr := .piped }
   let rc ← awaitChild child s!"linger {" ".intercalate args.toList} to end"
@@ -434,7 +434,7 @@ private def Fixture.start (f : Fixture) (args : Array String := #[]) (mode : Str
   let env ← Os.Checks.envWith (f.env.map fun (key, value) => (value.map (s!"{key}={·}")).getD key)
   let (pid, fd) ←
     withLaunchLock <|
-        spawnPty cols rows (f.cwd.map (·.toString) |>.getD "") f.self
+        spawnPtyGuarded cols rows (f.cwd.map (·.toString) |>.getD "") f.self
           (#["--manager-probe", "launch", f.manager, mode] ++ f.managerArgs ++ args) (env :=
           some env)
   return { fixture := f, client := { pid, fd }, output := ← IO.mkRef ByteArray.empty }
@@ -2932,7 +2932,7 @@ private def realCheck (e : Env) : IO Unit := do
         if existing then
           let create ←
             withLaunchLock <|
-                IO.Process.spawn
+                spawnGuarded
                   { cmd := e.bin, args := #["start", name, "/bin/sh"], env := f.env, stdin := .null,
                     stdout := .piped, stderr := .piped }
           let rc ← awaitChild create s!"linger start {name} to end"
@@ -3178,7 +3178,7 @@ private def savedChecks (e : Env) : IO Unit := do
 private def stoppedBy (f : Fixture) (args : Array String) (ready : String) (sig : UInt32) :
     IO (Bool × Bool × Option Reaped) := do
   let env ← Os.Checks.envWith (f.env.map fun (key, value) => (value.map (s!"{key}={·}")).getD key)
-  let (pid, fd) ← withLaunchLock <| spawnPty 80 12 "" f.manager args (env := some env)
+  let (pid, fd) ← withLaunchLock <| spawnPtyGuarded 80 12 "" f.manager args (env := some env)
   let c : Client := { pid, fd }
   try
     let shown ← IO.mkRef ByteArray.empty
@@ -3214,7 +3214,7 @@ private def startProgram (f : Fixture) (owned : Env) (name : String) : IO Bool :
   for args in [#["start", name, "/bin/sh"], #["send", name, probe]] do
     let child ←
       withLaunchLock <|
-          IO.Process.spawn
+          spawnGuarded
             { cmd := owned.bin, args, env := f.env, stdin := .null, stdout := .piped,
               stderr := .piped }
     let rc ← awaitChild child s!"linger {" ".intercalate args.toList} to end"
@@ -3335,7 +3335,7 @@ private def colorChecks (e : Env) : IO Unit := do
 private def startShell (f : Fixture) (owned : Env) (name : String) : IO Unit := do
   let child ←
     withLaunchLock <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := owned.bin, args := #["start", name, "/bin/sh"], env := f.env, stdin := .null,
             stdout := .piped, stderr := .piped }
   let rc ← awaitChild child s!"linger start {name} to end"

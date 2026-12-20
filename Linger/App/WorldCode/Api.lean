@@ -770,8 +770,8 @@ def serveTakeover (report id : String) (pid : UInt32) : IO Unit := do
   finally
     settle report
 
-/-- A resumed session whose directory is gone runs in `$HOME`: say where it runs and where it was
-saved, from its info fields start_dir and saved_dir. -/
+/-- A resumed session whose directory is gone runs in the home (`Paths.home`): say where it runs and
+where it was saved, from its info fields start_dir and saved_dir. -/
 private def sayMoved (env : Env) (s : Names.Ref) : IO Unit := do
   if let some (.ok info)← queryInfo s.id then
     if let some saved := info.lookup "saved_dir" then
@@ -866,14 +866,15 @@ private def resumesHome (s : Names.Ref) : IO (Option String) := do
 /-- Before a command begins a daemon for `s` whose session runs `cmd`: refuse what that daemon
 would refuse for a variable its session reads, on the line the daemon says it with, in the order
 the daemon reads them, so that no daemon begins, takes the name's locks and refuses: where a
-resume's saved directory is gone (`resumesHome`), a HOME in which it would run instead that is
-unset or empty (`Env.resumeIn`) or whose bytes are not UTF-8 (`Paths.pathVar`), and when `cmd` is
-empty, so that the session runs its shell, a SHELL whose bytes are not UTF-8. The daemon reads them
-of what the command hands it in the same way (`Start.varOf`), and refuses such a one too, as where
-the directory goes between the two. -/
+resume's saved directory is gone (`resumesHome`), no home in which it would run instead
+(`Paths.home`, `Env.resumeIn`) or a HOME whose bytes are not UTF-8 (`Paths.pathVar`), and when
+`cmd` is empty, so that the session runs its shell, a SHELL whose bytes are not UTF-8. The daemon
+reads them of what the command hands it in the same way (`Start.varOf`), with the account's home
+as this command reads it, and refuses such a one too, as where the directory goes between the
+two. -/
 private def refuseBeforeStart (s : Names.Ref) (cmd : List String) : IO Unit := do
   if let some dir← resumesHome s then
-    discard <| IO.ofExcept (Linger.Os.Env.resumeIn s.name (← Paths.pathVar "HOME") dir false)
+    discard <| IO.ofExcept (Linger.Os.Env.resumeIn s.name (← Paths.home) dir false)
   if cmd.isEmpty then
     discard <| Paths.pathVar "SHELL"
 

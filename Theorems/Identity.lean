@@ -39,6 +39,8 @@ import all Linger.Os.Proofs.Env
 import all Os.Proofs.Wait
 import Linger.Target.Proofs.Name
 import Linger.Target.Proofs.Remote
+import all Linger.Session.CoreSpec
+import all Linger.Session.CoreSpec.Migrate
 import all Linger.Session.Proofs.Buf
 import all Linger.Session.Proofs.Offloop
 import all Linger.Session.Proofs.Present
@@ -46,6 +48,7 @@ import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
+import Linger.Session.Proofs.Migrate
 import Linger.Session.Proofs.Process
 import Linger.Session.Proofs.Refresh
 import all Linger.Session.Proofs.Driver
@@ -714,6 +717,82 @@ theorem files_outlast_cleaners_rejects_locks_only :
   intro h
   have files := (h (fun _ _ => false) (fun _ _ removed => absurd removed (by simp))).1 "" "" ""
   simp [Process.refreshesLocksOnly, Refresh.filesOf] at files
+
+theorem state_moves_whole : Migrate.MovesWhole Session.names.relocate := Migrate.plan_movesWhole
+
+theorem state_moves_whole_rejects_held :
+    ¬Migrate.MovesWhole (Names.Directory.movesHeld Session.names).relocate := by
+  intro h
+  have stays :=
+    (h [⟨"x", [], [⟨"", "x.ckpt"⟩], [], true⟩] ⟨[], [], []⟩ (by decide) (by decide)).1
+      ⟨"x", [], [⟨"", "x.ckpt"⟩], [], true⟩ (List.mem_singleton_self _) rfl ⟨"", "x.ckpt"⟩
+      (by decide)
+  have moves :=
+    ((state_moves_whole [⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], [], []⟩ (by decide)
+              (by decide)).2.2.2.1
+          ⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide)
+          (by decide)).1
+      ⟨"", "x.ckpt"⟩ (by decide)
+  exact stays.1 (List.count_pos_iff.mp (Nat.lt_of_lt_of_eq Nat.zero_lt_one moves.1.symm))
+
+theorem state_moves_whole_rejects_overwrites :
+    ¬Migrate.MovesWhole (Names.Directory.overwrites Session.names).relocate := by
+  intro h
+  have stays :=
+    (h [⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[⟨"", "x.ckpt"⟩], [], []⟩ (by decide)
+          (by decide)).2.2.1
+      ⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide) (by decide)
+      ⟨"", "x.ckpt"⟩ (by decide)
+  have moves :=
+    ((state_moves_whole [⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], [], []⟩ (by decide)
+              (by decide)).2.2.2.1
+          ⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide)
+          (by decide)).1
+      ⟨"", "x.ckpt"⟩ (by decide)
+  exact stays.1 (List.count_pos_iff.mp (Nat.lt_of_lt_of_eq Nat.zero_lt_one moves.1.symm))
+
+theorem state_moves_whole_rejects_removed_records :
+    ¬Migrate.MovesWhole (Names.Directory.removesRecords Session.names).relocate := by
+  intro h
+  have stays :=
+    (h [⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[⟨"", "x.ckpt"⟩], [], []⟩ (by decide)
+          (by decide)).2.2.1
+      ⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide) (by decide)
+      ⟨"", "x.ckpt"⟩ (by decide)
+  exact stays.2 (List.mem_append_right _ (by decide))
+
+theorem state_moves_whole_rejects_left_behind :
+    ¬Migrate.MovesWhole (Names.Directory.leavesBehind Session.names).relocate := by
+  intro h
+  have named :=
+    ((h [⟨"x", ["x"], [⟨"logs", "x.log"⟩], [], false⟩] ⟨[], [], []⟩ (by decide) (by decide)).2.2.2.1
+          ⟨"x", ["x"], [⟨"logs", "x.log"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide)
+          (by decide)).2
+      "x" (List.mem_singleton_self _)
+  simp [Names.Directory.leavesBehind] at named
+
+theorem state_moves_whole_rejects_strands :
+    ¬Migrate.MovesWhole (Names.Directory.strands Session.names).relocate := by
+  intro h
+  have moves :=
+    ((h [⟨"x", ["x"], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], ["y"], ["x"]⟩ (by decide)
+              (by decide)).2.2.2.1
+          ⟨"x", ["x"], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide)
+          (by decide)).1
+      ⟨"", "x.ckpt"⟩ (by decide)
+  obtain ⟨_, _, kept, _⟩ :=
+    (state_moves_whole
+          (([⟨"x", ["x"], [⟨"", "x.ckpt"⟩], [], false⟩] : List Migrate.Group).filter fun g =>
+            !g.names.any (Migrate.Target.taken ⟨[], ["y"], ["x"]⟩).contains)
+          ⟨[], ["y"], ["x"]⟩ (by decide) (by decide)).2.2.2.2.1
+      ⟨"", "x.ckpt"⟩ (List.count_pos_iff.mp (Nat.lt_of_lt_of_eq Nat.zero_lt_one moves.1.symm))
+  have empty :
+    ([⟨"x", ["x"], [⟨"", "x.ckpt"⟩], [], false⟩] : List Migrate.Group).filter
+        (fun g => !g.names.any (Migrate.Target.taken ⟨[], ["y"], ["x"]⟩).contains) =
+      [] := by
+    decide
+  rw [empty] at kept
+  cases kept
 
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process :=
   Start.runs_what_was_asked_holds

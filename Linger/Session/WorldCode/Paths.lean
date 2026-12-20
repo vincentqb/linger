@@ -15,16 +15,19 @@ public section
 
 Resolution order:
 * sockets: `$LINGER_DIR` > `$XDG_RUNTIME_DIR/linger` > `/tmp/linger-$UID`
-* state: `$LINGER_DIR` > `$XDG_STATE_HOME/linger/<host>` >
-  `$HOME/.local/state/linger/<host>` > `/tmp/linger-$UID/state/<host>`
+* state: `$LINGER_DIR` > `$XDG_STATE_HOME/linger/<host>` > `<home>/.local/state/linger/<host>`,
+  the home being HOME when it is an absolute path, else the account's (`home`), and nowhere
+  without one, where linger refuses (`Env.stateRefusal`)
 
-Empty XDG and HOME values fall through to the next fallback, and so does a relative XDG value,
-which the XDG Base Directory Specification says to ignore. `LINGER_DIR` is an explicit override
-even when empty. A variable read here whose bytes are not UTF-8 is refused, naming it, and never
-read as unset or as another text (`pathVar`, `xdgVar`): LINGER_DIR always, an absolute XDG value and
-HOME where the resolution reaches them. The last fallback is `/tmp`, not `$TMPDIR`:
-like tmux's `/tmp/tmux-$UID`, it is a short, stable location that every login context
-of the same user agrees on, and `LINGER_DIR` overrides it. A caller that names its namespace,
+An empty XDG value falls through to the next fallback, and so does a relative one, which the XDG
+Base Directory Specification says to ignore. `LINGER_DIR` is an explicit override even when
+empty. A variable read here whose bytes are not UTF-8 is refused, naming it, and never read as
+unset or as another text (`pathVar`, `xdgVar`): LINGER_DIR always, an absolute XDG value and HOME
+where the resolution reaches them. The sockets' last fallback is `/tmp`, not `$TMPDIR`: like
+tmux's `/tmp/tmux-$UID`, it is a short, stable location that every login context of the same
+user agrees on, and `LINGER_DIR` overrides it. The state's is never `/tmp`, which a reboot or a
+cleaner empties, but the account's home, where the state of every login context of the user
+agrees too (`Env.stateDir`). A caller that names its namespace,
 as the Lean API's does, replaces all of this for the process (`withDirs`), and the daemons it
 begins work in that namespace too (`childArgs`).
 
@@ -34,8 +37,8 @@ user's own that no one else may enter, and makes 0700 one that is missing. One t
 `$LINGER_DIR`, may be reached through a link, and linger never changes it: it refuses one its
 group or others may enter, or its owner may not read, write in or enter. One linger chose may not
 be a link, since another user may plant one where linger chose a directory, and linger closes it
-to everyone else, 0700, when it is open to anyone else: `/tmp/linger-$UID`, the state below it,
-`$XDG_RUNTIME_DIR/linger`, `<host>` below `$XDG_STATE_HOME/linger` or `$HOME/.local/state/linger`,
+to everyone else, 0700, when it is open to anyone else: `/tmp/linger-$UID`,
+`$XDG_RUNTIME_DIR/linger`, `<host>` below `$XDG_STATE_HOME/linger` or `<home>/.local/state/linger`,
 and the state's `.locks`, `logs` and `names` (`Place`). A namespace a caller names is the
 person's, but where it is the environment's, as the command line's is, whose chosen directories
 stay chosen (`placeOf`). The owner and the kind come from the descriptor that holds the directory,
@@ -99,7 +102,7 @@ def xdgVar (name : String) : IO (Option String) := valueAs Linger.Os.Env.xdgOf n
 `chosen`, outermost first, each a directory linger chose, which must be a real one. `base` is the
 directory the person named when `named`, which may be reached through a link and which linger
 never changes, and otherwise one the system or the person keeps that linger's go below, `/tmp`,
-`$XDG_RUNTIME_DIR`, `$XDG_STATE_HOME/linger` or `$HOME/.local/state/linger`, which linger makes
+`$XDG_RUNTIME_DIR`, `$XDG_STATE_HOME/linger` or `<home>/.local/state/linger`, which linger makes
 when it is missing and never judges. -/
 structure Place where
   /-- The directory the person named, or the one that linger's go below. -/
@@ -119,16 +122,57 @@ def Place.path (p : Place) : String := p.chosen.foldl (fun dir name => s!"{dir}/
 /-- The directory `name` below a place's, which linger chose. -/
 def Place.below (p : Place) (name : String) : Place := { p with chosen := p.chosen ++ [name] }
 
-/-- Where the environment keeps sockets and their name locks (`Place`): `$LINGER_DIR` verbatim,
-which the person named, else `linger` below `$XDG_RUNTIME_DIR` when that is an absolute path, else
-`linger-$UID` below `/tmp`, names linger chose. A variable it reads whose bytes are not UTF-8
+/-- The place of the sockets' directory, of LINGER_DIR's value, XDG_RUNTIME_DIR's as linger reads
+it, an absolute one or none (`xdgVar`), and the user's id, `uid`: the directory LINGER_DIR names,
+which the person named, else `linger` below `$XDG_RUNTIME_DIR`, else `linger-$UID` below `/tmp`,
+names linger chose. -/
+def Place.ofSockets (dir runtime : Option String) (uid : UInt32) : Place :=
+  match dir, runtime with
+  | some dir, _ => .ofNamed dir
+  | none, some runtime => { base := runtime, named := false, chosen := ["linger"] }
+  | none, none => { base := "/tmp", named := false, chosen := [s!"linger-{uid}"] }
+
+/-- Where the environment keeps sockets and their name locks (`Place.ofSockets`), reading
+XDG_RUNTIME_DIR only where LINGER_DIR is unset. A variable it reads whose bytes are not UTF-8
 throws, naming it (`pathVar`, `xdgVar`). -/
 private def socketPlace : IO Place := do
-  if let some d← pathVar "LINGER_DIR" then
-    return .ofNamed d
-  if let some d← xdgVar "XDG_RUNTIME_DIR" then
-    return { base := d, named := false, chosen := ["linger"] }
-  return { base := "/tmp", named := false, chosen := [s!"linger-{← Os.Shell.getuid}"] }
+  let dir ← pathVar "LINGER_DIR"
+  let runtime ←
+    if dir.isSome then
+      pure none
+    else
+      xdgVar "XDG_RUNTIME_DIR"
+  return Place.ofSockets dir runtime (← Os.Shell.getuid)
+
+/-- The home of the account linger runs as, as the account database had it when this process first
+asked (`entryHome`), since the database does not change under a process. -/
+private initialize entryRef : IO.Ref (Option String) ←
+  IO.mkRef none
+
+/-- The home of the account linger runs as, as the account database has it, `""` where it has
+none (`Os.Shell.accountHome`), read of the database once for each process. -/
+def entryHome : IO String := do
+  if let some home← entryRef.get then
+    return home
+  let home ← Os.Shell.accountHome
+  entryRef.set (some home)
+  return home
+
+/-- The one home linger reads, for its state, the remote hosts file, a resume and a save's `~`
+(`Env.homeDir`): HOME when it is an absolute path, else the account's when that is one
+(`entryHome`), else none. A HOME whose bytes are not UTF-8 throws why, naming it (`pathVar`). -/
+def home : IO (Option String) := do
+  return Linger.Os.Env.homeDir (← pathVar "HOME") (some (← entryHome))
+
+/-- The place of the state directory the environment names (`Env.stateDir`), as `stateDir` reaches
+it without a named namespace: the directory LINGER_DIR names, which the person named, or `host`
+below the base linger chose, `$XDG_STATE_HOME/linger` or `<home>/.local/state/linger`; and where it
+names none, as where there is no home, why linger refuses, before it keeps anything
+(`Env.stateRefusal`). -/
+def Place.ofState : Option Linger.Os.Env.StateDir → Except String Place
+  | some (.named dir) => .ok (.ofNamed dir)
+  | some (.chosen base host) => .ok { base, named := false, chosen := [host] }
+  | none => .error Linger.Os.Env.stateRefusal
 
 /-- Sockets and their name locks: the named namespace's, else the environment's (`socketPlace`),
 `$LINGER_DIR` verbatim, else `$XDG_RUNTIME_DIR/linger` when that is an absolute path, else
@@ -139,22 +183,24 @@ def socketDir : IO String := do
     return d.sockets
   return (← socketPlace).path
 
-/-- Where the environment keeps the state, as `stateDir` reads it without a named namespace
-(`Place`): `$LINGER_DIR` verbatim, which the person named, else `<host>` below
-`$XDG_STATE_HOME/linger` when that is an absolute path, else below `$HOME/.local/state/linger` when
-HOME is nonempty, else `linger-$UID/state/<host>` below `/tmp`, names linger chose. A variable it
-reads whose bytes are not UTF-8 throws, naming it (`pathVar`, `xdgVar`). -/
+/-- Where the environment keeps the state (`Place.ofState`), reading XDG_STATE_HOME only where
+LINGER_DIR is unset, and the home only where neither names the state's directory. Where there is
+no home it throws why (`Env.stateRefusal`), and so does a variable it reads whose bytes are not
+UTF-8, naming it (`pathVar`, `xdgVar`). -/
 private def statePlace : IO Place := do
-  if let some d← pathVar "LINGER_DIR" then
-    return .ofNamed d
+  let dir ← pathVar "LINGER_DIR"
+  let stateHome ←
+    if dir.isSome then
+      pure none
+    else
+      xdgVar "XDG_STATE_HOME"
+  let reached ←
+    if dir.isSome || stateHome.isSome then
+      pure none
+    else
+      home
   let host := sanitize (← Os.Shell.gethostname)
-  if let some d← xdgVar "XDG_STATE_HOME" then
-    return { base := s!"{d}/linger", named := false, chosen := [host] }
-  if let some home← pathVar "HOME" then
-    unless home.isEmpty do
-      return { base := s!"{home}/.local/state/linger", named := false, chosen := [host] }
-  return { base := "/tmp", named := false,
-           chosen := [s!"linger-{← Os.Shell.getuid}", "state", host] }
+  IO.ofExcept (Place.ofState (Linger.Os.Env.stateDir dir stateHome reached host))
 
 /-- Checkpoints and logs. The default is namespaced by hostname: a
 network-mounted `$HOME` is shared between machines, and two hosts each
@@ -174,9 +220,10 @@ def dirs : IO Dirs := do
 
 /-- The namespace a linger of a build before this one works in, run with this process's
 environment: such a build read each variable as `IO.getEnv` does, one whose bytes are not UTF-8 as
-another text, with U+FFFD, and a relative XDG base directory as the directory it names from the
-invocation's, and one before the build that read an empty `XDG_RUNTIME_DIR` as unset, `early`, read
-that as the directory `/linger`. No such build reads a named namespace (`withDirs`). -/
+another text, with U+FFFD, a relative XDG base directory or HOME as the directory it names from the
+invocation's, and an unset or empty HOME as no home, with its state below `/tmp/linger-$UID`, and
+one before the build that read an empty `XDG_RUNTIME_DIR` as unset, `early`, read that as the
+directory `/linger`. No such build reads a named namespace (`withDirs`). -/
 private def olderDirs (early : Bool) : IO Dirs := do
   if let some d← IO.getEnv "LINGER_DIR" then
     return { sockets := d, state := d }
@@ -195,8 +242,9 @@ private def olderDirs (early : Bool) : IO Dirs := do
 
 /-- Whether a linger of a build before this one, run with this process's environment, would work
 in another namespace than this process (`olderDirs`): one of a build before the one that read an
-empty `XDG_RUNTIME_DIR` as unset, or of one after it, which read a relative XDG base directory as a
-directory and a variable whose bytes are not UTF-8 as another text. -/
+empty `XDG_RUNTIME_DIR` as unset, or of one after it, which read a relative XDG base directory or
+HOME as a directory, an unset or empty HOME as no home and a variable whose bytes are not UTF-8 as
+another text. -/
 def misreadByOlder : IO Bool := do
   let now ← dirs
   return (← olderDirs true) != now || (← olderDirs false) != now
@@ -211,6 +259,10 @@ def withDirs {α : Type} (d : Dirs) (action : IO α) : IO α := do
   finally
     named.set before
 
+/-- Whether this process works in a namespace a caller named (`withDirs`), not the environment's. -/
+def isNamed : IO Bool := do
+  return (← named.get).isSome
+
 /-- The words that come first in the command line of a linger this process begins, a daemon or
 its new image, so that it works in this process's named namespace: `__dirs`, the sockets'
 directory and the state's, or none when the environment names it. -/
@@ -220,6 +272,14 @@ def childArgs : IO (List String) := do
     return ["__dirs", d.sockets, d.state]
   | none =>
     return []
+
+/-- The state directory an upgraded image works in, of its session's ID, `id`, and the path of the
+handoff it was handed, `path`: the directory that holds the `logs` that holds `<id>.handoff`, where
+every build since 179 leaves it (`handoffPath`), so that the new image keeps the session's files
+where the image it replaces kept them, whatever its own build reads of the environment, as where
+an older build kept them below `/tmp`; none for a path of another shape. -/
+def handedState (id path : String) : Option String :=
+  (path.dropSuffix? s!"/logs/{id}.handoff").map (·.toString)
 
 /-- What `Os.Shell.openDir` found at a path, as linger's environment policy tells it
 (`Linger.Os.Env.dirUse`), opened through a link at the path's last name when `follow`: nothing,

@@ -2449,7 +2449,8 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         if start.isNone then
           report s!"linger: {logged}"
       -- A new session runs in `cwd` or not at all. A resume runs in its saved directory, or in
-      -- $HOME when that is gone (`Env.resumeIn`), and then says so in the log and, through
+      -- the home when that is gone, HOME as its command had it, else the account's
+      -- (`Env.homeDir`, `Env.resumeIn`), and then says so in the log and, through
       -- `Start.metadata`, in the info field saved_dir.
       let mut cwd := cwd
       if let some (_, dir, _) := saved then
@@ -2461,6 +2462,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           refuse why (didNot resumes why)
           return
         | .ok home =>
+          let home := Linger.Os.Env.homeDir home (some (← Paths.entryHome))
           match Linger.Os.Env.resumeIn name home dir present with
           | .ok run =>
             cwd := run

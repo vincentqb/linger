@@ -8,6 +8,10 @@ public import Linger.Display.CoreCode.Status
 public import Linger.Display.CoreCode.Listing
 import Linger.Selector.CoreCode.Picker
 import Linger.App.CoreCode.Client
+import Linger.Os.CoreCode.Env
+import Linger.Session.CoreSpec
+import Linger.Session.WorldCode.Paths
+import Linger.Target.CoreCode.Name
 public import ExactJSON.Codec
 public import Terminal.CoreCode.Render
 import Std.Sync.Mutex
@@ -606,6 +610,177 @@ check needs only a fresh directory. A directory that will hold a Unix socket goe
 def tempRoot : IO System.FilePath := do
   return System.FilePath.mk (((← IO.getEnv "TMPDIR").filter (!·.isEmpty)).getD "/tmp")
 
+/-- The path `path`, read from the directory `cwd` when it is relative, as one absolute path with no
+empty component and no `.` or `..`, each `..` dropping the component before it: the directory a
+program reaches by it, links aside. -/
+def normalPath (cwd path : String) : String :=
+  let whole := if path.startsWith "/" then path else s!"{cwd}/{path}"
+  let kept :=
+    (whole.splitOn "/").foldl
+      (fun kept part =>
+        if part.isEmpty || part == "." then kept
+        else if part == ".." then kept.drop 1 else part :: kept)
+      ([] : List String)
+  "/" ++ "/".intercalate kept.reverse
+
+/-- The entries of the environment a program starts with, of the entries `base` it inherits and the
+changes `env` makes to them, left to right, as `IO.Process.SpawnArgs.env` makes them: a value sets
+its variable in place of each entry that set it, and none removes them all. -/
+def entriesWith (base : List (List UInt8)) (env : Array (String × Option String)) :
+    List (List UInt8) :=
+  env.foldl
+    (fun entries (name, value) =>
+      let key := name.toUTF8.data.toList ++ [61]
+      let rest := entries.filter fun entry => !key.isPrefixOf entry
+      match value with
+      | some text => rest ++ [key ++ text.toUTF8.data.toList]
+      | none => rest)
+    base
+
+/-- The bytes `printf` writes of the format `format`, which takes no argument: each escape the
+suites write, a backslash and one to three octal digits, as the byte they name, and each other
+character as its UTF-8, a backslash before no digit included. -/
+def printfBytes (format : String) : List UInt8 :=
+  match format.splitOn "\\" with
+  | [] => []
+  | first :: rest =>
+    first.toUTF8.data.toList ++
+      rest.flatMap fun piece =>
+        let digits := (piece.toList.takeWhile fun c => '0' ≤ c && c ≤ '7').take 3
+        let value := digits.foldl (fun n c => n * 8 + (c.toNat - '0'.toNat)) 0
+        (if digits.isEmpty then [92] else [value.toUInt8]) ++
+          (String.ofList (piece.toList.drop digits.length)).toUTF8.data.toList
+
+/-- The directories a linger started with the environment `entries` in the directory `cwd` keeps
+its sockets and its state in, each as linger reaches it (`Paths.Place.ofSockets`,
+`Linger.Os.Env.stateDir`, `Paths.Place.ofState`), reading each variable as linger reads it
+(`Linger.Os.Env.pathOf`, `Linger.Os.Env.xdgOf`), with the account's home (`Os.Shell.accountHome`),
+and as an absolute path, a relative one read from `cwd` (`normalPath`); or why that linger refuses
+before it keeps anything, as where a variable that names a path is not UTF-8 or nothing names a
+directory for its state (`Linger.Os.Env.stateRefusal`). -/
+def placesOf (cwd : String) (entries : List (List UInt8)) : IO (Except String (String × String)) :=
+  do
+  let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+  let account ← Os.Shell.accountHome
+  let uid ← Os.Shell.getuid
+  let read (policy : Option (List UInt8) → Linger.Os.Env.PathRead) (name : String) :
+    Except String (Option String) := (policy (Linger.Session.Start.valueOf entries name)).value name
+  return do
+    let dir ← read Linger.Os.Env.pathOf "LINGER_DIR"
+    let runtime ←
+      if dir.isSome then
+        pure none
+      else
+        read Linger.Os.Env.xdgOf "XDG_RUNTIME_DIR"
+    let stateHome ←
+      if dir.isSome then
+        pure none
+      else
+        read Linger.Os.Env.xdgOf "XDG_STATE_HOME"
+    let home ←
+      if dir.isSome || stateHome.isSome then
+        pure none
+      else
+        (Linger.Os.Env.homeDir · (some account)) <$> read Linger.Os.Env.pathOf "HOME"
+    let state ←
+      Linger.Session.Shell.Paths.Place.ofState (Linger.Os.Env.stateDir dir stateHome home host)
+    let sockets := Linger.Session.Shell.Paths.Place.ofSockets dir runtime uid
+    return (normalPath cwd sockets.path, normalPath cwd state.path)
+
+/-- The directories that hold the developer's sessions, or may: where a linger run with the
+environment this process was started with keeps its sockets and its state (`startedEnviron`,
+`placesOf`), and each directory a linger of this build or an older one keeps them in or below for
+this user: the one that environment's LINGER_DIR names, `linger` below its absolute XDG_RUNTIME_DIR
+and XDG_STATE_HOME, `.local/state/linger` below its absolute HOME and below the account's home, and
+`linger-$UID` below `/tmp` (`Paths.Place.ofSockets`), where an older linger kept the state of a run
+without a home too. -/
+def ownPlaces : IO (List String) := do
+  let cwd := (← IO.currentDir).toString
+  let entries := (← startedEnviron).toList.map (·.data.toList)
+  let absolute (name : String) : Option String :=
+    ((Linger.Session.Start.valueOf entries name).bind fun bytes =>
+          String.fromUTF8? bytes.toByteArray).filter
+      (·.startsWith "/")
+  let account := (some (← Os.Shell.accountHome)).filter (·.startsWith "/")
+  let fallback := (Linger.Session.Shell.Paths.Place.ofSockets none none (← Os.Shell.getuid)).path
+  let named :=
+    [absolute "LINGER_DIR", (absolute "XDG_RUNTIME_DIR").map (s!"{·}/linger"),
+          (absolute "XDG_STATE_HOME").map (s!"{·}/linger"),
+          (absolute "HOME").map (s!"{·}/.local/state/linger"),
+          account.map (s!"{·}/.local/state/linger")].filterMap
+      id
+  let reached ←
+    match ← placesOf cwd entries with
+    | .ok (sockets, state) =>
+      pure [sockets, state]
+    | .error _ =>
+      pure []
+  return (fallback :: named ++ reached).map (normalPath cwd)
+
+/-- Whether the directory `path`, an absolute path, is scratch, where a linger a check starts may
+keep its sockets or its state: strictly below the scratch root (`tempRoot`) or the sockets'
+(`socketRoot`), and neither at, below nor above a directory of `own`, those that hold the
+developer's sessions (`ownPlaces`). -/
+def inScratch (own : List String) (path : String) : IO Bool := do
+  let roots := [normalPath "/" (← tempRoot).toString, socketRoot.toString]
+  return roots.any (fun root => path != root && below root path) &&
+      !own.any fun dir => below dir path || below path dir
+
+/-- Refuse to start `what`, a linger or a program that starts one, with the environment `entries`
+in the directory `cwd`, unless that linger keeps its sockets and its state in scratch (`placesOf`,
+`inScratch`), saying where it would keep them: a check runs linger in directories of its own alone,
+never in one that holds the developer's sessions. A linger that refuses before it keeps anything
+(`placesOf`) starts. -/
+def guardEntries (what cwd : String) (entries : List (List UInt8)) : IO Unit := do
+  let .ok (sockets, state) ← placesOf cwd entries | return
+  let own ← ownPlaces
+  for (kind, dir) in [("sockets", sockets), ("state", state)] do
+    unless ← inScratch own dir do
+      throw <|
+          IO.userError
+            s!"refusing to start {what}: it would keep its {kind} in {dir}, outside the suites' \
+              scratch"
+
+/-- Refuse to start `what` with the changes `env` to the environment this process passes on, all of
+it unless `inherit` is false, in the directory `cwd`, else this process's, as
+`IO.Process.SpawnArgs` starts a program (`entriesWith`), unless the linger it is or starts keeps its
+sockets and its state in scratch (`guardEntries`). -/
+def guardRun (what : String) (cwd : Option String) (env : Array (String × Option String))
+    (inherit : Bool := true) : IO Unit := do
+  let here := (← IO.currentDir).toString
+  let base ←
+    if inherit then
+      (·.toList.map (·.data.toList)) <$> Os.Shell.environ
+    else
+      pure []
+  guardEntries what ((cwd.map (normalPath here)).getD here) (entriesWith base env)
+
+/-- `IO.Process.spawn` of `args`, which start a linger or a program that starts one, once `guardRun`
+lets it start. -/
+def spawnGuarded (args : IO.Process.SpawnArgs) : IO (IO.Process.Child args.toStdioConfig) := do
+  guardRun args.cmd (args.cwd.map (·.toString)) args.env args.inheritEnv
+  IO.Process.spawn args
+
+/-- `IO.Process.output` of `args`, which start a linger or a program that starts one, once
+`guardRun` lets it start. -/
+def outputGuarded (args : IO.Process.SpawnArgs) (input? : Option String := none) :
+    IO IO.Process.Output := do
+  guardRun args.cmd (args.cwd.map (·.toString)) args.env args.inheritEnv
+  IO.Process.output args input?
+
+/-- `Os.Shell.spawnPty` of `prog`, a linger or a program that starts one, with `args` in `cwd` and
+the entries `env`, else this process's environment, once `guardEntries` lets it start. -/
+def spawnPtyGuarded (cols rows : UInt32) (cwd prog : String) (args : Array String)
+    (reset : SpawnReset := {}) (env : Option (Array ByteArray) := none) : IO (UInt32 × UInt32) := do
+  let entries ←
+    match env with
+    | some entries =>
+      pure entries
+    | none =>
+      Os.Shell.environ
+  guardEntries prog (normalPath (← IO.currentDir).toString cwd) (entries.toList.map (·.data.toList))
+  spawnPty cols rows cwd prog args reset env
+
 /-- The descriptor a connect connected (`Os.Shell.unixConnect`), or a throw that `who` could not
 connect and why: for a check whose later steps rest on the connection. -/
 def connectedOr (who : String) : Except Os.Connect.Failure UInt32 → IO UInt32
@@ -629,15 +804,48 @@ structure Env where
   that `passedOn` does not name: `procEnv` removes each from what a program it starts inherits. -/
   unpassed : Array String
 
+/-- The home's variables (`homeVariables`), as each program a check starts through this `Env` has
+them, its session starting in the home, where a prompt's `git status` then runs. -/
+def Env.homeEnv (e : Env) : Array (String × String) := homeVariables e.home
+
+/-- Where a suite's linger looks for a tmux-resurrect save, so that it never lists the user's: the
+tmux server it asks for its directory is one at a socket in the suite's directory that nothing
+creates, as `TMUX` names it, so tmux neither reaches a server nor creates its own directory, and
+the data directory and the legacy one are the home's (`homeEnv`). A tmux that names a server of
+its own keeps it in the suite's directory too (`TMUX_TMPDIR`), since tmux keeps its servers by the
+user's id under `/tmp`, whatever the home. -/
+def Env.sourceEnv (e : Env) : Array (String × String) :=
+  #[("TMUX", s!"{e.dir}/no-tmux-server,0,0"), ("TMUX_TMPDIR", e.dir)]
+
+/-- Where a linger that runs without `LINGER_DIR` keeps its sockets, in the suite's directory, and
+its state, in the home (`homeEnv`): a session's program never sees `LINGER_DIR`, so a linger it
+runs, as a nested session does, uses these and never the user's. -/
+def Env.fallbackEnv (e : Env) : Array (String × String) :=
+  #[("XDG_RUNTIME_DIR", s!"{e.dir}/xdg-run")]
+
+/-- What a suite sets for a program it starts with `IO.Process.output`, which wants pairs, over the
+environment a program inherits, the suite's own: each variable of it that `passedOn` does not name
+removed (`Env.unpassed`), then the state dir, a predictable shell and terminal, the home's variables
+(`homeEnv`) and the suite's own tmux-resurrect source (`sourceEnv`) and fallback directories
+(`fallbackEnv`), as `Env.ptyEnv` gives a program on a terminal. -/
+def Env.procEnv (e : Env) : Array (String × Option String) :=
+  e.unpassed.map (·, none) ++
+    #[("LINGER_DIR", some e.dir), ("SHELL", some "/bin/sh"), ("TERM", some "xterm-256color")] ++
+    (e.homeEnv ++ e.sourceEnv ++ e.fallbackEnv).map fun (k, v) => (k, some v)
+
 /-- The `Env` of the binary `bin` and the state directory `dir`, with the home `home`, which it
 makes below a directory its caller made of its own (`makeOwn`, `mktemp`, `IO.FS.withTempDir`) or
 chose, since `IO.FS.createDirAll` takes a link for the directory it names, and the names of this
 process's variables that `passedOn` does not name (`unpassedNames`): the suites' controls and the
 process's own settings (`onAllowlist`), and, in a process `onAllowlist` has not run in, each of the
-developer's own. -/
+developer's own. It refuses one whose linger, run in the home with the environment it gives
+(`procEnv`), would keep its sockets or its state outside scratch (`guardRun`), as where `dir` is
+not scratch. -/
 def Env.at (bin dir home : String) : IO Env := do
+  let e := { bin, dir, home, unpassed := ← unpassedNames }
+  guardRun "the suite's linger" (some home) e.procEnv
   IO.FS.createDirAll (System.FilePath.mk home)
-  return { bin, dir, home, unpassed := ← unpassedNames }
+  return e
 
 /-- The state directory `Env.make` makes for the suite `slug` in the process `pid` while
 `LINGER_TEST_DIR` is unset: `linger-<slug>-<pid>` under `socketRoot`, a name another user can
@@ -680,25 +888,6 @@ def makeClosed (dir : String) : IO Unit := do
   IO.FS.createDirAll (System.FilePath.mk dir)
   chmod dir 0o700
 
-/-- The home's variables (`homeVariables`), as each program a check starts through this `Env` has
-them, its session starting in the home, where a prompt's `git status` then runs. -/
-def Env.homeEnv (e : Env) : Array (String × String) := homeVariables e.home
-
-/-- Where a suite's linger looks for a tmux-resurrect save, so that it never lists the user's: the
-tmux server it asks for its directory is one at a socket in the suite's directory that nothing
-creates, as `TMUX` names it, so tmux neither reaches a server nor creates its own directory, and
-the data directory and the legacy one are the home's (`homeEnv`). A tmux that names a server of
-its own keeps it in the suite's directory too (`TMUX_TMPDIR`), since tmux keeps its servers by the
-user's id under `/tmp`, whatever the home. -/
-def Env.sourceEnv (e : Env) : Array (String × String) :=
-  #[("TMUX", s!"{e.dir}/no-tmux-server,0,0"), ("TMUX_TMPDIR", e.dir)]
-
-/-- Where a linger that runs without `LINGER_DIR` keeps its sockets, in the suite's directory, and
-its state, in the home (`homeEnv`): a session's program never sees `LINGER_DIR`, so a linger it
-runs, as a nested session does, uses these and never the user's. -/
-def Env.fallbackEnv (e : Env) : Array (String × String) :=
-  #[("XDG_RUNTIME_DIR", s!"{e.dir}/xdg-run")]
-
 /-- What a suite sets for a program it starts on a terminal: the state dir plus a predictable
 shell and terminal, the home's variables (`homeEnv`), the suite's own tmux-resurrect source
 (`sourceEnv`) and fallback directories (`fallbackEnv`). The terminal is `xterm-256color` whatever
@@ -724,14 +913,6 @@ def Env.ptyEnvWith (e : Env) (extra : Array String := #[]) : IO (Array ByteArray
       entries := entries ++ [entry]
   return (entries.map List.toByteArray).toArray
 
-/-- …and the same for `IO.Process.output`, which wants pairs, over the environment a program
-inherits, the suite's own: each variable of it that `passedOn` does not name removed
-(`Env.unpassed`), then `ptyEnv`'s. -/
-def Env.procEnv (e : Env) : Array (String × Option String) :=
-  e.unpassed.map (·, none) ++
-    #[("LINGER_DIR", some e.dir), ("SHELL", some "/bin/sh"), ("TERM", some "xterm-256color")] ++
-    (e.homeEnv ++ e.sourceEnv ++ e.fallbackEnv).map fun (k, v) => (k, some v)
-
 /-- A live pty client: the child's pid and our end of its terminal. -/
 structure Client where
   pid : UInt32
@@ -743,11 +924,12 @@ process's environment that `passedOn` names and `ptyEnv` and then `extra` over t
 
 `spawnPty` sets the size before exec, so the client's startup `winsizeGet` reads it
 (`Linger.Session.Suites.Watch`'s subject); `extra` overrides `ptyEnv`. It spawns under the launch
-lock (`launch`). -/
+lock (`launch`), once the linger's sockets and state are known to be scratch
+(`spawnPtyGuarded`). -/
 def Env.spawnEnv (e : Env) (extra : Array String) (args : Array String) (cols : UInt32 := 80)
     (rows : UInt32 := 24) : IO Client := do
   let env ← e.ptyEnvWith extra
-  let (pid, fd) ← launch (spawnPty cols rows e.home e.bin args (env := some env))
+  let (pid, fd) ← launch (spawnPtyGuarded cols rows e.home e.bin args (env := some env))
   return { pid, fd }
 
 /-- `Env.spawnEnv` with no extra environment. -/
@@ -1015,12 +1197,13 @@ structure HeldRun where
 
 /-- Arm the filter of `repo` (`holdFilter`), run `cmd` with `args` there as the leader of a process
 group of its own, and once the filter holds, kill the group, as a crash, a hang guard or a stopped
-agent kills a command and the Git it runs. -/
+agent kills a command and the Git it runs. A linger it may start keeps its sockets and state in
+scratch (`spawnGuarded`). -/
 def heldRun (repo : System.FilePath) (cmd : String) (args : Array String) : IO HeldRun := do
   let git := repo / ".git"
   IO.FS.writeFile (git / "armed") ""
   let child ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd, args, cwd := some repo.toString, env := fixtureEnv, stdin := .null, stdout := .piped,
           stderr := .piped, setsid := true }
   let ended ← IO.mkRef (none : Option UInt8)
@@ -1086,13 +1269,13 @@ environment, of which `procEnv` leaves only what `passedOn` names, so `extra` la
 and `("K", none)` removes a variable outright. Both are load-bearing for a suite whose SUBJECT is
 the environment: `Linger.Terminal.Suites.Mediation` needs `TERM` inherited as one value, as
 another, and then absent entirely, and `Linger.Target.Suites.Remote` needs a `PATH` whose first
-entry holds a fake `ssh`. It spawns under the launch lock (`launch`) and reads both pipes while the
-verb runs. -/
+entry holds a fake `ssh`. It spawns under the launch lock (`launch`), once the linger's sockets and
+state are known to be scratch (`spawnGuarded`), and reads both pipes while the verb runs. -/
 def Env.cliEnv (e : Env) (extra : Array (String × Option String)) (args : Array String) :
     IO (UInt32 × String × String) := do
   let child ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { cmd := e.bin, args, cwd := some e.home, env := e.procEnv ++ extra, stdin := .null,
             stdout := .piped, stderr := .piped })
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
@@ -1111,13 +1294,22 @@ def Env.cli (e : Env) (args : Array String) : IO (UInt32 × String × String) :=
 
 /-- `Env.cliEnv`, with each of `bytes`' variables then set to the bytes `printf` writes of its
 format, as `\377` writes the byte 0xFF, so that a variable may hold bytes that are not UTF-8,
-which no Lean string holds: a shell sets them and runs linger in its place. -/
+which no Lean string holds: a shell sets them and runs linger in its place, once the linger's
+sockets and state are known to be scratch with them set (`printfBytes`, `guardEntries`). -/
 def Env.cliBytes (e : Env) (extra : Array (String × Option String))
-    (bytes : Array (String × String)) (args : Array String) : IO (UInt32 × String × String) :=
+    (bytes : Array (String × String)) (args : Array String) : IO (UInt32 × String × String) := do
+  let inherited ← (·.toList.map (·.data.toList)) <$> Os.Shell.environ
+  let entries :=
+    bytes.foldl
+      (fun entries (name, format) =>
+        let key := name.toUTF8.data.toList ++ [61]
+        entries.filter (fun entry => !key.isPrefixOf entry) ++ [key ++ printfBytes format])
+      (entriesWith inherited (e.procEnv ++ extra))
+  guardEntries s!"linger {" ".intercalate args.toList}" e.home entries
   let sets :=
     bytes.toList.map fun (name, format) => s!"{name}=\"$(printf '{format}')\"; export {name}; "
   { e with bin := "/bin/sh" }.cliEnv extra
-    (#["-c", String.join sets ++ "exec \"$0\" \"$@\"", e.bin] ++ args)
+      (#["-c", String.join sets ++ "exec \"$0\" \"$@\"", e.bin] ++ args)
 
 /-- The entry `name=value` of an environment whose value is `bytes`, which need not be UTF-8, as
 an exec takes it: no Lean string holds one that is not. -/
@@ -1167,12 +1359,12 @@ stdin is at EOF and a guard bounds the run, so a verb that blocks on input
 fails instead of hanging (Overview's `linger ls`). Both pipes are read while the verb runs:
 read only after it exited, output larger than a pipe's buffer, such as a full ring's
 `capture --history`, would hold it up until the deadline. It spawns under the launch lock
-(`launch`). -/
+(`launch`), once the linger's sockets and state are known to be scratch (`spawnGuarded`). -/
 def Env.cliTimeout (e : Env) (args : Array String) (ms : Nat := hangMs) :
     IO (Option (UInt32 × String × String)) := do
   let child ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { cmd := e.bin, args, cwd := some e.home, env := e.procEnv, stdin := .null,
             stdout := .piped, stderr := .piped })
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated

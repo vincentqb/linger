@@ -574,7 +574,7 @@ def deadlineRun (e : Env) : IO DeadlineRun := do
   let spawned ← Os.Shell.monotonicMs
   let command ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["ls", "-r", "--porcelain"],
             env := state.procEnv ++ #[("PATH", some path), ("HOME", some root)], stdout := .piped,
             stderr := .null }
@@ -635,7 +635,7 @@ def barrierRun (e : Env) : IO BarrierRun := do
     let spawned ← Os.Shell.monotonicMs
     let listing ←
       launch <|
-          IO.Process.spawn
+          spawnGuarded
             { cmd := e.bin, args := #["ls", "-r", "--porcelain"],
               env := state.procEnv ++ #[("PATH", some path), ("HOME", some root)], stdout := .piped,
               stderr := .null }
@@ -716,7 +716,7 @@ private def lateOnce (e : Env) (runs : Nat) : IO (Option LateRun) := do
   let (state, root, path) ← discoverySetup e s!"late-{runs}" ["held"] holdsListing
   let listing ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["ls", "-r", "--porcelain"],
             env := state.procEnv ++ #[("PATH", some path), ("HOME", some root)], stdout := .piped,
             stderr := .null }
@@ -799,7 +799,7 @@ private def signalOnce (e : Env) (runs : Nat) : IO SignalRun := do
   let (state, root, path) ← discoverySetup e s!"signal-{runs}" [host] (signallingHost host)
   let listing ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["ls", "-r", "--porcelain"],
             env := state.procEnv ++ #[("PATH", some path), ("HOME", some root)], stdin := .null,
             stdout := .null, stderr := .null }
@@ -1004,7 +1004,7 @@ private def heldOnce (e : Env) (env : Array (String × Option String)) (args : A
   IO.FS.createDirAll dir
   let listing ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args, cwd := some ((cwd.map (·.toString)).getD e.home),
             env :=
               e.procEnv ++ env ++
@@ -1207,7 +1207,7 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   IO.FS.writeFile h.queryLog ""
   let sender0 ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["send", "sink@far", "-"], env := e.procEnv ++ h.procPath,
             stdin := .piped, stdout := .null, stderr := .inherit }
   let sender ←
@@ -1360,7 +1360,7 @@ private def serveChecks (e : Env) (h : Hosts) : IO Unit := do
   let (startRc, _, _) ← e.cliEnv h.procPath #["start", "served@far", "/bin/sh"]
   let child0 ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["serve"], env := e.procEnv ++ h.procPath, stdin := .piped,
             stdout := .piped, stderr := .null }
   let (handle, child) ← child0.takeStdin
@@ -1531,7 +1531,7 @@ nothing past the handshake; a read-only attach there opens as before. The host i
 private def staleChecks (e : Env) (h : Hosts) : IO Unit := do
   let child0 ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["serve"], env := e.procEnv ++ h.procPath, stdin := .piped,
             stdout := .piped, stderr := .null }
   let (handle, child) ← child0.takeStdin
@@ -2135,23 +2135,26 @@ private def homeChecks (e : Env) (h : Hosts) : IO Unit := do
         Linger.App.Api.parse ["ls", "work", "-r"] == none &&
         Linger.App.Api.parse ["ls", "-r", "--typo"] == none)
       "ls -r takes no host, the remotes file names them, and spells -r one way, takes no names with it and rejects unknown options"
-  -- Only a nonempty HOME configures hosts (`remotesFile_eq_none_iff`). Decoy files
-  -- under the working, XDG and temporary directories would run SSH if a fallback
-  -- read them; world-writable `/tmp` itself is left to the theorem.
+  -- The one home configures hosts (`Paths.home`, `remotesFile_eq_none_iff`): HOME when it is an
+  -- absolute path, else the account's, whose file no check reads, so each run here sets HOME.
+  -- Decoy files under the working, XDG and temporary directories would run SSH if a fallback
+  -- read them where the home has none; world-writable `/tmp` itself is left to the theorem.
   let decoys := (System.FilePath.mk e.dir) / "decoys"
   let home := decoys / "home"
+  let bare := decoys / "bare"
+  IO.FS.createDirAll bare
   for dir in
     [home / ".config", decoys / "cwd" / ".config", decoys / "xdg", decoys / "tmp" / ".config"] do
     IO.FS.createDirAll (dir / "linger")
     IO.FS.writeFile (dir / "linger" / "remotes") s!"{devHost}\n"
-  for (label, value) in [("set", some home.toString), ("unset", none), ("empty", some "")] do
+  for (label, value) in [("set", home), ("without a remotes file", bare)] do
     IO.FS.writeFile h.sshLog ""
     let env :=
       h.procPath ++
-        #[("HOME", value), ("XDG_CONFIG_HOME", some (decoys / "xdg").toString),
+        #[("HOME", some value.toString), ("XDG_CONFIG_HOME", some (decoys / "xdg").toString),
           ("TMPDIR", some (decoys / "tmp").toString)]
     let cwd := decoys / "cwd"
-    if value.isSome && value != some "" then
+    if value == home then
       -- held by the configured host's transport until the host has answered (`heldListing`)
       let listed ← heldListing e env #["ls", "-r"] devHost [] "home" (some cwd)
       let ssh ← readArgs h.sshLog
@@ -2163,13 +2166,13 @@ private def homeChecks (e : Env) (h : Hosts) : IO Unit := do
     else
       -- no host is configured, so no transport runs that could hold the listing
       let listed ←
-        IO.Process.output
+        outputGuarded
             { cmd := e.bin, args := #["ls", "-r"], cwd := some cwd, env := e.procEnv ++ env }
       let ssh ← readArgs h.sshLog
       expect
           (listed.exitCode == 0 && has listed.stdout "localsess" && ssh.isEmpty &&
             !has listed.stdout s!"@{devHost}")
-          s!"ls -r with HOME {label} reads no remotes file and runs no SSH"
+          s!"ls -r with a HOME {label} reads no other remotes file and runs no SSH"
 
 /-- The checks of the suite's hosts: a fake `ssh` and a far linger on `PATH`, a `HOME` of the
 suite's own, so no check reads the user's remotes file, and the far linger also reached through the

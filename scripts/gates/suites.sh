@@ -147,7 +147,7 @@ code_grep '^  [|] words =>$' Verify/Main.lean >/dev/null && code_grep '^    matc
 # `Verify.Harness.lakeVariables`.
 [ "$(code_count '^    [(]e[.]homeEnv [+][+] e[.]sourceEnv [+][+] e[.]fallbackEnv[)][.]map fun [(]k, v[)] => ' Verify/Harness.lean)" = 2 ] \
   || fail "Env.ptyEnv and Env.procEnv no longer both carry Env.homeEnv"
-code_grep '^  let [(]pid, fd[)] ← launch [(]spawnPty cols rows e[.]home e[.]bin args [(]env := some env[)][)]$' Verify/Harness.lean >/dev/null \
+code_grep '^  let [(]pid, fd[)] ← launch [(]spawnPtyGuarded cols rows e[.]home e[.]bin args [(]env := some env[)][)]$' Verify/Harness.lean >/dev/null \
   && code_grep '^          [{] cmd := e[.]bin, args, cwd := some e[.]home, env := e[.]procEnv [+][+] extra, stdin := [.]null,$' Verify/Harness.lean >/dev/null \
   && code_grep '^          [{] cmd := e[.]bin, args, cwd := some e[.]home, env := e[.]procEnv, stdin := [.]null,$' Verify/Harness.lean >/dev/null \
   || fail "Env.spawnEnv, Env.cliEnv or Env.cliTimeout no longer starts linger in the home"
@@ -218,6 +218,8 @@ roots_want="$(printf '%s\n' \
   'Linger/Os/Suites/Shim.lean: let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-listen-{← getpid}")' \
   'Linger/Os/Suites/Shim.lean: let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-busy-{← getpid}")' \
   'Linger/Session/Suites/Paths.lean: let root ← makeOwn (socketRoot / s!"linger-paths-{← Os.Shell.getpid}")' \
+  'Verify/Ci.lean: let root ← refusal #[("LINGER_DIR", some socketRoot.toString)]' \
+  'Verify/Ci.lean: root == said "a probe" "sockets" socketRoot.toString &&' \
   'Verify/Ci.lean: let left ← makeOwn (socketRoot / s!"linger-leaky-{← Os.Shell.getpid}")' \
   'Verify/Ci.lean: let root ← makeOwn (processRootOf (← Os.Shell.getpid))' \
   'Verify/Ci.lean: let dir := (← makeOwn (socketRoot / s!"linger-leaks-{← Os.Shell.getpid}")).toString' \
@@ -233,6 +235,7 @@ roots_want="$(printf '%s\n' \
   'Verify/Environment.lean: def makeOwn (dir : System.FilePath) : IO System.FilePath := do' \
   'Verify/Environment.lean: let root ← makeOwn (← processRoot)' \
   'Verify/Harness.lean: def tempRoot : IO System.FilePath := do' \
+  'Verify/Harness.lean: let roots := [normalPath "/" (← tempRoot).toString, socketRoot.toString]' \
   'Verify/Harness.lean: def Env.dirOf (slug : String) (pid : UInt32) : System.FilePath :=' \
   'Verify/Harness.lean: socketRoot / s!"linger-{slug}-{pid}"' \
   'Verify/Harness.lean: (·.toString) <$> makeOwn (Env.dirOf slug pid)' \

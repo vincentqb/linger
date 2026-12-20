@@ -406,9 +406,47 @@ theorem signals_standard_rejects_unreadable_unset :
   intro h
   -- a handed SHELL whose bytes are not UTF-8, which the wrong daemon reads as unset
   have read :=
-    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2 [[83, 72, 69, 76, 76, 61, 255]]) "SHELL"
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [[83, 72, 69, 76, 76, 61, 255]]) "SHELL"
   simp only [Process.readsUnreadableAsUnset, process_varOf_eq] at read
   revert read
+  decide
+
+theorem signals_standard_rejects_unset_home :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.unsetHome Os.env) := by
+  intro h
+  have home := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 none) (some "/home")
+  revert home
+  decide
+
+theorem signals_standard_rejects_relative_home :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeHome Os.env) := by
+  intro h
+  have home := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (some "home")) (some "/home")
+  revert home
+  decide
+
+theorem signals_standard_rejects_relative_account :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeAccount Os.env) := by
+  intro h
+  have home := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 none) (some "home")
+  revert home
+  decide
+
+theorem signals_standard_rejects_temp_state :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.tempState Os.env) := by
+  intro h
+  have state :=
+    congrFun (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 none) none) none) "host"
+  simp only [Os.Env.tempState, Os.Env.env_stateDir_eq] at state
+  revert state
+  decide
+
+theorem signals_standard_rejects_relative_state_home :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeStateHome Os.env) := by
+  intro h
+  have dirs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have state := congrFun (congrFun (congrFun (congrFun dirs none) (some "rel")) (some "/h")) "x"
+  revert state
   decide
 
 theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))

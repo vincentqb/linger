@@ -2,6 +2,9 @@ module
 
 import Verify.Harness
 import Verify.Runner
+import Linger.Os.CoreCode.Env
+import Linger.Session.WorldCode.Paths
+import Linger.Target.CoreCode.Name
 
 public section
 
@@ -36,6 +39,88 @@ warnings even when a source file locally disables `warningAsError`.
 open Verify.Harness
 
 namespace Verify.Ci
+
+/-- A linger a check starts keeps its sockets and its state in scratch alone (`guardEntries`): the
+harness refuses one whose sockets or state would be where the developer's sessions are or may be,
+saying where, before it starts anything: one with no variable that names them, which keeps its
+sockets in `linger-$UID` below the sockets' root and its state in the account's home, one with a
+relative HOME and XDG_STATE_HOME, which name nothing, one with the environment this process was
+started with, the developer's (`startedEnviron`), and one at a scratch root or above one. It lets
+one start whose places are below scratch, a relative LINGER_DIR read from its directory. Each way
+the harness starts a linger refuses so (`spawnGuarded`, `spawnPtyGuarded`, `Env.at`). -/
+def guardsPlaces : IO Unit :=
+  IO.FS.withTempDir fun temp => do
+    let scratch := (← IO.FS.realPath temp).toString
+    let fallback := (Linger.Session.Shell.Paths.Place.ofSockets none none (← Os.Shell.getuid)).path
+    let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+    let accountState :=
+      (Linger.Os.Env.homeDir none (some (← Os.Shell.accountHome))).map fun home =>
+        normalPath "/" s!"{home}/.local/state/linger/{host}"
+    let said (what kind dir : String) : String :=
+      s!"refusing to start {what}: it would keep its {kind} in {dir}, outside the suites' scratch"
+    let refusal (env : Array (String × Option String)) : IO String := do
+      match ← (guardEntries "a probe" scratch (entriesWith [] env)).toBaseIO with
+      | .ok () =>
+        return ""
+      | .error error =>
+        return toString error
+    let run := (System.FilePath.mk scratch / "run").toString
+    let bare ← refusal #[]
+    let homeless ← refusal #[("XDG_RUNTIME_DIR", some run)]
+    let relative ←
+      refusal
+          #[("XDG_RUNTIME_DIR", some run), ("XDG_STATE_HOME", some "state"), ("HOME", some "home")]
+    let root ← refusal #[("LINGER_DIR", some socketRoot.toString)]
+    let top ← refusal #[("LINGER_DIR", some "../../../../../../../../../../..")]
+    let here := (← IO.currentDir).toString
+    let started := (← startedEnviron).toList.map (·.data.toList)
+    let developer ← (guardEntries "a probe" here started).toBaseIO
+    let developerRefused :=
+      match ← placesOf here started, developer with
+      | .ok (sockets, _), .error error => toString error == said "a probe" "sockets" sockets
+      | .error _, .ok () => true
+      | _, _ => false
+    let stateSaid := (accountState.map (said "a probe" "state")).getD ""
+    expect
+        (bare == said "a probe" "sockets" fallback && homeless == stateSaid &&
+          relative == stateSaid &&
+          developerRefused &&
+          root == said "a probe" "sockets" socketRoot.toString &&
+          top == said "a probe" "sockets" "/")
+        s!"the harness refuses to start a linger whose sockets or state would be outside scratch, \
+          where the developer's sessions are or may be, and says where \
+          ({[bare, homeless, relative, root, top]}, the developer's refused {developerRefused})"
+    let state := (System.FilePath.mk scratch / "state").toString
+    let allowed ←
+      [#[("LINGER_DIR", some state)], #[("LINGER_DIR", some "state")],
+              #[("XDG_RUNTIME_DIR", some run), ("HOME", some scratch)]].mapM
+          refusal
+    expect (allowed.all (·.isEmpty))
+        s!"the harness lets a linger start whose sockets and state are below scratch, a relative \
+          LINGER_DIR read from its directory ({allowed})"
+    let marker := System.FilePath.mk scratch / "started"
+    let touch := #["-c", s!"touch '{marker}'"]
+    let unset :=
+      #[("LINGER_DIR", none), ("XDG_RUNTIME_DIR", none), ("XDG_STATE_HOME", none), ("HOME", none)]
+    let spawned ← (spawnGuarded { cmd := "/bin/sh", args := touch, env := unset }).toBaseIO
+    let onPty ← (spawnPtyGuarded 80 24 scratch "/bin/sh" touch (env := some #[])).toBaseIO
+    let made ← (Env.at "/bin/sh" fallback scratch).toBaseIO
+    -- what a guard let start ends, reaped, before the check looks for what it wrote
+    if let .ok child := spawned then
+      reapOrKill child hangMs
+    if let .ok (pid, fd) := onPty then
+      discard <| ({ pid, fd } : Client).reap
+      Os.Shell.close fd
+    let refusedAll :=
+      match spawned, onPty, made with
+      | .error spawn, .error pty, .error env =>
+        toString spawn == said "/bin/sh" "sockets" fallback &&
+          toString pty == said "/bin/sh" "sockets" fallback &&
+          toString env == said "the suite's linger" "sockets" fallback
+      | _, _, _ => false
+    expect (refusedAll && !(← marker.pathExists))
+        "each way the harness starts a linger refuses one whose places are outside scratch before \
+          it starts anything"
 
 /-- Run the decision script, from `cwd` — which is where its `git log` looks. The
 script itself is addressed absolutely, so the working directory can be a throwaway
@@ -132,7 +217,7 @@ def heldIn (root : System.FilePath) : IO (List UInt32) := do
   for fifo in if reads then fifos else fifos.take 2 do
     discard <| IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   let start ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := e.bin, args := #["start", "held", "/bin/cat"], cwd := some e.home,
           env := e.procEnv, stdin := .null, stdout := .null, stderr := .null }
   let env := (processSettings root).map fun (key, value) => (key, some value)
@@ -882,6 +967,7 @@ def run : IO UInt32 := do
   startsOnAllowlist
   refusesLeftRoot
   refusesPlanted
+  guardsPlaces
   -- the Lake probes, the runner's and the rest, each in directories of its own, run beside one
   -- another (`together`), so that the suite takes as long as the longest, not as long as all
   together

@@ -9,6 +9,7 @@ public import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Cli
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Migrate
 
 public section
 
@@ -37,12 +38,12 @@ stderr for a word that names no command. -/
 private def usage : String := String.intercalate "\n" Linger.App.cli.helpLines
 
 /-- The remotes file's hosts, each with its transport (`Remote.config`): none when
-`Env.remotesFile` names no file, as for an unset or empty HOME, or the file does not exist. A line
-with no one meaning refuses the whole file, before any command runs, and so does a HOME whose
-bytes are not UTF-8, which names no file linger can open (`Paths.pathVar`). -/
+`Env.remotesFile` names no file, as where there is no home (`Paths.home`), or the file does not
+exist. A line with no one meaning refuses the whole file, before any command runs, and so does a
+HOME whose bytes are not UTF-8, which names no file linger can open (`Paths.pathVar`). -/
 private def remoteConfig : IO (List (String × Linger.Target.Remote.Transport)) := do
   let lines ←
-    match Linger.Os.Env.remotesFile (← Paths.pathVar "HOME") with
+    match Linger.Os.Env.remotesFile (← Paths.home) with
     | none =>
       pure []
     | some path =>
@@ -177,7 +178,12 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     -- an older image names the session's ID too: a name, which was every session's ID
     match pid.toNat? with
     | some pid =>
-      Linger.App.Api.serveUpgraded id path (UInt32.ofNat pid)
+      let serve := Linger.App.Api.serveUpgraded id path (UInt32.ofNat pid)
+      match Paths.handedState id path with
+      | some state =>
+        Paths.withDirs { sockets := ← Paths.socketDir, state } serve
+      | none =>
+        serve
       return .done
     | none =>
       return .usage
@@ -199,8 +205,10 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     let top := Linger.App.cli.top args
     match top, top.told with
     | .request request, _ =>
+      let dirs ← Paths.dirs
+      Linger.Session.Shell.Migrate.atStart
       let env : Linger.App.Api.Env :=
-        { dirs := ← Paths.dirs, client := "cli", exe := (← IO.appPath).toString, source,
+        { dirs, client := "cli", exe := (← IO.appPath).toString, source,
           remote := some { config := remoteConfig, terminal := true },
           say := fun said => IO.eprint (Linger.App.cli.render said), argv := some args }
       -- `serve` and `serve-table` perform requests in this namespace and reach the remote hosts,

@@ -196,7 +196,7 @@ def run : IO UInt32 :=
     -- a `send -` that waits for input: it wakes only for input, a reply or a close, and its idle
     -- connection asks the daemon nothing
     let sender0 ←
-      IO.Process.spawn
+      spawnGuarded
           { cmd := e.bin, args := #["send", "q-idle", "-"], env := e.procEnv, stdin := .piped,
             stdout := .null, stderr := .null }
     let (senderIn, sender) ← sender0.takeStdin

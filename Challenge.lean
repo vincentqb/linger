@@ -4106,6 +4106,28 @@ theorem files_outlast_cleaners_rejects_locks_only :
           Refresh.Outlasts removes (Process.refreshesLocksOnly Session.process) := by
   sorry
 
+theorem state_moves_whole : Migrate.MovesWhole Session.names.relocate := by sorry
+
+@[kills state_moves_whole]
+theorem state_moves_whole_rejects_held :
+    ¬Migrate.MovesWhole (Names.Directory.movesHeld Session.names).relocate := by sorry
+
+@[kills state_moves_whole]
+theorem state_moves_whole_rejects_overwrites :
+    ¬Migrate.MovesWhole (Names.Directory.overwrites Session.names).relocate := by sorry
+
+@[kills state_moves_whole]
+theorem state_moves_whole_rejects_removed_records :
+    ¬Migrate.MovesWhole (Names.Directory.removesRecords Session.names).relocate := by sorry
+
+@[kills state_moves_whole]
+theorem state_moves_whole_rejects_left_behind :
+    ¬Migrate.MovesWhole (Names.Directory.leavesBehind Session.names).relocate := by sorry
+
+@[kills state_moves_whole]
+theorem state_moves_whole_rejects_strands :
+    ¬Migrate.MovesWhole (Names.Directory.strands Session.names).relocate := by sorry
+
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process := by sorry
 
 @[kills runs_what_was_asked]
@@ -5665,6 +5687,26 @@ theorem signals_standard_rejects_relative_xdg :
 theorem signals_standard_rejects_unreadable_unset :
     ¬App.Signals.Standard App.cli (Process.readsUnreadableAsUnset Session.process) Os.env := by
   sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_unset_home :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.unsetHome Os.env) := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_relative_home :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeHome Os.env) := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_relative_account :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeAccount Os.env) := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_temp_state :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.tempState Os.env) := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_relative_state_home :
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeStateHome Os.env) := by sorry
 
 theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
     (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process := by sorry

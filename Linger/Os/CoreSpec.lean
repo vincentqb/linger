@@ -11,7 +11,8 @@ the session commands do, so the answers sit in the bottom layer, where
 every component that answers can name them; the statuses and the environment variables' meanings
 their standards give, and the answer a status read back gives, which `signals_standard` holds
 linger's parts to; and what an environment
-policy holds (`Env.Policy`), the variables' meanings, how linger reads one that names a path
+policy holds (`Env.Policy`), the variables' meanings, the one home (`Env.homeOf`) and where the
+state goes (`Env.stateOf`), how linger reads one that names a path
 (`Env.pathPolicy`, `Env.xdgPolicy`), the modes of what linger keeps, and how it judges a
 directory it would keep sockets or state in (`Env.dirPolicy`). The codes
 linger gave before a status said which signal it stood for, and the wrong policies, which the
@@ -117,17 +118,56 @@ key is its only exit, and in a writable one exactly when LINGER_NO_DETACH_KEY is
 @[expose]
 def Env.detachPolicy (readOnly : Bool) (flag : Option String) : Bool := readOnly || flag.isNone
 
-/-- The remote hosts file HOME names: `.config/linger/remotes` under a set and nonempty HOME, and
-none under an unset or empty one, which names no directory. -/
+/-- Whether a path is absolute: whether its first byte is `/`, as `xdgPolicy` reads a variable's
+bytes. -/
+@[expose]
+def Env.absolute (path : String) : Bool := path.toUTF8.data.toList.head? == some 47
+
+/-- The one home linger reads, for its state, the remote hosts file, a resume and a save's `~`, of
+HOME's value and the home of the user's entry in the account database, `account`, as getpwuid_r(3)
+reads it of the user's id: HOME when it is an absolute path, and otherwise the entry's home when
+that is one, where bash, ssh, glib and Python's `expanduser` find a home without HOME; none when
+neither is, as where the user has no entry or its home is empty or relative. -/
+@[expose]
+def Env.homeOf (home account : Option String) : Option String :=
+  (home.filter Env.absolute).or (account.filter Env.absolute)
+
+/-- The remote hosts file the home names (`homeOf`): `.config/linger/remotes` under a set and
+nonempty home, and none where there is no home, which names no directory. -/
 @[expose]
 def Env.remotesOf (home : Option String) : Option String :=
   (home.filter (· != "")).map (· ++ "/.config/linger/remotes")
 
 /-- Where a resume runs: its saved directory while that is a directory, and otherwise a set and
-nonempty HOME, or nowhere. -/
+nonempty home (`homeOf`), or nowhere. -/
 @[expose]
 def Env.resumeOf (home : Option String) (saved : String) (savedIsDir : Bool) : Option String :=
   if savedIsDir then some saved else home.filter (· != "")
+
+/-- Where linger keeps its state, as the environment names it (`stateOf`). -/
+inductive Env.StateDir where
+  /-- The directory LINGER_DIR names, which the person named and linger takes as it is. -/
+  | named (dir : String)
+  /-- The directory `host` below `base`, `$XDG_STATE_HOME/linger` or `<home>/.local/state/linger`,
+  which linger makes where it is missing: linger chose `host`, which it judges as it judges every
+  directory it chose. -/
+  | chosen (base host : String)
+  deriving Repr, DecidableEq
+
+/-- Where linger keeps its state, of LINGER_DIR's and XDG_STATE_HOME's values as linger reads them
+(`pathPolicy`, `xdgPolicy`), the one home (`homeOf`) and the host's name, `host`: the directory
+LINGER_DIR names, an empty one included; else `host` below `$XDG_STATE_HOME/linger` when
+XDG_STATE_HOME is an absolute path, since the XDG Base Directory Specification has a relative one
+ignored; else `host` below `<home>/.local/state/linger`, the specification's default; and nowhere
+without a home, where linger refuses, naming HOME, XDG_STATE_HOME and LINGER_DIR, rather than keep
+its state in `/tmp`, which a reboot or a cleaner empties. -/
+@[expose]
+def Env.stateOf (dir stateHome home : Option String) (host : String) : Option Env.StateDir :=
+  match dir, stateHome.filter Env.absolute, home with
+  | some dir, _, _ => some (.named dir)
+  | none, some stateHome, _ => some (.chosen (stateHome ++ "/linger") host)
+  | none, none, some home => some (.chosen (home ++ "/.local/state/linger") host)
+  | none, none, none => none
 
 /-- Whether linger writes escape sequences where it writes: when it writes to a terminal and TERM
 does not name `dumb`, the terminal that takes none, as its terminfo entry says; an unset or empty
@@ -278,14 +318,19 @@ their standards and `user_alone` states the modes and the judgement. -/
 structure Env.Policy where
   /-- The program a session starts without a command, of SHELL's value. -/
   shellOf : Option String → String
-  /-- The remote hosts file, of HOME's value. -/
+  /-- The one home, of HOME's value and the home of the user's entry in the account database. -/
+  homeDir : Option String → Option String → Option String
+  /-- The remote hosts file, of the home. -/
   remotesFile : Option String → Option String
   /-- Whether the detach key detaches, of whether the view is read-only and of
   LINGER_NO_DETACH_KEY's value. -/
   detachEnabled : Bool → Option String → Bool
-  /-- Where a resume runs, of HOME's value, the saved directory and whether that is still a
+  /-- Where a resume runs, of the home, the saved directory and whether that is still a
   directory. -/
   resumeDir : Option String → String → Bool → Option String
+  /-- Where linger keeps its state, of LINGER_DIR's and XDG_STATE_HOME's values, the home and the
+  host's name. -/
+  stateDir : Option String → Option String → Option String → String → Option Env.StateDir
   /-- How a variable that names a path reads, LINGER_DIR, HOME or SHELL, of its bytes. -/
   pathOf : Option (List UInt8) → Env.PathRead
   /-- How an XDG base directory variable reads, of its bytes. -/

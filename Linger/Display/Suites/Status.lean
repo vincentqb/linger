@@ -35,7 +35,7 @@ private def summaryWithin (waiting : Env) : IO (Option UInt32 × Nat × String) 
   let start ← Os.Shell.monotonicMs
   let command ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { cmd := waiting.bin, args := #["ls", "--summary"], env := waiting.procEnv,
             stdout := .piped, stderr := .null })
   let code ← waitOrKill command hangMs

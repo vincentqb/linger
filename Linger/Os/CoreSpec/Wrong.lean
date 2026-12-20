@@ -67,6 +67,48 @@ another account could choose the hosts: `signals_standard` rejects it. -/
 def Env.sharedRemotes (E : Env.Policy) : Env.Policy :=
   { E with remotesFile := fun _ => some "remotes" }
 
+/-- A policy that reads no account entry, as linger read HOME before it took the entry's home, so
+that where HOME is unset or empty there is no home: linger keeps no state, and a resume whose
+directory is gone runs nowhere, where bash would run it in the user's home: `signals_standard`
+rejects it. -/
+@[expose]
+def Env.unsetHome (E : Env.Policy) : Env.Policy :=
+  { E with homeDir := fun home _ => home.filter (· != "") }
+
+/-- A policy that takes a relative HOME for the home, as linger took one before it read the
+account entry's, so that its state, its remote hosts file and a resume follow the directory linger
+runs in: `signals_standard` rejects it. -/
+@[expose]
+def Env.relativeHome (E : Env.Policy) : Env.Policy :=
+  { E with homeDir := fun home account => (home.filter (· != "")).or (account.filter Env.absolute) }
+
+/-- A policy that takes the account entry's home when it is relative, so that where HOME names no
+home, linger's state and a resume follow the directory linger runs in: `signals_standard` rejects
+it. -/
+@[expose]
+def Env.relativeAccount (E : Env.Policy) : Env.Policy :=
+  { E with homeDir := fun home account => (home.filter Env.absolute).or (account.filter (· != "")) }
+
+/-- A policy that keeps the state below `/tmp` where there is no home, as linger kept it below
+`/tmp/linger-$UID/state` before it read the account entry's home, where a reboot or a cleaner
+empties it: `signals_standard` rejects it. -/
+@[expose]
+def Env.tempState (E : Env.Policy) : Env.Policy :=
+  { E with
+    stateDir := fun dir stateHome home host =>
+      (E.stateDir dir stateHome home host).or (some (.chosen "/tmp/linger-state" host)) }
+
+/-- A policy that keeps the state below any XDG_STATE_HOME, a relative one included, which the XDG
+Base Directory Specification has ignored, so that the state follows the directory linger runs in:
+`signals_standard` rejects it. -/
+@[expose]
+def Env.relativeStateHome (E : Env.Policy) : Env.Policy :=
+  { E with
+    stateDir := fun dir stateHome home host =>
+      match dir, stateHome with
+      | none, some base => some (.chosen (base ++ "/linger") host)
+      | _, _ => E.stateDir dir stateHome home host }
+
 /-- A policy that resumes in the saved directory even once it is gone: `signals_standard` rejects
 it. -/
 @[expose]

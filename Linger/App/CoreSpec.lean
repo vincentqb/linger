@@ -1654,9 +1654,12 @@ did not reach the disk, a time limit's when its fence's deadline passed and ling
 when one failed, and in the environment policy `E`,
 TERM, for whether linger writes escape sequences (`Os.Env.escapesOf`), NO_COLOR and TERM, for
 whether it colors (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY
-(`Os.Env.detachPolicy`), and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a
-resume runs (`Os.Env.resumeOf`); a status read back on `C`, when it is all linger has, gives
-linger's own answer whose standard status it is, and otherwise the program's
+(`Os.Env.detachPolicy`), and HOME, read as one home: HOME when it is an absolute path, and
+otherwise the home of the user's entry in the account database when that is one (`Os.Env.homeOf`),
+for the remote hosts file (`Os.Env.remotesOf`), for where a resume runs (`Os.Env.resumeOf`) and,
+with LINGER_DIR and an absolute XDG_STATE_HOME, for where linger keeps its state, which without a
+home is nowhere rather than below `/tmp` (`Os.Env.stateOf`); a status read back on `C`, when it is
+all linger has, gives linger's own answer whose standard status it is, and otherwise the program's
 (`Os.Answer.ofCode`); and each signal a daemon's signal pipe carried in a poll round means what
 its standard says, as `P` reads the round's bytes: SIGHUP, SIGINT, SIGQUIT and SIGTERM, which the
 system stops linger with at logout or shutdown, stop the daemon, a child's end does not, and the
@@ -1684,7 +1687,9 @@ def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
     C.ofCode = Os.Answer.ofCode ∧
     P.stopOf = Session.stopOf ∧
     P.endOfRound = Session.endOfRound ∧
-    E.pathOf = Os.Env.pathPolicy ∧ E.xdgOf = Os.Env.xdgPolicy ∧ P.varOf = Session.Start.varOf
+    E.pathOf = Os.Env.pathPolicy ∧
+    E.xdgOf = Os.Env.xdgPolicy ∧
+    P.varOf = Session.Start.varOf ∧ E.homeDir = Os.Env.homeOf ∧ E.stateDir = Os.Env.stateOf
 
 /-- **A daemon hears each stop that comes** (`stop_heard`), given what the reads of a process's
 signal pipe hold (`reads`, `Os.Signal.Piped`), of the kinds of signal held for it across an

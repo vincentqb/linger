@@ -18,11 +18,11 @@ shell_all="$(module_imports '*.lean' | awk -F: "$IMPORT_AWK"'
   printf '%s\n' "$shell_all" >&2
   fail "import all Os.WorldCode grants the private bindings of Os.WorldSpec: import it plainly"; }
 import_closure packages/os/Os/WorldCode/Command.lean 'public import Os.WorldCode;import Os.CoreCode.Tail;public import Std.Sync.Mutex;'
-import_closure Linger/Import/WorldCode.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec.Values;import Linger.Import.CoreCode.Resurrect;import Linger.Os.CoreCode.Env;import Linger.Session.CoreCode.Checkpoint;import Os.WorldCode;import Linger.Display.CoreCode.View;import Linger.Display.CoreCode.Listing;import Linger.Session.WorldCode.Paths;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Resume;import Linger.Session.WorldCode.Record;import Linger.Session.WorldCode.Inventory;import Os.WorldCode.Command;import Std.Async.System;'
+import_closure Linger/Import/WorldCode.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec.Values;import Linger.Import.CoreCode.Resurrect;import Linger.Os.CoreCode.Env;import Linger.Session.CoreCode.Checkpoint;import Os.WorldCode;import Linger.Display.CoreCode.View;import Linger.Display.CoreCode.Listing;import Linger.Session.WorldCode.Paths;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Resume;import Linger.Session.WorldCode.Record;import Linger.Session.WorldCode.Inventory;import Os.WorldCode.Command;'
 import_closure Linger/Selector/WorldCode.lean \
   'public import Linger.Selector.CoreSpec;public import Linger.Os.CoreSpec;import Linger.Selector.CoreCode.Picker;import Os.WorldCode;import Terminal.CoreCode.Title;import Os.WorldCode.Command;import Linger.Display.CoreCode.Listing;import Std.Data.HashMap.Basic;import Linger.Display.CoreCode.Status;import Input.CoreCode;import Linger.Os.CoreCode.Env;'
 import_closure Linger/App/WorldCode/Main.lean \
-  'import Linger.App.WorldCode;import Linger.App.WorldCode.Serve;import Linger.App.CoreCode.Cli;import Linger.Selector.WorldCode;import Linger.Import.WorldCode;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Paths;import Os.WorldCode;'
+  'import Linger.App.WorldCode;import Linger.App.WorldCode.Serve;import Linger.App.CoreCode.Cli;import Linger.Selector.WorldCode;import Linger.Import.WorldCode;import Linger.Session.WorldCode.Migrate;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Paths;import Os.WorldCode;'
 # `lean_lib Linger` builds the umbrella's closure, so this list is what `./lake build`
 # checks of the session library.
 import_closure Linger.lean "$(printf 'public import %s;' Linger.Session.CoreCode.Buf \

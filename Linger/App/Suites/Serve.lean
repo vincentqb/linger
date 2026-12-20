@@ -129,7 +129,7 @@ sets. -/
 def Peer.start (e : Env) (args : Array String := #["serve"])
     (extra : Array (String × Option String) := #[]) : IO Peer := do
   let child0 ←
-    IO.Process.spawn
+    spawnGuarded
         { cmd := e.bin, args, cwd := some e.home, env := e.procEnv ++ extra, stdin := .piped,
           stdout := .piped, stderr := .piped }
   let (handle, child) ← child0.takeStdin
@@ -1118,7 +1118,7 @@ private def hangUpChecks (e : Env) : IO Unit := do
   let program := ((← e.info "cutoff" "pid").bind String.toNat?).map UInt32.ofNat
   let child0 ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["serve"], cwd := some e.home, env := e.procEnv, stdin := .piped,
             stdout := .piped, stderr := .null }
   let (handle, child) ← child0.takeStdin
@@ -2355,7 +2355,7 @@ private def closedChecks (e : Env) : IO Unit := do
       let fifo := (dir / "output").toString
       let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
       let server0 ←
-        IO.Process.spawn
+        spawnGuarded
             { cmd := "/bin/sh", args := #["-c", "exec \"$0\" serve > \"$1\"", e.bin, fifo],
               env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
       let (handle, server) ← server0.takeStdin

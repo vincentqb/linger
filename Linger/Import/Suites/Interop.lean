@@ -33,7 +33,7 @@ private def process (args : IO.Process.SpawnArgs) (ms : Nat := hangMs) :
     IO (UInt32 × String × String) := do
   let child ←
     launch
-        (IO.Process.spawn
+        (spawnGuarded
           { args with
             stdin := .null, stdout := .piped, stderr := .piped })
   match ← waitOrKill child ms with
@@ -605,7 +605,7 @@ private def adoptUnreadable (f : Fixture) : IO Bool := do
       (rawEntry "SHELL" [0x2F, 0xFF])
   let (pid, fd) ←
     launch
-        (Os.Shell.spawnPty 80 24 "" f.env.bin #["attach", "cmd-w0-p0", "/bin/sh"] (env :=
+        (spawnPtyGuarded 80 24 "" f.env.bin #["attach", "cmd-w0-p0", "/bin/sh"] (env :=
           some entries))
   let client : Client := { pid, fd }
   try
@@ -620,29 +620,53 @@ private def adoptUnreadable (f : Fixture) : IO Bool := do
   finally
     client.bye (sendDetach := false)
 
-/-- A resume of a saved pane whose directory is gone refuses an unset or empty HOME, in which its
-session would run instead, on the line its daemon would say (`Env.resumeIn`), before it writes the
-pane's checkpoint, so the pane stays listed as saved and no file names it. -/
+/-- The fixture's tmux, asked for its `@resurrect-dir`, names the directory of the fixture's latest
+save (`Fixture.latest`), so that a linger whose home is not the fixture's, as the account's, reads
+the fixture's save and no save of that home. -/
+private def Fixture.configured (f : Fixture) : String × Option String :=
+  ("LINGER_TMUX_DIRECTORY", some (f.latest.parent.getD f.root).toString)
+
+/-- The account's home, the one home where HOME is unset, empty or relative (`Env.homeDir`), and
+the directory a program that runs there reports as its own, which no link spells; none, noting it,
+for an account whose home is not an absolute path. -/
+private def Fixture.accountHome (f : Fixture) : IO (Option (String × System.FilePath)) := do
+  let account ← Os.Shell.accountHome
+  match Linger.Os.Env.homeDir none (some account) with
+  | some home =>
+    return some (home, ← IO.FS.realPath home)
+  | none =>
+    discard <| f.holds false s!"the account's home {account.quote} is not an absolute path"
+    return none
+
+/-- A resume of a saved pane whose directory is gone, with HOME unset, empty or relative, runs its
+session in the account's home, the one home (`Paths.home`), where its daemon runs it
+(`Env.resumeIn`), and says so. -/
 private def adoptHomeless (f : Fixture) : IO Bool := do
   let gone := f.root / "homeless gone"
-  f.writeSave (paneLine "homeless" "0" "0" gone.toString "")
+  let some (home, cwd) ← f.accountHome | return false
   let mut ok := true
-  for home in [none, some ""] do
-    let why :=
-      match Linger.Os.Env.resumeIn "homeless-w0-p0" home gone.toString false with
+  for (value, index) in [none, some "", some "relative"].zipIdx do
+    let pane := s!"homeless{index}-w0-p0"
+    f.writeSave (paneLine s!"homeless{index}" "0" "0" gone.toString "")
+    let ran :=
+      match
+        Linger.Os.Env.resumeIn pane (Linger.Os.Env.homeDir value (some home)) gone.toString
+          false with
+      | .ok run => run
       | .error why => why
-      | .ok run => s!"no refusal: it would run in {run}"
-    let (rc, _, err) ← f.cli #["resume", "homeless-w0-p0"] #[("HOME", home)]
-    let (_, listing, _) ← f.cli #["ls", "--porcelain"]
-    let written ← (System.FilePath.mk f.env.dir / "homeless-w0-p0.ckpt").pathExists
-    let held ←
+    let (rc, _, err) ← f.cli #["resume", pane] #[("HOME", value), f.configured]
+    let here ←
+      if rc == 0 then
+        f.cwdIs pane cwd
+      else
+        pure false
+    let resumed ←
       f.holds
-          (rc == 1 && has err s!"linger: {why}" &&
-            (sourceNames listing).contains "homeless-w0-p0" &&
-            !written)
-          s!"the resume with HOME {repr home} exited {rc}: {err.quote}, the save's panes listed \
-            {sourceNames listing}, its checkpoint written {written}"
-    ok := ok && held
+          (rc == 0 && has err s!"session '{pane}' resumed in {ran}: its directory {gone} is gone" &&
+            here)
+          s!"the resume with HOME {repr value} exited {rc}: {err.quote}, its program ran in {cwd} \
+            {here}"
+    ok := ok && resumed
   return ok
 
 /-- A kill of a saved pane writes an end record and nothing else, which says only that the pane
@@ -1240,24 +1264,26 @@ private def exportStdout (f : Fixture) : IO Bool := do
       (← f.wrote "the export" (f.root / "home").toString e expected) &&
       (← f.holds temporary.isEmpty s!"the state directory holds {temporary}")
 
-/-- A relative HOME and LINGER_DIR are taken from the invocation's directory, by a resume and an
-export alike; and without LINGER_DIR, a relative XDG_STATE_HOME is ignored, as the XDG Base
-Directory Specification says, so the resumed session's state is where HOME's is. -/
+/-- A relative LINGER_DIR is taken from the invocation's directory and a relative HOME names no
+home, so a save's `~` is the account's home, the one home (`Paths.home`), by a resume and an export
+alike; and without LINGER_DIR, a relative XDG_STATE_HOME is ignored, as the XDG Base Directory
+Specification says, so the resumed session's state is where HOME's is. -/
 private def relativeEnvironment (f : Fixture) : IO Bool := do
   let origin := f.root / "invoke"
   IO.FS.createDirAll origin
   f.writeSave (paneLine "relative" "0" "0" "~" "")
-  let extra := #[("HOME", some "../home"), ("LINGER_DIR", some "../state")]
+  let some (_, cwd) ← f.accountHome | return false
+  let extra := #[("HOME", some "../home"), ("LINGER_DIR", some "../state"), f.configured]
   let (importCode, _, importErr) ← f.cli #["resume", "relative-w0-p0"] extra (some origin)
   let resumed ← f.holds (importCode == 0) s!"the resume exited {importCode}: {importErr.quote}"
   let e ← f.export extra (some origin)
   let shared :=
-    resumed && (← f.ran "the export" e) && (← f.cwdIs "relative-w0-p0" (f.root / "home")) &&
-      (← f.wrote "the export" "" e [("relative-w0-p0", (f.root / "home").toString)])
-  -- the sockets go where the absolute XDG_RUNTIME_DIR names them, below the fixture
+    resumed && (← f.ran "the export" e) && (← f.cwdIs "relative-w0-p0" cwd) &&
+      (← f.wrote "the export" "" e [("relative-w0-p0", cwd.toString)])
+  -- the sockets go where the absolute XDG_RUNTIME_DIR names them, below the fixture, and the
+  -- state where the fixture's absolute HOME keeps it
   let xdg :=
-    #[("HOME", some "../home"), ("LINGER_DIR", none),
-      ("XDG_RUNTIME_DIR", some (f.root / "runtime").toString),
+    #[("LINGER_DIR", none), ("XDG_RUNTIME_DIR", some (f.root / "runtime").toString),
       ("XDG_STATE_HOME", some "../persistent")]
   let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
   try
@@ -1272,13 +1298,15 @@ private def relativeEnvironment (f : Fixture) : IO Bool := do
   finally
     discard <| f.cli #["kill", "relative-w0-p0"] xdg (some origin)
 
+/-- A resume and an export read a save's `~` as the one home (`Paths.home`), the account's where
+HOME, `home`, is unset, empty or relative (`Env.homeDir`). -/
 private def fallbackHome (f : Fixture) (home : Option String) : IO Bool := do
   f.writeSave (paneLine "fallback" "0" "0" "~" "")
-  let (importCode, _, importErr) ← f.cli #["resume", "fallback-w0-p0"] #[("HOME", home)]
+  let some (_, cwd) ← f.accountHome | return false
+  let extra := #[("HOME", home), f.configured]
+  let (importCode, _, importErr) ← f.cli #["resume", "fallback-w0-p0"] extra
   let resumed ← f.holds (importCode == 0) s!"the resume exited {importCode}: {importErr.quote}"
-  let e ← f.export #[("HOME", home)]
-  let some accountHome := (← Std.Async.System.getCurrentUser).homeDir | return false
-  let cwd ← IO.FS.realPath accountHome
+  let e ← f.export extra
   return resumed && (← f.ran "the export" e) && (← f.cwdIs "fallback-w0-p0" cwd) &&
       (← f.wrote "the export" "" e [("fallback-w0-p0", cwd.toString)])
 
@@ -1676,7 +1704,8 @@ def runWith (binary : String) : IO UInt32 := do
         ("unrepresentable cwd fields are refused without a partial export", unrepresentableCwd),
         ("discarded saved commands are never executed after a shell completion barrier",
           discardedCommands),
-        ("resume and export share relative HOME and state overrides", relativeEnvironment),
+        ("resume and export share a relative LINGER_DIR and read no relative HOME or XDG_STATE_HOME",
+          relativeEnvironment),
         ("resume and export share account-home fallback when HOME is unset", fun f =>
           fallbackHome f none),
         ("resume and export share account-home fallback when HOME is empty", fun f =>
@@ -1698,7 +1727,7 @@ def runWith (binary : String) : IO UInt32 := do
         ("an attach or a resume never replaces a record of the pane's name", adoptExclusive),
         ("a resume of a saved pane refuses a SHELL or HOME that is not UTF-8 before it writes",
           adoptUnreadable),
-        ("a resume of a saved pane whose directory is gone refuses an unset or empty HOME first",
+        ("a resume of a saved pane whose directory is gone runs it in the account's home when HOME is unset, empty or relative",
           adoptHomeless),
         ("a kill of a saved pane leaves only an end record that says it was dismissed, and hides it for good",
           killDismisses),

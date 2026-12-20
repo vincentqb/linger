@@ -173,7 +173,7 @@ source "$argv[1]"; or exit 98
       "fish prompt samples again on each redraw without retaining old counts"
   -- Check the real command as well as the prompt, since prompt stderr suppression
   -- must not conceal a missing CLI route.
-  let actual ← IO.Process.output { cmd := e.bin, args := #["ls", "--summary"], env }
+  let actual ← outputGuarded { cmd := e.bin, args := #["ls", "--summary"], env }
   let (prompt, _) ← invoke ((System.FilePath.mk e.bin).parent.getD root) draw "" "" "0" "23"
   expect
       (actual.exitCode == 0 && actual.stdout.isEmpty && actual.stderr.isEmpty &&
@@ -298,7 +298,7 @@ source "$1" || exit 98
       "zsh prompt samples again on each redraw without retaining old counts"
   -- Check the real command as well as the prompt, since prompt stderr suppression
   -- must not conceal a missing CLI route.
-  let actual ← IO.Process.output { cmd := e.bin, args := #["ls", "--summary"], env }
+  let actual ← outputGuarded { cmd := e.bin, args := #["ls", "--summary"], env }
   let (prompt, _) ← invoke ((System.FilePath.mk e.bin).parent.getD root) draw "" "" "0" "23"
   expect
       (actual.exitCode == 0 && actual.stdout.isEmpty && actual.stderr.isEmpty &&
@@ -365,7 +365,7 @@ def runLinger (e : Env) (home data : String) (args : Array String)
     (extra : Array (String × Option String) := #[]) : IO (UInt32 × String × String) := do
   let isolated ← tmuxFixtureEnv (System.FilePath.mk e.dir)
   let out ←
-    IO.Process.output
+    outputGuarded
         { cmd := e.bin, args,
           env :=
             e.procEnv ++ isolated ++ #[("HOME", some home), ("XDG_DATA_HOME", some data)] ++ extra }

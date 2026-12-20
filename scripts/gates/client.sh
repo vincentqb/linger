@@ -124,22 +124,23 @@ for tie in \
 done
 # Environment policies decide unset and empty values for every input. The runtime
 # reads LINGER_NO_DETACH_KEY and the chooser's LINGER_SESSION once each into their policies, and
-# HOME once for remote hosts as linger reads a variable that names a path (`Paths.pathVar`), which
-# refuses one whose bytes are not UTF-8. A daemon reads SHELL as the command that began it had it,
+# the one home once for remote hosts (`Paths.home`): HOME when it is an absolute path, read as
+# linger reads a variable that names a path (`Paths.pathVar`), which refuses one whose bytes are not
+# UTF-8, else the account's. A daemon reads SHELL as the command that began it had it,
 # which that command handed it (`Start.varOf`), and never as its own environment has it, and that
 # command reads it as linger reads a variable that names a path before it begins the daemon, to
-# refuse one whose bytes are not UTF-8 first (`refuseBeforeStart`), with HOME where the daemon
-# would resume its session there (`resumesHome`), refusing there an unset or empty HOME as the
-# daemon would (`Env.resumeIn`), so that no daemon begins to refuse them; and so does an attach or
-# a resume of a saved tmux pane before it writes the pane's checkpoint, the pane's HOME where its
+# refuse one whose bytes are not UTF-8 first (`refuseBeforeStart`), with the one home where the
+# daemon would resume its session there (`resumesHome`), refusing there no home as the daemon
+# would (`Env.resumeIn`), so that no daemon begins to refuse them; and so does an attach or
+# a resume of a saved tmux pane before it writes the pane's checkpoint, the one home where its
 # directory is gone and SHELL where its session would run its shell, given `[]` by a resume and the
-# attach's command by an attach (`adoptPane`, `Import.Shell.adopt`). An unset or empty HOME
-# configures no remote hosts (remotesFile_eq_none_iff): a fallback such as world-writable `/tmp`
-# would let another account choose them, and a suite cannot create `/tmp/.config`. The remotes
+# attach's command by an attach (`adoptPane`, `Import.Shell.adopt`). No home configures no remote
+# hosts (remotesFile_eq_none_iff): a fallback such as world-writable `/tmp` would let another
+# account choose them, and a suite cannot create `/tmp/.config`. The remotes
 # file's lines mean what `Remote.config` reads them as, or refuse the whole file, and
 # `remoteConfig` alone reads it.
-flat_has "$cli_code" 'match Linger[.]Os[.]Env[.]remotesFile [(]← Paths[.]pathVar "HOME"[)] with [|] none => pure [[][]] [|] some path => if ← System[.]FilePath[.]pathExists path then pure [(][(]← IO[.]FS[.]readFile path[)][.]splitOn' \
-  || fail "remote configuration bypasses Env.remotesFile, which reads no file for an unset or empty HOME"
+flat_has "$cli_code" 'match Linger[.]Os[.]Env[.]remotesFile [(]← Paths[.]home[)] with [|] none => pure [[][]] [|] some path => if ← System[.]FilePath[.]pathExists path then pure [(][(]← IO[.]FS[.]readFile path[)][.]splitOn' \
+  || fail "remote configuration bypasses Env.remotesFile, which reads no file where there is no home"
 flat_has "$cli_code" 'else pure [[][]] match Linger[.]Target[.]Remote[.]config lines with [|] [.]ok config => return config [|] [.]error e => throw [(]IO[.]userError e[)]' \
   || fail "remote configuration bypasses Remote.config, which reads each line of the remotes file as one meaning"
 [ "$(code_count 'Env[.]remotesFile' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/Os/CoreCode/Env.lean')" -eq 1 ] \
@@ -152,7 +153,7 @@ done
   && [ "$(code_count 'pathVar "SHELL"' Linger/Session/WorldCode/Daemon.lean)" -eq 1 ] \
   && [ "$(code_count 'pathVar "SHELL"' Linger/Import/WorldCode.lean)" -eq 1 ] \
   && [ "$(code_count 'pathVar "SHELL"' 'Linger/*' 'packages/*')" -eq 3 ] \
-  && flat_has "$cli_code" 'private def refuseBeforeStart [(]s : Names[.]Ref[)] [(]cmd : List String[)] : IO Unit := do if let some dir← resumesHome s then discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn s[.]name [(]← Paths[.]pathVar "HOME"[)] dir false[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL"' \
+  && flat_has "$cli_code" 'private def refuseBeforeStart [(]s : Names[.]Ref[)] [(]cmd : List String[)] : IO Unit := do if let some dir← resumesHome s then discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn s[.]name [(]← Paths[.]home[)] dir false[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL"' \
   && flat_has "$cli_code" 'if ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] then refuseBeforeStart s [[][]] else if ← noneHolds s then return ← noSession env s[.]name let report ← Paths[.]startReportPath' \
   && flat_has "$cli_code" 'private def adoptPane [(]env : Env[)] [(]name : String[)] [(]cmd : List String[)] : IO Unit := do if ← env[.]source[.]adopt name cmd [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] then' \
   && flat_has "$cli_code" 'private def cmdResume [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := do adoptPane env s[.]name [[][]] match ← heardOf s with' \

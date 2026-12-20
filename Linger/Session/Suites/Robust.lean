@@ -169,7 +169,7 @@ def admissionPressure (e : Env) : IO Unit := do
   IO.FS.writeFile s!"{pressure.dir}/pressure.report.ticket" ""
   let server ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := "/bin/sh",
             args :=
               #["-c",
@@ -658,7 +658,7 @@ def heldClaim (e : Env) : IO Unit := do
       try
         let starter ←
           launch <|
-              IO.Process.spawn
+              spawnGuarded
                 { cmd := e.bin, args := #["resume", name], env := e.procEnv, stdin := .null,
                   stdout := .null, stderr := .null }
         whileHeld
@@ -808,7 +808,7 @@ def unreadCapture (e : Env) : IO Unit := do
   saveSession e name (longHistory ())
   let capture ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["capture", "--history", name], env := e.procEnv, stdin := .null,
             stdout := .piped, stderr := .null }
   try
@@ -865,7 +865,7 @@ def nonblockingReader (e : Env) : IO Unit := do
   let full := s!"{e.dir}/{name}.full"
   let helper ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := (← IO.appPath).toString,
             args := #["--nonblocking-stdout", full, e.bin, "capture", "--history", name],
             env := e.procEnv, stdin := .null, stdout := .piped, stderr := .piped }
@@ -909,7 +909,7 @@ error, `none` when it outlived the guard. -/
 private def sendPiped (e : Env) (name payload : String) : IO (Option (UInt32 × String)) := do
   let sender0 ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["send", name, "-"], env := e.procEnv, stdin := .piped,
             stdout := .null, stderr := .piped }
   let sender ←
@@ -1083,7 +1083,7 @@ private def mainChecks (e : Env) : IO Unit := do
   let cfg : IO.Process.SpawnArgs :=
     { cmd := e.bin, args := #["resume", claim], env := e.procEnv, stdin := .null, stdout := .null,
       stderr := .null }
-  let kids ← (List.range 8).mapM fun _ => launch <| IO.Process.spawn cfg
+  let kids ← (List.range 8).mapM fun _ => launch <| spawnGuarded cfg
   for k in kids do
     let _ ← k.wait
   -- The daemons serving `claim`, whichever command started them, and the shells they
@@ -1209,7 +1209,7 @@ private def mainChecks (e : Env) : IO Unit := do
     throw (IO.userError "streaming info server did not become ready")
   let listing ←
     launch <|
-        IO.Process.spawn
+        spawnGuarded
           { cmd := e.bin, args := #["ls"], env := e.procEnv, stdout := .null, stderr := .null }
   let listCode ← awaitProcess listing "ls beside a daemon that streams info to end"
   let streamCode ← awaitProcess streamServer "the streaming info server to end"

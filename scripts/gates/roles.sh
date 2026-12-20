@@ -73,8 +73,8 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
 # bytes are not UTF-8, the namespace's and the latest tmux-resurrect save's (`Paths.dirs`,
 # `Import.Shell.readable`), before they draw or write anything. The source the session commands
 # read adopts a saved pane for the command its session runs (`Import.Shell.adopt`), which refuses
-# first what that session's daemon would refuse, a HOME that is unset or empty where the pane's
-# directory is gone, and a HOME or a SHELL it would read whose bytes are not UTF-8.
+# first what that session's daemon would refuse, no home where the pane's directory is gone
+# (`Env.resumeIn`), and a HOME or a SHELL it would read whose bytes are not UTF-8.
 # Before anything else `main` opts out of transparent huge pages (`Os.Shell.disableThp`), which
 # every process it starts inherits. Fold layout whitespace for `main`'s small dispatch. Reuse the backtick-aware
 # matcher below, so quoted prose cannot stand in for these call sites.
@@ -82,7 +82,7 @@ entry_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Main.lean
 for tie in \
   'def main [(]args : List String[)] : IO UInt32 := do Os[.]Shell[.]disableThp let answer : Linger[.]Os[.]Answer ← try match Linger[.]App[.]cli[.]route args with' \
   'adopt name cmd deadline := [(]· matches [.]recorded[)] <[$]> Linger[.]Import[.]Shell[.]adopt name cmd deadline' \
-  '[|] [.]selector readOnly => discard Linger[.]Session[.]Shell[.]Paths[.]dirs Linger[.]Import[.]Shell[.]readable Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf Linger[.]App[.]cli[.]ofCode Linger[.]App[.]Commands[.]chooserList Linger[.]App[.]Commands[.]chooserAttach readOnly' \
+  '[|] [.]selector readOnly => discard Linger[.]Session[.]Shell[.]Paths[.]dirs Linger[.]Session[.]Shell[.]Migrate[.]atStart Linger[.]Import[.]Shell[.]readable Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf Linger[.]App[.]cli[.]ofCode Linger[.]App[.]Commands[.]chooserList Linger[.]App[.]Commands[.]chooserAttach readOnly' \
   '[|] [.]session argv => Linger[.]App[.]Shell[.]main source [(]fun env => do Linger[.]Import[.]Shell[.]readable Linger[.]App[.]Serve[.]Shell[.]run env[)] [(]fun env target readOnly => do Linger[.]Import[.]Shell[.]readable Linger[.]App[.]Serve[.]Shell[.]table env target readOnly[)] argv' \
   'catch e => IO[.]eprintln s!"linger: [{]e[}]" pure [.]notDone if let [.]stopped signal := answer then try Os[.]Shell[.]raiseSignal signal catch _ => pure [(][)] return Linger[.]App[.]cli[.]code answer'; do
   flat_has "$entry_code" "$tie" \

@@ -307,15 +307,17 @@ code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[
   || fail "Os.Shell.nap sleeps other than as Os.Wait.next decides"
 ! code_grep '(^|[^A-Za-z0-9_])pause [0-9]' 'Linger/*.lean' \
   || fail "a wait of linger's modules sleeps with no deadline"
-# A resume runs in its saved directory, else in a nonempty HOME, else nowhere
-# (resumeDir_absent): the daemon reads the HOME of the command that began it, which that command
-# handed it, into Env.resumeIn, which decides by Env.resumeDir and says why a resume cannot run,
-# only where the saved directory is gone, and as the process reads a variable that names a path
-# (`Start.varOf`), so that one whose bytes are not UTF-8 starts nothing; the resume suite runs it
-# with HOME unset, empty and not UTF-8. A command refuses what Env.resumeIn refuses before it
+# A resume runs in its saved directory, else in the one home, HOME when it is an absolute path,
+# else the account's, else nowhere (resumeDir_absent, env_homeDir_eq): the daemon reads the
+# HOME of the command that began it, which that command handed it, and the account's home
+# (`Paths.entryHome`) into Env.homeDir and Env.resumeIn, which decides by Env.resumeDir and says
+# why a resume cannot run, only where the saved directory is gone, and as the process reads a
+# variable that names a path (`Start.varOf`), so that one whose bytes are not UTF-8 starts
+# nothing; the resume suite runs it with HOME unset, empty, relative and not UTF-8. A command
+# refuses what Env.resumeIn refuses before it
 # begins a daemon (scripts/gates/client.sh), and an adoption of a saved tmux pane before it writes
 # the pane's checkpoint (scripts/gates/resurrect.sh), and nothing else decides it.
-flat_has "$daemon_code" 'let present ← System[.]FilePath[.]isDir dir let home : Except String [(]Option String[)] := if present then [.]ok none else pathVar "HOME" match home with [|] [.]error why => refuse why [(]didNot resumes why[)] return [|] [.]ok home => match Linger[.]Os[.]Env[.]resumeIn name home dir present with [|] [.]ok run => cwd := run if run != dir then report s!"linger: session .[{]name[}]. resumes in [{]run[}]: its directory [{]dir[}] is gone" [|] [.]error why => refuse why why return' \
+flat_has "$daemon_code" 'let present ← System[.]FilePath[.]isDir dir let home : Except String [(]Option String[)] := if present then [.]ok none else pathVar "HOME" match home with [|] [.]error why => refuse why [(]didNot resumes why[)] return [|] [.]ok home => let home := Linger[.]Os[.]Env[.]homeDir home [(]some [(]← Paths[.]entryHome[)][)] match Linger[.]Os[.]Env[.]resumeIn name home dir present with [|] [.]ok run => cwd := run if run != dir then report s!"linger: session .[{]name[}]. resumes in [{]run[}]: its directory [{]dir[}] is gone" [|] [.]error why => refuse why why return' \
   && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Os/CoreCode/Env.lean)" 'def resumeIn [(]name : String[)] [(]home : Option String[)] [(]dir : String[)] [(]present : Bool[)] : Except String String := match resumeDir home dir present with [|] some run => [.]ok run [|] none =>' \
   && [ "$(code_count 'Env[.]resumeIn' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 3 ] \
   && [ "$(code_count 'Env[.]resumeDir' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 0 ] \

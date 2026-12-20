@@ -5,6 +5,7 @@ import Linger.App.WorldCode.Serve
 import Linger.App.CoreCode.Cli
 import Linger.Selector.WorldCode
 import Linger.Import.WorldCode
+import Linger.Session.WorldCode.Migrate
 import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Paths
 import Os.WorldCode
@@ -41,6 +42,7 @@ def main (args : List String) : IO UInt32 := do
       match Linger.App.cli.route args with
       | .selector readOnly =>
         discard Linger.Session.Shell.Paths.dirs
+        Linger.Session.Shell.Migrate.atStart
         Linger.Import.Shell.readable
         Linger.Selector.Shell.run (← IO.appPath).toString Linger.Session.Shell.Names.nameOf
             Linger.App.cli.ofCode Linger.App.Commands.chooserList Linger.App.Commands.chooserAttach
