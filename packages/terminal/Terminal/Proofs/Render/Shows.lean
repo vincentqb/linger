@@ -32,7 +32,7 @@ DECSC slot exactly (`parkAnsi_eq`, `savedAnsi_eq`), a frame that keeps the stash
 through the tail (`Stays`), and the
 cursor, region and charsets the tail installs (`tail_shows`). Of the fields `bare` blanks, the
 history and the title differ in general, the bell, a synchronized update and what XTSAVE saved
-are the receiver's, a decoded mouse protocol outside those a program can set is not replayed, and
+are the receiver's, a mouse protocol outside those a program can set is not replayed, and
 the repaint leaves no character for REP (`restore_last_any`). -/
 
 namespace Terminal.Render

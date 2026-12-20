@@ -378,9 +378,9 @@ byte string, `packages/terminal/Terminal/Proofs/Vt/Renderable.lean`'s
 count, and these pin what the theorems do not: the byte offsets, and that the sub-clauses the fit
 leaves to check, a row's width, the tab ruler and a screen kept beside the alternate one shown,
 are independently reachable. The door lays the record out before it checks it (`Vt.fit`), so a
-cell no emulator holds loads as the one it would hold, a grid of another length as one of the
-record's row count, and a line of other widths as these widths print it, instead of being
-refused.
+cell the reader admits but no emulator holds loads as the one it would hold, a grid of another
+length as one of the record's row count, and a line of other widths as these widths print it,
+instead of being refused.
 
 The control above still applies to all of them — a real checkpoint loads, so `isNone`
 passing is not `load` having become unconditionally `none`. -/
@@ -420,14 +420,12 @@ example :
       true := by
   native_decide
 
-/-- A **cell** no emulator holds: base `'\x0A'` at width 7. `rCell` reads `base` as any valid
-`Char`, `marks` as any list and `width` as any `Nat`, so the door fits the grid before it checks
-it (`Vt.fit`): the cell loads as a blank of its pen, which a replay paints as it is, where the raw
-cell would be written as U+FFFD (`Render.safeChar`) and the replayed screen would differ from the
-loaded one. Both halves of `CellOk` are wrong here at once: a control codepoint *and* a width no
-`charWidth` returns. -/
+/-- A **cell** no emulator holds: base `'\x0A'`, a control. `rCell` reads `base` as any valid
+`Char`, so the door fits the grid before it checks it (`Vt.fit`): the cell loads as a blank of its
+pen, which a replay paints as it is, where the raw cell would be written as U+FFFD
+(`Render.safeChar`) and the replayed screen would differ from the loaded one. -/
 example :
-    (let bad : Row := (blankRow 4 {}).set! 0 { base := '\x0A', marks := [], width := 7, pen := {} }
+    (let bad : Row := (blankRow 4 {}).set! 0 { base := '\x0A', marks := [], width := 1, pen := {} }
      let v := { Vt.init 4 2 with grid := #[bad, blankRow 4 {}] }
      (load (save { vt := v, cwd := "", fields := [] })).map (·.vt.grid) ==
        some #[blankRow 4 {}, blankRow 4 {}]) =
@@ -523,6 +521,99 @@ example :
       true := by
   native_decide
 
+/-! ### Cells no linger writes
+
+The reader holds each cell it reads to the cell rule (`cellWithin`), which every cell of a terminal
+a session holds keeps (`within_of_liveReachable`): at most eight marks, none of them a control, and
+a width of 0, 1 or 2. It refuses a record holding any other cell, on a screen or in the history, as
+it reaches that cell, before it holds the record's terminal, and the store keeps no terminal that
+holds one (`within`). A cell the rule admits that no emulator holds, of a control as its base or
+half of a wide pair, loads as the door lays its row out (`Vt.fit`). -/
+
+/-- The record of a 4×2 screen whose history holds one row, `row`. -/
+def withHistory (row : Row) : Ckpt Vt.Vt :=
+  { vt := { Vt.init 4 2 with sb := { data := #[row], start := 0 } }, cwd := "", fields := [] }
+
+/-- The record whose history row holds `c` at its second column, among blanks. -/
+def withHistoryCell (c : Cell) : Ckpt Vt.Vt := withHistory ((blankRow 4 {}).set! 1 c)
+
+/-- Whether the reader refuses a record, from a list of bytes and from an array, and the store
+keeps none of its terminal. -/
+def refused (c : Ckpt Vt.Vt) : Bool :=
+  (load (save c)).isNone && (loadBytes (saveBytes c)).isNone && !within c.vt
+
+/-- The history a record loads with, from a list of bytes and from an array. -/
+def loadedHistory (c : Ckpt Vt.Vt) : Option (List Row) × Option (List Row) :=
+  ((load (save c)).map (·.vt.sb.toList), (loadBytes (saveBytes c)).map (·.vt.sb.toList))
+
+/-- A history cell with a **C0 control among its marks** is refused. -/
+example : refused (withHistoryCell { base := 'e', marks := ['\x01'] }) = true := by native_decide
+
+/-- A history cell with a **C1 control among its marks** is refused. -/
+example : refused (withHistoryCell { base := 'e', marks := ['\u0085'] }) = true := by native_decide
+
+/-- A history cell of **nine marks** is refused, before the reader reads a mark (`rList`). -/
+example : refused (withHistoryCell { base := 'e', marks := List.replicate 9 '\u0301' }) = true := by
+  native_decide
+
+/-- A history cell **three columns wide** is refused. -/
+example : refused (withHistoryCell { base := 'e', width := 3 }) = true := by native_decide
+
+/-- A screen cell three columns wide is refused as a history one is, though the door would lay it
+out as a blank: the store keeps no terminal that holds one, and keeps its fit. -/
+example :
+    (let v : Vt := { Vt.init 1 1 with grid := #[#[{ width := 3 }]] }
+     refused { vt := v, cwd := "", fields := [] } && within v.fit &&
+       (load (save { vt := v.fit, cwd := "", fields := [] })).isSome) =
+      true := by
+  native_decide
+
+/-- Their neighbours load, so that each refusal is its clause's: eight marks, a printable mark, and
+a glyph two columns wide with its shadow. -/
+example :
+    ([withHistoryCell { base := 'e', marks := List.replicate 8 '\u0301' },
+            withHistoryCell { base := 'e', marks := ['\u0301'] },
+            withHistory
+              (((blankRow 4 {}).set! 1 { base := '中', width := 2 }).set! 2 { width := 0 })].all
+        fun c => (load (save c)).isSome && (loadBytes (saveBytes c)).isSome && within c.vt) =
+      true := by
+  native_decide
+
+/-- A history cell whose **base is a C0 control or DEL**, which the rule admits, loads as the door
+lays its row out: a blank of its pen. -/
+example :
+    (let bold : Pen := { bold := true }
+     let blank := (blankRow 4 {}).set! 1 { pen := bold }
+     [withHistoryCell { base := '\x01', pen := bold },
+           withHistoryCell { base := '\x7F', pen := bold }].all
+       fun c => loadedHistory c == (some [blank], some [blank])) =
+      true := by
+  native_decide
+
+/-- A history row holding **half of a wide pair**, `中` with no shadow, loads as the door lays its
+line out at these widths: `a`, `中` with its shadow and `b`, then `c` on a row of its own. -/
+example :
+    (let row : Row :=
+        #[{ base := 'a' }, { base := '中', width := 2 }, { base := 'b' }, { base := 'c' }]
+     let laid : List Row :=
+       [#[{ base := 'a' }, { base := '中', width := 2 }, { width := 0 }, { base := 'b' }],
+         (blankRow 4 {}).set! 0 { base := 'c' }]
+     !Ref.laid row && loadedHistory (withHistory row) == (some laid, some laid)) =
+      true := by
+  native_decide
+
+/-- A history row holding a **C1 control as a base**, wider than the screen, as a resized session
+keeps a row, loads at its own width with every other cell at its column: the control a blank of
+its pen, and `中` with its shadow at the third and fourth columns. -/
+example :
+    (let row : Row :=
+        #[{ base := 'a' }, { base := '\u0085' }, { base := '中', width := 2 }, { width := 0 },
+          { base := 'b' }, { base := 'c' }]
+     !Ref.laid row &&
+        loadedHistory (withHistory row) == (some [row.set! 1 {}], some [row.set! 1 {}])) =
+      true := by
+  native_decide
+
 /-! ### The corrupt record, part three: what only the emulator establishes
 
 `Vt.decodedOk` also checks what no bound implies but every live session satisfies and a repaint
@@ -565,6 +656,35 @@ example :
             { Vt.init 4 3 with
               top := 1, bot := 2 }].all
         fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isSome) =
+      true := by
+  native_decide
+
+/-- A record tracking mouse protocol 5, which no sequence sets, is refused, as is one that holds 5
+in the slot of X10's mode or of 1000 to 1003; one tracking or holding none, 9, 1000, 1002 or 1003
+loads. -/
+example :
+    ([{ Vt.init 4 2 with modes := { mouse := 5 } }, { Vt.init 4 2 with slots := { x10 := 5 } },
+              { Vt.init 4 2 with slots := { mouse := 5 } }].all
+          (fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isNone) &&
+        [0, 9, 1000, 1002, 1003].all fun (p : Nat) =>
+          [{ Vt.init 4 2 with modes := { mouse := p } }, { Vt.init 4 2 with slots := { x10 := p } },
+                { Vt.init 4 2 with slots := { mouse := p } }].all
+            fun (v : Vt) => (load (save { vt := v, cwd := "", fields := [] })).isSome) =
+      true := by
+  native_decide
+
+/-- A record whose title holds BEL, ESC, CAN or SUB, as a linger kept one before CAN and SUB
+cancelled an OSC, or more than 2046 bytes, loads without those characters and cut at a character
+to 2046 bytes; a title of 2046 bytes loads as it is. -/
+example :
+    (let title := fun (t : String) =>
+        (load (save { vt := { Vt.init 4 2 with title := t }, cwd := "", fields := [] })).map
+          (·.vt.title)
+     let ascii := fun (n : Nat) => String.ofList (List.replicate n 'a')
+      let accented := fun (n : Nat) => String.ofList (List.replicate n '\u00E9')
+      title "a\x07b\x1Bc\x18d\x1Ae" == some "abcde" && title (ascii 2047) == some (ascii 2046) &&
+        title ("a" ++ accented 1023) == some ("a" ++ accented 1022) &&
+        title (ascii 2046) == some (ascii 2046)) =
       true := by
   native_decide
 

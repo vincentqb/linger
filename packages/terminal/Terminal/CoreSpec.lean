@@ -77,8 +77,8 @@ structure Pen where
   doubleUnderline : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
-/-- One grid cell. The decoder does not check scrollback rows, so a cell loaded into
-scrollback can hold values the emulator never writes. -/
+/-- One grid cell. The decoder's door lays out every row it loads, the history's too, as the
+emulator lays out the rows it writes. -/
 structure Cell where
   /-- The character drawn; a blank in a shadow cell. -/
   base : Char := ' '
@@ -158,7 +158,7 @@ structure Modes where
   /-- Bracketed paste (private mode 2004). -/
   bracketedPaste : Bool := false
   /-- Mouse tracking: 0 when off, else the last enabled of private modes 9, 1000, 1002 and
-  1003. A loaded checkpoint can hold any number here. -/
+  1003. -/
   mouse : Nat := 0
   /-- The mouse reports' encoding, the last selected (private modes 1005, 1006, 1015, 1016). -/
   mouseEncoding : Encoding := .none
@@ -1872,6 +1872,26 @@ def Unpad.like : Unpad → Unpad → Bool
     .dl .., .dl .. | .clear, .clear | .sd _, .sd _ | .ri, .ri => true
   | .su b _, .su c _ | .ind b, .ind c | .lf b, .lf c | .nel b, .nel c => b == c
   | _, _ => false
+
+/-- Whether `p` is what a terminal tracks of the mouse: no protocol (0), or one a program sets,
+X10's (9), 1000, 1002 or 1003. -/
+@[expose]
+def Tracking (p : Nat) : Prop := p = 0 ∨ p = 9 ∨ p = 1000 ∨ p = 1002 ∨ p = 1003
+
+/-- Whether `c` ends or cancels an OSC, as BEL and ESC end one and CAN and SUB cancel it, so that
+no title a run sets holds it. -/
+@[expose]
+def titleStop (c : Char) : Bool := c == '\x07' || c == '\x1B' || c == '\x18' || c == '\x1A'
+
+/-- The most bytes of UTF-8 a title a run sets holds: the 2048 an OSC payload keeps, less the two
+of `0;` or `2;`. -/
+@[expose]
+def titleCap : Nat := 2046
+
+/-- Whether `t` is a title a run sets: at most `titleCap` bytes of UTF-8, and none of its
+characters one that ends or cancels an OSC (`titleStop`). -/
+@[expose]
+def Titled (t : String) : Prop := t.utf8ByteSize ≤ titleCap ∧ ∀ c ∈ t.toList, titleStop c = false
 
 /-- The resets of every mouse protocol, X10's (9), 1000, highlight tracking (1001), 1002 and
 1003, which leave a terminal tracking none, whichever it tracked. -/

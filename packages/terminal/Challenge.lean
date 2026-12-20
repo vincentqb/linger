@@ -913,6 +913,76 @@ theorem live_shape_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
+theorem live_mouse (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Vt.Ref.Tracking v.getModes.mouse ∧
+      Vt.Ref.Tracking v.getSlots.x10 ∧ Vt.Ref.Tracking v.getSlots.mouse := by
+  sorry
+
+@[kills live_mouse]
+theorem live_mouse_rejects_any_protocol :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) => Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.set (.mouse 1000) false).bytes))
+            v →
+          Vt.Ref.Tracking v.getModes.mouse ∧
+            Vt.Ref.Tracking v.getSlots.x10 ∧ Vt.Ref.Tracking v.getSlots.mouse := by
+  sorry
+
+@[kills live_mouse]
+theorem live_mouse_rejects_any_x10_slot :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) => Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.save [9]).bytes)) v →
+          Vt.Ref.Tracking v.getModes.mouse ∧
+            Vt.Ref.Tracking v.getSlots.x10 ∧ Vt.Ref.Tracking v.getSlots.mouse := by
+  sorry
+
+@[kills live_mouse]
+theorem live_mouse_rejects_any_mouse_slot :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) => Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.save [1000]).bytes)) v →
+          Vt.Ref.Tracking v.getModes.mouse ∧
+            Vt.Ref.Tracking v.getSlots.x10 ∧ Vt.Ref.Tracking v.getSlots.mouse := by
+  sorry
+
+@[witness live_mouse]
+theorem live_mouse_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
+  sorry
+
+theorem live_title (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Vt.Ref.Titled v.windowTitle := by sorry
+
+@[kills live_title]
+theorem live_title_rejects_any_length :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) =>
+              (∀ c ∈ w.windowTitle.toList, Vt.Ref.titleStop c = false) ∧
+                Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.title false "").bytes))
+            v →
+          Vt.Ref.Titled v.windowTitle := by
+  sorry
+
+@[kills live_title]
+theorem live_title_rejects_any_control :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) =>
+              w.windowTitle.utf8ByteSize ≤ Vt.Ref.titleCap ∧
+                Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.title false "").bytes))
+            v →
+          Vt.Ref.Titled v.windowTitle := by
+  sorry
+
+@[witness live_title]
+theorem live_title_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
+  sorry
+
 theorem quiesce_forgets (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
     (Vt.Vt.quiesce v).atBoundary = true ∧

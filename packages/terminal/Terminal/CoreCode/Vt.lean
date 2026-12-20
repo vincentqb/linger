@@ -64,8 +64,7 @@ A cell holding a control codepoint cannot be repainted — `Render.safeChar`
 substitutes U+FFFD on emit, so the replayed screen would differ from the live
 one. Substituting **on store** is what makes every stored cell repaintable, so `Renderable` is an
 invariant rather than a hypothesis (the same move as `Vt.printPut`'s blank for a wide glyph with
-no room for its shadow). `Render.safeChar` stays as the emit-side guard, which still has work to
-do for the scrollback of a decoded checkpoint. -/
+no room for its shadow). `Render.safeChar` stays as the emit-side guard. -/
 def printableChar (c : Char) : Char := Render.scrub c
 
 /-! ## Rows and the scrollback ring -/
@@ -425,10 +424,13 @@ above: every door establishes the invariants and every transformer preserves the
 is what breaks the claim — and only a reader can see that, which is why the list is here
 and not in a `Prop`.
 
-**What the door establishes.** `Vt.decodedOk` decides `Good`'s content but REP's character,
-which the door keeps only when REP may repeat it (`Vt.repeatable`), and
-`Vt.decodedRenderable` decides `Renderable`'s two clauses plus the ruler's length, so a
-decoded checkpoint is `Good`, `Renderable` and `TabsOk` — `Linger/Session/Proofs/Resume.lean`'s
+**What the door establishes.** It checks the dimensions before it lays a record out (`Vt.fit`),
+which bounds the history and lays every row out; `Vt.decodedOk` decides the rest of `Good`'s
+content but REP's character, which the door keeps only when REP may repeat it
+(`Vt.repeatable`), and the title, which it cuts to one a run sets (`Vt.titleFit`); and
+`Vt.decodedRenderable` decides what of `Renderable` the fit leaves, each row's width, plus the
+ruler's length, so a decoded checkpoint is `Good`, `Renderable` and `TabsOk` —
+`Linger/Session/Proofs/Resume.lean`'s
 `resume_grid`/`resume_sb`/`resume_tabs` are reachable from an arbitrary byte string
 (`resume_grid_of_load` and its two siblings) and not only stated. The shape-half section
 below says what a check that never saw the grid would let through.
@@ -606,37 +608,44 @@ useful. Naming it gives `split` one splittable term. Two stages, `decodedOk` and
 
 /-- Whether a terminal `cols` columns wide and `rows` high has dimensions linger keeps: each from 1
 to 1000, as `clampDim` keeps a requested one. The door checks them before it fits a record
-(`Vt.fitWithin`) and again with the rest of `Good`'s content (`Vt.decodedOk`). -/
+(`Vt.fitWithin`), which keeps them. -/
 private def Vt.dimsOk (cols rows : Nat) : Bool := 1 ≤ cols && cols ≤ 1000 && 1 ≤ rows && rows ≤ 1000
 
-/-- Screen geometry, cursors, the scroll region and the history's bounds — `Good`'s decidable
-content, and nothing about the grid. `Vt.decodedRenderable` below is the other half; the door
-checks both.
+/-- Whether `p` is what a terminal tracks of the mouse (`Vt.Ref.Tracking`): no protocol, or X10's,
+1000, 1002 or 1003. -/
+private def Vt.tracked (p : Nat) : Bool := p == 0 || p == 9 || p == 1000 || p == 1002 || p == 1003
+
+/-- The cursors, the scroll region and the history's rows — `Good`'s decidable content that a fit
+leaves, and nothing about the grid: the door checks the dimensions before it fits a record
+(`Vt.dimsOk`), and a fit holds at most `sbCap` rows of history. `Vt.decodedRenderable` below is
+the other half; the door checks both.
 
 Besides the bounds, it checks what only the emulator's own transitions establish and a
 repaint needs: under origin mode the cursor is inside the scroll region, wrap is pending only
 at the right margin (for the cursor, the saved cursor, the stashed one and the one saved for the
 alternate screen), the region is the whole screen or spans two rows, as `DECSTBM` sets it, and
-nothing is saved for the alternate screen while it is shown, where DECSC saves into `saved`. A
-record without them describes a screen no session reaches and no repaint reproduces. No row of the
-history is wider than 1000 cells, as no terminal is (`clampDim`): the history keeps a row at the
-width it was pushed, so a wider one is damage no session reaches. The history is read through its
-list, as `Vt.laidOut` reads its arrays. -/
-private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (origin : Bool) (top bot : Nat)
-    (sb : Ring) (altGrid : Option (Array Row × Saved)) (saved altSaved : Saved) : Bool :=
-  Vt.dimsOk cols rows && cursor.x < cols && cursor.y < rows && saved.cur.x < cols &&
-    saved.cur.y < rows &&
-    top ≤ bot &&
+nothing is saved for the alternate screen while it is shown, where DECSC saves into `saved`, and
+the mouse protocol tracked, and each XTSAVE saved of it, is none or one a program sets
+(`Vt.Ref.Tracking`). A record without them describes a screen no session reaches and no repaint
+reproduces. No row of the history is wider than 1000 cells, as no terminal is (`clampDim`): the
+history keeps a row at the width it was pushed, so a wider one is damage no session reaches. The
+history is read through its list, as `Vt.laidOut` reads its arrays. -/
+private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (modes : Modes) (top bot : Nat)
+    (sb : Ring) (altGrid : Option (Array Row × Saved)) (saved altSaved : Saved) (slots : Slots) :
+    Bool :=
+  cursor.x < cols && cursor.y < rows && saved.cur.x < cols && saved.cur.y < rows && top ≤ bot &&
     bot < rows &&
-    sb.size ≤ sbCap &&
     sb.data.toList.all (·.size ≤ 1000) &&
-    (!origin || (top ≤ cursor.y && cursor.y ≤ bot)) &&
+    (!modes.origin || (top ≤ cursor.y && cursor.y ≤ bot)) &&
     (!cursor.pending || cursor.x + 1 == cols) &&
     (!saved.cur.pending || saved.cur.x + 1 == cols) &&
     (top < bot || rows == 1) &&
     altSaved.cur.x < cols &&
     altSaved.cur.y < rows &&
     (!altSaved.cur.pending || altSaved.cur.x + 1 == cols) &&
+    Vt.tracked modes.mouse &&
+    Vt.tracked slots.x10 &&
+    Vt.tracked slots.mouse &&
     (match altGrid with
     | none => true
     | some (_, s) =>
@@ -644,100 +653,35 @@ private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (origin : Bool) (to
 
 /-! ### The shape half of the door
 
-`decodedOk` above is `Good`'s content, and `Good` says nothing whatever about the grid:
-not its row count, not a row's width, not the shape of the stashed alt screen, not what
-a cell holds. Checking `decodedOk` alone would be an **observable** defect and not merely a
-missing hypothesis: one flipped byte of a real 4×2 checkpoint — the length of a row's run of
-four blanks, 4 → 3 — would decode to a state that is `Good`, is not `Renderable`, and whose
-replay is not the screen it was made from, refuting the conclusion of
-`Linger/Session/Proofs/Resume.lean`'s `resume_grid` for a state that came off disk. The fit
-(`Vt.fit`) lays the grid out at `rows` rows, its length being written as its own `rNat`, but
-keeps each row's width, so nothing but this half ties a row to `cols`.
+`decodedOk` above is `Good`'s content, and `Good` says nothing whatever about the grid. The fit
+(`Vt.fit`) lays each screen out at `rows` rows, and every row of them and of the history as these
+widths lay glyphs out (`Ref.laid`), so every cell it keeps is one a repaint reproduces and every
+wide glyph keeps its shadow; it keeps each row's width, so nothing but this half ties a row to
+`cols`. Without it, one flipped byte of a real 4×2 checkpoint — the length of a row's run of four
+blanks, 4 → 3 — would decode to a state that is `Good`, is not `Renderable`, and whose replay is
+not the screen it was made from, refuting the conclusion of `Linger/Session/Proofs/Resume.lean`'s
+`resume_grid` for a state that came off disk.
 
-The deciders below are `Renderable`'s two clauses plus the tab ruler's length, in
-`Bool`. Each is a **named stage** with its own `iff` claim in `packages/terminal/Terminal/Proofs/Vt/Renderable.lean`
-(`decodedCharOk_iff` … `decodedRenderable_iff`) — for the reason `decodedOk` is one, and
-for one more: an `iff` per rung is what keeps the `Bool` and the `Prop` from drifting,
-and this is a ladder rather than one flat conjunction.
+The history's rows are not held to `cols`: `Vt.resize` reinstalls the grid and the ruler at the
+new width and leaves the history's rows at their old one, so a live session that has ever been
+resized holds rows wider than `cols`. `Render.restore_sb_exact`'s `hrok` therefore stays
+unreachable from disk, a named gap. What `decodedOk` checks of them is the bound every terminal
+keeps, 1000 cells. -/
 
-**What is deliberately NOT checked: the scrollback ring's rows against `cols`.** `Vt.resize`
-reinstalls the grid and the ruler at the new width and leaves the ring rows at their old one (no
-reflow), so a live session that has ever been resized
-holds ring rows wider than `cols`. Checking them would refuse a checkpoint every
-reachable state can produce. `Render.restore_sb_exact`'s `hrok` therefore stays
-unreachable from disk, which is a named gap rather than an oversight. What `decodedOk` checks of
-them is the bound every terminal keeps, 1000 cells.
+/-- Whether every row of `g` is `cols` cells wide, each read through the array's list, as
+`Vt.laidOut` reads its arrays. -/
+private def Vt.decodedWide (cols : Nat) (g : Array Row) : Bool := g.toList.all (·.size == cols)
 
-**Cost: none worth naming, and that was measured rather than estimated.** The second stage
-walks the grid and the stashed grid once — 1920 cell checks at 80×24, 2·10⁶ at the
-1000×1000 cap — but `Checkpoint.rRow` already materialises every one of those cells through
-`expand`, so the walk is a second pass over data the parser just built. Timed both ways on
-the same interpreter (`load` of a filled checkpoint, without the second stage and with it): 80×24
-187 vs 189 ms per 20 loads, 200×50 601 vs 603 ms per 10, 1000×1000 30.5 vs 31.0 s per 1 —
-i.e. inside the noise, and the 1000×1000 figure is the *parse* being slow, not the
-validation. Loads happen once per resume. -/
-
-/-- A codepoint a repaint reproduces as itself: not a C0 or C1 control, not DEL. The `Bool`
-half of `Emittable` (`decodedCharOk_iff`).
-
-Written as the comparison rather than as `printableChar c == c` on purpose: the two are
-equivalent today, and spelling it out means an edit to `printableChar` cannot silently
-move what the door accepts. Same reasoning as `Emittable`'s own docstring. -/
-private def Vt.decodedCharOk (c : Char) : Bool :=
-  0x20 ≤ c.toNat && c.toNat != 0x7F && !(0x80 ≤ c.toNat && c.toNat < 0xA0)
-
-/-- A cell a repaint reproduces: an emittable base of exactly the width it claims, and at
-most eight zero-width emittable marks. The `Bool` half of `CellOk` (`decodedCellOk_iff`).
-
-A `width = 0` cell is exempt from the width equation because a shadow carries a blank
-base (`Cell.shadow`); what ties a shadow to its wide neighbour is `decodedPairOk`. This
-clause is the one an attacker reaches most cheaply — `Checkpoint.rCell` reads `base` as
-any valid `Char`, `marks` as any list and `width` as any `Nat`, so without this clause a
-cell holding `'\x0A'` at width 7 would be accepted. -/
-private def Vt.decodedCellOk (c : Cell) : Bool :=
-  Vt.decodedCharOk c.base && (c.width == 0 || charWidth c.base == c.width) && c.marks.length ≤ 8 &&
-    c.marks.all (fun m => charWidth m == 0 && Vt.decodedCharOk m)
-
-/-- The pair rule for one column: a width-2 base keeps exactly the shadow a repaint of it
-re-creates, and a shadow keeps its base. The `Bool` half of `PairOk`
-(`decodedPairOk_iff`).
-
-Out-of-range reads are width-1 default cells (`Row.at`), so a wide base in the final
-column is refused here with no special case — the same rule `Row.halfPair` states for the
-live path. -/
-private def Vt.decodedPairOk (row : Row) (x : Nat) : Bool :=
-  ((row.at x).width != 2 || row.at (x + 1) == Cell.shadow (row.at x)) &&
-    ((row.at x).width != 0 || (x != 0 && (row.at (x - 1)).width == 2))
-
-/-- A row a repaint reproduces: `cols` wide, every cell and every column pair well
-formed. The `Bool` half of `RowOk` (`decodedRowOk_iff`).
-
-`RowOk` quantifies over **all** `x` rather than `x < cols`, and that is what makes this
-finite rather than a partial approximation: past the width an out-of-range read is the
-default cell, which is `CellOk` and trivially paired, so scanning `[0, cols)` decides the
-whole quantifier. -/
-private def Vt.decodedRowOk (cols : Nat) (row : Row) : Bool :=
-  row.size == cols &&
-    (List.range cols).all (fun x => Vt.decodedCellOk (row.at x) && Vt.decodedPairOk row x)
-
-/-- A grid a repaint reproduces: `rows` rows of them. The `Bool` half of `GridOk`
-(`decodedGridOk_iff`). Indexed through the same `getD … (blankRow cols {})` as `GridOk`
-is, so past the last row both read a blank row of the right width and the two cannot
-disagree at the edge. -/
-private def Vt.decodedGridOk (cols rows : Nat) (g : Array Row) : Bool :=
-  g.size == rows &&
-    (List.range rows).all (fun y => Vt.decodedRowOk cols (g.getD y (blankRow cols {})))
-
-/-- The whole shape half: the live screen, the tab ruler's length, the stashed main screen while
-the alternate one is shown, and the alternate screen kept while the main one is, none while it is
-shown — whose cursors `decodedOk` checks and whose grids only this does. The `Bool` half of
-`Renderable` ∧ `TabsOk` (`decodedRenderable_iff`). -/
-private def Vt.decodedRenderable (cols rows : Nat) (grid : Array Row) (tabs : Array Bool)
+/-- The shape half: every row of the screen shown `cols` cells wide, the tab ruler's length, and
+every row of the stashed main screen while the alternate one is shown, or of the alternate screen
+kept while the main one is, `cols` cells wide, none kept while the alternate one is shown. What of
+`Renderable` ∧ `TabsOk` a fit leaves (`decodedRenderable_iff`, `renderable_of_laidOut`). -/
+private def Vt.decodedRenderable (cols : Nat) (grid : Array Row) (tabs : Array Bool)
     (altGrid : Option (Array Row × Saved)) (altKept : Array Row) : Bool :=
-  Vt.decodedGridOk cols rows grid && tabs.size == cols &&
+  Vt.decodedWide cols grid && tabs.size == cols &&
     (match altGrid with
-    | none => Vt.decodedGridOk cols rows altKept
-    | some (g, _) => Vt.decodedGridOk cols rows g && altKept.isEmpty)
+    | none => Vt.decodedWide cols altKept
+    | some (g, _) => Vt.decodedWide cols g && altKept.isEmpty)
 
 /-- A character REP may repeat: a printable one (`Render.Printable`) that takes a cell in either
 character set, as `Vt.print` draws it. `print` keeps only such a character for REP, and the door
@@ -875,14 +819,27 @@ gate, since a fit's work grows with the rows and columns a state claims, which a
 may claim past any screen's. -/
 private def Vt.fitWithin (v : Vt) (_ : Vt.dimsOk v.cols v.rows = true) : Vt := v.fit
 
+/-- The longest prefix of `cs` whose UTF-8 takes at most `n` bytes. -/
+private def Vt.cutBytes : List Char → Nat → List Char
+  | [], _ => []
+  | c :: cs, n => if c.utf8Size ≤ n then c :: Vt.cutBytes cs (n - c.utf8Size) else []
+
+/-- The title `t` as a run sets one (`Ref.Titled`): without the characters that end or cancel an
+OSC (`Ref.titleStop`), and cut at a character to `Ref.titleCap` bytes. -/
+private def Vt.titleFit (t : String) : String :=
+  String.ofList (Vt.cutBytes (t.toList.filter fun c => !Ref.titleStop c) Ref.titleCap)
+
 /-- The decoder's door itself: the record laid out at these widths (`Vt.fit`) once its dimensions
 are ones linger keeps (`Vt.dimsOk`, through the gate `Vt.fitWithin`), then `Good`'s decidable
 content **and** `Renderable`'s checked of what that makes, with REP's character kept only when REP
-may repeat it (`Vt.repeatable`), which is `Good`'s one clause the door establishes rather than
-checks: a record that holds another, which only an older width table or a damaged file writes,
-loads with none, as a fresh terminal holds, rather than being refused. The fit keeps the
-dimensions, and `decodedOk` checks them again, so that the door returns what fitting and then
-checking returns. Three of `Good`'s clauses need no check because this constructor *fixes* the
+may repeat it (`Vt.repeatable`) and the title cut to one a run sets (`Vt.titleFit`), which are
+`Good`'s two clauses the door establishes rather than checks: a record that holds another
+character, which only an older width table or a damaged file writes, loads with none, as a fresh
+terminal holds, and one whose title holds CAN or SUB, which a linger kept before they cancelled
+an OSC, loads without them, rather than being refused. The fit keeps the dimensions, holds the
+history to `sbCap` rows and each screen to `rows`, and lays every row out as these widths lay
+glyphs out, so the door checks only what it leaves. Three of `Good`'s clauses need no check
+because this constructor *fixes* the
 fields they are about — `pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0` forces
 `u8Le`. Parser state is deliberately not persisted (`Checkpoint.wVt`), so there is nothing on disk
 to validate. How the rows end is read as written, an array of ends of any length reading every row
@@ -903,14 +860,15 @@ private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) 
   if h : Vt.dimsOk cols rows = true then
     let v :=
       Vt.fitWithin
-        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
-          g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
-          pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }
+        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
+          title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
+          last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
+          u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }
         h
     if
-        Vt.decodedOk v.cols v.rows v.cursor v.modes.origin v.top v.bot v.sb v.altGrid v.saved
-            v.altSaved &&
-          Vt.decodedRenderable v.cols v.rows v.grid v.tabs v.altGrid v.altKept then
+        Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
+            v.slots &&
+          Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept then
       some v
     else none
   else none
@@ -1584,7 +1542,7 @@ private def resizeRow (row : Row) (cols : Nat) (p : Pen) : Row :=
 `CellOk` (`packages/terminal/Terminal/Proofs/Vt/Renderable.lean`), so `cellOk_cellFit` needs no
 hypothesis — which is the whole point: `sb` rows are the one place in a `Vt` that no stated
 invariant covers (`Vt.resize` re-fits the grid and the rows it takes back onto it, and leaves the
-rest of the ring alone), and a decoded checkpoint's ring is arbitrary bytes' worth of cells.
+rest of the ring alone), and the repaint is stated of every `Vt`, whose ring may hold any cells.
 
 **The width-0 branch is load-bearing.** A shadow must stay a shadow: collapsing
 it to `charWidth ' ' = 1` would shift every pair after it one column left. Same

@@ -114,11 +114,11 @@ theorem stepEscInter_final (v : Vt) (i b : UInt8) (hlo : 0x30 ≤ b) (hhi : b �
   simp [Vt.stepEscInter, hf, h18, h80, hlo, hhi]
 
 /-- The parser's caps, through a held C1 byte (`PState.c1`): a CSI collects at most 30
-parameters and an OSC at most 2048 payload bytes. -/
+parameters and an OSC at most 2048 payload bytes, none of them BEL, ESC, CAN or SUB. -/
 def PState.Capped : PState → Prop
   | .ground | .esc | .escInter _ | .str _ _ => True
   | .csi s => s.params.size ≤ 30
-  | .osc acc _ => acc.size ≤ 2048
+  | .osc acc _ => acc.size ≤ 2048 ∧ ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
   | .c1 p => p.Capped
 
 /-- The screen's structural sanity and every bound, as one induction hypothesis, and what a
@@ -139,8 +139,8 @@ structure Good (v : Vt) : Prop where
   botLt : v.bot < v.rows
   sbLe : v.sb.size ≤ sbCap
   u8Le : v.u8need ≤ 3
-  /-- A CSI collects at most 30 parameters and an OSC at most 2048 payload bytes, pending or
-  behind a C1 byte. -/
+  /-- A CSI collects at most 30 parameters and an OSC at most 2048 payload bytes, none of them
+  BEL, ESC, CAN or SUB, pending or behind a C1 byte. -/
   capped : v.pstate.Capped
   /-- Under origin mode (DECOM) the cursor is inside the scroll region. -/
   originIn : v.modes.origin = true → v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot
@@ -162,6 +162,14 @@ structure Good (v : Vt) : Prop where
   keptPendX : v.altSaved.cur.pending = true → v.altSaved.cur.x + 1 = v.cols
   /-- …and nothing is kept while the alternate screen is shown, where DECSC saves into `saved`. -/
   keptBlank : ∀ g s, v.altGrid = some (g, s) → v.altSaved = {}
+  /-- The mouse protocol tracked is none or one a program sets, -/
+  mouseOk : Ref.Tracking v.modes.mouse
+  /-- …and so is the one XTSAVE saved for X10's mode -/
+  x10Ok : Ref.Tracking v.slots.x10
+  /-- …and the one it saved for 1000 to 1003. -/
+  slotOk : Ref.Tracking v.slots.mouse
+  /-- The title is one a run sets (`Ref.Titled`). -/
+  titleOk : Ref.Titled v.title
 
 /-- A pending CSI collects at most 30 parameters. -/
 theorem Good.csiLe {v : Vt} (h : Good v) (s : CsiState) (hs : v.pstate = .csi s) :
@@ -175,7 +183,14 @@ theorem Good.oscLe {v : Vt} (h : Good v) (acc : Array UInt8) (e : Bool)
     (hs : v.pstate = .osc acc e) : acc.size ≤ 2048 := by
   have hc := h.capped
   rw [hs] at hc
-  exact hc
+  exact hc.1
+
+/-- A pending OSC holds no BEL, ESC, CAN or SUB. -/
+theorem Good.oscClean {v : Vt} (h : Good v) (acc : Array UInt8) (e : Bool)
+    (hs : v.pstate = .osc acc e) : ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
+  have hc := h.capped
+  rw [hs] at hc
+  exact hc.2
 
 /-- **A clamped dimension is a legal dimension, and above the cap it *is* the cap.** The
 second half is what makes `clampDim n + 1` the smallest value a caller must reject. -/
@@ -195,9 +210,113 @@ theorem clampDim_eq_self_iff (n : Nat) : clampDim n = n ↔ 1 ≤ n ∧ n ≤ 10
 theorem good_init (cols rows : Nat) : Good (Vt.init cols rows) := by
   refine
       ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-        ?_⟩ <;>
-    simp [Vt.init, clampDim, Ring.size, sbCap, PState.Capped] <;>
+        ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp [Vt.init, clampDim, Ring.size, sbCap, PState.Capped, Ref.Tracking, Ref.Titled] <;>
     omega
+
+/-! ### Titles
+
+A run's title holds at most `Ref.titleCap` bytes of UTF-8, none of them one that ends or cancels
+an OSC. The door cuts a record's title to one (`Vt.titleFit`) and keeps one a run sets as it is. -/
+
+/-- The UTF-8 of a list of characters is its first character's and then the rest's. -/
+theorem size_utf8Encode_cons (c : Char) (cs : List Char) :
+    (List.utf8Encode (c :: cs)).size = c.utf8Size + (List.utf8Encode cs).size := by
+  rw [List.utf8Encode_cons, ByteArray.size_append, List.utf8Encode_singleton, List.size_toByteArray,
+    String.length_utf8EncodeChar]
+
+/-- The UTF-8 of a list of characters takes each character's bytes. -/
+theorem size_utf8Encode (cs : List Char) :
+    (List.utf8Encode cs).size = (cs.map Char.utf8Size).sum := by
+  induction cs with
+  | nil => simp
+  | cons c cs ih => rw [size_utf8Encode_cons, ih, List.map_cons, List.sum_cons]
+
+/-- A cut takes at most its bytes. -/
+theorem size_cutBytes (cs : List Char) (n : Nat) :
+    (List.utf8Encode (Vt.cutBytes cs n)).size ≤ n := by
+  induction cs generalizing n with
+  | nil => simp [Vt.cutBytes]
+  | cons c cs ih =>
+    unfold Vt.cutBytes
+    split
+    · rename_i hc
+      rw [size_utf8Encode_cons]
+      have := ih (n - c.utf8Size)
+      omega
+    · simp
+
+/-- A list within the bytes is its own cut. -/
+theorem cutBytes_of_le {cs : List Char} {n : Nat} (h : (List.utf8Encode cs).size ≤ n) :
+    Vt.cutBytes cs n = cs := by
+  induction cs generalizing n with
+  | nil => rfl
+  | cons c cs ih =>
+    rw [size_utf8Encode_cons] at h
+    unfold Vt.cutBytes
+    rw [ite_eq_left (show c.utf8Size ≤ n by omega), ih (by omega)]
+
+/-- A cut keeps only characters of its list. -/
+theorem mem_of_mem_cutBytes {cs : List Char} {n : Nat} {c : Char} (h : c ∈ Vt.cutBytes cs n) :
+    c ∈ cs := by
+  induction cs generalizing n with
+  | nil => simp [Vt.cutBytes] at h
+  | cons d cs ih =>
+    unfold Vt.cutBytes at h
+    split at h
+    · rcases List.mem_cons.mp h with rfl | h'
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (ih h')
+    · simp at h
+
+/-- What a record's title loads as is a title a run sets. -/
+theorem titleFit_titled (t : String) : Ref.Titled (Vt.titleFit t) := by
+  unfold Vt.titleFit Ref.Titled
+  refine ⟨?_, fun c hc => ?_⟩
+  · rw [← String.size_toByteArray, String.toByteArray_ofList]
+    exact size_cutBytes _ _
+  · rw [String.toList_ofList] at hc
+    simpa using (List.mem_filter.mp (mem_of_mem_cutBytes hc)).2
+
+/-- A title a run sets loads as itself. -/
+theorem titleFit_of_titled {t : String} (h : Ref.Titled t) : Vt.titleFit t = t := by
+  unfold Vt.titleFit
+  have hf : t.toList.filter (fun c => !Ref.titleStop c) = t.toList :=
+    List.filter_eq_self.mpr fun c hc => by simp [h.2 c hc]
+  rw [hf, cutBytes_of_le, String.ofList_toList]
+  rw [String.utf8Encode_toList, String.size_toByteArray]
+  exact h.1
+
+/-- The title an OSC's payload of at most `Ref.titleCap` bytes sets, none of them BEL, ESC, CAN or
+SUB, is one a run sets. -/
+theorem titled_of_payload {text : List UInt8} {t : String}
+    (ht : String.fromUTF8? ⟨text.toArray⟩ = some t) (hle : text.length ≤ Ref.titleCap)
+    (hcl : ∀ b ∈ text, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) : Ref.Titled t := by
+  have hb : t.toByteArray = ⟨text.toArray⟩ := by
+    unfold String.fromUTF8? at ht
+    split at ht
+    · cases ht
+      rfl
+    · cases ht
+  have he : t.toList.flatMap String.utf8EncodeChar = text := by
+    have e := congrArg (fun b : ByteArray => b.data.toList) (String.utf8Encode_toList (b := t))
+    simpa [hb, List.utf8Encode, List.data_toByteArray] using e
+  refine ⟨?_, fun c hc => ?_⟩
+  · rw [← String.size_toByteArray, hb]
+    show text.toArray.size ≤ Ref.titleCap
+    simpa using hle
+  · cases hs : Ref.titleStop c
+    · rfl
+    · exfalso
+      have hm : ∀ x ∈ String.utf8EncodeChar c, x ∈ text := fun x hx =>
+        he ▸ List.mem_flatMap.mpr ⟨c, hc, hx⟩
+      unfold Ref.titleStop at hs
+      simp only [Bool.or_eq_true, beq_iff_eq, or_assoc] at hs
+      rcases hs with rfl | rfl | rfl | rfl
+      · exact (hcl _ (hm 0x07 (by decide))).1 rfl
+      · exact (hcl _ (hm 0x1B (by decide))).2.1 rfl
+      · exact (hcl _ (hm 0x18 (by decide))).2.2.1 rfl
+      · exact (hcl _ (hm 0x1A (by decide))).2.2.2 rfl
 
 /-! ### The decoder's door
 
@@ -207,59 +326,59 @@ whatever `Linger/Session/CoreCode/Checkpoint.lean`'s `rVt` read out of a file. T
 spec of the check, the guarantee, and what stops the guarantee being achieved by
 refusing everything. -/
 
+/-- The door's check of a mouse protocol decides `Ref.Tracking`. -/
+theorem tracked_iff {p : Nat} : Vt.tracked p = true ↔ Ref.Tracking p := by
+  unfold Vt.tracked Ref.Tracking
+  simp only [Bool.or_eq_true, beq_iff_eq, or_assoc]
+
 /-- What the decoder's check actually decides, in `Good`'s own vocabulary. Stated so the
 `Bool` and the `Prop` cannot drift: `ofDecoded_good` and `ofDecoded_of_good` both go
 through this rather than unfolding twelve `&&`s twice. -/
-theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {origin : Bool} {sb : Ring}
-    {saved altSaved : Saved} {altGrid : Option (Array Row × Saved)} :
-    Vt.decodedOk cols rows cursor origin top bot sb altGrid saved altSaved = true ↔
-      1 ≤ cols ∧
-        cols ≤ 1000 ∧
-        1 ≤ rows ∧
-        rows ≤ 1000 ∧
-        cursor.x < cols ∧
+theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {modes : Modes} {sb : Ring}
+    {saved altSaved : Saved} {altGrid : Option (Array Row × Saved)} {slots : Slots} :
+    Vt.decodedOk cols rows cursor modes top bot sb altGrid saved altSaved slots = true ↔
+      cursor.x < cols ∧
         cursor.y < rows ∧
         saved.cur.x < cols ∧
         saved.cur.y < rows ∧
         top ≤ bot ∧
         bot < rows ∧
-        sb.size ≤ sbCap ∧
         (∀ r ∈ sb.data, r.size ≤ 1000) ∧
-        (origin = true → top ≤ cursor.y ∧ cursor.y ≤ bot) ∧
+        (modes.origin = true → top ≤ cursor.y ∧ cursor.y ≤ bot) ∧
         (cursor.pending = true → cursor.x + 1 = cols) ∧
         (saved.cur.pending = true → saved.cur.x + 1 = cols) ∧
         (top < bot ∨ rows = 1) ∧
         altSaved.cur.x < cols ∧
         altSaved.cur.y < rows ∧
         (altSaved.cur.pending = true → altSaved.cur.x + 1 = cols) ∧
+        Ref.Tracking modes.mouse ∧
+        Ref.Tracking slots.x10 ∧
+        Ref.Tracking slots.mouse ∧
         ∀ g s,
           altGrid = some (g, s) →
             s.cur.x < cols ∧
               s.cur.y < rows ∧ (s.cur.pending = true → s.cur.x + 1 = cols) ∧ altSaved = {} := by
-  unfold Vt.decodedOk Vt.dimsOk
+  unfold Vt.decodedOk
   have imp (a : Bool) (p : Prop) : ((!a) = true ∨ p) ↔ (a = true → p) := by cases a <;> simp
   cases altGrid with
   | none =>
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, imp, beq_iff_eq, and_true,
-      reduceCtorEq, false_implies, implies_true, and_assoc, List.all_eq_true, Array.mem_toList_iff]
+      reduceCtorEq, false_implies, implies_true, and_assoc, List.all_eq_true, Array.mem_toList_iff,
+      tracked_iff]
   | some x =>
     obtain ⟨g₀, s₀⟩ := x
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, imp, beq_iff_eq, and_assoc,
-      Option.some.injEq, Prod.mk.injEq, List.all_eq_true, Array.mem_toList_iff]
+      Option.some.injEq, Prod.mk.injEq, List.all_eq_true, Array.mem_toList_iff, tracked_iff]
     constructor
     · rintro
-        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, hx,
-            hy, hp, he⟩
-      refine
-        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, ?_⟩
+        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, hx, hy, hp, he⟩
+      refine ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, ?_⟩
       rintro g s ⟨rfl, rfl⟩
       exact ⟨hx, hy, hp, he⟩
-    · rintro
-        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, halt⟩
+    · rintro ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, halt⟩
       obtain ⟨hx, hy, hp, he⟩ := halt g₀ s₀ ⟨rfl, rfl⟩
       exact
-        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, hx,
-          hy, hp, he⟩
+        ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, hx, hy, hp, he⟩
 
 /-! #### What the fit keeps
 
@@ -317,6 +436,21 @@ theorem fit_u8need (v : Vt) : v.fit.u8need = v.u8need := by rw [frame_fit]
 
 theorem fit_u8acc (v : Vt) : v.fit.u8acc = v.u8acc := by rw [frame_fit]
 
+/-- A fit holds at most `sbCap` rows of history: a state laid out already does (`Vt.laidOut`), and
+a relayout keeps the newest `sbCap` (`Ref.mainKept`). -/
+theorem fit_sb_le (v : Vt) : v.fit.sb.size ≤ sbCap := by
+  unfold Vt.fit
+  split
+  · rename_i h
+    unfold Vt.laidOut at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact h.1.2
+  · unfold Vt.relayout
+    split <;>
+      simp only [Ring.size, Ring.ofEnded, List.size_toArray, List.length_map, Ref.mainKept, newest,
+        List.length_drop] <;>
+      omega
+
 /-- A state whose parser is at rest is what `Vt.quiesce` makes of it. -/
 theorem quiesce_eq_self {v : Vt} (hp : v.pstate = .ground) (hn : v.u8need = 0) (ha : v.u8acc = 0) :
     v.quiesce = v := by
@@ -340,12 +474,13 @@ theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
     Vt.dimsOk cols rows = true ∧
       v =
         Vt.fit
-          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
-            g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
-            pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } ∧
-      (Vt.decodedOk v.cols v.rows v.cursor v.modes.origin v.top v.bot v.sb v.altGrid v.saved
-            v.altSaved &&
-          Vt.decodedRenderable v.cols v.rows v.grid v.tabs v.altGrid v.altKept) =
+          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
+            title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
+            last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
+            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } ∧
+      (Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
+            v.slots &&
+          Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept) =
         true := by
   unfold Vt.ofDecoded at h
   split at h
@@ -376,21 +511,28 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     Good v := by
-  obtain ⟨-, rfl, hg⟩ := ofDecoded_eq_some h
+  obtain ⟨hd, rfl, hg⟩ := ofDecoded_eq_some h
   simp only [Bool.and_eq_true] at hg
-  obtain
-    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, -, hor, hpe, hspe, hreg, hkx, hky, hkp, halt⟩ :=
+  simp only [Vt.dimsOk, Bool.and_eq_true, decide_eq_true_eq] at hd
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hd
+  obtain ⟨h5, h6, h7, h8, h9, h10, -, hor, hpe, hspe, hreg, hkx, hky, hkp, hmo, hxo, hso, halt⟩ :=
     decodedOk_iff.mp hg.1
   refine
-    ⟨h1, h3, h2, h4, h5, h6, h7, h8, fun g s e => ⟨(halt g s e).1, (halt g s e).2.1⟩, h9, h10, h11,
-      ?_, ?_, hor, hpe, hspe, fun g s e => (halt g s e).2.2.1, hreg, fun c e => ?_, hkx, hky, hkp,
-      fun g s e => (halt g s e).2.2.2⟩
+    ⟨by
+      rw [fit_cols]; exact h1, by
+      rw [fit_rows]; exact h3, by
+      rw [fit_cols]; exact h2, by
+      rw [fit_rows]; exact h4, h5, h6, h7, h8, fun g s e => ⟨(halt g s e).1, (halt g s e).2.1⟩, h9,
+      h10, fit_sb_le _, ?_, ?_, hor, hpe, hspe, fun g s e => (halt g s e).2.2.1, hreg, fun c e =>
+      ?_, hkx, hky, hkp, fun g s e => (halt g s e).2.2.2, hmo, hxo, hso, ?_⟩
   · rw [fit_u8need]
     exact Nat.zero_le 3
   · rw [fit_pstate]
     trivial
   · rw [fit_last] at e
     exact (Option.filter_eq_some_iff.mp e).2
+  · rw [fit_title]
+    exact titleFit_titled _
 
 /-! **The other half of the door's claim — "nothing good is rejected" — is
 `ofDecoded_of_good`, and it is NOT here.** It lives in "The decoder's door, part two", in
@@ -692,6 +834,37 @@ theorem restoreCursor_saveCursor {v : Vt}
     simp only [↓reduceIte]
     rw [show min (max v.cursor.y v.top) v.bot = v.cursor.y by omega, ← ho]
 
+/-- No mouse protocol is one a terminal tracks. -/
+theorem tracking_zero : Ref.Tracking 0 := Or.inl rfl
+
+/-- X10's protocol is one a terminal tracks. -/
+theorem tracking_x10 : Ref.Tracking 9 := Or.inr (Or.inl rfl)
+
+/-- The normal tracking is one a terminal tracks. -/
+theorem tracking_normal : Ref.Tracking 1000 := Or.inr (Or.inr (Or.inl rfl))
+
+/-- The button-event tracking is one a terminal tracks. -/
+theorem tracking_button : Ref.Tracking 1002 := Or.inr (Or.inr (Or.inr (Or.inl rfl)))
+
+/-- The any-event tracking is one a terminal tracks. -/
+theorem tracking_any : Ref.Tracking 1003 := Or.inr (Or.inr (Or.inr (Or.inr rfl)))
+
+/-- A protocol a terminal tracks set, or none, is one it tracks. -/
+theorem tracking_if (on : Bool) {p : Nat} (hp : Ref.Tracking p) :
+    Ref.Tracking (if on then p else 0) := by
+  cases on
+  · exact tracking_zero
+  · exact hp
+
+/-- The protocol a slot restores is one a terminal tracks. -/
+theorem tracking_protocolOf (p : Nat) : Ref.Tracking (protocolOf p) := by
+  unfold protocolOf
+  split
+  · rename_i hp
+    unfold Ref.Tracking
+    omega
+  · exact tracking_zero
+
 end Terminal.Vt
 
 namespace Terminal.Vt.Good
@@ -704,8 +877,10 @@ theorem set_pen {v : Vt} (p : Pen) (h : Good v) : Good { v with pen := p } := { 
 
 theorem set_ends {v : Vt} (e : Array End) (h : Good v) : Good { v with ends := e } := { h with }
 
-theorem set_modes {v : Vt} (m : Modes) (ho : m.origin = v.modes.origin) (h : Good v) :
-    Good { v with modes := m } := { h with originIn := fun hm => h.originIn (ho ▸ hm) }
+theorem set_modes {v : Vt} (m : Modes) (ho : m.origin = v.modes.origin) (hm : Ref.Tracking m.mouse)
+    (h : Good v) : Good { v with modes := m } :=
+  { h with
+    originIn := fun hm => h.originIn (ho ▸ hm), mouseOk := hm }
 
 theorem set_ground {v : Vt} (h : Good v) : Good { v with pstate := .ground } :=
   { h with capped := trivial }
@@ -774,34 +949,38 @@ region the new origin mode selects, and pending only at the margin: those are th
 the two fields touch. -/
 theorem set_cursor_modes (v : Vt) (m : Modes) (c : Cursor) (hx : c.x < v.cols) (hy : c.y < v.rows)
     (ho : m.origin = true → v.top ≤ c.y ∧ c.y ≤ v.bot) (hp : c.pending = true → c.x + 1 = v.cols)
-    (h : Good v) : Good { v with modes := m, cursor := c } :=
-  { h with curX := hx, curY := hy, originIn := ho, pendX := hp }
+    (hm : Ref.Tracking m.mouse) (h : Good v) :
+    Good
+      { v with
+        modes := m, cursor := c } :=
+  { h with
+    curX := hx, curY := hy, originIn := ho, pendX := hp, mouseOk := hm }
 
 /-- …and a new cursor alone. -/
 theorem set_cursor (v : Vt) (c : Cursor) (hx : c.x < v.cols) (hy : c.y < v.rows)
     (ho : v.modes.origin = true → v.top ≤ c.y ∧ c.y ≤ v.bot)
     (hp : c.pending = true → c.x + 1 = v.cols) (h : Good v) : Good { v with cursor := c } :=
-  set_cursor_modes v v.modes c hx hy ho hp h
+  set_cursor_modes v v.modes c hx hy ho hp h.mouseOk h
 
 theorem clearPending {v : Vt} (h : Good v) : Good v.clearPending :=
   set_cursor v _ h.curX h.curY h.originIn (pend_of_false rfl) h
 
 /-- Setting the modes and then addressing the cursor keeps every invariant whatever the new
 origin mode: the address lands inside the region it selects. -/
-theorem moveTo_modes {v : Vt} (m : Modes) (x y : Nat) (h : Good v) :
+theorem moveTo_modes {v : Vt} (m : Modes) (x y : Nat) (hm : Ref.Tracking m.mouse) (h : Good v) :
     Good (Vt.moveTo { v with modes := m } x y) := by
   have := h.colsPos
   have := h.rowsPos
   have := h.botLt
   have := h.topLe
   unfold Vt.moveTo
-  refine set_cursor_modes v m _ ?_ ?_ ?_ (pend_of_false rfl) h
+  refine set_cursor_modes v m _ ?_ ?_ ?_ (pend_of_false rfl) hm h
   · dsimp only; omega
   · by_cases ho : m.origin <;> simp [ho] <;> omega
   · intro ho; simp [ho]; omega
 
 theorem moveTo {v : Vt} (x y : Nat) (h : Good v) : Good (v.moveTo x y) :=
-  moveTo_modes v.modes x y h
+  moveTo_modes v.modes x y h.mouseOk h
 
 theorem moveRel {v : Vt} (dx dy : Int) (h : Good v) : Good (v.moveRel dx dy) := by
   have := h.colsPos
@@ -819,17 +998,26 @@ theorem moveRel {v : Vt} (dx dy : Int) (h : Good v) : Good (v.moveRel dx dy) := 
     omega
 
 theorem carriageReturn {v : Vt} (h : Good v) : Good v.carriageReturn :=
-  set_cursor v _ (by have := h.colsPos; dsimp only; omega) h.curY h.originIn (pend_of_false rfl) h
+  set_cursor v _
+    (by
+      have := h.colsPos; dsimp only; omega)
+    h.curY h.originIn (pend_of_false rfl) h
 
 theorem backspace {v : Vt} (h : Good v) : Good v.backspace := by
   unfold Vt.backspace
   exact
-    set_cursor v _ (by have := h.curX; dsimp only; omega) h.curY h.originIn (pend_of_false rfl) h
+    set_cursor v _
+      (by
+        have := h.curX; dsimp only; omega)
+      h.curY h.originIn (pend_of_false rfl) h
 
 theorem tab {v : Vt} (h : Good v) : Good v.tab := by
   unfold Vt.tab
   refine
-    set_cursor v _ (by have := h.colsPos; dsimp only; omega) h.curY h.originIn (fun hp => ?_) h
+    set_cursor v _
+      (by
+        have := h.colsPos; dsimp only; omega)
+      h.curY h.originIn (fun hp => ?_) h
   have hx := h.pendX hp
   dsimp only
   rw [nextTabStop, ite_eq_right (by omega)]
@@ -838,8 +1026,10 @@ theorem tab {v : Vt} (h : Good v) : Good v.tab := by
 theorem backTab {v : Vt} (h : Good v) : Good v.backTab := by
   unfold Vt.backTab
   exact
-    set_cursor v _ (by have := h.colsPos; dsimp only; omega) h.curY h.originIn
-      (pend_of_false rfl) h
+    set_cursor v _
+      (by
+        have := h.colsPos; dsimp only; omega)
+      h.curY h.originIn (pend_of_false rfl) h
 
 /-! ## Scrolling — grid, ends + ring only; the cursor is untouched -/
 
@@ -879,8 +1069,10 @@ theorem lineFeed {v : Vt} (h : Good v) : Good v.lineFeed := by
   · split
     · rename_i hne hlt
       refine
-        set_cursor v.clearPending _ h'.curX (by dsimp only; omega) (fun ho => ?_)
-          (pend_of_false rfl) h'
+        set_cursor v.clearPending _ h'.curX
+          (by
+            dsimp only; omega)
+          (fun ho => ?_) (pend_of_false rfl) h'
       have := h'.originIn ho
       simp only [beq_iff_eq] at hne
       dsimp only
@@ -895,8 +1087,10 @@ theorem reverseIndex {v : Vt} (h : Good v) : Good v.reverseIndex := by
   · exact scrollDown h'
   · rename_i hne
     refine
-      set_cursor v.clearPending _ h'.curX (by have := h'.curY; dsimp only; omega) (fun ho => ?_)
-        (pend_of_false rfl) h'
+      set_cursor v.clearPending _ h'.curX
+        (by
+          have := h'.curY; dsimp only; omega)
+        (fun ho => ?_) (pend_of_false rfl) h'
     have := h'.originIn ho
     have := h'.topLe
     simp only [beq_iff_eq] at hne
@@ -904,8 +1098,10 @@ theorem reverseIndex {v : Vt} (h : Good v) : Good v.reverseIndex := by
     omega
 
 theorem setCol {v : Vt} (x : Nat) (h : Good v) : Good (v.setCol x) :=
-  set_cursor v _ (by have := h.curX; have := h.colsPos; dsimp only; omega) h.curY h.originIn
-    (pend_of_false rfl) h
+  set_cursor v _
+    (by
+      have := h.curX; have := h.colsPos; dsimp only; omega)
+    h.curY h.originIn (pend_of_false rfl) h
 
 /-! ## Folded repetitions -/
 
@@ -957,7 +1153,8 @@ theorem applySgr {v : Vt} (ps : List (Nat × Bool)) (h : Good v) : Good (v.apply
 
 /-- DECSC keeps every invariant: the saved slot takes the cursor's bounds and margin clause. -/
 theorem saveCursor {v : Vt} (h : Good v) : Good v.saveCursor :=
-  { h with savX := h.curX, savY := h.curY, savPendX := h.pendX }
+  { h with
+    savX := h.curX, savY := h.curY, savPendX := h.pendX }
 
 /-- Restoring a saved cursor in bounds, pending only at the margin, keeps every invariant:
 under the restored origin mode the clamp puts the row inside the region. -/
@@ -968,14 +1165,20 @@ theorem restoreFrom {v : Vt} (s : Saved) (hx : s.cur.x < v.cols) (hy : s.cur.y <
   unfold Vt.restoreFrom
   cases ho : s.origin
   · exact
-      { set_pen s.pen
-          (set_cursor_modes v { v.modes with origin := false } s.cur hx hy
-            (fun hf => by simp at hf) hp h) with }
+      {
+        set_pen s.pen
+          (set_cursor_modes v { v.modes with origin := false } s.cur hx hy (fun hf => by simp at hf)
+            hp h.mouseOk h) with }
   · exact
-      { set_pen s.pen
+      {
+        set_pen s.pen
           (set_cursor_modes v { v.modes with origin := true }
-            { s.cur with y := min (max s.cur.y v.top) v.bot } hx (by dsimp only; omega)
-            (fun _ => by dsimp only; omega) hp h) with }
+            { s.cur with y := min (max s.cur.y v.top) v.bot } hx
+            (by
+              dsimp only; omega)
+            (fun _ => by
+              dsimp only; omega)
+            hp h.mouseOk h) with }
 
 /-- DECRC keeps every invariant. -/
 theorem restoreCursor {v : Vt} (h : Good v) : Good v.restoreCursor :=
@@ -1000,7 +1203,10 @@ theorem toAlt {v : Vt} (h : Good v) : Good v.toAlt := by
           simp only [Option.some.injEq, Prod.mk.injEq] at hs
           obtain ⟨-, rfl⟩ := hs
           exact h.savPendX,
-        keptX := by show 0 < v.cols; omega, keptY := by show 0 < v.rows; omega,
+        keptX := by
+          show 0 < v.cols; omega,
+        keptY := by
+          show 0 < v.rows; omega,
         keptPendX := fun hf => absurd hf (by simp), keptBlank := fun _ _ _ => rfl }
 
 /-- Showing the main screen keeps every invariant: what DECSC saved for it comes out of the stash,
@@ -1044,14 +1250,19 @@ theorem setMode {v : Vt} (priv : Bool) (n : Nat) (on : Bool) (h : Good v) :
     with_reducible
       first
       | exact h
-      | exact set_modes _ rfl h
-      | exact moveTo_modes _ 0 0 h
+      | exact set_modes _ rfl h.mouseOk h
+      | exact set_modes _ rfl (tracking_if _ tracking_x10) h
+      | exact set_modes _ rfl (tracking_if _ tracking_normal) h
+      | exact set_modes _ rfl (tracking_if _ tracking_button) h
+      | exact set_modes _ rfl (tracking_if _ tracking_any) h
+      | exact moveTo_modes _ 0 0 h.mouseOk h
       |
         (split <;>
             with_reducible
               first
               | exact h
-              | exact set_modes _ rfl h
+              | exact set_modes _ rfl h.mouseOk h
+              | exact set_modes _ rfl tracking_zero h
               | exact toAlt h
               | exact toMain h
               | exact enterAlt h
@@ -1065,10 +1276,29 @@ Good watches. -/
 theorem restoreMode {v : Vt} (n : Nat) (h : Good v) : Good (v.restoreMode n) := by
   unfold Vt.restoreMode
   split
-  all_goals first | exact setMode _ _ _ h | exact set_modes _ rfl h
+  all_goals
+    first
+    | exact setMode _ _ _ h
+    | exact set_modes _ rfl h.mouseOk h
+    | exact set_modes _ rfl (tracking_protocolOf _) h
 
 /-- XTSAVE of one mode, which only what XTSAVE saved holds. -/
-theorem saveMode {v : Vt} (n : Nat) (h : Good v) : Good (v.saveMode n) := { h with }
+theorem saveMode {v : Vt} (n : Nat) (h : Good v) : Good (v.saveMode n) :=
+  { h with
+    x10Ok := by
+      show Ref.Tracking (Ref.saveSlot v.modes v.slots n).x10
+      unfold Ref.saveSlot
+      split <;>
+        first
+        | exact h.x10Ok
+        | exact h.mouseOk
+    slotOk := by
+      show Ref.Tracking (Ref.saveSlot v.modes v.slots n).mouse
+      unfold Ref.saveSlot
+      split <;>
+        first
+        | exact h.slotOk
+        | exact h.mouseOk }
 
 theorem setModes {v : Vt} (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) (h : Good v) :
     Good (v.setModes priv ps on) :=
@@ -1137,7 +1367,13 @@ theorem printAdvance {v : Vt} (w : Nat) (h : Good v) : Good (v.printAdvance w) :
           cursor :=
             { v.cursor with
               x := v.cols - 1, pending := true } } :=
-      set_cursor v _ (by dsimp only; omega) h.curY h.originIn (fun _ => by dsimp only; omega) h
+      set_cursor v _
+        (by
+          dsimp only; omega)
+        h.curY h.originIn
+        (fun _ => by
+          dsimp only; omega)
+        h
     exact { h' with }
   · rename_i hlt
     have h' :
@@ -1146,7 +1382,10 @@ theorem printAdvance {v : Vt} (w : Nat) (h : Good v) : Good (v.printAdvance w) :
           cursor :=
             { v.cursor with
               x := v.cursor.x + w, pending := false } } :=
-      set_cursor v _ (by dsimp only; omega) h.curY h.originIn (pend_of_false rfl) h
+      set_cursor v _
+        (by
+          dsimp only; omega)
+        h.curY h.originIn (pend_of_false rfl) h
     exact { h' with }
 
 theorem printMark {v : Vt} (ch : Char) (h : Good v) : Good (v.printMark ch) := by
@@ -1185,14 +1424,18 @@ theorem acceptChar {v : Vt} (n : Nat) (h : Good v) : Good (v.acceptChar n) := by
 
 /-- DECSTBM: a region of two rows or more, then the cursor homed into it. -/
 theorem stbm {v : Vt} (t b : Nat) (htb : t < b) (hb : b < v.rows) (h : Good v) :
-    Good (Vt.moveTo { v with top := t, bot := b } 0 0) := by
+    Good
+      (Vt.moveTo
+        { v with
+          top := t, bot := b }
+        0 0) := by
   have := h.colsPos
   have := h.rowsPos
   unfold Vt.moveTo
   refine
     { h with
-      curX := ?_, curY := ?_, topLe := ?_, botLt := hb, originIn := ?_,
-      pendX := pend_of_false rfl, region := Or.inl htb }
+      curX := ?_, curY := ?_, topLe := ?_, botLt := hb, originIn := ?_, pendX := pend_of_false rfl,
+      region := Or.inl htb }
   · dsimp only; omega
   · by_cases ho : v.modes.origin <;> simp [ho] <;> omega
   · dsimp only; omega
@@ -1219,7 +1462,7 @@ theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
         | exact clearPending (deleteChars _ h)
         | exact clearPending (eraseChars _ h)
         |
-          ( split <;>
+          (split <;>
               first
               | exact clearPending (eraseScreen _ h)
               | exact eraseScreen _ h
@@ -1239,8 +1482,7 @@ theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
         | exact saveCursor h
         | exact applySgr _ h
         | exact restoreCursor h
-        |
-          ( dsimp only
+        | ( dsimp only
             split
             · exact good_foldl (fun v' p hh => restoreMode p.1 hh) _ h
             · split
@@ -1248,23 +1490,21 @@ theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
                 simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
                 exact stbm _ _ hg.1 hg.2 h
               · exact h)
-        |
-          ( dsimp only
+        | ( dsimp only
             split
             · exact good_foldl (fun v' p hh => saveMode p.1 hh) _ h
             · split
               · exact saveCursor h
               · exact h)
         |
-          ( split <;>
+          (split <;>
               with_reducible
                 first
                 | exact h
                 | exact saveCursor h
                 | exact restoreCursor h
                 | exact good_foldl (fun v' i hh => print _ hh) _ h)
-        |
-          ( dsimp only
+        | ( dsimp only
             split <;>
               with_reducible
                 first
@@ -1293,12 +1533,39 @@ theorem cancel {v : Vt} (b : UInt8) (h : Good v) : Good (v.cancel b) := by
   unfold Vt.cancel
   exact ctl _ (set_ground h)
 
-theorem oscFinish {v : Vt} (acc : Array UInt8) (h : Good v) : Good (v.oscFinish acc) := by
+theorem oscFinish {v : Vt} (acc : Array UInt8) (hacc : acc.size ≤ 2048)
+    (hcl : ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) (h : Good v) :
+    Good (v.oscFinish acc) := by
+  have hg := set_ground h
+  have hpay :
+    ∀ (p : UInt8) (text : List UInt8) (t : String),
+      acc.toList = p :: 0x3B :: text →
+        String.fromUTF8? ⟨text.toArray⟩ = some t →
+        Good
+          { v with
+            pstate := .ground, title := t } :=
+    fun p text t he ht =>
+    { hg with
+      titleOk :=
+        titled_of_payload ht
+          (by
+            have hl := congrArg List.length he
+            rw [Array.length_toList] at hl
+            simp only [List.length_cons] at hl
+            unfold Ref.titleCap
+            omega)
+          fun b hb => hcl b (he ▸ List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hb)) }
   unfold Vt.oscFinish
   dsimp only
-  have hg := set_ground h
-  repeat' split
-  all_goals first | exact hg | exact { hg with }
+  split
+  all_goals
+    first
+    | exact hg
+    | exact { hg with titleOk := ⟨by simp [Ref.titleCap], by simp⟩ }
+    | ( split
+        · rename_i t ht
+          exact hpay _ _ t (by assumption) ht
+        · exact hg)
 
 theorem csiFinish {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
     Good (v.csiFinish s final) := by
@@ -1308,33 +1575,34 @@ theorem csiFinish {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
 /-! ## Parser-state setters within their caps -/
 
 theorem set_pstate_csi {v : Vt} (s : CsiState) (hp : s.params.size ≤ 30) (h : Good v) :
-    Good { v with pstate := .csi s } :=
-  { h with capped := hp }
+    Good { v with pstate := .csi s } := { h with capped := hp }
 
 theorem set_pstate_osc {v : Vt} (acc : Array UInt8) (e : Bool) (hacc : acc.size ≤ 2048)
-    (h : Good v) : Good { v with pstate := .osc acc e } :=
-  { h with capped := hacc }
+    (hcl : ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) (h : Good v) :
+    Good { v with pstate := .osc acc e } := { h with capped := ⟨hacc, hcl⟩ }
 
 theorem set_pstate_esc {v : Vt} (h : Good v) : Good { v with pstate := .esc } :=
-  { h with
-    capped := trivial }
+  { h with capped := trivial }
 
 theorem set_pstate_escInter {v : Vt} (b : UInt8) (h : Good v) :
-    Good { v with pstate := .escInter b } :=
-  { h with
-    capped := trivial }
+    Good { v with pstate := .escInter b } := { h with capped := trivial }
 
 theorem set_pstate_str {v : Vt} (sos e : Bool) (h : Good v) :
-    Good { v with pstate := .str sos e } :=
-  { h with
-    capped := trivial }
+    Good { v with pstate := .str sos e } := { h with capped := trivial }
 
 /-- A byte from 0x80 a sequence does not fold: held behind as a C1 byte, or the sequence
 dropped. -/
 theorem high {v : Vt} (p : PState) (b : UInt8) (hp : p.Capped) (h : Good v) :
     Good (v.high p b) := by
   unfold Vt.high
-  exact { h with capped := by dsimp only; split <;> first | exact hp | trivial }
+  exact
+    { h with
+      capped := by
+        dsimp only;
+        split <;>
+          first
+          | exact hp
+          | trivial }
 
 theorem set_u8 {v : Vt} (n a : Nat) (hn : n ≤ 3) (h : Good v) :
     Good
@@ -1368,7 +1636,10 @@ theorem memLock {v : Vt} (h : Good v) :
 
 /-- HP's memory unlock (`ESC m`) keeps every invariant: the region's top goes back to the
 screen's. -/
-theorem memUnlock {v : Vt} (h : Good v) : Good { v with top := 0, pstate := .ground } := by
+theorem memUnlock {v : Vt} (h : Good v) :
+    Good
+      { v with
+        top := 0, pstate := .ground } := by
   have := h.topLe
   refine
     { h with
@@ -1424,7 +1695,7 @@ theorem stepEsc {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepEsc b) := by
       first
       | exact h
       | exact set_pstate_csi {} (by simp) h
-      | exact set_pstate_osc #[] false (by simp) h
+      | exact set_pstate_osc #[] false (by simp) (by simp) h
       | exact set_pstate_str _ _ h
       | exact set_pstate_escInter _ h
       | exact set_ground h
@@ -1438,7 +1709,9 @@ theorem stepEsc {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepEsc b) := by
       | -- HTS: tabs + ground
         exact { set_ground h with }
       | -- RIS: a fresh screen, its title and bell kept
-        exact { good_init v.cols v.rows with }
+        exact
+          { good_init v.cols v.rows with
+            x10Ok := h.x10Ok, slotOk := h.slotOk, titleOk := h.titleOk }
       | exact memLock h
       | exact memUnlock h
       | ( repeat' split
@@ -1459,9 +1732,7 @@ theorem stepEscInter {v : Vt} (i b : UInt8) (h : Good v) : Good (v.stepEscInter 
   repeat' split
   all_goals
     first
-    | exact
-        { h with
-          capped := trivial }
+    | exact { h with capped := trivial }
     | exact ctl _ h
 
 theorem stepCsi {v : Vt} (s : CsiState) (b : UInt8) (hs : s.params.size ≤ 30) (h : Good v) :
@@ -1481,19 +1752,35 @@ theorem stepCsi {v : Vt} (s : CsiState) (b : UInt8) (hs : s.params.size ≤ 30) 
         | exact set_ground h
         | exact csiInterEnd _ _ h
     | exact set_pstate_csi (s.withInter _) hs h
-    | exact set_pstate_csi (s.mark _) (by rw [CsiState.mark_params]; exact hs) h
-    | exact set_pstate_csi _ (by rw [CsiState.late_params]; exact hs) h
-    | exact set_pstate_csi _ (by rw [CsiState.late_params]; exact csiPush_le s _ hs) h
+    |
+      exact
+        set_pstate_csi (s.mark _)
+          (by
+            rw [CsiState.mark_params]; exact hs)
+          h
+    |
+      exact
+        set_pstate_csi _
+          (by
+            rw [CsiState.late_params]; exact hs)
+          h
+    |
+      exact
+        set_pstate_csi _
+          (by
+            rw [CsiState.late_params]; exact csiPush_le s _ hs)
+          h
     | exact cancel _ h
     | exact high _ _ hs h
 
 theorem oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (hacc : acc.size ≤ 2048)
-    (h : Good v) : Good (v.oscEscape acc b) := by
+    (hcl : ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) (h : Good v) :
+    Good (v.oscEscape acc b) := by
   unfold Vt.oscEscape
   split
-  · exact high _ _ hacc h
+  · exact high _ _ ⟨hacc, hcl⟩ h
   split
-  · exact oscFinish _ h
+  · exact oscFinish _ hacc hcl h
   split
   · exact h
   split
@@ -1501,22 +1788,33 @@ theorem oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (hacc : acc.size ≤ 
   · exact stepEsc _ (set_pstate_esc h)
 
 theorem stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (hacc : acc.size ≤ 2048)
-    (h : Good v) : Good (v.stepOsc acc e b) := by
+    (hcl : ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) (h : Good v) :
+    Good (v.stepOsc acc e b) := by
   unfold Vt.stepOsc
   split
   · exact cancel _ h
+  rename_i hcan
   split
-  · exact oscEscape _ _ hacc h
+  · exact oscEscape _ _ hacc hcl h
   split
-  · exact oscFinish _ h
+  · exact oscFinish _ hacc hcl h
+  rename_i hbel
   split
-  · exact set_pstate_osc _ _ hacc h
+  · exact set_pstate_osc _ _ hacc hcl h
+  rename_i hesc
   split
-  · exact set_pstate_osc _ _ hacc h
+  · exact set_pstate_osc _ _ hacc hcl h
   · rename_i hlt
-    refine set_pstate_osc _ _ ?_ h
-    simp only [Array.size_push]
-    omega
+    refine set_pstate_osc _ _ ?_ ?_ h
+    · simp only [Array.size_push]
+      omega
+    · intro x hx
+      simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hx
+      rcases hx with hx | rfl
+      · exact hcl x hx
+      · simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hcan
+        simp only [beq_iff_eq] at hbel hesc
+        exact ⟨hbel, hesc, hcan.1, hcan.2⟩
 
 theorem strEscape {v : Vt} (sos : Bool) (b : UInt8) (h : Good v) : Good (v.strEscape sos b) := by
   unfold Vt.strEscape
@@ -1551,7 +1849,14 @@ theorem resume {v : Vt} (b : UInt8) (h : Good v) : Good (v.resume b) := by
   · rename_i inner heq
     have hc := h.capped
     rw [heq] at hc
-    exact { h with capped := by dsimp only; split <;> first | exact hc | trivial }
+    exact
+      { h with
+        capped := by
+          dsimp only;
+          split <;>
+            first
+            | exact hc
+            | trivial }
   · exact h
 
 /-- A byte that does not continue the character the decoder holds ends it with U+FFFD. -/
@@ -1586,7 +1891,7 @@ theorem step {v : Vt} (b : UInt8) (h : Good v) : Good (v.step b) := by
       | exact stepEsc _ h'
       | exact stepEscInter _ _ h'
       | (rename_i heq; exact stepCsi _ _ (h'.csiLe _ heq) h')
-      | (rename_i heq; exact stepOsc _ _ _ (h'.oscLe _ _ heq) h')
+      | (rename_i heq; exact stepOsc _ _ _ (h'.oscLe _ _ heq) (h'.oscClean _ _ heq) h')
       | exact stepStr _ _ _ h'
       | exact set_ground h'
 
@@ -1610,38 +1915,43 @@ theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols row
   have hy := h.curY
   have hsy := h.savY
   split
-  · next hv =>
-    refine
-      ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_,
-        fun g s hs => ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
-        refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g s hs => ?_, ?_,
-        h.lastOk, refit_x_lt _ _ _ _ hc1, ?_, refit_pendX _ _ _ _ hc1 h.keptPendX,
-        fun g s hs => ?_⟩
-    all_goals
-      first
-      | (have hs' : v.altGrid = some (g, s) := hs
-         rw [hv] at hs'
-         exact nomatch hs')
-      | (simp only [refit_y]; omega)
+  · next
+      hv =>
+      refine
+        ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_, fun g s hs =>
+          ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
+          refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g s hs => ?_, ?_,
+          h.lastOk, refit_x_lt _ _ _ _ hc1, ?_, refit_pendX _ _ _ _ hc1 h.keptPendX, fun g s hs =>
+          ?_, h.mouseOk, h.x10Ok, h.slotOk, h.titleOk⟩
+      all_goals
+        first
+        | ( have hs' : v.altGrid = some (g, s) := hs
+            rw [hv] at hs'
+            exact nomatch hs')
+        | (simp only [refit_y]; omega)
   · next g s hv =>
-    have hac := h.altCur g s hv
-    refine
-      ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_,
-        fun g' s' hs => ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
-        refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g' s' hs => ?_,
-        ?_, h.lastOk, ?_, ?_, fun hf => ?_, fun _ _ _ => h.keptBlank g s hv⟩
-    all_goals first
-      | (simp only [refit_y]; omega)
-      | skip
-    · simp only [Option.some.injEq, Prod.mk.injEq] at hs
-      obtain ⟨-, rfl⟩ := hs
-      exact ⟨refit_x_lt _ _ _ _ hc1, by simp only [refit_y]; omega⟩
-    · simp only [Option.some.injEq, Prod.mk.injEq] at hs
-      obtain ⟨-, rfl⟩ := hs
-      exact refit_pendX _ _ _ _ hc1 (h.altPendX g s hv)
-    · dsimp only; rw [h.keptBlank g s hv]; show 0 < _; omega
-    · dsimp only; rw [h.keptBlank g s hv]; show 0 < _; omega
-    · dsimp only at hf; rw [h.keptBlank g s hv] at hf; exact absurd hf (by decide)
+      have hac := h.altCur g s hv
+      refine
+        ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_, fun g' s' hs =>
+          ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
+          refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g' s' hs => ?_,
+          ?_, h.lastOk, ?_, ?_, fun hf => ?_, fun _ _ _ => h.keptBlank g s hv, h.mouseOk, h.x10Ok,
+          h.slotOk, h.titleOk⟩
+      all_goals
+        first
+        | (simp only [refit_y]; omega)
+        | skip
+      · simp only [Option.some.injEq, Prod.mk.injEq] at hs
+        obtain ⟨-, rfl⟩ := hs
+        exact
+          ⟨refit_x_lt _ _ _ _ hc1, by
+            simp only [refit_y]; omega⟩
+      · simp only [Option.some.injEq, Prod.mk.injEq] at hs
+        obtain ⟨-, rfl⟩ := hs
+        exact refit_pendX _ _ _ _ hc1 (h.altPendX g s hv)
+      · dsimp only; rw [h.keptBlank g s hv]; show 0 < _; omega
+      · dsimp only; rw [h.keptBlank g s hv]; show 0 < _; omega
+      · dsimp only at hf; rw [h.keptBlank g s hv] at hf; exact absurd hf (by decide)
 
 end Terminal.Vt.Good
 
@@ -1888,12 +2198,30 @@ theorem frame_grid_foldl {α : Type} (f : Vt → α → Vt)
 
 /-- The same for updates of the grid and how its rows end. -/
 theorem frame_gridEnds_foldl {α : Type} (f : Vt → α → Vt)
-    (hf : ∀ w a, f w a = { w with grid := (f w a).grid, ends := (f w a).ends }) (l : List α)
-    (v : Vt) : l.foldl f v = { v with grid := (l.foldl f v).grid, ends := (l.foldl f v).ends } := by
-  refine invariant_foldl (fun w => w = { v with grid := w.grid, ends := w.ends }) f ?_ l v rfl
+    (hf :
+      ∀ w a,
+        f w a =
+          { w with
+            grid := (f w a).grid, ends := (f w a).ends })
+    (l : List α) (v : Vt) :
+    l.foldl f v =
+      { v with
+        grid := (l.foldl f v).grid, ends := (l.foldl f v).ends } := by
+  refine
+    invariant_foldl
+      (fun w =>
+        w =
+          { v with
+            grid := w.grid, ends := w.ends })
+      f ?_ l v rfl
   intro w a hw
   exact
-    (hf w a).trans (congrArg (fun u => { u with grid := (f w a).grid, ends := (f w a).ends }) hw)
+    (hf w a).trans
+      (congrArg
+        (fun u =>
+          { u with
+            grid := (f w a).grid, ends := (f w a).ends })
+        hw)
 
 /-- The same for updates of the grid, how its rows end and how the history's rows end. -/
 theorem frame_screen_foldl {α : Type} (f : Vt → α → Vt)
@@ -1910,7 +2238,10 @@ theorem frame_screen_foldl {α : Type} (f : Vt → α → Vt)
         sb := { v.sb with ends := (l.foldl f v).sb.ends } } := by
   refine
     invariant_foldl
-      (fun w => w = { v with grid := w.grid, ends := w.ends, sb := { v.sb with ends := w.sb.ends } })
+      (fun w =>
+        w =
+          { v with
+            grid := w.grid, ends := w.ends, sb := { v.sb with ends := w.sb.ends } })
       f ?_ l v rfl
   intro w a hw
   exact
@@ -1929,7 +2260,8 @@ theorem frame_insertLines (v : Vt) (n : Nat) :
     v.insertLines n =
       { v with
         grid := (v.insertLines n).grid, cursor := (v.insertLines n).cursor,
-        ends := (v.insertLines n).ends, sb := { v.sb with ends := (v.insertLines n).sb.ends } } := by
+        ends := (v.insertLines n).ends,
+        sb := { v.sb with ends := (v.insertLines n).sb.ends } } := by
   unfold Vt.insertLines Vt.repeatAtMost
   dsimp only
   split
@@ -1942,7 +2274,8 @@ theorem frame_deleteLines (v : Vt) (n : Nat) :
     v.deleteLines n =
       { v with
         grid := (v.deleteLines n).grid, cursor := (v.deleteLines n).cursor,
-        ends := (v.deleteLines n).ends, sb := { v.sb with ends := (v.deleteLines n).sb.ends } } := by
+        ends := (v.deleteLines n).ends,
+        sb := { v.sb with ends := (v.deleteLines n).sb.ends } } := by
   unfold Vt.deleteLines Vt.repeatAtMost
   dsimp only
   split
@@ -2001,32 +2334,25 @@ theorem frame_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
         sb := { v.sb with ends := (v.unpadAbove y on).sb.ends } } := by
   rfl
 
-theorem grid_unpadAbove (v : Vt) (y : Nat) (on : Bool) : (v.unpadAbove y on).grid = v.grid :=
-  rfl
+theorem grid_unpadAbove (v : Vt) (y : Nat) (on : Bool) : (v.unpadAbove y on).grid = v.grid := rfl
 
 theorem cursor_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
-    (v.unpadAbove y on).cursor = v.cursor :=
-  rfl
+    (v.unpadAbove y on).cursor = v.cursor := rfl
 
 theorem getRow_unpadAbove (v : Vt) (y : Nat) (on : Bool) (z : Nat) :
-    (v.unpadAbove y on).getRow z = v.getRow z :=
-  rfl
+    (v.unpadAbove y on).getRow z = v.getRow z := rfl
 
 theorem getCell_unpadAbove (v : Vt) (y : Nat) (on : Bool) (x z : Nat) :
-    (v.unpadAbove y on).getCell x z = v.getCell x z :=
-  rfl
+    (v.unpadAbove y on).getCell x z = v.getCell x z := rfl
 
 theorem sbData_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
-    (v.unpadAbove y on).sb.data = v.sb.data :=
-  rfl
+    (v.unpadAbove y on).sb.data = v.sb.data := rfl
 
 theorem sbStart_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
-    (v.unpadAbove y on).sb.start = v.sb.start :=
-  rfl
+    (v.unpadAbove y on).sb.start = v.sb.start := rfl
 
 theorem sbToList_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
-    (v.unpadAbove y on).sb.toList = v.sb.toList :=
-  rfl
+    (v.unpadAbove y on).sb.toList = v.sb.toList := rfl
 
 theorem Ring.softenNewest_false (r : Ring) : r.softenNewest false = r := rfl
 
@@ -2151,8 +2477,8 @@ theorem like_unpadAbove (v : Vt) (y : Nat) (on : Bool) : (v.unpadAbove y on).sb.
 theorem frame_wrapEnding (v : Vt) (e : End) :
     v.wrapEnding e =
       { v with
-        grid := (v.wrapEnding e).grid, cursor := (v.wrapEnding e).cursor,
-        sb := (v.wrapEnding e).sb, ends := (v.wrapEnding e).ends } := by
+        grid := (v.wrapEnding e).grid, cursor := (v.wrapEnding e).cursor, sb := (v.wrapEnding e).sb,
+        ends := (v.wrapEnding e).ends } := by
   unfold Vt.wrapEnding Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
     Vt.setEnd
   dsimp only
@@ -2199,7 +2525,9 @@ theorem frame_printPut (v : Vt) (ch : Char) (w : Nat) :
   all_goals (rw [frame_mendRow]; rfl)
 
 theorem frame_printMark (v : Vt) (ch : Char) :
-    v.printMark ch = { v with grid := (v.printMark ch).grid, ends := (v.printMark ch).ends } := by
+    v.printMark ch =
+      { v with
+        grid := (v.printMark ch).grid, ends := (v.printMark ch).ends } := by
   unfold Vt.printMark
   dsimp only
   repeat' split
@@ -2220,7 +2548,8 @@ theorem markEnds_of_unpadded (v : Vt) (cx : Nat) (h : (v.rowEnd v.cursor.y == .p
 
 theorem frame_printAdvance (v : Vt) (w : Nat) :
     v.printAdvance w =
-      { v with cursor := (v.printAdvance w).cursor, ends := (v.printAdvance w).ends } := by
+      { v with
+        cursor := (v.printAdvance w).cursor, ends := (v.printAdvance w).ends } := by
   unfold Vt.printAdvance; dsimp only; split <;> rfl
 
 theorem cursorY_printAdvance (v : Vt) (w : Nat) : (v.printAdvance w).cursor.y = v.cursor.y := by
@@ -2244,16 +2573,16 @@ theorem frame_toMain (v : Vt) :
 
 theorem frame_cleared (v : Vt) :
     v.cleared =
-      { v with grid := v.cleared.grid, cursor := v.cleared.cursor, ends := v.cleared.ends } :=
-  rfl
+      { v with
+        grid := v.cleared.grid, cursor := v.cleared.cursor, ends := v.cleared.ends } := rfl
 
 theorem frame_enterAlt (v : Vt) :
     v.enterAlt =
       { v with
         grid := v.enterAlt.grid, cursor := v.enterAlt.cursor, saved := v.enterAlt.saved,
         altGrid := v.enterAlt.altGrid, altKept := v.enterAlt.altKept,
-        altSaved := v.enterAlt.altSaved, ends := v.enterAlt.ends,
-        stashEnds := v.enterAlt.stashEnds, keptEnds := v.enterAlt.keptEnds } := by
+        altSaved := v.enterAlt.altSaved, ends := v.enterAlt.ends, stashEnds := v.enterAlt.stashEnds,
+        keptEnds := v.enterAlt.keptEnds } := by
   unfold Vt.enterAlt Vt.cleared Vt.saveCursor Vt.toAlt; dsimp only; split <;> rfl
 
 theorem frame_leaveAltClear (v : Vt) :
@@ -2274,9 +2603,8 @@ theorem frame_leaveAlt (v : Vt) :
       { v with
         grid := v.leaveAlt.grid, cursor := v.leaveAlt.cursor, pen := v.leaveAlt.pen,
         modes := v.leaveAlt.modes, saved := v.leaveAlt.saved, altGrid := v.leaveAlt.altGrid,
-        altKept := v.leaveAlt.altKept, altSaved := v.leaveAlt.altSaved,
-        g0Line := v.leaveAlt.g0Line, g1Line := v.leaveAlt.g1Line,
-        shiftOut := v.leaveAlt.shiftOut, ends := v.leaveAlt.ends,
+        altKept := v.leaveAlt.altKept, altSaved := v.leaveAlt.altSaved, g0Line := v.leaveAlt.g0Line,
+        g1Line := v.leaveAlt.g1Line, shiftOut := v.leaveAlt.shiftOut, ends := v.leaveAlt.ends,
         stashEnds := v.leaveAlt.stashEnds, keptEnds := v.leaveAlt.keptEnds } := by
   unfold Vt.leaveAlt Vt.restoreCursor Vt.restoreFrom Vt.toMain
   split <;> rfl
@@ -2300,13 +2628,13 @@ theorem csiDispatch_skipped (v : Vt) {s : CsiState} {final : UInt8}
   unfold Vt.csiDispatch; rw [ite_eq_left hi]
 
 theorem csiDispatch_ignored (v : Vt) {s : CsiState} (final : UInt8) (hi : s.ignore = true) :
-    v.csiDispatch s final = v :=
-  csiDispatch_skipped v (by rw [hi]; rfl)
+    v.csiDispatch s final = v := csiDispatch_skipped v
+    (by
+      rw [hi]; rfl)
 
 /-- A final byte that takes no private marker ignores a marked sequence. -/
 theorem csiDispatch_untaken (v : Vt) {s : CsiState} {final : UInt8} (ht : s.takes final = false) :
-    v.csiDispatch s final = v :=
-  csiDispatch_skipped v (by rw [ht, Bool.not_false, Bool.or_true])
+    v.csiDispatch s final = v := csiDispatch_skipped v (by rw [ht, Bool.not_false, Bool.or_true])
 
 theorem frame_csiDispatch_cup (v : Vt) (s : CsiState) :
     v.csiDispatch s 0x48 = { v with cursor := (v.csiDispatch s 0x48).cursor } := by
@@ -2355,8 +2683,9 @@ theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = 
     change
       (if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
         else
-          if s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
-              min (s.arg 1 v.rows) v.rows - 1 < v.rows then
+          if
+              s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
+                min (s.arg 1 v.rows) v.rows - 1 < v.rows then
             Vt.moveTo
               { v with
                 top := s.arg 0 1 - 1, bot := min (s.arg 1 v.rows) v.rows - 1 }
@@ -2370,7 +2699,8 @@ theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = 
 /-- XTRESTORE of one mode: the modes and the cursor, which origin mode homes. -/
 theorem frame_restoreMode (v : Vt) (n : Nat) :
     v.restoreMode n =
-      { v with modes := (v.restoreMode n).modes, cursor := (v.restoreMode n).cursor } := by
+      { v with
+        modes := (v.restoreMode n).modes, cursor := (v.restoreMode n).cursor } := by
   unfold Vt.restoreMode Vt.setMode
   split <;> (try split) <;> rfl
 
@@ -2386,8 +2716,9 @@ theorem frame_csiDispatch_restore (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F)
     change
       (if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.restoreMode p.1) v
         else
-          if s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
-              min (s.arg 1 v.rows) v.rows - 1 < v.rows then
+          if
+              s.arg 0 1 - 1 < min (s.arg 1 v.rows) v.rows - 1 &&
+                min (s.arg 1 v.rows) v.rows - 1 < v.rows then
             Vt.moveTo
               { v with
                 top := s.arg 0 1 - 1, bot := min (s.arg 1 v.rows) v.rows - 1 }
@@ -2399,8 +2730,7 @@ theorem frame_csiDispatch_restore (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F)
     generalize s.params.toList = l
     induction l generalizing v with
     | nil => rfl
-    | cons p ps ih =>
-      rw [List.foldl_cons, ih (v.restoreMode p.1), frame_restoreMode v p.1]
+    | cons p ps ih => rw [List.foldl_cons, ih (v.restoreMode p.1), frame_restoreMode v p.1]
 
 /-! ### The cut `print` induces — everything it does not write
 
@@ -2467,8 +2797,7 @@ theorem off_printMark (v : Vt) (ch : Char) : offScreen (v.printMark ch) = offScr
 
 /-- How the row above a row, or the history's newest row, ends is not off the screen's record. -/
 theorem off_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
-    offScreen (v.unpadAbove y on) = offScreen v :=
-  rfl
+    offScreen (v.unpadAbove y on) = offScreen v := rfl
 
 /-- Printing preserves every field outside the grid, how its rows end, the cursor and history. -/
 theorem off_print (v : Vt) (ch : Char) : offScreen (v.print ch) = offScreen v := by
@@ -2587,35 +2916,58 @@ writes REP's character alone. One equation per state, shared by the VT and rende
 
 theorem step_of_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) :
     v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepGround b) := by
-  unfold Vt.step; dsimp only; rw [resume_of_ps b (by rw [hg]; nofun), ps_abortUtf8, hg]
+  unfold Vt.step; dsimp only;
+  rw [resume_of_ps b
+      (by
+        rw [hg]; nofun),
+    ps_abortUtf8, hg]
 
 theorem step_of_esc {v : Vt} (b : UInt8) (hg : v.pstate = .esc) :
     v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepEsc b) := by
-  unfold Vt.step; dsimp only; rw [resume_of_ps b (by rw [hg]; nofun), ps_abortUtf8, hg]
+  unfold Vt.step; dsimp only;
+  rw [resume_of_ps b
+      (by
+        rw [hg]; nofun),
+    ps_abortUtf8, hg]
 
 theorem step_of_escInter {v : Vt} {i : UInt8} (b : UInt8) (hg : v.pstate = .escInter i) :
     v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepEscInter i b) := by
-  unfold Vt.step; dsimp only; rw [resume_of_ps b (by rw [hg]; nofun), ps_abortUtf8, hg]
+  unfold Vt.step; dsimp only;
+  rw [resume_of_ps b
+      (by
+        rw [hg]; nofun),
+    ps_abortUtf8, hg]
 
 theorem step_of_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s) :
     v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepCsi s b) := by
-  unfold Vt.step; dsimp only; rw [resume_of_ps b (by rw [hg]; nofun), ps_abortUtf8, hg]
+  unfold Vt.step; dsimp only;
+  rw [resume_of_ps b
+      (by
+        rw [hg]; nofun),
+    ps_abortUtf8, hg]
 
 theorem step_of_osc {v : Vt} {acc : Array UInt8} {e : Bool} (b : UInt8)
     (hg : v.pstate = .osc acc e) :
     v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepOsc acc e b) := by
-  unfold Vt.step; dsimp only; rw [resume_of_ps b (by rw [hg]; nofun), ps_abortUtf8, hg]
+  unfold Vt.step; dsimp only;
+  rw [resume_of_ps b
+      (by
+        rw [hg]; nofun),
+    ps_abortUtf8, hg]
 
 theorem step_of_str {v : Vt} {sos e : Bool} (b : UInt8) (hg : v.pstate = .str sos e) :
     v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepStr sos e b) := by
-  unfold Vt.step; dsimp only; rw [resume_of_ps b (by rw [hg]; nofun), ps_abortUtf8, hg]
+  unfold Vt.step; dsimp only;
+  rw [resume_of_ps b
+      (by
+        rw [hg]; nofun),
+    ps_abortUtf8, hg]
 
 /-! What settling leaves: a byte that prints keeps what its arm left REP, and so does a step that
 ends inside a sequence or a character, or one that found REP's character already cleared; any
 other step clears it. -/
 
-theorem settle_true (w : Vt) : Vt.settle true w = w := by
-  simp [Vt.settle]
+theorem settle_true (w : Vt) : Vt.settle true w = w := by simp [Vt.settle]
 
 theorem settle_of_ps {w : Vt} (p : Bool) (h : w.pstate ≠ .ground) : Vt.settle p w = w := by
   simp [Vt.settle, h]
@@ -2628,8 +2980,7 @@ theorem settle_of_none {w : Vt} (p : Bool) (h : w.last = none) : Vt.settle p w =
   rw [h, ite_self, ← h]
 
 theorem settle_false {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
-    Vt.settle false w = { w with last := none } := by
-  simp [Vt.settle, hg, hu]
+    Vt.settle false w = { w with last := none } := by simp [Vt.settle, hg, hu]
 
 /-- A rung of the replay's parser half: from `ground`, any byte other than ESC leaves the
 parser in `ground`. (`u8need` may change — a UTF-8 lead byte — which is

@@ -2,6 +2,7 @@ module
 
 public import Terminal.CoreSpec
 import all Terminal.Proofs.Vt.State
+import all Terminal.Proofs.Vt.Relaid
 
 namespace Terminal.Vt
 
@@ -1285,7 +1286,8 @@ theorem renderable_init (cols rows : Nat) : Renderable (Vt.init cols rows) :=
 `Vt.fit`, which the door applies before its checks, lays a record out at these widths
 (`Vt.relayout`) unless it is laid out so already (`Vt.laidOut`). A row a repaint reproduces is
 laid out (`laid_of_rowOk`), so a state `Renderable` describes, whose bounds hold and whose history
-is laid out, is its own fit: what a live emulator saves loads as itself. -/
+is laid out, is its own fit: what a live emulator saves loads as itself. A row laid out, as wide as
+the screen, is one a repaint reproduces (`rowOk_of_laid`). -/
 
 /-- A ring's history holds the rows it stores, and no others. -/
 theorem ring_mem_toList {r : Ring} {x : Row} : x ∈ r.toList ↔ x ∈ r.data.toList := by
@@ -1371,6 +1373,95 @@ theorem all_laid_of_gridOk {cols rows : Nat} {g : Array Row} (h : GridOk cols ro
   intro x hx
   exact laid_of_rowOk (rowOk_of_mem h hx)
 
+/-- What a row laid out (`Ref.laid`) holds at a column inside it: the shadow of the glyph of two
+columns on its left, or a glyph (`Ref.glyphOf`) that, two columns wide, has a column of no width
+after it. -/
+theorem laid_at {row : Row} (h : Ref.laid row = true) {x : Nat} (hx : x < row.size) :
+    if (row.at x).width = 0 then
+      x ≠ 0 ∧ (row.at (x - 1)).width = 2 ∧ row.at x = Ref.shadowOf (row.at (x - 1))
+    else
+      row.at x = Ref.glyphOf (row.at x) ∧
+        ((row.at x).width = 2 → x + 1 < row.size ∧ (row.at (x + 1)).width = 0) := by
+  unfold Ref.laid at h
+  have hc := List.all_eq_true.1 h x (List.mem_range.2 hx)
+  dsimp only at hc
+  by_cases h0 : (row.at x).width = 0
+  · rw [ite_eq_left h0]
+    rw [ite_eq_left (show (row.getD x default).width = 0 from h0)] at hc
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, decide_eq_true_eq] at hc
+    exact ⟨hc.1.1, hc.1.2, hc.2⟩
+  · rw [ite_eq_right h0]
+    rw [ite_eq_right (show ¬(row.getD x default).width = 0 from h0)] at hc
+    simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq,
+      decide_eq_true_eq] at hc
+    exact ⟨hc.1, fun h2 => hc.2.resolve_left (· h2)⟩
+
+/-- A glyph of these widths (`Ref.glyphOf`) is a cell a repaint reproduces: a printable base of the
+width it takes with at most eight printable marks of no width, or a blank. -/
+theorem cellOk_glyphOf (c : Cell) : CellOk (Ref.glyphOf c) := by
+  unfold Ref.glyphOf
+  split
+  · rename_i h
+    refine ⟨h.1, fun _ => rfl, List.length_take_le _ _, fun m hm => ?_⟩
+    have hf := (List.mem_filter.1 (List.mem_of_mem_take hm)).2
+    simp only [Ref.isMark, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hf
+    exact ⟨hf.2, hf.1⟩
+  · exact ⟨emittable_space, fun _ => rfl, Nat.zero_le _, fun _ hm => nomatch hm⟩
+
+/-- Every cell of a row laid out is one a repaint reproduces: a glyph or a shadow, or past the
+row's end the default cell. -/
+theorem cellOk_of_laid {row : Row} (h : Ref.laid row = true) (x : Nat) : CellOk (row.at x) := by
+  by_cases hx : x < row.size
+  · have hl := laid_at h hx
+    by_cases h0 : (row.at x).width = 0
+    · rw [ite_eq_left h0] at hl
+      rw [hl.2.2]
+      exact cellOk_shadow (row.at (x - 1))
+    · rw [ite_eq_right h0] at hl
+      rw [hl.1]
+      exact cellOk_glyphOf _
+  · rw [at_of_size_le row x (by omega)]
+    exact cellOk_default
+
+/-- Past its width a row reads default (width-1) cells, so no column out there is half of
+a wide pair. -/
+theorem pairOk_of_size_le {row : Row} {x : Nat} (h : row.size ≤ x) : PairOk row x := by
+  unfold PairOk
+  rw [at_of_size_le row x h]
+  exact ⟨fun h2 => absurd h2 (by decide), fun h0 => absurd h0 (by decide)⟩
+
+/-- Every column of a row laid out is whole (`PairOk`): a glyph of two columns keeps its shadow,
+and a shadow its glyph. -/
+theorem pairOk_of_laid {row : Row} (h : Ref.laid row = true) (x : Nat) : PairOk row x := by
+  by_cases hx : x < row.size
+  · have hl := laid_at h hx
+    by_cases h0 : (row.at x).width = 0
+    · rw [ite_eq_left h0] at hl
+      exact ⟨fun h2 => absurd (h0.symm.trans h2) (by decide), fun _ => ⟨hl.1, hl.2.1⟩⟩
+    · rw [ite_eq_right h0] at hl
+      refine ⟨fun h2 => ?_, fun h0' => absurd h0' h0⟩
+      obtain ⟨hlt, hw0⟩ := hl.2 h2
+      have hn := laid_at h hlt
+      rw [ite_eq_left hw0, Nat.add_sub_cancel] at hn
+      exact hn.2.2
+  · exact pairOk_of_size_le (by omega)
+
+/-- A row laid out, as wide as the screen, is one a repaint reproduces. -/
+theorem rowOk_of_laid {cols : Nat} {row : Row} (h : Ref.laid row = true) (hs : row.size = cols) :
+    RowOk cols row := ⟨hs, cellOk_of_laid h, pairOk_of_laid h⟩
+
+/-- A grid of `rows` rows laid out, each as wide as the screen, is one a repaint reproduces. -/
+theorem gridOk_of_laid {cols rows : Nat} {g : Array Row} (hs : g.size = rows)
+    (hl : g.toList.all Ref.laid = true) (hw : ∀ r ∈ g.toList, r.size = cols) :
+    GridOk cols rows g := by
+  refine ⟨hs, fun y => ?_⟩
+  by_cases hy : y < g.size
+  · have hm := Array.getElem_mem_toList hy
+    simp only [Array.getD, hy, ↓reduceDIte]
+    exact rowOk_of_laid (List.all_eq_true.1 hl _ hm) (hw _ hm)
+  · rw [show g.getD y (blankRow cols {}) = blankRow cols {} from by simp [Array.getD, hy]]
+    exact rowOk_blankRow cols {}
+
 /-- **A state a repaint can reproduce, whose bounds hold, whose history is laid out and whose rows
 end as the door keeps them, is laid out** (`Vt.laidOut`, `Vt.endsJudged`). -/
 theorem laidOut_of {v : Vt} (h : Renderable v) (hg : Good v)
@@ -1422,13 +1513,16 @@ theorem fit_of_renderable {v : Vt} (h : Renderable v) (hg : Good v)
 and `Good` says nothing about the grid: with that check alone, one flipped byte of a real
 checkpoint reaches a `Good ∧ ¬Renderable` state **from disk** at which `resume_grid`'s
 conclusion is false, which makes an unchecked grid shape an observable defect rather than a
-missing hypothesis. `Vt.decodedRenderable` (`packages/terminal/Terminal/CoreCode/Vt.lean`) is the second half
-of the door's check; these are its claims.
+missing hypothesis. The fit lays every row out (`laidOut_fit`), and a row laid out holds only
+cells a repaint reproduces, every wide glyph whole (`rowOk_of_laid`), so what is left of
+`Renderable` is each row's width, which `Vt.decodedRenderable`
+(`packages/terminal/Terminal/CoreCode/Vt.lean`) checks with the ruler's
+(`renderable_of_laidOut`); these are its claims.
 
-They live here, apart from the door's other claims in `packages/terminal/Terminal/Proofs/Vt/State.lean`, for one
-reason: `Renderable` and its `GridOk`/`RowOk`/`CellOk`/`PairOk` ladder are defined just
-above, and nothing earlier in this file can name them. One `iff` per rung, so the `Bool`
-and the `Prop` cannot drift apart at any level — the same discipline as `decodedOk_iff`.
+They live here, apart from the door's other claims in
+`packages/terminal/Terminal/Proofs/Vt/State.lean`, for one reason: `Renderable` and its
+`GridOk`/`RowOk`/`CellOk`/`PairOk` ladder are defined just above, and nothing earlier in this file
+can name them.
 
 **The mirror lands here too.** `ofDecoded_of_good` is the same predicate seen from the
 other side — the door's *non-rejection* — so it asks for `Renderable` and `TabsOk`, and
@@ -1441,110 +1535,25 @@ that *do* read the grid (`resume_grid`, `resume_sb`, `resume_tabs`) each use one
 two for their replay half. They are not decoration: the door refuses a screen the emitter
 cannot reproduce, so without them the round trip would be false. -/
 
-/-- Past its width a row reads default (width-1) cells, so no column out there is half of
-a wide pair. With `cellOk_default` this is what makes `decodedRowOk`'s finite scan decide
-`RowOk`'s two unbounded quantifiers. -/
-theorem pairOk_of_size_le {row : Row} {x : Nat} (h : row.size ≤ x) : PairOk row x := by
-  unfold PairOk
-  rw [at_of_size_le row x h]
-  exact ⟨fun h2 => absurd h2 (by decide), fun h0 => absurd h0 (by decide)⟩
-
-/-- What the door decides about one codepoint, in `Emittable`'s vocabulary. -/
-theorem decodedCharOk_iff {c : Char} : Vt.decodedCharOk c = true ↔ Emittable c := by
-  unfold Vt.decodedCharOk Emittable Render.Printable
-  simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, Bool.not_eq_true',
-    Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le, Nat.not_lt]
-  omega
-
-/-- …about one cell, in `CellOk`'s. The `width = 0` disjunct is `CellOk.width`'s
-implication: a shadow's blank base is not the width it claims, and must not be. -/
-theorem decodedCellOk_iff {c : Cell} : Vt.decodedCellOk c = true ↔ CellOk c := by
-  unfold Vt.decodedCellOk
-  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
-    decodedCharOk_iff]
-  constructor
-  · rintro ⟨⟨⟨hb, hw⟩, hml⟩, hm⟩
-    exact ⟨hb, fun hne => hw.resolve_left hne, hml, fun m hmem => hm m hmem⟩
-  · rintro ⟨hb, hw, hml, hm⟩
-    refine ⟨⟨⟨hb, ?_⟩, hml⟩, fun m hmem => hm m hmem⟩
-    by_cases h0 : c.width = 0
-    · exact Or.inl h0
-    · exact Or.inr (hw h0)
-
-/-- …and about one column pair, in `PairOk`'s. -/
-theorem decodedPairOk_iff {row : Row} {x : Nat} : Vt.decodedPairOk row x = true ↔ PairOk row x := by
-  unfold Vt.decodedPairOk PairOk
-  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq]
-  constructor
-  · rintro ⟨h2, h0⟩
-    exact ⟨fun hw => h2.resolve_left (by omega), fun hw => h0.resolve_left (by omega)⟩
-  · rintro ⟨h2, h0⟩
-    constructor
-    · by_cases hw : (row.at x).width = 2
-      · exact Or.inr (h2 hw)
-      · exact Or.inl hw
-    · by_cases hw : (row.at x).width = 0
-      · exact Or.inr (h0 hw)
-      · exact Or.inl hw
-
-/-- **A finite scan decides an unbounded quantifier.** `RowOk` quantifies over every `x`,
-not over `x < cols`; the door checks `[0, cols)` and the two agree, because a read past
-the width is the default cell — `cellOk_default` for the cells and `pairOk_of_size_le` for
-the pairs. That is what made the per-cell half affordable at all. -/
-theorem decodedRowOk_iff {cols : Nat} {row : Row} :
-    Vt.decodedRowOk cols row = true ↔ RowOk cols row := by
-  unfold Vt.decodedRowOk
-  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range, decodedCellOk_iff,
-    decodedPairOk_iff]
-  constructor
-  · rintro ⟨hsz, hall⟩
-    refine ⟨hsz, fun x => ?_, fun x => ?_⟩
-    · by_cases hx : x < cols
-      · exact (hall x hx).1
-      · rw [at_of_size_le row x (by omega)]
-        exact cellOk_default
-    · by_cases hx : x < cols
-      · exact (hall x hx).2
-      · exact pairOk_of_size_le (by omega)
-  · rintro ⟨hsz, hc, hp⟩
-    exact ⟨hsz, fun x _ => ⟨hc x, hp x⟩⟩
-
-/-- …and one row per row decides the grid. Indexed with `GridOk`'s own
-`getD … (blankRow cols {})`, so the two cannot disagree past the last row: there both read
-a blank row of the right width, which `rowOk_blankRow` accepts. -/
-theorem decodedGridOk_iff {cols rows : Nat} {g : Array Row} :
-    Vt.decodedGridOk cols rows g = true ↔ GridOk cols rows g := by
-  unfold Vt.decodedGridOk GridOk
-  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range, decodedRowOk_iff]
-  constructor
-  · rintro ⟨hsz, hall⟩
-    refine ⟨hsz, fun y => ?_⟩
-    by_cases hy : y < rows
-    · exact hall y hy
-    · rw [show g.getD y (blankRow cols {}) = blankRow cols {} from by simp [Array.getD, hsz, hy]]
-      exact rowOk_blankRow cols {}
-  · rintro ⟨hsz, hall⟩
-    exact ⟨hsz, fun y _ => hall y⟩
-
-/-- **What the second stage decides, in `Renderable`'s vocabulary plus the ruler's.** The
-alt clause is the sub-clause that was checked *nowhere* before: `decodedOk` looks at the
-stashed cursor and never at the stashed grid. -/
-theorem decodedRenderable_iff {cols rows : Nat} {grid : Array Row} {tabs : Array Bool}
+/-- **What the second stage decides**: every row of the screen shown as wide as the screen, the
+ruler too, and every row of the stashed main screen while the alternate one is shown, or of the
+alternate screen kept while the main one is, none kept while the alternate one is shown. -/
+theorem decodedRenderable_iff {cols : Nat} {grid : Array Row} {tabs : Array Bool}
     {altGrid : Option (Array Row × Saved)} {altKept : Array Row} :
-    Vt.decodedRenderable cols rows grid tabs altGrid altKept = true ↔
-      GridOk cols rows grid ∧
+    Vt.decodedRenderable cols grid tabs altGrid altKept = true ↔
+      (∀ r ∈ grid.toList, r.size = cols) ∧
         tabs.size = cols ∧
-        (∀ g s, altGrid = some (g, s) → GridOk cols rows g) ∧
-        (altGrid = none → GridOk cols rows altKept) ∧
+        (∀ g s, altGrid = some (g, s) → ∀ r ∈ g.toList, r.size = cols) ∧
+        (altGrid = none → ∀ r ∈ altKept.toList, r.size = cols) ∧
         ∀ g s, altGrid = some (g, s) → altKept = #[] := by
-  unfold Vt.decodedRenderable
+  unfold Vt.decodedRenderable Vt.decodedWide
   cases altGrid with
   | none =>
-    simp only [Bool.and_eq_true, beq_iff_eq, decodedGridOk_iff]
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true]
     simp [and_assoc]
   | some x =>
     obtain ⟨g₀, s₀⟩ := x
-    simp only [Bool.and_eq_true, beq_iff_eq, decodedGridOk_iff, Option.some.injEq, Prod.mk.injEq,
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Option.some.injEq, Prod.mk.injEq,
       Array.isEmpty_iff, reduceCtorEq, false_implies, true_and]
     constructor
     · rintro ⟨⟨hg, ht⟩, ha, hk⟩
@@ -1555,6 +1564,24 @@ theorem decodedRenderable_iff {cols rows : Nat} {grid : Array Row} {tabs : Array
         exact hk
     · rintro ⟨hg, ht, ha, hk⟩
       exact ⟨⟨hg, ht⟩, ha g₀ s₀ ⟨rfl, rfl⟩, hk g₀ s₀ ⟨rfl, rfl⟩⟩
+
+/-- **A state laid out whose rows are as wide as its screen is one a repaint reproduces**, with a
+ruler the width of the screen: what of `Renderable` and `TabsOk` the door checks of a fit
+(`Vt.decodedRenderable`), a fit being laid out (`laidOut_fit`). -/
+theorem renderable_of_laidOut {v : Vt} (hl : v.laidOut = true)
+    (hw : Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept = true) :
+    Renderable v ∧ TabsOk v := by
+  obtain ⟨hg, ht, ha, hk, he⟩ := decodedRenderable_iff.mp hw
+  unfold Vt.laidOut at hl
+  simp only [Bool.and_eq_true, beq_iff_eq] at hl
+  obtain ⟨⟨⟨⟨⟨hgs, hgl⟩, halt⟩, -⟩, -⟩, -⟩ := hl
+  refine ⟨⟨gridOk_of_laid hgs hgl hg, fun g s e => ?_, fun e => ?_, he⟩, ht⟩
+  · rw [e] at halt
+    simp only [Bool.and_eq_true, beq_iff_eq] at halt
+    exact gridOk_of_laid halt.1 halt.2 (ha g s e)
+  · rw [e] at halt
+    simp only [Bool.and_eq_true, beq_iff_eq] at halt
+    exact gridOk_of_laid halt.1 halt.2 (hk e)
 
 /-- **Nothing the emitter cannot reproduce comes out of the decoder's door.** Whatever a
 checkpoint file says, if `Vt.ofDecoded` returns a `Vt` at all then that `Vt` is
@@ -1575,10 +1602,13 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     Renderable v := by
-  obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
+  obtain ⟨-, hv, hg⟩ := ofDecoded_eq_some h
   simp only [Bool.and_eq_true] at hg
-  obtain ⟨hgrid, -, halt, hkept, hke⟩ := decodedRenderable_iff.mp hg.2
-  exact ⟨hgrid, halt, hkept, hke⟩
+  exact
+    (renderable_of_laidOut
+        (by
+          rw [hv]; exact laidOut_fit _)
+        hg.2).1
 
 /-- …and the tab ruler is the width of the screen. Split from `ofDecoded_renderable`
 because `TabsOk` is not one of `Renderable`'s clauses and the claims that consume it
@@ -1595,8 +1625,7 @@ theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
     TabsOk v := by
   obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
   simp only [Bool.and_eq_true] at hg
-  obtain ⟨-, htabs, -⟩ := decodedRenderable_iff.mp hg.2
-  exact htabs
+  exact (decodedRenderable_iff.mp hg.2).2.1
 
 /-- **The door keeps no history row wider than a terminal**: every row of the history of a state
 it returns is at most 1000 cells, as `decodedOk` checks. -/
@@ -1612,7 +1641,7 @@ theorem ofDecoded_narrow {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
     ∀ r ∈ v.sb.toList, r.size ≤ 1000 := by
   obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
   simp only [Bool.and_eq_true] at hg
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hn, -⟩ := decodedOk_iff.mp hg.1
+  obtain ⟨-, -, -, -, -, -, hn, -⟩ := decodedOk_iff.mp hg.1
   exact fun r hr => hn r (Array.mem_toList_iff.1 (ring_mem_toList.1 hr))
 
 /-- **Nothing good is rejected.** The other half of the door: a `Vt` that is `Good`,
@@ -1657,18 +1686,21 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
     fit_of_laidOut (laidOut_of hren h hh hj : v.laidOut = true)
   unfold Vt.ofDecoded Vt.fitWithin
   simp only [hd, ↓reduceDIte]
-  rw [hl, hq]
+  rw [hl, titleFit_of_titled h.titleOk, hq]
   rw [ite_eq_left
       (by
         simp only [Bool.and_eq_true]
         exact
           ⟨decodedOk_iff.mpr
-              ⟨h.colsPos, h.colsLe, h.rowsPos, h.rowsLe, h.curX, h.curY, h.savX, h.savY, h.topLe,
-                h.botLt, h.sbLe, fun r hr => hn r (ring_mem_toList.2 (Array.mem_toList_iff.2 hr)),
-                h.originIn, h.pendX, h.savPendX, h.region, h.keptX, h.keptY, h.keptPendX,
+              ⟨h.curX, h.curY, h.savX, h.savY, h.topLe, h.botLt, fun r hr =>
+                hn r (ring_mem_toList.2 (Array.mem_toList_iff.2 hr)), h.originIn, h.pendX,
+                h.savPendX, h.region, h.keptX, h.keptY, h.keptPendX, h.mouseOk, h.x10Ok, h.slotOk,
                 fun g s e =>
                 ⟨(h.altCur g s e).1, (h.altCur g s e).2, h.altPendX g s e, h.keptBlank g s e⟩⟩,
-            decodedRenderable_iff.mpr ⟨hren.main, htabs, hren.alt, hren.kept, hren.keptEmpty⟩⟩)]
+            decodedRenderable_iff.mpr
+              ⟨fun r hr => (rowOk_of_mem hren.main hr).size, htabs, fun g s e r hr =>
+                (rowOk_of_mem (hren.alt g s e) hr).size, fun e r hr =>
+                (rowOk_of_mem (hren.kept e) hr).size, hren.keptEmpty⟩⟩)]
 
 /-- **A flipped row count, laid out at the record's.** The door lays a record whose grid's length
 is not its row count out at that count (`Vt.relayout`), as it lays out a record other widths laid
@@ -1689,15 +1721,17 @@ theorem ofDecoded_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : C
         some v) :
     v =
       Vt.relayout
-        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
-          g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
-          pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } := by
+        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
+          title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
+          last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
+          u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } := by
   obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
   have hno :
     Vt.laidOut
-        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
-          g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
-          pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } ≠
+        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
+          title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
+          last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
+          u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } ≠
       true := by
     unfold Vt.laidOut
     simp [hne]

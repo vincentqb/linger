@@ -1307,6 +1307,212 @@ theorem live_shape_rejects_one_cell :
   -- a fresh terminal asked for 80 columns, which one of a single cell does not have
   exact absurd ((h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.2.2.2 80 24).1 (by decide +kernel)
 
+theorem live_mouse (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Vt.Ref.Tracking v.getModes.mouse ∧
+      Vt.Ref.Tracking v.getSlots.x10 ∧ Vt.Ref.Tracking v.getSlots.mouse :=
+  have good := Vt.good_of_liveReachable hv
+  ⟨good.mouseOk, good.x10Ok, good.slotOk⟩
+
+private theorem fields_eq (a b : Vt.Vt) (hcols : a.cols = b.cols) (hrows : a.rows = b.rows)
+    (hgrid : a.grid = b.grid) (hcursor : a.cursor = b.cursor) (hpen : a.pen = b.pen)
+    (hmodes : a.modes = b.modes) (htop : a.top = b.top) (hbot : a.bot = b.bot)
+    (htabs : a.tabs = b.tabs) (hdata : a.sb.data = b.sb.data) (hstart : a.sb.start = b.sb.start)
+    (hsbEnds : a.sb.ends = b.sb.ends) (haltGrid : a.altGrid = b.altGrid)
+    (hsaved : a.saved = b.saved) (htitle : a.title = b.title) (hg0 : a.g0Line = b.g0Line)
+    (hg1 : a.g1Line = b.g1Line) (hshift : a.shiftOut = b.shiftOut) (hp : a.pstate = b.pstate)
+    (hneed : a.u8need = b.u8need) (hacc : a.u8acc = b.u8acc) (hbell : a.bell = b.bell)
+    (hlast : a.last = b.last) (hslots : a.slots = b.slots) (hkept : a.altKept = b.altKept)
+    (haltSaved : a.altSaved = b.altSaved) (hends : a.ends = b.ends)
+    (hstash : a.stashEnds = b.stashEnds) (hkeptEnds : a.keptEnds = b.keptEnds) : a = b := by
+  obtain
+    ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := a
+  obtain
+    ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := b
+  dsimp only at *
+  subst_vars
+  rfl
+
+private theorem init_decodable : Vt.Vt.Decodable (Vt.Vt.init 1 1) := by
+  have reached : Vt.LiveReachableVt (Vt.Vt.init 1 1) := .init 1 1
+  have decoded := Vt.quiesce_decodable reached
+  rwa [Render.quiesce_of_atBoundary (Vt.u8Ok_of_liveReachable reached) (by decide +kernel)] at
+    decoded
+
+theorem live_mouse_rejects_any_protocol :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) => Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.set (.mouse 1000) false).bytes))
+            v →
+          Vt.Ref.Tracking v.getModes.mouse ∧
+            Vt.Ref.Tracking v.getSlots.x10 ∧ Vt.Ref.Tracking v.getSlots.mouse := by
+  intro h
+  have reset :
+    Vt.Vt.feed ({ Vt.Vt.init 1 1 with modes := { mouse := 5 } } : Vt.Vt)
+        (Vt.Ref.Seq.set (.mouse 1000) false).bytes =
+      Vt.Vt.init 1 1 :=
+    fields_eq _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel)
+  have door :
+    Vt.Vt.Decodable
+      (Vt.Vt.feed ({ Vt.Vt.init 1 1 with modes := { mouse := 5 } } : Vt.Vt)
+        (Vt.Ref.Seq.set (.mouse 1000) false).bytes) := by
+    rw [reset]
+    exact init_decodable
+  exact
+    absurd (h _ (.ofDecoded door)).1
+      (by
+        unfold Vt.Ref.Tracking; decide +kernel)
+
+theorem live_mouse_rejects_any_x10_slot :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) => Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.save [9]).bytes)) v →
+          Vt.Ref.Tracking v.getModes.mouse ∧
+            Vt.Ref.Tracking v.getSlots.x10 ∧ Vt.Ref.Tracking v.getSlots.mouse := by
+  intro h
+  have saved :
+    Vt.Vt.feed ({ Vt.Vt.init 1 1 with slots := { x10 := 5 } } : Vt.Vt) (Vt.Ref.Seq.save [9]).bytes =
+      Vt.Vt.init 1 1 :=
+    fields_eq _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel)
+  have door :
+    Vt.Vt.Decodable
+      (Vt.Vt.feed ({ Vt.Vt.init 1 1 with slots := { x10 := 5 } } : Vt.Vt)
+        (Vt.Ref.Seq.save [9]).bytes) := by
+    rw [saved]
+    exact init_decodable
+  exact
+    absurd (h _ (.ofDecoded door)).2.1
+      (by
+        unfold Vt.Ref.Tracking; decide +kernel)
+
+theorem live_mouse_rejects_any_mouse_slot :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) => Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.save [1000]).bytes)) v →
+          Vt.Ref.Tracking v.getModes.mouse ∧
+            Vt.Ref.Tracking v.getSlots.x10 ∧ Vt.Ref.Tracking v.getSlots.mouse := by
+  intro h
+  have saved :
+    Vt.Vt.feed ({ Vt.Vt.init 1 1 with slots := { mouse := 5 } } : Vt.Vt)
+        (Vt.Ref.Seq.save [1000]).bytes =
+      Vt.Vt.init 1 1 :=
+    fields_eq _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel)
+  have door :
+    Vt.Vt.Decodable
+      (Vt.Vt.feed ({ Vt.Vt.init 1 1 with slots := { mouse := 5 } } : Vt.Vt)
+        (Vt.Ref.Seq.save [1000]).bytes) := by
+    rw [saved]
+    exact init_decodable
+  exact
+    absurd (h _ (.ofDecoded door)).2.2
+      (by
+        unfold Vt.Ref.Tracking; decide +kernel)
+
+theorem live_title (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Vt.Ref.Titled v.windowTitle := (Vt.good_of_liveReachable hv).titleOk
+
+theorem live_title_rejects_any_length :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) =>
+              (∀ c ∈ w.windowTitle.toList, Vt.Ref.titleStop c = false) ∧
+                Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.title false "").bytes))
+            v →
+          Vt.Ref.Titled v.windowTitle := by
+  intro h
+  have retitled :
+    Vt.Vt.feed ({ Vt.Vt.init 1 1 with title := String.ofList (List.replicate 2047 'a') } : Vt.Vt)
+        (Vt.Ref.Seq.title false "").bytes =
+      Vt.Vt.init 1 1 :=
+    fields_eq _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel)
+  have clean :
+    ∀ c ∈ (String.ofList (List.replicate 2047 'a')).toList, Vt.Ref.titleStop c = false := by
+    intro c hc
+    rw [String.toList_ofList] at hc
+    rw [(List.mem_replicate.mp hc).2]
+    rfl
+  have long : ¬(String.ofList (List.replicate 2047 'a')).utf8ByteSize ≤ Vt.Ref.titleCap := by
+    rw [← String.size_toByteArray, String.toByteArray_ofList, Vt.size_utf8Encode,
+      List.map_replicate, List.sum_replicate_nat]
+    decide
+  have door :
+    Vt.Vt.Decodable
+      (Vt.Vt.feed ({ Vt.Vt.init 1 1 with title := String.ofList (List.replicate 2047 'a') } : Vt.Vt)
+        (Vt.Ref.Seq.title false "").bytes) := by
+    rw [retitled]
+    exact init_decodable
+  exact
+    long
+      (h ({ Vt.Vt.init 1 1 with title := String.ofList (List.replicate 2047 'a') } : Vt.Vt)
+          (.ofDecoded ⟨clean, door⟩)).1
+
+theorem live_title_rejects_any_control :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (fun (w : Vt.Vt) =>
+              w.windowTitle.utf8ByteSize ≤ Vt.Ref.titleCap ∧
+                Vt.Vt.Decodable (w.feed (Vt.Ref.Seq.title false "").bytes))
+            v →
+          Vt.Ref.Titled v.windowTitle := by
+  intro h
+  have retitled :
+    Vt.Vt.feed ({ Vt.Vt.init 1 1 with title := String.singleton '\x18' } : Vt.Vt)
+        (Vt.Ref.Seq.title false "").bytes =
+      Vt.Vt.init 1 1 :=
+    fields_eq _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (by decide +kernel)
+  have short : (String.singleton '\x18').utf8ByteSize ≤ Vt.Ref.titleCap := by decide +kernel
+  have door :
+    Vt.Vt.Decodable
+      (Vt.Vt.feed ({ Vt.Vt.init 1 1 with title := String.singleton '\x18' } : Vt.Vt)
+        (Vt.Ref.Seq.title false "").bytes) := by
+    rw [retitled]
+    exact init_decodable
+  have cancels :=
+    (h ({ Vt.Vt.init 1 1 with title := String.singleton '\x18' } : Vt.Vt)
+          (.ofDecoded ⟨short, door⟩)).2
+      '\x18'
+      (by
+        show '\x18' ∈ (String.singleton '\x18').toList
+        rw [String.toList_singleton]
+        exact List.mem_singleton_self _)
+  exact absurd cancels (by decide)
+
 theorem quiesce_forgets (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
     (Vt.Vt.quiesce v).atBoundary = true ∧

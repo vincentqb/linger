@@ -101,6 +101,14 @@ theorem live_shape_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
+theorem live_mouse_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem live_title_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
 theorem quiesce_keeps_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8) (_ :
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),

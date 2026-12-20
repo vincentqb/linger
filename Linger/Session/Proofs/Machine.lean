@@ -2004,8 +2004,8 @@ theorem handoff_versioned
       (v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) :=
   ⟨by decide, (h.2.2.2.2.1 o pre s reached).2 w, h.2.2.2.2.2.1 v rest⟩
 
-/-- **A checkpoint of a terminal within the store's bounds whose fit is one a session can hold
-reads back as that fit with its parser state forgotten**, where the door admits what the store
+/-- **A checkpoint of a terminal the store keeps whose fit is one a session can hold reads back
+as that fit with its parser state forgotten**, where the door admits what the store
 loads, of a machine whose formats read back. -/
 theorem loadBytes_saveBytes_fit
     (h :

@@ -36,14 +36,20 @@ def acceptedScreen (marks : Bool := false) : Option Vt.Vt :=
         (Checkpoint.saveBytes { vt := largeScreen marks, cwd := "", fields := [] })).map
     (·.vt)
 
-/-- A small terminal whose title holds an escape, a newline and 9,100 multibyte characters, as a
-checkpoint load returns it. -/
+/-- A small terminal whose title holds five four-byte characters, an escape, a newline and 9,095
+two-byte characters, as a checkpoint load returns it: the door drops the escape and cuts the title
+at a character to `Vt.Ref.titleCap` bytes, keeping the four-byte characters and the newline, so
+the title fits one slice of replay, as a title a session holds does. -/
 def acceptedTitle : Option Vt.Vt :=
   let title :=
     String.ofList
-      (List.replicate 4095 'α' ++ ['\x1b'] ++ List.replicate 5 '𝄞' ++ ['\n'] ++
-        List.replicate 5000 'β')
+      (List.replicate 5 '𝄞' ++ ['\x1b', '\n'] ++ List.replicate 4095 'α' ++ List.replicate 5000 'β')
   let vt := { Vt.Vt.init 20 5 with title }
   (Checkpoint.loadBytes (Checkpoint.saveBytes { vt, cwd := "", fields := [] })).map (·.vt)
+
+/-- Whether `vt`'s title keeps a newline and a four-byte character, which replay must sanitize and
+encode as the renderer does: what the title check holds `acceptedTitle` to. -/
+def keepsNewlineAndFourByte (vt : Vt.Vt) : Bool :=
+  vt.title.toList.contains '\n' && vt.title.toList.any (·.toNat > 0xFFFF)
 
 end Linger.Session.Tests.Delivery

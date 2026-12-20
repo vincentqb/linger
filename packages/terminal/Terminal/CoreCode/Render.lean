@@ -50,9 +50,9 @@ termination_by n
 decreasing_by omega
 
 /-- A codepoint safe to emit inside a repaint or an OSC payload: never a C0 or C1 control or DEL
-(which a terminal may execute rather than print). The scrollback of a decoded checkpoint can hold
-such a codepoint, written by an emulator that stored one, so the guard is on the emit side, where
-it needs no hypothesis about the state. -/
+(which a terminal may execute rather than print). No cell of a session's terminal, or of one a
+checkpoint loads as, holds one, though its title can, and the repaint is stated of every `Vt`, so
+the guard is on the emit side, where it needs no hypothesis about the state. -/
 private def safeChar (c : Char) : Char :=
   if c.toNat < 0x20 || c.toNat == 0x7F || (0x80 ≤ c.toNat && c.toNat < 0xA0) then '\uFFFD' else c
 
@@ -481,19 +481,10 @@ attached before.
 `prologueAnsi` already neutralizes the subset that would corrupt the *paint*; this
 is the same discipline for the ones that only affect what happens afterwards.
 
-The mouse guard is an **allowlist**, not a denylist, and that is the whole point.
-`setMode` only ever stores 9, 1000, 1002 and 1003 in that field, but a `Vt` does not only
-come from `setMode`: `Checkpoint.load` reads `mouse` as an arbitrary `Nat` and is
-deliberately total on arbitrary bytes, so a corrupt or foreign checkpoint can put
-anything there — and this line replays it verbatim. A denylist got the first case
-right and the rest wrong: `!= 6` was there because private mode 6 is DECOM, so
-replaying a `mouse` of 6 would silently turn origin mode on
-(`quiet_modesAnsi`), but 47, 1047 and 1049 **switch screens**, which would corrupt
-the very grid the restore is rebuilding. Naming the four modes the emulator can
-legitimately hold closes both holes at once and cannot grow a fifth.
-
-The alternative was a reachability invariant on `Vt`; one guarded emit is still
-cheaper than a field every constructor must maintain. -/
+The mouse guard is an **allowlist**: it sets only 9, 1000, 1002 or 1003. Every state a session
+reaches tracks one of them or none (`Good.mouseOk`), and the door refuses a record that tracks
+another (`Vt.decodedOk`), but the repaint is stated of every `Vt`, and replaying a `mouse` of 6
+would turn origin mode on (`quiet_modesAnsi`) and one of 47, 1047 or 1049 would switch screens. -/
 def modesAnsi (v : Vt) : Bytes :=
   modeSet 7 v.modes.wrap ++ modeSet 1 v.modes.appCursor ++
     (if v.modes.appKeypad then escSeq 0x3D else escSeq 0x3E) ++
@@ -521,7 +512,8 @@ at the margin `printMark` follows the shadow back to that base.
 
 The caller supplies an absolute or region-relative row and establishes ASCII,
 autowrap and replacement mode. The pen is restored after the repaint. Cell
-fitting bounds and sanitizes decoded marks; it is the identity on a live cell.
+fitting bounds and sanitizes any cell's marks; it is the identity on a live cell, as on a
+loaded one.
 An armed cursor away from the margin is not representable by these bytes. -/
 def pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) : Bytes :=
   let cells := grid.getD cur.y #[]

@@ -168,8 +168,8 @@ Because `rowOk_fitRow` is
 unconditional, no theorem about the *screen* ever needs a hypothesis about
 `v.sb`. A bare `Vt.resizeRow` here would have carried
 `∀ x, CellOk (row.at x)` — a hypothesis the ring is exactly the place that cannot
-supply it (`Vt.resize` leaves the ring's rows at the widths they had, and a decoded
-checkpoint's ring is arbitrary). -/
+supply it (`Vt.resize` leaves the ring's rows at the widths they had, and the repaint is
+stated of every `Vt`, whose ring is arbitrary). -/
 
 /-- **The anti-vacuity receipt.** On the rows a live session actually stores the
 fit changes nothing, so comparing a receiver's replayed ring against `sbRows v`

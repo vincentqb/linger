@@ -2200,9 +2200,9 @@ structure Store (V : Type) where
   save : Ckpt V → ByteArray
   /-- The checkpoint these bytes hold, or `none` for bytes that hold none. -/
   load : ByteArray → Option (Ckpt V)
-  /-- Whether a terminal is within the bounds the store keeps a checkpoint in, its resource
-  policy: the reader refuses a checkpoint of a terminal outside them before it holds the terminal
-  in memory. -/
+  /-- Whether a terminal is one the store keeps a checkpoint of: within its resource bounds, and
+  each of its cells of at most eight marks, none of them a control, and of width 0, 1 or 2. The
+  reader refuses a checkpoint of any other terminal before it holds the terminal in memory. -/
   within : V → Bool
   /-- The bytes a name's end record is written as. -/
   writeRecord : Record → List UInt8
@@ -3005,9 +3005,10 @@ keeps nothing of a frame it read; typed bytes go as
 version's protocol; an older daemon's fields read under this version's names, its `protocol` as
 `wire` and every other field as it was; at every state a daemon runs, its `info` answer lists the
 wire's protocol and a handoff it saves begins with this version's header, and a handoff of a format
-this version does not read loads as nothing; a checkpoint whose terminal is within the store's
-bounds and, fitted, is one a session can hold reads back as that terminal with its parser state
-forgotten, and one whose terminal is outside them loads as nothing; every checkpoint that loads
+this version does not read loads as nothing; a checkpoint whose terminal is one the store keeps a
+checkpoint of and, fitted, is one a session can hold reads back as that terminal with its parser
+state forgotten, and one whose terminal the store keeps no checkpoint of loads as nothing; every
+checkpoint that loads
 holds a terminal the door admits, and saves and loads again exactly; a record of format 3 or 4, the
 older layouts, reads as it meant then: its labels with no starter, and, for format 3 with no
 description, the description a tmux import gives; a record of format 5, 6, 7 or 8, whose layout

@@ -1316,7 +1316,8 @@ theorem sbTail_modes {y : Vt} (hg : y.pstate = .ground) :
 attribute [ext] Modes
 
 /-- The mouse protocol `modesAnsi` leaves a receiver tracking: the session's when a program sets
-it, and none for any other number a loaded checkpoint holds. -/
+it, and none for any other number, though no terminal a session holds or a checkpoint loads as
+tracks another protocol. -/
 def keptMouse (p : Nat) : Nat :=
   if (p == 9 || p == 1000 || p == 1002 || p == 1003) = true then p else 0
 

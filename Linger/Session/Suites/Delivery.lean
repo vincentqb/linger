@@ -311,17 +311,21 @@ def prefixOrder (dir : String) : IO Unit := do
       expect (got.bytes == expected && !got.eof && !got.decoder.errored)
           "delivery/prefix/queued-reply-replay-live"
 
-/-- Long accepted titles cross the scalar slice boundary at a control, and
-contain four-byte Unicode. Replay must retain the renderer's sanitization. -/
+/-- A title the door cuts at a character to `Vt.Ref.titleCap` bytes, with four-byte characters and
+a newline in it, fits one slice of replay, as a title a session holds does, and replay must
+sanitize it as the renderer does. The check also holds the fixture to a newline, which replay must
+sanitize, and a four-byte character, which it must encode, as the renderer does. -/
 def titleChunks (dir : String) : IO Unit := do
   let some vt := Linger.Session.Tests.Delivery.acceptedTitle
     | throw (IO.userError "delivery title fixture was refused")
+  let kept := Linger.Session.Tests.Delivery.keepsNewlineAndFourByte vt
   withPair dir "title" vt fun rt peer fd => do
       let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
       let expected := ByteArray.mk (Render.synced vt).toArray
       let (_, got) ← collect rt peer expected.size
-      expect (got.bytes == expected && !got.decoder.errored && got.bounded)
-          "delivery/title/exact-sanitized-chunks"
+      expect (kept && got.bytes == expected && !got.decoder.errored && got.bounded)
+          (if kept then "delivery/title/exact-sanitized-chunks"
+          else "delivery/title: the fixture's loaded title lacks '\\n' or a four-byte character")
 
 /-- Replay is exempt from the live backlog cut, but following live bytes
 are not. Check retained debt on every offer, through the eventual real cut. -/

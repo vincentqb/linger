@@ -685,19 +685,19 @@ theorem quiesce_decodable {v : Vt} (h : LiveReachableVt v) : v.quiesce.Decodable
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h).laid
       (historyLaid_of_liveReachable h).narrow (historyLaid_of_liveReachable h).judged)
 
-/-- **The fit reads neither REP's character nor the parser's state, and keeps both**: fitting a
-state with them replaced is fitting it, then replacing them. -/
-theorem fit_withParser (v : Vt) (l : Option Char) (p : PState) (n a : Nat) :
+/-- **The fit reads neither the title, REP's character nor the parser's state, and keeps them**:
+fitting a state with them replaced is fitting it, then replacing them. -/
+theorem fit_withParser (v : Vt) (t : String) (l : Option Char) (p : PState) (n a : Nat) :
     Vt.fit
         { v with
-          last := l, pstate := p, u8need := n, u8acc := a } =
+          title := t, last := l, pstate := p, u8need := n, u8acc := a } =
       { v.fit with
-        last := l, pstate := p, u8need := n, u8acc := a } := by
+        title := t, last := l, pstate := p, u8need := n, u8acc := a } := by
   unfold Vt.fit
   have hl :
     Vt.laidOut
         { v with
-          last := l, pstate := p, u8need := n, u8acc := a } =
+          title := t, last := l, pstate := p, u8need := n, u8acc := a } =
       v.laidOut :=
     rfl
   rw [hl]
@@ -725,13 +725,15 @@ theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs
   have hq :
     Vt.fit
         { v.fit with
-          last := v.fit.last.filter Vt.repeatable, pstate := .ground, u8need := 0, u8acc := 0 } =
+          title := Vt.titleFit v.fit.title, last := v.fit.last.filter Vt.repeatable,
+          pstate := .ground, u8need := 0, u8acc := 0 } =
       { v.fit with
-        last := v.fit.last.filter Vt.repeatable, pstate := .ground, u8need := 0, u8acc := 0 } :=
+        title := Vt.titleFit v.fit.title, last := v.fit.last.filter Vt.repeatable,
+        pstate := .ground, u8need := 0, u8acc := 0 } :=
     fit_of_laidOut (laidOut_fit v)
   unfold Vt.ofDecoded Vt.fitWithin
   simp only [hd, hd', ↓reduceDIte]
-  rw [fit_withParser, hq, fit_last]
+  rw [fit_withParser, hq, fit_last, fit_title]
 
 /-- **The record of a terminal whose fit a session can hold reads as that fit**, its parser state
 forgotten. -/

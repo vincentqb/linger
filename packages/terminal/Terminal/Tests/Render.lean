@@ -335,9 +335,9 @@ example :
       true := by
   native_decide
 
-/-- A **decoded checkpoint** can carry a mouse mode the emulator would never
-store: `Checkpoint.load` reads that field as an arbitrary `Nat` and is total on
-arbitrary bytes by design. `modesAnsi` replays it, so a denylist that named only
+/-- A `Vt` built field by field can carry a mouse mode the emulator would never
+store, though no terminal a checkpoint loads as does (`Vt.decodedOk`), and the
+repaint is stated of every `Vt`. `modesAnsi` replays it, so a denylist that named only
 DECOM would have emitted `CSI ? 1049 h` here — switching the client to the alt
 screen in the middle of a restore, corrupting the very screen being restored.
 
@@ -582,7 +582,7 @@ example : ((sbRows scrolled).toList.map rowStr == ["aa", "bb", "cc"]) = true := 
 
 /-- `fitRow_id_of_rowOk` in executable form: on the rows a live session stores the
 fit is the identity, so comparing a receiver's ring against `sbRows v` is the
-session's own history and not a weakened target. (A *decoded checkpoint's* ring is
+session's own history and not a weakened target. (A ring of cells no session holds is
 where the fit has work to do — see `hostileRing` below.) -/
 example : ((sbRows scrolled).toList == scrolled.sb.toList) = true := by native_decide
 
@@ -753,14 +753,14 @@ example :
 example : roundtripsFrom (dirtySb 8 2) wideRing = true := by native_decide
 
 /-- **The ring is the one place no invariant covers**, which is what the fit is for
-and why `rowOk_fitRow` may have no hypothesis. `Checkpoint.load` reads cells from
-arbitrary bytes and is total by design, so a ring row can hold a C0 control
-codepoint (unrepaintable — `Render.safeChar` would substitute it on emit, so the
-replayed screen would differ from the live one) and a mark that is neither
-zero-width nor printable. `cellFit` substitutes and filters; a bare
-`Vt.resizeRow` copies both through, and **no other fixture notices** — a live
-session's ring rows are already reproducible, so the two agree on every one of
-them. -/
+and why `rowOk_fitRow` may have no hypothesis. The repaint is stated of every `Vt`,
+and a ring row of one can hold a C0 control codepoint (unrepaintable —
+`Render.safeChar` would substitute it on emit, so the replayed screen would differ
+from the live one) and a mark that is neither zero-width nor printable, though no
+terminal a session holds or a checkpoint loads as holds either. `cellFit` substitutes
+and filters; a bare `Vt.resizeRow` copies both through, and **no other fixture
+notices** — a live session's ring rows are already reproducible, so the two agree on
+every one of them. -/
 def hostileRing : Vt :=
   { screen 4 2 "hi" with
     sb :=
@@ -957,9 +957,9 @@ example :
       true := by
   native_decide
 
-/-- A control character smashed into a cell (unreachable live, but a decoded
-checkpoint's grid is arbitrary) cannot forge a capture line: it emits as
-U+FFFD and the line count stays the row count. -/
+/-- A control character smashed into a cell, which no terminal a session holds or a
+checkpoint loads as holds, though a `Vt` built field by field can, cannot forge a
+capture line: it emits as U+FFFD and the line count stays the row count. -/
 example :
     (let v := screen 10 2 "ab"
      let row := (v.grid.getD 0 #[]).setIfInBounds 1 { base := '\x0A' }

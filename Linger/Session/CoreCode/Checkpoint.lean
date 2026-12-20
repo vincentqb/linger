@@ -35,15 +35,17 @@ and back. The parser state is reset on load.
 
 The checkpoint round trip, which recovery rests on (`formats_round_trip`, `Challenge.lean`
 part 4):
-* The default `read* ∘ write*` round-trips **unconditionally** — every length is
-  encoded as an arbitrary-precision little-endian `Nat`, so there is
-  no "fits in u32" side condition anywhere.
+* The default `read* ∘ write*` round-trips **unconditionally** but the cell's, which reads
+  back the cells the rule admits (`rt_cell`) — every length is encoded as an
+  arbitrary-precision little-endian `Nat`, so there is no "fits in u32" side condition
+  anywhere.
 * Readers are total by type: `R α = List UInt8 → Option (α × rest)`.
   Invalid encodings and shapes yield `none`; accepted records satisfy
   the decoder's invariants. Totality does not bound allocation or
   decoding time for arbitrary length and run-count fields. `rVt` bounds screen
-  expansion using validated dimensions. History row widths remain unrestricted:
-  a resize legitimately preserves rows wider than the current screen.
+  expansion using validated dimensions. History rows are held to 1000 cells, as no
+  screen is wider, and not to the current screen's width: a resize legitimately
+  preserves rows wider than it.
 
 Format: `magic "LNGR" ++ version 9 ++ payload`. Bump the version on
 any layout change, and on any change in what a record's fields mean; old daemons refuse newer
@@ -289,14 +291,25 @@ def rPen : R Pen := fun l => do
 def wCell (c : Cell) : List UInt8 :=
   wChar c.base ++ wList wChar c.marks ++ wNat c.width ++ wPen c.pen
 
-/-- Inverse of `wCell` (`rt_cell`). Any base, mark list and width are accepted here;
-`Vt.ofDecoded` checks the cells of both screens. -/
+/-- **The cell rule**: at most eight marks, none of them a control (C0, DEL or C1), and a width of
+0, 1 or 2, as every cell of a terminal a session holds keeps. The readers refuse any other cell as
+they read it (`rCell`, `rCellB`), and the store keeps no terminal that holds one (`within`). -/
+public def cellWithin (c : Cell) : Bool :=
+  decide (c.marks.length ≤ 8) && c.marks.all (fun m => decide (Render.Printable m)) &&
+    decide (c.width ≤ 2)
+
+/-- Inverse of `wCell` (`rt_cell`) on the cells the rule admits (`cellWithin`), which refuses any
+other as it reads it: the mark count before any mark is read, and the rest once the cell is. -/
 def rCell : R Cell := fun l => do
   let (base, l) ← rChar l
-  let (marks, l) ← rList rChar l
+  let (marks, l) ← rList rChar l (some 8)
   let (width, l) ← rNat l
   let (pen, l) ← rPen l
-  some ({ base, marks, width, pen }, l)
+  let c : Cell := { base, marks, width, pen }
+  if cellWithin c then
+    some (c, l)
+  else
+    none
 
 /-! ## Run-length encoding
 
@@ -699,8 +712,8 @@ than `cols` cells. -/
 def screenWithin (cols rows : Nat) (g : Array Row) : Bool :=
   g.toList.all (fun row => row.size ≤ cols) && g.size ≤ rows
 
-/-- Whether a record's fields are within the bounds the reader holds them to before it reads what
-they count (`rVt`): the screen shown, the alternate one and the kept one each within the
+/-- Whether a record's fields are within the resource bounds the reader holds them to before it
+reads what they count (`rVt`): the screen shown, the alternate one and the kept one each within the
 dimensions (`screenWithin`), the tab ruler no wider than the screen, and the history at most
 `sbCap` rows, none of them of more than 1000 cells, as no screen is wider. -/
 def fieldsWithin (cols rows : Nat) (grid : Array Row) (tabs : Array Bool) (sb : Ring)
@@ -710,14 +723,26 @@ def fieldsWithin (cols rows : Nat) (grid : Array Row) (tabs : Array Bool) (sb : 
     alt.all (fun screen => screenWithin cols rows screen.1) &&
     kept.all (fun screen => screenWithin cols rows screen.1)
 
-/-- **The terminals whose checkpoints linger keeps**, its store's resource policy: dimensions a
-terminal takes (`clampDim`), and its fields within them (`fieldsWithin`). The reader refuses the
-record of any other terminal, checking each count before it reads what it counts and each row's
-cells before it expands them (`rVt`), and every terminal a session holds is within these bounds
+/-- Whether every cell of every row of `g` keeps the cell rule (`cellWithin`). -/
+def rowsWithin (g : Array Row) : Bool := g.toList.all fun row => row.toList.all cellWithin
+
+/-- Whether every cell of every row a record holds keeps the cell rule (`rowsWithin`): the screen
+shown's, the history's, the alternate screen's and the kept one's, each checked as the reader reads
+it (`rCell`). -/
+def cellsWithin (grid : Array Row) (sb : Ring) (alt kept : Option (Array Row × Saved)) : Bool :=
+  rowsWithin grid && rowsWithin sb.data && alt.all (fun screen => rowsWithin screen.1) &&
+    kept.all (fun screen => rowsWithin screen.1)
+
+/-- **The terminals whose checkpoints linger keeps**: its store's resource bounds, dimensions a
+terminal takes (`clampDim`) and its fields within them (`fieldsWithin`), and the cell rule kept by
+every cell it holds (`cellsWithin`). The reader refuses the record of any other terminal, checking
+each count before it reads what it counts, each row's cells before it expands them and each cell as
+it reads it (`rVt`), and the store keeps every terminal a session holds
 (`within_of_liveReachable`). -/
 public def within (v : Vt) : Bool :=
   (v.cols == clampDim v.cols && v.rows == clampDim v.rows) &&
-    fieldsWithin v.cols v.rows v.grid v.tabs v.sb v.altGrid (some (v.altKept, v.altSaved))
+    fieldsWithin v.cols v.rows v.grid v.tabs v.sb v.altGrid (some (v.altKept, v.altSaved)) &&
+    cellsWithin v.grid v.sb v.altGrid (some (v.altKept, v.altSaved))
 
 /-- **The decoder, which forges nothing.** `rNat` accepts whatever the file says, so a `Vt`
 built field by field out of decoded bytes would let a corrupt or hostile on-disk record
@@ -728,11 +753,12 @@ Dimensions must already be in the live range before reading any rows. The three 
 grids use those dimensions to bound row counts and the sum of encoded cell runs
 before expansion; the tab ruler and history row count are bounded too, and each history row's
 cells by 1000, the widest a screen is (`clampDim`), rather than by the current columns, since a
-resize keeps a row at the width it was pushed at. These are the bounds of `within`: the record of
-a terminal outside them reads as nothing (`rt_vt_outside`). The final
-`Vt.ofDecoded` (`packages/terminal/Terminal/CoreCode/Vt.lean`) check still owns exact shapes and cell validity.
-How the rows end is
-taken as written (`rEnds`), and a record that holds none of it loads with every row ending hard.
+resize keeps a row at the width it was pushed at, and each cell is read under the cell rule
+(`rCell`). These are the bounds of `within`: the record of a terminal outside them reads as
+nothing (`rt_vt_outside`). The final `Vt.ofDecoded`
+(`packages/terminal/Terminal/CoreCode/Vt.lean`) lays the screens and the history out and checks
+their exact shapes. How the rows end is taken as written (`rEnds`), and a record that holds none
+of it loads with every row ending hard.
 
 `Vt.ofDecoded` is `private`, reached through this module's friend import — which is
 therefore **permanent, and for reads plus that one checked door**. What must not come
@@ -1128,13 +1154,17 @@ def rPenB : RB Pen := fun b i => do
       ({ fg, bg, bold, dim, italic, underline, blink, reverse, strike, conceal, doubleUnderline },
         i)
 
-/-- `rCell` at a position. -/
+/-- `rCell` at a position, which refuses what `rCell` refuses as it reads it (`cellWithin`). -/
 def rCellB : RB Cell := fun b i => do
   let (base, i) ← rCharB b i
-  let (marks, i) ← rListB rCharB b i
+  let (marks, i) ← rListB rCharB b i (some 8)
   let (width, i) ← rNatB b i
   let (pen, i) ← rPenB b i
-  some ({ base, marks, width, pen }, i)
+  let c : Cell := { base, marks, width, pen }
+  if cellWithin c then
+    some (c, i)
+  else
+    none
 
 /-- `acc` with the given number of copies of `a` pushed onto it. -/
 def pushRun {α : Type} (acc : Array α) (a : α) : Nat → Array α
