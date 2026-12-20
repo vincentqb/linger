@@ -577,12 +577,15 @@ def decVerdict (vs : List Nat) (f : UInt8) : Verdict :=
   | _ => .withheld
 
 /-- The verdict of a control sequence with the private marker `marker`, one intermediate byte, the
-final byte and the parameter values `vs`, by those bytes: DECSCUSR (`CSI Ps SP q`) of a shape the
-VT520 and `ctlseqs` define, 0 to 6, read as the model reads it (`Vt.Ref.Seq.act`); of 7, xterm's
-cursor as its resources set it, which the terminal reads as the cursor the model starts with, the
-terminal's own shape, steady, rewritten as that reading (`0 SP q`, then `?12l`), since Ghostty
-1.4.0, VTE 0.84.3 and tmux 3.8a ignore 7 and kitty 0.51.1 reads it as its own shape, blinking; and
-of any other, which the terminal, Ghostty, VTE, tmux and xterm 414 ignore and kitty reads as its own
+final byte and the parameter values `vs`, by those bytes: DECSCUSR (`CSI Ps SP q`), by its first
+parameter, which the terminal reads, as xterm 414, VTE 0.84.3 and tmux 3.8a do, an omitted one as
+0, as they and Ghostty 1.4.0 do: of a shape the VT520 and `ctlseqs` define, 0 to 6, read as the
+model reads it (`Vt.Ref.Seq.act`), and rewritten to that parameter alone (`Vt.Ref.Seq.shape`) when
+it is written with none, which kitty 0.51.1 reads as 1, or with several, which Ghostty and kitty
+ignore; of 7, xterm's cursor as its resources set it, which the terminal reads as the cursor the
+model starts with, the terminal's own shape, steady, rewritten as that reading (`0 SP q`, then
+`?12l`), since Ghostty, VTE and tmux ignore 7 and kitty reads it as its own shape, blinking; and of
+any other, which the terminal, Ghostty, VTE, tmux and xterm ignore and kitty reads as its own
 shape, blinking when the parameter is odd, withheld; DECSTR (`CSI ! p`), which departs from the
 model; and every other withheld: the rectangle operations, the pen and colour stacks, the
 protection, the bell's volume and the locator's settings among them. DECRQM (`CSI Ps $ p`,
@@ -590,7 +593,9 @@ protection, the bell's volume and the locator's settings among them. DECRQM (`CS
 @[expose]
 def interVerdict (vs : List Nat) : Option UInt8 → UInt8 → UInt8 → Verdict
   | none, 0x20, 0x71 =>
-    if h : vs.getD 0 0 < 7 then .reads [.shape ⟨vs.getD 0 0, h⟩]
+    if h : vs.getD 0 0 < 7 then
+      if vs.length = 1 then .reads [.shape ⟨vs.getD 0 0, h⟩]
+      else .rewrites (Vt.Ref.Seq.shape ⟨vs.getD 0 0, h⟩).bytes
     else
       if vs.getD 0 0 = 7 then
         .rewrites ((Vt.Ref.Seq.shape 0).bytes ++ (Vt.Ref.Seq.set .blink false).bytes)

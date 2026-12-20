@@ -4231,14 +4231,21 @@ theorem csi_rewrites (body : Bytes) (f : UInt8) (hf : f < 0x80) (b : Bytes)
       (plain_rewrites (by rw [List.length_map]; exact hl) (fun h6 => hs ⟨hm, hi, h6⟩) h)
   · rename_i hm _
     exact dec_rewrites hc hm hl h
-  · obtain ⟨-, -, rfl, -, rfl⟩ := interVerdict_rewrites h
-    rw [seven_bytes]
-    refine ⟨fun _ heq => ?_, by decide⟩
-    have := List.append_inj_right'
-      ((show ([0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C] : Bytes) =
-        [0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32] ++ [0x6C] from rfl).symm.trans
-          heq) rfl
-    exact absurd this (by decide)
+  · obtain ⟨-, -, rfl, ⟨k, -, hlen, rfl⟩ | ⟨-, rfl⟩⟩ := interVerdict_rewrites h
+    · obtain ⟨-, hlow, hsp⟩ := shape_bytes k
+      refine ⟨fun _ heq => hlen ?_, hlow⟩
+      have hb : Ref.dec k.val ++ [0x20] = body :=
+        List.append_cancel_left (List.append_cancel_right (hsp.symm.trans heq))
+      rw [← hc, ← hb, shape_read k]
+      rfl
+    · rw [seven_bytes]
+      refine ⟨fun _ heq => ?_, by decide⟩
+      have := List.append_inj_right'
+        ((show ([0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C] : Bytes) =
+          [0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32] ++ [0x6C] from
+            rfl).symm.trans
+            heq) rfl
+      exact absurd this (by decide)
   · cases h
 
 /-- What the terminal reads in a control sequence is spelled in bytes none raised. -/

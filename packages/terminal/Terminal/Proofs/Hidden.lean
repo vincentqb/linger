@@ -2053,7 +2053,7 @@ theorem verdict_inter {body : List UInt8} {f : UInt8} (h : Stream.csiVerdict bod
     refute h
     simp only [Stream.interVerdict] at h
     split at h
-    · cases h
+    · split at h <;> cases h
     · split at h
       · cases h
       · omega
@@ -3569,12 +3569,15 @@ theorem csi_rw {v : Vt} (hb : v.atBoundary = true) {ps is : List UInt8} {f : UIn
     obtain rfl := hnil hin
     simp only [List.append_nil] at h hm hig ⊢
     exact dec_rw hb hps hm hig h
-  · obtain ⟨hm, hi, rfl, h7, rfl⟩ := Mediation.interVerdict_rewrites h
-    subst hi
-    refine (shape7_feed (body := ps ++ is) hb (fun b hb' => ?_) hm ‹_› hig h7).symm
-    rcases List.mem_append.mp hb' with h | h
-    · exact ⟨UInt8.le_trans (by decide) (hps b h).1, (hps b h).2⟩
-    · exact his b h
+  · have hbody : ∀ b ∈ ps ++ is, 0x20 ≤ b ∧ b ≤ 0x3F := fun b hb' => by
+      rcases List.mem_append.mp hb' with h | h
+      · exact ⟨UInt8.le_trans (by decide) (hps b h).1, (hps b h).2⟩
+      · exact his b h
+    obtain ⟨hm, hi, rfl, ⟨k, hk, -, rfl⟩ | ⟨h7, rfl⟩⟩ := Mediation.interVerdict_rewrites h
+    · subst hi
+      exact (decscusr_feed (body := ps ++ is) hb hbody hm ‹_› hig k.val hk (by omega)).symm
+    · subst hi
+      exact (shape7_feed (body := ps ++ is) hb hbody hm ‹_› hig h7).symm
   · cases h
 
 theorem spell_feed {v : Vt} (hb : v.atBoundary = true) {ps is : List UInt8} {f : UInt8}

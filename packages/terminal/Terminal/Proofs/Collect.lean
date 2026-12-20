@@ -1722,24 +1722,46 @@ theorem seven_bytes :
       [0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C] := by
   decide +kernel
 
-/-- The one control sequence with an intermediate byte the mediator rewrites: DECSCUSR 7, as the
-shape 0 and the cursor steady. -/
+/-- The control sequences with an intermediate byte the mediator rewrites, DECSCUSR's: of a shape
+the model reads, written with no parameter or several, as that shape alone, and of 7, as the shape
+0 and the cursor steady. -/
 theorem interVerdict_rewrites {vs : List Nat} {m : Option UInt8} {i f : UInt8} {b : Bytes}
     (h : Stream.interVerdict vs m i f = .rewrites b) :
     m = none ∧
       i = 0x20 ∧
       f = 0x71 ∧
-      vs.getD 0 0 = 7 ∧ b = (Ref.Seq.shape 0).bytes ++ (Ref.Seq.set .blink false).bytes := by
+      ((∃ k : Fin 7, vs.getD 0 0 = k.val ∧ vs.length ≠ 1 ∧ b = (Ref.Seq.shape k).bytes) ∨
+        vs.getD 0 0 = 7 ∧ b = (Ref.Seq.shape 0).bytes ++ (Ref.Seq.set .blink false).bytes) := by
   unfold Stream.interVerdict at h
   split at h
   · split at h
-    · cases h
+    · rename_i hlt
+      split at h
+      · cases h
+      · rename_i hlen
+        injection h with h
+        exact ⟨rfl, rfl, rfl, .inl ⟨⟨_, hlt⟩, rfl, hlen, h.symm⟩⟩
     · split at h
       · injection h with h
-        exact ⟨rfl, rfl, rfl, by assumption, h.symm⟩
+        exact ⟨rfl, rfl, rfl, .inr ⟨by assumption, h.symm⟩⟩
       · cases h
   · cases h
   · cases h
+
+/-- What the mediator writes for DECSCUSR of a shape the model reads: five bytes, none raised, the
+shape's digit and the intermediate byte between `CSI` and the final byte. -/
+theorem shape_bytes (k : Fin 7) :
+    (Ref.Seq.shape k).bytes.length = 5 ∧
+      (∀ x ∈ (Ref.Seq.shape k).bytes, x < 0x80) ∧
+      (Ref.Seq.shape k).bytes = [0x1B, 0x5B] ++ (Ref.dec k.val ++ [0x20]) ++ [0x71] := by
+  revert k
+  decide +kernel
+
+/-- The terminal reads the bytes between `CSI` and the final byte of a shape's DECSCUSR as one
+parameter, the shape. -/
+theorem shape_read (k : Fin 7) : (Stream.Csi.read (Ref.dec k.val ++ [0x20])).values = [k.val] := by
+  revert k
+  decide +kernel
 
 /-- What clients are shown for a control sequence rewritten, whatever its bytes: at most 185
 bytes, or more than one sequence, with an ESC past the first byte. -/
@@ -1776,9 +1798,11 @@ theorem csiVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
   · rename_i hm hi
     exact .inl (Nat.le_trans (plainVerdict_len hfl hfv (fun h6 => hs ⟨hm, hi, h6⟩) h) (by decide))
   · exact (decVerdict_len hvl hvv h).imp_left fun h => Nat.le_trans h (by decide)
-  · obtain ⟨-, -, -, -, rfl⟩ := interVerdict_rewrites h
-    rw [seven_bytes]
-    exact .inl (by decide)
+  · obtain ⟨-, -, -, ⟨k, -, -, rfl⟩ | ⟨-, rfl⟩⟩ := interVerdict_rewrites h
+    · rw [(shape_bytes k).1]
+      exact .inl (by decide)
+    · rw [seven_bytes]
+      exact .inl (by decide)
   · cases h
 
 /-- What clients are shown for a long control sequence rewritten: at most 185 bytes, or more than

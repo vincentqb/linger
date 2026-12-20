@@ -500,6 +500,30 @@ example :
     seenAllSplits profileVt (csiOf "7 q") (csiOf "0 q" ++ csiOf "?12l", [], .ground) = true := by
   native_decide
 
+/-- DECSCUSR by its first parameter, as the terminal reads it: with none, which kitty reads as 1,
+as `0 SP q`; with several, which Ghostty and kitty ignore, as its first alone, `1;2`, `1:2` and
+`1;` as `1 SP q`, `;5` as `0 SP q` and `7;1` as 7 is; `9;1` withheld, as 9 is; and with one, a
+zero-led one among them, as written. Under a steady bar the terminal reads each as what clients
+are shown. -/
+example :
+    seenAllSplits profileVt (csiOf " q") (csiOf "0 q", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "1;2 q") (csiOf "1 q", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "1:2 q") (csiOf "1 q", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "1; q") (csiOf "1 q", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf ";5 q") (csiOf "0 q", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "7;1 q") (csiOf "0 q" ++ csiOf "?12l", [], .ground) = true ∧
+      withheldAllSplits profileVt (csiOf "9;1 q") = true ∧
+      passthroughAllSplits profileVt (csiOf "0 q") = true ∧
+      passthroughAllSplits profileVt (csiOf "01 q") = true ∧
+      passthroughAllSplits profileVt (csiOf "6 q") = true ∧
+      ((profileVt.feed (csiOf "6 q")).feed (csiOf " q")).modes ==
+        ((profileVt.feed (csiOf "6 q")).feed (csiOf "0 q")).modes ∧
+      ((profileVt.feed (csiOf "6 q")).feed (csiOf "1;2 q")).modes ==
+        ((profileVt.feed (csiOf "6 q")).feed (csiOf "1 q")).modes ∧
+      ((profileVt.feed (csiOf "6 q")).feed (csiOf ";5 q")).modes ==
+        ((profileVt.feed (csiOf "6 q")).feed (csiOf "0 q")).modes := by
+  native_decide
+
 /-- An SGR rewritten to what the terminal reads in it, `58;5;38;5;300`: the underline's colour,
 entry 38 of the palette, blink, and 300, which is no attribute, shown as `58:5:38;5`; and the
 terminal reads the two alike, 58 and its colour as one attribute. -/

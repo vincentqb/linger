@@ -5111,6 +5111,24 @@ theorem stream_exact_rejects_meta_unrecognized :
               ts.filterMap Stream.Token.mark := by
   sorry
 
+@[kills stream_exact]
+theorem stream_exact_rejects_shape_several_withheld :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.withholds [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v
+                    .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+            ((Stream.withholds [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.withholds [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
 theorem resize_ends_update (v : Vt.Vt) (cols rows : Nat)
     (resized : Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount) :
     (Mediation.feed (v.resize cols rows) .ground Render.syncAsk).replies = Render.syncReset := by
@@ -5192,6 +5210,30 @@ theorem passes_listed_rejects_meta_shown :
             t.Ok →
               ((Stream.releases [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68] Mediation.feed) v
                     .ground t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  sorry
+
+@[kills passes_listed]
+theorem passes_listed_rejects_shape_none :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x5B, 0x20, 0x71] Mediation.feed) v .ground
+                    t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  sorry
+
+@[kills passes_listed]
+theorem passes_listed_rejects_shape_several :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v .ground
+                    t.bytes).visible =
                 t.bytes →
               t.passes = true := by
   sorry
@@ -5464,6 +5506,48 @@ theorem vt_rewrites_rejects_shape_seven_ignored :
                   [0x7F] =
                 (Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed) v t.bytes)
+                  [0x7F] := by
+  sorry
+
+@[kills vt_rewrites]
+theorem vt_rewrites_rejects_shape_none_one :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x20, 0x71] [0x1B, 0x5B, 0x31, 0x20, 0x71] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x20, 0x71] [0x1B, 0x5B, 0x31, 0x20, 0x71] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x20, 0x71] [0x1B, 0x5B, 0x31, 0x20, 0x71]
+                      Vt.Vt.feed)
+                    v bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x20, 0x71] [0x1B, 0x5B, 0x31, 0x20, 0x71] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x20, 0x71] [0x1B, 0x5B, 0x31, 0x20, 0x71]
+                      Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] := by
+  sorry
+
+@[kills vt_rewrites]
+theorem vt_rewrites_rejects_shape_several_ignored :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] [0x7F] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token) (bytes : List UInt8),
+            t.Ok →
+              t.verdict = .rewrites bytes →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] [0x7F] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] [0x7F] Vt.Vt.feed) v
+                    bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] [0x7F] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] [0x7F] Vt.Vt.feed) v
+                    t.bytes)
                   [0x7F] := by
   sorry
 

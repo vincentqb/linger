@@ -2029,8 +2029,10 @@ theorem reads_inters {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
           split at hr
           · split at hr
             · rename_i h
-              injection hr with hr
-              exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', h, hr.symm⟩
+              split at hr
+              · injection hr with hr
+                exact Or.inr ⟨‹_›, ‹_›, rfl, by simpa using hig', h, hr.symm⟩
+              · cases hr
             · split at hr <;> cases hr
           · cases hr
           · cases hr
