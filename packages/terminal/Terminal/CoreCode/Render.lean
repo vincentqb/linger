@@ -449,7 +449,7 @@ Every mode is emitted **both ways**. A mode that is only ever *set* leaks the
 client's previous state: attaching a session with the mouse off to a terminal that
 a crashed program left reporting leaves the mouse on, and the same held for IRM,
 DECOM, bracketed paste, focus events, the mouse's encoding, application cursor and keypad,
-reverse video, the cursor's blinking and the meta key's eighth bit.
+reverse video and the cursor's blinking.
 The cursor's shape is emitted always, the default included, for the same reason: an
 editor's bar left on a client by another session would otherwise stay. It comes before the
 cursor's blinking (`?12`), since DECSCUSR sets that too.
@@ -478,7 +478,6 @@ def modesAnsi (v : Vt) : Bytes :=
     mouseAnsi v.modes.mouse ++
     encodingAnsi v.modes.mouseEncoding ++
     modeSet 1004 v.modes.focusEvents ++
-    modeSet 1034 v.modes.metaBit ++
     modeSet 6 v.modes.origin ++
     csiNum 4 (if v.modes.insert then 0x68 else 0x6C)
 
@@ -761,8 +760,8 @@ session was doing. Each reset is a hazard for the next program to use the termin
   focus changes arriving as garbage on the shell's command line;
 * `?12l`, `CSI 0 SP q`, `CSI 7 SP q` — the program's cursor shape, such as an editor's
   insert-mode bar, or its blinking, left on the shell's prompt instead of the terminal's own;
-* `?1l` (DECCKM), `ESC >` (DECKPNM), `?1034l` — arrow and keypad keys sending application
-  forms the shell's line editor does not bind, and a meta key sending eight-bit bytes;
+* `?1l` (DECCKM), `ESC >` (DECKPNM) — arrow and keypad keys sending application forms the
+  shell's line editor does not bind;
 * `?5l` — the whole screen in reverse video;
 * `?2026l` — an open synchronized update, which would freeze the terminal's display;
 * `( B`, `) B`, `SI` — line-drawing ASCII;

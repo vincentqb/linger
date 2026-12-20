@@ -173,8 +173,6 @@ structure Modes where
   cursorBlink : Bool := false
   /-- Reverse video, the whole screen's (DECSCNM, private mode 5). -/
   reverseVideo : Bool := false
-  /-- A meta key sets the eighth bit of what it sends (private mode 1034). -/
-  metaBit : Bool := false
   /-- A synchronized update is open (private mode 2026). -/
   synchronized : Bool := false
   deriving Repr, DecidableEq, Inhabited
@@ -182,14 +180,13 @@ structure Modes where
 /-- What XTSAVE (`CSI ? Pm s`) keeps of the modes for XTRESTORE (`CSI ? Pm r`), a slot for each
 mode, as xterm's `ctlseqs` saves and restores each one apart, one deep, every one off until a save:
 the cursor keys (1), reverse video (5), origin mode (6), autowrap (7), the cursor's blinking (12)
-and its visibility (25), the keypad (66), focus reports (1004), the meta key's eighth bit (1034)
-and bracketed paste (2004), as Ghostty 1.4.0, VTE 0.84.3 and xterm 414 save them, where kitty
-0.51.1 saves none of 12, 66 and 1034 and tmux 3.8a has no XTSAVE; the mouse protocol as X10's
-mode saves it (9) and as 1000 to 1003 save it, apart, each the protocol on when it was saved; and
-the encoding (1005, 1006, 1015 and 1016 alike). The mouse's slots are xterm's: a variation point,
-as Ghostty and VTE keep a slot for each mode's number, and kitty one for 1000, 1002 and 1003 and
-one for 1005, 1006 and 1015. None is kept for the alternate screens, as kitty keeps none, where
-Ghostty, VTE and xterm save which is shown. -/
+and its visibility (25), the keypad (66), focus reports (1004) and bracketed paste (2004), as
+Ghostty 1.4.0, VTE 0.84.3 and xterm 414 save them, where kitty 0.51.1 saves neither 12 nor 66 and
+tmux 3.8a has no XTSAVE; the mouse protocol as X10's mode saves it (9) and as 1000 to 1003 save it,
+apart, each the protocol on when it was saved; and the encoding (1005, 1006, 1015 and 1016 alike).
+The mouse's slots are xterm's: a variation point, as Ghostty and VTE keep a slot for each mode's
+number, and kitty one for 1000, 1002 and 1003 and one for 1005, 1006 and 1015. None is kept for the
+alternate screens, as kitty keeps none, where Ghostty, VTE and xterm save which is shown. -/
 structure Slots where
   /-- DECCKM's slot (1). -/
   appCursor : Bool := false
@@ -207,8 +204,6 @@ structure Slots where
   appKeypad : Bool := false
   /-- Focus reports' slot (1004). -/
   focusEvents : Bool := false
-  /-- The meta key's slot (1034). -/
-  metaBit : Bool := false
   /-- Bracketed paste's slot (2004). -/
   bracketedPaste : Bool := false
   /-- The mouse protocol X10's mode saved (9). -/
@@ -1138,8 +1133,6 @@ inductive Mode where
   | blink
   /-- 1004: focus reports. -/
   | focus
-  /-- 1034: a meta key sets the eighth bit. -/
-  | metaBit
   /-- A mouse protocol by its number: X10's (9), the normal tracking (1000), highlight tracking
   (1001), the button-event tracking (1002) or the any-event tracking (1003). -/
   | mouse (n : Nat)
@@ -1161,7 +1154,6 @@ def Mode.number : Mode → Nat
   | .origin => 6
   | .blink => 12
   | .focus => 1004
-  | .metaBit => 1034
   | .mouse n => n
   | .encoding e => e.mode
 
@@ -1181,7 +1173,6 @@ def saveSlot (m : Modes) (sl : Slots) : Nat → Slots
   | 1000 | 1001 | 1002 | 1003 => { sl with mouse := m.mouse }
   | 1004 => { sl with focusEvents := m.focusEvents }
   | 1005 | 1006 | 1015 | 1016 => { sl with mouseEncoding := m.mouseEncoding }
-  | 1034 => { sl with metaBit := m.metaBit }
   | 2004 => { sl with bracketedPaste := m.bracketedPaste }
   | _ => sl
 
@@ -1546,7 +1537,6 @@ def Seq.act (s : Screen) : Seq → Screen
   | .set .origin on => { s with modes := { s.modes with origin := on } }.home
   | .set .blink on => { s with modes := { s.modes with cursorBlink := on } }
   | .set .focus on => { s with modes := { s.modes with focusEvents := on } }
-  | .set .metaBit on => { s with modes := { s.modes with metaBit := on } }
   | .set (.mouse n) on => { s with modes := { s.modes with mouse := if on then n else 0 } }
   | .set (.encoding e) on =>
     { s with
@@ -2697,8 +2687,8 @@ own cursor, blinking or steady as set, which a later `?12l` would leave steady, 
 DEC's blinking block and 7 as the cursor its resources set, a steady block by default, which
 Ghostty, VTE and tmux ignore and kitty reads as 0; the cursor shown (`?25h`); bracketed paste off
 (`?2004l`); mouse reports off, every protocol (`?9l`, `?1000l`, `?1001l`, `?1002l`, `?1003l`) and
-every encoding (`?1005l`, `?1006l`, `?1015l`, `?1016l`), and focus reports off (`?1004l`); the
-meta key's eighth bit off (`?1034l`); normal cursor keys (`?1l`) and keypad (`ESC >`); keyboard
+every encoding (`?1005l`, `?1006l`, `?1015l`, `?1016l`), and focus reports off (`?1004l`);
+normal cursor keys (`?1l`) and keypad (`ESC >`); keyboard
 quiet on the main screen (`Terminal.Keys.quiet`), xterm's modifyOtherKeys the person's own and
 kitty's keyboard flags popped there, so that keys reach the shell as legacy bytes on either screen
 whatever a program left (`Terminal.Keys.QuietsBoth`); reverse video off (`?5l`); origin mode off
@@ -2718,10 +2708,10 @@ def handback (width : Nat) : List Write :=
       .csi true [9] [] 0x6C, .csi true [1000] [] 0x6C, .csi true [1001] [] 0x6C,
       .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1005] [] 0x6C,
       .csi true [1006] [] 0x6C, .csi true [1015] [] 0x6C, .csi true [1016] [] 0x6C,
-      .csi true [1004] [] 0x6C, .csi true [1034] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E,
-      Keys.reset, Keys.pop, .csi true [5] [] 0x6C, .csi true [6] [] 0x6C, .csi true [7] [] 0x68,
-      .csi true [2026] [] 0x6C, .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42,
-      .control 0x0F, .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
+      .csi true [1004] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E, Keys.reset, Keys.pop,
+      .csi true [5] [] 0x6C, .csi true [6] [] 0x6C, .csi true [7] [] 0x68, .csi true [2026] [] 0x6C,
+      .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42, .control 0x0F,
+      .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
 
 /-- What linger writes to hand the terminal back as a client detaches, for a terminal `width`
 columns wide, from where what the client was shown left its terminal: the handback for that width
@@ -3727,12 +3717,13 @@ def Csi.modeAsked (c : Csi) (final : UInt8) : Bool :=
 /-- A mode's state as DECRPM reports it, from what the terminal shows once the request has been
 fed, a DEC private mode when `dec`, else an ANSI one: 1 when set and 2 when reset, for the modes
 the terminal keeps: the cursor keys (1), reverse video (5), origin mode (6), autowrap (7), the
-cursor's blinking (12) and visibility (25), the keypad (66), focus reports (1004), the meta key's
-eighth bit (1034), bracketed paste (2004) and a synchronized update (2026); a mouse protocol (9,
-1000, 1002, 1003) set when it is the one tracked and an encoding (1005, 1006, 1015, 1016) when it
-is the one selected; the alternate screens (47, 1047, 1049) set when the alternate screen is
-shown; and insert mode (4). Every other mode, 1001 and 1048, which the terminal does not keep, and
-the modes it lets through to its clients unread, among them, is not recognized, 0. -/
+cursor's blinking (12) and visibility (25), the keypad (66), focus reports (1004), bracketed
+paste (2004) and a synchronized update (2026); a mouse protocol (9, 1000, 1002, 1003) set when it
+is the one tracked and an encoding (1005, 1006, 1015, 1016) when it is the one selected; the
+alternate screens (47, 1047, 1049) set when the alternate screen is shown; and insert mode (4).
+xterm's meta key's eighth bit (1034), which no sequence sets, is permanently reset, 4. Every other
+mode, 1001 and 1048, which the terminal does not keep, and the modes it lets through to its
+clients unread, among them, is not recognized, 0. -/
 @[expose]
 def modeState (s : Seen) (dec : Bool) (n : Nat) : Nat :=
   if dec then
@@ -3745,7 +3736,7 @@ def modeState (s : Seen) (dec : Bool) (n : Nat) : Nat :=
     | 25 => if s.modes.cursorVisible then 1 else 2
     | 66 => if s.modes.appKeypad then 1 else 2
     | 1004 => if s.modes.focusEvents then 1 else 2
-    | 1034 => if s.modes.metaBit then 1 else 2
+    | 1034 => 4
     | 2004 => if s.modes.bracketedPaste then 1 else 2
     | 2026 => if s.modes.synchronized then 1 else 2
     | 9 | 1000 | 1002 | 1003 => if s.modes.mouse = n then 1 else 2

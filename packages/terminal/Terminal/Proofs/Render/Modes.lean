@@ -365,7 +365,6 @@ theorem leave_chunks (width : Nat) :
           modeSet 1015 false ++
           modeSet 1016 false ++
           modeSet 1004 false ++
-          modeSet 1034 false ++
           modeSet 1 false ++
           escSeq 0x3E ++
           Keys.reset.bytes ++
@@ -425,8 +424,7 @@ theorem leave_boundary_title (w : Vt) (width : Nat) :
   have e24 := ends_modeSet 1015 false _ e23
   have e25 := ends_modeSet 1016 false _ e24
   have e26 := ends_modeSet 1004 false _ e25
-  have e27 := ends_modeSet 1034 false _ e26
-  have e28 := ends_modeSet 1 false _ e27
+  have e28 := ends_modeSet 1 false _ e26
   have e29 := ends_escSeq 0x3E (by decide) _ e28
   have eq1 := ends_keysReset _ e29
   have eq2 := ends_keysPop _ eq1
@@ -912,8 +910,7 @@ theorem leave_modes (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).modes = 
       cq2
   have c18 := (mmap_keypad false).comp cq1
   have c17 := (mmap_modeSet 1 false (by decide) (by decide) (by simp)).comp c18
-  have c16 := (mmap_modeSet 1034 false (by decide) (by decide) (by simp)).comp c17
-  have c15 := (mmap_modeSet 1004 false (by decide) (by decide) (by simp)).comp c16
+  have c15 := (mmap_modeSet 1004 false (by decide) (by decide) (by simp)).comp c17
   have c14 := (mmap_modeSet 1016 false (by decide) (by decide) (by simp)).comp c15
   have c13 := (mmap_modeSet 1015 false (by decide) (by decide) (by simp)).comp c14
   have c12 := (mmap_modeSet 1006 false (by decide) (by decide) (by simp)).comp c13
@@ -937,7 +934,7 @@ theorem leave_modes (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).modes = 
   have cu := mmap_id_unlink.comp cc1
   exact
     ((cu.congr (g := fun _ => ({} : Modes)) fun m => by
-          obtain ⟨_, _, _, _, _, _, _, _, e, _, _, _, _, _, _⟩ := m
+          obtain ⟨_, _, _, _, _, _, _, _, e, _, _, _, _, _⟩ := m
           cases e <;> rfl)
         _ hlg hlu).2.2
 
@@ -1229,7 +1226,7 @@ theorem mmap_encodingAnsi (e : Encoding) :
           hset).congr
       ?_
   intro m
-  obtain ⟨_, _, _, _, _, _, _, _, old, _, _, _, _, _, _⟩ := m
+  obtain ⟨_, _, _, _, _, _, _, _, old, _, _, _, _, _⟩ := m
   cases e <;> cases old <;> rfl
 
 theorem mmap_blink (b : Bool) : MMap (fun m => { m with cursorBlink := b }) (modeSet 12 b) :=
@@ -1237,9 +1234,6 @@ theorem mmap_blink (b : Bool) : MMap (fun m => { m with cursorBlink := b }) (mod
 
 theorem mmap_reverse (b : Bool) : MMap (fun m => { m with reverseVideo := b }) (modeSet 5 b) :=
   (mmap_modeSet 5 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
-
-theorem mmap_meta (b : Bool) : MMap (fun m => { m with metaBit := b }) (modeSet 1034 b) :=
-  (mmap_modeSet 1034 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
 
 theorem mmap_focus (b : Bool) : MMap (fun m => { m with focusEvents := b }) (modeSet 1004 b) :=
   (mmap_modeSet 1004 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
@@ -1269,7 +1263,7 @@ theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8n
         (mmap_id_penSgr v.pen)
     refine (htail w hg hu).2.2.trans ?_
     rw [hm]
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := M
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := M
     simp only at hw hi
     subst hw hi
     rfl
@@ -1340,8 +1334,7 @@ theorem mmap_modesAnsi (v : Vt) :
   have h8 := h7.comp (mmap_mouseAnsi v.modes.mouse)
   have h9 := h8.comp (mmap_encodingAnsi v.modes.mouseEncoding)
   have h10 := h9.comp (mmap_focus v.modes.focusEvents)
-  have h11 := h10.comp (mmap_meta v.modes.metaBit)
-  have h12 := h11.comp (mmap_origin v.modes.origin)
+  have h12 := h10.comp (mmap_origin v.modes.origin)
   have h13 := h12.comp (mmap_irm v.modes.insert)
   exact h13.congr (fun m => rfl)
 

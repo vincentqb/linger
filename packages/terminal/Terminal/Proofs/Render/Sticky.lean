@@ -1416,11 +1416,8 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
   have l16 :=
     sput_congr (sput_step l15 (smap_modeSet 1004 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
-  have l17 :=
-    sput_congr (sput_step l16 (smap_modeSet 1034 false (by decide) (by decide)))
-      (stSetMode_of_not_screen false _)
   have l18 :=
-    sput_congr (sput_step l17 (smap_modeSet 1 false (by decide) (by decide)))
+    sput_congr (sput_step l16 (smap_modeSet 1 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l19 := sput_congr (sput_step l18 (smap_id_escSeq 0x3E (by decide))) (id_eq _)
   -- keyboard quiet on the main screen, which writes no sticky field

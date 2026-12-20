@@ -4209,28 +4209,6 @@ theorem vt_conforms_rejects_reverse_ignored :
   sorry
 
 @[kills vt_conforms]
-theorem vt_conforms_rejects_meta_ignored :
-    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
-        (∀ v,
-            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
-          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
-            Vt.Live Vt.Vt.init
-                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set .metaBit true)) [0x7F] Vt.Vt.feed)
-                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-              v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
-                s →
-              s.Ok →
-              Vt.Ref.Same
-                (screen
-                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set .metaBit true)) [0x7F] Vt.Vt.feed) v
-                    s.bytes))
-                (Vt.Ref.Seq.apply (screen v) s) := by
-  sorry
-
-@[kills vt_conforms]
 theorem vt_conforms_rejects_sync_ignored :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
@@ -5109,6 +5087,30 @@ theorem stream_exact_rejects_encoding_reset_passed :
               ts.filterMap Stream.Token.mark := by
   sorry
 
+@[kills stream_exact]
+theorem stream_exact_rejects_meta_unrecognized :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.answersAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
+                      [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
+                      Mediation.feed)
+                    v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+            ((Stream.answersAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
+                    [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
+                    Mediation.feed)
+                  v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.answersAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
+                    [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
+                    Mediation.feed)
+                  v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
 theorem resize_ends_update (v : Vt.Vt) (cols rows : Nat)
     (resized : Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount) :
     (Mediation.feed (v.resize cols rows) .ground Render.syncAsk).replies = Render.syncReset := by
@@ -5178,6 +5180,18 @@ theorem passes_listed_rejects_underline_space :
                         0x33, 0x6D]
                       Mediation.feed)
                     v .ground t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  sorry
+
+@[kills passes_listed]
+theorem passes_listed_rejects_meta_shown :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68] Mediation.feed) v
+                    .ground t.bytes).visible =
                 t.bytes →
               t.passes = true := by
   sorry
@@ -5648,6 +5662,28 @@ theorem vt_ignores_rejects_decid_reset :
               (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v t.bytes) [0x7F] =
                 (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v [0x7F] := by
+  sorry
+
+@[kills vt_ignores]
+theorem vt_ignores_rejects_meta_kept :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+              [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨ t.verdict = .owned →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+                    [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+                      [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+                    [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+                  v [0x7F] := by
   sorry
 
 @[witness vt_ignores]

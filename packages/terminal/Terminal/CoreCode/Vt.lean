@@ -1728,7 +1728,6 @@ private def Vt.setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) : Vt :=
     | 1016 =>
       { v with
         modes := { v.modes with mouseEncoding := encodingAfter .pixels on v.modes.mouseEncoding } }
-    | 1034 => { v with modes := { v.modes with metaBit := on } }
     | 1047 => if on then v.toAlt else v.leaveAltClear
     | 1048 => if on then v.saveCursor else v.restoreCursor
     | 1049 => if on then v.enterAlt else v.leaveAlt
@@ -1762,7 +1761,6 @@ private def Vt.restoreMode (v : Vt) (n : Nat) : Vt :=
   | 25 => v.setMode true 25 v.slots.cursorVisible
   | 66 => v.setMode true 66 v.slots.appKeypad
   | 1004 => v.setMode true 1004 v.slots.focusEvents
-  | 1034 => v.setMode true 1034 v.slots.metaBit
   | 2004 => v.setMode true 2004 v.slots.bracketedPaste
   | 9 => { v with modes := { v.modes with mouse := protocolOf v.slots.x10 } }
   | 1000 | 1001 | 1002 | 1003 =>

@@ -244,7 +244,6 @@ theorem conf_set {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8nee
   | reverse => exact same_refl _
   | blink => exact same_refl _
   | focus => exact same_refl _
-  | metaBit => exact same_refl _
   | origin =>
     refine same_of_eq ((moveTo_eq _ _ _).trans ?_)
     cases on <;> rfl

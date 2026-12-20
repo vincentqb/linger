@@ -270,12 +270,12 @@ theorem modeSet_noBracket (n : Nat) (on : Bool)
 theorem mode_noBracket (n : Nat)
     (hn :
       n ∈
-        [1, 5, 6, 7, 9, 12, 25, 69, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1034,
-          1049, 2004])
+        [1, 5, 6, 7, 9, 12, 25, 69, 1000, 1001, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1049,
+          2004])
     (on : Bool) : NoBracket (modeSet n on) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
   rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl | rfl <;>
+      rfl | rfl | rfl | rfl | rfl <;>
     exact modeSet_noBracket _ on (by decide +kernel)
 
 theorem escSeq_noBracket (f : UInt8) (hf : f ≠ 0x1B ∧ f ≠ 0x5B) : NoBracket (escSeq f) := by

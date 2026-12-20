@@ -492,6 +492,32 @@ theorem stream_exact_rejects_encoding_reset_passed :
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
+theorem stream_exact_rejects_meta_unrecognized :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.answersAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
+                      [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
+                      Mediation.feed)
+                    v .ground (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+            ((Stream.answersAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
+                    [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
+                    Mediation.feed)
+                  v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.answersAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
+                    [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
+                    Mediation.feed)
+                  v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  have ok : ∀ t ∈ [Stream.Token.seq [0x3F, 0x31, 0x30, 0x33, 0x34] [0x24] 0x70], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  exact absurd (h (Vt.Vt.init 2 1) _ ok).2.1 (by decide +kernel)
+
 theorem resize_ends_update (v : Vt.Vt) (cols rows : Nat)
     (resized : Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount) :
     (Mediation.feed (v.resize cols rows) .ground Render.syncAsk).replies = Render.syncReset :=
@@ -591,6 +617,23 @@ theorem passes_listed_rejects_underline_space :
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel)
       (.seq [0x35, 0x38, 0x3A, 0x32, 0x3A, 0x30, 0x3A, 0x31, 0x3A, 0x32, 0x3A, 0x33] [] 0x6D)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem passes_listed_rejects_meta_shown :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68] Mediation.feed) v
+                    .ground t.bytes).visible =
+                t.bytes →
+              t.passes = true := by
+  intro h
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.csi (some 0x3F) [1034] 0x68)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
@@ -1266,6 +1309,34 @@ theorem vt_ignores_rejects_decid_reset :
   have :=
     congrArg (fun w : Vt.Vt => w.getRow 0)
       (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.esc 0x5A) ok (.inr rfl))
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores_rejects_meta_kept :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+              [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨ t.verdict = .owned →
+              (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+                    [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+                      [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+                    v t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+                    [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+                  v [0x7F] := by
+  intro h
+  have ok : (Stream.Token.seq [0x3F, 0x31, 0x30, 0x33, 0x34] [] 0x68).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getModes.appCursor)
+      (h _ (.init 2 1) (by decide +kernel) (.seq [0x3F, 0x31, 0x30, 0x33, 0x34] [] 0x68) ok
+        (.inl rfl))
   exact absurd this (by decide +kernel)
 
 end Terminal

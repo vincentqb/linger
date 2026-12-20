@@ -17,7 +17,8 @@ wrote each, but the handoff of format 2 and the checkpoints of formats 1 and 3, 
 own encoder, compiled from its sources, wrote of a terminal its own emulator reached; and of what
 each build's own decoder read, its own encoder wrote what this version's store saves, under the
 header of format 9, with the bytes format 6 adds to formats 1 and 2 at the values they load as, but
-`saved535`, which this version's store wrote, as no older build lays build 535's record out so. And
+`saved535`, which this version's store wrote, as no older build lays build 535's record out so, and
+`snapshot9`, which this version's store wrote, as it keeps no meta key's eighth bit. And
 the names directories older lingers left, each file's name and its bytes, as the daemons of the
 build that kept each wrote them: of build 189, the first that kept one, compiled from its sources,
 and of builds 198, 243 and 439, with a key that begins with `-` as the last two took one through
@@ -687,7 +688,7 @@ def snapshot9 : List UInt8 :=
     0, 0, 0, 0, 0, 6, 1, 99, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 105, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 1, 110, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 99, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 111, 0,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 0, 1, 5, 0, 0, 0, 1,
-    0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 2, 59, 0, 0, 0, 3, 7, 0, 0, 0, 0, 0, 0, 0, 0, 21, 1, 80, 32,
+    0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 2, 27, 0, 0, 0, 3, 7, 0, 0, 0, 0, 0, 0, 0, 0, 21, 1, 80, 32,
     0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 80, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 80, 32, 0, 1, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 1, 80, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 80, 32, 0, 1, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 1, 80, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 80, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0,

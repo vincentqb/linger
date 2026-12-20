@@ -1934,35 +1934,6 @@ theorem vt_conforms_rejects_reverse_ignored :
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.1] at h
   exact absurd h (by decide +kernel)
 
-theorem vt_conforms_rejects_meta_ignored :
-    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
-        (∀ v,
-            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
-          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
-            Vt.Live Vt.Vt.init
-                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set .metaBit true)) [0x7F] Vt.Vt.feed)
-                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-              v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
-                s →
-              s.Ok →
-              Vt.Ref.Same
-                (screen
-                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set .metaBit true)) [0x7F] Vt.Vt.feed) v
-                    s.bytes))
-                (Vt.Ref.Seq.apply (screen v) s) := by
-  -- the meta key's eighth bit, which a terminal that reads its setting as DEL leaves off
-  rintro ⟨scr, hR, hS⟩
-  have h :=
-    (hS _ (.set .metaBit true) (.init 1 1) (by decide +kernel)
-        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
-        (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.1
-  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.1] at h
-  exact absurd h (by decide +kernel)
-
 theorem vt_conforms_rejects_sync_ignored :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,

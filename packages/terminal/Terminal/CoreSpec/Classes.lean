@@ -85,7 +85,6 @@ def restoreSeqs (sl : Vt.Slots) : Nat → List Vt.Ref.Seq
   | 25 => [.set .cursor sl.cursorVisible]
   | 66 => [.keypad sl.appKeypad]
   | 1004 => [.set .focus sl.focusEvents]
-  | 1034 => [.set .metaBit sl.metaBit]
   | 2004 => [.set .paste sl.bracketedPaste]
   | 9 => Vt.Ref.mouseTo sl.x10
   | 1000 | 1001 | 1002 | 1003 => Vt.Ref.mouseTo sl.mouse
@@ -231,13 +230,13 @@ def charVerdict (c : Char) : Verdict :=
 
 /-- A DEC private mode's verdict when set (`on`) or reset, but a mouse protocol's or encoding's and
 the keypad's (`decModes`): the model's own modes, the cursor keys (1), reverse video (5), origin
-mode (6), autowrap (7), the cursor's blinking (12) and visibility (25), focus reports (1004), the
-meta key's eighth bit (1034), bracketed paste (2004) and synchronized output (2026), are read as
-it reads them, and so is 1048, DECSC when set and DECRC when reset; a mode the model does not
-state as a client reads it departs from it for the reason `Departure` gives; and every other is
-none, which the terminal ignores: 132 columns (3) and smooth scrolling (4) when set, xterm's
-highlight tracking (1001) when set, win32 input (9001), theme reports (2031) and the other modes
-xterm reads, among them. -/
+mode (6), autowrap (7), the cursor's blinking (12) and visibility (25), focus reports (1004),
+bracketed paste (2004) and synchronized output (2026), are read as it reads them, and so is 1048,
+DECSC when set and DECRC when reset; a mode the model does not state as a client reads it departs
+from it for the reason `Departure` gives; and every other is none, which the terminal ignores: 132
+columns (3) and smooth scrolling (4) when set, xterm's highlight tracking (1001) when set, its
+meta key's eighth bit (1034), win32 input (9001), theme reports (2031) and the other modes xterm
+reads, among them. -/
 @[expose]
 def decMode (on : Bool) : Nat → Option Verdict
   | 1 => some (.reads [.set .keys on])
@@ -247,7 +246,6 @@ def decMode (on : Bool) : Nat → Option Verdict
   | 12 => some (.reads [.set .blink on])
   | 25 => some (.reads [.set .cursor on])
   | 1004 => some (.reads [.set .focus on])
-  | 1034 => some (.reads [.set .metaBit on])
   | 2004 => some (.reads [.set .paste on])
   | 2026 => some (.reads [.set .sync on])
   | 1048 => some (.reads [if on then .decsc else .decrc])

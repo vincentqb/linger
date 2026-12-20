@@ -416,15 +416,15 @@ def rEncodingTail : R (Encoding × Bool × Bool × Bool × Bool) := fun l =>
     else some ((if b &&& 1 != 0 then .sgr else .none, false, false, false, false), rest)
 
 /-- Every mode in field order: a flag each, the mouse mode number through `wNat`, the encoding with
-the cursor's blinking, reverse video, the meta key's bit and a synchronized update after it when
-one is not as format version 6 wrote it (`wEncodingTail`), and, with `shape`, as format version 3
-writes them, the cursor's shape through `wNat`. -/
+the cursor's blinking, reverse video, the meta key's bit clear and a synchronized update after it
+when one is not as format version 6 wrote it (`wEncodingTail`), and, with `shape`, as format
+version 3 writes them, the cursor's shape through `wNat`. -/
 def wModes (m : Modes) (shape : Bool := true) : List UInt8 :=
   wBool m.wrap ++ wBool m.origin ++ wBool m.insert ++ wBool m.cursorVisible ++ wBool m.appCursor ++
     wBool m.appKeypad ++
     wBool m.bracketedPaste ++
     wNat m.mouse ++
-    wEncodingTail m.mouseEncoding m.cursorBlink m.reverseVideo m.metaBit m.synchronized ++
+    wEncodingTail m.mouseEncoding m.cursorBlink m.reverseVideo false m.synchronized ++
     wBool m.focusEvents ++
     if shape then wNat m.cursorShape.val else []
 
@@ -439,14 +439,14 @@ def rModes (shape : Bool) : R Modes := fun l => do
   let (appKeypad, l) ← rBool l
   let (bracketedPaste, l) ← rBool l
   let (mouse, l) ← rNat l
-  let ((mouseEncoding, cursorBlink, reverseVideo, metaBit, synchronized), l) ← rEncodingTail l
+  let ((mouseEncoding, cursorBlink, reverseVideo, _, synchronized), l) ← rEncodingTail l
   let (focusEvents, l) ← rBool l
   if shape then
     let (n, l) ← rNat l
     if h : n < 7 then
       some
           ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-             mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo, metaBit,
+             mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo,
              synchronized },
             l)
     else
@@ -454,7 +454,7 @@ def rModes (shape : Bool) : R Modes := fun l => do
   else
     some
         ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-           mouseEncoding, focusEvents, cursorBlink, reverseVideo, metaBit, synchronized },
+           mouseEncoding, focusEvents, cursorBlink, reverseVideo, synchronized },
           l)
 
 /-- The saved cursor, then the saved pen: what format version 1 wrote of a saved cursor. -/
@@ -537,16 +537,16 @@ def rEncoding : R Encoding := fun l =>
   | [] => none
   | b :: rest => (encodingOf b).map (·, rest)
 
-/-- What XTSAVE saved of the modes: each flag's slot in the order `Slots` declares them, then the
-mouse protocols X10's mode and 1000 to 1003 saved, through `wNat`, then the encoding
-(`encodingByte`). -/
+/-- What XTSAVE saved of the modes: each flag's slot in the order `Slots` declares them, with a
+clear flag after the focus reports' where format version 7 wrote the meta key's, then the mouse
+protocols X10's mode and 1000 to 1003 saved, through `wNat`, then the encoding (`encodingByte`). -/
 def wSlots (s : Slots) : List UInt8 :=
   wBool s.appCursor ++ wBool s.reverseVideo ++ wBool s.origin ++ wBool s.wrap ++
     wBool s.cursorBlink ++
     wBool s.cursorVisible ++
     wBool s.appKeypad ++
     wBool s.focusEvents ++
-    wBool s.metaBit ++
+    wBool false ++
     wBool s.bracketedPaste ++
     wNat s.x10 ++
     wNat s.mouse ++
@@ -562,14 +562,14 @@ def rSlots : R Slots := fun l => do
   let (cursorVisible, l) ← rBool l
   let (appKeypad, l) ← rBool l
   let (focusEvents, l) ← rBool l
-  let (metaBit, l) ← rBool l
+  let (_, l) ← rBool l
   let (bracketedPaste, l) ← rBool l
   let (x10, l) ← rNat l
   let (mouse, l) ← rNat l
   let (mouseEncoding, l) ← rEncoding l
   some
       ({ appCursor, reverseVideo, origin, wrap, cursorBlink, cursorVisible, appKeypad,
-         focusEvents, metaBit, bracketedPaste, x10, mouse, mouseEncoding },
+         focusEvents, bracketedPaste, x10, mouse, mouseEncoding },
         l)
 
 /-- The flag `bell` in bit 0 of a byte, with, when the terminal holds a character for REP to
@@ -1224,14 +1224,14 @@ def rModesB (shape : Bool) : RB Modes := fun b i => do
   let (appKeypad, i) ← rBoolB b i
   let (bracketedPaste, i) ← rBoolB b i
   let (mouse, i) ← rNatB b i
-  let ((mouseEncoding, cursorBlink, reverseVideo, metaBit, synchronized), i) ← rEncodingTailB b i
+  let ((mouseEncoding, cursorBlink, reverseVideo, _, synchronized), i) ← rEncodingTailB b i
   let (focusEvents, i) ← rBoolB b i
   if shape then
     let (n, i) ← rNatB b i
     if h : n < 7 then
       some
           ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-             mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo, metaBit,
+             mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo,
              synchronized },
             i)
     else
@@ -1239,7 +1239,7 @@ def rModesB (shape : Bool) : RB Modes := fun b i => do
   else
     some
         ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-           mouseEncoding, focusEvents, cursorBlink, reverseVideo, metaBit, synchronized },
+           mouseEncoding, focusEvents, cursorBlink, reverseVideo, synchronized },
           i)
 
 /-- `rOriginTail` at a position. -/
@@ -1294,14 +1294,14 @@ def rSlotsB : RB Slots := fun b i => do
   let (cursorVisible, i) ← rBoolB b i
   let (appKeypad, i) ← rBoolB b i
   let (focusEvents, i) ← rBoolB b i
-  let (metaBit, i) ← rBoolB b i
+  let (_, i) ← rBoolB b i
   let (bracketedPaste, i) ← rBoolB b i
   let (x10, i) ← rNatB b i
   let (mouse, i) ← rNatB b i
   let (mouseEncoding, i) ← rEncodingB b i
   some
       ({ appCursor, reverseVideo, origin, wrap, cursorBlink, cursorVisible, appKeypad,
-         focusEvents, metaBit, bracketedPaste, x10, mouse, mouseEncoding },
+         focusEvents, bracketedPaste, x10, mouse, mouseEncoding },
         i)
 
 /-- `rBellTail` at a position. -/

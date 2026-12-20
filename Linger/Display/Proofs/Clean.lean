@@ -652,10 +652,10 @@ theorem leaveAnsi_clean (width : Nat) : Clean (Terminal.Render.leaveAnsi width) 
           .csi true [2004] 0x6C, .csi true [9] 0x6C, .csi true [1000] 0x6C, .csi true [1001] 0x6C,
           .csi true [1002] 0x6C, .csi true [1003] 0x6C, .csi true [1005] 0x6C,
           .csi true [1006] 0x6C, .csi true [1015] 0x6C, .csi true [1016] 0x6C,
-          .csi true [1004] 0x6C, .csi true [1034] 0x6C, .csi true [1] 0x6C, .esc 0x3E,
-          .marked 0x3E [4] 0x6D, .marked 0x3C [99] 0x75, .csi true [5] 0x6C, .csi true [6] 0x6C,
-          .csi true [7] 0x68, .csi true [2026] 0x6C, .csi false [] 0x72, .ascii false, .ascii true,
-          .shiftIn, .csi false [999, 1] 0x48, .csi false [0] 0x6D, .title []],
+          .csi true [1004] 0x6C, .csi true [1] 0x6C, .esc 0x3E, .marked 0x3E [4] 0x6D,
+          .marked 0x3C [99] 0x75, .csi true [5] 0x6C, .csi true [6] 0x6C, .csi true [7] 0x68,
+          .csi true [2026] 0x6C, .csi false [] 0x72, .ascii false, .ascii true, .shiftIn,
+          .csi false [999, 1] 0x48, .csi false [0] 0x6D, .title []],
         by simp [Piece.Ok], ?_⟩
     simp only [List.flatMap_cons, List.flatMap_nil, Terminal.Render.Write.bytes,
       Terminal.Keys.reset, Terminal.Keys.pop, params_digits]

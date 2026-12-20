@@ -635,8 +635,7 @@ theorem inputQuiet_sublist (width : Nat) : List.Sublist inputQuiet (handback wid
       .cons_cons _ <|
       .cons_cons _ <|
       .cons_cons _ <|
-      .cons_cons _ <|
-      .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| .cons _ <| .cons _ <| ?_
+      .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| .cons _ <| ?_
   exact .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| List.nil_sublist _
 
 /-- **Keyboard quiet is a sublist of the handback**, at every width, as of the repaint's lead. -/
@@ -694,8 +693,8 @@ theorem acts_handback (width : Nat) : Acts leaveEffect ((handback width).flatMap
         .csi true [9] [] 0x6C, .csi true [1000] [] 0x6C, .csi true [1001] [] 0x6C,
         .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1005] [] 0x6C,
         .csi true [1006] [] 0x6C, .csi true [1015] [] 0x6C, .csi true [1016] [] 0x6C,
-        .csi true [1004] [] 0x6C, .csi true [1034] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E,
-        reset, pop, .csi true [5] [] 0x6C, .csi true [6] [] 0x6C, .csi true [7] [] 0x68,
+        .csi true [1004] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E, reset, pop,
+        .csi true [5] [] 0x6C, .csi true [6] [] 0x6C, .csi true [7] [] 0x68,
         .csi true [2026] [] 0x6C, .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42,
         .control 0x0F, .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []])
       (by decide)

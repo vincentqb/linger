@@ -579,7 +579,6 @@ def leaveTail : Bytes :=
     modeSet 1015 false ++
     modeSet 1016 false ++
     modeSet 1004 false ++
-    modeSet 1034 false ++
     modeSet 1 false ++
     escSeq 0x3E ++
     Keys.reset.bytes ++
@@ -656,7 +655,6 @@ theorem fixes_tabs_leaveTail : Fixes (fun v : Vt => v.tabs) leaveTail := by
         [4] (by decide) (by decide))
   refine Fixes.append ?_ (fixes_tabs_escSeq 0x3E (by decide))
   refine Fixes.append ?_ (fixes_tabs_modeSet 1 false)
-  refine Fixes.append ?_ (fixes_tabs_modeSet 1034 false)
   refine Fixes.append ?_ (fixes_tabs_modeSet 1004 false)
   refine Fixes.append ?_ (fixes_tabs_modeSet 1016 false)
   refine Fixes.append ?_ (fixes_tabs_modeSet 1015 false)

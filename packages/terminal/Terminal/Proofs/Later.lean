@@ -1488,7 +1488,6 @@ theorem restoreSeqs_calm {w : Vt} (hb : w.atBoundary = true) (n : Nat) :
   · exact set_calm hb .cursor (by decide) _
   · exact keypad_calm hb _
   · exact set_calm hb .focus (by decide) _
-  · exact set_calm hb .metaBit (by decide) _
   · exact set_calm hb .paste (by decide) _
   · exact mouse_calm hb _
   · exact mouse_calm hb _

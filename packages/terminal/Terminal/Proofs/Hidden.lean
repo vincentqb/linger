@@ -2660,8 +2660,7 @@ def pairOf : Ref.Seq → Nat × Bool
 /-- The DEC private modes `Vt.setMode` acts on apart from the mouse, the keypad and the
 encodings. -/
 def Acts (n : Nat) : Bool :=
-  n == 1 || n == 5 || n == 6 || n == 7 || n == 12 || n == 25 || n == 47 || n == 1004 || n == 1034 ||
-    n == 1047 ||
+  n == 1 || n == 5 || n == 6 || n == 7 || n == 12 || n == 25 || n == 47 || n == 1004 || n == 1047 ||
     n == 1048 ||
     n == 1049 ||
     n == 2004 ||
@@ -2709,7 +2708,7 @@ theorem withMke_setMode (w : Vt) {n : Nat} (hn : Mke n = false) (on : Bool) (m :
   | false => rw [setMode_idle (withMke w m k e) ha hn, setMode_idle w ha hn]
   | true =>
     simp only [Acts, Bool.or_eq_true, beq_iff_eq, or_assoc] at ha
-    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · rfl
     · rfl
     · rfl
@@ -2719,7 +2718,6 @@ theorem withMke_setMode (w : Vt) {n : Nat} (hn : Mke n = false) (on : Bool) (m :
     · cases on
       · exact withMke_toMain w m k e
       · exact withMke_toAlt w m k e
-    · rfl
     · rfl
     · cases on
       · exact withMke_leaveAltClear w m k e

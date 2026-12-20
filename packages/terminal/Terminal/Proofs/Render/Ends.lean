@@ -459,8 +459,7 @@ theorem modesAnsi {P : Bytes → Prop} (hP : StreamPred P) (v : Vt)
     (hset :
       ∀ n on,
         (n = 7 ∨ n = 1 ∨ n = 5 ∨ n = 25 ∨ n = 12 ∨ n = 2004 ∨ n = 9 ∨ n = 1000 ∨ n = 1001 ∨
-            n = 1002 ∨ n = 1003 ∨ n = 1005 ∨ n = 1006 ∨ n = 1015 ∨ n = 1016 ∨ n = 1004 ∨
-            n = 1034) →
+            n = 1002 ∨ n = 1003 ∨ n = 1005 ∨ n = 1006 ∨ n = 1015 ∨ n = 1016 ∨ n = 1004) →
           P (Terminal.Render.modeSet n on))
     (hmouse :
       (v.modes.mouse == 9 || v.modes.mouse == 1000 || v.modes.mouse == 1002 ||
@@ -474,7 +473,6 @@ theorem modesAnsi {P : Bytes → Prop} (hP : StreamPred P) (v : Vt)
   unfold Terminal.Render.modesAnsi
   refine hP.append ?_ (hirm _)
   refine hP.append ?_ hdecom
-  refine hP.append ?_ (hset 1034 _ (by decide))
   refine hP.append ?_ (hset 1004 _ (by decide))
   refine hP.append ?_ (hP.encodingAnsi _ fun n on h => hset n on (by omega))
   refine hP.append ?_ (hP.mouseAnsi _ (fun n on h => hset n on (by omega)) hmouse)

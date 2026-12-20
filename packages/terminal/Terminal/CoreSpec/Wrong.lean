@@ -548,8 +548,8 @@ def escape {V : Type} (_ : V) : Bytes := [0x1B]
 
 /-- A wrong handback: the one linger wrote before it ended a hyperlink and reset reverse video,
 the cursor's blinking, X10's mouse reports and highlight tracking, the mouse encodings but SGR's,
-the meta key's eighth bit, a synchronized update, the margins, the colours and the tab stops,
-whatever the terminal's width, so that a program's setting of any of these outlasts it. -/
+a synchronized update, the margins, the colours and the tab stops, whatever the terminal's width,
+so that a program's setting of any of these outlasts it. -/
 @[expose]
 def earlier (_ : Nat) : Bytes :=
   ([.esc [] 0x5C, .csi true [1049] [] 0x6C, .csi false [4] [] 0x6C, .csi true [25] [] 0x68,
@@ -1103,6 +1103,14 @@ def readsAs {V : Type} (seq alt : Render.Bytes)
     (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
     (bytes : Render.Bytes) : Mediation.Result V :=
   if bytes = seq then feed v s alt else feed v s bytes
+
+/-- A wrong mediator that answers the output `ask` with `reply`, and any other as `feed` answers
+it. -/
+@[expose]
+def answersAs {V : Type} (ask reply : Render.Bytes)
+    (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
+    (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with replies := if bytes = ask then reply else (feed v s bytes).replies }
 
 /-- A wrong mediator that releases output that begins with `pre` and ends with `final` as it came:
 DECRQM (`CSI ? Ps $ p`) that the terminal answers, XTRESTORE (`CSI ? Pm r`), which would restore

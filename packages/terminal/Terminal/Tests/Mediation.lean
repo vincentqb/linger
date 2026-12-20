@@ -1298,4 +1298,24 @@ example :
       syncAnswer ((syncOpen.resize 3 1).feed syncBegin) = syncSet := by
   native_decide
 
+/-! ### xterm's meta mode is permanently reset
+
+DECSET 1034 changes nothing: clients are shown nothing of it, and DECRQM answers that the mode is
+permanently reset, DECRPM's 4, before it and after it. -/
+
+/-- DECSET 1034, xterm's meta key's eighth bit. -/
+def metaSet : Bytes := [ESC, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+
+/-- DECRQM for 1034. -/
+def metaAsk : Bytes := [ESC, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
+
+/-- The DECRPM that answers `metaAsk` with the mode permanently reset. -/
+def metaReset : Bytes := [ESC, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x34, 0x24, 0x79]
+
+example :
+    (feed (Vt.init 2 1) .ground metaSet).visible = [] ∧
+      (feed (Vt.init 2 1) .ground metaAsk).replies = metaReset ∧
+      (feed (Vt.init 2 1) .ground (metaSet ++ metaAsk)).replies = metaReset := by
+  native_decide
+
 end Terminal.Mediation.Tests

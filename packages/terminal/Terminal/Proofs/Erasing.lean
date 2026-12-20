@@ -1024,7 +1024,6 @@ theorem fixes_sb_leaveTail : Fixes (fun v : Vt => v.sb) leaveTail := by
         [4] (by decide) (by decide))
   refine Fixes.append ?_ (fixes_sb_escSeq 0x3E (by decide))
   refine Fixes.append ?_ (fixes_sb_modeSet 1 false)
-  refine Fixes.append ?_ (fixes_sb_modeSet 1034 false)
   refine Fixes.append ?_ (fixes_sb_modeSet 1004 false)
   refine Fixes.append ?_ (fixes_sb_modeSet 1016 false)
   refine Fixes.append ?_ (fixes_sb_modeSet 1015 false)

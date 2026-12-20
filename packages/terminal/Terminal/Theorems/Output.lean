@@ -265,7 +265,7 @@ theorem writes_stated_rejects_earlier :
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
   -- the handback linger wrote before it ended a hyperlink and reset reverse video, the cursor's
-  -- blinking, X10's mouse reports, the meta key's eighth bit, a synchronized update, the margins,
+  -- blinking, X10's mouse reports, a synchronized update, the margins,
   -- the colours and the tab stops
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
