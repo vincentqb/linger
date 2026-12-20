@@ -1792,7 +1792,7 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     -- Repeat counts stop where the screen stops changing (`repeatAtMost`): CHT/CBT reach
     -- a margin within `cols` moves and SU/SD blank the region within its height. Like
     -- tmux, SU therefore pushes at most one region of history. REP stops at a screenful,
-    -- where xterm goes on, and SCOSC and SCORC act only without a parameter, the VT510's form.
+    -- where xterm goes on, and SCOSC acts only without a parameter, the VT510's form.
     match final with
     | 0x40 => (v.insertChars a1).clearPending -- @ ICH
     | 0x41 => v.moveRel 0 (-(Int.ofNat a1)) -- A CUU
@@ -1848,7 +1848,7 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     | 0x73 => -- s SCOSC, with no parameter, or with `?` XTSAVE
       if s.priv == 0x3F then s.params.toList.foldl (fun w p => w.saveMode p.1) v
       else if s.params.isEmpty then v.saveCursor else v
-    | 0x75 => if s.params.isEmpty then v.restoreCursor else v -- u SCORC, with no parameter
+    | 0x75 => v.restoreCursor -- u SCORC, with any parameters
     | _ => v -- DA/DSR/CPR/… : queries we don't act on
 
 /-! ## Byte-at-a-time parser -/

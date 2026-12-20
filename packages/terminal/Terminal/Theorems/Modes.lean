@@ -1026,16 +1026,14 @@ theorem vt_conforms_rejects_scosc_parameter :
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.restore, h2, h1, (hR _).2.2.2.1] at h3
   exact absurd h3 (by decide +kernel)
 
-theorem vt_conforms_rejects_scorc_parameter :
+theorem vt_conforms_rejects_scorc_parameter_ignored :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
               Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
-            Vt.Live Vt.Vt.init
-                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) (Vt.Ref.Seq.bytes .decrc)
-                  Vt.Vt.feed)
+            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
               Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
@@ -1043,19 +1041,22 @@ theorem vt_conforms_rejects_scorc_parameter :
               s.Ok →
               Vt.Ref.Same
                 (screen
-                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) (Vt.Ref.Seq.bytes .decrc)
-                      Vt.Vt.feed)
-                    v s.bytes))
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) [0x7F] Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `CSI 1 u` restores nothing, so the cursor stays after `a`; read as DECRC, it goes home
   rintro ⟨scr, hR, hS⟩
-  have h :=
-    (hS _ (.scorc [1]) (.feed (.init 2 1) [0x61]) (by decide +kernel)
+  have h1 :=
+    (hS _ .decstr (.feed (.init 2 1) [0x61]) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
+  have h2 :=
+    (hS _ (.scorc [1]) (.feed (.feed (.init 2 1) [0x61]) (Vt.Ref.Seq.bytes .decstr))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.1
-  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, List.cons_ne_nil, ↓reduceIte, (hR _).2.2.2.1] at h
-  exact absurd h (by decide +kernel)
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.restore, h1, (hR _).2.2.2.1] at h2
+  exact absurd h2 (by decide +kernel)
 
 theorem vt_conforms_rejects_lock_ignored :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,

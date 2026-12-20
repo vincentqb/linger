@@ -495,18 +495,18 @@ CPL as a vertical motion and CR, CHT as that many HT, HPA as CHA, HPR as CUF, VP
 as CUP; ED and EL as the model reads them, but ED 3, which erases the history, and an ED of 3
 written otherwise, which is rewritten to ED 3; DECSTBM, but with a bottom of 0 written, which the
 terminal reads as its last row and VTE 0.84.3 and tmux 3.8a read as row 1, refusing the region,
-and which is rewritten with the bottom omitted; SCOSC and SCORC with no parameter; SU, SD with at
-most one parameter, CBT and TBC, which depart from the model, and so does DECSLRM
+and which is rewritten with the bottom omitted; SCOSC and SCORC with no parameter, and SCORC with
+parameters, which the terminal, Ghostty 1.4.0, VTE and tmux read as SCORC, kitty 0.51.1 ignores
+and xterm 414 reads on past as the same sequence, rewritten with none; SU, SD with at most one
+parameter, CBT and TBC, which depart from the model, and so does DECSLRM
 (`CSI Pl ; Pr s`); REP; SGR (`sgrVerdict`); SM and RM (`modesVerdict`); the image size queries
 (`CSI 14 t`, `CSI 16 t`), which depart from it; and every other withheld: an ED from 4 and an EL
 from 3, which ECMA-48 does not define and the terminal ignores, as Ghostty 1.4.0, kitty 0.51.1,
 VTE, tmux and xterm 414 ignore the EL and VTE, tmux and xterm the ED, where Ghostty and kitty read
-ED 22 as pushing the screen into the history, then clearing it, SCORC with a parameter, which the
-terminal and kitty ignore, Ghostty, VTE and tmux read as SCORC and xterm reads on past as the same
-sequence, xterm's highlight tracking (SD with more parameters), the window operations, DECLL, CTC,
-ECMA-48's SD (`CSI Ps ^`), the media copy (MC), which the terminal ignores and a client with a
-printer would print, and under MC 5 stop drawing, what linger draws, and every request the
-terminal does not own, among them. -/
+ED 22 as pushing the screen into the history, then clearing it, xterm's highlight tracking (SD with
+more parameters), the window operations, DECLL, CTC, ECMA-48's SD (`CSI Ps ^`), the media copy
+(MC), which the terminal ignores and a client with a printer would print, and under MC 5 stop
+drawing, what linger draws, and every request the terminal does not own, among them. -/
 @[expose]
 def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Verdict :=
   let vs := ps.map fun p => p.1
@@ -551,7 +551,7 @@ def plainVerdict (body : List UInt8) (ps : List (Nat × Bool)) (f : UInt8) : Ver
     else .reads [.decstbm v0 v1]
   | 0x73 => if vs = [] then .reads [.scosc []] else .departs .margins
   | 0x74 => if v0 = 14 ∨ v0 = 16 then .departs .images else .withheld
-  | 0x75 => if vs = [] then .reads [.scorc []] else .withheld
+  | 0x75 => if vs = [] then .reads [.scorc []] else .rewrites (Vt.Ref.Seq.scorc []).bytes
   | _ => .withheld
 
 /-- The verdict of a control sequence with the private marker `?`, no intermediate byte and the

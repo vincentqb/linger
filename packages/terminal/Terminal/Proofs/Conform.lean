@@ -180,25 +180,28 @@ theorem sgr_le (b : Ref.Sgr) : ∀ n ∈ b.params, n ≤ 65535 := by
   | _ =>
     simp [Ref.Sgr.params] at hn; omega
 
-/-- SCOSC or SCORC with a parameter dispatches to nothing. -/
-theorem scoParams_none {v : Vt} {t : CsiState} {p : PState} (ps : List Nat) (final : UInt8)
-    (hf : final = 0x73 ∨ final = 0x75) (hps : ps ≠ []) (hi : t.ignore = false) (hpv : t.priv = 0)
+/-- SCOSC with a parameter dispatches to nothing. -/
+theorem scoscParams_none {v : Vt} {t : CsiState} {p : PState} (ps : List Nat) (hps : ps ≠ [])
+    (hi : t.ignore = false) (hpv : t.priv = 0)
     (hpar : t.params.toList = ps.map fun n => (n, false)) :
-    Vt.csiDispatch { v with pstate := p } t final = { v with pstate := p } := by
+    Vt.csiDispatch { v with pstate := p } t 0x73 = { v with pstate := p } := by
   have hne : t.params.isEmpty = false := by
     rw [← Array.isEmpty_toList, hpar]
     cases ps with
     | nil => exact absurd rfl hps
     | cons a as => rfl
-  rcases hf with rfl | rfl
-  · unfold Vt.csiDispatch
-    rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
-    show (if (t.priv == 0x3F) = true then _ else if t.params.isEmpty = true then _ else _) = _
-    rw [ite_eq_right (by simp [hpv]), ite_eq_right (by simp [hne])]
-  · unfold Vt.csiDispatch
-    rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
-    show (if t.params.isEmpty = true then _ else _) = _
-    rw [ite_eq_right (by simp [hne])]
+  unfold Vt.csiDispatch
+  rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
+  show (if (t.priv == 0x3F) = true then _ else if t.params.isEmpty = true then _ else _) = _
+  rw [ite_eq_right (by simp [hpv]), ite_eq_right (by simp [hne])]
+
+/-- SCORC dispatches to DECRC's restore, whatever its parameters. -/
+theorem scorc_restores {v : Vt} {t : CsiState} {p : PState} (hi : t.ignore = false)
+    (hpv : t.priv = 0) :
+    Vt.csiDispatch { v with pstate := p } t 0x75 = Vt.restoreCursor { v with pstate := p } := by
+  unfold Vt.csiDispatch
+  rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
+  rfl
 
 /-! ## The sequences that need more than one step -/
 
@@ -410,7 +413,7 @@ theorem conf_scosc {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps : 
       csi_codes_feed ps 0x73 hps hlen hle (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he]
     refine same_ground_last (by not_print) ?_
-    rw [scoParams_none ps 0x73 (Or.inl rfl) hps hi hpv hpar,
+    rw [scoscParams_none ps hps hi hpv hpar,
       show Ref.Seq.act (screenOf v) (.scosc ps) = screenOf v from ite_eq_right hps]
     exact same_refl _
 
@@ -424,13 +427,12 @@ theorem conf_scorc {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8n
     rw [Ref.Seq.bytes, csi_bare_feed _ (by decide) (by decide) hg hu, (sco_bare _).2]
     refine same_ground_last (by not_print) ?_
     exact restoreCursor_ok (w := { v with pstate := .csi {} }) (facts_pstate hf (.csi {}))
-  · obtain ⟨t, p, hpv, hi, hpar, he⟩ :=
+  · obtain ⟨t, p, hpv, hi, -, he⟩ :=
       csi_codes_feed ps 0x75 hps hlen hle (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he]
     refine same_ground_last (by not_print) ?_
-    rw [scoParams_none ps 0x75 (Or.inr rfl) hps hi hpv hpar,
-      show Ref.Seq.act (screenOf v) (.scorc ps) = screenOf v from ite_eq_right hps]
-    exact same_refl _
+    rw [scorc_restores hi hpv]
+    exact restoreCursor_ok (w := { v with pstate := p }) (facts_pstate hf p)
 
 /-- XTSAVE's dispatch of parameters `ns` saves each in turn, from the modes it leaves alone. -/
 theorem foldl_saveMode (ns : List Nat) (w : Vt) :

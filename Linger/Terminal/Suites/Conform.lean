@@ -33,13 +33,14 @@ saved cursor and the character sets, keeping autowrap on and the cursor where it
 erases the history and keeps the title; SGR 8 and 28 conceal and reveal, 21 underlines doubly and
 24 ends both underlines, and `4:0` to `4:5` set the underline's style, no sub-parameter read as a
 parameter of its own; DEC Special Graphics draws the VT100's table, `_` as a blank and `0` as
-itself; `CSI s` and `CSI u` with a parameter do nothing; HP's memory lock and unlock (`ESC l`,
-`ESC m`) set the region's top; DECRC and leaving the alternate screen with 1049 restore the
-character sets; CAN and SUB cancel a sequence or a string, SUB drawing `␦`; a C1 control is
-ignored; inside a sequence a byte from A0 to FE reads as the byte 0x80 below it, a C1 byte waits
-for the byte after it and FF drops the sequence; after a string's ESC a control executes, `\` and,
-in an OSC, BEL end the string, and any other byte abandons it; and malformed UTF-8 prints one
-U+FFFD for each maximal subpart, a format character attaching to the character before it. -/
+itself; `CSI s` with a parameter does nothing and `CSI u` with one restores as DECRC does; HP's
+memory lock and unlock (`ESC l`, `ESC m`) set the region's top; DECRC and leaving the alternate
+screen with 1049 restore the character sets; CAN and SUB cancel a sequence or a string, SUB
+drawing `␦`; a C1 control is ignored; inside a sequence a byte from A0 to FE reads as the byte
+0x80 below it, a C1 byte waits for the byte after it and FF drops the sequence; after a string's
+ESC a control executes, `\` and, in an OSC, BEL end the string, and any other byte abandons it;
+and malformed UTF-8 prints one U+FFFD for each maximal subpart, a format character attaching to
+the character before it. -/
 
 namespace Linger.Terminal.Suites.Conform
 
@@ -173,9 +174,8 @@ def drawn : IO Unit := do
   let moved :=
     (Vt.init 4 2).feed
       (Seq.bytes .decsc ++ [0x61] ++ Seq.bytes (.scosc [1]) ++ [0x62] ++ Seq.bytes (.scorc [1]))
-  let back := moved.feed (Seq.bytes .decrc)
-  expect (moved.cursorPos == (2, 0) && back.cursorPos == (0, 0))
-      "CSI s and CSI u with a parameter save and restore nothing, as in xterm, where SCOSC and SCORC take none"
+  expect (moved.cursorPos == (0, 0))
+      "CSI s with a parameter saves nothing, as Ghostty, kitty and xterm read it without left and right margins, and CSI u with one restores what DECSC saved, as DEC STD 070 ignores the parameter"
   let locked :=
     (Vt.init 2 3).feed
       ([0x61, 0x0D, 0x0A] ++ Seq.bytes .memLock ++ [0x62, 0x0D, 0x0A, 0x63, 0x0D, 0x0A, 0x64])

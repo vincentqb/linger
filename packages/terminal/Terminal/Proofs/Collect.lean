@@ -1570,6 +1570,11 @@ theorem plainVerdict_len {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8} {b
         simp only [Ref.csi, Ref.params, List.length_append, List.length_cons, List.length_nil]
         omega
     · cases h
+  · split at h
+    · cases h
+    · injection h with h
+      subst h
+      decide
 
 /-- Sequences each a set or reset of a DEC private mode whose number xterm reads, or the keypad's
 mode: what `Stream.decModes` adds to the modes it keeps. -/

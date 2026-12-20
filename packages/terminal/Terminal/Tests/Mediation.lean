@@ -524,6 +524,19 @@ example :
         ((profileVt.feed (csiOf "6 q")).feed (csiOf "0 q")).modes := by
   native_decide
 
+/-- SCORC with parameters, which the terminal reads as SCORC, as DEC STD 070 ignores a parameter a
+function does not implement: `1u`, `0u`, `1;2u` and `1:2u` shown as `u`, and `u` as written; and
+after DECSC and a print the terminal restores the cursor for `1u` as for `u`. -/
+example :
+    seenAllSplits profileVt (csiOf "1u") (csiOf "u", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "0u") (csiOf "u", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "1;2u") (csiOf "u", [], .ground) = true ∧
+      seenAllSplits profileVt (csiOf "1:2u") (csiOf "u", [], .ground) = true ∧
+      passthroughAllSplits profileVt (csiOf "u") = true ∧
+      ((profileVt.feed ([ESC, 0x37] ++ "ab".toUTF8.toList)).feed (csiOf "1u")).cursorPos ==
+        ((profileVt.feed ([ESC, 0x37] ++ "ab".toUTF8.toList)).feed (csiOf "u")).cursorPos := by
+  native_decide
+
 /-- An SGR rewritten to what the terminal reads in it, `58;5;38;5;300`: the underline's colour,
 entry 38 of the palette, blink, and 300, which is no attribute, shown as `58:5:38;5`; and the
 terminal reads the two alike, 58 and its colour as one attribute. -/

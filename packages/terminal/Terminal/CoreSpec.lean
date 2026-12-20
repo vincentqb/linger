@@ -599,12 +599,13 @@ Special Graphics draws `_` as a space, the blank of the VT100's table, as VTE dr
 leaves the cell empty, kitty draws a no-break space and Ghostty and tmux draw the `_`; synchronized
 output (2026) changes nothing a screen shows but its mode, which VTE and xterm do not keep; XTSAVE
 leaves the alternate screens unsaved, as kitty does, where Ghostty, VTE and xterm save which is
-shown; SCORC with a parameter ends at its final byte, as ECMA-48 ends a sequence, and does nothing,
-as kitty reads it, where Ghostty, VTE and tmux restore the cursor and xterm reads on past it as the
-same sequence; and a control sequence of more than 30 parameters does nothing, where xterm acts on
-it, its 30th parameter's digits running on past further separators. Insert mode and wide
-characters are outside the model. The pen keeps no underline colour (SGR 58), so a repaint, as on
-a reattach, shows a coloured underline in the default colour.
+shown; SCORC with a parameter ends at its final byte, as ECMA-48 ends a sequence, and restores the
+cursor, as DEC STD 070 ignores a parameter a function does not implement (3.5.1.3) and Ghostty, VTE
+and tmux read it, where kitty ignores the sequence and xterm reads on past it as the same sequence;
+and a control sequence of more than 30 parameters does nothing, where xterm acts on it, its 30th
+parameter's digits running on past further separators. Insert mode and wide characters are outside
+the model. The pen keeps no underline colour (SGR 58), so a repaint, as on a reattach, shows a
+coloured underline in the default colour.
 
 How a row ends departs from three members at an edge of the principle: Ghostty and xterm keep a
 row soft after EL 1 from its last column and harden it after ECH short of that column, and Ghostty
@@ -1416,11 +1417,11 @@ blink for 0 and the odd shapes: 1 to 4 as the VT520 defines them and 5 and 6 as 
 which all five read alike, and 0, which the VT520 and xterm make a blinking block, the terminal's
 own shape, blinking, as Ghostty, kitty, VTE and tmux show their own: a variation point. XTSAVE
 saves each mode it names (`saveSlot`). SCOSC and SCORC save and restore the cursor as DECSC and
-DECRC do, and only in the VT510's form, with no parameter: with one, SCOSC does nothing, as
+DECRC do. SCOSC saves only in the VT510's form, with no parameter: with one, it does nothing, as
 Ghostty, kitty and xterm read it without left and right margins, where VTE and tmux save the
-cursor, and SCORC ends at its final byte, as ECMA-48 ends a sequence, and does nothing, as kitty
-reads it, where Ghostty, VTE and tmux restore the cursor and xterm reads on past it as the same
-sequence. HP's memory lock makes the cursor's row the scroll
+cursor. SCORC restores with any parameters, which DEC STD 070 ignores as unimplemented (3.5.1.3),
+as Ghostty, VTE and tmux read it, where kitty ignores the sequence with one and xterm reads on past
+it as the same sequence. HP's memory lock makes the cursor's row the scroll
 region's top, when it is above the bottom, and memory unlock the screen's top; neither moves the
 cursor, as xterm does. The underline styles: 0 none, 2 double, and 1 and the curly, dotted and
 dashed 3 to 5 single, as linger draws no curly underline; any other leaves the pen as it was. SUB
@@ -1565,7 +1566,7 @@ def Seq.act (s : Screen) : Seq → Screen
   | .designate g1 graphics => if g1 then { s with g1 := graphics } else { s with g0 := graphics }
   | .shift out => { s with so := out }
   | .scosc ps => if ps = [] then { s with saved := s.cursor } else s
-  | .scorc ps => if ps = [] then s.restore else s
+  | .scorc _ => s.restore
   | .memLock => if s.y < s.bot then { s with top := s.y } else s
   | .memUnlock => { s with top := 0 }
   | .underlineStyle k =>

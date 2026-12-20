@@ -539,6 +539,27 @@ theorem stream_exact_rejects_shape_several_withheld :
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
+theorem stream_exact_rejects_scorc_parameter_withheld :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+            ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  have ok : ∀ t ∈ [Stream.Token.csi none [1] 0x75], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
+  exact absurd this (by decide +kernel)
+
 theorem resize_ends_update (v : Vt.Vt) (cols rows : Nat)
     (resized : Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount) :
     (Mediation.feed (v.resize cols rows) .ground Render.syncAsk).replies = Render.syncReset :=
@@ -588,9 +609,9 @@ theorem passes_listed_rejects_scorc_parameter :
                 t.bytes →
               t.passes = true := by
   intro h
-  -- SCORC with a parameter, which the terminal ignores and xterm reads on past as the same
-  -- sequence, which the mediator withholds, where one that showed it as written would have a
-  -- client's xterm take what follows it into the sequence
+  -- SCORC with a parameter, which xterm reads on past as the same sequence and the mediator
+  -- rewrites as `CSI u`, where one that showed it as written would have a client's xterm take
+  -- what follows it into the sequence
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.csi none [1] 0x75)
       (by

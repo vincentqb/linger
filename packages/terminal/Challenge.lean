@@ -3674,16 +3674,14 @@ theorem vt_conforms_rejects_scosc_parameter :
   sorry
 
 @[kills vt_conforms]
-theorem vt_conforms_rejects_scorc_parameter :
+theorem vt_conforms_rejects_scorc_parameter_ignored :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
               Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
-            Vt.Live Vt.Vt.init
-                (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) (Vt.Ref.Seq.bytes .decrc)
-                  Vt.Vt.feed)
+            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
               Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
@@ -3691,9 +3689,7 @@ theorem vt_conforms_rejects_scorc_parameter :
               s.Ok →
               Vt.Ref.Same
                 (screen
-                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) (Vt.Ref.Seq.bytes .decrc)
-                      Vt.Vt.feed)
-                    v s.bytes))
+                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) [0x7F] Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
   sorry
 
@@ -5125,6 +5121,24 @@ theorem stream_exact_rejects_shape_several_withheld :
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
             ((Stream.withholds [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
+@[kills stream_exact]
+theorem stream_exact_rejects_scorc_parameter_withheld :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+            ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
+                  (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   sorry

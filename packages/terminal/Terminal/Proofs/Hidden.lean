@@ -1291,14 +1291,6 @@ theorem plain_idle (v : Vt) {s : CsiState} (hp : s.priv = 0) (hi : s.ignore = fa
             (by
               simp only [List.length_map] at *; omega)
     | split at h <;> cases h; done
-    | split at h
-      · cases h
-      · rename_i hne
-        rw [Reads.d75 v (ht _)]
-        have hsz' : s.params.size ≠ 0 := by
-          intro h0
-          exact hne (List.map_eq_nil_iff.2 (List.eq_nil_of_length_eq_zero (by omega)))
-        simp [Array.isEmpty, hsz']
     | refine d_other v s ?_
       simp only [vtFinals, List.mem_cons, List.not_mem_nil, or_false, not_or]
       repeat' constructor
@@ -2628,6 +2620,13 @@ theorem plain_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UInt
       subst h
       exact stbm_rw hb hps hm hig hc.2
     · cases h
+  · split at h
+    · cases h
+    · injection h with h
+      subst h
+      exact
+        plain_feed_congr (a := []) hb (by decide) hps (by decide) (by decide)
+          ((Reads.d75 v (Reads.taken_plain rfl rfl _)).trans (Reads.d75 v (ht _)).symm)
 
 /-! ## A DECSET or DECRST the mediator rewrites -/
 

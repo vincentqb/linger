@@ -2095,10 +2095,7 @@ theorem PadsOk.csiDispatch {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderabl
         · exact h.of_view rfl
         · exact h
     -- SCORC, and every other final byte
-    next =>
-      split
-      · exact h.of_view rfl
-      · exact h
+    next => exact h.of_view rfl
     next => exact h
 
 theorem PadsOk.acceptChar {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (n : Nat) :

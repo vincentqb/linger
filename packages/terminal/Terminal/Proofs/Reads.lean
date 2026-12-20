@@ -804,7 +804,7 @@ theorem d73q (v : Vt) {s : CsiState} (h : Taken s 0x73) (hp : s.priv = 0x3F) :
   rfl
 
 theorem d75 (v : Vt) {s : CsiState} (h : Taken s 0x75) :
-    v.csiDispatch s 0x75 = (if s.params.isEmpty then v.restoreCursor else v) := by
+    v.csiDispatch s 0x75 = v.restoreCursor := by
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 

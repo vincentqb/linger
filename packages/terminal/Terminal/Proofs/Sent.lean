@@ -4097,7 +4097,7 @@ theorem decModes_rewrites {body : Bytes} {ns : List Nat} {on : Bool} {final : UI
     · exact several_nil
 
 theorem plain_rewrites {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8} {b : Bytes}
-    (hl : ps.length ≤ seps body + 1) (h6 : f ≠ 0x6D)
+    (hl : ps.length ≤ seps body + 1) (hnil : body = [] → ps = []) (h6 : f ≠ 0x6D)
     (h : Stream.plainVerdict body ps f = .rewrites b) : b ≠ [0x1B, 0x5B] ++ body ++ [f] ∧ Low b := by
   unfold Stream.plainVerdict at h
   dsimp only at h
@@ -4131,6 +4131,19 @@ theorem plain_rewrites {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8} {b :
         omega
       · exact low_append.mpr ⟨low_append.mpr ⟨by decide, params_low _⟩, by decide⟩
     · cases h
+  · split at h
+    · cases h
+    · rename_i hvs
+      injection h with h
+      subst h
+      refine ⟨fun heq => hvs ?_, by decide⟩
+      have hb : ([] : Bytes) = body :=
+        List.append_cancel_left
+          (List.append_cancel_right
+            ((show (Ref.Seq.scorc []).bytes = [0x1B, 0x5B] ++ [] ++ [0x75] from rfl).symm.trans
+              heq))
+      rw [hnil hb.symm]
+      rfl
 
 theorem dec_rewrites {body : Bytes} {c : Stream.Csi} (hc : Stream.Csi.read body = c)
     (hm : c.marker = some 0x3F) (hl : c.params.length ≤ seps body + 1) {f : UInt8} {b : Bytes}
@@ -4228,7 +4241,8 @@ theorem csi_rewrites (body : Bytes) (f : UInt8) (hf : f < 0x80) (b : Bytes)
   split at h
   · rename_i hm hi
     exact ne_low_of
-      (plain_rewrites (by rw [List.length_map]; exact hl) (fun h6 => hs ⟨hm, hi, h6⟩) h)
+      (plain_rewrites (by rw [List.length_map]; exact hl) (fun h0 => by rw [← hc, h0]; rfl)
+        (fun h6 => hs ⟨hm, hi, h6⟩) h)
   · rename_i hm _
     exact dec_rewrites hc hm hl h
   · obtain ⟨-, -, rfl, ⟨k, -, hlen, rfl⟩ | ⟨-, rfl⟩⟩ := interVerdict_rewrites h

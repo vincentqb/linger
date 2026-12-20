@@ -809,10 +809,9 @@ theorem csiDispatch_private_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (h
     v.csiDispatch s 0x75 = v := by
   unfold Vt.csiDispatch; rw [ite_eq_left (by simp [CsiState.takes, hi, hp])]
 
-/-- Public ANSI `CSI u` with no parameter still restores the saved cursor and pen. -/
-theorem csiDispatch_public_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0)
-    (hn : s.params.isEmpty = true) : v.csiDispatch s 0x75 = v.restoreCursor := by
-  simp [Vt.csiDispatch, CsiState.takes, hi, hp, Array.isEmpty_iff.mp hn]
+/-- Public ANSI `CSI u` restores the saved cursor and pen, whatever its parameters. -/
+theorem csiDispatch_public_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
+    v.csiDispatch s 0x75 = v.restoreCursor := by simp [Vt.csiDispatch, CsiState.takes, hi, hp]
 
 /-- DECSC records the cursor with its wrap-pending flag, the pen, origin mode and the character
 sets. -/
