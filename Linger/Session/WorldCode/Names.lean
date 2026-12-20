@@ -24,7 +24,10 @@ removal of an entry whose session is gone, hold the names lock, `names/.lock`; a
 lock to place an entry, since it places one only where none is. A command's load of the table
 moves each entry whose name holds a bidirectional control, as an older linger left it, as a rename
 would (`Names.migrate`), holding the names lock it takes at one attempt; a daemon's look at a name
-reads the table as it is. -/
+reads the table as it is. A rename that replaces a session under its name, and a load's move of an
+entry onto a key, sweep the files of the session it replaced (`sweepReplaced`), and a listing of
+every session those of each session no name leads to (`sweep`), holding the names lock and the
+session's locks. -/
 
 namespace Linger.Session.Shell.Names
 
@@ -161,6 +164,91 @@ def withLock {α : Type} (action : IO α) : IO α := do
   | none =>
     throw (IO.userError "the names are being changed by another rename")
 
+/-! ## The files no name leads to -/
+
+/-- The files of the state directory, of its `logs` and of its `.locks`, once linger judged each
+directory as it judges every one it keeps (`Paths.ensureDir`); a directory that is not there holds
+none. -/
+private def stateFiles : IO (List Linger.Session.Migrate.File) := do
+  let state ← Paths.stateDir
+  let mut files : Array Linger.Session.Migrate.File := #[]
+  for sub in ["", "logs", ".locks"] do
+    let dir := if sub.isEmpty then state else s!"{state}/{sub}"
+    if ← System.FilePath.isDir dir then
+      Paths.ensureDir dir
+      for entry in ← System.FilePath.readDir dir do
+        files := files.push { dir := sub, name := entry.fileName }
+  return files.toList
+
+/-- The path of the file `f` of the state directory `state`. -/
+private def pathOf (state : String) (f : Linger.Session.Migrate.File) : String :=
+  if f.dir.isEmpty then s!"{state}/{f.name}" else s!"{state}/{f.dir}/{f.name}"
+
+/-- **Sweep the session ID `id`**, holding its locks, of the names table `table`, of the IDs of the
+sessions a rename replaced, `replaced`, and of the files of the state directory, `files`: unless a
+command holds the wait lock of one of its reports (`Os.Shell.lockHeld`), as one that began a
+request of the ID does until it reads no more of it, each file the names directory's sweep says
+goes (`Linger.Session.names`) but its lock files, which go as its locks are let go, once nothing
+names the ID (`Locks.release`), a wait lock's holding it, as a daemon deletes one; and so do its
+socket and its notification socket, on which no daemon listens while its locks are held. -/
+private def sweepId (table : Table) (replaced : List String)
+    (files : List Linger.Session.Migrate.File) (id : String) : IO Unit := do
+  let state ← Paths.stateDir
+  let mine := files.filter (·.id == some id)
+  let waits := mine.filter (·.name.endsWith ".wait")
+  let waited ← waits.anyM fun f => Os.Shell.lockHeld (pathOf state f)
+  let gone := Linger.Session.names.sweep table (if waited then [id] else []) replaced mine
+  for f in gone.filter (·.dir != ".locks") do
+    let path := pathOf state f
+    if waits.contains f then
+      let fd ← Os.Shell.flock Linger.Os.Env.fileMode path
+      if fd ≥ 0 then
+        let held := fd.toUInt64.toUInt32
+        try
+          Os.Shell.unlinkHeld held path
+        finally
+          Os.Shell.close held
+    else
+      discard <| (IO.FS.removeFile path).toBaseIO
+  unless gone.isEmpty do
+    for path in [← Paths.socketPath id, ← Paths.notifyPath id] do
+      discard <| (IO.FS.removeFile path).toBaseIO
+
+/-- **Sweep the session ID `id`, which a rename or a load's move replaced under its name**, as its
+caller does, holding the names lock and the ID's locks, once it placed the name or failed to: the
+files of the state directory, then the names table, read in that order, and every file of the ID
+goes unless a command waits for one of its reports (`sweepId`). It throws nothing: what it cannot
+remove stays. -/
+def sweepReplaced (id : String) : IO Unit := do
+  try
+    let files ← stateFiles
+    sweepId (← read) [id] files id
+  catch _ =>
+    pure ()
+
+/-- **Sweep the files no name leads to**, as a listing of every session does: the files of the
+state directory and then the names table, read in that order holding the names lock, so that a
+start that places the entry of the fresh ID it claimed, as it does before it writes any other file
+of the ID, leaves the ID named, or its claim lock alone listed, which the release of the ID's locks
+keeps while an entry leads to it (`Locks.release`); and then, once `between` ran, each ID that no
+name leads to and no other process holds a lock of, taken at one attempt each, loses its files
+(`sweepId`). It takes the names lock at one attempt, and only where a first look without it finds a
+file to sweep, so that it never waits for a rename. It throws nothing and tells nothing, since no
+name leads to what it removes. -/
+def sweep (between : IO Unit := pure ()) : IO Unit := do
+  try
+    if (Linger.Session.names.sweep (← read) [] [] (← stateFiles)).isEmpty then
+      return
+    discard <|
+        withLockBy (← Os.Shell.monotonicMs) do
+          let files ← stateFiles
+          let table ← read
+          between
+          for id in ((Linger.Session.names.sweep table [] [] files).filterMap (·.id)).eraseDups do
+            discard <| (Paths.withSessionLock id (sweepId table [] files id)).toBaseIO
+  catch _ =>
+    pure ()
+
 /-- The IDs some session's files have now: a socket, live or stale, a checkpoint or an end record,
 once each. -/
 private def filedIds : IO (List String) := do
@@ -170,14 +258,18 @@ private def filedIds : IO (List String) := do
 /-- Move the entry `old` of the table `table` to `new`, as a rename moves one, with a rename that
 may not replace (`move`); onto a key that leads to the ID it is, holding that ID's locks, at one
 attempt, while no session's files have it, so that no start takes the name meanwhile
-(`Paths.withSessionLockBy`): `false` when it moves nothing. -/
+(`Paths.withSessionLockBy`), and then sweeping what files that ID has, which no name leads to once
+the entry has the key (`sweepReplaced`): `false` when it moves nothing. -/
 private def migrateOne (table : Table) (old new : String) : IO Bool := do
   try
     if Linger.Session.names.resolve table new == some new then
       Paths.withSessionLockBy new (← Os.Shell.monotonicMs) do
           if (← filedIds).contains new then
             return false
-          move old new
+          let moved ← move old new
+          if moved then
+            sweepReplaced new
+          return moved
     else
       move old new
   catch _ =>

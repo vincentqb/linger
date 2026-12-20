@@ -3,6 +3,7 @@ module
 public import Linger.Display.Suites.Overview
 import Linger.Os.CoreCode.Env
 import Linger.Session.Suites.Migrate
+import Linger.Session.Suites.Sweep
 import Linger.Session.WorldCode.Paths
 import Linger.Target.CoreCode.Name
 
@@ -23,8 +24,9 @@ directory to judge, so neither judges it or starts linger there: each fails.
 linger also refuses a LINGER_DIR others may enter and one its owner may not write in, leaving each
 as it was, and reaches HOME's state through a link at `.local/state/linger`, but not at the
 `<host>` it chose below it. Where nothing names a directory for the state, its place is why linger
-refuses; an upgraded image works in the state its handoff is in; and the move of an older linger's
-sessions runs between scratch places (`Linger.Session.Suites.Migrate`). -/
+refuses; an upgraded image works in the state its handoff is in; the move of an older linger's
+sessions runs between scratch places (`Linger.Session.Suites.Migrate`); and the sweep of the files
+no name leads to runs in one (`Linger.Session.Suites.Sweep`). -/
 
 namespace Linger.Session.Suites.Paths
 
@@ -557,6 +559,7 @@ def run : IO UInt32 := do
   stateHome
   statePlaces
   Linger.Session.Suites.Migrate.run
+  Linger.Session.Suites.Sweep.run
   -- The overview's verdict counts these checks' failures too.
   Linger.Display.Suites.Overview.run
 

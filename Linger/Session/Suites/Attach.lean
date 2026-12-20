@@ -303,6 +303,19 @@ private def endSeen (e : Env) (name echo : String) (status : Nat) : IO Bool := d
   let gone ← await s!"the daemon of {name} to end" (hasEnded pid)
   return attached && gone
 
+/-- The files of the session ID `id` in the suite's state directory, its `logs` and its `.locks`,
+each below the state directory: every one whose name is the ID, a dot and more, as linger names
+each file it keys by an ID. -/
+private def filesOf (e : Env) (id : String) : IO (List String) := do
+  let mut found := []
+  for sub in ["", "/logs", "/.locks"] do
+    let dir := System.FilePath.mk s!"{e.dir}{sub}"
+    if ← dir.isDir then
+      for entry in ← dir.readDir do
+        if entry.fileName.startsWith s!"{id}." then
+          found := found ++ [s!"{sub}/{entry.fileName}"]
+  return found
+
 /-- A program's own end leaves its terminal as the name's final screen, seen or not
 (`step_final_screen`): a capture shows it, screen and history, once the session has ended, until a
 kill discards it or the next session under the name starts; a kill's ending leaves none. A
@@ -422,19 +435,73 @@ private def finalChecks (e : Env) : IO Unit := do
   expect (cutRc == 1 && has cutErr "connection lost for 'fin-cut'" && cutCount == 2)
       s!"a capture a live daemon cuts twice says the connection was lost (rc={cutRc}, cut \
         {cutCount}: {cutErr.trimAscii})"
-  -- a rename onto the name of a session whose ending was seen takes it as a start does: the
-  -- final screen goes, so once the renamed session moves on, the name has no session
+  -- a rename onto the name of a session whose ending was seen takes it as a start does, and
+  -- replaces that session: every file of it goes, its final screen, end record, log and lock
+  -- files, so once the renamed session moves on, the name has no session to capture or wait for
   let rnSeen ← endSeen e "fin-rn" "rn-$((6*7))" 0
+  let rnLeft ← filesOf e "fin-rn"
   let (rnStartRc, _, _) ← e.cli #["start", "fin-rn-b", "sleep", "600"]
   let (rnInRc, _, _) ← e.cli #["rename", "fin-rn-b", "fin-rn"]
+  let rnKept ← filesOf e "fin-rn"
   let (rnOutRc, _, _) ← e.cli #["rename", "fin-rn", "fin-rn-c"]
   let (rnRc, _, rnErr) ← e.cli #["capture", "fin-rn"]
+  let (rnWaitRc, _, _) ← e.cli #["wait", "fin-rn"]
   expect
-      (rnSeen && rnStartRc == 0 && rnInRc == 0 && rnOutRc == 0 && rnRc == 127 &&
-        has rnErr "no session")
-      s!"a rename onto the name of a session whose ending was seen removes its final screen \
-        (rc={rnStartRc}, {rnInRc}, {rnOutRc}, {rnRc})"
+      (rnSeen && rnLeft.contains "/fin-rn.end" && rnStartRc == 0 && rnInRc == 0 && rnKept.isEmpty &&
+        rnOutRc == 0 &&
+        rnRc == 127 &&
+        has rnErr "no session" &&
+        rnWaitRc == 127)
+      s!"a rename onto the name of a session whose ending was seen removes every file of it \
+        (rc={rnStartRc}, {rnInRc}, {rnOutRc}, {rnRc}, {rnWaitRc}; left {rnLeft}, kept {rnKept})"
   let _ ← e.cli #["kill", "fin-rn-c"]
+  -- so does one onto the name of an ended session with a fresh ID, as a session started under
+  -- the name of a renamed one has
+  let (faRc, _, _) ← e.cli #["start", "fin-fa", "sleep", "600"]
+  let (faAwayRc, _, _) ← e.cli #["rename", "fin-fa", "fin-fa-r"]
+  let faSeen ← endSeen e "fin-fa" "fa-$((6*7))" 0
+  let faId ←
+    try
+      IO.FS.readFile s!"{e.dir}/names/fin-fa"
+    catch _ =>
+      pure ""
+  let faLeft ←
+    if faId.startsWith "." then
+      filesOf e faId
+    else
+      pure []
+  let (faBackRc, _, _) ← e.cli #["rename", "fin-fa-r", "fin-fa"]
+  let faKept ←
+    if faId.startsWith "." then
+      filesOf e faId
+    else
+      pure []
+  expect
+      (faRc == 0 && faAwayRc == 0 && faSeen && faLeft.contains s!"/{faId}.end" && faBackRc == 0 &&
+        faKept.isEmpty)
+      s!"a rename onto the name of an ended session with a fresh ID removes every file of it \
+        (rc={faRc}, {faAwayRc}, {faBackRc}; {faId}: left {faLeft}, kept {faKept})"
+  let _ ← e.cli #["kill", "fin-fa"]
+  -- and one onto the name of an ended session that a rename gave it, its ID a key: once the name
+  -- leads elsewhere, the key would lead to that session again, so none of its files stays, and
+  -- the key has no session to wait for
+  let (kaRc, _, _) ← e.cli #["start", "fin-ka", "/bin/sh"]
+  let (kaAwayRc, _, _) ← e.cli #["rename", "fin-ka", "fin-kp"]
+  let kaSeen ← endSeen e "fin-kp" "ka-$((6*7))" 0
+  let kaLeft ← filesOf e "fin-ka"
+  let (koRc, _, _) ← e.cli #["start", "fin-ko", "sleep", "600"]
+  let (kaOverRc, _, _) ← e.cli #["rename", "fin-ko", "fin-kp"]
+  let kaKept ← filesOf e "fin-ka"
+  let (kaWaitRc, _, _) ← e.cli #["wait", "fin-ka"]
+  expect
+      (kaRc == 0 && kaAwayRc == 0 && kaSeen && kaLeft.contains "/fin-ka.end" && koRc == 0 &&
+        kaOverRc == 0 &&
+        kaKept.isEmpty &&
+        kaWaitRc == 127)
+      s!"a rename onto the name a rename gave an ended session removes every file of it, so its \
+        key leads nowhere (rc={kaRc}, {kaAwayRc}, {koRc}, {kaOverRc}, {kaWaitRc}; left {kaLeft}, \
+        kept {kaKept})"
+  let _ ← e.cli #["kill", "fin-kp"]
   -- a start over a final screen it cannot read starts, and removes it: only putting it back
   -- after a failed start needs its bytes
   let urSeen ← endSeen e "fin-ur" "ur-$((6*7))" 0

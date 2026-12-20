@@ -3011,8 +3011,10 @@ an entry made for it, neither replacing a name (`Names.move`, `Names.create`). A
 name has whose session is gone is removed first, holding that session's ID, as is a name that is
 its own free ID held, so that no start takes the new name meanwhile, an ID another process holds
 while it reads being tried again for up to `Wait.heldNameMs`; a start that places it first wins,
-and the rename then refuses. A rename that takes a name an ended session had removes the final
-screen its program left, as a start that takes the name does. -/
+and the rename then refuses. A rename that takes a name an ended session had replaces that
+session: every file of it goes, the final screen its program left, as a start that takes the name
+removes it, its end record, its log and its lock files (`Names.sweepReplaced`), whether or not the
+rename placed the name, so that neither that name nor the session's ID leads to it again. -/
 private def cmdRename (env : Env) (new old : String) : IO Found := do
   -- a new name is clean text (`cli_orthogonal`); an older key that starts with `-` stays
   -- reachable, but is no new name
@@ -3059,11 +3061,11 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
                     return false
                   if (table.lookup new).isSome then
                     Names.remove new
-                  -- the name's next session is this one, so the final screen an ended one left
-                  -- under the name goes, as a start's does
+                  -- the name's next session is this one, so the session it replaced goes, its
+                  -- final screen as a start's does, and every other file of it, whether or not the
+                  -- name was placed, since the entry removed may have been its last name
                   let placed ← place
-                  if placed then
-                    discard <| Resume.dropFinal free
+                  Names.sweepReplaced free
                   return placed
             | none =>
               place

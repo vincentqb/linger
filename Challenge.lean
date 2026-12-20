@@ -4184,6 +4184,44 @@ theorem state_moves_whole_rejects_left_behind :
 theorem state_moves_whole_rejects_strands :
     ¬Migrate.MovesWhole (Names.Directory.strands Session.names).relocate := by sorry
 
+theorem records_named : Names.RecordsNamed Session.names := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_kept :
+    ¬Names.RecordsNamed (Names.Directory.sweepsNothing Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_held :
+    ¬Names.RecordsNamed (Names.Directory.sweepsHeld Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_keys :
+    ¬Names.RecordsNamed (Names.Directory.sweepsKeys Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_shadowed :
+    ¬Names.RecordsNamed (Names.Directory.keepsShadowed Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_entered :
+    ¬Names.RecordsNamed (Names.Directory.sweepsEntered Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_strays :
+    ¬Names.RecordsNamed (Names.Directory.sweepsStrays Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_logs :
+    ¬Names.RecordsNamed (Names.Directory.keepsLogs Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_replaced :
+    ¬Names.RecordsNamed (Names.Directory.keepsReplaced Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_entries_only :
+    ¬Names.RecordsNamed (Names.Directory.entriesOnly Session.names) := by sorry
+
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process := by sorry
 
 @[kills runs_what_was_asked]

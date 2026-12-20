@@ -1205,6 +1205,14 @@ def resolveStale (t : Table) (name : String) : Option String :=
 @[expose]
 def nameOfBare (_t : Table) (id : String) : Option String := some id
 
+/-- The files a sweep removes that takes an ID for named as `named'` says, and is otherwise
+`swept`: a wrong sweep's. -/
+@[expose]
+def sweptBy (named' : Table → String → Bool) (t : Table) (held replaced : List String)
+    (files : List Migrate.File) : List Migrate.File :=
+  files.filter fun f =>
+    (Migrate.File.id f).any fun id => !held.contains id && (replaced.contains id || !named' t id)
+
 namespace Directory
 
 /-- A wrong directory: `N`, but a rename refuses once it has waited a second for the names lock
@@ -1271,7 +1279,7 @@ def unguarded (N : Directory) : Directory :=
 /-- A wrong directory: `N`, but a name leads only to its entry's ID and an ID shows only as its
 entry's name, so that a session whose ID is its name, as a session a key names is, cannot be
 reached by its name. The headline that with no entries every name leads to its check is shown to
-reject it. -/
+reject it, as is the one that no record outlives every name that leads to its session. -/
 @[expose]
 def entriesOnly (N : Directory) : Directory :=
   { N with
@@ -1447,6 +1455,71 @@ def strands (N : Directory) : Directory :=
   { N with
     relocate := fun old target =>
       N.relocate (old.filter fun g => !g.names.any target.taken.contains) target }
+
+/-- A wrong directory: `N`, but a sweep removes nothing, as no command swept before, so that the
+records of a session a rename replaced outlive it, and come back under a key that named them once
+that key is free. The headline that no record outlives every name that leads to its session is
+shown to reject it. -/
+@[expose]
+def sweepsNothing (N : Directory) : Directory := { N with sweep := fun _ _ _ _ => [] }
+
+/-- A wrong directory: `N`, but a sweep takes no live process for a holder of a session's lock, so
+that it removes the files of a session whose daemon still runs, or that a start is giving its
+name. The headline that no record outlives every name that leads to its session is shown to
+reject it. -/
+@[expose]
+def sweepsHeld (N : Directory) : Directory :=
+  { N with sweep := fun t _ replaced files => swept t [] replaced files }
+
+/-- A wrong directory: `N`, but a sweep takes an ID for named only where an entry leads to it, so
+that it removes the files of every session whose name is its ID, as a key's is. The headline that
+no record outlives every name that leads to its session is shown to reject it. -/
+@[expose]
+def sweepsKeys (N : Directory) : Directory :=
+  { N with sweep := sweptBy fun t id => t.any (·.2 == id) }
+
+/-- A wrong directory: `N`, but a sweep takes every key for named, one an entry has taken as its
+name too, so that the records of a session whose name a rename gave another stay, and come back
+under that name when the entry moves on. The headline that no record outlives every name that
+leads to its session is shown to reject it. -/
+@[expose]
+def keepsShadowed (N : Directory) : Directory :=
+  { N with sweep := sweptBy fun t id => t.any (·.2 == id) || decide (Target.Name.Valid id) }
+
+/-- A wrong directory: `N`, but a sweep takes an ID for named only where it is a key no entry has
+as its name, so that it removes the files of every session an entry leads to, a renamed one's and
+a fresh ID's. The headline that no record outlives every name that leads to its session is shown
+to reject it. -/
+@[expose]
+def sweepsEntered (N : Directory) : Directory :=
+  { N with sweep := sweptBy fun t id => decide (Target.Name.Valid id) && !t.any (·.1 == id) }
+
+/-- A wrong directory: `N`, but a sweep also removes every file it cannot tell the session of, such
+as one a person keeps among the logs. The headline that no record outlives every name that leads
+to its session is shown to reject it. -/
+@[expose]
+def sweepsStrays (N : Directory) : Directory :=
+  { N with
+    sweep := fun t held replaced files =>
+      files.filter fun f =>
+        (Migrate.File.id f).all fun id =>
+          !held.contains id && (replaced.contains id || !named t id) }
+
+/-- A wrong directory: `N`, but a sweep leaves a session's log and reports, so that its log
+outlives it. The headline that no record outlives every name that leads to its session is shown
+to reject it. -/
+@[expose]
+def keepsLogs (N : Directory) : Directory :=
+  { N with
+    sweep := fun t held replaced files => (swept t held replaced files).filter (·.dir != "logs") }
+
+/-- A wrong directory: `N`, but a sweep takes no account of the sessions a rename replaced, so that
+a rename onto the name of an ended session whose ID is a key leaves its records, which the key
+leads to again once the entry is gone. The headline that no record outlives every name that leads
+to its session is shown to reject it. -/
+@[expose]
+def keepsReplaced (N : Directory) : Directory :=
+  { N with sweep := fun t held _ files => swept t held [] files }
 
 end Directory
 

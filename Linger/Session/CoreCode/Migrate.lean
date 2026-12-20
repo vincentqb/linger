@@ -52,56 +52,6 @@ def plan (old : List Group) (target : Target) : Plan where
   removes := old.flatMap fun g => if g.stale then g.locks else []
   unnames := old.flatMap fun g => if g.stale then g.names else []
 
-/-! ## The session a file is of -/
-
-/-- `r`, a name's characters in reverse, without `suffix`, which it ends with; none where it does
-not end with it. -/
-def dropRev (suffix : String) (r : List Char) : Option (List Char) :=
-  if suffix.toList.reverse.isPrefixOf r then some (r.drop suffix.length) else none
-
-/-- `r`, a name's characters in reverse, without the decimal digits it ends with, one at least;
-none where it ends with none. -/
-def dropDigitsRev (r : List Char) : Option (List Char) :=
-  let rest := r.dropWhile Char.isDigit
-  if rest.length < r.length then some rest else none
-
-/-- `r`, a name's characters in reverse, without the nonce it ends with, a process ID, `-` and a
-number, as a command makes the name of its request's report its own and `Os.Shell.createFile` the
-name of a temporary file; none where it ends with none. -/
-def dropNonceRev (r : List Char) : Option (List Char) :=
-  (dropDigitsRev r).bind fun r => (dropRev "-" r).bind dropDigitsRev
-
-/-- The names, each in reverse, of the files whose writers keep a file of the name `r`, in reverse,
-beside them: `r` itself, the file it replaces whole (`.tmp`, `Os.Shell.replaceFile`), the one it
-creates (`.<nonce>.new`, `Os.Shell.createFile`), and the report of a request, which it is the
-ticket or the wait lock of (`.ticket`, `.wait`). -/
-def ownersRev (r : List Char) : List (List Char) :=
-  r ::
-    [dropRev ".tmp" r, dropRev ".ticket" r, dropRev ".wait" r,
-          ((dropRev ".new" r).bind dropNonceRev).bind (dropRev ".")].filterMap
-      id
-
-/-- **The session ID a file of a state directory is of**, as its name holds it: in the directory
-itself `<id>.ckpt`, `<id>.end` and `<id>.final`; in `logs` `<id>.log`, `<id>.handoff`,
-`<id>.start-<nonce>` and `<id>.takeover-<nonce>`; in `.locks` `<id>.lock` and `<id>.daemon`; each
-but a log or a lock with the files its writers keep beside it (`ownersRev`), and the ID a key
-(`Names.validKey`), the longest where two would do. Any other file, such as a names entry, the
-names lock or a temporary file of no session's, is of none. -/
-def File.id (f : File) : Option String :=
-  let r := f.name.toList.reverse
-  let found : List (List Char) :=
-    if f.dir.isEmpty then
-      (ownersRev r).flatMap fun o => [".ckpt", ".end", ".final"].filterMap (dropRev · o)
-    else
-      if f.dir == "logs" then
-        (dropRev ".log" r).toList ++
-          (ownersRev r).flatMap fun o =>
-            (dropRev ".handoff" o).toList ++
-              [".start-", ".takeover-"].filterMap fun s => (dropNonceRev o).bind (dropRev s)
-      else if f.dir == ".locks" then [".lock", ".daemon"].filterMap (dropRev · r) else []
-  ((found.map fun r => String.ofList r.reverse).filter Names.validKey).foldl
-    (fun best id => if best.all (·.length < id.length) then some id else best) none
-
 /-! ## The directories of the old place -/
 
 /-- What a migration does with a directory of the old place, of what is there (`judge`). -/

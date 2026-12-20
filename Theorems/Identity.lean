@@ -794,6 +794,96 @@ theorem state_moves_whole_rejects_strands :
   rw [empty] at kept
   cases kept
 
+theorem records_named : Names.RecordsNamed Session.names := by
+  refine ⟨fun t wf id => ⟨fun h => ?_, fun ⟨name, h⟩ => ?_⟩, fun _ _ _ _ => rfl⟩
+  · rw [names_resolve]
+    by_cases entry : t.any (·.2 == id) = true
+    · obtain ⟨⟨n, i⟩, mem, eq⟩ := List.any_eq_true.mp entry
+      obtain rfl : i = id := by simpa using eq
+      exact ⟨n, by simp [Names.resolve, Names.lookup_of_mem wf.1 mem]⟩
+    · have key : decide (Name.Valid id) = true ∧ t.any (·.1 == id) = false := by
+        simpa [Names.named, entry] using h
+      have absent : t.lookup id = none :=
+        Names.lookup_of_none fun e he heq => by
+          have := List.any_eq_false.mp key.2 e he
+          simp_all
+      have valid : (Name.check id).isSome = true :=
+        (Name.check_isSome_iff id).mpr (of_decide_eq_true key.1)
+      have bare : ((Name.check id).isSome && !t.any (·.2 == id)) = true := by
+        rw [valid, Bool.eq_false_iff.mpr entry]
+        rfl
+      refine ⟨id, ?_⟩
+      unfold Names.resolve
+      rw [absent]
+      exact ite_eq_left bare
+  · rw [names_resolve] at h
+    unfold Names.resolve at h
+    cases found : t.lookup name with
+    | some i =>
+      rw [found] at h
+      cases h
+      simp only [Names.named, Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
+      exact Or.inl ⟨_, Names.lookup_mem found, rfl⟩
+    | none =>
+      rw [found] at h
+      dsimp only at h
+      by_cases bare : ((Name.check name).isSome && !t.any (·.2 == name)) = true
+      · rw [ite_eq_left bare] at h
+        rw [← Option.some.inj h]
+        rw [Bool.and_eq_true] at bare
+        have valid := (Name.check_isSome_iff name).mp bare.1
+        have unnamed : t.any (·.1 == name) = false :=
+          List.any_eq_false.mpr fun e he heq => Names.lookup_none found e he (by simpa using heq)
+        simp [Names.named, valid, unnamed]
+      · rw [ite_eq_right bare] at h
+        cases h
+
+theorem records_named_rejects_kept :
+    ¬Names.RecordsNamed (Names.Directory.sweepsNothing Session.names) := by
+  intro h
+  exact absurd (h.2 [] [] [] [⟨"", ".0.end"⟩]) (by decide)
+
+theorem records_named_rejects_held :
+    ¬Names.RecordsNamed (Names.Directory.sweepsHeld Session.names) := by
+  intro h
+  exact absurd (h.2 [] [".0"] [] [⟨"", ".0.end"⟩]) (by decide)
+
+theorem records_named_rejects_keys :
+    ¬Names.RecordsNamed (Names.Directory.sweepsKeys Session.names) := by
+  intro h
+  exact absurd (h.2 [] [] [] [⟨"", "k.end"⟩]) (by decide)
+
+theorem records_named_rejects_shadowed :
+    ¬Names.RecordsNamed (Names.Directory.keepsShadowed Session.names) := by
+  intro h
+  exact absurd (h.2 [("k", ".0")] [] [] [⟨"", "k.end"⟩]) (by decide)
+
+theorem records_named_rejects_entered :
+    ¬Names.RecordsNamed (Names.Directory.sweepsEntered Session.names) := by
+  intro h
+  exact absurd (h.2 [("a", ".0")] [] [] [⟨"", ".0.end"⟩]) (by decide)
+
+theorem records_named_rejects_strays :
+    ¬Names.RecordsNamed (Names.Directory.sweepsStrays Session.names) := by
+  intro h
+  exact absurd (h.2 [] [] [] [⟨"logs", "notes"⟩]) (by decide)
+
+theorem records_named_rejects_logs :
+    ¬Names.RecordsNamed (Names.Directory.keepsLogs Session.names) := by
+  intro h
+  exact absurd (h.2 [] [] [] [⟨"logs", ".0.log"⟩]) (by decide)
+
+theorem records_named_rejects_replaced :
+    ¬Names.RecordsNamed (Names.Directory.keepsReplaced Session.names) := by
+  intro h
+  exact absurd (h.2 [] [] ["k"] [⟨"", "k.end"⟩]) (by decide)
+
+theorem records_named_rejects_entries_only :
+    ¬Names.RecordsNamed (Names.Directory.entriesOnly Session.names) := by
+  intro h
+  obtain ⟨name, found⟩ := (h.1 [] (by simp [Names.Wf]) "k").mp (by decide)
+  simp [Names.Directory.entriesOnly] at found
+
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process :=
   Start.runs_what_was_asked_holds
 

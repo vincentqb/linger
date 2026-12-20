@@ -3,7 +3,9 @@ module
 public import Verify.Harness
 import Linger.Display.CoreCode.Listing
 import Terminal.CoreCode.Vt
+import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Names
 import Linger.Target.CoreCode.Name
 
 public section
@@ -225,6 +227,63 @@ def columns (e : Env) : IO Unit := do
       s!"the porcelain gives each column one machine field: {fields}"
   e.killAll #["a-alt", "b-printed", "c-rang", "d-ended"]
 
+/-- A listing of every session sweeps the files of each session no name leads to, holding the
+names lock, which it takes at one attempt, and says nothing of it: a fresh ID that no entry leads
+to, and a key that an entry has taken as its name, lose every file, their sockets too; a session a
+name leads to, one whose lock another process holds, one whose report a command waits for, and a
+file of no session keep theirs. Each session's files are as linger names them, made by hand. -/
+def sweeps (e : Env) : IO Unit := do
+  let orphan := ".00000000000000f1"
+  let entered := ".00000000000000a2"
+  let locked := ".00000000000000e1"
+  let waited := ".00000000000000d1"
+  let entry := s!"names/{Linger.Session.names.entryFile "older"}"
+  let gone :=
+    [s!"{orphan}.end", s!"{orphan}.sock", s!"{orphan}.notify", s!"logs/{orphan}.log",
+      s!"logs/{orphan}.start-1-2", s!"logs/{orphan}.start-1-2.wait", s!".locks/{orphan}.lock",
+      "older.end", "logs/older.log"]
+  let kept :=
+    [entry, s!"{entered}.end", "kept.end", "logs/notes.txt", "logs/--.log", s!"{locked}.end",
+      s!".locks/{locked}.lock", s!"{waited}.end", s!"logs/{waited}.start-3-4",
+      s!"logs/{waited}.start-3-4.wait"]
+  for file in gone ++ kept do
+    let path := System.FilePath.mk s!"{e.dir}/{file}"
+    if let some parent := path.parent then
+      IO.FS.createDirAll parent
+    IO.FS.writeBinFile path
+        (if file == entry then ByteArray.mk (Linger.Session.names.entryBytes entered).toArray
+        else ByteArray.empty)
+  let present := fun (files : List String) =>
+    files.filterM fun file => System.FilePath.pathExists s!"{e.dir}/{file}"
+  let hold := fun (file : String) => do
+    let fd ← Os.Shell.flock Linger.Os.Env.fileMode s!"{e.dir}/{file}"
+    return if fd < 0 then none else some fd.toUInt64.toUInt32
+  let held ← [s!".locks/{locked}.lock", s!"logs/{waited}.start-3-4.wait"].mapM hold
+  let namesLock ← hold "names/.lock"
+  let (busyRc, _, busyErr) ← e.cli #["ls"]
+  let busyLeft ← present (gone ++ kept)
+  if let some fd := namesLock then
+    Os.Shell.unlinkHeld fd s!"{e.dir}/names/.lock"
+    Os.Shell.close fd
+  let (rc, _, err) ← e.cli #["ls"]
+  let socketLocks := [s!"{orphan}.lock", s!".locks/{orphan}.daemon"]
+  let left ← present (gone ++ socketLocks)
+  let stays ← present kept
+  let lost := kept.filter (!stays.contains ·)
+  for fd in held do
+    if let some fd := fd then
+      Os.Shell.close fd
+  for file in gone ++ socketLocks ++ kept do
+    discard <| (IO.FS.removeFile s!"{e.dir}/{file}").toBaseIO
+  expect
+      (held.all (·.isSome) && namesLock.isSome && busyRc == 0 && busyErr.isEmpty &&
+        busyLeft.length == (gone ++ kept).length)
+      s!"a listing that cannot take the names lock removes nothing (rc={busyRc}, \
+        {busyLeft.length} of {(gone ++ kept).length} left)"
+  expect (rc == 0 && err.isEmpty && left.isEmpty && lost.isEmpty)
+      s!"a listing of every session removes every file of each session no name leads to, and no \
+        other (rc={rc}: {err.trimAscii}; left {left}, lost {lost})"
+
 /-- The overview suite: explicit `linger ls` lists, exits and never reads stdin. -/
 def run : IO UInt32 :=
   Env.suite "overview" fun e => do
@@ -278,6 +337,7 @@ def run : IO UInt32 :=
     expect (out.toUTF8 == ByteArray.mk emptyLine.toArray)
         "a hostile checkpoint filename neither injects an escape nor creates an alias"
     IO.FS.removeFile ((System.FilePath.mk e.dir) / hostile)
+    sweeps e
     present e
     aligned e
     echoes e

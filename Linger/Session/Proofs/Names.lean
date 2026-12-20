@@ -617,6 +617,10 @@ does. -/
 @[simp]
 theorem names_relocate : names.relocate = Migrate.plan := rfl
 
+/-- linger's names directory sweeps the files of the state directory as `Names.swept` says. -/
+@[simp]
+theorem names_sweep : names.sweep = Names.swept := rfl
+
 end Linger.Session
 
 /-! ## The names directories older lingers left

@@ -29,11 +29,12 @@ move and why, and what it moved (`run`):
   as long as a rename waits (`lockWaitMs`), and the checkpoint and daemon locks of each session ID
   it moves or removes the locks of, taken at one attempt each, so that no process of an older
   linger uses what it moves: an ID whose locks it cannot take is held, and stays whole.
-* Of an ID that moves, it places each file where no file is, a link on one file system and else a
-  copy made whole and durably and linked into place (`Os.Shell.createFile`), the lock files first,
-  holding their locks, then the records; then the target's names entries, through the names
-  directory's own write under the target's names lock, taken after the old place's; then it
-  removes the old place's entries, and last its files. A file or an entry that appeared in the
+* Of an ID that moves, holding the target's names lock, taken after the old place's, so that no
+  sweep of the files no name leads to finds its files there before its names, it places each file
+  where no file is, a link on one file system and else a copy made whole and durably and linked
+  into place (`Os.Shell.createFile`), the lock files first, holding their locks, then the records,
+  and then the target's names entries, through the names directory's own write; then it removes
+  the old place's entries, and last its files. A file or an entry that appeared in the
   target since its read keeps the ID whole: it takes back what it placed, and says what the target
   holds. A crash leaves at worst an ID whose files are in both places, which the next command tells
   of the same way.
@@ -251,27 +252,27 @@ private inductive Outcome where
   | failed (why : String)
 
 /-- Place the files `files` of the session ID `id` from the old place `old` into the target
-`target`, its lock files first, which `locks` holds, then its records (`place`, through `link`),
-and then the entries of the names it takes there, of the pairs `names`, each one that leads to its
-ID unless that name is its ID, through the names directory's own write under the target's names
-lock (`Shell.Names.create`): what the target already holds by then, a file or a name, and none once
-all are placed. What it placed, `placed` holds, and the entries it placed go again where one is
-held. -/
+`target`, holding the target's names lock throughout, so that no sweep of the files no name leads
+to finds them there before the session's names (`Shell.Names.sweep`): its lock files first, which
+`locks` holds, then its records (`place`, through `link`), and then the entries of the names it
+takes there, of the pairs `names`, each one that leads to its ID unless that name is its ID,
+through the names directory's own write (`Shell.Names.create`): what the target already holds by
+then, a file or a name, and none once all are placed. What it placed, `placed` holds, and the
+entries it placed go again where one is held. -/
 private def placeAll (old : String) (target : Paths.Dirs) (id : String) (files : List File)
     (names : List (String × String)) (locks : List Lock) (placed : IO.Ref (List Placed))
     (link : String → String → IO Bool) : IO (Option String) := do
-  for sub in (files.map (·.dir)).eraseDups do
-    Paths.withDirs target
-        (Paths.ensureDir (if sub.isEmpty then target.state else s!"{target.state}/{sub}"))
-  for f in files.filter (·.dir == ".locks") ++ files.filter (·.dir != ".locks") do
-    let lock := (locks.find? (·.file == f)).map (·.fd)
-    match ← place (pathOf old f) (pathOf target.state f) lock link with
-    | some p =>
-      placed.modify (· ++ [p])
-    | none =>
-      return some (shownFile f)
   Paths.withDirs target <|
       Shell.Names.withLock do
+        for sub in (files.map (·.dir)).eraseDups do
+          Paths.ensureDir (if sub.isEmpty then target.state else s!"{target.state}/{sub}")
+        for f in files.filter (·.dir == ".locks") ++ files.filter (·.dir != ".locks") do
+          let lock := (locks.find? (·.file == f)).map (·.fd)
+          match ← place (pathOf old f) (pathOf target.state f) lock link with
+          | some p =>
+            placed.modify (· ++ [p])
+          | none =>
+            return some (shownFile f)
         let made ← IO.mkRef ([] : List String)
         try
           for (_, new) in names.filter (·.2 != id) do

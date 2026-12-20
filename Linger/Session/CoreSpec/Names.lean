@@ -12,8 +12,9 @@ public section
 
 How daemons and offline readers claim a session's socket and checkpoint locks, and the names
 table, whose names lead to sessions' IDs, with how `rename` decides, how a name that holds a
-bidirectional control is renamed, the names directory and those older lingers left. Bodies are
-exposed: each definition here is its own specification. -/
+bidirectional control is renamed, which session a file of the state directory is of and which of
+those files a sweep removes, the names directory and those older lingers left. Bodies are exposed:
+each definition here is its own specification. -/
 
 /-! ## Claiming a session's resources
 
@@ -237,6 +238,86 @@ def Call.run
 
 end Linger.Session.Names
 
+namespace Linger.Session.Migrate
+
+/-! ## The session a file is of -/
+
+/-- `r`, a name's characters in reverse, without `suffix`, which it ends with; none where it does
+not end with it. -/
+@[expose]
+def dropRev (suffix : String) (r : List Char) : Option (List Char) :=
+  if suffix.toList.reverse.isPrefixOf r then some (r.drop suffix.length) else none
+
+/-- `r`, a name's characters in reverse, without the decimal digits it ends with, one at least;
+none where it ends with none. -/
+@[expose]
+def dropDigitsRev (r : List Char) : Option (List Char) :=
+  let rest := r.dropWhile Char.isDigit
+  if rest.length < r.length then some rest else none
+
+/-- `r`, a name's characters in reverse, without the nonce it ends with, a process ID, `-` and a
+number, as a command makes the name of its request's report its own and `Os.Shell.createFile` the
+name of a temporary file; none where it ends with none. -/
+@[expose]
+def dropNonceRev (r : List Char) : Option (List Char) :=
+  (dropDigitsRev r).bind fun r => (dropRev "-" r).bind dropDigitsRev
+
+/-- The names, each in reverse, of the files whose writers keep a file of the name `r`, in reverse,
+beside them: `r` itself, the file it replaces whole (`.tmp`, `Os.Shell.replaceFile`), the one it
+creates (`.<nonce>.new`, `Os.Shell.createFile`), and the report of a request, which it is the
+ticket or the wait lock of (`.ticket`, `.wait`). -/
+@[expose]
+def ownersRev (r : List Char) : List (List Char) :=
+  r ::
+    [dropRev ".tmp" r, dropRev ".ticket" r, dropRev ".wait" r,
+          ((dropRev ".new" r).bind dropNonceRev).bind (dropRev ".")].filterMap
+      id
+
+/-- **The session ID a file of a state directory is of**, as its name holds it: in the directory
+itself `<id>.ckpt`, `<id>.end` and `<id>.final`; in `logs` `<id>.log`, `<id>.handoff`,
+`<id>.start-<nonce>` and `<id>.takeover-<nonce>`; in `.locks` `<id>.lock` and `<id>.daemon`; each
+but a log or a lock with the files its writers keep beside it (`ownersRev`), and the ID a key
+(`Names.validKey`), the longest where two would do. Any other file, such as a names entry, the
+names lock or a temporary file of no session's, is of none. -/
+@[expose]
+def File.id (f : File) : Option String :=
+  let r := f.name.toList.reverse
+  let found : List (List Char) :=
+    if f.dir.isEmpty then
+      (ownersRev r).flatMap fun o => [".ckpt", ".end", ".final"].filterMap (dropRev · o)
+    else
+      if f.dir == "logs" then
+        (dropRev ".log" r).toList ++
+          (ownersRev r).flatMap fun o =>
+            (dropRev ".handoff" o).toList ++
+              [".start-", ".takeover-"].filterMap fun s => (dropNonceRev o).bind (dropRev s)
+      else if f.dir == ".locks" then [".lock", ".daemon"].filterMap (dropRev · r) else []
+  ((found.map fun r => String.ofList r.reverse).filter Names.validKey).foldl
+    (fun best id => if best.all (·.length < id.length) then some id else best) none
+
+end Linger.Session.Migrate
+
+namespace Linger.Session.Names
+
+/-! ## The records no name leads to -/
+
+/-- **Whether a name leads to the session with ID `id`** in the table `t`: an entry leads to it,
+or `id` is itself a valid name (`Target.Name.Valid`) that no entry has as its name. -/
+@[expose]
+def named (t : Table) (id : String) : Bool :=
+  t.any (·.2 == id) || (decide (Target.Name.Valid id) && !t.any (·.1 == id))
+
+/-- **The files of the state directory a sweep removes**, of `files`: each file of an ID
+(`Migrate.File.id`) that no live process holds a lock of (`held`) and that a rename replaced
+(`replaced`) or no name leads to in the table `t` (`named`). -/
+@[expose]
+def swept (t : Table) (held replaced : List String) (files : List Migrate.File) :
+    List Migrate.File :=
+  files.filter fun f =>
+    (Migrate.File.id f).any fun id => !held.contains id && (replaced.contains id || !named t id)
+
+end Linger.Session.Names
+
 namespace Linger.Session.Names.Rename
 
 /-- Why `rename` refuses. -/
@@ -358,8 +439,8 @@ operation places a name on disk, the file a name's entry is in and the name a fi
 process that holds a session's locks may act as its owner, what a process leaves of the lock
 files as it lets a name's locks go, what a process does about a session's lock it tried, from
 who holds it, how long a rename waits for the names lock, what a command's load leaves of the
-table, each name that holds a bidirectional control moved, and what a migration moves of an older
-linger's state and removes of it. -/
+table, each name that holds a bidirectional control moved, what a migration moves of an older
+linger's state and removes of it, and what a sweep removes of the state directory's files. -/
 structure Directory where
   /-- The ID a name leads to in a table, if any. -/
   resolve : Table → String → Option String
@@ -403,6 +484,9 @@ structure Directory where
   same name there, and the files that go, and the names entries that move, each under the name it
   takes there, and those that go. -/
   relocate : List Migrate.Group → Migrate.Target → Migrate.Plan
+  /-- What a sweep removes of the files of the state directory, of the names table, of the IDs a
+  live process holds a lock of, of the IDs of the sessions a rename replaced, and of those files. -/
+  sweep : Table → List String → List String → List Migrate.File → List Migrate.File
 
 /-- **The names table a names directory reads as**, of a names directory `N`, from each file in
 it, its name and then its bytes, in the directory's order: each file whose name holds a name
@@ -438,5 +522,13 @@ def references : List Reference :=
       table :=
         [("p439", ".b6e7f287e8cb47b0"), ("q439", "p439"), ("r 439 ✓", ".1ad258f6a13c0176")] },
     { files := Frozen.names439Dash, table := [("-s439", ".6e4b85ddb17dbf0c"), ("t439", "-s439")] }]
+
+/-- **No record outlives every name that leads to its session**, of a names directory `N`: in a
+table linger keeps (`Wf`), an ID is named (`named`) exactly when some name leads to it
+(`resolve`), and a sweep removes exactly the files `swept` says. -/
+@[expose]
+def RecordsNamed (N : Directory) : Prop :=
+  (∀ t, Wf t → ∀ id, named t id = true ↔ ∃ name, N.resolve t name = some id) ∧
+    ∀ t held replaced files, N.sweep t held replaced files = swept t held replaced files
 
 end Linger.Session.Names

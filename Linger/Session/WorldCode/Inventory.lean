@@ -333,8 +333,9 @@ live session whose end record says what its daemon saw is read from the record w
 daemon (`rowStatus_published`), with when its ask began, when the record dates it
 (`Linger.Display.Alert.startFields`). With `only`, just the rows of the names it holds. A live row
 whose daemon answered carries `reach` only as the caller words it of that answer, how the caller
-reaches the daemon, never as the daemon gave it. A listing of every row also lets go of the locks
-of every ID nothing names, which deletes their lock files (`sweepLocks`). -/
+reaches the daemon, never as the daemon gave it. A listing of every row also sweeps the files of
+each session no name leads to (`Names.sweep`), and then lets go of the locks of every ID nothing
+names, which deletes their lock files (`sweepLocks`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (only : Option (List String) := none)
     (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs) :
@@ -415,6 +416,7 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
               let (row, ending) := savedRow loaded
               savedFields row ending]
   if only.isNone && !statusOnly then
+    Names.sweep
     let kept := (← Paths.listSocketNames) ++ (← Paths.listCkptNames) ++ (← Paths.listRecordNames)
     sweepLocks (kept.map (·.name) ++ table.map (·.2))
   return rows

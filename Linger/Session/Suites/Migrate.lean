@@ -18,11 +18,12 @@ scratch directory of its own, into a target state directory there, and looks at 
 each line the move tells. The old place's files are as an older linger wrote them: a session's
 checkpoint, log and checkpoint lock, named by its ID, and its names entries
 (`Names.entryFile`, `Names.entryBytes`). A check that changes the target, or the old place, once the
-move read the target does so as the move's look at the target (`Shell.Migrate.run`'s `look`), and
-the check of a move across file systems fails each link as one across them fails, and the check of
-a failed move fails the log's so as it makes the target's `logs` a file, as the move's link
-(`Shell.Migrate.run`'s `link`), since the suites' scratch is one file system. As root, whom no mode
-stops, the check of a file the old place keeps fails. -/
+move read the target does so as the move's look at the target (`Shell.Migrate.run`'s `look`); the
+check of a move across file systems fails each link as one across them fails, since the suites'
+scratch is one file system, the check of a failed move fails the log's so as it makes the target's
+`logs` a file, and the check of what the move holds as it places a file looks at the target's names
+lock, each as the move's link (`Shell.Migrate.run`'s `link`). As root, whom no mode stops, the
+check of a file the old place keeps fails. -/
 
 namespace Linger.Session.Suites.Migrate
 
@@ -439,6 +440,27 @@ private def copied (root : System.FilePath) : IO Unit := do
       s!"where each link fails as across file systems, a session moves whole through copies, and \
         the move says so ({told}, whole {whole}, links tried {linked}, temporary copies {left})"
 
+/-- The move places each file of a session in the target holding the target's names lock, as it
+places the session's entries there, so that nothing that holds that lock, as a listing's sweep of
+the files no name leads to does, finds a session's files there before its names. -/
+private def placesLocked (root : System.FilePath) : IO Unit := do
+  let p ← placesIn root
+  session p.old alpha ["alpha"]
+  let unlocked ← IO.mkRef ([] : List String)
+  let linked ← IO.mkRef ([] : List String)
+  let watched := fun (src dst : String) => do
+    unless ← Os.Shell.lockHeld (p.state / "names" / ".lock").toString do
+      unlocked.modify (· ++ [dst])
+    linked.modify (· ++ [dst])
+    Os.Shell.linkNew src dst
+  let told ← migrate p (link := watched)
+  expect
+      (told == [movedTell 1 p.old.toString p.state.toString] && (← holds p.state alpha) &&
+        !(← linked.get).isEmpty &&
+        (← unlocked.get).isEmpty)
+      s!"the move places every file of a session holding the target's names lock ({told}, \
+        placed without it {← unlocked.get})"
+
 /-- What the move tells of a directory of the old place, `dir`, that is `entry`, as it judges one
 (`Migrate.judge`). -/
 private def skipped (dir : String) (entry : Linger.Os.Env.Entry) : IO String := do
@@ -528,7 +550,8 @@ def run : IO Unit := do
       ("moves whole", movesWhole), ("renamed", renamed), ("blocked by file", blockedByFile),
       ("blocked by entry", blockedByEntry), ("held", held), ("busy", busy),
       ("placed file", placedFile), ("placed entry", placedEntry), ("kept file", keptFile),
-      ("failed", failed), ("cleaned", cleaned), ("copied", copied), ("skips", skips)] do
+      ("failed", failed), ("cleaned", cleaned), ("copied", copied), ("places locked", placesLocked),
+      ("skips", skips)] do
     IO.FS.withTempDir fun root => do
         try
           check (← IO.FS.realPath root)

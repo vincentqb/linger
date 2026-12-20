@@ -281,9 +281,10 @@ flat_has "$migrate_code" 'private def place [(]src dst : String[)] [(]lock : Opt
 # moves the files the plan names and takes the names it gives, and each that has nothing else loses
 # the lock files and the entries the plan removes. The move holds the old place's names lock from
 # before it takes the first lock of an ID to after it lets the last go (`run`), as an older linger's
-# rename holds it, and takes the target's names lock only within that, as it places an ID's entries
-# (`Shell.Names.withLock`); no process takes them in the other order, since the move begins only as
-# a command starts (`atStart`), holding no lock, from `main` and the chooser's route. It moves only
+# rename holds it, and takes the target's names lock only within that, as it places an ID's files
+# and entries (`Shell.Names.withLock`), so that no sweep of the files no name leads to finds them
+# before their names; no process takes them in the other order, since the move begins only as a
+# command starts (`atStart`), holding no lock, from `main` and the chooser's route. It moves only
 # into a state directory that is the account's home's, `<home>/.local/state/linger/<host>` of the
 # account database's home, where no caller named the namespace, and only what an older linger run
 # with HOME unset or empty kept in `/tmp/linger-$UID/state/<host>`. Linger.Session.Suites.Migrate
@@ -338,17 +339,39 @@ flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]
   || fail "rename reads the names other than holding the names lock"
 flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with' \
   || fail "rename decides other than by Linger.Session.names.renamePlan"
-# The runtime calls the names directory's parts through the bundle `names_one_to_one` and
-# `one_owner` state, `Linger.Session.names`, as the ties above pin, and none by the name the bundle
-# is built of: the `Names.resolve`, `Names.nameOf` and `Names.claim` it calls bare are its own IO
-# (`Linger.Session.Shell.Names`), which reads the directory on disk.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|entryBytes|idOf|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release|Names[.]lockWaitMs))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+# The runtime calls the names directory's parts through the bundle `names_one_to_one`,
+# `one_owner` and `records_named` state, `Linger.Session.names`, as the ties above and below pin,
+# and none by the name the bundle is built of: the `Names.resolve`, `Names.nameOf` and
+# `Names.claim` it calls bare are its own IO (`Linger.Session.Shell.Names`), which reads the
+# directory on disk, and `Names.swept` is the specification's, which it calls as the bundle's
+# `sweep`.
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|entryBytes|idOf|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release|Names[.]lockWaitMs|Names[.]swept))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the names directory by its name: call it through Linger.Session.names, the directory the headlines state"
 # A rename waits for the names lock another rename holds for the directory's `lockWaitMs`, which
 # `patient` holds to the hang bound, and then refuses.
 flat_has "$names_code" 'let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← Os[.]Shell[.]nap deadline 10 do break' \
   && flat_has "$names_code" 'def withLock [{]α : Type[}] [(]action : IO α[)] : IO α := do match ← withLockBy [(][(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs[)] action with' \
   || fail "a rename waits for the names lock other than for Linger.Session.names.lockWaitMs"
+# A sweep removes the files of the state directory as the names directory's `sweep` says
+# (`records_named`), of the names table and the files it reads holding the names lock, once a
+# first look without it found a file to sweep: each ID's, holding the ID's locks and counting a
+# command that waits for one of its reports as a holder, but its lock files, which go only as the
+# locks are let go (`Locks.release`), and its sockets once it removed any. A rename and a load's
+# move sweep the ID they replaced under its name (`Names.sweepReplaced`), and a listing of every
+# session sweeps every ID no name leads to (`Names.sweep`) before it lets go of the locks of every
+# ID nothing names. The overview suite sweeps such files, held and not, and the attach suite
+# renames sessions over ended ones' names.
+for tie in \
+  'let mine := files[.]filter [(]·[.]id == some id[)] let waits := mine[.]filter [(]·[.]name[.]endsWith "[.]wait"[)] let waited ← waits[.]anyM fun f => Os[.]Shell[.]lockHeld [(]pathOf state f[)] let gone := Linger[.]Session[.]names[.]sweep table [(]if waited then [[]id[]] else [[][]][)] replaced mine for f in gone[.]filter [(]·[.]dir != "[.]locks"[)] do' \
+  'unless gone[.]isEmpty do for path in [[]← Paths[.]socketPath id, ← Paths[.]notifyPath id[]] do' \
+  'def sweepReplaced [(]id : String[)] : IO Unit := do try let files ← stateFiles sweepId [(]← read[)] [[]id[]] files id catch _ => pure [(][)]' \
+  'if [(]Linger[.]Session[.]names[.]sweep [(]← read[)] [[][]] [[][]] [(]← stateFiles[)][)][.]isEmpty then return discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let files ← stateFiles let table ← read between for id in [(][(]Linger[.]Session[.]names[.]sweep table [[][]] [[][]] files[)][.]filterMap [(]·[.]id[)][)][.]eraseDups do discard <[|] [(]Paths[.]withSessionLock id [(]sweepId table [[][]] files id[)][)][.]toBaseIO' \
+  'let moved ← move old new if moved then sweepReplaced new return moved'; do
+  flat_has "$names_code" "$tie" \
+    || fail "a sweep removes the files of the state directory other than as Linger.Session.names.sweep says, holding the names lock and each ID's locks (records_named): $tie"
+done
+flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)" 'if only[.]isNone && !statusOnly then Names[.]sweep let kept := [(]← Paths[.]listSocketNames[)] [+][+] [(]← Paths[.]listCkptNames[)] [+][+] [(]← Paths[.]listRecordNames[)] sweepLocks' \
+  || fail "a listing of every session sweeps the files no name leads to other than before it lets go of the locks of every ID nothing names (records_named)"
 # A start takes a name only by the process's `result` (`start_one_owner`), a held name kept by
 # the session `Start.planOf` names, decided before the program's start, by the command and again
 # by the daemon holding the name, which reads a saved session's checkpoint and end record only to
@@ -702,15 +725,16 @@ done
 # A kill of a saved session discards its final screen with its checkpoint, so a capture then
 # finds no session.
 # What a program that ended by itself as a kill came left is discarded once the name is free, so
-# what a kill leaves does not depend on which came first; and a rename that takes a name removes
-# the final screen an ended session left there, as a start does. The attach suite kills a session
-# whose daemon took the kill as its program ended, and renames a session over an ended one's name.
+# what a kill leaves does not depend on which came first; and a rename that takes a name an ended
+# session had removes every file of that session, its final screen as a start does, whether or not
+# it placed the name (`Names.sweepReplaced`). The attach suite kills a session whose daemon took the
+# kill as its program ended, and renames sessions over ended ones' names.
 for tie in \
   'private def dropSaved [(]name : String[)] : IO Bool := do let final ← Resume[.]dropFinal name if ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath name[)] then Resume[.]dropCkpt name return true return final' \
   'discard <[|] discardSaved s[.]id return found' \
-  'let placed ← place if placed then discard <[|] Resume[.]dropFinal free return placed'; do
+  'let placed ← place Names[.]sweepReplaced free return placed'; do
   flat_has "$cli_code" "$tie" \
-    || fail "a kill or a rename no longer discards the name's final screen: $tie"
+    || fail "a kill no longer discards the name's final screen, or a rename the session it replaced: $tie"
 done
 # A name's end record and a session's checkpoint, a daemon's or an imported one, are replaced
 # whole and durably (`Os.Shell.replaceFile`): a temporary sibling made private, written and
