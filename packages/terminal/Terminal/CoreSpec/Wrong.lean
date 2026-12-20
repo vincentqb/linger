@@ -128,6 +128,14 @@ def wrapKept {V : Type} (seq : Seq) (feed : V → List UInt8 → V) (cursorPos :
     feed v (bytes ++ [0x20, 0x7F])
   else feed v bytes
 
+/-- An emulator that drops a pending wrap at `seq`, as DEC STD 070's D.6 lists the reset of
+autowrap and SUB: CHA to the cursor's own column before `seq` drops it. -/
+@[expose]
+def wrapDropped {V : Type} (seq : Seq) (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat)
+    (v : V) (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes seq then feed v (Seq.bytes (.cha ((cursorPos v).1 + 1)) ++ bytes)
+  else feed v bytes
+
 /-- An emulator that drops a pending wrap when autowrap is set (`CSI ? 7 h`) in the last column
 with autowrap off, through a CUF first, which moves nowhere there: the wrap a print there armed,
 which an emulator that arms one only under autowrap never holds. -/

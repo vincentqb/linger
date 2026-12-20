@@ -563,8 +563,9 @@ The model departs from D.6 where the members split: a print arms the wrap under 
 as Ghostty, kitty, VTE and xterm arm it, where D.6 and tmux arm it only under autowrap; and a tab
 keeps it, as DEC's VT100, VT420 and VT510 kept it and Ghostty, VTE, tmux and xterm keep it, so that
 the next print starts the next row rather than overwriting the last column, where D.6 resets it
-and kitty wraps at the tab (`Screen.tab`). D.6 also resets it at the reset of autowrap and at SUB,
-where the model keeps it through the one and SUB, which prints `␦`, resolves it as a print does.
+and kitty wraps at the tab (`Screen.tab`). D.6 also resets it at the reset of autowrap, where the
+model keeps it, as Ghostty, kitty, VTE and tmux do, and tmux then drops each print until the
+cursor moves or autowrap is set; SUB prints `␦`, which resolves it as any print does.
 
 A row ends as its wrap left it (`End`). A wrap ends the row the cursor leaves soft, its line
 running on into the row the cursor moves to, or padded, where a glyph of two columns that does not
