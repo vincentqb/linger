@@ -96,23 +96,57 @@ theorem rowAnsi_lead (f : Row) (p : Pen) :
   simp only [← Array.foldl_toList, ← Array.find?_toList]
   exact foldl_rowSlot_lead f.toList p
 
-theorem onto_ofFitted (f : Row) (pen : Pen) (tail : Render.Bytes) :
-    (Paint.ofFitted f).onto pen tail = (Render.rowAnsi f pen).1 ++ tail := by
-  rw [rowAnsi_lead f pen]
-  unfold Paint.ofFitted
-  cases f.find? (fun c => c.width != 0) <;> simp [Paint.onto, bytesOnto_toByteArray]
+theorem trimmed_eq (row : Row) (e : End) : trimmed row e = Render.written row e := by
+  unfold trimmed Render.written
+  rfl
 
-theorem after_ofFitted (f : Row) (pen : Pen) :
-    (Paint.ofFitted f).after pen = (Render.rowAnsi f pen).2 := by
-  rw [rowAnsi_lead f pen]
-  unfold Paint.ofFitted
-  cases f.find? (fun c => c.width != 0) <;> simp [Paint.after]
+theorem after_ofFitted (f : Row) (e : End) (pen : Pen) :
+    (Paint.ofFitted f e).after pen = (Render.rowAnsi (Render.written f e) pen).2 := by
+  simp only [Paint.ofFitted, trimmed_eq]
+  generalize Render.written f e = w
+  rw [rowAnsi_lead w pen]
+  cases w.find? (fun c => c.width != 0) <;> simp [Paint.after]
 
-theorem cost_ofFitted (f : Row) : (Paint.ofFitted f).cost = Render.sbRowCost f := by
+theorem next_ofFitted (f : Row) (e : End) (pen : Pen) :
+    (Paint.ofFitted f e).next pen =
+      if (Render.rowAnsi (Render.written f e) pen).2.bg = .default then
+        (Render.rowAnsi (Render.written f e) pen).2
+      else {} := by
+  unfold Paint.next
+  rw [after_ofFitted]
+
+theorem onto_ofFitted (f : Row) (e : End) (pen : Pen) (tail : Render.Bytes) :
+    (Paint.ofFitted f e).onto pen tail =
+      (Render.rowAnsi (Render.written f e) pen).1 ++
+        ((if (Render.rowAnsi (Render.written f e) pen).2.bg = .default then []
+          else [0x1B, 0x5B, 0x30, 0x6D]) ++
+          (0x0D :: 0x0A :: tail)) := by
+  have hend :
+    (if ((Paint.ofFitted f e).after pen).bg = .default then (0x0D :: 0x0A :: tail : Render.Bytes)
+      else Render.csiNum 0 0x6D ++ 0x0D :: 0x0A :: tail) =
+      (if (Render.rowAnsi (Render.written f e) pen).2.bg = .default then []
+        else [0x1B, 0x5B, 0x30, 0x6D]) ++
+        (0x0D :: 0x0A :: tail) := by
+    rw [after_ofFitted, Render.sgr0_eq]
+    split <;> rfl
+  unfold Paint.onto
+  rw [hend]
+  generalize
+    (if (Render.rowAnsi (Render.written f e) pen).2.bg = .default then []
+      else [0x1B, 0x5B, 0x30, 0x6D]) ++
+      (0x0D :: 0x0A :: tail) =
+    T
+  simp only [Paint.ofFitted, trimmed_eq]
+  generalize Render.written f e = w
+  rw [rowAnsi_lead w pen]
+  cases w.find? (fun c => c.width != 0) <;> simp [bytesOnto_toByteArray]
+
+theorem cost_ofFitted (f : Row) (e : End) : (Paint.ofFitted f e).cost = Render.sbRowCost f e := by
   unfold Render.sbRowCost
-  rw [rowAnsi_lead f {}]
-  unfold Paint.ofFitted
-  cases f.find? (fun c => c.width != 0) with
+  simp only [Paint.ofFitted, trimmed_eq]
+  generalize Render.written f e = w
+  rw [rowAnsi_lead w {}]
+  cases w.find? (fun c => c.width != 0) with
   | none => rfl
   | some c => by_cases hc : c.pen = ({} : Pen) <;> simp [hc]
 
@@ -121,10 +155,11 @@ theorem fitList_eq (row : Row) (cols : Nat) : fitList row cols = fitRow row cols
   rfl
 
 theorem select_eq (cols : Nat) :
-    ∀ (left : Nat) (rows : List Row) (acc : List Paint),
-      select cols left rows acc = ((Render.sbTake cols left rows).map Paint.ofFitted).reverse ++ acc
+    ∀ (left : Nat) (rows : List (Row × End)) (acc : List Paint),
+      select cols left rows acc =
+        ((Render.sbTake cols left rows).map fun l => Paint.ofFitted l.1 l.2).reverse ++ acc
   | _, [], acc => by simp [select, Render.sbTake]
-  | left, row :: rows, acc => by
+  | left, (row, e) :: rows, acc => by
     simp only [select, Render.sbTake, Paint.of, fitList_eq, cost_ofFitted]
     split
     · rw [select_eq cols _ rows _]
@@ -132,32 +167,48 @@ theorem select_eq (cols : Nat) :
     · simp
 
 theorem paintsOnto_map :
-    ∀ (f : Row) (fs : List Row) (pen : Pen) (tail : Render.Bytes),
-      paintsOnto ((f :: fs).map Paint.ofFitted) pen tail =
-        Render.joinCRLF (Render.rowsAnsi (f :: fs) pen) ++ tail
-  | f, [], pen, tail => by simp [paintsOnto, onto_ofFitted, Render.rowsAnsi, Render.joinCRLF]
-  | f, g :: fs, pen, tail => by
+    ∀ (ls : List (Row × End)) (pen : Pen) (tail : Render.Bytes),
+      paintsOnto (ls.map fun l => Paint.ofFitted l.1 l.2) pen tail =
+        Render.historyLines Render.rowAnsi ls pen ++ tail
+  | [], pen, tail => by simp [paintsOnto, Render.historyLines]
+  | (f, e) :: ls, pen, tail => by
     simp only [List.map_cons, paintsOnto]
-    rw [onto_ofFitted, after_ofFitted, ← List.map_cons, paintsOnto_map g fs]
-    simp [Render.rowsAnsi, Render.joinCRLF, List.append_assoc]
+    rw [next_ofFitted, paintsOnto_map ls, onto_ofFitted]
+    simp only [Render.historyLines, List.append_assoc, List.cons_append, List.nil_append]
 
-/-- The history a repaint walks to is the history stage's rows and their push, then what follows
+theorem hist_ne (ps : List Paint) (h : ps ≠ []) (push : Nat) (tail : Render.Bytes) :
+    hist ps push tail =
+      Render.csiNum 3 0x4A ++
+        (Render.csiNum 0 0x6D ++
+          (Render.csiB ++ [0x48] ++
+            paintsOnto ps {} ((List.replicate (push - 1) Render.crlfB).flatten ++ tail))) := by
+  cases ps with
+  | nil => exact absurd rfl h
+  | cons p ps => rfl
+
+/-- The history a repaint walks to is the history stage's lines and their push, then what follows
 it. -/
 theorem walk_bytes (v : Vt) (after : Render.Bytes) :
-    hist (select v.cols Render.sbReplayBytes v.scrollback.reverse []) v.rows after =
+    hist (select v.cols Render.sbReplayBytes (v.scrollback.reverse.zip v.historyEnds.reverse) [])
+        v.rows after =
       (if (Render.sbRows v).isEmpty then []
         else
-          Render.csiNum 3 0x4A ++ Render.gridAnsi (Render.sbRows v) ++
-            (List.replicate v.rows Render.crlfB).flatten) ++
+          Render.csiNum 3 0x4A ++
+            (Render.csiNum 0 0x6D ++
+              (Render.csiB ++ [0x48] ++
+                Render.historyLines Render.rowAnsi (Render.sbLines v) {})) ++
+            (List.replicate (v.rows - 1) Render.crlfB).flatten) ++
         after := by
   rw [select_eq, List.append_nil, ← List.map_reverse]
-  unfold Render.sbRows
-  generalize (Render.sbTake v.cols Render.sbReplayBytes v.scrollback.reverse).reverse = fs
-  cases fs with
+  unfold Render.sbRows Render.sbLines
+  generalize
+    (Render.sbTake v.cols Render.sbReplayBytes
+        (v.scrollback.reverse.zip v.historyEnds.reverse)).reverse =
+    ls
+  cases ls with
   | nil => simp [hist]
-  | cons f fs =>
-    simp only [hist, List.map_cons]
-    rw [← List.map_cons, paintsOnto_map, Render.gridAnsi_eq]
+  | cons l ls =>
+    rw [hist_ne _ (by simp), paintsOnto_map]
     simp [List.append_assoc]
 
 /-- The snapshot cursor denotes the same stream as the complete renderer,
@@ -276,7 +327,8 @@ def literalBytes (parts : List Part) : Nat :=
         | .walk .. => (partBytes part).length
         | _ => 0)).sum
 
-def largestRow (rows : List Row) : Nat := rows.foldr (fun row n => max (Render.sbRowCost row) n) 0
+def largestRow (rows : List Row) : Nat :=
+  rows.foldr (fun row n => max (Render.sbRowCost row .soft) n) 0
 
 def largestPaint (parts : List Part) : Nat :=
   parts.foldr
@@ -423,31 +475,31 @@ theorem Emits.unique {P : Type} {next : Nat → P → Option (Render.Bytes × P)
       rw [ih more']
 
 /-- An entry's paint of a row is the row's paint, whatever the entry holds. -/
-theorem Entry.paintOf_eq (e : Entry) (row : Row) (cols : Nat) :
-    e.paintOf row cols = Paint.of row cols := by
+theorem Entry.paintOf_eq (en : Entry) (row : Row) (e : End) (cols : Nat) :
+    en.paintOf row e cols = Paint.of row e cols := by
   unfold Entry.paintOf
   split
   · rename_i h
-    obtain ⟨hc, hr⟩ := h
+    obtain ⟨hc, hf, hr⟩ := h
     simp only [withPtrEq, decide_eq_true_eq] at hr
-    rw [e.valid, hr, hc]
+    rw [en.valid, hr, hc, hf]
   · rfl
 
 /-- A cache's paint of a row is the row's paint, whatever the cache holds. -/
-theorem Cache.paint_eq (c : Cache) (row : Row) (cols age : Nat) :
-    c.paint row cols age = Paint.of row cols := by
+theorem Cache.paint_eq (c : Cache) (row : Row) (e : End) (cols age : Nat) :
+    c.paint row e cols age = Paint.of row e cols := by
   unfold Cache.paint
   split
-  · exact Entry.paintOf_eq _ row cols
+  · exact Entry.paintOf_eq _ row e cols
   · rfl
 
 theorem selectWith_eq (c : Cache) (cols : Nat) :
-    ∀ (left age : Nat) (rows : List Row) (acc : List Paint),
+    ∀ (left age : Nat) (rows : List (Row × End)) (acc : List Paint),
       selectWith c cols left age rows acc = select cols left rows acc
   | _, _, [], _ => rfl
-  | left, age, row :: rows, acc => by
+  | left, age, (row, e) :: rows, acc => by
     simp only [selectWith, select, Cache.paint_eq]
-    by_cases h : (Paint.of row cols).cost ≤ left
+    by_cases h : (Paint.of row e cols).cost ≤ left
     · simp only [h, ↓reduceIte]
       exact selectWith_eq c cols _ _ rows _
     · simp only [h, ↓reduceIte]

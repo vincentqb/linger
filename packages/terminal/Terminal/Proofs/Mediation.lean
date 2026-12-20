@@ -539,12 +539,12 @@ theorem Scan.Bounded.stepLow {s : Scan} {u v : Vt} {b : UInt8} (h : s.Bounded) :
   all_goals repeat' split
   all_goals
     first
-    | exact escStep_bounded _
-    | exact groundStep_bounded _ _
-    | exact csiEnd_bounded _ _ _ _
-    | exact csiLongEnd_bounded _ _
-    | exact oscEnd_bounded _ _
-    | exact dcsHeadEnd_bounded _ _
+    | with_reducible exact escStep_bounded _
+    | with_reducible exact groundStep_bounded _ _
+    | with_reducible exact csiEnd_bounded _ _ _ _
+    | with_reducible exact csiLongEnd_bounded _ _
+    | with_reducible exact oscEnd_bounded _ _
+    | with_reducible exact dcsHeadEnd_bounded _ _
     | trivial
     | (simp_all [Scan.Bounded, dcsCap]; done)
     | (simp_all [Scan.Bounded, oscCap, holdCap]; omega)

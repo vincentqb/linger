@@ -503,6 +503,136 @@ theorem head_end {v : Vt} {rev : List UInt8} {f : UInt8} (hp : v.pstate = .str f
   repeat' split
   all_goals exact ⟨hp, hn⟩
 
+/-- A byte a DCS's head reads, neither CAN nor SUB, keeps the scanner abreast of the terminal, -/
+theorem Abreast.low_dcsHead {rev : Bytes} {u x y : Vt} {c : UInt8} (h : Abreast (.dcsHead rev) u)
+    (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
+    Abreast ((Scan.dcsHead rev).stepLow x y c).scan (u.step c) := by
+  obtain ⟨hg, hu⟩ := h
+  obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
+  simp only [Scan.stepLow]
+  split
+  · exact head_end (hopen (by u8)) hz
+  split
+  · split
+    · exact ⟨hopen (by u8), hz⟩
+    · exact ⟨hopen (by u8), hz⟩
+  split
+  · exact ⟨hesc (by u8), hz⟩
+  split
+  · exact ⟨hopen (by u8), hz⟩
+  · exact ⟨hopen (by u8), hz⟩
+
+/-- …as does one an XTGETTCAP or DECRQSS request reads, -/
+theorem Abreast.low_dcs {kind : UInt8} {payloadRev : Bytes} {e : Bool} {u x y : Vt} {c : UInt8}
+    (h : Abreast (.dcs kind payloadRev e) u) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
+    (hf : (Scan.dcs kind payloadRev e).folds = true → c.toNat < 0x80) :
+    Abreast ((Scan.dcs kind payloadRev e).stepLow x y c).scan (u.step c) := by
+  obtain ⟨hg, hu⟩ := h
+  cases e with
+  | true =>
+    have hc := hf rfl
+    obtain ⟨hz, hend, hkeep, hlike⟩ := str_esc_next hg hu hc hk
+    simp only [Scan.stepLow, ↓reduceIte]
+    split
+    · exact hend (by u8)
+    split
+    · exact ⟨hkeep (by u8), hz⟩
+    split
+    · exact ⟨hkeep (by u8), hz⟩
+    · rw [hlike (by u8) (by u8) (by u8)]
+      exact esc_lock (u := { u with pstate := .esc }) rfl hu hc hk
+  | false =>
+    obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
+    simp only [Scan.stepLow, ↓reduceIte, Bool.false_eq_true]
+    split
+    · split
+      · exact ⟨hesc (by u8), hz⟩
+      · exact ⟨hesc (by u8), hz⟩
+    split
+    · exact ⟨hopen (by u8), hz⟩
+    split
+    · exact ⟨hopen (by u8), hz⟩
+    · exact ⟨hopen (by u8), hz⟩
+
+/-- …one after `ESC _`, -/
+theorem Abreast.low_apcIntro {u x y : Vt} {c : UInt8} (h : Abreast .apcIntro u)
+    (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
+    Abreast (Scan.apcIntro.stepLow x y c).scan (u.step c) := by
+  obtain ⟨hg, hu⟩ := h
+  obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
+  simp only [Scan.stepLow]
+  split
+  · exact ⟨hopen (by u8), hz⟩
+  split
+  · exact ⟨hesc (by u8), hz⟩
+  split
+  · exact ⟨hopen (by u8), hz⟩
+  · exact ⟨hopen (by u8), hz⟩
+
+/-- …one within a string clients are shown, -/
+theorem Abreast.low_strPass {e rang : Bool} {u x y : Vt} {c : UInt8}
+    (h : Abreast (.strPass e rang) u) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
+    (hf : (Scan.strPass e rang).folds = true → c.toNat < 0x80) :
+    Abreast ((Scan.strPass e rang).stepLow x y c).scan (u.step c) := by
+  obtain ⟨hg, hu⟩ := h
+  cases e with
+  | true =>
+    have hc := hf rfl
+    obtain ⟨hz, hend, hkeep, hlike⟩ := str_esc_next hg hu hc hk
+    simp only [Scan.stepLow, ↓reduceIte]
+    split
+    · exact hend (by u8)
+    split
+    · exact ⟨hkeep (by u8), hz⟩
+    split
+    · exact ⟨hkeep (by u8), hz⟩
+    split
+    · exact ⟨hkeep (by u8), hz⟩
+    · rw [hlike (by u8) (by u8) (by u8)]
+      exact esc_lock (u := { u with pstate := .esc }) rfl hu hc hk
+  | false =>
+    obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
+    simp only [Scan.stepLow, ↓reduceIte, Bool.false_eq_true]
+    split
+    · exact ⟨hesc (by u8), hz⟩
+    split
+    · exact ⟨hopen (by u8), hz⟩
+    · exact ⟨hopen (by u8), hz⟩
+
+/-- …and one within a string withheld until ST. -/
+theorem Abreast.low_strDrop {sos e cancels rang : Bool} {u x y : Vt} {c : UInt8}
+    (h : Abreast (.strDrop sos e cancels rang) u) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
+    (hf : (Scan.strDrop sos e cancels rang).folds = true → c.toNat < 0x80) :
+    Abreast ((Scan.strDrop sos e cancels rang).stepLow x y c).scan (u.step c) := by
+  obtain ⟨hg, hu⟩ := h
+  cases e with
+  | true =>
+    have hc := hf rfl
+    obtain ⟨hz, hend, hkeep, hlike⟩ := str_esc_next hg hu hc hk
+    simp only [Scan.stepLow, ↓reduceIte]
+    split
+    · exact hend (by u8)
+    split
+    · split
+      · exact ⟨hkeep (by u8), hz⟩
+      · exact ⟨hkeep (by u8), hz⟩
+    split
+    · exact ⟨hkeep (by u8), hz⟩
+    split
+    · exact ⟨hkeep (by u8), hz⟩
+    · rw [hlike (by u8) (by u8) (by u8)]
+      exact esc_lock (u := { u with pstate := .esc }) rfl hu hc hk
+  | false =>
+    obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
+    simp only [Scan.stepLow, ↓reduceIte, Bool.false_eq_true]
+    split
+    · exact ⟨hesc (by u8), hz⟩
+    split
+    · split
+      · exact ⟨hopen (by u8), hz⟩
+      · exact ⟨hopen (by u8), hz⟩
+    · exact ⟨hopen (by u8), hz⟩
+
 /-- **A byte a state reads keeps the scanner abreast of the terminal**: one it reads as it came,
 or folded within a sequence, neither CAN nor SUB, nor from 80 where the terminal folds, with `x`
 the terminal whose decoder the scanner reads, holding the character `u` holds. -/
@@ -714,113 +844,11 @@ theorem Abreast.low {s : Scan} {u x y : Vt} {c : UInt8} (h : Abreast s u) (hn : 
         split
         · next he => exact ⟨⟨a, by rw [ha, he]⟩, hz⟩
         · next he => exact ⟨⟨a, by rw [ha, show (c == ESC) = false by simpa using he]⟩, hz⟩
-  | dcsHead rev =>
-    obtain ⟨hg, hu⟩ := h
-    obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
-    simp only [Scan.stepLow]
-    split
-    · exact head_end (hopen (by u8)) hz
-    split
-    · split
-      · exact ⟨hopen (by u8), hz⟩
-      · exact ⟨hopen (by u8), hz⟩
-    split
-    · exact ⟨hesc (by u8), hz⟩
-    split
-    · exact ⟨hopen (by u8), hz⟩
-    · exact ⟨hopen (by u8), hz⟩
-  | dcs kind payloadRev e =>
-    obtain ⟨hg, hu⟩ := h
-    cases e with
-    | true =>
-      have hc := hf rfl
-      obtain ⟨hz, hend, hkeep, hlike⟩ := str_esc_next hg hu hc hk
-      simp only [Scan.stepLow, ↓reduceIte]
-      split
-      · exact hend (by u8)
-      split
-      · exact ⟨hkeep (by u8), hz⟩
-      split
-      · exact ⟨hkeep (by u8), hz⟩
-      · rw [hlike (by u8) (by u8) (by u8)]
-        exact esc_lock (u := { u with pstate := .esc }) rfl hu hc hk
-    | false =>
-      obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
-      simp only [Scan.stepLow, ↓reduceIte, Bool.false_eq_true]
-      split
-      · split
-        · exact ⟨hesc (by u8), hz⟩
-        · exact ⟨hesc (by u8), hz⟩
-      split
-      · exact ⟨hopen (by u8), hz⟩
-      split
-      · exact ⟨hopen (by u8), hz⟩
-      · exact ⟨hopen (by u8), hz⟩
-  | apcIntro =>
-    obtain ⟨hg, hu⟩ := h
-    obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
-    simp only [Scan.stepLow]
-    split
-    · exact ⟨hopen (by u8), hz⟩
-    split
-    · exact ⟨hesc (by u8), hz⟩
-    split
-    · exact ⟨hopen (by u8), hz⟩
-    · exact ⟨hopen (by u8), hz⟩
-  | strPass e rang =>
-    obtain ⟨hg, hu⟩ := h
-    cases e with
-    | true =>
-      have hc := hf rfl
-      obtain ⟨hz, hend, hkeep, hlike⟩ := str_esc_next hg hu hc hk
-      simp only [Scan.stepLow, ↓reduceIte]
-      split
-      · exact hend (by u8)
-      split
-      · exact ⟨hkeep (by u8), hz⟩
-      split
-      · exact ⟨hkeep (by u8), hz⟩
-      split
-      · exact ⟨hkeep (by u8), hz⟩
-      · rw [hlike (by u8) (by u8) (by u8)]
-        exact esc_lock (u := { u with pstate := .esc }) rfl hu hc hk
-    | false =>
-      obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
-      simp only [Scan.stepLow, ↓reduceIte, Bool.false_eq_true]
-      split
-      · exact ⟨hesc (by u8), hz⟩
-      split
-      · exact ⟨hopen (by u8), hz⟩
-      · exact ⟨hopen (by u8), hz⟩
-  | strDrop sos e cancels rang =>
-    obtain ⟨hg, hu⟩ := h
-    cases e with
-    | true =>
-      have hc := hf rfl
-      obtain ⟨hz, hend, hkeep, hlike⟩ := str_esc_next hg hu hc hk
-      simp only [Scan.stepLow, ↓reduceIte]
-      split
-      · exact hend (by u8)
-      split
-      · split
-        · exact ⟨hkeep (by u8), hz⟩
-        · exact ⟨hkeep (by u8), hz⟩
-      split
-      · exact ⟨hkeep (by u8), hz⟩
-      split
-      · exact ⟨hkeep (by u8), hz⟩
-      · rw [hlike (by u8) (by u8) (by u8)]
-        exact esc_lock (u := { u with pstate := .esc }) rfl hu hc hk
-    | false =>
-      obtain ⟨hz, hesc, hopen⟩ := str_open_next hg hu hk
-      simp only [Scan.stepLow, ↓reduceIte, Bool.false_eq_true]
-      split
-      · exact ⟨hesc (by u8), hz⟩
-      split
-      · split
-        · exact ⟨hopen (by u8), hz⟩
-        · exact ⟨hopen (by u8), hz⟩
-      · exact ⟨hopen (by u8), hz⟩
+  | dcsHead => exact Abreast.low_dcsHead h hk
+  | dcs => exact Abreast.low_dcs h hk hf
+  | apcIntro => exact Abreast.low_apcIntro h hk
+  | strPass => exact Abreast.low_strPass h hk hf
+  | strDrop => exact Abreast.low_strDrop h hk hf
   | c1 r => exact absurd rfl (hn r)
 
 /-- **Each byte keeps the scanner abreast of the terminal**, `u` before it and `y` after it. -/

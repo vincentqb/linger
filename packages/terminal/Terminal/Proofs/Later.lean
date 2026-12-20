@@ -199,6 +199,13 @@ theorem spared_gridAnsi (g : Array Row) : Spared (gridAnsi g) :=
     spared_crlf
     (fun row p => Spared.streamPred.rowAnsi spared_penSgr spared_utf8_safe spared_utf8s row p) g
 
+/-- The paint of a history push keeps what XTSAVE saved. -/
+theorem spared_historyPaint (ls : List (Row × End)) :
+    Spared (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+  Spared.streamPred.historyPaint (spared_csiNum 0 (by decide) (by decide) (by decide)) spared_home
+    spared_crlf
+    (fun row p => Spared.streamPred.rowAnsi spared_penSgr spared_utf8_safe spared_utf8s row p) ls
+
 /-- The title's replay keeps what XTSAVE saved. -/
 theorem spared_titleAnsi (v : Vt) : Spared (titleAnsi v) := by
   unfold titleAnsi
@@ -274,7 +281,7 @@ theorem spared_screensAnsi (v : Vt) : Spared (screensAnsi v) := by
     refine Spared.streamPred.ite (fun _ => Spared.streamPred.nil) fun _ => ?_
     exact
       Spared.streamPred.append3 (spared_csiNum 3 (by decide) (by decide) (by decide))
-        (spared_gridAnsi _) (spared_crlfs _)
+        (spared_historyPaint _) (spared_crlfs _)
   · split
     · exact Spared.streamPred.append (spared_keptAnsi v) (spared_gridAnsi _)
     · exact
@@ -324,6 +331,34 @@ theorem restore_lead (v : Vt) :
           cursorAnsi v ++
           cursorPendingAnsi v) := by
   simp only [restore, restoreBody, prologueAnsi, List.append_assoc]
+
+/-- The bytes of the writes between a repaint's lead and its history lines. -/
+theorem historyHead_bytes (rows : Nat) :
+    (historyHead rows).flatMap Write.bytes =
+      csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 rows 0x72 ++
+        escCharset 0x28 0x42 ++
+        escCharset 0x29 0x42 ++
+        [0x0F] ++
+        csiNum 0 0x6D ++
+        cleanAnsi ++
+        csiNum 3 0x4A ++
+        (csiNum 0 0x6D ++ (csiB ++ [0x48])) := by
+  simp [historyHead, Write.bytes, Ref.params, Conform.dec_eq_digits, csiNum, csiNum2, csiPriv,
+    modeSet, escCharset, escB, cleanAnsi, csiPlain, csiB]
+
+/-- A repaint of a terminal whose history it replays starts with its lead, the writes of its
+history head and its history lines. -/
+theorem synced_history (v : Vt) (retained : (sbRows v).isEmpty = false) :
+    syncBegin ++ lead.flatMap Write.bytes ++ (historyHead v.rowCount).flatMap Write.bytes ++
+        historyLines rowAnsi (sbLines v) {} <+:
+      synced v := by
+  rw [synced, restore_lead, historyHead_bytes, show v.rowCount = v.rows from rfl]
+  unfold screensAnsi scrollbackAnsi
+  rw [retained]
+  simp only [Bool.false_eq_true, ↓reduceIte, List.append_assoc]
+  generalize historyLines rowAnsi (sbLines v) {} = H
+  simp only [List.prefix_append_right_inj]
+  exact List.prefix_append _ _
 
 /-- Everything the repaint writes after its lead keeps what XTSAVE saved. -/
 theorem spared_after_lead (v : Vt) :

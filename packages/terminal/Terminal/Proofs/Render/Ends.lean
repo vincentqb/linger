@@ -198,6 +198,11 @@ theorem Ends.append {a b : Bytes} (ha : Ends a) (hb : Ends b) : Ends (a ++ b) :=
   rw [feed_append]
   exact hb (v.feed a) (ha v h)
 
+/-- SGR 0, the bytes a history line that leaves a background other than the default ends in. -/
+theorem sgr0_eq : csiNum 0 0x6D = [0x1B, 0x5B, 0x30, 0x6D] := by
+  rw [csiNum, digits, ite_eq_left (by decide)]
+  rfl
+
 /-- **The shape all three stream layers share.**
 
 `Ends`, `Quiet` and `Keeps` are predicates on a byte string, each closed under
@@ -295,6 +300,28 @@ theorem gridAnsi {P : Bytes → Prop} (hP : StreamPred P)
   · subst h
     exact hrow row acc.2
   · exact hacc bs h
+
+/-- Row predicates lift through the history lines: each line's paint, the SGR 0 a line can end
+in and its CR LF. -/
+theorem historyLines {P : Bytes → Prop} (hP : StreamPred P) (hreset : P (csiNum 0 0x6D))
+    (hcrlf : P [0x0D, 0x0A]) (hrow : ∀ row p, P (Terminal.Render.rowAnsi row p).1) :
+    ∀ (ls : List (Row × End)) (pen : Pen),
+      P (Terminal.Render.historyLines Terminal.Render.rowAnsi ls pen)
+  | [], _ => by
+    rw [Terminal.Render.historyLines]
+    exact hP.nil
+  | (_, _) :: rest, _ => by
+    rw [Terminal.Render.historyLines]
+    exact
+      hP.append4 (hrow _ _) (hP.ite (fun _ => hP.nil) fun _ => sgr0_eq ▸ hreset) hcrlf
+        (hP.historyLines hreset hcrlf hrow rest _)
+
+/-- Row predicates lift through the paint of the history push: its reset, home and lines. -/
+theorem historyPaint {P : Bytes → Prop} (hP : StreamPred P) (hreset : P (csiNum 0 0x6D))
+    (hhome : P (csiB ++ [0x48])) (hcrlf : P [0x0D, 0x0A])
+    (hrow : ∀ row p, P (Terminal.Render.rowAnsi row p).1) (ls : List (Row × End)) :
+    P (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ Terminal.Render.historyLines Terminal.Render.rowAnsi ls {})) :=
+  hP.append hreset (hP.append hhome (hP.historyLines hreset hcrlf hrow ls {}))
 
 /-! ### The restore stages, once for every stream predicate
 
@@ -972,6 +999,11 @@ theorem ends_gridAnsi (grid : Array Row) : Ends (gridAnsi grid) := by
     ?_ ends_crlf ends_rowAnsi grid
   exact ends_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide)
 
+theorem ends_historyPaint (ls : List (Row × End)) :
+    Ends (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+  Ends.streamPred.historyPaint (ends_csiNum 0 0x6D (by decide) (by decide))
+    (ends_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide)) ends_crlf ends_rowAnsi ls
+
 /-- One both-ways mode emit. `modeSet` is a definition rather than a local lambda
 precisely so this matches structurally. -/
 theorem ends_modeSet (n : Nat) (on : Bool) : Ends (modeSet n on) :=
@@ -1010,8 +1042,8 @@ theorem ends_scrollbackAnsi (v : Vt) : Ends (scrollbackAnsi v) := by
     (ends_csiNum 4 0x6C (by decide) (by decide))) (ends_modeSet 6 false))
     (ends_modeSet 7 true)
   exact Ends.ite Ends.nil
-    (((ends_csiNum 3 0x4A (by decide) (by decide)).append (ends_gridAnsi (sbRows v))).append
-      (ends_crlfRun v.rows))
+    (((ends_csiNum 3 0x4A (by decide) (by decide)).append (ends_historyPaint (sbLines v))).append
+      (ends_crlfRun (v.rows - 1)))
 
 /-! ### The restore stages
 

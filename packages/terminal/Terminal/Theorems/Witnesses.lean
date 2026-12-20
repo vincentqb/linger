@@ -60,6 +60,12 @@ theorem replay_history_applies :
     by
     rw [Render.sbRows_observed]; rfl⟩
 
+theorem replay_trims_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (_ : (Render.sbRows v).isEmpty = false) (bytes :
+      Render.Bytes), Replay.Emits Replay.next budget (Replay.start v) bytes :=
+  ⟨1, Nat.one_pos, (Vt.Vt.init 2 1).feed [0x41, 0x0A], by
+    rw [Render.sbRows_observed]; rfl, _, Replay.emits_remaining 1 Nat.one_pos _⟩
+
 theorem replay_keeps_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (w : Vt.Vt) (keeps : Stream.Csi → Bool) (_ :
       Vt.Vt → Vt.Vt) (_ : keeps (Stream.Csi.read [0x31]) = false) (_ :

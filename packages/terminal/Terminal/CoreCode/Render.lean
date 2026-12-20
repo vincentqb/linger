@@ -308,62 +308,42 @@ def crlfB : Bytes := [0x0D, 0x0A]
 `sbRowCost`. -/
 def sbReplayBytes : Nat := 262144
 
-/-- What one replayed row costs the budget: its paint from the **default** pen,
-plus `+2` for the CRLF that pushes it and `+4` for the one `SGR 0` a row can
-emit that a default-seeded count does not.
+/-- What one replayed history row that ends `e` costs the budget: the paint of the cells a replay
+writes of it (`written`) from the default pen, 2 for the CR LF that ends its line, 4 for the SGR a
+paint from another pen can add, and 4 for the SGR 0 when the paint leaves a background other than
+the default. -/
+private def sbRowCost (row : Row) (e : End) : Nat :=
+  (rowAnsi (written row e) {}).1.length + 6 +
+    (if (rowAnsi (written row e) {}).2.bg = .default then 0 else 4)
 
-The `+4` is exact and attained, and the reason is not the fit: a width-0 cell
-leaves `rowSlot`'s pen accumulator untouched, so the default-seeded fold and the
-fold from an arbitrary incoming pen diverge only at the first non-shadow cell
-and agree from that cell on. The excess is therefore one optional `SGR`, and the
-only shape where the default-seeded fold emits nothing while the other emits is
-"that cell's pen is the default", costing exactly `penSgr {}` = 4 bytes
-(`rowAnsi_len_seed`, `rowAnsi_len_add_crlf_le_cost`; witness: a blank 80-column row is 80
-bytes from the default pen and 84 from a truecolour one). -/
-private def sbRowCost (row : Row) : Nat := (rowAnsi row {}).1.length + 6
-
-/-- The rows a budget admits, newest first, each fitted to `cols`.
-
-Structural on the list with the fit **fused in**, so the per-cell work touches
-only the rows kept. It **stops** at the first row that does not fit rather than
-skipping it, so the result is always "the newest N lines" — a contiguous run
-(`sbTake_prefix`), which is what licenses "the oldest are dropped first" in the
-docs. -/
-private def sbTake (cols budget : Nat) : List Row → List Row
+/-- The history rows a budget admits, newest first, each fitted to `cols` with how it ends, up to
+the first that does not fit. -/
+private def sbTake (cols budget : Nat) : List (Row × End) → List (Row × End)
   | [] => []
-  | r :: rs =>
+  | (r, e) :: rs =>
     let f := fitRow r cols
-    let c := sbRowCost f
-    if c ≤ budget then f :: sbTake cols (budget - c) rs else []
+    let c := sbRowCost f e
+    if c ≤ budget then (f, e) :: sbTake cols (budget - c) rs else []
 
-/-- The session's history as the receiver will be given it: oldest first, each
-row at the session's width, trimmed from the **oldest** end to `sbReplayBytes`.
+/-- The session's history as the receiver is given it, each row with how it ends: oldest first, at
+the session's width, the newest rows `sbReplayBytes` admits. -/
+def sbLines (v : Vt) : List (Row × End) :=
+  (sbTake v.cols sbReplayBytes (v.scrollback.reverse.zip v.historyEnds.reverse)).reverse
 
-`Ring.toList` is oldest-first and oldest-first is the push order, so the budget
-walk — which has to start from the newest — runs on the reverse and the result is
-reversed back. Both reverses are load-bearing and in opposite ways: dropping the
-outer one plays the history backwards, and feeding `v.scrollback` instead of its
-reverse keeps the **oldest** N under a tight budget instead of the newest. -/
-def sbRows (v : Vt) : Array Row :=
-  (sbTake v.cols sbReplayBytes v.scrollback.reverse).reverse.toArray
+/-- The rows of the session's history as the receiver is given it (`sbLines`). -/
+def sbRows (v : Vt) : Array Row := ((sbLines v).map Prod.fst).toArray
 
-/-- **The history push.** Paint the fitted ring, then scroll it off the top with
-`v.rows` CRLFs.
+/-- **The history push.** Paint the fitted ring's lines, then scroll them off the top with
+`v.rows - 1` more CRLFs.
 
-`gridAnsi (sbRows v)` homes and paints `m` rows with `m-1` separators; `v.rows`
-further CRLFs push exactly `m` of them into the receiver's ring (pushes
-`= C - (rows - 1)` where `C = (m-1) + rows`). `F = v.rows` is not merely
-sufficient, it is the **unique** correct count — swept over every
-`rows, m ∈ 1…8`, 64 of 64 cells admit exactly one `F`, always `rows`. No `min`
-and no special case: for `m < rows` the surplus CRLFs are absorbed by the
-non-pushing descent (`cursor.y < bot`), so zero blank rows are pushed, and for
-`m > rows` the paint itself pushes and the total is still `m`.
+`historyLines rowAnsi (sbLines v) {}` homes and writes `m` lines, each ending in CR LF;
+`v.rows - 1` further CRLFs push exactly `m` of them into the receiver's ring. For `m < rows` the
+surplus CRLFs are absorbed by the non-pushing descent (`cursor.y < bot`), so zero blank rows are
+pushed, and for `m > rows` the paint itself pushes and the total is still `m`.
 
 Afterwards the receiver's screen is **fully blank** and the cursor is at `(0,0)`
-— `?6l` (DECOM reset) homes it — and every one of those blank cells carries the
-pen the ring paint left in effect (`scrollUpIn` vacates with
-`blankRow cols v.pen`). Harmless only because the screen paint that follows is
-`gridAnsi v.grid`, which leads with `CSI 0 m` and rewrites every column.
+— `?6l` (DECOM reset) homes it — and every one of those blank cells is erased in the default
+background: a line that leaves another background ends in SGR 0 before its CR LF.
 
 `ED 3` (erase-saved-lines) is what stops a second attach stacking a second copy
 of the ring. It is **guarded by the same emptiness test as the paint**, and that
@@ -387,7 +367,9 @@ ESC-leading and contiguous at the end, and they buy `u8need = 0` for free throug
 break-verification is a proof break, never a test. -/
 def scrollbackAnsi (v : Vt) : Bytes :=
   (if (sbRows v).isEmpty then []
-    else csiNum 3 0x4A ++ gridAnsi (sbRows v) ++ (List.replicate v.rows crlfB).flatten) ++
+    else
+      csiNum 3 0x4A ++ (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi (sbLines v) {})) ++
+        (List.replicate (v.rows - 1) crlfB).flatten) ++
     csiNum 4 0x6C ++
     modeSet 6 false ++
     modeSet 7 true

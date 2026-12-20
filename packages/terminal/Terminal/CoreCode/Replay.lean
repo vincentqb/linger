@@ -53,36 +53,65 @@ structure Paint where
   /-- What the row costs the replay's budget, as `Render.sbRowCost` counts it. -/
   cost : Nat
 
-/-- The paint of a row already at its width. -/
-def Paint.ofFitted (f : Row) : Paint :=
-  match f.find? (fun c => c.width != 0) with
+/-- The cells of `row` a replay writes when it ends `e`, as `Render.written` keeps them. -/
+def trimmed (row : Row) (e : End) : Row :=
+  if e = .hard then (row.toList.reverse.dropWhile (· == Vt.Ref.blank {})).reverse.toArray else row
+
+/-- `trimmed`, over the array. -/
+def trimArr (row : Row) (e : End) : Row :=
+  if e = .hard then row.popWhile (· == Vt.Ref.blank {}) else row
+
+/-- `trimmed` is `trimArr`, which compiled code runs. -/
+@[csimp]
+theorem trimmed_eq_trimArr : @trimmed = @trimArr := by
+  funext row e
+  unfold trimmed trimArr
+  by_cases h : e = .hard
+  · rw [ite_eq_left h, ite_eq_left h, ← List.popWhile_toArray, Array.toArray_toList]
+  · rw [ite_eq_right h, ite_eq_right h]
+
+/-- The paint of a row already at its width that ends `e`: of the cells a replay writes of it
+(`trimmed`). -/
+def Paint.ofFitted (f : Row) (e : End) : Paint :=
+  let w := trimmed f e
+  match w.find? (fun c => c.width != 0) with
   | none => { lead := none, body := .empty, last := {}, cost := 6 }
   | some c =>
-    let r := Render.rowAnsi f c.pen
+    let r := Render.rowAnsi w c.pen
     { lead := some c.pen, body := r.1.toByteArray, last := r.2,
-      cost := (if c.pen == {} then 0 else (Render.penSgr c.pen).length) + r.1.length + 6 }
+      cost :=
+        (if c.pen == {} then 0 else (Render.penSgr c.pen).length) + r.1.length + 6 +
+          (if r.2.bg = .default then 0 else 4) }
 
-/-- The paint of a history row at width `cols`. -/
-def Paint.of (row : Row) (cols : Nat) : Paint := Paint.ofFitted (fitList row cols)
-
-/-- The paint's bytes from pen `pen`, then `tail`. -/
-def Paint.onto (p : Paint) (pen : Pen) (tail : Render.Bytes) : Render.Bytes :=
-  match p.lead with
-  | none => tail
-  | some q => (if q == pen then [] else Render.penSgr q) ++ bytesOnto p.body tail
+/-- The paint of a history row that ends `e` at width `cols`. -/
+def Paint.of (row : Row) (e : End) (cols : Nat) : Paint := Paint.ofFitted (fitList row cols) e
 
 /-- The pen in effect after the paint, from pen `pen`. -/
 def Paint.after (p : Paint) (pen : Pen) : Pen := if p.lead.isSome then p.last else pen
 
-/-- The paints `ps` from pen `pen`, CR LF between them, then `tail`. -/
+/-- The paint's line from pen `pen`, then `tail`: its bytes, SGR 0 when the pen they leave has a
+background other than the default, and CR LF. -/
+def Paint.onto (p : Paint) (pen : Pen) (tail : Render.Bytes) : Render.Bytes :=
+  let ended :=
+    if (p.after pen).bg = .default then 0x0D :: 0x0A :: tail
+    else Render.csiNum 0 0x6D ++ 0x0D :: 0x0A :: tail
+  match p.lead with
+  | none => ended
+  | some q => (if q == pen then [] else Render.penSgr q) ++ bytesOnto p.body ended
+
+/-- The pen in effect after the paint's line, from pen `pen`: the paint's, or the default pen after
+the line's SGR 0. -/
+def Paint.next (p : Paint) (pen : Pen) : Pen :=
+  if (p.after pen).bg = .default then p.after pen else {}
+
+/-- The lines of the paints `ps` from pen `pen` (`Paint.onto`), then `tail`. -/
 def paintsOnto : List Paint → Pen → Render.Bytes → Render.Bytes
   | [], _, tail => tail
-  | [p], pen, tail => p.onto pen tail
-  | p :: q :: rest, pen, tail =>
-    p.onto pen (0x0D :: 0x0A :: paintsOnto (q :: rest) (p.after pen) tail)
+  | p :: rest, pen, tail => p.onto pen (paintsOnto rest (p.next pen) tail)
 
 /-- The history push of the paints `ps`, oldest first, on a screen `push` rows high, then `tail`:
-`tail` alone for no paints, else ED 3, home in the default pen, the rows and `push` CR LFs. -/
+`tail` alone for no paints, else ED 3, home in the default pen, the lines, the last CR LF of which
+is the push's first, and the push's other `push - 1` CR LFs. -/
 def hist (ps : List Paint) (push : Nat) (tail : Render.Bytes) : Render.Bytes :=
   match ps with
   | [] => tail
@@ -90,21 +119,21 @@ def hist (ps : List Paint) (push : Nat) (tail : Render.Bytes) : Render.Bytes :=
     Render.csiNum 3 0x4A ++
       (Render.csiNum 0 0x6D ++
         (Render.csiB ++ [0x48] ++
-          paintsOnto ps {} ((List.replicate push Render.crlfB).flatten ++ tail)))
+          paintsOnto ps {} ((List.replicate (push - 1) Render.crlfB).flatten ++ tail)))
 
-/-- The paints at width `cols` of the newest rows of `rows`, newest first, that `left` bytes of
-budget take, each consed onto `acc`. -/
-def select (cols : Nat) : Nat → List Row → List Paint → List Paint
+/-- The paints at width `cols` of the newest rows of `rows`, newest first, each with how it ends,
+that `left` bytes of budget take, each consed onto `acc`. -/
+def select (cols : Nat) : Nat → List (Row × End) → List Paint → List Paint
   | _, [], acc => acc
-  | left, row :: rows, acc =>
-    let p := Paint.of row cols
+  | left, (row, e) :: rows, acc =>
+    let p := Paint.of row e cols
     if p.cost ≤ left then select cols (left - p.cost) rows (p :: acc) else acc
 
 private inductive Part where
   | bytes (value : Render.Bytes)
   | rows (value : List Row) (pen : Pen)
   | text (value : String.Slice)
-  | walk (lead after : Render.Bytes) (newest : List Row) (cols push size oldest : Nat)
+  | walk (lead after : Render.Bytes) (newest : List (Row × End)) (cols push size oldest : Nat)
   deriving Repr, DecidableEq
 
 /-- A captured repaint. The remaining grids and history share immutable rows with the terminal at
@@ -138,7 +167,7 @@ def start (v : Vt) : Plan :=
     | none =>
       [Part.walk before
           (trailer ++ Render.csiPriv 47 0x68 ++ Render.csiNum 0 0x6D ++ Render.cleanAnsi ++ header)
-          v.scrollback.reverse v.cols v.rows v.sb.data.size v.sb.start,
+          (v.scrollback.reverse.zip v.historyEnds.reverse) v.cols v.rows v.sb.data.size v.sb.start,
         .rows v.altKept.toList {},
         .bytes
           (Render.parkAnsi v.cols v.altKept v.altSaved ++
@@ -148,8 +177,8 @@ def start (v : Vt) : Plan :=
             header),
         .rows v.grid.toList {}]
     | some (mainGrid, ms) =>
-      [Part.walk before (trailer ++ header) v.scrollback.reverse v.cols v.rows v.sb.data.size
-          v.sb.start,
+      [Part.walk before (trailer ++ header) (v.scrollback.reverse.zip v.historyEnds.reverse) v.cols
+          v.rows v.sb.data.size v.sb.start,
         .rows mainGrid.toList {},
         .bytes
           (Render.parkAnsi v.cols mainGrid ms ++
@@ -192,16 +221,18 @@ def next (budget : Nat) (p : Plan) : Option (Render.Bytes × Plan) :=
           { parts,
             pending := lead ++ hist (select cols Render.sbReplayBytes newest []) push after })
 
-/-- A history row's paint, with the row and the width it was painted at. -/
+/-- A history row's paint, with the row, how it ends and the width it was painted at. -/
 structure Entry where
   /-- The row, as the history holds it. -/
   raw : Row
+  /-- How the row ends. -/
+  fin : End
   /-- The width it was painted at. -/
   cols : Nat
   /-- Its paint. -/
   paint : Paint
-  /-- The paint is the row's at that width. -/
-  valid : paint = Paint.of raw cols
+  /-- The paint is the row's, ending so, at that width. -/
+  valid : paint = Paint.of raw fin cols
 
 /-- The paints of a terminal's newest history rows, oldest first from `first`, what they cost, the
 history's size and oldest row's index and the width when they were taken, and whether they are
@@ -222,26 +253,29 @@ abbrev Cache : Type := CacheRec
 /-- The cache that holds no paint. -/
 def Cache.empty : Cache := {}
 
-/-- The paint of `row` at width `cols`: the entry's when it is of that row at that width, else
-painted now. -/
-def Entry.paintOf (e : Entry) (row : Row) (cols : Nat) : Paint :=
-  if e.cols = cols ∧ withPtrEq e.raw row (fun _ => decide (e.raw = row)) decide_eq_true = true then
-    e.paint
-  else Paint.of row cols
+/-- The paint of `row`, ending `e`, at width `cols`: the entry's when it is of that row, ending so,
+at that width, else painted now. -/
+def Entry.paintOf (en : Entry) (row : Row) (e : End) (cols : Nat) : Paint :=
+  if
+      en.cols = cols ∧
+        en.fin = e ∧
+        withPtrEq en.raw row (fun _ => decide (en.raw = row)) decide_eq_true = true then
+    en.paint
+  else Paint.of row e cols
 
-/-- The paint of `row`, the `age`-th newest history row, at width `cols`: the cache's when it holds
-that row at that width there, else painted now. -/
-def Cache.paint (c : Cache) (row : Row) (cols age : Nat) : Paint :=
+/-- The paint of `row`, the `age`-th newest history row, ending `e`, at width `cols`: the cache's
+when it holds that row, ending so, at that width there, else painted now. -/
+def Cache.paint (c : Cache) (row : Row) (e : End) (cols age : Nat) : Paint :=
   if h : age + c.first < c.entries.size then
-    (c.entries[c.entries.size - 1 - age]'(by omega)).paintOf row cols
-  else Paint.of row cols
+    (c.entries[c.entries.size - 1 - age]'(by omega)).paintOf row e cols
+  else Paint.of row e cols
 
 /-- `select`, with each paint taken from `c` where it holds the row, the first row `age`-th
 newest. -/
-def selectWith (c : Cache) (cols : Nat) : Nat → Nat → List Row → List Paint → List Paint
+def selectWith (c : Cache) (cols : Nat) : Nat → Nat → List (Row × End) → List Paint → List Paint
   | _, _, [], acc => acc
-  | left, age, row :: rows, acc =>
-    let p := c.paint row cols age
+  | left, age, (row, e) :: rows, acc =>
+    let p := c.paint row e cols age
     if p.cost ≤ left then selectWith c cols (left - p.cost) (age + 1) rows (p :: acc) else acc
 
 /-- The rows appended to a history of `size0` rows, oldest at index `start0`, that now has `size`
@@ -269,6 +303,11 @@ private def newestOf (r : Ring) (i : Nat) : Row :=
   let s := if r.start < r.data.size then r.start else 0
   r.data.getD ((s + r.data.size - 1 - i) % r.data.size) #[]
 
+/-- How the `i`-th newest row of the history `r` ends. -/
+private def newestEndOf (r : Ring) (i : Nat) : End :=
+  let s := if r.start < r.data.size then r.start else 0
+  r.endsArr.getD ((s + r.data.size - 1 - i) % r.data.size) .hard
+
 /-- The entries at width `cols` of `count` rows of `r` from its `i`-th newest on, newest first, as
 many as `left` bytes of budget take, each consed onto `acc`, with their cost added to `total`. -/
 private def takeNewest (r : Ring) (cols : Nat) :
@@ -276,9 +315,11 @@ private def takeNewest (r : Ring) (cols : Nat) :
   | 0, _, _, acc, total => (acc, total)
   | count + 1, i, left, acc, total =>
     let row := newestOf r i
-    let p := Paint.of row cols
+    let e := newestEndOf r i
+    let p := Paint.of row e cols
     if p.cost ≤ left then
-      takeNewest r cols count (i + 1) (left - p.cost) (⟨row, cols, p, rfl⟩ :: acc) (total + p.cost)
+      takeNewest r cols count (i + 1) (left - p.cost) (⟨row, e, cols, p, rfl⟩ :: acc)
+        (total + p.cost)
     else (acc, total)
 
 /-- The paints of `v`'s newest history rows at its width, as many as the replay's budget takes. -/

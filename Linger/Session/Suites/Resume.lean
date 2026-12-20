@@ -74,6 +74,10 @@ def reattaches : Nat := 10
 `reattaches` reattaches, each from the client's start to the replayed marker. -/
 def replayCpuBudgetMs : Nat := 320
 
+/-- The most user-mode CPU milliseconds the loop of the daemon of `shortRun` may spend over
+`reattaches` reattaches, each from the client's start to the replayed marker. -/
+def shortCpuBudgetMs : Nat := 400
+
 /-- What `scaleRun` saw: whether each step completed, what it produced and what it cost. -/
 structure Scale where
   /-- Whether the screen showed the marker printed after the 10,050 lines. -/
@@ -116,17 +120,17 @@ def loopMs (before after : List (String × Nat)) : Option Nat :=
   let busiest := after.foldl (fun best t => if best.all (·.2 < t.2) then some t else best) none
   busiest.map fun (tid, ms) => ms - (before.lookup tid).getD 0
 
-/-- Whether each of `reattaches` reattaches of `name` at 200x50 replayed the marker `SCALE-42`, each
+/-- Whether each of `reattaches` reattaches of `name` at 200x50 replayed the marker `marker`, each
 wait `hangMs`, and the user-mode CPU milliseconds its daemon's loop spent over them, each from the
 client's start to the marker, where `/proc` reports it. -/
-def reattachCpu (e : Env) (name : String) : IO (Bool × Option Nat) := do
+def reattachCpu (e : Env) (name marker : String) : IO (Bool × Option Nat) := do
   let mut replayed := true
   let mut total : Option Nat := some 0
   for _ in [0:reattaches] do
     let before ← e.daemonThreadsUserMs name
     let client ← e.spawn #["attach", name] 200 50
     try
-      replayed := replayed && (← client.awaitNeedle "SCALE-42" hangMs)
+      replayed := replayed && (← client.awaitNeedle marker hangMs)
       let after ← e.daemonThreadsUserMs name
       total := total.bind fun t => before.bind fun b => after.bind fun a => (loopMs b a).map (t + ·)
     finally
@@ -181,7 +185,7 @@ def scaleRun (e : Env) : IO Scale := do
         e.daemonPeakKb name
       else
         pure none
-    let (rereplayed, daemonCpuMs) ← reattachCpu e name
+    let (rereplayed, daemonCpuMs) ← reattachCpu e name "SCALE-42"
     let scale : Scale :=
       { filled, historyRc := history.map (·.1),
         historyLines := (history.map fun (_, text, _) => (lines text).length).getD 0, replayed,
@@ -205,6 +209,64 @@ private def scaleChecks (e : Env) : IO Unit := do
       s!"an attach that replays a full ring costs its client at most {attachCpuBudgetMs} ms of user CPU ({s.clientCpuMs.getD 0} ms)"
   expectMeasured s.daemonCpuMs.isSome (s.rereplayed && s.daemonCpuMs.all (· ≤ replayCpuBudgetMs))
       s!"{reattaches} attaches that replay a full ring cost its daemon's loop at most {replayCpuBudgetMs} ms of user CPU ({s.daemonCpuMs.getD 0} ms; the fill {s.fillCpuMs.getD 0} ms)"
+
+/-- What `shortRun` saw: whether the fill completed, the session's history and a client's after a
+reattach, and what more reattaches cost the daemon. -/
+structure Short where
+  /-- Whether the screen showed the marker printed after the 10,050 lines. -/
+  filled : Bool
+  /-- The session's history, the text of each row, as `capture --history` prints it before the
+  screen. -/
+  history : List (List UInt8)
+  /-- The history of a terminal 200 columns wide and 50 rows high fed a reattach's repaint, the
+  text of each row. -/
+  shown : List (List UInt8)
+  /-- Whether each of `reattaches` more reattaches at 200x50 replayed the marker. -/
+  rereplayed : Bool
+  /-- The user-mode CPU milliseconds of the daemon's loop over those reattaches, each from the
+  client's start to the replayed marker, where `/proc` reports it (`loopMs`). -/
+  daemonCpuMs : Option Nat
+
+/-- A 200-column session with its 10,000-row history ring full of the numbers up to 10,050, one to a
+line: fill it, export it with `capture --history`, feed a reattach's repaint to a terminal of its
+size, then replay it to `reattaches` more, each wait `hangMs`. -/
+def shortRun (e : Env) : IO Short := do
+  let name := "short"
+  try
+    e.typeIn name #["true"]
+    let _ ← e.cli #["resize", name, "200", "50"]
+    e.typeIn name #["awk 'BEGIN { for (i = 1; i <= 10050; i++) print i }'; echo SHORT-$((40+2))"]
+    let filled ←
+      await s!"a capture of {name} to show SHORT-42"
+          (return has (← e.out #["capture", name]) "SHORT-42")
+    let exported ← e.cliTimeout #["capture", "--history", name] hangMs
+    let all := (exported.map fun (_, text, _) => lines text).getD []
+    let history := (all.take (all.length - 50)).map (·.toUTF8.toList)
+    let client ← e.spawn #["attach", name] 200 50
+    let shown ←
+      try
+        let burst ← IO.mkRef ByteArray.empty
+        let _ ←
+          client.awaitText burst (hasBytes · Terminal.Render.syncEnd) (what :=
+              s!"the repaint of {name} to close")
+        let u := (Terminal.Vt.Vt.init 200 50).feed (← burst.get).toList
+        pure (u.scrollback.map Terminal.Render.rowText)
+      finally
+        client.bye
+    let (rereplayed, daemonCpuMs) ← reattachCpu e name "SHORT-42"
+    return { filled, history, shown, rereplayed, daemonCpuMs }
+  finally
+    e.killAll #[name]
+
+/-- What `shortRun` produced: a full ring of short lines arrives whole in a reattach's repaint, and
+`reattaches` more cost the daemon's loop at most `shortCpuBudgetMs` of user CPU, where `/proc`
+reports it. -/
+private def shortChecks (e : Env) : IO Unit := do
+  let s ← shortRun e
+  expect (s.filled && s.history.length == Terminal.Vt.sbCap && s.shown == s.history)
+      s!"a reattach's repaint brings a full ring of short lines whole ({s.shown.length} of {s.history.length} rows)"
+  expectMeasured s.daemonCpuMs.isSome (s.rereplayed && s.daemonCpuMs.all (· ≤ shortCpuBudgetMs))
+      s!"{reattaches} attaches that replay a full ring of short lines cost its daemon's loop at most {shortCpuBudgetMs} ms of user CPU ({s.daemonCpuMs.getD 0} ms)"
 
 /-- A resume runs in its saved directory, or in `$HOME` when that is gone, and says so; with
 HOME unset or empty, a resume and an attach refuse it before a daemon begins, exit 1 on the line
@@ -1602,6 +1664,7 @@ private def mainChecks (e : Env) : IO Unit := do
   answerChecks e
   checkpointRetry
   scaleChecks e
+  shortChecks e
   -- one source for the pty geometry and for the off-the-screen window below
   let cols : UInt32 := 80
   let rows : UInt32 := 24

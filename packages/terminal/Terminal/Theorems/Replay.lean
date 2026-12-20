@@ -574,6 +574,95 @@ theorem replay_history_rejects_alt :
       (by decide +kernel) emits] at main
   exact absurd main (by decide +kernel)
 
+theorem replay_trims (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
+    (retained : (Render.sbRows v).isEmpty = false) (bytes : Render.Bytes)
+    (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
+        (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
+        Render.historyLines Render.rowAnsi
+          ((Render.sbRows v).toList.zip (Vt.newest (Render.sbRows v).size v.historyEnds)) {} <+:
+      bytes := by
+  have streamed : Replay.Emits Replay.next budget (Replay.start v) (Render.synced v) := by
+    rw [← Replay.start_faithful v]
+    exact Replay.emits_remaining budget positive (Replay.start v)
+  rw [Replay.Emits.unique emits streamed, ← Render.sbLines_eq]
+  exact Render.synced_history v retained
+
+theorem replay_trims_rejects_whole :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            (Render.sbRows v).isEmpty = false →
+              ∀ (bytes : Render.Bytes),
+                Replay.Emits Replay.next budget (Replay.start v) bytes →
+                  Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
+                      (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
+                      Render.historyLines Render.rowAnsi
+                        ((Render.sbRows v).toList.zip
+                          (Vt.newest (Render.sbRows v).size
+                            (Vt.Ref.endsAs .hard .soft Vt.Vt.historyEnds v)))
+                        {} <+:
+                    bytes := by
+  intro h
+  have kept : (Render.sbRows ((Vt.Vt.init 2 1).feed [0x41, 0x0A])).isEmpty = false := by
+    rw [Render.sbRows_observed]; rfl
+  have wrong := h 1 Nat.one_pos _ kept _ (Replay.emits_remaining 1 Nat.one_pos _)
+  rw [Replay.start_faithful, Render.sbRows_observed] at wrong
+  have right := Render.synced_history _ kept
+  rw [Render.sbLines_eq, Render.sbRows_observed] at right
+  rcases List.prefix_or_prefix_of_prefix wrong right with p | p <;>
+    exact absurd p (by decide +kernel)
+
+theorem replay_trims_rejects_trimmed_wraps :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            (Render.sbRows v).isEmpty = false →
+              ∀ (bytes : Render.Bytes),
+                Replay.Emits Replay.next budget (Replay.start v) bytes →
+                  Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
+                      (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
+                      Render.historyLines Render.rowAnsi
+                        ((Render.sbRows v).toList.zip
+                          (Vt.newest (Render.sbRows v).size
+                            (Vt.Ref.endsAs .soft .hard Vt.Vt.historyEnds v)))
+                        {} <+:
+                    bytes := by
+  intro h
+  have kept : (Render.sbRows ((Vt.Vt.init 2 1).feed [0x41, 0x20, 0x42])).isEmpty = false := by
+    rw [Render.sbRows_wrapped]; rfl
+  have wrong := h 1 Nat.one_pos _ kept _ (Replay.emits_remaining 1 Nat.one_pos _)
+  rw [Replay.start_faithful, Render.sbRows_wrapped] at wrong
+  have right := Render.synced_history _ kept
+  rw [Render.sbLines_eq, Render.sbRows_wrapped] at right
+  rcases List.prefix_or_prefix_of_prefix wrong right with p | p <;>
+    exact absurd p (by decide +kernel)
+
+theorem replay_trims_rejects_trimmed_pads :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            (Render.sbRows v).isEmpty = false →
+              ∀ (bytes : Render.Bytes),
+                Replay.Emits Replay.next budget (Replay.start v) bytes →
+                  Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
+                      (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
+                      Render.historyLines Render.rowAnsi
+                        ((Render.sbRows v).toList.zip
+                          (Vt.newest (Render.sbRows v).size
+                            (Vt.Ref.endsAs .padded .hard Vt.Vt.historyEnds v)))
+                        {} <+:
+                    bytes := by
+  intro h
+  have kept : (Render.sbRows ((Vt.Vt.init 2 1).feed [0x41, 0xE4, 0xB8, 0xAD])).isEmpty = false := by
+    rw [Render.sbRows_padded]; rfl
+  have wrong := h 1 Nat.one_pos _ kept _ (Replay.emits_remaining 1 Nat.one_pos _)
+  rw [Replay.start_faithful, Render.sbRows_padded] at wrong
+  have right := Render.synced_history _ kept
+  rw [Render.sbLines_eq, Render.sbRows_padded] at right
+  rcases List.prefix_or_prefix_of_prefix wrong right with p | p <;>
+    exact absurd p (by decide +kernel)
+
 theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt)
     (above : keeps (Stream.Csi.read [0x31]) = false)

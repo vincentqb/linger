@@ -328,6 +328,76 @@ theorem replay_history_applies :
       (Render.sbRows v).isEmpty = false := by
   sorry
 
+theorem replay_trims (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
+    (retained : (Render.sbRows v).isEmpty = false) (bytes : Render.Bytes)
+    (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
+    Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
+        (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
+        Render.historyLines Render.rowAnsi
+          ((Render.sbRows v).toList.zip (Vt.newest (Render.sbRows v).size v.historyEnds)) {} <+:
+      bytes := by
+  sorry
+
+@[kills replay_trims]
+theorem replay_trims_rejects_whole :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            (Render.sbRows v).isEmpty = false →
+              ∀ (bytes : Render.Bytes),
+                Replay.Emits Replay.next budget (Replay.start v) bytes →
+                  Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
+                      (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
+                      Render.historyLines Render.rowAnsi
+                        ((Render.sbRows v).toList.zip
+                          (Vt.newest (Render.sbRows v).size
+                            (Vt.Ref.endsAs .hard .soft Vt.Vt.historyEnds v)))
+                        {} <+:
+                    bytes := by
+  sorry
+
+@[kills replay_trims]
+theorem replay_trims_rejects_trimmed_wraps :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            (Render.sbRows v).isEmpty = false →
+              ∀ (bytes : Render.Bytes),
+                Replay.Emits Replay.next budget (Replay.start v) bytes →
+                  Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
+                      (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
+                      Render.historyLines Render.rowAnsi
+                        ((Render.sbRows v).toList.zip
+                          (Vt.newest (Render.sbRows v).size
+                            (Vt.Ref.endsAs .soft .hard Vt.Vt.historyEnds v)))
+                        {} <+:
+                    bytes := by
+  sorry
+
+@[kills replay_trims]
+theorem replay_trims_rejects_trimmed_pads :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v : Vt.Vt),
+            (Render.sbRows v).isEmpty = false →
+              ∀ (bytes : Render.Bytes),
+                Replay.Emits Replay.next budget (Replay.start v) bytes →
+                  Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
+                      (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
+                      Render.historyLines Render.rowAnsi
+                        ((Render.sbRows v).toList.zip
+                          (Vt.newest (Render.sbRows v).size
+                            (Vt.Ref.endsAs .padded .hard Vt.Vt.historyEnds v)))
+                        {} <+:
+                    bytes := by
+  sorry
+
+@[witness replay_trims]
+theorem replay_trims_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (_ : (Render.sbRows v).isEmpty = false) (bytes :
+      Render.Bytes), Replay.Emits Replay.next budget (Replay.start v) bytes := by
+  sorry
+
 theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt)
     (above : keeps (Stream.Csi.read [0x31]) = false)

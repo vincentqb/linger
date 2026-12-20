@@ -727,27 +727,20 @@ def Aims (g : Row) (wcol kf : Nat) (Q : PaintState) : Prop :=
     ((g.at (wcol + 1)).width = 0 ∧
       wcol + 1 < kf ∧ ((Q.x = wcol + 2 ∧ Q.pending = false) ∨ (Q.x = wcol + 1 ∧ Q.pending = true)))
 
-/-- **One mark lands on column `wcol` and moves nothing.** The receiver's row already
-agrees with `withMarks g wcol done` (the source cell with only the marks seen so far, at a
-frontier `kf` already past it); one more `print (safeChar m)` extends that to
-`withMarks g wcol (done ++ [safeChar m])`.
-
-The write column `wcol` is separate from the frontier `kf` so that this one lemma serves
-both the narrow cell (`wcol = k`, `kf = k + 1`) and the marks of a **wide** glyph
-(`wcol = k`, `kf = k + 2`), whose frontier already covers the shadow.
-
-`hdisj` (`Aims`) is the one fact that distinguishes where the cursor sits, and each case has
-its `printMark` equation: one column right of the write (`print_mark_eq`), on it under
-wrap-pending (`print_mark_pending_eq`), and the same two around a wide glyph's shadow
-(`print_mark_shadow_eq`, `print_mark_pending_shadow_eq`). All four write `wcol`, so the tail is
-shared. -/
-theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat}
-    {done : List Char} (hrow : RowOk cols g) (hcols : w.cols = cols) (hwid : (g.at wcol).width ≠ 0)
-    (hwcol : wcol < cols) (hlt : wcol < kf) (hdisj : Aims g wcol kf Q) (hcap : done.length < 8)
-    (hdone : ∀ x ∈ done, charWidth x = 0 ∧ Emittable x)
+/-- **The write of one mark**: from where `Aims` puts the cursor, `print` adds the mark to column
+`wcol` of the cursor's row, repairs the row and moves no cursor. -/
+theorem mark_write {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat}
+    {done : List Char} (hrow : RowOk cols g) (hwid : (g.at wcol).width ≠ 0) (hwcol : wcol < cols)
+    (hlt : wcol < kf) (hdisj : Aims g wcol kf Q) (hcap : done.length < 8)
     (hm : Matches w Q (withMarks g wcol done) kf) (m : Char) (hmw : charWidth m = 0)
     (hme : Emittable m) :
-    Matches (w.print (safeChar m)) Q (withMarks g wcol (done ++ [safeChar m])) kf := by
+    w.print (safeChar m) =
+        {
+          (w.putCell wcol Q.y { g.at wcol with marks := done ++ [safeChar m] }).mendRow wcol
+            Q.y with
+          last := if isFormatter (safeChar m).toNat then none else w.last
+          ends := w.markEnds wcol } ∧
+      (w.print (safeChar m)).cursor = w.cursor := by
   have hsafe : safeChar m = m := safeChar_of_emittable hme
   have hcw : charWidth (safeChar m) = 0 := by
     rw [hsafe]; exact hmw
@@ -760,7 +753,6 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
   have hgetk : w.getCell wcol Q.y = { g.at wcol with marks := done } := by
     rw [hm.cells wcol hlt, at_withMarks_self g wcol done hkg]
   have hyk : w.cursor.y = Q.y := hm.curY
-  have hgs : Q.y < w.grid.size := hm.inGrid
   have hwk0 : (w.getCell wcol Q.y).width ≠ 0 := by
     rw [hgetk]; exact hwid
   have hcapk : (w.getCell wcol Q.y).marks.length < 8 := by
@@ -769,61 +761,73 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
     ({ w.getCell wcol Q.y with marks := (w.getCell wcol Q.y).marks ++ [safeChar m] } : Cell) =
       { g.at wcol with marks := done ++ [safeChar m] } := by
     rw [hgetk]
+  rcases hdisj with ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩ | ⟨hsw, hsk, ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩⟩
+  · have hx : w.cursor.x = wcol + 1 := by rw [hm.curX, hQx]
+    have hpd : w.cursor.pending = false := by rw [hm.pend, hQp]
+    have hx1 : w.cursor.x - 1 = wcol := by omega
+    have hnw : (w.getCell (w.cursor.x - 1) w.cursor.y).width ≠ 0 := by
+      rw [hx1, hyk]; exact hwk0
+    have hcapp : (w.getCell (w.cursor.x - 1) w.cursor.y).marks.length < 8 := by
+      rw [hx1, hyk]; exact hcapk
+    exact
+      ⟨by rw [print_mark_eq hpc hcw hpd hnw hcapp, hx1, hyk, hcelleq],
+        cursor_print_mark hpc hcw hpd hnw hcapp⟩
+  · have hx : w.cursor.x = wcol := by rw [hm.curX, hQx]
+    have hpd : w.cursor.pending = true := by rw [hm.pend, hQp]
+    have hnw : (w.getCell w.cursor.x w.cursor.y).width ≠ 0 := by
+      rw [hx, hyk]; exact hwk0
+    have hcapp : (w.getCell w.cursor.x w.cursor.y).marks.length < 8 := by
+      rw [hx, hyk]; exact hcapk
+    exact
+      ⟨by rw [print_mark_pending_eq hpc hcw hpd hnw hcapp, hx, hyk, hcelleq],
+        cursor_print_mark_pending hpc hcw hpd hnw hcapp⟩
+  · -- past a wide glyph's shadow: `printMark` follows it back to the glyph
+    have hx : w.cursor.x = wcol + 2 := by rw [hm.curX, hQx]
+    have hpd : w.cursor.pending = false := by rw [hm.pend, hQp]
+    have hx1 : w.cursor.x - 1 = wcol + 1 := by omega
+    have hx2 : w.cursor.x - 1 - 1 = wcol := by omega
+    have hsh : (w.getCell (w.cursor.x - 1) w.cursor.y).width = 0 := by
+      rw [hx1, hyk, hm.cells (wcol + 1) hsk, at_withMarks_ne g wcol done (wcol + 1) (by omega)]
+      exact hsw
+    have hcapp : (w.getCell (w.cursor.x - 1 - 1) w.cursor.y).marks.length < 8 := by
+      rw [hx2, hyk]; exact hcapk
+    exact
+      ⟨by rw [print_mark_shadow_eq hpc hcw hpd hsh (by omega) hcapp, hx2, hyk, hcelleq],
+        cursor_print_mark_shadow hpc hcw hpd hsh (by omega) hcapp⟩
+  · -- on a wide glyph's shadow at the margin, wrap pending
+    have hx : w.cursor.x = wcol + 1 := by rw [hm.curX, hQx]
+    have hpd : w.cursor.pending = true := by rw [hm.pend, hQp]
+    have hx1 : w.cursor.x - 1 = wcol := by omega
+    have hsh : (w.getCell w.cursor.x w.cursor.y).width = 0 := by
+      rw [hx, hyk, hm.cells (wcol + 1) hsk, at_withMarks_ne g wcol done (wcol + 1) (by omega)]
+      exact hsw
+    have hcapp : (w.getCell (w.cursor.x - 1) w.cursor.y).marks.length < 8 := by
+      rw [hx1, hyk]; exact hcapk
+    exact
+      ⟨by rw [print_mark_pending_shadow_eq hpc hcw hpd hsh (by omega) hcapp, hx1, hyk, hcelleq],
+        cursor_print_mark_pending_shadow hpc hcw hpd hsh (by omega) hcapp⟩
+
+/-- **One mark lands on column `wcol` and moves nothing.** The receiver's row already
+agrees with `withMarks g wcol done` (the source cell with only the marks seen so far, at a
+frontier `kf` already past it); one more `print (safeChar m)` extends that to
+`withMarks g wcol (done ++ [safeChar m])`.
+
+The write column `wcol` is separate from the frontier `kf` so that this one lemma serves
+both the narrow cell (`wcol = k`, `kf = k + 1`) and the marks of a **wide** glyph
+(`wcol = k`, `kf = k + 2`), whose frontier already covers the shadow. -/
+theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat}
+    {done : List Char} (hrow : RowOk cols g) (hcols : w.cols = cols) (hwid : (g.at wcol).width ≠ 0)
+    (hwcol : wcol < cols) (hlt : wcol < kf) (hdisj : Aims g wcol kf Q) (hcap : done.length < 8)
+    (hdone : ∀ x ∈ done, charWidth x = 0 ∧ Emittable x)
+    (hm : Matches w Q (withMarks g wcol done) kf) (m : Char) (hmw : charWidth m = 0)
+    (hme : Emittable m) :
+    Matches (w.print (safeChar m)) Q (withMarks g wcol (done ++ [safeChar m])) kf := by
+  have hsafe : safeChar m = m := safeChar_of_emittable hme
+  have hkg : wcol < g.size := by
+    rw [hrow.size]; exact hwcol
+  have hgs : Q.y < w.grid.size := hm.inGrid
   -- the write, whichever branch: the source cell with one more mark
-  obtain ⟨hpm, hcur⟩ :
-    w.print (safeChar m) =
-        {
-          (w.putCell wcol Q.y { g.at wcol with marks := done ++ [safeChar m] }).mendRow wcol
-            Q.y with
-          last := if isFormatter (safeChar m).toNat then none else w.last
-          ends := w.markEnds wcol } ∧
-      (w.print (safeChar m)).cursor = w.cursor :=
-    by
-    rcases hdisj with ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩ | ⟨hsw, hsk, ⟨hQx, hQp⟩ | ⟨hQx, hQp⟩⟩
-    · have hx : w.cursor.x = wcol + 1 := by rw [hm.curX, hQx]
-      have hpd : w.cursor.pending = false := by rw [hm.pend, hQp]
-      have hx1 : w.cursor.x - 1 = wcol := by omega
-      have hnw : (w.getCell (w.cursor.x - 1) w.cursor.y).width ≠ 0 := by
-        rw [hx1, hyk]; exact hwk0
-      have hcapp : (w.getCell (w.cursor.x - 1) w.cursor.y).marks.length < 8 := by
-        rw [hx1, hyk]; exact hcapk
-      exact
-        ⟨by rw [print_mark_eq hpc hcw hpd hnw hcapp, hx1, hyk, hcelleq],
-          cursor_print_mark hpc hcw hpd hnw hcapp⟩
-    · have hx : w.cursor.x = wcol := by rw [hm.curX, hQx]
-      have hpd : w.cursor.pending = true := by rw [hm.pend, hQp]
-      have hnw : (w.getCell w.cursor.x w.cursor.y).width ≠ 0 := by
-        rw [hx, hyk]; exact hwk0
-      have hcapp : (w.getCell w.cursor.x w.cursor.y).marks.length < 8 := by
-        rw [hx, hyk]; exact hcapk
-      exact
-        ⟨by rw [print_mark_pending_eq hpc hcw hpd hnw hcapp, hx, hyk, hcelleq],
-          cursor_print_mark_pending hpc hcw hpd hnw hcapp⟩
-    · -- past a wide glyph's shadow: `printMark` follows it back to the glyph
-      have hx : w.cursor.x = wcol + 2 := by rw [hm.curX, hQx]
-      have hpd : w.cursor.pending = false := by rw [hm.pend, hQp]
-      have hx1 : w.cursor.x - 1 = wcol + 1 := by omega
-      have hx2 : w.cursor.x - 1 - 1 = wcol := by omega
-      have hsh : (w.getCell (w.cursor.x - 1) w.cursor.y).width = 0 := by
-        rw [hx1, hyk, hm.cells (wcol + 1) hsk, at_withMarks_ne g wcol done (wcol + 1) (by omega)]
-        exact hsw
-      have hcapp : (w.getCell (w.cursor.x - 1 - 1) w.cursor.y).marks.length < 8 := by
-        rw [hx2, hyk]; exact hcapk
-      exact
-        ⟨by rw [print_mark_shadow_eq hpc hcw hpd hsh (by omega) hcapp, hx2, hyk, hcelleq],
-          cursor_print_mark_shadow hpc hcw hpd hsh (by omega) hcapp⟩
-    · -- on a wide glyph's shadow at the margin, wrap pending
-      have hx : w.cursor.x = wcol + 1 := by rw [hm.curX, hQx]
-      have hpd : w.cursor.pending = true := by rw [hm.pend, hQp]
-      have hx1 : w.cursor.x - 1 = wcol := by omega
-      have hsh : (w.getCell w.cursor.x w.cursor.y).width = 0 := by
-        rw [hx, hyk, hm.cells (wcol + 1) hsk, at_withMarks_ne g wcol done (wcol + 1) (by omega)]
-        exact hsw
-      have hcapp : (w.getCell (w.cursor.x - 1) w.cursor.y).marks.length < 8 := by
-        rw [hx1, hyk]; exact hcapk
-      exact
-        ⟨by rw [print_mark_pending_shadow_eq hpc hcw hpd hsh (by omega) hcapp, hx1, hyk, hcelleq],
-          cursor_print_mark_pending_shadow hpc hcw hpd hsh (by omega) hcapp⟩
+  obtain ⟨hpm, hcur⟩ := mark_write hrow hwid hwcol hlt hdisj hcap hm m hmw hme
   -- the source row after this mark, and that it is still reproducible
   have hmv : ∀ x ∈ done ++ [safeChar m], charWidth x = 0 ∧ Emittable x := by
     intro x hx

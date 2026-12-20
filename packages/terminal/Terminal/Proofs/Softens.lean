@@ -8,6 +8,7 @@ import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Rows
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Keeps
@@ -397,7 +398,7 @@ theorem keeps_eraseRowSpan (v : Vt) (s z a b : Nat) (h1 : z ≠ s) (h2 : z + 1 �
     · rfl
   · rw [getRow_unpadAbove]
     show (v.grid.setIfInBounds z _).getD s (blankRow v.cols v.pen) = v.grid.getD s _
-    rw [Conform.getD_setIfInBounds', ite_eq_right (fun h' => h1 h'.1.symm)]
+    rw [getD_setIfInBounds', ite_eq_right (fun h' => h1 h'.1.symm)]
   · show (Vt.unpadAbove _ z).sb.endsList = v.sb.endsList
     rw [sb_unpadAbove_ne _ z true (by omega)]
 

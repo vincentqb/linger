@@ -398,6 +398,12 @@ theorem gridAnsi_noBracket (grid : Array Row) : NoBracket (gridAnsi grid) := by
             NoBracket (csiB ++ [0x48])).append
         (joinCRLF_noBracket (rowsAnsi_noBracket _ _)))
 
+theorem historyPaint_noBracket (ls : List (Row × End)) :
+    NoBracket (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+  StreamPred.historyPaint ⟨NoBracket.nil, NoBracket.append⟩ (csiNum_noBracket 0 0x6D (by decide))
+    (NoBracket.esc (by decide) (by decide) (by decide) (by decide)) (NoBracket.of_noEsc (by decide))
+    rowAnsi_noBracket ls
+
 theorem pendingAnsi_noBracket (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat)
     (pen : Pen) : NoBracket (pendingAnsi cols grid cur row pen) := by
   unfold pendingAnsi
@@ -425,7 +431,7 @@ theorem scrollbackAnsi_noBracket (v : Vt) : NoBracket (scrollbackAnsi v) := by
           (mode_noBracket 6 (by simp) false)).append
       (mode_noBracket 7 (by simp) true))
   refine
-    ((csiNum_noBracket 3 0x4A (by decide)).append (gridAnsi_noBracket _)).append
+    ((csiNum_noBracket 3 0x4A (by decide)).append (historyPaint_noBracket _)).append
       (NoBracket.of_noEsc ?_)
   simp only [List.mem_flatten, List.mem_replicate, not_exists, not_and]
   rintro l ⟨-, rfl⟩

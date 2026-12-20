@@ -2621,6 +2621,37 @@ occupant of the terminal left (`Terminal.Keys.Legacy`). -/
 def lead : List Write :=
   [.esc [] 0x5C, .csi true [69] [] 0x6C, .csi true [1049] [] 0x6C, .unlink, Keys.reset, Keys.pop]
 
+/-- What a replay writes between its lead (`lead`) and the history lines (`historyLines`) of a
+screen `rows` rows high: insert mode and origin mode off, autowrap on, the whole screen as the
+scroll region, ASCII in G0 and G1 and shifted in, the default pen, the screen erased back from its
+last cell and home, then the history erased, the default pen and home. -/
+@[expose]
+def historyHead (rows : Nat) : List Write :=
+  [.csi false [4] [] 0x6C, .csi true [6] [] 0x6C, .csi true [7] [] 0x68,
+    .csi false [1, rows] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42, .control 0x0F,
+    .csi false [0] [] 0x6D, .csi false [9999, 9999] [] 0x48, .csi false [1] [] 0x4A,
+    .csi false [] [] 0x48, .csi false [3] [] 0x4A, .csi false [0] [] 0x6D, .csi false [] [] 0x48]
+
+/-- The cells a replay writes of a history row that ends `e`: when it ends hard, the row without
+the cells erased in the default pen (`Vt.Ref.blank {}`) that end it, else the whole row. -/
+@[expose]
+def written (row : Vt.Row) (e : Vt.End) : Vt.Row :=
+  if e = .hard then (row.toList.reverse.dropWhile (· == Vt.Ref.blank {})).reverse.toArray else row
+
+/-- The history lines a replay writes from the pen `pen`: each row's written cells (`written`)
+painted by `paint`, SGR 0 when the pen the paint leaves has a background other than the default,
+then CR LF. -/
+@[expose]
+def historyLines (paint : Vt.Row → Vt.Pen → Bytes × Vt.Pen) :
+    List (Vt.Row × Vt.End) → Vt.Pen → Bytes
+  | [], _ => []
+  | (row, e) :: rest, pen =>
+    (paint (written row e) pen).1 ++
+      (if (paint (written row e) pen).2.bg = .default then [] else [0x1B, 0x5B, 0x30, 0x6D]) ++
+      [0x0D, 0x0A] ++
+      historyLines paint rest
+        (if (paint (written row e) pen).2.bg = .default then (paint (written row e) pen).2 else {})
+
 /-- The tab stops a terminal `width` columns wide starts with, one every eight columns, written
 over whatever stops a program left: every stop cleared (TBC 3, `CSI 3 g`); at each column `i` of
 the terminal, counted from 0, that is a multiple of eight but the first, the cursor moved there

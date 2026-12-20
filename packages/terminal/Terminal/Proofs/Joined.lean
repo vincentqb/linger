@@ -589,13 +589,18 @@ theorem fine_gridAnsi (grid : Array Row) : Fine (gridAnsi grid) :=
   Fine.streamPred.gridAnsi (fine_csiNum 0 0x6D (by decide) (by decide))
     (fine_csiPlain 0x48 (by decide) (by decide)) fine_crlf fine_rowAnsi grid
 
+theorem fine_historyPaint (ls : List (Row × End)) :
+    Fine (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+  Fine.streamPred.historyPaint (fine_csiNum 0 0x6D (by decide) (by decide))
+    (fine_csiPlain 0x48 (by decide) (by decide)) fine_crlf fine_rowAnsi ls
+
 theorem fine_scrollbackAnsi (v : Vt) : Fine (scrollbackAnsi v) := by
   unfold scrollbackAnsi
   refine
     Fine.append (Fine.append (Fine.append (fine_ite Fine.nil ?_) ?_) (fine_modeSet _ _))
       (fine_modeSet _ _)
   · refine
-      Fine.append (Fine.append (fine_csiNum 3 0x4A (by decide) (by decide)) (fine_gridAnsi _))
+      Fine.append (Fine.append (fine_csiNum 3 0x4A (by decide) (by decide)) (fine_historyPaint _))
         (fine_flatten _ ?_)
     intro b hb
     rw [List.eq_of_mem_replicate hb]

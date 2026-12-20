@@ -6,6 +6,7 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.History
+import all Terminal.Proofs.Vt.Rows
 
 /-! # A row ends padded only where its pad is kept
 
@@ -950,37 +951,6 @@ theorem PadsOk.scrollUpIn {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable
     exact this
 
 /-! ### Scrolling down -/
-
-theorem getD_setIfInBounds' {α : Type} (g : Array α) (i j : Nat) (x d : α) :
-    (g.setIfInBounds i x).getD j d = if j = i ∧ i < g.size then x else g.getD j d := by
-  simp only [Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds]
-  by_cases h1 : i = j
-  · subst h1; by_cases h2 : i < g.size <;> simp [h2]
-  · simp [h1, Ne.symm h1]
-
-theorem size_foldl_set {α : Type} (r : Array α) (k : Nat) (idx : Nat → Nat) (f : Nat → α) :
-    ((List.range k).foldl (fun r i => r.setIfInBounds (idx i) (f i)) r).size = r.size := by
-  induction k with
-  | zero => rfl
-  | succ k ih =>
-    rw [List.range_succ, List.foldl_append]; simp [ih]
-
-theorem foldl_set_bwd {α : Type} (r : Array α) (t k : Nat) (hk : k ≤ t + 1) (f : Nat → α) (j : Nat)
-    (d : α) :
-    ((List.range k).foldl (fun r i => r.setIfInBounds (t - i) (f (t - i))) r).getD j d =
-      if t + 1 - k ≤ j ∧ j ≤ t ∧ j < r.size then f j else r.getD j d := by
-  induction k with
-  | zero =>
-    simp; omega
-  | succ k
-    ih =>
-    rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil, getD_setIfInBounds',
-      ih (by omega), size_foldl_set]
-    repeat' split
-    all_goals
-      first
-      | rfl
-      | (congr 1; omega)
 
 theorem scrollDown_grid (v : Vt) (top bot : Nat) (htb : top ≤ bot) (hbot : bot < v.grid.size)
     (j : Nat) :

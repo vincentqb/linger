@@ -523,6 +523,12 @@ theorem silent_gridAnsi (grid : Array Row) : Silent ok (gridAnsi grid) :=
     (by simpa [csiPlain] using silent_csiPlain (ok := ok) 0x48 (by decide) (by decide) (by decide))
     silent_crlf silent_rowAnsi grid
 
+theorem silent_historyPaint (ls : List (Row × End)) :
+    Silent ok (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+  Silent.streamPred.historyPaint (silent_csiNum 0 0x6D (by decide) (by decide) (by decide))
+    (by simpa [csiPlain] using silent_csiPlain (ok := ok) 0x48 (by decide) (by decide) (by decide))
+    silent_crlf silent_rowAnsi ls
+
 /-- ED 3, the erase in display of the history, which `ok` takes when it takes `3`. -/
 theorem silent_ed3 (h : ok [0x33]) : Silent ok (csiNum 3 0x4A) :=
   silent_csi _ _ (paramBytes_range (paramBytes_digits 3)) (by decide) (by decide) fun _ => by
@@ -549,7 +555,8 @@ theorem silent_scrollbackAnsi (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0
   · rw [ite_eq_left hne]
     exact Silent.nil
   · rw [ite_eq_right hne]
-    exact ((silent_ed3 (h3.resolve_left hne)).append (silent_gridAnsi _)).append (silent_crlfs _)
+    exact
+      ((silent_ed3 (h3.resolve_left hne)).append (silent_historyPaint _)).append (silent_crlfs _)
 
 theorem silent_prologueAnsi (v : Vt) : Silent ok (prologueAnsi v) := by
   unfold prologueAnsi
@@ -891,7 +898,8 @@ theorem mainErases_synced (v w : Vt) (hw : LiveReachableVt w) (hcols : w.cols = 
           (.of_silent (silent_modeSet 6 false) _))
         (.of_silent (silent_modeSet 7 true) _)
     exact
-      MainErases.append (MainErases.append (MainErases.ed3 halt) (.of_silent (silent_gridAnsi _) _))
+      MainErases.append
+        (MainErases.append (MainErases.ed3 halt) (.of_silent (silent_historyPaint _) _))
         (.of_silent (silent_crlfs _) _)
   · split
     · exact Silent.append (silent_keptAnsi v refuse1) (silent_gridAnsi _)

@@ -656,6 +656,13 @@ theorem quiet_gridAnsi (grid : Array Row) : Quiet (gridAnsi grid) := by
       ?_ (Quiet.text (by decide)) quiet_rowAnsi grid
   exact quiet_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide) (by decide) (by decide)
 
+theorem quiet_historyPaint (ls : List (Row × End)) :
+    Quiet (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+  Quiet.streamPred.historyPaint
+    (quiet_csiNum 0 0x6D (by decide) (by decide) (by decide) (by decide))
+    (quiet_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide) (by decide) (by decide))
+    (Quiet.text (by decide)) quiet_rowAnsi ls
+
 theorem quiet_modeSet (n : Nat) (on : Bool) (hn : n ≠ 6)
     (hr : on = false → n ≠ 1048 ∧ n ≠ 1049) : Quiet (modeSet n on) := by
   cases on
@@ -713,7 +720,7 @@ theorem quiet_scrollbackAnsi (v : Vt) : Quiet (scrollbackAnsi v) := by
     (quiet_modeSet 7 true (by decide) (by decide))
   exact Quiet.ite (fun _ => Quiet.nil)
     (fun _ => (((quiet_csiNum 3 0x4A (by decide) (by decide) (by decide) (by decide)).append
-      (quiet_gridAnsi (sbRows v))).append (quiet_crlfRun v.rows)))
+      (quiet_historyPaint (sbLines v))).append (quiet_crlfRun (v.rows - 1))))
 
 theorem quiet_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor)
     (row : Nat) (pen : Pen) : Quiet (pendingAnsi cols grid cur row pen) :=

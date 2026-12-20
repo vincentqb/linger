@@ -223,6 +223,11 @@ theorem acts_gridAnsi (grid : Array Vt.Row) : Acts id (gridAnsi grid) :=
   acts_id_streamPred.gridAnsi (acts_csiNum 0 (by decide) (by decide))
     (acts_params ParamBytes.nil (by decide) (by decide)) acts_crlf acts_rowAnsi grid
 
+theorem acts_historyPaint (ls : List (Vt.Row × Vt.End)) :
+    Acts id (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+  acts_id_streamPred.historyPaint (acts_csiNum 0 (by decide) (by decide))
+    (acts_params ParamBytes.nil (by decide) (by decide)) acts_crlf acts_rowAnsi ls
+
 theorem acts_scrollbackAnsi (v : Vt.Vt) : Acts id (scrollbackAnsi v) := by
   unfold scrollbackAnsi
   refine
@@ -231,7 +236,7 @@ theorem acts_scrollbackAnsi (v : Vt.Vt) : Acts id (scrollbackAnsi v) := by
       (acts_modeSet 7 true (by decide))
   exact
     acts_id_streamPred.ite (fun _ => Acts.nil) fun _ =>
-      ((acts_csiNum 3 (by decide) (by decide)).join (acts_gridAnsi _)).join
+      ((acts_csiNum 3 (by decide) (by decide)).join (acts_historyPaint _)).join
         (acts_text (crlfRun_no_1B _))
 
 /-- A save with the saved character sets around it acts as the save. -/

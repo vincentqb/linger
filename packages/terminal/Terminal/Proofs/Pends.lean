@@ -4,6 +4,7 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Rows
 import all Terminal.Proofs.Render.Modes
 import all Terminal.Proofs.Render.PendingWrap
 import all Terminal.Proofs.Conform.Parse
@@ -184,7 +185,7 @@ theorem write_base (s : Vt) (cell : Cell) (y x : Nat) (hx : x ≠ s.cursor.x) :
   by_cases hy : y = s.cursor.y
   · subst hy
     by_cases hs : s.cursor.y < s.grid.size
-    · simp only [Conform.getD_setIfInBounds', Array.size_setIfInBounds, hs, and_self, ite_true]
+    · simp only [getD_setIfInBounds', Array.size_setIfInBounds, hs, and_self, ite_true]
       have :=
         mendNear_base
           ((s.grid.getD s.cursor.y (blankRow s.cols s.pen)).setIfInBounds s.cursor.x cell)
@@ -192,10 +193,8 @@ theorem write_base (s : Vt) (cell : Cell) (y x : Nat) (hx : x ≠ s.cursor.x) :
       unfold Row.at at this
       rw [getD_set_ne _ _ _ _ _ hx] at this
       exact this
-    · simp only [Conform.getD_setIfInBounds', Array.size_setIfInBounds, hs, and_false, ite_false,
-        true_or]
-  · simp only [Conform.getD_setIfInBounds', Array.size_setIfInBounds, hy, false_and, ite_false,
-      true_or]
+    · simp only [getD_setIfInBounds', Array.size_setIfInBounds, hs, and_false, ite_false, true_or]
+  · simp only [getD_setIfInBounds', Array.size_setIfInBounds, hy, false_and, ite_false, true_or]
 
 /-- A line feed leaves the cursor's row its base at each column, or a blank: a scroll blanks the
 region's last row. -/

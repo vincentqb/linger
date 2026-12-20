@@ -50,6 +50,6 @@ The rungs, in dependency order:
 * `Terminal.Proofs.Render.Tabs` — the tab-stop projection and `restore_tabs_any`.
 * `Terminal.Proofs.Render.Scrollback` — the history stage: the unconditional row
   fit (`rowOk_fitRow`, `fitRow_id_of_rowOk`), the complete byte budget
-  (`sbTake_budget`, `sbRows_budget`, `sbTake_prefix`, `scrollbackAnsi_le`) and the ring a
+  (`sbTake_budget`, `sbLines_budget`, `sbTake_prefix`, `scrollbackAnsi_le`) and the ring a
   receiver ends with (`restore_sb_any`). `scrollback_entry`, which carries the paint's entry
   state across the stage, is in `Grid` beside `paint_entry`. -/

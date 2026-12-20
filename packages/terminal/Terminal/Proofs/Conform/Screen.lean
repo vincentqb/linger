@@ -6,6 +6,7 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.History
+import all Terminal.Proofs.Vt.Rows
 
 -- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
 
@@ -84,11 +85,6 @@ theorem screenOf_pstate (v : Vt) (p : PState) : screenOf { v with pstate := p } 
 
 theorem facts_pstate {v : Vt} (h : Facts v) (p : PState) : Facts { v with pstate := p } :=
   { h with }
-
-theorem getD_blankRow (cols : Nat) (p : Pen) (x : Nat) :
-    (blankRow cols p).getD x default = if x < cols then Cell.erased p else default := by
-  unfold blankRow
-  by_cases hx : x < cols <;> simp [Array.getD, hx]
 
 /-- Two screens alike but for their cells and how their rows end, which agree on the screen. -/
 theorem same_with (b : Ref.Screen) (c c' : Ref.Grid) (e e' : Nat → End)
@@ -264,13 +260,6 @@ theorem carriageReturn_eq (w : Vt) : screenOf w.carriageReturn = (screenOf w).cr
 
 /-! ## Arrays, read one cell at a time -/
 
-theorem getD_setIfInBounds' {α : Type} (g : Array α) (i j : Nat) (x d : α) :
-    (g.setIfInBounds i x).getD j d = if j = i ∧ i < g.size then x else g.getD j d := by
-  simp only [Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds]
-  by_cases h1 : i = j
-  · subst h1; by_cases h2 : i < g.size <;> simp [h2]
-  · simp [h1, Ne.symm h1]
-
 theorem getD_modify' {α : Type} (g : Array α) (i j : Nat) (f : α → α) (d : α) :
     (g.modify i f).getD j d = if j = i ∧ i < g.size then f (g.getD i d) else g.getD j d := by
   simp only [Array.getD_eq_getD_getElem?, Array.getElem?_modify]
@@ -278,62 +267,7 @@ theorem getD_modify' {α : Type} (g : Array α) (i j : Nat) (f : α → α) (d :
   · subst h1; by_cases h2 : i < g.size <;> simp [h2]
   · simp [h1, Ne.symm h1]
 
-theorem size_foldl_set {α : Type} (r : Array α) (k : Nat) (idx : Nat → Nat) (f : Nat → α) :
-    ((List.range k).foldl (fun r i => r.setIfInBounds (idx i) (f i)) r).size = r.size := by
-  induction k with
-  | zero => rfl
-  | succ k ih =>
-    rw [List.range_succ, List.foldl_append]; simp [ih]
-
-theorem foldl_set_fwd {α : Type} (r : Array α) (b k : Nat) (f : Nat → α) (j : Nat) (d : α) :
-    ((List.range k).foldl (fun r i => r.setIfInBounds (b + i) (f i)) r).getD j d =
-      if b ≤ j ∧ j < b + k ∧ j < r.size then f (j - b) else r.getD j d := by
-  induction k with
-  | zero =>
-    simp; omega
-  | succ k
-    ih =>
-    rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil, getD_setIfInBounds',
-      ih, size_foldl_set]
-    repeat' split
-    all_goals
-      first
-      | rfl
-      | (congr 1; omega)
-
-theorem foldl_set_bwd {α : Type} (r : Array α) (t k : Nat) (hk : k ≤ t + 1) (f : Nat → α) (j : Nat)
-    (d : α) :
-    ((List.range k).foldl (fun r i => r.setIfInBounds (t - i) (f (t - i))) r).getD j d =
-      if t + 1 - k ≤ j ∧ j ≤ t ∧ j < r.size then f j else r.getD j d := by
-  induction k with
-  | zero =>
-    simp; omega
-  | succ k
-    ih =>
-    rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil, getD_setIfInBounds',
-      ih (by omega), size_foldl_set]
-    repeat' split
-    all_goals
-      first
-      | rfl
-      | (congr 1; omega)
-
 /-! ## Narrow rows need no mending -/
-
-/-- Every cell of the row, and every read past it, is one column wide. -/
-def Narrow (r : Row) : Prop := ∀ x, (r.getD x default).width = 1
-
-theorem mendAt_narrow {r : Row} (h : Narrow r) (x : Nat) : r.mendAt x = r := by
-  have hx : (r.at x).width = 1 := h x
-  unfold Row.mendAt Row.halfPair
-  simp [hx]
-
-theorem mend_narrow {r : Row} (h : Narrow r) : r.mend = r := by
-  unfold Row.mend
-  generalize List.range r.size = l
-  induction l with
-  | nil => rfl
-  | cons a l ih => rw [List.foldl_cons, mendAt_narrow h a, ih]
 
 theorem mendNear_narrow {r : Row} (h : Narrow r) (x : Nat) : r.mendNear x = r := by
   unfold Row.mendNear
@@ -355,11 +289,6 @@ theorem narrow_foldl_set {r : Row} (h : Narrow r) (k : Nat) (idx : Nat → Nat) 
   | succ k ih =>
     rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil]
     exact narrow_set ih _ (hf k)
-
-theorem narrow_blankRow (cols : Nat) (p : Pen) : Narrow (blankRow cols p) := by
-  intro x
-  rw [getD_blankRow]
-  split <;> rfl
 
 /-! ## Rows that end padded
 

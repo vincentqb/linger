@@ -586,17 +586,25 @@ session's own history and not a weakened target. (A ring of cells no session hol
 where the fit has work to do — see `hostileRing` below.) -/
 example : ((sbRows scrolled).toList == scrolled.sb.toList) = true := by native_decide
 
-/-- **The trim drops the oldest first.** A fitted 6-column row costs 12, so a
-budget of 27 admits two of the three: the survivors are the **newest** two, still
+/-- **The trim drops the oldest first.** A 6-column row `aa` that ends hard costs 8, so a
+budget of 20 admits two of the three: the survivors are the **newest** two, still
 oldest-first. -/
-example : ((sbTake 6 27 scrolled.sb.toList.reverse).reverse.map rowStr == ["bb", "cc"]) = true := by
+example :
+    ((sbTake 6 20 (scrolled.scrollback.reverse.zip scrolled.historyEnds.reverse)).reverse.map
+          (rowStr ·.1) ==
+        ["bb", "cc"]) =
+      true := by
   native_decide
 
 /-- …and the wrong-order bug named as a fact, since it is the insidious one:
-feeding `v.sb.toList` rather than its reverse keeps the **oldest** two under the
+feeding the history oldest first rather than newest first keeps the **oldest** two under the
 same budget. Both variants produce three rows whenever the whole ring fits, which
 is why every fixture but this one would have passed. -/
-example : ((sbTake 6 27 scrolled.sb.toList).map rowStr == ["aa", "bb"]) = true := by native_decide
+example :
+    ((sbTake 6 20 (scrolled.scrollback.zip scrolled.historyEnds)).map (rowStr ·.1) ==
+        ["aa", "bb"]) =
+      true := by
+  native_decide
 
 /-- A previous occupant that left **its own** history in the window — the ring
 analogue of `dirtyTabs`, and the receiver that makes the `ED 3` question real. -/
@@ -781,9 +789,9 @@ example : (let r := (sbRows hostileRing).toList.head!
 truecolour rows is 32–46 MB at 80 columns. So the trim is what stands between a
 reattach and an attach-then-instant-drop.
 
-`sbTake_budget`/`sbRows_budget` bound the **counted** cost `sbRowCost`;
+`sbTake_budget`/`sbLines_budget` bound the **counted** cost `sbRowCost`;
 `scrollbackAnsi_le_cost` now proves the whole emitted stage is bounded by
-`Σ sbRowCost (sbRows v) + 2 * v.rows + 19`, and `scrollbackAnsi_le` substitutes
+`Σ sbRowCost (sbLines v) + 2 * (v.rows - 1) + 21`, and `scrollbackAnsi_le` substitutes
 `sbReplayBytes` for the sum. These fixtures additionally show the bound is
 **sharp** — attained with zero slack by the adversarial ring below. They do not
 bound the separate visible screen paints. -/
@@ -791,11 +799,11 @@ bound the separate visible screen paints. -/
 def ringOf (cols rows : Nat) (mk : Nat → Row) (n : Nat) : Vt :=
   { screen cols rows "" with sb := { data := (Array.range n).map mk, start := 0 } }
 
-def costSum (v : Vt) : Nat := ((sbRows v).toList.map sbRowCost).sum
+def costSum (v : Vt) : Nat := ((sbLines v).map fun l => sbRowCost l.1 l.2).sum
 
 /-- The whole-stream bound, in the form that is actually true. -/
 def stageInBudget (v : Vt) : Bool :=
-  decide ((scrollbackAnsi v).length ≤ costSum v + 2 * v.rows + 19) &&
+  decide ((scrollbackAnsi v).length ≤ costSum v + 2 * (v.rows - 1) + 21) &&
     decide (costSum v ≤ sbReplayBytes)
 
 /-- 300 rows of per-cell truecolour through 40 columns: the pen changes at every
@@ -837,35 +845,36 @@ example :
 
 /-- The counted cost, and the emitted length of the whole reattach burst. The
 number is here rather than `sbReplayBytes` because the emitted stage is **not**
-bounded by the budget — only by the budget plus `2 * rows + 19`. -/
+bounded by the budget — only by the budget plus `2 * (rows - 1) + 21`. -/
 example :
-    (costSum heavyRing == 260844 && (scrollbackAnsi heavyRing).length == 260219 &&
-        (restore heavyRing).length == 262577 &&
+    (costSum heavyRing == 261540 && (scrollbackAnsi heavyRing).length == 260915 &&
+        (restore heavyRing).length == 263273 &&
         stageInBudget heavyRing) =
       true := by
   native_decide
 
-/-- 84 default-pen cells then one truecolour cell — a line of plain text ending in
-a coloured token. Every row after the first therefore pays the full `penSgr {}`
-that `sbRowCost`'s `+ 4` accounts for, which is what makes this the sharp case. -/
+/-- 84 default-pen cells then one cell in a truecolour foreground on the default background — a
+line of plain text ending in a coloured token. Every row after the first therefore pays the full
+`penSgr {}` that `sbRowCost`'s first `+ 4` accounts for, and none pays an SGR 0 before its CR LF,
+which is what makes this the sharp case. -/
 def advRow (cols : Nat) : Row :=
   (Array.range cols).map
     (fun i =>
       if i + 1 < cols then ({ base := 'a', width := 1 } : Cell)
-      else { base := 'z', width := 1, pen := { fg := .rgb 1 2 3, bg := .rgb 4 5 6 } })
+      else { base := 'z', width := 1, pen := { fg := .rgb 1 2 3 } })
 
 def advRing : Vt := ringOf 85 24 (fun _ => advRow 85) 3000
 
-/-- **The overshoot, measured.** The stage emits 262153 bytes against a
-`sbReplayBytes` of 262144 — nine bytes over. A bound stated against
+/-- **The overshoot, measured.** The stage emits 262183 bytes against a
+`sbReplayBytes` of 262144 — 39 bytes over. A bound stated against
 `sbReplayBytes` alone would be false here, and no "budget to `1 <<< 30`" break
 would catch it. The whole-stage bound is attained with **zero** slack.
 Checked together, so each of the large fixture's two lengths is computed once. -/
 example :
     (let emitted := (scrollbackAnsi advRing).length
      let counted := costSum advRing
-     decide (emitted > sbReplayBytes) && emitted == 262153 && counted == 262086 &&
-       emitted == counted + 2 * advRing.rows + 19 && decide (counted ≤ sbReplayBytes)) =
+     decide (emitted > sbReplayBytes) && emitted == 262183 && counted == 262116 &&
+       emitted == counted + 2 * (advRing.rows - 1) + 21 && decide (counted ≤ sbReplayBytes)) =
       true := by
   native_decide
 

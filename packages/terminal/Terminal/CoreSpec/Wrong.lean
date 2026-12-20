@@ -402,6 +402,11 @@ def hardenedAtWidth {V : Type} (colCount : V → Nat) (scrollback : V → List R
   if ((scrollback v).getLast?.map (·.size)) = some (colCount v) then historyEnds v
   else (historyEnds v).map fun _ => End.hard
 
+/-- The history's ends as an emulator that records each end `a` as `b` would leave them. -/
+@[expose]
+def endsAs {V : Type} (a b : End) (historyEnds : V → List End) (v : V) : List End :=
+  (historyEnds v).map fun e => if e = a then b else e
+
 /-- An emulator that ends hard each row it would end soft, such as the row above a scroll, IL or DL,
 and the row above one an edit takes its leading glyph of two columns from. -/
 @[expose]

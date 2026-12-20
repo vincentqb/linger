@@ -592,6 +592,10 @@ theorem smap_id_rowAnsi (row : Row) (p : Pen) : SMap id (rowAnsi row p).1 :=
 theorem smap_id_gridAnsi (grid : Array Row) : SMap id (gridAnsi grid) :=
   SMap.streamPred.gridAnsi (smap_id_sgrNum 0) smap_id_home smap_crlf smap_id_rowAnsi grid
 
+theorem smap_id_historyPaint (ls : List (Row × End)) :
+    SMap id (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+  SMap.streamPred.historyPaint (smap_id_sgrNum 0) smap_id_home smap_crlf smap_id_rowAnsi ls
+
 /-! ### The remaining constructs -/
 
 theorem smap_id_cursorAnsi (v : Vt) : SMap id (cursorAnsi v) :=
@@ -848,11 +852,14 @@ parser state at exactly this point: it is where the mode tail's `MMap` picks up.
 theorem smap_id_sbPush (v : Vt) :
     SMap id
       (if (sbRows v).isEmpty then []
-      else csiNum 3 0x4A ++ gridAnsi (sbRows v) ++ (List.replicate v.rows crlfB).flatten) :=
+      else
+        csiNum 3 0x4A ++
+          (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi (sbLines v) {})) ++
+          (List.replicate (v.rows - 1) crlfB).flatten) :=
   (SMap.ite (c := (sbRows v).isEmpty = true) (fun _ => SMap.nil)
         (fun _ =>
-          ((smap_id_ed 3).append (smap_id_gridAnsi (sbRows v))).append
-            (smap_id_crlfRun v.rows))).congr
+          ((smap_id_ed 3).append (smap_id_historyPaint (sbLines v))).append
+            (smap_id_crlfRun (v.rows - 1)))).congr
     (fun s => by split <;> rfl)
 
 /-- **The history stage is sticky-transparent.** Nothing in it emits `?1049h`,
