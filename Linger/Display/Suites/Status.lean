@@ -152,11 +152,12 @@ def checkBacklog (e : Env) : IO Unit := do
   try
     let mut refused := false
     for _ in List.range 1024 do
-      let fd ← Os.Shell.unixConnect path true
-      if fd < 0 then
+      match ← Os.Shell.unixConnect path true with
+      | .ok fd =>
+        queued.modify (·.push fd)
+      | .error _ =>
         refused := true
         break
-      queued.modify (·.push fd.toUInt64.toUInt32)
     let held := (← queued.get).size
     let (code, elapsed, output) ← summaryWithin waiting
     expect (refused && held > 0)

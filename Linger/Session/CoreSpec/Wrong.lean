@@ -1571,6 +1571,21 @@ owner rejects it. -/
 def lostIsLive (P : Process) : Process :=
   { P with heard := fun look => some ((P.heard look).getD .live) }
 
+/-- A wrong process: a look at a name's socket whose connect failed because its queue of
+connections was full comes to what one no daemon took does, so that a start that holds the name's
+locks takes the name from the daemon that listens there, as a stopped one's queue fills, and a
+listing removes its socket. The headline that a session has at most one owner rejects it. -/
+@[expose]
+def busyAbsent (P : Process) : Process :=
+  { P with unreached := fun failure => if failure = .busy then .absent else P.unreached failure }
+
+/-- A wrong process: a look at a socket whose queue of connections was full tells that no daemon
+answers for the name, though its listener lives. The headline that a session has at most one owner
+rejects it. -/
+@[expose]
+def busyNobody (P : Process) : Process :=
+  { P with heard := fun look => if look = .busy then some .nobody else P.heard look }
+
 /-- A wrong process: a resume comes to what `P`'s comes to as though no daemon answered for a name
 whose daemon said that its session ended, so that it runs the saved session's program again while
 that daemon still holds the name for its last writes, which land on the resumed session's files.

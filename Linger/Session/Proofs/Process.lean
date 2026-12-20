@@ -74,6 +74,10 @@ theorem process_resumes : process.resumes = Start.resumePlan := rfl
 @[simp]
 theorem process_heard : process.heard = Start.heard := rfl
 
+/-- linger's session process reads a look whose connect failed as `Start.unreached` does. -/
+@[simp]
+theorem process_unreached : process.unreached = Start.unreached := rfl
+
 /-- linger's session process answers a start whose first writes did not reach the disk as
 `Start.unsaved` says. -/
 @[simp]

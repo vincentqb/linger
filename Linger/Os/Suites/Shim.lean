@@ -104,6 +104,15 @@ def testPtyEnvAndInput : IO Unit := do
       check "cwd honored" (txt.contains "\n/\r")
       check "shell exited cleanly" ((← reap pid) == 0)
 
+/-- The descriptor a connect to the socket at `path` connected, or a throw that says why none did
+(`unixConnect`). -/
+def connected (path : String) : IO UInt32 := do
+  match ← unixConnect path with
+  | .ok fd =>
+    return fd
+  | .error why =>
+    throw (IO.userError s!"connect to {path}: {reprStr why}")
+
 def testUnixSocket : IO Unit := do
   let dir ← IO.FS.createTempDir
   try
@@ -113,7 +122,7 @@ def testUnixSocket : IO Unit := do
     -- nothing pending yet
     check "accept on idle socket returns -1" ((← accept lfd) == -1)
     -- connect and pass bytes both ways
-    let cfd := (← unixConnect path).toUInt64.toUInt32
+    let cfd ← connected path
     let revs ← poll #[lfd] #[POLLIN] 2000
     check "listen fd readable after connect" (revs[0]! &&& POLLIN != 0)
     let afd := (← accept lfd).toUInt64.toUInt32
@@ -129,9 +138,9 @@ def testUnixSocket : IO Unit := do
     check "write to a dead peer reports it gone (not a crash)" (w1 == .gone || w2 == .gone)
     Os.Shell.close afd
     Os.Shell.close lfd
-    -- connect to a nonexistent path: -ENOENT, not an exception
+    -- a connect to a path where nothing is says so, and throws nothing
     let r ← unixConnect s!"{dir}/absent.sock"
-    check "connect to absent socket is negative errno" (r < 0)
+    check "connect to absent socket is missing" (r matches .error .missing)
   finally
     IO.FS.removeDirAll dir
 
@@ -152,9 +161,9 @@ def testListenThen : IO Unit := do
     let (lfd, given) ← listenThen kept (pure 7)
     let cfd ← unixConnect kept
     check "listenThen gives back its listener, still listening, and what its setup returned"
-        (given == 7 && cfd ≥ 0)
-    if cfd ≥ 0 then
-      Os.Shell.close cfd.toUInt64.toUInt32
+        (given == 7 && cfd matches .ok _)
+    if let .ok fd := cfd then
+      Os.Shell.close fd
     Os.Shell.close lfd
     let ran ← IO.mkRef false
     let setup : IO Unit := do
@@ -166,18 +175,47 @@ def testListenThen : IO Unit := do
         ((← ran.get) && setupFailed said)
     let after ← unixConnect thrown
     check "listenThen closes its listener when its setup throws: a connect to the socket is refused"
-        ((← System.FilePath.pathExists thrown) && after < 0)
-    if after ≥ 0 then
-      Os.Shell.close after.toUInt64.toUInt32
+        ((← System.FilePath.pathExists thrown) && after matches .error .refused)
+    if let .ok fd := after then
+      Os.Shell.close fd
     let handed := s!"{dir}/handed.sock"
     let hfd ← unixListen handed
     let held ← (holdThen hfd setup).toBaseIO
     let later ← unixConnect handed
     check "holdThen closes the listener it holds when its setup throws, and throws what it threw"
-        (setupFailed held && (← System.FilePath.pathExists handed) && later < 0)
-    if later ≥ 0 then
-      Os.Shell.close later.toUInt64.toUInt32
+        (setupFailed held && (← System.FilePath.pathExists handed) && later matches .error .refused)
+    if let .ok fd := later then
+      Os.Shell.close fd
   finally
+    IO.FS.removeDirAll dir
+
+/-- A listener that accepts nothing takes connections until its queue of connections is full, and
+then a nonblocking connect fails at once and says that the listener is busy, as Linux tells a full
+queue from a socket no process listens on, which XNU refuses alike, so that on macOS it says
+refused (`Os.Connect.Failure`). -/
+def testBusyListener : IO Unit := do
+  let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-busy-{← getpid}")
+  let fds ← IO.mkRef (#[] : Array UInt32)
+  try
+    let path := s!"{dir}/busy.sock"
+    let lfd ← unixListen path
+    let mut failure : Option Os.Connect.Failure := none
+    for _ in [0:512] do
+      match ← unixConnect path true with
+      | .ok fd =>
+        fds.modify (·.push fd)
+      | .error why =>
+        failure := some why
+        break
+    Os.Shell.close lfd
+    let told := if System.Platform.isOSX then [Os.Connect.Failure.busy, .refused] else [.busy]
+    check
+        s!"a nonblocking connect to a listener whose queue is full fails at once, busy, as Linux \
+        says, or refused on macOS ({reprStr failure})"
+        (!(← fds.get).isEmpty && failure.any told.contains)
+  finally
+    for fd in ← fds.get do
+      Os.Shell.close fd
     IO.FS.removeDirAll dir
 
 /-- A write to a nonblocking descriptor that takes no more reports it full, a value of its own:
@@ -187,7 +225,7 @@ def testFullWrite : IO Unit := do
   try
     let path := s!"{dir}/fill.sock"
     let lfd ← unixListen path
-    let cfd := (← unixConnect path).toUInt64.toUInt32
+    let cfd ← connected path
     let afd := (← accept lfd).toUInt64.toUInt32
     setNonblock cfd
     let chunk := ByteArray.mk (Array.replicate 65536 0x78)
@@ -213,7 +251,7 @@ def testFullWriteAll : IO Unit := do
   try
     let path := s!"{dir}/full.sock"
     let lfd ← unixListen path
-    let cfd := (← unixConnect path).toUInt64.toUInt32
+    let cfd ← connected path
     let afd := (← accept lfd).toUInt64.toUInt32
     setNonblock cfd
     let bytes := ByteArray.mk ((List.range (1024 * 1024)).map (fun i => (i % 251).toUInt8)).toArray
@@ -1334,9 +1372,8 @@ def testCStringInputs : IO Unit :=
       check "unixConnect rejects a NUL path"
           (←
             throws do
-                let fd ← unixConnect (socket2 ++ suffix)
-                if fd ≥ 0 then
-                  Os.Shell.close fd.toUInt64.toUInt32)
+                if let .ok fd← unixConnect (socket2 ++ suffix) then
+                  Os.Shell.close fd)
     finally
       Os.Shell.close lfd
     check "flock rejects a NUL path"
@@ -1959,6 +1996,7 @@ def allChecks : IO UInt32 := do
   testPtyEnvAndInput
   testUnixSocket
   testListenThen
+  testBusyListener
   testFullWrite
   testFullWriteAll
   testWinsize

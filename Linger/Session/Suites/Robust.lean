@@ -11,6 +11,7 @@ import Linger.Display.CoreCode.Listing
 import Linger.Session.WorldCode.Daemon
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.WorldCode.Inventory
+import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Client
 public import Linger.Session.CoreSpec
 
@@ -18,8 +19,8 @@ public section
 
 /-! # Linger.Session.Suites.Robust — runtime boundaries under adverse timing
 
-The suite covers busy-daemon listing, name ownership, bounded child input,
-lock-aware stale cleanup, absolute info deadlines, bounded accept rounds, the
+The suite covers busy-daemon listing, full queues of connections, name ownership,
+bounded child input, lock-aware stale cleanup, absolute info deadlines, bounded accept rounds, the
 slow-client output cut, a daemon starting while its locks are held or with
 its locks free, a capture whose reader does not read, which holds no lock,
 one into a nonblocking pipe, which waits for its reader, two requests in one write, which
@@ -182,10 +183,9 @@ def admissionPressure (e : Env) : IO Unit := do
     -- the socket's path is there once the daemon binds it, before it listens: a connection is
     -- what says it listens
     let listen : IO Bool := do
-      let raw ← Os.Shell.unixConnect socketPath
-      if raw ≥ 0 then
-        owned.modify (·.push raw.toUInt64.toUInt32)
-      return raw ≥ 0
+      let .ok fd ← Os.Shell.unixConnect socketPath | return false
+      owned.modify (·.push fd)
+      return true
     unless ← await "the descriptor-pressure daemon to listen" listen do
       throw (IO.userError "descriptor-pressure daemon did not listen")
     let control := (← owned.get)[0]!
@@ -229,9 +229,8 @@ def admissionPressure (e : Env) : IO Unit := do
     unless settled do
       throw (IO.userError "descriptor-pressure daemon did not settle its first writes")
     for _ in List.range maxClients do
-      let peer ← Os.Shell.unixConnect socketPath true
-      if peer ≥ 0 then
-        owned.modify (·.push peer.toUInt64.toUInt32)
+      if let .ok peer← Os.Shell.unixConnect socketPath true then
+        owned.modify (·.push peer)
     let exhausted ←
       await "the pressure daemon's log to show its accept failing" do
           let log ← IO.FS.readFile logPath
@@ -348,10 +347,7 @@ def hostileRun (e : Env) : IO Hostile := do
       await s!"a capture of {name} to show HOSTILE-42"
           (return has (← e.out #["capture", name]) "HOSTILE-42")
     let writeMs := (← Os.Shell.monotonicMs) - start
-    let raw ← Os.Shell.unixConnect s!"{e.dir}/{name}.sock"
-    unless raw ≥ 0 do
-      throw (IO.userError "history flood could not connect")
-    let fd := raw.toUInt64.toUInt32
+    let fd ← connectedOr "history flood" (← Os.Shell.unixConnect s!"{e.dir}/{name}.sock")
     let (answered, infoMs) ←
       try
         let flood := (List.replicate 1000 (Linger.Session.Wire.encode .history)).flatten
@@ -359,10 +355,9 @@ def hostileRun (e : Env) : IO Hostile := do
         let start ← Os.Shell.monotonicMs
         -- an info conversation of its own under the hang guard, not a listing under its answer
         -- window, so that only a daemon that stopped answering fails it
-        let asked ← Os.Shell.unixConnect s!"{e.dir}/{name}.sock"
-        unless asked ≥ 0 do
-          throw (IO.userError "the info after the history flood could not connect")
-        let other := asked.toUInt64.toUInt32
+        let other ←
+          connectedOr "the info after the history flood"
+              (← Os.Shell.unixConnect s!"{e.dir}/{name}.sock")
         let info ←
           try
             awaitBy s!"{name} to answer info after the history flood" fun deadline =>
@@ -420,10 +415,7 @@ def burstRun (e : Env) : IO Burst := do
     let reading ←
       await s!"capture of {name} to show BURST-42"
           (return has (← e.out #["capture", name]) "BURST-42")
-    let raw ← Os.Shell.unixConnect s!"{e.dir}/{name}.sock"
-    unless raw ≥ 0 do
-      throw (IO.userError "input burst could not connect")
-    let fd := raw.toUInt64.toUInt32
+    let fd ← connectedOr "input burst" (← Os.Shell.unixConnect s!"{e.dir}/{name}.sock")
     let before ← e.daemonWrites name
     let frame := Linger.Session.Wire.encode (.input [0x61])
     -- The daemon reads a connection 64 KiB at a time.
@@ -492,10 +484,7 @@ private def pipelined (e : Env) : IO Unit := do
     let _ ←
       await s!"a capture of {name} to show PIPELINED-42"
           (return has (← e.out #["capture", name]) "PIPELINED-42")
-    let raw ← Os.Shell.unixConnect s!"{e.dir}/{name}.sock"
-    unless raw ≥ 0 do
-      throw (IO.userError "the pipelined requests could not connect")
-    let fd := raw.toUInt64.toUInt32
+    let fd ← connectedOr "the pipelined requests" (← Os.Shell.unixConnect s!"{e.dir}/{name}.sock")
     let got ←
       try
         Os.Shell.writeAll fd
@@ -1157,8 +1146,7 @@ private def mainChecks (e : Env) : IO Unit := do
   -- only whether a daemon answers matters here, not its pid
   let sp ← e.daemonPid "stall"
   if sp.isSome then
-    let r ← Os.Shell.unixConnect s!"{e.dir}/stall.sock"
-    let sock := UInt32.ofNat r.toNatClampNeg
+    let sock ← connectedOr "the stall flood" (← Os.Shell.unixConnect s!"{e.dir}/stall.sock")
     -- the frame is built by the implementation's own codec: `.input` is
     -- `Wire.Msg.tag 0` and the length is `Wire.writeU32`, so a tag renumbering is
     -- a compile-time fact here instead of a silently-ignored frame. 262144 B is
@@ -1233,10 +1221,7 @@ private def mainChecks (e : Env) : IO Unit := do
   let lateListener ← Os.Shell.unixListen latePath
   Os.Shell.setNonblock lateListener
   try
-    let raw ← Os.Shell.unixConnect latePath
-    unless raw ≥ 0 do
-      throw (IO.userError "the late reader could not connect")
-    let reader := raw.toUInt64.toUInt32
+    let reader ← connectedOr "the late reader" (← Os.Shell.unixConnect latePath)
     try
       let some daemon ←
         acceptWithin lateListener
@@ -1273,9 +1258,8 @@ private def mainChecks (e : Env) : IO Unit := do
   Os.Shell.setNonblock ptyFd
   let mut peers : Array UInt32 := #[]
   for _ in List.range (2 * maxClients) do
-    let fd ← Os.Shell.unixConnect acceptPath
-    if fd ≥ 0 then
-      peers := peers.push fd.toUInt64.toUInt32
+    if let .ok fd← Os.Shell.unixConnect acceptPath then
+      peers := peers.push fd
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := lfd, ptyFd,
       childPid := sleepPid, owned := ← IO.mkRef [], saveCkpt := fun _ => pure (),
@@ -1302,9 +1286,8 @@ private def mainChecks (e : Env) : IO Unit := do
   -- ── 7. the slow-client output cut is wired into the real runtime ──────────
   let cutPath := s!"{e.dir}/output-cut.sock"
   let cutListen ← Os.Shell.unixListen cutPath
-  let cutPeerRaw ← Os.Shell.unixConnect cutPath
+  let cutPeer ← connectedOr "the cut peer" (← Os.Shell.unixConnect cutPath)
   let cutFdRaw ← Os.Shell.accept cutListen
-  let cutPeer := cutPeerRaw.toUInt64.toUInt32
   let cutFd := cutFdRaw.toUInt64.toUInt32
   Os.Shell.setNonblock cutFd
   let id := cutFd.toNat
@@ -1340,10 +1323,7 @@ private def mainChecks (e : Env) : IO Unit := do
   try
     e.typeIn resetName #["true"]
     let initialPid ← e.info resetName "pid"
-    let raw ← Os.Shell.unixConnect s!"{e.dir}/{resetName}.sock"
-    unless raw ≥ 0 do
-      throw (IO.userError "unread-reply peer could not connect")
-    let fd := raw.toUInt64.toUInt32
+    let fd ← connectedOr "unread-reply peer" (← Os.Shell.unixConnect s!"{e.dir}/{resetName}.sock")
     let ready ←
       try
         Os.Shell.writeAll fd (ByteArray.mk (Linger.Session.Wire.encode .info).toArray)
@@ -2223,6 +2203,121 @@ private def stoppedClaim (e : Env) : IO Unit := do
       daemon.close
   e.killAll #[name]
 
+/-- The environment of one context of `fullQueue`: no `LINGER_DIR`, the runtime directory `run`
+below the check's directory, which every context shares, and the state directory `state` below it,
+each context's own. -/
+private def queueContext (e : Env) (state : String) : Array (String × Option String) :=
+  #[("LINGER_DIR", none), ("XDG_RUNTIME_DIR", some s!"{e.dir}/run"),
+    ("XDG_STATE_HOME", some s!"{e.dir}/{state}")]
+
+/-- A daemon whose queue of connections is full, as a stopped daemon's fills, keeps its name once
+its socket lock file is gone, as a cleaner that ages the files of its directory takes it: `ls`
+keeps its socket and lists it, its status unknown, a start of its name from a context that shares
+its runtime directory and keeps a state directory of its own refuses, saying that another process
+owns the session, and the daemon answers with its program once it runs again. A nonblocking
+connect to such a socket fails at once, which Linux tells apart (`Os.Connect.Failure.busy`) and
+macOS refuses as it refuses a socket nothing listens on, so both checks are skipped there. -/
+private def fullQueue (e : Env) : IO Unit := do
+  let listed :=
+    "ls keeps the socket of a daemon whose queue of connections is full, its socket lock file \
+      gone, and lists it, its status unknown"
+  let refused :=
+    "a start of the name of a daemon whose queue of connections is full, from a context that \
+      shares its runtime directory and keeps a state directory of its own, refuses, and the \
+      daemon answers with its program once it runs again"
+  if System.Platform.isOSX then
+    expectMeasured false true listed
+    expectMeasured false true refused
+    return
+  let home := queueContext e "a"
+  let other := queueContext e "b"
+  let socket := s!"{e.dir}/run/linger/full.sock"
+  e.typeInEnv home "full" #["true"]
+  let program ← e.info "full" "pid" home
+  let some held ←
+    e.daemon "full" home | throw (IO.userError "no daemon answered for 'full' — nothing to SIGSTOP")
+  let fillers ← IO.mkRef (#[] : Array UInt32)
+  try
+    unless ← held.signal Os.Shell.sigstop do
+      throw (IO.userError "the daemon of 'full' had ended before it could be stopped")
+    unless ← await "the daemon of 'full' to stop" (stopped held.pid) do
+      throw (IO.userError "the daemon of 'full' did not stop")
+    let mut failure : Option Os.Connect.Failure := none
+    for _ in List.range 1024 do
+      match ← Os.Shell.unixConnect socket true with
+      | .ok fd =>
+        fillers.modify (·.push fd)
+      | .error why =>
+        failure := some why
+        break
+    unless failure == some .busy do
+      throw (IO.userError s!"the queue of 'full' did not fill ({reprStr failure})")
+    IO.FS.removeFile s!"{e.dir}/run/linger/full.lock"
+    let (_, listing, _) ← e.cliEnv home #["ls", "--porcelain"]
+    let recs := records listing
+    expect
+        ((← System.FilePath.pathExists socket) && recs.contains ("name", "full") &&
+          recs.contains ("status", Linger.Display.Status.name .unknown))
+        s!"{listed} ({listing.trimAscii.toString.replace "\n" "; "})"
+    let (startRc, _, startErr) ← e.cliEnv other #["start", "full", "/bin/sh"]
+    for fd in ← fillers.get do
+      Os.Shell.close fd
+    fillers.set #[]
+    discard <| held.signal Os.Shell.sigcont
+    let after ← e.info "full" "pid" home
+    expect
+        (startRc == Linger.Os.Answer.code .failed && has startErr (ownedLine "full" "start") &&
+          program.isSome &&
+          after == program)
+        s!"{refused} (start {startRc} {startErr.quote}, program {program} then {after})"
+  finally
+    for fd in ← fillers.get do
+      Os.Shell.close fd
+    discard <| held.signal Os.Shell.sigcont
+    discard <| e.cliEnv other #["kill", "--", "full"]
+    discard <| e.cliEnv home #["kill", "--", "full"]
+    unless ← waitFor hangMs (return !(← held.alive) || (← hasEnded held.pid)) do
+      discard <| signalEnds held Os.Shell.sigkill "the daemon of 'full', killed, to be gone"
+    held.close
+
+/-- A holder of a session's lock that listens on the session's socket with its queue of
+connections full, as a stopped daemon's fills, counts as a daemon at once (`Paths.holderAt`): a
+connect that waited for room in the queue would wait on a daemon that may never take one. macOS
+refuses a connection to a full queue as it refuses one to a socket nothing listens on, so the
+check is skipped there. -/
+private def busyHolder (e : Env) : IO Unit := do
+  let what := "a lock's holder whose queue of connections is full counts as a daemon at once"
+  if System.Platform.isOSX then
+    expectMeasured false true what
+    return
+  let path := s!"{e.dir}/holder.sock"
+  let listener ← Os.Shell.unixListen path
+  let queued ← IO.mkRef (#[] : Array UInt32)
+  let (full, told, asked) ←
+    try
+      let mut full := false
+      for _ in List.range 1024 do
+        match ← Os.Shell.unixConnect path true with
+        | .ok fd =>
+          queued.modify (·.push fd)
+        | .error why =>
+          full := why == .busy
+          break
+      let asked ← IO.asTask (Paths.holderAt path s!"{e.dir}/holder.daemon") Task.Priority.dedicated
+      let told ← await "the holder of a full queue to be told" (IO.hasFinished asked)
+      pure (full, told, asked)
+    finally
+      Os.Shell.close listener
+      for fd in ← queued.get do
+        Os.Shell.close fd
+  let holder ← IO.wait asked
+  IO.FS.removeFile path
+  let said :=
+    match holder with
+    | .ok found => reprStr found
+    | .error err => toString err
+  expect (full && told && holder matches .ok .daemon) s!"{what} ({said})"
+
 /-- The robust suite: runtime boundaries under adverse timing. Concurrent starts of one name,
 and a resume while another process holds the name's locks, exercise the operating system's
 lock contract. The checks that wait out a stopped daemon, a held name, a daemon's descriptor
@@ -2239,6 +2334,7 @@ def run : IO UInt32 :=
           lateSend (← e.apart "late-send"), lateClaim (← e.apart "late-claim"),
           lostKill (← e.apart "lost-kill"), stalledKill (← e.apart "stalled-kill"),
           lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
-          stoppedClaim (← e.apart "stopped-claim"), admissionPressure e, mainChecks e]
+          stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
+          busyHolder (← e.apart "holder"), admissionPressure e, mainChecks e]
 
 end Linger.Session.Suites.Robust

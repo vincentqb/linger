@@ -277,10 +277,12 @@ def listenIn (dir : System.FilePath) (fds : IO.Ref (List UInt32)) : IO Unit := d
   let dgramPath := (dir / "notify").toString
   let listener ← held (← Os.Shell.unixListen listenPath)
   let dgram ← held (← Os.Shell.dgramBind dgramPath)
-  let caller ← Os.Shell.unixConnect listenPath
-  unless 0 ≤ caller do
-    throw (IO.userError s!"a connection to {listenPath} failed: {caller}")
-  let caller ← held caller.toNatClampNeg.toUInt32
+  let caller ←
+    match ← Os.Shell.unixConnect listenPath with
+    | .ok fd =>
+      held fd
+    | .error why =>
+      throw (IO.userError s!"a connection to {listenPath} failed: {reprStr why}")
   let accepted ← Os.Shell.accept listener
   unless 0 ≤ accepted do
     throw (IO.userError s!"the listener at {listenPath} accepted nothing: {accepted}")

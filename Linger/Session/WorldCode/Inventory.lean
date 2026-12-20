@@ -147,30 +147,37 @@ def lookAt (fd : UInt32) (stopAt : Option Nat := none) : IO Linger.Session.Start
     return look
 
 /-- What one ask of the `info` of the daemon that answers for the session `id`, on a connection of
-its own, within the window that ends at `stopAt`, heard of it (`lookAt`): `absent` when no daemon
+its own, within the window that ends at `stopAt`, heard of it (`lookAt`), and of a connect that
+fails, the look its failure comes to (`Process.unreached`): `busy` when a process listens on the
+socket with its queue of connections full, as a stopped daemon's fills, and `absent` when no daemon
 takes the connection. -/
 def lookFor (id : String) (stopAt : Nat) : IO Linger.Session.Start.Look := do
-  match ← Client.connect id true with
-  | none =>
-    return .absent
-  | some fd =>
+  match ← Client.reach id true with
+  | .error failure =>
+    return Linger.Session.process.unreached failure
+  | .ok fd =>
     try
       lookAt fd (some stopAt)
     finally
       close fd
 
-/-- One info conversation over a connection `connect` opens; `none` when it opens none. -/
-private def queryWith (connect : Bool → IO (Option UInt32)) (stopAt : Option Nat)
+/-- One info conversation over a connection `connect` opens; `none` when it opens none and the look
+its failure comes to (`Process.unreached`) is heard as no daemon's (`Process.heard`), so that its
+caller may take the socket for a dead session's. A failure heard otherwise, as a busy listener's,
+whose queue of connections is full, is an unavailable connection, as every failure is when
+`retainUnavailable`. -/
+private def queryWith (connect : Bool → IO (Except Os.Connect.Failure UInt32)) (stopAt : Option Nat)
     (retainUnavailable : Bool) : IO (Option (Except IO.Error (List (String × String)))) := do
   if let some deadline := stopAt then
     if (← monotonicMs) ≥ deadline then
       return some (.error (IO.userError "overview deadline reached"))
   match ← connect stopAt.isSome with
-  | none =>
-    if stopAt.isSome && retainUnavailable then
+  | .error failure =>
+    let heard := Linger.Session.process.heard (Linger.Session.process.unreached failure)
+    if stopAt.isSome && retainUnavailable || heard != some .nobody then
       return some (.error (IO.userError "overview connection unavailable"))
     return none
-  | some fd =>
+  | .ok fd =>
     try
       let info ← (readInfo fd stopAt).toBaseIO
       return some info
@@ -181,12 +188,12 @@ private def queryWith (connect : Bool → IO (Option UInt32)) (stopAt : Option N
 a connected peer, while `get` must report its unanswered request. -/
 def queryInfo (name : String) (stopAt : Option Nat := none) (retainUnavailable : Bool := true) :
     IO (Option (Except IO.Error (List (String × String)))) :=
-  queryWith (Client.connect name ·) stopAt retainUnavailable
+  queryWith (Client.reach name ·) stopAt retainUnavailable
 
-/-- `Client.connect` to a session a listing named, whose spelling needs no check. -/
-private def connectListed (n : Paths.Listed) (nonblocking : Bool) : IO (Option UInt32) := do
-  let r ← unixConnect (← n.socketPath) nonblocking
-  return if r ≥ 0 then some r.toUInt64.toUInt32 else none
+/-- `Client.reach` to a session a listing named, whose spelling needs no check. -/
+private def connectListed (n : Paths.Listed) (nonblocking : Bool) :
+    IO (Except Os.Connect.Failure UInt32) := do
+  unixConnect (← n.socketPath) nonblocking
 
 /-- Maximum simultaneous local overview queries. -/
 private abbrev localQueryLimit : Nat := 32

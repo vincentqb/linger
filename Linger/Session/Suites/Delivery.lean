@@ -145,11 +145,10 @@ private def withPair (dir tag : String) (vt : Terminal.Vt.Vt)
   let listener ← unixListen path
   let idle ← unixListen s!"{path}.idle"
   try
-    let connected ← unixConnect path
+    let peer ← connectedOr "the delivery socket pair's peer" (← unixConnect path)
     let accepted ← accept listener
-    if connected < 0 || accepted < 0 then
+    if accepted < 0 then
       throw (IO.userError "delivery socket pair was not accepted")
-    let peer := connected.toUInt64.toUInt32
     let fd := accepted.toUInt64.toUInt32
     let owned ← IO.mkRef [fd]
     try
@@ -415,10 +414,8 @@ def closingBound (dir : String) : IO Unit := do
         rt ← pump rt' more
         let mut peak := rt.conns.length
         for _ in [:Session.maxClients + 2] do
-          let peer ← unixConnect s!"{dir}/closing-bound.sock"
-          if peer < 0 then
-            throw (IO.userError "closing-bound connect failed")
-          peers.modify (peer.toUInt64.toUInt32 :: ·)
+          let peer ← connectedOr "closing-bound" (← unixConnect s!"{dir}/closing-bound.sock")
+          peers.modify (peer :: ·)
           let old := rt.conns.map (·.fd)
           let (rt', events) ← pollRound rt (limitMs := some 100)
           rt ← pump rt' events
@@ -478,10 +475,7 @@ private def serveTail (dir : String) : IO Unit := do
   try
     if !(← awaitPath s!"{dir}/tail.sock") then
       throw (IO.userError "delivery server did not create its socket")
-    let fd ← unixConnect s!"{dir}/tail.sock"
-    if fd < 0 then
-      throw (IO.userError "delivery server connect failed")
-    let fd := fd.toUInt64.toUInt32
+    let fd ← connectedOr "the delivery server's client" (← unixConnect s!"{dir}/tail.sock")
     peer.set (some fd)
     setNonblock fd
     writeAll fd (ByteArray.mk (Wire.encode (.attach .readOnly 0 0)).toArray)
@@ -627,9 +621,9 @@ def unwritable (dir : String) : IO Unit :=
     let rt ← pump rt [.connected id]
     let rt ← deliver rt bad (Wire.encode (.attach .readOnly 0 0))
     let probe ← unixConnect path
-    let retired := probe < 0
-    unless retired do
-      close probe.toUInt64.toUInt32
+    let retired := probe matches .error _
+    if let .ok probed := probe then
+      close probed
     expect
         (!rt.exiting && retired && (rt.conn? bad).isNone && (rt.st.client? id).isNone &&
           (rt.conn? fd).isSome &&
@@ -662,11 +656,10 @@ private def withProgram (dir tag : String)
     let idle ← unixListen s!"{path}.idle"
     try
       let pair : IO (UInt32 × UInt32) := do
-        let connected ← unixConnect path
+        let peer ← connectedOr "the delivery socket pair's peer" (← unixConnect path)
         let accepted ← accept listener
-        if connected < 0 || accepted < 0 then
+        if accepted < 0 then
           throw (IO.userError "delivery socket pair was not accepted")
-        let peer := connected.toUInt64.toUInt32
         let fd := accepted.toUInt64.toUInt32
         setNonblock peer
         setNonblock fd
@@ -874,11 +867,10 @@ private def withRun (dir tag : String)
     let term ← unixListen s!"{path}.term"
     let ran ← IO.mkRef false
     try
-      let connected ← unixConnect path
+      let peer ← connectedOr "the delivery socket pair's peer" (← unixConnect path)
       let accepted ← accept listener
-      if connected < 0 || accepted < 0 then
+      if accepted < 0 then
         throw (IO.userError "delivery socket pair was not accepted")
-      let peer := connected.toUInt64.toUInt32
       let fd := accepted.toUInt64.toUInt32
       let owned ← IO.mkRef [fd]
       try
@@ -995,13 +987,11 @@ def failedRound (dir : String) : IO Unit := do
   try
     withRun dir "failed-admitted"
         (fun rt path _ _ => do
-          let w ← unixConnect s!"{path}.term"
-          let c ← unixConnect path
-          if w < 0 || c < 0 then
-            throw (IO.userError "delivery/failed-round: a client could not connect")
-          waiter.set (some w.toUInt64.toUInt32)
-          late.set (some c.toUInt64.toUInt32)
-          setNonblock c.toUInt64.toUInt32
+          let w ← connectedOr "the failed round's waiter" (← unixConnect s!"{path}.term")
+          let c ← connectedOr "the failed round's late client" (← unixConnect path)
+          waiter.set (some w)
+          late.set (some c)
+          setNonblock c
           return { rt with ptyOpen := true })
         (fun after raised _ _ fd => do
           let some c ← late.get | return

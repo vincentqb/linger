@@ -56,9 +56,9 @@ def closeFeedback (e : Env) : IO Unit := do
   let listener ← Os.Shell.unixListen path
   try
     for exiting in [false, true] do
-      let peer ← Os.Shell.unixConnect path
+      let peer ← connectedOr "the close-feedback peer" (← Os.Shell.unixConnect path)
       let accepted ← Os.Shell.accept listener
-      if peer < 0 || accepted < 0 then
+      if accepted < 0 then
         throw (IO.userError "close-feedback socket was not accepted")
       let fd := accepted.toUInt64.toUInt32
       let saved ← IO.mkRef (0 : Nat)
@@ -94,7 +94,7 @@ def closeFeedback (e : Env) : IO Unit := do
           expect (clients == some "0" && after.conns.isEmpty && (← saved.get) == 1)
               "detach-all removes the size owner and checkpoints the last detach"
       finally
-        Os.Shell.close peer.toUInt64.toUInt32
+        Os.Shell.close peer
   finally
     Os.Shell.close listener
     IO.FS.removeFile path
@@ -608,18 +608,17 @@ private def groupWaitChecks (e : Env) : IO Unit := do
   let own ← pidAt s!"{dir}/own"
   let socket := s!"{e.dir}/wo.sock"
   let waiterRaw ← Os.Shell.unixConnect socket
-  let waiter := waiterRaw.toUInt64.toUInt32
   let registered ←
-    if waiterRaw < 0 then
+    match waiterRaw with
+    | .error _ =>
       pure false
-    else
+    | .ok waiter =>
       do
         Linger.Session.Shell.Client.sendMsg waiter .wait
-        let controlRaw ← Os.Shell.unixConnect socket
-        if controlRaw < 0 then
+        match ← Os.Shell.unixConnect socket with
+        | .error _ =>
           pure false
-        else
-          let control := controlRaw.toUInt64.toUInt32
+        | .ok control =>
           try
             let answered ←
               Linger.Session.Shell.Client.oneShotOn control .info (fun _ => pure ()) (silenceMs :=
@@ -633,9 +632,10 @@ private def groupWaitChecks (e : Env) : IO Unit := do
   let told ← IO.mkRef (none : Option (Linger.Session.Wire.Msg × Bool))
   let decoder ← IO.mkRef ({} : Linger.Session.Wire.Decoder)
   let heard ←
-    if waiterRaw < 0 then
+    match waiterRaw with
+    | .error _ =>
       pure false
-    else
+    | .ok waiter =>
       await "the wait of wo to hear how wo ended" do
           let revs ← Os.Shell.poll #[waiter] #[Os.Shell.POLLIN] 100
           if revs[0]! &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) == 0 then
@@ -660,7 +660,7 @@ private def groupWaitChecks (e : Env) : IO Unit := do
             told.set (some (m, jobEnded))
             return true
           return false
-  if waiterRaw ≥ 0 then
+  if let .ok waiter := waiterRaw then
     Os.Shell.close waiter
   if let some pid := own then
     discard <| e.signalOwn pid 9

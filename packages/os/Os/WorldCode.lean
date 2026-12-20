@@ -319,15 +319,24 @@ def dgramSend (path : String) (bytes : ByteArray) : IO Bool := do
   checkCString "dgramSend path" path
   return (← Boundary.dgramSend path bytes) == bytes.size.toInt64
 
-/-- `≥ 0` connected fd, close-on-exec; `< 0` is `-errno` — ENOENT (no socket) and
-ECONNREFUSED (stale socket, daemon dead) are expected outcomes, and an empty or
-over-long path is ENAMETOOLONG. Failing to create or configure the socket throws.
-With `nonblocking`, a busy listener fails immediately and a connected fd
-stays nonblocking; the caller owns its reply deadline.
-An unrepresentable NUL path throws before reaching the OS. -/
-def unixConnect (path : String) (nonblocking : Bool := false) : IO Int64 := do
+/-- Connect to the Unix stream socket at `path`, close-on-exec: the connected descriptor, or why
+none connected, one value for each outcome (`Os.Connect.Failure`): `busy` when a process listens
+there and its queue of connections is full, which a nonblocking connect reports at once on Linux,
+`refused` when none listens there, which XNU also says of a full queue, `missing` when nothing is
+at the path and `failed` for anything else, an empty or over-long path's included. With
+`nonblocking`, a full queue fails at once and a connected descriptor stays nonblocking, its caller
+owning its reply deadline; without it, a connect to a full queue waits for as long as the queue
+stays full, on Linux. Failing to create or configure the socket throws, and so does a path that
+holds a NUL, before it reaches the OS. -/
+def unixConnect (path : String) (nonblocking : Bool := false) :
+    IO (Except Os.Connect.Failure UInt32) := do
   checkCString "unixConnect path" path
-  Boundary.unixConnect path nonblocking
+  return match ← Boundary.unixConnect path nonblocking with
+    | .ok fd => .ok fd
+    | .error 0 => .error .busy
+    | .error 1 => .error .refused
+    | .error 2 => .error .missing
+    | .error _ => .error .failed
 
 /-- A connected pair of Unix stream sockets, both close-on-exec and blocking: what one end writes
 the other reads, either way, and each end reads its end of input once the other is closed. Throws

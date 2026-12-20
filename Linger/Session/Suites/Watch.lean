@@ -317,8 +317,8 @@ def run : IO UInt32 :=
     -- session keeps its program and its clients; a request no daemon knows any more, as the
     -- description request of older versions, is refused as any message it does not know.
     let raw ← Os.Shell.unixConnect s!"{e.dir}/w.sock"
-    expect (raw ≥ 0) "a raw watcher connects to the session"
-    let watcherFd := raw.toUInt64.toUInt32
+    expect (raw matches .ok _) "a raw watcher connects to the session"
+    let watcherFd ← connectedOr "the raw watcher" raw
     Linger.Session.Shell.Client.sendMsg watcherFd (.attach .readOnly 100 30)
     expect (← e.awaitClients "w" 3) "the raw watcher is attached"
     -- Everything the connection receives, decoded from its first byte.

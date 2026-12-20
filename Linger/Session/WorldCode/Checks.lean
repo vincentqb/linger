@@ -500,9 +500,8 @@ public def checkPollSleeps : IO Unit := do
             Os.Checks.watched "a poll with no timeout to return once a connection came"
                 (writeAll waker (ByteArray.mk #[1])) (poll #[listen, woken] #[POLLIN, POLLIN] (-1))
           let after ← monotonicMs
-          if let .ok fd := ← IO.wait connector then
-            if fd ≥ 0 then
-              close fd.toUInt64.toUInt32
+          if let .ok (.ok fd) := ← IO.wait connector then
+            close fd
           unless revs.getD 0 0 &&& POLLIN != 0 && before + 100 ≤ after do
             refute s!"a poll with no timeout returned after {after - before} ms ({revs})"
         finally
@@ -549,13 +548,16 @@ public def checkClockShared : IO Unit := do
 
 /-- A daemon's transport to a client that connected to `listen` at `path` and hung up. -/
 def hungUp (listen : UInt32) (path : String) : IO Shell.Daemon.Conn := do
-  let client ← unixConnect path
-  unless client ≥ 0 do
-    refute s!"could not connect to the check's socket ({client})"
+  let client ←
+    match ← unixConnect path with
+    | .ok fd =>
+      pure fd
+    | .error why =>
+      refute s!"could not connect to the check's socket ({reprStr why})"
   let served ← accept listen
   unless served ≥ 0 do
     refute s!"could not accept the check's connection ({served})"
-  close client.toUInt64.toUInt32
+  close client
   return { fd := served.toUInt64.toUInt32 }
 
 /-- The daemon's effect executor answers every effect, the world it acts on failing: each kind of
@@ -901,10 +903,12 @@ the holder and this process's user. -/
 @[tests Peer.Names]
 public def checkPeerNames : IO Unit :=
   withHolder fun dir holderPid _ => do
-    let conn ← unixConnect s!"{dir}/h.sock"
-    unless conn ≥ 0 do
-      refute s!"could not connect to the holder's socket ({conn})"
-    let fd := conn.toUInt64.toUInt32
+    let fd ←
+      match ← unixConnect s!"{dir}/h.sock" with
+      | .ok fd =>
+        pure fd
+      | .error why =>
+        refute s!"could not connect to the holder's socket ({reprStr why})"
     try
       let uid ← getuid
       match ← peerCred fd with
@@ -970,10 +974,12 @@ public def checkStopHolds : IO Unit := do
     return
   withHolder fun dir holderPid _ => do
       let p ← pidfdOf holderPid
-      let conn ← unixConnect s!"{dir}/h.sock"
-      unless conn ≥ 0 do
-        refute s!"could not connect to the holder's socket ({conn})"
-      let fd := conn.toUInt64.toUInt32
+      let fd ←
+        match ← unixConnect s!"{dir}/h.sock" with
+        | .ok fd =>
+          pure fd
+        | .error why =>
+          refute s!"could not connect to the holder's socket ({reprStr why})"
       try
         writeAll fd "first".toUTF8
         unless ← shows fd "first" "the holder to send back what it was sent" do
@@ -1037,10 +1043,13 @@ public def checkGetfdShares : IO Unit := do
         unless ← lockHeld lockPath do
           refute
               "the lock the holder held ended with it, though a descriptor taken from it holds it"
-        let conn ← unixConnect s!"{dir}/h.sock"
-        unless conn ≥ 0 do
-          refute s!"the holder's socket, taken, refused a connection once the holder ended ({conn})"
-        close conn.toUInt64.toUInt32
+        match ← unixConnect s!"{dir}/h.sock" with
+        | .ok fd =>
+          close fd
+        | .error why =>
+          refute
+              s!"the holder's socket, taken, refused a connection once the holder ended \
+                ({reprStr why})"
         let served ← accept listen
         unless served ≥ 0 do
           refute s!"the socket taken of the holder accepted no connection ({served})"

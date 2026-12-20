@@ -148,14 +148,14 @@ private def pollChecks (e : Env) : IO Unit := do
       pure returned
     else
       waitOrKill probe hangMs
-  if client ≥ 0 then
-    Os.Shell.close client.toUInt64.toUInt32
+  if let .ok fd := client then
+    Os.Shell.close fd
   for path in [untimed, ready] do
     try
       IO.FS.removeFile path
     catch _ =>
       pure ()
-  expect (listening && polling && returned.isNone && client ≥ 0 && rc == some 0)
+  expect (listening && polling && returned.isNone && (client matches .ok _) && rc == some 0)
       s!"a poll with no timeout returns only once a descriptor is ready ({rc}, \
         {if returned.isSome then "before a client connected" else "once one did"})"
 

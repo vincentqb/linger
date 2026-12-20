@@ -126,10 +126,7 @@ def imageOf (pid : UInt32) : IO (Option String) := do
 the daemon over asks it: `some why` for a refusal, `none` for `done`, and `some ""` for no answer
 within `ms`, the hang guard unless the daemon is to take longer. -/
 def askUpgrade (socket target : String) (ms : Nat := hangMs) : IO (Option String) := do
-  let r ← unixConnect socket
-  if r < 0 then
-    return some "no daemon answers"
-  let fd := r.toUInt64.toUInt32
+  let .ok fd ← unixConnect socket | return some "no daemon answers"
   try
     writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.upgrade target.toUTF8.toList)).toArray)
     let deadline := (← monotonicMs) + ms
@@ -603,10 +600,9 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   let qSocket := s!"{e.dir}/q.sock"
   let requests := 2000
   let raw ← unixConnect qSocket
-  let mut flood : Heard := { ended := raw < 0 }
+  let mut flood : Heard := { ended := raw matches .error _ }
   let mut answer : Except IO.Error (Option String) := .ok (some "not asked")
-  if raw ≥ 0 then
-    let fd := raw.toUInt64.toUInt32
+  if let .ok fd := raw then
     let frame := ByteArray.mk (Linger.Session.Wire.encode .info).toArray
     let writer ←
       IO.asTask
@@ -651,10 +647,9 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   let pImage ← imageOf (pDaemon.getD 0)
   let request := Linger.Session.Wire.encode .info
   let pRaw ← unixConnect pSocket
-  let mut part : Heard := { ended := pRaw < 0 }
+  let mut part : Heard := { ended := pRaw matches .error _ }
   let mut partAnswer : Option String := some "not asked"
-  if pRaw ≥ 0 then
-    let fd := pRaw.toUInt64.toUInt32
+  if let .ok fd := pRaw then
     writeAll fd (ByteArray.mk (request ++ request.take 2).toArray)
     let deadline := (← monotonicMs) + hangMs
     part ← hearUntil fd {} 1 deadline

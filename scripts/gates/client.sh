@@ -98,16 +98,19 @@ flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost
 # takes sessions' sockets and checkpoints in the listings' order of names (`views_stable`). A live
 # row whose daemon answered carries `reach` only as the listing's caller words it, which `ls`
 # words as linger's client reaches the daemon (`Handover.Reach.of`), never as the daemon gave it.
+# A connect that fails it reads as the process reads the failure (`Process.unreached`): only one
+# heard as no daemon's leaves its socket to be removed, so a listener whose queue of connections is
+# full, as a stopped daemon's fills, keeps its socket and is listed, unavailable.
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
 flat_has "$serve_code" '[|] _ => none return Linger[.]Session[.]wire[.]named fields' \
   || fail "a watch reads an info answer's fields otherwise than as wire.named names them"
 for tie in \
   'let some fields := fields[?] [|] return [.]error [(][.]refused, "invalid info record"[)] return [.]ok [(]Linger[.]Session[.]wire[.]named fields[)]' \
-  'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect stopAt[.]isSome with [|] none => if stopAt[.]isSome && retainUnavailable then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] some fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
+  'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect stopAt[.]isSome with [|] [.]error failure => let heard := Linger[.]Session[.]process[.]heard [(]Linger[.]Session[.]process[.]unreached failure[)] if stopAt[.]isSome && retainUnavailable [|][|] heard != some [.]nobody then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] [.]ok fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
   'try Client[.]sendMsg fd [.]info catch err => return [.]error [(][.]lost, toString err[)] let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)]' \
   '[(]waitMs : Nat := listingMs[)] : IO [(]List [(]List [(]String × String[)][)][)] := do let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] waitMs[)]' \
   'while go do let now ← monotonicMs let late := now ≥ deadline if late && lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue' \
-  'queryWith [(]Client[.]connect name ·[)] stopAt retainUnavailable' \
+  'queryWith [(]Client[.]reach name ·[)] stopAt retainUnavailable' \
   'let sockets := [(]Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]named [(]← Paths[.]listSocketNames[)][)][)][.]toArray' \
   'let ckpts := Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]named [(]← Paths[.]listCkptNames[)][)]' \
   'IO[.]asTask [(]queryWith [(]connectListed listed ·[)] [(]some deadline[)] retainUnavailable[)]' \
@@ -229,7 +232,7 @@ for tie in \
   flat_has "$inventory_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done
-code_grep '^[[:space:]]+let r ← unixConnect path nonblocking$' Linger/Session/WorldCode/Client.lean >/dev/null \
+code_grep '^[[:space:]]+let connected ← unixConnect path nonblocking$' Linger/Session/WorldCode/Client.lean >/dev/null \
   || fail "status connect lost its nonblocking boundary"
 
 # Title writes use the bounded, control-free encoder and the terminal's parser alone

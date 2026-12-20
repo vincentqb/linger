@@ -73,7 +73,7 @@ private opaque winsizeSet (fd cols rows : UInt32) : IO Unit
 private opaque unixListen (path : @& String) : IO UInt32
 
 @[extern "linger_unix_connect"]
-private opaque unixConnect (path : @& String) (nonblocking : Bool) : IO Int64
+private opaque unixConnect (path : @& String) (nonblocking : Bool) : IO (Except UInt8 UInt32)
 
 @[extern "linger_socket_pair"]
 private opaque socketPair : IO UInt64

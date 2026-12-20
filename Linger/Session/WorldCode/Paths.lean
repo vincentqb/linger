@@ -634,18 +634,21 @@ def withSessionLock {α : Type} (name : String) (action : IO α) : IO α :=
 its life, when one holds its daemon lock at `daemonPath`, as a daemon does exactly while it
 listens, in whichever runtime directory shares the state directory (`Os.Shell.lockHeld`), or, the
 daemon lock free, answers on the session's socket at `sockPath`, in this runtime directory, as one
-does before it takes that lock and as an older linger's does, which takes none; otherwise a
-process that holds it only for a while: an offline reader while it reads, or a daemon before it
-listens and once it has stopped. The probe comes first, and wakes no daemon, so a summary that
-finds a daemon there reads what it published without waking it. -/
+does before it takes that lock and as an older linger's does, which takes none, or listens there
+with its queue of connections full, as a stopped daemon's fills, which a nonblocking connect tells
+at once (`Process.unreached`), so that no look waits on a daemon that takes no connection;
+otherwise a process that holds it only for a while: an offline reader while it reads, or a daemon
+before it listens and once it has stopped. The probe comes first, and wakes no daemon, so a
+summary that finds a daemon there reads what it published without waking it. -/
 def holderAt (sockPath daemonPath : String) : IO Linger.Session.Claim.Holder := do
   if ← Os.Shell.lockHeld daemonPath then
     return .daemon
-  let live ← Os.Shell.unixConnect sockPath
-  if live ≥ 0 then
-    Os.Shell.close live.toUInt64.toUInt32
+  match ← Os.Shell.unixConnect sockPath true with
+  | .ok live =>
+    Os.Shell.close live
     return .daemon
-  return .transient
+  | .error failure =>
+    return if Linger.Session.process.unreached failure == .absent then .transient else .daemon
 
 /-- Who holds a lock of the session `name`, its ID (`holderAt`). -/
 def holderOf (name : String) : IO Linger.Session.Claim.Holder := do

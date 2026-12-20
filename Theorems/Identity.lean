@@ -491,8 +491,24 @@ theorem one_owner_rejects_lost_live :
           App.OneOwner grant Session.names (Process.lostIsLive Session.process) Import.impl := by
   intro h
   -- the wrong ask reads a connection lost before the daemon answered as a live session
-  have heard := (h _ App.freeGrant_exclusive).2.1.1 .lost
+  have heard := (h _ App.freeGrant_exclusive).2.1.1.1 .lost
   simp [Process.lostIsLive, Start.heardOf] at heard
+
+theorem one_owner_rejects_busy_absent :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.busyAbsent Session.process) Import.impl := by
+  intro h
+  have unreached := (h _ App.freeGrant_exclusive).2.1.1.2 .busy
+  simp [Process.busyAbsent, Start.unreachedOf] at unreached
+
+theorem one_owner_rejects_busy_nobody :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.busyNobody Session.process) Import.impl := by
+  intro h
+  have heard := (h _ App.freeGrant_exclusive).2.1.1.1 .busy
+  simp [Process.busyNobody, Start.heardOf] at heard
 
 theorem one_owner_rejects_resumes_ending :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),

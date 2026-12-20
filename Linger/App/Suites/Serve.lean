@@ -2091,11 +2091,10 @@ private def dropChecks (e : Env) (p : Peer) : IO Unit := do
     await s!"capture of {name} to show DROPS-42"
         (return has (← e.out #["capture", name]) "DROPS-42")
   let r ← unixConnect s!"{e.dir}/{name}.sock"
-  if r < 0 then
-    expect false s!"a connection to the daemon of {name} ({r})"
-    e.killAll #[name]
-    return
-  let sock := UInt32.ofNat r.toNatClampNeg
+  let .ok sock := r |
+    do
+      expect false s!"a connection to the daemon of {name} ({reprStr r})"
+      e.killAll #[name]
   -- lines, as the robust suite's flood, so that a pty of macOS pushes back as Linux's does; 64
   -- frames of `Wire.maxPayload` bytes, 4 times what a daemon holds for its program
   let payload := (List.replicate 4096 (List.replicate 63 (0x78 : UInt8) ++ [0x0A])).flatten

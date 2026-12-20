@@ -16,18 +16,26 @@ that command named. -/
 namespace Linger.Session.Start
 
 /-- What one ask of a daemon's `info` tells of the daemon that answers for the name, `none` when it
-tells nothing: none answers when none accepted the connection; one whose session ended told how,
+tells nothing: none answers when no daemon took the connection; one whose session ended told how,
 or answered with an ending's fields, a program's `exit` or a saved session's `saved`; one that
 answered otherwise, or refused, is live; and a connection lost, or silent through the wait, tells
-nothing, since a daemon whose session ended stops answering before it lets the name go, and the
-claim of the name's locks decides. -/
+nothing, since a daemon whose session ended stops answering before it lets the name go, nor does a
+socket whose queue of connections was full, whose listener lives, and the claim of the name's locks
+decides. -/
 def heard : Look → Option Heard
   | .absent => some .nobody
-  | .lost | .silent => none
+  | .busy | .lost | .silent => none
   | .ending => some .ended
   | .answered fields =>
     some (if (fields.lookup "exit").isSome || (fields.lookup "saved").isSome then .ended else .live)
   | .refused => some .live
+
+/-- What a look at a name's socket comes to when the connect fails, of how it failed: a socket
+whose queue of connections was full, whose listener lives, is busy, and one no process listens on,
+a path where nothing is and any other failure come to a look no daemon took. -/
+def unreached : Os.Connect.Failure → Look
+  | .busy => .busy
+  | .refused | .missing | .failed => .absent
 
 /-- What `start` does with a name, given what it heard of the daemon that answers for it and
 whether a saved session holds it. A live session comes first: its daemon owns the saved state too.

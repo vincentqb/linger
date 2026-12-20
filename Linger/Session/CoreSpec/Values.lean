@@ -240,8 +240,12 @@ inductive Heard where
 
 /-- What one ask of the daemon of a name for its `info` came to. -/
 inductive Look where
-  /-- No daemon accepted the connection. -/
+  /-- No daemon took the connection: none listens on the name's socket, nothing is there, or what is
+  there takes no connection. -/
   | absent
+  /-- A process listens on the name's socket, but its queue of connections was full, as a stopped
+  daemon's fills, so it took none. -/
+  | busy
   /-- The connection was lost before an answer completed. -/
   | lost
   /-- No answer completed within the ask's wait. -/
@@ -255,20 +259,33 @@ inductive Look where
   deriving Repr, DecidableEq
 
 /-- What one ask of a daemon's `info` tells of the daemon that answers for the name, `none` when it
-tells nothing: that none answers, when none accepted the connection; that its session ended, when
-the daemon told how, or answered with the fields of an ending, a program's `exit` or a saved
-session's `saved`; that its session is live, when it answered otherwise or refused; and nothing of
-a connection lost, or silent through the wait, since a daemon whose session ended stops answering
-before it lets the name go, so that the claim of the name's locks decides. -/
+tells nothing: that none answers, when no daemon took the connection (`absent`); that its session
+ended, when the daemon told how, or answered with the fields of an ending, a program's `exit` or a
+saved session's `saved`; that its session is live, when it answered otherwise or refused; and
+nothing of a connection lost, or silent through the wait, since a daemon whose session ended stops
+answering before it lets the name go, nor of a socket whose queue of connections was full (`busy`),
+whose listener lives, so that the claim of the name's locks decides. -/
 @[expose]
 def heardOf : Look → Option Heard
   | .absent => some .nobody
+  | .busy => none
   | .lost => none
   | .silent => none
   | .ending => some .ended
   | .answered fields =>
     some (if (fields.lookup "exit").isSome || (fields.lookup "saved").isSome then .ended else .live)
   | .refused => some .live
+
+/-- What a look at a name's socket comes to when the connect fails, of how it failed
+(`Os.Connect.Failure`): `busy` for a socket whose queue of connections was full, whose listener
+lives, and `absent` for one no process listens on, a path where nothing is and any other failure,
+which no daemon accepted. -/
+@[expose]
+def unreachedOf : Os.Connect.Failure → Look
+  | .busy => .busy
+  | .refused => .absent
+  | .missing => .absent
+  | .failed => .absent
 
 /-! ### A request's answer
 

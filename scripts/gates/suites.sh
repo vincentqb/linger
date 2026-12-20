@@ -216,6 +216,7 @@ roots_got="$(code_grep "$roots_re" 'Verify/*.lean' 'Linger/*/Suites/*.lean' 'Lin
 roots_want="$(printf '%s\n' \
   'Linger/Import/Suites/Interop.lean: args := #["-d", (socketRoot / s!"linger-i-{← Os.Shell.getpid}-XXXXXX").toString] }' \
   'Linger/Os/Suites/Shim.lean: let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-listen-{← getpid}")' \
+  'Linger/Os/Suites/Shim.lean: let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-busy-{← getpid}")' \
   'Linger/Session/Suites/Paths.lean: let root ← makeOwn (socketRoot / s!"linger-paths-{← Os.Shell.getpid}")' \
   'Verify/Ci.lean: let left ← makeOwn (socketRoot / s!"linger-leaky-{← Os.Shell.getpid}")' \
   'Verify/Ci.lean: let root ← makeOwn (processRootOf (← Os.Shell.getpid))' \

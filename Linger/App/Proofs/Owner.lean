@@ -80,7 +80,15 @@ theorem OneOwner.resume_plan (h : OneOwner grant N P I) (heard : Session.Start.H
 /-- Of any parts that meet `one_owner`, an ask of a daemon's `info` whose connection was lost, or
 silent through its wait, tells nothing of the daemon that answers for the name. -/
 theorem OneOwner.lost_tells_nothing (h : OneOwner grant N P I) :
-    P.heard .lost = none ∧ P.heard .silent = none := ⟨h.2.1.1 .lost, h.2.1.1 .silent⟩
+    P.heard .lost = none ∧ P.heard .silent = none := ⟨h.2.1.1.1 .lost, h.2.1.1.1 .silent⟩
+
+/-- Of any parts that meet `one_owner`, a look at a name's socket whose connect failed tells that
+no daemon answers for the name exactly when its queue of connections was not full, and nothing when
+it was, whose listener lives. -/
+theorem OneOwner.unreached_heard (h : OneOwner grant N P I) (failure : Os.Connect.Failure) :
+    P.heard (P.unreached failure) = if failure = .busy then none else some .nobody := by
+  rw [h.2.1.1.2, h.2.1.1.1]
+  cases failure <;> rfl
 
 /-- **`start_answer_true`, which `one_owner` replaced**: of any parts that meet it, at every state
 a request reaches, a command says its program started only when it runs, and that it did not
@@ -235,6 +243,11 @@ theorem result_expected (heard : Session.Start.Heard) (saved : Bool)
 theorem heard_heardOf (look : Session.Start.Look) :
     Session.Start.heard look = Session.Start.heardOf look := by cases look <;> rfl
 
+/-- linger's look at a name's socket whose connect failed comes to what
+`Session.Start.unreachedOf` says. -/
+theorem unreached_unreachedOf (failure : Os.Connect.Failure) :
+    Session.Start.unreached failure = Session.Start.unreachedOf failure := by cases failure <;> rfl
+
 /-- linger's resume comes to what `Session.Start.resumeOf` says. -/
 theorem resumePlan_resumeOf (heard : Session.Start.Heard) (saved : Bool) :
     Session.Start.resumePlan heard saved = Session.Start.resumeOf heard saved := by
@@ -247,7 +260,7 @@ theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
     OneOwner grant Session.names Session.process Import.impl :=
   ⟨fun _ reached _ _ _ _ _ ha hb leftUses rightUses =>
     Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses,
-    ⟨heard_heardOf, result_expected, resumePlan_resumeOf⟩, fun _ reached =>
+    ⟨⟨heard_heardOf, unreached_unreachedOf⟩, result_expected, resumePlan_resumeOf⟩, fun _ reached =>
       have ⟨runs, saved, idle⟩ := Session.Start.answer_true reached
       ⟨runs, saved, idle, Session.Start.daemon_runs⟩,
     fun took said => (Session.Start.answer_eq_unknown_iff took said).mp, fun _ _ => rfl,

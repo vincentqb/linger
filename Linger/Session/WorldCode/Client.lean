@@ -37,20 +37,25 @@ namespace Linger.Session.Shell.Client
 open Os.Shell
 open Linger.Session.Wire (Msg Decoder)
 
-/-- Connect to a session socket. A nonblocking attempt can fail while a live
-listener is busy, so callers must not treat that failure as proof of absence. -/
-def connect (name : String) (nonblocking : Bool := false) : IO (Option UInt32) := do
+/-- Connect to the socket of the session `name`, nonblocking when `nonblocking`: the connected
+descriptor, or why none connected (`Os.Connect.Failure`), which a nonblocking attempt reports at
+once while a live listener's queue of connections is full, so a caller reads a failure as the
+process reads a look whose connect failed (`Process.unreached`), never as proof of absence. -/
+def reach (name : String) (nonblocking : Bool := false) : IO (Except Os.Connect.Failure UInt32) :=
+  do
   let path ← Paths.socketPath name
-  let r ← unixConnect path nonblocking
-  if r ≥ 0 then
-    let fd := r.toUInt64.toUInt32
+  let connected ← unixConnect path nonblocking
+  if let .ok fd := connected then
     try
       Paths.checkSpelling path
-      return some fd
     catch err =>
       close fd
       throw err
-  return none
+  return connected
+
+/-- The descriptor `reach` connected, `none` when it connected none. -/
+def connect (name : String) (nonblocking : Bool := false) : IO (Option UInt32) := do
+  return (← reach name nonblocking).toOption
 
 /-- Write `m`'s complete frame to `fd` with `writeAll`, which waits while a nonblocking `fd` is
 full. Throws when the peer is gone or when the write fails. -/

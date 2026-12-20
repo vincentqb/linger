@@ -1002,13 +1002,34 @@ LEAN_EXPORT lean_obj_res linger_dgram_send(b_lean_obj_arg path, b_lean_obj_arg b
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)r));
 }
 
-/* linger_unix_connect : @& String -> Bool -> IO Int64
- * >=0: fd. <0: -errno (ENOENT / ECONNREFUSED are normal: no daemon /
- * stale socket; the caller decides). */
+/* A connected descriptor (Except.ok), or why a connect connected none (Except.error): 0 when a
+ * process listens there and its queue of connections is full, which a nonblocking connect reports
+ * at once on Linux (EAGAIN, and EWOULDBLOCK), 1 when none listens there (ECONNREFUSED), which XNU
+ * also reports of a full queue, 2 when nothing is at the path (ENOENT) and 3 for any other, an
+ * over-long path's included, so that the Lean side reads no errno number, which differs by
+ * platform (Os.Connect.Failure). */
+static lean_obj_res connected_or_why(int fd, int code) {
+    if (fd >= 0) {
+        lean_object *ok = lean_alloc_ctor(1, 1, 0);
+        lean_ctor_set(ok, 0, lean_box_uint32((uint32_t)fd));
+        return lean_io_result_mk_ok(ok);
+    }
+    uint8_t why = (code == EAGAIN || code == EWOULDBLOCK) ? 0
+        : code == ECONNREFUSED ? 1
+        : code == ENOENT ? 2 : 3;
+    lean_object *err = lean_alloc_ctor(0, 1, 0);
+    lean_ctor_set(err, 0, lean_box(why));
+    return lean_io_result_mk_ok(err);
+}
+
+/* linger_unix_connect : @& String -> Bool -> IO (Except UInt8 UInt32)
+ * Connect to the Unix stream socket at path, close-on-exec (connected_or_why), nonblocking with
+ * `nonblocking`, so that a full queue fails at once and a connected descriptor stays
+ * nonblocking. EINTR is retried; failing to create or configure the socket throws. */
 LEAN_EXPORT lean_obj_res linger_unix_connect(b_lean_obj_arg path, uint8_t nonblocking) {
     struct sockaddr_un sa;
     if (fill_sockaddr(lean_string_cstr(path), &sa) < 0)
-        return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(int64_t)-ENAMETOOLONG));
+        return connected_or_why(-1, ENAMETOOLONG);
     int fd = unix_socket_cloexec();
     if (fd < 0) return io_err("socket");
     if (nonblocking && set_nonblock(fd) < 0) {
@@ -1022,9 +1043,9 @@ LEAN_EXPORT lean_obj_res linger_unix_connect(b_lean_obj_arg path, uint8_t nonblo
     if (r < 0) {
         int e = errno;
         close(fd);
-        return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(int64_t)-e));
+        return connected_or_why(-1, e);
     }
-    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(int64_t)fd));
+    return connected_or_why(fd, 0);
 }
 
 /* linger_accept : UInt32 -> IO Int64

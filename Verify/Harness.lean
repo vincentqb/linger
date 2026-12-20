@@ -606,6 +606,12 @@ check needs only a fresh directory. A directory that will hold a Unix socket goe
 def tempRoot : IO System.FilePath := do
   return System.FilePath.mk (((← IO.getEnv "TMPDIR").filter (!·.isEmpty)).getD "/tmp")
 
+/-- The descriptor a connect connected (`Os.Shell.unixConnect`), or a throw that `who` could not
+connect and why: for a check whose later steps rest on the connection. -/
+def connectedOr (who : String) : Except Os.Connect.Failure UInt32 → IO UInt32
+  | .ok fd => pure fd
+  | .error why => throw (IO.userError s!"{who} could not connect ({reprStr why})")
+
 /-- One suite's world: where the binary is, which `LINGER_DIR` it owns, the home of the programs
 its checks start, and what of its own environment they are not given.
 
@@ -1404,9 +1410,11 @@ def Reading.field (r : Reading) (name field : String) : IO (Option String) := do
     misread s!"{name} {field}" s!"{name} has no {field}: {r.why name}"
   return value
 
-/-- One field of `linger ls --porcelain -- <name>` (`Env.reading`, `Reading.field`). -/
-def Env.info (e : Env) (name field : String) : IO (Option String) := do
-  (← e.reading name #["ls", "--porcelain", "--", name]).field name field
+/-- One field of `linger ls --porcelain -- <name>`, under the extra environment `extra`
+(`Env.reading`, `Reading.field`). -/
+def Env.info (e : Env) (name field : String) (extra : Array (String × Option String) := #[]) :
+    IO (Option String) := do
+  (← e.reading name #["ls", "--porcelain", "--", name] extra).field name field
 
 /-- One field of one session's `ls --porcelain` record (`Env.reading`, `Reading.field`). -/
 def Env.field (e : Env) (name field : String) : IO (Option String) := do
@@ -1471,11 +1479,12 @@ def signalEnds (held : Pin) (sig : UInt32) (what : String) : IO Bool := do
     return false
   await what (return !(← held.alive) || (← hasEnded held.pid))
 
-/-- The program of session `name`, by its `pid` field, pinned (`Os.Shell.pin`) once judged one of
-this suite's own (`Env.owns`), which the caller closes: `none` when no daemon answers, or when the
-process is not the suite's own. -/
-def Env.program (e : Env) (name : String) : IO (Option Pin) := do
-  let some program := (← e.info name "pid").bind (·.toNat?) | return none
+/-- The program of session `name`, by its `pid` field under the extra environment `extra`
+(`Env.info`), pinned (`Os.Shell.pin`) once judged one of this suite's own (`Env.owns`), which the
+caller closes: `none` when no daemon answers, or when the process is not the suite's own. -/
+def Env.program (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
+    IO (Option Pin) := do
+  let some program := (← e.info name "pid" extra).bind (·.toNat?) | return none
   if program == 0 || program > 0x7FFFFFFF then
     return none
   pin program.toUInt32 (e.owns program.toUInt32)
@@ -1487,9 +1496,11 @@ program's parent, read with `ps -o ppid=` (the same on Linux and macOS) while th
 and owned (`Env.program`), and taken only once the pin still reaches it, so that the parent read is
 that program's, whose id no other process holds until it is reaped. `none` when no daemon answers,
 or when the program or its parent is not the suite's own. `getcwdOf` cannot identify it:
-`spawnDetached` does not chdir. -/
-def Env.daemon (e : Env) (name : String) : IO (Option Pin) := do
-  let some held ← e.program name | return none
+`spawnDetached` does not chdir. Under the extra environment `extra`, the session is the one that
+environment's listing names. -/
+def Env.daemon (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
+    IO (Option Pin) := do
+  let some held ← e.program name extra | return none
   try
     let out ← IO.Process.output { cmd := "ps", args := #["-o", "ppid=", "-p", toString held.pid] }
     let some parent := out.stdout.trimAscii.toString.toNat? | return none

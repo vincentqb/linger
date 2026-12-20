@@ -294,7 +294,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
-if [ -d /proc/self ]; then shim_want=141; else shim_want=135; fi
+if [ -d /proc/self ]; then shim_want=142; else shim_want=136; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -369,6 +369,12 @@ fi
 attach_skips=$((2 * thp_skips))
 agent_skips=$((agent_skips + thp_skips))
 remote_skips=$((remote_skips + thp_skips))
+# Linux alone tells a listener whose queue of connections is full from a socket nothing listens on:
+# XNU refuses a connection to either, so the robust suite's three checks of a full queue say SKIP
+# on macOS.
+if [ "$(uname -s)" = Darwin ]; then
+  robust_skips=$((robust_skips + 3))
+fi
 # A takeover takes descriptors from a daemon that is not its own descendant, which Yama's
 # ptrace_scope of 1 or more forbids, as Ubuntu's default does, and a system without pidfds, as
 # macOS, has no takeover: the takeover suite skips its checks of a session taken over there, of a
@@ -384,7 +390,7 @@ fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
   manager:172 delivery:53 attach:140:$attach_skips agent:83:$agent_skips \
-  resume:67:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:61:$robust_skips \
+  resume:67:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:64:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:39 overview:55:$overview_skips \
   remote:94:$remote_skips shells:3 identity:42 \
   quiet:7:$quiet_skips upgrade:43:$upgrade_skips rename:23 api:11 \

@@ -22,7 +22,7 @@ for tie in \
   'def dropDaemonLock [(]path : String[)] : IO Unit := do try IO[.]FS[.]removeFile path catch _ => pure [(][)]' \
   'def daemonLockPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/[.]locks"[)] name "[.]daemon"' \
   'def Listed[.]daemonLockPath [(]n : Listed[)] : IO String := do pathIn [(][(]← stateDir[)] [+][+] "/[.]locks"[)] n[.]name "[.]daemon" true' \
-  'def holderAt [(]sockPath daemonPath : String[)] : IO Linger[.]Session[.]Claim[.]Holder := do if ← Os[.]Shell[.]lockHeld daemonPath then return [.]daemon let live ← Os[.]Shell[.]unixConnect sockPath if live ≥ 0 then Os[.]Shell[.]close live[.]toUInt64[.]toUInt32 return [.]daemon return [.]transient' \
+  'def holderAt [(]sockPath daemonPath : String[)] : IO Linger[.]Session[.]Claim[.]Holder := do if ← Os[.]Shell[.]lockHeld daemonPath then return [.]daemon match ← Os[.]Shell[.]unixConnect sockPath true with [|] [.]ok live => Os[.]Shell[.]close live return [.]daemon [|] [.]error failure => return if Linger[.]Session[.]process[.]unreached failure == [.]absent then [.]transient else [.]daemon' \
   'def heldMove [(]sockPath daemonPath : String[)] [(]deadline : Nat[)] : IO Linger[.]Session[.]Claim[.]Move := do let holder ← holderAt sockPath daemonPath return Linger[.]Session[.]names[.]onLock [(]some holder[)] [(][(]← Os[.]Shell[.]monotonicMs[)] ≥ deadline[)]' \
   'private def takeDaemonLockAt [(]path : String[)] [(]listed : Bool[)] : IO [(]Option UInt32[)] := do let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Os[.]hangMs acquire path [(]Os[.]Shell[.]nap deadline 10[)] listed' \
   'def takeDaemonLock [(]name : String[)] : IO [(]Option UInt32[)] := do takeDaemonLockAt [(]← daemonLockPath name[)] false' \
@@ -73,7 +73,7 @@ done
   || fail "lock path construction and acquisition must delete a lock file only through Os.Shell.unlinkHeld, and a daemon lock's only through dropDaemonLock, by a holder of its checkpoint lock once it let the daemon lock go"
 [ "$(code_count 'Os[.]Shell[.]unlinkHeld' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
   || fail "a lock file is deleted other than by its holder as withOwnership lets each lock go"
-flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err => close fd throw err' \
+flat_has "$client_code" 'let connected ← unixConnect path nonblocking if let [.]ok fd := connected then try Paths[.]checkSpelling path catch err => close fd throw err return connected' \
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
@@ -678,6 +678,12 @@ flat_has "$cli_code" 'return [.]recorded [(]Linger[.]Session[.]store[.]readRecor
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
 flat_has "$inventory_code" '[(]·[.]bind Linger[.]Session[.]store[.]published[)]' \
   || fail "a summary reads what a daemon published otherwise than through the store's published (formats_round_trip)"
+# A look at a name's socket whose connect fails comes to what the process reads of the failure
+# (`Process.unreached`, which `one_owner` pins to `Start.unreachedOf`): a socket whose queue of
+# connections is full, as a stopped daemon's fills, is busy, which tells nothing of the session, and
+# never absent.
+flat_has "$inventory_code" 'def lookFor [(]id : String[)] [(]stopAt : Nat[)] : IO Linger[.]Session[.]Start[.]Look := do match ← Client[.]reach id true with [|] [.]error failure => return Linger[.]Session[.]process[.]unreached failure [|] [.]ok fd => try lookAt fd [(]some stopAt[)] finally close fd' \
+  || fail "a look at a name's socket reads a failed connect otherwise than as the process reads it (Process.unreached, one_owner)"
 ! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.])?Record[.]published([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell reads what a daemon published by Record.published: read it through Linger.Session.store, the store the headlines state"
 flat_has "$os_shell_code" 'def replaceFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] [(]commit : IO Bool := pure true[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" writeFile mode tmp bytes let _ ← fsyncPath tmp unless ← commit do discard <[|] [(]IO[.]FS[.]removeFile tmp[)][.]toBaseIO throw [(]IO[.]userError s!"[{]path[}] was not replaced: its writer gave the write up"[)] IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]' \
